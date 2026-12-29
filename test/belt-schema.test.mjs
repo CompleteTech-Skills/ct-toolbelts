@@ -204,3 +204,36 @@ test('the actual README mixed belt validates after replacing placeholders', asyn
   assert.equal(matches(belt, schema), true);
   assert.equal(matches(belt, schema.$defs.portableBelt), true);
 });
+
+test('validates HTTPS server URLs in local and portable belts without format assertions', () => {
+  const valid = ['https://mcp.example.org/tools?x=one%20two#section', 'https://localhost:8080/', 'https://[::1]:443/tools'];
+  const invalid = ['http://mcp.example.org', 'https:///', 'https://user:secret@mcp.example.org/tools',
+    'https://user%40example.org@mcp.example.org/', 'https://mcp.example.org/a b',
+    'https://mcp.example.org/<bad>', 'https://mcp.example.org/%zz', 'https://mcp.example.org/\n',
+    'https://-bad.example.org/', 'https://mcp.example.org:abc/', 'https://mcp.example.org:65536/', 'https://[:::]/'];
+  for (const [values, expected] of [[valid, true], [invalid, false]]) {
+    for (const url of values) {
+      const belt = structuredClone(example);
+      belt.items[2].url = url;
+      for (const rule of [schema, schema.$defs.portableBelt]) {
+        assert.equal(matches(belt, rule), expected, url);
+      }
+    }
+  }
+});
+
+test('rejects invalid npm scope and package names in both validation modes', () => {
+  const valid = ['npm:2tools@1.4.2', 'npm:@scope_1/valid.name@1.4.2'];
+  const invalid = ['npm:@../..@1.4.2', 'npm:..@1.4.2', 'npm:.@1.4.2',
+    'npm:_private@1.4.2', 'npm:@_scope/name@1.4.2', 'npm:@.scope/name@1.4.2',
+    'npm:@scope/_name@1.4.2'];
+  for (const [values, expected] of [[valid, true], [invalid, false]]) {
+    for (const origin of values) {
+      const belt = structuredClone(example);
+      belt.items[1].package = origin;
+      for (const rule of [schema, schema.$defs.portableBelt]) {
+        assert.equal(matches(belt, rule), expected, origin);
+      }
+    }
+  }
+});
