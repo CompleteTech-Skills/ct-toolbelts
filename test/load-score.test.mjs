@@ -91,6 +91,29 @@ test("counts resident and new items and their tokens once", () => {
   assert.equal(resident.display, "85");
 });
 
+test("after unload, only the skill text still in context counts", () => {
+  const [skill] = loadedSkills(200);
+  const [tool] = loadedTools(1, 500);
+  const before = calculateLoadScore({
+    items: [skill, tool],
+    totalContext: 10_000,
+  });
+  assert.equal(before.itemCount, 2);
+  assert.equal(before.tokensUsed, 700);
+
+  // The caller still supplies the resident skill, but the tool is gone.
+  const after = calculateLoadScore({
+    items: [
+      { ...skill, resident: true },
+      { ...tool, loaded: false },
+    ],
+    freeContext: 9_800,
+  });
+  assert.equal(after.itemCount, 1);
+  assert.equal(after.tokensUsed, 200);
+  assert.equal(after.contextCapacity, 10_000);
+});
+
 test("ordinary tools count without a marker; code-mode tools count when present", () => {
   const result = calculateLoadScore({
     items: [
