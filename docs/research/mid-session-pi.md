@@ -238,7 +238,7 @@ These gave the same results in print, RPC and the terminal screen, except for th
 4. **Choose the exposure on purpose.** Pi's default is code mode, where tool definitions are not sent to the model. That should cost less context, though the saving was not measured here. Code mode does not remove the delay when `tools/list` is slow, so the delay is not a reason to pick it. The choice affects the load score and the [code mode plan](../decisions.md#code-mode).
 5. **Ask for approval ourselves.** Pi ran every tool call in these tests without asking. The test settings trusted the project folder, but nothing else was approved in advance.
 
-**Fallback, if adding skills this way stops working:** write the belt to a folder that only Toolbelts uses, return it from `resources_discover`, and reload from the extension once the agent settles. If that fails too, ask the user to type `/reload`. The last step is a new session.
+**Fallback, if adding skills this way stops working:** write the belt to a folder that only Tool Belts uses, return it from `resources_discover`, and reload from the extension once the agent settles. If that fails too, ask the user to type `/reload`. The last step is a new session.
 
 ### Changes to Propose
 
