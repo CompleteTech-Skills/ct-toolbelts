@@ -6,9 +6,10 @@ test('empty context estimates to zero', () => {
   assert.equal(estimateItemSize(''), 0);
 });
 
-test('counts Unicode code points as characters', () => {
-  assert.equal(estimateItemSize('🙂'), 1);
-  assert.equal(estimateItemSize('a🙂b'), 1);
+test('counts Unicode code points at token boundaries', () => {
+  assert.equal(estimateItemSize('a\u{10437}bc'), 1);
+  assert.equal(estimateItemSize('a\u{10437}bcd'), 2);
+  assert.equal(estimateItemSize('e\u0301abc'), 2);
 });
 
 test('rounds each item upward at four-character boundaries', () => {

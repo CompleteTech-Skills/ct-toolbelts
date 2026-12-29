@@ -9,7 +9,11 @@ export type ContextItem = {
  * points, rounded up. This is a shared estimate, not a tokenizer measurement.
  */
 export function estimateItemSize(context: string): number {
-  return Math.ceil(Array.from(context).length / 4);
+  let codePoints = 0;
+  for (const _ of context) {
+    codePoints += 1;
+  }
+  return Math.ceil(codePoints / 4);
 }
 
 /**
