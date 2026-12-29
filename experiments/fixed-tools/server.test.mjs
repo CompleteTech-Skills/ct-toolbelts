@@ -35,14 +35,16 @@ const start = async (t, env = {}) => {
         `${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`,
       );
     });
-  await request("initialize", { protocolVersion: "2025-11-25" });
+  const { instructions } = (
+    await request("initialize", { protocolVersion: "2025-11-25" })
+  ).result;
   const call = async (name, args = {}) => {
     const { result } = await request("tools/call", { name, arguments: args });
     return { text: result.content[0].text, failed: result.isError === true };
   };
   const list = async () =>
     (await request("tools/list")).result.tools.map((tool) => tool.name);
-  return { call, list, notices, child };
+  return { call, list, notices, child, instructions };
 };
 const six = ["search", "load", "unload", "run_tool", "read_skill", "status"];
 
@@ -132,6 +134,44 @@ test("wrong inputs name what is needed, and shared items stay loaded", async (t)
       .text,
     "3",
   );
+});
+
+test("run_tool accepts inputs sent as JSON text or under args", async (t) => {
+  const { call } = await start(t);
+  await call("load", { name: "add_numbers" });
+  const inputs = { a: 2, b: 5 };
+  assert.equal(
+    (
+      await call("run_tool", {
+        name: "add_numbers",
+        args: JSON.stringify(inputs),
+      })
+    ).text,
+    "7",
+  );
+  assert.equal(
+    (
+      await call("run_tool", {
+        name: "add_numbers",
+        arguments: JSON.stringify(inputs),
+      })
+    ).text,
+    "7",
+  );
+  assert.ok(
+    (await call("run_tool", { name: "add_numbers", args: "not json" })).failed,
+  );
+});
+
+test("unload says what else is still loaded, and the instructions fit Pi's limit", async (t) => {
+  const { call, instructions } = await start(t);
+  await call("load", { name: "add_numbers" });
+  await call("load", { name: "make_title" });
+  assert.match(
+    (await call("unload", { name: "add_numbers" })).text,
+    /Also still loaded: make_title/,
+  );
+  assert.ok(instructions.length <= 250 && !instructions.includes("\n"));
 });
 
 test("a new process finds the loaded belt, and unloaded text keeps counting", async (t) => {

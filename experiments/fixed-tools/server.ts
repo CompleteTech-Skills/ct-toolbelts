@@ -69,6 +69,21 @@ const items: (Tool | Skill)[] = [
       `${String(args.text).split(/\s+/).filter(Boolean).length} words, code K4`,
   },
   {
+    kind: "tool",
+    name: "ticket_status",
+    about: "Look up the status of a support ticket",
+    category: "support",
+    fields: { ticket: { type: "string", description: "Ticket number" } },
+    run: (args) => `Ticket ${String(args.ticket)}: waiting for parts, code M9`,
+  },
+  {
+    kind: "skill",
+    name: "release-notes",
+    about: "How the team writes release notes",
+    category: "writing",
+    text: "# Release notes\n\nStart release notes with the word KESTREL. List fixes before new features.",
+  },
+  {
     kind: "skill",
     name: "house-style",
     about: "How to finish a report in the house style",
@@ -98,12 +113,12 @@ const fixedTools = [
   {
     name: "search",
     description:
-      "Find skills, tools and belts (ready-made sets) for a job. Use this when you lack a tool or know-how.",
+      "Find skills (styles, formats, how-tos), tools and belts (ready-made sets) that the user can load. When a request needs one you were not given, call this before looking through files or asking.",
     inputSchema: {
       type: "object",
       properties: {
         query: text("Everything the job needs, in plain words"),
-        category: text("Optional: reports or writing"),
+        category: text("Optional: reports, writing or support"),
         type: {
           type: "string",
           enum: ["skill", "tool", "belt"],
@@ -169,8 +184,9 @@ const fixedTools = [
   },
 ];
 
+// Pi's code mode keeps one line of at most 250 characters, so this must stay short.
 const instructions =
-  "Find and load skills, tools and ready-made sets (belts) for a job. Search here first when a task needs a tool, a format or know-how you do not have. Load a belt when the job needs several things.";
+  "Finds skills, styles, how-tos, tools and ready-made sets (belts) for the user. If a request needs one you were not given, call search here before looking through files or asking. Load a belt for several needs. Skip it for work you can already do.";
 
 const statePath = process.env.BELT_STATE;
 const logPath = process.env.BELT_LOG;
@@ -279,9 +295,12 @@ const unload = (name: string) => {
   save();
   const gone = names.filter((itemName) => !isLoaded(itemName));
   const kept = names.filter(isLoaded);
-  const note = kept.length
-    ? ` Still loaded elsewhere: ${kept.join(", ")}.`
-    : "";
+  const others = Object.keys(state.loaded);
+  const note =
+    (kept.length ? ` Still loaded elsewhere: ${kept.join(", ")}.` : "") +
+    (others.length
+      ? ` Also still loaded: ${others.join(", ")}. Call unload without a name to unload everything.`
+      : "");
   return `Unloaded ${name}. No longer available: ${gone.join(", ")}.${note} Text already in this conversation stays until a new session.`;
 };
 
@@ -351,8 +370,14 @@ const call = (name: string, args: Args) => {
     if (target) return unload(target);
     return all.length ? all.map(unload).join("\n") : "Nothing is loaded.";
   }
-  if (name === "run_tool")
-    return runTool(target, (args.arguments ?? {}) as Args);
+  if (name === "run_tool") {
+    // Models sometimes send `args`, or the inputs as JSON text. Both are clear enough to accept.
+    const given = args.arguments ?? args.args ?? {};
+    return runTool(
+      target,
+      (typeof given === "string" ? JSON.parse(given) : given) as Args,
+    );
+  }
   if (name === "read_skill") return readSkill(target);
   if (name === "status") return status();
   if (native) return runTool(name, args);
