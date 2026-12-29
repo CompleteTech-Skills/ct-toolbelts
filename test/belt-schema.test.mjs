@@ -1,8 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { createRequire } from "node:module";
-import { isDeepStrictEqual } from "node:util";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
 
 const schema = JSON.parse(
   await readFile(
@@ -20,124 +20,21 @@ const exampleText = extractExample(docs);
 assert.ok(exampleText, "reference page contains a JSON example");
 const example = JSON.parse(exampleText);
 
-// Until #212 supplies the package manifest, keep the dependency-free checks
-// and run the same cases with externally installed Ajv when requested.
-const validators = new Map();
-if (process.env.BELT_SCHEMA_STRICT === "1") {
-  const require = createRequire(import.meta.url);
-  const Ajv2020 = require("ajv/dist/2020");
-  const ajv = new Ajv2020({ strict: true });
-  require("ajv-formats")(ajv);
-  validators.set(schema, ajv.compile(schema));
-  validators.set(
-    schema.$defs.portableBelt,
-    ajv.compile({ $ref: `${schema.$id}#/$defs/portableBelt` }),
-  );
-  test("strict validation rejects unknown keywords on the skill path", () => {
-    const invalid = structuredClone(schema);
-    delete invalid.$id; // Do not register the same schema ID twice.
-    const path = invalid.$defs.skill.properties.path;
-    path.patttern = path.pattern;
-    delete path.pattern;
-    assert.throws(() => ajv.compile(invalid), /unknown keyword: "patttern"/);
-  });
-}
+const ajv = new Ajv2020({ strict: true });
+addFormats(ajv);
+const validateLocal = ajv.compile(schema);
+const validatePortable = ajv.compile({
+  $ref: `${schema.$id}#/$defs/portableBelt`,
+});
 
-function matches(value, rule) {
-  const result = smokeCheck(value, rule);
-  if (validators.size) {
-    const validate = validators.get(rule);
-    assert.equal(validate(value), result, JSON.stringify(validate.errors));
-  }
-  return result;
-}
-
-function smokeCheck(value, rule, root = schema) {
-  if (rule.$ref) {
-    const target =
-      rule.$ref === "#"
-        ? root
-        : rule.$ref
-            .slice(2)
-            .split("/")
-            .reduce((v, key) => v[key], root);
-    return smokeCheck(value, target, root);
-  }
-  if (
-    rule.required &&
-    (value === null ||
-      typeof value !== "object" ||
-      Array.isArray(value) ||
-      rule.required.some((key) => !Object.hasOwn(value, key)))
-  )
-    return false;
-  if (rule.type === "object") {
-    if (value === null || typeof value !== "object" || Array.isArray(value))
-      return false;
-    if (
-      rule.additionalProperties === false &&
-      Object.keys(value).some(
-        (key) => !Object.hasOwn(rule.properties ?? {}, key),
-      )
-    )
-      return false;
-    if (
-      Object.entries(value).some(
-        ([key, child]) =>
-          rule.properties?.[key] &&
-          !smokeCheck(child, rule.properties[key], root),
-      )
-    )
-      return false;
-  }
-  if (rule.type === "array") {
-    if (!Array.isArray(value)) return false;
-    if (rule.minItems !== undefined && value.length < rule.minItems)
-      return false;
-    if (rule.maxItems !== undefined && value.length > rule.maxItems)
-      return false;
-    if (
-      rule.uniqueItems &&
-      value.some((entry, i) =>
-        value.slice(0, i).some((other) => isDeepStrictEqual(entry, other)),
-      )
-    )
-      return false;
-    if (
-      rule.items &&
-      !value.every((entry) => smokeCheck(entry, rule.items, root))
-    )
-      return false;
-  }
-  if (rule.type === "string") {
-    if (typeof value !== "string") return false;
-    const length = Array.from(value).length;
-    if (rule.minLength !== undefined && length < rule.minLength) return false;
-    if (rule.maxLength !== undefined && length > rule.maxLength) return false;
-    if (rule.pattern && !new RegExp(rule.pattern).test(value)) return false;
-  }
-  if (rule.type === "integer" && !Number.isInteger(value)) return false;
-  if (rule.const !== undefined && value !== rule.const) return false;
-  if (rule.enum && !rule.enum.includes(value)) return false;
-  if (
-    rule.allOf &&
-    !rule.allOf.every((candidate) => smokeCheck(value, candidate, root))
-  )
-    return false;
-  if (
-    rule.oneOf &&
-    rule.oneOf.filter((candidate) => smokeCheck(value, candidate, root))
-      .length !== 1
-  )
-    return false;
-  if (
-    rule.anyOf &&
-    !rule.anyOf.some((candidate) => smokeCheck(value, candidate, root))
-  )
-    return false;
-  if (rule.not && smokeCheck(value, rule.not, root)) return false;
-  return true;
-}
+test("strict validation rejects unknown keywords on the skill path", () => {
+  const invalid = structuredClone(schema);
+  delete invalid.$id; // Do not register the same schema ID twice.
+  const path = invalid.$defs.skill.properties.path;
+  path.patttern = path.pattern;
+  delete path.pattern;
+  assert.throws(() => ajv.compile(invalid), /unknown keyword: "patttern"/);
+});
 
 const root = (belt) => belt;
 const skill = (belt) => belt.items[0];
@@ -145,10 +42,9 @@ const server = (belt) => belt.items[1];
 const remoteServer = (belt) => belt.items[2];
 const tool = (belt) => server(belt).tools[0];
 
-function checkBoth(belt, expected, message) {
-  for (const rule of [schema, schema.$defs.portableBelt]) {
-    assert.equal(matches(belt, rule), expected, message);
-  }
+function checkBoth(belt, expected, message = "belt") {
+  assert.equal(validateLocal(belt), expected, `local: ${message}`);
+  assert.equal(validatePortable(belt), expected, `portable: ${message}`);
 }
 
 function checkField(select, key, valid, invalid) {
@@ -176,36 +72,36 @@ test("schema is valid JSON and the documented mixed example conforms", () => {
 test("requires full skill commits and rejects floating package versions", () => {
   const shortCommit = structuredClone(example);
   shortCommit.items[0].commit = "0123456789abcdef";
-  assert.equal(matches(shortCommit, schema), false);
+  checkBoth(shortCommit, false);
 
   const floating = structuredClone(example);
   floating.items[1].package = "npm:@example-org/site-tools@latest";
-  assert.equal(matches(floating, schema), false);
+  checkBoth(floating, false);
 });
 
 test("rejects conflicting origins and unknown mode switches", () => {
   const conflict = structuredClone(example);
   conflict.items[1].url = "https://mcp.example.org/site-tools";
-  assert.equal(matches(conflict, schema), false);
+  checkBoth(conflict, false);
 
   const switchField = { ...structuredClone(example), decision_model: true };
-  assert.equal(matches(switchField, schema), false);
+  checkBoth(switchField, false);
   const codeMode = { ...structuredClone(example), code_mode: true };
-  assert.equal(matches(codeMode, schema), false);
+  checkBoth(codeMode, false);
 });
 
 test("enforces inclusive name, description and item count limits", () => {
   const maxName = structuredClone(example);
   maxName.name = "a".repeat(64);
-  assert.equal(matches(maxName, schema), true);
+  checkBoth(maxName, true);
   maxName.name += "a";
-  assert.equal(matches(maxName, schema), false);
+  checkBoth(maxName, false);
 
   const maxDescription = structuredClone(example);
   maxDescription.description = "d".repeat(500);
-  assert.equal(matches(maxDescription, schema), true);
+  checkBoth(maxDescription, true);
   maxDescription.description += "d";
-  assert.equal(matches(maxDescription, schema), false);
+  checkBoth(maxDescription, false);
 
   const maxItems = structuredClone(example);
   maxItems.items = Array.from({ length: 50 }, (_, index) => ({
@@ -227,7 +123,7 @@ test("enforces inclusive name, description and item count limits", () => {
 test("permits an origin-less server as saved local data", () => {
   const local = structuredClone(example);
   delete local.items[1].package;
-  assert.equal(matches(local, schema), true);
+  assert.equal(validateLocal(local), true);
 });
 
 test("extracts the reference example with LF and CRLF line endings", () => {
@@ -483,16 +379,15 @@ test("checks npm and OCI origins and strict SemVer", () => {
 });
 
 test("distinguishes portable belts from saved local belts", () => {
-  const portable = schema.$defs.portableBelt;
-  assert.equal(matches(example, portable), true);
+  assert.equal(validatePortable(example), true);
   const local = structuredClone(example);
   delete local.items[1].package;
-  assert.equal(matches(local, schema), true);
-  assert.equal(matches(local, portable), false);
+  assert.equal(validateLocal(local), true);
+  assert.equal(validatePortable(local), false);
   local.items[1].url = "https://mcp.example.org/tools";
-  assert.equal(matches(local, portable), true);
+  assert.equal(validatePortable(local), true);
   local.items[1].package = "npm:tools@1.2.3";
-  assert.equal(matches(local, portable), false);
+  assert.equal(validatePortable(local), false);
 });
 
 test("the actual README mixed belt validates after replacing placeholders", async () => {
@@ -553,8 +448,7 @@ test("the actual README mixed belt validates after replacing placeholders", asyn
   }
   const [belt, end] = parse(0, 0);
   assert.equal(end, lines.length);
-  assert.equal(matches(belt, schema), true);
-  assert.equal(matches(belt, schema.$defs.portableBelt), true);
+  checkBoth(belt, true);
 });
 
 test("validates HTTPS server URLs in local and portable belts", () => {

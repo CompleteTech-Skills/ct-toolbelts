@@ -103,10 +103,4 @@ These fragments show why the corresponding entries are rejected:
 
 ## Testing the schema
 
-`node --test test/belt-schema.test.mjs` runs the dependency-free checks. To run the same cases against both Draft 2020-12 entry points in strict mode, use an external `node_modules` containing Ajv 8 and `ajv-formats` 3 (tested with `ajv@8.20.0` and `ajv-formats@3.0.1`):
-
-```sh
-NODE_PATH=/path/to/node_modules BELT_SCHEMA_STRICT=1 node --test test/belt-schema.test.mjs
-```
-
-Strict mode fails if either package is missing or a schema keyword is unknown. Making this the default check requires the development dependencies in the shared package manifest from [#212](https://github.com/CompleteTech-Skills/ct-toolbelts/pull/212).
+`node --test test/belt-schema.test.mjs` validates both Draft 2020-12 entry points in strict mode. The tests require Ajv 8 and `ajv-formats` 3 (tested with `ajv@8.20.0` and `ajv-formats@3.0.1`) in `node_modules` at the repository root or an ancestor directory. A missing dependency or an unknown schema keyword fails the run.
