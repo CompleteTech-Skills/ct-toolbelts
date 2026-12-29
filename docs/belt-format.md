@@ -9,7 +9,7 @@ A belt is UTF-8 JSON (and therefore also valid YAML 1.2). The machine-readable s
 | Field | Required? | Meaning and limits |
 |---|---|---|
 | `format_version` | Yes | Integer `1`; file format version. |
-| `name` | Yes | 1–64 characters; starts with a letter or digit, then letters, digits, `.`, `_` or `-`. |
+| `name` | Yes | 1–64 ASCII characters; starts with a letter or digit, then letters, digits, `.`, `_` or `-`. |
 | `version` | Yes | Belt SemVer, up to 64 characters. |
 | `description` | No | 1–500 characters when present. |
 | `license` | No | 1–128 characters when present; use an SPDX identifier where possible. |
@@ -60,15 +60,30 @@ The example includes both item kinds, discovery sources, tasks, category, and li
 
 ## Item fields
 
-A skill requires `kind: "skill"`, `name`, `repo`, `path`, and `commit`. `repo` is an owner/repository pair, optionally prefixed by a host, such as `github.com/example-org/skills`. No segment may be `.` or `..`. `path` is the canonical folder path relative to the repository, up to 240 characters. Separate nonempty segments with a single `/`, with no leading or trailing slash. Each segment may contain only ASCII letters, digits, `.`, `_`, and `-` and cannot be `.` or `..`. `commit` must be a full 40-character SHA-1 or 64-character SHA-256 hexadecimal object id; branches, tags and abbreviated ids are not accepted. `found_on` is optional and can list distinct discovery sources: `skills.sh`, `skillsmp`, `skillsdirectory`, `lobehub`, and `agentskill.sh`.
+A skill requires `kind: "skill"`, `name`, `repo`, `path`, and `commit`. The skill name follows the belt name rule. `repo` is an owner/repository pair, optionally prefixed by a host, such as `github.com/example-org/skills`. No segment may be `.` or `..`. `path` is the canonical folder path relative to the repository, up to 240 characters. Separate nonempty segments with a single `/`, with no leading or trailing slash. Each segment may contain only ASCII letters, digits, `.`, `_`, and `-` and cannot be `.` or `..`.
 
-A tool server requires `kind: "tool"`, `server`, and `tools`. Each tool requires a `name` and a lowercase `sha256:` fingerprint with 64 hexadecimal digits. Fingerprints represent the canonical JSON definition (RFC 8785) of name, description, input schema, output schema and annotations. This detects a changed definition, but cannot detect changed behavior behind an unchanged remote definition.
+`commit` must be a full object ID in lowercase hexadecimal: 40 digits for SHA-1 or 64 for SHA-256. Branches, tags and abbreviated IDs are not accepted.
+
+`found_on` is optional and lists up to five distinct discovery source IDs. Each ID is 1–64 characters, starting with a lowercase ASCII letter or digit and continuing with lowercase ASCII letters, digits, `.` or `-`. Current examples are `skills.sh`, `skillsmp`, `skillsdirectory`, `lobehub` and `agentskill.sh`. New IDs such as `new-site.example` are valid too. These are informational labels, not addresses or instructions to search a site.
+
+A tool server requires `kind: "tool"`, `server` (following the belt name rule), and `tools` (1–50 entries). Each tool requires:
+
+- `name`: 1–128 ASCII letters, digits, `_`, `-` or `.`, including in the first position. For example, `_private` is a valid [MCP tool name](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
+- `fingerprint`: the literal prefix `sha256:` followed by exactly 64 lowercase hexadecimal digits. The fingerprint represents the canonical JSON definition (RFC 8785) of name, description, input schema, output schema and annotations. It detects a changed definition, but cannot detect changed behavior behind an unchanged remote definition.
 
 A server may have exactly one portable origin: `package` or `url`. A package has an exact SemVer version, such as `npm:@example-org/site-tools@1.4.2` or `oci:ghcr.io/example-org/site-tools@1.4.2`; ranges and floating tags are not allowed. A URL must use HTTPS, have an explicit DNS-style host or bracketed IPv6 address, and contain no userinfo credentials. IPv6 addresses use hexadecimal notation; embedded IPv4 notation is not supported. URL paths, queries and fragments use URI characters and percent-encoded bytes. In saved local data only, both origin fields may be omitted for a server that exists on that machine. The root schema validates saved local data. For portable belts, validate against the `#/$defs/portableBelt` schema instead; it rejects origin-less servers. Export warnings and public repository rejection are planned application behavior, outside this schema.
 
 Unknown fields are rejected. That includes fields attempting to enable code mode or a decision model: those are user settings and a belt cannot switch them on.
 
 Belts and documentation in this repository are licensed under CC BY 4.0; code is MIT licensed. The optional `license` field describes the belt, not the licenses of referenced skills or tools.
+
+## Duplicate entries
+
+The schema rejects identical entries in `items` and in each server's `tools`, even if the object keys appear in a different order. JSON Schema compares whole entries, not selected fields. The [parser (#62)](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/62) must also reject:
+
+- The same `repo` and `path` twice in a belt, even with different commits.
+- The same `server` name twice in a belt, even with different origins.
+- The same tool `name` twice on one server, even with different fingerprints. Different servers may use the same tool name.
 
 ## Invalid examples
 
@@ -80,7 +95,18 @@ These fragments show why the corresponding entries are rejected:
 | `"package": "npm:site-tools@latest"` | Floating package version; an exact version is required. |
 | `{"package":"npm:site-tools@1.2.3","url":"https://mcp.example.org"}` | Conflicting origins; exactly one origin may be present. |
 | `{"code_mode":true}` at belt level | Unknown field; a belt cannot switch on code mode or a decision model. |
-| name with 65 characters | Exceeds the 64-character name limit. |
+| belt, skill or server name with 65 characters | Exceeds the 64-character name limit. |
+| tool name with 129 characters | Exceeds the 128-character MCP tool name limit. |
 | description with 501 characters | Exceeds the 500-character description limit. |
 | 51 entries in `items` | Exceeds the 50-item limit. |
-| 50 entries in `items` | Valid boundary; the maximum is inclusive. |
+| 50 distinct entries in `items` | Valid boundary; the maximum is inclusive. |
+
+## Testing the schema
+
+`node --test test/belt-schema.test.mjs` runs the dependency-free checks. To run the same cases against both Draft 2020-12 entry points in strict mode, use an external `node_modules` containing Ajv 8 and `ajv-formats` 3 (tested with `ajv@8.20.0` and `ajv-formats@3.0.1`):
+
+```sh
+NODE_PATH=/path/to/node_modules BELT_SCHEMA_STRICT=1 node --test test/belt-schema.test.mjs
+```
+
+Strict mode fails if either package is missing or a schema keyword is unknown. Making this the default check requires the development dependencies in the shared package manifest from [#212](https://github.com/CompleteTech-Skills/ct-toolbelts/pull/212).
