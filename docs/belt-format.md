@@ -32,7 +32,7 @@ The example includes both item kinds, discovery sources, tasks, category, and li
     {
       "kind": "skill",
       "name": "site-review",
-      "repo": "example-org/skills",
+      "repo": "github.com/example-org/skills",
       "path": "skills/site-review",
       "commit": "0123456789abcdef0123456789abcdef01234567",
       "found_on": ["skills.sh", "skillsmp"]
@@ -60,13 +60,15 @@ The example includes both item kinds, discovery sources, tasks, category, and li
 
 ## Item fields
 
-A skill requires `kind: "skill"`, `name`, `repo`, `path`, and `commit`. `repo` is an owner/repository pair. `path` is relative to the repository, uses `/`, and cannot traverse to a parent. `commit` must be a full 40-character SHA-1 or 64-character SHA-256 hexadecimal object id; branches, tags and abbreviated ids are not accepted. `found_on` is optional and can list distinct discovery sources: `skills.sh`, `skillsmp`, `skillsdirectory`, `lobehub`, and `agentskill.sh`.
+A skill requires `kind: "skill"`, `name`, `repo`, `path`, and `commit`. `repo` is an owner/repository pair, optionally prefixed by a host, such as `github.com/example-org/skills`. No segment may be `.` or `..`. `path` is relative to the repository, uses `/`, and cannot traverse to a parent. `commit` must be a full 40-character SHA-1 or 64-character SHA-256 hexadecimal object id; branches, tags and abbreviated ids are not accepted. `found_on` is optional and can list distinct discovery sources: `skills.sh`, `skillsmp`, `skillsdirectory`, `lobehub`, and `agentskill.sh`.
 
 A tool server requires `kind: "tool"`, `server`, and `tools`. Each tool requires a `name` and a lowercase `sha256:` fingerprint with 64 hexadecimal digits. Fingerprints represent the canonical JSON definition (RFC 8785) of name, description, input schema, output schema and annotations. This detects a changed definition, but cannot detect changed behavior behind an unchanged remote definition.
 
-A server may have exactly one portable origin: `package` or `url`. A package has an exact three-part version, such as `npm:@example-org/site-tools@1.4.2` (or `oci:site-tools@1.4.2`); ranges and floating tags are not allowed. A URL must use HTTPS. In saved local data only, both origin fields may be omitted for a server that exists on that machine. Export warns that the server is machine-local and the belt may not work elsewhere. The public belt repository rejects any belt with an origin-less server.
+A server may have exactly one portable origin: `package` or `url`. A package has an exact SemVer version, such as `npm:@example-org/site-tools@1.4.2` or `oci:ghcr.io/example-org/site-tools@1.4.2`; ranges and floating tags are not allowed. A URL must use HTTPS. In saved local data only, both origin fields may be omitted for a server that exists on that machine. The root schema validates saved local data. For portable belts, validate against the `#/$defs/portableBelt` schema instead; it rejects origin-less servers. Export warnings and public repository rejection are planned application behavior, outside this schema.
 
 Unknown fields are rejected. That includes fields attempting to enable code mode or a decision model: those are user settings and a belt cannot switch them on.
+
+Belts and documentation in this repository are licensed under CC BY 4.0; code is MIT licensed. The optional `license` field describes the belt, not the licenses of referenced skills or tools.
 
 ## Invalid examples
 
