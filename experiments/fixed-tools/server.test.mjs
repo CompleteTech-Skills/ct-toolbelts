@@ -82,29 +82,35 @@ test("the list never changes, and a belt works from load to unload", async (t) =
   assert.deepEqual(notices, []);
 });
 
-test("search returns a belt for several needs and single items for one", async (t) => {
+test("search always shows a belt that fits, and single items beside it", async (t) => {
   const { call } = await start(t);
+  const search = async (args) => (await call("search", args)).text;
   assert.match(
-    (await call("search", { query: "finish a report", needs: "several" })).text,
-    /^belt report-kit/,
+    await search({ query: "finish a report" }),
+    /^Belts.*\nbelt report-kit.*\nSingle items:/,
   );
   assert.match(
-    (await call("search", { query: "count words", needs: "one" })).text,
-    /^tool count_words/,
+    await search({ query: "house style" }),
+    /^Belts.*\nbelt report-kit/,
   );
   assert.match(
-    (await call("search", { query: "letters", needs: "several" })).text,
-    /^No belt fits/,
+    await search({ query: "count words" }),
+    /^Single items:\ntool count_words/,
   );
   assert.match(
-    (await call("search", { query: "report", needs: "one", type: "skill" }))
-      .text,
-    /^skill house-style/,
+    await search({ query: "report", type: "skill" }),
+    /skill house-style/,
   );
-  assert.match(
-    (await call("search", { query: "paint boats", needs: "one" })).text,
-    /^Nothing found/,
-  );
+  assert.match(await search({ query: "paint boats" }), /^Nothing found/);
+});
+
+test("unload without a name unloads everything", async (t) => {
+  const { call } = await start(t);
+  await call("load", { name: "report-kit" });
+  await call("load", { name: "count_words" });
+  assert.match((await call("unload")).text, /report-kit[^]*count_words/);
+  assert.match((await call("status")).text, /^Loaded: nothing/);
+  assert.equal((await call("unload")).text, "Nothing is loaded.");
 });
 
 test("wrong inputs name what is needed, and shared items stay loaded", async (t) => {

@@ -102,12 +102,7 @@ const fixedTools = [
     inputSchema: {
       type: "object",
       properties: {
-        query: text("What the job needs, in plain words"),
-        needs: {
-          type: "string",
-          enum: ["one", "several"],
-          description: "one: a single skill or tool. several: a belt",
-        },
+        query: text("Everything the job needs, in plain words"),
         category: text("Optional: reports or writing"),
         type: {
           type: "string",
@@ -115,7 +110,7 @@ const fixedTools = [
           description: "Optional",
         },
       },
-      required: ["query", "needs"],
+      required: ["query"],
     },
     annotations: { readOnlyHint: true },
   },
@@ -127,15 +122,17 @@ const fixedTools = [
       properties: { name: text("Name from search") },
       required: ["name"],
     },
+    annotations: { destructiveHint: false },
   },
   {
     name: "unload",
-    description: "Unload a belt, skill or tool when the job is done.",
+    description:
+      "Unload a belt, skill or tool when the job is done. Leave out the name to unload everything.",
     inputSchema: {
       type: "object",
-      properties: { name: text("Name that was loaded") },
-      required: ["name"],
+      properties: { name: text("Optional: name that was loaded") },
     },
+    annotations: { destructiveHint: false },
   },
   {
     name: "run_tool",
@@ -171,6 +168,9 @@ const fixedTools = [
     annotations: { readOnlyHint: true },
   },
 ];
+
+const instructions =
+  "Find and load skills, tools and ready-made sets (belts) for a job. Search here first when a task needs a tool, a format or know-how you do not have. Load a belt when the job needs several things.";
 
 const statePath = process.env.BELT_STATE;
 const logPath = process.env.BELT_LOG;
@@ -243,12 +243,18 @@ const search = (args: Args) => {
   const foundBelts = pool.filter((entry) => entry.kind === "belt");
   const singles = pool.filter((entry) => entry.kind !== "belt");
   if (!pool.length) return "Nothing found. Try other words.";
-  if (args.needs === "several") {
-    return foundBelts.length
-      ? foundBelts.map(line).join("\n")
-      : `No belt fits. Single items:\n${singles.map(line).join("\n")}`;
-  }
-  return (singles.length ? singles : foundBelts).map(line).join("\n");
+  // A belt is always shown when it, or an item in it, matches. The agent never has to ask for one.
+  const fits = belts.filter(
+    (belt) =>
+      foundBelts.includes(belt) ||
+      singles.some((entry) => belt.items.includes(entry.name)),
+  );
+  return [
+    ...(fits.length
+      ? ["Belts, each loads as one set:", ...fits.map(line)]
+      : []),
+    ...(singles.length ? ["Single items:", ...singles.map(line)] : []),
+  ].join("\n");
 };
 
 const load = (name: string) => {
@@ -340,7 +346,11 @@ const call = (name: string, args: Args) => {
   const target = String(args.name ?? "");
   if (name === "search") return search(args);
   if (name === "load") return load(target);
-  if (name === "unload") return unload(target);
+  if (name === "unload") {
+    const all = Object.keys(state.loaded);
+    if (target) return unload(target);
+    return all.length ? all.map(unload).join("\n") : "Nothing is loaded.";
+  }
   if (name === "run_tool")
     return runTool(target, (args.arguments ?? {}) as Args);
   if (name === "read_skill") return readSkill(target);
@@ -365,6 +375,7 @@ const handle = (request: {
         protocolVersion: versions.includes(asked) ? asked : versions[0],
         capabilities: { tools: { listChanged: native } },
         serverInfo: { name: "ct-toolbelts", version: "0.0.0-experiment" },
+        instructions,
       },
     });
   } else if (method === "ping") {
