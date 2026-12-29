@@ -54,6 +54,17 @@ test("uses only the context actually supplied for each item", () => {
   );
 });
 
+test("estimates repeated tool lookups once per tool ID, not once per call or distinct text", () => {
+  const context = "search by name";
+  const estimate = estimateItemsSize([
+    { id: "books.search", context },
+    { id: "films.search", context },
+    { id: "books.search", context },
+  ]);
+
+  assert.equal(estimate, 2 * estimateItemSize(context));
+});
+
 test("a repeated item expansion replaces its earlier context instead of double counting", () => {
   const expanded = estimateItemsSize([
     { id: "skill", context: "name and description" },
