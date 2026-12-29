@@ -1,0 +1,85 @@
+# Belt file format
+
+A belt is UTF-8 JSON (and therefore also valid YAML 1.2). The machine-readable schema is [`packages/core/src/belt.schema.json`](../packages/core/src/belt.schema.json), Draft 2020-12. YAML parsing is a separate concern; this schema does not parse YAML. Fingerprints are supplied values here; computing them from canonical tool definitions is also separate.
+
+## Versions and fields
+
+`format_version` is required and currently `1`. It tells a reader how to interpret the file. `version` is required SemVer for the belt itself and changes when the belt's contents or intent change. They are independent.
+
+| Field | Required? | Meaning and limits |
+|---|---|---|
+| `format_version` | Yes | Integer `1`; file format version. |
+| `name` | Yes | 1–64 characters; starts with a letter or digit, then letters, digits, `.`, `_` or `-`. |
+| `version` | Yes | Belt SemVer, up to 64 characters. |
+| `description` | No | 1–500 characters when present. |
+| `license` | No | 1–128 characters when present; use an SPDX identifier where possible. |
+| `tasks` | No | Up to 20 distinct task labels, each 1–120 characters. |
+| `category` | No | One category label, 1–64 characters. |
+| `items` | Yes | 1–50 skill or tool-server entries. |
+
+The example includes both item kinds, discovery sources, tasks, category, and license:
+
+```json
+{
+  "format_version": 1,
+  "name": "launch-website",
+  "version": "1.0.0",
+  "description": "Build and verify a small marketing site.",
+  "license": "CC-BY-4.0",
+  "tasks": ["website development", "quality checks"],
+  "category": "web-development",
+  "items": [
+    {
+      "kind": "skill",
+      "name": "site-review",
+      "repo": "example-org/skills",
+      "path": "skills/site-review",
+      "commit": "0123456789abcdef0123456789abcdef01234567",
+      "found_on": ["skills.sh", "skillsmp"]
+    },
+    {
+      "kind": "tool",
+      "server": "site-tools",
+      "package": "npm:@example-org/site-tools@1.4.2",
+      "tools": [
+        { "name": "create_page", "fingerprint": "sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa" },
+        { "name": "check_page", "fingerprint": "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" }
+      ]
+    },
+    {
+      "kind": "tool",
+      "server": "team-preview",
+      "url": "https://mcp.example.org/team-preview",
+      "tools": [
+        { "name": "preview_site", "fingerprint": "sha256:cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc" }
+      ]
+    }
+  ]
+}
+```
+
+## Item fields
+
+A skill requires `kind: "skill"`, `name`, `repo`, `path`, and `commit`. `repo` is an owner/repository pair. `path` is relative to the repository, uses `/`, and cannot traverse to a parent. `commit` must be a full 40-character SHA-1 or 64-character SHA-256 hexadecimal object id; branches, tags and abbreviated ids are not accepted. `found_on` is optional and can list distinct discovery sources: `skills.sh`, `skillsmp`, `skillsdirectory`, `lobehub`, and `agentskill.sh`.
+
+A tool server requires `kind: "tool"`, `server`, and `tools`. Each tool requires a `name` and a lowercase `sha256:` fingerprint with 64 hexadecimal digits. Fingerprints represent the canonical JSON definition (RFC 8785) of name, description, input schema, output schema and annotations. This detects a changed definition, but cannot detect changed behavior behind an unchanged remote definition.
+
+A server may have exactly one portable origin: `package` or `url`. A package has an exact three-part version, such as `npm:@example-org/site-tools@1.4.2` (or `oci:site-tools@1.4.2`); ranges and floating tags are not allowed. A URL must use HTTPS. In saved local data only, both origin fields may be omitted for a server that exists on that machine. Export warns that the server is machine-local and the belt may not work elsewhere. The public belt repository rejects any belt with an origin-less server.
+
+Unknown fields are rejected. That includes fields attempting to enable code mode or a decision model: those are user settings and a belt cannot switch them on.
+
+## Invalid examples
+
+These fragments show why the corresponding entries are rejected:
+
+| Invalid value | Reason |
+|---|---|
+| `"commit": "0123456789abcdef"` | Abbreviated commit; a full 40- or 64-character id is required. |
+| `"package": "npm:site-tools@latest"` | Floating package version; an exact version is required. |
+| `{"package":"npm:site-tools@1.2.3","url":"https://mcp.example.org"}` | Conflicting origins; exactly one origin may be present. |
+| `{"code_mode":true}` at belt level | Unknown field; a belt cannot switch on code mode or a decision model. |
+| name with 65 characters | Exceeds the 64-character name limit. |
+| description with 501 characters | Exceeds the 500-character description limit. |
+| 51 entries in `items` | Exceeds the 50-item limit. |
+| 50 entries in `items` | Valid boundary; the maximum is inclusive. |
+

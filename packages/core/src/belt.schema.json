@@ -1,0 +1,61 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://complete.tech/toolbelts/belt.schema.json",
+  "title": "Tool Belt file",
+  "description": "Portable description of a named set of skills and tools.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["format_version", "name", "version", "items"],
+  "properties": {
+    "format_version": { "const": 1, "description": "Belt file format version, independent of the belt's own version." },
+    "name": { "$ref": "#/$defs/name" },
+    "version": { "type": "string", "pattern": "^(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)\\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\\+[0-9A-Za-z.-]+)?$", "maxLength": 64, "description": "SemVer version of this belt." },
+    "description": { "type": "string", "minLength": 1, "maxLength": 500 },
+    "license": { "type": "string", "minLength": 1, "maxLength": 128, "description": "License for this belt, preferably an SPDX identifier." },
+    "tasks": { "type": "array", "items": { "type": "string", "minLength": 1, "maxLength": 120 }, "uniqueItems": true, "maxItems": 20 },
+    "category": { "type": "string", "minLength": 1, "maxLength": 64 },
+    "items": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "oneOf": [{ "$ref": "#/$defs/skill" }, { "$ref": "#/$defs/toolServer" }] } }
+  },
+  "$defs": {
+    "name": { "type": "string", "minLength": 1, "maxLength": 64, "pattern": "^[a-zA-Z0-9][a-zA-Z0-9._-]*$" },
+    "skill": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "name", "repo", "path", "commit"],
+      "properties": {
+        "kind": { "const": "skill" },
+        "name": { "$ref": "#/$defs/name" },
+        "repo": { "type": "string", "pattern": "^[A-Za-z0-9.-]+/[A-Za-z0-9._-]+$", "maxLength": 200 },
+        "path": { "type": "string", "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$))[A-Za-z0-9._/-]+$", "maxLength": 240 },
+        "commit": { "type": "string", "pattern": "^(?:[a-fA-F0-9]{40}|[a-fA-F0-9]{64})$" },
+        "found_on": { "type": "array", "uniqueItems": true, "items": { "enum": ["skills.sh", "skillsmp", "skillsdirectory", "lobehub", "agentskill.sh"] }, "maxItems": 5 }
+      }
+    },
+    "toolServer": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["kind", "server", "tools"],
+      "properties": {
+        "kind": { "const": "tool" },
+        "server": { "$ref": "#/$defs/name" },
+        "package": { "type": "string", "pattern": "^(?:npm|oci):(?:@[a-z0-9._-]+/)?[a-z0-9._-]+@[0-9]+\\.[0-9]+\\.[0-9]+(?:-[0-9A-Za-z.-]+)?$", "maxLength": 256 },
+        "url": { "type": "string", "format": "uri", "pattern": "^https://[^\\s]+$", "maxLength": 2048 },
+        "tools": { "type": "array", "minItems": 1, "maxItems": 50, "items": { "$ref": "#/$defs/tool" } }
+      },
+      "oneOf": [
+        { "required": ["package"], "not": { "required": ["url"] } },
+        { "required": ["url"], "not": { "required": ["package"] } },
+        { "not": { "anyOf": [{ "required": ["package"] }, { "required": ["url"] }] } }
+      ]
+    },
+    "tool": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "fingerprint"],
+      "properties": {
+        "name": { "$ref": "#/$defs/name" },
+        "fingerprint": { "type": "string", "pattern": "^sha256:[a-fA-F0-9]{64}$" }
+      }
+    }
+  }
+}
