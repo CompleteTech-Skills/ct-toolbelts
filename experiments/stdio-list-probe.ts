@@ -26,7 +26,6 @@ const skillText = '# Dummy skill\n\nThis synthetic resource represents a skill a
 let dummyToolPresent = false;
 let dummySkillPresent = false;
 let initialized = false;
-let shuttingDown = false;
 
 const input = createInterface({ input: process.stdin, crlfDelay: Infinity });
 
@@ -88,7 +87,6 @@ function handle(message: RpcMessage): void {
     return;
   }
   if (method === 'exit') {
-    shuttingDown = true;
     input.close();
     return;
   }
@@ -140,7 +138,6 @@ function handle(message: RpcMessage): void {
       if (changedNotification !== undefined) notify(changedNotification);
     }
   } else if (method === 'shutdown') {
-    shuttingDown = true;
     response(message.id, {});
   } else {
     failure(message.id, -32601, 'Method not found');
@@ -153,8 +150,4 @@ input.on('line', (line) => {
   } catch {
     failure(null, -32700, 'Parse error');
   }
-});
-
-input.on('close', () => {
-  if (!shuttingDown) process.exitCode = 1;
 });

@@ -1,16 +1,22 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFile, spawn } from 'node:child_process';
 import { once } from 'node:events';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { createInterface } from 'node:readline';
 import test from 'node:test';
+import { promisify } from 'node:util';
 
 const serverPath = 'experiments/stdio-list-probe.ts';
 
-function startProbe() {
+function startProbe(t) {
   const child = spawn(process.execPath, ['--experimental-strip-types', serverPath], {
     stdio: ['pipe', 'pipe', 'pipe'],
   });
   const lines = createInterface({ input: child.stdout });
+  const closed = once(child, 'close');
+  t.after(() => cleanup({ child, lines, closed }));
   const messages = [];
   const waiters = [];
   let stderr = '';
@@ -63,7 +69,18 @@ function startProbe() {
     return messages.some((message) => message.method === method);
   }
 
-  return { child, changed, get stderr() { return stderr; }, notification, pending, request, take };
+  return { child, changed, closed, get stderr() { return stderr; }, notification, pending, request, take };
+}
+
+async function cleanup({ child, lines, closed }) {
+  child.stdin.end();
+  lines.close();
+  const timer = setTimeout(() => child.kill('SIGKILL'), 500);
+  try {
+    await closed;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function initialize(client) {
@@ -84,13 +101,13 @@ async function close(client) {
   await client.request('shutdown');
   await client.notification('exit');
   client.child.stdin.end();
-  const [code] = await once(client.child, 'close');
+  const [code] = await client.closed;
   assert.equal(code, 0);
   return client.stderr;
 }
 
-test('refresh sequence reports independent tool and skill list changes', async () => {
-  const client = startProbe();
+test('refresh sequence reports independent tool and skill list changes', async (t) => {
+  const client = startProbe(t);
   await initialize(client);
 
   let result = await client.request('tools/list');
@@ -149,8 +166,8 @@ test('refresh sequence reports independent tool and skill list changes', async (
   assert.match(stderr, /\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d/);
 });
 
-test('no-refresh sequence leaves the changed list unrequested until shutdown', async () => {
-  const client = startProbe();
+test('no-refresh sequence leaves the changed list unrequested until shutdown', async (t) => {
+  const client = startProbe(t);
   await initialize(client);
   await callTool(client, 'add_dummy_tool');
   await client.changed('notifications/tools/list_changed');
@@ -162,4 +179,45 @@ test('no-refresh sequence leaves the changed list unrequested until shutdown', a
   assert.ok(addIndex >= 0 && shutdownIndex > addIndex);
   assert.equal(entries.slice(addIndex + 1, shutdownIndex).some((entry) => /method=tools\/list(?:\s|$)/.test(entry)), false);
   assert.match(stderr, /notifications\/tools\/list_changed/);
+});
+
+test('stdin EOF ends an initialized MCP session successfully', async (t) => {
+  const client = startProbe(t);
+  await initialize(client);
+  assert.equal((await client.request('tools/list')).tools.length, 4);
+  client.child.stdin.end();
+  const [code, signal] = await client.closed;
+  assert.equal(code, 0);
+  assert.equal(signal, null);
+});
+
+test('failed assertions clean up the probe and let the test runner exit', async (t) => {
+  const dir = await mkdtemp(join(tmpdir(), 'stdio-probe-test-'));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const source = await readFile('test/stdio-list-probe.test.mjs', 'utf8');
+  const altered = source.replace("assert.equal(result.serverInfo.name, 'stdio-list-probe');", "assert.equal(result.serverInfo.name, 'wrong-name');");
+  assert.notEqual(altered, source);
+  const fixture = join(dir, 'failure.test.mjs');
+  await writeFile(fixture, altered);
+  const env = { ...process.env };
+  delete env.NODE_TEST_CONTEXT;
+  await assert.rejects(
+    promisify(execFile)(process.execPath, ['--experimental-strip-types', '--test', '--test-concurrency=1', '--test-name-pattern=refresh sequence', fixture], { timeout: 4000, env }),
+    (error) => {
+      assert.equal(error.code, 1);
+      assert.equal(error.killed, false);
+      assert.match(error.stdout, /wrong-name/);
+      return true;
+    },
+  );
+});
+
+test('cleanup forcibly terminates a child that ignores EOF', async () => {
+  const child = spawn(process.execPath, ['-e', 'process.stdin.resume(); setInterval(() => {}, 1000)'], { stdio: ['pipe', 'pipe', 'pipe'] });
+  const lines = createInterface({ input: child.stdout });
+  const closed = once(child, 'close');
+  await cleanup({ child, lines, closed });
+  const [code, signal] = await closed;
+  assert.equal(code, null);
+  assert.equal(signal, 'SIGKILL');
 });
