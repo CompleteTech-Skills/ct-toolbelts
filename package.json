@@ -1,0 +1,19 @@
+{
+  "name": "ct-toolbelts",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "format:check": "prettier --check package.json tsconfig.json .github/workflows/checks.yml \"packages/**/*.ts\" \"test/**/*.mjs\"",
+    "typecheck": "tsc --project tsconfig.json --noEmit",
+    "test": "node --experimental-strip-types --test test/foundation.test.mjs",
+    "check": "npm run format:check && npm run typecheck && npm test"
+  },
+  "devDependencies": {
+    "prettier": "3.10.3",
+    "typescript": "5.9.3"
+  }
+}
