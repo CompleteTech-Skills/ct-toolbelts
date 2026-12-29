@@ -134,13 +134,18 @@ async function cleanup({ child, lines, closed }) {
   }
 }
 
-async function initialize(client) {
-  const result = await client.request("initialize", {
-    protocolVersion: "2025-03-26",
+function beginInitialize(client, protocolVersion) {
+  return client.request("initialize", {
+    protocolVersion,
     capabilities: {},
     clientInfo: { name: "offline-probe-test", version: "1.0.0" },
   });
+}
+
+async function initialize(client) {
+  const result = await beginInitialize(client, "2025-06-18");
   assert.equal(result.serverInfo.name, "stdio-list-probe");
+  assert.equal(result.protocolVersion, "2025-06-18");
   await client.notification("notifications/initialized");
 }
 
@@ -159,6 +164,21 @@ async function close(client) {
   assert.equal(code, 0);
   return client.stderr;
 }
+
+for (const version of ["1999-01-01", "2026-07-28"]) {
+  test(`initialize offers a supported handshake instead of ${version}`, async (t) => {
+    const client = startProbe(t);
+    const result = await beginInitialize(client, version);
+    assert.equal(result.protocolVersion, "2025-11-25");
+  });
+}
+
+test("ping returns an empty result before notifications/initialized", async (t) => {
+  const client = startProbe(t);
+  const result = await beginInitialize(client, "2025-11-25");
+  assert.equal(result.protocolVersion, "2025-11-25");
+  assert.deepEqual(await client.request("ping"), {});
+});
 
 test("refresh sequence reports independent tool and skill list changes", async (t) => {
   const client = startProbe(t);
