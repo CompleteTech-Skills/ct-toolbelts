@@ -98,7 +98,31 @@ This format is a draft until the [belt file schema](https://github.com/CompleteT
 
 ### Where It Searches
 
-Your saved and imported belts come first, then the public belts in this repo. If none fits, the agent adds single items from five sites: [SkillsMP](https://skillsmp.com), [skills.sh](https://skills.sh), [Skills Directory](https://www.skillsdirectory.com), [LobeHub](https://lobehub.com/skills) and [agentskill.sh](https://agentskill.sh). Searches go straight from your machine to each site.
+Your saved and imported belts come first, then the public belts in this repo. If none fits, the agent adds single items from five sites: [SkillsMP](https://skillsmp.com), [skills.sh](https://skills.sh), [Skills Directory](https://www.skillsdirectory.com), [LobeHub](https://lobehub.com/skills) and [agentskill.sh](https://agentskill.sh). Searches go straight from your machine to each site. Nothing goes to a decision model unless you [turn one on](#optional-decision-model).
+
+### Find by What It Does
+
+A skill's name says little about its use. Tool Belts keeps an [index on your machine](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/177), so you or your agent can search by task, category, type or use case. It covers what you have already searched for, your own belts and the public ones.
+
+A larger [hosted catalog](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/176) is planned for after the first release.
+
+### Optional Decision Model
+
+A [decision model](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/178) is a small, cheap model that answers fixed questions instead of writing text. With one on, your agent gets a single pick instead of a list to read through.
+
+- It is off until you turn it on, and you use your own key. [Jev](https://docs.typesafe.ai/introduction/quickstart) from TypeSafe comes first, with room for others.
+- Jev is hosted, so it receives the job description and the short list of results. Tool Belts asks before sending anything and leaves out your private skills.
+- It only suggests. Approvals and security scans work the same way with or without it.
+
+### Code Mode
+
+In many setups, the full definition of every loaded tool sits in the agent's context. In [code mode](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/179), the agent looks up only the tools it needs and writes one short script that calls them.
+
+- It is off at first. Tool Belts suggests it when it would lower your load score to a better level.
+- Scripts run in a sandbox with no access to your network, files or keys. You approve each tool the first time a script uses it.
+- It covers tools only. Skills already load just a name and description.
+
+How many tokens this saves in each agent [has not been measured yet](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/198).
 
 ### Checks Before Anything Loads
 
@@ -164,14 +188,14 @@ flowchart TD
 
 ## Development
 
-The work is one [program](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1) with eleven epics, planned in four milestones:
+The work is one [program](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1) planned in four milestones. The [hosted catalog](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/176) comes after them.
 
 | Milestone | What it settles |
 |---|---|
 | [0. Prove the design](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/1) | The mid-session test and the open decisions |
 | [1. Core engine](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/2) | Belt files, search, loading, scoring, approvals and scans |
 | [2. Agents, picker and public belts](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/3) | The picker, four agent adapters and the public belt repo |
-| [3. First release](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/4) | Packaging, docs and [twelve release checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) in all four agents |
+| [3. First release](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/4) | Packaging, docs and [fifteen release checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) in all four agents |
 
 The planned build is one shared core with a thin adapter for each agent. The core runs on your machine and delivers belts through a local MCP server. It will be written in TypeScript and need Node.js 22.19 or later.
 
