@@ -232,15 +232,15 @@ Loading a belt mid-session works in Claude Code. The design holds, with these co
 1. **Deliver tools through the local server** and send `tools/list_changed`. No restart is needed.
 2. **Notify first, answer second.** Change the whole belt, then send one `tools/list_changed` for all of it, and one `resources/list_changed` if it has skills. Wait for the agent's new list request, then answer the load call. Set the wait limit clearly above 1 second, because a refresh can be held back for about that long. The only wait tested was a fixed 1 second.
 3. **Deliver skills through the MCP Skills extension** in interactive sessions, and name the new skills in the load reply. A `skill://` resource alone is not enough. The server must support MCP revision 2026-07-28 and the older handshake.
-4. **Expect a second question.** Claude Code asks about each MCP skill itself, on top of the approval in Toolbelts.
-5. **Count what was loaded, not the whole belt.** With tool search on, the load score should keep counting tool definitions the model has loaded and skills it has used, even after the belt is unloaded. Tools it never loaded can come off the score. With tool search off, keep counting every tool in the belt. The server is not told when the model loads a definition, only when it calls the tool, so counting called tools gives a lower limit. The picker should say what stays and offer a new session. This is advice for after an unload. The [recorded decision](../decisions.md#what-the-load-score-counts) counts every item Toolbelts loaded.
+4. **Expect a second question.** Claude Code asks about each MCP skill itself, on top of the approval in Tool Belts.
+5. **Count what was loaded, not the whole belt.** With tool search on, the load score should keep counting tool definitions the model has loaded and skills it has used, even after the belt is unloaded. Tools it never loaded can come off the score. With tool search off, keep counting every tool in the belt. The server is not told when the model loads a definition, only when it calls the tool, so counting called tools gives a lower limit. The picker should say what stays and offer a new session. This is advice for after an unload. The [recorded decision](../decisions.md#what-the-load-score-counts) counts every item Tool Belts loaded.
 6. **Refuse removed tools in the server.** Don't rely on the agent to stop an early call.
 
 ### Fallback
 
 Use this order when the Skills extension is missing or off:
 
-1. **A skill folder only Toolbelts writes to**, passed with `--add-dir` at launch. This works in headless mode and leaves the project alone. Wait about 3 seconds after writing before answering the load call. It needs control of the launch command.
+1. **A skill folder only Tool Belts writes to**, passed with `--add-dir` at launch. This works in headless mode and leaves the project alone. Wait about 3 seconds after writing before answering the load call. It needs control of the launch command.
 2. **The project's `.claude/skills` folder.** The folder must exist before the session starts for a skill to work in the same turn. It puts files in the user's project, so ask first and clean up after.
 3. **Return the skill's text.** The model can read a skill as a resource when it is given the address. The text reaches the model, but it is not a skill: it has no entry in the skill list and no `/` command.
 

@@ -14,7 +14,7 @@ Three of the five sources can be searched today with one plain web request and n
 | LobeHub | No. A client must be registered first | Not published | `isOfficial` in the vendor's package types, not seen in a response | None |
 | agentskill.sh | Yes, tested | No strict limit, says the vendor | None | [Response shape](../../test/fixtures/sources/agentskill-sh.json) |
 
-No search result gave a commit. Toolbelts must find the commit on GitHub for every source.
+No search result gave a commit. Tool Belts must find the commit on GitHub for every source.
 
 ### What differs from the spec
 
@@ -71,7 +71,7 @@ The human pages `/docs/api` and `/pricing` answered 403 to curl. No other way in
 
 **Documented API:** `GET https://skills.sh/api/v1/skills/search?q=pdf&limit=5`
 
-Without a token it answered 401, `authentication_required` (tested). It takes a token issued to a Vercel project, valid for about 12 hours, with 600 requests a minute per project ([documented](https://www.skills.sh/docs/api)). Toolbelts runs on users' machines, so this API does not fit.
+Without a token it answered 401, `authentication_required` (tested). It takes a token issued to a Vercel project, valid for about 12 hours, with 600 requests a minute per project ([documented](https://www.skills.sh/docs/api)). Tool Belts runs on users' machines, so this API does not fit.
 
 **Package:** [`skills`](https://www.npmjs.com/package/skills) 1.13.1, MIT, published by the site's owner. It offers two routes, and neither needs a sign-in (from the code):
 
@@ -227,6 +227,6 @@ These are suggestions for issue #71.
 | Source | Step |
 |---|---|
 | skills.sh | Allow the `skills` 1.13.1 package to run in a temporary folder with `DISABLE_TELEMETRY=1`. Call `searchSkills('pdf')` once and save the shape of the result. No account is needed. |
-| LobeHub | Decide whether Toolbelts may register a client on each user's machine. If so, run `register` with a neutral name and a random `--device-id`, then run the search command above and save the result. Keep the id and secret out of the repo. |
+| LobeHub | Decide whether Tool Belts may register a client on each user's machine. If so, run `register` with a neutral name and a random `--device-id`, then run the search command above and save the result. Keep the id and secret out of the repo. |
 | Skills Directory | Optional. Create a free account, make a key on its developer page, and save one response from `/api/v1/skills?q=pdf&securityGrade=all`. This shows what a free key adds over the registry endpoint. A paid key is not needed to show grades: a result can link to the skill's public page, which shows the grade free. Pro costs $9 a month and adds the grade as an API field. |
 | Issue #48 | Decide how to treat the closed `/api/` paths in `robots.txt` where the vendor's docs invite programs to use them. |

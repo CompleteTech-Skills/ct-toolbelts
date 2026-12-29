@@ -4,7 +4,7 @@ Research for [issue #182](https://github.com/CompleteTech-Skills/ct-toolbelts/is
 
 ## Recommendation
 
-**Run each script in QuickJS compiled to WebAssembly, inside its own short-lived Node.js process.** Use `quickjs-emscripten-core` 0.32.0 with `@jitl/quickjs-wasmfile-release-sync` 0.32.0. Do not run QuickJS inside the Toolbelts process.
+**Run each script in QuickJS compiled to WebAssembly, inside its own short-lived Node.js process.** Use `quickjs-emscripten-core` 0.32.0 with `@jitl/quickjs-wasmfile-release-sync` 0.32.0. Do not run QuickJS inside the Tool Belts process.
 
 - It held all 38 attempts on Linux x64 with Node.js 22.19.0, 22.23.5, 24.24.0 and 26.15.1.
 - QuickJS alone is not enough. One attempt hung the host process and another ran more than twice as long as allowed. Killing a separate process stopped both.
@@ -45,7 +45,7 @@ Tested here with [the scripts in this repo](../../experiments/script-sandbox/REA
 
 The table groups some of the 38 attempts and leaves out six that every sandbox passed. `node matrix.mjs` prints them all.
 
-**Forged messages.** A script that breaks out of QuickJS could send the Toolbelts process any line it likes. Eleven more attempts do this from a worker that gives the script all of Node.js. They send wrong types, an unknown message, a result five times over the limit, very deep nesting and a line that never ends. The host refused all 11 and killed the worker, with and without bubblewrap.
+**Forged messages.** A script that breaks out of QuickJS could send the Tool Belts process any line it likes. Eleven more attempts do this from a worker that gives the script all of Node.js. They send wrong types, an unknown message, a result five times over the limit, very deep nesting and a line that never ends. The host refused all 11 and killed the worker, with and without bubblewrap.
 
 Five calls that would take 800 ms one after another took about 250 ms in the recommended design, start time included.
 
@@ -97,9 +97,9 @@ For [#195](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/195) and [
 1. **One process per script.** Start Node.js with an empty environment, `--permission`, read access to the sandbox's own files only, `--max-old-space-size` and `--wasm-max-mem-pages`. On Windows, pass `SystemRoot` too (not tested).
 2. **A new QuickJS instance inside it.** Set its memory, stack and time limits. Drop it afterwards and do not dispose it, because that would run more code in an engine that may be damaged.
 3. **Two functions cross into QuickJS for tools and printing, and one for the result.** They carry strings and numbers, never a host object. The tool call is a name and JSON text.
-4. **The Toolbelts process decides everything.** It keeps the keys, checks each name against the approved set, counts calls and output, and treats every message from the worker as hostile: it checks the type of each field and the size of the result, and refuses anything else. It passes the result on as text. Code inside the sandbox is never a wall.
+4. **The Tool Belts process decides everything.** It keeps the keys, checks each name against the approved set, counts calls and output, and treats every message from the worker as hostile: it checks the type of each field and the size of the result, and refuses anything else. It passes the result on as text. Code inside the sandbox is never a wall.
 5. **Tool errors become a fixed text.** Real errors can hold paths and keys.
-6. **The Toolbelts process kills the worker** one second after its time limit, on cancel, on too much output, or on a bad message.
+6. **The Tool Belts process kills the worker** one second after its time limit, on cancel, on too much output, or on a bad message.
 7. **On Linux, wrap the worker in bubblewrap inside a systemd user scope** when both work. Bubblewrap takes away the network and the home folder. The scope (`systemd-run --user --scope -p MemoryMax=...`) sets the kernel memory cap. The test code has no version that uses only one of them.
 
 ### Things to settle in #195

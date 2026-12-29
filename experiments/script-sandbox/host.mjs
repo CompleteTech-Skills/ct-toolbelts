@@ -1,4 +1,4 @@
-// Plays the part of the Toolbelts core for one script, then reports.
+// Plays the part of the Tool Belts core for one script, then reports.
 // run.mjs starts it as a child process with hard limits. Do not run it alone.
 import { createBridge, LimitError } from "./bridge.mjs";
 import { engines } from "./engines/index.mjs";

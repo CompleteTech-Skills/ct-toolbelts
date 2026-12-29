@@ -24,7 +24,7 @@ Result for [issue #43](https://github.com/CompleteTech-Skills/ct-toolbelts/issue
 
 Every cell is tested here unless it says "Not tried".
 
-For Toolbelts, this means **a belt can't rely on `list_changed` in Codex 0.180.0**. A [fixed set of belt tools](#fallback) worked with default settings and is the proposed route.
+For Tool Belts, this means **a belt can't rely on `list_changed` in Codex 0.180.0**. A [fixed set of belt tools](#fallback) worked with default settings and is the proposed route.
 
 ## When a Restart Is Needed
 
@@ -279,7 +279,7 @@ Codex asked for the tool list once in the whole session. The tool and the skill 
 
 Costs of this route:
 
-- **Approvals get blunt.** Codex asks about `belt_run`, not about the tool behind it. Codex also offers to remember the answer for the session or for good. From that wording, one "Always allow" would cover every belt tool. That was not tested. Toolbelts has to run its own approval check for each tool.
+- **Approvals get blunt.** Codex asks about `belt_run`, not about the tool behind it. Codex also offers to remember the answer for the session or for good. From that wording, one "Always allow" would cover every belt tool. That was not tested. Tool Belts has to run its own approval check for each tool.
 - **Headless use needs a plan.** `belt_run` can't honestly be marked read-only, so headless Codex refuses it unless the user allows it in advance. How best to do that was not tested.
 - **Skill text stays** in the conversation after unload, as it does for any skill that was read.
 

@@ -173,12 +173,12 @@ The model kept naming a removed skill in both modes. This happened more often in
 
 **Don't rely on MCP resources for skills either.** There are two routes that work:
 
-1. **Return the skill's text from a Toolbelts tool.** The load tool returns names and descriptions, and a second tool returns one `SKILL.md`. This works in the same turn, writes nothing to the project, and unloading means the server stops serving it. This route is inferred from two tested facts, that tool results and `read_resource` text reach the model. The probe has no such tool, so it still needs its own test.
+1. **Return the skill's text from a Tool Belts tool.** The load tool returns names and descriptions, and a second tool returns one `SKILL.md`. This works in the same turn, writes nothing to the project, and unloading means the server stops serving it. This route is inferred from two tested facts, that tool results and `read_resource` text reach the model. The probe has no such tool, so it still needs its own test.
 2. **Write files to a folder registered in `.agents/skills.json`.** The skill becomes a real one, from the next turn. This avoids copying it to `.agents/skills`, which Codex also reads. Whether Codex or another agent reads `.agents/skills.json` was not checked, and it adds a file to the project. [Pinned Belts](../decisions.md#pinned-belts) allows a copy only to a folder that a single agent reads.
 
 Route 1 fits the current decisions better.
 
-**Fallback for the app, or if a later version stops asking for the list:** keep a fixed set of Toolbelts tools that never changes, including one that runs a loaded tool by name and one that returns a skill's text. Nothing then depends on list changes. If the app fails its own test, use this there, or say that a new conversation is needed.
+**Fallback for the app, or if a later version stops asking for the list:** keep a fixed set of Tool Belts tools that never changes, including one that runs a loaded tool by name and one that returns a skill's text. Nothing then depends on list changes. If the app fails its own test, use this there, or say that a new conversation is needed.
 
 ## Still Open for #44
 
