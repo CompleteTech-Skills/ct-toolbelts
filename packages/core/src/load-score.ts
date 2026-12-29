@@ -12,7 +12,10 @@ export type LoadScoreInput = {
   items: readonly LoadItem[];
   /** Total context capacity, used when scoring at the start of a session. */
   totalContext?: number;
-  /** Free context before this load, used later in a session. */
+  /**
+   * Free space before this load takes precedence over totalContext.
+   * The score uses this space plus the tokens of resident items.
+   */
   freeContext?: number;
   multiplier?: number;
 };
@@ -100,25 +103,18 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
     }
   }
 
-  const capacityFraction =
-    input.totalContext !== undefined
-      ? decimalFraction(nonNegativeFinite("totalContext", input.totalContext))
-      : input.freeContext !== undefined
-        ? add(
-            decimalFraction(
-              nonNegativeFinite("freeContext", input.freeContext),
-            ),
-            residentTokens,
-          )
-        : null;
-  const contextCapacity =
-    input.totalContext !== undefined
-      ? input.totalContext
-      : input.freeContext !== undefined
-        ? input.freeContext + residentTokenCount
-        : null;
+  let contextCapacity: number | null = null;
+  let capacityFraction: Fraction | null = null;
+  if (input.freeContext !== undefined) {
+    const free = nonNegativeFinite("freeContext", input.freeContext);
+    contextCapacity = free + residentTokenCount;
+    capacityFraction = add(decimalFraction(free), residentTokens);
+  } else if (input.totalContext !== undefined) {
+    contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
+    capacityFraction = decimalFraction(contextCapacity);
+  }
   const tokensUsed = itemTokens;
-  if (contextCapacity === null || contextCapacity === 0) {
+  if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
     return {
       itemCount,
       tokensUsed,
@@ -135,7 +131,7 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
   const { display, tenths } = displayScore(
     itemCount,
     exactTokens,
-    capacityFraction!,
+    capacityFraction,
     multiplier,
   );
   const level: LoadScoreLevel =

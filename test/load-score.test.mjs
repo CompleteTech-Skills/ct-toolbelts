@@ -33,6 +33,24 @@ test("matches the five examples, including free space later in a session", () =>
   }
 });
 
+test("prefers free space over the total window later in a session", () => {
+  const items = loadedTools(20, 900);
+  const totalContext = 200_000;
+  const later = calculateLoadScore({
+    items,
+    totalContext,
+    freeContext: 60_000,
+  });
+  assert.equal(later.contextCapacity, 60_000);
+  assert.equal(later.rawScore, 85);
+  assert.equal(later.display, "85");
+  assert.equal(later.level, "strong-warning");
+
+  const full = calculateLoadScore({ items, totalContext, freeContext: 0 });
+  assert.equal(full.contextCapacity, 0);
+  assert.equal(full.display, "unknown");
+});
+
 test("counts only Toolbelts loaded skills and tools whose definitions are in context", () => {
   const result = calculateLoadScore({
     items: [
@@ -64,6 +82,7 @@ test("counts resident and new items and their tokens once", () => {
 
   const resident = calculateLoadScore({
     items: loadedTools(20, 900).map((item) => ({ ...item, resident: true })),
+    totalContext: 200_000,
     freeContext: 42_000,
   });
   assert.equal(resident.itemCount, 20);
