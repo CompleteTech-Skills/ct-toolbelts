@@ -11,6 +11,7 @@ The product spec left these points open, said two different things, or did not c
 | Which items count towards the load score | Only items Toolbelts loaded count. | [#57](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57) |
 | How the load score is rounded | One decimal, and the level follows the number shown. | [#58](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) |
 | Whether a permanent override survives a new version | An override lasts while the flagged content is the same. | [#59](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) |
+| Who runs the security scans | The user chooses, and can run several at once. | [#51](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/51) |
 | Where the code lives and which language the core uses | One repo, TypeScript, Node.js 22.19 or later. | [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
 | Skill Index | An index on the user's machine now, a hosted catalog later. | [#177](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/177) |
 | Decision Model | Optional and off until turned on, with Jev first. | [#178](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/178) |
@@ -86,13 +87,25 @@ Work: [Show the four levels and their messages](https://github.com/CompleteTech-
 
 ## Overrides and New Versions
 
-A malware finding is identified by four things: the skill's repo and path, the scan rule, the file, and a SHA-256 of the exact content that matched. Line numbers don't count. If all four are the same in a new version, the override still applies. If any one changes, it is a new finding and the skill pauses.
+A malware finding is identified by four things: the skill's repo and path, the scan rule and its scanner, the file, and a SHA-256 of the exact content that matched. Line numbers don't count. If all four are the same in a new version, the override still applies. If any one changes, it is a new finding and the skill pauses.
 
 For other flag types, the override covers that scan type on that skill and lasts across versions.
 
 **Why:** Moving or renaming a file pauses the skill again. That is one extra question in exchange for never hiding a new finding.
 
 Work: [Give each finding an identity that lasts across versions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/170), [Apply permanent overrides at the right width](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/115).
+
+## Security Scanners
+
+Toolbelts doesn't pick one scanner for everyone. It connects to several, and the user turns on any mix of them: Cisco Skill Scanner, NVIDIA SkillSpector, Snyk Agent Scan and Razin to start with. Users can add their own.
+
+A high or critical finding from any chosen scanner pauses the item. A scanner that crashes or is missing also pauses it. One scanner finding nothing never clears another scanner's finding, and a good score from a site never clears a local finding.
+
+Setup starts with Cisco Skill Scanner selected, because it raised the fewest false alarms in a small test and sends nothing out by default. Scanners that send data out, such as Snyk's, ask first. A user can turn every scanner off. Items are then marked "not scanned", and every new version asks first.
+
+**Why:** Toolbelts exists to let people combine the tools they want, and scanners are no different. No scanner catches everything, so the result says "no known patterns found", never "safe".
+
+Work: [Run the user's chosen scanners before install](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112), [Connect Cisco Skill Scanner](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/288), [Connect NVIDIA SkillSpector](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/289), [Connect Razin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/290), [Let users choose their scanners](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/291), [Connect Snyk Agent Scan](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/292), [Scan tool descriptions and flag token wasters](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/293), [Compare the scanners on the same skills](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/294).
 
 ## Repo and Language
 
