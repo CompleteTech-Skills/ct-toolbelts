@@ -1,0 +1,100 @@
+# Decisions
+
+The product spec left these points open or said two different things. Each answer below was settled on December 29, 2026. Where this page and the spec differ, this page wins until [the spec is updated](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/161).
+
+| Decision | Answer | Issue |
+|---|---|---|
+| How "One time plus updates" differs from "Never ask" | "Never ask" also covers new things. | [#53](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/53) |
+| What the strong warning does when nobody is there | The load waits, and the agent can load less. | [#54](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/54) |
+| How a belt locks and locates its MCP tools | Tools get an address and a fingerprint. | [#55](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55) |
+| How pinned belts avoid leaking between Codex and Antigravity | Pins are reloaded through the server. | [#56](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/56) |
+| Which items count towards the load score | Only items Toolbelts loaded count. | [#57](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57) |
+| How the load score is rounded | One decimal, and the level follows the number shown. | [#58](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) |
+| Whether a permanent override survives a new version | An override lasts while the flagged content is the same. | [#59](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) |
+| Where the code lives and which language the core uses | One repo, TypeScript, Node.js 22.19 or later. | [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
+
+## Approval Settings
+
+"One time plus updates" covers what the user approved, as it changes. "Never ask" also covers new things added to it, such as a new item in a belt or another skill from a trusted provider, including the download.
+
+A single skill can't gain new things, so for one skill the two settings would be the same. It shows two choices: "One time" and "One time plus updates". Belts, trusted providers, trusted sources and the user's own organizations show all three.
+
+**Why:** This keeps the behaviour in the spec's table and matches its text on a user's own organizations. The spec offers three choices for a single skill, so this is a small change to it. A failed security scan still pauses the item under every setting.
+
+Work: [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [Show the approval choices that apply, in plain words](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/169).
+
+## Strong Warning With Nobody There
+
+At 75 and up with nobody there, the load waits for a person. An unanswered request never becomes a yes. The agent is told the score and the items by size, so it isn't stuck: it can load fewer items, and a load that scores under 75 goes ahead without a click. A person can always go ahead at any score.
+
+**Why:** Waiting matches how belts already wait for approval. Letting the agent load less keeps the promise that the score never fully blocks work.
+
+Work: [Show the four levels and their messages](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99), [Give an agent working alone a way past the strong warning](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/167).
+
+## Tools in a Belt
+
+Each server in a belt gets either a package with an exact version or an HTTPS address. Each tool gets a fingerprint: SHA-256 over its name, description, input schema, output schema and annotations, written as canonical JSON (RFC 8785). A changed fingerprint counts as an updated version and follows the same approval settings as a skill.
+
+A saved belt may name a server that has no address, for a server that exists only on the user's machine. Export warns about it, and the public repo refuses it. When a recipient doesn't have the server, import shows where it comes from and asks before adding it.
+
+**Why:** A fingerprint shows that a tool's definition changed. It can't show that a remote server changed what the tool does behind the same definition, so the docs must say that.
+
+Work: [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61), [Create a fingerprint for each tool definition](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/162), [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88).
+
+## Pinned Belts
+
+A pin is a line in Toolbelts' own settings: which belt, which agent, and which project or every session. At the start of a session the local server loads it. Toolbelts never writes a pinned belt to `.agents/skills`.
+
+If the mid-session test shows that an agent can't take skills from the server, Toolbelts may copy the belt to a folder that only that agent reads. If the agent has no such folder, pinning is shown as not available there. A pin applies to the agent it was made in, and pinning in others is a separate choice.
+
+**Why:** The spec already sends session belts through the server because Codex and Antigravity share `.agents/skills`. This applies the same reason to pins.
+
+Work: [Pin a belt to a project or to every session](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/94), [Load pinned belts when a session starts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/165).
+
+## What the Load Score Counts
+
+The score counts the skills and tools that Toolbelts loaded: one for each skill and one for each tool. Items the user already had are shown on a separate line where the agent reports them, and they don't change the score.
+
+Every agent uses the same size estimate: characters divided by 4, rounded up for each item. That is a starting value to test, like the multiplier of 5.
+
+**Why:** Counting everything the agent can see would break the spec's five examples, differ between agents that report different things, and list items that Toolbelts can't unload.
+
+Work: [Build the score calculation with the five examples as tests](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96), [Measure how much context each item takes](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/97), [Show the tools and skills Toolbelts did not load](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/168).
+
+## Rounding the Load Score
+
+Scores are rounded half up to one decimal, and a trailing zero is dropped. The level is chosen from the number shown, so a screen never says "25" beside "Good". Percentages are not rounded before the calculation.
+
+The fourth example becomes 56.9 instead of 57. The other four stay the same.
+
+**Why:** If the level came from the unrounded value, a score of 24.96 would show as 25 with the wrong level.
+
+| Example | Available context | Score |
+|---|---|---|
+| 20 tools of 900 tokens | 1M, at the start | 14.5 |
+| 20 tools of 300 tokens | 200K, at the start | 17.5 |
+| 20 tools of 900 tokens | 200K, at the start | 32.5 |
+| 20 tools of 300 tokens | 32K, at the start | 56.9 |
+| 20 tools of 900 tokens | 60K free, later in a session | 85 |
+
+Work: [Show the four levels and their messages](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99).
+
+## Overrides and New Versions
+
+A malware finding is identified by four things: the skill's repo and path, the scan rule, the file, and a SHA-256 of the exact content that matched. Line numbers don't count. If all four are the same in a new version, the override still applies. If any one changes, it is a new finding and the skill pauses.
+
+For other flag types, the override covers that scan type on that skill and lasts across versions.
+
+**Why:** Moving or renaming a file pauses the skill again. That is one extra question in exchange for never hiding a new finding.
+
+Work: [Give each finding an identity that lasts across versions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/170), [Apply permanent overrides at the right width](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/115).
+
+## Repo and Language
+
+The code and the public belts live together in ct-toolbelts. The core, connectors, server, picker and all four adapters are written in TypeScript. The minimum runtime is Node.js 22.19.
+
+Folders: `belts/` for public belts, `packages/core`, `packages/connectors`, `packages/server`, `packages/picker`, `packages/adapters/<agent>`, and `docs/`.
+
+**Why:** Pi's extensions are TypeScript modules, and Pi 1.12.0 needs Node.js 22.19 or later (checked December 29, 2026). Node.js 22 reaches end of life on April 30, 2027, so the minimum should move to 24 before then. The Pi test can still reopen this if it finds a problem.
+
+Work: [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61), [Define the connector contract and an offline test kit](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/71), [Build the local MCP server and its small set of tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86), [Download a skill folder at its commit and keep it locally](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89), [Build the score calculation with the five examples as tests](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96), [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [Create the code layout, tests and automatic checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/141), [Confirm the MIT and CC BY 4.0 split in the repo](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/142).

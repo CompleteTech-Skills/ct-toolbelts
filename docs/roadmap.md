@@ -2,7 +2,7 @@
 
 This page lists every issue in the first release, in one place. The issues hold the detail and the live status. Counts and priorities are as planned on December 29, 2026.
 
-**Program:** [Program: Tool belts first release](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1). It holds 11 epics, 28 features and 118 tasks.
+**Program:** [Program: Tool belts first release](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1). It holds 11 epics, 30 features, 124 open tasks and 8 settled decisions.
 
 ## How to Read It
 
@@ -17,6 +17,8 @@ This page lists every issue in the first release, in one place. The issues hold 
 
 Priority sets the order of work. All twelve release checks must pass before the release, whatever their priority. Sizes are S, M or L and are first estimates.
 
+The answers to settled questions are in [Decisions](decisions.md).
+
 ## Start Here
 
 Nothing below is waiting on other work.
@@ -27,27 +29,32 @@ Nothing below is waiting on other work.
 | [Confirm how each of the five sources can be searched and what limits apply](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/47) | p0 | M |
 | [Check that each source's terms allow this use](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/48) | p0 | S |
 | [Decide who runs the security scans](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/51) | p0 | S |
-| [Decide how a belt locks and locates its MCP tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55) | p0 | S |
+| [Download a skill folder at its commit and keep it locally](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89) | p0 | M |
 | [Write the threat model](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/111) | p0 | M |
 | [Confirm panel support and context size reporting in each agent](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/49) | p1 | M |
 | [Decide what a belt search returns for someone with no saved belts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/50) | p1 | S |
-| [Decide how "One time plus updates" differs from "Never ask"](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/53) | p1 | S |
-| [Decide which items count towards the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57) | p1 | S |
-| [Decide whether a permanent override survives a new version](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) | p1 | S |
+| [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61) | p1 | M |
+| [Build the score calculation with the five examples as tests](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96) | p1 | S |
+| [Measure how much context each item takes](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/97) | p1 | M |
+| [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) | p1 | M |
 | [Publish a security policy and private reporting](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/136) | p1 | S |
+| [Create the code layout, tests and automatic checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/141) | p1 | M |
+| [Update the product spec with the eight decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/161) | p1 | S |
+| [Create a fingerprint for each tool definition](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/162) | p1 | S |
 | [Decide the product name](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/52) | p2 | S |
-| [Decide what the strong warning does when nobody is there](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/54) | p2 | S |
-| [Decide how pinned belts avoid leaking between Codex and Antigravity](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/56) | p2 | S |
-| [Decide how the load score is rounded](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) | p2 | S |
 | [Add issue forms for bugs, features and belt ideas](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/135) | p2 | S |
+| [Confirm the MIT and CC BY 4.0 split in the repo](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/142) | p2 | S |
+| [Set the repo description and topics](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/171) | p2 | S |
+| [Set the repo's basic settings](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/173) | p2 | S |
+| [Add a code of conduct and a support page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/174) | p2 | S |
 
 ## Milestones
 
 | Milestone | Tasks | p0 | p1 | p2 | p3 |
 |---|---|---|---|---|---|
-| 0. Prove the design | 20 | 11 | 5 | 4 | 0 |
-| 1. Core engine | 37 | 4 | 22 | 11 | 0 |
-| 2. Agents, picker and public belts | 38 | 0 | 20 | 17 | 1 |
+| 0. Prove the design | 16 | 9 | 3 | 3 | 1 |
+| 1. Core engine | 40 | 4 | 25 | 11 | 0 |
+| 2. Agents, picker and public belts | 45 | 0 | 21 | 22 | 2 |
 | 3. First release | 22 | 0 | 11 | 5 | 6 |
 | Later | 1 | 0 | 0 | 0 | 1 |
 
@@ -71,14 +78,15 @@ Nothing below is waiting on other work.
 | [Decide what a belt search returns for someone with no saved belts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/50) | [Close the open product decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/15) | 0 | p1 | S | Nothing |
 | [Decide who runs the security scans](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/51) | [Close the open product decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/15) | 0 | p0 | S | Nothing |
 | [Decide the product name](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/52) | [Close the open product decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/15) | 0 | p2 | S | Nothing |
-| [Decide how "One time plus updates" differs from "Never ask"](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/53) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p1 | S | Nothing |
-| [Decide what the strong warning does when nobody is there](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/54) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p2 | S | Nothing |
-| [Decide how a belt locks and locates its MCP tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p0 | S | Nothing |
-| [Decide how pinned belts avoid leaking between Codex and Antigravity](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/56) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p2 | S | Nothing |
-| [Decide which items count towards the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p1 | S | Nothing |
-| [Decide how the load score is rounded](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p2 | S | Nothing |
-| [Decide whether a permanent override survives a new version](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p1 | S | Nothing |
-| [Decide where the code lives and which language the core uses](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p0 | S | [#45](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/45) |
+| [Decide how "One time plus updates" differs from "Never ask"](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/53) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p1 | S | Settled |
+| [Decide what the strong warning does when nobody is there](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/54) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p2 | S | Settled |
+| [Decide how a belt locks and locates its MCP tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p0 | S | Settled |
+| [Decide how pinned belts avoid leaking between Codex and Antigravity](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/56) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p2 | S | Settled |
+| [Decide which items count towards the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p1 | S | Settled |
+| [Decide how the load score is rounded](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p2 | S | Settled |
+| [Decide whether a permanent override survives a new version](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p1 | S | Settled |
+| [Decide where the code lives and which language the core uses](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p0 | S | Settled |
+| [Update the product spec with the eight decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/161) | [Close the gaps found while triaging the spec](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) | 0 | p1 | S | Nothing |
 
 ### Belt file and personal library
 
@@ -86,7 +94,7 @@ Nothing below is waiting on other work.
 
 | Task | Feature | Milestone | Priority | Size | Waiting on |
 |---|---|---|---|---|---|
-| [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61) | [Define and validate the belt file format](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/17) | 1 | p1 | M | [#55](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55), [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
+| [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61) | [Define and validate the belt file format](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/17) | 1 | p1 | M | Nothing |
 | [Build the belt file parser and validator](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/62) | [Define and validate the belt file format](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/17) | 1 | p1 | M | [#61](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61) |
 | [Store saved and imported belts locally](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/63) | [Save and update belts from a working session](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/18) | 1 | p1 | S | [#62](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/62) |
 | [Count rounds and decide when to ask about saving](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/64) | [Save and update belts from a working session](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/18) | 2 | p2 | M | [#95](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/95), [#63](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/63) |
@@ -95,6 +103,9 @@ Nothing below is waiting on other work.
 | [Export a belt with nothing private in it](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/67) | [Export and import a belt as one file](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/19) | 2 | p1 | M | [#62](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/62), [#63](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/63) |
 | [Import a belt from a file or a link](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/68) | [Export and import a belt as one file](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/19) | 2 | p1 | M | [#62](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/62), [#63](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/63), [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) |
 | [Handle items the recipient cannot load](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/69) | [Export and import a belt as one file](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/19) | 2 | p2 | S | [#68](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/68) |
+| [Create a fingerprint for each tool definition](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/162) | [Lock the MCP tools in a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/159) | 1 | p1 | S | Nothing |
+| [Treat a changed tool as an updated version](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/163) | [Lock the MCP tools in a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/159) | 1 | p1 | M | [#162](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/162), [#88](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88), [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) |
+| [Offer to add a server the recipient does not have](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/164) | [Lock the MCP tools in a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/159) | 2 | p1 | M | [#61](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61), [#68](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/68), [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) |
 | [Private team libraries](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/70) | Epic | Later | p3 | L | Nothing |
 
 ### Search five skill sites
@@ -103,7 +114,7 @@ Nothing below is waiting on other work.
 
 | Task | Feature | Milestone | Priority | Size | Waiting on |
 |---|---|---|---|---|---|
-| [Define the connector contract and an offline test kit](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/71) | [Build the shared search layer](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/20) | 1 | p1 | M | [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60), [#47](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/47) |
+| [Define the connector contract and an offline test kit](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/71) | [Build the shared search layer](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/20) | 1 | p1 | M | [#47](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/47) |
 | [Search all sources at once and survive failures](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/72) | [Build the shared search layer](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/20) | 1 | p1 | M | [#71](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/71) |
 | [Load the source list from an updatable file](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/73) | [Build the shared search layer](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/20) | 1 | p2 | M | [#71](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/71) |
 | [Save results locally and respect daily limits](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/74) | [Build the shared search layer](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/20) | 1 | p2 | M | [#71](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/71) |
@@ -125,15 +136,17 @@ Nothing below is waiting on other work.
 
 | Task | Feature | Milestone | Priority | Size | Waiting on |
 |---|---|---|---|---|---|
-| [Build the local MCP server and its small set of tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86) | [Run a local server that delivers belts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) | 1 | p1 | L | [#46](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/46), [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
+| [Build the local MCP server and its small set of tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86) | [Run a local server that delivers belts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) | 1 | p1 | L | [#46](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/46) |
 | [Deliver skills through the server](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/87) | [Run a local server that delivers belts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) | 1 | p1 | L | [#86](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86), [#89](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89) |
-| [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88) | [Run a local server that delivers belts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) | 1 | p1 | L | [#86](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86), [#55](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55) |
-| [Download a skill folder at its commit and keep it locally](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89) | [Download skills at an exact version](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/24) | 1 | p0 | M | [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
+| [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88) | [Run a local server that delivers belts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) | 1 | p1 | L | [#86](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86) |
+| [Download a skill folder at its commit and keep it locally](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89) | [Download skills at an exact version](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/24) | 1 | p0 | M | Nothing |
 | [Check that a commit is on the original repo's default branch](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/90) | [Download skills at an exact version](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/24) | 1 | p0 | M | [#89](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89) |
-| [Load a whole belt in one step](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 1 | p1 | M | [#87](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/87), [#88](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88), [#90](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/90), [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112), [#96](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96) |
+| [Load a whole belt in one step](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 1 | p1 | M | [#87](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/87), [#88](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88), [#90](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/90), [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112), [#96](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96), [#163](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/163) |
 | [Unload a belt and name what stays behind](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/92) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 1 | p1 | M | [#91](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91) |
 | [Load or unload a single item, including one out of a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/93) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 1 | p1 | S | [#91](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91), [#92](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/92) |
-| [Pin a belt to a project or to every session](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/94) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 2 | p2 | M | [#91](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91), [#56](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/56) |
+| [Pin a belt to a project or to every session](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/94) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 2 | p2 | M | [#91](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91) |
+| [Load pinned belts when a session starts](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/165) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 2 | p2 | M | [#94](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/94), [#122](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/122) |
+| [Test that a pinned belt stays in one agent](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/166) | [Load, unload and pin](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/25) | 2 | p2 | S | [#165](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/165), [#124](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/124), [#125](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/125) |
 | [Record session events for the features that depend on them](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/95) | Epic | 1 | p1 | S | [#86](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86) |
 
 ### Load score and warnings
@@ -142,12 +155,14 @@ Nothing below is waiting on other work.
 
 | Task | Feature | Milestone | Priority | Size | Waiting on |
 |---|---|---|---|---|---|
-| [Build the score calculation with the five examples as tests](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96) | [Calculate the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/26) | 1 | p1 | S | [#57](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57), [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
-| [Measure how much context each item takes](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/97) | [Calculate the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/26) | 1 | p1 | M | [#57](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/57) |
+| [Build the score calculation with the five examples as tests](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96) | [Calculate the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/26) | 1 | p1 | S | Nothing |
+| [Measure how much context each item takes](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/97) | [Calculate the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/26) | 1 | p1 | M | Nothing |
 | [Work out available context at the start and mid-session](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/98) | [Calculate the load score](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/26) | 1 | p2 | M | [#49](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/49), [#96](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96), [#97](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/97) |
-| [Show the four levels and their messages](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99) | [Warn at the right level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/27) | 2 | p2 | S | [#98](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/98), [#118](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/118), [#54](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/54), [#58](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) |
+| [Show the four levels and their messages](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99) | [Warn at the right level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/27) | 2 | p2 | S | [#98](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/98), [#118](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/118) |
 | [List loaded items by size with an unload button beside each](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/100) | [Warn at the right level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/27) | 2 | p2 | M | [#99](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99), [#93](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/93) |
 | [Let users change the levels and the multiplier](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/101) | [Warn at the right level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/27) | 2 | p3 | S | [#99](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99) |
+| [Give an agent working alone a way past the strong warning](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/167) | [Warn at the right level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/27) | 2 | p2 | S | [#99](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99), [#105](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/105) |
+| [Show the tools and skills Toolbelts did not load](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/168) | [Warn at the right level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/27) | 2 | p3 | S | [#99](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99), [#122](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/122) |
 | [Test whether the multiplier of 5 predicts worse results](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/102) | Epic | 3 | p3 | M | [#99](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/99) |
 
 ### Approvals and trust
@@ -156,10 +171,11 @@ Nothing below is waiting on other work.
 
 | Task | Feature | Milestone | Priority | Size | Waiting on |
 |---|---|---|---|---|---|
-| [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) | [Ask for approval the first time](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/28) | 1 | p1 | M | [#53](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/53), [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
+| [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) | [Ask for approval the first time](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/28) | 1 | p1 | M | Nothing |
 | [Show one approval screen for a whole belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/104) | [Ask for approval the first time](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/28) | 2 | p1 | M | [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [#107](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/107), [#118](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/118) |
 | [Wait when nobody is there to approve](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/105) | [Ask for approval the first time](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/28) | 2 | p2 | S | [#104](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/104) |
 | [Show a soft warning when an approved item changed](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/106) | [Ask for approval the first time](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/28) | 2 | p1 | S | [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) |
+| [Show the approval choices that apply, in plain words](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/169) | [Ask for approval the first time](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/28) | 2 | p2 | S | [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [#118](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/118) |
 | [Work out who really published a skill](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/107) | [Trust a skill, a provider or a source](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/29) | 1 | p1 | M | [#90](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/90) |
 | [Apply the three trust levels and their warnings](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/108) | [Trust a skill, a provider or a source](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/29) | 2 | p1 | M | [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [#107](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/107), [#118](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/118) |
 | [Let users mark GitHub organizations as their own](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/109) | [Trust a skill, a provider or a source](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/29) | 1 | p2 | S | [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103) |
@@ -173,9 +189,10 @@ Nothing below is waiting on other work.
 |---|---|---|---|---|---|
 | [Write the threat model](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/111) | [Scan every item before it loads](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/30) | 1 | p0 | M | Nothing |
 | [Run a local scan before install](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112) | [Scan every item before it loads](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/30) | 1 | p0 | L | [#51](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/51), [#89](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89) |
+| [Give each finding an identity that lasts across versions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/170) | [Scan every item before it loads](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/30) | 1 | p1 | S | [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112) |
 | [Show the scores the sites publish](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/113) | [Scan every item before it loads](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/30) | 2 | p2 | S | [#79](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/79), [#81](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/81), [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112) |
 | [Pause a flagged item and offer three choices](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/114) | [Pause flagged items and let the user decide](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/31) | 2 | p1 | M | [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112), [#118](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/118) |
-| [Apply permanent overrides at the right width](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/115) | [Pause flagged items and let the user decide](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/31) | 1 | p1 | M | [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112), [#59](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) |
+| [Apply permanent overrides at the right width](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/115) | [Pause flagged items and let the user decide](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/31) | 1 | p1 | M | [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112), [#170](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/170) |
 | [List and remove overrides in settings](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/116) | [Pause flagged items and let the user decide](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/31) | 2 | p2 | S | [#115](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/115), [#118](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/118) |
 | [Keep a local security log](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/117) | Epic | 1 | p2 | S | [#103](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [#112](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/112) |
 
@@ -229,8 +246,12 @@ Nothing below is waiting on other work.
 
 | Task | Feature | Milestone | Priority | Size | Waiting on |
 |---|---|---|---|---|---|
-| [Create the code layout, tests and automatic checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/141) | [Set up the project](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/38) | 1 | p1 | M | [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
-| [Confirm the MIT and CC BY 4.0 split in the repo](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/142) | [Set up the project](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/38) | 1 | p2 | S | [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
+| [Create the code layout, tests and automatic checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/141) | [Set up the project](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/38) | 1 | p1 | M | Nothing |
+| [Confirm the MIT and CC BY 4.0 split in the repo](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/142) | [Set up the project](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/38) | 1 | p2 | S | Nothing |
+| [Set the repo description and topics](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/171) | [Finish the repo's public page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/160) | 0 | p2 | S | Nothing |
+| [Add the social preview image](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/172) | [Finish the repo's public page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/160) | 0 | p3 | S | [#171](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/171) |
+| [Set the repo's basic settings](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/173) | [Finish the repo's public page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/160) | 0 | p2 | S | Nothing |
+| [Add a code of conduct and a support page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/174) | [Finish the repo's public page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/160) | 2 | p2 | S | Nothing |
 | [Package for the four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/143) | [Package and install](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/39) | 3 | p1 | L | [#123](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/123), [#124](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/124), [#125](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/125), [#126](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/126) |
 | [Write the user guide](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/144) | [Package and install](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/39) | 3 | p2 | M | [#123](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/123), [#124](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/124), [#125](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/125), [#126](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/126) |
 | [Build the shared release test setup](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p1 | L | [#143](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/143) |
@@ -238,7 +259,7 @@ Nothing below is waiting on other work.
 | [Check 2: a mixed belt loads in one step](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/147) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p1 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#91](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91) |
 | [Check 3: unloading removes everything and names what stays](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/148) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p1 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#92](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/92) |
 | [Check 4: the agent asks once to save a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/149) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p2 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#65](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/65) |
-| [Check 5: an exported belt imports into the other three agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/150) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p1 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#67](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/67), [#68](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/68) |
+| [Check 5: an exported belt imports into the other three agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/150) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p1 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#67](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/67), [#68](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/68), [#164](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/164) |
 | [Check 6: an imported belt carries nothing from the sender](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/151) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p1 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#67](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/67), [#68](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/68) |
 | [Check 7: the example loads give the documented scores](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/152) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p2 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#100](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/100) |
 | [Check 8: an updated skill follows its approval setting](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/153) | [Pass the first release checks in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) | 3 | p1 | S | [#145](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/145), [#106](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/106) |

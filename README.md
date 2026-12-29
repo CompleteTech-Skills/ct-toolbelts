@@ -62,7 +62,7 @@ Whether each agent can add and remove skills in the middle of a session is [bein
 
 You can help before the first release:
 
-1. **Answer an open question.** The [product decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/15) and [gaps in the design](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) each have a proposed default to agree or disagree with.
+1. **Weigh in on an open question.** Three [product decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/15) still need an answer, and each has a proposed default. The [settled decisions](docs/decisions.md) are written down with their reasons.
 2. **Pick up work that is ready.** These [issues are not waiting on anything](https://github.com/CompleteTech-Skills/ct-toolbelts/issues?q=is%3Aissue%20is%3Aopen%20type%3ATask%20label%3A%22status%3Aready%22).
 3. **Follow the plan.** The [roadmap](docs/roadmap.md) lists every epic, feature and task in order.
 
@@ -70,7 +70,7 @@ You can help before the first release:
 
 ### A Belt File
 
-A belt is a small text file. It points to its items and locks each skill to an exact commit. It holds no copies of anyone's skill.
+A belt is a small text file. It points to its items and locks each skill to an exact commit. For each tool, it records where the server comes from and a fingerprint of the tool's definition, so you hear about changes. It holds no copies of anyone's skill.
 
 ```yaml
 name: launch-website
@@ -86,10 +86,15 @@ items:
     found_on: [skills.sh, skillsmp]
   - kind: tool
     server: example-mcp-server
-    tools: [create_page, publish_page]
+    package: npm:@example-org/mcp-server@1.4.2
+    tools:
+      - name: create_page
+        fingerprint: sha256:<hash of the tool's definition>
+      - name: publish_page
+        fingerprint: sha256:<hash of the tool's definition>
 ```
 
-This format is a draft. How a belt [locks and locates its tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55) is still open.
+This format is a draft until the [belt file schema](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61) is finished.
 
 ### Where It Searches
 
@@ -101,14 +106,14 @@ Your saved and imported belts come first, then the public belts in this repo. If
   <img src="docs/images/check-before-load.png" alt="A shield and a check-mark seal standing in front of a plug-in cube, with a blank key card beside them" width="80%">
 </p>
 
-- **Approvals:** nothing new downloads or loads until you allow it. You can approve one version, or later updates too.
+- **Approvals:** nothing new downloads or loads until you allow it. You can approve one version, or its later updates too. For a belt or a provider you trust, you can also allow new items.
 - **Trust:** you can trust one skill, one provider or a whole source. A provider is identified by the GitHub organization that owns the repo, not by what a listing claims.
 - **Security scans:** a failed scan pauses an item, even one you trust. You can remove it, allow it once or override that finding.
 - **Sharing:** an exported belt leaves out keys, approvals, trust settings and overrides. The person who receives it makes their own choices.
 
 ### Load Score
 
-Too many loaded items can make an agent work worse. Every load shows one score:
+Too many loaded items can make an agent work worse. Every load shows one score for the items Tool Belts loaded:
 
 ```text
 score = (items loaded + 5 × percent of available context used) / 2
@@ -168,7 +173,7 @@ The work is one [program](https://github.com/CompleteTech-Skills/ct-toolbelts/is
 | [2. Agents, picker and public belts](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/3) | The picker, four agent adapters and the public belt repo |
 | [3. First release](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/4) | Packaging, docs and [twelve release checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) in all four agents |
 
-The planned build is one shared core with a thin adapter for each agent. The core runs on your machine and delivers belts through a local MCP server.
+The planned build is one shared core with a thin adapter for each agent. The core runs on your machine and delivers belts through a local MCP server. It will be written in TypeScript and need Node.js 22.19 or later.
 
 ## License
 
