@@ -73,6 +73,7 @@ You can help before the first release:
 A belt is a small text file. It points to its items and locks each skill to an exact commit. For each tool, it records where the server comes from and a fingerprint of the tool's definition, so you hear about changes. It holds no copies of anyone's skill.
 
 ```yaml
+format_version: 1
 name: launch-website
 version: 1.0.0
 description: Build, test and deploy a marketing site

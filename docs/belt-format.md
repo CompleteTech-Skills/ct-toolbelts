@@ -60,7 +60,7 @@ The example includes both item kinds, discovery sources, tasks, category, and li
 
 ## Item fields
 
-A skill requires `kind: "skill"`, `name`, `repo`, `path`, and `commit`. `repo` is an owner/repository pair, optionally prefixed by a host, such as `github.com/example-org/skills`. No segment may be `.` or `..`. `path` is relative to the repository, uses `/`, and cannot traverse to a parent. `commit` must be a full 40-character SHA-1 or 64-character SHA-256 hexadecimal object id; branches, tags and abbreviated ids are not accepted. `found_on` is optional and can list distinct discovery sources: `skills.sh`, `skillsmp`, `skillsdirectory`, `lobehub`, and `agentskill.sh`.
+A skill requires `kind: "skill"`, `name`, `repo`, `path`, and `commit`. `repo` is an owner/repository pair, optionally prefixed by a host, such as `github.com/example-org/skills`. No segment may be `.` or `..`. `path` is the canonical folder path relative to the repository, up to 240 characters. Separate nonempty segments with a single `/`, with no leading or trailing slash. Each segment may contain only ASCII letters, digits, `.`, `_`, and `-` and cannot be `.` or `..`. `commit` must be a full 40-character SHA-1 or 64-character SHA-256 hexadecimal object id; branches, tags and abbreviated ids are not accepted. `found_on` is optional and can list distinct discovery sources: `skills.sh`, `skillsmp`, `skillsdirectory`, `lobehub`, and `agentskill.sh`.
 
 A tool server requires `kind: "tool"`, `server`, and `tools`. Each tool requires a `name` and a lowercase `sha256:` fingerprint with 64 hexadecimal digits. Fingerprints represent the canonical JSON definition (RFC 8785) of name, description, input schema, output schema and annotations. This detects a changed definition, but cannot detect changed behavior behind an unchanged remote definition.
 
@@ -84,4 +84,3 @@ These fragments show why the corresponding entries are rejected:
 | description with 501 characters | Exceeds the 500-character description limit. |
 | 51 entries in `items` | Exceeds the 50-item limit. |
 | 50 entries in `items` | Valid boundary; the maximum is inclusive. |
-
