@@ -9,7 +9,7 @@
   "scripts": {
     "format:check": "prettier --check package.json tsconfig.json .github/workflows/checks.yml \"packages/**/*.ts\" \"test/**/*.mjs\"",
     "typecheck": "tsc --project tsconfig.json --noEmit",
-    "test": "node --experimental-strip-types --test test/foundation.test.mjs",
+    "test": "node --experimental-strip-types --test \"test/**/*.test.mjs\"",
     "check": "npm run format:check && npm run typecheck && npm test"
   },
   "devDependencies": {
