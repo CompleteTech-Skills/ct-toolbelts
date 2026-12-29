@@ -69,6 +69,28 @@ test("omits absent fields, preserves explicit empty values, and ignores unrelate
   );
 });
 
+test("treats undefined top-level fields as absent, but preserves null", async () => {
+  const minimal = await toolFingerprint({ name: "x" });
+  assert.equal(
+    await toolFingerprint({
+      name: "x",
+      description: undefined,
+      inputSchema: undefined,
+      outputSchema: undefined,
+      annotations: undefined,
+    }),
+    minimal,
+  );
+  assert.equal(
+    await toolFingerprint({ name: undefined }),
+    await toolFingerprint({}),
+  );
+  assert.notEqual(
+    await toolFingerprint({ name: "x", description: null }),
+    minimal,
+  );
+});
+
 test("each selected field independently affects the fingerprint", async () => {
   const base = {
     name: "n",
@@ -101,7 +123,8 @@ test("rejects non-JSON values, non-finite numbers and lone surrogates", async ()
     NaN,
     Infinity,
     -Infinity,
-    undefined,
+    { type: undefined },
+    [undefined],
     1n,
     "\ud800",
     { "\udfff": true },

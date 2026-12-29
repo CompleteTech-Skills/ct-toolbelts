@@ -97,8 +97,9 @@ function canonicalJson(value: unknown, ancestors = new Set<object>()): string {
 
 /**
  * Fingerprint the five definition fields using RFC 8785 canonical JSON.
- * Missing fields are omitted; present empty strings, objects and arrays remain
- * present. Extra tool properties are ignored. This captures the definition,
+ * Missing or undefined top-level fields are omitted. Nested undefined values
+ * are invalid JSON. Null, empty strings, objects and arrays remain present.
+ * Extra tool properties are ignored. This captures the definition,
  * not changes in server behavior behind an unchanged definition.
  */
 export async function toolFingerprint(tool: ToolDefinition): Promise<string> {
@@ -113,7 +114,9 @@ export async function toolFingerprint(tool: ToolDefinition): Promise<string> {
     "outputSchema",
     "annotations",
   ] as const) {
-    if (Object.hasOwn(tool, field)) selected[field] = tool[field] as JsonValue;
+    if (!Object.hasOwn(tool, field)) continue;
+    const value = tool[field];
+    if (value !== undefined) selected[field] = value;
   }
   const canonical = canonicalJson(selected);
   const encoder = (
