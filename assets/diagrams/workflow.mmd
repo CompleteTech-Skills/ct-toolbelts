@@ -1,0 +1,22 @@
+flowchart TD
+    job["Agent gets a job"] --> count{"How many tools?"}
+    count -->|one| skill["Search for a skill<br/>in the five sources"]
+    count -->|several| belt["Search for a belt<br/>yours, then public"]
+    belt -->|none fits| items["Add items one by one<br/>from the five sources"]
+    skill --> check{"Approvals and<br/>security scans"}
+    belt -->|found| check
+    items --> check
+    check --> score["Show load score<br/>warn at 25, 50, 75"]
+    score --> load["Load"]
+    load --> work["Work a round or two"]
+    work --> save["Ask to save a belt<br/>if several were added"]
+    save --> unload["Unload when done"]
+
+    classDef source fill:#001F3F,stroke:#00A7FD,color:#F1F5F9
+    classDef gate fill:#FFC300,stroke:#0F172A,color:#0F172A
+    classDef output fill:#005ADD,stroke:#00A7FD,color:#FFFFFF
+    classDef final fill:#067647,stroke:#F1F5F9,color:#FFFFFF
+    class job,skill,belt,items source
+    class count,check gate
+    class score,load,work,save output
+    class unload final

@@ -1,0 +1,193 @@
+<!-- showcase:banner:start -->
+<p align="center">
+  <img src="docs/images/banner.png" alt="ct-toolbelts by CompleteTech LLC" width="100%">
+</p>
+<!-- showcase:banner:end -->
+
+<!-- showcase:nav:start -->
+**CompleteTech LLC Skills** · [All repositories](https://github.com/CompleteTech-Skills) · [Docs](docs/) · [Contributing](https://github.com/CompleteTech-LLC/.github/blob/main/CONTRIBUTING.md) · [Security](https://github.com/CompleteTech-LLC/.github/blob/main/SECURITY.md)
+<!-- showcase:nav:end -->
+
+<div align="center">
+
+# Tool Belts
+
+<!-- showcase:badges:start -->
+![Type Plugin](https://img.shields.io/badge/type-Plugin-005ADD)
+![License MIT](https://img.shields.io/badge/license-MIT-64748B)
+<!-- showcase:badges:end -->
+
+<!-- showcase:tagline:start -->
+<!-- showcase:tagline:generated sha256=df55dd63ec4a77b506d3bd81f7b67c9406f51ed0374bcdfeca6f67d402ea5f5d -->
+**Search, load and share ready-made sets of agent skills and tools, each built for one job.**
+<!-- showcase:tagline:end -->
+
+</div>
+
+---
+
+## About
+
+An agent that needs one tool searches for a skill. An agent that needs several searches for a **belt**: a named set of skills and tools that loads in one step and unloads when the job is done. You can do the same yourself from a small picker inside your agent.
+
+<p align="center">
+  <img src="docs/images/belt-from-many.png" alt="A magnifier, gear, plug-in cube, folder and document standing in a row on one platform, joined by a single gold line" width="100%">
+</p>
+
+> [!IMPORTANT]
+> Tool Belts is in design. There is no release yet, and this page describes what the first release will do. "Tool Belts" is a working name.
+
+| Term | Meaning |
+|---|---|
+| Tool | A function the agent can call, such as one from an MCP server. |
+| Skill | A folder with a `SKILL.md` file. Its full instructions load only when it is used. |
+| Belt | A named set of tools and skills that loads and unloads together. |
+| Source | A site that lists skills, such as [SkillsMP](https://skillsmp.com). |
+| Provider | The person or organization that publishes a skill. |
+
+## Install
+
+There is nothing to install yet. The first release is planned for four agents:
+
+| Agent | Where the picker opens |
+|---|---|
+| Claude Code | A local web page, opened by a command |
+| Codex | A local web page |
+| Antigravity | A panel in the app, or a local web page from the terminal |
+| Pi | A full keyboard screen in the terminal |
+
+Whether each agent can add and remove skills in the middle of a session is [being tested first](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/13), and the result may change this table.
+
+## Quick Start
+
+You can help before the first release:
+
+1. **Answer an open question.** The [product decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/15) and [gaps in the design](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/16) each have a proposed default to agree or disagree with.
+2. **Pick up work that is ready.** These [issues are not waiting on anything](https://github.com/CompleteTech-Skills/ct-toolbelts/issues?q=is%3Aissue%20is%3Aopen%20type%3ATask%20label%3A%22status%3Aready%22).
+3. **Follow the plan.** The [roadmap](docs/roadmap.md) lists every epic, feature and task in order.
+
+## Usage
+
+### A Belt File
+
+A belt is a small text file. It points to its items and locks each skill to an exact commit. It holds no copies of anyone's skill.
+
+```yaml
+name: launch-website
+version: 1.0.0
+description: Build, test and deploy a marketing site
+license: CC-BY-4.0
+items:
+  - kind: skill
+    name: example-skill
+    repo: github.com/example-org/skills
+    path: skills/example-skill
+    commit: <full commit id>
+    found_on: [skills.sh, skillsmp]
+  - kind: tool
+    server: example-mcp-server
+    tools: [create_page, publish_page]
+```
+
+This format is a draft. How a belt [locks and locates its tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/55) is still open.
+
+### Where It Searches
+
+Your saved and imported belts come first, then the public belts in this repo. If none fits, the agent adds single items from five sites: [SkillsMP](https://skillsmp.com), [skills.sh](https://skills.sh), [Skills Directory](https://www.skillsdirectory.com), [LobeHub](https://lobehub.com/skills) and [agentskill.sh](https://agentskill.sh). Searches go straight from your machine to each site.
+
+### Checks Before Anything Loads
+
+<p align="center">
+  <img src="docs/images/check-before-load.png" alt="A shield and a check-mark seal standing in front of a plug-in cube, with a blank key card beside them" width="80%">
+</p>
+
+- **Approvals:** nothing new downloads or loads until you allow it. You can approve one version, or later updates too.
+- **Trust:** you can trust one skill, one provider or a whole source. A provider is identified by the GitHub organization that owns the repo, not by what a listing claims.
+- **Security scans:** a failed scan pauses an item, even one you trust. You can remove it, allow it once or override that finding.
+- **Sharing:** an exported belt leaves out keys, approvals, trust settings and overrides. The person who receives it makes their own choices.
+
+### Load Score
+
+Too many loaded items can make an agent work worse. Every load shows one score:
+
+```text
+score = (items loaded + 5 × percent of available context used) / 2
+```
+
+| Score | Level | What you see |
+|---|---|---|
+| Under 25 | Good | The score only |
+| 25 to under 50 | Warning | A note that results may suffer |
+| 50 to under 75 | Slow down | "Hey bro, slow down. This may not perform as well as you think." |
+| 75 and up | Strong warning | The same, plus a confirm click |
+
+For example, 20 tools of 900 tokens each score 14.5 at the start of a 1M session and 32.5 at the start of a 200K session.
+
+### Limits
+
+- **Unloading is partial.** In Claude Code, a skill that has already been used stays in the conversation. The picker will mark it and offer a new session.
+- **A listing is not a review.** The automatic check on public belts covers the file format, keys and versions. It does not judge what a skill tells an agent to do.
+
+## Workflow Diagram
+
+Source: [assets/diagrams/workflow.mmd](assets/diagrams/workflow.mmd).
+
+```mermaid
+flowchart TD
+    job["Agent gets a job"] --> count{"How many tools?"}
+    count -->|one| skill["Search for a skill<br/>in the five sources"]
+    count -->|several| belt["Search for a belt<br/>yours, then public"]
+    belt -->|none fits| items["Add items one by one<br/>from the five sources"]
+    skill --> check{"Approvals and<br/>security scans"}
+    belt -->|found| check
+    items --> check
+    check --> score["Show load score<br/>warn at 25, 50, 75"]
+    score --> load["Load"]
+    load --> work["Work a round or two"]
+    work --> save["Ask to save a belt<br/>if several were added"]
+    save --> unload["Unload when done"]
+
+    classDef source fill:#001F3F,stroke:#00A7FD,color:#F1F5F9
+    classDef gate fill:#FFC300,stroke:#0F172A,color:#0F172A
+    classDef output fill:#005ADD,stroke:#00A7FD,color:#FFFFFF
+    classDef final fill:#067647,stroke:#F1F5F9,color:#FFFFFF
+    class job,skill,belt,items source
+    class count,check gate
+    class score,load,work,save output
+    class unload final
+```
+
+## Development
+
+The work is one [program](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1) with eleven epics, planned in four milestones:
+
+| Milestone | What it settles |
+|---|---|
+| [0. Prove the design](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/1) | The mid-session test and the open decisions |
+| [1. Core engine](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/2) | Belt files, search, loading, scoring, approvals and scans |
+| [2. Agents, picker and public belts](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/3) | The picker, four agent adapters and the public belt repo |
+| [3. First release](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/4) | Packaging, docs and [twelve release checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) in all four agents |
+
+The planned build is one shared core with a thin adapter for each agent. The core runs on your machine and delivers belts through a local MCP server.
+
+## License
+
+Code is licensed under the MIT License; see [LICENSE](LICENSE). Belts and docs are licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). CompleteTech LLC names and logos are reserved and are not licensed for reuse except to identify this project.
+
+<!-- showcase:credit:start -->
+<!-- generated-by: github-showcase-skill v=1.0.0 std=ct-std-v1 -->
+<p align="center"><sub>README styled with <a href="https://github.com/CompleteTech-Skills/github-showcase-skill">github-showcase-skill</a> by CompleteTech LLC · <a href="https://github.com/CompleteTech-Skills/github-showcase-skill#quick-start">Get the skill</a></sub></p>
+<!-- showcase:credit:end -->
+
+<!-- showcase:footer:start -->
+<p align="center">
+  <a href="https://www.complete.tech">
+    <picture>
+      <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/CompleteTech-Skills/github-showcase-skill/main/assets/brand/logo-dark.png">
+      <img src="https://raw.githubusercontent.com/CompleteTech-Skills/github-showcase-skill/main/assets/brand/logo.png" alt="CompleteTech LLC" width="200">
+    </picture>
+  </a>
+  <br>
+  Built by <a href="https://www.complete.tech">CompleteTech LLC</a> · Innovation at Every Integration
+</p>
+<!-- showcase:footer:end -->

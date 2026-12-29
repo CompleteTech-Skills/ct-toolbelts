@@ -1,0 +1,9 @@
+for: CompleteTech-Skills/ct-toolbelts
+type: plugin
+subtitle: One belt loads every skill and tool a job needs
+chips:
+  key:
+  - In design
+  attrs:
+  - Four agents
+  - Five skill sites

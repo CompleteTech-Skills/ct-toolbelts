@@ -1,0 +1,76 @@
+{
+ "outputs": {
+  "README.md": {
+   "bytes": 9453,
+   "fingerprint": "69d30c734577a1824b37c7a6ba5399d8cfd6b333645e0edc92c85a1da2db51c8",
+   "repository_id": 1516227557,
+   "sha256": "53c47ec1f665d4ff264506d4fc0bbb35dfa2214d3a73c124f6b571272b8eec90"
+  },
+  "banner.png": {
+   "bytes": 186118,
+   "chips": [
+    {
+     "box": [
+      520,
+      243.0,
+      115.4,
+      38
+     ],
+     "kind": "key",
+     "source": "override",
+     "text": "In design"
+    },
+    {
+     "box": [
+      647.4,
+      243.0,
+      140.7,
+      38
+     ],
+     "kind": "attr",
+     "source": "override",
+     "text": "Four agents"
+    },
+    {
+     "box": [
+      800.1,
+      243.0,
+      155.0,
+      38
+     ],
+     "kind": "attr",
+     "source": "override",
+     "text": "Five skill sites"
+    }
+   ],
+   "fingerprint": "bc820e7a106bb421303f87431e7dcda60882ca94ea2aa516813c81d7c023a599",
+   "icon_source": "repo",
+   "px": [
+    2560,
+    720
+   ],
+   "repository_id": 1516227557,
+   "scale": 2,
+   "sha256": "1e77520c41e62251fc508b35c0288092341e476e480726bc553d672f48d17ce7",
+   "staged_description": {
+    "live_description_sha256": "a90f5a054380c9d73810d9c1b1df7fa240b8a4ad2f9999badd4e45087b20d035",
+    "sha256": "92d499591cb49054ffc966c1ed28bdb33bbe099743f75d15795ebafb06404e5c",
+    "text": "Search, load and share ready-made sets of agent skills and tools, each built for one job."
+   }
+  },
+  "card.svg": {
+   "bytes": 25120,
+   "fingerprint": "bc820e7a106bb421303f87431e7dcda60882ca94ea2aa516813c81d7c023a599",
+   "repository_id": 1516227557,
+   "sha256": "ea611a1120f92ae31f9074bb193f432af43d40bdf4e30abddf4984fadb90d052",
+   "staged_description": {
+    "live_description_sha256": "a90f5a054380c9d73810d9c1b1df7fa240b8a4ad2f9999badd4e45087b20d035",
+    "sha256": "92d499591cb49054ffc966c1ed28bdb33bbe099743f75d15795ebafb06404e5c",
+    "text": "Search, load and share ready-made sets of agent skills and tools, each built for one job."
+   }
+  }
+ },
+ "schema": 1,
+ "skill_version": "1.0.0",
+ "standard": "ct-std-v1"
+}
