@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  lstat,
   mkdir,
   readFile,
   readdir,
@@ -191,14 +192,20 @@ async function readCached(
   finalPath: string,
   identity: SkillFolderIdentity,
 ): Promise<CachedSkillFolder | undefined> {
-  let raw: string;
+  const manifestPath = join(finalPath, "manifest.json");
   try {
-    raw = await readFile(join(finalPath, "manifest.json"), "utf8");
+    const entry = await lstat(finalPath);
+    if (!entry.isDirectory())
+      throw new Error("Cached entry is a link or unsupported type");
+    const manifestFile = await lstat(manifestPath);
+    if (!manifestFile.isFile())
+      throw new Error("Cached manifest is a link or unsupported type");
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
       return undefined;
     throw error;
   }
+  const raw = await readFile(manifestPath, "utf8");
   const manifest = JSON.parse(raw) as Manifest;
   if (
     !manifest ||
@@ -208,6 +215,9 @@ async function readCached(
     throw new Error("Cached folder manifest identity is invalid");
   }
   const payload = join(finalPath, "payload");
+  const payloadEntry = await lstat(payload);
+  if (!payloadEntry.isDirectory())
+    throw new Error("Cached payload is a link or unsupported type");
   const storedPaths = await listStoredFiles(payload);
   const expectedPaths = manifest.files
     .map((file) => file.path)

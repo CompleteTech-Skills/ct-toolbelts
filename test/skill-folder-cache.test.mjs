@@ -1,8 +1,17 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rename,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, sep } from "node:path";
+import { dirname, join, relative, sep } from "node:path";
 import { cacheSkillFolder } from "../packages/core/src/skill-folder-cache.ts";
 
 const repo = "example-org/skills";
@@ -282,4 +291,65 @@ test("verifies all staged files together before publishing", async (t) => {
   assert.deepEqual(await readdir(cacheRoot), []);
   const retried = await request(cacheRoot, async () => snapshot());
   assert.equal(retried.files.length, 3);
+});
+
+test("rejects linked cache entry, manifest, and payload roots during offline reuse", async (t) => {
+  for (const part of ["entry", "manifest", "payload"]) {
+    const root = await sandbox(t);
+    const cacheRoot = join(root, "cache");
+    const result = await request(cacheRoot, async () => snapshot());
+    const entry = dirname(result.path);
+    const target =
+      part === "entry"
+        ? entry
+        : join(entry, part === "manifest" ? "manifest.json" : "payload");
+    const outside = join(root, `outside-${part}`);
+    await rename(target, outside);
+    await symlink(outside, target, part === "manifest" ? "file" : "dir");
+    await assert.rejects(
+      request(cacheRoot, async () => {
+        throw new Error("reader unavailable");
+      }),
+      /link|unsupported/i,
+      part,
+    );
+  }
+});
+
+test("rejects wrong cache root types and missing payload", async (t) => {
+  for (const part of ["entry", "manifest", "payload", "missing payload"]) {
+    const root = await sandbox(t);
+    const cacheRoot = join(root, "cache");
+    const result = await request(cacheRoot, async () => snapshot());
+    const entry = dirname(result.path);
+    const target =
+      part === "entry"
+        ? entry
+        : join(entry, part === "manifest" ? "manifest.json" : "payload");
+    await rm(target, { recursive: true, force: true });
+    if (part === "manifest") {
+      await mkdir(target);
+    } else if (part !== "missing payload") {
+      await writeFile(target, "wrong type");
+    }
+    await assert.rejects(
+      request(cacheRoot, async () => {
+        throw new Error("reader unavailable");
+      }),
+      part === "missing payload" ? /ENOENT/ : /unsupported/i,
+      part,
+    );
+  }
+});
+
+test("treats a missing manifest as a cache miss", async (t) => {
+  const root = await sandbox(t);
+  const result = await request(root, async () => snapshot());
+  await rm(join(dirname(result.path), "manifest.json"));
+  await assert.rejects(
+    request(root, async () => {
+      throw new Error("reader called after cache miss");
+    }),
+    /reader called after cache miss/,
+  );
 });
