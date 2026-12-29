@@ -52,6 +52,43 @@ test("npm test discovers top-level and nested tests but skips helpers", async ()
   }
 });
 
+function scratchGit(cwd, inherited = process.env) {
+  // Hooks export repository paths that override cwd, even for git init.
+  const env = Object.fromEntries(
+    Object.entries(inherited).filter(([key]) => !/^GIT_/i.test(key)),
+  );
+  return (...args) => execFileSync("git", args, { cwd, env });
+}
+
+test("scratch Git leaves the calling hook's index untouched", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "toolbelts-hook-"));
+  try {
+    const outer = scratchGit(dir);
+    outer("init", "-q");
+    await writeFile(join(dir, "sentinel.txt"), "outer");
+    outer("add", "sentinel.txt");
+    const index = join(dir, ".git", "index");
+    const before = await readFile(index);
+
+    const nested = join(dir, "nested");
+    await mkdir(nested);
+    const inner = scratchGit(nested, {
+      ...process.env,
+      GIT_DIR: join(dir, ".git"),
+      GIT_WORK_TREE: dir,
+      GIT_INDEX_FILE: index,
+    });
+    inner("init", "-q");
+    await writeFile(join(nested, "inner.txt"), "inner");
+    inner("add", ".");
+
+    assert.deepEqual(await readFile(index), before);
+    assert.equal(scratchGit(nested)("ls-files").toString(), "inner.txt\n");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("workflow YAML stays LF on an autocrlf checkout", async () => {
   const dir = await mkdtemp(join(tmpdir(), "toolbelts-checkout-"));
   try {
@@ -67,7 +104,7 @@ test("workflow YAML stays LF on an autocrlf checkout", async () => {
       join(source, ".github", "workflows", "checks.yml"),
       await readFile(join(root, ".github", "workflows", "checks.yml")),
     );
-    const git = (...args) => execFileSync("git", args, { cwd: source });
+    const git = scratchGit(source);
     git("init", "-q");
     git("-c", "core.autocrlf=true", "add", ".");
     git(
