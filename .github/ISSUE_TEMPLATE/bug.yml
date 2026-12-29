@@ -1,0 +1,32 @@
+name: Bug report
+description: Report broken or incorrect behavior or documentation in Tool Belts, tools, or skills.
+title: "[Bug] "
+labels: ["type:bug", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This form is public. Keep vulnerabilities, harmful belts, and private
+        information out of public submissions. Retain any relevant details
+        privately until an authorized reporting route is available.
+  - type: input
+    id: location
+    attributes:
+      label: Where did you find the problem?
+      description: Include a public page, section, or revision when relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: How can the problem be reproduced?
+      description: Describe the steps or context needed to see it.
+    validations:
+      required: true
+  - type: textarea
+    id: results
+    attributes:
+      label: Expected and actual results
+      description: What did you expect, and what happened instead?
+    validations:
+      required: true
