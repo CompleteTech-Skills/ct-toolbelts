@@ -1,14 +1,41 @@
-import { createHash, randomUUID } from "node:crypto";
-import {
-  lstat,
-  mkdir,
-  readFile,
-  readdir,
-  rename,
-  rm,
-  writeFile,
-} from "node:fs/promises";
-import { join } from "node:path";
+// Only the Node built-ins used by this module, without ambient Node types.
+type FileInfo = {
+  isDirectory(): boolean;
+  isFile(): boolean;
+};
+
+declare const process: {
+  getBuiltinModule(name: "node:crypto"): {
+    createHash(algorithm: "sha256"): {
+      update(data: string | Uint8Array): { digest(encoding: "hex"): string };
+    };
+    randomUUID(): string;
+  };
+  getBuiltinModule(name: "node:fs/promises"): {
+    lstat(path: string): Promise<FileInfo>;
+    mkdir(
+      path: string,
+      options: { recursive: true },
+    ): Promise<string | undefined>;
+    readFile(path: string): Promise<Uint8Array>;
+    readFile(path: string, encoding: "utf8"): Promise<string>;
+    readdir(
+      path: string,
+      options: { withFileTypes: true },
+    ): Promise<Array<FileInfo & { name: string; isSymbolicLink(): boolean }>>;
+    rename(from: string, to: string): Promise<void>;
+    rm(path: string, options: { recursive: true; force: true }): Promise<void>;
+    writeFile(path: string, data: string | Uint8Array): Promise<void>;
+  };
+  getBuiltinModule(name: "node:path"): {
+    join(...parts: string[]): string;
+  };
+};
+
+const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
+const { lstat, mkdir, readFile, readdir, rename, rm, writeFile } =
+  process.getBuiltinModule("node:fs/promises");
+const { join } = process.getBuiltinModule("node:path");
 
 export type SkillFolderIdentity = {
   repository: string;
@@ -192,19 +219,20 @@ async function readCached(
   finalPath: string,
   identity: SkillFolderIdentity,
 ): Promise<CachedSkillFolder | undefined> {
-  const manifestPath = join(finalPath, "manifest.json");
+  let entry;
   try {
-    const entry = await lstat(finalPath);
-    if (!entry.isDirectory())
-      throw new Error("Cached entry is a link or unsupported type");
-    const manifestFile = await lstat(manifestPath);
-    if (!manifestFile.isFile())
-      throw new Error("Cached manifest is a link or unsupported type");
+    entry = await lstat(finalPath);
   } catch (error) {
     if (error instanceof Error && "code" in error && error.code === "ENOENT")
       return undefined;
     throw error;
   }
+  if (!entry.isDirectory())
+    throw new Error("Cached entry is a link or unsupported type");
+  const manifestPath = join(finalPath, "manifest.json");
+  const manifestFile = await lstat(manifestPath);
+  if (!manifestFile.isFile())
+    throw new Error("Cached manifest is a link or unsupported type");
   const raw = await readFile(manifestPath, "utf8");
   const manifest = JSON.parse(raw) as Manifest;
   if (

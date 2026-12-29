@@ -342,14 +342,17 @@ test("rejects wrong cache root types and missing payload", async (t) => {
   }
 });
 
-test("treats a missing manifest as a cache miss", async (t) => {
+test("rejects a missing manifest without fetching a replacement", async (t) => {
   const root = await sandbox(t);
   const result = await request(root, async () => snapshot());
   await rm(join(dirname(result.path), "manifest.json"));
+  let reads = 0;
   await assert.rejects(
     request(root, async () => {
-      throw new Error("reader called after cache miss");
+      reads++;
+      return snapshot();
     }),
-    /reader called after cache miss/,
+    { code: "ENOENT" },
   );
+  assert.equal(reads, 0);
 });
