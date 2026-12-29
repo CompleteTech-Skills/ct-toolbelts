@@ -21,6 +21,7 @@ function evidence(overrides = {}) {
     scopeId: "belt:alpha",
     setting: "one-time",
     operations: Object.freeze(["download", "load"]),
+    itemId: "skill:writer",
     approvedVersion: "v1",
     ...overrides,
   });
@@ -61,7 +62,7 @@ test("never ask is invalid for an individual skill", () => {
 test("versions and new items follow each setting across every documented scope", () => {
   for (const scope of ["skill", "belt", "provider", "source", "organization"]) {
     for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
-      const scopeId = `${scope}:target`;
+      const scopeId = scope === "skill" ? "skill:writer" : `${scope}:target`;
       const allowedSetting = setting !== "never-ask" || scope !== "skill";
       const approval = evidence({
         scope,
@@ -122,4 +123,60 @@ test("scope, operation, setting, evidence, and table uncertainty never imply con
   assert.equal(decideApproval({ ...base, evidence: evidence({ valid: false }) }).outcome, "approval-required");
   assert.equal(decideApproval({ ...base, evidence: evidence({ operations: ["download"] }) }).outcome, "approval-required");
   assert.equal(decideApproval({ ...base, tableRowDisclosed: false, evidence: evidence() }).outcome, "unverified");
+});
+
+
+test("versioned approval requires both nonblank versions", () => {
+  for (const setting of ["one-time", "one-time-plus-updates"]) {
+    for (const version of [undefined, "", "   "]) {
+      for (const facts of [
+        { ...base, setting, currentVersion: version, evidence: evidence({ setting }) },
+        { ...base, setting, evidence: evidence({ setting, approvedVersion: version }) },
+        { ...base, setting, currentVersion: version, evidence: evidence({ setting, approvedVersion: version }) },
+      ]) {
+        const result = decideApproval(facts);
+        assert.ok(["unverified", "approval-required"].includes(result.outcome));
+        assert.equal(result.requiresHumanApproval, true);
+      }
+    }
+  }
+});
+
+test("approval identities bind scope and item without blank identifiers", () => {
+  for (const setting of ["one-time", "one-time-plus-updates"]) {
+    for (const facts of [
+      { ...base, setting, scopeId: " ", evidence: evidence({ setting, scopeId: " " }) },
+      { ...base, setting, itemId: "", evidence: evidence({ setting, itemId: "" }) },
+      { ...base, setting, itemId: "skill:other", evidence: evidence({ setting }) },
+      { ...base, setting, evidence: evidence({ setting, itemId: undefined }) },
+      { ...base, setting, scope: "skill", scopeId: "skill:writer", itemId: "skill:other", evidence: evidence({ setting, scope: "skill", scopeId: "skill:writer", itemId: "skill:other" }) },
+    ]) {
+      const result = decideApproval(facts);
+      assert.ok(["unverified", "approval-required"].includes(result.outcome));
+      assert.equal(result.requiresHumanApproval, true);
+    }
+  }
+  assert.equal(decideApproval({ ...base, setting: "never-ask", itemId: " ", evidence: evidence({ setting: "never-ask" }) }).outcome, "unverified");
+});
+
+test("unavailable skill setting is rejected without evidence after scan checks", () => {
+  const facts = { ...base, scope: "skill", scopeId: "skill:writer", setting: "never-ask" };
+  for (const operation of ["load", "download"]) {
+    assert.equal(decideApproval({ ...facts, operation }).outcome, "unverified");
+    assert.equal(decideApproval({ ...facts, operation, scan: "failed" }).outcome, "paused");
+    assert.equal(decideApproval({ ...facts, operation, scan: "missing" }).outcome, "unverified");
+  }
+});
+
+test("malformed operation evidence and uncertain facts never grant consent", () => {
+  for (const facts of [
+    { ...base, evidence: evidence({ operations: undefined }) },
+    { ...base, evidence: evidence({ operations: "download,load" }) },
+    { ...base, evidence: evidence({ operations: ["load", "invalid"] }) },
+    { ...base, isNewItem: undefined, evidence: evidence() },
+    { ...base, tableRowDisclosed: "yes", evidence: evidence() },
+  ]) {
+    const result = decideApproval(facts);
+    assert.equal(result.requiresHumanApproval, true);
+  }
 });
