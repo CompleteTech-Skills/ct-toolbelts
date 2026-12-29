@@ -2,8 +2,10 @@ export type LoadItem = {
   kind: 'skill' | 'tool';
   tokens: number;
   loaded: boolean;
-  /** A tool contributes only after its definition enters the model context. */
+  /** Set false for a code-mode tool whose definition is not yet in context. */
   definitionInContext?: boolean;
+  /** This item was already in context when freeContext was measured. */
+  resident?: boolean;
 };
 
 export type LoadScoreInput = {
@@ -12,8 +14,6 @@ export type LoadScoreInput = {
   totalContext?: number;
   /** Free context before this load, used later in a session. */
   freeContext?: number;
-  /** Tokens already resident in context when freeContext is supplied. */
-  residentLoadTokens?: number;
   multiplier?: number;
 };
 
@@ -36,30 +36,67 @@ function nonNegativeFinite(name: string, value: number): number {
   return value;
 }
 
-function roundHalfUpToTenth(value: number): number {
-  return Math.floor(value * 10 + 0.5 + Number.EPSILON * Math.max(1, value * 10)) / 10;
+type Fraction = { num: bigint; den: bigint };
+
+// Interpret each finite input using its decimal representation, including exponents.
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split('e');
+  const [whole, decimal = ''] = mantissa.split('.');
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function add(a: Fraction, b: Fraction): Fraction {
+  // Decimal denominators are powers of ten, so the larger is a common denominator.
+  const den = a.den > b.den ? a.den : b.den;
+  return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
+}
+
+function displayScore(count: number, tokens: Fraction, capacity: Fraction, multiplier: number): { display: string; tenths: bigint } {
+  const factor = decimalFraction(multiplier);
+  // score = (count + multiplier * tokens / capacity * 100) / 2
+  const den = 2n * factor.den * tokens.den * capacity.num;
+  const num = BigInt(count) * factor.den * tokens.den * capacity.num
+    + 100n * factor.num * tokens.num * capacity.den;
+  const tenths = (20n * num + den) / (2n * den);
+  const fractional = tenths % 10n;
+  return { display: `${tenths / 10n}${fractional ? `.${fractional}` : ''}`, tenths };
 }
 
 export function calculateLoadScore(input: LoadScoreInput): LoadScore {
   const multiplier = nonNegativeFinite('multiplier', input.multiplier ?? 5);
   let itemCount = 0;
   let itemTokens = 0;
+  let residentTokenCount = 0;
+  let exactTokens: Fraction = { num: 0n, den: 1n };
+  let residentTokens: Fraction = { num: 0n, den: 1n };
 
   for (const item of input.items) {
     const tokens = nonNegativeFinite('item tokens', item.tokens);
-    if (!item.loaded || (item.kind === 'tool' && !item.definitionInContext)) continue;
+    if (!item.loaded || (item.kind === 'tool' && item.definitionInContext === false)) continue;
     itemCount += 1;
     itemTokens += tokens;
+    exactTokens = add(exactTokens, decimalFraction(tokens));
+    if (item.resident) {
+      residentTokenCount += tokens;
+      residentTokens = add(residentTokens, decimalFraction(tokens));
+    }
   }
 
-  const laterSession = input.freeContext !== undefined;
-  const contextCapacity = input.totalContext !== undefined
-    ? nonNegativeFinite('totalContext', input.totalContext)
-    : laterSession
-      ? nonNegativeFinite('freeContext', input.freeContext!) + nonNegativeFinite('residentLoadTokens', input.residentLoadTokens ?? 0)
+  const capacityFraction = input.totalContext !== undefined
+    ? decimalFraction(nonNegativeFinite('totalContext', input.totalContext))
+    : input.freeContext !== undefined
+      ? add(decimalFraction(nonNegativeFinite('freeContext', input.freeContext)), residentTokens)
       : null;
-
-  const tokensUsed = itemTokens + (laterSession ? nonNegativeFinite('residentLoadTokens', input.residentLoadTokens ?? 0) : 0);
+  const contextCapacity = input.totalContext !== undefined
+    ? input.totalContext
+    : input.freeContext !== undefined
+      ? input.freeContext + residentTokenCount
+      : null;
+  const tokensUsed = itemTokens;
   if (contextCapacity === null || contextCapacity === 0) {
     return {
       itemCount,
@@ -74,12 +111,12 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
 
   const percentUsed = tokensUsed / contextCapacity * 100;
   const rawScore = (itemCount + multiplier * percentUsed) / 2;
-  const displayedScore = roundHalfUpToTenth(rawScore);
-  const level: LoadScoreLevel = displayedScore >= 75
+  const { display, tenths } = displayScore(itemCount, exactTokens, capacityFraction!, multiplier);
+  const level: LoadScoreLevel = tenths >= 750n
     ? 'strong-warning'
-    : displayedScore >= 50
+    : tenths >= 500n
       ? 'slow-down'
-      : displayedScore >= 25
+      : tenths >= 250n
         ? 'warning'
         : 'good';
 
@@ -89,7 +126,7 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
     contextCapacity,
     percentUsed,
     rawScore,
-    display: displayedScore.toFixed(1).replace(/\.0$/, ''),
+    display,
     level,
   };
 }

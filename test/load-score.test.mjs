@@ -6,7 +6,6 @@ const loadedTools = (count, tokensEach) => Array.from({ length: count }, () => (
   kind: 'tool',
   tokens: tokensEach,
   loaded: true,
-  definitionInContext: true,
 }));
 
 const loadedSkills = (tokensEach) => [{
@@ -20,8 +19,8 @@ test('matches the five examples, including free space later in a session', () =>
     [loadedTools(20, 900), { totalContext: 1_000_000 }, 14.5, '14.5'],
     [loadedTools(20, 300), { totalContext: 200_000 }, 17.5, '17.5'],
     [loadedTools(20, 900), { totalContext: 200_000 }, 32.5, '32.5'],
-    [loadedTools(20, 300), { freeContext: 32_000, residentLoadTokens: 0 }, 56.875, '56.9'],
-    [loadedTools(20, 900), { freeContext: 60_000, residentLoadTokens: 0 }, 85, '85'],
+    [loadedTools(20, 300), { freeContext: 32_000 }, 56.875, '56.9'],
+    [loadedTools(20, 900), { freeContext: 60_000 }, 85, '85'],
   ];
 
   for (const [items, context, raw, display] of cases) {
@@ -46,16 +45,43 @@ test('counts only Toolbelts loaded skills and tools whose definitions are in con
   assert.equal(result.tokensUsed, 400);
 });
 
-test('counts a resident load once when context is supplied as free space plus resident tokens', () => {
+test('counts resident and new items and their tokens once', () => {
   const result = calculateLoadScore({
-    items: loadedTools(20, 300),
+    items: [...loadedTools(10, 800).map(item => ({ ...item, resident: true })), ...loadedTools(20, 300)],
     freeContext: 32_000,
-    residentLoadTokens: 8_000,
   });
+  assert.equal(result.itemCount, 30);
   assert.equal(result.tokensUsed, 14_000);
   assert.equal(result.contextCapacity, 40_000);
   assert.equal(result.percentUsed, 35);
-  assert.equal(result.display, '97.5');
+  assert.equal(result.display, '102.5');
+
+  const resident = calculateLoadScore({
+    items: loadedTools(20, 900).map(item => ({ ...item, resident: true })),
+    freeContext: 42_000,
+  });
+  assert.equal(resident.itemCount, 20);
+  assert.equal(resident.tokensUsed, 18_000);
+  assert.equal(resident.contextCapacity, 60_000);
+  assert.equal(resident.display, '85');
+});
+
+test('ordinary tools count without a marker; code-mode tools count when present', () => {
+  const result = calculateLoadScore({
+    items: [...loadedTools(20, 900),
+      { kind: 'tool', tokens: 100, loaded: true, definitionInContext: false, resident: true },
+      { kind: 'tool', tokens: 100, loaded: true, definitionInContext: true },
+    ],
+    totalContext: 200_000,
+  });
+  assert.equal(result.itemCount, 21);
+  assert.equal(result.tokensUsed, 18_100);
+  const ordinary = calculateLoadScore({ items: loadedTools(20, 900), totalContext: 200_000 });
+  assert.equal(ordinary.display, '32.5');
+  assert.equal(ordinary.level, 'warning');
+  const deferred = calculateLoadScore({ items: [{ kind: 'tool', tokens: 100, loaded: true, resident: true, definitionInContext: false }], freeContext: 1000 });
+  assert.equal(deferred.contextCapacity, 1000);
+  assert.equal(deferred.itemCount, 0);
 });
 
 test('supports a configurable multiplier', () => {
@@ -84,13 +110,12 @@ test('returns an unknown score when context capacity is unavailable', () => {
 
 test('rounds half up once to tenths and drops trailing zeroes', () => {
   const tie = calculateLoadScore({
-    items: [],
-    freeContext: 0,
-    residentLoadTokens: 100,
+    items: loadedTools(1, 100),
+    totalContext: 100,
     multiplier: 0.005,
   });
-  assert.equal(tie.rawScore, 0.25);
-  assert.equal(tie.display, '0.3');
+  assert.equal(tie.rawScore, 0.75);
+  assert.equal(tie.display, '0.8');
 
   const trailingZero = calculateLoadScore({
     items: loadedTools(2, 0),
@@ -112,4 +137,21 @@ test('classifies by the displayed score at 25, 50 and 75', () => {
   assert.equal(at(25).level, 'warning');
   assert.equal(at(50).level, 'slow-down');
   assert.equal(at(75).level, 'strong-warning');
+});
+
+test('rounds decimal ties and values strictly below a threshold exactly', () => {
+  const tie = calculateLoadScore({ items: loadedTools(20, 2502), totalContext: 200_000 });
+  assert.equal(tie.display, '72.6');
+  const below = calculateLoadScore({ items: loadedTools(1, 100), totalContext: 1000, multiplier: 4.889999999999999 });
+  assert.equal(below.display, '24.9');
+  assert.equal(below.level, 'good');
+});
+
+test('uses exact decimal inputs including fractional tokens and exponent notation', () => {
+  const result = calculateLoadScore({
+    items: [{ kind: 'skill', tokens: 0.1, loaded: true }, { kind: 'skill', tokens: 0.2, loaded: true }],
+    totalContext: 1e1,
+    multiplier: 1e-1,
+  });
+  assert.equal(result.display, '1.2');
 });
