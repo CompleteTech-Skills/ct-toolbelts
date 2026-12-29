@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  copyFile,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -47,6 +54,46 @@ test("npm test discovers top-level and nested tests but skips helpers", async ()
       assert.doesNotMatch(result.stdout + result.stderr, /helper ran/);
       await rm(file);
     }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("checks cover Node imports in packages and nested experiments", async () => {
+  // Keep the fixture below the project so tsc resolves the installed @types.
+  const dir = await mkdtemp(join(root, "toolbelts-checks-"));
+  try {
+    for (const file of [
+      "package.json",
+      "tsconfig.json",
+      ".github/workflows/checks.yml",
+    ]) {
+      await mkdir(dirname(join(dir, file)), { recursive: true });
+      await copyFile(join(root, file), join(dir, file));
+    }
+    await mkdir(join(dir, "test"));
+    await writeFile(join(dir, "test/helper.mjs"), "// fixture\n");
+    await mkdir(join(dir, "packages/core/src"), { recursive: true });
+    await writeFile(
+      join(dir, "packages/core/src/files.ts"),
+      'import { readFile } from "node:fs/promises";\nexport const text: Promise<string> = readFile("file", "utf8");\n',
+    );
+    await mkdir(join(dir, "experiments/nested"), { recursive: true });
+    await writeFile(
+      join(dir, "experiments/nested/probe.ts"),
+      "export const x=1;\n",
+    );
+
+    const options = { cwd: dir, encoding: "utf8", shell: true };
+    const types = spawnSync("npm run typecheck -- --listFiles", options);
+    assert.equal(types.status, 0, types.stdout + types.stderr);
+    assert.match(types.stdout, /packages[/\\]core[/\\]src[/\\]files\.ts/);
+    assert.match(types.stdout, /experiments[/\\]nested[/\\]probe\.ts/);
+
+    const format = spawnSync("npm run format:check", options);
+    const output = format.stdout + format.stderr;
+    assert.equal(format.status, 1, output);
+    assert.match(output, /experiments[/\\]nested[/\\]probe\.ts/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
