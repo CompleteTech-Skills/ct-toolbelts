@@ -1,6 +1,6 @@
 # Decisions
 
-The product spec left these points open or said two different things. Each answer below was settled on December 29, 2026. Where this page and the spec differ, this page wins until [the spec is updated](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/161).
+The product spec left these points open, said two different things, or did not cover them. Each answer below was settled on December 29, 2026. Where this page and the spec differ, this page wins until [the spec is updated](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/161).
 
 | Decision | Answer | Issue |
 |---|---|---|
@@ -12,6 +12,9 @@ The product spec left these points open or said two different things. Each answe
 | How the load score is rounded | One decimal, and the level follows the number shown. | [#58](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/58) |
 | Whether a permanent override survives a new version | An override lasts while the flagged content is the same. | [#59](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/59) |
 | Where the code lives and which language the core uses | One repo, TypeScript, Node.js 22.19 or later. | [#60](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/60) |
+| Skill Index | An index on the user's machine now, a hosted catalog later. | [#177](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/177) |
+| Decision Model | Optional and off until turned on, with Jev first. | [#178](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/178) |
+| Code Mode | Off at first, and suggested when it saves enough. | [#179](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/179) |
 
 ## Approval Settings
 
@@ -59,6 +62,8 @@ Every agent uses the same size estimate: characters divided by 4, rounded up for
 
 **Why:** Counting everything the agent can see would break the spec's five examples, differ between agents that report different things, and list items that Toolbelts can't unload.
 
+In [code mode](#code-mode), a tool counts once its definition is in context.
+
 Work: [Build the score calculation with the five examples as tests](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96), [Measure how much context each item takes](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/97), [Show the tools and skills Toolbelts did not load](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/168).
 
 ## Rounding the Load Score
@@ -98,3 +103,33 @@ Folders: `belts/` for public belts, `packages/core`, `packages/connectors`, `pac
 **Why:** Pi's extensions are TypeScript modules, and Pi 1.12.0 needs Node.js 22.19 or later (checked December 29, 2026). Node.js 22 reaches end of life on April 30, 2027, so the minimum should move to 24 before then. The Pi test can still reopen this if it finds a problem.
 
 Work: [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61), [Define the connector contract and an offline test kit](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/71), [Build the local MCP server and its small set of tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86), [Download a skill folder at its commit and keep it locally](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/89), [Build the score calculation with the five examples as tests](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/96), [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [Create the code layout, tests and automatic checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/141), [Confirm the MIT and CC BY 4.0 split in the repo](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/142).
+
+## Skill Index
+
+Toolbelts keeps a local index of skills, tools and belts. People and agents can search it by task, category, type or use case. Each value says whether the source stated it or Toolbelts worked it out.
+
+It covers search results already seen, saved and public belts, the user's own organizations, and tools from servers they have. It does not crawl the five sites, so live search still runs. A hosted catalog, filtered and labelled, comes after the first release as an optional source.
+
+**Why:** A name says little about what a skill does. A local index needs no hosting and keeps searches private. A hosted catalog also needs each site's permission to store and republish its listings.
+
+Work: [Define the index entry and the category list](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/183), [Build the local index and keep it current](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/184), [Fill in missing tasks and categories by rule](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/185), [Search by task, category, type and use case](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/186), [Add task, category and type filters to the picker](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/187), [Compare the index with plain text search](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/188).
+
+## Decision Model
+
+A decision model can answer three questions: does this job need one item, several or none; which short-listed item fits best; and is that fit good enough. The index makes the short list, and the model chooses from it. If the model is off, unreachable or unsure, the index order is used.
+
+Jev from TypeSafe comes first, with the user's own key, behind a connector that other models can use. Jev is hosted, so the user agrees before the job description and the short list are sent. Private skills and belts are left out unless the user allows them separately.
+
+**Why:** One pick costs the agent fewer tokens than a list of results. The model never approves, trusts, overrides or judges a scan, so a wrong or manipulated pick still meets every other check.
+
+Work: [Ask before sending anything to a decision model](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/189), [Build the decision model connector, with Jev first](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/190), [Pick a skill, a belt or neither from the short list](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/191), [Suggest only the belt items a job needs](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/192), [Test whether the decision model helps](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/193).
+
+## Code Mode
+
+In code mode, the agent looks up the tools it needs and runs one short script that calls them. It covers MCP tools only, because a skill already loads just its name and description. Toolbelts suggests it when it would move a load to a lower score level. A belt file can never turn it on.
+
+Scripts have no network, files, environment variables or keys, and can reach only the loaded belt's approved tools. Toolbelts asks the first time a script uses each tool.
+
+**Why:** It keeps unused definitions and results between steps out of context. The agent itself would ask about a single "run a script" tool, and always allowing that would allow every tool behind it, so Toolbelts asks for each one. The saving has not been measured in any of the four agents yet, and code mode is not suggested in an agent where the test shows no gain.
+
+Work: [Turn a belt's tools into an API the agent can look up](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/194), [Run scripts in a locked sandbox](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/195), [Keep approvals in force inside a script](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/196), [Suggest code mode when it lowers the load score level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/197), [Compare code mode with normal tool use in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/198).
