@@ -1,10 +1,10 @@
 {
  "outputs": {
   "README.md": {
-   "bytes": 12074,
+   "bytes": 12010,
    "fingerprint": "fe00a60ce1b8c5764bd2aab32ed57a97468c3aa642bcc2b528c4896c03e68e26",
    "repository_id": 1516227557,
-   "sha256": "ca2f9e26462f89d82d18e5d760487f5bb783523822a86fca98851f8fa1fc9000"
+   "sha256": "73076bf283f90a02543982a60d50eb8d00974275418eca22f8e7dd9b6f6ec2f9"
   },
   "banner.png": {
    "bytes": 186118,
