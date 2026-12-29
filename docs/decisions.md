@@ -19,6 +19,7 @@ The product spec left these points open, said two different things, or did not c
 | Decision Model | Optional and off until turned on, with Jev first. | [#178](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/178) |
 | Code Mode | Off at first, and suggested when it saves enough. | [#179](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/179) |
 | Security Reports | Agents act first, a person decides, and no response time is promised. | [#300](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/300) |
+| Fixed Tools | The same six tools in every agent, and the list never changes. | [#23](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) |
 
 ## Approval Settings
 
@@ -177,3 +178,15 @@ The report's own words are never enough for a hold. It takes a new scanner findi
 **Why:** Nobody has to watch for reports, so a harmful belt can be paused while the maintainer is away. A report comes from a stranger, so it must not be able to give an agent orders or take down a good belt. A target time may be published later, once tests show what the agents can keep.
 
 Work: [Confirm how agents can receive private reports at no cost](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/302), [Set the limits on what agents may do with a report](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/303), [Confirm and sort new reports automatically](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/304), [Put a belt on hold when the evidence supports it](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/305), [Give the maintainer one summary and one decision](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/306), [Scan the public belts again on a schedule](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/307), [Practise with made-up reports and measure the time taken](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/308), [Publish a security policy and private reporting](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/136), [Warn users when a belt they have was withdrawn](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/301).
+
+## Fixed Tools
+
+Every agent gets six tools from the local server: search, load, unload, run a belt tool, read a skill, and status. Loading a belt returns its tools and skills as text, and "run a belt tool" calls them by name. Nothing depends on an agent noticing that a tool list changed.
+
+Search always shows a belt that fits, with single items beside it. Downloading is part of loading, with its own approval. Approving, trusting, overriding a scan and choosing scanners are never tools for the agent.
+
+Belt tools are not also listed under their own names. In tests that brought no gain in any agent.
+
+**Why:** Codex ignores a changed tool list by default, and the other three agents each handle it differently. One route for all four is simpler to build and test. The agent's own "always allow" would cover every belt tool at once, so Tool Belts approves each belt tool by name. The [test results](research/fixed-tools.md) have the details.
+
+Work: [Build the local MCP server and its small set of tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86), [Deliver skills through the server](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/87), [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88), [Tell the agent when to search for a skill and when for a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/83), [Load a whole belt in one step](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91), [Unload a belt and name what stays behind](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/92), [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [Adapt to Claude Code](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/123), [Adapt to Codex](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/124), [Adapt to Antigravity](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/125), [Adapt to Pi](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/126).
