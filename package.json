@@ -7,7 +7,7 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "format:check": "prettier --check package.json tsconfig.json .github/workflows/checks.yml \"{packages,experiments}/**/*.ts\" \"test/**/*.mjs\"",
+    "format:check": "prettier --check package.json tsconfig.json \".github/workflows/*.yml\" \"{packages,experiments}/**/*.ts\" \"test/**/*.mjs\"",
     "typecheck": "tsc --project tsconfig.json --noEmit",
     "test": "node --experimental-strip-types --test \"test/**/*.test.mjs\"",
     "check": "npm run format:check && npm run typecheck && npm test"
