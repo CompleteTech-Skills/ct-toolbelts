@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The preview test treated a Windows project path as regular expression syntax.",
-      "done": "Changed the assertion to check literal inclusion with includes(project). A Windows path such as C:\\workspace\\current contains backslashes that are regex escapes, while includes compares the rendered text literally. The focused test file passed on Node 24.24.0; Windows CI was not available here."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/pin-agent-copy-preview.test.mjs passed (5 tests). Windows execution was not available. ./check is the final required gate.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
