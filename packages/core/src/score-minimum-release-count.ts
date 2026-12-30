@@ -49,7 +49,7 @@ export function calculateMinimumReleaseCount(
       return (
         item.loaded &&
         !item.resident &&
-        item.inContext !== true &&
+        item.inContext === undefined &&
         item.residentTokens === undefined &&
         !(item.kind === "tool" && item.definitionInContext === false)
       );

@@ -129,6 +129,23 @@ test("largest eligible items attain the exhaustive minimum on small subsets", as
       },
     );
   }
+
+  const mixedContext = {
+    items: [
+      { kind: "tool", tokens: 1_000, loaded: true, inContext: false },
+      { kind: "tool", tokens: 10, loaded: true },
+    ],
+    totalContext: 100,
+  };
+  const eligibleIndexes = [0, 1];
+  const actual = calculateMinimumReleaseCount(mixedContext, 1, eligibleIndexes);
+  assert.equal(actual.status, "possible");
+  assert.equal(actual.count, 1);
+  assert.equal(actual.projectedScore, "0");
+  assert.deepEqual(
+    { status: actual.status, count: actual.count },
+    bruteMinimum(mixedContext, 1, eligibleIndexes),
+  );
 });
 
 test("uses displayed half-up boundaries, including equality", () => {
