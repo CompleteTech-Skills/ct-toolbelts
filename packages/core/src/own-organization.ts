@@ -2,14 +2,15 @@ import {
   decideApproval,
   type ApprovalDecision,
   type ApprovalEvidence,
+  type ApprovalSetting,
   type ScanEvidence,
 } from "./approval-decisions.ts";
 
 export type Membership = "member" | "not-member" | "unavailable";
 
 export type OwnOrganization = {
-  login: string;
-  membership: "confirmed" | "unchecked";
+  readonly login: string;
+  readonly membership: "confirmed" | "unchecked";
 };
 
 export const noOrganizations: readonly OwnOrganization[] = Object.freeze([]);
@@ -88,9 +89,22 @@ export async function markOrganization(
         ];
   return {
     status: "marked",
-    organizations: Object.freeze(organizations),
+    organizations: freezeOrganizations(organizations),
     warning: membership === "unavailable" ? unavailableWarning : null,
   };
+}
+
+function freezeOrganizations(
+  list: readonly OwnOrganization[],
+): readonly OwnOrganization[] {
+  return Object.freeze(
+    list.map((organization) =>
+      Object.freeze({
+        login: organization.login,
+        membership: organization.membership,
+      }),
+    ),
+  );
 }
 
 export function unmarkOrganization(
@@ -98,11 +112,13 @@ export function unmarkOrganization(
   login: string,
 ): readonly OwnOrganization[] {
   const normalized = normalizedLogin(login);
-  if (normalized === null) return list;
-  const filtered = list.filter(
-    (organization) => organization.login.toLowerCase() !== normalized,
+  return freezeOrganizations(
+    normalized === null
+      ? list
+      : list.filter(
+          (organization) => organization.login.toLowerCase() !== normalized,
+        ),
   );
-  return filtered.length === list.length ? list : Object.freeze(filtered);
 }
 
 export function decideForOwnOrganization(
@@ -114,11 +130,18 @@ export function decideForOwnOrganization(
     operation: "download" | "load";
     isNewItem: boolean;
     scan: ScanEvidence;
-    observedVersions?: ApprovalEvidence["observedVersions"];
+    setting: ApprovalSetting;
+    evidence?: ApprovalEvidence;
   },
 ): ApprovalDecision | null {
-  const owner = item.repository.split("/")[0];
-  const normalizedOwner = normalizedLogin(owner);
+  const repository = item.repository;
+  const match =
+    typeof repository === "string" && repository.length <= 200
+      ? /^github\.com\/([a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?)\/(?!\.{1,2}(?![\s\S]))[a-z0-9._-]+(?![\s\S])/.exec(
+          repository,
+        )
+      : null;
+  const normalizedOwner = match ? normalizedLogin(match[1]) : null;
   if (
     normalizedOwner === null ||
     !list.some(
@@ -128,23 +151,13 @@ export function decideForOwnOrganization(
     return null;
   }
 
-  const evidence: ApprovalEvidence = {
-    valid: true,
-    scope: "organization",
-    scopeId: normalizedOwner,
-    setting: "never-ask",
-    operations: ["download", "load"],
-    ...(item.observedVersions === undefined
-      ? {}
-      : { observedVersions: item.observedVersions }),
-  };
   return decideApproval({
     operation: item.operation,
     scope: "organization",
     scopeId: normalizedOwner,
-    setting: "never-ask",
+    setting: item.setting,
     tableRowDisclosed: true,
-    evidence,
+    evidence: item.evidence,
     itemId: item.itemId,
     currentVersion: item.version,
     isNewItem: item.isNewItem,

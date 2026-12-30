@@ -8,12 +8,24 @@ import {
 } from "../packages/core/src/own-organization.ts";
 import { decideApproval } from "../packages/core/src/approval-decisions.ts";
 
+function grant(overrides = {}) {
+  return {
+    valid: true,
+    scope: "organization",
+    scopeId: "my-org",
+    setting: "never-ask",
+    operations: ["download", "load"],
+    ...overrides,
+  };
+}
+
 test("fresh install has no own organizations and treats CompleteTech-Skills normally", () => {
   assert.deepEqual(noOrganizations, []);
   assert.ok(Object.isFrozen(noOrganizations));
   assert.equal(
     decideForOwnOrganization(noOrganizations, {
-      repository: "CompleteTech-Skills/example",
+      repository: "github.com/completetech-skills/example",
+      setting: "never-ask",
       itemId: "skill:example",
       version: "v1",
       operation: "download",
@@ -55,7 +67,9 @@ test("new downloads are allowed while changed updates get a soft warning", () =>
   const marked = [{ login: "my-org", membership: "confirmed" }];
   const decide = (overrides = {}) =>
     decideForOwnOrganization(marked, {
-      repository: "my-org/example",
+      repository: "github.com/my-org/example",
+      setting: "never-ask",
+      evidence: grant(),
       itemId: "skill:example",
       version: "v2",
       operation: "download",
@@ -68,7 +82,9 @@ test("new downloads are allowed while changed updates get a soft warning", () =>
     decide({
       operation: "load",
       isNewItem: false,
-      observedVersions: [{ itemId: "skill:example", version: "v1" }],
+      evidence: grant({
+        observedVersions: [{ itemId: "skill:example", version: "v1" }],
+      }),
     })?.outcome,
     "soft-warning",
   );
@@ -77,7 +93,9 @@ test("new downloads are allowed while changed updates get a soft warning", () =>
 test("failed scans pause and disabled scans ask for approval", () => {
   const marked = [{ login: "my-org", membership: "confirmed" }];
   const input = {
-    repository: "my-org/example",
+    repository: "github.com/my-org/example",
+    setting: "never-ask",
+    evidence: grant(),
     itemId: "skill:example",
     version: "v1",
     operation: "download",
@@ -96,7 +114,8 @@ test("failed scans pause and disabled scans ask for approval", () => {
 test("owner matching is exact and unmarked organizations use ordinary approval", () => {
   const marked = [{ login: "my-org", membership: "confirmed" }];
   const input = {
-    repository: "my-org-evil/example",
+    repository: "github.com/my-org-evil/example",
+    setting: "never-ask",
     itemId: "skill:example",
     version: "v1",
     operation: "download",
@@ -121,7 +140,7 @@ test("owner matching is exact and unmarked organizations use ordinary approval",
     }).outcome,
     "approval-required",
   );
-  assert.equal(unmarkOrganization(marked, "elsewhere"), marked);
+  assert.deepEqual(unmarkOrganization(marked, "elsewhere"), marked);
 });
 
 test("non-members are refused; unavailable and thrown checks require confirmation", async () => {
@@ -188,4 +207,169 @@ test("invalid and look-alike logins are refused without checking membership", as
     assert.equal(result.status, "refused", login);
   }
   assert.equal(checks, 0);
+});
+
+test("matches only canonical complete GitHub repository identities", () => {
+  const marked = [{ login: "example-org", membership: "confirmed" }];
+  const input = {
+    repository: "github.com/example-org/skills",
+    setting: "never-ask",
+    evidence: grant({ scopeId: "example-org" }),
+    itemId: "skill:example",
+    version: "v1",
+    operation: "download",
+    isNewItem: true,
+    scan: "passed",
+  };
+  assert.equal(decideForOwnOrganization(marked, input)?.outcome, "allowed");
+  for (const repository of [
+    "example-org",
+    "example-org/skills",
+    "github.com/example-org",
+    "github.com/example-org/",
+    "github.com/example-org/skills/extra",
+    "github.com/example-org/.",
+    "github.com/example-org/..",
+    "github.com/example-org/Skills",
+    "github.com/example-org/skills\n",
+    "github.com/example-org/" + "a".repeat(200),
+  ]) {
+    assert.equal(
+      decideForOwnOrganization(marked, { ...input, repository }),
+      null,
+      repository,
+    );
+  }
+});
+
+test("organization choices and supplied approval evidence govern decisions", () => {
+  const marked = [{ login: "my-org", membership: "confirmed" }];
+  const input = {
+    repository: "github.com/my-org/skills",
+    itemId: "skill:example",
+    version: "v1",
+    operation: "download",
+    isNewItem: true,
+    scan: "passed",
+  };
+  for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
+    const evidence = grant({
+      setting,
+      itemId: "skill:example",
+      approvedVersion: "v1",
+    });
+    const decide = (changes = {}) =>
+      decideForOwnOrganization(marked, {
+        ...input,
+        setting,
+        evidence,
+        ...changes,
+      });
+    assert.equal(decide({ evidence: undefined }).requiresHumanApproval, true);
+    assert.equal(decide().outcome, "allowed");
+    if (setting !== "never-ask")
+      assert.equal(
+        decide({ evidence: grant({ setting }) }).outcome,
+        "approval-required",
+      );
+    assert.equal(
+      decide({ isNewItem: false, version: "v2" }).outcome,
+      setting === "one-time" ? "approval-required" : "soft-warning",
+    );
+    for (const bad of [
+      { valid: false },
+      { scopeId: "other" },
+      { setting: "wrong" },
+      { operations: ["load"] },
+      { operations: ["download", "wrong"] },
+    ]) {
+      // A never-ask load grant covers download with scanning on; use disabled below for exact-operation validation.
+      if (setting === "never-ask" && bad.operations?.[0] === "load") continue;
+      assert.equal(
+        decide({ evidence: { ...evidence, ...bad } }).requiresHumanApproval,
+        true,
+      );
+    }
+  }
+});
+
+test("disabled scans require exact item, version, operation and organization evidence", () => {
+  const marked = [{ login: "my-org", membership: "confirmed" }];
+  for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
+    for (const operation of ["download", "load"]) {
+      const input = {
+        repository: "github.com/my-org/skills",
+        itemId: "skill:example",
+        version: "v1",
+        operation,
+        isNewItem: true,
+        scan: "disabled",
+        setting,
+      };
+      const evidence = grant({
+        setting,
+        operations: [operation],
+        itemId: "skill:example",
+        approvedVersion: "v1",
+      });
+      assert.equal(
+        decideForOwnOrganization(marked, { ...input, evidence }).outcome,
+        "allowed",
+      );
+      for (const bad of [
+        { itemId: "skill:other" },
+        { approvedVersion: "v2" },
+        { operations: [operation === "download" ? "load" : "download"] },
+        { scopeId: "other" },
+        { valid: false },
+      ]) {
+        assert.equal(
+          decideForOwnOrganization(marked, {
+            ...input,
+            evidence: { ...evidence, ...bad },
+          }).requiresHumanApproval,
+          true,
+        );
+      }
+      assert.equal(
+        decideForOwnOrganization(marked, { ...input, version: "v2", evidence })
+          .requiresHumanApproval,
+        true,
+      );
+    }
+  }
+});
+
+test("marking and unmarking copy and freeze restored entries", async () => {
+  const restored = { login: "my-org", membership: "confirmed" };
+  const marked = await markOrganization(
+    [restored],
+    "another",
+    async () => "member",
+    false,
+  );
+  assert.equal(marked.status, "marked");
+  const unmarked = unmarkOrganization([restored], "another");
+  restored.login = "attacker";
+  for (const list of [marked.organizations, unmarked]) {
+    assert.equal(list[0].login, "my-org");
+    assert.ok(Object.isFrozen(list));
+    assert.ok(Object.isFrozen(list[0]));
+    assert.throws(() => {
+      list[0].login = "attacker";
+    }, TypeError);
+    assert.equal(
+      decideForOwnOrganization(list, {
+        repository: "github.com/my-org/skills",
+        itemId: "skill:example",
+        version: "v1",
+        operation: "download",
+        isNewItem: true,
+        scan: "passed",
+        setting: "never-ask",
+        evidence: grant(),
+      }).outcome,
+      "allowed",
+    );
+  }
 });
