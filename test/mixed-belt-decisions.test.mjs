@@ -397,6 +397,7 @@ test("malformed tool servers do not shift later tool decisions", () => {
     belt: {
       items: [
         { kind: "tool", server: "bad", tools: null },
+        { kind: "also-bad", server: "bad" },
         {
           kind: "tool",
           server: "srv",
