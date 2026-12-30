@@ -163,6 +163,13 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
           const priorSaved = previous.get(entry.id);
           if (priorSaved?.mayBeSaved) current.set(entry.id, priorSaved);
           else if (!current.has(entry.id)) current.set(entry.id, entry);
+          if (entry.private) {
+            for (const values of next.values()) {
+              const existing = values.get(entry.id);
+              if (existing)
+                values.set(entry.id, { ...existing, private: true });
+            }
+          }
           continue;
         }
         const replacesVersion = sameId.some(

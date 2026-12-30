@@ -166,6 +166,29 @@ test("a newer search-only copy preserves private saved data across restart", asy
   assert.equal(index.get("x").private, true);
 });
 
+test("private search-only results keep saved copies private across scopes and refresh", async () => {
+  for (const mode of ["cross-scope", "refresh"]) {
+    const stored = memoryFile();
+    let index = await openLocalIndex(stored.file);
+    await index.add("saved", [entry("x", { version: "1" })]);
+    if (mode === "cross-scope") {
+      await index.add("search", [
+        entry("x", { version: "1", private: true, mayBeSaved: false }),
+      ]);
+    } else {
+      await index.refresh("saved", [
+        entry("x", { version: "1", private: true, mayBeSaved: false }),
+      ]);
+    }
+
+    assert.equal(index.get("x").private, true, mode);
+    assert.deepEqual(index.shareable(), [], mode);
+    index = await openLocalIndex(stored.file);
+    assert.equal(index.get("x").private, true, `${mode} after restart`);
+    assert.deepEqual(index.shareable(), [], `${mode} after restart`);
+  }
+});
+
 test("merged source labels stay within the entry limit", async () => {
   const index = await openLocalIndex(memoryFile().file);
   await index.add("first", [
