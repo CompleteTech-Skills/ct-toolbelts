@@ -60,6 +60,7 @@ function validateStoredFile(text: string | undefined): void {
 export async function createIndexReader(file: IndexFile): Promise<IndexReader> {
   let current = readOnly(await openLocalIndex(file));
   let generation = 0;
+  let publishedGeneration = 0;
 
   return {
     snapshot: () => current,
@@ -72,8 +73,10 @@ export async function createIndexReader(file: IndexFile): Promise<IndexReader> {
         const next = readOnly(
           await openLocalIndex({ ...file, read: async () => text }),
         );
-        if (requested !== generation) return { ok: true, published: false };
+        if (requested < publishedGeneration)
+          return { ok: true, published: false };
         current = next;
+        publishedGeneration = requested;
         return { ok: true, published: true };
       } catch (error) {
         return { ok: false, error };

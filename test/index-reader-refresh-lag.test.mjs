@@ -172,3 +172,40 @@ test("a slower earlier refresh cannot overwrite a later completed refresh", asyn
   assert.deepEqual(await earlier, { ok: true, published: false });
   assert.equal(reader.snapshot().get("skill:one")?.version, "3");
 });
+
+test("a successful earlier refresh publishes after a later refresh fails", async () => {
+  const stored = memoryFile();
+  const writer = await openLocalIndex(stored.file);
+  await writer.add("belt", [entry("skill:one", "1")]);
+
+  let releaseFirst;
+  let readCount = 0;
+  const delayedFile = {
+    ...stored.file,
+    async read() {
+      readCount++;
+      if (readCount === 2) {
+        await new Promise((resolve) => {
+          releaseFirst = resolve;
+        });
+        return JSON.stringify({
+          version: 1,
+          records: [{ scope: "belt", entry: entry("skill:one", "2") }],
+        });
+      }
+      if (readCount === 3) throw new Error("temporary read failure");
+      return stored.file.read();
+    },
+  };
+  const reader = await createIndexReader(delayedFile);
+  const earlier = reader.refresh();
+  await new Promise((resolve) => setImmediate(resolve));
+
+  const later = await reader.refresh();
+  assert.equal(later.ok, false);
+  assert.equal(reader.snapshot().get("skill:one")?.version, "1");
+
+  releaseFirst();
+  assert.deepEqual(await earlier, { ok: true, published: true });
+  assert.equal(reader.snapshot().get("skill:one")?.version, "2");
+});
