@@ -6,7 +6,11 @@ import type {
   RoundEnd,
 } from "./adapter-contract.ts";
 
-type CheckOptions = { endRound?: () => void };
+type CheckOptions = {
+  endRound?: () => void;
+  // Read the isolated synthetic server used by the adapter under test.
+  inspectServerPins?: () => Promise<readonly Pin[]>;
+};
 
 const parts = [
   "openPicker",
@@ -150,8 +154,16 @@ export async function checkAdapter(
       typeof methods.deliver !== "function"
     ) {
       problems.push("pinning is missing or malformed");
+    } else if (!options.inspectServerPins) {
+      problems.push(
+        "pinning needs an isolated server inspection hook to be checked",
+      );
     } else {
       try {
+        const before = await options.inspectServerPins();
+        if (before.length !== 0) {
+          problems.push("pinning test server is not empty");
+        }
         let selected: unknown;
         let delivered = 0;
         const checkedAdapter: AgentAdapter = {
@@ -186,6 +198,19 @@ export async function checkAdapter(
           },
         };
         const result = await pinBelt(checkedAdapter, pin);
+        if (result.by === "server") {
+          const stored = await options.inspectServerPins();
+          if (
+            stored.length !== 1 ||
+            stored[0]?.belt !== pin.belt ||
+            stored[0]?.agent !== pin.agent ||
+            stored[0]?.project !== pin.project
+          ) {
+            problems.push(
+              "pinning did not store the synthetic pin on the server",
+            );
+          }
+        }
         if (
           !selected ||
           typeof selected !== "object" ||

@@ -11,6 +11,7 @@ const unsupported = { supported: false, reason: "not available in this agent" };
 
 function makeAdapter(overrides = {}) {
   const roundListeners = new Set();
+  const serverPins = [];
   const adapter = {
     agent: "claude-code",
     openPicker: { supported: true, use: async () => "opened" },
@@ -27,19 +28,25 @@ function makeAdapter(overrides = {}) {
     },
     pinning: {
       supported: true,
-      use: { select: async () => ({ by: "server" }), deliver: async () => {} },
+      use: {
+        select: async () => ({ by: "server" }),
+        deliver: async (pin) => {
+          serverPins.push({ ...pin });
+        },
+      },
     },
     reload: { supported: true, use: async () => "reloaded" },
     presence: { supported: true, use: async () => "present" },
     ...overrides,
   };
-  return { adapter, roundListeners };
+  return { adapter, roundListeners, inspectServerPins: async () => serverPins };
 }
 
 test("full adapter passes the shared contract checks", async () => {
-  const { adapter, roundListeners } = makeAdapter();
+  const { adapter, roundListeners, inspectServerPins } = makeAdapter();
   assert.deepEqual(
     await checkAdapter(adapter, {
+      inspectServerPins,
       endRound() {
         for (const listener of roundListeners) {
           listener({ sessionId: "fake-session" });
@@ -206,7 +213,7 @@ test("unverified folders never reach delivery", async () => {
 
 test("kit rejects a shared destination without delivering", async () => {
   let deliveries = 0;
-  const { adapter, roundListeners } = makeAdapter({
+  const { adapter, roundListeners, inspectServerPins } = makeAdapter({
     pinning: {
       supported: true,
       use: {
@@ -221,6 +228,7 @@ test("kit rejects a shared destination without delivering", async () => {
     },
   });
   const problems = await checkAdapter(adapter, {
+    inspectServerPins,
     endRound() {
       for (const listener of roundListeners) listener({ sessionId: "session" });
     },
@@ -252,7 +260,7 @@ test("kit rejects invalid round events and actual listener leaks", async () => {
 test("kit accepts one-shot unsubscribe", async () => {
   let listener;
   let calls = 0;
-  const { adapter } = makeAdapter({
+  const { adapter, inspectServerPins } = makeAdapter({
     rounds: {
       supported: true,
       use: (fn) => {
@@ -265,10 +273,54 @@ test("kit accepts one-shot unsubscribe", async () => {
     },
   });
   const problems = await checkAdapter(adapter, {
+    inspectServerPins,
     endRound() {
       listener?.({ sessionId: "session" });
     },
   });
   assert.deepEqual(problems, []);
   assert.equal(calls, 1);
+});
+
+test("kit detects no-op and misdirected pin delivery", async () => {
+  const wrongServer = [];
+  for (const deliver of [
+    async () => {},
+    async (pin) => {
+      wrongServer.push(pin);
+    },
+  ]) {
+    const { adapter, inspectServerPins } = makeAdapter({
+      rounds: unsupported,
+      pinning: {
+        supported: true,
+        use: { select: async () => ({ by: "server" }), deliver },
+      },
+    });
+    const problems = await checkAdapter(adapter, { inspectServerPins });
+    assert.ok(
+      problems.includes(
+        "pinning did not store the synthetic pin on the server",
+      ),
+    );
+  }
+});
+
+test("kit requires an isolated inspection hook before pin delivery", async () => {
+  let delivered = false;
+  const { adapter } = makeAdapter({
+    rounds: unsupported,
+    pinning: {
+      supported: true,
+      use: {
+        select: async () => ({ by: "server" }),
+        deliver: async () => {
+          delivered = true;
+        },
+      },
+    },
+  });
+  const problems = await checkAdapter(adapter);
+  assert.ok(problems.some((p) => p.includes("inspection hook")));
+  assert.equal(delivered, false);
 });
