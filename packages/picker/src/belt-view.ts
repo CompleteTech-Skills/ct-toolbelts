@@ -1,6 +1,5 @@
 import {
   el,
-  actionForm,
   type PickerView,
   type ActionValues,
   type ViewNode,
@@ -105,28 +104,22 @@ export function beltView(input: BeltViewInput): PickerView {
   }
   body.push(el("section", { "aria-label": "Load score" }, ...scoreChildren));
 
-  const itemNodes = input.items.map(renderItem);
-  body.push(
-    actionForm(
-      "score-items",
-      {},
-      el("ul", {}, ...itemNodes),
-      el("p", {}, "Changed ticks need a new score first."),
-      el("button", { type: "submit" }, "Update score"),
+  const selectionChildren: ViewNode[] = [
+    el("input", { type: "hidden", name: "request", value: input.requestId }),
+    el("ul", {}, ...input.items.map(renderItem)),
+    el("p", {}, "Changed ticks need a new score first."),
+    el(
+      "button",
+      { type: "submit", name: "action", value: "score-items" },
+      "Update score",
     ),
-  );
+  ];
 
   if (warning.confirm === "waiting") {
-    body.push(el("p", {}, "Waiting for a person"));
+    selectionChildren.push(el("p", {}, "Waiting for a person"));
   } else {
-    const loadChildren: ViewNode[] = input.items
-      .filter((item) => !isUnavailable(item))
-      .map((item) =>
-        el("input", { type: "hidden", name: "item", value: item.id }),
-      );
-
     if (warning.confirm === "click") {
-      loadChildren.push(
+      selectionChildren.push(
         el(
           "label",
           {},
@@ -140,12 +133,16 @@ export function beltView(input: BeltViewInput): PickerView {
         ),
       );
     }
-
-    loadChildren.push(el("button", { type: "submit" }, "Load"));
-    body.push(
-      actionForm("load-items", { request: input.requestId }, ...loadChildren),
+    selectionChildren.push(
+      el(
+        "button",
+        { type: "submit", name: "action", value: "load-items" },
+        "Load",
+      ),
     );
   }
+
+  body.push(el("form", {}, ...selectionChildren));
 
   return {
     title: input.name,

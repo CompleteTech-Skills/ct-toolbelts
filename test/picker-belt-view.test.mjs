@@ -50,6 +50,18 @@ function makeInput(overrides = {}) {
   };
 }
 
+function submittedItemsFromForm(html, uncheckedId) {
+  const form = html.match(/<form[^>]*>([\s\S]*?)<\/form>/)?.[1];
+  assert.ok(form, "rendered selection form exists");
+  return [
+    ...form.matchAll(
+      /<input type="checkbox" name="item" value="([^"]+)" checked>/g,
+    ),
+  ]
+    .map((match) => match[1])
+    .filter((id) => id !== uncheckedId);
+}
+
 test("orders name, description, score, items, then load button", () => {
   const warning = makeWarning("warning", { estimate: true });
   const input = makeInput({ warning });
@@ -293,6 +305,18 @@ test("readLoadRequest refuses empty, unknown, repeated, unavailable, and changed
   assert.deepEqual(
     readLoadRequest({ request: ["req-1"], item: ["tool-1", "skill-1"] }, input),
     { ok: true, items: ["tool-1", "skill-1"] },
+  );
+});
+
+test("Load submits the checked items from the rendered selection form", () => {
+  const input = makeInput();
+  const html = renderNodes(beltView(input).body);
+  const submitted = submittedItemsFromForm(html, "tool-1");
+
+  assert.deepEqual(submitted, ["skill-1"]);
+  assert.deepEqual(
+    readLoadRequest({ request: ["req-1"], item: submitted }, input),
+    { ok: false, message: "Changed ticks need a new score first." },
   );
 });
 
