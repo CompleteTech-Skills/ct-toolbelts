@@ -581,3 +581,39 @@ test("snapshots retain identities of represented fragments and discard removed o
   });
   assert.equal(contextUsage({ events }).items[0].tokens, 2);
 });
+
+test("unlisted residents combine with measured and new observed items", () => {
+  const usage = contextUsage({
+    events: [
+      {
+        kind: "skill",
+        name: "old",
+        event: "loaded",
+        text: "x".repeat(40),
+        resident: true,
+      },
+      { kind: "skill", name: "new", event: "loaded", text: "y".repeat(80) },
+    ],
+  });
+  const score = calculateLoadScore({
+    items: usage.items,
+    freeContext: 70,
+    residentTokens: 20,
+    residentCount: 2,
+  });
+  assert.equal(score.contextCapacity, 100);
+  assert.equal(score.itemCount, 4);
+  assert.equal(score.tokensUsed, 50);
+  assert.equal(score.display, "127");
+  for (const input of [
+    { residentTokens: 1 },
+    { residentCount: 1 },
+    { residentTokens: 1, residentCount: 0 },
+    { residentTokens: 1, residentCount: 0.5 },
+  ]) {
+    assert.throws(
+      () => calculateLoadScore({ items: [], ...input }),
+      RangeError,
+    );
+  }
+});
