@@ -212,6 +212,19 @@ export function createPiSourceChangeReview(
     );
   }
 
+  function restoreInspectedSourceFocus(): void {
+    if (inspectedRowId === null) return;
+    const index = current.waiting.findIndex(
+      (entry) => entry.id === inspectedRowId,
+    );
+    screen.handleInput("\x1b[Z");
+    for (let i = 0; i <= Math.max(index, 0); i += 1) {
+      screen.handleInput("\x1b[B");
+    }
+    screen.handleInput("\t");
+    inspectedRowId = null;
+  }
+
   function onEvent(event: ScreenEvent): void {
     if (event.type === "close") {
       emit({ type: "close" });
@@ -223,8 +236,7 @@ export function createPiSourceChangeReview(
         openRow = null;
         stale = false;
         refreshView();
-        if (inspectedRowId !== null) screen.focusRow(inspectedRowId);
-        inspectedRowId = null;
+        restoreInspectedSourceFocus();
       }
       return;
     }
@@ -266,8 +278,7 @@ export function createPiSourceChangeReview(
         openRow = null;
         stale = false;
         refreshView();
-        if (inspectedRowId !== null) screen.focusRow(inspectedRowId);
-        inspectedRowId = null;
+        restoreInspectedSourceFocus();
         return;
       }
       screen.handleInput(data);
