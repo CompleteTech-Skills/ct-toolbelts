@@ -226,7 +226,10 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       const entries = [...scopes]
         .filter(([name]) => name !== scope)
         .map(([, values]) => values.get(id))
-        .filter((entry): entry is IndexEntry => entry !== undefined);
+        .filter(
+          (entry): entry is IndexEntry =>
+            entry !== undefined && entry.mayBeSaved,
+        );
       return entries.length === 0 ? undefined : mergeEntries(entries);
     },
     all,

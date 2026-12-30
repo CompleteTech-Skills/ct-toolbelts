@@ -443,6 +443,59 @@ test("keeps saved versions when a search result has no version or a different ve
   }
 });
 
+test("unsaveable copies cannot supply versions that evict saved records", async () => {
+  const stored = memoryFile();
+  let index = await openLocalIndex(stored.file);
+  const id = `skill:${JSON.stringify(["repo", "github.com/team/saved-version", "skills/tool"])}`;
+  const batch = (source, version) =>
+    combineSearchResults({
+      found: [
+        {
+          source,
+          more: false,
+          results: [
+            listing(source, `https://${source}.example/tool`, {
+              repo: "github.com/team/saved-version",
+              path: "skills/tool",
+              ...(version === undefined ? {} : { sourceVersion: version }),
+            }),
+          ],
+        },
+      ],
+      skipped: [],
+    });
+
+  await ingestSearchBatch(index, "saved", batch("saved-site", undefined), {
+    mayBeSaved: true,
+    private: false,
+  });
+  await ingestSearchBatch(index, "temp", batch("temp-site", "2.0.0"), {
+    mayBeSaved: false,
+    private: false,
+  });
+  await ingestSearchBatch(index, "public", batch("public-site", "1.0.0"), {
+    mayBeSaved: true,
+    private: false,
+  });
+
+  assert.equal(index.get(id)?.version, undefined);
+  assert.equal(index.get(id)?.sources.value.includes("temp-site"), false);
+  const savedRecord = JSON.parse(stored.getText()).records.find(
+    (record) => record.scope === "saved",
+  );
+  assert.equal(savedRecord?.entry.id, id);
+  assert.equal(savedRecord?.entry.version, undefined);
+
+  index = await openLocalIndex(stored.file);
+  assert.equal(index.get(id)?.version, undefined);
+  assert.deepEqual(
+    JSON.parse(stored.getText())
+      .records.map((record) => record.scope)
+      .sort(),
+    ["public", "saved"],
+  );
+});
+
 test("requires explicit boolean permissions and leaves index untouched on refusal or invalid input", async () => {
   const stored = memoryFile();
   const index = await openLocalIndex(stored.file);
