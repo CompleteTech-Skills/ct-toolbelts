@@ -154,8 +154,9 @@ export function searchAllSources<I, R>(
       options.signal?.removeEventListener("abort", onCallerAbort);
     };
     const clearResources = () => {
-      clearTimer?.();
+      const cleanup = clearTimer;
       clearTimer = undefined;
+      cleanup?.();
       removeAbortListener();
     };
     const finish = () => {
@@ -213,7 +214,12 @@ export function searchAllSources<I, R>(
         const timer = setTimeout(callback, ms);
         return () => clearTimeout(timer);
       });
-    clearTimer = startTimer(onTimeout, options.timeLimitMs);
+    const timerCleanup = startTimer(onTimeout, options.timeLimitMs);
+    if (finished) {
+      timerCleanup();
+      return;
+    }
+    clearTimer = timerCleanup;
 
     entries.forEach((entry, index) => {
       if (finished) return;
