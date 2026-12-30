@@ -109,6 +109,58 @@ test("does not match a branch path suffix to a differently named skill", () => {
   }
 });
 
+test("matches a shared ref suffix only for the right skill in every input order", () => {
+  const repo = "github.com/a/b";
+  const docs = listing("docs-site", { repo, name: "docs", path: "x" });
+  const apiRef = listing("api-site", {
+    repo,
+    name: "api",
+    refAndPath: "feature/x",
+  });
+  const docsRef = listing("docs-ref", {
+    repo,
+    name: "docs",
+    refAndPath: "feature/x",
+  });
+  const result = mergeListings([apiRef, docsRef, docs]);
+  assert.deepEqual(
+    result.map(({ name, foundOn }) => [name, foundOn]),
+    [
+      ["api", ["api-site"]],
+      ["docs", ["docs-ref", "docs-site"]],
+    ],
+  );
+  for (const input of [
+    [docsRef, apiRef, docs],
+    [apiRef, docs, docsRef],
+    [docsRef, docs, apiRef],
+    [docs, apiRef, docsRef],
+    [docs, docsRef, apiRef],
+  ]) {
+    assert.deepEqual(mergeListings(input), result);
+  }
+});
+
+test("chooses the longest matching suffix separately for each name on a shared ref", () => {
+  const repo = "github.com/a/b";
+  const refAndPath = "feature/skills/x";
+  const input = [
+    listing("api-ref", { repo, name: "api", refAndPath }),
+    listing("docs-ref", { repo, name: "docs", refAndPath }),
+    listing("api-site", { repo, name: "api", path: "skills/x" }),
+    listing("docs-site", { repo, name: "docs", path: "x" }),
+  ];
+  const result = mergeListings(input);
+  assert.deepEqual(
+    result.map(({ origin, foundOn }) => [origin.path, foundOn]),
+    [
+      ["skills/x", ["api-ref", "api-site"]],
+      ["x", ["docs-ref", "docs-site"]],
+    ],
+  );
+  assert.deepEqual(mergeListings([...input].reverse()), result);
+});
+
 test("joins repo-less hashes when exactly one known group matches", () => {
   const result = mergeListings([
     listing("repo", {
