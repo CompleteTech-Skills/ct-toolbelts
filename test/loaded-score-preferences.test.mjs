@@ -401,3 +401,28 @@ test("preserves legacy multiplier option and isolates deps from caller settings 
   assert.equal(read.warning.level, "slow-down");
   assert.equal(read.warning.confirm, "none");
 });
+
+test("preserves zero as a valid legacy multiplier in snapshots and unload deps", async () => {
+  const session = createEstimatedSession(
+    [
+      {
+        kind: "skill",
+        name: "guide",
+        event: "loaded",
+        text: "g".repeat(400 * 4),
+      },
+    ],
+    100_000,
+  );
+
+  const snapshot = buildLoadedSnapshot(session.state, { multiplier: 0 });
+  assert.equal(snapshot.warning.score, "0.5");
+  assert.equal(snapshot.warning.level, "good");
+
+  const deps = createUsageUnloadDeps({
+    readState: () => session.state,
+    unload: async () => ({ ok: true }),
+    multiplier: 0,
+  });
+  assert.deepEqual((await deps.read()).warning, snapshot.warning);
+});
