@@ -184,6 +184,116 @@ test("deliberately misrouted fake is detected in both resolution orders", async 
   );
 });
 
+test("detects a misroute during a pin lookup that clears after one microtask", async () => {
+  let pendingProject = null;
+  const specs = [LEFT_SPEC, RIGHT_SPEC];
+  const byProject = new Map(specs.map((spec) => [spec.project, spec]));
+  const fixtures = specs.map((spec) => ({
+    ...spec,
+    adapter: {
+      agent: "claude-code",
+      pinning: {
+        supported: true,
+        use: {
+          async select(pin) {
+            pendingProject = pin.project;
+            await Promise.resolve();
+            pendingProject = null;
+            return { by: "server" };
+          },
+          async deliver() {},
+        },
+      },
+      contextSize: {
+        supported: true,
+        async use() {
+          if (pendingProject !== null) {
+            return { ...byProject.get(pendingProject).expectedContext };
+          }
+          return { ...spec.expectedContext };
+        },
+      },
+    },
+  }));
+
+  const result = await checkPinContextIndependence(fixtures);
+  assert.ok(
+    result.problems.some((problem) =>
+      problem.includes(
+        "(pin-first): contextSize returned wrong session report",
+      ),
+    ),
+    `expected pin-first misroute problem, got: ${result.problems.join("; ")}`,
+  );
+  assert.ok(
+    result.problems.some((problem) =>
+      problem.includes(
+        "(context-first): contextSize returned wrong session report",
+      ),
+    ),
+    `expected context-first misroute problem, got: ${result.problems.join("; ")}`,
+  );
+});
+
+test("preserves pinning and context capability receivers", async () => {
+  class PinUse {
+    constructor(tag) {
+      this.tag = tag;
+      this.delivered = false;
+    }
+
+    async select() {
+      assert.ok(this.tag.startsWith("pin-"));
+      return { by: "server" };
+    }
+
+    async deliver() {
+      assert.ok(this.tag.startsWith("pin-"));
+      this.delivered = true;
+    }
+  }
+
+  class ContextUse {
+    constructor(report) {
+      this.report = report;
+    }
+
+    async use() {
+      return { ...this.report };
+    }
+  }
+
+  const fixtures = [LEFT_SPEC, RIGHT_SPEC].map((spec, index) => {
+    const pinUse = new PinUse(`pin-${index}`);
+    const contextUse = new ContextUse(spec.expectedContext);
+    return {
+      ...spec,
+      adapter: {
+        agent: "claude-code",
+        pinning: {
+          supported: true,
+          use: pinUse,
+        },
+        contextSize: Object.assign(contextUse, { supported: true }),
+      },
+      inspectDeliveredPins: () =>
+        pinUse.delivered
+          ? [
+              {
+                belt: "adapter-pin-context-check",
+                agent: "claude-code",
+                project: spec.project,
+              },
+            ]
+          : [],
+    };
+  });
+
+  const result = await checkPinContextIndependence(fixtures);
+  assert.deepEqual(result.problems, []);
+  assert.deepEqual(result.checkedOrders, ["pin-first", "context-first"]);
+});
+
 test("latched misrouting is also detected on the later follow-up call", async () => {
   const result = await checkPinContextIndependence(
     makePair({

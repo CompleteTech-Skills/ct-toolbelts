@@ -155,10 +155,10 @@ async function runInterleavedRound(params: {
   } = params;
   const tag = `${pinFixture.label}->${contextFixture.label} (${order})`;
 
-  const pinEntered = createDeferred<void>();
   const pinRelease = createDeferred<void>();
-  const contextEntered = createDeferred<void>();
   const contextRelease = createDeferred<void>();
+  let rawPinSettled = true;
+  let contextStartedDuringPendingPin = false;
 
   const pinAdapter = toFullAdapter(pinFixture.adapter);
   const gatedPinAdapter: AgentAdapter = isSupported(pinAdapter.pinning)
@@ -168,24 +168,41 @@ async function runInterleavedRound(params: {
           supported: true,
           use: {
             select: async (pin) => {
-              const rawSelect = (
+              const owner = (
                 pinAdapter.pinning as Extract<
                   typeof pinAdapter.pinning,
                   { supported: true }
                 >
-              ).use.select;
-              const inner = Promise.resolve().then(() => rawSelect(pin));
+              ).use;
+              rawPinSettled = false;
+              let inner: ReturnType<typeof owner.select>;
+              try {
+                inner = owner.select.call(owner, pin);
+              } catch (error) {
+                rawPinSettled = true;
+                throw error;
+              }
+              void Promise.resolve(inner).then(
+                () => {
+                  rawPinSettled = true;
+                },
+                () => {
+                  rawPinSettled = true;
+                },
+              );
               inner.catch(() => {});
-              pinEntered.resolve();
               await pinRelease.promise;
               return inner;
             },
-            deliver: (
-              pinAdapter.pinning as Extract<
-                typeof pinAdapter.pinning,
-                { supported: true }
-              >
-            ).use.deliver,
+            deliver: async (pin, destination) => {
+              const owner = (
+                pinAdapter.pinning as Extract<
+                  typeof pinAdapter.pinning,
+                  { supported: true }
+                >
+              ).use;
+              return owner.deliver.call(owner, pin, destination);
+            },
           },
         },
       }
@@ -200,15 +217,13 @@ async function runInterleavedRound(params: {
         contextSize: {
           supported: true,
           use: async () => {
-            const rawContext = (
-              contextAdapter.contextSize as Extract<
-                typeof contextAdapter.contextSize,
-                { supported: true }
-              >
-            ).use;
-            const inner = Promise.resolve().then(() => rawContext());
+            const owner = contextAdapter.contextSize as Extract<
+              typeof contextAdapter.contextSize,
+              { supported: true }
+            >;
+            contextStartedDuringPendingPin ||= !rawPinSettled;
+            const inner = owner.use.call(owner);
             inner.catch(() => {});
-            contextEntered.resolve();
             await contextRelease.promise;
             return inner;
           },
@@ -224,14 +239,18 @@ async function runInterleavedRound(params: {
 
   const pinPromise = pinBelt(gatedPinAdapter, requestedPin);
   pinPromise.catch(() => {});
-  if (isSupported(pinAdapter.pinning)) {
-    await pinEntered.promise;
-  }
 
   const contextPromise = readContext(gatedContextAdapter);
   contextPromise.catch(() => {});
-  if (isSupported(contextAdapter.contextSize)) {
-    await contextEntered.promise;
+
+  if (
+    isSupported(pinAdapter.pinning) &&
+    isSupported(contextAdapter.contextSize) &&
+    !contextStartedDuringPendingPin
+  ) {
+    problems.push(
+      `${tag}: contextSize did not start during pending pin lookup`,
+    );
   }
 
   let pinSettled: PromiseSettledResult<Awaited<ReturnType<typeof pinBelt>>>;
