@@ -70,43 +70,29 @@ You can help before the first release:
 
 ### A Belt File
 
-A belt is a small [JSON file](docs/belt-format.md). It points to its items and locks each skill to an exact commit. For each tool, it records where the server comes from and a fingerprint of the tool's definition, so you hear about changes. It holds no copies of anyone's skill.
+A belt is a small text file. It points to its items and locks each skill to an exact commit. For each tool, it records where the server comes from and a fingerprint of the tool's definition, so you hear about changes. It holds no copies of anyone's skill.
 
-Replace the placeholders with the full commit ID (40 or 64 hex digits) and each tool's hash (64 hex digits). Use lowercase and keep the `sha256:` prefix.
-
-```json
-{
-  "format_version": 1,
-  "name": "launch-website",
-  "version": "1.0.0",
-  "description": "Build, test and deploy a marketing site",
-  "license": "CC-BY-4.0",
-  "items": [
-    {
-      "kind": "skill",
-      "name": "example-skill",
-      "repo": "github.com/example-org/skills",
-      "path": "skills/example-skill",
-      "commit": "<full commit id>",
-      "found_on": ["skills.sh", "skillsmp"]
-    },
-    {
-      "kind": "tool",
-      "server": "example-mcp-server",
-      "package": "npm:@example-org/mcp-server@1.4.2",
-      "tools": [
-        {
-          "name": "create_page",
-          "fingerprint": "sha256:<hash of the tool's definition>"
-        },
-        {
-          "name": "publish_page",
-          "fingerprint": "sha256:<hash of the tool's definition>"
-        }
-      ]
-    }
-  ]
-}
+```yaml
+format_version: 1
+name: launch-website
+version: 1.0.0
+description: Build, test and deploy a marketing site
+license: CC-BY-4.0
+items:
+  - kind: skill
+    name: example-skill
+    repo: github.com/example-org/skills
+    path: skills/example-skill
+    commit: <full commit id>
+    found_on: [skills.sh, skillsmp]
+  - kind: tool
+    server: example-mcp-server
+    package: npm:@example-org/mcp-server@1.4.2
+    tools:
+      - name: create_page
+        fingerprint: sha256:<hash of the tool's definition>
+      - name: publish_page
+        fingerprint: sha256:<hash of the tool's definition>
 ```
 
 This format is a draft until the [belt file schema](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61) is finished.

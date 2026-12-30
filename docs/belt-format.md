@@ -1,6 +1,6 @@
 # Belt file format
 
-A belt file contains one UTF-8 JSON object. Parse the file with `JSON.parse` or an equivalent JSON parser, then validate the result against the [Draft 2020-12 schema](../packages/core/src/belt.schema.json). The [README example](../README.md#a-belt-file) uses placeholders for the commit ID and tool fingerprints. Replace them before validation. Computing fingerprints from canonical tool definitions is a separate step.
+A belt file is UTF-8 YAML 1.2 that holds one mapping. JSON works too, because JSON is valid YAML. Parse the file into plain data, then validate that data against the [Draft 2020-12 schema](../packages/core/src/belt.schema.json). The [README example](../README.md#a-belt-file) uses placeholders for the commit ID and tool fingerprints. Replace them before validation. Computing fingerprints from canonical tool definitions is a separate step.
 
 ## Versions and fields
 
@@ -17,7 +17,7 @@ A belt file contains one UTF-8 JSON object. Parse the file with `JSON.parse` or 
 | `category` | No | One category label, 1–64 characters. |
 | `items` | Yes | 1–50 skill or tool-server entries. |
 
-The example includes both item kinds, discovery sources, tasks, category, and license:
+The example includes both item kinds, discovery sources, tasks, category, and license. It is written as JSON to show the parsed data:
 
 ```json
 {
@@ -125,4 +125,4 @@ These fragments show why the corresponding entries are rejected:
 
 ## Testing the schema
 
-`node --test test/belt-schema.test.mjs` validates both Draft 2020-12 entry points in strict mode and runs the mandatory URL parser check. The tests require Ajv 8 and `ajv-formats` 3 (tested with `ajv@8.20.0` and `ajv-formats@3.0.1`) in `node_modules` at the repository root or an ancestor directory. A missing dependency or an unknown schema keyword fails the run.
+`node --test test/belt-schema.test.mjs` validates both Draft 2020-12 entry points in strict mode and runs the mandatory URL parser check. The tests require Ajv 8 and `ajv-formats` 3 (tested with `ajv@8.20.0` and `ajv-formats@3.0.1`) and `yaml` for the README example in `node_modules` at the repository root or an ancestor directory. A missing dependency or an unknown schema keyword fails the run.

@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import Ajv2020 from "ajv/dist/2020.js";
 import addFormats from "ajv-formats";
+import { parse as parseYaml } from "yaml";
 
 const schema = JSON.parse(
   await readFile(
@@ -419,12 +420,12 @@ test("the actual README mixed belt validates after replacing placeholders", asyn
   );
   const section = readme.split("### A Belt File")[1]?.split(/\r?\n### /)[0];
   assert.ok(section, "README contains the belt file section");
-  const template = extractExample(section);
-  assert.ok(template, "README contains a JSON belt example");
+  const template = section.match(/```yaml\r?\n([\s\S]*?)\r?\n```/)?.[1];
+  assert.ok(template, "README contains a YAML belt example");
 
   const commit = "a".repeat(40);
   const hashes = ["b".repeat(64), "c".repeat(64)];
-  const belt = JSON.parse(
+  const belt = parseYaml(
     template
       .replace("<full commit id>", commit)
       .replace("<hash of the tool's definition>", hashes[0])
