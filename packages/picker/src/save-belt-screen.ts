@@ -170,6 +170,9 @@ export function saveQuestionView(
   };
 }
 
+const SAVE_WRITE_FAILURE_MESSAGE =
+  "The belt could not be saved because writing to the library failed. Nothing was saved. Please try again.";
+
 /** Submit a picker action through the existing core answer handler. */
 export async function submitSaveQuestion(
   question: SaveQuestion,
@@ -177,7 +180,15 @@ export async function submitSaveQuestion(
   put: (text: string, origin: "saved") => Promise<PutResult>,
 ): Promise<SaveQuestionSubmission> {
   const answer = saveQuestionAnswer(question, values);
-  const result = await answerSaveQuestion(question, answer, put);
+  let result: SaveAnswerResult;
+  try {
+    result = await answerSaveQuestion(question, answer, put);
+  } catch {
+    result = {
+      status: "invalid",
+      problems: [SAVE_WRITE_FAILURE_MESSAGE],
+    };
+  }
   const choice = one(values, "choice");
   const shouldKeepForm = choice === "save" && result.status !== "saved";
   return {

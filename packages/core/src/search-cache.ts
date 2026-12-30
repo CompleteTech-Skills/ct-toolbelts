@@ -319,9 +319,14 @@ export function createSearchCache(options: {
       ask: () => Promise<A>,
     ): Promise<CachedAnswer<A>> {
       const key = searchKey(source, input);
+      const snapshot: SourcePolicy = {
+        saveToDisk: policy.saveToDisk,
+        keepMs: policy.keepMs,
+        dailyLimit: policy.dailyLimit,
+      };
       const { promise } = await serialized(file, async () => {
         const immediate = await withState((state) =>
-          reserve(state, source, key, policy),
+          reserve(state, source, key, snapshot),
         );
         if (immediate) return { promise: Promise.resolve(immediate) };
         const existing = inFlight.get(key);
@@ -330,7 +335,7 @@ export function createSearchCache(options: {
         // Return the pending promise inside an object so neither the queue nor
         // the file lock waits for the upstream response.
         const pending: Pending = {
-          diskAllowed: policy.saveToDisk,
+          diskAllowed: snapshot.saveToDisk,
           promise: request().finally(() =>
             serialized(file, async () => {
               if (inFlight.get(key) === pending) inFlight.delete(key);
@@ -344,7 +349,7 @@ export function createSearchCache(options: {
           const answer = await ask();
           const fetchedAt = options.now();
           await serialized(file, () =>
-            record(source, key, policy.keepMs, pending, answer, fetchedAt),
+            record(source, key, snapshot.keepMs, pending, answer, fetchedAt),
           );
           return answer.ok ? { ...answer, fetchedAt } : answer;
         }

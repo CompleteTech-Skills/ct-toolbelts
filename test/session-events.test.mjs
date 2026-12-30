@@ -766,17 +766,18 @@ async function seedLock(path, owner, platform = process.platform) {
   else await symlink(owner, path);
 }
 
-for (const platform of new Set([process.platform, "win32"])) {
-  test(`stale lock recovery serializes competing child processes (${platform})`, async () => {
-    const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
-    try {
-      const path = join(root, "session");
-      await seedLock(`${path}.lock`, "999999999:stale", platform);
-      const modulePath = new URL(
-        "../packages/core/src/session-events.ts",
-        import.meta.url,
-      ).href;
-      const script = `
+test("stale lock recovery serializes competing child processes", async (t) => {
+  for (const platform of new Set([process.platform, "win32"])) {
+    await t.test(`serializes competing processes (${platform})`, async () => {
+      const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
+      try {
+        const path = join(root, "session");
+        await seedLock(`${path}.lock`, "999999999:stale", platform);
+        const modulePath = new URL(
+          "../packages/core/src/session-events.ts",
+          import.meta.url,
+        ).href;
+        const script = `
       import { appendFile, unlink, writeFile } from "node:fs/promises";
       import { nodeEventFiles } from ${JSON.stringify(modulePath)};
       await nodeEventFiles(undefined, process.argv[3]).withLock(process.argv[1], async () => {
@@ -787,30 +788,31 @@ for (const platform of new Set([process.platform, "win32"])) {
         await unlink(active);
       });
     `;
-      const marker = join(root, "marker");
-      const run = () =>
-        promisify(execFile)(process.execPath, [
-          "--experimental-strip-types",
-          "--input-type=module",
-          "-e",
-          script,
-          path,
-          marker,
-          platform,
-        ]);
-      // Keep child stderr and let all writers finish before removing the root.
-      const results = await Promise.allSettled([run(), run(), run(), run()]);
-      for (const result of results) {
-        if (result.status === "rejected") throw result.reason;
+        const marker = join(root, "marker");
+        const run = () =>
+          promisify(execFile)(process.execPath, [
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            script,
+            path,
+            marker,
+            platform,
+          ]);
+        // Keep child stderr and let all writers finish before removing the root.
+        const results = await Promise.allSettled([run(), run(), run(), run()]);
+        for (const result of results) {
+          if (result.status === "rejected") throw result.reason;
+        }
+        assert.equal(await readFile(marker, "utf8"), "xxxx");
+        await nodeEventFiles(open, platform).withLock(path, async () => {});
+        assert.deepEqual(await readdir(root), ["marker"]);
+      } finally {
+        await removeTempRoot(root);
       }
-      assert.equal(await readFile(marker, "utf8"), "xxxx");
-      await nodeEventFiles(open, platform).withLock(path, async () => {});
-      assert.deepEqual(await readdir(root), ["marker"]);
-    } finally {
-      await removeTempRoot(root);
-    }
-  });
-}
+    });
+  }
+});
 
 test("lock release tolerates a missing lock and preserves a replacement", async () => {
   const root = await mkdtemp(join(tmpdir(), "events-release-lock-"));

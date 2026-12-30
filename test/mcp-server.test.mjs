@@ -936,6 +936,29 @@ test("session owner updates retry transient Windows rename errors", async (t) =>
   );
 });
 
+test("session owner reads retry transient Windows access errors", async () => {
+  const { readLockOwner } =
+    await import("../packages/server/src/session-state.ts");
+  let attempts = 0;
+  const owner = await readLockOwner("session.lock", async () => {
+    attempts += 1;
+    if (attempts === 1) {
+      throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+    }
+    return JSON.stringify({
+      pid: process.pid,
+      startedAt: "2026-12-30T00:00:00.000Z",
+      heartbeatAt: 2,
+    });
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(owner, {
+    pid: process.pid,
+    startedAt: "2026-12-30T00:00:00.000Z",
+    heartbeatAt: 2,
+  });
+});
+
 test("a long session operation does not time out another instance", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
   t.after(() => rm(root, { recursive: true, force: true }));
