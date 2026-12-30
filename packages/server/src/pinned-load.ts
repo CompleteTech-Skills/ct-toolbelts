@@ -171,17 +171,17 @@ export function pinnedInstructions(
   const skippedNames = result.notLoaded.map(
     ({ belt, status }) => `${safeName(belt)} (${status})`,
   );
-  const render = (loaded: string[], skipped: string[]) =>
-    `${base}${loaded.length ? ` Already loaded: ${loaded.join(", ")}.` : ""}${result.notLoaded.length ? ` Not loaded:${skipped.length ? ` ${skipped.join(", ")}.` : " Something was not loaded."}` : ""}`;
+  const renderNotice = (loaded: string[], skipped: string[], more = 0) =>
+    `${loaded.length ? ` Already loaded: ${loaded.join(", ")}.` : ""}${result.notLoaded.length ? ` Not loaded${skipped.length ? `: ${skipped.join(", ")}.` : "."}` : ""}${more ? ` and ${more} more.` : ""}`;
   const limit = Number.isFinite(max) ? Math.max(0, max) : 250;
   let loaded: string[] = [];
   let skipped: string[] = [];
-  // The generic skipped-belt fallback can be longer than a small remaining
-  // budget. Start with a bounded base and only replace it with rendered text
-  // after that text has passed the same limit check as named entries.
-  let text = base.slice(0, limit);
-  const fallback = render(loaded, skipped);
-  if (fallback.length <= limit) text = fallback;
+  const fit = (notice: string) => {
+    if (notice.length > limit) return undefined;
+    return `${base.slice(0, limit - notice.length)}${notice}`;
+  };
+  // Keep a short fallback notice even when the base leaves no room for names.
+  let text = fit(result.notLoaded.length ? " Not loaded." : "") ?? "";
 
   const candidates = [
     ...skippedNames.map((name) => ({ group: "skipped" as const, name })),
@@ -194,17 +194,11 @@ export function pinnedInstructions(
     const nextSkipped =
       candidate.group === "skipped" ? [...skipped, candidate.name] : skipped;
     const more = candidates.length - index - 1;
-    const trial = render(nextLoaded, nextSkipped);
-    const withMore = more > 0 ? `${trial} and ${more} more` : trial;
-    if (withMore.length > limit) break;
+    const trial = fit(renderNotice(nextLoaded, nextSkipped, more));
+    if (trial === undefined) break;
     loaded = nextLoaded;
     skipped = nextSkipped;
     text = trial;
-  }
-  if (loaded.length + skipped.length < candidates.length) {
-    const more = candidates.length - loaded.length - skipped.length;
-    const shortened = `${render(loaded, skipped)} and ${more} more`;
-    if (shortened.length <= limit) text = shortened;
   }
   return text;
 }

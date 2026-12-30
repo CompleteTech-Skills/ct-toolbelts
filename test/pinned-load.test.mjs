@@ -157,12 +157,22 @@ test("keeps the generic skipped-belt fallback within the character limit", () =>
   };
 
   const short = pinnedInstructions("Base.", result, 20);
-  assert.equal(short, "Base.");
+  assert.equal(short, "Base. Not loaded.");
   assert.ok(short.length <= 20);
 
   const defaultLimit = pinnedInstructions("A".repeat(240), result);
-  assert.equal(defaultLimit, "A".repeat(240));
+  assert.match(defaultLimit, /a \(failed\)/);
   assert.ok(defaultLimit.length <= 250);
+});
+
+test("reserves space to name loaded items after a long base", () => {
+  const result = {
+    loaded: [{ belt: "ready", items: [item("skill")] }],
+    notLoaded: [],
+  };
+  const text = pinnedInstructions("A".repeat(300), result);
+  assert.match(text, /Already loaded: skill\./);
+  assert.ok(text.length <= 250);
 });
 
 test("returns the base unchanged when nothing is pinned", () => {
