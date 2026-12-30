@@ -1,0 +1,310 @@
+import {
+  actionForm,
+  el,
+  type ActionValues,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
+import type { SkippedSource } from "../../core/src/parallel-search.ts";
+import type { SourceScore } from "../../connectors/src/connector-contract.ts";
+
+export type ResultRow = {
+  id: string;
+  kind: "skill" | "tool" | "belt";
+  name: string;
+  description?: string;
+  provider: string | null;
+  sources: readonly string[];
+  trust: string;
+  scores: readonly (SourceScore & { source: string })[];
+};
+
+export type SearchState =
+  | { state: "empty" }
+  | { state: "loading"; text: string }
+  | {
+      state: "results";
+      text: string;
+      rows: readonly ResultRow[];
+      skipped: readonly SkippedSource[];
+    }
+  | {
+      state: "offline";
+      text: string;
+      rows: readonly ResultRow[];
+      skipped: readonly SkippedSource[];
+    }
+  | { state: "error"; text: string; message: string };
+
+const TITLE = "Search skills, tools and belts";
+const PICK_ITEMS_FORM_ID = "pick-items-form";
+
+const SKIPPED_REASON_LABELS: Record<SkippedSource["reason"], string> = {
+  offline: "Offline",
+  "limit-reached": "Rate limit reached",
+  "sign-in-needed": "Sign-in needed",
+  "bad-response": "Invalid response",
+  "not-installed": "Not installed",
+  timeout: "Timed out",
+  error: "Search failed",
+};
+
+function countLabel(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function searchForm(text: string): ViewNode {
+  return actionForm(
+    "search",
+    {},
+    el("label", { for: "search-text" }, "Search"),
+    el("input", {
+      id: "search-text",
+      type: "search",
+      name: "text",
+      value: text,
+      maxlength: "200",
+    }),
+    el("button", { type: "submit" }, "Search"),
+  );
+}
+
+function renderSkipped(skipped: readonly SkippedSource[]): ViewNode {
+  return el(
+    "section",
+    { "aria-label": "Skipped sources" },
+    el("h3", {}, "Skipped sources"),
+    el(
+      "ul",
+      {},
+      ...skipped.map((entry, index) =>
+        el(
+          "li",
+          { id: `skipped-${index}` },
+          `${entry.source}: ${SKIPPED_REASON_LABELS[entry.reason]}`,
+        ),
+      ),
+    ),
+  );
+}
+
+function renderScore(score: SourceScore & { source: string }): string {
+  const base = `${score.source}: ${score.label} ${score.value}`;
+  return score.max === undefined ? base : `${base} / ${score.max}`;
+}
+
+function renderRow(row: ResultRow, index: number): ViewNode {
+  const children: ViewNode[] = [
+    el("h3", { id: `result-name-${index}` }, row.name),
+  ];
+
+  if (row.description !== undefined && row.description !== "") {
+    children.push(
+      el("p", { id: `result-description-${index}` }, row.description),
+    );
+  }
+
+  children.push(
+    el(
+      "dl",
+      {},
+      el("dt", {}, "Kind"),
+      el("dd", {}, row.kind),
+      el("dt", {}, "Provider"),
+      el("dd", {}, row.provider ?? "Provider not known"),
+      el("dt", {}, "Sources"),
+      el("dd", {}, row.sources.length > 0 ? row.sources.join(", ") : "None"),
+      el("dt", {}, "Trust"),
+      el("dd", {}, row.trust),
+    ),
+  );
+
+  if (row.scores.length > 0) {
+    children.push(
+      el(
+        "ul",
+        { id: `result-scores-${index}`, "aria-label": "Scores" },
+        ...row.scores.map((score) => el("li", {}, renderScore(score))),
+      ),
+    );
+  }
+
+  if (row.kind === "belt") {
+    children.push(
+      actionForm(
+        "view-belt",
+        { belt: row.id },
+        el("button", { type: "submit", id: `view-belt-${index}` }, "View belt"),
+      ),
+    );
+  } else {
+    const checkboxId = `result-item-${index}`;
+    children.push(
+      el(
+        "div",
+        {},
+        el("input", {
+          id: checkboxId,
+          type: "checkbox",
+          name: "item",
+          value: row.id,
+          form: PICK_ITEMS_FORM_ID,
+        }),
+        el("label", { for: checkboxId }, "Select ", row.name),
+      ),
+    );
+  }
+
+  return el("li", { id: `result-${index}` }, ...children);
+}
+
+function renderRows(rows: readonly ResultRow[]): ViewNode[] {
+  const nodes: ViewNode[] = [
+    el("ol", { id: "search-results" }, ...rows.map(renderRow)),
+  ];
+
+  const hasPickable = rows.some((row) => row.kind !== "belt");
+  if (hasPickable) {
+    const baseForm = actionForm(
+      "pick-items",
+      {},
+      el(
+        "button",
+        { type: "submit", id: "pick-items-submit" },
+        "Choose selected",
+      ),
+    );
+    nodes.push({ ...baseForm, attrs: { id: PICK_ITEMS_FORM_ID } });
+  }
+
+  return nodes;
+}
+
+/** `respondingSources` counts successful sources, including those with no rows. */
+export function searchStateFrom(
+  text: string,
+  rows: readonly ResultRow[],
+  skipped: readonly SkippedSource[],
+  respondingSources: number,
+): SearchState {
+  if (
+    respondingSources === 0 &&
+    skipped.length > 0 &&
+    skipped.every((entry) => entry.reason === "offline")
+  ) {
+    return { state: "offline", text, rows, skipped };
+  }
+  return { state: "results", text, rows, skipped };
+}
+
+export function searchView(s: SearchState): PickerView {
+  switch (s.state) {
+    case "empty":
+      return {
+        title: TITLE,
+        body: [
+          searchForm(""),
+          el("p", {}, "Enter a search term to find skills, tools and belts."),
+        ],
+        announcement: null,
+      };
+    case "loading":
+      return {
+        title: TITLE,
+        body: [
+          searchForm(s.text),
+          el("p", {}, "Searching for ", s.text, "..."),
+        ],
+        announcement: `Searching for ${s.text}.`,
+      };
+    case "error":
+      return {
+        title: TITLE,
+        body: [
+          searchForm(s.text),
+          el("p", { class: "error" }, "Search failed: ", s.message),
+        ],
+        announcement: `Search failed: ${s.message}`,
+      };
+    case "offline": {
+      const body: ViewNode[] = [
+        searchForm(s.text),
+        el("h2", {}, "Offline"),
+        el("p", { class: "error" }, "You are offline. Showing saved results."),
+        renderSkipped(s.skipped),
+      ];
+      if (s.rows.length > 0) {
+        body.push(...renderRows(s.rows));
+      } else {
+        body.push(el("p", {}, "No saved results."));
+      }
+      return {
+        title: TITLE,
+        body,
+        announcement: `Offline. ${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.`,
+      };
+    }
+    case "results": {
+      const body: ViewNode[] = [searchForm(s.text)];
+      if (s.skipped.length > 0) {
+        body.push(el("h2", {}, "Partial results"));
+        body.push(renderSkipped(s.skipped));
+      }
+      if (s.rows.length === 0) {
+        body.push(
+          el(
+            "p",
+            {},
+            s.skipped.length > 0
+              ? "No results from the sources that responded."
+              : "No results",
+          ),
+        );
+      } else {
+        body.push(...renderRows(s.rows));
+      }
+      return {
+        title: TITLE,
+        body,
+        announcement: `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.`,
+      };
+    }
+  }
+}
+
+export function readPicks(
+  values: ActionValues,
+  rows: readonly ResultRow[],
+): { ok: true; ids: string[] } | { ok: false; message: string } {
+  const raw = Object.hasOwn(values, "item") ? values.item : undefined;
+  if (!raw || raw.length === 0) {
+    return { ok: false, message: "Select at least one skill or tool." };
+  }
+
+  const byId = new Map<string, ResultRow>();
+  for (const row of rows) {
+    byId.set(row.id, row);
+  }
+
+  const seen = new Set<string>();
+  const ids: string[] = [];
+  for (const id of raw) {
+    if (seen.has(id)) {
+      return { ok: false, message: `Duplicate selection: ${id}.` };
+    }
+    const row = byId.get(id);
+    if (!row) {
+      return { ok: false, message: `Unknown item: ${id}.` };
+    }
+    if (row.kind === "belt") {
+      return {
+        ok: false,
+        message: "Belts cannot be picked as items. Use View belt instead.",
+      };
+    }
+    seen.add(id);
+    ids.push(id);
+  }
+
+  return { ok: true, ids };
+}
