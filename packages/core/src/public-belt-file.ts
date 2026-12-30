@@ -11,6 +11,38 @@ export function isPublicBeltFileName(name: string): boolean {
   return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}\.yaml$/.test(name);
 }
 
+/** Check the generated public belt index against the belt files in its folder. */
+export function checkPublicBeltIndex(
+  text: string | undefined,
+  beltFiles: ReadonlySet<string>,
+): boolean {
+  if (text === undefined) return true;
+  let entries: unknown;
+  try {
+    entries = JSON.parse(text);
+  } catch {
+    return false;
+  }
+  return (
+    Array.isArray(entries) &&
+    entries.every(
+      (entry) =>
+        typeof entry === "string" &&
+        isPublicBeltFileName(entry) &&
+        beltFiles.has(entry),
+    )
+  );
+}
+
+export function isPublicBeltDirectoryEntry(name: string): boolean {
+  return (
+    name === "LICENSING.md" ||
+    name === "README.md" ||
+    name === "index.json" ||
+    isPublicBeltFileName(name)
+  );
+}
+
 export function checkPublicBelt(
   fileName: string,
   text: string,

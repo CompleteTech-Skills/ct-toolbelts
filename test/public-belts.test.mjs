@@ -5,6 +5,8 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   checkPublicBelt,
+  checkPublicBeltIndex,
+  isPublicBeltDirectoryEntry,
   isPublicBeltFileName,
   PUBLIC_BELT_LICENSE,
 } from "../packages/core/src/public-belt-file.ts";
@@ -78,13 +80,43 @@ test("accepts only safe direct lowercase YAML file names", () => {
   }
 });
 
+test("checks an optional public belt index against files in its folder", () => {
+  const beltFiles = new Set(["example.yaml"]);
+  assert.equal(checkPublicBeltIndex(undefined, beltFiles), true);
+  assert.equal(checkPublicBeltIndex('["example.yaml"]', beltFiles), true);
+  assert.equal(checkPublicBeltIndex('["missing.yaml"]', beltFiles), false);
+  assert.equal(checkPublicBeltIndex("{not json}", beltFiles), false);
+  assert.equal(checkPublicBeltIndex('["../example.yaml"]', beltFiles), false);
+});
+
+test("allows only the generated index and documented belt folder files", () => {
+  assert.equal(isPublicBeltDirectoryEntry("index.json"), true);
+  assert.equal(isPublicBeltDirectoryEntry("LICENSING.md"), true);
+  assert.equal(isPublicBeltDirectoryEntry("README.md"), true);
+  assert.equal(isPublicBeltDirectoryEntry("extra.json"), false);
+  assert.equal(isPublicBeltDirectoryEntry("nested/index.json"), false);
+});
+
 test("every belts entry is a licence document or a valid public belt", async () => {
   const entries = await readdir(beltsDir, { withFileTypes: true });
+  const beltFiles = new Set(
+    entries.map((entry) => entry.name).filter(isPublicBeltFileName),
+  );
+  const index = entries.find((entry) => entry.name === "index.json");
+  assert.equal(
+    checkPublicBeltIndex(
+      index ? await readFile(join(beltsDir, "index.json"), "utf8") : undefined,
+      beltFiles,
+    ),
+    true,
+  );
   for (const entry of entries) {
     assert.equal(entry.isSymbolicLink(), false, `${entry.name} is a link`);
     assert.equal(entry.isDirectory(), false, `${entry.name} is a subfolder`);
     assert.equal(entry.isFile(), true, `${entry.name} is not a file`);
+    assert.equal(isPublicBeltDirectoryEntry(entry.name), true, entry.name);
     if (entry.name === "LICENSING.md" || entry.name === "README.md") continue;
+    if (entry.name === "index.json") continue;
     assert.equal(isPublicBeltFileName(entry.name), true, entry.name);
     const details = await lstat(join(beltsDir, entry.name));
     assert.equal(details.isSymbolicLink(), false, entry.name);
