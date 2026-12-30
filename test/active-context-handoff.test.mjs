@@ -222,9 +222,13 @@ test("keeps cleared residents in projected capacity when absent from session", (
     context,
   );
 
-  assert.deepEqual(context.capacityOnlyResidentKeys, ["skill:old"]);
+  assert.deepEqual(context.capacityOnlyResidents, [
+    { key: "skill:old", kind: "skill" },
+  ]);
   assert.equal(score.contextCapacity, 1_000);
-  assert.equal(score.itemCount, 1);
-  assert.equal(score.tokensUsed, 100);
+  assert.equal(score.itemCount, 0);
+  assert.equal(score.tokensUsed, 0);
   assert.equal(projected.after.contextCapacity, 1_000);
+  assert.equal(projected.after.itemCount, 1);
+  assert.equal(projected.after.tokensUsed, 100);
 });

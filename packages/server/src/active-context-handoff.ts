@@ -49,7 +49,7 @@ export function handoffUsageContext(
     );
     const residentTokens: Record<string, number> = {};
     const definitionAbsentKeys: string[] = [];
-    const capacityOnlyResidentKeys: string[] = [];
+    const capacityOnlyResidents: { key: string; kind: "skill" | "tool" }[] = [];
     for (const resident of state.context.measurement.residentItems) {
       const key = itemKeys.get(resident.id);
       if (key === undefined) {
@@ -63,7 +63,7 @@ export function handoffUsageContext(
         (candidate) => candidate.id === resident.id,
       );
       if (item && !item.loaded && !item.inContext) {
-        capacityOnlyResidentKeys.push(key);
+        capacityOnlyResidents.push({ key, kind: item.kind });
       }
     }
     for (const item of state.items) {
@@ -75,9 +75,7 @@ export function handoffUsageContext(
     context = {
       freeContext: state.context.measurement.freeSpace,
       residentTokens,
-      ...(capacityOnlyResidentKeys.length > 0
-        ? { capacityOnlyResidentKeys }
-        : {}),
+      ...(capacityOnlyResidents.length > 0 ? { capacityOnlyResidents } : {}),
       ...(definitionAbsentKeys.length > 0 ? { definitionAbsentKeys } : {}),
     };
   } else if (state.context.available.tokens !== null) {

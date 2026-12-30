@@ -44,7 +44,9 @@ function buildAfterContext(
     context.freeContext !== undefined && context.freeContext !== null;
   if (!hasFreeContext || !context.residentTokens) return context;
 
-  const capacityOnly = new Set(context.capacityOnlyResidentKeys ?? []);
+  const capacityOnly = new Set(
+    (context.capacityOnlyResidents ?? []).map((resident) => resident.key),
+  );
   const residentEntries = Object.entries(context.residentTokens).filter(
     ([key]) => preExistingKeys.has(key) || capacityOnly.has(key),
   );

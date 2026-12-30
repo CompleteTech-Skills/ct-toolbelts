@@ -21,7 +21,10 @@ export type SessionScoreContext = {
   /** Keys of loaded tools whose definitions have not entered context. */
   definitionAbsentKeys?: readonly string[];
   /** Measured residents whose cleared entries may be absent from SessionState. */
-  capacityOnlyResidentKeys?: readonly string[];
+  capacityOnlyResidents?: readonly {
+    key: string;
+    kind: LoadItem["kind"];
+  }[];
   /**
    * When true, loaded tools absent from state.inContext are treated as
    * code-mode tools whose definitions have not entered context yet.
@@ -160,28 +163,24 @@ export function toSessionScoreInput(
     ...loadedByKey.keys(),
     ...Object.keys(state.inContext),
   ]);
-  let unlistedResidentTokens = 0;
-  let unlistedResidentCount = 0;
   if (hasFreeContext && context.residentTokens) {
-    const capacityOnlyKeys = new Set(context.capacityOnlyResidentKeys ?? []);
-    for (const [key, tokens] of Object.entries(context.residentTokens)) {
-      if (knownKeys.has(key) || !capacityOnlyKeys.has(key)) continue;
-      unlistedResidentTokens += readResidentTokens(
-        context.residentTokens,
-        key,
-      )!;
-      unlistedResidentCount += 1;
+    for (const resident of context.capacityOnlyResidents ?? []) {
+      if (knownKeys.has(resident.key)) continue;
+      const tokens = readResidentTokens(context.residentTokens, resident.key);
+      if (tokens === undefined) continue;
+      scoreItems.push({
+        kind: resident.kind,
+        tokens,
+        loaded: false,
+        inContext: false,
+        resident: true,
+        residentTokens: tokens,
+      });
     }
   }
 
   return {
     items: scoreItems,
-    ...(unlistedResidentCount > 0
-      ? {
-          residentTokens: unlistedResidentTokens,
-          residentCount: unlistedResidentCount,
-        }
-      : {}),
     ...(freeContext !== undefined
       ? { freeContext }
       : totalContext !== undefined
