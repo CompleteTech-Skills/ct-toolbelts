@@ -575,7 +575,7 @@ test("exact tool named tool takes precedence over the alias", async (t) => {
 
 test("session lock coordinates separate processes", async (t) => {
   const { spawn } = await import("node:child_process");
-  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  const root = await mkdtemp(join(tmpdir(), "s-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const moduleUrl = new URL(
     "../packages/server/src/session-state.ts",
