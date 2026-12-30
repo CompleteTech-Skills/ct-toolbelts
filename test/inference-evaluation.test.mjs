@@ -210,3 +210,12 @@ test("inference preserves values that a listing states", () => {
   };
   assert.deepEqual(inferFields(entry), entry);
 });
+
+test("ambiguous category signals fall back to other", () => {
+  const entry = samples.find(({ id }) => id === "ambiguous-test").entry;
+
+  assert.deepEqual(inferFields(entry).category, {
+    value: "other",
+    origin: "worked-out",
+  });
+});

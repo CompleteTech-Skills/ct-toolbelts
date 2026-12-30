@@ -32,8 +32,8 @@ value for that field; it is not counted as correct or incorrect.
 ## Representative misses
 
 - Category: “Cloud test dashboard” was labelled `testing-and-quality`, while
-  the rules choose `infrastructure` from the competing cloud, server and
-  deployment signals.
+  inference returns `other` because testing-and-quality and infrastructure tie
+  at 3 points and no category leads by two.
 - Tasks: “Checks invoice totals and flags arithmetic errors.” was labelled with
   the shorter task “check invoice totals”; inference keeps the rest of the
   sentence in its object, so exact comparison counts it as wrong.
