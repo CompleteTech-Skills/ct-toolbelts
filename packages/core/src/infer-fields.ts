@@ -316,7 +316,7 @@ function inferCategory(entry: IndexEntry): Category | undefined {
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
-  for (const sentence of description.split(/[.!?]+/u)) {
+  for (const sentence of description.split(/[.!?]+(?=\s|$)/u)) {
     const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
     if (!match) continue;
     const word = (match[1] ?? "").toLowerCase();
