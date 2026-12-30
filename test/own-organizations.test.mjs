@@ -555,6 +555,80 @@ test("authenticated pagination clears more on the exact last page and past the e
   });
 });
 
+test("authenticated pagination counts accepted matches after dropped raw items", async () => {
+  const requests = [];
+  const connector = createOwnOrganizationConnector({
+    fetch: async (url) => {
+      const parsed = new URL(url);
+      const org = parsed.searchParams.get("q").includes("org:orga")
+        ? "orga"
+        : "orgb";
+      const rawPage = Number(parsed.searchParams.get("page"));
+      requests.push(`${org}:${rawPage}`);
+      if (org === "orga") {
+        return makeResponse(200, {
+          total_count: 2,
+          items:
+            rawPage === 1
+              ? [
+                  {
+                    path: "pdf tools/SKILL.md",
+                    html_url:
+                      "https://github.com/orga/repo/blob/main/pdf tools/SKILL.md",
+                    repository: { full_name: "orga/repo", private: false },
+                  },
+                ]
+              : [
+                  {
+                    path: "pdf-two/SKILL.md",
+                    html_url:
+                      "https://github.com/orga/repo/blob/main/pdf-two/SKILL.md",
+                    repository: { full_name: "orga/repo", private: false },
+                  },
+                ],
+        });
+      }
+      return makeResponse(200, {
+        total_count: 1,
+        items: [
+          {
+            path: "pdf-b/SKILL.md",
+            html_url: "https://github.com/orgb/repo/blob/main/pdf-b/SKILL.md",
+            repository: { full_name: "orgb/repo", private: false },
+          },
+        ],
+      });
+    },
+    now: () => 1_700_000_000_000,
+    organizations: async () => [{ login: "orga" }, { login: "orgb" }],
+    token: async () => "tok-pagination",
+  });
+
+  const firstPage = await connector.search({ text: "pdf", limit: 1, page: 1 });
+  const secondPage = await connector.search({ text: "pdf", limit: 1, page: 2 });
+  assert.equal(firstPage.ok, true);
+  assert.equal(secondPage.ok, true);
+  if (!firstPage.ok || !secondPage.ok) return;
+  assert.deepEqual(
+    firstPage.results.map((item) => item.path),
+    ["pdf-two"],
+  );
+  assert.deepEqual(
+    secondPage.results.map((item) => item.path),
+    ["pdf-b"],
+  );
+  assert.equal(firstPage.more, true);
+  assert.equal(secondPage.more, false);
+  assert.deepEqual(requests, [
+    "orga:1",
+    "orga:2",
+    "orgb:1",
+    "orga:1",
+    "orga:2",
+    "orgb:1",
+  ]);
+});
+
 test("public search applies page offset to collected matches", async () => {
   const connector = createOwnOrganizationConnector({
     fetch: async (url) => {
@@ -582,6 +656,40 @@ test("public search applies page offset to collected matches", async () => {
   assert.deepEqual(
     result.results.map((item) => item.path),
     ["skills/beta"],
+  );
+  assert.equal(result.more, false);
+});
+
+test("public search skips empty repositories and keeps matches from later repositories", async () => {
+  const connector = createOwnOrganizationConnector({
+    fetch: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === "/orgs/my-org/repos") {
+        return makeResponse(200, [
+          { full_name: "my-org/first", default_branch: "main", private: false },
+          { full_name: "my-org/empty", default_branch: "main", private: false },
+          { full_name: "my-org/last", default_branch: "main", private: false },
+        ]);
+      }
+      if (parsed.pathname.includes("/empty/")) {
+        return makeResponse(409, { message: "Git Repository is empty." });
+      }
+      const repoName = parsed.pathname.includes("/first/") ? "first" : "last";
+      return makeResponse(200, {
+        tree: [{ path: `skills/pdf-${repoName}/SKILL.md`, type: "blob" }],
+      });
+    },
+    now: () => 1_700_000_000_000,
+    organizations: async () => [{ login: "my-org" }],
+    token: async () => null,
+  });
+
+  const result = await connector.search({ text: "pdf", limit: 5 });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(
+    result.results.map((item) => item.path),
+    ["skills/pdf-first", "skills/pdf-last"],
   );
   assert.equal(result.more, false);
 });

@@ -292,7 +292,9 @@ export function createOwnOrganizationConnector(o: {
           url.searchParams.set("per_page", String(limit));
           url.searchParams.set("per_page", String(limit));
 
-          const lastOrgPage = Math.min(page, Math.ceil(1000 / limit));
+          const lastOrgPage = Math.ceil(1000 / limit);
+          const neededForPage = page * limit;
+          let acceptedForOrg = 0;
           let orgHasMore = false;
           for (let orgPage = 1; orgPage <= lastOrgPage; orgPage += 1) {
             url.searchParams.set("page", String(orgPage));
@@ -339,6 +341,7 @@ export function createOwnOrganizationConnector(o: {
                 typeof item.repository.description === "string"
                   ? item.repository.description
                   : undefined;
+              const resultsBefore = results.length;
               const added = addCandidate(
                 {
                   owner: parsedRepo.owner,
@@ -357,8 +360,19 @@ export function createOwnOrganizationConnector(o: {
                 results,
               );
               if (!added) dropped += 1;
+              else if (results.length > resultsBefore) acceptedForOrg += 1;
             }
             orgHasMore = response.body.items.length >= limit;
+            if (acceptedForOrg >= neededForPage) {
+              orgHasMore =
+                response.body.items.length >= limit &&
+                !(
+                  typeof response.body.total_count === "number" &&
+                  Number.isFinite(response.body.total_count) &&
+                  orgPage * limit >= response.body.total_count
+                );
+              break;
+            }
             if (
               response.body.items.length < limit ||
               (typeof response.body.total_count === "number" &&
