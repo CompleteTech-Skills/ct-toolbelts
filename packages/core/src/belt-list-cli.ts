@@ -1,7 +1,8 @@
-import { readFile, writeFile } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildBeltList, isListCurrent, readBeltFolder } from "./belt-list.ts";
+import { writeBeltList } from "./write-belt-list.ts";
 
 const UPDATE_COMMAND =
   "node --experimental-strip-types packages/core/src/belt-list-cli.ts";
@@ -56,7 +57,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  await writeFile(indexPath, result.text, "utf8");
+  await writeBeltList(indexPath, result.text);
 }
 
 main().catch((error) => {
