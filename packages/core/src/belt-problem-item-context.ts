@@ -4,7 +4,11 @@ export type BeltProblemWithItemContext = BeltProblem & {
   displayLabel?: string;
 };
 
-type ItemNames = { server?: string; name?: string; tools: string[] };
+type ItemNames = {
+  server?: string;
+  name?: string;
+  tools: (string | undefined)[];
+};
 type SourceLine = { number: number; indent: number; text: string };
 
 function yamlScalar(source: string): string | undefined {
@@ -25,11 +29,13 @@ function yamlScalar(source: string): string | undefined {
   return plain.length > 0 ? plain : undefined;
 }
 
-function mappingValue(line: SourceLine): string | undefined {
+function mappingEntry(
+  line: SourceLine,
+): { key: string; value: string | undefined } | undefined {
   const match = /^(?:-\s+)?([A-Za-z_][A-Za-z0-9_-]*):(?:\s+|$)(.*)$/.exec(
     line.text,
   );
-  return match ? yamlScalar(match[2]!) : undefined;
+  return match ? { key: match[1]!, value: yamlScalar(match[2]!) } : undefined;
 }
 
 function itemBlocks(lines: SourceLine[]): SourceLine[][] {
@@ -40,13 +46,17 @@ function itemBlocks(lines: SourceLine[]): SourceLine[][] {
   const start = lines.indexOf(itemsLine) + 1;
   const first = lines
     .slice(start)
-    .find((line) => line.indent > itemsLine.indent);
+    .find(
+      (line) => line.indent >= itemsLine.indent && /^-(?:\s|$)/.test(line.text),
+    );
   if (!first) return [];
   const indent = first.indent;
   const entries: SourceLine[][] = [];
   let current: SourceLine[] | undefined;
   for (const line of lines.slice(start)) {
-    if (line.indent <= itemsLine.indent) break;
+    if (line.indent < itemsLine.indent) break;
+    if (line.indent === itemsLine.indent && !/^-(?:\s|$)/.test(line.text))
+      break;
     if (line.indent === indent && /^-(?:\s|$)/.test(line.text)) {
       current = [];
       entries.push(current);
@@ -70,36 +80,48 @@ function namesFromYaml(text: string): ItemNames[] {
   });
   return itemBlocks(lines).map((block) => {
     const itemIndent = block[0]!.indent;
-    const direct = block.filter((line) => line.indent === itemIndent + 2);
-    const server = direct.find((line) => /^server\s*:/.test(line.text));
-    const name = direct.find((line) => /^name\s*:/.test(line.text));
-    const toolsLine = direct.find((line) => /^tools\s*:/.test(line.text));
-    let tools: string[] = [];
+    const direct = block.filter(
+      (line) =>
+        line.indent === itemIndent + 2 ||
+        (line === block[0] && line.indent === itemIndent),
+    );
+    const server = direct.find((line) => mappingEntry(line)?.key === "server");
+    const name = direct.find((line) => mappingEntry(line)?.key === "name");
+    const toolsLine = direct.find(
+      (line) => mappingEntry(line)?.key === "tools",
+    );
+    const tools: (string | undefined)[] = [];
     if (toolsLine) {
       const toolIndent = toolsLine.indent + 2;
-      let active = false;
+      let activeTool: { name: string | undefined; indent: number } | undefined;
+      const saveTool = () => {
+        if (activeTool) tools.push(activeTool.name);
+      };
       for (const line of block) {
         if (line.number <= toolsLine.number) continue;
         if (line.indent < toolIndent) break;
         if (line.indent === toolIndent && /^-(?:\s|$)/.test(line.text)) {
-          active = true;
-          const toolName = mappingValue(line);
-          if (toolName) tools.push(toolName);
+          saveTool();
+          const entry = mappingEntry(line);
+          activeTool = {
+            indent: toolIndent,
+            name: entry?.key === "name" ? entry.value : undefined,
+          };
           continue;
         }
         if (
-          active &&
-          line.indent === toolIndent + 2 &&
-          /^name\s*:/.test(line.text)
+          activeTool &&
+          line.indent === activeTool.indent + 2 &&
+          mappingEntry(line)?.key === "name"
         ) {
-          const toolName = mappingValue(line);
-          if (toolName) tools.push(toolName);
+          activeTool.name = mappingEntry(line)?.value;
         }
       }
+      saveTool();
     }
     return {
-      ...(server ? { server: mappingValue(server) } : {}),
-      ...(name ? { name: mappingValue(name) } : {}),
+      ...(server ? { server: mappingEntry(server)?.value } : {}),
+      ...(name ? { name: mappingEntry(name)?.value } : {}),
       tools,
     };
   });
@@ -118,14 +140,17 @@ function namesFromJson(text: string): ItemNames[] | undefined {
     ...(typeof item?.server === "string" ? { server: item.server } : {}),
     ...(typeof item?.name === "string" ? { name: item.name } : {}),
     tools: Array.isArray(item?.tools)
-      ? item.tools.flatMap((tool: any) =>
-          typeof tool?.name === "string" ? [tool.name] : [],
+      ? item.tools.map((tool: any) =>
+          typeof tool?.name === "string" ? tool.name : undefined,
         )
       : [],
   }));
 }
 
-function unique(values: string[], value: string | undefined): boolean {
+function unique(
+  values: (string | undefined)[],
+  value: string | undefined,
+): boolean {
   return (
     value !== undefined &&
     values.filter((entry) => entry === value).length === 1

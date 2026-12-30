@@ -146,3 +146,91 @@ test("supports JSON and omits labels when an enclosing name is absent", () => {
     undefined,
   );
 });
+
+test("keeps unnamed JSON tools in their original positions", () => {
+  const text = JSON.stringify({
+    format_version: 1,
+    name: "context-test",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "tool",
+        server: "json-server",
+        package: "npm:@example-org/tools@1.2.3",
+        tools: [
+          { fingerprint: "sha256:bad" },
+          { name: "second", fingerprint: "sha256:bad" },
+        ],
+      },
+    ],
+  });
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const enriched = addBeltProblemItemContext(text, result.problems);
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    undefined,
+  );
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[1].fingerprint",
+    ).displayLabel,
+    "json-server / second",
+  );
+});
+
+test("reads YAML tool names by key and keeps one slot per tool", () => {
+  const text = belt([
+    [
+      "  - kind: tool",
+      '    server: "first-server"',
+      '    package: "npm:@example-org/tools@1.2.3"',
+      "    tools:",
+      '      - fingerprint: "sha256:bad"',
+      '        name: "first"',
+      '      - name: "second"',
+      '        fingerprint: "sha256:bad"',
+    ].join("\n"),
+  ]);
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const enriched = addBeltProblemItemContext(text, result.problems);
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    "first-server / first",
+  );
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[1].fingerprint",
+    ).displayLabel,
+    "first-server / second",
+  );
+});
+
+test("supports same-indent item lists whose first item field is on the dash", () => {
+  const text = [
+    "format_version: 1",
+    "name: context-test",
+    'version: "1.0.0"',
+    "items:",
+    "- server: first-server",
+    "  kind: tool",
+    '  package: "npm:@example-org/tools@1.2.3"',
+    "  tools:",
+    '    - name: "first-tool"',
+    '      fingerprint: "sha256:bad"',
+    "",
+  ].join("\n");
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  assert.equal(
+    addBeltProblemItemContext(text, result.problems).find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    "first-server / first-tool",
+  );
+});
