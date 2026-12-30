@@ -5,6 +5,7 @@ type FileInfo = {
 };
 
 declare const process: {
+  platform: string;
   getBuiltinModule(name: "node:crypto"): {
     createHash(algorithm: "sha256"): {
       update(data: string | Uint8Array): { digest(encoding: "hex"): string };
@@ -12,30 +13,46 @@ declare const process: {
     randomUUID(): string;
   };
   getBuiltinModule(name: "node:fs/promises"): {
-    lstat(path: string): Promise<FileInfo>;
+    lstat(
+      path: string,
+    ): Promise<
+      FileInfo & { mode: number; nlink: number; dev: number; ino: number }
+    >;
+    link(from: string, to: string): Promise<void>;
+    open(
+      path: string,
+      flags: "r" | "r+" | "wx",
+    ): Promise<{
+      writeFile(data: string | Uint8Array): Promise<void>;
+      chmod(mode: number): Promise<void>;
+      sync(): Promise<void>;
+      close(): Promise<void>;
+    }>;
+    mkdir(path: string): Promise<void>;
     mkdir(
       path: string,
       options: { recursive: true },
     ): Promise<string | undefined>;
     readFile(path: string): Promise<Uint8Array>;
     readFile(path: string, encoding: "utf8"): Promise<string>;
+    readdir(path: string): Promise<string[]>;
     readdir(
       path: string,
       options: { withFileTypes: true },
     ): Promise<Array<FileInfo & { name: string; isSymbolicLink(): boolean }>>;
-    rename(from: string, to: string): Promise<void>;
     rm(path: string, options: { recursive: true; force: true }): Promise<void>;
-    writeFile(path: string, data: string | Uint8Array): Promise<void>;
   };
   getBuiltinModule(name: "node:path"): {
     join(...parts: string[]): string;
+    resolve(path: string): string;
+    dirname(path: string): string;
   };
 };
 
 const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
-const { lstat, mkdir, readFile, readdir, rename, rm, writeFile } =
+const { link, lstat, mkdir, open, readFile, readdir, rm } =
   process.getBuiltinModule("node:fs/promises");
-const { join } = process.getBuiltinModule("node:path");
+const { dirname, join, resolve } = process.getBuiltinModule("node:path");
 
 export type SkillFolderIdentity = {
   repository: string;
@@ -47,6 +64,8 @@ export type SkillFolderEntry = {
   path: string;
   kind: "file" | "symlink";
   bytes?: Uint8Array;
+  // Git 100755 vs 100644, not authorization to run anything.
+  executable?: boolean;
   target?: string;
 };
 
@@ -56,6 +75,8 @@ export type SkillFolderSnapshot = SkillFolderIdentity & {
 
 export type CacheSkillFolderOptions = SkillFolderIdentity & {
   cacheRoot: string;
+  // Return the entire folder or reject. The cache cannot infer omitted paths
+  // from entries alone (a folder containing only SKILL.md is valid).
   readSnapshot: (identity: SkillFolderIdentity) => Promise<SkillFolderSnapshot>;
   writeFile?: (path: string, bytes: Uint8Array) => Promise<void>;
 };
@@ -68,24 +89,22 @@ export type CachedSkillFolder = {
 
 type Manifest = {
   identity: SkillFolderIdentity;
-  files: Array<{ path: string; sha256: string }>;
+  files: Array<{ path: string; sha256: string; executable: boolean }>;
 };
 
-const defaultWriteFile = async (
-  path: string,
-  bytes: Uint8Array,
-): Promise<void> => {
-  await writeFile(path, bytes);
-};
+type SnapshotFile = Manifest["files"][number] & { bytes: Uint8Array };
+
+function canonicalRepository(repository: string): string {
+  // Only fold GitHub's two supported spellings, never a Git folder path.
+  const match =
+    typeof repository === "string" &&
+    /^(?:github\.com\/)?([a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+)$/i.exec(repository);
+  if (!match || /\/\.{1,2}$/.test(repository))
+    throw new Error("Invalid repository identity");
+  return match[1]!.toLowerCase();
+}
 
 function validIdentity(identity: SkillFolderIdentity): void {
-  if (
-    !identity.repository ||
-    identity.repository.includes("\\") ||
-    identity.repository.includes("\0")
-  ) {
-    throw new Error("Invalid repository identity");
-  }
   if (
     !identity.folder ||
     identity.folder.startsWith("/") ||
@@ -100,16 +119,23 @@ function validIdentity(identity: SkillFolderIdentity): void {
   ) {
     throw new Error("Invalid folder identity");
   }
-  if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(identity.commit)) {
+  if (
+    typeof identity.commit !== "string" ||
+    !/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(identity.commit)
+  ) {
     throw new Error("Commit must be an exact full hexadecimal object id");
   }
 }
 
-function sameIdentity(a: SkillFolderIdentity, b: SkillFolderIdentity): boolean {
+function sameIdentity(
+  candidate: SkillFolderIdentity,
+  pinned: SkillFolderIdentity,
+): boolean {
   return (
-    a.repository === b.repository &&
-    a.folder === b.folder &&
-    a.commit === b.commit
+    canonicalRepository(candidate?.repository) === pinned.repository &&
+    candidate.folder === pinned.folder &&
+    typeof candidate.commit === "string" &&
+    candidate.commit.toLowerCase() === pinned.commit
   );
 }
 
@@ -128,14 +154,14 @@ function comparePaths(a: string, b: string): number {
 function validateSnapshot(
   snapshot: SkillFolderSnapshot,
   identity: SkillFolderIdentity,
-): Array<{ path: string; bytes: Uint8Array; sha256: string }> {
+): SnapshotFile[] {
   if (!snapshot || !sameIdentity(snapshot, identity))
     throw new Error("Snapshot identity does not match request identity");
   if (!Array.isArray(snapshot.entries))
     throw new Error("Snapshot is incomplete: entries are missing");
   const seen = new Set<string>();
   const portablePaths = new Map<string, string>();
-  const files: Array<{ path: string; bytes: Uint8Array; sha256: string }> = [];
+  const files: SnapshotFile[] = [];
   for (const entry of snapshot.entries) {
     if (!entry || typeof entry.path !== "string" || entry.kind !== "file") {
       throw new Error("Snapshot contains a link or invalid entry");
@@ -175,10 +201,13 @@ function validateSnapshot(
     seen.add(path);
     if (!(entry.bytes instanceof Uint8Array))
       throw new Error(`Invalid file bytes for ${path}`);
+    if (entry.executable !== undefined && typeof entry.executable !== "boolean")
+      throw new Error(`Invalid executable flag for ${path}`);
     const bytes = new Uint8Array(entry.bytes);
     files.push({
       path,
       bytes,
+      executable: entry.executable ?? false,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
   }
@@ -215,25 +244,67 @@ async function listStoredFiles(root: string): Promise<string[]> {
   return files.sort(comparePaths);
 }
 
-async function readCached(
+function hasCode(error: unknown, ...codes: string[]): boolean {
+  return (
+    error instanceof Error &&
+    "code" in error &&
+    typeof error.code === "string" &&
+    codes.includes(error.code)
+  );
+}
+
+async function syncDirectory(path: string): Promise<void> {
+  if (process.platform === "win32") return; // Node cannot open directory handles here.
+  try {
+    const handle = await open(path, "r");
+    try {
+      await handle.sync();
+    } finally {
+      await handle.close();
+    }
+  } catch (error) {
+    if (!hasCode(error, "EINVAL", "ENOTSUP", "EOPNOTSUPP", "EISDIR"))
+      throw error;
+  }
+}
+
+async function writeSynced(
+  path: string,
+  data: string | Uint8Array,
+  executable = false,
+  writer?: CacheSkillFolderOptions["writeFile"],
+): Promise<void> {
+  if (writer) {
+    if (typeof data === "string") throw new Error("Expected payload bytes");
+    await writer(path, data);
+    const info = await lstat(path);
+    if (!info.isFile() || info.nlink !== 1)
+      throw new Error("Invalid staged file");
+  }
+  const handle = await open(path, writer ? "r+" : "wx");
+  try {
+    if (!writer) await handle.writeFile(data);
+    if (process.platform !== "win32")
+      await handle.chmod(executable ? 0o755 : 0o644);
+    await handle.sync();
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readManifest(
   finalPath: string,
   identity: SkillFolderIdentity,
-): Promise<CachedSkillFolder | undefined> {
-  let entry;
-  try {
-    entry = await lstat(finalPath);
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT")
-      return undefined;
-    throw error;
-  }
-  if (!entry.isDirectory())
+  checksum?: string,
+): Promise<Manifest> {
+  if (!(await lstat(finalPath)).isDirectory())
     throw new Error("Cached entry is a link or unsupported type");
   const manifestPath = join(finalPath, "manifest.json");
-  const manifestFile = await lstat(manifestPath);
-  if (!manifestFile.isFile())
+  if (!(await lstat(manifestPath)).isFile())
     throw new Error("Cached manifest is a link or unsupported type");
   const raw = await readFile(manifestPath, "utf8");
+  if (checksum && createHash("sha256").update(raw).digest("hex") !== checksum)
+    throw new Error("Cached manifest is damaged");
   const manifest = JSON.parse(raw) as Manifest;
   if (
     !manifest ||
@@ -242,6 +313,16 @@ async function readCached(
   ) {
     throw new Error("Cached folder manifest identity is invalid");
   }
+  return manifest;
+}
+
+type Generation = { path: string; checksum: string };
+
+async function readCached(
+  { path: finalPath, checksum }: Generation,
+  identity: SkillFolderIdentity,
+): Promise<CachedSkillFolder> {
+  const manifest = await readManifest(finalPath, identity, checksum);
   const payload = join(finalPath, "payload");
   const payloadEntry = await lstat(payload);
   if (!payloadEntry.isDirectory())
@@ -253,7 +334,15 @@ async function readCached(
   if (JSON.stringify(storedPaths) !== JSON.stringify(expectedPaths))
     throw new Error("Cached folder is incomplete");
   for (const file of manifest.files) {
-    const bytes = await readFile(join(payload, ...file.path.split("/")));
+    const path = join(payload, ...file.path.split("/"));
+    const executable = file.executable;
+    if (
+      typeof executable !== "boolean" ||
+      (process.platform !== "win32" &&
+        ((await lstat(path)).mode & 0o7111) !== (executable ? 0o111 : 0))
+    )
+      throw new Error(`Cached file mode does not match manifest: ${file.path}`);
+    const bytes = await readFile(path);
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (digest !== file.sha256)
       throw new Error(`Cached file bytes do not match manifest: ${file.path}`);
@@ -263,68 +352,210 @@ async function readCached(
   return { path: payload, files: expectedPaths, identity };
 }
 
+// Even a zero-length record can be identified by its other hard link. Never
+// infer publication from a staging directory alone: its writer may be live.
+async function hasPublicationLink(
+  root: string,
+  names: string[],
+  record: { nlink: number; dev: number; ino: number },
+): Promise<boolean> {
+  if (record.nlink < 2) return false;
+  for (const name of names) {
+    if (!/^\.entry-[a-f0-9-]{36}$/.test(name)) continue;
+    const entry = join(root, name);
+    try {
+      if (!(await lstat(entry)).isDirectory()) continue;
+      const other = await lstat(join(entry, "publication"));
+      if (other.dev === record.dev && other.ino === record.ino) return true;
+    } catch (error) {
+      // Another writer may have just discarded its unpublished staging tree.
+      if (!hasCode(error, "ENOENT")) throw error;
+    }
+  }
+  return false;
+}
+
+// Only the highest published slot matters. Never walk a contiguous chain or
+// fill a gap: earlier records may be missing, unreadable, or obsolete.
+async function lookup(
+  root: string,
+  key: string,
+  identity: SkillFolderIdentity,
+): Promise<{ slot: string; current?: Generation; damage?: Error }> {
+  let names: string[];
+  try {
+    names = await readdir(root);
+  } catch (error) {
+    if (!hasCode(error, "ENOENT")) throw error;
+    return { slot: join(root, key) };
+  }
+  let latest = -1n;
+  const pattern = new RegExp(`^${key}(?:\\.([1-9][0-9]*))?$`);
+  for (const name of names) {
+    const match = pattern.exec(name);
+    if (!match) continue;
+    const index = BigInt(match[1] ?? "0");
+    if (index > latest) latest = index;
+  }
+  if (latest < 0n) return { slot: join(root, key) };
+  const slot = join(root, `${key}.${latest + 1n}`);
+  const path = join(root, latest === 0n ? key : `${key}.${latest}`);
+  const info = await lstat(path);
+  if (latest === 0n && info.isDirectory()) {
+    // A matching legacy manifest identifies the directory but cannot attest
+    // to completeness or original Git modes. Require a fresh snapshot. With
+    // no readable matching manifest, leave this ambiguous destination alone.
+    await readManifest(path, identity);
+    return {
+      slot,
+      damage: new Error("Legacy cache requires a fresh snapshot"),
+    };
+  }
+  if (!info.isFile())
+    throw new Error("Cache destination is a link or unsupported type");
+  const record = await readFile(path, "utf8");
+  const match = /^([a-f0-9]{64}) ([a-f0-9-]{36}) ([a-f0-9]{64})$/.exec(record);
+  if (!match || match[1] !== key) {
+    if (!(await hasPublicationLink(root, names, info)))
+      throw new Error("Unrecognized cache destination");
+    return { slot, damage: new Error("Invalid cache publication record") };
+  }
+  return {
+    slot,
+    current: { path: join(root, `.entry-${match[2]}`), checksum: match[3]! },
+  };
+}
+
 export async function cacheSkillFolder(
   options: CacheSkillFolderOptions,
 ): Promise<CachedSkillFolder> {
   const identity: SkillFolderIdentity = {
-    repository: options.repository,
+    repository: canonicalRepository(options.repository),
     folder: options.folder,
     commit: options.commit,
   };
   validIdentity(identity);
-  const finalPath = join(options.cacheRoot, cacheKey(identity));
-  const existing = await readCached(finalPath, identity);
-  if (existing) return existing;
-
-  const snapshot = await options.readSnapshot(identity);
-  const files = validateSnapshot(snapshot, identity);
-  await mkdir(options.cacheRoot, { recursive: true });
-  const stagingPath = join(
-    options.cacheRoot,
-    `.tmp-${cacheKey(identity)}-${randomUUID()}`,
-  );
-  const payloadPath = join(stagingPath, "payload");
-  const putFile = options.writeFile ?? defaultWriteFile;
+  identity.commit = identity.commit.toLowerCase();
+  const root = resolve(options.cacheRoot);
+  const key = cacheKey(identity);
+  const {
+    slot,
+    current,
+    damage: recordDamage,
+  } = await lookup(root, key, identity);
+  let damage: unknown = recordDamage;
+  if (current) {
+    try {
+      return await readCached(current, identity);
+    } catch (error) {
+      // A read failure such as EACCES or EIO isn't proof of corruption.
+      if (
+        error instanceof Error &&
+        "code" in error &&
+        !hasCode(error, "ENOENT", "ENOTDIR")
+      )
+        throw error;
+      damage = error;
+    }
+  }
+  let snapshot;
   try {
-    await mkdir(payloadPath, { recursive: true });
+    snapshot = await options.readSnapshot({ ...identity });
+  } catch (error) {
+    const latest = await lookup(root, key, identity);
+    if (latest.slot !== slot && latest.current)
+      return readCached(latest.current, identity);
+    if (damage)
+      throw new Error(
+        `Stored copy is damaged (${String(damage)}); could not refetch: ${String(error)}`,
+        { cause: error },
+      );
+    throw error;
+  }
+  const files = validateSnapshot(snapshot, identity);
+  const firstCreated = await mkdir(root, { recursive: true });
+  if (firstCreated) {
+    for (let path = root; ; path = dirname(path)) {
+      await syncDirectory(dirname(path));
+      if (path === firstCreated || dirname(path) === path) break;
+    }
+  }
+  const id = randomUUID();
+  const stagingPath = join(root, `.entry-${id}`);
+  const payloadPath = join(stagingPath, "payload");
+  await mkdir(stagingPath);
+  const owned = await lstat(stagingPath);
+  let published = false;
+  try {
+    await mkdir(payloadPath);
+    const directories = new Set([payloadPath]);
     for (const file of files) {
       const target = join(payloadPath, ...file.path.split("/"));
-      await mkdir(join(target, ".."), { recursive: true });
-      await putFile(target, file.bytes);
-      const stored = await readFile(target);
-      if (createHash("sha256").update(stored).digest("hex") !== file.sha256) {
-        throw new Error(
-          `Stored file bytes do not match snapshot: ${file.path}`,
-        );
+      let parent = payloadPath;
+      for (const segment of file.path.split("/").slice(0, -1)) {
+        parent = join(parent, segment);
+        if (!directories.has(parent)) {
+          await mkdir(parent);
+          directories.add(parent);
+        }
       }
+      await writeSynced(target, file.bytes, file.executable, options.writeFile);
     }
+    for (const directory of [...directories].reverse())
+      await syncDirectory(directory);
     const manifest: Manifest = {
       identity,
-      files: files.map(({ path, sha256 }) => ({ path, sha256 })),
+      files: files.map(({ path, sha256, executable }) => ({
+        path,
+        sha256,
+        executable,
+      })),
     };
-    await writeFile(
-      join(stagingPath, "manifest.json"),
-      JSON.stringify(manifest),
+    const raw = JSON.stringify(manifest);
+    const checksum = createHash("sha256").update(raw).digest("hex");
+    await writeSynced(join(stagingPath, "manifest.json"), raw);
+    const record = join(stagingPath, "publication");
+    await writeSynced(record, `${key} ${id} ${checksum}`);
+    await syncDirectory(stagingPath);
+    await syncDirectory(root);
+    const verified = await readCached(
+      { path: stagingPath, checksum },
+      identity,
     );
-    if (!(await readCached(stagingPath, identity)))
-      throw new Error("Staged cache is incomplete");
+    // A repair can be superseded and its slot removed while we stage. A
+    // successful link into that gap would not make this generation current.
+    const latest = await lookup(root, key, identity);
+    if (latest.slot !== slot && latest.current)
+      return await readCached(latest.current, identity);
     try {
-      await rename(stagingPath, finalPath);
+      await link(record, latest.slot);
+      published = true;
     } catch (error) {
-      const raced = await readCached(finalPath, identity);
-      if (raced) {
-        await rm(stagingPath, { recursive: true, force: true });
-        return raced;
+      const winner = await lookup(root, key, identity);
+      if (winner.slot !== latest.slot && winner.current) {
+        published = winner.current.path === stagingPath;
+        return await readCached(winner.current, identity);
       }
       throw error;
     }
-  } catch (error) {
-    await rm(stagingPath, { recursive: true, force: true });
-    throw error;
+    await syncDirectory(root);
+    // Cover the same race between the final lookup and link itself.
+    const winner = await lookup(root, key, identity);
+    if (!winner.current)
+      throw winner.damage ?? new Error("Cache publication disappeared");
+    return winner.current.path === stagingPath &&
+      winner.current.checksum === checksum
+      ? verified
+      : await readCached(winner.current, identity);
+  } finally {
+    if (!published) {
+      const remaining = await lstat(stagingPath);
+      if (
+        remaining.dev === owned.dev &&
+        remaining.ino === owned.ino &&
+        remaining.isDirectory()
+      )
+        await rm(stagingPath, { recursive: true, force: true });
+    }
   }
-  return {
-    path: join(finalPath, "payload"),
-    files: files.map((file) => file.path),
-    identity,
-  };
 }
