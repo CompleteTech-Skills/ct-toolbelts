@@ -82,12 +82,16 @@ export function createPiContextPromptKeyboard(
     return current();
   }
 
+  function dismissed(next: ContextPromptState): PiContextPromptKeyboardState {
+    return { prompt: next, visible: false, view: null };
+  }
+
   return {
     open(request) {
       const started = ++generation;
       return enqueue(async () => {
         const next = await flow.open(request);
-        if (started !== generation) return current();
+        if (started !== generation) return dismissed(next);
         return update(next);
       });
     },
@@ -95,7 +99,7 @@ export function createPiContextPromptKeyboard(
       const started = ++generation;
       return enqueue(async () => {
         const next = await flow.edit(request);
-        if (started !== generation) return current();
+        if (started !== generation) return dismissed(next);
         return update(next);
       });
     },

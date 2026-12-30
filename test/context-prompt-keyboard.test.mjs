@@ -210,6 +210,54 @@ test("a measured window closes the keyboard and supplies an exact estimate label
   assert.equal(file.writes, 0);
 });
 
+test("superseded first opens resolve with their own dismissed state", async () => {
+  const keyboard = createPiContextPromptKeyboard(
+    createContextPromptFlow(openContextSizes(memoryFile())),
+  );
+  const openingA = keyboard.open({
+    key: keyA,
+    report: unreported,
+    personPresent: true,
+  });
+  const openingB = keyboard.open({
+    key: keyB,
+    report: unreported,
+    personPresent: true,
+  });
+
+  const [modelA, modelB] = await Promise.all([openingA, openingB]);
+  assert.equal(modelA.prompt.key.model, "model-a");
+  assert.equal(modelA.visible, false);
+  assert.equal(modelA.view, null);
+  assert.equal(modelB.prompt.key.model, "model-b");
+  assert.equal(modelB.visible, true);
+  assert.equal(modelB.view.model, "model-b");
+});
+
+test("an edit supersedes a first open without rejecting", async () => {
+  const keyboard = createPiContextPromptKeyboard(
+    createContextPromptFlow(openContextSizes(memoryFile())),
+  );
+  const opening = keyboard.open({
+    key: keyA,
+    report: unreported,
+    personPresent: true,
+  });
+  const editing = keyboard.edit({
+    key: keyB,
+    report: unreported,
+    personPresent: true,
+  });
+
+  const [opened, edited] = await Promise.all([opening, editing]);
+  assert.equal(opened.prompt.key.model, "model-a");
+  assert.equal(opened.visible, false);
+  assert.equal(opened.view, null);
+  assert.equal(edited.prompt.key.model, "model-b");
+  assert.equal(edited.visible, true);
+  assert.equal(edited.view.model, "model-b");
+});
+
 test("close stays effective when a save is pending", async () => {
   const file = delayedMemoryFile();
   const keyboard = createPiContextPromptKeyboard(

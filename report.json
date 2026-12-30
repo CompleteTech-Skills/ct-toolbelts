@@ -1,0 +1,13 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Superseded initial open and edit operations reject before the keyboard has a current state.",
+      "done": "Stale open and edit operations now return their own prompt state as dismissed. The keyboard test covers two overlapping first opens and a first open followed by edit; both promises resolve with the expected models."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0 and the pinned local tools were available. `node --experimental-strip-types --test --test-concurrency=1 test/context-prompt-keyboard.test.mjs` passed all 7 tests, including the two regressions and existing close-during-save coverage. `node_modules/.bin/tsc --project tsconfig.json --noEmit` passed. Prettier formatted both changed source and test files. `./check` is run after commit.",
+  "left": [
+    "The PR description says dependencies #118 and #98 remain open; those owner decisions are outside this offline repair."
+  ]
+}
