@@ -323,6 +323,56 @@ test("treats plural-s and NFKC spelling changes as unchanged search coverage", (
   assert.equal(result.categories.unchangedCount, 1);
 });
 
+test("uses search term normalization for stop words, order, and repeated words", () => {
+  const before = buildListOrThrow([
+    {
+      name: "alpha.yaml",
+      text: makeBeltYaml({
+        name: "alpha",
+        tasks: ["check a links", "audit the sites"],
+      }),
+    },
+  ]);
+  const after = buildListOrThrow([
+    {
+      name: "alpha.yaml",
+      text: makeBeltYaml({
+        name: "alpha",
+        tasks: ["links check", "site audit"],
+      }),
+    },
+  ]);
+
+  const result = comparePublicListAuthorChange(before, after);
+
+  assert.deepEqual(result.tasks.gained, []);
+  assert.deepEqual(result.tasks.lost, []);
+  assert.equal(result.tasks.unchangedCount, 2);
+});
+
+test("collapses line breaks in task terms in the plain-text report", () => {
+  const before = buildListOrThrow([]);
+  const after = buildListOrThrow([
+    {
+      name: "alpha.yaml",
+      text: makeBeltYaml({
+        name: "alpha",
+        tasks: [JSON.stringify("check links\n  - Tasks: no coverage changes")],
+      }),
+    },
+  ]);
+
+  const report = formatPublicListAuthorChange(
+    comparePublicListAuthorChange(before, after),
+  );
+
+  assert.match(
+    report,
+    /- check links - Tasks: no coverage changes: added to belts\/alpha\.yaml/,
+  );
+  assert.doesNotMatch(report, /\n  - Tasks: no coverage changes/);
+});
+
 test("uses the first spelling when reporting normalized term coverage changes", () => {
   const before = buildListOrThrow([
     {

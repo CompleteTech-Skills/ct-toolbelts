@@ -3,6 +3,7 @@
 // Listing a belt adds no approval, trust, rank, or endorsement.
 
 import { taskText, type IndexEntry } from "./index-entry.ts";
+import { cleanOneLine, searchTermKey } from "./index-search.ts";
 import { parsePublicBeltList } from "./public-list-search-entries.ts";
 
 export type TermChange = {
@@ -28,8 +29,6 @@ export type PublicListAuthorChange = {
 };
 
 const ENTRY_ID_PREFIX = "belt:";
-const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
-
 type TermFiles = {
   term: string;
   files: Set<string>;
@@ -41,18 +40,6 @@ function compareCodeUnits(a: string, b: string): number {
 
 function sortedStrings(values: Iterable<string>): string[] {
   return [...values].sort(compareCodeUnits);
-}
-
-function stemPluralS(word: string): string {
-  if (word.length > 2 && word.endsWith("s") && !word.endsWith("ss")) {
-    return word.slice(0, -1);
-  }
-  return word;
-}
-
-function termKey(term: string): string {
-  const words = term.normalize("NFKC").toLowerCase().match(WORD_RE) ?? [];
-  return words.map(stemPluralS).join(" ");
 }
 
 function fileFromEntryId(id: string): string {
@@ -82,7 +69,7 @@ function addFile(
   term: string,
   file: string,
 ): void {
-  const key = termKey(term);
+  const key = searchTermKey(term);
   let value = map.get(key);
   if (value === undefined) {
     value = { term, files: new Set<string>() };
@@ -217,7 +204,7 @@ function formatGroup(
     if (change.addedTo.length > 0) {
       parts.push(`added to ${change.addedTo.join(", ")}`);
     }
-    lines.push(`  - ${change.term}: ${parts.join("; ")}`);
+    lines.push(`  - ${cleanOneLine(change.term)}: ${parts.join("; ")}`);
   }
   return lines;
 }
