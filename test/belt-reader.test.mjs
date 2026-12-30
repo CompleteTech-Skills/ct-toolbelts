@@ -494,6 +494,21 @@ test("honors comments in plain scalars and validates single quote closure", () =
   );
 });
 
+test("accepts brackets in plain block scalars, including IPv6 URLs", () => {
+  const text = mixed
+    .replace(
+      "description: Build, test and deploy a marketing site",
+      "description: Use [brackets] here",
+    )
+    .replace(
+      "https://mcp.example.org/team-preview",
+      "https://[2001:db8::1]:8443/mcp",
+    );
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.belt, parseYaml(text));
+});
+
 test("rejects multiline flow scalars instead of changing their values", () => {
   for (const tasks of ["[a\n\n  b]", "['one\n  two']", '["one\n  two"]']) {
     const result = readBelt(

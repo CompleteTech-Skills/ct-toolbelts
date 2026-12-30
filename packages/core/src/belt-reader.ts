@@ -100,7 +100,12 @@ function stripComment(text: string): string {
   return trimYamlEnd(text);
 }
 
-function scalar(raw: string, line: number, field: string): Located {
+function scalar(
+  raw: string,
+  line: number,
+  field: string,
+  inFlow = false,
+): Located {
   const s = trimYaml(raw);
   if (!s) return { value: null, line };
   if (s.startsWith("|") || s.startsWith(">"))
@@ -149,7 +154,7 @@ function scalar(raw: string, line: number, field: string): Located {
       "Unsupported YAML feature.",
       "Use plain JSON-compatible YAML without anchors, aliases, or tags.",
     );
-  if (/[\[\]{}]/.test(s) || /(?:^|\s)\?(?:\s|$)|:(?:\s|$)/.test(s))
+  if ((inFlow && /[\[\]{}]/.test(s)) || /(?:^|\s)\?(?:\s|$)|:(?:\s|$)/.test(s))
     fail(
       line,
       field,
@@ -207,6 +212,7 @@ function flow(raw: string, line: number, field: string): Located {
               trimYaml(raw.slice(start, i)),
               currentLine(),
               path,
+              true,
             ).value;
           }
           if (typeof key !== "string" || key === "__proto__")
@@ -248,7 +254,7 @@ function flow(raw: string, line: number, field: string): Located {
         "Multiline scalars are not supported.",
         "Use a single-line scalar.",
       );
-    return scalar(plain, locations.get(path) ?? line, path).value;
+    return scalar(plain, locations.get(path) ?? line, path, true).value;
   };
   const quoted = (path: string): string => {
     const startLine = currentLine();
