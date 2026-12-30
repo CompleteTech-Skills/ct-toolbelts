@@ -1,0 +1,21 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "run() called a tool after its definition changed silently, without review.",
+      "done": "run() now fingerprints the live definition before dispatch and sends a changed definition through review(); the regression test changes the description without a notification and confirms a held tool is never called."
+    },
+    {
+      "i": 1,
+      "point": "Two processes recovering one stale grant lock could remove each other's fresh lock and lose a saved approval.",
+      "done": "Stale-lock removal now uses an exclusive recovery lock and rechecks age while holding it. The two-process grant test starts from a stale lock and confirms both approvals are saved."
+    },
+    {
+      "i": 2,
+      "point": "The open Codex thread reports the same stale-lock race as point 1.",
+      "done": "Fixed with point 1; the same two-process regression test covers the thread's race."
+    }
+  ],
+  "tests": "In repo/, node --experimental-strip-types --test --test-concurrency=1 test/pass-through.test.mjs passed (21 tests), and node --experimental-strip-types --test --test-concurrency=1 test/program.test.mjs passed (23 tests). node_modules/.bin/tsc --project tsconfig.json --noEmit passed. npm ls --depth=0 reports that installed @types/node 22.19.0, ajv 8.20.0, and yaml 2.8.1 do not match pinned 22.20.8, 8.21.0, and 2.9.1; prettier 3.10.3 and TypeScript 5.9.3 are available. No live server integration test was run.",
+  "left": []
+}

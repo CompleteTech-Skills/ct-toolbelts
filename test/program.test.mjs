@@ -380,6 +380,9 @@ test("another process reload updates the version this backend reads", async (t) 
 test("concurrent grant saves from separate processes keep both approvals", async (t) => {
   const home = await newHome(t);
   const path = join(home, "trust.json");
+  await writeFile(`${path}.lock`, "stale");
+  const stale = new Date(Date.now() - 60_000);
+  await utimes(`${path}.lock`, stale, stale);
   const ready = [join(home, "ready-a"), join(home, "ready-b")];
   const release = join(home, "release");
   const childSource = `

@@ -277,11 +277,43 @@ export function createPassThrough(deps: {
                 : "Tool is not loaded",
           );
         const connection = await connectionFor(current.server);
-        await connection.listTools();
+        const revision = revisions.get(current.server) ?? 0;
+        const definitions = await connection.listTools();
+        const latest = definitions.find(
+          (tool) => tool.name === current.tool.name,
+        );
+        if (!latest) {
+          if (loaded.get(name) === current) loaded.delete(name);
+          throw new Error("Tool is not loaded");
+        }
+        if (
+          (await toolFingerprint(latest)) !==
+          (await toolFingerprint(current.tool))
+        ) {
+          const decision = await deps.review(
+            current.server,
+            latest,
+            current.expectedFingerprint,
+          );
+          if (loaded.get(name) !== current) continue;
+          if (decision === "hold") {
+            loaded.delete(name);
+            held.add(name);
+            throw new Error("Tool is held");
+          }
+          if (decision === "warn") {
+            loaded.delete(name);
+            reloadRequired.add(name);
+            throw new Error("Tool requires reload to display warning");
+          }
+          loaded.set(name, { ...current, tool: latest });
+          continue;
+        }
         if (
           loaded.get(name) !== current ||
           dirty.has(current.server) ||
-          refreshes.has(current.server)
+          refreshes.has(current.server) ||
+          (revisions.get(current.server) ?? 0) !== revision
         )
           continue;
         if ((await deps.approve(current.server, current.tool, args)) !== true)

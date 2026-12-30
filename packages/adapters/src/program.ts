@@ -142,7 +142,30 @@ async function withGrantFileLock<T>(
         ({ mtimeMs }) => Date.now() - mtimeMs,
         () => 0,
       );
-      if (age > STALE_LOCK_MS) await rm(lock, { force: true });
+      if (age > STALE_LOCK_MS) {
+        // Only one process may remove a stale lock. Without this guard, two
+        // readers can both observe the old mtime and the slower one can remove
+        // the fresh lock created by the faster one.
+        let recovery: Awaited<ReturnType<typeof open>> | undefined;
+        try {
+          recovery = await open(`${lock}.recovery`, "wx", 0o600);
+        } catch (recoveryError) {
+          if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
+            throw recoveryError;
+        }
+        if (recovery) {
+          try {
+            const currentAge = await stat(lock).then(
+              ({ mtimeMs }) => Date.now() - mtimeMs,
+              () => 0,
+            );
+            if (currentAge > STALE_LOCK_MS) await rm(lock, { force: true });
+          } finally {
+            await recovery.close();
+            await rm(`${lock}.recovery`, { force: true });
+          }
+        }
+      }
       await delay(10);
     }
   }
