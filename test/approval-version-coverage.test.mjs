@@ -85,6 +85,31 @@ test("does not report explicit approval when observed history takes precedence",
   assert.deepEqual(result.matchingHistoryVersions, [HISTORY]);
 });
 
+test("keeps exact explicit approval when scanning is disabled despite history", () => {
+  const input = facts({
+    operation: "download",
+    scan: "disabled",
+    evidence: {
+      valid: true,
+      scope: "belt",
+      scopeId: "belt:example",
+      setting: "never-ask",
+      operations: ["download"],
+      itemId: ITEM,
+      approvedVersion: CURRENT,
+      observedVersions: [{ itemId: ITEM, version: HISTORY }],
+    },
+  });
+  const result = explainApprovalVersionCoverage(input);
+  assert.equal(result.decision.outcome, "allowed");
+  assert.equal(
+    result.decision.reason,
+    "The unscanned version was explicitly approved.",
+  );
+  assert.equal(result.explicitApprovalVersion, CURRENT);
+  assert.deepEqual(result.matchingHistoryVersions, [HISTORY]);
+});
+
 test("retains conflicting explicit, history, and current observations", () => {
   const input = facts({
     setting: "one-time-plus-updates",

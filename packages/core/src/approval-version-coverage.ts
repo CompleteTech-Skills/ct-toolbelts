@@ -51,6 +51,7 @@ export function explainApprovalVersionCoverage(
     }
   }
   const observedHistoryAgreesWithExplicitVersion =
+    facts.scan === "disabled" ||
     matchingHistoryVersions.length === 0 ||
     matchingHistoryVersions.every(
       (version) => version === evidence?.approvedVersion,
