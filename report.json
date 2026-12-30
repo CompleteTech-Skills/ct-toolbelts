@@ -1,11 +1,8 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Test local index refresh after source version rollback",
+  "summary": "I added an offline regression test for a source that refreshes from version A to version B and then returns to version A with corrected descriptive metadata. The test verifies current lookups, task and use case search results, saved records after reopening, and preservation of a neighbouring entry at each refresh. It also confirms a memory-only entry is available only until the index is reopened.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/index-version-rollback-refresh.test.mjs (1 passed). ./check is the final required gate.",
+  "limits": [
+    "Node 22.19 and the GitHub operating-system matrix remain for CI to exercise."
+  ]
 }
