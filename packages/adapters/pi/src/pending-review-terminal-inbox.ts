@@ -125,6 +125,7 @@ export function createPendingReviewTerminalInbox(
 ): PendingReviewTerminalInbox {
   let requests = cloneSnapshot(initialSnapshot);
   let selectedRequestId: string | null = null;
+  let listFocusRequestId: string | null = null;
   let listNotice: string | undefined;
   let depth: "list" | "detail" = "list";
 
@@ -141,7 +142,19 @@ export function createPendingReviewTerminalInbox(
   function returnToList(notify = true): void {
     depth = "list";
     selectedRequestId = null;
-    screen.update(listView(requests, listNotice));
+    const rows = listView(requests, listNotice).rows;
+    const preferredRow =
+      listFocusRequestId === null
+        ? undefined
+        : `${REQUEST_ROW_PREFIX}${listFocusRequestId}`;
+    screen.update({
+      ...listView(requests, listNotice),
+      focusRowId:
+        preferredRow !== undefined &&
+        rows.some((row) => row.id === preferredRow)
+          ? preferredRow
+          : rows[0]?.id,
+    });
     if (notify) emit({ type: "back" });
   }
 
@@ -172,6 +185,7 @@ export function createPendingReviewTerminalInbox(
       return;
     }
     selectedRequestId = request.id;
+    listFocusRequestId = request.id;
     depth = "detail";
     listNotice = undefined;
     screen.update(detailView(request));
@@ -195,7 +209,8 @@ export function createPendingReviewTerminalInbox(
         selectedRequestId = null;
         listNotice =
           "The selected request is no longer waiting. The list has been refreshed.";
-        screen.update(listView(requests, listNotice));
+        const view = listView(requests, listNotice);
+        screen.update({ ...view, focusRowId: view.rows[0]?.id });
         return;
       }
       screen.update(currentView());

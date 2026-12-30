@@ -96,27 +96,13 @@ const noChildSpanTags = new Set(["option"]);
 const RTL_CHAR_CLASS =
   "\\u0590-\\u05ff\\u0600-\\u06ff\\u0700-\\u074f\\u0750-\\u077f\\u0780-\\u07bf\\u07c0-\\u07ff\\u0800-\\u083f\\u0840-\\u085f\\u0860-\\u086f\\u0870-\\u089f\\u08a0-\\u08ff\\ufb1d-\\ufb4f\\ufb50-\\ufdff\\ufe70-\\ufeff";
 const HAS_RTL = new RegExp(`[${RTL_CHAR_CLASS}]`);
-const RTL_RUN = new RegExp(
-  `[${RTL_CHAR_CLASS}](?:[\\u0020\\u00a0]*[${RTL_CHAR_CLASS}])*`,
-  "g",
-);
-
 function hasRtl(value: string): boolean {
   return HAS_RTL.test(value);
 }
 
 function renderIsolatedText(value: string): string {
   if (!hasRtl(value)) return escapeHtml(value);
-  let output = "";
-  let lastIndex = 0;
-  for (const match of value.matchAll(RTL_RUN)) {
-    const start = match.index;
-    output += escapeHtml(value.slice(lastIndex, start));
-    output += `<span dir="auto">${escapeHtml(match[0])}</span>`;
-    lastIndex = start + match[0].length;
-  }
-  output += escapeHtml(value.slice(lastIndex));
-  return output;
+  return `<span dir="auto">${escapeHtml(value)}</span>`;
 }
 
 function nodeHasRtl(node: ViewNode): boolean {

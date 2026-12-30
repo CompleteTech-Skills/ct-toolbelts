@@ -93,3 +93,27 @@ test("Escape backs out of detail and then closes the inbox", () => {
     { type: "close" },
   ]);
 });
+
+test("Back restores the inspected request focus so it can be opened again", () => {
+  const { inbox, intents } = harness([request("one"), request("two")]);
+  openFocusedRow(inbox);
+  inbox.handleInput("\r");
+  assert.match(inbox.render(80).join("\n"), /> \[ \] Load: Writer Skill.*one/);
+
+  inbox.handleInput("\r");
+  assert.deepEqual(intents, [
+    { type: "open", requestId: "one" },
+    { type: "back" },
+    { type: "open", requestId: "one" },
+  ]);
+});
+
+test("returning after the inspected request disappears focuses the first remaining row", () => {
+  const { inbox, intents } = harness([request("one"), request("two")]);
+  openFocusedRow(inbox);
+  inbox.refresh([request("two")]);
+  assert.match(inbox.render(80).join("\n"), /> \[ \] Load: Writer Skill.*two/);
+
+  inbox.handleInput("\r"); // open the first remaining row
+  assert.deepEqual(intents.at(-1), { type: "open", requestId: "two" });
+});

@@ -108,10 +108,9 @@ test("isolates Arabic and Hebrew search result names while keeping copy text and
       `<h3 id="result-name-1"><span dir="auto">${HEBREW_NAME}</span></h3>`,
     ),
   );
-  assert.match(
-    html,
-    new RegExp(
-      `<h3 id="result-name-2"><span dir="auto">${ARABIC_NAME}</span> \\(v3\\.0\\.0\\)</h3>`,
+  assert.ok(
+    html.includes(
+      `<h3 id="result-name-2"><span dir="auto">${ARABIC_NAME} (v3.0.0)</span></h3>`,
     ),
   );
 
@@ -293,14 +292,12 @@ test("isolates mixed names and numeric versions in belt view and update notices"
     announceScoreChange(before, after),
     /\b(red|green|yellow|orange|blue|amber)\b/i,
   );
-  assert.match(
-    update.main,
-    new RegExp(`skill: <span dir="auto">${ARABIC_NAME}</span>`),
+  assert.ok(
+    update.main.includes(`<span dir="auto"> skill: ${ARABIC_NAME}</span>`),
   );
-  assert.match(
-    update.main,
-    new RegExp(
-      `Unavailable: Missing <span dir="auto">${HEBREW_NAME}</span> v2\\.0\\.1`,
+  assert.ok(
+    update.main.includes(
+      `<span dir="auto">Unavailable: Missing ${HEBREW_NAME} v2.0.1</span>`,
     ),
   );
   assert.match(
@@ -322,10 +319,9 @@ test("isolates mixed names and numeric versions in belt view and update notices"
   ]);
   const noticesHtml = renderNodes([notices]);
   assert.doesNotMatch(noticesHtml, BIDI_CONTROL_CHARS);
-  assert.match(
-    noticesHtml,
-    new RegExp(
-      `<h3>tool: <span dir="auto">${ARABIC_NAME}</span> on server atlas-tools</h3>`,
+  assert.ok(
+    noticesHtml.includes(
+      `<h3><span dir="auto">tool: ${ARABIC_NAME} on server atlas-tools</span></h3>`,
     ),
   );
   assert.match(noticesHtml, /<code>1\.2\.3<\/code>/);
@@ -358,14 +354,14 @@ test("handles option tags, explicit dir attributes, HTML escaping, and RTL annou
   assert.match(
     html,
     new RegExp(
-      `<p dir="rtl"><span dir="auto">${HEBREW_NAME}</span> &lt;v1&amp;2&gt;</p>`,
+      `<p dir="rtl"><span dir="auto">${HEBREW_NAME} &lt;v1&amp;2&gt;</span></p>`,
     ),
   );
   // Special characters in mixed RTL/LTR strings remain escaped.
   assert.match(
     html,
     new RegExp(
-      `<p>Note: <span dir="auto">${ARABIC_NAME}</span> &lt;v2&amp;&quot;3&quot;&gt;</p>`,
+      `<p><span dir="auto">Note: ${ARABIC_NAME} &lt;v2&amp;&quot;3&quot;&gt;</span></p>`,
     ),
   );
 
@@ -376,13 +372,28 @@ test("handles option tags, explicit dir attributes, HTML escaping, and RTL annou
     announcement: `Search failed: ${ARABIC_NAME} (v1.0.0)`,
   });
   assert.doesNotMatch(rtlPage, BIDI_CONTROL_CHARS);
-  assert.match(
-    rtlPage,
-    new RegExp(
-      `<div id="announcement" aria-live="polite" aria-atomic="true" dir="auto">Search failed: <span dir="auto">${ARABIC_NAME}</span> \\(v1\\.0\\.0\\)</div>`,
+  assert.ok(
+    rtlPage.includes(
+      `<div id="announcement" aria-live="polite" aria-atomic="true" dir="auto"><span dir="auto">Search failed: ${ARABIC_NAME} (v1.0.0)</span></div>`,
     ),
   );
   assert.match(rtlPage, /<h1 tabindex="-1">Search<\/h1>/);
+});
+
+test("isolates punctuation, parentheses, and digits with the full RTL text node", () => {
+  const hebrew = "כלי-בדיקה";
+  const parenthesizedArabic = "(أداة)";
+  const numberedArabic = "أداة 2";
+  const html = renderNodes([
+    el("p", {}, hebrew),
+    el("p", {}, parenthesizedArabic),
+    el("p", {}, numberedArabic),
+  ]);
+
+  assert.equal(
+    html,
+    `<p><span dir="auto">${hebrew}</span></p><p><span dir="auto">${parenthesizedArabic}</span></p><p><span dir="auto">${numberedArabic}</span></p>`,
+  );
 });
 
 test("keeps scoped bidi styles, contrast, focus indicator, and dynamic dir updates", async () => {
