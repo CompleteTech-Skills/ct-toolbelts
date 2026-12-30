@@ -46,6 +46,7 @@ const eventNames = new Set([
 type EstimatedItem = {
   item: UsageItem;
   texts: string[];
+  represented: Set<string>;
   codeMode: boolean;
 };
 
@@ -106,6 +107,7 @@ export function contextUsage(input: {
           ...(event.kind === "tool" ? { definitionInContext: false } : {}),
         },
         texts: [],
+        represented: new Set(),
         codeMode: event.codeMode ?? false,
       };
       byServer.set(event.name, estimate);
@@ -138,8 +140,19 @@ export function contextUsage(input: {
       const text = event.text;
       if (event.textMode === "current") {
         estimate.texts = [text];
-      } else if (!estimate.texts.includes(text)) {
+        estimate.represented = new Set(
+          [...estimate.represented].filter((fragment) =>
+            text.includes(fragment),
+          ),
+        );
+        estimate.represented.add(text);
+        estimate.item.inContext = text.length > 0;
+        if (event.kind === "tool" && text.length === 0) {
+          estimate.item.definitionInContext = false;
+        }
+      } else if (!estimate.represented.has(text)) {
         estimate.texts.push(text);
+        estimate.represented.add(text);
       }
       estimate.item.tokens = estimateItemSize(estimate.texts.join(""));
     }

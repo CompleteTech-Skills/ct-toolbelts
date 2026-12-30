@@ -513,3 +513,71 @@ test("counts ordinary tools but waits for code-mode and unknown definitions", ()
   assert.equal(score.tokensUsed, 1);
   assert.equal(score.display, "3.5");
 });
+
+test("cleared snapshots remove current context but retain measured capacity", () => {
+  for (const kind of ["skill", "tool"]) {
+    const identity = kind === "tool" ? { kind, serverId: "s" } : { kind };
+    const usage = contextUsage({
+      events: [
+        {
+          ...identity,
+          name: "old",
+          event: "loaded",
+          text: "abcd",
+          resident: true,
+        },
+        {
+          ...identity,
+          name: "old",
+          event: "unloaded",
+          text: "",
+          textMode: "current",
+        },
+        { kind: "skill", name: "new", event: "loaded", text: "abcdefgh" },
+      ],
+    });
+    assert.equal(usage.items[0].inContext, false);
+    if (kind === "tool")
+      assert.equal(usage.items[0].definitionInContext, false);
+    const empty = calculateLoadScore({
+      items: usage.items.slice(0, 1),
+      totalContext: 100,
+    });
+    assert.equal(empty.itemCount, 0);
+    assert.equal(empty.display, "0");
+    const mixed = calculateLoadScore({ items: usage.items, freeContext: 99 });
+    assert.equal(mixed.contextCapacity, 100);
+    assert.equal(mixed.itemCount, 1);
+    assert.equal(mixed.tokensUsed, 2);
+    assert.equal(mixed.display, "5.5");
+  }
+});
+
+test("snapshots retain identities of represented fragments and discard removed ones", () => {
+  const events = [
+    { kind: "skill", name: "x", event: "loaded", text: "abcd" },
+    {
+      kind: "skill",
+      name: "x",
+      event: "instructions-read",
+      text: "abcdefgh",
+      textMode: "current",
+    },
+    { kind: "skill", name: "x", event: "instructions-read", text: "abcd" },
+  ];
+  assert.equal(contextUsage({ events }).items[0].tokens, 2);
+  events.push({
+    kind: "skill",
+    name: "x",
+    event: "instructions-read",
+    text: "new",
+    textMode: "current",
+  });
+  events.push({
+    kind: "skill",
+    name: "x",
+    event: "instructions-read",
+    text: "abcd",
+  });
+  assert.equal(contextUsage({ events }).items[0].tokens, 2);
+});
