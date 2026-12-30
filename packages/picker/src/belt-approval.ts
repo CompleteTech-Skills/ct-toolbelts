@@ -91,7 +91,7 @@ function originDetails(item: ApprovalItem): ViewNode[] {
   return [];
 }
 
-function itemDetails(item: ApprovalItem, showOrigin: boolean): ViewNode[] {
+function itemDetails(item: ApprovalItem, showOrigin = false): ViewNode[] {
   const flags = item.flags.length === 0 ? ["No flags"] : item.flags;
   return [
     el("p", {}, `${item.kind}: `, el("strong", {}, item.name)),
