@@ -108,6 +108,23 @@ test("private wins and non-savable entries enrich memory without reaching disk",
   assert.ok(!stored.getText().includes('"mayBeSaved":false'));
 });
 
+test("a private copy added later keeps an earlier public copy private after refresh and restart", async () => {
+  const stored = memoryFile();
+  let index = await openLocalIndex(stored.file);
+  await index.add("public", [entry("x", { version: "1" })]);
+  await index.add("private", [entry("x", { version: "1", private: true })]);
+  assert.equal(index.get("x").private, true);
+  assert.deepEqual(index.shareable(), []);
+
+  await index.refresh("private", []);
+  assert.equal(index.get("x").private, true);
+  assert.deepEqual(index.shareable(), []);
+
+  index = await openLocalIndex(stored.file);
+  assert.equal(index.get("x").private, true);
+  assert.deepEqual(index.shareable(), []);
+});
+
 test("a private copy stays private when a newer version replaces it across scopes", async () => {
   const stored = memoryFile();
   const index = await openLocalIndex(stored.file);

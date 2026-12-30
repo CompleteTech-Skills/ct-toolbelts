@@ -172,6 +172,12 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
         if (replacesVersion) {
           for (const values of next.values()) values.delete(entry.id);
         }
+        if (nextEntry.private) {
+          for (const values of next.values()) {
+            const existing = values.get(entry.id);
+            if (existing) values.set(entry.id, { ...existing, private: true });
+          }
+        }
         nextEntry.private ||= sameId.some((existing) => existing.private);
         const sameScopeEntry =
           current.get(entry.id) ?? (!replace ? priorInScope : undefined);
