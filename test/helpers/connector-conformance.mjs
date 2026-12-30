@@ -7,6 +7,7 @@ const FAILURE_KINDS = new Set([
   "limit-reached",
   "sign-in-needed",
   "bad-response",
+  "not-installed",
 ]);
 
 /**

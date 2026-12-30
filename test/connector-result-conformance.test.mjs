@@ -72,28 +72,32 @@ const fixtures = [
     },
     expected: { ok: true, rows: [], more: false, dropped: 0 },
   },
-  ...["offline", "limit-reached", "sign-in-needed", "bad-response"].map(
-    (kind) => ({
-      name: `${kind} failure`,
-      input: { text: kind },
-      exchanges: {
-        exchanges: [
-          {
-            request: {
-              method: "GET",
-              url: `https://connector.test/search?q=${kind}`,
-              auth: "none",
-            },
-            response: {
-              status: 200,
-              body: { ok: false, kind, message: `Synthetic ${kind} failure.` },
-            },
+  ...[
+    "offline",
+    "limit-reached",
+    "sign-in-needed",
+    "bad-response",
+    "not-installed",
+  ].map((kind) => ({
+    name: `${kind} failure`,
+    input: { text: kind },
+    exchanges: {
+      exchanges: [
+        {
+          request: {
+            method: "GET",
+            url: `https://connector.test/search?q=${kind}`,
+            auth: "none",
           },
-        ],
-      },
-      expected: { ok: false, kind },
-    }),
-  ),
+          response: {
+            status: 200,
+            body: { ok: false, kind, message: `Synthetic ${kind} failure.` },
+          },
+        },
+      ],
+    },
+    expected: { ok: false, kind },
+  })),
 ];
 
 function createLocalConnector(fetch) {
