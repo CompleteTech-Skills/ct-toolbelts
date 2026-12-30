@@ -99,7 +99,7 @@ This format is a draft until the [belt file schema](https://github.com/CompleteT
 
 ### Where It Searches
 
-Your saved and imported belts come first, then the public belts in this repo. If none fits, the agent adds single items from five sites: [SkillsMP](https://skillsmp.com), [skills.sh](https://skills.sh), [Skills Directory](https://www.skillsdirectory.com), [LobeHub](https://lobehub.com/skills) and [agentskill.sh](https://agentskill.sh). Searches go straight from your machine to each site. Nothing goes to a decision model unless you [turn one on](#optional-decision-model).
+Your saved and imported belts come first, then the public belts in this repo. If none fits, the agent adds single items from four sites: [SkillsMP](https://skillsmp.com), [skills.sh](https://skills.sh), [Skills Directory](https://www.skillsdirectory.com) and [agentskill.sh](https://agentskill.sh); [LobeHub](https://lobehub.com/skills) is planned for later. Searches go straight from your machine to each site. Nothing goes to a decision model unless you [turn one on](#optional-decision-model).
 
 ### Find by What It Does
 

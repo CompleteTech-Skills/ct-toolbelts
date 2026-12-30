@@ -20,6 +20,7 @@ The product spec left these points open, said two different things, or did not c
 | Code Mode | Off at first, and suggested when it saves enough. | [#179](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/179) |
 | Security Reports | Agents act first, a person decides, and no response time is promised. | [#300](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/300) |
 | Fixed Tools | The same six tools in every agent, and the list never changes. | [#23](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/23) |
+| Which sites the first release searches | SkillsMP, skills.sh, Skills Directory and agentskill.sh. LobeHub comes later. | [#80](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/80) |
 
 ## Approval Settings
 
@@ -143,7 +144,7 @@ Work: [Write the belt file schema and its reference page](https://github.com/Com
 
 Tool Belts keeps a local index of skills, tools and belts. People and agents can search it by task, category, type or use case. Each value says whether the source stated it or Tool Belts worked it out.
 
-It covers search results already seen, saved and public belts, the user's own organizations, and tools from servers they have. It does not crawl the five sites, so live search still runs. A hosted catalog, filtered and labelled, comes after the first release as an optional source.
+It covers search results already seen, saved and public belts, the user's own organizations, and tools from servers they have. It does not crawl the four sites, so live search still runs. A hosted catalog, filtered and labelled, comes after the first release as an optional source.
 
 **Why:** A name says little about what a skill does. A local index needs no hosting and keeps searches private. A hosted catalog also needs each site's permission to store and republish its listings.
 
@@ -190,3 +191,11 @@ Belt tools are not also listed under their own names. In tests that brought no g
 **Why:** Codex ignores a changed tool list by default, and the other three agents each handle it differently. One route for all four is simpler to build and test. The agent's own "always allow" would cover every belt tool at once, so Tool Belts approves each belt tool by name. The [test results](research/fixed-tools.md) have the details.
 
 Work: [Build the local MCP server and its small set of tools](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/86), [Deliver skills through the server](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/87), [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88), [Tell the agent when to search for a skill and when for a belt](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/83), [Load a whole belt in one step](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/91), [Unload a belt and name what stays behind](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/92), [Build the approval rules](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/103), [Adapt to Claude Code](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/123), [Adapt to Codex](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/124), [Adapt to Antigravity](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/125), [Adapt to Pi](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/126).
+
+## Search Sites
+
+Decided on December 30, 2026: the first release searches four sites—SkillsMP, skills.sh, Skills Directory and agentskill.sh. LobeHub is not part of the first release.
+
+**Why:** LobeHub's search works only after registering a client, which sends a device ID from the user's computer and stores a credential there. That doesn't fit a tool that searches from the user's own machine without accounts. It can come back as a source that a user switches on, or when it offers a search without registration. The [source search notes](research/source-search.md) have the details.
+
+Work: [Connect LobeHub](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/80).
