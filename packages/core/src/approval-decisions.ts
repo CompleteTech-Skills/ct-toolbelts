@@ -2,19 +2,11 @@
 
 export type ApprovalOperation = "search" | "download" | "load" | "unload";
 export type ApprovalScope =
-  | "skill"
-  | "belt"
-  | "provider"
-  | "source"
-  | "organization";
-export type ApprovalSetting = "one-time" | "one-time-plus-updates" | "never-ask";
+  "skill" | "belt" | "provider" | "source" | "organization";
+export type ApprovalSetting =
+  "one-time" | "one-time-plus-updates" | "never-ask";
 export type ScanEvidence =
-  | "passed"
-  | "failed"
-  | "disabled"
-  | "missing"
-  | "ambiguous"
-  | "invalid";
+  "passed" | "failed" | "disabled" | "missing" | "ambiguous" | "invalid";
 
 export interface ApprovalEvidence {
   readonly valid: boolean;
@@ -45,11 +37,7 @@ export interface ApprovalFacts {
 }
 
 export type ApprovalOutcome =
-  | "allowed"
-  | "approval-required"
-  | "soft-warning"
-  | "paused"
-  | "unverified";
+  "allowed" | "approval-required" | "soft-warning" | "paused" | "unverified";
 
 export interface ApprovalDecision {
   readonly outcome: ApprovalOutcome;
@@ -241,6 +229,18 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
         coverage,
       );
     }
+    if (
+      evidence.itemId === facts.itemId &&
+      nonblank(evidence.approvedVersion) &&
+      evidence.approvedVersion === facts.currentVersion &&
+      evidence.operations.includes(facts.operation)
+    ) {
+      return decision(
+        "allowed",
+        "The new item and exact version were explicitly approved.",
+        coverage,
+      );
+    }
     return decision(
       "approval-required",
       "A new item needs approval under this setting.",
@@ -257,7 +257,11 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
         (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
       )
     ) {
-      return decision("unverified", "Observed item versions are invalid.", coverage);
+      return decision(
+        "unverified",
+        "Observed item versions are invalid.",
+        coverage,
+      );
     }
     const matches = evidence.observedVersions.filter(
       (entry) => entry.itemId === facts.itemId,

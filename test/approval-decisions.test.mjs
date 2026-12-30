@@ -107,17 +107,13 @@ test("an exact version is allowed; a changed version asks again for one time", (
   );
 });
 
-test("one time plus updates warns on changed covered items and asks for additions", () => {
+test("one time plus updates warns on changed covered items", () => {
   const facts = { ...base, setting: "one-time-plus-updates" };
   const approval = evidence({ setting: "one-time-plus-updates" });
   assert.equal(
     decideApproval({ ...facts, currentVersion: "v2", evidence: approval })
       .outcome,
     "soft-warning",
-  );
-  assert.equal(
-    decideApproval({ ...facts, isNewItem: true, evidence: approval }).outcome,
-    "approval-required",
   );
 });
 
@@ -227,11 +223,7 @@ test("versions and new items follow each setting across every documented scope",
           changedVersion.requiresHumanApproval,
           setting === "one-time",
         );
-        assert.equal(
-          newItem.outcome,
-          setting === "never-ask" ? "allowed" : "approval-required",
-          `${scope}/${setting} new`,
-        );
+        assert.equal(newItem.outcome, "allowed", `${scope}/${setting} new`);
       }
     }
   }
@@ -279,7 +271,7 @@ test("a failed scan takes precedence over invalid facts and missing approval", (
 test("all disclosed approval table cases return explanatory data", () => {
   const rows = [
     [{ ...base, evidence: evidence() }, "allowed"],
-    [{ ...base, isNewItem: true, evidence: evidence() }, "approval-required"],
+    [{ ...base, isNewItem: true, evidence: evidence() }, "allowed"],
     [
       {
         ...base,
@@ -439,7 +431,6 @@ test("malformed operation evidence and uncertain facts never grant consent", () 
   }
 });
 
-
 test("never-ask scope retains each admitted item's observed version", () => {
   const grant = evidence({
     setting: "never-ask",
@@ -447,7 +438,12 @@ test("never-ask scope retains each admitted item's observed version", () => {
     itemId: undefined,
     approvedVersion: undefined,
   });
-  const facts = { ...base, setting: "never-ask", evidence: grant, isNewItem: true };
+  const facts = {
+    ...base,
+    setting: "never-ask",
+    evidence: grant,
+    isNewItem: true,
+  };
   assert.equal(decideApproval(facts).outcome, "allowed");
   const observedVersions = [
     { itemId: "skill:writer", version: "v1" },
@@ -459,13 +455,18 @@ test("never-ask scope retains each admitted item's observed version", () => {
     evidence: { ...grant, observedVersions },
   };
   assert.equal(decideApproval(known).outcome, "allowed");
-  assert.equal(decideApproval({ ...known, currentVersion: "v2" }).outcome, "soft-warning");
   assert.equal(
-    decideApproval({ ...known, itemId: "skill:other", currentVersion: "v7" }).outcome,
+    decideApproval({ ...known, currentVersion: "v2" }).outcome,
+    "soft-warning",
+  );
+  assert.equal(
+    decideApproval({ ...known, itemId: "skill:other", currentVersion: "v7" })
+      .outcome,
     "allowed",
   );
   assert.equal(
-    decideApproval({ ...known, itemId: "skill:other", currentVersion: "v1" }).outcome,
+    decideApproval({ ...known, itemId: "skill:other", currentVersion: "v1" })
+      .outcome,
     "soft-warning",
   );
   for (const versions of [
@@ -475,12 +476,17 @@ test("never-ask scope retains each admitted item's observed version", () => {
     [observedVersions[0], observedVersions[0]],
   ]) {
     assert.equal(
-      decideApproval({ ...known, evidence: { ...grant, observedVersions: versions } })
-        .requiresHumanApproval,
+      decideApproval({
+        ...known,
+        evidence: { ...grant, observedVersions: versions },
+      }).requiresHumanApproval,
       true,
     );
   }
-  assert.equal(decideApproval({ ...facts, currentVersion: "" }).requiresHumanApproval, true);
+  assert.equal(
+    decideApproval({ ...facts, currentVersion: "" }).requiresHumanApproval,
+    true,
+  );
   assert.equal(
     decideApproval({ ...facts, evidence: { ...grant, operations: ["search"] } })
       .requiresHumanApproval,
@@ -494,18 +500,29 @@ test("disabled scanners require explicit approval for each unscanned version", (
     const facts = { ...base, setting, scan: "disabled", evidence: grant };
     assert.equal(decideApproval(facts).outcome, "allowed");
     assert.match(decideApproval(facts).reason, /unscanned/);
-    assert.equal(decideApproval({ ...facts, isNewItem: true }).outcome, "allowed");
+    assert.equal(
+      decideApproval({ ...facts, isNewItem: true }).outcome,
+      "allowed",
+    );
     assert.equal(
       decideApproval({ ...facts, currentVersion: "v2" }).outcome,
       "approval-required",
     );
     assert.equal(
-      decideApproval({ ...facts, evidence: { ...grant, itemId: "skill:other" } })
-        .requiresHumanApproval,
+      decideApproval({
+        ...facts,
+        evidence: { ...grant, itemId: "skill:other" },
+      }).requiresHumanApproval,
       true,
     );
-    assert.equal(decideApproval({ ...facts, scan: "missing" }).outcome, "unverified");
-    assert.equal(decideApproval({ ...facts, scan: "failed" }).outcome, "paused");
+    assert.equal(
+      decideApproval({ ...facts, scan: "missing" }).outcome,
+      "unverified",
+    );
+    assert.equal(
+      decideApproval({ ...facts, scan: "failed" }).outcome,
+      "paused",
+    );
   }
   const grant = evidence({
     setting: "never-ask",
@@ -523,4 +540,45 @@ test("disabled scanners require explicit approval for each unscanned version", (
     }).outcome,
     "approval-required",
   );
+});
+
+test("new items require exact item, operation and version approval", () => {
+  for (const setting of ["one-time", "one-time-plus-updates"]) {
+    for (const operation of ["load", "download"]) {
+      const facts = {
+        ...base,
+        setting,
+        operation,
+        itemId: "skill:new",
+        isNewItem: true,
+      };
+      assert.equal(decideApproval(facts).outcome, "approval-required");
+      const grant = evidence({
+        setting,
+        itemId: "skill:new",
+        operations: [operation],
+      });
+      assert.equal(
+        decideApproval({ ...facts, evidence: grant }).outcome,
+        "allowed",
+      );
+      for (const mismatch of [
+        { itemId: "skill:other" },
+        { operations: [operation === "load" ? "download" : "load"] },
+        { approvedVersion: "v2" },
+        { approvedVersion: undefined },
+        { scopeId: "belt:other" },
+      ]) {
+        const result = decideApproval({
+          ...facts,
+          evidence: { ...grant, ...mismatch },
+        });
+        assert.equal(
+          result.requiresHumanApproval,
+          true,
+          `${setting}/${operation}`,
+        );
+      }
+    }
+  }
 });
