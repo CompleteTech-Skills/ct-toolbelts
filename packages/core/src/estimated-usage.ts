@@ -45,7 +45,6 @@ const eventNames = new Set([
 
 type EstimatedItem = {
   item: UsageItem;
-  texts: string[];
   codePoints: number;
   lastCodeUnit?: number;
   represented: Set<string>;
@@ -60,7 +59,6 @@ function countCodePoints(text: string): number {
 }
 
 function appendText(estimate: EstimatedItem, text: string): void {
-  estimate.texts.push(text);
   estimate.codePoints += countCodePoints(text);
   if (text.length === 0) return;
 
@@ -138,7 +136,6 @@ export function contextUsage(input: {
           inContext: false,
           ...(event.kind === "tool" ? { definitionInContext: false } : {}),
         },
-        texts: [],
         codePoints: 0,
         represented: new Set(),
         parts: new Map(),
@@ -173,7 +170,6 @@ export function contextUsage(input: {
     if (event.text !== undefined) {
       const text = event.text;
       if (event.textMode === "current") {
-        estimate.texts = [text];
         estimate.codePoints = countCodePoints(text);
         estimate.lastCodeUnit =
           text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
