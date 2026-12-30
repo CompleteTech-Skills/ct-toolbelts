@@ -79,6 +79,16 @@ function itemDetails(item: ApprovalItem): ViewNode[] {
   ];
 }
 
+function readOnlyItem(item: ApprovalItem, ...extra: ViewNode[]): ViewNode {
+  return el(
+    "section",
+    {},
+    el("p", {}, "Provider: ", providerLabel(item)),
+    ...itemDetails(item),
+    ...extra,
+  );
+}
+
 function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
   const groups: ViewNode[] = [];
   let activeProvider: string | null = null;
@@ -110,11 +120,12 @@ export function beltApprovalView(
   if (covered.length > 0) {
     body.push(el("h2", {}, `Covered items: ${covered.length}`));
     for (const item of covered) {
+      const extra: ViewNode[] = [];
       if (item.decision.outcome === "soft-warning") {
         const notice = changes.has(item.id)
           ? createUpdateNotice(item.decision, changes.get(item.id)!)
           : null;
-        body.push(
+        extra.push(
           el(
             "p",
             {},
@@ -138,6 +149,7 @@ export function beltApprovalView(
           ),
         );
       }
+      body.push(readOnlyItem(item, ...extra));
     }
   }
 
@@ -145,7 +157,10 @@ export function beltApprovalView(
     body.push(el("h2", {}, `Blocked items: ${blocked.length}`));
     for (const item of blocked) {
       body.push(
-        el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
+        readOnlyItem(
+          item,
+          el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
+        ),
       );
     }
   }
