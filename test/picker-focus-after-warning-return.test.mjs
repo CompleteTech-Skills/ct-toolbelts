@@ -296,8 +296,10 @@ test("returning from strong warning restores keyboard selection and submits only
     ),
   );
   assert.equal(tabFrom(picker, picker.heading), restoredChoices[0]);
+  assert.equal(picker.document.activeElement, restoredChoices[0]);
   assert.equal(tabFrom(picker, restoredChoices[0]), restoredChoices[1]);
   assert.equal(tabFrom(picker, restoredChoices[1]).id, "preview-selected");
+  assert.equal(picker.document.activeElement.id, "preview-selected");
   assert.ok(
     picker.announcement.textContent.includes(
       createWarningConfirmationReview(currentInput).view.announcement,
