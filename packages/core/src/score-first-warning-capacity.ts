@@ -45,7 +45,8 @@ export function calculateFirstWarningCapacities(
       }
     }
 
-    let low = 1;
+    const zeroScore = scoreAt(0);
+    let low = zeroScore !== null && zeroScore < threshold ? 0 : 1;
     while (low < high) {
       const middle = Math.floor((low + high) / 2);
       if ((scoreAt(middle) ?? Infinity) < threshold) high = middle;
@@ -53,11 +54,11 @@ export function calculateFirstWarningCapacities(
     }
 
     const boundaryScore = scoreAt(low);
-    const belowScore = scoreAt(low - 1);
+    const belowScore = low > 0 ? scoreAt(low - 1) : null;
     if (
       boundaryScore === null ||
       boundaryScore >= threshold ||
-      (low > 1 && (belowScore === null || belowScore < threshold))
+      (belowScore !== null && belowScore < threshold)
     ) {
       throw new Error("could not verify the first whole context capacity");
     }

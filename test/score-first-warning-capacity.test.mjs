@@ -90,7 +90,7 @@ test("handles zero multiplier, unknown capacity, retained items, and unseen defi
     multiplier: 0,
   });
   assert.ok(zeroMultiplier.every((result) => result.status === "possible"));
-  assert.ok(zeroMultiplier.every((result) => result.availableContext === 1));
+  assert.ok(zeroMultiplier.every((result) => result.availableContext === 0));
 
   const retained = calculateFirstWarningCapacities({
     items: fixedItems,
@@ -122,3 +122,87 @@ function fixedItemsInput() {
     ],
   };
 }
+
+test("checks zero free space with retained and newly loaded items", () => {
+  const scenarios = [
+    {
+      items: [{ kind: "tool", tokens: 100, loaded: false, resident: true }],
+      multiplier: 0,
+    },
+    {
+      items: [
+        {
+          kind: "skill",
+          tokens: 0,
+          loaded: true,
+          resident: true,
+          residentTokens: 1000,
+        },
+      ],
+    },
+    {
+      items: [
+        {
+          kind: "tool",
+          tokens: 10,
+          loaded: true,
+          resident: true,
+          residentTokens: 1000,
+        },
+        { kind: "skill", tokens: 20, loaded: true },
+      ],
+    },
+  ];
+  for (const input of scenarios) {
+    const score = calculateLoadScore({ ...input, freeContext: 0 });
+    assert.notEqual(score.display, "unknown");
+    for (const result of calculateFirstWarningCapacities({
+      ...input,
+      freeContext: 0,
+    })) {
+      assert.equal(result.availableContext, 0);
+      assert.ok(Number(score.display) < result.threshold);
+    }
+  }
+  const mixed = calculateLoadScore({ ...scenarios[2], freeContext: 0 });
+  assert.equal(mixed.itemCount, 2);
+  assert.equal(mixed.tokensUsed, 30);
+  assert.equal(mixed.contextCapacity, 1000);
+  assert.equal(mixed.display, "8.5");
+});
+
+test("starts at one when zero capacity has no score", () => {
+  for (const input of [
+    { items: [], freeContext: 0 },
+    { items: [], totalContext: 0 },
+  ]) {
+    assert.equal(calculateLoadScore(input).display, "unknown");
+    assert.ok(
+      calculateFirstWarningCapacities(input).every(
+        (result) => result.availableContext === 1,
+      ),
+    );
+  }
+});
+
+test("checks a known zero predecessor when the boundary is positive", () => {
+  const input = {
+    items: [{ kind: "tool", tokens: 100, loaded: true, resident: true }],
+    freeContext: 0,
+  };
+  const results = calculateFirstWarningCapacities(input);
+  for (const { threshold, availableContext } of results) {
+    assert.ok(availableContext > 0);
+    assert.ok(
+      Number(
+        calculateLoadScore({ ...input, freeContext: availableContext }).display,
+      ) < threshold,
+    );
+    assert.ok(
+      Number(
+        calculateLoadScore({ ...input, freeContext: availableContext - 1 })
+          .display,
+      ) >= threshold,
+    );
+  }
+});
