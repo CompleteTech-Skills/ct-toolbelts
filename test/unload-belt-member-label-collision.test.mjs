@@ -131,3 +131,26 @@ test("labels known individual loads separately and keeps unknown sources neutral
     "Removed load: notes. Removed items: skill notes.",
   );
 });
+
+test("reports shared items kept by another load when the removed source kind is unknown or individual", () => {
+  const state = {
+    loads: {
+      notes: [skill("shared")],
+      "belt-alpha": [skill("shared")],
+    },
+    inContext: {},
+  };
+  const plan = planUnload(state, "notes");
+
+  assert.equal(
+    presentUnloadReport(plan, state.loads, "notes"),
+    "Removed load: notes. Still loaded: skill shared (load belt-alpha). Shared items kept loaded: skill shared.",
+  );
+  assert.equal(
+    presentUnloadReport(plan, state.loads, "notes", {
+      notes: "item",
+      "belt-alpha": "belt",
+    }),
+    "Removed individual load: notes. Still loaded: skill shared (belt belt-alpha). Shared items kept loaded: skill shared.",
+  );
+});

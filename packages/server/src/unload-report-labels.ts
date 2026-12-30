@@ -56,7 +56,7 @@ export function presentUnloadReport(
       return `${label(item)} (${sourceLabel})`;
     }),
   );
-  const removedBeltItems = removedBelts.flatMap(
+  const removedBeltItems = removedBeltNames.flatMap(
     (name) => previousLoads[name] ?? [],
   );
   const shared = sortedUnique(
