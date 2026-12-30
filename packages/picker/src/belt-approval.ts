@@ -1,0 +1,208 @@
+import { el, actionForm } from "./picker-view.ts";
+import type { PickerView, ViewNode, ActionValues } from "./picker-view.ts";
+import type { ApprovalDecision } from "../../core/src/approval-decisions.ts";
+
+export type ApprovalItem = {
+  id: string;
+  kind: "skill" | "tool";
+  name: string;
+  version: string;
+  provider: string | null;
+  trust: string;
+  flags: readonly string[];
+  decision: ApprovalDecision;
+};
+
+export type ApprovalRequest = {
+  requestId: string;
+  belt: string;
+  items: readonly ApprovalItem[];
+};
+
+type SortedApproval = {
+  ask: ApprovalItem[];
+  covered: ApprovalItem[];
+  blocked: ApprovalItem[];
+};
+
+function compareCodeUnits(left: string, right: string): number {
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function providerLabel(item: ApprovalItem): string {
+  return item.provider ?? "Provider not known";
+}
+
+export function sortForApproval(
+  items: readonly ApprovalItem[],
+): SortedApproval {
+  const ask: ApprovalItem[] = [];
+  const covered: ApprovalItem[] = [];
+  const blocked: ApprovalItem[] = [];
+
+  for (const item of items) {
+    if (item.decision.outcome === "approval-required") ask.push(item);
+    else if (
+      item.decision.outcome === "allowed" ||
+      item.decision.outcome === "soft-warning"
+    )
+      covered.push(item);
+    else blocked.push(item);
+  }
+
+  ask.sort((left, right) => {
+    const leftUnknown = left.provider === null;
+    const rightUnknown = right.provider === null;
+    if (leftUnknown !== rightUnknown) return leftUnknown ? 1 : -1;
+    return (
+      compareCodeUnits(providerLabel(left), providerLabel(right)) ||
+      compareCodeUnits(left.name, right.name) ||
+      compareCodeUnits(left.id, right.id)
+    );
+  });
+  return { ask, covered, blocked };
+}
+
+function itemDetails(item: ApprovalItem): ViewNode[] {
+  const flags = item.flags.length === 0 ? ["No flags"] : item.flags;
+  return [
+    el("p", {}, `${item.kind}: `, el("strong", {}, item.name)),
+    el("p", {}, "Version: ", item.version),
+    el("p", {}, "Trust: ", item.trust),
+    el("p", {}, "Flags: ", flags.join(", ")),
+  ];
+}
+
+function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
+  const groups: ViewNode[] = [];
+  let activeProvider: string | null = null;
+  for (const item of items) {
+    const label = providerLabel(item);
+    if (label !== activeProvider) {
+      activeProvider = label;
+      groups.push(el("h3", {}, label));
+    }
+    groups.push(el("section", {}, ...itemDetails(item)));
+  }
+  return groups;
+}
+
+export function beltApprovalView(
+  request: ApprovalRequest,
+  choices: readonly ViewNode[],
+): PickerView {
+  const { ask, covered, blocked } = sortForApproval(request.items);
+  const body: ViewNode[] = [
+    el("p", {}, `Review new items in ${request.belt}.`),
+  ];
+
+  if (covered.length > 0) {
+    body.push(el("h2", {}, `Covered items: ${covered.length}`));
+    for (const item of covered) {
+      if (item.decision.outcome === "soft-warning") {
+        body.push(el("p", {}, `${item.name}: ${item.decision.reason}`));
+      }
+    }
+  }
+
+  if (blocked.length > 0) {
+    body.push(el("h2", {}, `Blocked items: ${blocked.length}`));
+    for (const item of blocked) {
+      body.push(
+        el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
+      );
+    }
+  }
+
+  if (ask.length > 0) {
+    body.push(el("h2", {}, `Items needing approval: ${ask.length}`));
+    body.push(
+      actionForm(
+        "approve-belt",
+        { request: request.requestId },
+        ...ask.flatMap((item) => [
+          el("input", {
+            type: "hidden",
+            name: "item",
+            value: JSON.stringify([item.id, item.version]),
+          }),
+        ]),
+        ...askGroups(ask),
+        ...choices,
+        el("button", { type: "submit" }, `Approve these ${ask.length} items`),
+      ),
+    );
+  }
+
+  body.push(
+    actionForm(
+      "refuse-belt",
+      { request: request.requestId },
+      el("button", { type: "submit" }, "Do not approve"),
+    ),
+  );
+  return {
+    title: "Approve belt items",
+    body,
+    announcement: ask.length > 0 ? `${ask.length} items need approval.` : null,
+  };
+}
+
+function changedList(): { ok: false; message: string } {
+  return { ok: false, message: "The list changed and must be read again." };
+}
+
+export function readBeltApproval(
+  values: ActionValues,
+  current: ApprovalRequest,
+):
+  | { ok: true; approved: { id: string; version: string }[] }
+  | { ok: false; message: string } {
+  const postedRequest = values.request;
+  const postedItems = values.item;
+  if (
+    !Array.isArray(postedRequest) ||
+    postedRequest.length !== 1 ||
+    postedRequest[0] !== current.requestId ||
+    !Array.isArray(postedItems)
+  ) {
+    return changedList();
+  }
+
+  const ask = sortForApproval(current.items).ask;
+  const expected = new Map<string, string>();
+  for (const item of ask) {
+    if (expected.has(item.id)) return changedList();
+    expected.set(item.id, item.version);
+  }
+  const received = new Map<string, string>();
+  for (const encoded of postedItems) {
+    if (typeof encoded !== "string") return changedList();
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(encoded);
+    } catch {
+      return changedList();
+    }
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length !== 2 ||
+      typeof parsed[0] !== "string" ||
+      typeof parsed[1] !== "string" ||
+      received.has(parsed[0])
+    ) {
+      return changedList();
+    }
+    received.set(parsed[0], parsed[1]);
+  }
+  if (
+    received.size !== expected.size ||
+    [...expected].some(([id, version]) => received.get(id) !== version)
+  ) {
+    return changedList();
+  }
+  return {
+    ok: true,
+    approved: ask.map(({ id, version }) => ({ id, version })),
+  };
+}
