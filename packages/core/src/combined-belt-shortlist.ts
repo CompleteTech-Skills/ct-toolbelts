@@ -63,6 +63,7 @@ export type CombinedBeltShortlistResult = {
 };
 
 const DEFAULT_SINGLE_PAGE_SIZE = 50;
+const WORD_CHAR_RE = /[\p{L}\p{M}\p{N}]/u;
 
 function validateSingleLimit(value: number | undefined): number | undefined {
   if (value === undefined) return undefined;
@@ -111,12 +112,13 @@ function collectSingles(
     query.filters !== undefined &&
     Object.keys(query.filters).length > 0;
 
-  if (!hasExplicitText && !hasFilters && defaultText.length === 0) {
+  const text = hasExplicitText ? query.text : defaultText;
+  if (!hasFilters && (text === undefined || !WORD_CHAR_RE.test(text))) {
     return { singles: [], singlePages: 0 };
   }
 
   const resolvedQuery: IndexQuery = {
-    text: hasExplicitText ? query.text : defaultText,
+    text,
     limit: query?.limit ?? DEFAULT_SINGLE_PAGE_SIZE,
     offset: query?.offset ?? 0,
   };

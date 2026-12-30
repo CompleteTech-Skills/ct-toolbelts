@@ -591,3 +591,51 @@ test("validates required inputs and stops at singleLimit without dropping index 
     RangeError,
   );
 });
+
+test("returns no singles for punctuation-only needs or blank explicit text", async () => {
+  const library = makeLibrary([]);
+  const localIndex = makeLocalIndex([
+    makeSkillEntry({
+      id: "skill:one",
+      name: "review-one",
+      description: "Review code.",
+      tasks: [{ verb: "review", object: "code" }],
+    }),
+  ]);
+
+  for (const options of [
+    { needs: ["!!!"] },
+    { needs: ["check website"], query: { text: "" } },
+    { needs: ["check website"], query: { text: "   " } },
+  ]) {
+    const result = await buildCombinedBeltShortlist({
+      ...options,
+      library,
+      localIndex,
+    });
+    assert.deepEqual(result.singles, []);
+    assert.equal(result.singlePages, 0);
+  }
+});
+
+test("blank query text still permits a filter-only single-item query", async () => {
+  const result = await buildCombinedBeltShortlist({
+    needs: ["check website"],
+    library: makeLibrary([]),
+    localIndex: makeLocalIndex([
+      makeSkillEntry({
+        id: "skill:one",
+        name: "review-one",
+        description: "Review code.",
+        tasks: [{ verb: "review", object: "code" }],
+      }),
+    ]),
+    query: { text: "", filters: { kind: "skill" } },
+  });
+
+  assert.deepEqual(
+    result.singles.map((item) => item.id),
+    ["skill:one"],
+  );
+  assert.equal(result.singlePages, 1);
+});
