@@ -1,0 +1,155 @@
+export type LoadItem = {
+  kind: "skill" | "tool";
+  tokens: number;
+  loaded: boolean;
+  /** Set false for a code-mode tool whose definition is not yet in context. */
+  definitionInContext?: boolean;
+  /** This item was already in context when freeContext was measured. */
+  resident?: boolean;
+};
+
+export type LoadScoreInput = {
+  items: readonly LoadItem[];
+  /** Total context capacity, used when scoring at the start of a session. */
+  totalContext?: number;
+  /**
+   * Free space before this load takes precedence over totalContext.
+   * The score uses this space plus the tokens of resident items.
+   */
+  freeContext?: number;
+  multiplier?: number;
+};
+
+export type LoadScoreLevel =
+  "good" | "warning" | "slow-down" | "strong-warning";
+
+export type LoadScore = {
+  itemCount: number;
+  tokensUsed: number;
+  contextCapacity: number | null;
+  percentUsed: number | null;
+  rawScore: number | null;
+  display: string;
+  level: LoadScoreLevel | null;
+};
+
+function nonNegativeFinite(name: string, value: number): number {
+  if (!Number.isFinite(value) || value < 0) {
+    throw new RangeError(`${name} must be a finite non-negative number`);
+  }
+  return value;
+}
+
+type Fraction = { num: bigint; den: bigint };
+
+// Interpret each finite input using its decimal representation, including exponents.
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function add(a: Fraction, b: Fraction): Fraction {
+  // Decimal denominators are powers of ten, so the larger is a common denominator.
+  const den = a.den > b.den ? a.den : b.den;
+  return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
+}
+
+function displayScore(
+  count: number,
+  tokens: Fraction,
+  capacity: Fraction,
+  multiplier: number,
+): { display: string; tenths: bigint } {
+  const factor = decimalFraction(multiplier);
+  // score = (count + multiplier * tokens / capacity * 100) / 2
+  const den = 2n * factor.den * tokens.den * capacity.num;
+  const num =
+    BigInt(count) * factor.den * tokens.den * capacity.num +
+    100n * factor.num * tokens.num * capacity.den;
+  const tenths = (20n * num + den) / (2n * den);
+  const fractional = tenths % 10n;
+  return {
+    display: `${tenths / 10n}${fractional ? `.${fractional}` : ""}`,
+    tenths,
+  };
+}
+
+export function calculateLoadScore(input: LoadScoreInput): LoadScore {
+  const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
+  let itemCount = 0;
+  let itemTokens = 0;
+  let residentTokenCount = 0;
+  let exactTokens: Fraction = { num: 0n, den: 1n };
+  let residentTokens: Fraction = { num: 0n, den: 1n };
+
+  for (const item of input.items) {
+    const tokens = nonNegativeFinite("item tokens", item.tokens);
+    if (
+      !item.loaded ||
+      (item.kind === "tool" && item.definitionInContext === false)
+    )
+      continue;
+    itemCount += 1;
+    itemTokens += tokens;
+    exactTokens = add(exactTokens, decimalFraction(tokens));
+    if (item.resident) {
+      residentTokenCount += tokens;
+      residentTokens = add(residentTokens, decimalFraction(tokens));
+    }
+  }
+
+  let contextCapacity: number | null = null;
+  let capacityFraction: Fraction | null = null;
+  if (input.freeContext !== undefined) {
+    const free = nonNegativeFinite("freeContext", input.freeContext);
+    contextCapacity = free + residentTokenCount;
+    capacityFraction = add(decimalFraction(free), residentTokens);
+  } else if (input.totalContext !== undefined) {
+    contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
+    capacityFraction = decimalFraction(contextCapacity);
+  }
+  const tokensUsed = itemTokens;
+  if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
+    return {
+      itemCount,
+      tokensUsed,
+      contextCapacity,
+      percentUsed: null,
+      rawScore: null,
+      display: "unknown",
+      level: null,
+    };
+  }
+
+  const percentUsed = (tokensUsed / contextCapacity) * 100;
+  const rawScore = (itemCount + multiplier * percentUsed) / 2;
+  const { display, tenths } = displayScore(
+    itemCount,
+    exactTokens,
+    capacityFraction,
+    multiplier,
+  );
+  const level: LoadScoreLevel =
+    tenths >= 750n
+      ? "strong-warning"
+      : tenths >= 500n
+        ? "slow-down"
+        : tenths >= 250n
+          ? "warning"
+          : "good";
+
+  return {
+    itemCount,
+    tokensUsed,
+    contextCapacity,
+    percentUsed,
+    rawScore,
+    display,
+    level,
+  };
+}
