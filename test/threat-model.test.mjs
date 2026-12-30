@@ -108,6 +108,14 @@ test("unchanged-definition server behaviour stays explicitly unresolved", () => 
   assert.doesNotMatch(row, /#163|#144/);
   assert.match(
     row,
+    /No planned defence detects behaviour changes behind an unchanged definition/,
+  );
+  assert.match(
+    model,
+    /Before merge, the maintainer must identify an owner issue for this risk or record a written reason for accepting it/,
+  );
+  assert.match(
+    row,
     /No owner issue is identified; maintainer assignment or written acceptance is needed/,
   );
 });
