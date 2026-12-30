@@ -1,4 +1,7 @@
-import type { FetchLike } from "./connector-contract.ts";
+import {
+  UnexpectedRequestError,
+  type FetchLike,
+} from "./connector-contract.ts";
 
 export type ReplayInterruptionFixtureOptions = {
   url: string;
@@ -39,8 +42,16 @@ export function createReplayInterruptionFixture(
   };
 
   const fetch: FetchLike = async (url, init) => {
-    if (init.method !== "GET" || new URL(url).href !== expectedUrl) {
-      throw new TypeError("Replay fixture received an unexpected request.");
+    let matchesUrl = false;
+    try {
+      matchesUrl = new URL(url).href === expectedUrl;
+    } catch {
+      // Invalid request URLs are unexpected fixture requests too.
+    }
+    if (init.method !== "GET" || !matchesUrl) {
+      throw new UnexpectedRequestError(
+        "Replay fixture received an unexpected request.",
+      );
     }
     requestsStarted.push(expectedUrl);
     let finished = false;

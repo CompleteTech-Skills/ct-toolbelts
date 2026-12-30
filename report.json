@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Unexpected replay fixture requests were reported as offline failures instead of visible harness errors.",
+      "done": "The fixture now throws UnexpectedRequestError for non-GET, mismatched, and invalid URLs; the regression test confirms requestJson rethrows each URL error and direct non-GET calls also reject."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "Node 24.24.0 in repo/: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/connector-replay-interruption-contract.test.mjs passed (5 tests). The initial test invocation with system Node failed because that Node does not support --experimental-strip-types; rerunning with Node 24 passed. ./check is the required final gate.",
   "left": []
 }

@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { requestJson } from "../packages/connectors/src/connector-contract.ts";
+import {
+  requestJson,
+  UnexpectedRequestError,
+} from "../packages/connectors/src/connector-contract.ts";
 import { createReplayInterruptionFixture } from "../packages/connectors/src/connector-replay-interruption-contract.ts";
 
 const endpoint = "https://catalog.example.test/search";
@@ -15,6 +18,30 @@ const listing = (name) => ({
   name,
   listingUrl: `https://items.example.test/${name.toLowerCase()}`,
   scores: [],
+});
+
+test("unexpected fixture requests remain visible as harness errors", async () => {
+  const fixture = createReplayInterruptionFixture({
+    url: "https://catalog.example.test/expected",
+    status: 200,
+    body: {},
+  });
+
+  await assert.rejects(
+    requestJson(fixture.fetch, "https://catalog.example.test/wrong", {
+      now: () => 0,
+    }),
+    UnexpectedRequestError,
+  );
+  await assert.rejects(
+    requestJson(fixture.fetch, "not a URL", { now: () => 0 }),
+    UnexpectedRequestError,
+  );
+  await assert.rejects(
+    fixture.fetch("https://catalog.example.test/expected", { method: "POST" }),
+    UnexpectedRequestError,
+  );
+  assert.deepEqual(fixture.requestsStarted, []);
 });
 
 function connector(fetch) {
