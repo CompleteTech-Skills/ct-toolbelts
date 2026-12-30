@@ -430,7 +430,8 @@ test("does not start quotes inside plain flow or block scalars", () => {
 test("keeps literal root keys from overwriting nested field locations", () => {
   const yaml = mixed
     .replace("path: skills/example-skill", "path: bad path")
-    .replace("items:", '"items[0].path": typo\nitems:');
+    .replace("items:", '"items[0].path": typo\nitems:')
+    .concat('\n"items[0]": {path: typo}\n');
   const yamlPathLine =
     yaml.split("\n").findIndex((row) => row.includes("path: bad path")) + 1;
   const yamlResult = readBelt(yaml, "local");
@@ -445,6 +446,7 @@ test("keeps literal root keys from overwriting nested field locations", () => {
       ...example,
       items: [{ ...example.items[0], path: "bad path" }],
       "items[0].path": "typo",
+      "items[0]": { path: "typo" },
     },
     null,
     2,
@@ -597,4 +599,73 @@ test("skips malformed tools while checking later identities", () => {
   assert.ok(
     !result.problems.some((p) => /could not be parsed/.test(p.message)),
   );
+});
+
+// Use ASCII fixtures so padding reaches the byte limit exactly.
+function rejectAtSizeLimit(text) {
+  const input = text.padEnd(256 * 1024, " ");
+  assert.equal(Buffer.byteLength(input), 256 * 1024);
+  const start = performance.now();
+  const result = readBelt(input, "local");
+  const elapsed = performance.now() - start;
+  assert.equal(result.ok, false);
+  assert.ok(
+    elapsed < 5000,
+    `Expected rejection within 5 seconds, took ${elapsed} ms`,
+  );
+  return result.problems;
+}
+
+test("rejects a 256 KiB multiline flow list promptly and locates its last entry", () => {
+  const problems = rejectAtSizeLimit(`tasks: [\n${"a,\n".repeat(87000)}a]`);
+  assert.ok(
+    problems.some((p) => p.field === "tasks" && /List length/.test(p.message)),
+  );
+  assert.ok(
+    problems.some(
+      (p) =>
+        p.field === "tasks[87000]" &&
+        p.line === 87002 &&
+        /Duplicate/.test(p.message),
+    ),
+  );
+});
+
+test("rejects a 256 KiB JSON mapping promptly and locates the repeated key", () => {
+  const entries = Array.from({ length: 20000 }, (_, i) => `"k${i}":0,\n`).join(
+    "",
+  );
+  const [problem] = rejectAtSizeLimit(`{\n${entries}"k0":1}`);
+  assert.match(problem.message, /Duplicate mapping key/);
+  assert.equal(problem.field, "k0");
+  assert.equal(problem.line, 20002);
+});
+
+test("locates unknown JSON fields on their key line even when the value follows later", () => {
+  const result = readBelt('{\r\n  "extra":\r\n  true\r\n}', "local");
+  assert.ok(result.problems.some((p) => p.field === "extra" && p.line === 2));
+});
+
+test("checks long YAML scalars with many commas or internal spaces promptly", () => {
+  const commas = rejectAtSizeLimit(`description: a${",".repeat(250000)}b`);
+  assert.ok(
+    commas.some((p) => p.field === "description" && /limits/.test(p.message)),
+  );
+  const spaces = rejectAtSizeLimit(`tasks: [a${" ".repeat(110000)}b]`);
+  assert.ok(
+    spaces.some((p) => p.field === "tasks[0]" && /limits/.test(p.message)),
+  );
+});
+
+test("distinguishes commas in block text from multiline flow separators when stripping comments", () => {
+  for (const field of [
+    'description: Use [brackets], "draft # comment',
+    'tasks: [one,\n  two, "three # four"]',
+  ]) {
+    const text = validYaml.replace("items:", `${field}\nitems:`);
+    const expected = parseYaml(text);
+    const result = readBelt(text, "local");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.belt, expected);
+  }
 });
