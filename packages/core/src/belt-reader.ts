@@ -44,6 +44,17 @@ const schema = JSON.parse(
 let locations = new Map<string, number>();
 const location = (field: string, fallback: number) =>
   locations.get(field) ?? fallback;
+const rootLocation = (field: string, fallback: number) =>
+  locations.get(`$root:${field}`) ?? fallback;
+const fieldLocation = (field: string, fallback: number) =>
+  locations.get(field) ??
+  (field.includes(".") || field.includes("[")
+    ? fallback
+    : rootLocation(field, fallback));
+const rootFieldName = (field: string) =>
+  /[.\[]/.test(field) ? JSON.stringify(field) : field;
+const trimYaml = (text: string) => text.replace(/^[ \t]+|[ \t]+$/g, "");
+const trimYamlEnd = (text: string) => text.replace(/[ \t]+$/g, "");
 
 function fail(
   line: number,
@@ -71,13 +82,14 @@ function stripComment(text: string): string {
       else if (c === "'") quote = "";
       continue;
     }
-    if (c === "#" && (i === 0 || /\s/.test(text[i - 1]!)))
-      return text.slice(0, i).trimEnd();
+    if (c === "#" && (i === 0 || /[ \t]/.test(text[i - 1]!)))
+      return trimYamlEnd(text.slice(0, i));
     if (!scalarStarted && (c === '"' || c === "'")) {
       quote = c;
       scalarStarted = true;
     } else if (
-      /[\[\]{},]/.test(c) ||
+      /[\[\]{}]/.test(c) ||
+      (c === "," && /[\[\]{}]/.test(text.slice(0, i))) ||
       (c === ":" &&
         (i + 1 === text.length || /[\s\[\]{},]/.test(text[i + 1]!))) ||
       (c === "-" && !scalarStarted && /\s/.test(text[i + 1] ?? ""))
@@ -85,11 +97,11 @@ function stripComment(text: string): string {
       scalarStarted = false;
     } else if (!/\s/.test(c)) scalarStarted = true;
   }
-  return text.trimEnd();
+  return trimYamlEnd(text);
 }
 
 function scalar(raw: string, line: number, field: string): Located {
-  const s = raw.trim();
+  const s = trimYaml(raw);
   if (!s) return { value: null, line };
   if (s.startsWith("|") || s.startsWith(">"))
     fail(
@@ -160,7 +172,7 @@ function scalar(raw: string, line: number, field: string): Located {
 function flow(raw: string, line: number, field: string): Located {
   let i = 0;
   const ws = () => {
-    while (/\s/.test(raw[i] ?? "")) i++;
+    while (/[ \t\n]/.test(raw[i] ?? "")) i++;
   };
   const currentLine = () => line + (raw.slice(0, i).match(/\n/g)?.length ?? 0);
   const value = (path: string): unknown => {
@@ -191,7 +203,11 @@ function flow(raw: string, line: number, field: string): Located {
               !/[,{}\[\]]/.test(raw[i]!)
             )
               i++;
-            key = scalar(raw.slice(start, i).trim(), currentLine(), path).value;
+            key = scalar(
+              trimYaml(raw.slice(start, i)),
+              currentLine(),
+              path,
+            ).value;
           }
           if (typeof key !== "string" || key === "__proto__")
             fail(
@@ -223,7 +239,7 @@ function flow(raw: string, line: number, field: string): Located {
     if (c === '"' || c === "'") return quoted(path);
     const start = i;
     while (i < raw.length && !/[,\]}]/.test(raw[i]!)) i++;
-    const plain = raw.slice(start, i).trim();
+    const plain = trimYaml(raw.slice(start, i));
     if (!plain) throw 0;
     if (plain.includes("\n"))
       fail(
@@ -308,8 +324,8 @@ function parse(text: string): Located {
         "Indent with spaces only.",
       );
     const clean = stripComment(raw);
-    if (!clean.trim()) return;
-    const indent = clean.length - clean.trimStart().length;
+    if (!trimYaml(clean)) return;
+    const indent = clean.length - clean.replace(/^ +/, "").length;
     const body = clean.slice(indent);
     if (/^(?:%|---(?:\s|$)|\.\.\.(?:\s|$))/.test(body))
       fail(
@@ -364,7 +380,7 @@ function parse(text: string): Located {
         (lines[pos]!.text === "-" || lines[pos]!.text.startsWith("- "))
       ) {
         const row = lines[pos++]!;
-        const rest = row.text.slice(1).trimStart();
+        const rest = row.text.slice(1).replace(/^ +/, "");
         locations.set(`${field}[${out.length}]`, row.n);
         if (!rest) {
           if (pos < lines.length && lines[pos]!.indent > indent)
@@ -378,11 +394,18 @@ function parse(text: string): Located {
           else out.push(null);
           continue;
         }
+        if (/^-\s/.test(rest))
+          fail(
+            row.n,
+            `${field}[${out.length}]`,
+            "Nested sequence indicators are not supported.",
+            "Use a flat list of scalar values.",
+          );
         const colon = findColon(rest);
         if (colon >= 0 && !rest.startsWith("[") && !rest.startsWith("{")) {
           const obj: Record<string, unknown> = {};
           const key = keyName(rest.slice(0, colon), row.n, field);
-          let val = rest.slice(colon + 1).trim();
+          let val = trimYaml(rest.slice(colon + 1));
           locations.set(`${field}[${out.length}].${key}`, row.n);
           const siblingIndent = row.indent + row.text.indexOf(rest);
           val = gatherFlow(val, row.n);
@@ -423,7 +446,7 @@ function parse(text: string): Located {
                 "Duplicate mapping key.",
                 "Keep only one value for this key.",
               );
-            let cv = child.text.slice(ci + 1).trim();
+            let cv = trimYaml(child.text.slice(ci + 1));
             locations.set(`${field}[${out.length}].${ck}`, child.n);
             cv = gatherFlow(cv, child.n);
             obj[ck] = cv
@@ -466,7 +489,7 @@ function parse(text: string): Located {
         );
       const key = keyName(row.text.slice(0, colon), row.n, field);
       const f = field === "$" ? key : `${field}.${key}`;
-      locations.set(f, row.n);
+      locations.set(field === "$" ? `$root:${key}` : f, row.n);
       if (Object.hasOwn(out, key))
         fail(
           row.n,
@@ -474,7 +497,7 @@ function parse(text: string): Located {
           "Duplicate mapping key.",
           "Keep only one value for this key.",
         );
-      const rest = row.text.slice(colon + 1).trim();
+      const rest = trimYaml(row.text.slice(colon + 1));
       if (rest) {
         const valueText = gatherFlow(rest, row.n);
         out[key] = scalar(valueText, row.n, f).value;
@@ -539,7 +562,12 @@ function checkJsonKeys(source: string): void {
         keys.add(key);
         ws();
         if (source[i++] !== ":") throw new Error("invalid JSON");
-        const child = field === "$" ? key : `${field}.${key}`;
+        const child =
+          field === "$" && /[.\[]/.test(key)
+            ? `$root:${key}`
+            : field === "$"
+              ? key
+              : `${field}.${key}`;
         value(child);
         locations.set(child, keyLine);
         ws();
@@ -597,7 +625,7 @@ function flowBalance(s: string): number {
       if (c === "'") q = "";
     } else if (
       (c === '"' || c === "'") &&
-      (i === 0 || /[\s\[\]{},:]/.test(s[i - 1]!))
+      (i === 0 || /[\[\]{},:]/.test(s[i - 1]!))
     )
       q = c;
     else if (c === "[" || c === "{") n++;
@@ -620,7 +648,7 @@ function maxFlowDepth(s: string): number {
       if (c === "'") quote = "";
     } else if (
       (c === '"' || c === "'") &&
-      (i === 0 || /[\s\[\]{},:]/.test(s[i - 1]!))
+      (i === 0 || /[\[\]{},:]/.test(s[i - 1]!))
     )
       quote = c;
     else if (c === "[" || c === "{") {
@@ -644,7 +672,7 @@ function findColon(s: string): number {
       if (c === "'") q = "";
     } else if (
       (c === '"' || c === "'") &&
-      (i === 0 || /[\s\[\]{},:]/.test(s[i - 1]!))
+      (i === 0 || /[\[\]{},:]/.test(s[i - 1]!))
     )
       q = c;
     else if (c === "[" || c === "{") d++;
@@ -659,7 +687,7 @@ function findColon(s: string): number {
   return -1;
 }
 function keyName(s: string, line: number, field: string): string {
-  const v = scalar(s.trim(), line, field).value;
+  const v = scalar(trimYaml(s), line, field).value;
   if (typeof v !== "string" || v === "__proto__")
     fail(
       line,
@@ -678,7 +706,7 @@ function validate(
   mode: "local" | "portable",
   problems: BeltProblem[],
 ): void {
-  line = location(field, line);
+  line = fieldLocation(field, line);
   if (rule.$ref) {
     const target =
       rule.$ref === "#"
@@ -707,8 +735,11 @@ function validate(
     for (const k of Object.keys(obj))
       if (!rule.properties || !Object.hasOwn(rule.properties, k))
         problems.push({
-          line: location(field === "$" ? k : `${field}.${k}`, line),
-          field: field === "$" ? k : `${field}.${k}`,
+          line:
+            field === "$"
+              ? rootLocation(k, line)
+              : location(`${field}.${k}`, line),
+          field: field === "$" ? rootFieldName(k) : `${field}.${k}`,
           message: "Unknown field.",
           fix: "Remove this field or use a field in the belt format.",
         });

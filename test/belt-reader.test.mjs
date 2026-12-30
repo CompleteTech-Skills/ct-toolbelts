@@ -332,6 +332,73 @@ test("reports later multiline flow entries on their original source lines", () =
   );
 });
 
+test("preserves plain flow labels, rejects nested block sequences and respects YAML whitespace", () => {
+  const labels = mixed.replace(
+    "items:",
+    "tasks: [website development, quality checks]\nitems:",
+  );
+  assert.deepEqual(readBelt(labels, "local").belt.tasks, [
+    "website development",
+    "quality checks",
+  ]);
+  const nested = mixed.replace("items:", "tasks:\n  - - build\nitems:");
+  const rejected = readBelt(nested, "local");
+  assert.equal(rejected.ok, false);
+  assert.match(rejected.problems[0].message, /Nested sequence/);
+  const quotedDash = mixed.replace("items:", 'tasks: ["- build"]\nitems:');
+  assert.equal(readBelt(quotedDash, "local").ok, true);
+  const nbspName = mixed.replace(
+    "name: launch-website",
+    "name: launch-website\u00a0",
+  );
+  assert.equal(readBelt(nbspName, "local").ok, false);
+});
+
+test("does not start quotes inside plain flow or block scalars", () => {
+  const flow = mixed.replace("items:", 'tasks: [review "draft]\nitems:');
+  const result = readBelt(flow, "local");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.belt.tasks, ['review "draft']);
+  const block = mixed.replace(
+    "Build, test and deploy a marketing site",
+    'Build, "draft # note"',
+  );
+  assert.equal(readBelt(block, "local").belt.description, 'Build, "draft');
+});
+
+test("keeps literal root keys from overwriting nested field locations", () => {
+  const yaml = mixed
+    .replace("path: skills/example-skill", "path: bad path")
+    .replace("items:", '"items[0].path": typo\nitems:');
+  const yamlPathLine =
+    yaml.split("\n").findIndex((row) => row.includes("path: bad path")) + 1;
+  const yamlResult = readBelt(yaml, "local");
+  assert.ok(
+    yamlResult.problems.some(
+      (p) => p.field === "items[0].path" && p.line === yamlPathLine,
+    ),
+  );
+  assert.ok(yamlResult.problems.some((p) => p.field === '"items[0].path"'));
+  const json = JSON.stringify(
+    {
+      ...example,
+      items: [{ ...example.items[0], path: "bad path" }],
+      "items[0].path": "typo",
+    },
+    null,
+    2,
+  );
+  const jsonPathLine =
+    json.split("\n").findIndex((row) => row.includes('"path"')) + 1;
+  const jsonResult = readBelt(json, "local");
+  assert.ok(
+    jsonResult.problems.some(
+      (p) => p.field === "items[0].path" && p.line === jsonPathLine,
+    ),
+  );
+  assert.ok(jsonResult.problems.some((p) => p.field === '"items[0].path"'));
+});
+
 test("rejects YAML pairs disguised as plain strings and unseparated flow keys", () => {
   for (const text of [
     mixed.replace("items:", "tasks: [build: site]\nitems:"),
