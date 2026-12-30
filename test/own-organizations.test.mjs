@@ -510,6 +510,51 @@ test("authenticated pages include matches from later organizations after earlier
   assert.equal(result.more, false);
 });
 
+test("authenticated pagination clears more on the exact last page and past the end", async () => {
+  const connector = createOwnOrganizationConnector({
+    fetch: async (url) => {
+      const requestedPage = Number(new URL(url).searchParams.get("page"));
+      return makeResponse(200, {
+        total_count: 4,
+        items:
+          requestedPage > 2
+            ? []
+            : [1, 2].map((offset) => {
+                const number = (requestedPage - 1) * 2 + offset;
+                return {
+                  path: `skill-${number}/SKILL.md`,
+                  html_url: `https://github.com/org-one/repo/blob/main/skill-${number}/SKILL.md`,
+                  repository: {
+                    full_name: "org-one/repo",
+                    private: false,
+                  },
+                };
+              }),
+      });
+    },
+    now: () => 1_700_000_000_000,
+    organizations: async () => [{ login: "org-one" }],
+    token: async () => "tok-pagination",
+  });
+
+  const lastPage = await connector.search({ text: "skill", limit: 2, page: 2 });
+  assert.equal(lastPage.ok, true);
+  if (!lastPage.ok) return;
+  assert.deepEqual(
+    lastPage.results.map((item) => item.path),
+    ["skill-3", "skill-4"],
+  );
+  assert.equal(lastPage.more, false);
+
+  const pastEnd = await connector.search({ text: "skill", limit: 2, page: 3 });
+  assert.deepEqual(pastEnd, {
+    ok: true,
+    results: [],
+    more: false,
+    dropped: 0,
+  });
+});
+
 test("public search applies page offset to collected matches", async () => {
   const connector = createOwnOrganizationConnector({
     fetch: async (url) => {

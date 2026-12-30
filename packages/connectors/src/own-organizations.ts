@@ -293,6 +293,7 @@ export function createOwnOrganizationConnector(o: {
           url.searchParams.set("per_page", String(limit));
 
           const lastOrgPage = Math.min(page, Math.ceil(1000 / limit));
+          let orgHasMore = false;
           for (let orgPage = 1; orgPage <= lastOrgPage; orgPage += 1) {
             url.searchParams.set("page", String(orgPage));
             const response = await requestJson(githubFetch, url.href, {
@@ -312,13 +313,6 @@ export function createOwnOrganizationConnector(o: {
               };
             }
             if (response.body.incomplete_results === true) more = true;
-            if (
-              typeof response.body.total_count === "number" &&
-              Number.isFinite(response.body.total_count) &&
-              orgPage * limit < response.body.total_count
-            ) {
-              more = true;
-            }
 
             for (const item of response.body.items) {
               if (
@@ -364,15 +358,18 @@ export function createOwnOrganizationConnector(o: {
               );
               if (!added) dropped += 1;
             }
+            orgHasMore = response.body.items.length >= limit;
             if (
               response.body.items.length < limit ||
               (typeof response.body.total_count === "number" &&
                 Number.isFinite(response.body.total_count) &&
                 orgPage * limit >= response.body.total_count)
             ) {
+              orgHasMore = false;
               break;
             }
           }
+          if (orgHasMore) more = true;
         }
       } else {
         const words = input.text
