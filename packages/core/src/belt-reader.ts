@@ -934,27 +934,33 @@ export function readBelt(
     if (root && Array.isArray(root.items)) {
       const repos = new Set<string>();
       const servers = new Set<string>();
+      const usableIdentity = (value: unknown): value is string =>
+        typeof value === "string" && value.trim().length > 0;
       root.items.forEach((item: any, i: number) => {
         if (item?.kind === "skill") {
-          const id = `${item.repo}\0${item.path}`;
-          if (repos.has(id))
-            problems.push({
-              line: location(`items[${i}]`, result.line),
-              field: `items[${i}]`,
-              message: "Skill repository and path are repeated.",
-              fix: "Keep one entry for each repository path.",
-            });
-          repos.add(id);
+          if (usableIdentity(item.repo) && usableIdentity(item.path)) {
+            const id = JSON.stringify([item.repo, item.path]);
+            if (repos.has(id))
+              problems.push({
+                line: location(`items[${i}]`, result.line),
+                field: `items[${i}]`,
+                message: "Skill repository and path are repeated.",
+                fix: "Keep one entry for each repository path.",
+              });
+            repos.add(id);
+          }
         }
         if (item?.kind === "tool") {
-          if (servers.has(item.server))
-            problems.push({
-              line: location(`items[${i}].server`, result.line),
-              field: `items[${i}].server`,
-              message: "Server name is repeated.",
-              fix: "Give each server a unique name.",
-            });
-          servers.add(item.server);
+          if (usableIdentity(item.server)) {
+            if (servers.has(item.server))
+              problems.push({
+                line: location(`items[${i}].server`, result.line),
+                field: `items[${i}].server`,
+                message: "Server name is repeated.",
+                fix: "Give each server a unique name.",
+              });
+            servers.add(item.server);
+          }
           const names = new Set<string>();
           if (Array.isArray(item.tools))
             item.tools.forEach((tool: any, j: number) => {
@@ -962,7 +968,7 @@ export function readBelt(
                 !tool ||
                 typeof tool !== "object" ||
                 Array.isArray(tool) ||
-                typeof tool.name !== "string"
+                !usableIdentity(tool.name)
               )
                 return;
               if (names.has(tool.name))
