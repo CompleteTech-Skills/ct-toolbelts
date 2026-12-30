@@ -311,9 +311,9 @@ test("regex starts after default, operators, and for-await headers", () => {
     ['export default /\'/.test(x); import "hidden-default";', "hidden-default"],
     ['const b = a < /\'/.test(x); import "hidden-lt";', "hidden-lt"],
     ['const b = a ^ /\'/.test(x); import "hidden-caret";', "hidden-caret"],
-    ['const b = a ~ /\'/.test(x); import "hidden-tilde";', "hidden-tilde"],
+    ['const b = ~ /\'/.test(x); import "hidden-tilde";', "hidden-tilde"],
     [
-      'async function f(){ for await (const x of y) /\'/.test(x); import "hidden-for-await"; }',
+      'async function f(){ for await (const x of y) /\'/.test(x); import("hidden-for-await"); }',
       "hidden-for-await",
     ],
   ];
@@ -332,6 +332,47 @@ test("regex starts after default, operators, and for-await headers", () => {
       ),
     );
   }
+});
+
+for (const [source, expected] of [
+  ['var a={}/2;import "missing-min";', "missing-min"],
+  ['const a = {} / 2; import "missing-A";', "missing-A"],
+  [
+    'const ñdefault = 4; const h = ñdefault / 2; import "missing-B";',
+    "missing-B",
+  ],
+  ['var a={}/2;import "x";x=/y/', "x"],
+  ['const n = {} / 2; export * from "missing-export/sub";', "missing-export"],
+  ['const n = {} / 2; require("@scope/missing/sub");', "@scope/missing"],
+  [
+    'const text = `${{} / 2 + (await import("missing-nested")).value}`;',
+    "missing-nested",
+  ],
+]) {
+  test(`division leaves the dependency ${expected} visible`, () => {
+    assert.deepEqual(runtimeImports(source), [expected]);
+    const input = cleanInput({
+      manifest: { ...cleanInput().manifest, dependencies: {} },
+      files: [{ path: "dist/division.js", bytes: bytes(source) }],
+    });
+    assert.deepEqual(checkRelease(input), [
+      'file "dist/division.js" imports an undeclared dependency',
+    ]);
+    input.manifest.dependencies[expected] = "1.0.0";
+    assert.deepEqual(checkRelease(input), []);
+  });
+}
+
+test("literal calls use decoded names and ignore unrelated methods and regex text", () => {
+  const source = [
+    'const pattern = /require("ignored")/;',
+    'obj.require("ignored"); obj.import("ignored");',
+    'require(("pkg/sub"),);',
+    'import(("\\x64ecoded/other"), { with: { type: "json" } });',
+    "require(`@org/lib/sub`,);",
+    'import("computed" + suffix);',
+  ].join("\n");
+  assert.deepEqual(runtimeImports(source), ["@org/lib", "decoded", "pkg"]);
 });
 
 test("keyword-like property names followed by division keep imports visible", () => {
@@ -386,7 +427,7 @@ test("regex-start operators inside template expressions retain imports", () => {
       "hidden-template-caret",
     ],
     [
-      'const t = `${a ~ /\'/.test(x)}`; import "hidden-template-tilde";',
+      'const t = `${~ /\'/.test(x)}`; import "hidden-template-tilde";',
       "hidden-template-tilde",
     ],
     [

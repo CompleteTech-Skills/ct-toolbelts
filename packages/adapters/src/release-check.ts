@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import { isBuiltin } from "node:module";
+import ts from "typescript";
 
 export type ReleaseFile = { path: string; bytes: Uint8Array };
 
@@ -33,12 +34,6 @@ const TEST_FILE = /\.(?:test|spec)\.(?:js|mjs|cjs|ts|mts|cts|tsx)$/i;
 const TEST_DIR = new Set(["test", "tests", "__tests__"]);
 const WINDOWS_ABS = /^[a-zA-Z]:/;
 
-type Token =
-  | { kind: "ident"; value: string }
-  | { kind: "string"; value: string }
-  | { kind: "punct"; value: string }
-  | { kind: "other" };
-
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
@@ -67,403 +62,46 @@ function packageNameFromSpecifier(specifier: string): string | null {
   return slash === -1 ? specifier : specifier.slice(0, slash);
 }
 
-function tokenizeJs(source: string): Token[] {
-  const tokens: Token[] = [];
-  const len = source.length;
-  let i = 0;
-
-  const skipQuotedString = (start: number, quote: string): number => {
-    let cursor = start + 1;
-    while (cursor < len) {
-      if (source[cursor] === "\n" || source[cursor] === "\r") return cursor;
-      if (source[cursor] === "\\") cursor += 2;
-      else if (source[cursor] === quote) return cursor + 1;
-      else cursor += 1;
-    }
-    return cursor;
-  };
-
-  const skipRegex = (start: number): number => {
-    let cursor = start + 1;
-    let inClass = false;
-    while (cursor < len) {
-      const current = source[cursor];
-      if (current === "\\") cursor += 2;
-      else if (current === "[") {
-        inClass = true;
-        cursor += 1;
-      } else if (current === "]") {
-        inClass = false;
-        cursor += 1;
-      } else if (current === "/" && !inClass) {
-        cursor += 1;
-        while (cursor < len && /[A-Za-z]/.test(source[cursor])) cursor += 1;
-        return cursor;
-      } else if (current === "\n" || current === "\r") return cursor;
-      else cursor += 1;
-    }
-    return cursor;
-  };
-
-  const regexMayStart = (stream: readonly Token[]): boolean => {
-    const prev = stream[stream.length - 1];
-    const beforePrev = stream[stream.length - 2];
-    if (!prev) return true;
-    if (prev.kind === "punct" && prev.value === ")") {
-      let depth = 0;
-      for (let index = stream.length - 1; index >= 0; index -= 1) {
-        const token = stream[index];
-        if (token.kind !== "punct") continue;
-        if (token.value === ")") depth += 1;
-        else if (token.value === "(" && --depth === 0) {
-          const before = stream[index - 1];
-          const beforeBefore = stream[index - 2];
-          if (
-            before?.kind === "ident" &&
-            (["if", "while", "for", "with", "switch", "catch"].includes(
-              before.value,
-            ) ||
-              (before.value === "await" &&
-                beforeBefore?.kind === "ident" &&
-                beforeBefore.value === "for"))
-          )
-            return true;
-          break;
-        }
-      }
-    }
-    if (prev.kind === "punct") {
-      if (
-        (prev.value === "+" || prev.value === "-") &&
-        beforePrev?.kind === "punct" &&
-        beforePrev.value === prev.value
-      )
-        return false;
-      return "({[,=:+-*%!&|?;}><^~".includes(prev.value);
-    }
-    return (
-      prev.kind === "ident" &&
-      !(beforePrev?.kind === "punct" && beforePrev.value === ".") &&
-      [
-        "return",
-        "case",
-        "throw",
-        "typeof",
-        "void",
-        "delete",
-        "in",
-        "of",
-        "yield",
-        "await",
-        "else",
-        "do",
-        "default",
-      ].includes(prev.value)
-    );
-  };
-
-  const skipTemplateExpression = (
-    start: number,
-  ): { end: number; body: string } => {
-    let cursor = start;
-    let depth = 1;
-    const expressionTokens: Token[] = [];
-    const pushPunct = (value: string) => {
-      expressionTokens.push({ kind: "punct", value });
-    };
-    while (cursor < len && depth > 0) {
-      const current = source[cursor];
-      const next = cursor + 1 < len ? source[cursor + 1] : "";
-      if (current === "'" || current === '"') {
-        const end = skipQuotedString(cursor, current);
-        cursor = end;
-        expressionTokens.push({ kind: "string", value: "" });
-      } else if (current === "`") {
-        cursor += 1;
-        while (cursor < len && source[cursor] !== "`") {
-          if (source[cursor] === "\\") cursor += 2;
-          else if (source[cursor] === "$" && source[cursor + 1] === "{") {
-            cursor = skipTemplateExpression(cursor + 2).end;
-          } else cursor += 1;
-        }
-        cursor += 1;
-        expressionTokens.push({ kind: "other" });
-      } else if (
-        current === "/" &&
-        next !== "/" &&
-        next !== "*" &&
-        regexMayStart(expressionTokens)
-      ) {
-        cursor = skipRegex(cursor);
-        expressionTokens.push({ kind: "other" });
-      } else if (current === "/" && next === "/") {
-        cursor += 2;
-        while (
-          cursor < len &&
-          source[cursor] !== "\n" &&
-          source[cursor] !== "\r"
-        )
-          cursor += 1;
-      } else if (current === "/" && next === "*") {
-        cursor += 2;
-        while (
-          cursor + 1 < len &&
-          !(source[cursor] === "*" && source[cursor + 1] === "/")
-        )
-          cursor += 1;
-        cursor = Math.min(len, cursor + 2);
-      } else if (current === "{") {
-        depth += 1;
-        cursor += 1;
-        pushPunct("{");
-      } else if (current === "}") {
-        depth -= 1;
-        cursor += 1;
-        pushPunct("}");
-      } else if (/[A-Za-z_$]/.test(current)) {
-        let end = cursor + 1;
-        while (end < len && /[A-Za-z0-9_$]/.test(source[end])) end += 1;
-        expressionTokens.push({
-          kind: "ident",
-          value: source.slice(cursor, end),
-        });
-        cursor = end;
-      } else {
-        if (!/\s/.test(current)) {
-          if ("()*,.[]=:+-%!&|?><^~;".includes(current)) pushPunct(current);
-          else expressionTokens.push({ kind: "other" });
-        }
-        cursor += 1;
-      }
-    }
-    return {
-      end: cursor,
-      body: source.slice(start, Math.max(start, cursor - 1)),
-    };
-  };
-
-  while (i < len) {
-    const ch = source[i];
-    const next = i + 1 < len ? source[i + 1] : "";
-
-    // Whitespace
-    if (ch <= " " || ch === "\u00a0" || ch === "\ufeff") {
-      i += 1;
-      continue;
-    }
-
-    // Line comment
-    if (ch === "/" && next === "/") {
-      i += 2;
-      while (i < len && source[i] !== "\n" && source[i] !== "\r") i += 1;
-      continue;
-    }
-
-    // Block comment
-    if (ch === "/" && next === "*") {
-      i += 2;
-      while (i + 1 < len && !(source[i] === "*" && source[i + 1] === "/")) {
-        i += 1;
-      }
-      i += 2;
-      continue;
-    }
-
-    // Single- or double-quoted string literal
-    if (ch === "'" || ch === '"') {
-      const quote = ch;
-      i += 1;
-      let value = "";
-      while (i < len && source[i] !== quote) {
-        if (source[i] === "\n" || source[i] === "\r") break;
-        if (source[i] === "\\" && i + 1 < len) {
-          value += source[i + 1];
-          i += 2;
-        } else {
-          value += source[i];
-          i += 1;
-        }
-      }
-      i += 1; // skip closing quote
-      tokens.push({ kind: "string", value });
-      continue;
-    }
-
-    // A slash after an expression-starting operator or keyword opens a regex.
-    if (ch === "/" && regexMayStart(tokens)) {
-      i = skipRegex(i);
-      tokens.push({ kind: "other" });
-      continue;
-    }
-
-    // Template literal (only emit as string if it has no ${...} interpolation)
-    if (ch === "`") {
-      i += 1;
-      let value = "";
-      let interpolated = false;
-      while (i < len && source[i] !== "`") {
-        if (source[i] === "\\" && i + 1 < len) {
-          value += source[i + 1];
-          i += 2;
-        } else if (source[i] === "$" && source[i + 1] === "{") {
-          interpolated = true;
-          const expression = skipTemplateExpression(i + 2);
-          tokens.push(...tokenizeJs(expression.body));
-          i = expression.end;
-        } else {
-          value += source[i];
-          i += 1;
-        }
-      }
-      i += 1; // skip closing backtick
-      tokens.push(interpolated ? { kind: "other" } : { kind: "string", value });
-      continue;
-    }
-
-    // Identifier / keyword
-    if (/[A-Za-z_$]/.test(ch)) {
-      let end = i + 1;
-      while (end < len && /[A-Za-z0-9_$]/.test(source[end])) end += 1;
-      tokens.push({ kind: "ident", value: source.slice(i, end) });
-      i = end;
-      continue;
-    }
-
-    // Punctuation
-    if ("(){}*;,.[]=:+-%!&|?><^~".includes(ch)) {
-      tokens.push({ kind: "punct", value: ch });
-      i += 1;
-      continue;
-    }
-
-    tokens.push({ kind: "other" });
-    i += 1;
+function unparenthesize(expression: ts.Expression): ts.Expression {
+  while (ts.isParenthesizedExpression(expression)) {
+    expression = expression.expression;
   }
-
-  return tokens;
+  return expression;
 }
 
+/** Release tooling uses the development compiler to inspect JavaScript without executing it. */
 export function runtimeImports(source: string): string[] {
-  const tokens = tokenizeJs(source);
+  const file = ts.createSourceFile(
+    "release.js",
+    source,
+    ts.ScriptTarget.Latest,
+    false,
+    ts.ScriptKind.JS,
+  );
   const packages = new Set<string>();
 
-  const record = (specifier: string) => {
-    const pkg = packageNameFromSpecifier(specifier);
-    if (pkg !== null) packages.add(pkg);
-  };
-
-  for (let i = 0; i < tokens.length; i += 1) {
-    const tok = tokens[i];
-    if (tok.kind !== "ident") continue;
-
-    const prev = i > 0 ? tokens[i - 1] : null;
-    if (prev && prev.kind === "punct" && prev.value === ".") continue;
-
-    if (tok.value === "import") {
-      const next = tokens[i + 1];
-      if (!next) continue;
-
-      // Dynamic import("pkg")
-      if (next.kind === "punct" && next.value === "(") {
-        const arg = tokens[i + 2];
-        const after = tokens[i + 3];
-        if (
-          arg &&
-          arg.kind === "string" &&
-          after &&
-          after.kind === "punct" &&
-          (after.value === ")" || after.value === ",")
-        ) {
-          record(arg.value);
-        }
-        continue;
-      }
-
-      // Side-effect import "pkg"
-      if (next.kind === "string") {
-        record(next.value);
-        continue;
-      }
-
-      // Static import ... from "pkg"
-      let depth = 0;
-      for (let j = i + 1; j < tokens.length; j += 1) {
-        const t = tokens[j];
-        if (t.kind === "punct") {
-          if (t.value === "{") depth += 1;
-          else if (t.value === "}") {
-            depth = Math.max(0, depth - 1);
-            if (depth === 0) {
-              const after = tokens[j + 1];
-              if (after && after.kind === "ident" && after.value === "from") {
-                const spec = tokens[j + 2];
-                if (spec && spec.kind === "string") {
-                  record(spec.value);
-                }
-              }
-              break;
-            }
-          } else if (t.value === ";" && depth === 0) break;
-        } else if (t.kind === "ident" && t.value === "from" && depth === 0) {
-          const spec = tokens[j + 1];
-          if (spec && spec.kind === "string") {
-            record(spec.value);
-          }
-          break;
-        }
-      }
-      continue;
-    }
-
-    if (tok.value === "export") {
-      const next = tokens[i + 1];
-      if (!next || next.kind !== "punct") continue;
-      if (next.value !== "*" && next.value !== "{") continue;
-
-      let depth = 0;
-      for (let j = i + 1; j < tokens.length; j += 1) {
-        const t = tokens[j];
-        if (t.kind === "punct") {
-          if (t.value === "{") depth += 1;
-          else if (t.value === "}") {
-            depth = Math.max(0, depth - 1);
-            if (depth === 0) {
-              const after = tokens[j + 1];
-              if (after && after.kind === "ident" && after.value === "from") {
-                const spec = tokens[j + 2];
-                if (spec && spec.kind === "string") {
-                  record(spec.value);
-                }
-              }
-              break;
-            }
-          } else if (t.value === ";" && depth === 0) break;
-        } else if (t.kind === "ident" && t.value === "from" && depth === 0) {
-          const spec = tokens[j + 1];
-          if (spec && spec.kind === "string") {
-            record(spec.value);
-          }
-          break;
-        }
-      }
-    }
-
-    if (tok.value === "require") {
-      const open = tokens[i + 1];
-      const specifier = tokens[i + 2];
-      const close = tokens[i + 3];
+  function visit(node: ts.Node): void {
+    let specifier: ts.Expression | undefined;
+    if (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) {
+      specifier = node.moduleSpecifier;
+    } else if (ts.isCallExpression(node) && node.arguments.length > 0) {
+      const callee = unparenthesize(node.expression);
       if (
-        (!prev || prev.kind !== "punct" || prev.value !== ".") &&
-        open?.kind === "punct" &&
-        open.value === "(" &&
-        specifier?.kind === "string" &&
-        close?.kind === "punct" &&
-        close.value === ")"
-      )
-        record(specifier.value);
+        callee.kind === ts.SyntaxKind.ImportKeyword ||
+        (ts.isIdentifier(callee) && callee.text === "require")
+      ) {
+        specifier = unparenthesize(node.arguments[0]);
+      }
     }
+
+    if (specifier && ts.isStringLiteralLike(specifier)) {
+      const pkg = packageNameFromSpecifier(specifier.text);
+      if (pkg !== null) packages.add(pkg);
+    }
+    ts.forEachChild(node, visit);
   }
 
+  visit(file);
   return [...packages].sort(compareCodeUnits);
 }
 
