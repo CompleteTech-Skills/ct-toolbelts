@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -12,7 +12,17 @@ import { projectRoundActivity } from "../packages/core/src/round-activity.ts";
 test("projects persisted events by round, retaining identity, order, and open work", async (t) => {
   const root = await realpath(await mkdtemp(join(tmpdir(), "round-activity-")));
   t.after(() => rm(root, { recursive: true, force: true }));
-  const files = nodeEventFiles();
+  const baseFiles = nodeEventFiles();
+  const files =
+    process.platform === "win32"
+      ? {
+          ...baseFiles,
+          // POSIX mode bits cannot verify private directories on Windows.
+          async mkdir(dir) {
+            await mkdir(dir, { recursive: true });
+          },
+        }
+      : baseFiles;
   const open = () =>
     openSessionEvents({
       root,
