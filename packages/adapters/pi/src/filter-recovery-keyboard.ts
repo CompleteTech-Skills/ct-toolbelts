@@ -318,7 +318,7 @@ export function createFilterRecoveryScreen(
               ? "rows"
               : "query";
       }
-      const queryText = screen.queryText();
+      const queryText = screen.query();
       if (current.query.text !== queryText) {
         current = {
           ...current,
