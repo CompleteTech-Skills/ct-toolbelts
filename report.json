@@ -2,20 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The builder showed the same candidates for every need and could mark an unrelated need covered.",
-      "done": "Added per-need search results to the builder and pass the displayed pool to addSelected; the test now verifies the second need shows only its own candidate. The same tests cover waiting Finish and rejected keyboard Add recovery."
-    },
-    {
-      "i": 1,
-      "point": "A confirmed unload followed by a failed read hid every remaining loaded item.",
-      "done": "The recovery snapshot now removes only the unloaded id and keeps the other rows. The two-item failed-read regression test confirms the remaining item stays visible."
-    },
-    {
-      "i": 2,
-      "point": "Returning from source details could lose focus and make review actions do nothing.",
-      "done": "Added a screen focusRow method and restore the inspected source by id on Escape and Back. Tests exercise both return paths followed by Select for review and Leave pending."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0; exact TypeScript 5.9.3 and Prettier 3.10.3 are installed. Passed: npm run format:check, npm run typecheck, node --experimental-strip-types --test --test-concurrency=1 test/pi-partial-belt-builder.test.mjs (5), test/pi-unload-refresh-controller.test.mjs (7), test/pi-source-change-review.test.mjs (4), and test/pi-withdrawal-notice.test.mjs (8). The first builder run exposed an old assertion expecting the shared pool; after correcting it, all five passed. An existing source Back test used incorrect navigation after return and failed with the focus fix; replaced it with tests for both Back and Escape from details rows, covering both review actions, and all four passed. ./check is still pending.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }

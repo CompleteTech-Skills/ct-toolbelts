@@ -255,8 +255,7 @@ export function createScreen(
 ): {
   render(width: number): string[];
   handleInput(data: string): void;
-  update(view: ScreenView): void;
-  focusRow(id: string): void;
+  update(view: ScreenView, focusRowId?: string): void;
   query(): string;
 } {
   let currentView = copyView(view);
@@ -481,7 +480,7 @@ export function createScreen(
     }
   }
 
-  function update(nextView: ScreenView): void {
+  function update(nextView: ScreenView, focusRowId?: string): void {
     const previousHostQuery = currentView.query;
     currentView = copyView(nextView);
     if (currentView.query !== previousHostQuery) {
@@ -492,6 +491,10 @@ export function createScreen(
     if (focusedRowId !== null && findRowIndex(focusedRowId) === -1) {
       focusedRowId = null;
     }
+    if (focusRowId !== undefined && findRowIndex(focusRowId) !== -1) {
+      focusedRowId = focusRowId;
+      part = "rows";
+    }
 
     if (currentView.actions.length === 0) {
       actionIndex = 0;
@@ -500,12 +503,5 @@ export function createScreen(
     }
   }
 
-  function focusRow(id: string): void {
-    if (findRowIndex(id) === -1) return;
-    focusedRowId = id;
-    part = "rows";
-    cancelConfirm();
-  }
-
-  return { render, handleInput, update, focusRow, query: () => queryText };
+  return { render, handleInput, update, query: () => queryText };
 }

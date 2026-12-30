@@ -214,7 +214,7 @@ export function createPiSourceChangeReview(
 
   function restoreInspectedSourceFocus(): void {
     if (inspectedRowId === null) return;
-    screen.focusRow(inspectedRowId);
+    screen.update(listView(current, notices, selectedId), inspectedRowId);
     inspectedRowId = null;
   }
 
