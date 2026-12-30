@@ -1,0 +1,280 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createSearchCache,
+  nodeCacheFile,
+} from "../packages/core/src/search-cache.ts";
+
+async function sandbox(t) {
+  const root = await mkdtemp(join(tmpdir(), "search-cache-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  return root;
+}
+
+const answer = (value) => ({ ok: true, results: [value] });
+const diskPolicy = { saveToDisk: true, keepMs: 60_000, dailyLimit: 4 };
+const memoryPolicy = { saveToDisk: false, keepMs: 60_000, dailyLimit: 4 };
+const input = { text: "  useful query  ", owner: "alice", limit: 5, page: 2 };
+
+test("repeats a normalized search from cache without asking again", async () => {
+  let asks = 0;
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
+  const first = await cache.search(
+    "skills.sh",
+    input,
+    memoryPolicy,
+    async () => {
+      asks++;
+      return answer("saved");
+    },
+  );
+  const second = await cache.search(
+    "skills.sh",
+    { ...input, text: "useful query" },
+    memoryPolicy,
+    async () => {
+      asks++;
+      return answer("wrong");
+    },
+  );
+  assert.equal(asks, 1);
+  assert.deepEqual(first.results, ["saved"]);
+  assert.equal(second.fromCache, true);
+  assert.equal(second.fetchedAt, 1000);
+});
+
+test("expires results after keepMs", async () => {
+  let now = 10;
+  let asks = 0;
+  const cache = createSearchCache({ file: memoryFile(), now: () => now });
+  const ask = async () => answer(++asks);
+  await cache.search("s", input, { ...memoryPolicy, keepMs: 20 }, ask);
+  now = 30;
+  const result = await cache.search(
+    "s",
+    input,
+    { ...memoryPolicy, keepMs: 20 },
+    ask,
+  );
+  assert.equal(asks, 2);
+  assert.deepEqual(result.results, [2]);
+});
+
+test("restart keeps all source counts and disk eligible skills.sh results", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  let now = Date.UTC(2026, 0, 1, 12);
+  const first = createSearchCache({
+    file: nodeCacheFile(path),
+    now: () => now,
+  });
+  let asks = 0;
+  await first.search("skills.sh", input, diskPolicy, async () => {
+    asks++;
+    return answer("persisted");
+  });
+  await first.search("other", input, memoryPolicy, async () => {
+    asks++;
+    return answer("private");
+  });
+  const restarted = createSearchCache({
+    file: nodeCacheFile(path),
+    now: () => now,
+  });
+  const saved = await restarted.search(
+    "skills.sh",
+    input,
+    diskPolicy,
+    async () => {
+      asks++;
+      return answer("miss");
+    },
+  );
+  const limited = await restarted.search(
+    "other",
+    input,
+    { ...memoryPolicy, dailyLimit: 1 },
+    async () => {
+      asks++;
+      return answer("miss");
+    },
+  );
+  assert.equal(saved.fromCache, true);
+  assert.equal(limited.kind, "limit-reached");
+  assert.equal(asks, 2);
+});
+
+test("does not write memory-only search text or results to disk", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const cache = createSearchCache({ file: nodeCacheFile(path), now: () => 42 });
+  await cache.search("private-source", input, memoryPolicy, async () =>
+    answer("private result marker"),
+  );
+  const stored = await readFile(path, "utf8");
+  assert.equal(stored.includes("useful query"), false);
+  assert.equal(stored.includes("private result marker"), false);
+  assert.equal(stored.includes("private-source"), true);
+});
+
+test("enforces daily limit and resets at next UTC midnight", async () => {
+  let now = Date.UTC(2026, 3, 2, 23, 59, 59, 500);
+  let asks = 0;
+  const cache = createSearchCache({ file: memoryFile(), now: () => now });
+  const policy = { ...memoryPolicy, dailyLimit: 1 };
+  await cache.search("source", input, policy, async () => {
+    asks++;
+    return answer("first");
+  });
+  const blocked = await cache.search(
+    "source",
+    { text: "another" },
+    policy,
+    async () => {
+      asks++;
+      return answer("second");
+    },
+  );
+  assert.deepEqual(blocked, {
+    ok: false,
+    kind: "limit-reached",
+    message: "Daily search limit reached for source",
+    retryAt: Date.UTC(2026, 3, 3),
+  });
+  now = Date.UTC(2026, 3, 3);
+  await cache.search("source", { text: "another" }, policy, async () => {
+    asks++;
+    return answer("third");
+  });
+  assert.equal(asks, 2);
+});
+
+test("coalesces identical in-flight searches into one ask", async () => {
+  let asks = 0;
+  let release;
+  const gate = new Promise((resolve) => (release = resolve));
+  const cache = createSearchCache({ file: memoryFile(), now: () => 50 });
+  const ask = async () => {
+    asks++;
+    await gate;
+    return answer("shared");
+  };
+  const one = cache.search("s", input, memoryPolicy, ask);
+  const two = cache.search("s", input, memoryPolicy, ask);
+  release();
+  const results = await Promise.all([one, two]);
+  assert.equal(asks, 1);
+  assert.deepEqual(
+    results.map((result) => result.results),
+    [["shared"], ["shared"]],
+  );
+});
+
+test("future retryAt blocks the source and failures are not cached", async () => {
+  let asks = 0;
+  const cache = createSearchCache({ file: memoryFile(), now: () => 500 });
+  const policy = { ...memoryPolicy };
+  const limited = await cache.search("s", input, policy, async () => {
+    asks++;
+    return { ok: false, kind: "slow-down", message: "wait", retryAt: 900 };
+  });
+  assert.equal(limited.retryAt, 900);
+  const blocked = await cache.search(
+    "s",
+    { text: "different" },
+    policy,
+    async () => {
+      asks++;
+      return answer("unexpected");
+    },
+  );
+  assert.equal(blocked.kind, "limit-reached");
+  assert.equal(blocked.retryAt, 900);
+  assert.equal(asks, 1);
+  const rejectedCache = createSearchCache({
+    file: memoryFile(),
+    now: () => 10,
+  });
+  await assert.rejects(
+    rejectedCache.search("fail", input, memoryPolicy, async () => {
+      throw new Error("offline");
+    }),
+    /offline/,
+  );
+  const blockedAfterReject = await rejectedCache.search(
+    "fail",
+    { text: "different" },
+    { ...memoryPolicy, dailyLimit: 1 },
+    async () => answer("should not run"),
+  );
+  assert.equal(blockedAfterReject.kind, "limit-reached");
+});
+
+test("damaged file starts empty", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const file = nodeCacheFile(path);
+  await (await import("node:fs/promises")).writeFile(path, "not json");
+  let asks = 0;
+  const cache = createSearchCache({ file, now: () => 100 });
+  const result = await cache.search(
+    "skills.sh",
+    input,
+    diskPolicy,
+    async () => {
+      asks++;
+      return answer("fresh");
+    },
+  );
+  assert.equal(asks, 1);
+  assert.deepEqual(result.results, ["fresh"]);
+  const stored = await readFile(path, "utf8");
+  assert.doesNotThrow(() => JSON.parse(stored));
+});
+
+test("failed writes do not lose an answer or its in-memory count", async () => {
+  let writes = 0;
+  const file = {
+    read: async () => undefined,
+    replace: async () => {
+      writes++;
+      throw new Error("disk full");
+    },
+  };
+  let asks = 0;
+  const cache = createSearchCache({ file, now: () => 100 });
+  const first = await cache.search("s", input, memoryPolicy, async () => {
+    asks++;
+    return answer("kept");
+  });
+  const second = await cache.search("s", input, memoryPolicy, async () => {
+    asks++;
+    return answer("lost");
+  });
+  assert.deepEqual(first.results, ["kept"]);
+  assert.equal(second.fromCache, true);
+  assert.equal(asks, 1);
+  assert.ok(writes > 0);
+});
+
+test("node cache file is written with owner-only permissions", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const cache = createSearchCache({
+    file: nodeCacheFile(path),
+    now: () => 100,
+  });
+  await cache.search("skills.sh", input, diskPolicy, async () =>
+    answer("saved"),
+  );
+  assert.equal((await stat(path)).mode & 0o777, 0o600);
+});
+
+function memoryFile() {
+  let text;
+  return {
+    read: async () => text,
+    replace: async (next) => {
+      text = next;
+    },
+  };
+}
