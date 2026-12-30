@@ -134,7 +134,7 @@ test("renders mixed exact and scope history and withdraws only one comparison", 
       assert.ok(initialHtml.includes(newToolFingerprint));
       assert.match(initialHtml, /writer/);
       assert.match(initialHtml, /search on server search-server/);
-      assert.equal((initialHtml.match(/Compare versions/g) ?? []).length, 1);
+      assert.equal((initialHtml.match(/<a\b/g) ?? []).length, 1);
 
       const withdrawn = rowsFor(
         order,
@@ -158,7 +158,7 @@ test("renders mixed exact and scope history and withdraws only one comparison", 
       assert.ok(withdrawnHtml.includes(newSkillCommit));
       assert.doesNotMatch(withdrawnHtml, /search on server search-server/);
       assert.doesNotMatch(withdrawnHtml, new RegExp(oldToolFingerprint));
-      assert.equal((withdrawnHtml.match(/Compare versions/g) ?? []).length, 1);
+      assert.equal((withdrawnHtml.match(/<a\b/g) ?? []).length, 1);
     });
   }
 });

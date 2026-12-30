@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The mixed version notice test counts the accessible label text as a second comparison when main is included.",
+      "done": "Main adds an aria-label containing 'Compare versions' to the same single link. Changed both assertions to count rendered anchor elements; the targeted test passes with both row orders."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0: node_modules/.bin/prettier --write test/notice-mixed-version-sources.test.mjs passed; node_modules/.bin/tsc --project tsconfig.json --noEmit passed; PATH prepended with $HOME/tools/node_modules/.bin, node --experimental-strip-types --test --test-concurrency=1 test/notice-mixed-version-sources.test.mjs passed (3 tests). An initial test invocation without the required Node 24 PATH failed with 'node: bad option: --experimental-strip-types'; rerunning with Node 24 passed. ./check is the final gate.",
+  "left": []
+}
