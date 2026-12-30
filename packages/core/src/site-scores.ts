@@ -59,19 +59,15 @@ export function siteScoreView(
   for (const listing of listings) {
     const site = siteName(listing.source);
     for (const score of listing.scores) {
-      const shown = shownValue(listing.source, score.value, score.max);
-      if (shown === undefined) continue;
-
-      const isGrade =
-        listing.source === "skills-directory" && /^[A-F]$/i.test(shown);
-
-      const isSkillsDirectorySecurityNumber =
+      const lowerLabel = score.label.toLowerCase();
+      if (
         listing.source === "skills-directory" &&
-        typeof score.value === "number" &&
-        score.label.toLowerCase().includes("security");
-
-      if (isSkillsDirectorySecurityNumber) {
-        const text = "See the security score on Skills Directory";
+        (lowerLabel.includes("security") || lowerLabel.includes("grade"))
+      ) {
+        const text =
+          lowerLabel.includes("security") && lowerLabel.includes("score")
+            ? "See the security score on Skills Directory"
+            : "See the grade on Skills Directory";
         lines.push({
           site,
           label: score.label,
@@ -82,6 +78,12 @@ export function siteScoreView(
         });
         continue;
       }
+
+      const shown = shownValue(listing.source, score.value, score.max);
+      if (shown === undefined) continue;
+
+      const isGrade =
+        listing.source === "skills-directory" && /^[A-F]$/i.test(shown);
 
       if (isGrade) {
         const text = "See the grade on Skills Directory";

@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Skills Directory security and grade values could be shown when they did not match the narrow grade or numeric shapes.",
+      "done": "Moved the Skills Directory security/grade label gate ahead of value formatting, so those labels always link to the listing regardless of value shape. The gate keeps the security-score link for labels containing both security and score, and the grade link otherwise. test/site-scores.test.mjs covers B-, string 30, F with trailing space, and a grade label with string 30."
+    }
+  ],
+  "tests": "In repo/, node --experimental-strip-types --test --test-concurrency=1 test/site-scores.test.mjs passed (10 tests); node_modules/.bin/tsc --project tsconfig.json --noEmit passed; node_modules/.bin/prettier --write packages/core/src/site-scores.ts test/site-scores.test.mjs completed. Two intermediate focused runs failed: the first after moving the gate had 4 old assertions expecting the grade link; the next had 1 expectation mismatch in the new regression test. The gate and expectations were corrected, and the final focused run passed. The initial test command also stopped before typecheck because those assertions failed. Exact pinned dependencies were available through the prescribed local node_modules link. ./check is recorded after this report.",
+  "left": []
+}

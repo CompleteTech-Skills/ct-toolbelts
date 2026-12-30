@@ -135,6 +135,49 @@ test("Skills Directory numeric security scores link to the listing after a faile
   assert.doesNotMatch(view.lines[0].text, /30/);
 });
 
+test("Skills Directory security and grade labels link regardless of value shape", () => {
+  const view = siteScoreView(
+    [
+      {
+        source: "skills-directory",
+        listingUrl: "https://example.test/skills/example-skill",
+        scores: [
+          { label: "Security", value: "B-" },
+          { label: "Security score", value: "30" },
+          { label: "Security grade", value: "F " },
+          { label: "Grade", value: "30" },
+        ],
+      },
+    ],
+    "passed",
+  );
+  assert.deepEqual(
+    view.lines.map(({ text, tone, url }) => [text, tone, url]),
+    [
+      [
+        "See the grade on Skills Directory",
+        "plain",
+        "https://example.test/skills/example-skill",
+      ],
+      [
+        "See the security score on Skills Directory",
+        "plain",
+        "https://example.test/skills/example-skill",
+      ],
+      [
+        "See the grade on Skills Directory",
+        "plain",
+        "https://example.test/skills/example-skill",
+      ],
+      [
+        "See the grade on Skills Directory",
+        "plain",
+        "https://example.test/skills/example-skill",
+      ],
+    ],
+  );
+});
+
 test("numeric poor score boundary is below 50", () => {
   const listing = {
     source: "agentskill.sh",
