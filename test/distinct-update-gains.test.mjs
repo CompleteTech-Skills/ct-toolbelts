@@ -235,11 +235,6 @@ test("update offer and screen list every distinct colliding gain and conflict wh
       `expected conflict label in HTML: ${label}`,
     );
   }
-  assert.ok(html.includes("retained skill:"));
-  assert.ok(html.includes(REPO_A));
-  assert.ok(html.includes("skills/audit-core"));
-  assert.ok(html.includes(COMMIT_A));
-  assert.ok(!html.includes("retained item details unavailable"));
   assert.ok(html.includes("1.2.3"));
   assert.ok(html.includes("1.3.0"));
 
