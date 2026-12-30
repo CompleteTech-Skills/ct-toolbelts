@@ -64,6 +64,14 @@ async function readShippedFile(
   folder: CachedSkillFolder,
   file: string,
 ): Promise<string> {
+  if (file.startsWith('"')) {
+    try {
+      const decoded: unknown = JSON.parse(file);
+      if (typeof decoded === "string") file = decoded;
+    } catch {
+      // Keep invalid JSON as a raw path so the usual shipped-file check rejects it.
+    }
+  }
   if (
     !file ||
     file.startsWith("/") ||
@@ -149,7 +157,7 @@ export function createSkillReader(isLoaded: (name: string) => boolean): {
       const listing = otherFiles.length
         ? otherFiles.map((item) => `- ${displayFilePath(item)}`).join("\n")
         : "none";
-      return `${instructions}\n\nFolder: ${resolve(skill.folder.path)}\nOther shipped files (pass one path as file to read it):\n${listing}`;
+      return `${instructions}\n\nFolder: ${resolve(skill.folder.path)}\nOther shipped files (pass one listed path as file to read it; quoted paths are JSON strings):\n${listing}`;
     },
   };
 }

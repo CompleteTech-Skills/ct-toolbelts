@@ -56,18 +56,19 @@ test("lists shipped paths individually and each displayed path can be read", asy
   const displayed = response
     .split("\n")
     .filter((line) => line.startsWith("- "))
-    .map((line) => {
-      const value = line.slice(2);
-      return value.startsWith('"') ? JSON.parse(value) : value;
-    });
-  assert.deepEqual(displayed, files);
+    .map((line) => line.slice(2));
+  assert.deepEqual(
+    displayed,
+    files.map((file) => (/[,\s"]/u.test(file) ? JSON.stringify(file) : file)),
+  );
   for (const [index, file] of files.entries()) {
     assert.equal(
       await reader.read("listing", displayed[index]),
       `file body ${index}`,
     );
   }
-  assert.match(response, /pass one path as file to read it/);
+  assert.match(response, /pass one listed path as file to read it/);
+  assert.match(response, /quoted paths are JSON strings/);
 
   reader.remove("listing");
   await assert.rejects(
@@ -76,7 +77,7 @@ test("lists shipped paths individually and each displayed path can be read", asy
   );
 });
 
-test("lists a path containing double quotes with reversible JSON quoting", async (t) => {
+test("accepts a displayed JSON path with a double quote", async (t) => {
   const temporary = await mkdtemp(join(tmpdir(), "skill-file-listing-quote-"));
   const path = await realpath(temporary);
   t.after(() => rm(path, { recursive: true, force: true }));
@@ -100,7 +101,7 @@ test("lists a path containing double quotes with reversible JSON quoting", async
   const response = await reader.read("quote");
   const listing = response.split("\n").find((line) => line.startsWith("- "));
   assert.equal(listing, `- ${JSON.stringify(quoted)}`);
-  assert.equal(JSON.parse(listing.slice(2)), quoted);
+  await assert.rejects(reader.read("quote", listing.slice(2)), /ENOENT/);
 });
 
 test("an empty folder gives readable guidance without inventing a file", async (t) => {
