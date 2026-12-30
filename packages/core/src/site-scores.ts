@@ -65,6 +65,24 @@ export function siteScoreView(
       const isGrade =
         listing.source === "skills-directory" && /^[A-F]$/i.test(shown);
 
+      const isSkillsDirectorySecurityNumber =
+        listing.source === "skills-directory" &&
+        typeof score.value === "number" &&
+        score.label.toLowerCase().includes("security");
+
+      if (isSkillsDirectorySecurityNumber) {
+        const text = "See the security score on Skills Directory";
+        lines.push({
+          site,
+          label: score.label,
+          shown: text,
+          tone: "plain",
+          text,
+          url: listing.listingUrl,
+        });
+        continue;
+      }
+
       if (isGrade) {
         const text = "See the grade on Skills Directory";
         lines.push({

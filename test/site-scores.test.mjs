@@ -93,6 +93,48 @@ test("every Skills Directory letter grade uses the listing link", () => {
   }
 });
 
+test("Skills Directory numeric security scores link to the listing after a passed scan", () => {
+  const view = siteScoreView(
+    [
+      {
+        source: "skills-directory",
+        listingUrl: "https://example.test/skills/example-skill",
+        scores: [{ label: "Security score", value: 30, max: 100 }],
+      },
+    ],
+    "passed",
+  );
+  assert.equal(view.pauses, false);
+  assert.equal(view.lines[0].tone, "plain");
+  assert.equal(
+    view.lines[0].text,
+    "See the security score on Skills Directory",
+  );
+  assert.equal(view.lines[0].url, "https://example.test/skills/example-skill");
+  assert.doesNotMatch(view.lines[0].text, /30/);
+});
+
+test("Skills Directory numeric security scores link to the listing after a failed scan", () => {
+  const view = siteScoreView(
+    [
+      {
+        source: "skills-directory",
+        listingUrl: "https://example.test/skills/example-skill",
+        scores: [{ label: "Security score", value: 30, max: 100 }],
+      },
+    ],
+    "failed",
+  );
+  assert.equal(view.pauses, true);
+  assert.equal(view.lines[0].tone, "plain");
+  assert.equal(
+    view.lines[0].text,
+    "See the security score on Skills Directory",
+  );
+  assert.equal(view.lines[0].url, "https://example.test/skills/example-skill");
+  assert.doesNotMatch(view.lines[0].text, /30/);
+});
+
 test("numeric poor score boundary is below 50", () => {
   const listing = {
     source: "agentskill.sh",
