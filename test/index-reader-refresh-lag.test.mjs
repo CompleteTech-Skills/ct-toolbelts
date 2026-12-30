@@ -93,6 +93,33 @@ test("failed reads retain the last snapshot and distinguish failure from an empt
   assert.deepEqual(reader.snapshot().all(), []);
 });
 
+test("damaged stored files fail refresh without losing the last snapshot", async () => {
+  const stored = memoryFile();
+  const writer = await openLocalIndex(stored.file);
+  await writer.add("belt", [entry("skill:one", "1")]);
+  const reader = await createIndexReader(stored.file);
+  for (const text of [
+    '{"version":1,"records":[{"scope":"belt"',
+    "not json at all",
+    "null",
+    "[]",
+    '{"version":2,"records":[]}',
+    '{"version":1,"records":{}}',
+    JSON.stringify({ version: 1, records: [{ scope: "belt", entry: {} }] }),
+    JSON.stringify({
+      version: 1,
+      records: [{ scope: "", entry: entry("skill:one", "2") }],
+    }),
+  ]) {
+    await stored.file.replace(text);
+    assert.equal((await reader.refresh()).ok, false, text);
+    assert.equal(reader.snapshot().get("skill:one")?.version, "1", text);
+  }
+  await stored.file.replace('{"version":1,"records":[]}');
+  assert.deepEqual(await reader.refresh(), { ok: true, published: true });
+  assert.deepEqual(reader.snapshot().all(), []);
+});
+
 test("refresh keeps private entries out of shareable results and ignores session-only writes", async () => {
   const stored = memoryFile();
   const writer = await openLocalIndex(stored.file);
