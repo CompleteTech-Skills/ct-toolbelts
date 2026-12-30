@@ -257,7 +257,10 @@ export function createPinManagementScreen(
         if (!Array.isArray(parsed) || !target) {
           return update("That pin is no longer available.");
         }
-        await store.unpin(target);
+        const removed = await store.unpin(target);
+        if (!removed) {
+          return update("That pin was already gone; no removal was made.");
+        }
         return update(`Unpinned ${pinLabel(target, boundContext.project)}.`);
       },
       "pin-cancel": async () => ({
