@@ -1,0 +1,410 @@
+import type { SourceListing } from "../../connectors/src/connector-contract.ts";
+import type {
+  BeltMatch,
+  BeltSearchResult,
+} from "../../core/src/belt-search.ts";
+import type { CombinedSearchResults } from "../../core/src/combined-search-results.ts";
+import type { LoadScore } from "../../core/src/load-score.ts";
+import type { MergedListing } from "../../core/src/merge-listings.ts";
+import type { SkippedSource } from "../../core/src/parallel-search.ts";
+import {
+  beltView,
+  type BeltViewInput,
+  type BeltViewItem,
+} from "./belt-view.ts";
+import type { ActionValues, PickerView } from "./picker-view.ts";
+import { describeScore } from "./score-warning.ts";
+import {
+  readPicks,
+  searchStateFrom,
+  searchView,
+  type ResultRow,
+  type SearchState,
+} from "./search-view.ts";
+
+const UNKNOWN_TRUST = "Trust not known";
+const DEFAULT_PUBLIC_BELTS_SOURCE = "public-belts";
+
+export type BuildSearchSelectionInput = {
+  text: string;
+  combined: CombinedSearchResults;
+  belts?: BeltSearchResult;
+  respondingSources: number;
+  /** Caller-supplied trust labels keyed by merged listing id or belt entry id. No trust is inferred. */
+  trustLabels?: Readonly<Record<string, string>>;
+  /** Source label used when belts.publicUnavailable is true. */
+  publicBeltsSource?: string;
+};
+
+export type SearchSelectionSnapshot = {
+  text: string;
+  rows: readonly ResultRow[];
+  skipped: readonly SkippedSource[];
+  state: SearchState;
+  view: PickerView;
+  skillsById: ReadonlyMap<string, MergedListing<SourceListing>>;
+  beltsById: ReadonlyMap<string, BeltMatch>;
+};
+
+export type SelectionItemTarget =
+  | {
+      kind: "belt";
+      id: string;
+      row: ResultRow;
+      match: BeltMatch;
+    }
+  | {
+      kind: "items";
+      ids: readonly string[];
+      rows: readonly ResultRow[];
+      listings: readonly MergedListing<SourceListing>[];
+    };
+
+export type ResolvedSelection = {
+  name: string;
+  description?: string;
+  items: readonly BeltViewItem[];
+};
+
+export type ResolveSelectionResult =
+  { ok: true; value: ResolvedSelection } | { ok: false; message: string };
+
+export type ScorePreviewRequest = {
+  requestId: string;
+  target: SelectionItemTarget;
+  items: readonly BeltViewItem[];
+};
+
+export type ScorePreviewResult = {
+  score: LoadScore;
+  estimate: boolean;
+  personPresent: boolean;
+};
+
+export type SelectSearchResultOptions = {
+  requestId: string;
+  values: ActionValues;
+  snapshot: SearchSelectionSnapshot;
+  resolveItems: (
+    target: SelectionItemTarget,
+  ) => ResolveSelectionResult | Promise<ResolveSelectionResult>;
+  previewScore: (
+    request: ScorePreviewRequest,
+  ) => ScorePreviewResult | Promise<ScorePreviewResult>;
+};
+
+export type SelectSearchResultOutcome =
+  | {
+      ok: true;
+      requestId: string;
+      target: SelectionItemTarget;
+      beltInput: BeltViewInput;
+      view: PickerView;
+    }
+  | { ok: false; message: string };
+
+function callerTrustLabel(
+  id: string,
+  trustLabels: Readonly<Record<string, string>> | undefined,
+): string {
+  if (trustLabels === undefined || !Object.hasOwn(trustLabels, id)) {
+    return UNKNOWN_TRUST;
+  }
+  const label = trustLabels[id];
+  return typeof label === "string" && label.trim() !== ""
+    ? label
+    : UNKNOWN_TRUST;
+}
+
+function firstNonEmpty(
+  values: readonly (string | undefined)[],
+): string | undefined {
+  for (const value of values) {
+    if (typeof value === "string" && value.trim() !== "") return value;
+  }
+  return undefined;
+}
+
+function repositoryOwner(repo: string | undefined): string | null {
+  if (repo === undefined) return null;
+  const match =
+    /^github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/[A-Za-z0-9._-]+$/.exec(
+      repo,
+    );
+  return match?.[1] ?? null;
+}
+
+function skillRowFromMerged(
+  merged: MergedListing<SourceListing>,
+  trustLabels: Readonly<Record<string, string>> | undefined,
+): ResultRow {
+  const description = firstNonEmpty(
+    merged.listings.map((listing) => listing.description),
+  );
+  const provider = repositoryOwner(merged.origin?.repo);
+
+  const scores: ResultRow["scores"] = merged.listings.flatMap((listing) =>
+    listing.scores.map((score) => ({
+      source: listing.source,
+      label: score.label,
+      value: score.value,
+      ...(score.max === undefined ? {} : { max: score.max }),
+    })),
+  );
+
+  return {
+    id: merged.id,
+    kind: "skill",
+    name: merged.name,
+    ...(description === undefined ? {} : { description }),
+    provider,
+    sources: [...merged.foundOn],
+    trust: callerTrustLabel(merged.id, trustLabels),
+    scores,
+  };
+}
+
+function beltRowFromMatch(
+  match: BeltMatch,
+  trustLabels: Readonly<Record<string, string>> | undefined,
+): ResultRow {
+  const entry = match.candidate.entry;
+  const description =
+    entry.description !== undefined && entry.description.trim() !== ""
+      ? entry.description
+      : undefined;
+
+  return {
+    id: entry.id,
+    kind: "belt",
+    name: entry.name,
+    ...(description === undefined ? {} : { description }),
+    provider: entry.provider?.value ?? null,
+    sources: [...new Set(entry.sources.value)],
+    trust: callerTrustLabel(entry.id, trustLabels),
+    scores: [],
+  };
+}
+
+function singleValue(values: ActionValues, key: string): string | undefined {
+  if (!Object.hasOwn(values, key)) return undefined;
+  const list = values[key];
+  if (!Array.isArray(list) || list.length !== 1) return undefined;
+  const value = list[0];
+  return typeof value === "string" && value.trim() !== "" ? value : undefined;
+}
+
+function cloneBeltItem(item: BeltViewItem): BeltViewItem {
+  return {
+    id: item.id,
+    kind: item.kind,
+    name: item.name,
+    ...(item.description === undefined
+      ? {}
+      : { description: item.description }),
+    provider: item.provider,
+    trust: item.trust,
+    tokens: item.tokens,
+    ...(item.unavailable === undefined
+      ? {}
+      : { unavailable: item.unavailable }),
+  };
+}
+
+/**
+ * Connect combined skill results and belt matches to the search view.
+ * Trust labels are caller-supplied only; no trust is inferred and no
+ * connector calls or loads occur here.
+ */
+export function buildSearchSelection(
+  input: BuildSearchSelectionInput,
+): SearchSelectionSnapshot {
+  const rows: ResultRow[] = [];
+  const seenIds = new Set<string>();
+  const skillsById = new Map<string, MergedListing<SourceListing>>();
+  const beltsById = new Map<string, BeltMatch>();
+
+  const addRow = (row: ResultRow): void => {
+    if (seenIds.has(row.id)) {
+      throw new RangeError(`Duplicate search result id: ${row.id}`);
+    }
+    seenIds.add(row.id);
+    rows.push(row);
+  };
+
+  if (input.belts !== undefined) {
+    for (const match of input.belts.matches) {
+      const row = beltRowFromMatch(match, input.trustLabels);
+      addRow(row);
+      beltsById.set(row.id, match);
+    }
+  }
+
+  for (const merged of input.combined.results) {
+    const row = skillRowFromMerged(merged, input.trustLabels);
+    addRow(row);
+    skillsById.set(row.id, merged);
+  }
+
+  const skipped: SkippedSource[] = input.combined.skipped.map((entry) => ({
+    ...entry,
+  }));
+
+  if (input.belts?.publicUnavailable === true) {
+    const publicSource = input.publicBeltsSource ?? DEFAULT_PUBLIC_BELTS_SOURCE;
+    if (!skipped.some((entry) => entry.source === publicSource)) {
+      skipped.push({
+        source: publicSource,
+        reason: "error",
+        message: "Public belts are unavailable.",
+      });
+    }
+  }
+
+  const state = searchStateFrom(
+    input.text,
+    rows,
+    skipped,
+    input.respondingSources,
+  );
+  const view = searchView(state);
+
+  return {
+    text: input.text,
+    rows,
+    skipped,
+    state,
+    view,
+    skillsById,
+    beltsById,
+  };
+}
+
+/**
+ * Validate a belt or single-item selection against the current search snapshot,
+ * resolve it to the caller's item details, request a load score preview for
+ * precisely that resolved set, and return the belt view without loading.
+ */
+export async function selectSearchResult(
+  options: SelectSearchResultOptions,
+): Promise<SelectSearchResultOutcome> {
+  if (options.requestId.trim() === "") {
+    return { ok: false, message: "Missing request id." };
+  }
+
+  const action = singleValue(options.values, "action");
+  if (action !== "view-belt" && action !== "pick-items") {
+    return { ok: false, message: "Unknown search action." };
+  }
+
+  const rowsById = new Map<string, ResultRow>();
+  for (const row of options.snapshot.rows) {
+    rowsById.set(row.id, row);
+  }
+
+  let target: SelectionItemTarget;
+  if (action === "view-belt") {
+    const beltId = singleValue(options.values, "belt");
+    if (beltId === undefined) {
+      return { ok: false, message: "Select a single belt." };
+    }
+    const row = rowsById.get(beltId);
+    const match = options.snapshot.beltsById.get(beltId);
+    if (row === undefined || match === undefined || row.kind !== "belt") {
+      return {
+        ok: false,
+        message: "Selected belt is no longer available. Search again.",
+      };
+    }
+    target = { kind: "belt", id: beltId, row, match };
+  } else {
+    const picks = readPicks(options.values, options.snapshot.rows);
+    if (!picks.ok) {
+      return picks;
+    }
+    const selectedRows: ResultRow[] = [];
+    const selectedListings: MergedListing<SourceListing>[] = [];
+    for (const id of picks.ids) {
+      const row = rowsById.get(id);
+      const listing = options.snapshot.skillsById.get(id);
+      if (row === undefined || listing === undefined) {
+        return {
+          ok: false,
+          message: `Selected item is no longer available: ${id}.`,
+        };
+      }
+      selectedRows.push(row);
+      selectedListings.push(listing);
+    }
+    target = {
+      kind: "items",
+      ids: [...picks.ids],
+      rows: selectedRows,
+      listings: selectedListings,
+    };
+  }
+
+  let resolved: ResolveSelectionResult;
+  try {
+    resolved = await options.resolveItems(target);
+  } catch {
+    return { ok: false, message: "Could not resolve selected item details." };
+  }
+
+  if (!resolved.ok) {
+    return { ok: false, message: resolved.message };
+  }
+
+  if (resolved.value.items.length === 0) {
+    return { ok: false, message: "No items were resolved for this selection." };
+  }
+
+  const itemIds = new Set<string>();
+  const resolvedItems: BeltViewItem[] = [];
+  for (const item of resolved.value.items) {
+    if (itemIds.has(item.id)) {
+      return { ok: false, message: `Duplicate resolved item: ${item.id}.` };
+    }
+    itemIds.add(item.id);
+    resolvedItems.push(cloneBeltItem(item));
+  }
+
+  let preview: ScorePreviewResult;
+  try {
+    preview = await options.previewScore({
+      requestId: options.requestId,
+      target,
+      items: resolvedItems
+        .filter(
+          (item) => item.unavailable === undefined || item.unavailable === "",
+        )
+        .map(cloneBeltItem),
+    });
+  } catch {
+    return { ok: false, message: "Could not calculate load score preview." };
+  }
+
+  const warning = describeScore(preview.score, {
+    estimate: preview.estimate,
+    personPresent: preview.personPresent,
+  });
+
+  const beltInput: BeltViewInput = {
+    requestId: options.requestId,
+    name: resolved.value.name,
+    ...(resolved.value.description === undefined ||
+    resolved.value.description === ""
+      ? {}
+      : { description: resolved.value.description }),
+    items: resolvedItems,
+    warning,
+  };
+
+  return {
+    ok: true,
+    requestId: options.requestId,
+    target,
+    beltInput,
+    view: beltView(beltInput),
+  };
+}
