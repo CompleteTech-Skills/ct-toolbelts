@@ -1,11 +1,6 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Test save prompts after empty rounds",
+  "summary": "I added an integration test using the real session event store, persisted save memory, and a recording presenter. It verifies that empty rounds and a round with one user added skill do not consume the save question claim, then checks the skill and tool are presented once with correct use marks. It reopens history and memory to verify later empty rounds stay silent, including after project opt-out.",
+  "tests": "Node 24: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/save-after-empty-rounds.test.mjs passed (1 test). ./check is the final required gate.",
+  "limits": []
 }
