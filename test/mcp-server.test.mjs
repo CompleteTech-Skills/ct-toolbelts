@@ -631,6 +631,36 @@ test("session lock coordinates separate processes", async (t) => {
   );
 });
 
+test("session lock owner writes retry transient permission errors", async (t) => {
+  const { mkdir, readFile, rename } = await import("node:fs/promises");
+  const { writeLockOwner } =
+    await import("../packages/server/src/session-state.ts");
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = join(root, "shared.lock");
+  await mkdir(lock);
+  const owner = {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    heartbeatAt: Date.now(),
+  };
+  let attempts = 0;
+  await writeLockOwner(lock, owner, async (source, destination) => {
+    attempts += 1;
+    if (attempts === 1) {
+      const error = new Error("temporary permission error");
+      error.code = "EPERM";
+      throw error;
+    }
+    await rename(source, destination);
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(
+    JSON.parse(await readFile(join(lock, "owner.json"), "utf8")),
+    owner,
+  );
+});
+
 test("a session with a dead lock owner fails promptly with the stale lock identity", async (t) => {
   const { createHash } = await import("node:crypto");
   const { mkdir, writeFile } = await import("node:fs/promises");
