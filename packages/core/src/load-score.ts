@@ -72,12 +72,50 @@ function add(a: Fraction, b: Fraction): Fraction {
   return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
 }
 
+function fractionToFiniteNumber(name: string, fraction: Fraction): number {
+  const { num, den } = fraction;
+  if (num === 0n) return 0;
+
+  // Estimate base-2 exponent so that 2^exp <= num / den < 2^(exp + 1).
+  let exp = num.toString(2).length - den.toString(2).length;
+  if (exp >= 0 ? num < den << BigInt(exp) : num << BigInt(-exp) < den) {
+    exp -= 1;
+  } else if (
+    exp + 1 >= 0
+      ? num >= den << BigInt(exp + 1)
+      : num << BigInt(-(exp + 1)) >= den
+  ) {
+    exp += 1;
+  }
+  if (exp > 1023) {
+    throw new RangeError(`${name} must be a finite number`);
+  }
+
+  // Round to nearest-even at the IEEE 754 double precision boundary (including subnormals).
+  const shift = Math.max(exp - 52, -1074);
+  const scaledNum = shift < 0 ? num << BigInt(-shift) : num;
+  const scaledDen = shift >= 0 ? den << BigInt(shift) : den;
+  let q = scaledNum / scaledDen;
+  const twiceRem = (scaledNum % scaledDen) << 1n;
+  if (twiceRem > scaledDen || (twiceRem === scaledDen && (q & 1n) === 1n)) {
+    q += 1n;
+  }
+  if (q >= 1n << 53n && exp === 1023) {
+    throw new RangeError(`${name} must be a finite number`);
+  }
+  const result = Number(q) * 2 ** shift;
+  if (!Number.isFinite(result)) {
+    throw new RangeError(`${name} must be a finite number`);
+  }
+  return result;
+}
+
 function displayScore(
   count: number,
   tokens: Fraction,
   capacity: Fraction,
   multiplier: number,
-): { display: string; tenths: bigint } {
+): { display: string; tenths: bigint; rawScoreFraction: Fraction } {
   const factor = decimalFraction(multiplier);
   // score = (count + multiplier * tokens / capacity * 100) / 2
   const den = 2n * factor.den * tokens.den * capacity.num;
@@ -89,6 +127,7 @@ function displayScore(
   return {
     display: `${tenths / 10n}${fractional ? `.${fractional}` : ""}`,
     tenths,
+    rawScoreFraction: { num, den },
   };
 }
 
@@ -122,14 +161,10 @@ export function calculateLoadScore(
     );
   }
   let itemCount = 0;
-  let itemTokens = unlistedResidentTokens;
-  let residentTokenCount = 0;
   let exactTokens: Fraction = decimalFraction(unlistedResidentTokens);
-  let residentTokens: Fraction = { num: 0n, den: 1n };
+  let residentTokens: Fraction = decimalFraction(unlistedResidentTokens);
 
   itemCount += unlistedResidentCount;
-  residentTokenCount += unlistedResidentTokens;
-  residentTokens = decimalFraction(unlistedResidentTokens);
 
   for (const item of input.items) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
@@ -140,7 +175,6 @@ export function calculateLoadScore(
         !(item.kind === "tool" && item.definitionInContext === false);
       if (present) {
         itemCount += 1;
-        itemTokens += tokens;
         exactTokens = add(exactTokens, decimalFraction(tokens));
       }
       if (item.resident && (present || item.residentTokens !== undefined)) {
@@ -148,7 +182,6 @@ export function calculateLoadScore(
           "resident tokens",
           item.residentTokens ?? tokens,
         );
-        residentTokenCount += measured;
         residentTokens = add(residentTokens, decimalFraction(measured));
       }
       continue;
@@ -159,10 +192,8 @@ export function calculateLoadScore(
     )
       continue;
     itemCount += 1;
-    itemTokens += tokens;
     exactTokens = add(exactTokens, decimalFraction(tokens));
     if (item.resident) {
-      residentTokenCount += tokens;
       residentTokens = add(residentTokens, decimalFraction(tokens));
     }
   }
@@ -171,8 +202,11 @@ export function calculateLoadScore(
   let capacityFraction: Fraction | null = null;
   if (input.freeContext !== undefined) {
     const free = nonNegativeFinite("freeContext", input.freeContext);
-    contextCapacity = free + residentTokenCount;
     capacityFraction = add(decimalFraction(free), residentTokens);
+    contextCapacity = fractionToFiniteNumber(
+      "contextCapacity",
+      capacityFraction,
+    );
   } else if (input.totalContext !== undefined) {
     contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
     capacityFraction = decimalFraction(contextCapacity);
@@ -183,7 +217,7 @@ export function calculateLoadScore(
       "item count adjustment cannot make the count negative",
     );
   }
-  const tokensUsed = itemTokens;
+  const tokensUsed = fractionToFiniteNumber("tokensUsed", exactTokens);
   if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
     return {
       itemCount: scoredItemCount,
@@ -196,14 +230,17 @@ export function calculateLoadScore(
     };
   }
 
-  const percentUsed = (tokensUsed / contextCapacity) * 100;
-  const rawScore = (scoredItemCount + multiplier * percentUsed) / 2;
-  const { display, tenths } = displayScore(
+  const percentUsed = fractionToFiniteNumber("percentUsed", {
+    num: 100n * exactTokens.num * capacityFraction.den,
+    den: exactTokens.den * capacityFraction.num,
+  });
+  const { display, tenths, rawScoreFraction } = displayScore(
     scoredItemCount,
     exactTokens,
     capacityFraction,
     multiplier,
   );
+  const rawScore = fractionToFiniteNumber("rawScore", rawScoreFraction);
   const level: LoadScoreLevel =
     tenths >= 750n
       ? "strong-warning"
