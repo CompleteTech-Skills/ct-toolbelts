@@ -100,7 +100,8 @@ test("joins shuffled facts by identity, expands servers, and renders the exact a
   assert.match(html, /fingerprint-b/);
   assert.match(html, /commit-a/);
   assert.equal((html.match(/name="item"/g) ?? []).length, 3);
-  assert.doesNotMatch(html, /fingerprint-covered/);
+  assert.match(html, /fingerprint-covered/);
+  assert.doesNotMatch(html, /name="item" value="[^"]*fingerprint-covered/);
 });
 
 test("an unresolved row disables the entire actionable review", () => {
