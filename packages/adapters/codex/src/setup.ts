@@ -1,19 +1,10 @@
-export const HEADLESS_TOOLS = ["load", "unload", "run_tool"] as const;
-
-export function headlessPermissions(): {
-  toml: string;
+export function headlessSetupGuidance(): {
   explanation: string;
   confirmed: false;
 } {
-  const toml = HEADLESS_TOOLS.map(
-    (tool) =>
-      `[mcp_servers.ct-toolbelts.tools.${tool}]\napproval_mode = "approve"`,
-  ).join("\n\n");
-
   return {
-    toml,
     explanation:
-      "`codex exec` refuses these tools because nobody can answer its approval requests. Allowing `run_tool` lets Codex call every belt tool without asking. Tool Belts still asks for each belt tool, and with nobody there an unapproved tool is refused. These lines have not been tested in a live headless run.",
+      "Do not approve `run_tool` for headless use yet. That lets Codex call every belt tool without asking, and Tool Belts does not yet check each belt tool's approval. Per-tool approval is planned but not implemented. These setup instructions have not been tested in a live headless run.",
     confirmed: false,
   };
 }
