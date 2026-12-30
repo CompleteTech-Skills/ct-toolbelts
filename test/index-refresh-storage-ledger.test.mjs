@@ -208,6 +208,33 @@ test("removal of one scope distinguishes retained copy from unexpected loss", as
   assert.deepEqual(ledger.unexpectedLosses, [soleEntry.id]);
 });
 
+test("missing saveable entry is session-only when its supplied scope does not expect saving", async () => {
+  const storage = makeMemoryIndexFile();
+  const index = await openLocalIndex(storage.file);
+  const entry = makeEntry({
+    id: "skill:session-only-saveable",
+    name: "Session Only Saveable",
+    version: "1.0.0",
+  });
+  await index.replaceScope("search:temp", [entry]);
+  storage.content = undefined;
+
+  const ledger = await buildIndexRefreshStorageLedger({
+    running: index,
+    file: storage.file,
+    scopes: [{ scope: "search:temp", entries: [entry], expectedSaved: false }],
+  });
+
+  const row = ledger.entries.find((item) => item.id === entry.id);
+  assert.equal(row?.status, "session-only");
+  assert.deepEqual(row?.expectedScopes, []);
+  assert.deepEqual(row?.sessionOnlyScopes, ["search:temp"]);
+  assert.equal(row?.unexpectedLossReason, undefined);
+  assert.equal(ledger.publicCounts.sessionOnly, 1);
+  assert.equal(ledger.publicCounts.unexpectedLoss, 0);
+  assert.deepEqual(ledger.unexpectedLosses, []);
+});
+
 test("changed storage preference separates session-only from saved versions under another scope", async () => {
   const storage = makeMemoryIndexFile();
   const index = await openLocalIndex(storage.file);

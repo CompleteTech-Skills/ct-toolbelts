@@ -357,8 +357,12 @@ export async function buildIndexRefreshStorageLedger(
       }
     } else if (runningEntry !== undefined && recoveredEntry === undefined) {
       if (runningEntry.mayBeSaved) {
-        status = "unexpected-loss";
-        unexpectedLossReason = "running-saveable-missing";
+        if (suppliedForId.length > 0 && expectedScopes.length === 0) {
+          status = "session-only";
+        } else {
+          status = "unexpected-loss";
+          unexpectedLossReason = "running-saveable-missing";
+        }
       } else if (expectedScopes.length > 0) {
         status = "unexpected-loss";
         unexpectedLossReason = "expected-scope-missing";
