@@ -290,6 +290,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
             )
               continue;
             const about = String(tool.description ?? "");
+            const check = checkToolDefinition(tool);
             const own = words(
               `${server} ${tool.name.replace(/[_.-]/g, " ")} ${about}`,
             );
@@ -297,7 +298,10 @@ export function createToolBackend(deps: ToolBackendDeps): {
             if (score > 0)
               matches.push({
                 score,
-                line: `tool ${server}/${tool.name}: ${plainLine(about, 160)}`,
+                line:
+                  check.evidence === "failed"
+                    ? `tool ${server}/${tool.name}: paused: its description did not pass the check`
+                    : `tool ${server}/${tool.name}: ${plainLine(about, 160)}`,
               });
           }
         }),
