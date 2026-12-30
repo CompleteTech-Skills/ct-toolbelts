@@ -256,10 +256,7 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
   assertWarningsMatchExceptEstimateNote(afterUnload.warning, toStrong.warning);
   assert.equal(afterUnload.warning.level, "strong-warning");
   assert.equal(afterUnload.warning.confirm, "waiting");
-  assert.equal(
-    afterUnload.warning.note,
-    "Estimate: the agent did not report its context size.",
-  );
+  assert.equal(afterUnload.warning.note, snapshotEstimateNote);
   assert.deepEqual(
     afterUnload.staying.map((row) => row.id),
     [skillId],
