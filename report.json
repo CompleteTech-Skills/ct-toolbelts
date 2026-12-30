@@ -2,25 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "Omitted items were hidden when the smaller selection still waited.",
-      "done": "The review now derives omitted rows from requested items and chosen IDs for waiting plans and explains that the selection still scores 75 (limit 75). test/pi-smaller-load-review.test.mjs asserts both omitted identities and reasons."
-    },
-    {
-      "i": 1,
-      "point": "Escape did not emit a close intent.",
-      "done": "The review now forwards the screen close event as { type: \"close\" }. test/pi-smaller-load-review.test.mjs asserts Escape emits that intent."
-    },
-    {
-      "i": 2,
-      "point": "The waiting-plan omission defect duplicates point 0 and the open review finding.",
-      "done": "Fixed with point 0; test/pi-smaller-load-review.test.mjs covers the waiting selection at the limit."
-    },
-    {
-      "i": 3,
-      "point": "The Escape defect duplicates point 1 and the open review finding.",
-      "done": "Fixed with point 1; test/pi-smaller-load-review.test.mjs covers Escape on the review."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check and npm run typecheck passed; node --experimental-strip-types --test test/pi-smaller-load-review.test.mjs passed (6 tests). Exact installed versions checked: Prettier 3.10.3 and TypeScript 5.9.3 match; yaml 2.8.1, ajv 8.20.0, and @types/node 22.19.0 do not match package.json pins, so checks using those dependencies could not be verified against the exact pins. The required ./check gate is still pending.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
