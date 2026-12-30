@@ -276,7 +276,6 @@ export async function createServer({
         }
         state.loads[itemName] = result.items;
         for (const item of result.items) {
-          if (codeMode && item.kind === "tool") continue;
           const key = keyFor(item);
           const size = estimateItemSize(item.shown);
           if (item.kind === "skill") {

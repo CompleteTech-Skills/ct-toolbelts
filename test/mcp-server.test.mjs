@@ -346,10 +346,12 @@ test("code mode validates, authorizes, and counts only returned definitions", as
   const { root, server, text, b } = await setup(t, "one", { codeMode: true });
   const { openSession } =
     await import("../packages/server/src/session-state.ts");
-  await text("load", { name: "pack" });
+  const loaded = JSON.parse(await text("load", { name: "pack" }));
+  assert.equal(loaded.items[0].shown, itemTool.shown);
   assert.equal(
-    (await openSession(root, "one")).state.inContext["tool:alpha/format_doc"],
-    undefined,
+    (await openSession(root, "one")).state.inContext["tool:alpha/format_doc"]
+      .tokens,
+    Math.ceil([...itemTool.shown].length / 4),
   );
   assert.match(await text("look_up_tool", { name: 3 }), /string/);
   assert.match(await text("look_up_tool", { name: "other" }), /not loaded/);
@@ -762,4 +764,48 @@ test("session lock is released after an operation throws", async (t) => {
     await withSession(root, "shared", async () => "available"),
     "available",
   );
+});
+
+test("a long session operation does not time out another instance", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { withSession } =
+    await import("../packages/server/src/session-state.ts");
+  let release;
+  let entered;
+  const ready = new Promise((resolve) => {
+    entered = resolve;
+  });
+  const held = withSession(root, "shared", async () => {
+    entered();
+    await new Promise((resolve) => {
+      release = resolve;
+    });
+  });
+  await ready;
+  let settled = false;
+  const waiting = withSession(root, "shared", async () => "available").finally(
+    () => {
+      settled = true;
+    },
+  );
+  await new Promise((resolve) => setTimeout(resolve, 10500));
+  assert.equal(settled, false);
+  release();
+  await held;
+  assert.equal(await waiting, "available");
+});
+
+test("code mode counts returned tool definitions once across repeated loads", async (t) => {
+  const { b, text, root } = await setup(t, "one", { codeMode: true });
+  const tool = { kind: "tool", server: "a", name: "x", shown: "x".repeat(400) };
+  b.value.load = async () => ({ status: "loaded", items: [tool] });
+  const result = JSON.parse(await text("load", { name: "first" }));
+  assert.equal(result.items[0].shown, tool.shown);
+  await text("load", { name: "second" });
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  const context = (await openSession(root, "one")).state.inContext;
+  assert.equal(context["tool:a/x"].tokens, 100);
+  assert.equal(Object.keys(context).length, 1);
 });

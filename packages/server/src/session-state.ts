@@ -86,7 +86,6 @@ export async function openSession(
 }
 
 // Directory creation is atomic across processes, but a crash leaves the lock behind.
-// The timeout also rejects a healthy holder that runs longer than ten seconds.
 // Crash recovery needs a reliable cross-process ownership primitive.
 export async function withSession<T>(
   root: string,
@@ -96,14 +95,12 @@ export async function withSession<T>(
   await mkdir(root, { recursive: true });
   const id = createHash("sha256").update(sessionId).digest("hex");
   const lock = join(root, `${id}.lock`);
-  const deadline = Date.now() + 10000;
   for (;;) {
     try {
       await mkdir(lock);
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-      if (Date.now() >= deadline) throw new Error("session lock timeout");
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }
