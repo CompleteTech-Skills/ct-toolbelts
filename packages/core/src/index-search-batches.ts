@@ -18,9 +18,15 @@ export type SearchBatchPermissions = {
 /** Summary returned after incrementally adding a combined search page. */
 export type IngestSearchBatchResult = {
   entries: IndexEntry[];
+  rejected: { skill: string; reason: string }[];
   moreSources: string[];
   skipped: SkippedSource[];
 };
+
+type SearchEntriesResult = Pick<
+  IngestSearchBatchResult,
+  "entries" | "rejected"
+>;
 
 const MAX_LIST = 20;
 const MAX_LABEL_LENGTH = 120;
@@ -201,6 +207,13 @@ export function entriesFromSearchResults(
   combined: CombinedSearchResults,
   permissions: SearchBatchPermissions,
 ): IndexEntry[] {
+  return searchEntriesFromResults(combined, permissions).entries;
+}
+
+function searchEntriesFromResults(
+  combined: CombinedSearchResults,
+  permissions: SearchBatchPermissions,
+): SearchEntriesResult {
   const checked = checkPermissions(permissions);
   if (
     combined === null ||
@@ -210,12 +223,25 @@ export function entriesFromSearchResults(
   ) {
     throw new TypeError("combined search results must have a results array");
   }
-  return groupedResults(combined).map((merged) =>
-    entryFromListing(mergedSkillToListing(merged), {
-      mayBeSaved: checked.mayBeSaved,
-      private: checked.private,
-    }),
-  );
+  const entries: IndexEntry[] = [];
+  const rejected: SearchEntriesResult["rejected"] = [];
+  for (const merged of groupedResults(combined)) {
+    try {
+      entries.push(
+        entryFromListing(mergedSkillToListing(merged), {
+          mayBeSaved: checked.mayBeSaved,
+          private: checked.private,
+        }),
+      );
+    } catch (error) {
+      if (!(error instanceof TypeError)) throw error;
+      rejected.push({
+        skill: nonEmpty(merged.name) ?? "(unnamed skill)",
+        reason: error.message,
+      });
+    }
+  }
+  return { entries, rejected };
 }
 
 /**
@@ -231,7 +257,7 @@ export async function ingestSearchBatch(
   combined: CombinedSearchResults,
   permissions: SearchBatchPermissions,
 ): Promise<IngestSearchBatchResult> {
-  const entries = entriesFromSearchResults(combined, permissions);
+  const { entries, rejected } = searchEntriesFromResults(combined, permissions);
   const checked = checkPermissions(permissions);
   for (const entry of entries) {
     if (!checked.mayBeSaved) continue;
@@ -243,6 +269,7 @@ export async function ingestSearchBatch(
   await index.add(scope, entries);
   return {
     entries,
+    rejected,
     moreSources: Array.isArray(combined.moreSources)
       ? [...combined.moreSources]
       : [],

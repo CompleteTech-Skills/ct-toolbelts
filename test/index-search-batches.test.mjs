@@ -565,13 +565,17 @@ test("requires explicit boolean permissions and leaves index untouched on refusa
     skipped: [],
   });
 
-  await assert.rejects(
-    ingestSearchBatch(index, "search:public", badBatch, {
+  const rejectedBatch = await ingestSearchBatch(
+    index,
+    "search:public",
+    badBatch,
+    {
       mayBeSaved: true,
       private: false,
-    }),
-    TypeError,
+    },
   );
+  assert.deepEqual(rejectedBatch.entries, []);
+  assert.equal(rejectedBatch.rejected.length, 1);
   assert.equal(stored.getText(), before);
   assert.equal(index.all().length, 1);
 
@@ -626,7 +630,7 @@ test("coalesces repo-less results with the same URL and omits conflicting versio
   assert.equal(entries[0].description, "from alpha");
 });
 
-test("rejects more than 20 distinct sources, tags, or categories", () => {
+test("rejects only skills with more than 20 distinct sources, tags, or categories", () => {
   const manySources = Array.from({ length: 21 }, (_, i) =>
     listing(`s-${String(i).padStart(2, "0")}`, `https://s-${i}.example/x`, {
       repo: "github.com/team/many",
@@ -641,13 +645,12 @@ test("rejects more than 20 distinct sources, tags, or categories", () => {
     })),
     skipped: [],
   });
-  assert.throws(
-    () =>
-      entriesFromSearchResults(combinedSources, {
-        mayBeSaved: false,
-        private: false,
-      }),
-    TypeError,
+  assert.deepEqual(
+    entriesFromSearchResults(combinedSources, {
+      mayBeSaved: false,
+      private: false,
+    }),
+    [],
   );
 
   for (const field of ["tags", "categories"]) {
@@ -664,19 +667,18 @@ test("rejects more than 20 distinct sources, tags, or categories", () => {
       ],
       skipped: [],
     });
-    assert.throws(
-      () =>
-        entriesFromSearchResults(combined, {
-          mayBeSaved: false,
-          private: false,
-        }),
-      TypeError,
-      `${field} should be rejected when over limit`,
+    assert.deepEqual(
+      entriesFromSearchResults(combined, {
+        mayBeSaved: false,
+        private: false,
+      }),
+      [],
+      `${field} should reject its skill when over limit`,
     );
   }
 });
 
-test("rejects tags, categories, and sources longer than the index label limit", () => {
+test("reports invalid labels per skill and ingests valid skills on the same page", async () => {
   const longTag = `${"t".repeat(120)}tail`;
   const longCategory = `${"c".repeat(120)}tail`;
   const combined = combineSearchResults({
@@ -691,18 +693,34 @@ test("rejects tags, categories, and sources longer than the index label limit", 
           }),
         ],
       },
+      {
+        source: "beta",
+        more: false,
+        results: [
+          listing("beta", "https://beta.example/valid", {
+            name: "valid-skill",
+          }),
+        ],
+      },
     ],
     skipped: [],
   });
 
-  assert.throws(
-    () =>
-      entriesFromSearchResults(combined, {
-        mayBeSaved: true,
-        private: false,
-      }),
-    TypeError,
-  );
+  const stored = memoryFile();
+  const index = await openLocalIndex(stored.file);
+  const result = await ingestSearchBatch(index, "search", combined, {
+    mayBeSaved: true,
+    private: false,
+  });
+  assert.equal(result.entries.length, 1);
+  assert.equal(result.entries[0].name, "valid-skill");
+  assert.deepEqual(result.rejected, [
+    {
+      skill: "shared-skill",
+      reason: "labels may contain at most 120 characters",
+    },
+  ]);
+  assert.equal(index.all().length, 1);
 
   const longSource = combineSearchResults({
     found: [
@@ -714,12 +732,16 @@ test("rejects tags, categories, and sources longer than the index label limit", 
     ],
     skipped: [],
   });
-  assert.throws(
-    () =>
-      entriesFromSearchResults(longSource, {
-        mayBeSaved: true,
-        private: false,
-      }),
-    TypeError,
+  const longSourceResult = await ingestSearchBatch(
+    index,
+    "search",
+    longSource,
+    {
+      mayBeSaved: true,
+      private: false,
+    },
   );
+  assert.equal(longSourceResult.entries.length, 0);
+  assert.equal(longSourceResult.rejected.length, 1);
+  assert.equal(index.all().length, 1);
 });
