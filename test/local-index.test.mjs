@@ -258,6 +258,43 @@ test("same-scope search-only text stays out of saved records", async () => {
   }
 });
 
+test("saved entries earlier in add and refresh batches survive later search-only entries", async () => {
+  for (const update of ["add", "refresh"]) {
+    const stored = memoryFile();
+    let index = await openLocalIndex(stored.file);
+    await index.add("s", [
+      entry("x", {
+        version: "1",
+        description: "OLD",
+        sources: ["old"],
+      }),
+    ]);
+    await index[update]("s", [
+      entry("x", {
+        version: "2",
+        description: "NEW",
+        sources: ["new"],
+      }),
+      entry("x", {
+        version: "2",
+        mayBeSaved: false,
+        description: "search-only",
+        sources: ["search"],
+      }),
+    ]);
+
+    assert.equal(index.get("x").version, "2", update);
+    assert.equal(index.get("x").description, "NEW", update);
+    assert.deepEqual(index.get("x").sources.value, ["new"], update);
+    assert.equal(JSON.parse(stored.getText()).records[0].entry.version, "2");
+    assert.equal(stored.getText().includes("search-only"), false);
+
+    index = await openLocalIndex(stored.file);
+    assert.equal(index.get("x").version, "2", `${update} after restart`);
+    assert.equal(index.get("x").description, "NEW", `${update} after restart`);
+  }
+});
+
 test("refresh replaces old metadata and sources in memory and after restart", async () => {
   const stored = memoryFile();
   let index = await openLocalIndex(stored.file);

@@ -161,7 +161,9 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
         if (!entry.mayBeSaved && hasSavedCopy) {
           // Search-only results can enrich other scopes, but cannot replace a saved copy.
           const priorSaved = previous.get(entry.id);
-          if (priorSaved?.mayBeSaved) current.set(entry.id, priorSaved);
+          if (current.get(entry.id)?.mayBeSaved) {
+            // Keep a saved entry already written earlier in this batch.
+          } else if (priorSaved?.mayBeSaved) current.set(entry.id, priorSaved);
           else if (!current.has(entry.id)) current.set(entry.id, entry);
           if (entry.private) {
             for (const values of next.values()) {
