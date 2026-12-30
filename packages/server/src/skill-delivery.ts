@@ -12,6 +12,10 @@ export type DeliveredSkill = {
 
 const MAX_FILE_BYTES = 256 * 1024;
 
+function displayFilePath(file: string): string {
+  return /[\s,"]/u.test(file) ? JSON.stringify(file) : file;
+}
+
 function descriptionFrom(contents: string): string | undefined {
   const lines = contents.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (lines[0] !== "---") return undefined;
@@ -142,7 +146,10 @@ export function createSkillReader(isLoaded: (name: string) => boolean): {
       const otherFiles = skill.folder.files.filter(
         (item) => item !== "SKILL.md",
       );
-      return `${instructions}\n\nFolder: ${resolve(skill.folder.path)}\nOther shipped files: ${otherFiles.length ? otherFiles.join(", ") : "none"}. Pass the file path as file to read one.`;
+      const listing = otherFiles.length
+        ? otherFiles.map((item) => `- ${displayFilePath(item)}`).join("\n")
+        : "none";
+      return `${instructions}\n\nFolder: ${resolve(skill.folder.path)}\nOther shipped files (pass one path as file to read it):\n${listing}`;
     },
   };
 }

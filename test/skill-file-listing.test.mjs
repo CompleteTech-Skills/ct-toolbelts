@@ -1,0 +1,100 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import {
+  createSkillReader,
+  describeSkill,
+} from "../packages/server/src/skill-delivery.ts";
+
+test("lists shipped paths individually and each displayed path can be read", async (t) => {
+  const temporary = await mkdtemp(join(tmpdir(), "skill-file-listing-"));
+  const path = await realpath(temporary);
+  t.after(() => rm(path, { recursive: true, force: true }));
+
+  const files = [
+    "notes.md",
+    "references/guide.md",
+    "folder with spaces/read me.md",
+    'punctuation/a, "quoted" file!.md',
+    "Unicode/naïve 東京.md",
+  ];
+  await writeFile(
+    join(path, "SKILL.md"),
+    "---\ndescription: A listing test\n---\nPrivate instructions\n",
+  );
+  for (const [index, file] of files.entries()) {
+    const target = join(path, ...file.split("/"));
+    await mkdir(join(target, ".."), { recursive: true });
+    await writeFile(target, `file body ${index}`);
+  }
+
+  const folder = {
+    path,
+    files: ["SKILL.md", ...files],
+    identity: {
+      repository: "example/skills",
+      folder: "listing",
+      commit: "abc",
+    },
+  };
+  const skill = await describeSkill("listing", folder);
+  assert.equal(skill.shown, "skill listing: A listing test");
+  assert.doesNotMatch(skill.shown, /notes\.md|references|naïve/);
+
+  const loaded = true;
+  const reader = createSkillReader(() => loaded);
+  reader.add(skill);
+  const response = await reader.read("listing");
+  assert.match(response, /Private instructions/);
+  assert.match(
+    response,
+    new RegExp(`Folder: ${path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`),
+  );
+
+  const displayed = response
+    .split("\n")
+    .filter((line) => line.startsWith("- "))
+    .map((line) => {
+      const value = line.slice(2);
+      return value.startsWith('"') ? JSON.parse(value) : value;
+    });
+  assert.deepEqual(displayed, files);
+  for (const [index, file] of files.entries()) {
+    assert.equal(
+      await reader.read("listing", displayed[index]),
+      `file body ${index}`,
+    );
+  }
+  assert.match(response, /pass one path as file to read it/);
+
+  reader.remove("listing");
+  await assert.rejects(
+    reader.read("listing", files[0]),
+    /listing is not loaded/,
+  );
+});
+
+test("an empty folder gives readable guidance without inventing a file", async (t) => {
+  const temporary = await mkdtemp(join(tmpdir(), "skill-file-listing-empty-"));
+  const path = await realpath(temporary);
+  t.after(() => rm(path, { recursive: true, force: true }));
+  await writeFile(
+    join(path, "SKILL.md"),
+    "---\ndescription: Empty\n---\nInstructions\n",
+  );
+  const reader = createSkillReader(() => true);
+  reader.add(
+    await describeSkill("empty", {
+      path,
+      files: ["SKILL.md"],
+      identity: {
+        repository: "example/skills",
+        folder: "empty",
+        commit: "abc",
+      },
+    }),
+  );
+  assert.match(await reader.read("empty"), /Other shipped files[\s\S]*\nnone$/);
+});
