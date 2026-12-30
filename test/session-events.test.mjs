@@ -26,7 +26,7 @@ const sessionPath = (id) =>
 
 function memoryFiles({ append } = {}) {
   const files = new Map();
-  const locks = new Set();
+  const locks = new Map();
   return {
     files,
     api: {
@@ -41,12 +41,18 @@ function memoryFiles({ append } = {}) {
         );
       },
       async withLock(path, action) {
-        if (locks.has(path)) throw new Error("session locked");
-        locks.add(path);
+        const previous = locks.get(path) ?? Promise.resolve();
+        let release;
+        const current = new Promise((resolve) => {
+          release = resolve;
+        });
+        locks.set(path, current);
+        await previous;
         try {
           return await action();
         } finally {
-          locks.delete(path);
+          if (locks.get(path) === current) locks.delete(path);
+          release();
         }
       },
       async append(path, text) {
@@ -304,12 +310,14 @@ test("separate handles replay persisted state and coordinate overlapping writes"
   block = true;
   const pending = a.record({ type: "round-end" });
   while (!release) await new Promise((resolve) => setImmediate(resolve));
-  await assert.rejects(b.record({ type: "round-end" }), /locked/);
+  const next = b.record({ type: "round-end" });
+  block = false;
   release();
   await pending;
+  assert.equal((await next).round, 4);
   assert.deepEqual(
     (await opener(api)).list().map((event) => event.round),
-    [1, 2, 3],
+    [1, 2, 3, 4],
   );
 });
 
@@ -366,10 +374,6 @@ test("node adapter locks across instances and restricts an existing file before 
     await writeFile(path, "old", { mode: 0o644 });
     await chmod(path, 0o644);
     await a.withLock(path, async () => {
-      await assert.rejects(
-        b.withLock(path, async () => {}),
-        { code: "EEXIST" },
-      );
       const modulePath = new URL(
         "../packages/core/src/session-events.ts",
         import.meta.url,
@@ -397,6 +401,58 @@ test("node adapter locks across instances and restricts an existing file before 
     if (process.platform !== "win32")
       assert.equal((await stat(path)).mode & 0o777, 0o600);
     assert.equal(await readFile(path, "utf8"), "oldnew");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("existing shared roots are rejected without changing their permissions", async () => {
+  if (process.platform === "win32") return;
+  const root = await mkdtemp(join(tmpdir(), "events-shared-"));
+  try {
+    await chmod(root, 0o755);
+    await writeFile(join(root, "unrelated"), "data");
+    await assert.rejects(
+      openSessionEvents({
+        root,
+        sessionId: "x",
+        files: nodeEventFiles(),
+        now: () => new Date(),
+      }),
+      /root must be private/,
+    );
+    assert.equal((await stat(root)).mode & 0o777, 0o755);
+    assert.equal(await readFile(join(root, "unrelated"), "utf8"), "data");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("node adapters queue overlapping operations within one process", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-queue-"));
+  try {
+    const path = join(root, "session");
+    let release;
+    let entered;
+    const ready = new Promise((resolve) => {
+      entered = resolve;
+    });
+    const first = nodeEventFiles().withLock(path, async () => {
+      entered();
+      await new Promise((resolve) => {
+        release = resolve;
+      });
+    });
+    await ready;
+    let ran = false;
+    const second = nodeEventFiles().withLock(path, async () => {
+      ran = true;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(ran, false);
+    release();
+    await Promise.all([first, second]);
+    assert.equal(ran, true);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

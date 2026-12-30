@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, open, readFile, rmdir } from "node:fs/promises";
+import { lstat, mkdir, open, readFile, rmdir } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
 export type ItemRef = { kind: "skill" | "tool" | "belt"; id: string };
@@ -244,11 +244,17 @@ export async function openSessionEvents(o: {
   };
 }
 
+const localLocks = new Map<string, Promise<void>>();
+
 export function nodeEventFiles(openFile: typeof open = open): EventFiles {
   return {
     async mkdir(path) {
       await mkdir(path, { recursive: true, mode: 0o700 });
-      await chmod(path, 0o700);
+      const directory = await lstat(path);
+      if (!directory.isDirectory())
+        throw new Error("Session event root must be a directory");
+      if (process.platform !== "win32" && (directory.mode & 0o077) !== 0)
+        throw new Error("Session event root must be private");
     },
     async read(path) {
       try {
@@ -279,12 +285,24 @@ export function nodeEventFiles(openFile: typeof open = open): EventFiles {
     // An existing lock fails closed. A lock left by a terminated process must
     // be removed only after confirming that no writer is still using it.
     async withLock(path, action) {
-      const lock = `${path}.lock`;
-      await mkdir(lock, { mode: 0o700 });
+      const previous = localLocks.get(path) ?? Promise.resolve();
+      let release!: () => void;
+      const current = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      localLocks.set(path, current);
+      await previous;
       try {
-        return await action();
+        const lock = `${path}.lock`;
+        await mkdir(lock, { mode: 0o700 });
+        try {
+          return await action();
+        } finally {
+          await rmdir(lock);
+        }
       } finally {
-        await rmdir(lock);
+        if (localLocks.get(path) === current) localLocks.delete(path);
+        release();
       }
     },
   };
