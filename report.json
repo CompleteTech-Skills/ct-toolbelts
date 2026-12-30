@@ -6,7 +6,7 @@
       "done": "The check now requires exactly one stored pin matching the expected belt, agent and project; test/adapter-pin-during-picker.test.mjs verifies an extra belt is reported."
     }
   ],
-  "tests": "In repo/ on Node 24.24.0: npm run typecheck passed; node --experimental-strip-types --test test/adapter-pin-during-picker.test.mjs passed (6 tests). Prettier --write completed for both changed source and test files. ./check is the final gate.",
+  "tests": "In repo/ on Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/adapter-pin-during-picker.test.mjs passed (6 tests). Prettier --write completed for the changed TypeScript, test and report files. ./check is the final gate.",
   "left": [
     "Real agent picker and server integration still need an agent environment, as noted in the PR."
   ]
