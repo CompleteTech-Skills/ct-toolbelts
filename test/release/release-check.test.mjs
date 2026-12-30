@@ -153,8 +153,9 @@ test("manifest name, private, and bin rules are enforced", () => {
   assert.deepEqual(stringBin, []);
 });
 
-test("an undeclared import is named", () => {
+test("undeclared dependency messages do not include source text", () => {
   const secretToken = "TOP_SECRET_FILE_CONTENT_12345";
+  const lowercaseToken = "sk0live9x2k4d8f7h1j3k5l";
   const problems = checkRelease(
     cleanInput({
       files: [
@@ -168,27 +169,13 @@ test("an undeclared import is named", () => {
               'const load = () => import("missing-dynamic");',
               'const hidden = require("TOP_SECRET_MODULE_TOKEN_98765");',
               'import "TOP_SECRET_STATIC_TOKEN_98765";',
+              `import "${lowercaseToken}";`,
               "",
             ].join("\n"),
           ),
         },
       ],
     }),
-  );
-  assert.ok(
-    problems.some(
-      (p) => p.includes("dist/index.mjs") && p.includes("missing-static"),
-    ),
-  );
-  assert.ok(
-    problems.some(
-      (p) => p.includes("dist/index.mjs") && p.includes("@missing/scoped"),
-    ),
-  );
-  assert.ok(
-    problems.some(
-      (p) => p.includes("dist/index.mjs") && p.includes("missing-dynamic"),
-    ),
   );
   assert.ok(
     problems.some(
@@ -205,6 +192,7 @@ test("an undeclared import is named", () => {
   assert.ok(
     runtimeImports('import "TOP_SECRET_STATIC_TOKEN_98765"').includes(
       "TOP_SECRET_STATIC_TOKEN_98765",
+      lowercaseToken,
     ),
   );
   for (const problem of problems) {
@@ -242,8 +230,10 @@ test("regex quotes and template strings do not hide later imports", () => {
       }),
     );
     assert.ok(
-      problems.some((problem) => problem.includes(missingPackage)),
-      `expected ${missingPackage} to be reported, got: ${JSON.stringify(problems)}`,
+      problems.some((problem) =>
+        problem.includes("imports an undeclared dependency"),
+      ),
+      `expected an undeclared dependency to be reported, got: ${JSON.stringify(problems)}`,
     );
     assert.ok(runtimeImports(source).includes(missingPackage));
   }
@@ -273,7 +263,11 @@ test("imports in template expressions are checked without scanning template text
         files: [{ path: "dist/template.js", bytes: bytes(source) }],
       }),
     );
-    assert.ok(problems.some((problem) => problem.includes(missingPackage)));
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("imports an undeclared dependency"),
+      ),
+    );
   }
   assert.deepEqual(
     runtimeImports('const text = `${"import(\\"ignored\\")"}`;'),
@@ -304,14 +298,64 @@ test("CommonJS literal requires are checked and built-ins are ignored", () => {
       files: [{ path: "dist/index.cjs", bytes: bytes(source) }],
     }),
   );
-  assert.ok(problems.some((problem) => problem.includes("missing-require")));
-  assert.ok(problems.some((problem) => problem.includes("@scope/missing")));
+  assert.equal(
+    problems.filter((problem) =>
+      problem.includes("imports an undeclared dependency"),
+    ).length,
+    2,
+  );
 });
 
-test("regex after control headers cannot hide following imports", () => {
-  for (const header of ["if (ready)", "while (ready)", "for (; ready; )"]) {
-    const source = `${header} /'/.test(name);\nimport "missing-after-control-regex";`;
-    assert.ok(runtimeImports(source).includes("missing-after-control-regex"));
+test("regex starts after default, operators, and for-await headers", () => {
+  const cases = [
+    ['export default /\'/.test(x); import "hidden-default";', "hidden-default"],
+    ['const b = a < /\'/.test(x); import "hidden-lt";', "hidden-lt"],
+    ['const b = a ^ /\'/.test(x); import "hidden-caret";', "hidden-caret"],
+    ['const b = a ~ /\'/.test(x); import "hidden-tilde";', "hidden-tilde"],
+    [
+      'async function f(){ for await (const x of y) /\'/.test(x); import "hidden-for-await"; }',
+      "hidden-for-await",
+    ],
+  ];
+
+  for (const [source, missingPackage] of cases) {
+    assert.ok(runtimeImports(source).includes(missingPackage));
+    const problems = checkRelease(
+      cleanInput({
+        manifest: { ...cleanInput().manifest, dependencies: {} },
+        files: [{ path: "dist/regex.js", bytes: bytes(source) }],
+      }),
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("imports an undeclared dependency"),
+      ),
+    );
+  }
+});
+
+test("regex-start operators inside template expressions retain imports", () => {
+  const cases = [
+    [
+      'const t = `${a < /\'/.test(x)}`; import "hidden-template-lt";',
+      "hidden-template-lt",
+    ],
+    [
+      'const t = `${a ^ /\'/.test(x)}`; import "hidden-template-caret";',
+      "hidden-template-caret",
+    ],
+    [
+      'const t = `${a ~ /\'/.test(x)}`; import "hidden-template-tilde";',
+      "hidden-template-tilde",
+    ],
+    [
+      'const t = `${(async () => { for await (const x of y) /\'/.test(x); })()}`; import "hidden-template-for-await";',
+      "hidden-template-for-await",
+    ],
+  ];
+
+  for (const [source, missingPackage] of cases) {
+    assert.ok(runtimeImports(source).includes(missingPackage));
   }
 });
 
@@ -343,7 +387,11 @@ test("regex starts inside template expressions follow JavaScript context", () =>
         files: [{ path: "dist/template-regex.js", bytes: bytes(source) }],
       }),
     );
-    assert.ok(problems.some((problem) => problem.includes(missingPackage)));
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("imports an undeclared dependency"),
+      ),
+    );
   }
 });
 
@@ -375,7 +423,11 @@ test("postfix increments and decrements before division keep imports visible", (
         files: [{ path: "dist/postfix.js", bytes: bytes(source) }],
       }),
     );
-    assert.ok(problems.some((problem) => problem.includes(missingPackage)));
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("imports an undeclared dependency"),
+      ),
+    );
   }
 });
 

@@ -32,7 +32,6 @@ const TS_EXT = /\.(?:ts|mts|cts|tsx)$/i;
 const TEST_FILE = /\.(?:test|spec)\.(?:js|mjs|cjs|ts|mts|cts|tsx)$/i;
 const TEST_DIR = new Set(["test", "tests", "__tests__"]);
 const WINDOWS_ABS = /^[a-zA-Z]:/;
-const SAFE_PACKAGE_NAME = /^(?=.{1,214}$)(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/;
 
 type Token =
   | { kind: "ident"; value: string }
@@ -118,11 +117,15 @@ function tokenizeJs(source: string): Token[] {
         if (token.value === ")") depth += 1;
         else if (token.value === "(" && --depth === 0) {
           const before = stream[index - 1];
+          const beforeBefore = stream[index - 2];
           if (
             before?.kind === "ident" &&
-            ["if", "while", "for", "with", "switch", "catch"].includes(
+            (["if", "while", "for", "with", "switch", "catch"].includes(
               before.value,
-            )
+            ) ||
+              (before.value === "await" &&
+                beforeBefore?.kind === "ident" &&
+                beforeBefore.value === "for"))
           )
             return true;
           break;
@@ -136,7 +139,7 @@ function tokenizeJs(source: string): Token[] {
         beforePrev.value === prev.value
       )
         return false;
-      return "({[,=:+-*%!&|?;}>".includes(prev.value);
+      return "({[,=:+-*%!&|?;}><^~".includes(prev.value);
     }
     return (
       prev.kind === "ident" &&
@@ -153,6 +156,7 @@ function tokenizeJs(source: string): Token[] {
         "await",
         "else",
         "do",
+        "default",
       ].includes(prev.value)
     );
   };
@@ -225,7 +229,7 @@ function tokenizeJs(source: string): Token[] {
         cursor = end;
       } else {
         if (!/\s/.test(current)) {
-          if ("()*,.[]=:+-%!&|?>;".includes(current)) pushPunct(current);
+          if ("()*,.[]=:+-%!&|?><^~;".includes(current)) pushPunct(current);
           else expressionTokens.push({ kind: "other" });
         }
         cursor += 1;
@@ -325,7 +329,7 @@ function tokenizeJs(source: string): Token[] {
     }
 
     // Punctuation
-    if ("(){}*;,.[]=:+-%!&|?>".includes(ch)) {
+    if ("(){}*;,.[]=:+-%!&|?><^~".includes(ch)) {
       tokens.push({ kind: "punct", value: ch });
       i += 1;
       continue;
@@ -602,10 +606,7 @@ export function checkRelease(input: ReleaseInput): string[] {
       const source = decoder.decode(file.bytes);
       for (const pkg of runtimeImports(source)) {
         if (!declaredDependencies.has(pkg)) {
-          const detail = SAFE_PACKAGE_NAME.test(pkg)
-            ? ` imports undeclared dependency "${pkg}"`
-            : " imports an undeclared dependency";
-          problems.push(`file "${filePath}"${detail}`);
+          problems.push(`file "${filePath}" imports an undeclared dependency`);
         }
       }
     }
