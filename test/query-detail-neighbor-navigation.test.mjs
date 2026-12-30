@@ -113,3 +113,21 @@ test("validates navigation direction", () => {
   );
   assert.throws(() => navigation.move("skill:a", "sideways"), TypeError);
 });
+
+test("navigation does not change the session next-page cursor", () => {
+  const entries = [
+    entry("skill:a", "documents-and-files", "Archive alpha details."),
+    entry("skill:b", "documents-and-files", "Archive bravo details."),
+    entry("skill:c", "documents-and-files", "Archive charlie details."),
+  ];
+  const index = { all: () => entries };
+  const baseline = startLocalQuery(index, { text: "archive", limit: 1 });
+  const navigated = startLocalQuery(index, { text: "archive", limit: 1 });
+  const expected = baseline.nextPage();
+
+  assert.equal(
+    createQueryDetailNeighborNavigation(navigated).move("skill:a", "next").ref,
+    "skill:b",
+  );
+  assert.deepEqual(navigated.nextPage(), expected);
+});

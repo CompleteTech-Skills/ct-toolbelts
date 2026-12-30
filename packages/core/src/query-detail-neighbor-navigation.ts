@@ -32,7 +32,7 @@ export function createQueryDetailNeighborNavigation(
   if (
     session === null ||
     typeof session !== "object" ||
-    typeof session.page !== "function" ||
+    typeof session.readPage !== "function" ||
     typeof session.details !== "function" ||
     session.result === undefined
   ) {
@@ -52,7 +52,7 @@ export function createQueryDetailNeighborNavigation(
 
       let position = -1;
       for (let offset = 0; offset < total; offset += NAVIGATION_PAGE_SIZE) {
-        const page = session.page({ offset, limit: NAVIGATION_PAGE_SIZE });
+        const page = session.readPage({ offset, limit: NAVIGATION_PAGE_SIZE });
         const localIndex = page.hits.findIndex((hit) => hit.id === ref);
         if (localIndex !== -1) {
           position = offset + localIndex;
@@ -67,7 +67,7 @@ export function createQueryDetailNeighborNavigation(
         return { status: "boundary", ref, position: position + 1, total };
       }
 
-      const targetPage = session.page({
+      const targetPage = session.readPage({
         offset: targetPosition,
         limit: 1,
       });
