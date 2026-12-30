@@ -1,4 +1,4 @@
-/** Refresh session additions before accepting a belt update choice. */
+/** Build a session update dialog; picker screens do not currently invoke it. */
 
 import { addedItems } from "../../core/src/save-question-timing.ts";
 import {
