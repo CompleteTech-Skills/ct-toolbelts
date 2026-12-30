@@ -136,6 +136,59 @@ test("shows native labelled controls, origins, category counts, and removal form
   assert.match(noHelpfulSingleRemoval, /Remove all filters/);
 });
 
+test("category browse counts match results with the active task and type filters", () => {
+  const filteredEntries = [
+    entry("A", {
+      kind: { value: "tool", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    entry("B", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    entry("C", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: {
+        value: [{ verb: "test", object: "software" }],
+        origin: "stated",
+      },
+    }),
+    entry("D", {
+      kind: { value: "tool", origin: "stated" },
+      category: { value: "infrastructure", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+  ];
+  const filters = { task: "find secrets", kind: "tool" };
+  const browse = indexFilterView(filteredEntries, filters).body[1];
+
+  assert.equal(browse.tag, "section");
+  const forms = browse.children.slice(1);
+  assert.equal(forms.length, 2);
+  for (const form of forms) {
+    assert.equal(form.tag, "form");
+    const submitted = Object.fromEntries(
+      form.children
+        .filter(
+          (child) => child.tag === "input" && child.attrs.name !== "action",
+        )
+        .map((child) => [child.attrs.name, child.attrs.value]),
+    );
+    const category = submitted.category;
+    const button = form.children[form.children.length - 1];
+    const count = Number(button.children[0].match(/\((\d+)\)/)[1]);
+
+    assert.equal(
+      count,
+      applyIndexFilters(filteredEntries, { ...filters, category }).length,
+    );
+    assert.equal(count, 1);
+  }
+});
+
 test("removal suggestions preserve other filters and announce the first suggestion", () => {
   const view = indexFilterView(entries, {
     task: "find secrets",

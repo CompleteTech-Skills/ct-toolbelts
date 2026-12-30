@@ -193,9 +193,7 @@ export function indexFilterView(
   );
 
   const categoryCounts = CATEGORIES.flatMap((category) => {
-    const count = entries.filter(
-      (entry) => entry.category?.value === category,
-    ).length;
+    const count = applyIndexFilters(entries, { ...filters, category }).length;
     return count > 0 ? [{ category, count }] : [];
   });
   const browse = el(
