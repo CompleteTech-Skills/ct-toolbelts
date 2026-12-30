@@ -49,6 +49,7 @@ test("fully reported usage and context produce no estimate note", () => {
 
   const report = getScoreInput(state);
   assert.equal(report.estimate, false);
+  assert.equal(report.usageEstimate, false);
   assert.equal(report.usageBasis, "reported");
   assert.equal(report.contextBasis, "total-window");
   assert.equal(report.contextEstimate, false);
