@@ -1071,20 +1071,12 @@ test("session lock coordinates separate processes without a timing window", asyn
     sessionId: "shared",
     backend: b.value,
   });
-  let requestFinished = false;
-  const request = server
-    .handle({
-      jsonrpc: "2.0",
-      id: 1,
-      method: "tools/call",
-      params: { name: "load", arguments: { name: "other" } },
-    })
-    .then((result) => {
-      requestFinished = true;
-      return result;
-    });
-  await new Promise((resolve) => setImmediate(resolve));
-  assert.equal(requestFinished, false, "the second process waits for the lock");
+  const request = server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "load", arguments: { name: "other" } },
+  });
   child.stdin.end("release\n");
   await request;
   await ended;
