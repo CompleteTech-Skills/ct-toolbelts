@@ -1,0 +1,33 @@
+name: Belt idea
+description: Suggest a set of skills and tools for one job.
+title: "[Belt idea] "
+labels: ["type:feature", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This form is public. Keep vulnerabilities, harmful belts, and private
+        information out of public submissions. Retain any relevant details
+        privately until an authorized reporting route is available.
+  - type: textarea
+    id: job
+    attributes:
+      label: What job should the belt help with?
+      description: Describe the task or use case.
+      placeholder: For example, build, test, and deploy a marketing site.
+    validations:
+      required: true
+  - type: textarea
+    id: capabilities
+    attributes:
+      label: What items or capabilities belong together?
+      description: Describe the kinds of skills and tools the job needs; no contents or finished belt file.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What outcome would make this belt useful?
+      description: Public references are optional.
+    validations:
+      required: true
