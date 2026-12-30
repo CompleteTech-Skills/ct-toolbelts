@@ -331,6 +331,40 @@ test("composes read-only summary with existing source review actions for new sit
   assert.deepEqual(fixture, snapshot);
 });
 
+test("LobeHub enabled proposals explain that a separate opt-in is required", () => {
+  const state = {
+    list: { format: 1, revision: 5, sources: [] },
+    waiting: [
+      makeSource({
+        id: "lobehub",
+        name: "LobeHub",
+        connector: "lobehub",
+        baseUrl: "https://market.lobehub.example",
+        enabled: true,
+        saveResults: false,
+      }),
+    ],
+  };
+
+  const html = renderNodes(
+    sourceReviewChangeSummaryView({ state, notices: [] }).body,
+  );
+
+  assert.match(
+    html,
+    /Proposed enabled state<\/dt><dd>Disabled by default \(separate opt-in required\)<\/dd>/,
+  );
+  assert.match(
+    html,
+    /Status when accepted<\/dt><dd>Disabled by default \(separate opt-in required\)<\/dd>/,
+  );
+  assert.match(
+    html,
+    /Proposed settings: Disabled by default \(separate opt-in required\)/,
+  );
+  assert.doesNotMatch(html, /Proposed settings: Enabled/);
+});
+
 test("replacement proposal updates summary and rejects stale action identity", () => {
   const initial = mixedReviewFixture();
   const initialView = sourceReviewChangeSummaryView(initial);

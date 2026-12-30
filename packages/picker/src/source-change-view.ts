@@ -5,6 +5,7 @@ import type {
 } from "../../connectors/src/source-list.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 import { sourceReviewView } from "./source-review-actions.ts";
+import { enabledLabel } from "./source-entry-labels.ts";
 
 export type SourceChangeViewInput = {
   state: SourceState;
@@ -45,10 +46,6 @@ function countPhrase(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
-function formatEnabledState(enabled: boolean): string {
-  return enabled ? "Enabled" : "Disabled";
-}
-
 function formatSaveResults(saveResults: boolean): string {
   return saveResults ? "Allowed" : "Not allowed";
 }
@@ -85,7 +82,7 @@ function renderNewSource(item: NewSourceItem): ViewNode {
       el("dt", {}, "Connector"),
       el("dd", {}, el("code", {}, entry.connector)),
       el("dt", {}, "Proposed enabled state"),
-      el("dd", {}, formatEnabledState(entry.enabled)),
+      el("dd", {}, enabledLabel(entry)),
       el("dt", {}, "Proposed save results"),
       el("dd", {}, formatSaveResults(entry.saveResults)),
       el("dt", {}, "Proposed daily limit"),
@@ -126,9 +123,9 @@ function renderChangedSource(item: ChangedSourceItem): ViewNode {
   }
   details.push(
     el("dt", {}, "Current active enabled state"),
-    el("dd", {}, formatEnabledState(active.enabled)),
+    el("dd", {}, enabledLabel(active)),
     el("dt", {}, "Proposed enabled state"),
-    el("dd", {}, formatEnabledState(proposed.enabled)),
+    el("dd", {}, enabledLabel(proposed)),
     el("dt", {}, "Current active save results"),
     el("dd", {}, formatSaveResults(active.saveResults)),
     el("dt", {}, "Proposed save results"),
@@ -416,7 +413,7 @@ function renderReviewSummarySection(summary: SourceChangeSummary): ViewNode {
           " (",
           el("code", {}, entry.id),
           "). Not active yet. Proposed settings: ",
-          formatEnabledState(entry.enabled),
+          enabledLabel(entry),
           ", save results: ",
           formatSaveResults(entry.saveResults),
           ", daily limit: ",
@@ -436,7 +433,7 @@ function renderReviewSummarySection(summary: SourceChangeSummary): ViewNode {
           " (",
           el("code", {}, proposed.id),
           "). Pending destination is separate from the active destination currently used. Settings already applying while review is pending: ",
-          formatEnabledState(active.enabled),
+          enabledLabel(active),
           ", save results: ",
           formatSaveResults(active.saveResults),
           ", daily limit: ",
