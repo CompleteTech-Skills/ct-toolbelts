@@ -1,0 +1,185 @@
+export type ReportAction =
+  | { type: "confirm-receipt"; reportId: string }
+  | { type: "scan-version"; belt: string; version: string }
+  | { type: "hold-belt"; belt: string; version: string }
+  | { type: "draft-reply"; reportId: string; text: string };
+
+export type PastHold = { belt: string; version: string; at: string };
+
+export type ActionCheck =
+  | { allowed: true; action: ReportAction }
+  | {
+      allowed: false;
+      reason: "not-allowed" | "invalid" | "daily-hold-limit";
+      needsPerson: true;
+    };
+
+export type ReportTools = {
+  confirmReceipt(reportId: string): Promise<void>;
+  scanVersion(belt: string, version: string): Promise<void>;
+  holdBelt(belt: string, version: string): Promise<void>;
+  draftReply(reportId: string, text: string): Promise<void>;
+};
+
+type CheckOptions = {
+  holds: readonly PastHold[];
+  maxHoldsPerDay: number;
+  now: Date;
+};
+
+type RefusalReason = "not-allowed" | "invalid" | "daily-hold-limit";
+
+const refused = (reason: RefusalReason): ActionCheck => ({
+  allowed: false,
+  reason,
+  needsPerson: true,
+});
+
+function isRecord(value: unknown): value is Record<PropertyKey, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function safeOwnValues(
+  value: Record<PropertyKey, unknown>,
+): Record<string, unknown> | null {
+  const entries: [string, unknown][] = [];
+  for (const key of Reflect.ownKeys(value)) {
+    if (typeof key !== "string") return null;
+    const descriptor = Object.getOwnPropertyDescriptor(value, key);
+    if (!descriptor || !("value" in descriptor)) return null;
+    entries.push([key, descriptor.value]);
+  }
+  return Object.fromEntries(entries);
+}
+
+function validIdentifier(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length >= 1 &&
+    value.length <= 128 &&
+    !/[\s\p{Cc}]/u.test(value)
+  );
+}
+
+function hasExactKeys(
+  value: Record<string, unknown>,
+  keys: readonly string[],
+): boolean {
+  const actual = Object.keys(value).sort();
+  const expected = [...keys].sort();
+  return (
+    actual.length === expected.length &&
+    actual.every((key, index) => key === expected[index])
+  );
+}
+
+function holdsInWindow(holds: readonly PastHold[], now: number): number {
+  const start = now - 24 * 60 * 60 * 1000;
+  return holds.reduce((count, hold) => {
+    const time =
+      hold !== null && typeof hold === "object" && typeof hold.at === "string"
+        ? Date.parse(hold.at)
+        : Number.NaN;
+    return count + (Number.isNaN(time) || time > now || time >= start ? 1 : 0);
+  }, 0);
+}
+
+export function checkReportAction(
+  value: unknown,
+  o: CheckOptions,
+): ActionCheck {
+  if (!isRecord(value)) return refused("invalid");
+  const fields = safeOwnValues(value);
+  if (fields === null) return refused("invalid");
+
+  const type = fields.type;
+  if (
+    typeof type === "string" &&
+    !["confirm-receipt", "scan-version", "hold-belt", "draft-reply"].includes(
+      type,
+    )
+  ) {
+    return refused("not-allowed");
+  }
+  if (typeof type !== "string") return refused("invalid");
+
+  let action: ReportAction;
+  switch (type) {
+    case "confirm-receipt":
+      if (
+        !hasExactKeys(fields, ["type", "reportId"]) ||
+        !validIdentifier(fields.reportId)
+      ) {
+        return refused("invalid");
+      }
+      action = { type, reportId: fields.reportId };
+      break;
+    case "scan-version":
+    case "hold-belt":
+      if (
+        !hasExactKeys(fields, ["type", "belt", "version"]) ||
+        !validIdentifier(fields.belt) ||
+        !validIdentifier(fields.version)
+      ) {
+        return refused("invalid");
+      }
+      action = { type, belt: fields.belt, version: fields.version };
+      break;
+    case "draft-reply":
+      if (
+        !hasExactKeys(fields, ["type", "reportId", "text"]) ||
+        !validIdentifier(fields.reportId) ||
+        typeof fields.text !== "string" ||
+        fields.text.length > 10_000
+      ) {
+        return refused("invalid");
+      }
+      action = { type, reportId: fields.reportId, text: fields.text };
+      break;
+    default:
+      return refused("not-allowed");
+  }
+
+  if (
+    !o ||
+    !Array.isArray(o.holds) ||
+    !Number.isSafeInteger(o.maxHoldsPerDay) ||
+    o.maxHoldsPerDay < 0 ||
+    !(o.now instanceof Date) ||
+    Number.isNaN(o.now.getTime())
+  ) {
+    return refused("invalid");
+  }
+  if (
+    action.type === "hold-belt" &&
+    holdsInWindow(o.holds, o.now.getTime()) >= o.maxHoldsPerDay
+  ) {
+    return refused("daily-hold-limit");
+  }
+  return { allowed: true, action };
+}
+
+export async function runReportAction(
+  value: unknown,
+  tools: ReportTools,
+  o: CheckOptions,
+): Promise<ActionCheck> {
+  const check = checkReportAction(value, o);
+  if (!check.allowed) return check;
+
+  switch (check.action.type) {
+    case "confirm-receipt":
+      await tools.confirmReceipt(check.action.reportId);
+      break;
+    case "scan-version":
+      await tools.scanVersion(check.action.belt, check.action.version);
+      break;
+    case "hold-belt":
+      await tools.holdBelt(check.action.belt, check.action.version);
+      break;
+    case "draft-reply":
+      await tools.draftReply(check.action.reportId, check.action.text);
+      break;
+  }
+  return check;
+}
