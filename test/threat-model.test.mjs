@@ -134,7 +134,17 @@ test("unchanged-definition server behaviour is disclosed, and accepted with a re
     section,
     /\*\*Accepted risk, decided on [A-Z][a-z]+ \d+, \d{4}:\*\*/,
   );
-  assert.match(section, /each belt tool is approved by name/);
+  assert.match(section, /The approval setting is the only limit/);
+  assert.match(section, /“One time” asks again when a definition changes/);
+  assert.match(section, /“One time plus updates” warns and loads it/);
+  assert.match(
+    section,
+    /“Never ask” loads it without a question, including new belt items/,
+  );
+  assert.match(
+    section,
+    /With all scanners off, each new version still needs approval/,
+  );
 });
 
 test("only the one accepted risk has no owner issue", () => {

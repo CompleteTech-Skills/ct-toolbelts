@@ -47,7 +47,7 @@ A saved belt may name a server that has no address, for a server that exists onl
 
 **Why:** A fingerprint shows that a tool's definition changed. It can't show that a remote server changed what the tool does behind the same definition, so the docs must say that.
 
-**Accepted risk, decided on December 30, 2026:** a remote server can change what a tool does without changing its definition. Nothing on the user's computer can see that, so no issue can fix it. Two things limit the harm: each belt tool is approved by name, and a changed definition asks again. The [threat model](threat-model.md) lists this risk.
+**Accepted risk, decided on December 30, 2026:** a remote server can change what a tool does without changing its definition. Nothing on the user's computer can see that, so no issue can fix it. The approval setting is the only limit: “One time” asks again when a definition changes, “One time plus updates” warns and loads it, and “Never ask” loads it without a question, including new belt items. With all scanners off, each new version still needs approval. The [threat model](threat-model.md) lists this risk.
 
 Work: [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61), [Create a fingerprint for each tool definition](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/162), [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88).
 
