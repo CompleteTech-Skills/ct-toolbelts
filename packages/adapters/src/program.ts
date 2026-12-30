@@ -1,6 +1,7 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { createAgentskillShConnector } from "../../connectors/src/agentskill-sh.ts";
 import type {
   Connector,
@@ -103,6 +104,31 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 
 /** Approvals live in a file of their own. No tool the agent has can change them. */
 const grantWrites = new Map<string, Promise<void>>();
+async function withGrantFileLock<T>(
+  path: string,
+  operation: () => Promise<T>,
+): Promise<T> {
+  await mkdir(dirname(path), { recursive: true, mode: 0o700 });
+  const lock = `${path}.lock`;
+  let handle: Awaited<ReturnType<typeof open>>;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      handle = await open(lock, "wx", 0o600);
+      break;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 500)
+        throw error;
+      await delay(10);
+    }
+  }
+  try {
+    await handle.close();
+    return await operation();
+  } finally {
+    await rm(lock, { force: true });
+  }
+}
+
 export function openGrants(path: string, now: () => Date): GrantStore {
   type Saved = { grant: ApprovalEvidence; label: string; savedAt: string };
   const read = async (): Promise<{
@@ -132,15 +158,17 @@ export function openGrants(path: string, now: () => Date): GrantStore {
     async save(grant, label) {
       const previous = grantWrites.get(path) ?? Promise.resolve();
       const write = previous.then(async () => {
-        const saved = await read();
-        const others = saved.grants.filter(
-          (entry) =>
-            entry.grant.scope !== grant.scope ||
-            entry.grant.scopeId !== grant.scopeId,
-        );
-        await writeJson(path, {
-          ...saved,
-          grants: [...others, { grant, label, savedAt: now().toISOString() }],
+        await withGrantFileLock(path, async () => {
+          const saved = await read();
+          const others = saved.grants.filter(
+            (entry) =>
+              entry.grant.scope !== grant.scope ||
+              entry.grant.scopeId !== grant.scopeId,
+          );
+          await writeJson(path, {
+            ...saved,
+            grants: [...others, { grant, label, savedAt: now().toISOString() }],
+          });
         });
       });
       grantWrites.set(

@@ -355,25 +355,69 @@ test("another process reload updates the version this backend reads", async (t) 
   await second.stop();
 });
 
-test("concurrent grant saves through separate stores keep both approvals", async (t) => {
+test("concurrent grant saves from separate processes keep both approvals", async (t) => {
   const home = await newHome(t);
   const path = join(home, "trust.json");
-  const now = () => new Date("2026-12-30T00:00:00Z");
-  const a = openGrants(path, now);
-  const b = openGrants(path, now);
-  const evidence = (scopeId) => ({
-    valid: true,
-    scope: "skill",
-    scopeId,
-    setting: "one-time",
-    operations: ["download", "load"],
-    itemId: scopeId,
-    approvedVersion: "a".repeat(40),
-  });
-  await Promise.all([
-    a.save(evidence("alpha"), "alpha"),
-    b.save(evidence("beta"), "beta"),
+  const ready = [join(home, "ready-a"), join(home, "ready-b")];
+  const release = join(home, "release");
+  const childSource = `
+    import { writeFile } from "node:fs/promises";
+    import { openGrants } from ${JSON.stringify(new URL("../packages/adapters/src/program.ts", import.meta.url).href)};
+    const [path, scopeId, ready, release] = process.argv.slice(1);
+    await writeFile(ready, "ready");
+    while (true) {
+      try { await import("node:fs/promises").then((fs) => fs.readFile(release)); break; }
+      catch (error) { if (error.code !== "ENOENT") throw error; await new Promise((resolve) => setTimeout(resolve, 5)); }
+    }
+    const grant = { valid: true, scope: "skill", scopeId, setting: "one-time", operations: ["download", "load"], itemId: scopeId, approvedVersion: "a".repeat(40) };
+    await openGrants(path, () => new Date("2026-12-30T00:00:00Z")).save(grant, scopeId);
+  `;
+  const children = ["alpha", "beta"].map((scopeId, index) =>
+    spawn(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        childSource,
+        path,
+        scopeId,
+        ready[index],
+        release,
+      ],
+      { stdio: "inherit" },
+    ),
+  );
+  for (const marker of ready) {
+    while (true) {
+      try {
+        await readFile(marker);
+        break;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    }
+  }
+  await writeFile(release, "go");
+  await Promise.all(
+    children.map(
+      (child) =>
+        new Promise((resolve, reject) => {
+          child.once("error", reject);
+          child.once("exit", (code) =>
+            code === 0 ? resolve() : reject(new Error(`child exited ${code}`)),
+          );
+        }),
+    ),
+  );
+  const grants = JSON.parse(await readFile(path, "utf8")).grants;
+  assert.deepEqual(grants.map(({ grant }) => grant.scopeId).sort(), [
+    "alpha",
+    "beta",
   ]);
+  const a = openGrants(path, () => new Date("2026-12-30T00:00:00Z"));
+  const b = a;
   assert.equal((await a.find("skill", "alpha"))?.scopeId, "alpha");
   assert.equal((await b.find("skill", "beta"))?.scopeId, "beta");
 });
