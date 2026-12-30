@@ -61,6 +61,24 @@ function validIdentifier(value: unknown): value is string {
   );
 }
 
+function validBeltName(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 64 &&
+    /^[a-zA-Z0-9][a-zA-Z0-9._-]*(?![\s\S])/.test(value)
+  );
+}
+
+function validSemVer(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length <= 64 &&
+    /^(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*)(?:\.(?:0|[1-9][0-9]*|[0-9A-Za-z-]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?![\s\S])/.test(
+      value,
+    )
+  );
+}
+
 function hasExactKeys(
   value: Record<string, unknown>,
   keys: readonly string[],
@@ -118,8 +136,8 @@ export function checkReportAction(
     case "hold-belt":
       if (
         !hasExactKeys(fields, ["type", "belt", "version"]) ||
-        !validIdentifier(fields.belt) ||
-        !validIdentifier(fields.version)
+        !validBeltName(fields.belt) ||
+        !validSemVer(fields.version)
       ) {
         return refused("invalid");
       }

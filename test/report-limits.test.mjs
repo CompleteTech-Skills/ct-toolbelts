@@ -85,9 +85,9 @@ test("identifiers, names and versions have bounded non-space text", () => {
   ]) {
     for (const action of [
       { type: "confirm-receipt", reportId: value },
-      { type: "scan-version", belt: value, version: "1" },
-      { type: "scan-version", belt: "belt", version: value },
-      { type: "hold-belt", belt: value, version: "1" },
+      { type: "scan-version", belt: value, version: "1.0.0" },
+      { type: "scan-version", belt: "sample-belt", version: value },
+      { type: "hold-belt", belt: value, version: "1.0.0" },
       { type: "draft-reply", reportId: value, text: "" },
     ]) {
       assert.equal(checkReportAction(action, options).reason, "invalid");
@@ -109,6 +109,43 @@ test("identifiers, names and versions have bounded non-space text", () => {
   );
 });
 
+test("scan and hold require belt names and SemVer values from the belt schema", async () => {
+  const invalidActions = [
+    { type: "scan-version", belt: "../../etc", version: "1.0.0" },
+    { type: "scan-version", belt: "-leading-dash", version: "1.0.0" },
+    { type: "scan-version", belt: "a".repeat(65), version: "1.0.0" },
+    { type: "hold-belt", belt: "../../etc", version: "1.0.0" },
+    { type: "hold-belt", belt: "-leading-dash", version: "1.0.0" },
+    { type: "hold-belt", belt: "a".repeat(65), version: "1.0.0" },
+    { type: "scan-version", belt: "sample-belt", version: "latest" },
+    { type: "scan-version", belt: "sample-belt", version: "1.0" },
+    { type: "scan-version", belt: "sample-belt", version: "1".repeat(65) },
+    { type: "hold-belt", belt: "sample-belt", version: "latest" },
+    { type: "hold-belt", belt: "sample-belt", version: "1.0" },
+    { type: "hold-belt", belt: "sample-belt", version: "1".repeat(65) },
+  ];
+  for (const action of invalidActions) {
+    const { calls, tools } = toolSpies();
+    assert.deepEqual(checkReportAction(action, options), {
+      allowed: false,
+      reason: "invalid",
+      needsPerson: true,
+    });
+    assert.equal(
+      (await runReportAction(action, tools, options)).allowed,
+      false,
+    );
+    assert.deepEqual(calls, []);
+  }
+
+  for (const action of [
+    { type: "hold-belt", belt: "a".repeat(64), version: "1.0.0-rc.1+build.5" },
+    { type: "scan-version", belt: "sample.belt_2", version: "0.1.0" },
+  ]) {
+    assert.equal(checkReportAction(action, options).allowed, true);
+  }
+});
+
 test("the hold limit counts undone, malformed and future dated holds", () => {
   const hold = (at) => ({ belt: "b", version: "1", at });
   for (const holds of [
@@ -118,7 +155,7 @@ test("the hold limit counts undone, malformed and future dated holds", () => {
   ]) {
     assert.equal(
       checkReportAction(
-        { type: "hold-belt", belt: "b", version: "1" },
+        { type: "hold-belt", belt: "b", version: "1.0.0" },
         { ...options, holds },
       ).reason,
       "daily-hold-limit",
@@ -126,7 +163,7 @@ test("the hold limit counts undone, malformed and future dated holds", () => {
   }
   assert.equal(
     checkReportAction(
-      { type: "hold-belt", belt: "b", version: "1" },
+      { type: "hold-belt", belt: "b", version: "1.0.0" },
       { ...options, holds: [hold("2026-12-29T11:59:59.999Z")] },
     ).allowed,
     true,
@@ -136,7 +173,7 @@ test("the hold limit counts undone, malformed and future dated holds", () => {
 test("refused actions make no tool calls and tool errors pass through", async () => {
   const { calls, tools } = toolSpies();
   const refused = await runReportAction(
-    { type: "hold-belt", belt: "b", version: "1" },
+    { type: "hold-belt", belt: "b", version: "1.0.0" },
     tools,
     { ...options, maxHoldsPerDay: 0 },
   );
