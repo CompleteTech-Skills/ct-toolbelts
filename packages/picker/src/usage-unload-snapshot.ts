@@ -98,6 +98,7 @@ export function buildLoadedSnapshot(
     estimate: report.estimate,
     usageBasis: report.usageBasis,
     contextBasis: report.contextBasis,
+    usageEstimate: report.usageEstimate,
     contextEstimate: report.contextEstimate,
     personPresent: options.personPresent ?? true,
   });

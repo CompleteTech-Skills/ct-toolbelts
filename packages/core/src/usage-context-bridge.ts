@@ -42,6 +42,7 @@ export type UsageContextState = {
   readonly items: readonly BridgedItem[];
   readonly usageBasis: Usage["basis"];
   readonly contextBasis: AvailableContext["basis"];
+  readonly usageEstimate: boolean;
   readonly estimate: boolean;
   readonly contextEstimate: boolean;
   readonly scoreInput: LoadScoreInput;
@@ -51,6 +52,7 @@ export type ScoreInputReport = {
   readonly input: LoadScoreInput;
   readonly usageBasis: Usage["basis"];
   readonly contextBasis: AvailableContext["basis"];
+  readonly usageEstimate: boolean;
   readonly estimate: boolean;
   readonly contextEstimate: boolean;
 };
@@ -182,15 +184,16 @@ function buildState(
 ): UsageContextState {
   const contextBasis = context.available.basis;
   const contextEstimate = context.available.estimate;
-  const estimate =
-    contextEstimate ||
+  const usageEstimate =
     usageBasis === "estimated" ||
     items.some((item) => item.estimated && (item.inContext || item.resident));
+  const estimate = contextEstimate || usageEstimate;
   return Object.freeze({
     context,
     items: Object.freeze(items.slice()),
     usageBasis,
     contextBasis,
+    usageEstimate,
     estimate,
     contextEstimate,
     scoreInput: toLoadScoreInput(context),
@@ -509,6 +512,7 @@ export function getScoreInput(state: UsageContextState): ScoreInputReport {
     input: state.scoreInput,
     usageBasis: state.usageBasis,
     contextBasis: state.contextBasis,
+    usageEstimate: state.usageEstimate,
     estimate: state.estimate,
     contextEstimate: state.contextEstimate,
   };

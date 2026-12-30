@@ -6,6 +6,7 @@ export type DescribeScoreOptions = {
   personPresent: boolean;
   usageBasis?: ScoreInputReport["usageBasis"];
   contextBasis?: ScoreInputReport["contextBasis"];
+  usageEstimate?: boolean;
   contextEstimate?: boolean;
 };
 
@@ -43,6 +44,7 @@ function buildEstimateNote(
   const hasBreakdown =
     options.usageBasis !== undefined ||
     options.contextBasis !== undefined ||
+    options.usageEstimate !== undefined ||
     options.contextEstimate !== undefined;
 
   if (!hasBreakdown) {
@@ -61,8 +63,7 @@ function buildEstimateNote(
         options.estimate));
 
   const usageEstimated =
-    options.usageBasis === "estimated" ||
-    (options.estimate && !contextEstimated);
+    options.usageEstimate ?? options.usageBasis === "estimated";
 
   const reasons: string[] = [];
   if (usageEstimated) {

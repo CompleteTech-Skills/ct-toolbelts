@@ -186,6 +186,68 @@ test("mixed reported batch with prior estimated item still explains estimated it
   );
 });
 
+test("mixed usage reports estimated item sizes with estimated context capacity", () => {
+  for (const scenario of [
+    {
+      name: "user setting",
+      initial: {
+        report: { totalWindow: null, freeSpace: null },
+        userSetting: 10_000,
+      },
+      measured: {
+        phase: "start",
+        report: { totalWindow: null, freeSpace: null },
+        userSetting: 10_000,
+      },
+      expectedContextBasis: "user-setting",
+      expectedContextNote: "context size uses your setting",
+    },
+    {
+      name: "mid-session fallback",
+      initial: {
+        report: { totalWindow: 10_000, freeSpace: null },
+        userSetting: null,
+      },
+      measured: {
+        phase: "mid-session",
+        report: { totalWindow: 10_000, freeSpace: null },
+        userSetting: null,
+      },
+      expectedContextBasis: "total-window",
+      expectedContextNote: "the agent did not report its context size",
+    },
+  ]) {
+    let state = startUsageContext(scenario.initial);
+    state = applyUsageContext(
+      state,
+      {
+        basis: "estimated",
+        items: [{ ...loadedSkill(500), name: "old" }],
+      },
+      scenario.measured,
+    );
+    state = applyUsageContext(
+      state,
+      {
+        basis: "reported",
+        items: [{ ...loadedSkill(500), name: "new" }],
+      },
+      scenario.measured,
+    );
+
+    const report = getScoreInput(state);
+    assert.equal(report.usageBasis, "reported", scenario.name);
+    assert.equal(report.usageEstimate, true, scenario.name);
+    assert.equal(report.contextBasis, scenario.expectedContextBasis);
+    assert.equal(report.contextEstimate, true, scenario.name);
+    assert.equal(
+      buildLoadedSnapshot(state).warning.note,
+      `Estimate: item sizes are estimated and ${scenario.expectedContextNote}.`,
+      scenario.name,
+    );
+  }
+});
+
 test("reported usage with user-supplied window explains user setting", () => {
   let state = startUsageContext({
     report: { totalWindow: null, freeSpace: null },
