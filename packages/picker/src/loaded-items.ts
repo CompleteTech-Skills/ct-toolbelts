@@ -6,6 +6,11 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import { scoreWarningText, type ScoreWarning } from "./score-warning.ts";
+import {
+  retainedAnnouncement,
+  retainedSection,
+  type NewSessionSupport,
+} from "./retained-items.ts";
 
 export type LoadedRow = {
   id: string;
@@ -23,6 +28,7 @@ export type LoadedSnapshot = {
 export type UnloadDeps = {
   read(): Promise<LoadedSnapshot>;
   unload(id: string): Promise<{ ok: true } | { ok: false; message: string }>;
+  newSession?: NewSessionSupport;
 };
 
 function compareCodeUnits(a: string, b: string): number {
@@ -75,6 +81,7 @@ function warningSection(warning: ScoreWarning): ViewNode {
 export function loadedItemsView(
   snapshot: LoadedSnapshot,
   notice?: string,
+  newSession?: NewSessionSupport,
 ): PickerView {
   const loaded = sortBySize(snapshot.loaded);
   const staying = sortBySize(snapshot.staying);
@@ -111,7 +118,20 @@ export function loadedItemsView(
   }
   body.push(el("section", {}, ...loadedChildren));
 
-  if (staying.length > 0) {
+  let announcement: string | null = notice === undefined ? null : notice;
+  if (newSession !== undefined) {
+    const retained = retainedSection(staying, newSession);
+    if (retained !== null) {
+      body.push(retained);
+    }
+    const retainedNote = retainedAnnouncement(staying);
+    if (retainedNote !== null) {
+      announcement =
+        announcement === null
+          ? retainedNote
+          : `${announcement} ${retainedNote}`;
+    }
+  } else if (staying.length > 0) {
     body.push(
       el(
         "section",
@@ -126,7 +146,7 @@ export function loadedItemsView(
   return {
     title: "Loaded items",
     body,
-    announcement: notice === undefined ? null : notice,
+    announcement,
   };
 }
 
@@ -142,13 +162,17 @@ export async function handleUnload(
     typeof rawItems[0] !== "string" ||
     rawItems[0] === ""
   ) {
-    return loadedItemsView(before, "Choose one loaded item to unload.");
+    return loadedItemsView(
+      before,
+      "Choose one loaded item to unload.",
+      deps.newSession,
+    );
   }
 
   const id = rawItems[0];
   const target = before.loaded.find((row) => row.id === id);
   if (target === undefined) {
-    return loadedItemsView(before, "That item is not loaded.");
+    return loadedItemsView(before, "That item is not loaded.", deps.newSession);
   }
 
   let result: { ok: true } | { ok: false; message: string };
@@ -159,6 +183,7 @@ export async function handleUnload(
     return loadedItemsView(
       after,
       `${target.name} was not unloaded. The unload failed.`,
+      deps.newSession,
     );
   }
 
@@ -169,13 +194,15 @@ export async function handleUnload(
       detail === ""
         ? `${target.name} was not unloaded.`
         : `${target.name} was not unloaded. ${detail}`;
-    return loadedItemsView(after, notice);
+    return loadedItemsView(after, notice, deps.newSession);
   }
 
-  const stayingNames = sortBySize(after.staying).map((row) => row.name);
   const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
-  if (stayingNames.length > 0) {
-    parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+  if (deps.newSession === undefined) {
+    const stayingNames = sortBySize(after.staying).map((row) => row.name);
+    if (stayingNames.length > 0) {
+      parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+    }
   }
-  return loadedItemsView(after, parts.join(" "));
+  return loadedItemsView(after, parts.join(" "), deps.newSession);
 }
