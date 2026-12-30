@@ -156,6 +156,18 @@ test("tool input escapes BMP and astral format characters as JSON escapes", () =
   assert.deepEqual(JSON.parse(shown), args);
 });
 
+test("tool input escapes DEL and C1 controls without changing JSON values", () => {
+  const args = { del: "\u007f", c1: "\u0080\u0085\u009b\u009f" };
+  const question = questionText({ ...toolQuestion, args });
+  const shown = question.message.split("Input:\n")[1];
+  for (const character of ["\u007f", "\u0080", "\u0085", "\u009b", "\u009f"]) {
+    assert.equal(shown.includes(character), false);
+  }
+  assert.match(shown, /\\u007f/);
+  assert.match(shown, /\\u0080\\u0085\\u009b\\u009f/);
+  assert.deepEqual(JSON.parse(shown), args);
+});
+
 test("every load item is listed", () => {
   const question = questionText({
     kind: "load",

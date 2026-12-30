@@ -25,7 +25,7 @@ const cleanName = (value: string): string =>
     .replace(/ {2,}/gu, " ")
     .trim();
 const escapeFormatCharacters = (value: string): string =>
-  value.replace(/\p{Cf}/gu, (character) => {
+  value.replace(/[\p{Cf}\u007f-\u009f]/gu, (character) => {
     let escaped = "";
     for (let i = 0; i < character.length; i++) {
       escaped += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
