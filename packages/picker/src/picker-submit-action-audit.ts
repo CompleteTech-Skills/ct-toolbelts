@@ -10,6 +10,12 @@ export type PickerSubmitActionProblem = {
 
 type Field = readonly [name: string, value: string];
 type Submitter = { readonly label: string; readonly field: Field | null };
+type FormEntry =
+  | { readonly kind: "field"; readonly field: Field }
+  | {
+      readonly kind: "submitter";
+      readonly submitter: Submitter;
+    };
 
 function childrenText(nodes: readonly ViewNode[]): string {
   return nodes
@@ -35,49 +41,80 @@ function attr(element: ViewElement, name: string): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
-function hiddenFields(form: ViewElement): Field[] {
-  return elements(form.children).flatMap((element) => {
-    if (element.tag.toLowerCase() !== "input") return [];
-    if (attr(element, "type")?.toLowerCase() !== "hidden") return [];
-    if (element.attrs.disabled === true) return [];
-    const name = attr(element, "name");
-    if (name === undefined || name === "") return [];
-    return [[name, attr(element, "value") ?? ""] as const];
+function hasAttr(element: ViewElement, name: string): boolean {
+  return Object.keys(element.attrs).some((key) => key.toLowerCase() === name);
+}
+
+function disabledByFieldset(ancestors: readonly ViewElement[]): boolean {
+  return ancestors.some((ancestor, index) => {
+    if (
+      ancestor.tag.toLowerCase() !== "fieldset" ||
+      !hasAttr(ancestor, "disabled")
+    ) {
+      return false;
+    }
+    const firstLegend = ancestor.children.find(
+      (child) =>
+        typeof child !== "string" && child.tag.toLowerCase() === "legend",
+    );
+    return firstLegend === undefined || ancestors[index + 1] !== firstLegend;
   });
 }
 
-function submitters(form: ViewElement): Submitter[] {
-  return elements(form.children).flatMap((element) => {
-    if (element.tag.toLowerCase() !== "button") return [];
-    const type = (attr(element, "type") ?? "submit").toLowerCase();
-    if (type !== "submit" || element.attrs.disabled === true) return [];
-    const name = attr(element, "name");
-    const label =
-      childrenText(element.children) ||
-      attr(element, "aria-label") ||
-      "(unlabelled button)";
-    return [
-      {
-        label,
-        field:
-          name === undefined || name === ""
-            ? null
-            : [name, attr(element, "value") ?? ""],
-      },
-    ];
-  });
+function formEntries(form: ViewElement): FormEntry[] {
+  const entries: FormEntry[] = [];
+  const visit = (
+    nodes: readonly ViewNode[],
+    ancestors: readonly ViewElement[],
+  ) => {
+    for (const node of nodes) {
+      if (typeof node === "string") continue;
+      const tag = node.tag.toLowerCase();
+      const disabled =
+        hasAttr(node, "disabled") || disabledByFieldset(ancestors);
+      if (
+        !disabled &&
+        tag === "input" &&
+        attr(node, "type")?.toLowerCase() === "hidden"
+      ) {
+        const name = attr(node, "name");
+        if (name !== undefined && name !== "") {
+          entries.push({
+            kind: "field",
+            field: [name, attr(node, "value") ?? ""],
+          });
+        }
+      }
+      if (
+        !disabled &&
+        tag === "button" &&
+        (attr(node, "type") ?? "submit").toLowerCase() === "submit"
+      ) {
+        const name = attr(node, "name");
+        const label =
+          childrenText(node.children) ||
+          attr(node, "aria-label") ||
+          "(unlabelled button)";
+        entries.push({
+          kind: "submitter",
+          submitter: {
+            label,
+            field:
+              name === undefined || name === ""
+                ? null
+                : [name, attr(node, "value") ?? ""],
+          },
+        });
+      }
+      visit(node.children, [...ancestors, node]);
+    }
+  };
+  visit(form.children, [form]);
+  return entries;
 }
 
 function payloadKey(fields: readonly Field[]): string {
-  const grouped = new Map<string, string[]>();
-  for (const [name, value] of fields) {
-    const values = grouped.get(name) ?? [];
-    values.push(value);
-    grouped.set(name, values);
-  }
-  return JSON.stringify(
-    [...grouped.entries()].sort(([a], [b]) => a.localeCompare(b)),
-  );
+  return JSON.stringify(fields);
 }
 
 function handlerName(fields: readonly Field[]): string {
@@ -93,15 +130,27 @@ export function auditPickerSubmitActions(
   );
   const problems: PickerSubmitActionProblem[] = [];
   forms.forEach((form, formIndex) => {
-    const hidden = hiddenFields(form);
-    const buttons = submitters(form);
+    const entries = formEntries(form);
+    const buttons = entries.flatMap((entry) =>
+      entry.kind === "submitter" ? [entry.submitter] : [],
+    );
+    const hidden = entries.flatMap((entry) =>
+      entry.kind === "field" ? [entry.field] : [],
+    );
     for (let first = 0; first < buttons.length; first++) {
       for (let second = first + 1; second < buttons.length; second++) {
         const a = buttons[first]!;
         const b = buttons[second]!;
         if (a.label === b.label) continue;
-        const firstFields = a.field === null ? hidden : [...hidden, a.field];
-        const secondFields = b.field === null ? hidden : [...hidden, b.field];
+        const payload = (button: Submitter) =>
+          entries.flatMap((entry) => {
+            if (entry.kind === "field") return [entry.field];
+            return entry.submitter === button && button.field !== null
+              ? [button.field]
+              : [];
+          });
+        const firstFields = payload(a);
+        const secondFields = payload(b);
         if (payloadKey(firstFields) !== payloadKey(secondFields)) continue;
         const handler = handlerName(hidden);
         problems.push({

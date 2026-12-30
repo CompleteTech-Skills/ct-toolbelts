@@ -66,6 +66,97 @@ test("ignores distinct choices, disabled buttons, and equivalent actions on sepa
   assert.deepEqual(problems, []);
 });
 
+test("ignores disabled attributes with string values on buttons and hidden inputs", () => {
+  const problems = auditPickerSubmitActions(
+    view(
+      el(
+        "form",
+        {},
+        el("input", {
+          type: "hidden",
+          name: "choice",
+          value: "baseline",
+          disabled: "",
+        }),
+        button("Save", { name: "choice", value: "selected" }),
+        button("Unavailable", {
+          name: "choice",
+          value: "selected",
+          disabled: "disabled",
+        }),
+      ),
+    ),
+  );
+  assert.deepEqual(problems, []);
+});
+
+test("omits a string-disabled hidden field when comparing button submissions", () => {
+  const problems = auditPickerSubmitActions(
+    view(
+      el(
+        "form",
+        {},
+        button("Before", { name: "choice", value: "selected" }),
+        el("input", {
+          type: "hidden",
+          name: "choice",
+          value: "baseline",
+          disabled: "",
+        }),
+        button("After", { name: "choice", value: "selected" }),
+      ),
+    ),
+  );
+  assert.equal(problems.length, 1);
+  assert.deepEqual(
+    [problems[0].firstLabel, problems[0].secondLabel],
+    ["Before", "After"],
+  );
+});
+
+test("ignores disabled fieldset controls except controls inside its first legend", () => {
+  const disabledFieldset = el(
+    "fieldset",
+    { disabled: "" },
+    el(
+      "legend",
+      {},
+      button("Legend action", { name: "choice", value: "same" }),
+    ),
+    button("Unavailable", { name: "choice", value: "same" }),
+    el("input", { type: "hidden", name: "choice", value: "baseline" }),
+  );
+  const problems = auditPickerSubmitActions(
+    view(
+      el(
+        "form",
+        {},
+        button("Save", { name: "choice", value: "same" }),
+        disabledFieldset,
+      ),
+    ),
+  );
+  assert.deepEqual(
+    problems.map(({ firstLabel, secondLabel }) => [firstLabel, secondLabel]),
+    [["Save", "Legend action"]],
+  );
+});
+
+test("keeps submitter values in tree order around hidden fields", () => {
+  const problems = auditPickerSubmitActions(
+    view(
+      el(
+        "form",
+        {},
+        button("Before", { name: "choice", value: "selected" }),
+        el("input", { type: "hidden", name: "choice", value: "baseline" }),
+        button("After", { name: "choice", value: "selected" }),
+      ),
+    ),
+  );
+  assert.deepEqual(problems, []);
+});
+
 test("audits the real save and update forms without reporting their distinct choices", () => {
   const save = saveQuestionView({
     suggestedName: "example",
