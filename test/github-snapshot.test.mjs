@@ -309,7 +309,7 @@ test("caches the repository root and reuses it offline", async (t) => {
   };
   const cacheRoot = await mkdtemp(join(tmpdir(), "github-root-"));
   t.after(() => rm(cacheRoot, { recursive: true, force: true }));
-  const args = { repository: "owner/repo", folder: "", commit, cacheRoot };
+  const args = { repository: "owner/repo", folder: ".", commit, cacheRoot };
   const stored = await cacheSkillFolder({
     ...args,
     readSnapshot: createGitHubSnapshotReader({ fetch }),
@@ -464,6 +464,18 @@ test("caches nested directories with verified immediate tree names", async (t) =
       },
     }),
     stored,
+  );
+});
+
+test("reads a selected nested folder with paths relative to that folder", async () => {
+  const data = fixture({ nested: true });
+  const snapshot = await createGitHubSnapshotReader({ fetch: data.fetch })({
+    ...identity(data.commit),
+    folder: "skill/references",
+  });
+  assert.deepEqual(
+    snapshot.entries.map((entry) => entry.path),
+    ["guide.md"],
   );
 });
 
@@ -659,5 +671,28 @@ test("rejects a stream shorter than its listed blob size", async () => {
   await assert.rejects(
     createGitHubSnapshotReader({ fetch })(identity(data.commit)),
     (e) => e.kind === "bad-response",
+  );
+});
+
+test("classifies a stalled tree response as a timeout", async () => {
+  const data = fixture();
+  const fetch = async (url, init) => {
+    const response = await data.fetch(url, init);
+    if (!url.includes("/git/trees/")) return response;
+    return {
+      ...response,
+      json: () =>
+        new Promise((resolve, reject) => {
+          init.signal.addEventListener(
+            "abort",
+            () => reject(new Error("aborted")),
+            { once: true },
+          );
+        }),
+    };
+  };
+  await assert.rejects(
+    createGitHubSnapshotReader({ fetch, timeoutMs: 10 })(identity(data.commit)),
+    (error) => error.kind === "offline",
   );
 });

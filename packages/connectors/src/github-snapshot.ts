@@ -91,7 +91,7 @@ export function createGitHubSnapshotReader(options: {
     if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(identity.commit))
       return fail("bad-response", "Invalid GitHub snapshot identity");
     const [, owner, repository] = match;
-    const parts = identity.folder === "" ? [] : identity.folder.split("/");
+    const parts = identity.folder === "." ? [] : identity.folder.split("/");
     if (
       parts.some(
         (p) =>

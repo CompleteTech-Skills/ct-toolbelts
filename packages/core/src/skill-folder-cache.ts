@@ -137,15 +137,16 @@ function canonicalRepository(repository: string): string {
 
 function validIdentity(identity: SkillFolderIdentity): void {
   if (
-    typeof identity.folder !== "string" ||
-    identity.folder.startsWith("/") ||
+    !identity.folder ||
+    (identity.folder !== "." && identity.folder.startsWith("/")) ||
     identity.folder.includes("\\") ||
     identity.folder.includes("\0")
   ) {
     throw new Error("Invalid folder identity");
   }
-  const segments = identity.folder === "" ? [] : identity.folder.split("/");
+  const segments = identity.folder === "." ? [] : identity.folder.split("/");
   if (
+    identity.folder !== "." &&
     segments.some((segment) => !segment || segment === "." || segment === "..")
   ) {
     throw new Error("Invalid folder identity");
@@ -180,6 +181,15 @@ function cacheKey(identity: SkillFolderIdentity): string {
 
 function comparePaths(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function portablePathKey(path: string): string {
+  return [...path.normalize("NFD")]
+    .map((character) =>
+      character === "ẞ" ? "ss" : character.toUpperCase().toLowerCase(),
+    )
+    .join("")
+    .normalize("NFD");
 }
 
 function gitId(
@@ -248,7 +258,7 @@ function verifyGitFolder(
   }
 
   let id = header.slice(5, -1);
-  for (const segment of folder === "" ? [] : folder.split("/")) {
+  for (const segment of folder === "." ? [] : folder.split("/")) {
     const child = tree(id, segment).get(segment);
     if (child?.mode !== "40000")
       throw new Error("Folder missing from pinned Git commit");
@@ -294,20 +304,8 @@ function verifyGitFolder(
   return { git, verifyFile, directories };
 }
 
-function validateSnapshot(
-  snapshot: SkillFolderSnapshot,
-  identity: SkillFolderIdentity,
-  directories: string[],
-): SnapshotFile[] {
-  if (!snapshot || !sameIdentity(snapshot, identity))
-    throw new Error("Snapshot identity does not match request identity");
-  if (snapshot.complete !== true)
-    throw new Error("Snapshot completeness must be attested by the reader");
-  if (!Array.isArray(snapshot.entries))
-    throw new Error("Snapshot is incomplete: entries are missing");
-  const seen = new Set<string>();
+function validatePortablePaths(files: string[], directories: string[]): void {
   const portablePaths = new Map<string, string>();
-  const files: SnapshotFile[] = [];
   function validatePath(path: string): void {
     if (
       !path ||
@@ -333,7 +331,7 @@ function validateSnapshot(
     }
     for (let i = 1; i <= segments.length; i++) {
       const prefix = segments.slice(0, i).join("/");
-      const key = prefix.normalize("NFD").toLowerCase().normalize("NFD");
+      const key = portablePathKey(prefix);
       const previous = portablePaths.get(key);
       if (previous && previous !== prefix)
         throw new Error(`Duplicate portable snapshot path: ${prefix}`);
@@ -341,12 +339,46 @@ function validateSnapshot(
     }
   }
   for (const path of directories) validatePath(path);
+  for (const path of files) validatePath(path);
+  const portableFiles = new Set(files.map((path) => portablePathKey(path)));
+  const portableDirectories = new Set(
+    directories.map((path) => portablePathKey(path)),
+  );
+  for (const path of portablePaths.keys()) {
+    if (portableFiles.has(path) && portableDirectories.has(path))
+      throw new Error(`File and directory conflict in snapshot: ${path}`);
+    const parts = path.split("/");
+    for (let i = 1; i < parts.length; i++) {
+      if (portableFiles.has(parts.slice(0, i).join("/")))
+        throw new Error(`File and directory conflict in snapshot: ${path}`);
+    }
+  }
+}
+
+function validateSnapshot(
+  snapshot: SkillFolderSnapshot,
+  identity: SkillFolderIdentity,
+  directories: string[],
+): SnapshotFile[] {
+  if (!snapshot || !sameIdentity(snapshot, identity))
+    throw new Error("Snapshot identity does not match request identity");
+  if (snapshot.complete !== true)
+    throw new Error("Snapshot completeness must be attested by the reader");
+  if (!Array.isArray(snapshot.entries))
+    throw new Error("Snapshot is incomplete: entries are missing");
   for (const entry of snapshot.entries) {
     if (!entry || typeof entry.path !== "string" || entry.kind !== "file") {
       throw new Error("Snapshot contains a link or invalid entry");
     }
+  }
+  validatePortablePaths(
+    snapshot.entries.map((entry) => entry.path),
+    directories,
+  );
+  const seen = new Set<string>();
+  const files: SnapshotFile[] = [];
+  for (const entry of snapshot.entries) {
     const path = entry.path;
-    validatePath(path);
     if (seen.has(path)) throw new Error(`Duplicate snapshot entry: ${path}`);
     seen.add(path);
     if (!(entry.bytes instanceof Uint8Array))
@@ -363,25 +395,6 @@ function validateSnapshot(
   }
   if (!seen.has("SKILL.md"))
     throw new Error("Snapshot is incomplete: SKILL.md is missing");
-  const portableFiles = new Set(
-    [...seen].map((path) =>
-      path.normalize("NFD").toLowerCase().normalize("NFD"),
-    ),
-  );
-  const portableDirectories = new Set(
-    directories.map((path) =>
-      path.normalize("NFD").toLowerCase().normalize("NFD"),
-    ),
-  );
-  for (const path of portablePaths.keys()) {
-    if (portableFiles.has(path) && portableDirectories.has(path))
-      throw new Error(`File and directory conflict in snapshot: ${path}`);
-    const parts = path.split("/");
-    for (let i = 1; i < parts.length; i++) {
-      if (portableFiles.has(parts.slice(0, i).join("/")))
-        throw new Error(`File and directory conflict in snapshot: ${path}`);
-    }
-  }
   return files.sort((a, b) => comparePaths(a.path, b.path));
 }
 
@@ -494,6 +507,12 @@ async function readCached(
     identity,
     manifest.git,
     manifest.files.length,
+  );
+  if (manifest.files.some((file) => !file || typeof file.path !== "string"))
+    throw new Error("Invalid cached file path");
+  validatePortablePaths(
+    manifest.files.map((file) => file.path),
+    verified.directories,
   );
   const payload = join(finalPath, "payload");
   const payloadEntry = await lstat(payload);
