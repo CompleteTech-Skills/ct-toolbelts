@@ -1,0 +1,553 @@
+{
+  "source": "agentskill-sh",
+  "retrieved": "2026-12-29",
+  "kind": "search",
+  "query": "pdf",
+  "note": "The status, headers, field names and value types come from a real response on this date. The skills, owners, text, ids and counts in the body are made up, because the site's listings are not ours to republish. Response headers are cut to content-type, cache-control, retry-after and rate limit headers. No rate limit headers were sent.",
+  "exchanges": [
+    {
+      "purpose": "search, main endpoint",
+      "request": {
+        "method": "GET",
+        "url": "https://agentskill.sh/api/skills?q=pdf&limit=5",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "data": [
+            {
+              "slug": "example-org-1/example-skill-1",
+              "name": "example-skill-1",
+              "owner": "example-org-1",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "githubOwner": "example-org-1",
+              "githubRepo": "example-skills",
+              "githubBranch": "main",
+              "githubPath": "skills/example-skill-1/SKILL.md",
+              "githubSha": "28868c604ba41dbca6ed0c2bf7128aea17b0aacc",
+              "repositoryUrl": "https://github.com/example-org-1/example-skills",
+              "sourceType": "github",
+              "category": "development",
+              "jobCategories": [
+                "data-analytics",
+                "development",
+                "content-media"
+              ],
+              "jobRoles": [
+                "data-scientist",
+                "backend-developer",
+                "technical-writer"
+              ],
+              "platforms": [
+                "codex",
+                "claude-code",
+                "cursor",
+                "gemini-cli",
+                "opencode"
+              ],
+              "skillTypes": [
+                "backend",
+                "api",
+                "cross-platform"
+              ],
+              "tools": [
+                "other:example-tool-1",
+                "other:example-tool-2",
+                "other:example-tool-3",
+                "other:example-tool-4",
+                "other:example-tool-5"
+              ],
+              "tags": [
+                "pdf",
+                "example-tag-1",
+                "example-tag-2",
+                "example-tag-3",
+                "example-tag-4",
+                "example-tag-5",
+                "example-tag-6",
+                "example-tag-7"
+              ],
+              "score": 3,
+              "ratingCount": 1,
+              "installCount": 1,
+              "githubStars": 10,
+              "securityScore": 100,
+              "securityIssues": [],
+              "contentQualityScore": 67,
+              "isVerified": false,
+              "isFeatured": false,
+              "claimed": false,
+              "createdAt": "2026-05-13T23:07:05.106Z",
+              "updatedAt": "2026-12-29T06:52:31.700Z",
+              "lastCrawledAt": "2026-05-13T23:07:05.106Z",
+              "lastAnalyzedAt": "2026-05-13T23:07:05.106Z"
+            },
+            {
+              "slug": "example-org-2/example-skill-2",
+              "name": "example-skill-2",
+              "owner": "example-org-2",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "githubOwner": "example-org-2",
+              "githubRepo": "example-skills",
+              "githubBranch": "main",
+              "githubPath": "skills/example-skill-2/SKILL.md",
+              "githubSha": "d0d911ae62c269c12d1512827f670c84ff8bf420",
+              "repositoryUrl": "https://github.com/example-org-2/example-skills",
+              "sourceType": "github",
+              "category": "other",
+              "jobCategories": [],
+              "jobRoles": [],
+              "platforms": [
+                "claude-code",
+                "cursor",
+                "windsurf",
+                "cline",
+                "roo-code",
+                "amp",
+                "codex",
+                "goose",
+                "trae",
+                "opencode",
+                "aider",
+                "openclaw",
+                "manus",
+                "github-copilot",
+                "copilot"
+              ],
+              "skillTypes": [
+                "api",
+                "cross-platform"
+              ],
+              "tools": [
+                "other:example-tool-1",
+                "other:example-tool-2",
+                "other:example-tool-3",
+                "other:example-tool-4",
+                "other:example-tool-5",
+                "other:example-tool-6"
+              ],
+              "tags": [
+                "pdf",
+                "example-tag-1"
+              ],
+              "score": 0,
+              "ratingCount": 2,
+              "installCount": 2,
+              "githubStars": 20,
+              "securityScore": 100,
+              "securityIssues": [],
+              "contentQualityScore": 67,
+              "isVerified": false,
+              "isFeatured": false,
+              "claimed": false,
+              "createdAt": "2026-05-13T18:10:38.508Z",
+              "updatedAt": "2026-12-27T23:36:32.594Z",
+              "lastCrawledAt": "2026-05-13T18:10:38.507Z",
+              "lastAnalyzedAt": "2026-05-13T18:10:38.507Z"
+            },
+            {
+              "slug": "example-org-3/example-skill-3",
+              "name": "example-skill-3",
+              "owner": "example-org-3",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "githubOwner": "example-org-3",
+              "githubRepo": "example-skills",
+              "githubBranch": "main",
+              "githubPath": "skills/example-skill-3/SKILL.md",
+              "githubSha": "5b901f2c49391e5a251852e8ae6681dbbea39a72",
+              "contentSha": "73dc5c6",
+              "repositoryUrl": "https://github.com/example-org-3/example-skills",
+              "sourceType": "github",
+              "category": "productivity",
+              "jobCategories": [
+                "data-analytics",
+                "marketing",
+                "product"
+              ],
+              "jobRoles": [
+                "data-analyst",
+                "content-marketer",
+                "product-manager"
+              ],
+              "platforms": [
+                "claude-code"
+              ],
+              "skillTypes": [
+                "api",
+                "backend"
+              ],
+              "tools": [
+                "other:example-tool-1",
+                "other:example-tool-2",
+                "other:example-tool-3",
+                "other:example-tool-4",
+                "other:example-tool-5",
+                "other:example-tool-6"
+              ],
+              "tags": [],
+              "score": 4,
+              "ratingCount": 3,
+              "installCount": 3,
+              "githubStars": 30,
+              "securityScore": 95,
+              "securityIssues": [
+                {
+                  "category": "file_access",
+                  "severity": "medium",
+                  "description": "Made-up finding",
+                  "line": 12,
+                  "snippet": "`example snippet`"
+                }
+              ],
+              "contentQualityScore": 67,
+              "isVerified": false,
+              "isFeatured": false,
+              "claimed": false,
+              "createdAt": "2026-03-01T00:04:53.699Z",
+              "updatedAt": "2026-12-29T17:18:59.681Z",
+              "lastCrawledAt": "2026-03-01T00:04:53.699Z",
+              "lastAnalyzedAt": "2026-03-01T00:04:53.699Z"
+            }
+          ],
+          "total": 6,
+          "page": 1,
+          "limit": 5,
+          "totalPages": 2,
+          "hasMore": true,
+          "totalExact": false
+        }
+      },
+      "trimmed": [
+        "data: items 1, 3, 5 of 5",
+        "data: only the fields a connector may need; dropped __v, _id, agentSlugs, avatarUrl, classification, countries, creatorTrustScore, downvotes, hotScore, integrationTags, isActive, nameSha, originalAuthor, qualityReview, recentInstalls24h, recentInstalls3d, recentInstalls7d, recentRatings3d, recentRatings7d, seoSummary, topScore, trendingScore, upvotes, viewCount"
+      ]
+    },
+    {
+      "purpose": "search, main endpoint, second page",
+      "request": {
+        "method": "GET",
+        "url": "https://agentskill.sh/api/skills?q=pdf&limit=5&page=2",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "data": [
+            {
+              "slug": "example-org-1/example-skill-4",
+              "name": "example-skill-4",
+              "owner": "example-org-1",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "githubOwner": "example-org-1",
+              "githubRepo": "example-skills",
+              "githubBranch": "main",
+              "githubPath": "skills/example-skill-4/SKILL.md",
+              "githubSha": "3bbc476264fba84b1cb4f95037c90b9ae65d9f1a",
+              "contentSha": "af6e54c",
+              "repositoryUrl": "https://github.com/example-org-1/example-skills",
+              "sourceType": "github",
+              "category": "productivity",
+              "jobCategories": [
+                "data-analytics",
+                "marketing",
+                "product"
+              ],
+              "jobRoles": [
+                "data-analyst",
+                "content-marketer",
+                "product-manager"
+              ],
+              "platforms": [
+                "claude-code"
+              ],
+              "skillTypes": [
+                "api",
+                "backend"
+              ],
+              "tools": [
+                "other:example-tool-1",
+                "other:example-tool-2",
+                "other:example-tool-3",
+                "other:example-tool-4",
+                "other:example-tool-5",
+                "other:example-tool-6"
+              ],
+              "tags": [],
+              "score": 0,
+              "ratingCount": 4,
+              "installCount": 4,
+              "githubStars": 40,
+              "securityScore": 95,
+              "securityIssues": [
+                {
+                  "category": "file_access",
+                  "severity": "medium",
+                  "description": "Made-up finding",
+                  "line": 12,
+                  "snippet": "`example snippet`"
+                }
+              ],
+              "contentQualityScore": 67,
+              "isVerified": false,
+              "isFeatured": false,
+              "claimed": false,
+              "createdAt": "2026-02-27T14:08:27.750Z",
+              "updatedAt": "2026-12-27T23:27:48.695Z",
+              "lastCrawledAt": "2026-02-27T14:08:27.747Z",
+              "lastAnalyzedAt": "2026-02-27T14:08:27.747Z"
+            }
+          ],
+          "total": 11,
+          "page": 2,
+          "limit": 5,
+          "totalPages": 3,
+          "hasMore": true,
+          "totalExact": false
+        }
+      },
+      "trimmed": [
+        "data: item 1 of 5",
+        "data: only the fields a connector may need; dropped __v, _id, agentSlugs, avatarUrl, classification, countries, creatorTrustScore, downvotes, hotScore, integrationTags, isActive, nameSha, originalAuthor, qualityReview, recentInstalls24h, recentInstalls3d, recentInstalls7d, recentRatings3d, recentRatings7d, seoSummary, topScore, trendingScore, upvotes, viewCount"
+      ]
+    },
+    {
+      "purpose": "search, main endpoint, with a fields list (repo, path and branch were asked for and left out)",
+      "request": {
+        "method": "GET",
+        "url": "https://agentskill.sh/api/skills?q=pdf&limit=1&fields=slug,name,githubOwner,githubRepo,githubPath,githubBranch,securityScore",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "data": [
+            {
+              "_id": "d612c99dbb3879d41515f0ae",
+              "githubOwner": "example-org-1",
+              "name": "example-skill-1",
+              "securityScore": 100,
+              "slug": "example-org-1/example-skill-1",
+              "claimed": false
+            }
+          ],
+          "total": 2,
+          "page": 1,
+          "limit": 1,
+          "totalPages": 2,
+          "hasMore": true,
+          "totalExact": false
+        }
+      },
+      "trimmed": []
+    },
+    {
+      "purpose": "search, agent endpoint (gives no repo or path)",
+      "request": {
+        "method": "GET",
+        "url": "https://agentskill.sh/api/agent/search?q=pdf&limit=5",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "results": [
+            {
+              "slug": "example-org-1/example-skill-1",
+              "name": "example-skill-1",
+              "owner": "example-org-1",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "category": "data-analytics",
+              "jobCategories": [
+                "data-analytics",
+                "development",
+                "content-media"
+              ],
+              "platforms": [
+                "codex",
+                "claude-code",
+                "cursor",
+                "gemini-cli",
+                "opencode"
+              ],
+              "skillTypes": [
+                "backend",
+                "api",
+                "cross-platform"
+              ],
+              "installCount": 1,
+              "githubStars": 10,
+              "score": 3,
+              "ratingCount": 1,
+              "securityScore": 100,
+              "contentQualityScore": 67,
+              "contentSha": null,
+              "updatedAt": "2026-12-29T06:52:31.700Z"
+            },
+            {
+              "slug": "example-org-1/example-skill-5",
+              "name": "example-skill-5",
+              "owner": "example-org-1",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "category": "data-analytics",
+              "jobCategories": [
+                "data-analytics",
+                "development",
+                "content-media"
+              ],
+              "platforms": [
+                "codex",
+                "claude-code",
+                "cursor",
+                "gemini-cli",
+                "opencode"
+              ],
+              "skillTypes": [
+                "api",
+                "backend",
+                "cross-platform"
+              ],
+              "installCount": 5,
+              "githubStars": 50,
+              "score": 0,
+              "ratingCount": 5,
+              "securityScore": 100,
+              "contentQualityScore": 67,
+              "contentSha": null,
+              "updatedAt": "2026-12-24T21:09:55.774Z"
+            },
+            {
+              "slug": "example-org-3/example-skill-3",
+              "name": "example-skill-3",
+              "owner": "example-org-3",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "category": "data-analytics",
+              "jobCategories": [
+                "data-analytics",
+                "marketing",
+                "product"
+              ],
+              "platforms": [
+                "claude-code"
+              ],
+              "skillTypes": [
+                "api",
+                "backend"
+              ],
+              "installCount": 3,
+              "githubStars": 30,
+              "score": 4,
+              "ratingCount": 3,
+              "securityScore": 95,
+              "contentQualityScore": 67,
+              "contentSha": "73dc5c6",
+              "updatedAt": "2026-12-29T04:44:14.897Z"
+            }
+          ],
+          "total": 6,
+          "hasMore": true,
+          "totalExact": false,
+          "platformFallback": false
+        }
+      },
+      "trimmed": [
+        "results: items 1, 2 and 5 of 5"
+      ]
+    },
+    {
+      "purpose": "detail",
+      "request": {
+        "method": "GET",
+        "url": "https://agentskill.sh/api/skills/example-org-3%2Fexample-skill-2",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "data": {
+            "githubOwner": "example-org-3",
+            "githubRepo": "example-skills",
+            "githubBranch": "main",
+            "githubPath": "skills/example-skill-3/SKILL.md",
+            "githubSha": "5b901f2c49391e5a251852e8ae6681dbbea39a72",
+            "contentSha": "73dc5c6",
+            "repositoryUrl": "https://github.com/example-org-3/example-skills",
+            "sourceType": "github",
+            "slug": "example-org-3/example-skill-3",
+            "name": "example-skill-3",
+            "owner": "example-org-3",
+            "description": "Made-up description of a skill that works with PDF files.",
+            "category": "productivity",
+            "jobCategories": [
+              "data-analytics",
+              "marketing",
+              "product"
+            ],
+            "jobRoles": [
+              "data-analyst",
+              "content-marketer",
+              "product-manager"
+            ],
+            "platforms": [
+              "claude-code"
+            ],
+            "skillTypes": [
+              "api",
+              "backend"
+            ],
+            "tools": [
+              "other:example-tool-1",
+              "other:example-tool-2",
+              "other:example-tool-3",
+              "other:example-tool-4",
+              "other:example-tool-5",
+              "other:example-tool-6"
+            ],
+            "tags": [],
+            "score": 4,
+            "ratingCount": 3,
+            "installCount": 3,
+            "githubStars": 30,
+            "securityScore": 95,
+            "securityIssues": [
+              {
+                "category": "file_access",
+                "severity": "medium",
+                "description": "Made-up finding",
+                "line": 12,
+                "snippet": "`example snippet`"
+              }
+            ],
+            "contentQualityScore": 67,
+            "isVerified": false,
+            "isFeatured": false,
+            "claimed": false,
+            "originalAuthor": "example-org-3",
+            "createdAt": "2026-03-01T00:04:53.699Z",
+            "updatedAt": "2026-12-29T04:44:14.897Z",
+            "lastCrawledAt": "2026-03-01T00:04:53.699Z",
+            "lastAnalyzedAt": "2026-03-01T00:04:53.699Z"
+          }
+        }
+      },
+      "trimmed": [
+        "data: only the fields a connector may need; dropped __v, _id, agentSlugs, avatarUrl, classification, commentCount, countries, creatorTrustScore, downvotes, hotScore, integrationTags, isActive, nameSha, qualityReview, recentInstalls24h, recentInstalls3d, recentInstalls7d, recentRatings3d, recentRatings7d, seoSummary, skillFiles, skillMd, topScore, trendingScore, upvotes, viewCount"
+      ]
+    }
+  ]
+}

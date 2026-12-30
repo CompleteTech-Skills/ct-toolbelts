@@ -35,7 +35,7 @@ An agent that needs one tool searches for a skill. An agent that needs several s
 </p>
 
 > [!IMPORTANT]
-> Tool Belts is in design. There is no release yet, and this page describes what the first release will do. "Tool Belts" is a working name.
+> Tool Belts is in design. There is no release yet, and this page describes what the first release will do.
 
 | Term | Meaning |
 |---|---|
@@ -62,7 +62,7 @@ Whether each agent can add and remove skills in the middle of a session is [bein
 
 You can help before the first release:
 
-1. **Weigh in on an open question.** Three [product decisions](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/15) still need an answer, and each has a proposed default. The [settled decisions](docs/decisions.md) are written down with their reasons.
+1. **Question a decision.** The [settled decisions](docs/decisions.md) are written down with their reasons. If you see a problem with one, [open an issue](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/new/choose).
 2. **Pick up work that is ready.** These [issues are not waiting on anything](https://github.com/CompleteTech-Skills/ct-toolbelts/issues?q=is%3Aissue%20is%3Aopen%20type%3ATask%20label%3A%22status%3Aready%22).
 3. **Follow the plan.** The [roadmap](docs/roadmap.md) lists every epic, feature and task in order.
 
@@ -133,7 +133,7 @@ How many tokens this saves in each agent [has not been measured yet](https://git
 
 - **Approvals:** nothing new downloads or loads until you allow it. You can approve one version, or its later updates too. For a belt or a provider you trust, you can also allow new items.
 - **Trust:** you can trust one skill, one provider or a whole source. A provider is identified by the GitHub organization that owns the repo, not by what a listing claims.
-- **Security scans:** a failed scan pauses an item, even one you trust. You can remove it, allow it once or override that finding.
+- **Security scans:** you [choose which scanners run](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/30), one or several. A failed scan pauses an item, even one you trust. You can remove it, allow it once or override that finding.
 - **Sharing:** an exported belt leaves out keys, approvals, trust settings and overrides. The person who receives it makes their own choices.
 
 ### Load Score
