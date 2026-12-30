@@ -85,8 +85,44 @@ export async function openSession(
   };
 }
 
-// Directory creation is atomic across processes, but a crash leaves the lock behind.
-// Crash recovery needs a reliable cross-process ownership primitive.
+type LockOwner = { pid: number; startedAt: string; heartbeatAt: number };
+
+async function readLockOwner(lock: string): Promise<LockOwner | undefined> {
+  try {
+    const value: unknown = JSON.parse(
+      await readFile(join(lock, "owner.json"), "utf8"),
+    );
+    if (
+      !record(value) ||
+      !Number.isSafeInteger(value.pid) ||
+      (value.pid as number) <= 0 ||
+      typeof value.startedAt !== "string" ||
+      typeof value.heartbeatAt !== "number" ||
+      !Number.isFinite(value.heartbeatAt)
+    )
+      throw new Error(`invalid owner record in session lock ${lock}`);
+    return {
+      pid: value.pid as number,
+      startedAt: value.startedAt,
+      heartbeatAt: value.heartbeatAt,
+    };
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    throw error;
+  }
+}
+
+function processExists(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ESRCH") return false;
+    if ((error as NodeJS.ErrnoException).code === "EPERM") return true;
+    throw error;
+  }
+}
+
 export async function withSession<T>(
   root: string,
   sessionId: string,
@@ -95,18 +131,76 @@ export async function withSession<T>(
   await mkdir(root, { recursive: true });
   const id = createHash("sha256").update(sessionId).digest("hex");
   const lock = join(root, `${id}.lock`);
+  const owner: LockOwner = {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    heartbeatAt: Date.now(),
+  };
+  let ownerlessSince: number | undefined;
   for (;;) {
     try {
       await mkdir(lock);
+      try {
+        await writeFile(join(lock, "owner.json"), JSON.stringify(owner), {
+          flag: "wx",
+        });
+      } catch (error) {
+        await rm(lock, { recursive: true, force: true });
+        throw error;
+      }
       break;
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      const current = await readLockOwner(lock);
+      if (current && !processExists(current.pid)) {
+        throw new Error(
+          `stale session lock ${lock} owned by pid ${current.pid} since ${current.startedAt}`,
+        );
+      }
+      if (current && Date.now() - current.heartbeatAt > 30_000) {
+        throw new Error(
+          `stale session lock ${lock} owned by pid ${current.pid} since ${current.startedAt}; heartbeat expired`,
+        );
+      }
+      if (!current) {
+        ownerlessSince ??= Date.now();
+        if (Date.now() - ownerlessSince >= 1000)
+          throw new Error(`session lock ${lock} has no readable owner record`);
+      } else {
+        ownerlessSince = undefined;
+      }
       await new Promise((resolve) => setTimeout(resolve, 10));
     }
   }
+  let heartbeat = Promise.resolve();
+  const heartbeatTimer = setInterval(() => {
+    heartbeat = heartbeat
+      .then(async () => {
+        const temporary = join(lock, `owner.${randomUUID()}.tmp`);
+        await writeFile(
+          temporary,
+          JSON.stringify({ ...owner, heartbeatAt: Date.now() }),
+          { flag: "wx" },
+        );
+        try {
+          await rename(temporary, join(lock, "owner.json"));
+        } finally {
+          await rm(temporary, { force: true });
+        }
+      })
+      .catch(() => undefined);
+  }, 5000);
   try {
     return await fn(await openSession(root, sessionId));
   } finally {
-    await rm(lock, { recursive: true, force: true });
+    clearInterval(heartbeatTimer);
+    await heartbeat;
+    try {
+      await rm(lock, { recursive: true, force: true });
+    } catch (error) {
+      throw new Error(`could not release session lock ${lock}`, {
+        cause: error,
+      });
+    }
   }
 }

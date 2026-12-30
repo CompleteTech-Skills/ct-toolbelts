@@ -312,8 +312,19 @@ export async function createServer({
     if (name === "unload") {
       const a = validate(raw, [], ["name"]);
       const itemName = str(a, "name", true);
-      if (itemName !== undefined) delete state.loads[itemName];
-      else state.loads = {};
+      if (itemName !== undefined) {
+        if (!Object.hasOwn(state.loads, itemName)) {
+          const containingLoad = Object.entries(state.loads).find(([, items]) =>
+            items.some((item) => item.name === itemName),
+          )?.[0];
+          throw new Error(
+            containingLoad
+              ? `${itemName} is inside load ${containingLoad}; unload ${containingLoad}`
+              : `${itemName} is not a loaded load; current loads: ${Object.keys(state.loads).join(", ") || "none"}`,
+          );
+        }
+        delete state.loads[itemName];
+      } else state.loads = {};
       await session.save();
       return { unloaded: itemName ?? "all", loads: state.loads };
     }

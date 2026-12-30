@@ -250,6 +250,20 @@ test("only loaded results update session state; shared items remain loaded", asy
   );
 });
 
+test("unloading an item inside a belt reports the containing load", async (t) => {
+  const { text, result } = await setup(t);
+  await text("load", { name: "pack" });
+  assert.match(
+    await text("unload", { name: "plain-style" }),
+    /inside load pack/,
+  );
+  assert.match(
+    await text("read_skill", { name: "plain-style" }),
+    /Full skill instructions/,
+  );
+  assert.match((await result("status")).content[0].text, /Loaded: pack/);
+});
+
 test("run_tool alias needs one loaded candidate and returns backend result unchanged", async (t) => {
   const { text, result } = await setup(t);
   await text("load", { name: "pack" });
@@ -607,6 +621,58 @@ test("session lock coordinates separate processes", async (t) => {
   assert.deepEqual(
     Object.keys((await openSession(root, "shared")).state.loads).sort(),
     ["first", "other"],
+  );
+});
+
+test("a session with a dead lock owner fails promptly with the stale lock identity", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { withSession } =
+    await import("../packages/server/src/session-state.ts");
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = join(
+    root,
+    `${createHash("sha256").update("stale").digest("hex")}.lock`,
+  );
+  await mkdir(lock);
+  await writeFile(
+    join(lock, "owner.json"),
+    JSON.stringify({
+      pid: 99999999,
+      startedAt: "2026-12-30T00:00:00.000Z",
+      heartbeatAt: Date.now(),
+    }),
+  );
+  await assert.rejects(
+    () => withSession(root, "stale", async () => "unreachable"),
+    /stale session lock .* owned by pid 99999999/,
+  );
+});
+
+test("a session with an expired lock heartbeat reports the owner instead of waiting", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { withSession } =
+    await import("../packages/server/src/session-state.ts");
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = join(
+    root,
+    `${createHash("sha256").update("expired").digest("hex")}.lock`,
+  );
+  await mkdir(lock);
+  await writeFile(
+    join(lock, "owner.json"),
+    JSON.stringify({
+      pid: process.pid,
+      startedAt: "2026-12-30T00:00:00.000Z",
+      heartbeatAt: Date.now() - 31_000,
+    }),
+  );
+  await assert.rejects(
+    () => withSession(root, "expired", async () => "unreachable"),
+    /stale session lock .* heartbeat expired/,
   );
 });
 
