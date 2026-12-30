@@ -1,0 +1,16 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Conjunctions between negated clauses were captured as part of the earlier task object, causing the exact object comparison to miss the first negation.",
+      "done": "Trimmed and, or, but, nor, and when from the captured object before comparison. The regression test in test/negated-task-inference.test.mjs checks both reported clause orders and confirms neither named task is inferred."
+    },
+    {
+      "i": 1,
+      "point": "The first negated clause could be lost when followed by another negation joined with and.",
+      "done": "Covered by the same object-boundary fix and the two-order regression test in test/negated-task-inference.test.mjs."
+    }
+  ],
+  "tests": "Passed: node --experimental-strip-types --test --test-concurrency=1 test/negated-task-inference.test.mjs (11 tests); npm run typecheck (tsc --project tsconfig.json --noEmit). Prettier wrote the two changed files. ./check is pending.",
+  "left": []
+}

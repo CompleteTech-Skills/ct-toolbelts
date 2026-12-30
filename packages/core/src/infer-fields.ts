@@ -366,7 +366,9 @@ function isTaskNegatedInDescription(
     const word = (match[1] ?? "").toLowerCase();
     const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
     if (verb !== task.verb) continue;
-    const objectText = (match[2] ?? "").split(/\bwhen\b/iu, 1)[0]?.trim();
+    const objectText = (match[2] ?? "")
+      .split(/\b(?:and|or|but|nor|when)\b/iu, 1)[0]
+      ?.trim();
     const objectWords = stripLeadingArticles(words(objectText ?? ""));
     if (
       objectWords.length === targetWords.length &&

@@ -155,6 +155,23 @@ test("checks a later negation after an earlier different task in the sentence", 
   assert.doesNotThrow(() => checkIndexEntry(result));
 });
 
+test("checks both negated tasks when clauses are joined by a conjunction", () => {
+  for (const [name, description] of [
+    [
+      "scan-dependencies",
+      "This skill does not scan dependencies and does not edit files.",
+    ],
+    [
+      "edit-files",
+      "This skill does not edit files and does not scan dependencies.",
+    ],
+  ]) {
+    const result = inferFields(entry({ name, description }));
+    assert.equal(result.tasks, undefined, `${name}: ${description}`);
+    assert.doesNotThrow(() => checkIndexEntry(result));
+  }
+});
+
 test("preserves source-stated tasks even when description negates the listing name", () => {
   const input = entry({
     name: "scan-dependencies",
