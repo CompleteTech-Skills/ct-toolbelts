@@ -213,12 +213,33 @@ export const PICKER_COLOURS = [
 ] as const;
 
 export const PICKER_SCRIPT = `let latestRequest = 0;
+function isFocusableControl(node, HTMLElementCtor) {
+  if (!(node instanceof HTMLElementCtor) || typeof node.focus !== "function") return false;
+  if (node.isConnected === false || node.disabled || node.hidden) return false;
+  if (typeof node.hasAttribute === "function" && (node.hasAttribute("disabled") || node.hasAttribute("hidden") || node.hasAttribute("inert"))) return false;
+  if (typeof node.getAttribute === "function" && node.getAttribute("aria-hidden") === "true") return false;
+  if (typeof node.closest === "function" && node.closest("[hidden], [inert], [aria-hidden='true']")) return false;
+  if (typeof node.matches === "function") {
+    try {
+      if (node.matches(":disabled")) return false;
+    } catch {}
+  }
+  return true;
+}
+function focusElement(node, doc) {
+  if (!node || typeof node.focus !== "function") return false;
+  try {
+    node.focus();
+    return doc.activeElement === node;
+  } catch {
+    return false;
+  }
+}
 document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
   event.preventDefault();
   const requestId = ++latestRequest;
-  const submitter = event.submitter;
   const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
   const announcement = document.getElementById("announcement");
   try {
@@ -238,8 +259,12 @@ document.addEventListener("submit", async (event) => {
     if (heading) heading.textContent = update.title;
     main.innerHTML = update.main;
     if (announcement) announcement.textContent = typeof update.announcement === "string" ? update.announcement : "";
-    const nextFocus = focusedId ? document.getElementById(focusedId) : null;
-    (nextFocus || heading)?.focus();
+    const candidate = focusedId ? document.getElementById(focusedId) : null;
+    if (!isFocusableControl(candidate, HTMLElement) || !focusElement(candidate, document)) {
+      if (heading && typeof heading.focus === "function") {
+        try { heading.focus(); } catch {}
+      }
+    }
   } catch {
     if (requestId === latestRequest && announcement) announcement.textContent = "The request failed. Reopen the picker from the agent.";
   }
