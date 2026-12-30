@@ -52,11 +52,7 @@ test("context reads keep their observations while the picker is opening", async 
       supported: true,
       use: async (url) => {
         pickerCalls.push(url);
-        const result = await pickerResult.promise;
-        if (result === "link-shown") {
-          onRoundEnd({ sessionId: "s1" });
-        }
-        return result;
+        return pickerResult.promise;
       },
     },
     rounds: {
@@ -91,6 +87,9 @@ test("context reads keep their observations while the picker is opening", async 
   });
   assert.equal(Object.hasOwn(outcome, "context"), false);
   assert.equal(Object.hasOwn(outcome, "round"), false);
+  assert.deepEqual(completedRounds, []);
+
+  onRoundEnd({ sessionId: "s1" });
   assert.deepEqual(completedRounds, [{ sessionId: "s1" }]);
 
   const firstObservation = { totalWindow: 120_000, freeSpace: 90_000 };

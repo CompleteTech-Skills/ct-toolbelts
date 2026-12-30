@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The link-shown test fake emitted a completed round, contradicting the behavior promised by the pull request.",
+      "done": "Removed that invented event and asserted no round completes from link-shown; a separate explicit event verifies the listener remains live in test/adapter-context-during-picker.test.mjs. Clarified that openPickerWithOutcome shapes the picker result."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "Node 24.24.0 in repo/: node --experimental-strip-types --test --test-concurrency=1 test/adapter-context-during-picker.test.mjs (1 passed); npm run format:check (passed); npm run typecheck (passed). Prettier 3.10.3 formatted the changed test and TypeScript 5.9.3 passed the typecheck. ./check is the final gate.",
   "left": []
 }
