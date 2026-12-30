@@ -6,6 +6,6 @@
       "done": "The builder now throws RangeError unless each source first appears on page 1 and each new successful page advances by exactly one. The new lifecycle regression test uses cumulative counts 1, 3, and 6 and checks both [page 1, page 3] and [page 3] histories. The older-snapshot replay finding is also covered by the existing replay-last assertion, which checks that the latest totals and timeout metadata remain."
     }
   ],
-  "tests": "In repo/: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/search-source-page-receipts.test.mjs passed (3 tests). ./check is the final repository gate.",
+  "tests": "In repo/: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/search-source-page-receipts.test.mjs passed (3 tests). ./check is the final repository gate.",
   "left": ["The PR notes that issue #72 is held pending #71; that dependency still needs a maintainer decision."]
 }
