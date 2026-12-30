@@ -148,6 +148,7 @@ test("unidentifiable serious findings use deduplicated fallback hold evidence", 
   assert.equal(held[0].severity, "critical");
   assert.equal(result.results[0].status, "sent-to-hold");
   assert.equal(result.results[0].newFindings, null);
+  assert.match(rescanText(result.results), /new count unknown/);
   assert.equal(
     result.results[0].failures[0].reason,
     "Finding identity could not be built.",
