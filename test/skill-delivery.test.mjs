@@ -208,21 +208,24 @@ test("binary shipped files return path and size, and unloaded reads fail", async
   const reader = createSkillReader((name) => name === "skill");
   reader.add(await describeSkill("skill", folder));
   const binary = await reader.read("skill", "references/guide.md");
-  assert.match(binary, /references\/guide\.md/);
-  assert.match(binary, /3/);
+  const expectedPath = join(folder.path, "references", "guide.md");
+  assert.equal(binary, `${expectedPath} (3 bytes; content omitted)`);
   assert.doesNotMatch(binary, /a\0b/);
   await writeFile(
     join(folder.path, "references", "guide.md"),
     Buffer.from([0xff, 0xfe]),
   );
-  assert.match(await reader.read("skill", "references/guide.md"), /2 bytes/);
+  assert.equal(
+    await reader.read("skill", "references/guide.md"),
+    `${expectedPath} (2 bytes; content omitted)`,
+  );
   await writeFile(
     join(folder.path, "references", "guide.md"),
     "x".repeat(256 * 1024 + 1),
   );
-  assert.match(
+  assert.equal(
     await reader.read("skill", "references/guide.md"),
-    /262145 bytes/,
+    `${expectedPath} (262145 bytes; content omitted)`,
   );
   reader.remove("skill");
   await assert.rejects(
