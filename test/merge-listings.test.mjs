@@ -23,6 +23,29 @@ test("merges one skill listed on three sites and sorts its sites", () => {
   });
 });
 
+test("canonicalizes the origin repo when the only listing uses mixed case", () => {
+  const result = mergeListings([
+    listing("site", { repo: "github.com/Owner/Repo", path: "skills/a" }),
+  ]);
+  assert.deepEqual(result[0].origin, {
+    repo: "github.com/owner/repo",
+    path: "skills/a",
+  });
+});
+
+test("canonicalizes the origin repo when a mixed-case listing sorts first", () => {
+  const input = [
+    listing("alpha", { repo: "github.com/OWNER/REPO", path: "skills/a" }),
+    listing("zeta", { repo: "github.com/owner/repo", path: "skills/a" }),
+  ];
+  const result = mergeListings(input);
+  assert.deepEqual(result[0].origin, {
+    repo: "github.com/owner/repo",
+    path: "skills/a",
+  });
+  assert.deepEqual(result, mergeListings([...input].reverse()));
+});
+
 test("does not merge the same name from different repos", () => {
   const result = mergeListings([
     listing("one", { repo: "github.com/a/skills", path: "x" }),

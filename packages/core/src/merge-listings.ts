@@ -347,7 +347,7 @@ export function mergeListings<L extends MergeableListing>(
       known === undefined
         ? null
         : {
-            repo: known.repo!,
+            repo: known.repo!.toLowerCase(),
             ...(paths.size === 1
               ? { path: paths.values().next().value as string }
               : {}),
