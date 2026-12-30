@@ -76,6 +76,26 @@ test("parses quoted and block descriptions and strips control characters from sh
   }
 });
 
+test("parses comments after block and quoted description scalars", async (t) => {
+  for (const [value, expected] of [
+    ["| # summary\n  Builds websites", "Builds websites"],
+    [">- # summary\n  Builds\n  websites", "Builds websites"],
+    ["|2- # summary\n  Builds websites", "Builds websites"],
+    ["'Builds # sites' # summary", "Builds # sites"],
+    ["'It''s useful' # summary", "It's useful"],
+    ['"Builds \\"quoted\\" sites" # summary', 'Builds "quoted" sites'],
+    ["'Builds\n  websites' # summary", "Builds websites"],
+    ["Builds # summary", "Builds"],
+    ["Builds#sites", "Builds#sites"],
+  ]) {
+    const folder = await fixture(t, `---\ndescription: ${value}\n---\n`);
+    assert.equal(
+      (await describeSkill("demo", folder)).shown,
+      `skill demo: ${expected}`,
+    );
+  }
+});
+
 test("refuses unlisted paths, parent paths, and symlinks", async (t) => {
   const folder = await fixture(t);
   const reader = createSkillReader(() => true);

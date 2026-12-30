@@ -22,34 +22,45 @@ function descriptionFrom(contents: string): string | undefined {
     const match = /^description\s*:\s*(.*)$/.exec(lines[index]!);
     if (!match) continue;
     let value = match[1]!.trim();
-    if (
-      value === "|" ||
-      value === ">" ||
-      value === "|-" ||
-      value === ">-" ||
-      value === "|+" ||
-      value === ">+"
-    ) {
+    // Comments start outside quoted scalars and only after whitespace.
+    if (!value.startsWith("'") && !value.startsWith('"')) {
+      value = value.replace(/\s+#.*$/, "").trim();
+    }
+    if (/^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value)) {
       const block: string[] = [];
       for (let cursor = index + 1; cursor < end; cursor++) {
         const line = lines[cursor]!;
         if (line.trim() && !/^\s/.test(line)) break;
         block.push(line.trim());
       }
-      const text =
-        value[0] === ">"
-          ? block.filter(Boolean).join(" ")
-          : block.filter(Boolean).join(" ");
-      if (text.trim()) return text.trim();
-      return undefined;
+      const text = block.filter(Boolean).join(" ");
+      return text.trim() || undefined;
     }
-    if (
-      (value.startsWith("'") && !value.endsWith("'")) ||
-      (value.startsWith('"') && !value.endsWith('"'))
-    ) {
-      const quote = value[0];
-      while (++index < end && !value.endsWith(quote!))
+    if (value.startsWith("'") || value.startsWith('"')) {
+      const quote = value[0]!;
+      let cursor = 1;
+      let closed = false;
+      while (true) {
+        while (cursor < value.length) {
+          if (quote === '"' && value[cursor] === "\\") {
+            cursor += 2;
+          } else if (value[cursor] === quote) {
+            if (quote === "'" && value[cursor + 1] === "'") {
+              cursor += 2;
+              continue;
+            }
+            const rest = value.slice(cursor + 1);
+            if (/^(?:\s+#.*)?\s*$/.test(rest))
+              value = value.slice(0, cursor + 1);
+            closed = true;
+            break;
+          } else {
+            cursor++;
+          }
+        }
+        if (closed || ++index >= end) break;
         value += ` ${lines[index]!.trim()}`;
+      }
     }
     let text = value;
     if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
