@@ -106,8 +106,26 @@ function buildState(
   );
   const context = buildContext(request, userSetting);
   const estimate = context.available.estimate;
-  const freeSpaceTokens =
+  let freeSpaceTokens =
     context.measurement?.freeSpace ?? context.available.tokens;
+  if (
+    context.measurement === undefined &&
+    estimate &&
+    request.phase === "mid-session" &&
+    freeSpaceTokens !== null
+  ) {
+    const countedTokens = context.items.reduce(
+      (sum, item) =>
+        sum +
+        (item.kind !== "tool" || item.definitionInContext !== false
+          ? item.tokens
+          : 0),
+      0,
+    );
+    const remaining = freeSpaceTokens - countedTokens;
+    freeSpaceTokens =
+      Number.isFinite(remaining) && remaining >= 0 ? remaining : null;
+  }
   const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
   const showView = editing || shouldPrompt;
   const view = showView

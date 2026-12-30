@@ -432,6 +432,64 @@ test("recovers when real reporting resumes and preserves mid-session estimate la
   assert.equal(midFreeSpace.freeSpaceLabel, "Free space: 110000 tokens");
 });
 
+test("subtracts loaded items from mid-session free-space estimates", async () => {
+  const item = { id: "skill-a", kind: "skill", tokens: 10_000 };
+  const key = { agent: "codex", model: "model-a" };
+  const file = memoryFile(undefined);
+  const flow = createContextPromptFlow(openContextSizes(file));
+
+  const reportedWindow = await flow.open({
+    key,
+    report: { totalWindow: 200_000, freeSpace: null },
+    personPresent: true,
+  });
+  const midWindow = await flow.open({
+    key,
+    report: { totalWindow: 200_000, freeSpace: null },
+    personPresent: true,
+    phase: "mid-session",
+    previousContext: reportedWindow.context,
+    change: { type: "load", items: [item] },
+  });
+  assert.equal(midWindow.context.available.basis, "total-window");
+  assert.equal(
+    midWindow.freeSpaceLabel,
+    "Free space: 190000 tokens (estimate)",
+  );
+  assert.equal(midWindow.scoreInput.totalContext, 200_000);
+  assert.equal(midWindow.scoreInput.items[0].tokens, 10_000);
+
+  const promptFlow = createContextPromptFlow(
+    openContextSizes(memoryFile(undefined)),
+  );
+  await promptFlow.open({
+    key,
+    report: { totalWindow: null, freeSpace: null },
+    personPresent: true,
+  });
+  const manual = await promptFlow.handle({
+    action: ["save-context-size"],
+    agent: ["codex"],
+    model: ["model-a"],
+    tokens: ["32000"],
+  });
+  const midSetting = await promptFlow.open({
+    key,
+    report: { totalWindow: null, freeSpace: null },
+    personPresent: true,
+    phase: "mid-session",
+    previousContext: manual.context,
+    change: { type: "load", items: [item] },
+  });
+  assert.equal(midSetting.context.available.basis, "user-setting");
+  assert.equal(
+    midSetting.freeSpaceLabel,
+    "Free space: 22000 tokens (estimate)",
+  );
+  assert.equal(midSetting.scoreInput.totalContext, 32_000);
+  assert.equal(midSetting.scoreInput.items[0].tokens, 10_000);
+});
+
 test("rejects handle before open", async () => {
   const flow = createContextPromptFlow(openContextSizes(memoryFile(undefined)));
   await assert.rejects(
