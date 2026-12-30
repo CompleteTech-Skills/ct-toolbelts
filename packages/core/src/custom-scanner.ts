@@ -334,7 +334,9 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
             const ruleId =
               typeof overrideRule?.id === "string"
                 ? overrideRule.id
-                : undefined;
+                : typeof descriptor?.id === "string"
+                  ? descriptor.id
+                  : undefined;
             if (ruleId === undefined) continue;
             const componentIndex = componentIndexFor(descriptor, 0);
             const configuration =

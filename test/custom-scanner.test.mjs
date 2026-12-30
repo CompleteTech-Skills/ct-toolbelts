@@ -201,6 +201,13 @@ test("inherits SARIF rule levels, including invocation rule overrides", () => {
     "high",
   );
 
+  inherited.runs[0].tool.driver.rules = [];
+  assert.equal(
+    scanner.parse({ stdout: JSON.stringify(inherited) })[0].severity,
+    "high",
+  );
+
+  inherited.runs[0].tool.driver.rules = [{ id: "R1" }];
   inherited.runs[0].invocations[0].ruleConfigurationOverrides[0].descriptor = {
     index: 0,
   };

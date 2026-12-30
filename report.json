@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Invocation ruleConfigurationOverrides with descriptor.id are ignored when the rule is missing from component rules.",
+      "done": "Restored the descriptor.id fallback when rule metadata cannot supply an ID. The regression case with an empty driver.rules array passes in test/custom-scanner.test.mjs, test 'inherits SARIF rule levels, including invocation rule overrides'."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/custom-scanner.test.mjs (12 passed); node_modules/.bin/tsc --project tsconfig.json --noEmit (passed). Exact pinned tools are available: Prettier 3.10.3 and TypeScript 5.9.3. The final ./check is the remaining gate.",
+  "left": []
+}
