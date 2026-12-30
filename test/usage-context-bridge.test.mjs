@@ -734,6 +734,57 @@ test("labels manual user-setting context as an estimate and exposes score input"
   assert.equal(calculateLoadScore(report.input).tokensUsed, 100);
 });
 
+test("keeps a mid-session total-window estimate after an unmeasured load", () => {
+  const start = startUsageContext({
+    report: { totalWindow: null, freeSpace: null },
+    userSetting: null,
+  });
+  const first = applyUsageContext(
+    start,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "first",
+          tokens: 5,
+          loaded: true,
+          resident: false,
+        },
+      ],
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 100, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  const next = applyUsageContext(first, {
+    basis: "reported",
+    items: [
+      {
+        kind: "skill",
+        name: "first",
+        tokens: 5,
+        loaded: true,
+        resident: false,
+      },
+      {
+        kind: "skill",
+        name: "second",
+        tokens: 5,
+        loaded: true,
+        resident: false,
+      },
+    ],
+  });
+
+  assert.equal(first.context.available.estimate, true);
+  assert.equal(next.context.available.estimate, true);
+  assert.equal(next.contextEstimate, true);
+  assert.equal(getScoreInput(next).estimate, true);
+});
+
 test("does not store observed text in bridged state or score input", () => {
   const secret = "PRIVATE_OBSERVED_SKILL_TEXT_DO_NOT_STORE";
   const start = startUsageContext(totalWindow(50_000));

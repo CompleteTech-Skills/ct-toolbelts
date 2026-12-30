@@ -199,7 +199,11 @@ function buildState(
 
 function fallbackMeasured(context: ContextState): Measured {
   return {
-    phase: context.measurement ? "mid-session" : "start",
+    phase:
+      context.measurement ||
+      (context.available.basis === "total-window" && context.available.estimate)
+        ? "mid-session"
+        : "start",
     report: {
       totalWindow:
         context.available.basis === "total-window"
