@@ -17,7 +17,9 @@ import {
 } from "../../core/src/flagged-items.ts";
 import {
   createOverrides,
+  isMalwareType,
   overrideCovers,
+  scanType,
   type ScanOverride,
 } from "../../core/src/scan-overrides.ts";
 import type { ScanReport } from "../../core/src/scan-runner.ts";
@@ -220,13 +222,25 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
   ): Promise<"once" | "for-good" | null> {
     if (!screen.choices.includes("allow-once")) return null;
     const forGood = screen.choices.includes("override");
+    // Malware is only ever allowed finding by finding. Other types are not.
+    const wholeTypes = [
+      ...new Set(
+        screen.blocking
+          .map((group) => scanType(group.type))
+          .filter((type) => !isMalwareType(type)),
+      ),
+    ];
+    const always =
+      forGood && wholeTypes.length
+        ? ` "Always" also covers later findings of this type in this skill: ${plainLine(wholeTypes.join(", "), 200)}.`
+        : "";
     const answer = await deps.ask({
       kind: forGood ? "flagged" : "flagged-once",
       message: `${
         screen.blocking.length
           ? `The security scan paused the skill ${screen.item.id}. It found: ${flagReasons(screen)}. This can be a false alarm or a real attack. Load it anyway?`
           : `The skill ${screen.item.id} could not be checked: ${flagReasons(screen)}. Load it without a complete check?`
-      } Only say yes if you trust github.com/${screen.item.repository}.`,
+      } Only say yes if you trust github.com/${screen.item.repository}.${always}`,
     });
     if (answer === "this-version") {
       const done = resolvePause(screen, "allow-once", "person", allowances);

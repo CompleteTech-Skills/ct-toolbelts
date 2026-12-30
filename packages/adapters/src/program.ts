@@ -130,7 +130,7 @@ const STALE_LOCK_MS = 10_000;
 const grantWrites = new Map<string, Promise<void>>();
 async function withGrantFileLock<T>(
   path: string,
-  operation: () => Promise<T>,
+  operation: (stillMine: () => Promise<void>) => Promise<T>,
 ): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const lock = `${path}.lock`;
@@ -151,11 +151,20 @@ async function withGrantFileLock<T>(
       await delay(10);
     }
   }
+  const mark = randomUUID();
+  const isMine = async () =>
+    (await readFile(lock, "utf8").catch(() => "")) === mark;
   try {
+    await handle.writeFile(mark);
     await handle.close();
-    return await operation();
+    return await operation(async () => {
+      // After a very slow save, another program may have taken over.
+      if (!(await isMine()))
+        throw new Error("Saving took too long. Nothing was saved. Try again.");
+    });
   } finally {
-    await rm(lock, { force: true });
+    await handle.close().catch(() => {});
+    if (await isMine()) await rm(lock, { force: true });
   }
 }
 
@@ -188,17 +197,19 @@ export function openGrants(path: string, now: () => Date): GrantStore {
     async save(grant, label) {
       const previous = grantWrites.get(path) ?? Promise.resolve();
       const write = previous.then(async () => {
-        await withGrantFileLock(path, async () => {
+        await withGrantFileLock(path, async (stillMine) => {
           const saved = await read();
           const others = saved.grants.filter(
             (entry) =>
               entry.grant.scope !== grant.scope ||
               entry.grant.scopeId !== grant.scopeId,
           );
-          await writeJson(path, {
+          const next = {
             ...saved,
             grants: [...others, { grant, label, savedAt: now().toISOString() }],
-          });
+          };
+          await stillMine();
+          await writeJson(path, next);
         });
       });
       grantWrites.set(
@@ -247,9 +258,11 @@ function openOverrides(path: string) {
   return {
     list,
     add: (added: readonly ScanOverride[]) =>
-      withGrantFileLock(path, async () =>
-        writeJson(path, addOverrides(await list(), added)),
-      ),
+      withGrantFileLock(path, async (stillMine) => {
+        const all = addOverrides(await list(), added);
+        await stillMine();
+        await writeJson(path, all);
+      }),
   };
 }
 

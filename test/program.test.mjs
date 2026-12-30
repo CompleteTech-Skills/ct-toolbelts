@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
+import { writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import {
   mkdir,
@@ -927,4 +928,43 @@ test("a flagged skill stays paused when nobody can be asked, or saved answers ar
   const damaged = withFindings(t, home, findings, ["Yes, for this session"]);
   await damaged.hello();
   assert.doesNotMatch(await damaged.load(), /"loaded"/);
+});
+
+test("the question says when always covers a whole type, and malware never is", async (t) => {
+  for (const [type, whole] of [
+    ["prompt-injection", true],
+    ["malware", false],
+  ]) {
+    withFindings.world = world();
+    const home = await newHome(t);
+    const findings = { now: [flagged(type)] };
+    const p = withFindings(t, home, findings, [
+      "Yes, always allow what was found",
+      "No, keep it paused",
+    ]);
+    await p.hello();
+    assert.match(await p.load(), /"loaded"/);
+    assert.equal(/"Always" also covers later findings/.test(p.asked[2]), whole);
+    findings.now = [flagged(type, "R2", "other words")];
+    assert.match(await p.load(), whole ? /"loaded"/ : /is paused/);
+  }
+});
+
+test("a save that lost its lock changes nothing", async (t) => {
+  const home = await newHome(t);
+  const path = join(dataRoot(home), "trust.json");
+  await mkdir(dataRoot(home), { recursive: true });
+  const before = '{"grants":[],"organizations":[]}';
+  await writeFile(path, before);
+  const grants = openGrants(path, () => {
+    // Another program takes the lock over between reading and writing.
+    writeFileSync(`${path}.lock`, "another program");
+    return new Date();
+  });
+  await assert.rejects(
+    grants.save({ scope: "skill", scopeId: "a" }, "a"),
+    /Nothing was saved/,
+  );
+  assert.equal(await readFile(path, "utf8"), before);
+  assert.equal(await readFile(`${path}.lock`, "utf8"), "another program");
 });
