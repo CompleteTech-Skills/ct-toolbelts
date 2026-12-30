@@ -15,7 +15,11 @@ export type RetainedSkillView = {
   announcement: string | null;
 };
 
-export function claudeRetainedSkillItems(state: SessionState): RetainedItem[] {
+export function claudeRetainedSkillItems(
+  state: SessionState,
+  definitionAbsentKeys: readonly string[] = [],
+): RetainedItem[] {
+  const absentDefinitions = new Set(definitionAbsentKeys);
   const usedSkills = new Set(
     usedSkillsThatStay(state).map((skill) => skill.name),
   );
@@ -46,6 +50,9 @@ export function claudeRetainedSkillItems(state: SessionState): RetainedItem[] {
         tokens: item.tokens,
         loaded: loaded.has(id),
         inContext: true,
+        ...(item.kind === "tool"
+          ? { definitionInContext: !absentDefinitions.has(id) }
+          : {}),
       })),
   );
 }
@@ -53,8 +60,9 @@ export function claudeRetainedSkillItems(state: SessionState): RetainedItem[] {
 export function buildClaudeRetainedSkillView(
   state: SessionState,
   newSession: NewSessionSupport,
+  definitionAbsentKeys: readonly string[] = [],
 ): RetainedSkillView {
-  const items = claudeRetainedSkillItems(state);
+  const items = claudeRetainedSkillItems(state, definitionAbsentKeys);
   return {
     items,
     section: retainedSection(items, newSession),

@@ -266,3 +266,32 @@ test("rejects negative token counts from malformed synthetic state", () => {
     RangeError,
   );
 });
+
+test("omits retained tools whose definitions are absent from context", () => {
+  const state = {
+    loads: {},
+    inContext: {
+      "tool:docs/visible": { kind: "tool", name: "docs/visible", tokens: 200 },
+      "tool:docs/absent": { kind: "tool", name: "docs/absent", tokens: 500 },
+    },
+  };
+
+  const view = buildClaudeRetainedSkillView(
+    state,
+    { supported: false, reason: "Manual restart required." },
+    ["tool:docs/absent"],
+  );
+
+  assert.deepEqual(view.items, [
+    {
+      id: "tool:docs/visible",
+      kind: "tool",
+      name: "docs/visible",
+      tokens: 200,
+    },
+  ]);
+  assert.equal(
+    view.announcement,
+    "Still in the conversation: tool docs/visible. These unloaded items still use context and count in the load score.",
+  );
+});
