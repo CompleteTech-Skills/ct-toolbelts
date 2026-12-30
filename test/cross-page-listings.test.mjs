@@ -240,3 +240,29 @@ test("retains skipped reasons and the latest continuation state by source", () =
   );
   assert.equal(combined.skipped[0].retryAt, 12);
 });
+
+test("retains a source failure returned with its earlier listings", () => {
+  const query = new CrossPageListings();
+  const combined = query.add(
+    batch(
+      [page("alpha", [listing("alpha", "https://alpha.example/skill")])],
+      [
+        {
+          source: "alpha",
+          reason: "timeout",
+          message: "Source search timed out.",
+        },
+      ],
+    ),
+  );
+
+  assert.equal(combined.results.length, 1);
+  assert.deepEqual(combined.moreSources, []);
+  assert.deepEqual(combined.skipped, [
+    {
+      source: "alpha",
+      reason: "timeout",
+      message: "Source search timed out.",
+    },
+  ]);
+});

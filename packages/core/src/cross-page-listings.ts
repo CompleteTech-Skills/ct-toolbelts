@@ -17,15 +17,15 @@ export class CrossPageListings {
 
   /** Adds or replaces the source pages returned by one search batch. */
   add(batch: SearchAllResult<SourceListing>): CombinedSearchResults {
-    for (const skipped of batch.skipped) {
-      this.skippedBySource.set(skipped.source, { ...skipped });
-    }
     for (const found of batch.found) {
       this.pages.set(found.source, {
         results: [...found.results],
         more: found.more,
       });
       this.skippedBySource.delete(found.source);
+    }
+    for (const skipped of batch.skipped) {
+      this.skippedBySource.set(skipped.source, { ...skipped });
     }
     return this.snapshot();
   }
