@@ -278,7 +278,7 @@ test("single-item picks resolve and request score preview for precisely the pick
   assert.match(html, /Caller checked/);
 });
 
-test("offline search keeps skipped reasons and local belt match visible", () => {
+test("offline source and public belt error keep their distinct reasons visible", () => {
   const combined = combineSearchResults({
     found: [],
     skipped: [
@@ -304,14 +304,112 @@ test("offline search keeps skipped reasons and local belt match visible", () => 
     respondingSources: 0,
   });
 
-  assert.equal(snapshot.state.state, "offline");
+  assert.equal(snapshot.state.state, "results");
   const html = renderNodes(snapshot.view.body);
-  assert.match(html, /Offline/);
+  assert.doesNotMatch(html, /You are offline/);
   assert.match(html, /skills\.sh: Offline/);
-  assert.match(html, /public-belts: Offline/);
+  assert.match(html, /public-belts: Search failed/);
   assert.match(html, /Web check belt/);
   // Never infers trust from saved source
   assert.match(html, /Trust not known/);
+});
+
+test("unavailable public belts are a search error, not an offline source", () => {
+  const snapshot = buildSearchSelection({
+    text: "website links",
+    combined: combineSearchResults({ found: [], skipped: [] }),
+    belts: {
+      matches: [],
+      next: "offer-belt",
+      message: "Public belts are unavailable.",
+      publicUnavailable: true,
+    },
+    respondingSources: 0,
+  });
+
+  assert.deepEqual(snapshot.skipped, [
+    {
+      source: "public-belts",
+      reason: "error",
+      message: "Public belts are unavailable.",
+    },
+  ]);
+  assert.notEqual(snapshot.state.state, "offline");
+  const html = renderNodes(snapshot.view.body);
+  assert.match(html, /public-belts: Search failed/);
+  assert.doesNotMatch(html, /You are offline/);
+});
+
+test("score preview omits unavailable items while keeping them in the belt view", async () => {
+  const combined = makePartialSearchWithDuplicates();
+  const snapshot = buildSearchSelection({
+    text: "links",
+    combined,
+    belts: {
+      matches: rankBelts(["check website links"], [makeBeltCandidate()]),
+      next: "offer-belt",
+      message: "Found 1 belt.",
+      publicUnavailable: false,
+    },
+    respondingSources: 2,
+  });
+  let previewItems;
+  const outcome = await selectSearchResult({
+    requestId: "req-unavailable-item",
+    values: { action: ["view-belt"], belt: ["belt-web-check"] },
+    snapshot,
+    resolveItems: () => ({
+      ok: true,
+      value: {
+        name: "Web check belt",
+        items: [
+          {
+            id: "available-skill",
+            kind: "skill",
+            name: "Available skill",
+            provider: "Example",
+            trust: "Trust not known",
+            tokens: 2500,
+          },
+          {
+            id: "removed-skill",
+            kind: "skill",
+            name: "Removed skill",
+            provider: "Example",
+            trust: "Trust not known",
+            tokens: 2500,
+            unavailable: "Removed upstream",
+          },
+        ],
+      },
+    }),
+    previewScore: (request) => {
+      previewItems = request.items;
+      return {
+        score: calculateLoadScore({
+          items: request.items.map((item) => ({
+            kind: item.kind,
+            tokens: item.tokens ?? 0,
+            loaded: true,
+          })),
+          totalContext: 20000,
+        }),
+        estimate: true,
+        personPresent: true,
+      };
+    },
+  });
+
+  assert.equal(outcome.ok, true);
+  assert.deepEqual(
+    previewItems.map((item) => item.id),
+    ["available-skill"],
+  );
+  assert.deepEqual(
+    outcome.beltInput.items.map((item) => item.id),
+    ["available-skill", "removed-skill"],
+  );
+  assert.equal(outcome.beltInput.items[1].unavailable, "Removed upstream");
 });
 
 test("refuses stale, unknown, duplicate, belt-as-item, and invalid selections with no side effects", async () => {

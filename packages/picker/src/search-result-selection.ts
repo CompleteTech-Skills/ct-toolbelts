@@ -254,7 +254,7 @@ export function buildSearchSelection(
     if (!skipped.some((entry) => entry.source === publicSource)) {
       skipped.push({
         source: publicSource,
-        reason: "offline",
+        reason: "error",
         message: "Public belts are unavailable.",
       });
     }
@@ -373,7 +373,9 @@ export async function selectSearchResult(
     preview = await options.previewScore({
       requestId: options.requestId,
       target,
-      items: resolvedItems.map(cloneBeltItem),
+      items: resolvedItems
+        .filter((item) => item.unavailable === undefined)
+        .map(cloneBeltItem),
     });
   } catch {
     return { ok: false, message: "Could not calculate load score preview." };
