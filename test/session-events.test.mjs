@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
 import {
   nodeEventFiles,
@@ -11,6 +11,9 @@ import {
 
 const item = { kind: "skill", id: "writer" };
 const other = { kind: "tool", id: "search" };
+const memoryRoot = resolve(tmpdir(), "session-events-memory");
+const sessionPath = (id) =>
+  join(memoryRoot, `${createHash("sha256").update(id).digest("hex")}.jsonl`);
 
 function memoryFiles({ append } = {}) {
   const files = new Map();
@@ -32,7 +35,7 @@ function memoryFiles({ append } = {}) {
 function opener(files, sessionId = "session-a") {
   let tick = 0;
   return openSessionEvents({
-    root: "/events",
+    root: memoryRoot,
     sessionId,
     files,
     now: () => new Date(Date.UTC(2026, 0, 1, 0, 0, tick++)),
@@ -106,13 +109,27 @@ test("sessions use separate SHA-256 JSONL paths", async () => {
   await a.record({ type: "round-end" });
   await b.record({ type: "round-end" });
   assert.equal(files.size, 2);
-  assert.ok(
-    [...files.keys()].includes(
-      `/events/${createHash("sha256").update("alpha").digest("hex")}.jsonl`,
-    ),
-  );
+  assert.ok([...files.keys()].includes(sessionPath("alpha")));
   assert.equal(a.list().length, 1);
   assert.equal(b.list().length, 1);
+});
+
+test("native temporary paths locate persisted sessions and damaged histories", async () => {
+  const { api, files } = memoryFiles();
+  const path = sessionPath("session-a");
+  const saved = {
+    type: "round-end",
+    time: "2026-01-01T00:00:00.000Z",
+    round: 1,
+  };
+  files.set(path, `${JSON.stringify(saved)}\r\n`);
+  const events = await opener(api);
+  assert.equal(events.list().length, 1);
+  await events.record({ type: "round-end" });
+  assert.equal(files.size, 1);
+  assert.equal((await opener(api)).list()[1].round, 2);
+  files.set(path, "{bad}\r\n");
+  await assert.rejects(opener(api), /Invalid session event/);
 });
 
 test("opening ignores one incomplete final line and appends on a new line", async () => {
@@ -122,10 +139,7 @@ test("opening ignores one incomplete final line and appends on a new line", asyn
     time: "2026-01-01T00:00:00.000Z",
     round: 1,
   };
-  const file =
-    "/events/" +
-    createHash("sha256").update("session-a").digest("hex") +
-    ".jsonl";
+  const file = sessionPath("session-a");
   files.set(file, `${JSON.stringify(initial)}\n{"type":"load"`);
   const events = await opener(api);
   assert.equal(events.list().length, 1);
@@ -136,10 +150,7 @@ test("opening ignores one incomplete final line and appends on a new line", asyn
 
 test("damage before the last line throws", async () => {
   const { api, files } = memoryFiles();
-  const file =
-    "/events/" +
-    createHash("sha256").update("session-a").digest("hex") +
-    ".jsonl";
+  const file = sessionPath("session-a");
   files.set(file, "{bad}\n");
   await assert.rejects(opener(api));
 });
@@ -209,8 +220,12 @@ test("node file adapter creates private directories and files; relative roots ar
       createHash("sha256").update("x").digest("hex") + ".jsonl",
     );
     const file = await stat(path);
-    assert.equal(directory.mode & 0o777, 0o700);
-    assert.equal(file.mode & 0o777, 0o600);
+    assert.equal(directory.isDirectory(), true);
+    assert.equal(file.isFile(), true);
+    if (process.platform !== "win32") {
+      assert.equal(directory.mode & 0o777, 0o700);
+      assert.equal(file.mode & 0o777, 0o600);
+    }
     assert.match(await readFile(path, "utf8"), /round-end/);
   } finally {
     await rm(root, { recursive: true, force: true });
