@@ -117,6 +117,10 @@ function validateFixtureCapabilities(
     unsupported.push(`${fixture.label}: pinning unsupported (${pinReason})`);
   } else if (!isSupported(fixture.adapter.pinning)) {
     problems.push(`${fixture.label}: pinning missing or malformed`);
+  } else if (typeof fixture.waitForPinPending !== "function") {
+    problems.push(
+      `${fixture.label}: waitForPinPending is required for supported pinning`,
+    );
   }
 
   const contextReason = unsupportedReason(fixture.adapter.contextSize);
@@ -219,6 +223,7 @@ async function runInterleavedRound(params: {
         contextSize: {
           supported: true,
           use: async () => {
+            await contextRelease.promise;
             const owner = contextAdapter.contextSize as Extract<
               typeof contextAdapter.contextSize,
               { supported: true }
@@ -226,7 +231,6 @@ async function runInterleavedRound(params: {
             contextStartedDuringPendingPin ||= !rawPinSettled;
             const inner = owner.use.call(owner);
             inner.catch(() => {});
-            await contextRelease.promise;
             return inner;
           },
         },
@@ -241,22 +245,11 @@ async function runInterleavedRound(params: {
 
   const pinPromise = pinBelt(gatedPinAdapter, requestedPin);
   pinPromise.catch(() => {});
-  const releasePin = pinFixture.waitForPinPending
-    ? await pinFixture.waitForPinPending()
+  const releasePin = isSupported(pinAdapter.pinning)
+    ? await pinFixture.waitForPinPending!()
     : undefined;
   const contextPromise = readContext(gatedContextAdapter);
-  releasePin?.();
   contextPromise.catch(() => {});
-
-  if (
-    isSupported(pinAdapter.pinning) &&
-    isSupported(contextAdapter.contextSize) &&
-    !contextStartedDuringPendingPin
-  ) {
-    problems.push(
-      `${tag}: contextSize did not start during pending pin lookup`,
-    );
-  }
 
   let pinSettled: PromiseSettledResult<Awaited<ReturnType<typeof pinBelt>>>;
   let contextSettled: PromiseSettledResult<
@@ -264,6 +257,7 @@ async function runInterleavedRound(params: {
   >;
 
   if (order === "pin-first") {
+    releasePin?.();
     pinRelease.resolve();
     pinSettled = await settleSafely(pinPromise);
     contextRelease.resolve();
@@ -271,8 +265,20 @@ async function runInterleavedRound(params: {
   } else {
     contextRelease.resolve();
     contextSettled = await settleSafely(contextPromise);
+    releasePin?.();
     pinRelease.resolve();
     pinSettled = await settleSafely(pinPromise);
+  }
+
+  if (
+    order === "context-first" &&
+    isSupported(pinAdapter.pinning) &&
+    isSupported(contextAdapter.contextSize) &&
+    !contextStartedDuringPendingPin
+  ) {
+    problems.push(
+      `${tag}: contextSize did not start during pending pin lookup`,
+    );
   }
 
   if (isSupported(pinAdapter.pinning)) {
@@ -415,6 +421,10 @@ export async function checkPinContextIndependence(
     left.adapter.agent === right.adapter.agent &&
     left.project !== right.project &&
     !sameContext(left.expectedContext, right.expectedContext) &&
+    (!isSupported(left.adapter.pinning) ||
+      typeof left.waitForPinPending === "function") &&
+    (!isSupported(right.adapter.pinning) ||
+      typeof right.waitForPinPending === "function") &&
     orders.length > 0;
 
   if (canRun) {

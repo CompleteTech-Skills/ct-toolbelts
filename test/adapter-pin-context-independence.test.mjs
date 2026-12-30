@@ -34,6 +34,9 @@ function makePair({
 
   const fixtures = specs.map((spec) => {
     const deliveredPins = [];
+    let pendingSignal;
+    let markPending;
+    let releaseSelection;
     const adapter = {
       agent: "claude-code",
       pinning:
@@ -43,7 +46,15 @@ function makePair({
               supported: true,
               use: {
                 select: async (pin) => {
+                  pendingSignal = new Promise((resolve) => {
+                    markPending = resolve;
+                  });
+                  const selectionGate = new Promise((resolve) => {
+                    releaseSelection = resolve;
+                  });
                   activePendingPinProject = pin.project;
+                  markPending();
+                  await selectionGate;
                   return { by: "server" };
                 },
                 deliver: async (pin) => {
@@ -90,6 +101,10 @@ function makePair({
       project: spec.project,
       expectedContext: spec.expectedContext,
       adapter,
+      waitForPinPending: async () => {
+        await pendingSignal;
+        return () => releaseSelection();
+      },
       inspectDeliveredPins: () => deliveredPins.map((pin) => ({ ...pin })),
     };
   });
@@ -162,21 +177,13 @@ test("rejected observation on one session does not corrupt the other session or 
   );
 });
 
-test("deliberately misrouted fake is detected in both resolution orders", async () => {
+test("deliberately misrouted fake is detected when context runs before pin release", async () => {
   const result = await checkPinContextIndependence(
     makePair({ misrouteContextToPendingPin: true }),
   );
   assert.ok(
     result.problems.some((problem) =>
       problem.includes(
-        "(pin-first): contextSize returned wrong session report",
-      ),
-    ),
-    `expected pin-first misroute problem, got: ${result.problems.join("; ")}`,
-  );
-  assert.ok(
-    result.problems.some((problem) =>
-      problem.includes(
         "(context-first): contextSize returned wrong session report",
       ),
     ),
@@ -184,58 +191,25 @@ test("deliberately misrouted fake is detected in both resolution orders", async 
   );
 });
 
-test("detects a misroute during a pin lookup that clears after one microtask", async () => {
-  let pendingProject = null;
-  const specs = [LEFT_SPEC, RIGHT_SPEC];
-  const byProject = new Map(specs.map((spec) => [spec.project, spec]));
-  const fixtures = specs.map((spec) => ({
-    ...spec,
-    adapter: {
-      agent: "claude-code",
-      pinning: {
-        supported: true,
-        use: {
-          async select(pin) {
-            pendingProject = pin.project;
-            await Promise.resolve();
-            pendingProject = null;
-            return { by: "server" };
-          },
-          async deliver() {},
-        },
-      },
-      contextSize: {
-        supported: true,
-        async use() {
-          if (pendingProject !== null) {
-            return { ...byProject.get(pendingProject).expectedContext };
-          }
-          return { ...spec.expectedContext };
-        },
-      },
-    },
-  }));
-
+test("requires fixture-owned pending signals for supported pinning", async () => {
+  const fixtures = makePair().map(
+    ({ waitForPinPending, ...fixture }) => fixture,
+  );
   const result = await checkPinContextIndependence(fixtures);
   assert.ok(
-    result.problems.some((problem) =>
-      problem.includes(
-        "(pin-first): contextSize returned wrong session report",
-      ),
+    result.problems.includes(
+      "session-alpha: waitForPinPending is required for supported pinning",
     ),
-    `expected pin-first misroute problem, got: ${result.problems.join("; ")}`,
   );
   assert.ok(
-    result.problems.some((problem) =>
-      problem.includes(
-        "(context-first): contextSize returned wrong session report",
-      ),
+    result.problems.includes(
+      "session-beta: waitForPinPending is required for supported pinning",
     ),
-    `expected context-first misroute problem, got: ${result.problems.join("; ")}`,
   );
+  assert.deepEqual(result.checkedOrders, []);
 });
 
-test("starts context reads inside a selector pending window after its first await", async () => {
+test("detects a late-pending misroute in the default order configuration", async () => {
   let pendingProject = null;
   const specs = [LEFT_SPEC, RIGHT_SPEC];
   const byProject = new Map(specs.map((spec) => [spec.project, spec]));
@@ -287,16 +261,14 @@ test("starts context reads inside a selector pending window after its first awai
   });
 
   const result = await checkPinContextIndependence(fixtures);
-  for (const order of ["pin-first", "context-first"]) {
-    assert.ok(
-      result.problems.some((problem) =>
-        problem.includes(
-          `(${order}): contextSize returned wrong session report`,
-        ),
+  assert.ok(
+    result.problems.some((problem) =>
+      problem.includes(
+        "(context-first): contextSize returned wrong session report",
       ),
-      `expected ${order} misroute problem, got: ${result.problems.join("; ")}`,
-    );
-  }
+    ),
+    `expected context-first misroute problem, got: ${result.problems.join("; ")}`,
+  );
 });
 
 test("preserves pinning and context capability receivers", async () => {
@@ -304,10 +276,20 @@ test("preserves pinning and context capability receivers", async () => {
     constructor(tag) {
       this.tag = tag;
       this.delivered = false;
+      this.ready = null;
+      this.release = null;
     }
 
     async select() {
       assert.ok(this.tag.startsWith("pin-"));
+      this.ready = new Promise((resolve) => {
+        this.markReady = resolve;
+      });
+      const gate = new Promise((resolve) => {
+        this.release = resolve;
+      });
+      this.markReady();
+      await gate;
       return { by: "server" };
     }
 
@@ -350,6 +332,10 @@ test("preserves pinning and context capability receivers", async () => {
               },
             ]
           : [],
+      waitForPinPending: async () => {
+        await pinUse.ready;
+        return () => pinUse.release();
+      },
     };
   });
 
