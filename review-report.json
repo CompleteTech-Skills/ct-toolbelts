@@ -1,0 +1,13 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The GitHub check was reported to fail on macOS with Node 24.",
+      "done": "I could not reproduce a macOS failure: the changed test passes on Linux Node 24 and uses only in-memory values, rendering, and assertions, with no filesystem, permissions, path, or line-ending behavior that varies by OS."
+    }
+  ],
+  "tests": "In pya/repo on Linux with Node v24.24.0, `npm run format:check` passed, `npm run typecheck` passed, and `node --experimental-strip-types --test --test-concurrency=1 test/search-result-selection.test.mjs` passed (5 tests). Prettier write on both changed files reported them unchanged. The macOS Node 24 CI run and full cross-OS matrix were not available here.",
+  "left": [
+    "The reported macOS CI failure remains unverified because this environment has no macOS runner or failure log."
+  ]
+}
