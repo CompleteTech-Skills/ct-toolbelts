@@ -385,6 +385,140 @@ test("refuses invalid actions, unknown parameters, bad offsets, and unshown sele
   );
 });
 
+test("does not throw for punctuation-only searches", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("saved", [
+    makeEntry({ id: "item:one", name: "One", kind: marked("skill") }),
+  ]);
+
+  const state = startFilteredNavigation(index, { text: "!!!" });
+  assert.equal(state.session, null);
+  assert.equal(state.text, "");
+  assert.match(state.view.announcement ?? "", /browse by category/i);
+});
+
+test("clamps a stale page offset after the index shrinks", async () => {
+  const index = await openLocalIndex(memoryFile());
+  const entries = [
+    makeEntry({ id: "item:one", name: "PDF One", kind: marked("skill") }),
+    makeEntry({ id: "item:two", name: "PDF Two", kind: marked("skill") }),
+    makeEntry({ id: "item:three", name: "PDF Three", kind: marked("skill") }),
+  ];
+  await index.add("saved", entries);
+  const oldPage = handleFilteredNavigation(
+    index,
+    { action: ["filter-index"], text: ["PDF"], offset: ["2"] },
+    { limit: 2 },
+  );
+  assert.equal(oldPage.ok, true);
+  assert.equal(oldPage.state.result?.hits.length, 1);
+
+  await index.refresh("saved", entries.slice(0, 1));
+  const refreshed = handleFilteredNavigation(
+    index,
+    { action: ["filter-index"], text: ["PDF"], offset: ["2"] },
+    { limit: 2, previous: oldPage.state },
+  );
+  assert.equal(refreshed.ok, true);
+  assert.equal(refreshed.state.offset, 0);
+  assert.equal(refreshed.state.result?.total, 1);
+  assert.equal(refreshed.state.result?.hits.length, 1);
+  assert.match(refreshed.view.announcement ?? "", /1 of 1 result, page 1\./i);
+});
+
+test("task filter counts use search normalization for plural task labels", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("saved", [
+    makeEntry({
+      id: "item:pdf",
+      name: "PDF Converter",
+      kind: marked("skill"),
+      category: marked("documents-and-files"),
+      tasks: marked([{ verb: "convert", object: "PDFs" }]),
+    }),
+  ]);
+
+  const browsed = startFilteredNavigation(index, {
+    filters: { task: "convert PDF" },
+  });
+  assert.equal(browsed.result?.total, 1);
+  assert.match(renderNodes(browsed.view.body), /documents-and-files \(1\)/);
+
+  const missingCategory = handleFilteredNavigation(index, {
+    action: ["filter-index"],
+    task: ["convert PDF"],
+    category: ["security"],
+  });
+  assert.equal(missingCategory.ok, true);
+  assert.match(
+    renderNodes(missingCategory.view.body),
+    /Remove the category filter \(1 result\)/,
+  );
+});
+
+test("filter removal suggestions keep search text and hidden explanations include every filter", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("saved", [
+    makeEntry({
+      id: "item:doc",
+      name: "Doc Helper",
+      kind: marked("skill"),
+      category: marked("documents-and-files"),
+    }),
+    makeEntry({
+      id: "item:security",
+      name: "Security Scanner",
+      kind: marked("tool"),
+      category: marked("security"),
+    }),
+    ...["Alpha", "Beta", "Gamma"].map((suffix) =>
+      makeEntry({
+        id: `belt:${suffix.toLowerCase()}`,
+        name: `Widget ${suffix}`,
+        kind: marked("belt"),
+        category: marked("infrastructure"),
+      }),
+    ),
+    makeEntry({
+      id: "skill:delta",
+      name: "Widget Delta",
+      kind: marked("skill"),
+      category: marked("security"),
+    }),
+  ]);
+
+  const noTextMatch = handleFilteredNavigation(index, {
+    action: ["filter-index"],
+    text: ["zzz"],
+    category: ["documents-and-files"],
+    kind: ["tool"],
+  });
+  assert.equal(noTextMatch.ok, true);
+  assert.doesNotMatch(
+    renderNodes(noTextMatch.view.body),
+    /Remove the .* filter/,
+  );
+  assert.match(
+    noTextMatch.view.announcement ?? "",
+    /no items match the search text/i,
+  );
+
+  const hidden = handleFilteredNavigation(index, {
+    action: ["filter-index"],
+    text: ["widget"],
+    category: ["security"],
+    kind: ["belt"],
+  });
+  assert.equal(hidden.ok, true);
+  assert.equal(hidden.state.result?.hidden.total, 4);
+  assert.match(
+    hidden.view.announcement ?? "",
+    /hidden by the category and type filters/i,
+  );
+  assert.ok(findFormByButtonId(hidden.view, "clear-hidden-category"));
+  assert.ok(findFormByButtonId(hidden.view, "clear-hidden-kind"));
+});
+
 test("escapes hostile entry text in rendered pages", async () => {
   const index = await openLocalIndex(memoryFile());
   await index.add("saved", [

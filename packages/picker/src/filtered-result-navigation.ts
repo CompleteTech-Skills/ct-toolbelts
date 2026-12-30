@@ -6,11 +6,11 @@ import {
   type IndexEntry,
 } from "../../core/src/index-entry.ts";
 import type {
-  HiddenHit,
   IndexHit,
   IndexQuery,
   IndexSearchResult,
 } from "../../core/src/index-search.ts";
+import { searchIndex } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
 import type { LocalIndex } from "../../core/src/local-index.ts";
 import {
@@ -146,38 +146,30 @@ function snapshotEntries(index: Pick<LocalIndex, "all">): IndexEntry[] {
 }
 
 function matchesFilters(entry: IndexEntry, filters: IndexFilters): boolean {
-  if (filters.kind !== undefined && entry.kind.value !== filters.kind) {
-    return false;
-  }
-  if (
-    filters.category !== undefined &&
-    entry.category?.value !== filters.category
-  ) {
-    return false;
-  }
-  if (filters.task !== undefined) {
-    const needle = filters.task.trim().toLowerCase();
-    const tasks =
-      entry.tasks?.value.map((task) => taskText(task).toLowerCase()) ?? [];
-    if (!tasks.some((task) => task === needle)) {
-      return false;
-    }
-  }
-  return true;
+  return searchIndex([entry], { filters, limit: 1 }).total > 0;
 }
 
 function suggestFilterRemoval(
   entries: readonly IndexEntry[],
+  text: string,
   filters: IndexFilters,
 ): { filter: FilterName; found: number }[] {
-  if (entries.some((entry) => matchesFilters(entry, filters))) return [];
+  const query = (nextFilters: IndexFilters) =>
+    text === "" && !hasAnyFilter(nextFilters)
+      ? { total: entries.length }
+      : searchIndex(entries, {
+          ...(text === "" ? {} : { text }),
+          filters: nextFilters,
+          limit: 1,
+        });
+  if (query(filters).total > 0) return [];
+  // A text query with no matches cannot be repaired by removing a filter.
+  if (text !== "" && query({}).total === 0) return [];
   return FILTER_NAMES.flatMap((filter) => {
     if (filters[filter] === undefined) return [];
     const without = cloneFilters(filters);
     delete without[filter];
-    const found = entries.filter((entry) =>
-      matchesFilters(entry, without),
-    ).length;
+    const found = query(without).total;
     return found > 0 ? [{ filter, found }] : [];
   }).sort(
     (left, right) =>
@@ -283,16 +275,28 @@ function filterLabel(name: FilterName): string {
   return name === "kind" ? "type" : name;
 }
 
-function obscuringFiltersFrom(best: readonly HiddenHit[]): FilterName[] {
+function obscuringFiltersForAll(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): FilterName[] {
   const found = new Set<FilterName>();
-  for (const hit of best) {
-    for (const name of hit.hiddenBy) {
-      if (FILTER_NAMES.includes(name as FilterName)) {
-        found.add(name as FilterName);
+  for (const entry of entries) {
+    if (searchIndex([entry], { text, limit: 1 }).total === 0) continue;
+    for (const filter of FILTER_NAMES) {
+      if (
+        filters[filter] !== undefined &&
+        searchIndex([entry], {
+          text,
+          filters: { [filter]: filters[filter] },
+          limit: 1,
+        }).total === 0
+      ) {
+        found.add(filter);
       }
     }
   }
-  return FILTER_NAMES.filter((name) => found.has(name));
+  return FILTER_NAMES.filter((filter) => found.has(filter));
 }
 
 function renderEntryFields(entry: IndexEntry): ViewNode[] {
@@ -382,12 +386,13 @@ function renderHitItem(
 }
 
 function renderHiddenSection(
+  entries: readonly IndexEntry[],
   result: IndexSearchResult,
   text: string,
   filters: IndexFilters,
 ): { nodes: ViewNode[]; summaryText: string } {
   const hiddenTotal = result.hidden.total;
-  const obscuring = obscuringFiltersFrom(result.hidden.best);
+  const obscuring = obscuringFiltersForAll(entries, text, filters);
   const filterPhrase =
     obscuring.length === 0
       ? "active filters"
@@ -542,9 +547,14 @@ function renderViewForState(
   }
 
   if (result.hidden.total > 0) {
-    const hiddenSection = renderHiddenSection(result, text, filters);
+    const hiddenSection = renderHiddenSection(
+      allEntries,
+      result,
+      text,
+      filters,
+    );
     body.push(...hiddenSection.nodes);
-    const obscuring = obscuringFiltersFrom(result.hidden.best);
+    const obscuring = obscuringFiltersForAll(allEntries, text, filters);
     const clearHint =
       obscuring.length === 1
         ? ` Clear the ${filterLabel(obscuring[0]!)} filter to view it.`
@@ -554,10 +564,12 @@ function renderViewForState(
         ? `0 results; ${hiddenSection.summaryText}${clearHint}`
         : `${announcement} ${hiddenSection.summaryText}`;
   } else if (result.hits.length === 0) {
-    const suggestions = suggestFilterRemoval(allEntries, filters);
+    const suggestions = suggestFilterRemoval(allEntries, text, filters);
     const first = suggestions[0];
     if (first === undefined) {
-      if (hasAnyFilter(filters)) {
+      const textHasMatches =
+        text !== "" && searchIndex(allEntries, { text, limit: 1 }).total > 0;
+      if (hasAnyFilter(filters) && (text === "" || textHasMatches)) {
         body.push(
           actionForm(
             "filter-index",
@@ -570,7 +582,10 @@ function renderViewForState(
           ),
         );
       }
-      announcement = "0 results match these filters.";
+      announcement =
+        text !== "" && !textHasMatches
+          ? `No items match the search text “${text}”.`
+          : "0 results match these filters.";
     } else {
       for (const suggestion of suggestions) {
         body.push(
@@ -634,7 +649,8 @@ function buildState(
 ): FilteredNavigationState {
   const allEntries = snapshotEntries(index);
   const queryText = text.trim();
-  const hasQuery = queryText !== "" || hasAnyFilter(filters);
+  const hasSearchableText = /[\p{L}\p{M}\p{N}]/u.test(queryText);
+  const hasQuery = hasSearchableText || hasAnyFilter(filters);
 
   if (!hasQuery) {
     const view = renderViewForState(allEntries, "", {}, limit, 0, null, null);
@@ -656,8 +672,15 @@ function buildState(
     limit,
     offset,
   };
-  const session = startLocalQuery(index, query);
-  const result = session.result;
+  let session = startLocalQuery(index, query);
+  let result = session.result;
+  if (offset > 0 && offset >= result.total) {
+    const safeOffset =
+      result.total === 0 ? 0 : Math.floor((result.total - 1) / limit) * limit;
+    session = startLocalQuery(index, { ...query, offset: safeOffset });
+    result = session.result;
+    offset = safeOffset;
+  }
   const view = renderViewForState(
     allEntries,
     queryText,
