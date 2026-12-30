@@ -136,8 +136,11 @@ test("a refresh waits for an in-flight unload before reading", async () => {
   assert.equal(unloadView, refreshedView);
   assert.match(unloadView.announcement, /Target unloaded\./);
   assert.match(refreshedView.announcement, /Loaded items and score refreshed/);
-  assert.match(renderNodes(refreshedView.body), /No loaded items\./);
-  assert.doesNotMatch(renderNodes(refreshedView.body), /Unload Target/);
+  const rendered = renderNodes(refreshedView.body);
+  assert.match(rendered, /No loaded items\./);
+  assert.match(rendered, /18/);
+  assert.doesNotMatch(rendered, /30/);
+  assert.doesNotMatch(rendered, /Unload Target/);
   assert.equal(reads, 3);
   assert.equal(published.length, 1);
   assert.equal(published[0], refreshedView);
