@@ -50,7 +50,10 @@ function isTokenChar(ch: string | undefined): boolean {
 
 function isBoundaryBefore(haystack: string, index: number): boolean {
   if (index === 0) return true;
-  return !isTokenChar(haystack[index - 1]);
+  const previous = haystack[index - 1];
+  if (isTokenChar(previous)) return false;
+  if (previous === "." && isTokenChar(haystack[index - 2])) return false;
+  return true;
 }
 
 function isBoundaryAfter(haystack: string, endIndex: number): boolean {
@@ -58,6 +61,7 @@ function isBoundaryAfter(haystack: string, endIndex: number): boolean {
   const next = haystack[endIndex];
   if (isTokenChar(next)) return false;
   if (next === "." && isTokenChar(haystack[endIndex + 1])) return false;
+  if (next === "+" && isTokenChar(haystack[endIndex + 1])) return false;
   return true;
 }
 

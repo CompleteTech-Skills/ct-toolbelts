@@ -185,6 +185,46 @@ test("whole-value matching ignores partial matches and respects case insensitivi
   });
 });
 
+test("dotted belt names and versions do not match suffixes inside larger values", () => {
+  const dottedBelt = {
+    name: "x.alpha-belt",
+    version: "1.2.3",
+    skills: [],
+  };
+  const cases = sortReports(
+    [
+      { id: "r1", text: "x.alpha-belt 1.2.3" },
+      { id: "r2", text: "alpha-belt 1.2.3" },
+      { id: "r3", text: "alpha-belt version 0.1.2.3" },
+    ],
+    [...belts, dottedBelt],
+  );
+  const byId = new Map(cases.map((item) => [item.reportIds[0], item]));
+
+  assert.equal(byId.get("r1").kind, "harmful-belt");
+  assert.equal(byId.get("r1").belt, "x.alpha-belt");
+  assert.equal(byId.get("r2").kind, "harmful-belt");
+  assert.equal(byId.get("r2").belt, "alpha-belt");
+  assert.equal(byId.get("r3").version, null);
+});
+
+test("SemVer build metadata does not match a base version", () => {
+  const buildBelt = {
+    ...alphaBelt,
+    version: "1.2.3+build.9",
+  };
+  const report = {
+    id: "r-build",
+    text: "alpha-belt version 1.2.3+build.9",
+  };
+
+  const baseOnly = sortReports([report], [alphaBelt]);
+  assert.equal(baseOnly[0].version, null);
+
+  const bothVersions = sortReports([report], [alphaBelt, buildBelt]);
+  assert.equal(bothVersions[0].version, "1.2.3+build.9");
+});
+
 test("several belts named becomes unsorted", () => {
   const cases = sortReports(
     [
