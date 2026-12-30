@@ -71,7 +71,7 @@ function isFilterActive(filters: IndexFilters, filter: FilterName): boolean {
   const value = filters[filter];
   if (value === undefined) return false;
   if (filter === "task" || filter === "useCase") {
-    return typeof value === "string" && WORD_RE.test(value);
+    return typeof value === "string" && WORD_RE.test(value.normalize("NFKC"));
   }
   return true;
 }
@@ -171,7 +171,10 @@ export function explainFilterRelaxation(
   if (!isRecord(query)) {
     throw new TypeError("query must be an object");
   }
-  if (typeof query.text !== "string" || !WORD_RE.test(query.text)) {
+  if (
+    typeof query.text !== "string" ||
+    !WORD_RE.test(query.text.normalize("NFKC"))
+  ) {
     throw new TypeError("query.text must contain at least one searchable word");
   }
   if (typeof filter !== "string" || !VALID_FILTERS.has(filter)) {

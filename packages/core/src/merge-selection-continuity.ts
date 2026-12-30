@@ -51,6 +51,16 @@ function hasConflictingOrigins<L extends MergeableListing>(
   return repositories.size > 1 || folders.size > 1;
 }
 
+function repositories<L extends MergeableListing>(
+  group: MergedListing<L>,
+): Set<string> {
+  return new Set(
+    group.listings
+      .filter((listing) => listing.repo !== undefined)
+      .map((listing) => listing.repo!.toLowerCase()),
+  );
+}
+
 /** Reconcile a prior selection against a newly merged page snapshot. */
 export function reconcileMergedListingSelection<L extends MergeableListing>(
   selected: MergedListing<L>,
@@ -101,8 +111,16 @@ export function reconcileMergedListingSelection<L extends MergeableListing>(
   const group = candidates[0]!;
   const priorOrigin = exactOrigin(selected);
   const currentOrigin = exactOrigin(group);
+  const priorRepositories = repositories(selected);
+  const currentRepositories = repositories(group);
+  const repositoryChanged =
+    priorRepositories.size > 0 &&
+    currentRepositories.size > 0 &&
+    (priorRepositories.size !== currentRepositories.size ||
+      [...priorRepositories].some((repo) => !currentRepositories.has(repo)));
   if (
     hasConflictingOrigins(group) ||
+    repositoryChanged ||
     (priorOrigin !== undefined &&
       currentOrigin !== undefined &&
       (priorOrigin.repo !== currentOrigin.repo ||

@@ -116,6 +116,36 @@ test("explains hidden matches revealed by removing one filter and keeps match ev
   assert.deepEqual(query, querySnapshot);
 });
 
+test("recognizes NFKC compatibility text in active filters and query validation", () => {
+  const entries = [
+    cleanEntry({
+      id: "belt:company",
+      name: "Ledger",
+      useCases: ["株式会社"],
+    }),
+    cleanEntry({ id: "belt:personal", name: "Ledger", useCases: ["personal"] }),
+  ];
+
+  const explanation = explainFilterRelaxation(
+    entries,
+    { text: "ledger", filters: { useCase: "㍿" } },
+    "useCase",
+  );
+  assert.equal(explanation.removed, true);
+  assert.deepEqual(explanation.remainingFilters, {});
+  assert.equal(explanation.baseline.total, 1);
+  assert.equal(explanation.relaxed.total, 2);
+  assert.equal(explanation.revealed.total, 1);
+  assert.equal(explanation.revealed.examples[0].id, "belt:personal");
+
+  const compatibilityQuery = explainFilterRelaxation(
+    entries,
+    { text: "㍿", filters: { useCase: "株式会社" } },
+    "useCase",
+  );
+  assert.equal(compatibilityQuery.removed, true);
+});
+
 test("distinguishes matches beyond the first page from matches still failing another filter", () => {
   const entries = [];
   // 8 visible belts in security (more than one page of 5).

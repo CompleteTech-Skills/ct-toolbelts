@@ -170,3 +170,26 @@ test("reports a changed exact origin as conflicting evidence", () => {
   assert.equal(result.status, "unresolved");
   assert.equal(result.reason, "conflicting-origin");
 });
+
+test("reports a changed repository as conflicting when the current path is unknown", () => {
+  const selected = select(
+    mergeListings([
+      listing("catalog", {
+        listingUrl: "https://catalog.example/item/42",
+        repo: "github.com/old/skills",
+        path: "skills/a",
+      }),
+    ]),
+    "catalog",
+  );
+  const current = mergeListings([
+    listing("catalog", {
+      listingUrl: "https://catalog.example/item/42",
+      repo: "github.com/new/skills",
+    }),
+  ]);
+
+  const result = reconcileMergedListingSelection(selected, current);
+  assert.equal(result.status, "unresolved");
+  assert.equal(result.reason, "conflicting-origin");
+});
