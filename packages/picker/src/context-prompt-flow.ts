@@ -1,0 +1,268 @@
+import {
+  changeContext,
+  startContext,
+  toLoadScoreInput,
+  type ContextChange,
+  type ContextReport,
+  type ContextState,
+  type Measured,
+} from "../../core/src/available-context.ts";
+import {
+  chooseContextSize,
+  freeSpaceText,
+  shouldAskContextSize,
+  type ContextKey,
+  type ContextSizeAnswer,
+  type ContextSizeStore,
+} from "../../core/src/context-size-setting.ts";
+import type { LoadScoreInput } from "../../core/src/load-score.ts";
+import { contextSizeView, readContextSize } from "./context-size-view.ts";
+import type { ActionValues, PickerView } from "./picker-view.ts";
+
+export type ContextPromptRequest = {
+  key: ContextKey;
+  report: ContextReport;
+  personPresent: boolean;
+  phase?: Measured["phase"];
+  previousContext?: ContextState;
+  change?: ContextChange;
+};
+
+export type ContextPromptState = {
+  key: ContextKey;
+  report: ContextReport;
+  saved: ContextSizeAnswer;
+  chosen: { tokens: number; estimate: boolean } | null;
+  userSetting: number | null;
+  shouldPrompt: boolean;
+  context: ContextState;
+  scoreInput: LoadScoreInput;
+  estimate: boolean;
+  freeSpaceLabel: string;
+  view: PickerView | null;
+  problem: string | null;
+};
+
+export type ContextPromptFlow = {
+  open(request: ContextPromptRequest): Promise<ContextPromptState>;
+  edit(request?: ContextPromptRequest): Promise<ContextPromptState>;
+  handle(values: ActionValues): Promise<ContextPromptState>;
+};
+
+function copyKey(key: ContextKey): ContextKey {
+  return { agent: key.agent, model: key.model };
+}
+
+function copyReport(report: ContextReport): ContextReport {
+  return { totalWindow: report.totalWindow, freeSpace: report.freeSpace };
+}
+
+function copyAnswer(answer: ContextSizeAnswer): ContextSizeAnswer {
+  return answer.state === "set"
+    ? { state: "set", tokens: answer.tokens }
+    : { state: answer.state };
+}
+
+function singleValue(values: ActionValues, name: string): string | undefined {
+  if (!Object.hasOwn(values, name)) return undefined;
+  const entries = values[name];
+  if (!Array.isArray(entries) || entries.length !== 1) return undefined;
+  return typeof entries[0] === "string" ? entries[0] : undefined;
+}
+
+function buildContext(
+  request: ContextPromptRequest,
+  userSetting: number | null,
+): ContextState {
+  const report = copyReport(request.report);
+  if (request.phase === "mid-session") {
+    return changeContext(
+      request.previousContext ?? startContext({ report, userSetting }),
+      request.change ?? { type: "load", items: [] },
+      { phase: "mid-session", report, userSetting },
+    );
+  }
+  return startContext({ report, userSetting });
+}
+
+function buildState(
+  request: ContextPromptRequest,
+  saved: ContextSizeAnswer,
+  editing: boolean,
+  problem: string | null,
+): ContextPromptState {
+  const key = copyKey(request.key);
+  const report = copyReport(request.report);
+  const answer = copyAnswer(saved);
+  const userSetting = answer.state === "set" ? answer.tokens : null;
+  const chosen = chooseContextSize(report.totalWindow, answer);
+  const shouldPrompt = shouldAskContextSize(
+    report.totalWindow,
+    answer,
+    request.personPresent,
+  );
+  const context = buildContext(request, userSetting);
+  const estimate = context.available.estimate;
+  let freeSpaceTokens =
+    context.measurement?.freeSpace ?? context.available.tokens;
+  if (
+    context.measurement === undefined &&
+    estimate &&
+    request.phase === "mid-session" &&
+    freeSpaceTokens !== null
+  ) {
+    const countedTokens = context.items.reduce(
+      (sum, item) =>
+        sum +
+        (item.kind !== "tool" || item.definitionInContext !== false
+          ? item.tokens
+          : 0),
+      0,
+    );
+    const remaining = freeSpaceTokens - countedTokens;
+    freeSpaceTokens =
+      Number.isFinite(remaining) && remaining >= 0 ? remaining : null;
+  }
+  const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
+  const showView = editing || shouldPrompt;
+  const view = showView
+    ? contextSizeView(key, answer, problem ?? undefined)
+    : null;
+
+  return {
+    key,
+    report,
+    saved: answer,
+    chosen,
+    userSetting,
+    shouldPrompt,
+    context,
+    scoreInput: toLoadScoreInput(context),
+    estimate,
+    freeSpaceLabel,
+    view,
+    problem,
+  };
+}
+
+export function createContextPromptFlow(
+  store: ContextSizeStore,
+): ContextPromptFlow {
+  let currentRequest: ContextPromptRequest | undefined;
+  let currentSaved: ContextSizeAnswer | undefined;
+  let editing = false;
+
+  function requireCurrent(): {
+    request: ContextPromptRequest;
+    saved: ContextSizeAnswer;
+  } {
+    if (currentRequest === undefined || currentSaved === undefined) {
+      throw new Error("Context prompt flow must be opened before handling");
+    }
+    return { request: currentRequest, saved: currentSaved };
+  }
+
+  return {
+    async open(request: ContextPromptRequest): Promise<ContextPromptState> {
+      const nextRequest: ContextPromptRequest = {
+        ...request,
+        key: copyKey(request.key),
+        report: copyReport(request.report),
+      };
+      const saved = await store.get(nextRequest.key);
+      currentRequest = nextRequest;
+      currentSaved = saved;
+      editing = false;
+      return buildState(nextRequest, saved, false, null);
+    },
+
+    async edit(request?: ContextPromptRequest): Promise<ContextPromptState> {
+      const nextRequest: ContextPromptRequest =
+        request === undefined
+          ? {
+              ...requireCurrent().request,
+            }
+          : {
+              ...request,
+              key: copyKey(request.key),
+              report: copyReport(request.report),
+            };
+      const saved = await store.get(nextRequest.key);
+      currentRequest = nextRequest;
+      currentSaved = saved;
+      editing = true;
+      return buildState(nextRequest, saved, true, null);
+    },
+
+    async handle(values: ActionValues): Promise<ContextPromptState> {
+      const { request, saved } = requireCurrent();
+      const displayed =
+        editing ||
+        shouldAskContextSize(
+          request.report.totalWindow,
+          saved,
+          request.personPresent,
+        );
+
+      if (!displayed) {
+        return buildState(
+          request,
+          saved,
+          false,
+          "No context size prompt is open for this agent and model.",
+        );
+      }
+
+      const action = singleValue(values, "action");
+      if (action !== "save-context-size" && action !== "skip-context-size") {
+        return buildState(request, saved, true, "Unknown context size action.");
+      }
+
+      const agent = singleValue(values, "agent");
+      const model = singleValue(values, "model");
+      if (agent !== request.key.agent || model !== request.key.model) {
+        return buildState(
+          request,
+          saved,
+          true,
+          "This answer does not match the displayed agent and model.",
+        );
+      }
+
+      if (action === "skip-context-size") {
+        try {
+          await store.skip(request.key);
+        } catch {
+          return buildState(
+            request,
+            saved,
+            true,
+            "Could not save context size choice. Previous value was kept.",
+          );
+        }
+        currentSaved = { state: "skipped" };
+        editing = false;
+        return buildState(request, currentSaved, false, null);
+      }
+
+      const checked = readContextSize(values);
+      if (!checked.ok) {
+        return buildState(request, saved, true, checked.message);
+      }
+
+      try {
+        await store.set(request.key, checked.tokens);
+      } catch {
+        return buildState(
+          request,
+          saved,
+          true,
+          "Could not save context size. Previous value was kept.",
+        );
+      }
+      currentSaved = { state: "set", tokens: checked.tokens };
+      editing = false;
+      return buildState(request, currentSaved, false, null);
+    },
+  };
+}
