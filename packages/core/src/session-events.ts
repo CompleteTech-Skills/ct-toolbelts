@@ -272,6 +272,7 @@ const localLocks = new Map<string, Promise<void>>();
 export function nodeEventFiles(
   openFile: typeof open = open,
   platform = process.platform,
+  renameFile: typeof rename = rename,
 ): EventFiles {
   // Publish the owner atomically. Windows symlinks can require elevated
   // privileges, so link a fully written file on the same volume there.
@@ -377,7 +378,7 @@ export function nodeEventFiles(
         ): Promise<boolean> => {
           const tombstone = `${file}.${randomUUID()}.stale`;
           try {
-            await rename(file, tombstone);
+            await renameFile(file, tombstone);
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT")
               return false;
@@ -413,56 +414,58 @@ export function nodeEventFiles(
             }
           }
         };
-        for (;;) {
-          try {
-            await createLock(owner, lock);
-            break;
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-            let owner: string;
+        let acquired = false;
+        while (!acquired) {
+          let recoveryOwner: string;
+          for (;;) {
+            recoveryOwner = `${process.pid}:${randomUUID()}`;
             try {
-              owner = await readOwner(lock);
-            } catch (readError) {
-              if ((readError as NodeJS.ErrnoException).code === "ENOENT")
-                continue;
-              throw readError;
-            }
-            if (!pidIsAlive(owner)) {
-              let recoveryOwner: string;
-              for (;;) {
-                recoveryOwner = `${process.pid}:${randomUUID()}`;
-                try {
-                  await createLock(recoveryOwner, recovery);
-                  break;
-                } catch (recoveryError) {
-                  if (
-                    (recoveryError as NodeJS.ErrnoException).code !== "EEXIST"
-                  )
-                    throw recoveryError;
-                  let currentRecovery: string;
-                  try {
-                    currentRecovery = await readOwner(recovery);
-                  } catch (readError) {
-                    if ((readError as NodeJS.ErrnoException).code === "ENOENT")
-                      continue;
-                    throw readError;
-                  }
-                  if (!pidIsAlive(currentRecovery)) {
-                    await removeStaleLock(recovery, currentRecovery);
-                  } else {
-                    await new Promise((resolve) => setTimeout(resolve, 10));
-                  }
-                }
-              }
+              await createLock(recoveryOwner, recovery);
+              break;
+            } catch (recoveryError) {
+              if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
+                throw recoveryError;
+              let currentRecovery: string;
               try {
-                await removeStaleLock(lock, owner);
-              } finally {
-                await releaseLock(recovery, recoveryOwner);
+                currentRecovery = await readOwner(recovery);
+              } catch (readError) {
+                if ((readError as NodeJS.ErrnoException).code === "ENOENT")
+                  continue;
+                throw readError;
               }
-              continue;
+              if (!pidIsAlive(currentRecovery)) {
+                await removeStaleLock(recovery, currentRecovery);
+              } else {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+              }
             }
-            await new Promise((resolve) => setTimeout(resolve, 10));
           }
+          let liveOwner = false;
+          try {
+            // Lock creation and stale-owner validation share the recovery gate.
+            // An owner read before the gate could become stale while waiting.
+            try {
+              await createLock(owner, lock);
+              acquired = true;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code !== "EEXIST")
+                throw error;
+              let currentOwner: string;
+              try {
+                currentOwner = await readOwner(lock);
+              } catch (readError) {
+                if ((readError as NodeJS.ErrnoException).code === "ENOENT")
+                  continue;
+                throw readError;
+              }
+              if (pidIsAlive(currentOwner)) liveOwner = true;
+              else await removeStaleLock(lock, currentOwner);
+            }
+          } finally {
+            await releaseLock(recovery, recoveryOwner);
+          }
+          if (liveOwner)
+            await new Promise((resolve) => setTimeout(resolve, 10));
         }
         try {
           return await action();

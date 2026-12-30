@@ -452,6 +452,49 @@ test("node adapter locks across instances and restricts an existing file before 
   }
 });
 
+test("stale lock recovery keeps the lock path gated until recovery finishes", async (t) => {
+  if (process.platform === "win32")
+    return t.skip("symlink locks are unavailable");
+  const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
+  try {
+    const path = join(root, "session");
+    await symlink("999999999:dead", `${path}.lock`);
+    let renamed;
+    const paused = new Promise((resolve) => {
+      renamed = resolve;
+    });
+    let resumeRename;
+    const hold = new Promise((resolve) => {
+      resumeRename = resolve;
+    });
+    const files = nodeEventFiles(open, process.platform, async (from, to) => {
+      await import("node:fs/promises").then(({ rename }) => rename(from, to));
+      if (from === `${path}.lock`) {
+        renamed();
+        await hold;
+      }
+    });
+    let firstEntered = false;
+    let secondEntered = false;
+    const first = files.withLock(path, async () => {
+      firstEntered = true;
+    });
+    await paused;
+    const second = files.withLock(path, async () => {
+      secondEntered = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    assert.equal(secondEntered, false);
+    resumeRename();
+    await Promise.all([first, second]);
+    assert.equal(firstEntered, true);
+    assert.equal(secondEntered, true);
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("Windows locks publish complete owner records without privileged symlinks", async () => {
   const root = await mkdtemp(join(tmpdir(), "events-win-lock-"));
   try {
