@@ -2,6 +2,7 @@ import type { ScanEvidence } from "./approval-decisions.ts";
 
 export type SiteScoreInput = {
   source: string;
+  listingUrl: string;
   scores: readonly { label: string; value: number | string; max?: number }[];
 };
 
@@ -11,6 +12,7 @@ export type SiteScoreLine = {
   shown: string;
   tone: "plain" | "warning";
   text: string;
+  url?: string;
 };
 
 export type SiteScoreView = { lines: SiteScoreLine[]; pauses: boolean };
@@ -62,6 +64,20 @@ export function siteScoreView(
 
       const isGrade =
         listing.source === "skills-directory" && /^[A-F]$/i.test(shown);
+
+      if (isGrade) {
+        const text = "See the grade on Skills Directory";
+        lines.push({
+          site,
+          label: score.label,
+          shown: text,
+          tone: "plain",
+          text,
+          url: listing.listingUrl,
+        });
+        continue;
+      }
+
       const isAgentSecurityNumber =
         listing.source === "agentskill.sh" &&
         typeof score.value === "number" &&

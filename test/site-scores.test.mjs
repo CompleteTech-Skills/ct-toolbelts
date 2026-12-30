@@ -10,31 +10,40 @@ test("published scores name their site and keep their own scale", () => {
     [
       {
         source: "skills-directory",
+        listingUrl: "https://example.test/skills/example-skill",
         scores: [{ label: "Security", value: "a" }],
       },
       {
         source: "agentskill.sh",
+        listingUrl: "https://example.test/agents/example-skill",
         scores: [{ label: "Security score", value: 72, max: 100 }],
       },
-      { source: "other-site", scores: [{ label: "Score", value: "Gold" }] },
+      {
+        source: "other-site",
+        listingUrl: "https://example.test/other/example-skill",
+        scores: [{ label: "Score", value: "Gold" }],
+      },
     ],
     "passed",
   );
   assert.deepEqual(
     view.lines.map(({ site, shown }) => [site, shown]),
     [
-      ["Skills Directory", "A"],
+      ["Skills Directory", "See the grade on Skills Directory"],
       ["agentskill.sh", "72 of 100"],
       ["other-site", "Gold"],
     ],
   );
+  assert.equal(view.lines[0].url, "https://example.test/skills/example-skill");
+  assert.doesNotMatch(view.lines[0].text, /\bA\b/);
 });
 
-test("a good grade does not clear a failed local scan", () => {
+test("Skills Directory grades link to the listing until the site answers", () => {
   const view = siteScoreView(
     [
       {
         source: "skills-directory",
+        listingUrl: "https://example.test/skills/example-skill",
         scores: [{ label: "Security", value: "A" }],
       },
     ],
@@ -42,29 +51,32 @@ test("a good grade does not clear a failed local scan", () => {
   );
   assert.equal(view.pauses, true);
   assert.equal(view.lines[0].tone, "plain");
-  assert.match(view.lines[0].text, /does not clear the local scan/);
-  assert.doesNotMatch(view.lines[0].text, /safe/i);
+  assert.equal(view.lines[0].text, "See the grade on Skills Directory");
+  assert.equal(view.lines[0].url, "https://example.test/skills/example-skill");
+  assert.doesNotMatch(view.lines[0].text, /reports [A-F]/);
 });
 
-test("a poor grade warns beside a passed scan without pausing", () => {
+test("a poor Skills Directory grade is not repeated before site approval", () => {
   const view = siteScoreView(
     [
       {
         source: "skills-directory",
+        listingUrl: "https://example.test/skills/example-skill",
         scores: [{ label: "Security", value: "f" }],
       },
     ],
     "passed",
   );
   assert.equal(view.pauses, false);
-  assert.equal(view.lines[0].shown, "F");
-  assert.equal(view.lines[0].tone, "warning");
-  assert.match(view.lines[0].text, /Skills Directory.*F/);
+  assert.equal(view.lines[0].shown, "See the grade on Skills Directory");
+  assert.equal(view.lines[0].tone, "plain");
+  assert.equal(view.lines[0].url, "https://example.test/skills/example-skill");
 });
 
 test("numeric poor score boundary is below 50", () => {
   const listing = {
     source: "agentskill.sh",
+    listingUrl: "https://example.test/agents/example-skill",
     scores: [
       { label: "Security", value: 49 },
       { label: "Security", value: 50 },
@@ -90,19 +102,24 @@ test("stars and ratings stay plain and separate scores are not merged", () => {
     [
       {
         source: "agentskill.sh",
+        listingUrl: "https://example.test/agents/example-skill",
         scores: [
           { label: "Stars", value: 1 },
           { label: "Security", value: 49 },
         ],
       },
-      { source: "skills-directory", scores: [{ label: "Grade", value: "F" }] },
+      {
+        source: "skills-directory",
+        listingUrl: "https://example.test/skills/example-skill",
+        scores: [{ label: "Grade", value: "F" }],
+      },
     ],
     "passed",
   );
   assert.equal(view.lines.length, 3);
   assert.deepEqual(
     view.lines.map((line) => line.tone),
-    ["plain", "warning", "warning"],
+    ["plain", "warning", "plain"],
   );
   assert.deepEqual(
     view.lines.map((line) => line.site),
@@ -115,6 +132,7 @@ test("invalid numbers and out of range security values are left out", () => {
     [
       {
         source: "agentskill.sh",
+        listingUrl: "https://example.test/agents/example-skill",
         scores: [
           { label: "Security", value: Number.NaN },
           { label: "Security", value: Number.POSITIVE_INFINITY },
