@@ -21,6 +21,7 @@ export type LoadIntervalUseRecord = {
   readonly loadedTime: string;
   readonly firstUsedRound: number | null;
   readonly firstUsedTime: string | null;
+  readonly priorUseRound: number | null;
   readonly useCount: number;
   readonly removedRound: number | null;
   readonly removedTime: string | null;
@@ -135,6 +136,7 @@ type MutableInterval = {
   loadedTime: string;
   firstUsedRound: number | null;
   firstUsedTime: string | null;
+  priorUseRound: number | null;
   useCount: number;
   removedRound: number | null;
   removedTime: string | null;
@@ -165,7 +167,7 @@ export function summarizeUseBeforeRemoval(
 
   const activeIndividual = new Map<string, MutableInterval>();
   const activeBelts = new Set<string>();
-  const firstUseByItem = new Map<string, { round: number; time: string }>();
+  const firstUseRoundByItem = new Map<string, number>();
   const allIntervals: MutableInterval[] = [];
   let excludedBeltIntervals = 0;
   let nextRound = 1;
@@ -192,8 +194,9 @@ export function summarizeUseBeforeRemoval(
             cause: event.cause,
             loadedRound: event.round,
             loadedTime: event.time,
-            firstUsedRound: firstUseByItem.get(key)?.round ?? null,
-            firstUsedTime: firstUseByItem.get(key)?.time ?? null,
+            firstUsedRound: null,
+            firstUsedTime: null,
+            priorUseRound: firstUseRoundByItem.get(key) ?? null,
             useCount: 0,
             removedRound: null,
             removedTime: null,
@@ -213,7 +216,9 @@ export function summarizeUseBeforeRemoval(
         if (existing.firstUsedRound === null) {
           existing.firstUsedRound = event.round;
           existing.firstUsedTime = event.time;
-          firstUseByItem.set(key, { round: event.round, time: event.time });
+          if (!firstUseRoundByItem.has(key)) {
+            firstUseRoundByItem.set(key, event.round);
+          }
         }
         existing.useCount += 1;
       }
@@ -274,6 +279,7 @@ export function summarizeUseBeforeRemoval(
       loadedTime: entry.loadedTime,
       firstUsedRound: entry.firstUsedRound,
       firstUsedTime: entry.firstUsedTime,
+      priorUseRound: entry.priorUseRound,
       useCount: entry.useCount,
       removedRound: entry.removedRound,
       removedTime: entry.removedTime,
