@@ -33,4 +33,4 @@ Sort the same listings independently. Record a short reason when choices differ,
 |         |                   |                 |                   |                 |                 |
 |         |                   |                 |                   |                 |                 |
 
-The fifty-listing check across the five sources and the two-person agreement have not been done. They remain open acceptance criteria.
+The fifty-listing check across the four sources and the two-person agreement have not been done. They remain open acceptance criteria.
