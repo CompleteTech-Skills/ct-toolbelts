@@ -92,6 +92,7 @@ test("a new high finding is sent once with pinned skill evidence", async () => {
     belt: "sample",
     version: "1.2.3",
     status: "sent-to-hold",
+    totalFindings: 1,
     newFindings: 1,
     failures: [],
   });
@@ -131,7 +132,7 @@ test("crashed scanner is named and cannot cause a hold", async () => {
   assert.doesNotMatch(rescanText(result.results), /private crash detail/);
 });
 
-test("one failed scanner does not hide another scanner finding", async () => {
+test("findings from a failed scanner remain hold evidence", async () => {
   let held = false;
   const result = await rescanBelts(
     options({
@@ -144,13 +145,14 @@ test("one failed scanner does not hide another scanner finding", async () => {
         held = true;
         assert.deepEqual(
           evidence.map((entry) => entry.scanner),
-          ["working"],
+          ["broken", "working"],
         );
       },
     }),
   );
   assert.equal(held, true);
   assert.equal(result.results[0].status, "sent-to-hold");
+  assert.equal(result.results[0].totalFindings, 2);
   assert.equal(result.ok, false);
   assert.match(rescanText(result.results), /broken/);
   assert.doesNotMatch(rescanText(result.results), /private failure detail/);
@@ -169,6 +171,8 @@ test("low findings hold nothing", async () => {
   );
   assert.equal(holds, 0);
   assert.equal(result.results[0].newFindings, 0);
+  assert.equal(result.results[0].totalFindings, 1);
+  assert.match(rescanText(result.results), /1 finding\(s\) found; 0 new/);
 });
 
 test("disabled scans and absent known keys are failures, never passes", async () => {
@@ -264,6 +268,10 @@ test("a failed hold is recorded and is not retried", async () => {
   assert.equal(result.ok, false);
   assert.equal(result.results[0].status, "failed");
   assert.equal(result.results[0].failures[0].scanner, "hold");
+  assert.match(
+    rescanText(result.results),
+    /1 finding\(s\) found; 1 new; hold failed/,
+  );
 });
 
 test("text says no known patterns found and omits matched text", () => {
@@ -272,6 +280,7 @@ test("text says no known patterns found and omits matched text", () => {
       belt: "sample",
       version: "1.2.3",
       status: "no-new-findings",
+      totalFindings: 0,
       newFindings: 0,
       failures: [],
     },
@@ -279,4 +288,23 @@ test("text says no known patterns found and omits matched text", () => {
   assert.match(message, /no known patterns found/);
   assert.doesNotMatch(message, /safe/i);
   assert.doesNotMatch(message, /synthetic match|private scanner detail/);
+});
+
+test("text reports medium findings without calling them absent", async () => {
+  const result = await rescanBelts(
+    options({
+      scanSkill: async () =>
+        report({ findings: [finding("scanner-a", "medium")] }),
+    }),
+  );
+  assert.match(rescanText(result.results), /1 finding\(s\) found; 0 new/);
+  assert.doesNotMatch(rescanText(result.results), /no known patterns found/);
+});
+
+test("text reports known high findings without calling them absent", async () => {
+  const result = await rescanBelts(
+    options({ belts: [{ belt: belt(), knownFindingKeys: [keyFor()] }] }),
+  );
+  assert.match(rescanText(result.results), /1 finding\(s\) found; 0 new/);
+  assert.doesNotMatch(rescanText(result.results), /no known patterns found/);
 });

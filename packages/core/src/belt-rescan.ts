@@ -20,6 +20,7 @@ export type RescanResult = {
   belt: string;
   version: string;
   status: "no-new-findings" | "sent-to-hold" | "failed";
+  totalFindings: number;
   newFindings: number;
   failures: { skill: string; scanner: string; reason: string }[];
 };
@@ -36,6 +37,7 @@ export async function rescanBelts(o: {
     const { belt } = entry;
     const failures: RescanResult["failures"] = [];
     const evidence: RescanEvidence[] = [];
+    let totalFindings = 0;
     const seen = new Set<string>();
     const skills = belt.items.filter(
       (item): item is SkillItem => item.kind === "skill",
@@ -61,6 +63,7 @@ export async function rescanBelts(o: {
           reason: "No scanners ran.",
         });
       }
+      totalFindings += report.findings.length;
       for (const failure of report.failures) {
         failures.push({
           skill: item.name,
@@ -78,12 +81,8 @@ export async function rescanBelts(o: {
       }
 
       const known = new Set(entry.knownFindingKeys);
-      const failedScanners = new Set(report.failures.map((f) => f.scanner));
       for (const finding of report.findings) {
-        if (
-          (finding.severity !== "high" && finding.severity !== "critical") ||
-          failedScanners.has(finding.scanner)
-        )
+        if (finding.severity !== "high" && finding.severity !== "critical")
           continue;
         try {
           const key = findingKey(
@@ -139,6 +138,7 @@ export async function rescanBelts(o: {
       belt: belt.name,
       version: belt.version,
       status,
+      totalFindings,
       newFindings: evidence.length,
       failures,
     });
@@ -154,10 +154,19 @@ export function rescanText(results: readonly RescanResult[]): string {
   return results
     .map((result) => {
       const heading = `${result.belt} ${result.version}:`;
+      const holdFailed = result.failures.some(
+        (failure) => failure.scanner === "hold",
+      );
       const summary =
-        result.status === "sent-to-hold"
-          ? `${result.newFindings} new finding(s) sent to hold`
-          : "no known patterns found";
+        result.totalFindings === 0 && result.failures.length === 0
+          ? "no known patterns found"
+          : `${result.totalFindings} finding(s) found; ${result.newFindings} new${
+              result.status === "sent-to-hold"
+                ? " sent to hold"
+                : holdFailed
+                  ? "; hold failed"
+                  : ""
+            }`;
       const scanners = [...new Set(result.failures.map((f) => f.scanner))];
       return scanners.length
         ? `${heading} ${summary}; failed scanners: ${scanners.join(", ")}`
