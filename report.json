@@ -2,15 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "Repeated loads of the same item overwrote earlier outstanding lifetimes.",
-      "done": "Kept every active load per item. A use belongs to the newest active load, and an unload closes all active loads for that item. The regression test covers three overlapping loads, use attribution, and their shared unload in test/event-lifetime-summary.test.mjs."
-    },
-    {
-      "i": 1,
-      "point": "The open review thread restates point 0.",
-      "done": "Resolved by the same change and regression test as point 0; it describes no separate defect."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0, with TypeScript 5.9.3 and Prettier 3.10.3 available: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/event-lifetime-summary.test.mjs passed (3 tests). ./check is the final gate.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The full ./check gate is the final required gate.",
   "left": []
 }
