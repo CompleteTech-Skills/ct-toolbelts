@@ -451,3 +451,24 @@ test("returns empty locations when a hit references a field value not present on
     { field: "tag", word: "missing", locations: [] },
   ]);
 });
+
+test("filter-only category matches locate only the exact primary category", () => {
+  const entry = makeEntry({
+    id: "belt:security/audit",
+    category: marked("security", "worked-out"),
+    sourceCategories: ["security-checks"],
+  });
+  const result = searchIndex([entry], {
+    filters: { category: "security" },
+  });
+  assert.equal(result.hits.length, 1);
+
+  assert.deepEqual(locateQueryMatches(result.hits[0], entry).matches, [
+    {
+      field: "category",
+      word: "security",
+      origin: "worked-out",
+      locations: [{ index: 0, value: "security", origin: "worked-out" }],
+    },
+  ]);
+});

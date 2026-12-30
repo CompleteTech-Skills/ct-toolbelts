@@ -98,8 +98,11 @@ export function compareOtherInventories(
       else newlyEstimated.push(stillNew.splice(match, 1)[0]!);
     }
 
-    removed.push(...stillOld);
-    added.push(...stillNew);
+    // Remaining occurrences still represent the same kind/name labels; size
+    // revisions do not establish inventory churn. Only surplus occurrences do.
+    const pairedCount = Math.min(stillOld.length, stillNew.length);
+    removed.push(...stillOld.slice(pairedCount));
+    added.push(...stillNew.slice(pairedCount));
   }
 
   added.sort(compareLabel);

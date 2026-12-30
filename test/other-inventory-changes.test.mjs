@@ -125,3 +125,26 @@ test("change display has no unload controls and leaves score inputs untouched", 
     /<\/(?:button|form|input|select|a)>|<button\b|<form\b|<input\b|<select\b|<a\b/i,
   );
 });
+
+test("size revisions do not create inventory additions or removals", () => {
+  for (const [before, after] of [
+    [10, 12],
+    [12, null],
+  ]) {
+    assert.deepEqual(
+      compareOtherInventories(
+        report([item("tool", "same", before)]),
+        report([item("tool", "same", after)]),
+      ),
+      { comparable: true, added: [], removed: [], newlyEstimated: [] },
+    );
+  }
+
+  assert.deepEqual(
+    compareOtherInventories(
+      report([item("tool", "same", 10), item("tool", "same", 20)]),
+      report([item("tool", "same", 10), item("tool", "same", 25)]),
+    ),
+    { comparable: true, added: [], removed: [], newlyEstimated: [] },
+  );
+});
