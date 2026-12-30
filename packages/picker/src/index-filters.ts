@@ -1,0 +1,271 @@
+import {
+  actionForm,
+  el,
+  type ActionValues,
+  type PickerView,
+} from "./picker-view.ts";
+import {
+  CATEGORIES,
+  taskText,
+  type Category,
+  type IndexEntry,
+} from "../../core/src/index-entry.ts";
+
+export type IndexFilters = {
+  task?: string;
+  category?: Category;
+  kind?: "skill" | "tool" | "belt";
+};
+export type FilterName = "task" | "category" | "kind";
+
+const filterNames: readonly FilterName[] = ["task", "category", "kind"];
+const kinds = ["skill", "tool", "belt"] as const;
+
+export function readIndexFilters(
+  values: ActionValues,
+): { ok: true; filters: IndexFilters } | { ok: false; message: string } {
+  const keys = Object.keys(values);
+  if (
+    keys.some(
+      (key) => key !== "action" && !filterNames.includes(key as FilterName),
+    ) ||
+    (Object.hasOwn(values, "action") &&
+      (values.action?.length !== 1 || values.action[0] !== "filter-index"))
+  ) {
+    return { ok: false, message: "Unknown filter" };
+  }
+
+  const filters: IndexFilters = {};
+  for (const name of filterNames) {
+    if (!Object.hasOwn(values, name)) continue;
+    const supplied = values[name];
+    if (!Array.isArray(supplied) || supplied.length !== 1) {
+      return { ok: false, message: `Choose one ${name} filter` };
+    }
+    const value = supplied[0];
+    if (typeof value !== "string") {
+      return { ok: false, message: `Invalid ${name} filter` };
+    }
+    if (value === "") continue;
+    if (name === "task") {
+      if (value.length > 250) {
+        return {
+          ok: false,
+          message: "Task filters must be at most 250 characters",
+        };
+      }
+      filters.task = value;
+    } else if (name === "category") {
+      if (!(CATEGORIES as readonly string[]).includes(value)) {
+        return { ok: false, message: "Unknown category filter" };
+      }
+      filters.category = value as Category;
+    } else {
+      if (!(kinds as readonly string[]).includes(value)) {
+        return { ok: false, message: "Unknown type filter" };
+      }
+      filters.kind = value as (typeof kinds)[number];
+    }
+  }
+  return { ok: true, filters };
+}
+
+export function applyIndexFilters(
+  entries: readonly IndexEntry[],
+  filters: IndexFilters,
+): IndexEntry[] {
+  const task = filters.task?.toLowerCase();
+  return entries.filter((entry) => {
+    if (
+      task !== undefined &&
+      !entry.tasks?.value.some((item) => taskText(item).toLowerCase() === task)
+    ) {
+      return false;
+    }
+    if (
+      filters.category !== undefined &&
+      entry.category?.value !== filters.category
+    ) {
+      return false;
+    }
+    if (filters.kind !== undefined && entry.kind.value !== filters.kind) {
+      return false;
+    }
+    return true;
+  });
+}
+
+export function suggestRemoval(
+  entries: readonly IndexEntry[],
+  filters: IndexFilters,
+): { filter: FilterName; found: number }[] {
+  if (applyIndexFilters(entries, filters).length !== 0) return [];
+  return filterNames
+    .flatMap((filter) => {
+      if (filters[filter] === undefined) return [];
+      const without = { ...filters };
+      delete without[filter];
+      const found = applyIndexFilters(entries, without).length;
+      return found > 0 ? [{ filter, found }] : [];
+    })
+    .sort(
+      (left, right) =>
+        right.found - left.found ||
+        filterNames.indexOf(left.filter) - filterNames.indexOf(right.filter),
+    );
+}
+
+function originText(origin: "stated" | "worked-out"): string {
+  return origin === "worked-out"
+    ? "worked out by Tool Belts"
+    : "stated by the source";
+}
+
+function categoryText(category: IndexEntry["category"]): string {
+  return category === undefined
+    ? "Category not known"
+    : `${category.value} (${originText(category.origin)})`;
+}
+
+function hiddenFilters(
+  filters: IndexFilters,
+  omit?: FilterName,
+): Record<string, string> {
+  const hidden: Record<string, string> = {};
+  for (const name of filterNames) {
+    const value = filters[name];
+    if (name !== omit && value !== undefined) hidden[name] = value;
+  }
+  return hidden;
+}
+
+function selectField(
+  name: FilterName,
+  label: string,
+  current: string | undefined,
+  options: readonly string[],
+): ReturnType<typeof el> {
+  return el(
+    "label",
+    {},
+    label,
+    el(
+      "select",
+      { name },
+      el("option", { value: "" }, "Any"),
+      ...options.map((value) =>
+        el(
+          "option",
+          {
+            value,
+            ...((
+              name === "task"
+                ? value.toLowerCase() === current?.toLowerCase()
+                : value === current
+            )
+              ? { selected: true }
+              : {}),
+          },
+          value,
+        ),
+      ),
+    ),
+  );
+}
+
+export function indexFilterView(
+  entries: readonly IndexEntry[],
+  filters: IndexFilters,
+): PickerView {
+  const matches = applyIndexFilters(entries, filters);
+  const tasks = [
+    ...new Set(
+      entries.flatMap((entry) => entry.tasks?.value.map(taskText) ?? []),
+    ),
+  ];
+  const form = actionForm(
+    "filter-index",
+    {},
+    selectField("task", "Task", filters.task, tasks),
+    selectField("category", "Category", filters.category, CATEGORIES),
+    selectField("kind", "Type", filters.kind, kinds),
+    el("button", { type: "submit" }, "Show results"),
+  );
+
+  const categoryCounts = CATEGORIES.flatMap((category) => {
+    const count = entries.filter(
+      (entry) => entry.category?.value === category,
+    ).length;
+    return count > 0 ? [{ category, count }] : [];
+  });
+  const browse = el(
+    "section",
+    {},
+    el("h2", {}, "Browse by category"),
+    ...categoryCounts.map(({ category, count }) =>
+      actionForm(
+        "filter-index",
+        { ...hiddenFilters(filters, "category"), category },
+        el("button", { type: "submit" }, `${category} (${count})`),
+      ),
+    ),
+  );
+
+  const resultNodes = matches.map((entry) =>
+    el(
+      "section",
+      {},
+      el("h3", {}, entry.name),
+      el(
+        "p",
+        {},
+        "Type: ",
+        entry.kind.value,
+        ` (${originText(entry.kind.origin)})`,
+      ),
+      el("p", {}, "Category: ", categoryText(entry.category)),
+      el(
+        "p",
+        {},
+        "Tasks: ",
+        ...(entry.tasks?.value.flatMap((task) => [
+          `${taskText(task)} (${originText(entry.tasks!.origin)})`,
+        ]) ?? ["None listed"]),
+      ),
+    ),
+  );
+
+  const suggestions = suggestRemoval(entries, filters);
+  const first = suggestions[0];
+  const announcement = `${matches.length} ${matches.length === 1 ? "result" : "results"}${first === undefined ? "" : `; remove the ${first.filter} filter (${first.found} results)`}`;
+  const body = [form, browse];
+  if (matches.length > 0) {
+    body.push(el("section", {}, el("h2", {}, "Results"), ...resultNodes));
+  } else {
+    body.push(el("p", {}, "No results match these filters."));
+    if (first === undefined) {
+      body.push(
+        actionForm(
+          "filter-index",
+          {},
+          el("button", { type: "submit" }, "Remove all filters"),
+        ),
+      );
+    } else {
+      for (const suggestion of suggestions) {
+        body.push(
+          actionForm(
+            "filter-index",
+            hiddenFilters(filters, suggestion.filter),
+            el(
+              "button",
+              { type: "submit" },
+              `Remove the ${suggestion.filter} filter (${suggestion.found} results)`,
+            ),
+          ),
+        );
+      }
+    }
+  }
+  return { title: "Browse index", body, announcement };
+}
