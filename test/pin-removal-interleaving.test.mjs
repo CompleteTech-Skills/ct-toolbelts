@@ -21,8 +21,19 @@ for (const removeFirst of [true, false]) {
       const settingsDir = join(dir, "settings");
       const project = resolve(join(dir, "project"));
       const sibling = resolve(join(dir, "sibling"));
-      const first = openPinStore(nodePinFile(settingsDir, project));
-      const second = openPinStore(nodePinFile(settingsDir, sibling));
+      const lockStarts = [];
+      const trackedFile = (projectRoot, label) => {
+        const file = nodePinFile(settingsDir, projectRoot);
+        return {
+          ...file,
+          async withLock(operation) {
+            lockStarts.push(label);
+            return file.withLock(operation);
+          },
+        };
+      };
+      const first = openPinStore(trackedFile(project, "remove"));
+      const second = openPinStore(trackedFile(sibling, "add"));
       const initial = { belt: "team/alpha", agent: "codex", project };
 
       await first.pin({
@@ -36,16 +47,22 @@ for (const removeFirst of [true, false]) {
         madeIn: initial.agent,
       });
 
-      const removeProjectPin = first.unpin(initial);
-      const addSiblingPin = second.pin({
-        belt: initial.belt,
-        project: sibling,
-        madeIn: "claude-code",
-      });
-      await Promise.all(
-        removeFirst
-          ? [removeProjectPin, addSiblingPin]
-          : [addSiblingPin, removeProjectPin],
+      lockStarts.length = 0;
+      const addSiblingPin = () =>
+        second.pin({
+          belt: initial.belt,
+          project: sibling,
+          madeIn: "claude-code",
+        });
+      const removeProjectPin = () => first.unpin(initial);
+      if (removeFirst) {
+        await Promise.all([removeProjectPin(), addSiblingPin()]);
+      } else {
+        await Promise.all([addSiblingPin(), removeProjectPin()]);
+      }
+      assert.deepEqual(
+        lockStarts,
+        removeFirst ? ["remove", "add"] : ["add", "remove"],
       );
 
       const saved = JSON.parse(
