@@ -235,6 +235,70 @@ test("detects a misroute during a pin lookup that clears after one microtask", a
   );
 });
 
+test("starts context reads inside a selector pending window after its first await", async () => {
+  let pendingProject = null;
+  const specs = [LEFT_SPEC, RIGHT_SPEC];
+  const byProject = new Map(specs.map((spec) => [spec.project, spec]));
+  const fixtures = specs.map((spec) => {
+    let pending;
+    let selectorRelease;
+    return {
+      ...spec,
+      waitForPinPending: async () => {
+        await pending;
+        return () => selectorRelease();
+      },
+      adapter: {
+        agent: "claude-code",
+        pinning: {
+          supported: true,
+          use: {
+            async select(pin) {
+              let markPending;
+              let releaseSelector;
+              pending = new Promise((resolve) => {
+                markPending = resolve;
+              });
+              selectorRelease = () => releaseSelector();
+              const gate = new Promise((resolve) => {
+                releaseSelector = resolve;
+              });
+              await Promise.resolve();
+              pendingProject = pin.project;
+              markPending();
+              await gate;
+              pendingProject = null;
+              return { by: "server" };
+            },
+            async deliver() {},
+          },
+        },
+        contextSize: {
+          supported: true,
+          async use() {
+            if (pendingProject !== null) {
+              return { ...byProject.get(pendingProject).expectedContext };
+            }
+            return { ...spec.expectedContext };
+          },
+        },
+      },
+    };
+  });
+
+  const result = await checkPinContextIndependence(fixtures);
+  for (const order of ["pin-first", "context-first"]) {
+    assert.ok(
+      result.problems.some((problem) =>
+        problem.includes(
+          `(${order}): contextSize returned wrong session report`,
+        ),
+      ),
+      `expected ${order} misroute problem, got: ${result.problems.join("; ")}`,
+    );
+  }
+});
+
 test("preserves pinning and context capability receivers", async () => {
   class PinUse {
     constructor(tag) {

@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The check started context observations before selectors that mark pending after an await.",
+      "done": "Added a fixture pending hook and schedule context reads while selection is pending in both release orders. The late-pending misroute regression in test/adapter-pin-context-independence.test.mjs detects the wrong session in both orders."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "Node 24.24.0: npm run format:check and npm run typecheck passed; node --experimental-strip-types --test test/adapter-pin-context-independence.test.mjs passed (12 tests). An initial targeted run during the scheduler change failed; the scheduler was corrected and the final targeted run passed. ./check result recorded after commit.",
   "left": []
 }

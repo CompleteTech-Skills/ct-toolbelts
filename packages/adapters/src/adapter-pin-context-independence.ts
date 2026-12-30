@@ -14,6 +14,8 @@ export type PinContextFixture = {
   readonly project: string | null;
   readonly expectedContext: ContextReport;
   readonly adapter: Pick<AgentAdapter, "agent" | "pinning" | "contextSize">;
+  /** Resolves when this fixture's selector is pending, for a real overlap. */
+  readonly waitForPinPending?: () => Promise<(() => void) | void>;
   /** Optional hook returning pins delivered to this fixture's isolated store. */
   readonly inspectDeliveredPins?: () =>
     readonly Pin[] | Promise<readonly Pin[]>;
@@ -239,8 +241,11 @@ async function runInterleavedRound(params: {
 
   const pinPromise = pinBelt(gatedPinAdapter, requestedPin);
   pinPromise.catch(() => {});
-
+  const releasePin = pinFixture.waitForPinPending
+    ? await pinFixture.waitForPinPending()
+    : undefined;
   const contextPromise = readContext(gatedContextAdapter);
+  releasePin?.();
   contextPromise.catch(() => {});
 
   if (
