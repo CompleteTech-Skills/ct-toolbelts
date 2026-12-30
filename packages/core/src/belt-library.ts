@@ -68,6 +68,7 @@ const defaultFs: LibraryFs = {
   rm,
 };
 const validId = /^[a-f0-9]{64}$/;
+const LIST_READ_CONCURRENCY = 8;
 
 export function libraryRoot(
   platform: string,
@@ -280,21 +281,30 @@ export function openBeltLibrary(o: {
         return { entries: [], unreadable: [] };
       throw error;
     }
+    const jsonNames = names.filter((name) => name.endsWith(".json"));
     const entries: LibraryEntry[] = [];
     const unreadable: string[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
-      const id = name.slice(0, -5);
-      let entry: LibraryEntry | undefined;
-      try {
-        entry = await readEntry(id);
-      } catch {
-        unreadable.push(name);
-        continue;
+    let nextIndex = 0;
+    const workerCount = Math.min(LIST_READ_CONCURRENCY, jsonNames.length);
+    async function worker() {
+      while (nextIndex < jsonNames.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const name = jsonNames[index];
+        if (name === undefined) break;
+        const id = name.slice(0, -5);
+        let entry: LibraryEntry | undefined;
+        try {
+          entry = await readEntry(id);
+        } catch {
+          unreadable.push(name);
+          continue;
+        }
+        if (entry) entries.push(entry);
+        else unreadable.push(name);
       }
-      if (entry) entries.push(entry);
-      else unreadable.push(name);
     }
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
     entries.sort((a, b) =>
       a.name < b.name
         ? -1
