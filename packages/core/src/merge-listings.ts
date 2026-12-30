@@ -211,12 +211,12 @@ export function mergeListings<L extends MergeableListing>(
   for (const [refKey, bucket] of refBuckets) {
     const [repo, ref, name] = JSON.parse(refKey) as [string, string, string];
     const refParts = ref.split("/");
-    let suffixMatch: number | undefined;
-    // Trying each branch prefix from shortest to longest gives the longest suffix first.
+    const suffixMatches = new Set<number>();
+    // Trying every branch prefix exposes ambiguous branch/path boundaries.
     for (let start = 1; start < refParts.length; start += 1) {
       const path = refParts.slice(start).join("/");
-      suffixMatch = byRepoPathName.get(key(repo, path, name));
-      if (suffixMatch !== undefined) break;
+      const suffixMatch = byRepoPathName.get(key(repo, path, name));
+      if (suffixMatch !== undefined) suffixMatches.add(suffixMatch);
     }
     // A whole ref can also be a branch name for a root skill. If a
     // non-root suffix matches as well, the branch/path boundary is unknown.
@@ -225,11 +225,11 @@ export function mergeListings<L extends MergeableListing>(
       : undefined;
     if (
       rootMatch !== undefined &&
-      suffixMatch !== undefined &&
-      rootMatch !== suffixMatch
+      suffixMatches.size > 0 &&
+      [...suffixMatches].some((suffixMatch) => rootMatch !== suffixMatch)
     )
       continue;
-    const match = suffixMatch ?? rootMatch;
+    const match = suffixMatches.size === 1 ? [...suffixMatches][0] : rootMatch;
     if (match !== undefined) join(bucket[0]!, match);
   }
 

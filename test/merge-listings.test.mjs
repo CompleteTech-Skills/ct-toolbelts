@@ -83,6 +83,24 @@ test("uses the longest path suffix for a branch containing a slash", () => {
   );
 });
 
+test("leaves refs unjoined when multiple folder suffixes match", () => {
+  const repo = "github.com/a/skills";
+  const input = [
+    listing("tools-folder", { repo, path: "tools/pdf" }),
+    listing("pdf-folder", { repo, path: "pdf" }),
+    listing("branch-ref", { repo, refAndPath: "release/tools/pdf" }),
+  ];
+  for (const ordered of [input, [...input].reverse()]) {
+    const result = mergeListings(ordered);
+    assert.equal(result.length, 3);
+    assert.deepEqual(
+      result.map((group) => group.foundOn),
+      [["branch-ref"], ["pdf-folder"], ["tools-folder"]],
+    );
+    assert.deepEqual(result, mergeListings([...ordered].reverse()));
+  }
+});
+
 test("does not match a branch path suffix to a differently named skill", () => {
   const input = [
     listing("docs-site", {
