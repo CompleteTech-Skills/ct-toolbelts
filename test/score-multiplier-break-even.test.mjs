@@ -47,6 +47,17 @@ test("shows displayed matches around a half-up boundary separately from raw ties
   assert.equal(result.lastMatchingMultiplier, 5.01);
 });
 
+test("recognizes exact decimal ties even when raw score numbers round differently", () => {
+  const a = { items: tools(14, 300), totalContext: 200_000 };
+  const b = { items: tools(7, 1_000), totalContext: 200_000 };
+  const result = compareLoadScoreMultiplierBreakEven(a, b, [5]);
+
+  assert.equal(result.comparisons[0].aScore.rawScore, 12.25);
+  assert.equal(result.comparisons[0].bScore.rawScore, 12.250000000000002);
+  assert.equal(result.comparisons[0].relation, "equal");
+  assert.equal(result.comparisons[0].rawEqual, true);
+});
+
 test("orders many small tools against fewer large tools and reports matching endpoints", () => {
   const moreSmall = { items: tools(10, 100), totalContext: 10_000 };
   const fewerLarge = { items: tools(5, 300), totalContext: 10_000 };

@@ -26,6 +26,56 @@ export type LoadScoreMultiplierBreakEven = {
   lastMatchingMultiplier: number | null;
 };
 
+type Fraction = { num: bigint; den: bigint };
+
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function multiply(a: Fraction, b: Fraction): Fraction {
+  return { num: a.num * b.num, den: a.den * b.den };
+}
+
+function add(a: Fraction, b: Fraction): Fraction {
+  return {
+    num: a.num * b.den + b.num * a.den,
+    den: a.den * b.den,
+  };
+}
+
+function exactRawScore(
+  itemCount: number,
+  tokensUsed: number,
+  contextCapacity: number,
+  multiplier: number,
+): Fraction {
+  const count = decimalFraction(itemCount);
+  const tokens = decimalFraction(tokensUsed);
+  const capacity = decimalFraction(contextCapacity);
+  const factor = decimalFraction(multiplier);
+  const weightedTokens = multiply(
+    multiply(factor, decimalFraction(100)),
+    tokens,
+  );
+  const numerator = add(multiply(count, capacity), weightedTokens);
+  return {
+    num: numerator.num * capacity.den,
+    den: numerator.den * 2n * capacity.num,
+  };
+}
+
+function compareFractions(a: Fraction, b: Fraction): number {
+  const left = a.num * b.den;
+  const right = b.num * a.den;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
 /** Compare two complete loads at caller-selected multiplier settings. */
 export function compareLoadScoreMultiplierBreakEven(
   aInput: LoadScoreInput,
@@ -56,14 +106,28 @@ export function compareLoadScoreMultiplierBreakEven(
         rawEqual: null,
       };
     }
-    const rawEqual = aScore.rawScore === bScore.rawScore;
+    const order = compareFractions(
+      exactRawScore(
+        aScore.itemCount,
+        aScore.tokensUsed,
+        aScore.contextCapacity!,
+        multiplier,
+      ),
+      exactRawScore(
+        bScore.itemCount,
+        bScore.tokensUsed,
+        bScore.contextCapacity!,
+        multiplier,
+      ),
+    );
+    const rawEqual = order === 0;
     return {
       multiplier,
       aScore,
       bScore,
       relation: rawEqual
         ? ("equal" as const)
-        : aScore.rawScore < bScore.rawScore
+        : order < 0
           ? ("a-cheaper" as const)
           : ("b-cheaper" as const),
       sameDisplay: aScore.display === bScore.display,
