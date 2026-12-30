@@ -374,6 +374,75 @@ test("keeps an existing saved version when a page reports conflicting versions",
   assert.equal(stored.getText().includes('"scope":"saved"'), true);
 });
 
+test("keeps saved versions when a search result has no version or a different version", async () => {
+  for (const savedVersion of ["1.0.0", undefined]) {
+    const stored = memoryFile();
+    let index = await openLocalIndex(stored.file);
+    const saved = combineSearchResults({
+      found: [
+        {
+          source: "saved-site",
+          more: false,
+          results: [
+            listing("saved-site", "https://saved.example/tool", {
+              repo: "github.com/team/version-policy",
+              path: "skills/tool",
+              description: "Saved copy.",
+              ...(savedVersion === undefined
+                ? {}
+                : { sourceVersion: savedVersion }),
+            }),
+          ],
+        },
+      ],
+      skipped: [],
+    });
+    await ingestSearchBatch(index, "saved", saved, {
+      mayBeSaved: true,
+      private: false,
+    });
+
+    const search = combineSearchResults({
+      found: [
+        {
+          source: "search-site",
+          more: false,
+          results: [
+            listing("search-site", "https://search.example/tool", {
+              repo: "github.com/team/version-policy",
+              path: "skills/tool",
+              description: "Search copy.",
+              sourceVersion: savedVersion === undefined ? "2.0.0" : undefined,
+            }),
+          ],
+        },
+      ],
+      skipped: [],
+    });
+    const result = await ingestSearchBatch(index, "search", search, {
+      mayBeSaved: true,
+      private: false,
+    });
+
+    const id = `skill:${JSON.stringify(["repo", "github.com/team/version-policy", "skills/tool"])}`;
+    assert.equal(result.entries[0].version, savedVersion);
+    assert.equal(index.get(id)?.version, savedVersion);
+    assert.equal(
+      JSON.parse(stored.getText()).records.find(
+        (item) => item.scope === "saved",
+      )?.entry.description,
+      "Saved copy.",
+    );
+    index = await openLocalIndex(stored.file);
+    assert.equal(index.get(id)?.version, savedVersion);
+    const savedRecord = JSON.parse(stored.getText()).records.find(
+      (item) => item.scope === "saved",
+    );
+    assert.equal(savedRecord?.entry.version, savedVersion);
+    assert.equal(savedRecord?.entry.description, "Saved copy.");
+  }
+});
+
 test("requires explicit boolean permissions and leaves index untouched on refusal or invalid input", async () => {
   const stored = memoryFile();
   const index = await openLocalIndex(stored.file);
@@ -554,7 +623,7 @@ test("rejects more than 20 distinct sources, tags, or categories", () => {
   }
 });
 
-test("bounds long tags and categories to the index label limit", () => {
+test("rejects tags, categories, and sources longer than the index label limit", () => {
   const longTag = `${"t".repeat(120)}tail`;
   const longCategory = `${"c".repeat(120)}tail`;
   const combined = combineSearchResults({
@@ -573,10 +642,31 @@ test("bounds long tags and categories to the index label limit", () => {
     skipped: [],
   });
 
-  const [entry] = entriesFromSearchResults(combined, {
-    mayBeSaved: true,
-    private: false,
+  assert.throws(
+    () =>
+      entriesFromSearchResults(combined, {
+        mayBeSaved: true,
+        private: false,
+      }),
+    TypeError,
+  );
+
+  const longSource = combineSearchResults({
+    found: [
+      {
+        source: "s".repeat(121),
+        more: false,
+        results: [listing("s".repeat(121), "https://alpha.example/source")],
+      },
+    ],
+    skipped: [],
   });
-  assert.deepEqual(entry.sourceTags, ["t".repeat(120)]);
-  assert.deepEqual(entry.sourceCategories, ["c".repeat(120)]);
+  assert.throws(
+    () =>
+      entriesFromSearchResults(longSource, {
+        mayBeSaved: true,
+        private: false,
+      }),
+    TypeError,
+  );
 });

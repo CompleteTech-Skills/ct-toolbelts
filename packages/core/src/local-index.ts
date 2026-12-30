@@ -12,6 +12,7 @@ export interface LocalIndex {
   /** Replace the complete contents of a successfully read source scope. */
   refresh(scope: string, entries: readonly IndexEntry[]): Promise<void>;
   get(id: string): IndexEntry | undefined;
+  getOutsideScope(scope: string, id: string): IndexEntry | undefined;
   all(): IndexEntry[];
   shareable(): IndexEntry[];
 }
@@ -218,6 +219,13 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     get: (id) => {
       const entries = [...scopes.values()]
         .map((values) => values.get(id))
+        .filter((entry): entry is IndexEntry => entry !== undefined);
+      return entries.length === 0 ? undefined : mergeEntries(entries);
+    },
+    getOutsideScope: (scope, id) => {
+      const entries = [...scopes]
+        .filter(([name]) => name !== scope)
+        .map(([, values]) => values.get(id))
         .filter((entry): entry is IndexEntry => entry !== undefined);
       return entries.length === 0 ? undefined : mergeEntries(entries);
     },

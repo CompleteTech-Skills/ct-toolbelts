@@ -60,7 +60,13 @@ function collectUnique(values: readonly (string | undefined)[]): string[] {
   const unique = new Set<string>();
   for (const value of values) {
     const clean = nonEmpty(value);
-    if (clean !== undefined) unique.add(clean.slice(0, MAX_LABEL_LENGTH));
+    if (clean === undefined) continue;
+    if (clean.length > MAX_LABEL_LENGTH) {
+      throw new TypeError(
+        `labels may contain at most ${MAX_LABEL_LENGTH} characters`,
+      );
+    }
+    unique.add(clean);
   }
   if (unique.size > MAX_LIST) {
     throw new TypeError(`lists may contain at most ${MAX_LIST} labels`);
@@ -83,15 +89,6 @@ function groupedResults(
     }
   }
   return [...grouped.values()];
-}
-
-function hasConflictingVersions(merged: MergedListing<SourceListing>): boolean {
-  const versions = new Set(
-    merged.listings
-      .map((item) => nonEmpty(item.sourceVersion))
-      .filter((version): version is string => version !== undefined),
-  );
-  return versions.size > 1;
 }
 
 function listingIdentity(merged: MergedListing<SourceListing>): string {
@@ -236,17 +233,12 @@ export async function ingestSearchBatch(
 ): Promise<IngestSearchBatchResult> {
   const entries = entriesFromSearchResults(combined, permissions);
   const checked = checkPermissions(permissions);
-  const conflictingIds = new Set(
-    groupedResults(combined)
-      .filter(hasConflictingVersions)
-      .map(
-        (merged) => entryFromListing(mergedSkillToListing(merged), checked).id,
-      ),
-  );
   for (const entry of entries) {
-    if (!conflictingIds.has(entry.id)) continue;
-    const existing = index.get(entry.id);
-    if (existing?.version !== undefined) entry.version = existing.version;
+    if (!checked.mayBeSaved) continue;
+    const existing = index.getOutsideScope(scope, entry.id);
+    if (!existing?.mayBeSaved) continue;
+    if (existing.version === undefined) delete entry.version;
+    else entry.version = existing.version;
   }
   await index.add(scope, entries);
   return {
