@@ -330,3 +330,68 @@ test("orders original listing fields by code unit within and across groups", () 
     assert.deepEqual(result, mergeListings([...input].reverse()));
   }
 });
+
+test("orders preserved dates within groups and assigns duplicate IDs consistently", () => {
+  for (const common of [{ repo: "github.com/a/b", path: "folder" }, {}]) {
+    const input = [
+      listing("site", {
+        ...common,
+        extra: { updated: new Date("2021-01-01") },
+      }),
+      listing("site", {
+        ...common,
+        extra: { updated: new Date("2020-01-01") },
+      }),
+    ];
+    const forward = mergeListings(input);
+    assert.deepEqual(forward, mergeListings([...input].reverse()));
+    assert.equal(forward.length, common.repo ? 1 : 2);
+    if (!common.repo) assert.notEqual(forward[0].id, forward[1].id);
+  }
+});
+
+test("rejects unsupported preserved values even in a single listing", () => {
+  const cyclic = {};
+  cyclic.self = cyclic;
+  const sparse = Array(1);
+  const getter = Object.defineProperty({}, "value", {
+    enumerable: true,
+    get() {
+      throw Error("getter called");
+    },
+  });
+  for (const extra of [
+    new Map(),
+    new Set(),
+    /x/,
+    () => {},
+    Symbol("x"),
+    cyclic,
+    sparse,
+    getter,
+    { [Symbol("key")]: 1 },
+  ]) {
+    assert.throws(() => mergeListings([listing("site", { extra })]), TypeError);
+  }
+});
+
+test("distinguishes supported special data values", () => {
+  for (const common of [{ repo: "github.com/a/b", path: "folder" }, {}]) {
+    for (const [a, b] of [
+      [new Date(NaN), new Date(0)],
+      [Object.create(null), {}],
+      [NaN, "NaN"],
+      [undefined, null],
+      [1n, "1"],
+    ]) {
+      const input = [
+        listing("site", { ...common, extra: a }),
+        listing("site", { ...common, extra: b }),
+      ];
+      assert.deepEqual(
+        mergeListings(input),
+        mergeListings([...input].reverse()),
+      );
+    }
+  }
+});

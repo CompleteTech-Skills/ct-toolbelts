@@ -55,21 +55,48 @@ function compareFields(
 // Sort preserved data by its contents, rather than property insertion order.
 function dataKey(value: unknown, ancestors = new Set<object>()): string {
   if (value === null) return "null";
+  if (typeof value === "function" || typeof value === "symbol")
+    throw new TypeError("Unsupported preserved listing data");
   if (typeof value !== "object")
     return JSON.stringify([
       typeof value,
       Object.is(value, -0) ? "-0" : String(value),
     ]);
-  if (ancestors.has(value)) return "circular";
+  if (ancestors.has(value)) throw new TypeError("Circular listing data");
+  const prototype = Object.getPrototypeOf(value) as unknown;
+  const names = Reflect.ownKeys(value);
+  if (names.some((name) => typeof name !== "string"))
+    throw new TypeError("Unsupported preserved listing data");
+  if (prototype === Date.prototype) {
+    if (names.length !== 0) throw new TypeError("Unsupported Date properties");
+    return JSON.stringify(["date", String(Date.prototype.getTime.call(value))]);
+  }
+  const array = Array.isArray(value);
+  if (
+    (array && prototype !== Array.prototype) ||
+    (!array && prototype !== Object.prototype && prototype !== null)
+  )
+    throw new TypeError("Unsupported preserved listing data");
+  const keys = names as string[];
+  if (array && (keys.length !== value.length + 1 || !keys.includes("length")))
+    throw new TypeError("Unsupported array properties or holes");
+  const properties = keys.filter((name) => !(array && name === "length"));
+  if (array && properties.some((name, index) => name !== String(index)))
+    throw new TypeError("Unsupported array properties or holes");
+  for (const name of properties) {
+    const descriptor = Object.getOwnPropertyDescriptor(value, name)!;
+    if (!descriptor.enumerable || !("value" in descriptor))
+      throw new TypeError("Unsupported preserved listing property");
+  }
   ancestors.add(value);
-  const result = Array.isArray(value)
+  const result = array
     ? JSON.stringify([
         "array",
         value.map((item: unknown) => dataKey(item, ancestors)),
       ])
     : JSON.stringify([
-        "object",
-        Object.keys(value)
+        prototype === null ? "null-prototype object" : "object",
+        properties
           .sort(compare)
           .map((name) => [
             name,
@@ -94,10 +121,18 @@ function stableId(value: string): string {
     .padStart(8, "0")}`;
 }
 
-/** Merge duplicate listings while preserving deterministic, order-free output. */
+/**
+ * Merge duplicate listings with deterministic, order-free output.
+ * Preserved data supports primitives except symbols, dense arrays, Dates, and
+ * plain or null-prototype objects, recursively. Properties must be enumerable
+ * string-keyed data properties. Cycles, accessors and other objects are rejected;
+ * property descriptors and shared references are not part of the ordering.
+ */
 export function mergeListings<L extends MergeableListing>(
   listings: readonly L[],
 ): MergedListing<L>[] {
+  // Validate even single listings, which may never reach a sort comparator.
+  for (const listing of listings) dataKey(listing);
   const parent = listings.map((_, index) => index);
   const find = (index: number): number => {
     let root = index;
