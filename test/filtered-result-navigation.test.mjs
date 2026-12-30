@@ -395,6 +395,60 @@ test("does not throw for punctuation-only searches", async () => {
   assert.equal(state.session, null);
   assert.equal(state.text, "");
   assert.match(state.view.announcement ?? "", /browse by category/i);
+
+  const filtered = startFilteredNavigation(index, {
+    text: "!!!",
+    filters: { category: "security" },
+  });
+  assert.equal(filtered.text, "");
+  assert.deepEqual(filtered.filters, { category: "security" });
+  assert.equal(filtered.result?.total, 0);
+
+  const submitted = handleFilteredNavigation(index, {
+    action: ["filter-index"],
+    text: ["!!!"],
+    kind: ["tool"],
+  });
+  assert.equal(submitted.ok, true);
+  assert.equal(submitted.state.text, "");
+  assert.deepEqual(submitted.state.filters, { kind: "tool" });
+  assert.equal(submitted.state.result?.total, 0);
+  assert.deepEqual(accessibilityProblems(submitted.view), []);
+});
+
+test("category counts include the active search text", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("saved", [
+    makeEntry({
+      id: "belt:pdf-kit",
+      name: "PDF Toolkit",
+      kind: marked("belt"),
+      sourceTags: ["pdf"],
+    }),
+    makeEntry({
+      id: "tool:security-scan",
+      name: "Security Scanner",
+      kind: marked("tool"),
+      category: marked("security"),
+    }),
+  ]);
+
+  const state = startFilteredNavigation(index, { text: "pdf" });
+  const html = renderNodes(state.view.body);
+  assert.match(html, /documents-and-files \(1\)/);
+  assert.doesNotMatch(html, /security \(1\)/);
+
+  const categoryForm = findFormByButtonId(
+    state.view,
+    "browse-category-documents-and-files",
+  );
+  assert.ok(categoryForm);
+  const browsed = handleFilteredNavigation(index, formValuesOf(categoryForm), {
+    previous: state,
+  });
+  assert.equal(browsed.ok, true);
+  assert.equal(browsed.state.result?.total, 1);
+  assert.equal(browsed.state.result?.hits[0].id, "belt:pdf-kit");
 });
 
 test("clamps a stale page offset after the index shrinks", async () => {

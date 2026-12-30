@@ -145,8 +145,18 @@ function snapshotEntries(index: Pick<LocalIndex, "all">): IndexEntry[] {
   return index.all().map((entry) => inferFields(structuredClone(entry)));
 }
 
-function matchesFilters(entry: IndexEntry, filters: IndexFilters): boolean {
-  return searchIndex([entry], { filters, limit: 1 }).total > 0;
+function matchesFilters(
+  entry: IndexEntry,
+  text: string,
+  filters: IndexFilters,
+): boolean {
+  return (
+    searchIndex([entry], {
+      ...(text === "" ? {} : { text }),
+      filters,
+      limit: 1,
+    }).total > 0
+  );
 }
 
 function suggestFilterRemoval(
@@ -247,7 +257,7 @@ function buildCategoryBrowse(
 ): ViewNode {
   const counts = CATEGORIES.flatMap((category: Category) => {
     const count = entries.filter((entry) =>
-      matchesFilters(entry, { ...filters, category }),
+      matchesFilters(entry, text, { ...filters, category }),
     ).length;
     return count > 0 ? [{ category, count }] : [];
   });
@@ -650,6 +660,7 @@ function buildState(
   const allEntries = snapshotEntries(index);
   const queryText = text.trim();
   const hasSearchableText = /[\p{L}\p{M}\p{N}]/u.test(queryText);
+  const effectiveText = hasSearchableText ? queryText : "";
   const hasQuery = hasSearchableText || hasAnyFilter(filters);
 
   if (!hasQuery) {
@@ -667,7 +678,7 @@ function buildState(
   }
 
   const query: IndexQuery = {
-    ...(queryText === "" ? {} : { text: queryText }),
+    ...(effectiveText === "" ? {} : { text: effectiveText }),
     ...(hasAnyFilter(filters) ? { filters: cloneFilters(filters) } : {}),
     limit,
     offset,
@@ -683,7 +694,7 @@ function buildState(
   }
   const view = renderViewForState(
     allEntries,
-    queryText,
+    effectiveText,
     cloneFilters(filters),
     limit,
     offset,
@@ -691,7 +702,7 @@ function buildState(
     result,
   );
   return {
-    text: queryText,
+    text: effectiveText,
     filters: cloneFilters(filters),
     limit,
     offset,
