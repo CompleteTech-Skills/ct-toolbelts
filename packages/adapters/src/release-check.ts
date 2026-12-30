@@ -241,11 +241,17 @@ export function checkRelease(input: ReleaseInput): string[] {
       skipImports = true;
     }
 
-    if (!skipImports && JS_EXT.test(baseName)) {
+    if (!skipImports) {
       const source = decoder.decode(file.bytes);
-      for (const pkg of runtimeImports(source)) {
-        if (!declaredDependencies.has(pkg)) {
-          problems.push(`file "${filePath}" imports an undeclared dependency`);
+      const extensionless = !baseName.includes(".");
+      const hasNodeShebang = source.startsWith("#!");
+      if (JS_EXT.test(baseName) || extensionless || hasNodeShebang) {
+        for (const pkg of runtimeImports(source)) {
+          if (!declaredDependencies.has(pkg)) {
+            problems.push(
+              `file "${filePath}" imports an undeclared dependency`,
+            );
+          }
         }
       }
     }

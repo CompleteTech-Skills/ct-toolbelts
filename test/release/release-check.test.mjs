@@ -153,6 +153,28 @@ test("manifest name, private, and bin rules are enforced", () => {
   assert.deepEqual(stringBin, []);
 });
 
+test("extensionless Node bin scripts are checked for runtime dependencies", () => {
+  const problems = checkRelease(
+    cleanInput({
+      manifest: {
+        ...cleanInput().manifest,
+        dependencies: {},
+        bin: "bin/ct-toolbelts",
+      },
+      files: [
+        {
+          path: "bin/ct-toolbelts",
+          bytes: bytes('#!/usr/bin/env node\nimport yaml from "yaml";\n'),
+        },
+      ],
+    }),
+  );
+
+  assert.deepEqual(problems, [
+    'file "bin/ct-toolbelts" imports an undeclared dependency',
+  ]);
+});
+
 test("undeclared dependency messages do not include source text", () => {
   const secretToken = "TOP_SECRET_FILE_CONTENT_12345";
   const lowercaseToken = "sk0live9x2k4d8f7h1j3k5l";
