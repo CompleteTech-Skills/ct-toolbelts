@@ -84,14 +84,23 @@ test("keeps first-seen order and lists an undefined called tool at zero tokens",
     ],
   });
   assert.deepEqual(usage.items, [
-    { kind: "skill", name: "first", tokens: 0, loaded: false, resident: true },
+    {
+      kind: "skill",
+      name: "first",
+      tokens: 0,
+      loaded: false,
+      resident: false,
+      inContext: true,
+    },
     {
       kind: "tool",
       serverId: "server",
       name: "unknown",
       tokens: 0,
       loaded: false,
-      resident: true,
+      resident: false,
+      inContext: false,
+      definitionInContext: false,
     },
   ]);
 });
@@ -111,7 +120,8 @@ test("unloading preserves tokens and reloading changes only loaded state", () =>
       name: "skill",
       tokens: estimateItemSize(text),
       loaded: true,
-      resident: true,
+      resident: false,
+      inContext: true,
     },
   ]);
 });
@@ -199,8 +209,8 @@ test("rounds combined fragments once and replaces expanded context", () => {
         name: "expanded",
         event: "instructions-read",
         text: "abcdefgh",
+        textMode: "current",
       },
-      { kind: "skill", name: "expanded", event: "loaded", text: "abcd" },
       { kind: "skill", name: "revised", event: "loaded", text: "old text" },
       {
         kind: "skill",
@@ -220,7 +230,13 @@ test("rounds combined fragments once and replaces expanded context", () => {
 test("retained unloaded context contributes to score alongside new loads", () => {
   const usage = contextUsage({
     events: [
-      { kind: "skill", name: "old", event: "loaded", text: "abcd" },
+      {
+        kind: "skill",
+        name: "old",
+        event: "loaded",
+        text: "abcd",
+        resident: true,
+      },
       { kind: "skill", name: "old", event: "unloaded" },
     ],
   });
@@ -277,4 +293,124 @@ test("separates identically named tools by server and load state", () => {
       }),
     TypeError,
   );
+});
+
+test("additional overlapping fragments remain distinct and snapshots replace them", () => {
+  const events = [
+    { kind: "skill", name: "x", event: "loaded", text: "abcd" },
+    {
+      kind: "skill",
+      name: "x",
+      event: "instructions-read",
+      text: "bc",
+      textMode: "additional",
+    },
+    {
+      kind: "skill",
+      name: "x",
+      event: "instructions-read",
+      text: "abcdef",
+      textMode: "additional",
+    },
+    { kind: "skill", name: "x", event: "instructions-read", text: "bc" },
+  ];
+  assert.equal(contextUsage({ events: events.slice(0, 2) }).items[0].tokens, 2);
+  assert.equal(contextUsage({ events }).items[0].tokens, 3);
+  events.push({
+    kind: "skill",
+    name: "x",
+    event: "instructions-read",
+    text: "abcdefgh",
+    textMode: "current",
+  });
+  assert.equal(contextUsage({ events }).items[0].tokens, 2);
+});
+
+test("scores measured residents and new loads once, including reported items", () => {
+  const usage = contextUsage({
+    events: [
+      { kind: "skill", name: "new", event: "loaded", text: "x".repeat(400) },
+    ],
+  });
+  const score = calculateLoadScore({ items: usage.items, freeContext: 1000 });
+  assert.equal(score.contextCapacity, 1000);
+  assert.equal(score.tokensUsed, 100);
+  assert.equal(score.display, "25.5");
+  assert.equal(score.level, "warning");
+  const mixed = contextUsage({
+    events: [
+      {
+        kind: "skill",
+        name: "old",
+        event: "loaded",
+        text: "x".repeat(40),
+        resident: true,
+      },
+      { kind: "skill", name: "old", event: "unloaded" },
+      { kind: "skill", name: "new", event: "loaded", text: "x".repeat(80) },
+      { kind: "skill", name: "new", event: "unloaded" },
+    ],
+  });
+  const result = calculateLoadScore({ items: mixed.items, freeContext: 90 });
+  assert.equal(result.contextCapacity, 100);
+  assert.equal(result.itemCount, 2);
+  assert.equal(result.tokensUsed, 30);
+  assert.equal(result.display, "76");
+  const reported = contextUsage({
+    reported: [
+      {
+        kind: "skill",
+        name: "new",
+        tokens: 100,
+        loaded: true,
+        resident: false,
+      },
+    ],
+    events: [],
+  });
+  assert.equal(
+    calculateLoadScore({ items: reported.items, freeContext: 1000 }).display,
+    "25.5",
+  );
+});
+
+test("counts ordinary tools but waits for code-mode and unknown definitions", () => {
+  const events = [
+    {
+      kind: "tool",
+      serverId: "s",
+      name: "code",
+      event: "loaded",
+      codeMode: true,
+    },
+    { kind: "tool", serverId: "s", name: "code", event: "loaded" },
+    { kind: "tool", serverId: "s", name: "unknown", event: "called" },
+  ];
+  const absent = contextUsage({ events });
+  assert.deepEqual(
+    absent.items.map((item) => item.definitionInContext),
+    [false, false],
+  );
+  assert.equal(
+    calculateLoadScore({ items: absent.items, totalContext: 100 }).display,
+    "0",
+  );
+  events.push({
+    kind: "tool",
+    serverId: "s",
+    name: "ordinary",
+    event: "loaded",
+  });
+  events.push({
+    kind: "tool",
+    serverId: "s",
+    name: "code",
+    event: "definition-shown",
+    text: "abcd",
+  });
+  const shown = contextUsage({ events });
+  const score = calculateLoadScore({ items: shown.items, totalContext: 100 });
+  assert.equal(score.itemCount, 2);
+  assert.equal(score.tokensUsed, 1);
+  assert.equal(score.display, "3.5");
 });

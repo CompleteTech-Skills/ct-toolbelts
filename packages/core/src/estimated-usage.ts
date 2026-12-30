@@ -7,9 +7,12 @@ export type SeenEvent = (
   event:
     "loaded" | "instructions-read" | "definition-shown" | "called" | "unloaded";
   text?: string;
-  /** "current" replaces prior context; otherwise distinct fragments accumulate.
-   * A fragment containing earlier fragments also replaces those fragments. */
+  /** "current" replaces prior context; otherwise distinct fragments accumulate. */
   textMode?: "current" | "additional";
+  /** Whether this item was already in context when free space was measured. */
+  resident?: boolean;
+  /** Code-mode tools have no definition in context until shown. */
+  codeMode?: boolean;
 };
 
 export type UsageItem = (
@@ -18,7 +21,10 @@ export type UsageItem = (
   name: string;
   tokens: number;
   loaded: boolean;
-  resident: true;
+  resident: boolean;
+  /** Observed context can remain after an item is unloaded. */
+  inContext?: boolean;
+  definitionInContext?: boolean;
 };
 
 export type Usage = {
@@ -38,6 +44,7 @@ const eventNames = new Set([
 type EstimatedItem = {
   item: UsageItem;
   texts: string[];
+  codeMode: boolean;
 };
 
 /** Report agent usage when available; otherwise estimate it from observed events. */
@@ -92,25 +99,44 @@ export function contextUsage(input: {
           name: event.name,
           tokens: 0,
           loaded: false,
-          resident: true,
+          resident: event.resident ?? false,
+          inContext: false,
+          ...(event.kind === "tool" ? { definitionInContext: false } : {}),
         },
         texts: [],
+        codeMode: event.codeMode ?? false,
       };
       byServer.set(event.name, estimate);
       items.push(estimate);
     }
 
-    if (event.event === "loaded") estimate.item.loaded = true;
+    if (event.codeMode !== undefined) estimate.codeMode = event.codeMode;
+    if (event.resident !== undefined) estimate.item.resident = event.resident;
+    if (event.event === "loaded") {
+      estimate.item.loaded = true;
+      estimate.item.inContext = true;
+    }
+    if (event.kind === "tool") {
+      if (
+        event.event === "definition-shown" ||
+        (event.event === "loaded" &&
+          (!estimate.codeMode || event.text !== undefined))
+      ) {
+        estimate.item.definitionInContext = true;
+      }
+    }
+    if (
+      event.event === "instructions-read" ||
+      event.event === "definition-shown"
+    )
+      estimate.item.inContext = true;
     if (event.event === "unloaded") estimate.item.loaded = false;
 
     if (event.text !== undefined) {
       const text = event.text;
       if (event.textMode === "current") {
         estimate.texts = [text];
-      } else if (!estimate.texts.some((previous) => previous.includes(text))) {
-        estimate.texts = estimate.texts.filter(
-          (previous) => !text.includes(previous),
-        );
+      } else if (!estimate.texts.includes(text)) {
         estimate.texts.push(text);
       }
       estimate.item.tokens = estimateItemSize(estimate.texts.join(""));
