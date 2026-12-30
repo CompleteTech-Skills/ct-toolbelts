@@ -51,7 +51,8 @@ export async function readContext(
     return { totalWindow: null, freeSpace: null };
   }
   const report = await adapter.contextSize.use();
-  for (const [key, value] of Object.entries(report)) {
+  for (const key of ["totalWindow", "freeSpace"] as const) {
+    const value = report[key];
     if (value !== null && (!Number.isFinite(value) || value < 0)) {
       throw new RangeError(
         `${key} must be a finite non-negative number or null`,
@@ -65,7 +66,12 @@ export async function pinBelt(
   adapter: AgentAdapter,
   pin: Pin,
 ): Promise<PinDelivery | UnavailablePin> {
-  if (pin.agent !== adapter.agent) {
+  const original: Pin = {
+    belt: pin.belt,
+    agent: pin.agent,
+    project: pin.project,
+  };
+  if (original.agent !== adapter.agent) {
     return { by: "unavailable", reason: "agent-mismatch" };
   }
   if (!adapter.pinning.supported) {
@@ -73,7 +79,15 @@ export async function pinBelt(
   }
   // Selection must not write. No folder is established as exclusive by this
   // contract yet, so every folder destination is rejected before delivery.
-  const delivery: unknown = await adapter.pinning.use.select(pin);
+  const selectionPin = { ...original };
+  const delivery: unknown = await adapter.pinning.use.select(selectionPin);
+  if (
+    selectionPin.agent !== original.agent ||
+    selectionPin.belt !== original.belt ||
+    selectionPin.project !== original.project
+  ) {
+    return { by: "unavailable", reason: "pin-changed" };
+  }
   if (
     typeof delivery !== "object" ||
     delivery === null ||
@@ -83,6 +97,6 @@ export async function pinBelt(
     return { by: "unavailable", reason: "unverified-destination" };
   }
   const destination: PinDelivery = { by: "server" };
-  await adapter.pinning.use.deliver(pin, destination);
+  await adapter.pinning.use.deliver({ ...original }, destination);
   return destination;
 }

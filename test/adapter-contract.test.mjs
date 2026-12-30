@@ -324,3 +324,98 @@ test("kit requires an isolated inspection hook before pin delivery", async () =>
   assert.ok(problems.some((p) => p.includes("inspection hook")));
   assert.equal(delivered, false);
 });
+
+test("context accepts extra metadata", async () => {
+  const report = { totalWindow: 100, freeSpace: 40, source: "agent" };
+  const { adapter } = makeAdapter({
+    rounds: unsupported,
+    contextSize: { supported: true, use: async () => report },
+  });
+  assert.deepEqual(await readContext(adapter), report);
+  assert.deepEqual(
+    await checkAdapter(adapter, { inspectServerPins: async () => [] }).then(
+      (problems) => problems.filter((p) => p.includes("context")),
+    ),
+    [],
+  );
+});
+
+test("pin selection cannot change the pin delivered or its caller's pin", async () => {
+  for (const [field, value] of [
+    ["agent", "codex"],
+    ["belt", "other"],
+    ["project", "/other"],
+  ]) {
+    let delivered = false;
+    const pin = {
+      belt: "synthetic",
+      agent: "claude-code",
+      project: "/project",
+    };
+    const { adapter } = makeAdapter({
+      pinning: {
+        supported: true,
+        use: {
+          select: async (received) => {
+            received[field] = value;
+            return { by: "server" };
+          },
+          deliver: async () => {
+            delivered = true;
+          },
+        },
+      },
+    });
+    assert.equal((await pinBelt(adapter, pin)).by, "unavailable");
+    assert.equal(delivered, false);
+    assert.deepEqual(pin, {
+      belt: "synthetic",
+      agent: "claude-code",
+      project: "/project",
+    });
+  }
+});
+
+test("caller changes while selecting cannot change the delivered snapshot", async () => {
+  let release;
+  let received;
+  const waiting = new Promise((resolve) => {
+    release = resolve;
+  });
+  const { adapter } = makeAdapter({
+    pinning: {
+      supported: true,
+      use: {
+        select: async () => {
+          await waiting;
+          return { by: "server" };
+        },
+        deliver: async (pin) => {
+          received = { ...pin };
+        },
+      },
+    },
+  });
+  const pin = { belt: "synthetic", agent: "claude-code", project: "/project" };
+  const result = pinBelt(adapter, pin);
+  pin.agent = "codex";
+  pin.belt = "other";
+  pin.project = "/other";
+  release();
+  assert.equal((await result).by, "server");
+  assert.deepEqual(received, {
+    belt: "synthetic",
+    agent: "claude-code",
+    project: "/project",
+  });
+});
+
+test("kit catches a selector that changes the synthetic pin", async () => {
+  const { adapter, inspectServerPins } = makeAdapter({ rounds: unsupported });
+  adapter.pinning.use.select = async (pin) => {
+    pin.agent = "codex";
+    return { by: "server" };
+  };
+  const problems = await checkAdapter(adapter, { inspectServerPins });
+  assert.ok(problems.some((p) => p.includes("pinning")));
+});

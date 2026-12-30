@@ -147,6 +147,7 @@ export async function checkAdapter(
       agent: adapter.agent,
       project: "/adapter-test-project",
     };
+    const expected = { ...pin };
     const methods = pinning.use;
     if (
       !methods ||
@@ -173,21 +174,28 @@ export async function checkAdapter(
             use: {
               select: async (received) => {
                 if (
-                  received.belt !== pin.belt ||
-                  received.agent !== pin.agent ||
-                  received.project !== pin.project
+                  received.belt !== expected.belt ||
+                  received.agent !== expected.agent ||
+                  received.project !== expected.project
                 ) {
                   problems.push("pinning selection received an invalid pin");
                 }
                 selected = await methods.select(received);
+                if (
+                  received.belt !== expected.belt ||
+                  received.agent !== expected.agent ||
+                  received.project !== expected.project
+                ) {
+                  problems.push("pinning selection changed the pin");
+                }
                 return selected as Awaited<ReturnType<typeof methods.select>>;
               },
               deliver: async (received, destination) => {
                 delivered++;
                 if (
-                  received.belt !== pin.belt ||
-                  received.agent !== pin.agent ||
-                  received.project !== pin.project ||
+                  received.belt !== expected.belt ||
+                  received.agent !== expected.agent ||
+                  received.project !== expected.project ||
                   destination.by !== "server"
                 ) {
                   problems.push("pinning delivery received invalid arguments");
@@ -202,9 +210,9 @@ export async function checkAdapter(
           const stored = await options.inspectServerPins();
           if (
             stored.length !== 1 ||
-            stored[0]?.belt !== pin.belt ||
-            stored[0]?.agent !== pin.agent ||
-            stored[0]?.project !== pin.project
+            stored[0]?.belt !== expected.belt ||
+            stored[0]?.agent !== expected.agent ||
+            stored[0]?.project !== expected.project
           ) {
             problems.push(
               "pinning did not store the synthetic pin on the server",
