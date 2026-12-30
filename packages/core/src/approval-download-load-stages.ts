@@ -1,9 +1,9 @@
 /** Read-only comparison of caller-supplied download and load approval facts. */
 
 import {
+  approvalEvidenceMatches,
   decideApproval,
   type ApprovalDecision,
-  type ApprovalEvidence,
   type ApprovalFacts,
 } from "./approval-decisions.ts";
 
@@ -57,7 +57,10 @@ function directDecision(item: ApprovalStageItem): ApprovalDecision {
   return decideApproval(item.facts);
 }
 
-function coverage(evidence: ApprovalEvidence | undefined): DownloadCoverage {
+function coverage(facts: ApprovalFacts): DownloadCoverage {
+  const evidence = facts.evidence;
+  if (facts.operation !== "download" || !approvalEvidenceMatches(facts))
+    return "not-covered";
   if (evidence?.operations.includes("download")) return "explicit-operation";
   if (
     evidence?.setting === "never-ask" &&
@@ -107,7 +110,6 @@ export function compareApprovalDownloadLoadStages(
       const item = download ?? load!;
       const downloadRule = download ? directDecision(download) : null;
       const loadRule = load ? directDecision(load) : null;
-      const evidence = download?.facts.evidence;
       rows.push(
         Object.freeze({
           kind: item.kind,
@@ -115,7 +117,7 @@ export function compareApprovalDownloadLoadStages(
           version: item.version,
           download: downloadRule,
           load: loadRule,
-          downloadCoverage: download ? coverage(evidence) : null,
+          downloadCoverage: download ? coverage(download.facts) : null,
           requiresHumanReviewAtLoad: loadRule?.requiresHumanApproval ?? false,
           downloadDecisionMatchesRule:
             download && downloadRule

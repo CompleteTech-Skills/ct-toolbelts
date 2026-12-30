@@ -154,6 +154,33 @@ test("never ask distinguishes documented download inclusion from explicit covera
   assert.equal(row.load.outcome, "allowed");
 });
 
+test("download coverage requires evidence that matches the direct approval rule", () => {
+  const cases = [
+    ["invalid evidence", { valid: false }],
+    ["different item", { itemId: "skill:other" }],
+    ["different scope id", { scopeId: "skill:other" }],
+    [
+      "never ask evidence with one-time facts",
+      {
+        setting: "never-ask",
+        operations: ["load"],
+      },
+    ],
+  ];
+
+  for (const [name, evidenceOverrides] of cases) {
+    const download = stage("skill", itemId, v1, "download", {
+      evidenceOverrides,
+    });
+    const [row] = compareApprovalDownloadLoadStages({
+      download: [download],
+      load: [],
+    });
+    assert.equal(row.download.outcome, "approval-required", name);
+    assert.equal(row.downloadCoverage, "not-covered", name);
+  }
+});
+
 test("changed pins stay unmatched and each stage follows the direct update and sibling rules", () => {
   const download = stage("skill", itemId, v1, "download", {
     evidenceOverrides: { operations: ["download", "load"] },
