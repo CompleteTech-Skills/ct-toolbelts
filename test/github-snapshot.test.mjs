@@ -40,6 +40,7 @@ function fixture({
   bytes = Buffer.from("skill\n"),
   truncated = false,
   nested = false,
+  emptyDirectories = 0,
 } = {}) {
   const trees = new Map();
   const object = (type, body) =>
@@ -59,13 +60,26 @@ function fixture({
     Buffer.from(nestedBlob, "hex"),
   ]);
   const nestedTree = object("tree", nestedBody);
-  const folderBody = nested
-    ? Buffer.concat([
-        leaf,
-        Buffer.from("40000 references\0"),
-        Buffer.from(nestedTree, "hex"),
-      ])
-    : leaf;
+  const emptyTree = object("tree", Buffer.alloc(0));
+  const directoryEntries = Array.from(
+    { length: emptyDirectories },
+    (_, index) => ({
+      path: `empty-${String(index).padStart(5, "0")}`,
+      mode: "040000",
+      type: "tree",
+      sha: emptyTree,
+    }),
+  );
+  const folderBody = Buffer.concat([
+    leaf,
+    ...(nested
+      ? [Buffer.from("40000 references\0"), Buffer.from(nestedTree, "hex")]
+      : []),
+    ...directoryEntries.flatMap((entry) => [
+      Buffer.from(`40000 ${entry.path}\0`),
+      Buffer.from(entry.sha, "hex"),
+    ]),
+  ]);
   const folder = object("tree", folderBody);
   trees.set(folder, [
     {
@@ -75,6 +89,7 @@ function fixture({
       sha: blob,
       size: bytes.length,
     },
+    ...directoryEntries,
   ]);
   if (nested) {
     trees.get(folder).push({
@@ -226,6 +241,34 @@ test("walks a selected top level folder and encodes every path part", async () =
     identity(data.commit),
   );
   assert.ok(data.addresses.some((address) => address.includes("/git/trees/")));
+});
+
+test("rebuilds a large flat directory listing without rescanning it", async () => {
+  const data = fixture({ emptyDirectories: 5_000 });
+  let fullListingFilters = 0;
+  const fetch = async (url, init) => {
+    const response = await data.fetch(url, init);
+    if (!url.includes("?recursive=1")) return response;
+    return {
+      ...response,
+      json: async () => {
+        const listing = await response.json();
+        listing.tree = new Proxy(listing.tree, {
+          get(target, property, receiver) {
+            if (property === "filter") fullListingFilters++;
+            return Reflect.get(target, property, receiver);
+          },
+        });
+        return listing;
+      },
+    };
+  };
+  const snapshot = await createGitHubSnapshotReader({
+    fetch,
+    timeoutMs: 10_000,
+  })(identity(data.commit));
+  assert.equal(snapshot.entries.length, 1);
+  assert.equal(fullListingFilters, 0);
 });
 
 test("caches the repository root and reuses it offline", async (t) => {

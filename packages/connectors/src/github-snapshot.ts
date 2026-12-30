@@ -364,9 +364,15 @@ export function createGitHubSnapshotReader(options: {
         selected = child.sha;
       }
       const listing = await getTree(selected, true);
-      const rootBody = treeBytes(
-        listing.tree.filter((entry) => !entry.path.includes("/")),
-      );
+      const childrenByParent = new Map<string, TreeEntry[]>();
+      for (const entry of listing.tree) {
+        const slash = entry.path.lastIndexOf("/");
+        const parent = slash < 0 ? "" : entry.path.slice(0, slash);
+        const children = childrenByParent.get(parent) ?? [];
+        children.push({ ...entry, path: entry.path.slice(slash + 1) });
+        childrenByParent.set(parent, children);
+      }
+      const rootBody = treeBytes(childrenByParent.get("") ?? []);
       if (objectId("tree", rootBody) !== selected)
         fail("bad-response", "GitHub folder tree does not match requested id");
       trees[selected] = b64(rootBody);
@@ -396,18 +402,7 @@ export function createGitHubSnapshotReader(options: {
       if (files.length > maxFiles || totalBytes > maxBytes)
         fail("too-large", "GitHub folder exceeds configured limits");
       for (const entry of directories) {
-        const body = treeBytes(
-          listing.tree
-            .filter(
-              (item) =>
-                item.path.startsWith(`${entry.path}/`) &&
-                !item.path.slice(entry.path.length + 1).includes("/"),
-            )
-            .map((item) => ({
-              ...item,
-              path: item.path.slice(entry.path.length + 1),
-            })),
-        );
+        const body = treeBytes(childrenByParent.get(entry.path) ?? []);
         if (objectId("tree", body) !== entry.sha)
           fail("bad-response", "GitHub tree does not match requested id");
         trees[entry.sha] = b64(body);
