@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -52,10 +52,7 @@ function memoryIndexFile() {
 }
 
 async function withPersistedIndexFile(run) {
-  const rawFolder = await mkdtemp(
-    path.join(os.tmpdir(), "index-version-retirement-"),
-  );
-  const folder = await realpath(rawFolder);
+  const folder = await mkdtemp(path.join(os.tmpdir(), "idx-"));
   const filename = path.join(folder, "index.json");
   try {
     await run(nodeIndexFile(filename));
