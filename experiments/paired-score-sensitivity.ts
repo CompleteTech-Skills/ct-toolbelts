@@ -137,6 +137,7 @@ export type PairedCoverageStatus = {
   readonly minDistinctScores: number;
   readonly agentsWithTooFewBaselineScores: readonly string[];
   readonly agentsWithTooFewAlternativeScores: readonly string[];
+  readonly agentsWithoutComparableRepeatedTasks: readonly string[];
   readonly comparableRepeatedTaskCount: number;
   readonly insufficientRepeatedTaskCount: number;
   readonly unknownContextCount: number;
@@ -664,6 +665,11 @@ function compareWithMultiplier(
   const agentsWithTooFewAlternativeScores = agents
     .filter((a) => !a.sufficientAlternativeScores)
     .map((a) => a.agentVersion);
+  const agentsWithoutComparableRepeatedTasks = agents
+    .filter(
+      (a) => !a.repeatedTasks.some((t) => t.comparisonStatus === "comparable"),
+    )
+    .map((a) => a.agentVersion);
 
   const reasons: string[] = [];
   if (agents.length < minAgents) {
@@ -681,9 +687,9 @@ function compareWithMultiplier(
       `too few distinct alternative scores (minimum ${minDistinctScores}) for: ${agentsWithTooFewAlternativeScores.join(", ")}`,
     );
   }
-  if (comparableRepeatedTaskCount === 0) {
+  if (agentsWithoutComparableRepeatedTasks.length > 0) {
     reasons.push(
-      "no comparable repeated tasks with contrasting known-context outcomes",
+      `no comparable repeated tasks with contrasting known-context outcomes for: ${agentsWithoutComparableRepeatedTasks.join(", ")}`,
     );
   }
 
@@ -706,6 +712,7 @@ function compareWithMultiplier(
       minDistinctScores,
       agentsWithTooFewBaselineScores,
       agentsWithTooFewAlternativeScores,
+      agentsWithoutComparableRepeatedTasks,
       comparableRepeatedTaskCount,
       insufficientRepeatedTaskCount,
       unknownContextCount: unknownContext.summary.total,

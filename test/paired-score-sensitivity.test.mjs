@@ -156,6 +156,58 @@ test("reports invariant results when comparing default multiplier against itself
   }
 });
 
+test("overall coverage includes agents without contrasting repeated-task outcomes", () => {
+  const records = [
+    {
+      taskId: "t1",
+      agentVersion: "agent-a@1.0",
+      load: { items: loadedTools(20, 300), totalContext: 200_000 },
+      outcome: "success",
+    },
+    {
+      taskId: "t1",
+      agentVersion: "agent-a@1.0",
+      load: { items: loadedTools(20, 900), totalContext: 200_000 },
+      outcome: "failure",
+    },
+    {
+      taskId: "t1",
+      agentVersion: "agent-b@1.0",
+      load: { items: loadedTools(20, 300), totalContext: 200_000 },
+      outcome: "success",
+    },
+    {
+      taskId: "t1",
+      agentVersion: "agent-b@1.0",
+      load: { items: loadedTools(20, 900), totalContext: 200_000 },
+      outcome: "success",
+    },
+  ];
+
+  const report = analyzePairedScoreSensitivity(records, {
+    alternativeMultipliers: [3],
+  });
+  const comparison = report.comparisons[0];
+
+  assert.equal(
+    comparison.agents[0].repeatedTasks[0].comparisonStatus,
+    "comparable",
+  );
+  assert.match(
+    comparison.agents[1].insufficientReasons[0],
+    /no comparable repeated tasks/,
+  );
+  assert.equal(comparison.coverage.sufficient, false);
+  assert.deepEqual(comparison.coverage.agentsWithoutComparableRepeatedTasks, [
+    "agent-b@1.0",
+  ]);
+  assert.match(comparison.coverage.reasons[0], /agent-b@1\.0/);
+  assert.match(
+    formatPairedScoreSensitivityMarkdown(report),
+    /Coverage sufficient: no/,
+  );
+});
+
 test("tracks successes and failures moving between displayed levels and ordering reversals and ties", () => {
   // Record 0 (success): 20 items, 5% used => score(m) = (20 + 5m) / 2
   // Record 1 (failure): 10 items, 7% used => score(m) = (10 + 7m) / 2
