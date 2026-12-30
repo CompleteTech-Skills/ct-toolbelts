@@ -34,7 +34,7 @@ async function sandbox(t) {
 function fixture(
   algorithm = "sha1",
   message = "first",
-  { extra = [], scriptMode = "100755" } = {},
+  { extra = [], scriptMode = "100755", emptyNames = [] } = {},
 ) {
   const trees = {};
   function object(type, body) {
@@ -65,8 +65,10 @@ function fixture(
   const script = file("scripts/check.mjs", "export {};\n", true);
   const refs = tree(["100644", "guide.md", object("blob", guide.bytes)]);
   const scripts = tree([scriptMode, "check.mjs", object("blob", script.bytes)]);
+  const empty = tree();
   const example = tree(
     ["100644", "SKILL.md", object("blob", skill.bytes)],
+    ...emptyNames.map((name) => ["40000", name, empty]),
     ...extra.map(({ path, bytes }) => ["100644", path, object("blob", bytes)]),
     ["40000", "references", refs],
     ["40000", "scripts", scripts],
@@ -110,6 +112,38 @@ const request = (cacheRoot, readSnapshot, extra = {}) =>
     readSnapshot,
     ...extra,
   });
+
+test("preserves empty Git trees and verifies them on offline reuse", async (t) => {
+  for (const algorithm of ["sha1", "sha256"]) {
+    const root = await sandbox(t);
+    const data = fixture(algorithm, "empty trees", {
+      emptyNames: ["empty", "vacant"],
+    });
+    const options = { commit: data.commit };
+    const result = await request(root, async () => data, options);
+    assert.deepEqual(await readdir(join(result.path, "empty")), []);
+    assert.deepEqual(await readdir(join(result.path, "vacant")), []);
+    assert.deepEqual(await request(root, offline, options), result);
+    await rm(join(result.path, "empty"), { recursive: true });
+    await assert.rejects(request(root, offline, options), /damaged/i);
+    const repaired = await request(root, async () => data, options);
+    assert.deepEqual(await readdir(join(repaired.path, "empty")), []);
+    await mkdir(join(repaired.path, "extra"));
+    await assert.rejects(request(root, offline, options), /damaged/i);
+  }
+});
+
+test("rejects unsafe or colliding empty Git tree names", async (t) => {
+  for (const name of ["CON", "references.", "REFERENCES", "SKILL.md"]) {
+    const root = await sandbox(t);
+    const data = fixture("sha1", name, { emptyNames: [name] });
+    await assert.rejects(
+      request(root, async () => data, { commit: data.commit }),
+      /path|conflict|Git/i,
+    );
+    assert.deepEqual(await readdir(root), []);
+  }
+});
 
 test("a complete flag cannot substitute for the pinned Git folder", async (t) => {
   for (const commit of [commitA, commit256]) {

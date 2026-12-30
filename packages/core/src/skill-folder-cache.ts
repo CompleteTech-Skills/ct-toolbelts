@@ -256,22 +256,19 @@ function verifyGitFolder(
   }
 
   const expected = new Map<string, { id: string; executable: boolean }>();
+  const directories: string[] = [];
   const pending = [{ id, prefix: "" }];
   while (pending.length) {
     const current = pending.pop()!;
     const entries = tree(current.id);
-    // Each directory must account for at least one file. Stop on a short
-    // snapshot before expanding any more shared subtrees.
-    if (
-      !entries.size ||
-      expected.size + pending.length + entries.size > fileCount
-    )
-      throw new Error("Snapshot does not match pinned Git folder");
     for (const [name, entry] of entries) {
       const path = current.prefix + name;
       if (entry.mode === "40000") {
+        directories.push(path);
         pending.push({ id: entry.id, prefix: path + "/" });
       } else if (entry.mode === "100644" || entry.mode === "100755") {
+        if (expected.size >= fileCount)
+          throw new Error("Snapshot does not match pinned Git folder");
         expected.set(path, {
           id: entry.id,
           executable: entry.mode === "100755",
@@ -294,12 +291,13 @@ function verifyGitFolder(
     )
       throw new Error(`File does not match pinned Git commit: ${path}`);
   }
-  return { git, verifyFile };
+  return { git, verifyFile, directories };
 }
 
 function validateSnapshot(
   snapshot: SkillFolderSnapshot,
   identity: SkillFolderIdentity,
+  directories: string[],
 ): SnapshotFile[] {
   if (!snapshot || !sameIdentity(snapshot, identity))
     throw new Error("Snapshot identity does not match request identity");
@@ -310,11 +308,7 @@ function validateSnapshot(
   const seen = new Set<string>();
   const portablePaths = new Map<string, string>();
   const files: SnapshotFile[] = [];
-  for (const entry of snapshot.entries) {
-    if (!entry || typeof entry.path !== "string" || entry.kind !== "file") {
-      throw new Error("Snapshot contains a link or invalid entry");
-    }
-    const path = entry.path;
+  function validatePath(path: string): void {
     if (
       !path ||
       path.startsWith("/") ||
@@ -345,6 +339,14 @@ function validateSnapshot(
         throw new Error(`Duplicate portable snapshot path: ${prefix}`);
       portablePaths.set(key, prefix);
     }
+  }
+  for (const path of directories) validatePath(path);
+  for (const entry of snapshot.entries) {
+    if (!entry || typeof entry.path !== "string" || entry.kind !== "file") {
+      throw new Error("Snapshot contains a link or invalid entry");
+    }
+    const path = entry.path;
+    validatePath(path);
     if (seen.has(path)) throw new Error(`Duplicate snapshot entry: ${path}`);
     seen.add(path);
     if (!(entry.bytes instanceof Uint8Array))
@@ -366,7 +368,14 @@ function validateSnapshot(
       path.normalize("NFD").toLowerCase().normalize("NFD"),
     ),
   );
-  for (const path of portableFiles) {
+  const portableDirectories = new Set(
+    directories.map((path) =>
+      path.normalize("NFD").toLowerCase().normalize("NFD"),
+    ),
+  );
+  for (const path of portablePaths.keys()) {
+    if (portableFiles.has(path) && portableDirectories.has(path))
+      throw new Error(`File and directory conflict in snapshot: ${path}`);
     const parts = path.split("/");
     for (let i = 1; i < parts.length; i++) {
       if (portableFiles.has(parts.slice(0, i).join("/")))
@@ -376,20 +385,28 @@ function validateSnapshot(
   return files.sort((a, b) => comparePaths(a.path, b.path));
 }
 
-async function listStoredFiles(root: string): Promise<string[]> {
+async function listStoredFiles(
+  root: string,
+): Promise<{ files: string[]; directories: string[] }> {
   const files: string[] = [];
+  const directories: string[] = [];
   async function visit(directory: string, prefix: string): Promise<void> {
     for (const entry of await readdir(directory, { withFileTypes: true })) {
       const path = prefix ? `${prefix}/${entry.name}` : entry.name;
       if (entry.isSymbolicLink())
         throw new Error("Cached folder contains a link");
-      if (entry.isDirectory()) await visit(join(directory, entry.name), path);
-      else if (entry.isFile()) files.push(path);
+      if (entry.isDirectory()) {
+        directories.push(path);
+        await visit(join(directory, entry.name), path);
+      } else if (entry.isFile()) files.push(path);
       else throw new Error("Cached folder contains an unsupported entry");
     }
   }
   await visit(root, "");
-  return files.sort(comparePaths);
+  return {
+    files: files.sort(comparePaths),
+    directories: directories.sort(comparePaths),
+  };
 }
 
 function hasCode(error: unknown, ...codes: string[]): boolean {
@@ -482,11 +499,15 @@ async function readCached(
   const payloadEntry = await lstat(payload);
   if (!payloadEntry.isDirectory())
     throw new Error("Cached payload is a link or unsupported type");
-  const storedPaths = await listStoredFiles(payload);
+  const stored = await listStoredFiles(payload);
   const expectedPaths = manifest.files
     .map((file) => file.path)
     .sort(comparePaths);
-  if (JSON.stringify(storedPaths) !== JSON.stringify(expectedPaths))
+  if (
+    JSON.stringify(stored.files) !== JSON.stringify(expectedPaths) ||
+    JSON.stringify(stored.directories) !==
+      JSON.stringify(verified.directories.sort(comparePaths))
+  )
     throw new Error("Cached folder is incomplete");
   for (const file of manifest.files) {
     const path = join(payload, ...file.path.split("/"));
@@ -628,8 +649,9 @@ export async function cacheSkillFolder(
       );
     throw error;
   }
-  const files = validateSnapshot(snapshot, identity);
+  const files = validateSnapshot(snapshot, identity, []);
   const evidence = verifyGitFolder(identity, snapshot.git, files.length);
+  validateSnapshot(snapshot, identity, evidence.directories);
   for (const file of files)
     evidence.verifyFile(file.path, file.executable, file.bytes);
   const firstCreated = await mkdir(root, { recursive: true });
@@ -648,6 +670,11 @@ export async function cacheSkillFolder(
   try {
     await mkdir(payloadPath);
     const directories = new Set([payloadPath]);
+    for (const directory of evidence.directories.sort(comparePaths)) {
+      const target = join(payloadPath, ...directory.split("/"));
+      await mkdir(target);
+      directories.add(target);
+    }
     for (const file of files) {
       const target = join(payloadPath, ...file.path.split("/"));
       let parent = payloadPath;
