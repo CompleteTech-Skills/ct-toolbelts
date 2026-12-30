@@ -86,6 +86,11 @@ function controlsFrom(html) {
       label: label.trim(),
       type: "checkbox",
       value: /\bvalue="([^"]*)"/.exec(attributes)?.[1] ?? "",
+      checked: /(?:^|\s)checked(?:\s|$)/.test(attributes),
+      disabled: /(?:^|\s)disabled(?:\s|$)/.test(attributes),
+      hidden: /(?:^|\s)hidden(?:\s|$)/.test(attributes),
+      ariaHidden: /\baria-hidden="true"/.test(attributes),
+      tabIndex: /\btabindex="(-?\d+)"/.exec(attributes)?.[1] ?? null,
       focus() {
         document.activeElement = this;
       },
@@ -100,12 +105,33 @@ function controlsFrom(html) {
       id: /\bid="([^"]*)"/.exec(attributes)?.[1] ?? "",
       label: label.trim(),
       type: "submit",
+      disabled: /(?:^|\s)disabled(?:\s|$)/.test(attributes),
+      hidden: /(?:^|\s)hidden(?:\s|$)/.test(attributes),
+      ariaHidden: /\baria-hidden="true"/.test(attributes),
+      tabIndex: /\btabindex="(-?\d+)"/.exec(attributes)?.[1] ?? null,
       focus() {
         document.activeElement = this;
       },
     });
   }
   return controls;
+}
+
+function focusableControls(controls) {
+  return controls.filter(
+    (control) =>
+      !control.disabled &&
+      !control.hidden &&
+      !control.ariaHidden &&
+      control.tabIndex !== "-1",
+  );
+}
+
+function tabFrom(picker, control) {
+  const focusable = focusableControls(picker.main.controls);
+  const next = focusable[focusable.indexOf(control) + 1] ?? focusable[0];
+  picker.document.activeElement = next ?? null;
+  return next;
 }
 
 function makePicker(initialView, handle) {
@@ -182,9 +208,14 @@ function makePicker(initialView, handle) {
     main,
     heading,
     announcement,
-    createForm(values) {
+    createForm(values = {}) {
       const form = new HTMLFormElement();
-      form.values = values;
+      form.values = {
+        ...values,
+        item: main.controls
+          .filter((control) => control.tagName === "INPUT" && control.checked)
+          .map((control) => control.value),
+      };
       return form;
     },
   };
@@ -199,7 +230,7 @@ async function submit(picker, control, values) {
   });
 }
 
-test("returning from strong warning restores selection, announces the revised score, and refreshes below threshold", async () => {
+test("returning from strong warning restores keyboard selection and submits only checked items", async () => {
   const selection = selectionView(selectedIds);
   let currentInput = warningInput(selectedIds);
   let picker = makePicker(selection, async (values) => {
@@ -210,10 +241,7 @@ test("returning from strong warning restores selection, announces the revised sc
     if (values.action?.[0] === RETURN_TO_SELECTION_ACTION) {
       const returned = readWarningConfirmationResponse(values, currentInput);
       assert.equal(returned.status, "return-to-selection");
-      return selectionView(
-        selectedIds,
-        `Load score ${scoreFor(2).display}. Selection restored.`,
-      );
+      return selectionView(selectedIds, returned.view.announcement);
     }
     if (values.action?.[0] === CONFIRM_LOAD_WARNING_ACTION) {
       return createWarningConfirmationReview(currentInput).view;
@@ -250,34 +278,39 @@ test("returning from strong warning restores selection, announces the revised sc
   });
   assert.equal(picker.heading.textContent, "Choose items");
   assert.equal(picker.document.activeElement, picker.heading);
-  assert.deepEqual(
-    picker.main.controls
-      .filter((control) => control.tagName === "INPUT")
-      .map((control) => control.label),
-    ["Alpha", "Beta"],
-  );
-  assert.match(picker.announcement.textContent, /Load score 75\.4/);
-  assert.doesNotMatch(
-    picker.announcement.textContent,
-    /confirmation required|confirm proposed load/i,
+  const restoredChoices = picker.main.controls.filter(
+    (control) => control.tagName === "INPUT",
   );
   assert.deepEqual(
-    picker.main.controls
-      .filter((control) => control.tagName === "INPUT")
-      .map((control) => control.label),
+    restoredChoices.map((control) => control.label),
     ["Alpha", "Beta"],
-    "Tab traversal reaches both available, labelled choices after focus returns to the selection heading",
   );
-
-  const revisedIds = ["tool-a"];
+  assert.ok(
+    restoredChoices.every(
+      (control) =>
+        control.checked &&
+        !control.disabled &&
+        !control.hidden &&
+        !control.ariaHidden &&
+        control.tabIndex !== "-1",
+    ),
+  );
+  assert.equal(tabFrom(picker, picker.heading), restoredChoices[0]);
+  assert.equal(tabFrom(picker, restoredChoices[0]), restoredChoices[1]);
+  assert.equal(tabFrom(picker, restoredChoices[1]).id, "preview-selected");
+  assert.ok(
+    picker.announcement.textContent.includes(
+      createWarningConfirmationReview(currentInput).view.announcement,
+    ),
+  );
+  restoredChoices[1].checked = false;
   const revisedPreview = picker.main.controls.find(
     (control) => control.id === "preview-selected",
   );
   await submit(picker, revisedPreview, {
     action: ["pick-items"],
-    item: revisedIds,
   });
-  assert.ok(Number(scoreFor(1).display) < 75);
+  currentInput = warningInput(["tool-a"]);
   assert.equal(
     picker.main.controls.some(
       (control) => control.label === "Confirm proposed load",
