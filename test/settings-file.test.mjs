@@ -109,6 +109,27 @@ test("missing file returns empty value", async (t) => {
   assert.deepEqual(await settings.read(), []);
 });
 
+test("in-place update does not change the empty value after file removal", async (t) => {
+  const dir = await makeTempDir(t);
+  const path = join(dir, "settings.json");
+  const empty = [];
+  const settings = openSettingsFile({
+    path,
+    files: nodeSettingsFiles(),
+    check: checkStringList,
+    empty,
+  });
+
+  await settings.update((items) => {
+    items.push("approved-A");
+    return items;
+  });
+  await rm(path);
+
+  assert.deepEqual(await settings.read(), []);
+  assert.deepEqual(empty, []);
+});
+
 test("round trip writes format 1 JSON with trailing newline", async (t) => {
   const dir = await makeTempDir(t);
   const path = join(dir, "nested", "settings.json");

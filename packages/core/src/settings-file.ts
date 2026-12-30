@@ -59,7 +59,7 @@ export function openSettingsFile<T>(o: {
 
   async function readCurrent(): Promise<T> {
     const text = await o.files.read(path);
-    if (text === null) return o.empty;
+    if (text === null) return structuredClone(o.empty);
 
     let parsed: unknown;
     try {
