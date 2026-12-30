@@ -50,6 +50,25 @@ function assertLockedFile(file: unknown): asserts file is StarStateFile {
   }
 }
 
+const qualifyingLoadEvent: readonly SessionEvent[] = Object.freeze([
+  Object.freeze({
+    type: "load",
+    item: Object.freeze({ kind: "belt", id: "command" }),
+    cause: "user",
+    time: "1970-01-01T00:00:00.000Z",
+    round: 1,
+  }),
+]);
+const noQualifyingEvents: readonly SessionEvent[] = Object.freeze([]);
+
+function captureQualifyingEvents(
+  events: readonly SessionEvent[],
+): readonly SessionEvent[] {
+  return events.some((event) => event.type === "load" && event.cause === "user")
+    ? qualifyingLoadEvent
+    : noQualifyingEvents;
+}
+
 export function openStarCommandState(file: StarStateFile): StarCommandState {
   assertLockedFile(file);
 
@@ -64,9 +83,10 @@ export function openStarCommandState(file: StarStateFile): StarCommandState {
       if (!Array.isArray(events)) {
         throw new TypeError("Command events must be an array");
       }
+      const capturedEvents = captureQualifyingEvents(events);
       return file.withLock(async () => {
         const current = readStarState(await file.read());
-        const step = countCommand(current, events);
+        const step = countCommand(current, capturedEvents);
         if (!step.counted) {
           return { state: step.state, counted: false, message: null };
         }
