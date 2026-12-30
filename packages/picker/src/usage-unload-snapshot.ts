@@ -1,5 +1,11 @@
 import { calculateLoadScore } from "../../core/src/load-score.ts";
 import {
+  checkScoreSettings,
+  DEFAULT_SCORE_SETTINGS,
+  scoreWithSettings,
+  type ScoreSettings,
+} from "../../core/src/score-settings.ts";
+import {
   getScoreInput,
   usageItemId,
   type BridgedItem,
@@ -16,6 +22,9 @@ import { describeScore } from "./score-warning.ts";
 
 export type UsageUnloadSnapshotOptions = {
   personPresent?: boolean;
+  /** Full validated score settings; cannot be combined with multiplier. */
+  settings?: ScoreSettings;
+  /** Legacy multiplier override using default thresholds; cannot be combined with settings. */
   multiplier?: number;
 };
 
@@ -23,8 +32,30 @@ export type UsageUnloadObservationSource = {
   readState(): UsageContextState | Promise<UsageContextState>;
   unload(id: string): Promise<{ ok: true } | { ok: false; message: string }>;
   personPresent?: boolean;
+  /** Full validated score settings; cannot be combined with multiplier. */
+  settings?: ScoreSettings;
+  /** Legacy multiplier override using default thresholds; cannot be combined with settings. */
   multiplier?: number;
 };
+
+function resolveScoreSettings(
+  options: Pick<UsageUnloadSnapshotOptions, "settings" | "multiplier">,
+): ScoreSettings | undefined {
+  if (options.settings !== undefined && options.multiplier !== undefined) {
+    throw new RangeError("Provide either settings or multiplier, not both.");
+  }
+  if (options.settings !== undefined) {
+    return options.settings;
+  }
+  return undefined;
+}
+
+function checkLegacyMultiplier(multiplier: number): number {
+  if (!Number.isFinite(multiplier) || multiplier < 0) {
+    throw new RangeError("multiplier must be a finite non-negative number");
+  }
+  return multiplier;
+}
 
 function displayName(item: BridgedItem): string {
   if (item.kind === "tool" && item.serverId !== undefined) {
@@ -89,11 +120,18 @@ export function buildLoadedSnapshot(
   }
 
   const report = getScoreInput(state);
-  const scoreInput =
-    options.multiplier === undefined
-      ? report.input
-      : { ...report.input, multiplier: options.multiplier };
-  const score = calculateLoadScore(scoreInput);
+  const { multiplier: stateMultiplier, ...loadInput } = report.input;
+  const settings = resolveScoreSettings(options);
+  const multiplier = options.multiplier ?? stateMultiplier;
+  const score =
+    settings !== undefined && options.settings !== undefined
+      ? scoreWithSettings(loadInput, settings)
+      : multiplier === undefined
+        ? scoreWithSettings(loadInput, DEFAULT_SCORE_SETTINGS)
+        : calculateLoadScore({
+            ...loadInput,
+            multiplier: checkLegacyMultiplier(multiplier),
+          });
   const warning = describeScore(score, {
     estimate: report.estimate,
     usageBasis: report.usageBasis,
@@ -113,13 +151,27 @@ export function buildLoadedSnapshot(
 export function createUsageUnloadDeps(
   source: UsageUnloadObservationSource,
 ): UnloadDeps {
+  const configured =
+    source.settings === undefined && source.multiplier === undefined
+      ? undefined
+      : resolveScoreSettings(source);
+  let settings: ScoreSettings | undefined;
+  let multiplier: number | undefined;
+  if (source.settings !== undefined && configured !== undefined) {
+    const checked = checkScoreSettings(configured);
+    if (!checked.ok) {
+      throw new RangeError(checked.problems.join(" "));
+    }
+    settings = checked.settings;
+  } else if (source.multiplier !== undefined) {
+    multiplier = checkLegacyMultiplier(source.multiplier);
+  }
   const options: UsageUnloadSnapshotOptions = {
     ...(source.personPresent === undefined
       ? {}
       : { personPresent: source.personPresent }),
-    ...(source.multiplier === undefined
-      ? {}
-      : { multiplier: source.multiplier }),
+    ...(settings === undefined ? {} : { settings }),
+    ...(multiplier === undefined ? {} : { multiplier }),
   };
   return {
     async read(): Promise<LoadedSnapshot> {
