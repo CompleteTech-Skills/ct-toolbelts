@@ -30,8 +30,15 @@ export function explainApprovalVersionCoverage(
     evidence.scope === facts.scope &&
     evidence.scopeId === facts.scopeId &&
     evidence.setting === facts.setting;
+  const operationCovered =
+    Array.isArray(evidence?.operations) &&
+    (evidence.operations.includes(facts.operation) ||
+      (facts.setting === "never-ask" &&
+        facts.operation === "download" &&
+        evidence.operations.includes("load")));
   const explicitApprovalVersion =
     inScope &&
+    operationCovered &&
     facts.operation !== "search" &&
     evidence.itemId === facts.itemId &&
     typeof evidence.approvedVersion === "string" &&

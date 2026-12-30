@@ -96,11 +96,42 @@ test("reports missing evidence with the exact decision unchanged", () => {
   assert.deepEqual(result.matchingHistoryVersions, []);
 });
 
+test("does not report an explicit version when evidence omits the operation", () => {
+  const input = facts({
+    setting: "one-time",
+    evidence: {
+      valid: true,
+      scope: "belt",
+      scopeId: "belt:example",
+      setting: "one-time",
+      operations: ["search"],
+      itemId: ITEM,
+      approvedVersion: CURRENT,
+    },
+  });
+  const result = explainApprovalVersionCoverage(input);
+  assert.equal(result.decision.outcome, "approval-required");
+  assert.equal(result.operationExplicitlyListed, false);
+  assert.equal(result.explicitApprovalVersion, null);
+});
+
 test("marks download as indirectly covered when only load is listed", () => {
-  const input = facts({ operation: "download" });
+  const input = facts({
+    operation: "download",
+    evidence: {
+      valid: true,
+      scope: "belt",
+      scopeId: "belt:example",
+      setting: "never-ask",
+      operations: ["load"],
+      itemId: ITEM,
+      approvedVersion: HISTORY,
+      observedVersions: [{ itemId: ITEM, version: HISTORY }],
+    },
+  });
   const result = explainApprovalVersionCoverage(input);
   assert.equal(result.decision.outcome, "soft-warning");
   assert.equal(result.operationExplicitlyListed, false);
-  assert.equal(result.explicitApprovalVersion, null);
+  assert.equal(result.explicitApprovalVersion, HISTORY);
   assert.deepEqual(result.matchingHistoryVersions, [HISTORY]);
 });

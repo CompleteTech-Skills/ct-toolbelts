@@ -2,10 +2,12 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Explicit approval version was reported even when its evidence did not cover the operation.",
+      "done": "Require operation coverage before reporting the explicit version; the regression test confirms search-only evidence cannot explain a load approval, while never-ask load coverage still explains download."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "Node 24.24.0 in repo/: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/approval-version-coverage.test.mjs passed (6 tests). ./check is pending. The linked tools include the exact Prettier 3.10.3 and TypeScript 5.9.3, but @types/node 22.19.0, yaml 2.8.1, and ajv 8.20.0 differ from the lockfile pins.",
+  "left": [
+    "Exact lockfile dependencies @types/node 22.20.8, yaml 2.9.1, and ajv 8.21.0 are unavailable locally; no downloads or installs were made."
+  ]
 }
