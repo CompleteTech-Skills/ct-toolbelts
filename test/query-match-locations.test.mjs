@@ -1,0 +1,428 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { searchIndex } from "../packages/core/src/index-search.ts";
+import { locateQueryMatches } from "../packages/core/src/query-match-locations.ts";
+
+const marked = (value, origin = "stated") => ({ value, origin });
+
+function makeEntry(overrides) {
+  return {
+    id: overrides.id ?? "skill:default",
+    name: overrides.name ?? "Default Item",
+    kind: overrides.kind ?? marked("skill"),
+    sources: overrides.sources ?? marked(["https://example.test"]),
+    private: overrides.private ?? false,
+    mayBeSaved: overrides.mayBeSaved ?? true,
+    ...overrides,
+  };
+}
+
+test("identifies every task sharing a verb in entry order without attributing unrelated neighbors", () => {
+  const entry = makeEntry({
+    id: "belt:docs/converter",
+    name: "Doc Converter",
+    kind: marked("belt", "stated"),
+    tasks: marked(
+      [
+        { verb: "convert", object: "PDF to markdown" },
+        { verb: "inspect", object: "file metadata" },
+        { verb: "convert", object: "HTML to PDF" },
+      ],
+      "stated",
+    ),
+    useCases: marked(["turn PDFs into notes", "archive web pages"], "stated"),
+    sourceTags: ["pdf", "markdown", "converter"],
+  });
+
+  const result = searchIndex([entry], { text: "convert metadata" });
+  assert.equal(result.hits.length, 1);
+  const hit = result.hits[0];
+  const beforeLine = hit.line;
+  const beforeMatched = structuredClone(hit.matched);
+  const entrySnapshot = structuredClone(entry);
+
+  const located = locateQueryMatches(hit, entry);
+  assert.equal(located.id, entry.id);
+
+  const convertTask = located.matches.find(
+    (m) => m.field === "task" && m.word === "convert",
+  );
+  assert.deepEqual(convertTask, {
+    field: "task",
+    word: "convert",
+    origin: "stated",
+    locations: [
+      { index: 0, value: "convert PDF to markdown", origin: "stated" },
+      { index: 2, value: "convert HTML to PDF", origin: "stated" },
+    ],
+  });
+
+  const metadataTask = located.matches.find(
+    (m) => m.field === "task" && m.word === "metadata",
+  );
+  assert.deepEqual(metadataTask, {
+    field: "task",
+    word: "metadata",
+    origin: "stated",
+    locations: [{ index: 1, value: "inspect file metadata", origin: "stated" }],
+  });
+
+  // Inputs and one-line result remain untouched
+  assert.equal(hit.line, beforeLine);
+  assert.deepEqual(hit.matched, beforeMatched);
+  assert.deepEqual(entry, entrySnapshot);
+});
+
+test("separates repeated words across name, task, useCase, category, tag, and description", () => {
+  const entry = makeEntry({
+    id: "tool:pdf/suite",
+    name: "PDF Suite",
+    description: "Work with PDF files locally.",
+    kind: marked("tool", "stated"),
+    category: marked("documents-and-files", "stated"),
+    tasks: marked(
+      [
+        { verb: "merge", object: "PDF files" },
+        { verb: "compress", object: "images" },
+        { verb: "split", object: "PDF pages" },
+      ],
+      "stated",
+    ),
+    useCases: marked(
+      ["combine monthly invoices", "prepare PDF packets", "resize photos"],
+      "worked-out",
+    ),
+    sourceTags: ["images", "pdf", "documents", "PDF-tools"],
+    sourceCategories: ["pdf-utilities"],
+  });
+
+  const result = searchIndex([entry], { text: "PDF" });
+  const located = locateQueryMatches(result.hits[0], entry);
+
+  assert.deepEqual(
+    located.matches.map((m) => m.field),
+    ["name", "task", "useCase", "category", "tag", "description"],
+  );
+
+  const byField = new Map(located.matches.map((m) => [m.field, m]));
+
+  assert.deepEqual(byField.get("name"), {
+    field: "name",
+    word: "pdf",
+    locations: [{ index: 0, value: "PDF Suite" }],
+  });
+  assert.deepEqual(byField.get("task"), {
+    field: "task",
+    word: "pdf",
+    origin: "stated",
+    locations: [
+      { index: 0, value: "merge PDF files", origin: "stated" },
+      { index: 2, value: "split PDF pages", origin: "stated" },
+    ],
+  });
+  assert.deepEqual(byField.get("useCase"), {
+    field: "useCase",
+    word: "pdf",
+    origin: "worked-out",
+    locations: [
+      { index: 1, value: "prepare PDF packets", origin: "worked-out" },
+    ],
+  });
+  assert.deepEqual(byField.get("category"), {
+    field: "category",
+    word: "pdf",
+    locations: [{ index: 0, value: "pdf-utilities" }],
+  });
+  assert.deepEqual(byField.get("tag"), {
+    field: "tag",
+    word: "pdf",
+    locations: [
+      { index: 1, value: "pdf" },
+      { index: 3, value: "PDF-tools" },
+    ],
+  });
+  assert.deepEqual(byField.get("description"), {
+    field: "description",
+    word: "pdf",
+    locations: [{ index: 0, value: "Work with PDF files locally." }],
+  });
+});
+
+test("preserves mixed stated and worked-out origins without fabricating tag origins", () => {
+  const entry = makeEntry({
+    id: "belt:sec/audit",
+    name: "Audit Belt",
+    kind: marked("belt", "worked-out"),
+    category: marked("security", "worked-out"),
+    tasks: marked([{ verb: "scan", object: "packages" }], "stated"),
+    useCases: marked(["check supply chain", "review lockfiles"], "worked-out"),
+    sourceTags: ["security", "audit", "lockfiles"],
+    sourceCategories: ["security-checks"],
+  });
+
+  const result = searchIndex([entry], {
+    text: "security lockfiles",
+    filters: { kind: "belt", category: "security" },
+  });
+  assert.equal(result.hits.length, 1);
+
+  const located = locateQueryMatches(result.hits[0], entry);
+
+  const kindMatch = located.matches.find((m) => m.field === "kind");
+  assert.equal(kindMatch.origin, "worked-out");
+  assert.deepEqual(kindMatch.locations, [
+    { index: 0, value: "belt", origin: "worked-out" },
+  ]);
+
+  // Mixed match across entry.category (worked-out) and sourceCategories (no origin)
+  const categoryMatch = located.matches.find(
+    (m) => m.field === "category" && m.word === "security",
+  );
+  assert.equal("origin" in categoryMatch, false);
+  assert.deepEqual(categoryMatch.locations, [
+    { index: 0, value: "security", origin: "worked-out" },
+    { index: 0, value: "security-checks" },
+  ]);
+
+  const useCaseMatch = located.matches.find((m) => m.field === "useCase");
+  assert.equal(useCaseMatch.origin, "worked-out");
+  assert.deepEqual(useCaseMatch.locations, [
+    { index: 1, value: "review lockfiles", origin: "worked-out" },
+  ]);
+
+  const tagMatch = located.matches.find(
+    (m) => m.field === "tag" && m.word === "lockfiles",
+  );
+  assert.equal("origin" in tagMatch, false);
+  assert.deepEqual(tagMatch.locations, [{ index: 2, value: "lockfiles" }]);
+});
+
+test("handles partial Unicode matches (CJK, Thai combining marks, NFKC, plural s)", () => {
+  const entry = makeEntry({
+    id: "tool:i18n/multi",
+    name: "Multi Script Tool",
+    tasks: marked(
+      [
+        { verb: "convert", object: "日本語のPDF" },
+        { verb: "format", object: "English files" },
+        { verb: "check", object: "ที่อยู่" },
+      ],
+      "stated",
+    ),
+    useCases: marked(
+      ["テキスト抽出と変換", "unrelated workflow", "แสดงที่ตั้ง"],
+      "worked-out",
+    ),
+    sourceTags: ["日本語", "ＰＤＦ", "อื่น", "ที่"],
+  });
+
+  const result = searchIndex([entry], {
+    text: "変換 テキスト ที่ file ＰＤＦ",
+  });
+  assert.equal(result.hits.length, 1);
+
+  const located = locateQueryMatches(result.hits[0], entry);
+
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "useCase" && m.word === "変換")
+      ?.locations,
+    [{ index: 0, value: "テキスト抽出と変換", origin: "worked-out" }],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "useCase" && m.word === "テキスト")
+      ?.locations,
+    [{ index: 0, value: "テキスト抽出と変換", origin: "worked-out" }],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "task" && m.word === "ที่")
+      ?.locations,
+    [{ index: 2, value: "check ที่อยู่", origin: "stated" }],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "useCase" && m.word === "ที่")
+      ?.locations,
+    [{ index: 2, value: "แสดงที่ตั้ง", origin: "worked-out" }],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "tag" && m.word === "ที่")?.locations,
+    [{ index: 3, value: "ที่" }],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "task" && m.word === "file")
+      ?.locations,
+    [{ index: 1, value: "format English files", origin: "stated" }],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "tag" && m.word === "pdf")
+      ?.locations,
+    [{ index: 1, value: "ＰＤＦ" }],
+  );
+});
+
+test("resolves filter matches including hyphenated category slugs", () => {
+  const entry = makeEntry({
+    id: "belt:docs/archive",
+    name: "Archive Belt",
+    kind: marked("belt", "stated"),
+    category: marked("documents-and-files", "stated"),
+    tasks: marked(
+      [
+        { verb: "archive", object: "PDF files" },
+        { verb: "archive", object: "HTML notes" },
+      ],
+      "stated",
+    ),
+    useCases: marked(["store tax PDFs", "store meeting notes"], "worked-out"),
+  });
+
+  const result = searchIndex([entry], {
+    filters: {
+      kind: "belt",
+      category: "documents-and-files",
+      task: "archive pdf",
+      useCase: "store pdf",
+    },
+  });
+  assert.equal(result.hits.length, 1);
+
+  const located = locateQueryMatches(result.hits[0], entry);
+
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "category"),
+    {
+      field: "category",
+      word: "documents-and-files",
+      origin: "stated",
+      locations: [{ index: 0, value: "documents-and-files", origin: "stated" }],
+    },
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "task" && m.word === "archive")
+      ?.locations,
+    [
+      { index: 0, value: "archive PDF files", origin: "stated" },
+      { index: 1, value: "archive HTML notes", origin: "stated" },
+    ],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "task" && m.word === "pdf")
+      ?.locations,
+    [{ index: 0, value: "archive PDF files", origin: "stated" }],
+  );
+  assert.deepEqual(
+    located.matches.find((m) => m.field === "useCase" && m.word === "pdf")
+      ?.locations,
+    [{ index: 0, value: "store tax PDFs", origin: "worked-out" }],
+  );
+});
+
+test("keeps searchIndex one-line result and ranking unchanged", () => {
+  const entries = [
+    makeEntry({
+      id: "belt:a",
+      name: "PDF Converter",
+      kind: marked("belt", "stated"),
+      tasks: marked([
+        { verb: "convert", object: "PDF" },
+        { verb: "convert", object: "EPUB" },
+      ]),
+    }),
+    makeEntry({
+      id: "skill:b",
+      name: "Text Extractor",
+      kind: marked("skill", "stated"),
+      tasks: marked([{ verb: "extract", object: "PDF" }]),
+    }),
+  ];
+
+  const before = searchIndex(entries, { text: "convert PDF" });
+  const snapshot = structuredClone(before);
+
+  for (const hit of before.hits) {
+    const entry = entries.find((e) => e.id === hit.id);
+    locateQueryMatches(hit, entry);
+  }
+
+  const after = searchIndex(entries, { text: "convert PDF" });
+  assert.deepEqual(before, snapshot);
+  assert.deepEqual(after, snapshot);
+  assert.deepEqual(
+    after.hits.map((h) => h.id),
+    ["belt:a", "skill:b"],
+  );
+});
+
+test("rejects mismatched entry IDs and invalid inputs", () => {
+  const entryA = makeEntry({
+    id: "skill:a",
+    name: "Alpha",
+    tasks: marked([{ verb: "run", object: "alpha" }]),
+  });
+  const entryB = makeEntry({
+    id: "skill:b",
+    name: "Beta",
+    tasks: marked([{ verb: "run", object: "beta" }]),
+  });
+
+  const hitA = searchIndex([entryA], { text: "alpha" }).hits[0];
+
+  assert.throws(
+    () => locateQueryMatches(hitA, entryB),
+    (err) =>
+      err instanceof RangeError &&
+      /skill:a/.test(err.message) &&
+      /skill:b/.test(err.message),
+  );
+  assert.throws(() => locateQueryMatches(null, entryA), TypeError);
+  assert.throws(() => locateQueryMatches(hitA, null), TypeError);
+  assert.throws(
+    () => locateQueryMatches({ id: "", matched: [] }, entryA),
+    TypeError,
+  );
+  assert.throws(
+    () => locateQueryMatches({ id: "skill:a", matched: "bad" }, entryA),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      locateQueryMatches(
+        { id: "skill:a", matched: [{ field: "bogus", word: "alpha" }] },
+        entryA,
+      ),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      locateQueryMatches(
+        { id: "skill:a", matched: [{ field: "task", word: 42 }] },
+        entryA,
+      ),
+    TypeError,
+  );
+});
+
+test("returns empty locations when a hit references a field value not present on the entry", () => {
+  const entry = makeEntry({
+    id: "skill:minimal",
+    name: "Minimal",
+  });
+
+  const located = locateQueryMatches(
+    {
+      id: "skill:minimal",
+      line: "Minimal [skill]",
+      matched: [
+        { field: "task", word: "missing" },
+        { field: "useCase", word: "missing" },
+        { field: "tag", word: "missing" },
+      ],
+    },
+    entry,
+  );
+
+  assert.deepEqual(located.matches, [
+    { field: "task", word: "missing", locations: [] },
+    { field: "useCase", word: "missing", locations: [] },
+    { field: "tag", word: "missing", locations: [] },
+  ]);
+});
