@@ -140,3 +140,45 @@ test("late failure and success preserve a reopened editor for the same key", asy
   assert.equal(persisted.shouldPrompt, false);
   assert.equal(persisted.freeSpaceLabel, "Free space not known");
 });
+
+test("a write finishing after a pending open cannot replace the newly active prompt", async () => {
+  const pendingBRead = deferred();
+  const pendingWrite = deferred();
+  const values = new Map();
+  const store = {
+    async get(key) {
+      return key.model === keyB.model
+        ? pendingBRead.promise
+        : { state: "unasked" };
+    },
+    set(key, tokens) {
+      return pendingWrite.promise.then(() => {
+        values.set(JSON.stringify(key), { state: "set", tokens });
+      });
+    },
+    async skip(key) {
+      values.set(JSON.stringify(key), { state: "skipped" });
+    },
+  };
+  const flow = createContextPromptFlow(store);
+  await flow.open({ key: keyA, report, personPresent: true });
+  const openingB = flow.open({ key: keyB, report, personPresent: true });
+  const oldWrite = flow.handle(answer(keyA, "save", 32_000));
+  pendingBRead.resolve({ state: "unasked" });
+  await openingB;
+  pendingWrite.resolve();
+  await oldWrite;
+
+  const activeB = await flow.handle({ action: ["unknown"] });
+  assert.deepEqual(activeB.saved, { state: "unasked" });
+  assert.ok(activeB.view !== null);
+  assert.equal(activeB.problem, "Unknown context size action.");
+
+  const skippedB = await flow.handle(answer(keyB, "skip"));
+  assert.deepEqual(skippedB.saved, { state: "skipped" });
+  assert.equal(skippedB.problem, null);
+  assert.deepEqual(values.get(JSON.stringify(keyA)), {
+    state: "set",
+    tokens: 32_000,
+  });
+});

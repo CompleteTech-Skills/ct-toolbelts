@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "A write started during a newer pending prompt read can overwrite the active prompt answer when it finishes.",
+      "done": "Added active prompt identity checks and a regression test for this timing; it fails on the original code and passes with the fix. The PLY UV text in this point is unrelated: this repository and PR diff contain no references/model3d/ply.md or serialize_ply code."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/context-prompt-late-writes.test.mjs passed (4 tests). The new regression test failed against the original source as expected. The full test suite and GitHub CI matrix were not run; repository rules limit local tests to touched test files.",
   "left": []
 }

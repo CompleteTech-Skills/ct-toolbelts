@@ -152,6 +152,7 @@ export function createContextPromptFlow(
   let currentSaved: ContextSizeAnswer | undefined;
   let editing = false;
   let promptId = 0;
+  let activeId = 0;
 
   function requireCurrent(): {
     request: ContextPromptRequest;
@@ -173,6 +174,7 @@ export function createContextPromptFlow(
       };
       const saved = await store.get(nextRequest.key);
       if (promptId === thisPromptId) {
+        activeId = thisPromptId;
         currentRequest = nextRequest;
         currentSaved = saved;
         editing = false;
@@ -190,6 +192,7 @@ export function createContextPromptFlow(
       };
       const saved = await store.get(nextRequest.key);
       if (promptId === thisPromptId) {
+        activeId = thisPromptId;
         currentRequest = nextRequest;
         currentSaved = saved;
         editing = true;
@@ -199,7 +202,7 @@ export function createContextPromptFlow(
 
     async handle(values: ActionValues): Promise<ContextPromptState> {
       const { request, saved } = requireCurrent();
-      const thisPromptId = promptId;
+      const owner = activeId;
       const displayed =
         editing ||
         shouldAskContextSize(
@@ -245,7 +248,7 @@ export function createContextPromptFlow(
           );
         }
         const nextSaved: ContextSizeAnswer = { state: "skipped" };
-        if (promptId === thisPromptId) {
+        if (activeId === owner) {
           currentSaved = nextSaved;
           editing = false;
         }
@@ -271,7 +274,7 @@ export function createContextPromptFlow(
         state: "set",
         tokens: checked.tokens,
       };
-      if (promptId === thisPromptId) {
+      if (activeId === owner) {
         currentSaved = nextSaved;
         editing = false;
       }
