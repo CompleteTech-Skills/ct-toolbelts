@@ -334,6 +334,7 @@ test("a failed hold is recorded and is not retried", async () => {
   assert.equal(attempts, 1);
   assert.equal(result.ok, false);
   assert.equal(result.results[0].status, "failed");
+  assert.equal(result.results[0].newFindings, 1);
   assert.equal(result.results[0].failures[0].scanner, "hold");
   assert.match(
     rescanText(result.results),
