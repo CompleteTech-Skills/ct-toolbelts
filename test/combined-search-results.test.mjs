@@ -11,50 +11,34 @@ const listing = (source, listingUrl, overrides = {}) => ({
   ...overrides,
 });
 
-function source(name, results, more = false, completed = [], wait = () => {}) {
+function source(name, results, more = false) {
+  let complete;
   return {
     source: name,
-    async search() {
-      await wait();
-      completed.push(name);
-      return { ok: true, results, more };
-    },
+    search: () =>
+      new Promise((resolve) => {
+        complete = () => resolve({ ok: true, results, more });
+      }),
+    complete: () => complete(),
   };
 }
 
-async function search(sources, completed = []) {
-  const found = await searchAllSources(
+async function search(sources, completionOrder) {
+  const foundPromise = searchAllSources(
     sources,
     { text: "skill" },
-    {
-      timeLimitMs: 1_000,
-    },
+    { timeLimitMs: 100 },
   );
-  return { combined: combineSearchResults(found), completed };
-}
-
-function completionGate() {
-  let release;
-  const waiting = new Promise((resolve) => {
-    release = resolve;
-  });
-  return { waiting, release };
-}
-
-async function searchInOrder(sources, completed, order, gates) {
-  const pending = search(sources, completed);
-  for (const name of order) {
-    gates.get(name).release();
+  for (const name of completionOrder) {
+    sources.find((entry) => entry.source === name).complete();
     await new Promise((resolve) => setImmediate(resolve));
   }
-  return pending;
+  const found = await foundPromise;
+  return { combined: combineSearchResults(found), completed: completionOrder };
 }
 
 test("combines merged listings and preserves source attribution and paging", async () => {
-  const names = ["alpha", "beta", "gamma", "elsewhere", "hidden", "known-hash"];
-  const forwardGates = new Map(names.map((name) => [name, completionGate()]));
-  const reverseGates = new Map(names.map((name) => [name, completionGate()]));
-  const makeSources = (completed, gates) => [
+  const makeSources = () => [
     source(
       "alpha",
       [
@@ -64,8 +48,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       true,
-      completed,
-      () => gates.get("alpha").waiting,
     ),
     source(
       "beta",
@@ -76,8 +58,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      completed,
-      () => gates.get("beta").waiting,
     ),
     source(
       "gamma",
@@ -88,8 +68,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       true,
-      completed,
-      () => gates.get("gamma").waiting,
     ),
     source(
       "elsewhere",
@@ -100,8 +78,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      completed,
-      () => gates.get("elsewhere").waiting,
     ),
     source(
       "hidden",
@@ -111,8 +87,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      completed,
-      () => gates.get("hidden").waiting,
     ),
     source(
       "known-hash",
@@ -124,8 +98,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      completed,
-      () => gates.get("known-hash").waiting,
     ),
     {
       source: "slow",
@@ -133,42 +105,22 @@ test("combines merged listings and preserves source attribution and paging", asy
     },
   ];
 
-  const forwardCompletion = [];
-  const reversedCompletion = [];
-  const forward = (
-    await searchInOrder(
-      makeSources(forwardCompletion, forwardGates),
-      forwardCompletion,
-      [...names].reverse(),
-      forwardGates,
-    )
-  ).combined;
-  const reverse = (
-    await searchInOrder(
-      makeSources(reversedCompletion, reverseGates),
-      reversedCompletion,
-      names,
-      reverseGates,
-    )
-  ).combined;
+  const forwardOrder = [
+    "known-hash",
+    "hidden",
+    "elsewhere",
+    "gamma",
+    "beta",
+    "alpha",
+  ];
+  const reverseOrder = [...forwardOrder].reverse();
+  const forwardSources = makeSources();
+  const reverseSources = makeSources();
+  const forward = (await search(forwardSources, forwardOrder)).combined;
+  const reverseCompletion = (await search(reverseSources, reverseOrder))
+    .combined;
 
-  assert.deepEqual(forward, reverse);
-  assert.deepEqual(forwardCompletion, [
-    "known-hash",
-    "hidden",
-    "elsewhere",
-    "gamma",
-    "beta",
-    "alpha",
-  ]);
-  assert.deepEqual(reversedCompletion, [
-    "alpha",
-    "beta",
-    "gamma",
-    "elsewhere",
-    "hidden",
-    "known-hash",
-  ]);
+  assert.deepEqual(forward, reverseCompletion);
   assert.equal(forward.results.length, 2);
 
   const shared = forward.results.find(
