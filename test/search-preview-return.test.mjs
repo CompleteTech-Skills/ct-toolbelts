@@ -100,6 +100,21 @@ test("repeated preview keeps current partial picks and permits deselection", () 
   assert.match(html, new RegExp(`value="${tool.id}"[^>]* checked`));
 });
 
+test("submitting no item field clears every saved pick", () => {
+  const current = snapshot("lint", [skill, tool]);
+  const saved = updateSearchPreviewReturn(
+    startSearchPreviewReturn(current),
+    current,
+    { action: ["pick-items"], item: [skill.id, tool.id] },
+  );
+
+  const cleared = updateSearchPreviewReturn(saved, current, {
+    action: ["pick-items"],
+  });
+
+  assert.deepEqual(returnToSearchResults(current, cleared).selectedIds, []);
+});
+
 test("return drops changed result identities and clears picks for a new query", () => {
   const original = snapshot("lint", [skill, tool]);
   let saved = updateSearchPreviewReturn(

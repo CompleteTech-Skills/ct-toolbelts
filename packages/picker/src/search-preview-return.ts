@@ -68,7 +68,7 @@ export function updateSearchPreviewReturn(
   }
 
   const raw = values.item;
-  if (!Array.isArray(raw)) return reconciled;
+  if (!Array.isArray(raw)) return { text: snapshot.text, picks: [] };
   if (raw.length === 0) return { text: snapshot.text, picks: [] };
   const selection = readPicks(values, snapshot.rows);
   if (!selection.ok) return reconciled;
