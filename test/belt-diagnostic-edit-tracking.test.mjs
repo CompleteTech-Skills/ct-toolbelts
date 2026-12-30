@@ -284,6 +284,60 @@ test("avoids definite line pairing when duplicate diagnostics shift ambiguously"
   assert.deepEqual(partialSummary.disappeared[0].previousLines, [5, 8]);
 });
 
+test("does not pair overlapping duplicate lines when the repeated group shifts", () => {
+  const problem = (line) => ({
+    line,
+    field: "items[0].commit",
+    message: "Repeated diagnostic.",
+    fix: "Use a full commit ID.",
+  });
+
+  for (const [previousLines, currentLines] of [
+    [
+      [5, 6],
+      [6, 7],
+    ],
+    [
+      [5, 6],
+      [4, 5],
+    ],
+  ]) {
+    const summary = trackBeltDiagnosticEdits(
+      { ok: false, problems: previousLines.map(problem) },
+      { ok: false, problems: currentLines.map(problem) },
+    );
+
+    assert.equal(summary.unchanged.length, 0);
+    assert.equal(summary.moved.length, 0);
+    assert.equal(summary.disappeared.length, 0);
+    assert.equal(summary.added.length, 0);
+    assert.equal(summary.ambiguous.length, 2);
+    assert.deepEqual(
+      summary.ambiguous.map((entry) => entry.line),
+      currentLines,
+    );
+    for (const entry of summary.ambiguous) {
+      assert.equal(entry.previousLine, undefined);
+      assert.deepEqual(entry.previousLines, previousLines);
+      assert.deepEqual(entry.currentLines, currentLines);
+      assert.equal(entry.fix, "Use a full commit ID.");
+    }
+  }
+
+  const unchanged = trackBeltDiagnosticEdits(
+    { ok: false, problems: [problem(5), problem(6)] },
+    { ok: false, problems: [problem(5), problem(6)] },
+  );
+  assert.deepEqual(
+    unchanged.unchanged.map((entry) => [entry.previousLine, entry.line]),
+    [
+      [5, 5],
+      [6, 6],
+    ],
+  );
+  assert.equal(unchanged.ambiguous.length, 0);
+});
+
 test("does not claim a definite match when an error shifts to a different item index", () => {
   const before = [
     "format_version: 1",

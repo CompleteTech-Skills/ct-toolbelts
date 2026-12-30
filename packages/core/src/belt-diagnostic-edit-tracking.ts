@@ -127,30 +127,34 @@ export function trackBeltDiagnosticEdits(
     const usedPrev = new Set<number>();
     const usedCurr = new Set<number>();
 
-    // First pair exact line matches one-to-one so unchanged positions stay clear.
-    let currStart = 0;
-    for (let p = 0; p < bucket.previous.length; p++) {
-      const prevLine = bucket.previous[p]!.problem.line;
-      for (let c = currStart; c < bucket.current.length; c++) {
-        if (usedCurr.has(c)) continue;
-        const currLine = bucket.current[c]!.problem.line;
-        if (currLine === prevLine) {
-          usedPrev.add(p);
-          usedCurr.add(c);
-          unchanged.push({
-            status: "unchanged",
-            field: bucket.field,
-            message: bucket.message,
-            fix: bucket.fix,
-            line: currLine,
-            previousLine: prevLine,
-          });
-          currStart = c + 1;
-          break;
-        }
-        if (currLine > prevLine) {
-          break;
-        }
+    // Repeated signatures can only be paired by line when their complete line
+    // lists are identical. Otherwise even an exact-line overlap may be a guess
+    // (for example, [5, 6] becoming [6, 7] after inserting a line above).
+    const repeatedLinesAreIdentical =
+      bucket.previous.length > 1 &&
+      bucket.previous.length === bucket.current.length &&
+      bucket.previous.every(
+        (entry, index) =>
+          entry.problem.line === bucket.current[index]!.problem.line,
+      );
+    if (
+      (bucket.previous.length === 1 && bucket.current.length === 1) ||
+      repeatedLinesAreIdentical
+    ) {
+      for (let index = 0; index < bucket.previous.length; index++) {
+        const prevLine = bucket.previous[index]!.problem.line;
+        const currLine = bucket.current[index]!.problem.line;
+        if (currLine !== prevLine) continue;
+        usedPrev.add(index);
+        usedCurr.add(index);
+        unchanged.push({
+          status: "unchanged",
+          field: bucket.field,
+          message: bucket.message,
+          fix: bucket.fix,
+          line: currLine,
+          previousLine: prevLine,
+        });
       }
     }
 
