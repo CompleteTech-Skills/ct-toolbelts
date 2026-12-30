@@ -9,7 +9,7 @@ export type PublicIndexResult = {
 };
 
 type SavedIndex = {
-  format: 1;
+  format: 2;
   url: string;
   fetchedAt: string;
   text: string;
@@ -31,7 +31,7 @@ function parseSaved(
       typeof value !== "object" ||
       value === null ||
       Array.isArray(value) ||
-      (value as SavedIndex).format !== 1 ||
+      (value as SavedIndex).format !== 2 ||
       (value as SavedIndex).url !== url ||
       typeof (value as SavedIndex).fetchedAt !== "string" ||
       !Number.isFinite(Date.parse((value as SavedIndex).fetchedAt)) ||
@@ -186,7 +186,7 @@ export function createPublicBeltIndex(o: {
           );
           await o.file.replace(
             JSON.stringify({
-              format: 1,
+              format: 2,
               url: o.url,
               fetchedAt,
               text: JSON.stringify(saveableEntries),

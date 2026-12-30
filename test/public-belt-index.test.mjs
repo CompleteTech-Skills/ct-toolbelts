@@ -83,7 +83,7 @@ test("expired and future saved copies refresh", async () => {
     const fixture = make({
       file: memoryFile(
         JSON.stringify({
-          format: 1,
+          format: 2,
           url,
           fetchedAt,
           text: JSON.stringify([valid]),
@@ -102,7 +102,7 @@ test("offline failure returns valid saved data as stale without changing its tim
   const fetchedAt = "2026-12-29T11:00:00.000Z";
   const file = memoryFile(
     JSON.stringify({
-      format: 1,
+      format: 2,
       url,
       fetchedAt,
       text: JSON.stringify([valid]),
@@ -127,7 +127,7 @@ test("a new loader uses a fresh complete disk copy without requesting", async ()
   const fetchedAt = "2026-12-30T11:00:00.000Z";
   const file = memoryFile(
     JSON.stringify({
-      format: 1,
+      format: 2,
       url,
       fetchedAt,
       text: JSON.stringify([valid]),
@@ -263,7 +263,7 @@ test("all-invalid nonempty download fails and damaged saved file is replaced", a
 
   const replaced = make({ file });
   assert.equal((await replaced.index.get()).from, "download");
-  assert.equal(JSON.parse(file.text).format, 1);
+  assert.equal(JSON.parse(file.text).format, 2);
 });
 
 test("concurrent get calls share a download", async () => {
