@@ -319,11 +319,12 @@ function inferTasks(description: string | undefined): Task[] | undefined {
   for (const sentence of description.split(/[.!?]+/u)) {
     const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
     if (!match) continue;
-    const verb = verbForms[(match[1] ?? "").toLowerCase()];
+    const word = (match[1] ?? "").toLowerCase();
+    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
     const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
     if (!verb || !object) continue;
     const count = words(object).length;
-    if (count < 1 || count > 8) continue;
+    if (count < 1 || count > 8 || object.length > 120) continue;
     const task = { verb, object };
     if (
       !tasks.some(
@@ -344,7 +345,12 @@ function inferUseCases(description: string | undefined): string[] | undefined {
   const pattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
   for (const match of description.matchAll(pattern)) {
     const before = description.slice(0, match.index).trimEnd();
-    if (/\b(?:do\s+not|don’t|don't|never)\s*$/iu.test(before)) continue;
+    if (
+      /\b(?:(?:do|should|must|can|will|may|would|could|shall)\s+not|cannot|can’t|can't|don’t|don't|never)\s*$/iu.test(
+        before,
+      )
+    )
+      continue;
     const value = (match[1] ?? "").trim().slice(0, 120);
     if (value && !result.includes(value)) result.push(value);
     if (result.length === 5) break;
@@ -375,7 +381,15 @@ export function inferFields(entry: IndexEntry): IndexEntry {
 function sameValue(actual: unknown, expected: unknown): boolean {
   if (Array.isArray(actual) && Array.isArray(expected)) {
     if (actual.length !== expected.length) return false;
-    const canonical = (value: unknown) => JSON.stringify(value);
+    const canonical = (value: unknown): string => {
+      if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+      if (typeof value === "object" && value !== null)
+        return `{${Object.entries(value)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
+          .join(",")}}`;
+      return JSON.stringify(value) ?? "undefined";
+    };
     return actual
       .map(canonical)
       .sort()

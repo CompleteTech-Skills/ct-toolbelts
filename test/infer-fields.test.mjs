@@ -4,6 +4,7 @@ import {
   inferFields,
   measureInference,
 } from "../packages/core/src/infer-fields.ts";
+import { checkIndexEntry } from "../packages/core/src/index-entry.ts";
 
 const marked = (value, origin = "stated") => ({ value, origin });
 const entry = (overrides = {}) => ({
@@ -86,11 +87,39 @@ test("recognizes verb forms, limits tasks, and skips unknown or overlong objects
   );
 });
 
+test("does not infer inherited verb names and keeps inferred entries valid", () => {
+  const result = inferFields(
+    entry({ name: "item", description: "Constructor for API clients." }),
+  );
+  assert.equal(result.tasks, undefined);
+  assert.doesNotThrow(() => checkIndexEntry(result));
+});
+
+test("skips task objects over the index entry character limit", () => {
+  for (const length of [120, 121]) {
+    const result = inferFields(
+      entry({ name: "item", description: `Checks ${"x".repeat(length)}.` }),
+    );
+    assert.equal(result.tasks?.value.length ?? 0, length === 120 ? 1 : 0);
+    assert.doesNotThrow(() => checkIndexEntry(result));
+  }
+});
+
 test("ignores negated use case phrases", () => {
   const result = inferFields(
     entry({
       description:
         "Do not use when offline. Use this when reviewing a PDF. Do not use this skill when editing code.",
+    }),
+  );
+  assert.deepEqual(result.useCases, marked(["reviewing a PDF"], "worked-out"));
+});
+
+test("ignores modal, cannot and can't negations in use case phrases", () => {
+  const result = inferFields(
+    entry({
+      description:
+        "You should not use this skill when handling confidential documents. You must not use when offline. You cannot use when remote. You can't use when untrusted. You can’t use when restricted. You may use when reviewing a PDF.",
     }),
   );
   assert.deepEqual(result.useCases, marked(["reviewing a PDF"], "worked-out"));
@@ -140,4 +169,15 @@ test("measureInference ignores list order when comparing exact values", () => {
     },
   ];
   assert.equal(measureInference(examples).tasks.correct, 1);
+});
+
+test("measureInference ignores task property insertion order", () => {
+  const examples = [
+    {
+      entry: entry({ name: "item", description: "Checks output." }),
+      tasks: [{ object: "output", verb: "check" }],
+    },
+  ];
+  assert.equal(measureInference(examples).tasks.correct, 1);
+  assert.equal(measureInference(examples).tasks.wrong, 0);
 });
