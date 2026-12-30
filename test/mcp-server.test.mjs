@@ -846,6 +846,30 @@ test("session lock is released after an operation throws", async (t) => {
   );
 });
 
+test("only EPERM for an existing session lock is treated as contention", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = join(root, "session.lock");
+  await mkdir(lock);
+  const { isSessionLockContention } =
+    await import("../packages/server/src/session-state.ts");
+  const eperm = Object.assign(new Error("operation not permitted"), {
+    code: "EPERM",
+  });
+  assert.equal(await isSessionLockContention(eperm, lock), true);
+  assert.equal(
+    await isSessionLockContention(eperm, join(root, "missing.lock")),
+    false,
+  );
+  assert.equal(
+    await isSessionLockContention(
+      Object.assign(new Error(), { code: "EACCES" }),
+      lock,
+    ),
+    false,
+  );
+});
+
 test("session owner updates retry transient Windows rename errors", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
   t.after(() => rm(root, { recursive: true, force: true }));
