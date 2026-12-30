@@ -120,6 +120,7 @@ export async function openSessionEvents(o: {
   now: () => Date;
 }): Promise<{
   record(e: NewSessionEvent): Promise<SessionEvent | null>;
+  refresh(): Promise<readonly SessionEvent[]>;
   list(): readonly SessionEvent[];
 }> {
   if (!isAbsolute(o.root))
@@ -276,6 +277,23 @@ export async function openSessionEvents(o: {
           used = nextUsed;
           round = state.round + (event.type === "round-end" ? 1 : 0);
           return stored;
+        }),
+      );
+      queue = pending.then(
+        () => undefined,
+        () => undefined,
+      );
+      return pending;
+    },
+    async refresh() {
+      const pending = queue.then(() =>
+        o.files.withLock(path, async () => {
+          const state = await replay();
+          events = state.events;
+          loaded = state.loaded;
+          used = state.used;
+          round = state.round;
+          return Object.freeze([...events]);
         }),
       );
       queue = pending.then(
