@@ -247,6 +247,7 @@ function recordLoad(
   state: SessionState,
   itemName: string,
   items: LoadedItem[],
+  includeToolDefinitions = true,
 ): void {
   normalizeContextParts(state);
   for (const item of items) {
@@ -274,7 +275,7 @@ function recordLoad(
         name: item.name,
         tokens: Math.max(state.inContext[key]?.tokens ?? 0, total),
       };
-    } else
+    } else if (includeToolDefinitions)
       state.inContext[key] = {
         kind: item.kind,
         name: toolName(item),
@@ -312,7 +313,7 @@ export async function createServer({
       let changed = false;
       for (const entry of result.loaded) {
         try {
-          recordLoad(session.state, entry.belt, entry.items);
+          recordLoad(session.state, entry.belt, entry.items, false);
           loaded.push(entry);
           changed = true;
         } catch {

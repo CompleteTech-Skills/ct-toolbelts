@@ -247,8 +247,24 @@ test("pinned belt is ready before the first request and uses automatic cause", a
   assert.match(init.result.instructions, /alpha\/format_doc/);
 
   const state = (await openSession(root, "pinned-ok")).state;
-  assert.ok(state.inContext["tool:alpha/format_doc"]);
+  assert.equal(state.inContext["tool:alpha/format_doc"], undefined);
   assert.ok(state.inContext["skill:plain-style"]);
+});
+
+test("unloading a pinned tool belt does not claim its definition stayed in context", async (t) => {
+  const { callJson, root } = await setup(t, "pinned-tool-unload", {
+    pinned: { belts: ["pack"] },
+  });
+  const state = (await openSession(root, "pinned-tool-unload")).state;
+  assert.ok(state.loads.pack.some((item) => item.kind === "tool"));
+  assert.equal(state.inContext["tool:alpha/format_doc"], undefined);
+
+  const unloaded = await callJson("unload", { name: "pack" });
+  assert.doesNotMatch(unloaded.message, /alpha\/format_doc/);
+  assert.deepEqual(
+    unloaded.staysInContext.map((item) => item.name),
+    ["plain-style"],
+  );
 });
 
 test("pinned tool names never cut the server guidance", async (t) => {
@@ -277,7 +293,7 @@ test("pinned tool names never cut the server guidance", async (t) => {
   assert.ok(init.result.instructions.length <= 250);
 });
 
-test("normal mode keeps six fixed tools and guides pinned tools through search and load", async (t) => {
+test("normal mode keeps six fixed tools and does not promise a pinned tool definition route", async (t) => {
   const { handle } = await setup(t, "pinned-definitions", {
     pinned: { belts: ["pack"] },
     backend: {
@@ -304,7 +320,11 @@ test("normal mode keeps six fixed tools and guides pinned tools through search a
   });
   assert.match(
     init.result.instructions,
-    /Search and load for tool definitions: alpha\/format_doc/,
+    /Pinned tools; definitions unavailable in normal mode: alpha\/format_doc/,
+  );
+  assert.doesNotMatch(
+    init.result.instructions,
+    /Search and load for tool definitions/,
   );
   assert.ok(init.result.instructions.length <= 250);
 });

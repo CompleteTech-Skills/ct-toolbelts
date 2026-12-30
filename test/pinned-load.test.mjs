@@ -125,7 +125,7 @@ test("instructions name loaded and skipped belts without exposing reasons", () =
   const text = pinnedInstructions("Base.", result);
   assert.equal(
     text,
-    "Base. Already loaded: skill/a. Search and load for tool definitions: srv/tool. Not loaded: two (waiting).",
+    "Base. Already loaded: skill/a. Pinned tools; definitions unavailable in normal mode: srv/tool. Not loaded: two (waiting).",
   );
   assert.doesNotMatch(text, /secret reason/);
 });
@@ -163,7 +163,7 @@ test("instruction names are sanitized, bounded, and report omitted belts", () =>
   const text = pinnedInstructions("Base", result);
   assert.ok(text.length <= 250, text);
   assert.match(text, /an item/);
-  assert.match(text, /Search and load for tool definitions:/);
+  assert.match(text, /Pinned tools; definitions unavailable in normal mode:/);
   assert.match(text, /Not loaded: pending \(failed\)/);
   assert.match(text, /and \d+ more/);
 });
