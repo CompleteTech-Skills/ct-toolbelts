@@ -146,6 +146,23 @@ test("a new loader uses a fresh complete disk copy without requesting", async ()
   assert.deepEqual(result.entries, [valid]);
 });
 
+test("a saved copy without completeness counts is refreshed", async () => {
+  const file = memoryFile(
+    JSON.stringify({
+      format: 1,
+      url,
+      fetchedAt: "2026-12-30T11:00:00.000Z",
+      text: JSON.stringify([valid]),
+    }),
+  );
+  const fixture = make({ file });
+
+  const result = await fixture.index.get();
+
+  assert.equal(fixture.calls, 1);
+  assert.equal(result.from, "download");
+});
+
 test("offline without a saved copy rejects clearly", async () => {
   const fixture = make({
     fetch: async () => {
