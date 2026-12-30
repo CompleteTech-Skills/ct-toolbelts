@@ -86,7 +86,7 @@ function exactKeys(
   allowed: readonly string[],
   field: string,
 ): void {
-  for (const key of Object.keys(record)) {
+  for (const key of Object.getOwnPropertyNames(record)) {
     if (!allowed.includes(key))
       throw new TypeError(`${field} has unknown key ${key}`);
   }
@@ -264,8 +264,8 @@ export function entryFromListing(
   const entry: IndexEntry = {
     id:
       listing.repo && listing.path
-        ? `skill:${listing.repo}#${listing.path}`
-        : `skill:${listing.listingUrl}`,
+        ? `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`
+        : `skill:${JSON.stringify(["url", listing.listingUrl])}`,
     name: shorten(listing.name, 200)!,
     kind: { value: "skill", origin: "stated" },
     sources: { value: shortenList(listing.sources) ?? [], origin: "stated" },

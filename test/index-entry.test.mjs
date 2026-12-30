@@ -120,7 +120,7 @@ test("builds listing IDs, preserves raw labels, and does not infer tasks", () =>
     tags: ["pdf", "extract"],
   };
   const entry = entryFromListing(base, { mayBeSaved: true });
-  assert.equal(entry.id, "skill:https://catalog.test/pdf");
+  assert.equal(entry.id, `skill:${JSON.stringify(["url", base.listingUrl])}`);
   assert.deepEqual(entry.kind, marked("skill", "stated"));
   assert.deepEqual(entry.category, marked("documents-and-files", "stated"));
   assert.deepEqual(entry.sourceCategories, ["documents-and-files"]);
@@ -135,11 +135,11 @@ test("builds listing IDs, preserves raw labels, and does not infer tasks", () =>
       { ...base, repo: "org/repo", path: "skills/pdf" },
       { mayBeSaved: false },
     ).id,
-    "skill:org/repo#skills/pdf",
+    `skill:${JSON.stringify(["repo", "org/repo", "skills/pdf"])}`,
   );
   assert.equal(
     entryFromListing({ ...base, repo: "org/repo" }, { mayBeSaved: true }).id,
-    `skill:${base.listingUrl}`,
+    `skill:${JSON.stringify(["url", base.listingUrl])}`,
   );
 });
 
@@ -242,10 +242,10 @@ test("rejects listing identities that exceed the ID limit without truncating", (
       /id/,
     );
   }
-  const exact = "u".repeat(494);
+  const exact = "u".repeat(500 - `skill:${JSON.stringify(["url", ""])}`.length);
   assert.equal(
     entryFromListing({ ...base, listingUrl: exact }, { mayBeSaved: true }).id,
-    `skill:${exact}`,
+    `skill:${JSON.stringify(["url", exact])}`,
   );
 });
 
@@ -275,5 +275,40 @@ test("rejects holes in every list field", () => {
   assert.throws(
     () => checkIndexEntry({ ...minimal, tasks: marked(Array(1)) }),
     /tasks/,
+  );
+});
+
+test("rejects non-enumerable unknown keys at every object level", () => {
+  const hidden = (value) =>
+    Object.defineProperty(value, "extra", { value: true });
+  for (const entry of [
+    hidden({ ...minimal }),
+    { ...minimal, kind: hidden(marked("skill")) },
+    { ...minimal, tasks: marked([hidden({ verb: "read", object: "text" })]) },
+  ]) {
+    assert.throws(() => checkIndexEntry(entry), /extra/);
+  }
+});
+
+test("listing identity forms and component boundaries cannot collide", () => {
+  const base = { name: "item", sources: ["catalog"] };
+  const id = (listing) =>
+    entryFromListing({ ...base, ...listing }, { mayBeSaved: true }).id;
+  const repo = "https://github.com/acme/skills";
+  assert.notEqual(
+    id({ repo, path: "skills/pdf", listingUrl: "unused" }),
+    id({ listingUrl: `${repo}#skills/pdf` }),
+  );
+  assert.notEqual(
+    id({ repo: "a#b", path: "c", listingUrl: "unused" }),
+    id({ repo: "a", path: "b#c", listingUrl: "unused" }),
+  );
+  assert.notEqual(
+    id({ repo: 'a", "b', path: "c", listingUrl: "unused" }),
+    id({ repo: "a", path: 'b", "c', listingUrl: "unused" }),
+  );
+  assert.equal(
+    id({ repo, path: "skills/pdf", listingUrl: "first" }),
+    id({ repo, path: "skills/pdf", listingUrl: "second" }),
   );
 });

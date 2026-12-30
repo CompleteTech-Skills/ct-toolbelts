@@ -2,7 +2,7 @@
 
 An entry describes one skill, tool or belt for local search. `id` is its stable index key and `name` is its display name. `description` and `version` are optional. `kind` identifies the item. `tasks` are short verb and object pairs; `taskText` renders `convert` and `a PDF to text` as “convert a PDF to text”. `category` is one fixed primary category. `useCases` are short search phrases. `provider` names the publisher. `sources` records where the listing came from. Each of those six descriptive fields is marked `stated` when the source says it, or `worked-out` when a person derives it. `sourceTags` and `sourceCategories` preserve listing labels. `private` identifies personal items; `mayBeSaved` records whether saving is allowed.
 
-Listing conversion preserves the complete repo and path or listing URL in the ID. It rejects an ID longer than 500 characters instead of truncating it.
+Listing conversion encodes the complete repo and path or listing URL in the ID as a tagged JSON array prefixed by `skill:`. The tags distinguish repo/path identities from listing URLs, and JSON string escaping preserves component boundaries. It rejects an ID longer than 500 characters instead of truncating it.
 
 The category is chosen by the item's main job. Use the closest one only when it clearly fits; otherwise use `other`.
 
