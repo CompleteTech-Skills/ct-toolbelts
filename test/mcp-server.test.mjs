@@ -12,6 +12,7 @@ import {
 
 const itemTool = {
   kind: "tool",
+  server: "alpha",
   name: "format_doc",
   shown: "tool format_doc(text): Formats a document",
 };
@@ -40,6 +41,7 @@ function backend(overrides = {}) {
                 ? [
                     {
                       kind: "tool",
+                      server: "alpha",
                       name: "other_tool",
                       shown: "tool other_tool()",
                     },
@@ -47,9 +49,12 @@ function backend(overrides = {}) {
                 : [itemTool],
         };
       },
-      async runTool(name, args) {
-        calls.push(["runTool", name, args]);
-        return { output: "unchanged", count: 2 };
+      async runTool(server, name, args) {
+        calls.push(["runTool", name, args, server]);
+        return {
+          content: [{ type: "text", text: "unchanged" }],
+          structuredContent: { output: "unchanged", count: 2 },
+        };
       },
       async readSkill(name, file) {
         calls.push(["readSkill", name, file]);
@@ -256,7 +261,7 @@ test("run_tool alias needs one loaded candidate and returns backend result uncha
   await text("load", { name: "other" });
   assert.match(
     await text("run_tool", { name: "tool", arguments: {} }),
-    /candidates: format_doc/,
+    /candidates: alpha\/format_doc/,
   );
 });
 
@@ -343,7 +348,7 @@ test("code mode validates, authorizes, and counts only returned definitions", as
     await import("../packages/server/src/session-state.ts");
   await text("load", { name: "pack" });
   assert.equal(
-    (await openSession(root, "one")).state.inContext["tool:format_doc"],
+    (await openSession(root, "one")).state.inContext["tool:alpha/format_doc"],
     undefined,
   );
   assert.match(await text("look_up_tool", { name: 3 }), /string/);
@@ -351,12 +356,12 @@ test("code mode validates, authorizes, and counts only returned definitions", as
   assert.match(await text("run_script", { script: 5 }), /string/);
   await text("look_up_tool", { name: "format_doc" });
   assert.ok(
-    (await openSession(root, "one")).state.inContext["tool:format_doc"].tokens >
-      0,
+    (await openSession(root, "one")).state.inContext["tool:alpha/format_doc"]
+      .tokens > 0,
   );
   await text("unload", {});
   assert.ok(
-    (await openSession(root, "one")).state.inContext["tool:format_doc"],
+    (await openSession(root, "one")).state.inContext["tool:alpha/format_doc"],
   );
   const noHandlers = await createServer({
     root,
@@ -425,11 +430,12 @@ test("skill context counts belt instructions and distinct files without shrinkin
     itemSkill.shown,
     "Instructions text here",
     "Supplementary text here",
-  ].reduce((sum, x) => sum + estimateItemSize(x), 0);
+  ].join("");
+  const expectedTokens = estimateItemSize(expected);
   assert.equal(
     (await openSession(root, "one")).state.inContext["skill:plain-style"]
       .tokens,
-    expected,
+    expectedTokens,
   );
   b.value.readSkill = async () => "x";
   await text("read_skill", { name: "plain-style", file: "extra.md" });
@@ -437,7 +443,7 @@ test("skill context counts belt instructions and distinct files without shrinkin
   assert.equal(
     (await openSession(root, "one")).state.inContext["skill:plain-style"]
       .tokens,
-    expected,
+    expectedTokens,
   );
 });
 
@@ -531,7 +537,10 @@ test("exact tool named tool takes precedence over the alias", async (t) => {
   const { text, b } = await setup(t);
   b.value.load = async () => ({
     status: "loaded",
-    items: [itemTool, { kind: "tool", name: "tool", shown: "tool" }],
+    items: [
+      itemTool,
+      { kind: "tool", server: "alpha", name: "tool", shown: "tool" },
+    ],
   });
   await text("load", { name: "pack" });
   await text("run_tool", { name: "tool", arguments: {} });
@@ -553,7 +562,7 @@ test("session lock coordinates separate processes", async (t) => {
     await withSession(process.argv[1], "shared", async (s) => {
       process.stdout.write("locked\\n");
       await new Promise(resolve => setTimeout(resolve, 150));
-      s.state.loads.first = [{ kind: "tool", name: "first", shown: "first" }];
+      s.state.loads.first = [{ kind: "tool", server: "alpha", name: "first", shown: "first" }];
       await s.save();
     });`;
   const child = spawn(
@@ -597,4 +606,142 @@ test("session lock coordinates separate processes", async (t) => {
     Object.keys((await openSession(root, "shared")).state.loads).sort(),
     ["first", "other"],
   );
+});
+
+test("run_tool preserves error and non-text MCP results", async (t) => {
+  const { b, result, text } = await setup(t);
+  await text("load", { name: "pack" });
+  for (const expected of [
+    {
+      content: [{ type: "text", text: "denied" }],
+      isError: true,
+      _meta: { reason: "test" },
+    },
+    {
+      content: [{ type: "image", data: "YWJj", mimeType: "image/png" }],
+      structuredContent: { ok: true },
+    },
+  ]) {
+    b.value.runTool = async () => expected;
+    assert.deepEqual(
+      await result("run_tool", { name: "format_doc", arguments: {} }),
+      expected,
+    );
+  }
+});
+
+test("same-named tools keep server identity through loads, lookups, scripts and context", async (t) => {
+  const { b, result, text, root } = await setup(t, "one", { codeMode: true });
+  const items = ["alpha", "beta"].map((server) => ({
+    kind: "tool",
+    server,
+    name: "search",
+    shown: server,
+  }));
+  b.value.load = async (name) => ({
+    status: "loaded",
+    items: name === "both" ? items : [items[1]],
+  });
+  let lookup;
+  b.value.lookUpTool = async (a) => {
+    lookup = a;
+    return a.server;
+  };
+  b.value.runScript = async (a, run) => run(a.script, {});
+  const response = JSON.parse(await text("load", { name: "both" }));
+  assert.deepEqual(
+    response.items.map((item) => item.name),
+    ["alpha/search", "beta/search"],
+  );
+  assert.match(
+    await text("run_tool", { name: "search", arguments: {} }),
+    /ambiguous/,
+  );
+  await result("run_tool", { name: "alpha/search", arguments: {} });
+  await result("run_script", { script: "beta/search" });
+  assert.deepEqual(
+    b.calls.filter((c) => c[0] === "runTool").map((c) => c[3]),
+    ["alpha", "beta"],
+  );
+  await text("look_up_tool", { name: "alpha/search" });
+  assert.deepEqual(lookup, { name: "search", server: "alpha" });
+  await text("look_up_tool", { name: "beta/search" });
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  let state = (await openSession(root, "one")).state;
+  assert.ok(
+    state.inContext["tool:alpha/search"] && state.inContext["tool:beta/search"],
+  );
+  await text("load", { name: "beta-only" });
+  await text("unload", { name: "both" });
+  assert.match(
+    await text("run_tool", { name: "alpha/search", arguments: {} }),
+    /not loaded/,
+  );
+  await result("run_tool", { name: "beta/search", arguments: {} });
+  state = (await openSession(root, "one")).state;
+  assert.ok(
+    state.inContext["tool:alpha/search"] && state.inContext["tool:beta/search"],
+  );
+});
+
+test("ordinary tool loads count each server-qualified item once", async (t) => {
+  const { b, text, root } = await setup(t);
+  b.value.load = async (name) => ({
+    status: "loaded",
+    items:
+      name === "first"
+        ? [{ kind: "tool", server: "a", name: "search", shown: "12345" }]
+        : [
+            { kind: "tool", server: "a", name: "search", shown: "12345" },
+            { kind: "tool", server: "b", name: "search", shown: "123456789" },
+          ],
+  });
+  await text("load", { name: "first" });
+  await text("load", { name: "both" });
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  const state = (await openSession(root, "one")).state;
+  assert.equal(state.inContext["tool:a/search"].tokens, 2);
+  assert.equal(state.inContext["tool:b/search"].tokens, 3);
+  assert.equal(
+    Object.values(state.inContext).reduce((sum, item) => sum + item.tokens, 0),
+    5,
+  );
+});
+
+test("skill parts use code points and round once while retaining resident context", async (t) => {
+  const { b, text, root } = await setup(t);
+  b.value.load = async () => ({
+    status: "loaded",
+    items: [{ kind: "skill", name: "s", shown: "😀" }],
+  });
+  b.value.readSkill = async () => "x";
+  await text("load", { name: "belt" });
+  await text("read_skill", { name: "s" });
+  await text("read_skill", { name: "s", file: "a" });
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  assert.equal(
+    (await openSession(root, "one")).state.inContext["skill:s"].tokens,
+    1,
+  );
+  b.value.readSkill = async () => "";
+  await text("read_skill", { name: "s", file: "a" });
+  await text("unload", {});
+  assert.equal(
+    (await openSession(root, "one")).state.inContext["skill:s"].tokens,
+    1,
+  );
+});
+
+test("protocol metadata is separate from tool arguments", async (t) => {
+  const { server } = await setup(t);
+  const response = await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "status", _meta: { progressToken: 1 } },
+  });
+  assert.equal(response.result.isError, undefined);
 });

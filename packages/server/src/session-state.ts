@@ -2,11 +2,9 @@ import { createHash, randomUUID } from "node:crypto";
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
-export type LoadedItem = {
-  kind: "skill" | "tool";
-  name: string;
-  shown: string;
-};
+export type LoadedItem =
+  | { kind: "skill"; name: string; shown: string }
+  | { kind: "tool"; server: string; name: string; shown: string };
 export type SessionState = {
   loads: Record<string, LoadedItem[]>;
   inContext: Record<
@@ -14,6 +12,7 @@ export type SessionState = {
     { kind: "skill" | "tool"; name: string; tokens: number }
   >;
   contextParts?: Record<string, Record<string, number>>;
+  contextPartsUnit?: "characters";
 };
 const emptyState = (): SessionState => ({ loads: {}, inContext: {} });
 const record = (x: unknown): x is Record<string, unknown> =>
@@ -34,7 +33,11 @@ function validate(x: unknown): asserts x is SessionState {
             record(item) &&
             kind(item.kind) &&
             typeof item.name === "string" &&
-            typeof item.shown === "string",
+            typeof item.shown === "string" &&
+            (item.kind !== "tool" ||
+              (typeof item.server === "string" &&
+                /^[A-Za-z0-9_.-]+$/.test(item.server) &&
+                /^[A-Za-z0-9_.-]+$/.test(item.name))),
         ),
     ) ||
     !Object.values(x.inContext).every(
@@ -44,6 +47,7 @@ function validate(x: unknown): asserts x is SessionState {
         typeof v.name === "string" &&
         tokens(v.tokens),
     ) ||
+    (x.contextPartsUnit !== undefined && x.contextPartsUnit !== "characters") ||
     (x.contextParts !== undefined &&
       (!record(x.contextParts) ||
         !Object.values(x.contextParts).every(

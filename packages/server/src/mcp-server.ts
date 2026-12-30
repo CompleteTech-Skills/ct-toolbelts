@@ -6,6 +6,13 @@ import {
   type SessionState,
 } from "./session-state.ts";
 
+export type ToolResult = {
+  content: Array<Record<string, unknown>>;
+  isError?: boolean;
+  structuredContent?: Record<string, unknown>;
+  [key: string]: unknown;
+};
+
 export type Backend = {
   search(a: Record<string, unknown>): Promise<string>;
   load(
@@ -15,12 +22,13 @@ export type Backend = {
     | { status: "waiting" | "refused"; message: string }
   >;
   runTool(
+    server: string,
     name: string,
     args: Record<string, unknown>,
-  ): Promise<Record<string, unknown>>;
+  ): Promise<ToolResult>;
   readSkill(name: string, file?: string): Promise<string>;
   status(s: SessionState): Promise<string>;
-  lookUpTool?(a: Record<string, unknown>): Promise<unknown>;
+  lookUpTool?(a: { server: string; name: string }): Promise<unknown>;
   // The script backend must sandbox scripts and route every tool call through this callback.
   runScript?(
     a: Record<string, unknown>,
@@ -73,7 +81,8 @@ const baseTools = [
   },
   {
     name: "run_tool",
-    description: "Run a loaded tool.",
+    description:
+      "Run a loaded tool. Use server/name to distinguish tools with the same name.",
     inputSchema: {
       type: "object",
       properties: {
@@ -116,7 +125,7 @@ const baseTools = [
 const codeTools = [
   {
     name: "look_up_tool",
-    description: "Look up a loaded tool's definition.",
+    description: "Look up a loaded tool's definition using server/name.",
     inputSchema: {
       type: "object",
       properties: { name: stringField("Tool name") },
@@ -177,12 +186,42 @@ function str(
   if (typeof value !== "string") throw new Error(`${key} must be a string`);
   return value;
 }
-const keyFor = (item: Pick<LoadedItem, "kind" | "name">) =>
-  `${item.kind}:${item.name}`;
-const loaded = (state: SessionState, kind: "skill" | "tool", name: string) =>
-  Object.values(state.loads)
-    .flat()
-    .some((item) => item.kind === kind && item.name === name);
+const toolName = (item: Extract<LoadedItem, { kind: "tool" }>) =>
+  `${item.server}/${item.name}`;
+const keyFor = (item: LoadedItem) =>
+  item.kind === "tool" ? `tool:${toolName(item)}` : `skill:${item.name}`;
+const loadedItems = (state: SessionState) => Object.values(state.loads).flat();
+const loaded = (state: SessionState, kind: "skill", name: string) =>
+  loadedItems(state).some((item) => item.kind === kind && item.name === name);
+function resolveTool(
+  state: SessionState,
+  name: string,
+): Extract<LoadedItem, { kind: "tool" }> {
+  const tools = loadedItems(state).filter(
+    (item): item is Extract<LoadedItem, { kind: "tool" }> =>
+      item.kind === "tool",
+  );
+  const unique = [
+    ...new Map(tools.map((item) => [toolName(item), item])).values(),
+  ];
+  const exact = unique.find((item) => toolName(item) === name);
+  if (exact) return exact;
+  const named = unique.filter((item) => item.name === name);
+  if (named.length === 1) return named[0]!;
+  if (named.length > 1)
+    throw new Error(
+      `${name} is ambiguous; loaded tool candidates: ${named.map(toolName).join(", ")}`,
+    );
+  if (name === "tool") {
+    if (unique.length === 1) return unique[0]!;
+    throw new Error(
+      `tool is ambiguous; loaded tool candidates: ${unique.map(toolName).join(", ") || "none"}`,
+    );
+  }
+  throw new Error(`${name} is not loaded`);
+}
+const partTotal = (parts: Record<string, number>) =>
+  Math.ceil(Object.values(parts).reduce((a, b) => a + b, 0) / 4);
 
 export async function createServer({
   backend,
@@ -204,6 +243,11 @@ export async function createServer({
     session: Awaited<ReturnType<typeof openSession>>,
   ): Promise<unknown> => {
     const state = session.state;
+    if (state.contextParts && state.contextPartsUnit !== "characters") {
+      for (const parts of Object.values(state.contextParts))
+        for (const part of Object.keys(parts)) parts[part] = parts[part]! * 4;
+      state.contextPartsUnit = "characters";
+    }
     if (name === "search") {
       const a = validate(raw, ["query"], ["category", "type"]);
       str(a, "query");
@@ -222,6 +266,14 @@ export async function createServer({
       const itemName = str(a, "name")!;
       const result = await backend.load(itemName);
       if (result.status === "loaded") {
+        for (const item of result.items) {
+          if (
+            item.kind === "tool" &&
+            (!/^[A-Za-z0-9_.-]+$/.test(item.server) ||
+              !/^[A-Za-z0-9_.-]+$/.test(item.name))
+          )
+            throw new Error("invalid tool identity");
+        }
         state.loads[itemName] = result.items;
         for (const item of result.items) {
           if (codeMode && item.kind === "tool") continue;
@@ -229,11 +281,12 @@ export async function createServer({
           const size = estimateItemSize(item.shown);
           if (item.kind === "skill") {
             state.contextParts ??= {};
+            state.contextPartsUnit = "characters";
             const parts = (state.contextParts[key] ??= state.inContext[key]
-              ? { legacy: state.inContext[key].tokens }
+              ? { legacy: state.inContext[key].tokens * 4 }
               : {});
-            parts.shown = Math.max(parts.shown ?? 0, size);
-            const total = Object.values(parts).reduce((a, b) => a + b, 0);
+            parts.shown = Math.max(parts.shown ?? 0, [...item.shown].length);
+            const total = partTotal(parts);
             state.inContext[key] = {
               kind: item.kind,
               name: item.name,
@@ -242,13 +295,20 @@ export async function createServer({
           } else
             state.inContext[key] = {
               kind: item.kind,
-              name: item.name,
+              name: toolName(item),
               tokens: Math.max(state.inContext[key]?.tokens ?? 0, size),
             };
         }
         await session.save();
       }
-      return result;
+      return result.status === "loaded"
+        ? {
+            ...result,
+            items: result.items.map((item) =>
+              item.kind === "tool" ? { ...item, name: toolName(item) } : item,
+            ),
+          }
+        : result;
     }
     if (name === "unload") {
       const a = validate(raw, [], ["name"]);
@@ -260,27 +320,11 @@ export async function createServer({
     }
     if (name === "run_tool") {
       const a = validate(raw, ["name", "arguments"]);
-      let itemName = str(a, "name")!;
+      const itemName = str(a, "name")!;
       if (!isRecord(a.arguments))
         throw new Error("arguments must be an object");
-      if (itemName === "tool" && !loaded(state, "tool", itemName)) {
-        const candidates = [
-          ...new Set(
-            Object.values(state.loads)
-              .flat()
-              .filter((item) => item.kind === "tool")
-              .map((item) => item.name),
-          ),
-        ];
-        if (candidates.length !== 1)
-          throw new Error(
-            `tool is ambiguous; loaded tool candidates: ${candidates.join(", ") || "none"}`,
-          );
-        itemName = candidates[0]!;
-      }
-      if (!loaded(state, "tool", itemName))
-        throw new Error(`${itemName} is not loaded`);
-      return backend.runTool(itemName, a.arguments);
+      const item = resolveTool(state, itemName);
+      return backend.runTool(item.server, item.name, a.arguments);
     }
     if (name === "read_skill") {
       const a = validate(raw, ["name"], ["file"]);
@@ -289,14 +333,15 @@ export async function createServer({
       if (!loaded(state, "skill", itemName))
         throw new Error(`${itemName} is not loaded`);
       const text = await backend.readSkill(itemName, file);
-      const key = keyFor({ kind: "skill", name: itemName });
+      const key = keyFor({ kind: "skill", name: itemName, shown: "" });
       state.contextParts ??= {};
+      state.contextPartsUnit = "characters";
       const parts = (state.contextParts[key] ??= state.inContext[key]
-        ? { legacy: state.inContext[key].tokens }
+        ? { legacy: state.inContext[key].tokens * 4 }
         : {});
       const part = file === undefined ? "instructions" : `file:${file}`;
-      parts[part] = Math.max(parts[part] ?? 0, estimateItemSize(text));
-      const total = Object.values(parts).reduce((a, b) => a + b, 0);
+      parts[part] = Math.max(parts[part] ?? 0, [...text].length);
+      const total = partTotal(parts);
       state.inContext[key] = {
         kind: "skill",
         name: itemName,
@@ -312,15 +357,17 @@ export async function createServer({
     if (name === "look_up_tool" && codeMode && backend.lookUpTool) {
       const a = validate(raw, ["name"]);
       const itemName = str(a, "name")!;
-      if (!loaded(state, "tool", itemName))
-        throw new Error(`${itemName} is not loaded`);
-      const result = await backend.lookUpTool(a);
+      const item = resolveTool(state, itemName);
+      const result = await backend.lookUpTool({
+        server: item.server,
+        name: item.name,
+      });
       const text = typeof result === "string" ? result : JSON.stringify(result);
       if (typeof text !== "string") throw new Error("invalid tool definition");
-      const key = keyFor({ kind: "tool", name: itemName });
+      const key = keyFor(item);
       state.inContext[key] = {
         kind: "tool",
-        name: itemName,
+        name: toolName(item),
         tokens: Math.max(
           state.inContext[key]?.tokens ?? 0,
           estimateItemSize(text),
@@ -335,14 +382,10 @@ export async function createServer({
       let active = true;
       try {
         return await backend.runScript(a, async (toolName, args) => {
-          if (
-            !active ||
-            typeof toolName !== "string" ||
-            !isRecord(args) ||
-            !loaded(state, "tool", toolName)
-          )
+          if (!active || typeof toolName !== "string" || !isRecord(args))
             throw new Error(`${toolName} is not loaded`);
-          return backend.runTool(toolName, args);
+          const item = resolveTool(state, toolName);
+          return backend.runTool(item.server, item.name, args);
         });
       } finally {
         active = false;
@@ -375,7 +418,7 @@ export async function createServer({
       if (message.method === "tools/list")
         return { jsonrpc: "2.0", id, result: { tools } };
       if (message.method === "tools/call") {
-        const p = validate(message.params, ["name"], ["arguments"]);
+        const p = validate(message.params, ["name"], ["arguments", "_meta"]);
         const name = str(p, "name")!;
         try {
           const result = await withSession(root, sessionId, (session) =>
@@ -384,18 +427,20 @@ export async function createServer({
           return {
             jsonrpc: "2.0",
             id,
-            result: {
-              content: [
-                {
-                  type: "text",
-                  text:
-                    typeof result === "string"
-                      ? result
-                      : JSON.stringify(result),
-                },
-              ],
-              ...(name === "run_tool" ? { structuredContent: result } : {}),
-            },
+            result:
+              name === "run_tool"
+                ? result
+                : {
+                    content: [
+                      {
+                        type: "text",
+                        text:
+                          typeof result === "string"
+                            ? result
+                            : JSON.stringify(result),
+                      },
+                    ],
+                  },
           };
         } catch (error) {
           return {
