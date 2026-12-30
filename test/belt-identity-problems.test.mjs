@@ -208,6 +208,10 @@ test("does not report servers missing names as duplicates and continues checking
   assert.equal(dupServers[0].field, "items[3].server");
   assert.equal(dupServers[0].line, lineOf(text, "server: alpha", 2));
   assert.match(dupServers[0].fix, /first server at items\[2\]\.server/i);
+  assert.match(
+    dupServers[0].fix,
+    new RegExp(`line ${lineOf(text, "server: alpha")}\\b`),
+  );
   assert.match(dupServers[0].fix, /unique name/i);
 
   const dupTools = result.problems.filter((p) =>
@@ -217,6 +221,10 @@ test("does not report servers missing names as duplicates and continues checking
   assert.equal(dupTools[0].field, "items[0].tools[1].name");
   assert.equal(dupTools[0].line, lineOf(text, "name: read_file", 2));
   assert.match(dupTools[0].fix, /first tool at items\[0\]\.tools\[0\]\.name/i);
+  assert.match(
+    dupTools[0].fix,
+    new RegExp(`line ${lineOf(text, "name: read_file")}\\b`),
+  );
   assert.match(dupTools[0].fix, /unique name/i);
 
   for (const field of ["items[0].server", "items[1].server"]) {
