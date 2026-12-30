@@ -171,6 +171,7 @@ test("private search-only results keep saved copies private across scopes and re
     const stored = memoryFile();
     let index = await openLocalIndex(stored.file);
     await index.add("saved", [entry("x", { version: "1" })]);
+    await index.add("saved-other", [entry("x", { version: "1" })]);
     if (mode === "cross-scope") {
       await index.add("search", [
         entry("x", { version: "1", private: true, mayBeSaved: false }),
