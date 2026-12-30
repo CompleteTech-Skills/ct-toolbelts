@@ -116,13 +116,19 @@ export function createUpdateOfferKeyboard(
         screen.update(makeView(offer, true, name, message));
         return;
       }
+      if (event.type === "query-input" && editingName) {
+        name = event.text;
+        screen.update(makeView(offer, true, name, message));
+        return;
+      }
       if (event.type !== "action") return;
       if (!editingName && event.actionId === UPDATE_ACTION) {
         answer("update");
       } else if (!editingName && event.actionId === EDIT_NAME_ACTION) {
         editingName = true;
-        message = "Type a name, then press Tab and Enter to save.";
+        message = "Type a name, then press Tab twice and Enter to save.";
         screen.update(makeView(offer, true, name, message));
+        screen.focusQuery();
       } else if (!editingName && event.actionId === NOT_NOW_ACTION) {
         answer("not-now");
       } else if (editingName && event.actionId === SAVE_NEW_ACTION) {
@@ -139,6 +145,7 @@ export function createUpdateOfferKeyboard(
       editingName = false;
       message = "The offer changed. Review it again before choosing.";
       screen.update(makeView(offer, false, name, message));
+      screen.focusQuery();
     },
     setNameMessage(nextMessage) {
       message = nextMessage;

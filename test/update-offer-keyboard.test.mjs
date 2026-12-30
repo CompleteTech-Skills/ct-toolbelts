@@ -160,8 +160,6 @@ test("name editing backtracks, rejects a bad name, then saves without changing o
   toActions(screen);
   screen.handleInput("\x1b[B");
   screen.handleInput("\r");
-  screen.handleInput("\t");
-  screen.handleInput("\r");
   screen.handleInput("bad name");
   screen.handleInput("\r");
   toActions(screen);
@@ -182,10 +180,10 @@ test("name editing backtracks, rejects a bad name, then saves without changing o
   assert.equal(choices.length, 1);
   screen.handleInput("\x1b[B");
   screen.handleInput("\r");
-  screen.handleInput("\t");
   for (let i = 0; i < 8; i += 1) screen.handleInput("\x7f");
   screen.handleInput("sample-plus");
   screen.handleInput("\r");
+  assert.match(screen.render(120).join("\n"), /Save as new: sample-plus/);
   toActions(screen);
   screen.handleInput("\r");
   assert.deepEqual(choices[1].answer, {
@@ -240,4 +238,41 @@ test("refresh requires another review, and Escape cancels as not now", () => {
   );
   second.handleInput("\x1b");
   assert.deepEqual(cancelled[0].answer, { choice: "not-now" });
+});
+
+test("refresh removes an outstanding save action focus", () => {
+  const { offer } = fixture();
+  const choices = [];
+  const screen = createUpdateOfferKeyboard(offer, (selection) =>
+    choices.push(selection),
+  );
+  toActions(screen);
+  screen.handleInput("\x1b[B");
+  screen.handleInput("\r");
+  screen.handleInput("fresh-name");
+  toActions(screen);
+  screen.handleInput("\x1b[B");
+  screen.refresh({ ...offer, nextVersion: "1.4.0" });
+  screen.handleInput("\r");
+  assert.equal(choices.length, 0);
+  assert.match(screen.render(120).join("\n"), /Query: /);
+});
+
+test("save uses the typed name without requiring Enter in the name field", () => {
+  const { offer } = fixture();
+  const choices = [];
+  const screen = createUpdateOfferKeyboard(offer, (selection) =>
+    choices.push(selection),
+  );
+  toActions(screen);
+  screen.handleInput("\x1b[B");
+  screen.handleInput("\r");
+  assert.match(screen.render(120).join("\n"), /> Query:/);
+  screen.handleInput("typed-name");
+  toActions(screen);
+  screen.handleInput("\r");
+  assert.deepEqual(choices[0].answer, {
+    choice: "save-as-new",
+    name: "typed-name",
+  });
 });

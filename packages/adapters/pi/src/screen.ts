@@ -22,6 +22,7 @@ export type ScreenView = {
 
 export type ScreenEvent =
   | { type: "query"; text: string }
+  | { type: "query-input"; text: string }
   | { type: "toggle"; rowId: string }
   | { type: "action"; actionId: string; rowId: string | null }
   | { type: "close" };
@@ -256,6 +257,7 @@ export function createScreen(
   render(width: number): string[];
   handleInput(data: string): void;
   update(view: ScreenView): void;
+  focusQuery(): void;
 } {
   let currentView = copyView(view);
   let queryText = currentView.query;
@@ -454,6 +456,7 @@ export function createScreen(
       }
       if (part === "query") {
         queryText += " ";
+        emit({ type: "query-input", text: queryText });
       }
       return;
     }
@@ -462,6 +465,7 @@ export function createScreen(
       cancelConfirm();
       if (part === "query") {
         queryText = dropLastCodePoint(queryText);
+        emit({ type: "query-input", text: queryText });
       }
       return;
     }
@@ -476,6 +480,7 @@ export function createScreen(
         return;
       }
       queryText += sanitizeQueryInput(data);
+      emit({ type: "query-input", text: queryText });
     }
   }
 
@@ -498,5 +503,12 @@ export function createScreen(
     }
   }
 
-  return { render, handleInput, update };
+  return {
+    render,
+    handleInput,
+    update,
+    focusQuery: () => {
+      part = "query";
+    },
+  };
 }
