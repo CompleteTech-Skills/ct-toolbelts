@@ -1,0 +1,129 @@
+export type ContextKey = { agent: string; model: string };
+export type ContextSizeAnswer =
+  | { state: "unasked" }
+  | { state: "skipped" }
+  | { state: "set"; tokens: number };
+export type SettingsFile = {
+  read(): Promise<string | undefined>;
+  replace(text: string): Promise<void>;
+};
+export type ContextSizeStore = {
+  get(key: ContextKey): Promise<ContextSizeAnswer>;
+  set(key: ContextKey, tokens: number): Promise<void>;
+  skip(key: ContextKey): Promise<void>;
+};
+
+const minimum = 1_000;
+const maximum = 100_000_000;
+
+function validateKey(key: ContextKey): string {
+  if (
+    typeof key?.agent !== "string" ||
+    key.agent.trim() === "" ||
+    typeof key?.model !== "string" ||
+    key.model.trim() === ""
+  ) {
+    throw new TypeError("agent and model must not be blank");
+  }
+  return JSON.stringify([key.agent, key.model]);
+}
+
+function validateTokens(tokens: number): void {
+  if (!Number.isSafeInteger(tokens) || tokens < minimum || tokens > maximum) {
+    throw new RangeError(
+      `context size must be a whole number from ${minimum} to ${maximum}`,
+    );
+  }
+}
+
+function readMap(text: string | undefined): Record<string, number | "skipped"> {
+  if (text === undefined)
+    return Object.create(null) as Record<string, number | "skipped">;
+  let value: unknown;
+  try {
+    value = JSON.parse(text);
+  } catch {
+    throw new TypeError("Context size settings file is malformed");
+  }
+  if (typeof value !== "object" || value === null || Array.isArray(value)) {
+    throw new TypeError("Context size settings file is malformed");
+  }
+  const result = Object.create(null) as Record<string, number | "skipped">;
+  for (const [key, entry] of Object.entries(value)) {
+    if (entry === "skipped") {
+      result[key] = entry;
+    } else if (
+      typeof entry === "number" &&
+      Number.isSafeInteger(entry) &&
+      entry >= minimum &&
+      entry <= maximum
+    ) {
+      result[key] = entry;
+    } else {
+      throw new TypeError("Context size settings file is malformed");
+    }
+  }
+  return result;
+}
+
+export function openContextSizes(file: SettingsFile): ContextSizeStore {
+  let changes = Promise.resolve();
+
+  async function update(
+    key: ContextKey,
+    value: number | "skipped",
+  ): Promise<void> {
+    const encodedKey = validateKey(key);
+    const operation = changes.then(async () => {
+      const values = readMap(await file.read());
+      values[encodedKey] = value;
+      await file.replace(JSON.stringify(values));
+    });
+    changes = operation.catch(() => undefined);
+    await operation;
+  }
+
+  return {
+    async get(key) {
+      const encodedKey = validateKey(key);
+      const values = readMap(await file.read());
+      if (!Object.hasOwn(values, encodedKey)) return { state: "unasked" };
+      const value = values[encodedKey];
+      return value === "skipped"
+        ? { state: "skipped" }
+        : { state: "set", tokens: value as number };
+    },
+    async set(key, tokens) {
+      validateTokens(tokens);
+      await update(key, tokens);
+    },
+    async skip(key) {
+      await update(key, "skipped");
+    },
+  };
+}
+
+export function shouldAskContextSize(
+  reported: number | null,
+  saved: ContextSizeAnswer,
+  personPresent: boolean,
+): boolean {
+  return reported === null && saved.state === "unasked" && personPresent;
+}
+
+export function chooseContextSize(
+  reported: number | null,
+  saved: ContextSizeAnswer,
+): { tokens: number; estimate: boolean } | null {
+  if (reported !== null) return { tokens: reported, estimate: false };
+  if (saved.state === "set") return { tokens: saved.tokens, estimate: true };
+  return null;
+}
+
+export function freeSpaceText(
+  tokens: number | null,
+  estimate: boolean,
+): string {
+  if (tokens === null) return "Free space not known";
+  return `Free space: ${tokens} tokens${estimate ? " (estimate)" : ""}`;
+}
