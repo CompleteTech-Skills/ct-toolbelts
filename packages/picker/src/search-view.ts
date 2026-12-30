@@ -180,6 +180,7 @@ function renderRows(rows: readonly ResultRow[]): ViewNode[] {
   return nodes;
 }
 
+/** `respondingSources` counts successful sources, including those with no rows. */
 export function searchStateFrom(
   text: string,
   rows: readonly ResultRow[],
