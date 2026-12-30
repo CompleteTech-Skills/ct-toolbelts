@@ -53,7 +53,7 @@ A tool fingerprint identifies a change to its definition: its name, description,
 
 ## Security Scans
 
-You choose which scanners to run and can select more than one. Cisco Skill Scanner is selected first. Snyk Agent Scan sends data out and asks you first. You can turn off all scanners; items are then marked **not scanned**, and every new version asks first.
+You choose which scanners to run and can select more than one. Cisco Skill Scanner is selected first. Snyk Agent Scan sends data out and asks you first. These scanners read skills, not MCP tools: every tool is marked **not scanned** and asks first for each exact version. You can turn off all scanners; skills are then marked **not scanned** too, and every new version asks first.
 
 A high or critical finding, a scanner failure, or a missing scanner pauses the item. A clean result from one scanner does not cancel another scanner's finding. Results say **“no known patterns found”**, never **“safe”**. A scan cannot prove that an item is harmless.
 
