@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { Belt, SkillItem } from "./belt-reader.ts";
 import type { ScanReport, ScanSeverity } from "./scan-runner.ts";
 import { findingKey, identifyFinding } from "./finding-identity.ts";
@@ -129,7 +130,9 @@ export async function rescanBelts(o: {
             finding.scanner,
             finding.rule,
             finding.file,
-            finding.matched,
+            createHash("sha256")
+              .update(JSON.stringify(finding.matched), "utf8")
+              .digest("hex"),
           ]);
         }
         if (known?.has(key) || seen.has(key)) continue;

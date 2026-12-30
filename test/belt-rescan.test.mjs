@@ -132,8 +132,9 @@ test("missing known keys hold deduplicated serious findings and report unknown c
 });
 
 test("unidentifiable serious findings use deduplicated fallback hold evidence", async () => {
+  const privateMatch = `SYNTHETIC_TOKEN_12345${String.fromCharCode(0xd800)}`;
   const unidentifiable = finding("scanner-a", "critical", {
-    matched: String.fromCharCode(0xd800),
+    matched: privateMatch,
   });
   const held = [];
   const result = await rescanBelts(
@@ -145,6 +146,7 @@ test("unidentifiable serious findings use deduplicated fallback hold evidence", 
   );
   assert.equal(held.length, 1);
   assert.match(held[0].key, /^\["fallback"/);
+  assert.equal(held[0].key.includes("SYNTHETIC_TOKEN_12345"), false);
   assert.equal(held[0].severity, "critical");
   assert.equal(result.results[0].status, "sent-to-hold");
   assert.equal(result.results[0].newFindings, null);
