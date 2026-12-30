@@ -51,6 +51,7 @@ import { runProgram } from "../../core/src/scanner-process.ts";
 import {
   addOverrides,
   checkOverrides,
+  isMalwareType,
   type ScanOverride,
 } from "../../core/src/scan-overrides.ts";
 import { skillSpector } from "../../core/src/scanners.ts";
@@ -301,7 +302,17 @@ function openOrigins(path: string): OriginStore {
 function openOverrides(path: string) {
   const list = async () => {
     const value = await readJson(path);
-    return value === undefined ? [] : checkOverrides(value);
+    if (value === undefined) return [];
+    // A type that is allowed finding by finding by now does not count for the
+    // whole type any more. Leaving it out only means asking again.
+    const outdated = (entry: unknown) =>
+      isRecord(entry) &&
+      entry.kind === "type" &&
+      typeof entry.type === "string" &&
+      isMalwareType(entry.type);
+    return checkOverrides(
+      Array.isArray(value) ? value.filter((entry) => !outdated(entry)) : value,
+    );
   };
   return {
     list,

@@ -144,16 +144,15 @@ const REASON_LIMIT = 300;
 /** What the scan found. "complete" is false when some of it had to be left out. */
 function flagReasons(screen: PauseScreen): { text: string; complete: boolean } {
   const reasons = [
-    ...screen.blocking.map((group) => {
-      const worst = group.findings.some((f) => f.severity === "critical")
-        ? "critical"
-        : "high";
-      const place = group.file
-        ? ` in ${group.file}${group.line === null ? "" : `, line ${group.line}`}`
-        : "";
-      const rules = [...new Set(group.findings.map((f) => f.rule))];
-      return `${worst}, ${group.type}${place} (${group.scanners.join(" and ")}, ${rules.length === 1 ? "rule" : "rules"} ${rules.join(", ")})`;
-    }),
+    // One line for each finding, because "always" covers each of them.
+    ...screen.blocking
+      .flatMap((group) => group.findings)
+      .map((finding) => {
+        const place = finding.file
+          ? ` in ${finding.file}${finding.line === null ? "" : `, line ${finding.line}`}`
+          : "";
+        return `${finding.severity}, ${finding.type}${place} (${finding.scanner}, rule ${finding.rule})`;
+      }),
     ...screen.failures.map((f) => `${f.scanner}: ${f.reason}`),
   ];
   const more = reasons.length - MAX_REASONS;

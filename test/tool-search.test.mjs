@@ -26,7 +26,6 @@ test("combined search returns skill results while a user server misses its deadl
     fingerprints: { get: async () => undefined, set: async () => {} },
     timeoutMs: 500,
     searchTimeoutMs: 25,
-    scannersEnabled: false,
   });
   let skillSearchStarted = false;
   const skills = {
@@ -71,7 +70,6 @@ test("slashless skill names are not routed to a similarly named user server", as
     grants: { find: async () => undefined, save: async () => {} },
     fingerprints: { get: async () => undefined, set: async () => {} },
     timeoutMs: 500,
-    scannersEnabled: false,
   });
   const skillResult = {
     status: "loaded",
