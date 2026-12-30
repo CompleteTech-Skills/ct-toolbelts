@@ -106,7 +106,7 @@ test("ranks a covering public belt before a partial saved belt", () => {
   assert.equal(ranked[1].covers, false);
 });
 
-test("partial matches list matched and missing needs in searchBelts message", async () => {
+test("partial message identifies the saved-first match without calling it closest", async () => {
   const needs = ["convert pdf", "summarize report", "send email"];
   const partial = makeCandidate("saved", {
     id: "belt:docs",
@@ -116,24 +116,39 @@ test("partial matches list matched and missing needs in searchBelts message", as
       origin: "stated",
     },
   });
+  const betterCoverage = makeEntry({
+    id: "belt:office",
+    name: "Office Kit",
+    tasks: {
+      value: [
+        { verb: "convert", object: "pdf files" },
+        { verb: "summarize", object: "reports" },
+      ],
+      origin: "stated",
+    },
+  });
 
   const result = await searchBelts({
     needs,
     local: async () => [partial],
-    publicBelts: async () => [],
+    publicBelts: async () => [betterCoverage],
   });
 
   assert.equal(result.next, "offer-partial");
   assert.equal(result.publicUnavailable, false);
-  assert.equal(result.matches.length, 1);
+  assert.equal(result.matches.length, 2);
   assert.equal(result.matches[0].covers, false);
+  assert.equal(result.matches[0].candidate.entry.id, "belt:docs");
   assert.deepEqual(result.matches[0].matched, ["convert pdf"]);
   assert.deepEqual(result.matches[0].missing, [
     "summarize report",
     "send email",
   ]);
+  assert.match(result.message, /Top saved-first match "Docs Helper"/);
   assert.match(result.message, /summarize report/i);
   assert.match(result.message, /send email/i);
+  assert.doesNotMatch(result.message, /closest/i);
+  assert.deepEqual(result.matches[1].missing, ["send email"]);
 });
 
 test("with no saved belts, returns public belts as ordinary public belts", async () => {

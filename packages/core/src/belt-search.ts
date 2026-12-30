@@ -218,8 +218,8 @@ export async function searchBelts(o: {
     matches,
     next: "offer-partial",
     message: publicUnavailable
-      ? `No belt covers every need. Closest belt "${top.candidate.entry.name}" is missing: ${top.missing.join(", ")}. Public belts are unavailable.`
-      : `No belt covers every need. Closest belt "${top.candidate.entry.name}" is missing: ${top.missing.join(", ")}.`,
+      ? `No belt covers every need. Top saved-first match "${top.candidate.entry.name}" is missing: ${top.missing.join(", ")}. Public belts are unavailable.`
+      : `No belt covers every need. Top saved-first match "${top.candidate.entry.name}" is missing: ${top.missing.join(", ")}.`,
     publicUnavailable,
   };
 }
