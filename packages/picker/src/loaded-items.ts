@@ -1,0 +1,181 @@
+import {
+  actionForm,
+  el,
+  type ActionValues,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
+import { scoreWarningText, type ScoreWarning } from "./score-warning.ts";
+
+export type LoadedRow = {
+  id: string;
+  kind: "skill" | "tool";
+  name: string;
+  tokens: number;
+};
+
+export type LoadedSnapshot = {
+  loaded: readonly LoadedRow[];
+  staying: readonly LoadedRow[];
+  warning: ScoreWarning;
+};
+
+export type UnloadDeps = {
+  read(): Promise<LoadedSnapshot>;
+  unload(id: string): Promise<{ ok: true } | { ok: false; message: string }>;
+};
+
+function compareCodeUnits(a: string, b: string): number {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
+export function sortBySize(rows: readonly LoadedRow[]): LoadedRow[] {
+  const copy: LoadedRow[] = [];
+  for (const row of rows) {
+    if (!Number.isFinite(row.tokens) || row.tokens < 0) {
+      throw new RangeError(
+        `Token count must be a finite non-negative number: ${row.tokens}`,
+      );
+    }
+    copy.push({ ...row });
+  }
+  copy.sort((a, b) => {
+    if (a.tokens !== b.tokens) return b.tokens - a.tokens;
+    const byName = compareCodeUnits(a.name, b.name);
+    if (byName !== 0) return byName;
+    return compareCodeUnits(a.id, b.id);
+  });
+  return copy;
+}
+
+function rowText(row: LoadedRow): string {
+  return `${row.kind}: ${row.name} — about ${row.tokens} tokens (estimate)`;
+}
+
+function warningSection(warning: ScoreWarning): ViewNode {
+  const children: ViewNode[] = [
+    el(
+      "p",
+      {},
+      el("strong", {}, `${warning.symbol} ${warning.label}`),
+      ` ${warning.score}`,
+    ),
+  ];
+  if (warning.message !== null) {
+    children.push(el("p", {}, warning.message));
+  }
+  if (warning.note !== null) {
+    children.push(el("p", {}, warning.note));
+  }
+  return el("section", {}, ...children);
+}
+
+export function loadedItemsView(
+  snapshot: LoadedSnapshot,
+  notice?: string,
+): PickerView {
+  const loaded = sortBySize(snapshot.loaded);
+  const staying = sortBySize(snapshot.staying);
+
+  const body: ViewNode[] = [warningSection(snapshot.warning)];
+
+  if (notice !== undefined) {
+    body.push(el("p", { role: "status" }, notice));
+  }
+
+  const loadedChildren: ViewNode[] = [el("h2", {}, "Loaded items")];
+  if (loaded.length === 0) {
+    loadedChildren.push(el("p", {}, "No loaded items."));
+  } else {
+    loadedChildren.push(
+      el(
+        "ul",
+        {},
+        ...loaded.map((row) =>
+          el(
+            "li",
+            {},
+            el("span", {}, rowText(row)),
+            " ",
+            actionForm(
+              "unload",
+              { item: row.id },
+              el("button", { type: "submit" }, `Unload ${row.name}`),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+  body.push(el("section", {}, ...loadedChildren));
+
+  if (staying.length > 0) {
+    body.push(
+      el(
+        "section",
+        {},
+        el("h2", {}, "Unloaded, but still counting"),
+        el("p", {}, "A new session clears them."),
+        el("ul", {}, ...staying.map((row) => el("li", {}, rowText(row)))),
+      ),
+    );
+  }
+
+  return {
+    title: "Loaded items",
+    body,
+    announcement: notice === undefined ? null : notice,
+  };
+}
+
+export async function handleUnload(
+  values: ActionValues,
+  deps: UnloadDeps,
+): Promise<PickerView> {
+  const before = await deps.read();
+  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
+  if (
+    !Array.isArray(rawItems) ||
+    rawItems.length !== 1 ||
+    typeof rawItems[0] !== "string" ||
+    rawItems[0] === ""
+  ) {
+    return loadedItemsView(before, "Choose one loaded item to unload.");
+  }
+
+  const id = rawItems[0];
+  const target = before.loaded.find((row) => row.id === id);
+  if (target === undefined) {
+    return loadedItemsView(before, "That item is not loaded.");
+  }
+
+  let result: { ok: true } | { ok: false; message: string };
+  try {
+    result = await deps.unload(target.id);
+  } catch {
+    const after = await deps.read();
+    return loadedItemsView(
+      after,
+      `${target.name} was not unloaded. The unload failed.`,
+    );
+  }
+
+  const after = await deps.read();
+  if (!result.ok) {
+    const detail = result.message.trim();
+    const notice =
+      detail === ""
+        ? `${target.name} was not unloaded.`
+        : `${target.name} was not unloaded. ${detail}`;
+    return loadedItemsView(after, notice);
+  }
+
+  const stayingNames = sortBySize(after.staying).map((row) => row.name);
+  const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
+  if (stayingNames.length > 0) {
+    parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+  }
+  return loadedItemsView(after, parts.join(" "));
+}
