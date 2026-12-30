@@ -46,7 +46,8 @@ function fieldOrigin(
       return entry.useCases?.origin ?? "unmarked";
     case "category":
       return entry.category !== undefined &&
-        indexFieldValueMatchesWord(entry.category.value, match.word)
+        (entry.category.value === match.word ||
+          indexFieldValueMatchesWord(entry.category.value, match.word))
         ? entry.category.origin
         : "unmarked";
     default:

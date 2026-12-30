@@ -154,6 +154,36 @@ test("uses kind origin and leaves source category labels unmarked", () => {
   ]);
 });
 
+test("preserves primary category origin for full-value category filters", () => {
+  const snapshot = [
+    entry("stated-category", {
+      name: "Stated category",
+      category: marked("software-development", "stated"),
+    }),
+    entry("worked-out-category", {
+      name: "Worked out category",
+      category: marked("software-development", "worked-out"),
+    }),
+  ];
+  const query = { filters: { category: "software-development" } };
+  const result = searchIndex(snapshot, query);
+  const summary = summarizeQueryMatchOrigins(snapshot, result, query);
+
+  assert.deepEqual(summary.counts, {
+    displayed: 2,
+    statedEvidence: 1,
+    workedOutOnly: 1,
+    unmarkedEvidence: 0,
+    filterOnly: 2,
+  });
+  assert.deepEqual(summary.results[0].stated, [
+    { field: "category", word: "software-development" },
+  ]);
+  assert.deepEqual(summary.results[1].workedOut, [
+    { field: "category", word: "software-development" },
+  ]);
+});
+
 test("uses NFKC when deciding whether a result is filter-only", () => {
   const snapshot = [entry("compatibility", { name: "株式会社" })];
   const query = { text: "㍿" };
