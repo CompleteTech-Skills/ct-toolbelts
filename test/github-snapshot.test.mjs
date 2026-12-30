@@ -8,6 +8,13 @@ import { join } from "node:path";
 import { cacheSkillFolder } from "../packages/core/src/skill-folder-cache.ts";
 import { createGitHubSnapshotReader } from "../packages/connectors/src/github-snapshot.ts";
 import { deflateSync } from "node:zlib";
+import { packet } from "../packages/connectors/src/git-protocol.ts";
+
+function sideband(channel, payload) {
+  const body = Buffer.concat([Buffer.from([channel]), payload]);
+  const length = (body.length + 4).toString(16).padStart(4, "0");
+  return Buffer.concat([Buffer.from(length, "ascii"), body]);
+}
 
 function wirePack(bytes) {
   let size = bytes.length;
@@ -26,12 +33,18 @@ function wirePack(bytes) {
   packHeader.write("PACK");
   packHeader.writeUInt32BE(2, 4);
   packHeader.writeUInt32BE(1, 8);
-  return Buffer.concat([
-    Buffer.from("0008NAK\n"),
+  const pack = Buffer.concat([
     packHeader,
     Buffer.from(header),
     deflateSync(bytes),
     Buffer.alloc(20),
+  ]);
+  return Buffer.concat([
+    packet("shallow-info\n"),
+    Buffer.from("0001"),
+    packet("packfile\n"),
+    sideband(1, pack),
+    Buffer.from("0000"),
   ]);
 }
 
@@ -122,10 +135,13 @@ function fixture({
   );
   const commit = object("commit", commitBytes);
   const addresses = [];
+  const requests = [];
   const fetch = async (url, init) => {
     addresses.push(url);
+    requests.push({ url, init });
 
-    const path = new URL(url).pathname;
+    const parsed = new URL(url);
+    const path = parsed.pathname;
     const raw = (data, status = 200, headers = {}) => ({
       ok: status >= 200 && status < 300,
       status,
@@ -142,26 +158,25 @@ function fixture({
       arrayBuffer: async () =>
         data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
     });
-    if (path.endsWith("/info/refs")) return raw(Buffer.from("filter"));
+    assert.equal(init.headers.authorization, undefined);
     if (path.endsWith("/git-upload-pack")) {
       assert.equal(init.method, "POST");
+      assert.equal(init.headers["Git-Protocol"], "version=2");
       return raw(wirePack(commitBytes));
     }
     assert.equal(init.method, "GET");
-    assert.equal(new URL(url).host, "api.github.com");
-    if (path.endsWith(`/git/commits/${commit}`)) {
-      assert.equal(init.headers.accept, "application/vnd.github+json");
-      return {
-        ...raw(Buffer.alloc(0)),
-        json: async () => ({ sha: commit, tree: { sha: root } }),
-      };
+    if (parsed.host === "raw.githubusercontent.com") {
+      if (path.endsWith("/SKILL.md")) return raw(bytes);
+      if (path.endsWith("/references/guide.md")) return raw(nestedBytes);
+      return raw(Buffer.alloc(0), 404);
     }
+    assert.equal(parsed.host, "api.github.com");
     const treeMatch = path.match(/\/git\/trees\/([a-f0-9]+)$/);
     if (treeMatch) {
       const id = treeMatch[1];
       const list = trees.get(id);
       if (!list) return raw(Buffer.alloc(0), 404);
-      const recursive = new URL(url).searchParams.has("recursive");
+      const recursive = parsed.searchParams.has("recursive");
       const entries =
         recursive && id === folder && nested
           ? [
@@ -179,14 +194,13 @@ function fixture({
         json: async () => ({ sha: id, truncated, tree: entries }),
       };
     }
-    if (path.endsWith(`/git/blobs/${blob}`)) return raw(bytes);
-    if (path.endsWith(`/git/blobs/${nestedBlob}`)) return raw(nestedBytes);
     return raw(Buffer.alloc(0), 404);
   };
   return {
     commit,
     fetch,
     addresses,
+    requests,
     trees,
     commitBytes,
     rootBody,
@@ -230,9 +244,12 @@ test("reads only a pinned folder, caches it, then reuses it offline", async (t) 
   assert.ok(data.addresses.every((address) => !address.includes("sibling")));
   assert.ok(
     data.addresses.every((address) =>
-      ["api.github.com", "github.com"].includes(new URL(address).host),
+      ["api.github.com", "github.com", "raw.githubusercontent.com"].includes(
+        new URL(address).host,
+      ),
     ),
   );
+  assert.ok(data.addresses.every((address) => !address.includes("info/refs")));
 });
 
 test("walks a selected top level folder and encodes every path part", async () => {
@@ -296,11 +313,10 @@ test("caches the repository root and reuses it offline", async (t) => {
     .update(`commit ${commitBody.length}\0`)
     .update(commitBody)
     .digest("hex");
-  const fetch = async (url) => {
-    if (url.includes("/info/refs") || url.includes("/git-upload-pack")) {
-      const bytes = url.includes("/info/refs")
-        ? Buffer.from("filter")
-        : wirePack(commitBody);
+  const fetch = async (url, init) => {
+    if (url.includes("/git-upload-pack")) {
+      assert.equal(init.headers["Git-Protocol"], "version=2");
+      const bytes = wirePack(commitBody);
       return {
         ok: true,
         status: 200,
@@ -313,14 +329,7 @@ test("caches the repository root and reuses it offline", async (t) => {
         }),
       };
     }
-    if (url.includes(`/git/commits/${commit}`))
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: () => null },
-        json: async () => ({ sha: commit, tree: { sha: selected } }),
-      };
-    if (url.includes("/git/blobs/")) {
+    if (new URL(url).host === "raw.githubusercontent.com") {
       const bytes = Buffer.from("skill\n");
       return {
         ok: true,
@@ -373,7 +382,8 @@ test("limits blob concurrency and aborts pending reads after a failure", async (
   const data = fixture();
   let active = 0;
   const fetch = async (url, init) => {
-    if (!url.includes("/git/blobs/")) return data.fetch(url, init);
+    if (new URL(url).host !== "raw.githubusercontent.com")
+      return data.fetch(url, init);
     active++;
     assert.ok(active <= 6);
     init.signal.addEventListener("abort", () => {}, { once: true });
@@ -439,12 +449,13 @@ test("reports each refusal and response error kind", async () => {
           ...e,
           fetch: async (url, init) => {
             const r = await e.fetch(url, init);
-            if (url.includes("/git/commits/"))
+            if (url.includes("/git/trees/"))
               return {
                 ...r,
                 json: async () => ({
                   sha: "0".repeat(40),
-                  tree: { sha: "0".repeat(40) },
+                  truncated: false,
+                  tree: [],
                 }),
               };
             return r;
@@ -536,7 +547,7 @@ test("enforces actual streamed bytes and detects inaccurate listed sizes", async
           return listing;
         },
       };
-    if (url.includes("/git/blobs/"))
+    if (new URL(url).host === "raw.githubusercontent.com")
       return {
         ...response,
         body: new ReadableStream({
@@ -588,11 +599,12 @@ test("reads JSON metadata and exact commit bytes through Git smart HTTP", async 
   const data = fixture();
   const directory = await mkdtemp(join(tmpdir(), "github-git-fixture-"));
   t.after(() => rm(directory, { recursive: true, force: true }));
-  const git = (args, input) =>
+  const git = (args, input, env) =>
     execFileSync("git", args, {
       cwd: directory,
       input,
       stdio: ["pipe", "pipe", "pipe"],
+      ...(env ? { env: { ...process.env, ...env } } : {}),
     });
   git(["init", "--bare", "."]);
   for (const [type, bytes] of [
@@ -607,34 +619,12 @@ test("reads JSON metadata and exact commit bytes through Git smart HTTP", async 
   const cacheRoot = await mkdtemp(join(tmpdir(), "github-git-cache-"));
   t.after(() => rm(cacheRoot, { recursive: true, force: true }));
   const fetch = async (url, init) => {
-    if (url.includes("/info/refs")) {
-      const advertisement = git([
-        "-c",
-        "uploadpack.allowFilter=true",
-        "upload-pack",
-        "--stateless-rpc",
-        "--advertise-refs",
-        ".",
-      ]);
-      const bytes = Buffer.concat([
-        Buffer.from("001e# service=git-upload-pack\n0000"),
-        advertisement,
-      ]);
-      return {
-        ok: true,
-        status: 200,
-        headers: { get: () => null },
-        body: new ReadableStream({
-          start(c) {
-            c.enqueue(bytes);
-            c.close();
-          },
-        }),
-      };
-    }
     if (!url.includes("/git-upload-pack")) return data.fetch(url, init);
+    assert.equal(init.headers["Git-Protocol"], "version=2");
     const bytes = git(
       [
+        "-c",
+        "protocol.version=2",
         "-c",
         "uploadpack.allowFilter=true",
         "upload-pack",
@@ -642,6 +632,7 @@ test("reads JSON metadata and exact commit bytes through Git smart HTTP", async 
         ".",
       ],
       init.body,
+      { GIT_PROTOCOL: "version=2" },
     );
     return {
       ok: true,
@@ -661,18 +652,6 @@ test("reads JSON metadata and exact commit bytes through Git smart HTTP", async 
     readSnapshot: createGitHubSnapshotReader({ fetch }),
   });
   assert.deepEqual(result.files, ["SKILL.md"]);
-  const wrongTree = async (url, init) => {
-    const response = await data.fetch(url, init);
-    if (!url.includes("/git/commits/")) return response;
-    return {
-      ...response,
-      json: async () => ({ sha: data.commit, tree: { sha: "0".repeat(40) } }),
-    };
-  };
-  await assert.rejects(
-    createGitHubSnapshotReader({ fetch: wrongTree })(identity(data.commit)),
-    (e) => e.kind === "bad-response",
-  );
   const tampered = async (url, init) => {
     if (!url.includes("/git-upload-pack")) return data.fetch(url, init);
     const bytes = wirePack(
@@ -700,7 +679,7 @@ test("rejects a stream shorter than its listed blob size", async () => {
   const data = fixture();
   const fetch = async (url, init) => {
     const response = await data.fetch(url, init);
-    if (!url.includes("/git/blobs/")) return response;
+    if (new URL(url).host !== "raw.githubusercontent.com") return response;
     return {
       ...response,
       body: new ReadableStream({
@@ -737,5 +716,295 @@ test("classifies a stalled tree response as a timeout", async () => {
   await assert.rejects(
     createGitHubSnapshotReader({ fetch, timeoutMs: 10 })(identity(data.commit)),
     (error) => error.kind === "offline",
+  );
+});
+
+test("loads a 12-file skill two folders deep with at most three API requests and no info/refs", async () => {
+  const object = (type, body) =>
+    createHash("sha1")
+      .update(`${type} ${body.length}\0`)
+      .update(body)
+      .digest("hex");
+  const files = Array.from({ length: 12 }, (_, index) => {
+    const name = `file-${String(index).padStart(2, "0")}.md`;
+    const body = Buffer.from(`content ${index}\n`);
+    return { name, body, sha: object("blob", body) };
+  }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+  const rawBlobs = new Map(
+    files.map((file) => [`skills/nano-pdf/${file.name}`, file.body]),
+  );
+  const treeBody = (entries) =>
+    Buffer.concat(
+      entries.flatMap((e) => [
+        Buffer.from(`${e.mode === "040000" ? "40000" : e.mode} ${e.path}\0`),
+        Buffer.from(e.sha, "hex"),
+      ]),
+    );
+  const skillEntries = files.map((f) => ({
+    path: f.name,
+    mode: "100644",
+    type: "blob",
+    sha: f.sha,
+    size: f.body.length,
+  }));
+  const skillSha = object("tree", treeBody(skillEntries));
+  const skillsEntries = [
+    { path: "nano-pdf", mode: "040000", type: "tree", sha: skillSha },
+  ];
+  const skillsSha = object("tree", treeBody(skillsEntries));
+  const rootEntries = [
+    { path: "skills", mode: "040000", type: "tree", sha: skillsSha },
+  ];
+  const rootSha = object("tree", treeBody(rootEntries));
+  const author = "Fixture <fixture@example.invalid> 1700000000 +0000";
+  const commitBytes = Buffer.from(
+    `tree ${rootSha}\nauthor ${author}\ncommitter ${author}\n\nfixture\n`,
+  );
+  const commit = object("commit", commitBytes);
+  const trees = new Map([
+    [rootSha, rootEntries],
+    [skillsSha, skillsEntries],
+    [skillSha, skillEntries],
+  ]);
+
+  const recorded = [];
+  const fetch = async (url, init) => {
+    recorded.push({ url, init });
+    const parsed = new URL(url);
+    assert.equal(init.headers.authorization, undefined);
+    const makeRaw = (data, status = 200) => ({
+      ok: status >= 200 && status < 300,
+      status,
+      headers: { get: () => null },
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(data);
+          c.close();
+        },
+      }),
+    });
+    if (parsed.host === "github.com") {
+      assert.ok(!parsed.pathname.endsWith("/info/refs"));
+      assert.equal(init.headers["Git-Protocol"], "version=2");
+      return makeRaw(wirePack(commitBytes));
+    }
+    if (parsed.host === "api.github.com") {
+      const m = parsed.pathname.match(/\/git\/trees\/([a-f0-9]+)$/);
+      assert.ok(m);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({
+          sha: m[1],
+          truncated: false,
+          tree: trees.get(m[1]),
+        }),
+      };
+    }
+    assert.equal(parsed.host, "raw.githubusercontent.com");
+    const rel = parsed.pathname.split("/").slice(4).join("/");
+    return makeRaw(rawBlobs.get(rel));
+  };
+
+  const snapshot = await createGitHubSnapshotReader({ fetch })({
+    repository: "openclaw/openclaw",
+    folder: "skills/nano-pdf",
+    commit,
+  });
+  assert.equal(snapshot.entries.length, 12);
+  const apiRequests = recorded.filter(
+    (r) => new URL(r.url).host === "api.github.com",
+  );
+  const rawRequests = recorded.filter(
+    (r) => new URL(r.url).host === "raw.githubusercontent.com",
+  );
+  const gitRequests = recorded.filter(
+    (r) => new URL(r.url).host === "github.com",
+  );
+  assert.ok(
+    apiRequests.length <= 3,
+    `expected <= 3 API calls, got ${apiRequests.length}`,
+  );
+  assert.equal(rawRequests.length, 12);
+  assert.equal(gitRequests.length, 1);
+  assert.ok(recorded.every((r) => !r.url.includes("info/refs")));
+  assert.ok(
+    gitRequests.every((r) => r.init.headers["Git-Protocol"] === "version=2"),
+  );
+});
+
+test("refuses wrong raw blob content and redirects", async () => {
+  const data = fixture();
+  const wrongBlob = async (url, init) => {
+    const response = await data.fetch(url, init);
+    if (new URL(url).host !== "raw.githubusercontent.com") return response;
+    const wrong = Buffer.from("SKILL\n");
+    return {
+      ...response,
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(wrong);
+          c.close();
+        },
+      }),
+    };
+  };
+  await assert.rejects(
+    createGitHubSnapshotReader({ fetch: wrongBlob })(identity(data.commit)),
+    (error) => error.kind === "bad-response",
+  );
+
+  for (const host of [
+    "github.com",
+    "api.github.com",
+    "raw.githubusercontent.com",
+  ]) {
+    const redirectFetch = async (url, init) => {
+      if (new URL(url).host === host)
+        return {
+          ok: false,
+          status: 302,
+          headers: { get: () => "https://other.invalid/" },
+        };
+      return data.fetch(url, init);
+    };
+    await assert.rejects(
+      createGitHubSnapshotReader({ fetch: redirectFetch })(
+        identity(data.commit),
+      ),
+      (error) => error.kind === "bad-response",
+    );
+  }
+});
+
+test("refuses channel 3 and ERR packets from git-upload-pack", async () => {
+  const data = fixture();
+  const cases = [
+    [
+      Buffer.concat([
+        packet("packfile\n"),
+        sideband(3, Buffer.from(`upload-pack: not our ref ${data.commit}`)),
+        Buffer.from("0000"),
+      ]),
+      "not-found",
+    ],
+    [
+      Buffer.concat([
+        packet(`ERR upload-pack: not our ref ${data.commit}\n`),
+        Buffer.from("0000"),
+      ]),
+      "not-found",
+    ],
+    [
+      Buffer.concat([packet("ERR unexpected failure\n"), Buffer.from("0000")]),
+      "bad-response",
+    ],
+  ];
+  for (const [wire, expectedKind] of cases) {
+    const fetch = async (url, init) => {
+      if (!url.includes("/git-upload-pack")) return data.fetch(url, init);
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        body: new ReadableStream({
+          start(c) {
+            c.enqueue(wire);
+            c.close();
+          },
+        }),
+      };
+    };
+    await assert.rejects(
+      createGitHubSnapshotReader({ fetch })(identity(data.commit)),
+      (error) => error.kind === expectedKind,
+    );
+  }
+});
+
+test("encodes spaces, # and % in raw folder and file names", async () => {
+  const object = (type, body) =>
+    createHash("sha1")
+      .update(`${type} ${body.length}\0`)
+      .update(body)
+      .digest("hex");
+  const fileName = "note #1 100%.md";
+  const folderName = "my skill #2 50%";
+  const content = Buffer.from("encoded\n");
+  const blobSha = object("blob", content);
+  const folderEntries = [
+    {
+      path: fileName,
+      mode: "100644",
+      type: "blob",
+      sha: blobSha,
+      size: content.length,
+    },
+  ];
+  const folderBody = Buffer.concat([
+    Buffer.from(`100644 ${fileName}\0`),
+    Buffer.from(blobSha, "hex"),
+  ]);
+  const folderSha = object("tree", folderBody);
+  const rootEntries = [
+    { path: folderName, mode: "040000", type: "tree", sha: folderSha },
+  ];
+  const rootBody = Buffer.concat([
+    Buffer.from(`40000 ${folderName}\0`),
+    Buffer.from(folderSha, "hex"),
+  ]);
+  const rootSha = object("tree", rootBody);
+  const author = "Fixture <fixture@example.invalid> 1700000000 +0000";
+  const commitBytes = Buffer.from(
+    `tree ${rootSha}\nauthor ${author}\ncommitter ${author}\n\nfixture\n`,
+  );
+  const commit = object("commit", commitBytes);
+  const trees = new Map([
+    [rootSha, rootEntries],
+    [folderSha, folderEntries],
+  ]);
+
+  let rawUrl = "";
+  const fetch = async (url, init) => {
+    const parsed = new URL(url);
+    const makeRaw = (bytes) => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => null },
+      body: new ReadableStream({
+        start(c) {
+          c.enqueue(bytes);
+          c.close();
+        },
+      }),
+    });
+    if (parsed.host === "github.com") return makeRaw(wirePack(commitBytes));
+    if (parsed.host === "api.github.com") {
+      const id = parsed.pathname.match(/\/git\/trees\/([a-f0-9]+)$/)[1];
+      return {
+        ok: true,
+        status: 200,
+        headers: { get: () => null },
+        json: async () => ({
+          sha: id,
+          truncated: false,
+          tree: trees.get(id),
+        }),
+      };
+    }
+    rawUrl = url;
+    return makeRaw(content);
+  };
+
+  const snapshot = await createGitHubSnapshotReader({ fetch })({
+    repository: "owner/repo",
+    folder: folderName,
+    commit,
+  });
+  assert.equal(snapshot.entries[0].path, fileName);
+  assert.equal(
+    rawUrl,
+    `https://raw.githubusercontent.com/owner/repo/${commit}/my%20skill%20%232%2050%25/note%20%231%20100%25.md`,
   );
 });
