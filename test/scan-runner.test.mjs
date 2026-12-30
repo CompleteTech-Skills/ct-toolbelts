@@ -1,0 +1,242 @@
+import assert from "node:assert/strict";
+import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { runScanners } from "../packages/core/src/scan-runner.ts";
+import { runProgram } from "../packages/core/src/scanner-process.ts";
+
+const result = (overrides = {}) => ({
+  exitCode: 0,
+  stdout: "",
+  stderr: "",
+  timedOut: false,
+  networkBlocked: false,
+  ...overrides,
+});
+
+async function fixture(t) {
+  const root = await mkdtemp(join(tmpdir(), "scan-runner-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "nested"));
+  await writeFile(join(root, "SKILL.md"), "skill text\n");
+  await writeFile(join(root, "nested", "tool.ts"), "export {}\n");
+  return { path: root, files: ["SKILL.md", "nested/tool.ts"] };
+}
+
+function scanner(overrides = {}) {
+  return {
+    id: "sample",
+    version: "1.2.3",
+    versionArgs: ["--version"],
+    program: "scanner",
+    offline: true,
+    timeoutMs: 1000,
+    okExitCodes: [0],
+    args: (folder) => [folder],
+    parse: () => [],
+    ...overrides,
+  };
+}
+
+function runWith(scan, overrides = {}) {
+  return async ({ args }) =>
+    args[0] === "--version"
+      ? result({ stdout: "1.2.3\n" })
+      : typeof scan === "function"
+        ? scan(args)
+        : result(scan);
+}
+
+test("high finding fails while low finding remains listed and passes", async (t) => {
+  const folder = await fixture(t);
+  const low = await runScanners(
+    folder,
+    [
+      scanner({
+        parse: () => [
+          {
+            severity: "low",
+            type: "pattern",
+            rule: "r",
+            file: null,
+            line: null,
+            matched: null,
+            message: "low",
+          },
+        ],
+      }),
+    ],
+    runWith(result()),
+  );
+  assert.equal(low.evidence, "passed");
+  assert.equal(low.summary, "known patterns found");
+  assert.equal(low.findings.length, 1);
+
+  const high = await runScanners(
+    folder,
+    [
+      scanner({
+        parse: () => [
+          {
+            severity: "high",
+            type: "pattern",
+            rule: "r",
+            file: null,
+            line: null,
+            matched: null,
+            message: "high",
+          },
+        ],
+      }),
+    ],
+    runWith(result()),
+  );
+  assert.equal(high.evidence, "failed");
+});
+
+test("scanner failures are recorded and remaining scanners still run", async (t) => {
+  const folder = await fixture(t);
+  const calls = [];
+  const report = await runScanners(
+    folder,
+    [
+      scanner({ id: "crash", program: "crash" }),
+      scanner({ id: "timeout", program: "timeout" }),
+      scanner({ id: "missing", program: "missing" }),
+      scanner({ id: "remaining", program: "remaining" }),
+    ],
+    async ({ program, args }) => {
+      calls.push(program);
+      if (args[0] === "--version") return result({ stdout: "1.2.3" });
+      if (program === "crash") return result({ exitCode: 2 });
+      if (program === "timeout")
+        return result({ exitCode: null, timedOut: true });
+      if (program === "missing")
+        return result({ exitCode: null, stderr: "spawn ENOENT" });
+      return result();
+    },
+  );
+  assert.equal(report.evidence, "failed");
+  assert.deepEqual(
+    report.failures.map((f) => f.scanner),
+    ["crash", "timeout", "missing"],
+  );
+  assert.equal(calls.includes("remaining"), true);
+});
+
+test("version mismatch, unreadable output, and unknown severity fail", async (t) => {
+  const folder = await fixture(t);
+  const mismatch = await runScanners(folder, [scanner()], async ({ args }) =>
+    args[0] === "--version" ? result({ stdout: "1.2.4" }) : result(),
+  );
+  assert.equal(mismatch.evidence, "failed");
+  assert.match(mismatch.failures[0].reason, /version/);
+
+  const unreadable = await runScanners(folder, [scanner()], async ({ args }) =>
+    args[0] === "--version"
+      ? result({ stdout: "1.2.3" })
+      : result({ stdout: "\ufffd" }),
+  );
+  assert.equal(unreadable.evidence, "failed");
+  assert.match(unreadable.failures[0].reason, /output/);
+
+  const unknown = await runScanners(
+    folder,
+    [
+      scanner({
+        parse: () => [
+          {
+            severity: "urgent",
+            type: "x",
+            rule: "x",
+            file: null,
+            line: null,
+            matched: null,
+            message: "x",
+          },
+        ],
+      }),
+    ],
+    runWith(result()),
+  );
+  assert.equal(unknown.evidence, "failed");
+});
+
+test("clean output never clears another scanner finding", async (t) => {
+  const folder = await fixture(t);
+  const report = await runScanners(
+    folder,
+    [
+      scanner({
+        id: "flag",
+        parse: () => [
+          {
+            severity: "critical",
+            type: "x",
+            rule: "x",
+            file: null,
+            line: null,
+            matched: null,
+            message: "flag",
+          },
+        ],
+      }),
+      scanner({ id: "clean" }),
+    ],
+    runWith(result()),
+  );
+  assert.equal(report.evidence, "failed");
+  assert.equal(report.findings.length, 1);
+  assert.equal(report.findings[0].scanner, "flag");
+});
+
+test("changed files and duplicate scanner ids fail; no scanners are disabled", async (t) => {
+  const folder = await fixture(t);
+  const changed = await runScanners(folder, [scanner()], async ({ args }) => {
+    if (args[0] === "--version") return result({ stdout: "1.2.3" });
+    await writeFile(join(folder.path, "SKILL.md"), "changed\n");
+    return result();
+  });
+  assert.equal(changed.evidence, "failed");
+  assert.match(changed.failures[0].reason, /changed/i);
+  assert.equal(
+    await readFile(join(folder.path, "SKILL.md"), "utf8"),
+    "changed\n",
+  );
+
+  const duplicates = await runScanners(
+    folder,
+    [scanner(), scanner()],
+    runWith(result()),
+  );
+  assert.equal(duplicates.evidence, "failed");
+  assert.match(duplicates.failures[0].reason, /duplicate/i);
+
+  const disabled = await runScanners(folder, [], runWith(result()));
+  assert.equal(disabled.evidence, "disabled");
+  assert.equal(disabled.summary, "not scanned");
+});
+
+test("process runner enforces output limit and reports timeout", async () => {
+  const limit = await runProgram({
+    program: process.execPath,
+    args: ["-e", "process.stdout.write('x'.repeat(11 * 1024 * 1024))"],
+    timeoutMs: 5000,
+    blockNetwork: false,
+  });
+  assert.equal(
+    limit.stdout.length + limit.stderr.length <= 10 * 1024 * 1024,
+    true,
+  );
+  assert.equal(limit.exitCode, null);
+
+  const timeout = await runProgram({
+    program: process.execPath,
+    args: ["-e", "setTimeout(() => {}, 5000)"],
+    timeoutMs: 50,
+    blockNetwork: false,
+  });
+  assert.equal(timeout.timedOut, true);
+  assert.equal(timeout.exitCode, null);
+});
