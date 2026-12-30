@@ -94,6 +94,28 @@ test("finds the server entry in JSON and TOML", () => {
   });
 });
 
+test("finds a TOML server entry after a leading byte-order mark", () => {
+  const result = findLeftovers({
+    agent: "codex",
+    configs: [
+      {
+        path: "config.toml",
+        format: "toml",
+        text: '\uFEFF[mcp_servers.ct-toolbelts]\ncommand = "ct-toolbelts"\n',
+      },
+    ],
+    folders: [],
+    copiedSkills: [],
+  });
+
+  assert.deepEqual(result, {
+    leftovers: [
+      { kind: "server-entry", path: "config.toml", name: "ct-toolbelts" },
+    ],
+    unchecked: [],
+  });
+});
+
 test("finds permission rules", () => {
   const result = findLeftovers({
     agent: "claude-code",

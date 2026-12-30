@@ -329,7 +329,7 @@ function hasInlineServerKey(line: string): boolean {
 }
 
 function hasTomlServerEntry(text: string): boolean {
-  const lines = text.split(/\r?\n/);
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/);
   let multiline: MultilineDelimiter | null = null;
   let table: string[] = [];
 
