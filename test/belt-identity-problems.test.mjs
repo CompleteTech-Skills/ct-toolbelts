@@ -65,7 +65,11 @@ test("does not fabricate duplicate skill identities from missing fields in YAML 
   assert.equal(dupSkills.length, 1, JSON.stringify(result.problems));
   assert.equal(dupSkills[0].field, "items[3]");
   assert.equal(dupSkills[0].line, lineOf(text, "  - kind: skill", 4));
-  assert.match(dupSkills[0].fix, /Keep one entry/i);
+  assert.match(dupSkills[0].fix, /Keep the first entry at items\[2\]/i);
+  assert.match(
+    dupSkills[0].fix,
+    new RegExp(`line ${lineOf(text, "  - kind: skill", 3)}\\b`),
+  );
 
   for (const field of [
     "items[0].repo",
@@ -198,6 +202,7 @@ test("does not report servers missing names as duplicates and continues checking
   assert.equal(dupServers.length, 1, JSON.stringify(result.problems));
   assert.equal(dupServers[0].field, "items[3].server");
   assert.equal(dupServers[0].line, lineOf(text, "server: alpha", 2));
+  assert.match(dupServers[0].fix, /first server at items\[2\]\.server/i);
   assert.match(dupServers[0].fix, /unique name/i);
 
   const dupTools = result.problems.filter((p) =>
@@ -206,7 +211,8 @@ test("does not report servers missing names as duplicates and continues checking
   assert.equal(dupTools.length, 1, JSON.stringify(result.problems));
   assert.equal(dupTools[0].field, "items[0].tools[1].name");
   assert.equal(dupTools[0].line, lineOf(text, "name: read_file", 2));
-  assert.match(dupTools[0].fix, /unique names/i);
+  assert.match(dupTools[0].fix, /first tool at items\[0\]\.tools\[0\]\.name/i);
+  assert.match(dupTools[0].fix, /unique name/i);
 
   for (const field of ["items[0].server", "items[1].server"]) {
     assert.ok(
