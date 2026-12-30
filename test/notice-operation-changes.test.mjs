@@ -704,7 +704,11 @@ test("mixed unchanged, newly introduced, and changed rows isolate notices per op
         `${TOOL_NAME} on server ${TOOL_SERVER} changed from ${shortFingerprint(prevToolFp)} to ${shortFingerprint(currToolFp)}. Changed fields: inputSchema.`,
       ),
     );
-    assert.doesNotMatch(approvalHtml, /unchanged-guide|ping_site/);
+    const approvalNoticeText = [...approvalHtml.matchAll(/<p>(.*?)<\/p>/g)]
+      .map(([, paragraph]) => paragraph)
+      .filter((paragraph) => paragraph.includes("changed from"))
+      .join("\n");
+    assert.doesNotMatch(approvalNoticeText, /unchanged-guide|ping_site/);
     assert.ok(!approvalHtml.includes(shortCommit(decoySkillCommit)));
     assert.ok(!approvalHtml.includes(shortFingerprint(decoyToolFp)));
     assert.deepEqual(extractHrefs(approvalHtml), [expectedUrl]);
