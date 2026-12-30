@@ -3,8 +3,21 @@ import type {
   SearchInput,
   SourceListing,
 } from "../../connectors/src/connector-contract.ts";
-import type { SearchCache, SourcePolicy } from "./search-cache.ts";
+import type {
+  CachedAnswer,
+  SavedAnswer,
+  SearchCache,
+  SourcePolicy,
+} from "./search-cache.ts";
 import type { SearchSource, SourceAnswer } from "./parallel-search.ts";
+
+type SharedRequest = {
+  controller: AbortController;
+  promise: Promise<CachedAnswer<SavedAnswer>>;
+  callers: number;
+};
+
+const sharedRequests = new WeakMap<SearchCache, Map<string, SharedRequest>>();
 
 /** Adapt a connector to parallel search while caching each source independently. */
 export function createCachedSourceSearch(
@@ -13,12 +26,70 @@ export function createCachedSourceSearch(
   policy: SourcePolicy,
 ): SearchSource<SearchInput, SourceListing> {
   const pagination = new Map<string, { fetchedAt: number; more: boolean }>();
+  let inFlight = sharedRequests.get(cache);
+  if (!inFlight) {
+    inFlight = new Map();
+    sharedRequests.set(cache, inFlight);
+  }
   return {
     source: connector.source,
     async search(input, signal): Promise<SourceAnswer<SourceListing>> {
-      const answer = await cache.search(connector.source, input, policy, () =>
-        connector.search(input, signal),
-      );
+      if (signal?.aborted) throw signal.reason;
+      const key = JSON.stringify([
+        connector.source,
+        input.text.trim(),
+        input.owner,
+        input.limit,
+        input.page,
+      ]);
+      let shared = inFlight.get(key);
+      if (!shared) {
+        const controller = new AbortController();
+        let pending: SharedRequest;
+        const promise = cache
+          .search(connector.source, input, policy, () =>
+            connector.search(input, controller.signal),
+          )
+          .finally(() => {
+            if (inFlight.get(key) === pending) inFlight.delete(key);
+          });
+        pending = { controller, callers: 0, promise };
+        shared = pending;
+        inFlight.set(key, shared);
+      }
+      shared.callers++;
+      let active = true;
+      const leave = () => {
+        if (!active) return;
+        active = false;
+        shared!.callers--;
+        if (shared!.callers === 0) shared!.controller.abort();
+      };
+      let answer: CachedAnswer<SavedAnswer>;
+      try {
+        answer = signal
+          ? await new Promise((resolve, reject) => {
+              const onAbort = () => {
+                leave();
+                reject(signal.reason);
+              };
+              signal.addEventListener("abort", onAbort, { once: true });
+              shared!.promise.then(
+                (value) => {
+                  signal.removeEventListener("abort", onAbort);
+                  resolve(value);
+                },
+                (error: unknown) => {
+                  signal.removeEventListener("abort", onAbort);
+                  reject(error);
+                },
+              );
+              if (signal.aborted) onAbort();
+            })
+          : await shared.promise;
+      } finally {
+        leave();
+      }
       if (!answer.ok) {
         return {
           ok: false,
@@ -32,7 +103,6 @@ export function createCachedSourceSearch(
           ...(answer.retryAt === undefined ? {} : { retryAt: answer.retryAt }),
         };
       }
-      const key = JSON.stringify(input);
       let more =
         "more" in answer && typeof answer.more === "boolean"
           ? answer.more

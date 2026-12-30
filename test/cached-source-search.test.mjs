@@ -165,6 +165,46 @@ test("passes cancellation to connector queries and reports one exhausted source"
   assert.equal(observedSignal.aborted, true);
 });
 
+test("one cancelled caller does not cancel a shared source search", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
+  let calls = 0;
+  let connectorSignal;
+  let finishSearch;
+  const connector = {
+    source: "shared",
+    search(_input, signal) {
+      calls++;
+      connectorSignal = signal;
+      return new Promise((resolve) => {
+        finishSearch = () =>
+          resolve({
+            ok: true,
+            results: [listing("shared", "done")],
+            more: false,
+            dropped: 0,
+          });
+      });
+    },
+  };
+  const policy = { saveToDisk: false, keepMs: 10 };
+  const source = createCachedSourceSearch(connector, cache, policy);
+  const otherAdapter = createCachedSourceSearch(connector, cache, policy);
+  const firstController = new AbortController();
+  const first = source.search({ text: "same" }, firstController.signal);
+  const second = otherAdapter.search(
+    { text: "same" },
+    new AbortController().signal,
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  firstController.abort(new Error("first caller cancelled"));
+  await assert.rejects(first, /first caller cancelled/);
+  assert.equal(connectorSignal.aborted, false);
+  finishSearch();
+  assert.equal((await second).ok, true);
+  assert.equal(calls, 1);
+});
+
 test("a failed connector query is retried and can recover", async () => {
   const cache = createSearchCache({ file: memoryFile(), now: () => 42 });
   let calls = 0;
