@@ -19,6 +19,7 @@ export type FieldMatch = {
     "name" | "task" | "useCase" | "category" | "tag" | "description" | "kind";
   word: string;
   filterOnly?: true;
+  filterWords?: string[];
 };
 
 export type IndexHit = {
@@ -237,21 +238,28 @@ function addMatch(
   field: FieldMatch["field"],
   word: string,
   filterOnly = false,
+  filterWords?: string[],
 ): void {
   const key = `${field}\0${word}`;
   if (seen.has(key)) {
-    if (!filterOnly && field === "category") {
+    if (!filterOnly) {
       const existing = matched.find(
         (match) => match.field === field && match.word === word,
       );
       if (existing?.filterOnly) delete existing.filterOnly;
+      if (existing !== undefined && filterWords !== undefined) {
+        existing.filterWords = filterWords;
+      }
     }
     return;
   }
   seen.add(key);
-  matched.push(
-    filterOnly ? { field, word, filterOnly: true } : { field, word },
-  );
+  matched.push({
+    field,
+    word,
+    ...(filterOnly ? { filterOnly: true as const } : {}),
+    ...(filterWords === undefined ? {} : { filterWords }),
+  });
 }
 
 export function searchIndex(
@@ -327,7 +335,14 @@ export function searchIndex(
         taskTexts.some((text) => valueMatchesAllWords(text, taskFilterWords))
       ) {
         for (const word of taskFilterWords) {
-          addMatch(matched, seenMatches, "task", word.raw);
+          addMatch(
+            matched,
+            seenMatches,
+            "task",
+            word.raw,
+            true,
+            taskFilterWords.map((filterWord) => filterWord.raw),
+          );
         }
       } else {
         hiddenBy.push("task");
@@ -340,7 +355,14 @@ export function searchIndex(
         useCases.some((text) => valueMatchesAllWords(text, useCaseFilterWords))
       ) {
         for (const word of useCaseFilterWords) {
-          addMatch(matched, seenMatches, "useCase", word.raw);
+          addMatch(
+            matched,
+            seenMatches,
+            "useCase",
+            word.raw,
+            true,
+            useCaseFilterWords.map((filterWord) => filterWord.raw),
+          );
         }
       } else {
         hiddenBy.push("useCase");

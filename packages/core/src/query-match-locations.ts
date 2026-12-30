@@ -112,11 +112,19 @@ function assertFieldMatch(
   if (value.filterOnly !== undefined && value.filterOnly !== true) {
     throw new TypeError(`hit.matched[${index}].filterOnly is invalid`);
   }
+  if (
+    value.filterWords !== undefined &&
+    (!Array.isArray(value.filterWords) ||
+      value.filterWords.some((word) => typeof word !== "string"))
+  ) {
+    throw new TypeError(`hit.matched[${index}].filterWords is invalid`);
+  }
 }
 
 function locateFieldMatch(
   entry: IndexEntry,
   match: FieldMatch,
+  filterWords: readonly QueryWord[] = [],
 ): FieldMatchLocation {
   const word = toQueryWord(match.word);
   const locations: MatchLocation[] = [];
@@ -128,7 +136,10 @@ function locateFieldMatch(
       const tasks = entry.tasks?.value ?? [];
       for (let i = 0; i < tasks.length; i++) {
         const value = taskText(tasks[i]);
-        if (valueMatchesWord(value, word)) {
+        if (
+          valueMatchesWord(value, word) &&
+          filterWords.every((filterWord) => valueMatchesWord(value, filterWord))
+        ) {
           locations.push(makeLocation(i, value, origin));
         }
       }
@@ -140,7 +151,10 @@ function locateFieldMatch(
       const useCases = entry.useCases?.value ?? [];
       for (let i = 0; i < useCases.length; i++) {
         const value = useCases[i];
-        if (valueMatchesWord(value, word)) {
+        if (
+          valueMatchesWord(value, word) &&
+          filterWords.every((filterWord) => valueMatchesWord(value, filterWord))
+        ) {
           locations.push(makeLocation(i, value, origin));
         }
       }
@@ -248,7 +262,15 @@ export function locateQueryMatches(
   for (let i = 0; i < hit.matched.length; i++) {
     const match = hit.matched[i];
     assertFieldMatch(match, i);
-    matches.push(locateFieldMatch(entry, match));
+    matches.push(
+      locateFieldMatch(
+        entry,
+        match,
+        match.filterOnly === true
+          ? (match.filterWords ?? [match.word]).map(toQueryWord)
+          : [],
+      ),
+    );
   }
 
   return {

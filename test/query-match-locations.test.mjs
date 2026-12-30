@@ -299,10 +299,7 @@ test("resolves filter matches including hyphenated category slugs", () => {
   assert.deepEqual(
     located.matches.find((m) => m.field === "task" && m.word === "archive")
       ?.locations,
-    [
-      { index: 0, value: "archive PDF files", origin: "stated" },
-      { index: 1, value: "archive HTML notes", origin: "stated" },
-    ],
+    [{ index: 0, value: "archive PDF files", origin: "stated" }],
   );
   assert.deepEqual(
     located.matches.find((m) => m.field === "task" && m.word === "pdf")
@@ -313,6 +310,56 @@ test("resolves filter matches including hyphenated category slugs", () => {
     located.matches.find((m) => m.field === "useCase" && m.word === "pdf")
       ?.locations,
     [{ index: 0, value: "store tax PDFs", origin: "worked-out" }],
+  );
+});
+
+test("filter-only task and useCase matches include only values satisfying every filter word", () => {
+  const entry = makeEntry({
+    id: "belt:review/docs",
+    tasks: marked(
+      [
+        { verb: "write", object: "tests" },
+        { verb: "review", object: "tests and reports" },
+      ],
+      "stated",
+    ),
+    useCases: marked(["write tests", "review tests and reports"], "worked-out"),
+  });
+
+  const taskResult = searchIndex([entry], {
+    filters: { task: "review tests" },
+  });
+  assert.equal(taskResult.hits.length, 1);
+  const taskLocations = locateQueryMatches(taskResult.hits[0], entry);
+  assert.deepEqual(
+    taskLocations.matches.find(
+      (match) => match.field === "task" && match.word === "tests",
+    )?.locations,
+    [{ index: 1, value: "review tests and reports", origin: "stated" }],
+  );
+
+  const mixedTaskResult = searchIndex([entry], {
+    text: "review",
+    filters: { task: "review tests" },
+  });
+  const mixedTaskLocations = locateQueryMatches(mixedTaskResult.hits[0], entry);
+  assert.deepEqual(
+    mixedTaskLocations.matches.find(
+      (match) => match.field === "task" && match.word === "tests",
+    )?.locations,
+    [{ index: 1, value: "review tests and reports", origin: "stated" }],
+  );
+
+  const useCaseResult = searchIndex([entry], {
+    filters: { useCase: "review tests" },
+  });
+  assert.equal(useCaseResult.hits.length, 1);
+  const useCaseLocations = locateQueryMatches(useCaseResult.hits[0], entry);
+  assert.deepEqual(
+    useCaseLocations.matches.find(
+      (match) => match.field === "useCase" && match.word === "tests",
+    )?.locations,
+    [{ index: 1, value: "review tests and reports", origin: "worked-out" }],
   );
 });
 
