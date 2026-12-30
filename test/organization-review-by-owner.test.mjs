@@ -75,8 +75,21 @@ test("owner detail refreshes from changed observations and returns to captured l
   );
   assert.match(
     renderUpdate(returned.view).main,
-    /<strong>first<\/strong>[\s\S]*<strong>second<\/strong>/,
+    /<h2>first<\/h2>[\s\S]*<h2>second<\/h2>/,
   );
+  const returnedHtml = renderUpdate(returned.view).main;
+  assert.equal((returnedHtml.match(/type="submit"/g) ?? []).length, 3);
+  const anotherOwner = readOrganizationReviewByOwner(
+    {
+      action: [ORGANIZATION_REVIEW_BY_OWNER_ACTION],
+      organization: ["third"],
+      position: ["2"],
+    },
+    owners,
+    [],
+  );
+  assert.equal(anotherOwner.status, "detail");
+  assert.equal(anotherOwner.organization, "third");
 });
 
 test("reordered input resolves owner identity instead of opening the old position", () => {
@@ -110,7 +123,10 @@ test("disappeared owner returns a clear message and unavailable observations rem
       organization: ["gone"],
       position: ["1"],
     },
-    [{ login: "still-here", membership: "unchecked" }],
+    [
+      { login: "still-here", membership: "unchecked" },
+      { login: "next-owner", membership: "confirmed" },
+    ],
     [],
   );
   assert.equal(returned.status, "missing");
@@ -118,6 +134,22 @@ test("disappeared owner returns a clear message and unavailable observations rem
     renderUpdate(returned.view).main,
     /gone is no longer in the marked organization list/i,
   );
+  const missingHtml = renderUpdate(returned.view).main;
+  assert.equal((missingHtml.match(/type="submit"/g) ?? []).length, 2);
+  const nextOwner = readOrganizationReviewByOwner(
+    {
+      action: [ORGANIZATION_REVIEW_BY_OWNER_ACTION],
+      organization: ["next-owner"],
+      position: ["1"],
+    },
+    [
+      { login: "still-here", membership: "unchecked" },
+      { login: "next-owner", membership: "confirmed" },
+    ],
+    [],
+  );
+  assert.equal(nextOwner.status, "detail");
+  assert.equal(nextOwner.organization, "next-owner");
   const detail = readOrganizationReviewByOwner(
     {
       action: [ORGANIZATION_REVIEW_BY_OWNER_ACTION],

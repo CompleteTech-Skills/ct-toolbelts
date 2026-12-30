@@ -88,7 +88,7 @@ export function createGainedItemsDialogBridge(
   return {
     async prompt(view, question, eligibleItems) {
       return exclusive(async () =>
-        options.savePrompt(view, question, eligibleItems),
+        closed ? null : options.savePrompt(view, question, eligibleItems),
       );
     },
     async presentUpdate() {

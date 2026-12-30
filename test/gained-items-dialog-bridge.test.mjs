@@ -190,3 +190,31 @@ test("declining releases the picker for a later ordinary save question", async (
     { kind: "skill", id: "individual-item" },
   ]);
 });
+
+test("closing during an offer skips queued ordinary save prompts", async () => {
+  const { library, offer } = fixture();
+  let savePromptCalls = 0;
+  const bridge = createGainedItemsDialogBridge({
+    offer,
+    belt: original,
+    library,
+    show() {},
+    savePrompt() {
+      savePromptCalls += 1;
+      return null;
+    },
+  });
+
+  const update = bridge.presentUpdate();
+  await new Promise((resolve) => setImmediate(resolve));
+  const queuedPrompt = bridge.prompt(
+    { title: "Ordinary save", body: [], announcement: null },
+    { id: "save-question" },
+    [{ kind: "skill", id: "individual-item" }],
+  );
+  bridge.close();
+
+  assert.deepEqual(await update, { status: "not-saved" });
+  assert.equal(await queuedPrompt, null);
+  assert.equal(savePromptCalls, 0);
+});

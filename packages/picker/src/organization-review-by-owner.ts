@@ -141,7 +141,7 @@ export function readOrganizationReviewByOwner(
 
   const currentPosition = ownerIndex(organizations, login);
   if (currentPosition < 0) {
-    const view = organizationListView(organizations);
+    const view = organizationReviewByOwner(organizations, facts);
     return {
       status: "missing",
       organization: login,
@@ -162,7 +162,7 @@ export function readOrganizationReviewByOwner(
   }
 
   if (action === ORGANIZATION_REVIEW_RETURN_ACTION) {
-    const view = organizationListView(organizations);
+    const view = organizationReviewByOwner(organizations, facts);
     const position = currentPosition;
     const message = `Returned to organization ${position + 1} of ${organizations.length}: ${organizations[position].login}.`;
     return {
