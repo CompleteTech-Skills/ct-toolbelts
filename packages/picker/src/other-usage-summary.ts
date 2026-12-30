@@ -61,7 +61,12 @@ export async function handleUnloadWithOtherView(
   const view = await handleUnload(values, deps);
   if (otherReport === undefined) return view;
 
-  const latest = await deps.read();
+  let latest: LoadedSnapshot;
+  try {
+    latest = await deps.read();
+  } catch {
+    return view;
+  }
   const section = otherItemsSection(filterOtherItems(otherReport, latest));
   return {
     title: view.title,

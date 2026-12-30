@@ -676,7 +676,7 @@ test("failed unload operation leaves server loads untouched and rebuilds warning
   assert.deepEqual(sim.sessionState.loads, initialLoads);
   assert.match(
     thrownFailure.announcement ?? "",
-    /writer was not unloaded\. The unload failed\./,
+    /writer: the unload request failed, so its outcome could not be confirmed/,
   );
   assert.deepEqual(
     collectElements(
