@@ -232,3 +232,85 @@ test("reports category gains and regressions beside task outcomes", () => {
   assert.deepEqual(report.category.lostCorrect.ids, ["crm-loss"]);
   assert.deepEqual(report.tasks.missingReference.ids, ["qa-gain", "crm-loss"]);
 });
+
+test("counts correctness transitions when one wording abstains", () => {
+  const report = auditInferenceAbbreviations([
+    {
+      id: "gain-from-abstention",
+      abbreviation: "GEN",
+      expansion: "generate",
+      abbreviated: entry("gain-from-abstention", "GEN helper", "GEN reports."),
+      expanded: entry(
+        "gain-from-abstention",
+        "generate helper",
+        "generate reports.",
+      ),
+      reference: { tasks: [{ verb: "generate", object: "reports" }] },
+    },
+    {
+      id: "loss-to-abstention",
+      abbreviation: "BUILD",
+      expansion: "construct",
+      abbreviated: entry(
+        "loss-to-abstention",
+        "BUILD helper",
+        "BUILD reports.",
+      ),
+      expanded: entry(
+        "loss-to-abstention",
+        "construct helper",
+        "construct reports.",
+      ),
+      reference: { tasks: [{ verb: "build", object: "reports" }] },
+    },
+  ]);
+  assert.deepEqual(report.tasks.newlyCorrect.ids, ["gain-from-abstention"]);
+  assert.deepEqual(report.tasks.lostCorrect.ids, ["loss-to-abstention"]);
+  assert.deepEqual(report.tasks.abstentions.ids, [
+    "gain-from-abstention",
+    "loss-to-abstention",
+  ]);
+});
+
+test("matches Unicode and punctuated abbreviations at token boundaries", () => {
+  const pairs = [
+    {
+      id: "cyrillic",
+      abbreviation: "ИИ",
+      expansion: "искусственный интеллект",
+      abbreviated: entry("cyrillic", "ИИ helper"),
+      expanded: entry("cyrillic", "искусственный интеллект helper"),
+      reference: {},
+    },
+    {
+      id: "punctuated",
+      abbreviation: "C++",
+      expansion: "C plus plus",
+      abbreviated: entry("punctuated", "C++ helper"),
+      expanded: entry("punctuated", "C plus plus helper"),
+      reference: {},
+    },
+  ];
+  assert.equal(auditInferenceAbbreviations(pairs).pairedEntries, 2);
+});
+
+test("rejects case edits outside the supplied expansion", () => {
+  assert.throws(
+    () =>
+      auditInferenceAbbreviations([
+        {
+          id: "case-edit",
+          abbreviation: "QA",
+          expansion: "quality assurance",
+          abbreviated: entry("case-edit", "QA helper", "Write reports."),
+          expanded: entry(
+            "case-edit",
+            "quality assurance helper",
+            "Write Reports.",
+          ),
+          reference: { tasks: [{ verb: "write", object: "reports" }] },
+        },
+      ]),
+    /differ only by the supplied abbreviation and expansion/u,
+  );
+});

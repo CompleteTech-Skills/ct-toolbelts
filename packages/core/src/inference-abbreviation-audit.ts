@@ -85,13 +85,53 @@ function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
 
-function replaceAbbreviation(
-  text: string,
+function abbreviationPattern(abbreviation: string): RegExp {
+  const first = abbreviation[0];
+  const last = abbreviation.at(-1);
+  const word = /[\p{L}\p{N}_]/u;
+  const left = `(?<![\\p{L}\\p{N}_])${
+    first !== undefined && !word.test(first)
+      ? `(?<!${escapeRegExp(first)})`
+      : ""
+  }`;
+  const right = `(?![\\p{L}\\p{N}_])${
+    last !== undefined && !word.test(last) ? `(?!${escapeRegExp(last)})` : ""
+  }`;
+  return new RegExp(`${left}${escapeRegExp(abbreviation)}${right}`, "giu");
+}
+
+function differsOnlyByExpansion(
+  abbreviated: string,
+  expanded: string,
   abbreviation: string,
   expansion: string,
-): string {
-  const pattern = new RegExp(`\\b${escapeRegExp(abbreviation)}\\b`, "giu");
-  return text.replace(pattern, expansion);
+): boolean {
+  const pattern = abbreviationPattern(abbreviation);
+  let sourceCursor = 0;
+  let expandedCursor = 0;
+  let match: RegExpExecArray | null;
+  while ((match = pattern.exec(abbreviated)) !== null) {
+    const unchanged = abbreviated.slice(sourceCursor, match.index);
+    if (!expanded.startsWith(unchanged, expandedCursor)) return false;
+    expandedCursor += unchanged.length;
+    const expandedForm = expanded.slice(
+      expandedCursor,
+      expandedCursor + expansion.length,
+    );
+    if (
+      expandedForm.length !== expansion.length ||
+      expandedForm.toLocaleLowerCase("en-US") !==
+        expansion.toLocaleLowerCase("en-US")
+    )
+      return false;
+    expandedCursor += expansion.length;
+    sourceCursor = match.index + match[0].length;
+  }
+  const unchanged = abbreviated.slice(sourceCursor);
+  return (
+    expanded.startsWith(unchanged, expandedCursor) &&
+    expanded.length === expandedCursor + unchanged.length
+  );
 }
 
 function assertPairWording(pair: InferenceAbbreviationPair): void {
@@ -121,19 +161,15 @@ function assertPairWording(pair: InferenceAbbreviationPair): void {
       }
       continue;
     }
-    const pattern = new RegExp(
-      `\\b${escapeRegExp(pair.abbreviation)}\\b`,
-      "giu",
-    );
+    const pattern = abbreviationPattern(pair.abbreviation);
     if (pattern.test(abbreviatedText)) replaced = true;
-    const transformed = replaceAbbreviation(
-      abbreviatedText,
-      pair.abbreviation,
-      pair.expansion,
-    );
     if (
-      transformed.toLocaleLowerCase("en-US") !==
-      expandedText.toLocaleLowerCase("en-US")
+      !differsOnlyByExpansion(
+        abbreviatedText,
+        expandedText,
+        pair.abbreviation,
+        pair.expansion,
+      )
     ) {
       throw new TypeError(
         "paired entries must differ only by the supplied abbreviation and expansion",
@@ -182,8 +218,8 @@ export function auditInferenceAbbreviations(
       const after = expanded[field]?.value;
       if (before === undefined || after === undefined) {
         record(fieldReport.abstentions, pair.id);
-        continue;
       }
+      if (before === undefined && after === undefined) continue;
       const beforeCorrect = correct(before, reference);
       const afterCorrect = correct(after, reference);
       if (!beforeCorrect && afterCorrect)
