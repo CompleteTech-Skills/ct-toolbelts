@@ -495,6 +495,39 @@ test("stale lock recovery keeps the lock path gated until recovery finishes", as
   }
 });
 
+for (const platform of new Set([process.platform, "win32"])) {
+  test(`stale recovery gates fail closed without moving the lock (${platform})`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "events-stale-gate-"));
+    try {
+      const path = join(root, "session");
+      const recovery = `${path}.lock.recovery`;
+      await seedLock(recovery, "999999999:stale", platform);
+      let renames = 0;
+      let entered = false;
+      const files = nodeEventFiles(open, platform, async (...args) => {
+        renames++;
+        return import("node:fs/promises").then(({ rename }) => rename(...args));
+      });
+      const attempt = () =>
+        files.withLock(path, async () => {
+          entered = true;
+        });
+      await assert.rejects(attempt(), /stale session recovery lock/i);
+      await assert.rejects(attempt(), /stale session recovery lock/i);
+      assert.equal(entered, false);
+      assert.equal(renames, 0);
+      assert.equal(
+        platform === "win32"
+          ? await readFile(recovery, "utf8")
+          : await readlink(recovery),
+        "999999999:stale",
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
+
 test("Windows locks publish complete owner records without privileged symlinks", async () => {
   const root = await mkdtemp(join(tmpdir(), "events-win-lock-"));
   try {
@@ -614,7 +647,6 @@ for (const platform of new Set([process.platform, "win32"])) {
     try {
       const path = join(root, "session");
       await seedLock(`${path}.lock`, "999999999:stale", platform);
-      await seedLock(`${path}.lock.recovery`, "999999999:stale", platform);
       const modulePath = new URL(
         "../packages/core/src/session-events.ts",
         import.meta.url,

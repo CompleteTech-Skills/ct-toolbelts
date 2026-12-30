@@ -434,7 +434,12 @@ export function nodeEventFiles(
                 throw readError;
               }
               if (!pidIsAlive(currentRecovery)) {
-                await removeStaleLock(recovery, currentRecovery);
+                // There is no gate protecting recovery-gate reclamation.
+                // Removing it here would let two contenders move a live
+                // replacement out of the way. Fail closed instead.
+                throw new Error(
+                  "Stale session recovery lock requires manual removal",
+                );
               } else {
                 await new Promise((resolve) => setTimeout(resolve, 10));
               }
