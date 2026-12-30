@@ -75,3 +75,37 @@ test("concurrent handles merge saved scopes and retain privacy boundaries", asyn
     await rm(folder, { recursive: true, force: true });
   }
 });
+
+test("memory-only copies do not replace entries saved by another handle", async () => {
+  const folder = await mkdtemp(path.join(os.tmpdir(), "concurrent-index-"));
+  try {
+    const filename = path.join(folder, "index.json");
+    const first = await openLocalIndex(nodeIndexFile(filename));
+    const second = await openLocalIndex(nodeIndexFile(filename));
+
+    await first.add("shared", [
+      entry("shared-item", {
+        mayBeSaved: false,
+        private: true,
+        description: "memory-only description",
+      }),
+    ]);
+    await second.add("shared", [
+      entry("shared-item", { description: "saved description" }),
+    ]);
+    await first.add("shared", [entry("later-item")]);
+
+    const reopened = await openLocalIndex(nodeIndexFile(filename));
+    assert.deepEqual(
+      reopened
+        .all()
+        .map(({ id }) => id)
+        .sort(),
+      ["later-item", "shared-item"],
+    );
+    assert.equal(reopened.get("shared-item").description, "saved description");
+    assert.equal(reopened.get("shared-item").private, true);
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+});

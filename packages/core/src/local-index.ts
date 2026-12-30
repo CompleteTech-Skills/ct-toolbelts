@@ -93,7 +93,7 @@ function reconcileMemory(
       const saved = target.get(entry.id);
       target.set(
         entry.id,
-        saved ? { ...entry, private: entry.private || saved.private } : entry,
+        saved ? { ...saved, private: entry.private || saved.private } : entry,
       );
     }
   }
