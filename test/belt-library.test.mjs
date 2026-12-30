@@ -1,8 +1,20 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { lstat, mkdtemp, readFile, readdir, rm, stat } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  readdir,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import Ajv2020 from "ajv/dist/2020.js";
+import addFormats from "ajv-formats";
+import { parse as parseYaml } from "yaml";
 import {
   libraryRoot,
   openBeltLibrary,
@@ -77,6 +89,75 @@ test("two openers share entries, preserving text and origin through reopen", asy
   assert.equal((await reopened.list()).entries.length, 2);
 });
 
+test("validates saved and imported mixed belts by origin on put and reopen", async (t) => {
+  const root = await sandbox(t);
+  const readme = await readFile(
+    new URL("../README.md", import.meta.url),
+    "utf8",
+  );
+  const template = readme
+    .split("### A Belt File")[1]
+    .split(/\r?\n### /)[0]
+    .match(/```yaml\r?\n([\s\S]*?)\r?\n```/)[1];
+  const mixed = parseYaml(
+    template
+      .replace("<full commit id>", "a".repeat(40))
+      .replace("<hash of the tool's definition>", "b".repeat(64))
+      .replace("<hash of the tool's definition>", "c".repeat(64)),
+  );
+  const schema = JSON.parse(
+    await readFile(
+      new URL("../packages/core/src/belt.schema.json", import.meta.url),
+      "utf8",
+    ),
+  );
+  const docs = await readFile(
+    new URL("../docs/belt-format.md", import.meta.url),
+    "utf8",
+  );
+  const validationExample = docs.match(
+    /```js belt-validation\r?\n([\s\S]*?)\r?\n```/,
+  )[1];
+  const { validateBelt } = await import(
+    `data:text/javascript,${encodeURIComponent(validationExample)}`
+  );
+  const ajv = new Ajv2020({ strict: true });
+  addFormats(ajv);
+  const local = ajv.compile(schema);
+  const portable = ajv.compile({ $ref: `${schema.$id}#/$defs/portableBelt` });
+  const read = (text, origin) => {
+    const belt = JSON.parse(text);
+    return validateBelt(belt, origin === "saved" ? local : portable)
+      ? { ok: true, belt }
+      : { ok: false, problems: ["invalid"] };
+  };
+  const localMixed = structuredClone(mixed);
+  delete localMixed.items[1].package;
+  const localText = JSON.stringify(localMixed);
+  const portableText = JSON.stringify(mixed);
+  assert.equal(validateBelt(localMixed, local), true);
+  assert.equal(validateBelt(localMixed, portable), false);
+  assert.equal(validateBelt(mixed, portable), true);
+  const lib = openBeltLibrary(options(root, { read }));
+  const saved = await lib.put(localText, "saved");
+  assert.equal(saved.status, "stored");
+  assert.equal((await lib.put(localText, "imported")).status, "invalid");
+  const imported = await lib.put(portableText, "imported");
+  assert.equal(imported.status, "stored");
+  const reopened = openBeltLibrary(options(root, { read }));
+  assert.deepEqual(await reopened.get(saved.entry.id), saved.entry);
+  assert.deepEqual(await reopened.get(imported.entry.id), imported.entry);
+  assert.equal((await reopened.list()).entries.length, 2);
+  const path = join(root, `${imported.entry.id}.json`);
+  const record = JSON.parse(await readFile(path, "utf8"));
+  record.text = localText;
+  await writeFile(path, JSON.stringify(record));
+  assert.equal(await reopened.get(imported.entry.id), undefined);
+  assert.deepEqual((await reopened.list()).unreadable, [
+    `${imported.entry.id}.json`,
+  ]);
+});
+
 test("exists then replace publishes atomically and keeps only the current entry", async (t) => {
   const root = await sandbox(t);
   const lib = openBeltLibrary(options(root));
@@ -92,13 +173,15 @@ test("exists then replace publishes atomically and keeps only the current entry"
   assert.equal(second.entry.id, first.entry.id);
   assert.equal(second.entry.version, "2.0.0");
   assert.deepEqual(await readdir(root), [`${first.entry.id}.json`]);
-  assert.deepEqual(await stat(root).then((info) => info.mode & 0o777), 0o700);
-  assert.deepEqual(
-    await lstat(join(root, `${first.entry.id}.json`)).then(
-      (info) => info.mode & 0o777,
-    ),
-    0o600,
-  );
+  if (process.platform !== "win32") {
+    assert.deepEqual(await stat(root).then((info) => info.mode & 0o777), 0o700);
+    assert.deepEqual(
+      await lstat(join(root, `${first.entry.id}.json`)).then(
+        (info) => info.mode & 0o777,
+      ),
+      0o600,
+    );
+  }
 });
 
 test("invalid belt text creates no directory or file", async (t) => {
@@ -184,12 +267,15 @@ test("list reports damaged, mismatched, and non regular files and sorts safely",
       text: belt("other"),
     }),
   );
-  await (
-    await import("node:fs/promises")
-  ).symlink(
-    join(root, `${upper.entry.id}.json`),
-    join(root, `${"e".repeat(64)}.json`),
-  );
+  await mkdir(join(root, `${"e".repeat(64)}.json`));
+  if (process.platform !== "win32") {
+    await (
+      await import("node:fs/promises")
+    ).symlink(
+      join(root, `${upper.entry.id}.json`),
+      join(root, `${"d".repeat(64)}.json`),
+    );
+  }
   const result = await lib.list();
   assert.deepEqual(
     result.entries.map((entry) => entry.name),
@@ -199,6 +285,7 @@ test("list reports damaged, mismatched, and non regular files and sorts safely",
     result.unreadable.sort(),
     [
       `${badId}.json`,
+      ...(process.platform === "win32" ? [] : [`${"d".repeat(64)}.json`]),
       `${"e".repeat(64)}.json`,
       `${lower.entry.id}.json`,
     ].sort(),

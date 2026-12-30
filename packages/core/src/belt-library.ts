@@ -15,6 +15,7 @@ import { join, posix, win32 } from "node:path";
 export type BeltOrigin = "saved" | "imported";
 export type ReadLibraryBelt = (
   text: string,
+  origin: BeltOrigin,
 ) =>
   | { ok: true; belt: { name: string; version: string } }
   | { ok: false; problems: readonly unknown[] };
@@ -128,7 +129,7 @@ export function openBeltLibrary(o: {
         typeof record.text !== "string"
       )
         return undefined;
-      const parsed = o.read(record.text);
+      const parsed = o.read(record.text, record.origin);
       if (
         !parsed.ok ||
         typeof parsed.belt.name !== "string" ||
@@ -155,7 +156,7 @@ export function openBeltLibrary(o: {
     putOptions: { replace?: boolean } = {},
   ): Promise<PutResult> {
     if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const parsed = o.read(text);
+    const parsed = o.read(text, origin);
     if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
     const { name, version } = parsed.belt;
     if (typeof name !== "string" || typeof version !== "string")
