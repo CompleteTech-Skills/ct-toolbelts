@@ -171,7 +171,7 @@ test("normalizes absolute target projects before project and every-session compa
     assert.equal(projectView.agents.codex.exactPinSaved, true);
     assert.equal(projectView.agents.codex.effectivelyAvailable, true);
     assert.equal(projectView.agents.codex.via, "project");
-    assert.match(renderNodes(projectView.body), new RegExp(project));
+    assert.ok(renderNodes(projectView.body).includes(project));
 
     const everySessionView = await pinAgentCopyPreview(memory.store, {
       belt: "starter",
