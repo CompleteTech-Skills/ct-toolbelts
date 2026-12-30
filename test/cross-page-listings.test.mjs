@@ -251,6 +251,7 @@ test("retains a source failure returned with its earlier listings", () => {
           source: "alpha",
           reason: "timeout",
           message: "Source search timed out.",
+          retryAt: 42,
         },
       ],
     ),
@@ -263,6 +264,7 @@ test("retains a source failure returned with its earlier listings", () => {
       source: "alpha",
       reason: "timeout",
       message: "Source search timed out.",
+      retryAt: 42,
     },
   ]);
 });
