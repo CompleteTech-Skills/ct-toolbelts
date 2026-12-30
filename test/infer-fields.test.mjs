@@ -50,7 +50,7 @@ test("replaces worked-out values and applying inference twice is idempotent", ()
   assert.deepEqual(input.category.value, "security");
 });
 
-test("leaves tied, vague and other category evidence empty", () => {
+test("uses other when category evidence is tied or unclear", () => {
   for (const value of [
     entry({ name: "security testing", description: undefined }),
     entry({ name: "Helpful skill", description: undefined }),
@@ -59,8 +59,12 @@ test("leaves tied, vague and other category evidence empty", () => {
       description: undefined,
       sourceCategories: ["other"],
     }),
+    entry({ name: "thermostat", description: "Controls a room's thermostat." }),
   ]) {
-    assert.equal(inferFields(value).category, undefined);
+    assert.deepEqual(
+      inferFields(value).category,
+      marked("other", "worked-out"),
+    );
   }
 });
 
@@ -125,6 +129,16 @@ test("ignores modal, cannot and can't negations in use case phrases", () => {
   assert.deepEqual(result.useCases, marked(["reviewing a PDF"], "worked-out"));
 });
 
+test("ignores contracted modal and does not negations in use case phrases", () => {
+  const result = inferFields(
+    entry({
+      description:
+        "You shouldn't use when handling confidential documents. You mustn't use when offline. You won’t use when remote. You wouldn't use when untrusted. You couldn’t use when restricted. You shan't use when unavailable. You does not use when private. You doesn't use when sensitive. You may use when reviewing a PDF.",
+    }),
+  );
+  assert.deepEqual(result.useCases, marked(["reviewing a PDF"], "worked-out"));
+});
+
 test("measureInference counts correct, wrong, left empty and unlabelled for each field", () => {
   const examples = [
     {
@@ -149,7 +163,7 @@ test("measureInference counts correct, wrong, left empty and unlabelled for each
   ];
   const expected = { correct: 1, wrong: 1, leftEmpty: 1, unlabelled: 1 };
   assert.deepEqual(measureInference(examples), {
-    category: expected,
+    category: { ...expected, wrong: 2, leftEmpty: 0 },
     tasks: expected,
     useCases: { correct: 1, wrong: 1, leftEmpty: 1, unlabelled: 1 },
   });

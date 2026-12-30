@@ -309,7 +309,7 @@ function inferCategory(entry: IndexEntry): Category | undefined {
     .sort((a, b) => b.score - a.score);
   const winner = scores[0];
   if (!winner || winner.score < 2 || winner.score - (scores[1]?.score ?? 0) < 2)
-    return undefined;
+    return "other";
   return winner.category;
 }
 
@@ -346,7 +346,7 @@ function inferUseCases(description: string | undefined): string[] | undefined {
   for (const match of description.matchAll(pattern)) {
     const before = description.slice(0, match.index).trimEnd();
     if (
-      /\b(?:(?:do|should|must|can|will|may|would|could|shall)\s+not|cannot|can’t|can't|don’t|don't|never)\s*$/iu.test(
+      /\b(?:(?:do|does|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall)n['’]t|shan['’]t|won['’]t|cannot|can’t|can't|don’t|don't|doesn’t|doesn't|never)\s*$/iu.test(
         before,
       )
     )
