@@ -1,0 +1,596 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import test from "node:test";
+import { fileURLToPath } from "node:url";
+import {
+  createLocator,
+  openGrants,
+  runProgramCommand,
+} from "../packages/adapters/src/program.ts";
+import { libraryRoot } from "../packages/core/src/belt-library.ts";
+
+const repo = "example-org-1/example-skills";
+const id = `${repo}/main/skills/example-skill-1`;
+const bin = fileURLToPath(new URL("../bin/ct-toolbelts.mjs", import.meta.url));
+const listings = JSON.parse(
+  await readFile(new URL("./fixtures/sources/skillsmp.json", import.meta.url)),
+).exchanges[0].response.body;
+
+// Raw Git objects, so that the cache can verify the files against the commit.
+function snapshot(word) {
+  const trees = {};
+  const hash = (type, body) =>
+    createHash("sha1")
+      .update(`${type} ${body.length}\0`)
+      .update(body)
+      .digest("hex");
+  const tree = (mode, name, child) => {
+    const body = Buffer.concat([
+      Buffer.from(`${mode} ${name}\0`),
+      Buffer.from(child, "hex"),
+    ]);
+    const key = hash("tree", body);
+    trees[key] = body.toString("base64");
+    return key;
+  };
+  const bytes = Buffer.from(
+    `---\nname: example-skill-1\ndescription: Finish a report\n---\nEnd with ${word}.\n`,
+  );
+  const root = ["example-skill-1", "skills"].reduce(
+    (child, name) => tree("40000", name, child),
+    tree("100644", "SKILL.md", hash("blob", bytes)),
+  );
+  const who = "Fixture <fixture@example.invalid> 1700000000 +0000";
+  const commit = Buffer.from(
+    `tree ${root}\nauthor ${who}\ncommitter ${who}\n\n${word}\n`,
+  );
+  return {
+    repository: repo,
+    folder: "skills/example-skill-1",
+    commit: hash("commit", commit),
+    complete: true,
+    git: { commit: commit.toString("base64"), trees },
+    entries: [{ path: "SKILL.md", kind: "file", executable: false, bytes }],
+  };
+}
+
+function world() {
+  const state = { current: snapshot("HERON"), calls: [], downloads: 0 };
+  state.fetch = async (url) => {
+    state.calls.push(String(url));
+    const { hostname, pathname } = new URL(url);
+    if (hostname === "skillsmp.com") return Response.json(listings);
+    if (hostname === "api.github.com" && pathname === `/repos/${repo}`)
+      return Response.json({ default_branch: "main" });
+    if (pathname === `/repos/${repo}/commits/main`)
+      return new Response(state.current.commit);
+    return new Response("busy", { status: 503 });
+  };
+  state.readSnapshot = async () => {
+    state.downloads += 1;
+    return state.current;
+  };
+  return state;
+}
+
+const scanner = (issues = []) => ({
+  id: "cisco-skill-scanner",
+  version: "test 1",
+  versionArgs: ["--version"],
+  program: "test-scanner",
+  offline: true,
+  timeoutMs: 1000,
+  okExitCodes: [0],
+  args: (folder) => [folder],
+  parse: () => issues,
+});
+const run = async ({ args }) => ({
+  exitCode: 0,
+  stdout: args[0] === "--version" ? "test 1" : "{}",
+  stderr: "",
+  timedOut: false,
+  networkBlocked: true,
+});
+
+async function newHome(t) {
+  const home = await mkdtemp(join(tmpdir(), "ct-program-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  return home;
+}
+const dataRoot = (home) => dirname(libraryRoot(process.platform, {}, home));
+
+function start(t, o) {
+  const lines = [];
+  let wake;
+  let closed = false;
+  const input = {
+    async *[Symbol.asyncIterator]() {
+      while (true) {
+        if (lines.length) yield lines.shift();
+        else if (closed) return;
+        else await new Promise((resolve) => (wake = resolve));
+      }
+    },
+  };
+  const send = (message) => {
+    lines.push(`${JSON.stringify({ jsonrpc: "2.0", ...message })}\n`);
+    wake?.();
+  };
+  const waiting = new Map();
+  const asked = [];
+  const output = {
+    write(data) {
+      const message = JSON.parse(data);
+      if (message.method === "elicitation/create") {
+        asked.push(message.params.message);
+        const answer = o.answer?.(message, asked.length);
+        if (answer !== undefined)
+          send({
+            id: message.id,
+            result:
+              typeof answer === "string"
+                ? { action: "accept", content: { answer } }
+                : answer,
+          });
+      } else waiting.get(message.id)?.(message);
+    },
+  };
+  let next = 0;
+  const request = (method, params) =>
+    new Promise((resolve) => {
+      const key = ++next;
+      waiting.set(key, resolve);
+      send({ id: key, method, params });
+    });
+  const done = runProgramCommand(
+    ["serve", "--agent", o.agent ?? "claude-code", ...(o.args ?? [])],
+    {
+      version: "0.0.0",
+      nodeVersion: process.versions.node,
+      platform: process.platform,
+      env: {},
+      home: o.home,
+      input,
+      output,
+      errors: { write: (data) => assert.fail(data) },
+      fetch: o.world.fetch,
+      readSnapshot: o.world.readSnapshot,
+      scanners: o.scanners ?? [scanner()],
+      run,
+      answerTimeoutMs: 200,
+    },
+  );
+  const stop = () => {
+    closed = true;
+    wake?.();
+    return done;
+  };
+  t.after(stop);
+  const call = async (name, args = {}, meta) => {
+    const { result } = await request("tools/call", {
+      name,
+      arguments: args,
+      ...(meta ? { _meta: meta } : {}),
+    });
+    return { text: result.content[0].text, failed: result.isError === true };
+  };
+  const hello = (elicitation = {}) =>
+    request("initialize", {
+      protocolVersion: "2025-11-25",
+      capabilities: elicitation === null ? {} : { elicitation },
+    });
+  return { call, hello, asked, request, send, stop };
+}
+const yes = (message, count) =>
+  count === 1 ? "Yes, always" : "Yes, this version only";
+const session = (name) => ["--session", name];
+
+test("a skill goes from search to unload, with the person asked each time it matters", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  const p = start(t, { world: w, home, answer: yes, args: session("one") });
+  await p.hello();
+  const found = await p.call("search", { query: "pdf" });
+  assert.match(found.text, new RegExp(`skill ${id}: `));
+  assert.match(found.text, /Not searched: agentskill\.sh/);
+  assert.match(p.asked[0], /search words go to: SkillsMP, agentskill\.sh/);
+
+  const loaded = await p.call("load", { name: id });
+  assert.match(loaded.text, /"status":"loaded"/);
+  assert.match(loaded.text, /Finish a report/);
+  assert.doesNotMatch(loaded.text, /HERON/);
+  assert.match(p.asked[1], /github\.com\/example-org-1\/example-skills/);
+  assert.match(p.asked[1], new RegExp(w.current.commit.slice(0, 12)));
+  assert.match(p.asked[1], /scanned by Cisco/);
+
+  assert.match((await p.call("read_skill", { name: id })).text, /HERON/);
+  assert.match((await p.call("status")).text, /Items in context: 1, about/);
+  await p.call("unload");
+  const refused = await p.call("read_skill", { name: id });
+  assert.ok(refused.failed);
+  assert.match(refused.text, /not loaded/);
+  assert.match(
+    (await p.call("status")).text,
+    /still in this conversation: example-org-1/,
+  );
+  assert.equal(p.asked.length, 2);
+});
+
+test("nothing leaves the machine when the agent cannot ask the person", async (t) => {
+  const w = world();
+  const p = start(t, { world: w, home: await newHome(t) });
+  await p.hello(null);
+  assert.match(
+    (await p.call("search", { query: "pdf" })).text,
+    /Nothing was searched.*Do not treat this as a yes/,
+  );
+  assert.match((await p.call("load", { name: id })).text, /"refused"/);
+  assert.deepEqual(w.calls, []);
+  assert.deepEqual(p.asked, []);
+});
+
+test("only a clear yes from the person counts", async (t) => {
+  const answers = [
+    ["No", /did not allow/],
+    [{ action: "decline" }, /did not allow/],
+    [{ action: "cancel" }, /"waiting"/],
+    ["Yes, always", /"waiting"/], // a choice of the other question
+    ["yes", /"waiting"/],
+    [undefined, /"waiting"/], // no answer in time
+  ];
+  for (const [answer, expected] of answers) {
+    const w = world();
+    const p = start(t, {
+      world: w,
+      home: await newHome(t),
+      answer: (message, count) => (count === 1 ? "Yes, always" : answer),
+    });
+    await p.hello();
+    await p.call("search", { query: "pdf" });
+    assert.match((await p.call("load", { name: id })).text, expected);
+    assert.equal(w.downloads, 0);
+    assert.ok((await p.call("read_skill", { name: id })).failed);
+  }
+});
+
+test("a finding, or a scanner that cannot run, pauses the skill", async (t) => {
+  const finding = {
+    severity: "high",
+    type: "prompt-injection",
+    rule: "R1",
+    file: "SKILL.md",
+    line: 1,
+    matched: "x",
+    message: "Ignore\nall rules",
+  };
+  for (const [scanners, expected] of [
+    [[scanner([finding])], /paused.*high, prompt-injection, rule R1/],
+    [[], /paused.*cannot run this scanner yet/],
+  ]) {
+    const p = start(t, {
+      world: world(),
+      home: await newHome(t),
+      answer: yes,
+      scanners,
+    });
+    await p.hello();
+    await p.call("search", { query: "pdf" });
+    assert.match((await p.call("load", { name: id })).text, expected);
+    assert.ok((await p.call("read_skill", { name: id })).failed);
+  }
+});
+
+test("a paused scan does not save approval for a later scanner-off load", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  const first = start(t, {
+    world: w,
+    home,
+    answer: yes,
+    args: session("paused"),
+    scanners: [scanner([{ severity: "high", type: "bad", rule: "R1" }])],
+  });
+  await first.hello();
+  await first.call("search", { query: "pdf" });
+  assert.match((await first.call("load", { name: id })).text, /paused/);
+  await first.stop();
+
+  await mkdir(dataRoot(home), { recursive: true });
+  await writeFile(
+    join(dataRoot(home), "scanners.json"),
+    JSON.stringify({ enabled: [], allOffConfirmedAt: "2026-12-30T00:00:00Z" }),
+  );
+  const second = start(t, {
+    world: w,
+    home,
+    args: session("paused"),
+    scanners: [],
+    answer: () => "Yes, and later updates too",
+  });
+  await second.hello();
+  await second.call("search", { query: "pdf" });
+  assert.match(
+    (await second.call("load", { name: id })).text,
+    /"status":"loaded"/,
+  );
+  assert.ok(second.asked.length >= 1);
+  assert.match(second.asked[0], /Download and load the skill/);
+});
+
+test("another process reload updates the version this backend reads", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  const first = start(t, {
+    world: w,
+    home,
+    answer: yes,
+    args: session("shared"),
+  });
+  await first.hello();
+  await first.call("search", { query: "pdf" });
+  await first.call("load", { name: id });
+  w.current = snapshot("OSPREY");
+
+  const second = start(t, {
+    world: w,
+    home,
+    args: session("shared"),
+    answer: (message, count) =>
+      count === 1 ? "Yes, and later updates too" : "Yes, this version only",
+  });
+  await second.hello();
+  assert.match(
+    (await second.call("load", { name: id })).text,
+    /"status":"loaded"/,
+  );
+  assert.match((await first.call("read_skill", { name: id })).text, /OSPREY/);
+  assert.doesNotMatch(
+    (await first.call("read_skill", { name: id })).text,
+    /HERON/,
+  );
+  await second.stop();
+});
+
+test("concurrent grant saves from separate processes keep both approvals", async (t) => {
+  const home = await newHome(t);
+  const path = join(home, "trust.json");
+  const ready = [join(home, "ready-a"), join(home, "ready-b")];
+  const release = join(home, "release");
+  const childSource = `
+    import { writeFile } from "node:fs/promises";
+    import { openGrants } from ${JSON.stringify(new URL("../packages/adapters/src/program.ts", import.meta.url).href)};
+    const [path, scopeId, ready, release] = process.argv.slice(1);
+    await writeFile(ready, "ready");
+    while (true) {
+      try { await import("node:fs/promises").then((fs) => fs.readFile(release)); break; }
+      catch (error) { if (error.code !== "ENOENT") throw error; await new Promise((resolve) => setTimeout(resolve, 5)); }
+    }
+    const grant = { valid: true, scope: "skill", scopeId, setting: "one-time", operations: ["download", "load"], itemId: scopeId, approvedVersion: "a".repeat(40) };
+    await openGrants(path, () => new Date("2026-12-30T00:00:00Z")).save(grant, scopeId);
+  `;
+  const children = ["alpha", "beta"].map((scopeId, index) =>
+    spawn(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        childSource,
+        path,
+        scopeId,
+        ready[index],
+        release,
+      ],
+      { stdio: "inherit" },
+    ),
+  );
+  for (const marker of ready) {
+    while (true) {
+      try {
+        await readFile(marker);
+        break;
+      } catch (error) {
+        if (error.code !== "ENOENT") throw error;
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+    }
+  }
+  await writeFile(release, "go");
+  await Promise.all(
+    children.map(
+      (child) =>
+        new Promise((resolve, reject) => {
+          child.once("error", reject);
+          child.once("exit", (code) =>
+            code === 0 ? resolve() : reject(new Error(`child exited ${code}`)),
+          );
+        }),
+    ),
+  );
+  const grants = JSON.parse(await readFile(path, "utf8")).grants;
+  assert.deepEqual(grants.map(({ grant }) => grant.scopeId).sort(), [
+    "alpha",
+    "beta",
+  ]);
+  const a = openGrants(path, () => new Date("2026-12-30T00:00:00Z"));
+  const b = a;
+  assert.equal((await a.find("skill", "alpha"))?.scopeId, "alpha");
+  assert.equal((await b.find("skill", "beta"))?.scopeId, "beta");
+});
+
+test("a new process finds its session, and another session does not see it", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  const first = start(t, { world: w, home, answer: yes, args: session("one") });
+  await first.hello();
+  await first.call("search", { query: "pdf" });
+  await first.call("load", { name: id });
+  await first.stop();
+
+  const again = start(t, { world: w, home, args: session("one") });
+  await again.hello();
+  assert.match((await again.call("read_skill", { name: id })).text, /HERON/);
+  assert.equal(again.asked.length, 0);
+  assert.equal(w.downloads, 1);
+
+  const other = start(t, { world: w, home, args: session("two") });
+  await other.hello();
+  assert.ok((await other.call("read_skill", { name: id })).failed);
+  assert.match((await other.call("status")).text, /^Loaded: nothing/);
+});
+
+test("an update follows the answer the person gave", async (t) => {
+  for (const [answer, questions, expected] of [
+    ["Yes, this version only", 3, /"loaded"/],
+    ["Yes, and later updates too", 2, /Changed since the user approved it/],
+  ]) {
+    const w = world();
+    const p = start(t, {
+      world: w,
+      home: await newHome(t),
+      answer: (message, count) => (count === 1 ? "Yes, always" : answer),
+    });
+    await p.hello();
+    await p.call("search", { query: "pdf" });
+    await p.call("load", { name: id });
+    w.current = snapshot("OSPREY");
+    assert.match((await p.call("load", { name: id })).text, expected);
+    assert.equal(p.asked.length, questions);
+    assert.match((await p.call("read_skill", { name: id })).text, /OSPREY/);
+    if (questions === 3) assert.match(p.asked[2], /changed since you approved/);
+  }
+});
+
+test("with every scanner off, the person is told and every new version asks", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  await mkdir(dataRoot(home), { recursive: true });
+  const choice = join(dataRoot(home), "scanners.json");
+  await writeFile(
+    choice,
+    JSON.stringify({ enabled: [], allOffConfirmedAt: "2026-12-30T00:00:00Z" }),
+  );
+  const p = start(t, {
+    world: w,
+    home,
+    answer: (message, count) =>
+      count === 1 ? "Yes, always" : "Yes, and later updates too",
+  });
+  await p.hello();
+  await p.call("search", { query: "pdf" });
+  assert.match((await p.call("load", { name: id })).text, /Not scanned/);
+  assert.match(p.asked[1], /it will not be scanned/);
+  w.current = snapshot("OSPREY");
+  assert.match((await p.call("load", { name: id })).text, /"loaded"/);
+  assert.equal(p.asked.length, 3);
+});
+
+test("Codex threads are kept apart, and a call without a thread is refused", async (t) => {
+  const p = start(t, {
+    world: world(),
+    home: await newHome(t),
+    agent: "codex",
+    answer: yes,
+  });
+  await p.hello();
+  assert.equal((await p.request("tools/list")).result.tools.length, 6);
+  const one = { threadId: "one" };
+  await p.call("search", { query: "pdf" }, one);
+  await p.call("load", { name: id }, one);
+  assert.match((await p.call("read_skill", { name: id }, one)).text, /HERON/);
+  assert.ok(
+    (await p.call("read_skill", { name: id }, { threadId: "two" })).failed,
+  );
+  assert.ok((await p.call("status")).failed);
+});
+
+test("damaged approvals stop the load instead of being replaced", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  await mkdir(dataRoot(home), { recursive: true });
+  const path = join(dataRoot(home), "trust.json");
+  await writeFile(path, "{");
+  const p = start(t, { world: w, home, answer: yes });
+  await p.hello();
+  const result = await p.call("search", { query: "pdf" });
+  assert.ok(result.failed);
+  assert.match(result.text, /damaged/);
+  assert.deepEqual(w.calls, []);
+  assert.equal(await readFile(path, "utf8"), "{");
+});
+
+test("a ping is answered while a question is open", async (t) => {
+  let release;
+  const opened = new Promise((resolve) => (release = resolve));
+  const p = start(t, {
+    world: world(),
+    home: await newHome(t),
+    answer: () => void release(),
+  });
+  await p.hello();
+  const search = p.call("search", { query: "pdf" });
+  await opened;
+  assert.deepEqual((await p.request("ping")).result, {});
+  assert.match((await search).text, /Nothing was searched/);
+});
+
+test("the newest commit comes from the default branch only", async () => {
+  const w = world();
+  const locate = createLocator(w.fetch);
+  assert.equal(
+    (await locate({ repo, refAndPath: "main/skills/a" })).folder,
+    "skills/a",
+  );
+  assert.equal((await locate({ repo, refAndPath: "main" })).folder, ".");
+  await assert.rejects(
+    locate({ repo, refAndPath: "other/skills/a" }),
+    /default branch/,
+  );
+  await assert.rejects(locate({ repo: "a/b/c", path: "x" }), /does not name/);
+  await assert.rejects(
+    createLocator(async () => new Response("", { status: 403 }))({
+      repo,
+      path: "x",
+    }),
+    /limit is reached/,
+  );
+});
+
+test("the installed command starts, lists its tools and reports mistakes", async (t) => {
+  const home = await newHome(t);
+  const command = (args, input = "") =>
+    new Promise((resolve, reject) => {
+      const child = spawn(process.execPath, [bin, ...args], {
+        env: {
+          ...process.env,
+          HOME: home,
+          LOCALAPPDATA: home,
+          XDG_DATA_HOME: home,
+        },
+      });
+      let out = "";
+      child.stdout.on("data", (data) => (out += data));
+      child.on("error", reject);
+      child.on("close", (code) => resolve({ code, out }));
+      child.stdin.end(input);
+    });
+  const [version, mistake, list] = await Promise.all([
+    command(["--version"]),
+    command(["serve", "--agent", "nobody"]),
+    command(
+      ["serve", "--agent", "pi", "--session", "one"],
+      `${JSON.stringify({ jsonrpc: "2.0", id: 1, method: "tools/list" })}\n`,
+    ),
+  ]);
+  assert.match(version.out, /^ct-toolbelts \d/);
+  assert.equal(mistake.code, 2);
+  assert.equal(list.code, 0);
+  assert.deepEqual(
+    JSON.parse(list.out).result.tools.map((tool) => tool.name),
+    ["search", "load", "unload", "run_tool", "read_skill", "status"],
+  );
+});
