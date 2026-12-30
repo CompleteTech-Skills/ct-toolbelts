@@ -11,7 +11,6 @@ const base = Object.freeze({
   currentVersion: "v1",
   isNewItem: false,
   scan: "passed",
-  tableRowDisclosed: true,
 });
 
 function evidence(overrides = {}) {
@@ -79,7 +78,6 @@ test("search grants match the target before any item is discovered", () => {
       scope: "provider",
       scopeId: "provider:alpha",
       setting,
-      tableRowDisclosed: true,
     };
     const grant = {
       valid: true,
@@ -216,59 +214,58 @@ test("never ask is invalid for an individual skill", () => {
   );
 });
 
-test("versions and new items follow each setting across every documented scope", () => {
+test("approval table outcomes cover each available scope and setting", (t) => {
   for (const scope of ["skill", "belt", "provider", "source", "organization"]) {
     for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
       const scopeId = scope === "skill" ? "skill:writer" : `${scope}:target`;
       const allowedSetting = setting !== "never-ask" || scope !== "skill";
-      const approval = evidence({
-        scope,
-        scopeId,
-        setting,
-        operations: ["download", "load"],
-      });
-      const facts = { ...base, scope, scopeId, setting };
-      const sameVersion = decideApproval({ ...facts, evidence: approval });
-      const changedVersion = decideApproval({
-        ...facts,
-        currentVersion: "v2",
-        evidence: approval,
-      });
-      const newItem = decideApproval({
-        ...facts,
-        isNewItem: true,
-        evidence: approval,
-      });
-
-      if (!allowedSetting) {
-        assert.equal(
-          sameVersion.outcome,
-          "unverified",
-          `${scope}/${setting} exact`,
-        );
-        assert.equal(
-          changedVersion.outcome,
-          "unverified",
-          `${scope}/${setting} changed`,
-        );
-        assert.equal(newItem.outcome, "unverified", `${scope}/${setting} new`);
-      } else {
-        assert.equal(
-          sameVersion.outcome,
-          "allowed",
-          `${scope}/${setting} exact`,
-        );
+      if (!allowedSetting) continue;
+      const row = `${scope} / ${setting}`;
+      t.test(row, () => {
+        const approval = evidence({
+          scope,
+          scopeId,
+          setting,
+          operations: ["download", "load"],
+          itemId: setting === "never-ask" ? undefined : "skill:writer",
+          approvedVersion: setting === "never-ask" ? undefined : "v1",
+          observedVersions:
+            setting === "never-ask"
+              ? [{ itemId: "skill:writer", version: "v1" }]
+              : undefined,
+        });
+        const facts = { ...base, scope, scopeId, setting };
+        const sameVersion = decideApproval({ ...facts, evidence: approval });
+        const changedVersion = decideApproval({
+          ...facts,
+          currentVersion: "v2",
+          evidence: approval,
+        });
+        assert.equal(sameVersion.outcome, "allowed", `${row}: same version`);
         assert.equal(
           changedVersion.outcome,
           setting === "one-time" ? "approval-required" : "soft-warning",
-          `${scope}/${setting} changed`,
+          `${row}: changed version`,
         );
         assert.equal(
           changedVersion.requiresHumanApproval,
           setting === "one-time",
+          `${row}: changed version approval requirement`,
         );
-        assert.equal(newItem.outcome, "allowed", `${scope}/${setting} new`);
-      }
+        if (scope !== "skill") {
+          const newItem = decideApproval({
+            ...facts,
+            itemId: "skill:new",
+            isNewItem: true,
+            evidence: approval,
+          });
+          assert.equal(
+            newItem.outcome,
+            setting === "never-ask" ? "allowed" : "approval-required",
+            `${row}: new item`,
+          );
+        }
+      });
     }
   }
 });
@@ -283,24 +280,17 @@ test("every failed scan pauses download and load under every setting", () => {
         setting,
         operations: [operation],
       });
-      for (const tableRowDisclosed of [true, false]) {
-        const result = decideApproval({
-          ...base,
-          setting,
-          scope,
-          scopeId: approval.scopeId,
-          operation,
-          scan: "failed",
-          tableRowDisclosed,
-          evidence: approval,
-        });
-        assert.equal(result.outcome, "paused", `${operation}/${setting}`);
-        assert.equal(
-          result.tableCoverage,
-          tableRowDisclosed ? "verified" : "unverified",
-        );
-        assert.equal(result.requiresHumanApproval, true);
-      }
+      const result = decideApproval({
+        ...base,
+        setting,
+        scope,
+        scopeId: approval.scopeId,
+        operation,
+        scan: "failed",
+        evidence: approval,
+      });
+      assert.equal(result.outcome, "paused", `${operation}/${setting}`);
+      assert.equal(result.requiresHumanApproval, true);
     }
   }
 });
@@ -336,7 +326,7 @@ test("all disclosed approval table cases return explanatory data", () => {
   }
 });
 
-test("scope, operation, setting, evidence, and table uncertainty never imply consent", () => {
+test("scope, operation, setting, and evidence uncertainty never imply consent", () => {
   assert.equal(
     decideApproval({ ...base, scopeId: "belt:other", evidence: evidence() })
       .outcome,
@@ -352,11 +342,6 @@ test("scope, operation, setting, evidence, and table uncertainty never imply con
       evidence: evidence({ operations: ["download"] }),
     }).outcome,
     "approval-required",
-  );
-  assert.equal(
-    decideApproval({ ...base, tableRowDisclosed: false, evidence: evidence() })
-      .outcome,
-    "unverified",
   );
 });
 
@@ -468,7 +453,6 @@ test("malformed operation evidence and uncertain facts never grant consent", () 
     { ...base, evidence: evidence({ operations: "download,load" }) },
     { ...base, evidence: evidence({ operations: ["load", "invalid"] }) },
     { ...base, isNewItem: undefined, evidence: evidence() },
-    { ...base, tableRowDisclosed: "yes", evidence: evidence() },
   ]) {
     const result = decideApproval(facts);
     assert.equal(result.requiresHumanApproval, true);
