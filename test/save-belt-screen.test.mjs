@@ -146,6 +146,19 @@ test("the two non-save choices remain distinct and never call put", async () => 
   assert.equal(writes, 0);
 });
 
+test("non-save buttons bypass required name validation", () => {
+  const html = renderPage(saveQuestionView(question(), { name: "" }));
+  assert.match(html, /name="name" value="" maxlength="64" required/);
+  assert.match(
+    html,
+    /type="submit" name="choice" value="not-now" formnovalidate/,
+  );
+  assert.match(
+    html,
+    /type="submit" name="choice" value="never-in-project" formnovalidate/,
+  );
+});
+
 test("validation and name conflicts keep submitted name and selection visible", async () => {
   const q = question();
   const invalid = await submitSaveQuestion(

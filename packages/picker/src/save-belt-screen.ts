@@ -143,12 +143,22 @@ export function saveQuestionView(
     el("button", { type: "submit", name: "choice", value: "save" }, "Save"),
     el(
       "button",
-      { type: "submit", name: "choice", value: "not-now" },
+      {
+        type: "submit",
+        name: "choice",
+        value: "not-now",
+        formnovalidate: true,
+      },
       "Not now",
     ),
     el(
       "button",
-      { type: "submit", name: "choice", value: "never-in-project" },
+      {
+        type: "submit",
+        name: "choice",
+        value: "never-in-project",
+        formnovalidate: true,
+      },
       "Don’t ask in this project",
     ),
   );
