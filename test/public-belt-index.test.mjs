@@ -302,6 +302,40 @@ test("a fresh disk copy with unsaveable belts downloads again", async () => {
   assert.deepEqual(result.entries, [valid, noSave]);
 });
 
+test("offline use rejects a saved copy with no saveable belts", async () => {
+  const noSave = { ...valid, id: "belt:no-save", mayBeSaved: false };
+  const file = memoryFile();
+  const online = make({
+    file,
+    fetch: async () => new Response(JSON.stringify([noSave])),
+  });
+
+  const downloaded = await online.index.get();
+
+  assert.deepEqual(downloaded.entries, [noSave]);
+  assert.deepEqual(JSON.parse(file.text), {
+    format: 2,
+    url,
+    fetchedAt: "2026-12-30T12:00:00.000Z",
+    text: "[]",
+    leftOut: 1,
+    skipped: 0,
+  });
+
+  const offline = make({
+    file,
+    fetch: async () => {
+      throw new Error("offline");
+    },
+  });
+
+  await assert.rejects(
+    offline.index.get(),
+    /public belt index is unavailable: offline/i,
+  );
+  assert.equal(offline.calls, 1);
+});
+
 test("continues to download when reading the saved copy fails", async () => {
   let reads = 0;
   const file = {

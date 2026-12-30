@@ -155,6 +155,8 @@ export function createPublicBeltIndex(o: {
             from: "stale",
             fetchedAt: saved.fetchedAt,
           };
+          if (saved.leftOut > 0 && checked.entries.length === 0)
+            savedResult = undefined;
         } catch {
           savedResult = undefined;
         }
