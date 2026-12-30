@@ -33,6 +33,14 @@ export async function reconcileLibraryRevisionSelection(
     return { status: "incomplete", reason: "read-failed", unreadable: [] };
   }
 
+  if (listing.unreadable.length > 0) {
+    return {
+      status: "incomplete",
+      reason: "unreadable-records",
+      unreadable: [...listing.unreadable],
+    };
+  }
+
   const current = listing.entries.find((entry) => entry.id === selected.id);
   if (current) {
     const differences = {
@@ -47,14 +55,6 @@ export async function reconcileLibraryRevisionSelection(
           : "unchanged",
       entry: current,
       differences,
-    };
-  }
-
-  if (listing.unreadable.length > 0) {
-    return {
-      status: "incomplete",
-      reason: "unreadable-records",
-      unreadable: [...listing.unreadable],
     };
   }
 

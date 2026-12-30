@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readdir, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -180,5 +180,41 @@ test("distinguishes missing selections and exposes incomplete reads until recove
     (await reconcileLibraryRevisionSelection(selected.entry, recovering))
       .status,
     "unchanged",
+  );
+});
+
+test("reports unreadable records even when the selected entry exists", async (t) => {
+  const { root, library } = await fixture(t);
+  const selected = await library.put(text("sample"), "saved");
+  assert.equal(selected.status, "stored");
+  await writeFile(join(root, "damaged.json"), "not json");
+
+  assert.deepEqual(
+    await reconcileLibraryRevisionSelection(selected.entry, library),
+    {
+      status: "incomplete",
+      reason: "unreadable-records",
+      unreadable: ["damaged.json"],
+    },
+  );
+
+  const changedSelection = { ...selected.entry, text: "previous text" };
+  assert.deepEqual(
+    await reconcileLibraryRevisionSelection(changedSelection, library),
+    {
+      status: "incomplete",
+      reason: "unreadable-records",
+      unreadable: ["damaged.json"],
+    },
+  );
+
+  await rm(join(root, "damaged.json"));
+  assert.equal(
+    (await reconcileLibraryRevisionSelection(selected.entry, library)).status,
+    "unchanged",
+  );
+  assert.equal(
+    (await reconcileLibraryRevisionSelection(changedSelection, library)).status,
+    "revised",
   );
 });
