@@ -84,7 +84,7 @@ export function createPiSaveQuestionKeyboard(
     const values = {
       action: [SAVE_QUESTION_ACTION],
       choice: [choice],
-      name: [name],
+      name: [screen.query()],
       selected: question.items.flatMap((item, index) =>
         selected.has(refKey(item.ref)) ? [String(index)] : [],
       ),
@@ -101,6 +101,7 @@ export function createPiSaveQuestionKeyboard(
 
   function onEvent(event: ScreenEvent): void {
     if (event.type === "close") {
+      if (submitting) return;
       emit({ type: "close" });
       return;
     }

@@ -110,6 +110,29 @@ test("not now and never in project are different answers and do not write", asyn
   }
 });
 
+test("save uses the edited query after tabbing away without pressing Enter", async () => {
+  const q = question();
+  const writes = [];
+  const keyboard = createPiSaveQuestionKeyboard(
+    q,
+    async (text) => {
+      writes.push(text);
+      return { status: "stored", entry: { id: "tab-save-id" } };
+    },
+    () => {},
+  );
+
+  for (const _ of q.suggestedName) keyboard.handleInput("\x7f");
+  keyboard.handleInput("edited-name");
+  keyboard.handleInput("\t");
+  keyboard.handleInput("\t");
+  keyboard.handleInput("\r");
+  await tick();
+
+  assert.equal(writes.length, 1);
+  assert.match(writes[0], /"name": "edited-name"/);
+});
+
 test("invalid save redisplays edited name, selected rows and validation error, then corrected retry saves", async () => {
   const outcomes = [];
   let writes = 0;
@@ -171,4 +194,29 @@ test("close cancels without answering or writing", () => {
   keyboard.handleInput("\x1b");
   assert.deepEqual(outcomes, [{ type: "close" }]);
   assert.equal(writes, 0);
+});
+
+test("Escape during a pending save does not emit a cancellation outcome", async () => {
+  const outcomes = [];
+  let resolvePut;
+  const keyboard = createPiSaveQuestionKeyboard(
+    question(),
+    () =>
+      new Promise((resolve) => {
+        resolvePut = resolve;
+      }),
+    (outcome) => outcomes.push(outcome),
+  );
+
+  keyboard.handleInput("\t");
+  keyboard.handleInput("\t");
+  keyboard.handleInput("\r");
+  keyboard.handleInput("\x1b");
+  assert.deepEqual(outcomes, []);
+
+  resolvePut({ status: "stored", entry: { id: "pending-save-id" } });
+  await tick();
+  assert.deepEqual(outcomes, [
+    { type: "result", result: { status: "saved", id: "pending-save-id" } },
+  ]);
 });

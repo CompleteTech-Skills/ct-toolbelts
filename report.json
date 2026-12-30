@@ -2,10 +2,17 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Save used the suggested name when the edited query had not been submitted with Enter.",
+      "done": "Exposed the screen's current query and used it when submitting; the keyboard regression test edits the name, tabs twice, and verifies the stored belt uses that name."
+    },
+    {
+      "i": 1,
+      "point": "Escape during an in-progress save could emit close before the save result.",
+      "done": "Ignored close while the save is submitting; the deferred-write regression test presses Escape before resolving storage and verifies only the saved result is emitted."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "In repo/, Node v24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/pi-save-question-keyboard.test.mjs (6 passed); node_modules/.bin/tsc --project tsconfig.json --noEmit (passed). ./check result is recorded after the commit.",
+  "left": [
+    "The PR description says this work is on hold pending owner decisions for #86 and #122; those decisions remain open."
+  ]
 }
