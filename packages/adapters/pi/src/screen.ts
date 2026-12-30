@@ -309,6 +309,29 @@ export function createScreen(
     }
   }
 
+  function update(nextView: ScreenView, focusRowId?: string): void {
+    const previousHostQuery = currentView.query;
+    currentView = copyView(nextView);
+    if (currentView.query !== previousHostQuery) {
+      queryText = currentView.query;
+    }
+    pendingConfirmActionId = null;
+
+    if (focusedRowId !== null && findRowIndex(focusedRowId) === -1) {
+      focusedRowId = null;
+    }
+    if (focusRowId !== undefined && findRowIndex(focusRowId) !== -1) {
+      focusedRowId = focusRowId;
+      part = "rows";
+    }
+
+    if (currentView.actions.length === 0) {
+      actionIndex = 0;
+    } else if (actionIndex >= currentView.actions.length) {
+      actionIndex = currentView.actions.length - 1;
+    }
+  }
+
   function render(width: number): string[] {
     const safeWidth = Number.isFinite(width)
       ? Math.max(1, Math.floor(width))
@@ -477,29 +500,6 @@ export function createScreen(
         return;
       }
       queryText += sanitizeQueryInput(data);
-    }
-  }
-
-  function update(nextView: ScreenView, focusRowId?: string): void {
-    const previousHostQuery = currentView.query;
-    currentView = copyView(nextView);
-    if (currentView.query !== previousHostQuery) {
-      queryText = currentView.query;
-    }
-    pendingConfirmActionId = null;
-
-    if (focusedRowId !== null && findRowIndex(focusedRowId) === -1) {
-      focusedRowId = null;
-    }
-    if (focusRowId !== undefined && findRowIndex(focusRowId) !== -1) {
-      focusedRowId = focusRowId;
-      part = "rows";
-    }
-
-    if (currentView.actions.length === 0) {
-      actionIndex = 0;
-    } else if (actionIndex >= currentView.actions.length) {
-      actionIndex = currentView.actions.length - 1;
     }
   }
 
