@@ -76,6 +76,7 @@ export function compareApprovalScopes(
     const currentVersion = nonblank(raw.currentVersion)
       ? raw.currentVersion
       : undefined;
+    const comparedVersion = operation === "search" ? undefined : currentVersion;
     const record: ScopedApprovalDecision = {
       scope: raw.scope,
       scopeId: raw.scopeId,
@@ -103,7 +104,7 @@ export function compareApprovalScopes(
     const key = JSON.stringify([
       itemId ?? null,
       operation,
-      currentVersion ?? null,
+      comparedVersion ?? null,
     ]);
     const existing = grouped.get(key);
     if (existing) {
@@ -112,7 +113,9 @@ export function compareApprovalScopes(
       grouped.set(key, {
         ...(itemId === undefined ? {} : { itemId }),
         operation,
-        ...(currentVersion === undefined ? {} : { currentVersion }),
+        ...(comparedVersion === undefined
+          ? {}
+          : { currentVersion: comparedVersion }),
         status: "agreement",
         records: [record],
       });

@@ -250,3 +250,39 @@ test("compares search decisions without requiring an item version", () => {
     ],
   });
 });
+
+test("search grouping ignores a supplied current version", () => {
+  const belt = facts({
+    scope: "belt",
+    scopeId: "search-belt",
+    operation: "search",
+    setting: "never-ask",
+    evidence: {
+      valid: true,
+      scope: "belt",
+      scopeId: "search-belt",
+      setting: "never-ask",
+      operations: ["search"],
+    },
+  });
+  const provider = facts({
+    scope: "provider",
+    scopeId: "search-provider",
+    operation: "search",
+    currentVersion: "v3",
+  });
+  delete belt.currentVersion;
+
+  const group = onlyGroup([provider, belt]);
+  assert.equal(group.status, "disagreement");
+  assert.equal(group.itemId, ITEM);
+  assert.equal(group.operation, "search");
+  assert.equal("currentVersion" in group, false);
+  assert.deepEqual(
+    group.records.map((record) => [record.scope, record.outcome]),
+    [
+      ["belt", "allowed"],
+      ["provider", "approval-required"],
+    ],
+  );
+});
