@@ -104,6 +104,59 @@ test("initializes from page 1, advances uneven source lengths only, and stops wh
   ]);
 });
 
+test("copies result objects and nested fields out of snapshots and into later pages", async () => {
+  const sources = [
+    {
+      source: "alpha",
+      async search(input) {
+        return {
+          ok: true,
+          results: [
+            {
+              name: input.page === 1 ? "a1" : "a2",
+              scores: [input.page],
+              tags: { values: ["original"] },
+            },
+          ],
+          more: input.page === 1,
+        };
+      },
+    },
+  ];
+  const lifecycle = await startSearchPageLifecycle(
+    sources,
+    { text: "q" },
+    { timeLimitMs: 100 },
+  );
+
+  const first = lifecycle.snapshot();
+  first.found[0].results[0].name = "changed";
+  first.found[0].results[0].scores.push(99);
+  first.found[0].results[0].tags.values[0] = "changed";
+  first.progress[0].results[0].name = "also changed";
+  first.progress[0].results[0].scores.push(100);
+
+  assert.deepEqual(lifecycle.snapshot().found, [
+    {
+      source: "alpha",
+      results: [{ name: "a1", scores: [1], tags: { values: ["original"] } }],
+      more: true,
+    },
+  ]);
+
+  const second = await lifecycle.next();
+  assert.deepEqual(second.found, [
+    {
+      source: "alpha",
+      results: [
+        { name: "a1", scores: [1], tags: { values: ["original"] } },
+        { name: "a2", scores: [2], tags: { values: ["original"] } },
+      ],
+      more: false,
+    },
+  ]);
+});
+
 test("preserves named initial failures and never requests them on next pages", async () => {
   const calls = [];
   const sources = [

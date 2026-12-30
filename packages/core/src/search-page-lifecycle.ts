@@ -48,12 +48,16 @@ function assertValidTimeLimit(timeLimitMs: number): void {
   }
 }
 
+function cloneResults<R>(results: readonly R[]): R[] {
+  return results.map((result) => structuredClone(result));
+}
+
 function cloneState<R>(state: SourcePageState<R>): SourcePageState<R> {
   return {
     progress: state.progress.map((entry) => ({
       source: entry.source,
       page: entry.page,
-      results: [...entry.results],
+      results: cloneResults(entry.results),
       more: entry.more,
     })),
     skipped: state.skipped.map((entry) => ({ ...entry })),
@@ -75,7 +79,7 @@ function buildSnapshot<R>(
   return {
     found: cloned.progress.map(({ source, results, more }) => ({
       source,
-      results: [...results],
+      results: cloneResults(results),
       more,
     })),
     skipped: cloned.skipped,
@@ -103,7 +107,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
     progress: initial.found.map((entry) => ({
       source: entry.source,
       page: 1,
-      results: [...entry.results],
+      results: cloneResults(entry.results),
       more: entry.more,
     })),
     skipped: initial.skipped.map((entry) => ({ ...entry })),
@@ -152,7 +156,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
             progress: result.progress.map((entry) => ({
               source: entry.source,
               page: entry.page,
-              results: [...entry.results],
+              results: cloneResults(entry.results),
               more: entry.more,
             })),
             skipped: result.skipped.map((entry) => ({ ...entry })),
