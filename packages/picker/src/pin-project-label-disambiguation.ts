@@ -1,4 +1,4 @@
-import { parse, resolve, sep } from "node:path";
+import { join, parse, resolve, sep } from "node:path";
 import type { SavedPin } from "../../core/src/pin-store.ts";
 
 export type PinProjectLabelRow = {
@@ -63,7 +63,8 @@ export function presentPinProjectLabels(
     ) {
       count += 1;
     }
-    const suffix = parts.slice(-count).join(sep);
+    const suffix =
+      count === parts.length ? join(...parts) : parts.slice(-count).join(sep);
     labels.set(key, `project: ${suffix}`);
   }
 

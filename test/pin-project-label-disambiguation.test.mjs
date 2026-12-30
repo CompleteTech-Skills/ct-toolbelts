@@ -27,6 +27,18 @@ test("uses shortest unambiguous trailing paths and retains full paths", () => {
   assert.equal(rows[0].belt, "review");
 });
 
+test("keeps the root separator when disambiguation reaches the full path", () => {
+  const firstPath = project("a", "b");
+  const secondPath = project("c", "a", "b");
+  const rows = presentPinProjectLabels([
+    savedPin("first", "codex", firstPath),
+    savedPin("second", "pi", secondPath),
+  ]);
+
+  assert.equal(rows[0].scopeLabel, `project: ${firstPath}`);
+  assert.equal(rows[1].scopeLabel, `project: c${sep}a${sep}b`);
+});
+
 test("distinguishes a pinned parent from a child with the same final segment", () => {
   const parentPath = project("workspace", "checkout");
   const childPath = join(parentPath, "checkout");
