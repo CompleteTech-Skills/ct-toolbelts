@@ -126,7 +126,7 @@ function validateSource(value: unknown): SourceEntry {
   } catch {
     throw new Error("Source baseUrl must be a bare HTTPS origin");
   }
-  const host = url.hostname.toLowerCase();
+  const host = url.hostname.toLowerCase().replace(/\.$/, "");
   const ipv4 = /^(?:\d{1,3}\.){3}\d{1,3}$/.test(host);
   const ipv6 = host.includes(":");
   if (
@@ -338,7 +338,27 @@ function parseSavedState(text: string): SourceState {
     !Array.isArray(saved.waiting)
   ) {
     const list = parseSourceList(text);
-    return { list, waiting: [] };
+    // Only the original built-in list has a disabled flag that represents a
+    // local default rather than a remote availability decision.
+    const isBuiltIn =
+      list.revision === BUILT_IN_SOURCES.revision &&
+      list.sources.length === BUILT_IN_SOURCES.sources.length &&
+      list.sources.every((source) =>
+        BUILT_IN_SOURCES.sources.some((builtIn) => sameEntry(source, builtIn)),
+      );
+    return {
+      list,
+      waiting: [],
+      ...(isBuiltIn
+        ? {
+            lobehubAvailability: Object.fromEntries(
+              list.sources
+                .filter((source) => source.connector === "lobehub")
+                .map((source) => [source.id, true]),
+            ),
+          }
+        : {}),
+    };
   }
   const list = parseList(JSON.stringify(saved.list), false);
   const waitingList = parseList(

@@ -59,9 +59,47 @@ test("parseSourceList validates shape, size, keys, connectors, ids, and origins"
     list([source({ baseUrl: "https://[::1]" })]),
     list([source({ baseUrl: "https://localhost" })]),
     list([source({ baseUrl: "https://test.localhost" })]),
+    list([source({ baseUrl: "https://localhost." })]),
+    list([source({ baseUrl: "https://test.localhost." })]),
+    list([source({ baseUrl: "https://127.0.0.1." })]),
   ];
   for (const invalid of malformed)
     assert.throws(() => parseSourceList(JSON.stringify(invalid)));
+});
+
+test("legacy built-in list supports offline opt-in without overriding remote disables", async () => {
+  const raw = await readFile(
+    new URL("../packages/connectors/src/sources.json", import.meta.url),
+    "utf8",
+  );
+  const optIns = new Set(["lobehub"]);
+  const load = (saved, lobehubOptIns) =>
+    loadSources({
+      readSaved: async () => saved,
+      save: async () => {},
+      lobehubOptIns,
+    });
+  for (const [saved, optIn, expected] of [
+    [raw, optIns, true],
+    [raw, new Set(), false],
+    [JSON.stringify({ ...BUILT_IN_SOURCES, revision: 2 }), optIns, false],
+    [
+      JSON.stringify({
+        ...BUILT_IN_SOURCES,
+        sources: BUILT_IN_SOURCES.sources.map((s) =>
+          s.id === "lobehub" ? { ...s, name: "Changed" } : s,
+        ),
+      }),
+      optIns,
+      false,
+    ],
+  ]) {
+    const result = await load(saved, optIn);
+    assert.equal(
+      result.state.list.sources.find((s) => s.id === "lobehub").enabled,
+      expected,
+    );
+  }
 });
 
 test("applies only newer revisions and queues new or changed sources", () => {
