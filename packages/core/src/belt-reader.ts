@@ -239,7 +239,7 @@ function flow(raw: string, line: number, field: string): Located {
     if (c === '"' || c === "'") return quoted(path);
     const start = i;
     while (i < raw.length && !/[,\]}]/.test(raw[i]!)) i++;
-    const plain = trimYaml(raw.slice(start, i));
+    const plain = raw.slice(start, i).replace(/^[ \t]+|[ \t\n]+$/g, "");
     if (!plain) throw 0;
     if (plain.includes("\n"))
       fail(

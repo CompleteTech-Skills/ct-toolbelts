@@ -292,6 +292,34 @@ test("accepts multiline flow values in item and nested tool mappings", () => {
   assert.deepEqual(result.belt, parseYaml(text));
 });
 
+test("accepts multiline flow collections whose closing delimiter is on its own line", () => {
+  const tasks = mixed.replace(
+    "items:",
+    "tasks: [website development,\n  quality checks\n]\nitems:",
+  );
+  const taskResult = readBelt(tasks, "portable");
+  assert.equal(taskResult.ok, true, JSON.stringify(taskResult));
+  assert.deepEqual(taskResult.belt, parseYaml(tasks));
+
+  const foundOn = mixed.replace(
+    "found_on: [skills.sh, skillsmp]",
+    "found_on: [skills.sh,\n      skillsmp\n    ]",
+  );
+  const foundOnResult = readBelt(foundOn, "portable");
+  assert.equal(foundOnResult.ok, true, JSON.stringify(foundOnResult));
+  assert.deepEqual(foundOnResult.belt, parseYaml(foundOn));
+
+  const tool = mixed.replace(
+    "      - name: create_page\n        fingerprint: sha256:" + "b".repeat(64),
+    "      - {name: create_page,\n         fingerprint: sha256:" +
+      "b".repeat(64) +
+      "\n        }",
+  );
+  const toolResult = readBelt(tool, "portable");
+  assert.equal(toolResult.ok, true, JSON.stringify(toolResult));
+  assert.deepEqual(toolResult.belt, parseYaml(tool));
+});
+
 test("counts Unicode code points at schema boundaries", () => {
   for (const n of [33, 64, 65]) {
     const data = { ...example, category: "😀".repeat(n) };
