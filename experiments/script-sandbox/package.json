@@ -1,0 +1,22 @@
+{
+  "name": "script-sandbox-experiment",
+  "private": true,
+  "description": "Escape attempts for the code mode sandbox. Not part of any release.",
+  "type": "module",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "test": "node --test --test-concurrency=1 escape.test.mjs",
+    "matrix": "node matrix.mjs",
+    "measure": "node measure.mjs"
+  },
+  "dependencies": {
+    "@jitl/quickjs-wasmfile-release-sync": "0.32.0",
+    "quickjs-emscripten-core": "0.32.0"
+  },
+  "optionalDependencies": {
+    "isolated-vm": "6.2.0"
+  }
+}
