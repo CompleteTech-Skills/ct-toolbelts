@@ -73,6 +73,26 @@ test("a poor Skills Directory grade is not repeated before site approval", () =>
   assert.equal(view.lines[0].url, "https://example.test/skills/example-skill");
 });
 
+test("every Skills Directory letter grade uses the listing link", () => {
+  for (const grade of ["A", "B", "C", "D", "E", "F"]) {
+    const view = siteScoreView(
+      [
+        {
+          source: "skills-directory",
+          listingUrl: "https://example.test/skills/example-skill",
+          scores: [{ label: "Security", value: grade }],
+        },
+      ],
+      "passed",
+    );
+    assert.equal(view.lines[0].text, "See the grade on Skills Directory");
+    assert.equal(
+      view.lines[0].url,
+      "https://example.test/skills/example-skill",
+    );
+  }
+});
+
 test("numeric poor score boundary is below 50", () => {
   const listing = {
     source: "agentskill.sh",
