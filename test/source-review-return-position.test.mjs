@@ -422,12 +422,45 @@ test("changed proposal shows new details before accepting any new intention", ()
   assert.equal(staleAttempt.proposalChanged, true);
   assert.deepEqual(flow.intentions(), []);
 
+  // If the proposal changes again, the newly displayed accept form is gated
+  // against this third version without requiring another reopen.
+  snapshot = {
+    state: {
+      ...structuredClone(snapshot.state),
+      waiting: snapshot.state.waiting.map((entry) =>
+        entry.id === "alpha-catalog"
+          ? {
+              ...structuredClone(entry),
+              baseUrl: "https://third-alpha.example",
+            }
+          : structuredClone(entry),
+      ),
+    },
+    notices: structuredClone(snapshot.notices),
+  };
+  const secondStaleAttempt = flow.submit(oldAccept.fields);
+  assert.equal(secondStaleAttempt.reason, "entry-changed");
+  assert.match(
+    renderNodes(secondStaleAttempt.view.body),
+    /third-alpha\.example/,
+  );
+  const displayedAccept = formsOf(secondStaleAttempt.view).find(
+    (f) =>
+      f.fields.action?.[0] === ACCEPT_SOURCE_ACTION &&
+      f.fields.sourceId?.[0] === "alpha-catalog",
+  );
+  assert.ok(displayedAccept);
+  const acceptedDisplayedProposal = flow.submit(displayedAccept.fields);
+  assert.equal(acceptedDisplayedProposal.intention?.kind, "accept-source");
+  assert.equal(acceptedDisplayedProposal.intention?.sourceId, "alpha-catalog");
+  assert.equal(flow.intentions().length, 1);
+
   // Re-opening the updated entry shows the new details and produces a new digest
   const reopened = flow.openEntry("alpha-catalog");
   assert.equal(reopened.status, "reviewing");
   assert.match(
     renderNodes(reopened.view.body),
-    /https:\/\/updated-alpha\.example/,
+    /https:\/\/third-alpha\.example/,
   );
 
   const newAccept = formsOf(reopened.view).find(
@@ -439,9 +472,6 @@ test("changed proposal shows new details before accepting any new intention", ()
     oldAccept.fields.entryDigest[0],
   );
 
-  const accepted = flow.submit(newAccept.fields);
-  assert.equal(accepted.intention?.kind, "accept-source");
-  assert.equal(accepted.intention?.sourceId, "alpha-catalog");
   assert.equal(flow.intentions().length, 1);
 
   // Original active list remains untouched (provisional only)
@@ -717,5 +747,73 @@ test("NEXT_SOURCE_REVIEW_ACTION captures place and rendered keyboard order is va
     assert.ok(renderPage(nextStep.view).includes("Return to inbox"));
   } finally {
     globalThis.fetch = originalFetch;
+  }
+});
+
+test("next after leaving the only entry pending preserves the inbox completion notice", () => {
+  const snapshot = {
+    state: {
+      list: baseActiveList(2),
+      waiting: [makeSource({ id: "solo", name: "Solo" })],
+    },
+    notices: [],
+  };
+  const flow = createSourceReviewReturnPosition({
+    readSnapshot: () => snapshot,
+  });
+  const focused = flow.openEntry("solo");
+  const leaveForm = formsOf(focused.view).find(
+    (form) => form.fields.action?.[0] === LEAVE_SOURCE_PENDING_ACTION,
+  );
+  assert.ok(leaveForm);
+  const left = flow.submit(leaveForm.fields);
+  const nextForm = formsOf(left.view).find(
+    (form) => form.fields.action?.[0] === NEXT_SOURCE_REVIEW_ACTION,
+  );
+  assert.ok(nextForm);
+
+  const finished = flow.submit(nextForm.fields);
+  assert.match(
+    finished.view.announcement,
+    /All pending sources have already been reviewed or left pending in this pass/,
+  );
+  assert.match(
+    renderNodes(finished.view.body),
+    /All pending sources have already been reviewed or left pending in this pass/,
+  );
+});
+
+test("each wrapper operation uses one pinned snapshot for inbox and wrapper views", () => {
+  const revisionTwo = threePendingSnapshot();
+  const revisionThree = structuredClone(revisionTwo);
+  revisionThree.state.list.revision = 3;
+
+  for (const operation of ["open", "openEntry", "returnToInbox", "submit"]) {
+    let reads = 0;
+    const flow = createSourceReviewReturnPosition({
+      readSnapshot: () => {
+        reads += 1;
+        return reads === 1 ? revisionTwo : revisionThree;
+      },
+    });
+    const result =
+      operation === "open"
+        ? flow.open()
+        : operation === "openEntry"
+          ? flow.openEntry("skillsmp")
+          : operation === "returnToInbox"
+            ? flow.returnToInbox()
+            : flow.submit({
+                action: [NEXT_SOURCE_REVIEW_ACTION],
+                revision: ["2"],
+              });
+
+    assert.equal(reads, 1, `${operation} should read one snapshot`);
+    assert.equal(result.revision, 2, `${operation} should use revision 2`);
+    for (const form of formsOf(result.view)) {
+      if (form.fields.revision) {
+        assert.deepEqual(form.fields.revision, ["2"]);
+      }
+    }
   }
 });

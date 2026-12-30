@@ -630,11 +630,22 @@ function buildFocusedView(
 export function createSourceReviewReturnPosition(
   options: SourceReviewReturnPositionOptions,
 ): SourceReviewReturnPosition {
+  let operationSnapshot: SourceReviewSnapshot | null = null;
   const readSnapshot = (): SourceReviewSnapshot =>
-    cloneSnapshot(options.readSnapshot());
+    cloneSnapshot(operationSnapshot ?? options.readSnapshot());
   const inbox: SourceReviewInbox = createSourceReviewInbox({
     readSnapshot,
   });
+
+  function withPinnedSnapshot<T>(operation: () => T): T {
+    const previousSnapshot = operationSnapshot;
+    operationSnapshot = cloneSnapshot(options.readSnapshot());
+    try {
+      return operation();
+    } finally {
+      operationSnapshot = previousSnapshot;
+    }
+  }
 
   let rememberedPlace: RememberedSourcePlace | null = null;
   let pendingProposalReview = false;
@@ -902,6 +913,10 @@ export function createSourceReviewReturnPosition(
   }
 
   function open(): SourceReviewReturnPositionStepResult {
+    return withPinnedSnapshot(() => openInternal());
+  }
+
+  function openInternal(): SourceReviewReturnPositionStepResult {
     const snapshot = readSnapshot();
     const baseOverview = inbox.open();
     if (rememberedPlace !== null) {
@@ -930,14 +945,20 @@ export function createSourceReviewReturnPosition(
   }
 
   function openEntry(sourceId: string): SourceReviewReturnPositionStepResult {
-    return openEntryInternal(sourceId);
+    return withPinnedSnapshot(() => openEntryInternal(sourceId));
   }
 
   function returnToInbox(): SourceReviewReturnPositionStepResult {
-    return returnToInboxInternal();
+    return withPinnedSnapshot(() => returnToInboxInternal());
   }
 
   function submit(values: ActionValues): SourceReviewReturnPositionStepResult {
+    return withPinnedSnapshot(() => submitInternal(values));
+  }
+
+  function submitInternal(
+    values: ActionValues,
+  ): SourceReviewReturnPositionStepResult {
     const action = singleValue(values, "action");
 
     if (action === OPEN_SOURCE_REVIEW_ENTRY_ACTION) {
@@ -1028,6 +1049,7 @@ export function createSourceReviewReturnPosition(
         (entryDigest !== pendingProposalDigest ||
           submittedRevision !== pendingProposalRevision)
       ) {
+        setProposalGate(currentEntry, snapshot.state.list.revision);
         const base = inbox.open();
         const resolution: ReturnResolution = {
           returnTargetSourceId: currentEntry.id,
@@ -1187,7 +1209,11 @@ export function createSourceReviewReturnPosition(
           );
     const noticeMsg =
       baseResult.intention?.message ??
-      (baseResult.status === "rejected" ? baseResult.message : null);
+      (baseResult.status === "rejected"
+        ? baseResult.message
+        : action === NEXT_SOURCE_REVIEW_ACTION
+          ? baseResult.view.announcement
+          : null);
     const finalResolution: ReturnResolution =
       noticeMsg !== null
         ? {
