@@ -228,7 +228,13 @@ export async function openSessionEvents(o: {
           if (event.type === "use") {
             if (!state.loaded.has(key))
               throw new Error("Cannot use an item that is not loaded");
-            if (state.used.has(key)) return null;
+            if (state.used.has(key)) {
+              events = state.events;
+              loaded = state.loaded;
+              used = state.used;
+              round = state.round;
+              return null;
+            }
           }
           const date = o.now();
           if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
