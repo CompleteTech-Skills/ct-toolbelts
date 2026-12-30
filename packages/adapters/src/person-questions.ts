@@ -11,7 +11,6 @@ const choices = {
   ],
   tool: [
     ["Yes, this tool as it is now", "this-version"],
-    ["Yes, even when the tool changes", "with-updates"],
     ["No", "no"],
   ],
   search: [

@@ -306,7 +306,9 @@ async function readScannerChoice(path: string): Promise<ScannerChoice> {
     !Array.isArray(value.enabled) ||
     !value.enabled.every((id) => typeof id === "string" && known.has(id)) ||
     // Turning every scanner off only counts when a person confirmed it.
-    (value.enabled.length === 0 && typeof value.allOffConfirmedAt !== "string")
+    (value.enabled.length === 0 &&
+      (typeof value.allOffConfirmedAt !== "string" ||
+        !Number.isFinite(Date.parse(value.allOffConfirmedAt))))
   )
     throw new Error(`${path} is not a valid scanner choice.`);
   return {

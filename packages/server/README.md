@@ -14,6 +14,21 @@ agent has no such form, nothing is searched or loaded.
 
 # Tools from other servers
 
+**By default, search lists MCP tools as paused.** Loading stops before the
+person is asked for approval. Without a `scanners.json` file, Tool Belts
+selects Cisco AI Skill Scanner. None of the connected scanners checks MCP tool
+definitions, so selecting any scanner keeps these tools paused.
+
+MCP tools can load only after the user turns off **all** scanners. This also
+disables scanning for skills. Tool Belts reads this choice at startup from
+`scanners.json` in the data folder. An empty `enabled` array and the user's
+confirmation time in `allOffConfirmedAt` record that choice.
+
+With all scanners off, tools are marked `Not scanned`. The built-in description
+check still pauses tools with hostile descriptions. For other tools, the person
+approves each tool by name and sees its server and description. A changed
+definition needs fresh approval.
+
 `src/tool-backend.ts` adds the tools of MCP servers that the user listed in
 `servers.json`, in the Tool Belts data folder:
 
@@ -36,7 +51,5 @@ It has the same shape that agents use, so an entry can be copied over:
 - A server starts when a search or a load first needs it, and stops with the
   program. It gets its own `env` settings and a few basics such as `PATH`, not
   the rest of the environment.
-- The person allows each tool by name when it loads. A changed definition asks
-  again, and a hostile description is paused.
 - Any key under `env` is stored as plain text in that file.
 - Servers with a web address are not available yet.

@@ -182,7 +182,7 @@ function start(t, o) {
       home: o.home,
       input,
       output,
-      errors: { write: (data) => assert.fail(data) },
+      errors: o.errors ?? { write: (data) => assert.fail(data) },
       fetch: o.world.fetch,
       readSnapshot: o.world.readSnapshot,
       scanners: o.scanners ?? [scanner()],
@@ -671,6 +671,8 @@ test("a tool goes from search to a call, after the person allows it by name", as
   assert.deepEqual(await seen("start"), []);
   const found = await p.call("search", { query: "add numbers", type: "tool" });
   assert.match(found.text, /tool sums\/add_numbers: Add two numbers/);
+  assert.match(found.text, /Not scanned/);
+  assert.doesNotMatch(found.text, /allOffConfirmedAt/);
   assert.doesNotMatch(found.text, /stop_now/);
   assert.match(found.text, /broken: The server could not be started/);
   assert.match(found.text, /web: .*not available yet/);
@@ -712,6 +714,7 @@ test("a tool that the person did not allow never runs", async (t) => {
     ["No", /did not allow/],
     [{ action: "cancel" }, /"waiting"/],
     ["Yes, this version only", /"waiting"/], // a choice for skills, not tools
+    ["Yes, even when the tool changes", /"waiting"/], // obsolete tool choice
   ]) {
     const { home, seen } = await withServer(t);
     await turnScannersOff(home);
@@ -756,17 +759,42 @@ test("a changed tool asks again, and a hostile description is paused", async (t)
   assert.equal(p.asked.length, 2);
 });
 
+test("turning off all scanners requires a confirmation time", async (t) => {
+  const { home } = await withServer(t);
+  for (const allOffConfirmedAt of [undefined, "", "unknown"]) {
+    await writeFile(
+      join(dataRoot(home), "scanners.json"),
+      JSON.stringify({ enabled: [], allOffConfirmedAt }),
+    );
+    let error = "";
+    const p = start(t, {
+      world: world(),
+      home,
+      errors: { write: (data) => (error += data) },
+    });
+    assert.equal(await p.stop(), 1);
+    assert.match(error, /scanners\.json is not a valid scanner choice/);
+  }
+});
+
 test("with every scanner off, tool versions are marked and approved separately", async (t) => {
   const { home, wording } = await withServer(t);
-  await writeFile(
-    join(dataRoot(home), "scanners.json"),
-    JSON.stringify({ enabled: [], allOffConfirmedAt: "2026-12-30T00:00:00Z" }),
-  );
-  const p = start(t, { world: world(), home, answer: asItIs });
+  await turnScannersOff(home);
+  const choices = [];
+  const p = start(t, {
+    world: world(),
+    home,
+    answer: ({ params }) => {
+      choices.push(params.requestedSchema.properties.answer.enum);
+      return asItIs();
+    },
+  });
   await p.hello();
   const first = await p.call("load", { name: "sums/add_numbers" });
   assert.match(first.text, /Not scanned/);
   assert.equal(p.asked.length, 1);
+  assert.match(p.asked[0], /not scanned/i);
+  assert.deepEqual(choices[0], [asItIs(), "No"]);
 
   await writeFile(wording, "Add two numbers and round them");
   const changed = await p.call("load", { name: "sums/add_numbers" });
@@ -775,7 +803,7 @@ test("with every scanner off, tool versions are marked and approved separately",
   assert.match(p.asked[1], /changed since you approved it/);
 });
 
-test("selected scanners do not count as scanning tool definitions", async (t) => {
+test("default tool search and load explain why approval is unavailable", async (t) => {
   const { home } = await withServer(t);
   const p = start(t, { world: world(), home, answer: asItIs });
   await p.hello();
@@ -784,9 +812,31 @@ test("selected scanners do not count as scanning tool definitions", async (t) =>
     found.text,
     /paused: no selected scanner checked its definition/,
   );
+  assert.doesNotMatch(found.text, /Load one/);
   const loaded = await p.call("load", { name: "sums/add_numbers" });
+  assert.equal(JSON.parse(loaded.text).status, "refused");
   assert.match(loaded.text, /paused because no selected scanner checked/);
+  for (const { text } of [found, loaded]) {
+    assert.match(text, /only after the user turns off all scanners/i);
+    assert.match(text, /allOffConfirmedAt.*scanners\.json/);
+    assert.match(text, /skill scanning/i);
+  }
   assert.equal(p.asked.length, 0);
+});
+
+test("combined search explains the scanner requirement once for all matching tools", async (t) => {
+  const { home } = await withServer(t);
+  await writeFile(
+    join(dataRoot(home), "scanners.json"),
+    JSON.stringify({ enabled: ["razin"], allOffConfirmedAt: null }),
+  );
+  const p = start(t, { world: world(), home, answer: yes });
+  await p.hello();
+  const { text } = await p.call("search", { query: "sums" });
+  assert.match(text, /tool sums\/add_numbers: paused/);
+  assert.match(text, /tool sums\/show_settings: paused/);
+  assert.equal(text.match(/allOffConfirmedAt/g)?.length, 1);
+  assert.match(text, new RegExp(`skill ${id}: `));
 });
 
 test("a restarted server reviews changed tools before the next call", async (t) => {

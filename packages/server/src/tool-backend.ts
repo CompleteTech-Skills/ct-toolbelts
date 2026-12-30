@@ -42,6 +42,8 @@ export type ToolBackendDeps = {
 };
 
 const MAX_TOOLS = 10;
+const scannerNotice =
+  "MCP tools can load only after the user turns off all scanners and confirms the choice (allOffConfirmedAt in scanners.json). This also disables skill scanning.";
 const record = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
@@ -219,10 +221,10 @@ export function createToolBackend(deps: ToolBackendDeps): {
       });
       return "hold";
     }
-    if (decision.outcome === "unverified") {
+    if (decision.outcome === "unverified" && scan === "missing") {
       outcome.set(name, {
         waiting: false,
-        message: `${name} is paused because no selected scanner checked its tool definition. The tool was not loaded.`,
+        message: `${name} is paused because no selected scanner checked its tool definition. ${scannerNotice}`,
       });
       return "hold";
     }
@@ -231,9 +233,9 @@ export function createToolBackend(deps: ToolBackendDeps): {
         record(tool.annotations) && tool.annotations.readOnlyHint === true;
       const answer = await deps.ask({
         kind: "tool",
-        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? It can then run it without asking again. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${readOnly ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
+        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? This tool was not scanned. The agent can run it without asking again until its definition changes. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${readOnly ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
       });
-      if (answer === "no" || answer === "unavailable") {
+      if (answer !== "this-version") {
         outcome.set(
           name,
           answer === "no"
@@ -246,8 +248,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
         valid: true,
         scope: "skill",
         scopeId: id,
-        setting:
-          answer === "with-updates" ? "one-time-plus-updates" : "one-time",
+        setting: "one-time",
         operations: ["load"],
         itemId: id,
         approvedVersion: fingerprint,
@@ -354,10 +355,14 @@ export function createToolBackend(deps: ToolBackendDeps): {
         }),
       );
       matches.sort((a, b) => b.score - a.score || (a.line < b.line ? -1 : 1));
-      return {
-        lines: matches.slice(0, MAX_TOOLS).map(({ line }) => line),
-        missed: missed.sort(),
-      };
+      const lines = matches.slice(0, MAX_TOOLS).map(({ line }) => line);
+      if (lines.length)
+        lines.unshift(
+          deps.scannersEnabled
+            ? scannerNotice
+            : "To load an unpaused tool, use the name before the colon.",
+        );
+      return { lines, missed: missed.sort() };
     },
 
     async load(name) {
@@ -436,7 +441,7 @@ export function withTools(
       if (args.type === "tool")
         return [
           ...(own.lines.length
-            ? ["Load one by the name before the colon.", ...own.lines]
+            ? own.lines
             : ["No tool found. Tools come from the servers the user added."]),
           ...notes,
         ].join("\n");
