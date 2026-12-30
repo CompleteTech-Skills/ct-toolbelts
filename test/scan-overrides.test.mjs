@@ -60,11 +60,17 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
     "malware",
     "malicious",
     "virus",
+    "viruses",
     "trojan",
+    "Trojans",
     "ransomware",
     "spyware",
+    "Rootkit",
+    "Keylogger",
     "worm",
+    "worms",
     "backdoor",
+    "Backdoors",
   ]) {
     assert.equal(isMalwareType(keyword), true, keyword);
     assert.equal(
@@ -72,6 +78,16 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
       true,
       keyword,
     );
+  }
+  for (const type of [
+    "MalwareDetected",
+    "malwareDetected",
+    "Rootkit",
+    "Keylogger",
+    "Trojans",
+    "Backdoors",
+  ]) {
+    assert.equal(isMalwareType(type), true, type);
   }
   assert.equal(isMalwareType(""), true);
   assert.equal(isMalwareType("   "), true);
@@ -207,6 +223,29 @@ test("malware override covers the same finding in a new version only", () => {
       overrides,
       { ...skill, repository: "other-org/skills" },
       malwareFinding,
+    ),
+    false,
+  );
+});
+
+test("camel-case malware overrides stay scoped to finding identity", () => {
+  const finding = {
+    ...malwareFinding,
+    type: "MalwareDetected",
+    matched: "evilA()",
+  };
+  const overrides = createOverrides(skill, [finding], {
+    by: "person",
+    now: fixedNow(),
+  });
+
+  assert.equal(overrides[0].kind, "finding");
+  assert.equal(overrides[0].type, "malware-detected");
+  assert.equal(
+    overrideCovers(
+      overrides,
+      { ...skill, skillSha256: "b2".repeat(32) },
+      { ...finding, file: "src/other.ts", matched: "evilB()" },
     ),
     false,
   );

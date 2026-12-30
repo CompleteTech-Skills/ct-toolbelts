@@ -30,11 +30,17 @@ const MALWARE_PARTS = new Set([
   "malware",
   "malicious",
   "virus",
+  "viruses",
   "trojan",
+  "trojans",
   "ransomware",
   "spyware",
+  "rootkit",
+  "keylogger",
   "worm",
+  "worms",
   "backdoor",
+  "backdoors",
 ]);
 
 const FINDING_KEYS = new Set(["kind", "identity", "type", "createdAt"]);
@@ -90,6 +96,7 @@ export function scanType(type: string): string {
   }
   return type
     .trim()
+    .replace(/([a-z0-9])([A-Z])/g, "$1-$2")
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, "-")
     .replace(/^-+|-+$/g, "");
