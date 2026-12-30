@@ -170,9 +170,21 @@ export function startReminderIdleDelivery(
       shownIds.add(message.id);
       activeMessage = message;
 
-      const result = show(view, message);
-      if (result && typeof result.then === "function") {
-        void Promise.resolve(result).catch(reportError);
+      try {
+        const result = show(view, message);
+        if (result && typeof result.then === "function") {
+          void Promise.resolve(result).catch((error: unknown) => {
+            if (activeMessage === message) {
+              activeMessage = null;
+            }
+            reportError(error);
+          });
+        }
+      } catch (error) {
+        if (activeMessage === message) {
+          activeMessage = null;
+        }
+        reportError(error);
       }
     } catch (error) {
       reportError(error);
