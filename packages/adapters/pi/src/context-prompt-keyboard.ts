@@ -84,15 +84,19 @@ export function createPiContextPromptKeyboard(
 
   return {
     open(request) {
+      const started = ++generation;
       return enqueue(async () => {
-        generation += 1;
-        return update(await flow.open(request));
+        const next = await flow.open(request);
+        if (started !== generation) return current();
+        return update(next);
       });
     },
     edit(request) {
+      const started = ++generation;
       return enqueue(async () => {
-        generation += 1;
-        return update(await flow.edit(request));
+        const next = await flow.edit(request);
+        if (started !== generation) return current();
+        return update(next);
       });
     },
     save(value) {

@@ -41,6 +41,33 @@ function delayedMemoryFile() {
   };
 }
 
+function gatedReadFile() {
+  const file = memoryFile();
+  let nextRead;
+  return {
+    read() {
+      if (nextRead === undefined) return file.read();
+      const gate = nextRead;
+      nextRead = undefined;
+      gate.markStarted();
+      return gate.released.then(() => file.read());
+    },
+    replace: (value) => file.replace(value),
+    pauseNextRead() {
+      let markStarted;
+      let release;
+      const started = new Promise((resolve) => {
+        markStarted = resolve;
+      });
+      const released = new Promise((resolve) => {
+        release = resolve;
+      });
+      nextRead = { markStarted, released };
+      return { started, release };
+    },
+  };
+}
+
 const unreported = { totalWindow: null, freeSpace: null };
 const keyA = { agent: "pi", model: "model-a" };
 const keyB = { agent: "pi", model: "model-b" };
@@ -234,4 +261,34 @@ test("opening another model during a pending save preserves its keyboard", async
     state: "set",
     tokens: 64_000,
   });
+});
+
+test("close stays effective while open or edit is waiting for settings", async () => {
+  const file = gatedReadFile();
+  const keyboard = createPiContextPromptKeyboard(
+    createContextPromptFlow(openContextSizes(file)),
+  );
+  await keyboard.open({ key: keyA, report: unreported, personPresent: true });
+
+  const openGate = file.pauseNextRead();
+  const pendingOpen = keyboard.open({
+    key: keyB,
+    report: unreported,
+    personPresent: true,
+  });
+  await openGate.started;
+  assert.equal(keyboard.close().visible, false);
+  openGate.release();
+  const opened = await pendingOpen;
+  assert.equal(opened.visible, false);
+  assert.equal(opened.view, null);
+
+  const editGate = file.pauseNextRead();
+  const pendingEdit = keyboard.edit();
+  await editGate.started;
+  assert.equal(keyboard.close().visible, false);
+  editGate.release();
+  const edited = await pendingEdit;
+  assert.equal(edited.visible, false);
+  assert.equal(edited.view, null);
 });
