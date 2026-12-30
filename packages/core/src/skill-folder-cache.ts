@@ -65,18 +65,21 @@ export type SkillFolderEntry = {
   kind: "file" | "symlink";
   bytes?: Uint8Array;
   // Git 100755 vs 100644, not authorization to run anything.
-  executable?: boolean;
+  executable: boolean;
   target?: string;
 };
 
 export type SkillFolderSnapshot = SkillFolderIdentity & {
+  // The reader attests that it returned every file and its Git mode at commit.
+  complete: true;
   entries: SkillFolderEntry[];
 };
 
 export type CacheSkillFolderOptions = SkillFolderIdentity & {
   cacheRoot: string;
-  // Return the entire folder or reject. The cache cannot infer omitted paths
-  // from entries alone (a folder containing only SKILL.md is valid).
+  // Return complete: true only after verifying the entire folder, bytes and
+  // modes against the requested commit; reject truncated or unverified reads.
+  // This cache trusts that assertion and cannot independently prove it.
   readSnapshot: (identity: SkillFolderIdentity) => Promise<SkillFolderSnapshot>;
   writeFile?: (path: string, bytes: Uint8Array) => Promise<void>;
 };
@@ -89,6 +92,7 @@ export type CachedSkillFolder = {
 
 type Manifest = {
   identity: SkillFolderIdentity;
+  complete: true;
   files: Array<{ path: string; sha256: string; executable: boolean }>;
 };
 
@@ -157,6 +161,8 @@ function validateSnapshot(
 ): SnapshotFile[] {
   if (!snapshot || !sameIdentity(snapshot, identity))
     throw new Error("Snapshot identity does not match request identity");
+  if (snapshot.complete !== true)
+    throw new Error("Snapshot completeness must be attested by the reader");
   if (!Array.isArray(snapshot.entries))
     throw new Error("Snapshot is incomplete: entries are missing");
   const seen = new Set<string>();
@@ -201,13 +207,13 @@ function validateSnapshot(
     seen.add(path);
     if (!(entry.bytes instanceof Uint8Array))
       throw new Error(`Invalid file bytes for ${path}`);
-    if (entry.executable !== undefined && typeof entry.executable !== "boolean")
+    if (typeof entry.executable !== "boolean")
       throw new Error(`Invalid executable flag for ${path}`);
     const bytes = new Uint8Array(entry.bytes);
     files.push({
       path,
       bytes,
-      executable: entry.executable ?? false,
+      executable: entry.executable,
       sha256: createHash("sha256").update(bytes).digest("hex"),
     });
   }
@@ -323,6 +329,8 @@ async function readCached(
   identity: SkillFolderIdentity,
 ): Promise<CachedSkillFolder> {
   const manifest = await readManifest(finalPath, identity, checksum);
+  if (manifest.complete !== true)
+    throw new Error("Cached snapshot lacks a completeness attestation");
   const payload = join(finalPath, "payload");
   const payloadEntry = await lstat(payload);
   if (!payloadEntry.isDirectory())
@@ -505,6 +513,7 @@ export async function cacheSkillFolder(
       await syncDirectory(directory);
     const manifest: Manifest = {
       identity,
+      complete: true,
       files: files.map(({ path, sha256, executable }) => ({
         path,
         sha256,

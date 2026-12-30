@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   chmod,
   lstat,
@@ -32,20 +33,24 @@ function snapshot(commit = commitA, overrides = {}) {
     repository: repo,
     folder,
     commit,
+    complete: true,
     entries: [
       {
         path: "SKILL.md",
         kind: "file",
+        executable: false,
         bytes: Buffer.from("# Example skill\n"),
       },
       {
         path: "references/guide.md",
         kind: "file",
+        executable: false,
         bytes: Buffer.from("Guide bytes\n"),
       },
       {
         path: "scripts/check.mjs",
         kind: "file",
+        executable: false,
         bytes: Buffer.from("export {};\n"),
       },
       ...(overrides.entries ?? []),
@@ -287,6 +292,56 @@ test("rejects incomplete or duplicate snapshots without publishing partial resul
   assert.deepEqual(await readdir(cacheRoot), []);
 });
 
+test("requires a complete reader attestation and explicit file modes", async (t) => {
+  const root = await sandbox(t);
+  for (const complete of [undefined, false, "true"]) {
+    const partial = {
+      ...snapshot(),
+      complete,
+      entries: [snapshot().entries[0]],
+    };
+    await assert.rejects(request(root, async () => partial), /completeness/i);
+    assert.deepEqual(await readdir(root), []);
+  }
+  const missingMode = snapshot();
+  delete missingMode.entries[1].executable;
+  await assert.rejects(request(root, async () => missingMode), /executable/i);
+  assert.deepEqual(await readdir(root), []);
+  const complete = await request(root, async () => snapshot());
+  assert.equal(complete.files.length, 3);
+  assert.deepEqual(
+    await request(root, async () => assert.fail("miss")),
+    complete,
+  );
+});
+
+test("refreshes entries published before the completeness contract", async (t) => {
+  const root = await sandbox(t);
+  const old = await request(root, async () => snapshot());
+  const entry = dirname(old.path);
+  const manifestPath = join(entry, "manifest.json");
+  const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
+  delete manifest.complete;
+  const raw = JSON.stringify(manifest);
+  await writeFile(manifestPath, raw);
+  const publication = join(entry, "publication");
+  const parts = (await readFile(publication, "utf8")).split(" ");
+  parts[2] = createHash("sha256").update(raw).digest("hex");
+  await writeFile(publication, parts.join(" "));
+  await assert.rejects(
+    request(root, async () => {
+      throw new Error("offline");
+    }),
+    /completeness attestation.*offline/i,
+  );
+  const refreshed = await request(root, async () => snapshot());
+  assert.notEqual(refreshed.path, old.path);
+  assert.deepEqual(
+    await request(root, async () => assert.fail("miss")),
+    refreshed,
+  );
+});
+
 test("does not publish a failed read or a snapshot missing file bytes", async (t) => {
   const root = await sandbox(t);
   await assert.rejects(
@@ -372,7 +427,12 @@ test("an interrupted write leaves no published partial cache entry and can be re
 
 test("rejects portable path collisions and Windows-unsafe names before publishing", async (t) => {
   const cacheRoot = await sandbox(t);
-  const file = (path) => ({ path, kind: "file", bytes: Buffer.from(path) });
+  const file = (path) => ({
+    path,
+    kind: "file",
+    executable: false,
+    bytes: Buffer.from(path),
+  });
   for (const paths of [
     ["skill.md"],
     ["café.md", "cafe\u0301.md"],
@@ -400,6 +460,7 @@ test("uses code-unit ordering for distinct paths that collate equally", async (t
   const entries = ["a\u00adb.md", "ab.md"].map((path) => ({
     path,
     kind: "file",
+    executable: false,
     bytes: Buffer.from(path),
   }));
   const first = await request(cacheRoot, async () =>
