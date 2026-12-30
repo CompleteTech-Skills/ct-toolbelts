@@ -214,14 +214,16 @@ test("never ask is invalid for an individual skill", () => {
   );
 });
 
-test("approval table outcomes cover each available scope and setting", (t) => {
+test("approval table outcomes cover each available scope and setting", async (t) => {
   for (const scope of ["skill", "belt", "provider", "source", "organization"]) {
     for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
       const scopeId = scope === "skill" ? "skill:writer" : `${scope}:target`;
       const allowedSetting = setting !== "never-ask" || scope !== "skill";
       if (!allowedSetting) continue;
       const row = `${scope} / ${setting}`;
-      t.test(row, () => {
+      await t.test(row, async () => {
+        // Keep each row pending across a turn to exercise the parent's wait.
+        await new Promise((resolve) => setImmediate(resolve));
         const approval = evidence({
           scope,
           scopeId,
