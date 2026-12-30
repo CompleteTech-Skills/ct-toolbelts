@@ -95,7 +95,12 @@ type RowDetails = {
   readonly itemId: string | null;
   readonly valid: boolean | null;
   readonly operations: readonly string[];
-  readonly observedCount: number | null;
+  readonly observedVersions:
+    | readonly {
+        readonly itemId: string;
+        readonly version: string;
+      }[]
+    | null;
 };
 
 function readRowDetails(key: string): RowDetails {
@@ -109,7 +114,7 @@ function readRowDetails(key: string): RowDetails {
       itemId: null,
       valid: null,
       operations: [],
-      observedCount: null,
+      observedVersions: null,
     };
   }
   if (!Array.isArray(parsed)) {
@@ -119,7 +124,7 @@ function readRowDetails(key: string): RowDetails {
       itemId: null,
       valid: null,
       operations: [],
-      observedCount: null,
+      observedVersions: null,
     };
   }
   if (parsed.length === 3 && parsed[2] === "membership") {
@@ -129,7 +134,7 @@ function readRowDetails(key: string): RowDetails {
       itemId: null,
       valid: null,
       operations: [],
-      observedCount: null,
+      observedVersions: null,
     };
   }
   if (parsed.length === 8) {
@@ -139,14 +144,24 @@ function readRowDetails(key: string): RowDetails {
     const operations = Array.isArray(parsed[6])
       ? parsed[6].filter((item): item is string => typeof item === "string")
       : [];
-    const observedCount = Array.isArray(parsed[7]) ? parsed[7].length : null;
+    const observedVersions = Array.isArray(parsed[7])
+      ? parsed[7]
+          .filter(
+            (entry): entry is [string, string] =>
+              Array.isArray(entry) &&
+              entry.length === 2 &&
+              typeof entry[0] === "string" &&
+              typeof entry[1] === "string",
+          )
+          .map(([itemId, version]) => ({ itemId, version }))
+      : null;
     return {
       isMembership: false,
       scope,
       itemId,
       valid,
       operations,
-      observedCount,
+      observedVersions,
     };
   }
   return {
@@ -155,7 +170,7 @@ function readRowDetails(key: string): RowDetails {
     itemId: null,
     valid: null,
     operations: [],
-    observedCount: null,
+    observedVersions: null,
   };
 }
 
@@ -182,8 +197,8 @@ function rowSummary(row: TrustRow): string {
     if (details.itemId !== null && details.itemId !== row.scopeId) {
       parts.push(`item: ${cleanText(details.itemId)}`);
     }
-    if (details.observedCount !== null && details.observedCount > 0) {
-      parts.push(`observed versions: ${details.observedCount}`);
+    if (details.observedVersions !== null) {
+      parts.push(`observed versions: ${details.observedVersions.length}`);
     }
     if (details.valid === false) parts.push("invalid");
     if (row.savedAt !== null) parts.push(`saved: ${cleanText(row.savedAt)}`);
@@ -199,6 +214,7 @@ function rowLabel(row: TrustRow): string {
 
 function renderRow(row: TrustRow): ViewNode {
   const description = rowLabel(row);
+  const observedVersions = readRowDetails(row.key).observedVersions;
   return el(
     "li",
     {},
@@ -206,6 +222,29 @@ function renderRow(row: TrustRow): ViewNode {
       TRUST_REMOVE_ACTION,
       { key: row.key },
       el("span", {}, description),
+      observedVersions === null
+        ? ""
+        : el(
+            "div",
+            {
+              role: "group",
+              "aria-label": `Observed item versions (${observedVersions.length})`,
+            },
+            el("p", {}, `Observed item versions (${observedVersions.length}):`),
+            observedVersions.length === 0
+              ? el("p", {}, "No item versions were observed.")
+              : el(
+                  "ul",
+                  {},
+                  ...observedVersions.map(({ itemId, version }) =>
+                    el(
+                      "li",
+                      {},
+                      `${cleanText(itemId)} — version: ${cleanText(version)}`,
+                    ),
+                  ),
+                ),
+          ),
       " ",
       el(
         "button",
