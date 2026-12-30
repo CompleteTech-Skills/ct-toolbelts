@@ -57,6 +57,53 @@ function copyReport(report: ContextReport): ContextReport {
   return { totalWindow: report.totalWindow, freeSpace: report.freeSpace };
 }
 
+function copyContextItem(item: ContextState["items"][number]) {
+  return { ...item };
+}
+
+function copyContext(context: ContextState): ContextState {
+  return {
+    available: { ...context.available },
+    items: context.items.map(copyContextItem),
+    ...(context.measurement === undefined
+      ? {}
+      : {
+          measurement: {
+            freeSpace: context.measurement.freeSpace,
+            residentItems: context.measurement.residentItems.map((item) => ({
+              ...item,
+            })),
+          },
+        }),
+  };
+}
+
+function copyChange(change: ContextChange): ContextChange {
+  return change.type === "unload"
+    ? {
+        type: "unload",
+        ids: [...change.ids],
+        ...(change.removedIds === undefined
+          ? {}
+          : { removedIds: [...change.removedIds] }),
+      }
+    : { type: change.type, items: change.items.map(copyContextItem) };
+}
+
+function copyRequest(request: ContextPromptRequest): ContextPromptRequest {
+  return {
+    ...request,
+    key: copyKey(request.key),
+    report: copyReport(request.report),
+    ...(request.previousContext === undefined
+      ? {}
+      : { previousContext: copyContext(request.previousContext) }),
+    ...(request.change === undefined
+      ? {}
+      : { change: copyChange(request.change) }),
+  };
+}
+
 function copyAnswer(answer: ContextSizeAnswer): ContextSizeAnswer {
   return answer.state === "set"
     ? { state: "set", tokens: answer.tokens }
@@ -164,11 +211,7 @@ export function createContextPromptFlow(
 
   return {
     async open(request: ContextPromptRequest): Promise<ContextPromptState> {
-      const nextRequest: ContextPromptRequest = {
-        ...request,
-        key: copyKey(request.key),
-        report: copyReport(request.report),
-      };
+      const nextRequest = copyRequest(request);
       const saved = await store.get(nextRequest.key);
       currentRequest = nextRequest;
       currentSaved = saved;
@@ -179,14 +222,8 @@ export function createContextPromptFlow(
     async edit(request?: ContextPromptRequest): Promise<ContextPromptState> {
       const nextRequest: ContextPromptRequest =
         request === undefined
-          ? {
-              ...requireCurrent().request,
-            }
-          : {
-              ...request,
-              key: copyKey(request.key),
-              report: copyReport(request.report),
-            };
+          ? copyRequest(requireCurrent().request)
+          : copyRequest(request);
       const saved = await store.get(nextRequest.key);
       currentRequest = nextRequest;
       currentSaved = saved;
