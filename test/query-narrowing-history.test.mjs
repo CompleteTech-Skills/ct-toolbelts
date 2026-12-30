@@ -353,6 +353,41 @@ test("uses the current snapshot cursor for nextPage after back and resists calle
   assert.equal(history.canGoForward, false);
 });
 
+test("offset-only pages retain the query session's starting limit", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add(
+    "saved",
+    Array.from({ length: 8 }, (_, index) =>
+      makeEntry({ id: `item:${index + 1}`, name: `Alpha ${index + 1}` }),
+    ),
+  );
+
+  const history = startQueryNarrowingHistory(index, {
+    text: "alpha",
+    limit: 1,
+  });
+  const widened = history.page({ limit: 2 });
+  assert.deepEqual(
+    widened.result.hits.map((hit) => hit.id),
+    ["item:1", "item:2"],
+  );
+
+  const offsetOnly = history.page({ offset: 4 });
+  assert.equal(offsetOnly.query.limit, 1);
+  assert.deepEqual(
+    offsetOnly.result.hits.map((hit) => hit.id),
+    ["item:5"],
+  );
+
+  const next = history.nextPage();
+  assert.equal(next?.offset, 5);
+  assert.equal(next?.query.limit, 1);
+  assert.deepEqual(
+    next?.result.hits.map((hit) => hit.id),
+    ["item:6"],
+  );
+});
+
 test("bounds history length when maxEntries is configured", async () => {
   const index = await openLocalIndex(memoryFile());
   await index.add("saved", [

@@ -1,0 +1,13 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Offset-only paging can store the previous page's limit even though the session uses its starting limit.",
+      "done": "History records now retain the session's starting limit. page() uses and stores the explicit page limit or that starting limit, deleting the query limit when neither exists. The regression test covers the eight-result sequence and verifies the offset-only and next pages each contain one hit."
+    }
+  ],
+  "tests": "On Node 24.24.0, node --experimental-strip-types --test --test-concurrency=1 test/query-narrowing-history.test.mjs passed (6 tests). node_modules/.bin/tsc --project tsconfig.json --noEmit passed. Prettier wrote the changed TypeScript and test files. The dependency symlink provides Prettier 3.10.3, TypeScript 5.9.3, and ajv-formats 3.0.1, but its @types/node 22.19.0, yaml 2.8.1, and ajv 8.20.0 differ from package-lock.json pins 22.20.8, 2.9.1, and 8.21.0. The full ./check result is recorded after commit verification. Initial exploratory tool inventory commands failed because PATH was scoped to one command and the dependency symlink was absent; I restored the symlink and reran the gates.",
+  "left": [
+    "The local dependency directory does not contain the exact @types/node, yaml, or ajv versions pinned by the lockfile; no network access or installation was used."
+  ]
+}

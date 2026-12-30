@@ -38,6 +38,7 @@ export type QueryNarrowingHistory = {
 
 type HistoryRecord = {
   readonly query: IndexQuery;
+  readonly startingLimit?: number;
   readonly offset: number;
   readonly result: IndexSearchResult;
   readonly session: LocalQuerySession;
@@ -105,6 +106,7 @@ export function startQueryNarrowingHistory(
   const initialCopy = cloneQuery(initialQuery);
   const initialRecord: HistoryRecord = {
     query: initialCopy,
+    startingLimit: initialCopy.limit,
     offset: initialCopy.offset ?? 0,
     result: structuredClone(initialSession.result),
     session: initialSession,
@@ -128,15 +130,19 @@ export function startQueryNarrowingHistory(
 
   const page = (pageOptions?: LocalQueryPageOptions): QueryHistoryEntry => {
     const active = stack[cursor];
-    const nextResult = active.session.page(pageOptions);
+    const limit = pageOptions?.limit ?? active.startingLimit;
+    const nextResult = active.session.page({
+      offset: pageOptions?.offset,
+      limit,
+    });
     const offset = pageOptions?.offset ?? 0;
     const nextQuery = cloneQuery(active.query);
     nextQuery.offset = offset;
-    if (pageOptions?.limit !== undefined) {
-      nextQuery.limit = pageOptions.limit;
-    }
+    if (limit === undefined) delete nextQuery.limit;
+    else nextQuery.limit = limit;
     return pushRecord({
       query: nextQuery,
+      startingLimit: active.startingLimit,
       offset,
       result: structuredClone(nextResult),
       session: active.session,
@@ -164,6 +170,7 @@ export function startQueryNarrowingHistory(
       const nextCopy = cloneQuery(nextQuery);
       return pushRecord({
         query: nextCopy,
+        startingLimit: nextCopy.limit,
         offset: nextCopy.offset ?? 0,
         result: structuredClone(nextSession.result),
         session: nextSession,
