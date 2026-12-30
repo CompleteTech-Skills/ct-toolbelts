@@ -138,14 +138,15 @@ function canonicalRepository(repository: string): string {
 function validIdentity(identity: SkillFolderIdentity): void {
   if (
     !identity.folder ||
-    identity.folder.startsWith("/") ||
+    (identity.folder !== "." && identity.folder.startsWith("/")) ||
     identity.folder.includes("\\") ||
     identity.folder.includes("\0")
   ) {
     throw new Error("Invalid folder identity");
   }
-  const segments = identity.folder.split("/");
+  const segments = identity.folder === "." ? [] : identity.folder.split("/");
   if (
+    identity.folder !== "." &&
     segments.some((segment) => !segment || segment === "." || segment === "..")
   ) {
     throw new Error("Invalid folder identity");
@@ -180,6 +181,15 @@ function cacheKey(identity: SkillFolderIdentity): string {
 
 function comparePaths(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function portablePathKey(path: string): string {
+  return [...path.normalize("NFD")]
+    .map((character) =>
+      character === "ẞ" ? "ss" : character.toUpperCase().toLowerCase(),
+    )
+    .join("")
+    .normalize("NFD");
 }
 
 function gitId(
@@ -248,7 +258,7 @@ function verifyGitFolder(
   }
 
   let id = header.slice(5, -1);
-  for (const segment of folder.split("/")) {
+  for (const segment of folder === "." ? [] : folder.split("/")) {
     const child = tree(id, segment).get(segment);
     if (child?.mode !== "40000")
       throw new Error("Folder missing from pinned Git commit");
@@ -333,7 +343,7 @@ function validateSnapshot(
     }
     for (let i = 1; i <= segments.length; i++) {
       const prefix = segments.slice(0, i).join("/");
-      const key = prefix.normalize("NFD").toLowerCase().normalize("NFD");
+      const key = portablePathKey(prefix);
       const previous = portablePaths.get(key);
       if (previous && previous !== prefix)
         throw new Error(`Duplicate portable snapshot path: ${prefix}`);
@@ -363,15 +373,9 @@ function validateSnapshot(
   }
   if (!seen.has("SKILL.md"))
     throw new Error("Snapshot is incomplete: SKILL.md is missing");
-  const portableFiles = new Set(
-    [...seen].map((path) =>
-      path.normalize("NFD").toLowerCase().normalize("NFD"),
-    ),
-  );
+  const portableFiles = new Set([...seen].map((path) => portablePathKey(path)));
   const portableDirectories = new Set(
-    directories.map((path) =>
-      path.normalize("NFD").toLowerCase().normalize("NFD"),
-    ),
+    directories.map((path) => portablePathKey(path)),
   );
   for (const path of portablePaths.keys()) {
     if (portableFiles.has(path) && portableDirectories.has(path))
