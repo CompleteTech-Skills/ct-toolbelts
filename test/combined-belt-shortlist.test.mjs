@@ -605,8 +605,14 @@ test("returns no singles for punctuation-only needs or blank explicit text", asy
 
   for (const options of [
     { needs: ["!!!"] },
+    { needs: ["!!!"], query: { filters: { kind: undefined } } },
+    { needs: ["!!!"], query: { filters: { task: "!!!" } } },
     { needs: ["check website"], query: { text: "" } },
     { needs: ["check website"], query: { text: "   " } },
+    {
+      needs: ["check website"],
+      query: { text: "", filters: { useCase: "   " } },
+    },
   ]) {
     const result = await buildCombinedBeltShortlist({
       ...options,

@@ -107,10 +107,13 @@ function collectSingles(
 ): { singles: SingleItemCandidate[]; singlePages: number } {
   const defaultText = needs.join(" ").trim();
   const hasExplicitText = query !== undefined && query.text !== undefined;
+  const filters = query?.filters;
   const hasFilters =
-    query !== undefined &&
-    query.filters !== undefined &&
-    Object.keys(query.filters).length > 0;
+    filters !== undefined &&
+    (filters.kind !== undefined ||
+      filters.category !== undefined ||
+      (filters.task !== undefined && WORD_CHAR_RE.test(filters.task)) ||
+      (filters.useCase !== undefined && WORD_CHAR_RE.test(filters.useCase)));
 
   const text = hasExplicitText ? query.text : defaultText;
   if (!hasFilters && (text === undefined || !WORD_CHAR_RE.test(text))) {
