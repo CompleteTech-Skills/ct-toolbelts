@@ -36,11 +36,30 @@ function listingFields(item: MergeableListing): (string | null)[] {
   ];
 }
 
+function compareFields(
+  left: MergeableListing,
+  right: MergeableListing,
+): number {
+  const a = listingFields(left);
+  const b = listingFields(right);
+  for (let index = 0; index < a.length; index += 1) {
+    const x = a[index]!;
+    const y = b[index]!;
+    const order =
+      x === null ? (y === null ? 0 : -1) : y === null ? 1 : compare(x, y);
+    if (order !== 0) return order;
+  }
+  return 0;
+}
+
 // Sort preserved data by its contents, rather than property insertion order.
 function dataKey(value: unknown, ancestors = new Set<object>()): string {
   if (value === null) return "null";
   if (typeof value !== "object")
-    return JSON.stringify([typeof value, String(value)]);
+    return JSON.stringify([
+      typeof value,
+      Object.is(value, -0) ? "-0" : String(value),
+    ]);
   if (ancestors.has(value)) return "circular";
   ancestors.add(value);
   const result = Array.isArray(value)
@@ -224,7 +243,9 @@ export function mergeListings<L extends MergeableListing>(
     listings.map((_, index) => index),
     (index) => {
       const item = listings[index]!;
-      return item.repo === undefined && item.contentHash !== undefined
+      return item.repo === undefined &&
+        item.contentHash !== undefined &&
+        item.contentHash !== ""
         ? item.contentHash
         : undefined;
     },
@@ -232,7 +253,12 @@ export function mergeListings<L extends MergeableListing>(
   const knownByHash = new Map<string, Set<number>>();
   for (let index = 0; index < listings.length; index += 1) {
     const item = listings[index]!;
-    if (item.repo === undefined || item.contentHash === undefined) continue;
+    if (
+      item.repo === undefined ||
+      item.contentHash === undefined ||
+      item.contentHash === ""
+    )
+      continue;
     const roots = knownByHash.get(item.contentHash) ?? new Set<number>();
     roots.add(find(index));
     knownByHash.set(item.contentHash, roots);
@@ -262,10 +288,7 @@ export function mergeListings<L extends MergeableListing>(
       .map((index) => listings[index]!)
       .sort(
         (left, right) =>
-          compare(
-            JSON.stringify(listingFields(left)),
-            JSON.stringify(listingFields(right)),
-          ) || compare(dataKey(left), dataKey(right)),
+          compareFields(left, right) || compare(dataKey(left), dataKey(right)),
       );
     const known = sortedListings.find((item) => item.repo !== undefined);
     const paths = new Set(
@@ -303,11 +326,15 @@ export function mergeListings<L extends MergeableListing>(
       },
     };
   });
-  merged.sort(
-    (left, right) =>
-      compare(left.signature, right.signature) ||
-      compare(left.data, right.data),
-  );
+  merged.sort((left, right) => {
+    const a = left.value.listings;
+    const b = right.value.listings;
+    for (let index = 0; index < Math.min(a.length, b.length); index += 1) {
+      const order = compareFields(a[index]!, b[index]!);
+      if (order !== 0) return order;
+    }
+    return a.length - b.length || compare(left.data, right.data);
+  });
   const usedIds = new Map<string, number>();
   return merged.map(({ value }) => {
     const count = usedIds.get(value.id) ?? 0;

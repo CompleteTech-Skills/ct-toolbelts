@@ -287,3 +287,46 @@ test("distinguishes preserved arrays and objects within and across groups", () =
     }
   }
 });
+
+test("empty hashes never provide content matching evidence", () => {
+  const hidden = [
+    listing("one", { contentHash: "" }),
+    listing("two", { contentHash: "" }),
+  ];
+  assert.equal(mergeListings(hidden).length, 2);
+  const known = listing("known", {
+    repo: "github.com/a/b",
+    path: "folder",
+    contentHash: "",
+  });
+  assert.equal(mergeListings([known, ...hidden]).length, 3);
+  assert.equal(
+    mergeListings([known, listing("hidden", { contentHash: "" })]).length,
+    2,
+  );
+});
+
+test("distinguishes signed zero in preserved data within and across groups", () => {
+  for (const common of [{ repo: "github.com/a/b", path: "folder" }, {}]) {
+    const input = [
+      listing("site", { ...common, extra: { value: 0 } }),
+      listing("site", { ...common, extra: { value: -0 } }),
+    ];
+    assert.deepEqual(mergeListings(input), mergeListings([...input].reverse()));
+  }
+});
+
+test("orders original listing fields by code unit within and across groups", () => {
+  for (const common of [{ repo: "github.com/a/b", path: "folder" }, {}]) {
+    const input = [
+      listing("site", { ...common, name: "A" }),
+      listing("site", { ...common, name: '"' }),
+    ];
+    const result = mergeListings(input);
+    assert.deepEqual(
+      result.flatMap((group) => group.listings.map((item) => item.name)),
+      ['"', "A"],
+    );
+    assert.deepEqual(result, mergeListings([...input].reverse()));
+  }
+});
