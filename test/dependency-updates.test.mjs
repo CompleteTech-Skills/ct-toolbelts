@@ -9,7 +9,8 @@ const root = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const configPath = join(root, ".github", "dependabot.yml");
 
 test("Dependabot updates the root, Actions, and finished experiment", async () => {
-  const config = parse(await readFile(configPath, "utf8"));
+  const raw = await readFile(configPath, "utf8");
+  const config = parse(raw);
 
   assert.equal(config.version, 2);
   assert.equal(config.updates.length, 3);
@@ -45,15 +46,47 @@ test("Dependabot updates the root, Actions, and finished experiment", async () =
       "update-types": ["minor", "patch"],
     },
   });
+  assert.deepEqual(rootNpm.ignore, [
+    {
+      "dependency-name": "*",
+      "update-types": ["version-update:semver-major"],
+    },
+    {
+      "dependency-name": "@types/node",
+      "update-types": ["version-update:semver-major"],
+    },
+  ]);
 
   assert.equal(actions["package-ecosystem"], "github-actions");
   assert.equal(actions.directory, "/");
   assert.deepEqual(actions.schedule, { interval: "weekly", day: "monday" });
   assert.equal(actions["open-pull-requests-limit"], 3);
+  assert.equal(actions.ignore, undefined);
 
   assert.equal(experiment["package-ecosystem"], "npm");
   assert.deepEqual(experiment.schedule, { interval: "weekly", day: "monday" });
   assert.equal(experiment["open-pull-requests-limit"], 3);
+  assert.deepEqual(experiment.ignore, [
+    {
+      "dependency-name": "*",
+      "update-types": [
+        "version-update:semver-major",
+        "version-update:semver-minor",
+        "version-update:semver-patch",
+      ],
+    },
+  ]);
+
+  const commentText = raw
+    .split(/\r?\n/)
+    .filter((line) => line.trimStart().startsWith("#"))
+    .map((line) => line.trimStart().replace(/^#\s?/, ""))
+    .join(" ");
+  assert.match(
+    commentText,
+    /@types\/node.*22.*docs\/decisions\.md.*"Repo and Language"/,
+  );
+  assert.match(commentText, /finished.*pinned versions/i);
 
   await access(join(root, "package.json"));
   await access(join(root, ".github", "workflows"));
