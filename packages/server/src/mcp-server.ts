@@ -26,9 +26,11 @@ export type Backend = {
     name: string,
     options?: { cause: "user" | "automatic"; signal?: AbortSignal },
   ): Promise<
-    | { status: "loaded"; items: LoadedItem[] }
+    | { status: "loaded"; items: LoadedItem[]; message?: string }
     | { status: "waiting" | "refused"; message: string }
   >;
+  /** Like load, for a backend that scores what the session already has. */
+  loadInto?(name: string, state: SessionState): ReturnType<Backend["load"]>;
   unload?(items: readonly LoadedItem[]): Promise<void>;
   runTool(
     server: string,
@@ -382,7 +384,9 @@ export async function createServer({
     if (name === "load") {
       const a = validate(raw, ["name"]);
       const itemName = nonBlankStr(a, "name")!;
-      const result = await backend.load(itemName);
+      const result = await (backend.loadInto
+        ? backend.loadInto(itemName, state)
+        : backend.load(itemName));
       if (result.status === "loaded") {
         recordLoad(state, itemName, result.items);
         await session.save();

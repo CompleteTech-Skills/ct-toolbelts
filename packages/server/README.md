@@ -6,11 +6,38 @@ dependency.
 # Skill backend
 
 `src/skill-backend.ts` is the part behind the six tools. It handles skills from
-search to status. Belts are not connected yet.
+search to status.
 `ct-toolbelts serve` starts it, from `packages/adapters/src/program.ts`.
 
 Questions go to the person through the agent's own MCP question form. When an
 agent has no such form, nothing is searched or loaded.
+
+# Belts
+
+`src/belt-backend.ts` finds and loads whole belts. A belt gets into the library
+with a command that a person runs:
+
+```sh
+ct-toolbelts import reports.yaml --mine   # a belt you wrote
+ct-toolbelts import https://example.org/reports.yaml
+```
+
+Importing loads nothing. The agent then loads the belt by its name, or by
+`name@imported` or `name@public` when it isn't the person's own.
+
+- **One question:** it lists every new skill with its commit, every new tool with
+  its description, and what is left out and why. Items that were allowed before
+  are not asked about again.
+- **Answers:** these versions only, later updates too, or also what the belt adds
+  later. A tool always asks again when its definition changes.
+- **Commits:** GitHub serves commits of forks under the name of the original
+  repository. A new skill is left out unless its commit is in the history of the
+  repository's default branch.
+- **Trouble after the yes,** such as a skill that the scan pauses: the person
+  chooses whether to keep the rest. After a no, nothing stays loaded and no
+  approval is saved.
+- Searching belts on this computer needs no permission and no network. The public
+  belt list is read only after the person allows searching.
 
 # Tools from other servers
 

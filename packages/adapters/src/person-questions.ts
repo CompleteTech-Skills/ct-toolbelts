@@ -22,6 +22,16 @@ const choices = {
     ["No, keep it paused", "no"],
     ["Yes, for this session", "this-version"],
   ],
+  belt: [
+    ["Yes, these versions only", "this-version"],
+    ["Yes, and later updates too", "with-updates"],
+    ["Yes, and what the belt adds later", "new-items-too"],
+    ["No", "no"],
+  ],
+  "go-on": [
+    ["Yes", "this-version"],
+    ["No", "no"],
+  ],
   search: [
     ["Yes, for this session", "this-version"],
     ["Yes, always", "with-updates"],
