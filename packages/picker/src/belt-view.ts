@@ -228,3 +228,161 @@ export function readLoadRequest(
 
   return { ok: true, items: [...submitted] };
 }
+
+export const SCORE_ITEMS_ACTION = "score-items";
+
+export type RescoreRequest = {
+  requestId: string;
+  items: readonly BeltViewItem[];
+};
+
+export type RescoreBeltSelectionOptions = {
+  values: ActionValues;
+  current: BeltViewInput;
+  score: (request: RescoreRequest) => Promise<ScoreWarning> | ScoreWarning;
+  nextRequestId: () => string;
+  isCurrent?: (requestId: string) => boolean;
+};
+
+export type RescoreBeltSelectionResult =
+  | {
+      ok: true;
+      requestId: string;
+      items: string[];
+      current: BeltViewInput;
+      view: PickerView;
+    }
+  | {
+      ok: false;
+      stale?: boolean;
+      message: string;
+    };
+
+export function readRescoreRequest(
+  values: ActionValues,
+  current: BeltViewInput,
+): { ok: true; items: string[] } | { ok: false; message: string } {
+  if (Object.hasOwn(values, "action")) {
+    const actions = values.action;
+    if (
+      !Array.isArray(actions) ||
+      actions.length !== 1 ||
+      actions[0] !== SCORE_ITEMS_ACTION
+    ) {
+      return { ok: false, message: "Invalid action for rescore request." };
+    }
+  }
+
+  const requests = Object.hasOwn(values, "request")
+    ? values.request
+    : undefined;
+  if (
+    !Array.isArray(requests) ||
+    requests.length !== 1 ||
+    requests[0] !== current.requestId
+  ) {
+    return {
+      ok: false,
+      message: "This score request is out of date. Reopen or rescore first.",
+    };
+  }
+
+  const submitted = Object.hasOwn(values, "item") ? values.item : undefined;
+  if (!Array.isArray(submitted) || submitted.length === 0) {
+    return { ok: false, message: "Select at least one item to score." };
+  }
+
+  const itemsById = new Map<string, BeltViewItem>();
+  for (const item of current.items) {
+    itemsById.set(item.id, item);
+  }
+
+  const seen = new Set<string>();
+  for (const id of submitted) {
+    const item = itemsById.get(id);
+    if (item === undefined) {
+      return { ok: false, message: "Unknown item in score request." };
+    }
+    if (seen.has(id)) {
+      return { ok: false, message: "Repeated item in score request." };
+    }
+    if (isUnavailable(item)) {
+      return { ok: false, message: "Unavailable item cannot be scored." };
+    }
+    seen.add(id);
+  }
+
+  return { ok: true, items: [...submitted] };
+}
+
+export async function rescoreBeltSelection(
+  options: RescoreBeltSelectionOptions,
+): Promise<RescoreBeltSelectionResult> {
+  const parsed = readRescoreRequest(options.values, options.current);
+  if (!parsed.ok) {
+    return { ok: false, message: parsed.message };
+  }
+
+  const originRequestId = options.current.requestId;
+  if (options.isCurrent !== undefined && !options.isCurrent(originRequestId)) {
+    return {
+      ok: false,
+      stale: true,
+      message: "This score request is out of date. Reopen or rescore first.",
+    };
+  }
+
+  const freshRequestId = options.nextRequestId();
+  if (
+    typeof freshRequestId !== "string" ||
+    freshRequestId === "" ||
+    freshRequestId === originRequestId
+  ) {
+    return {
+      ok: false,
+      message: "A fresh request identity is required to preview a new score.",
+    };
+  }
+
+  const selectedSet = new Set(parsed.items);
+  const selectedItems: BeltViewItem[] = options.current.items
+    .filter((item) => selectedSet.has(item.id))
+    .map((item) => ({ ...item }));
+
+  let freshWarning: ScoreWarning;
+  try {
+    freshWarning = await options.score({
+      requestId: freshRequestId,
+      items: selectedItems.map((item) => ({ ...item })),
+    });
+  } catch {
+    return { ok: false, message: "Could not calculate load score preview." };
+  }
+
+  if (options.isCurrent !== undefined && !options.isCurrent(originRequestId)) {
+    return {
+      ok: false,
+      stale: true,
+      message: "A newer selection request replaced this preview.",
+    };
+  }
+
+  const nextInput: BeltViewInput = {
+    requestId: freshRequestId,
+    name: options.current.name,
+    ...(options.current.description === undefined ||
+    options.current.description === ""
+      ? {}
+      : { description: options.current.description }),
+    items: selectedItems,
+    warning: freshWarning,
+  };
+
+  return {
+    ok: true,
+    requestId: freshRequestId,
+    items: selectedItems.map((item) => item.id),
+    current: nextInput,
+    view: beltView(nextInput),
+  };
+}
