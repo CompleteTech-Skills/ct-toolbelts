@@ -268,7 +268,8 @@ function addedItemNodes(offer: BeltUpdateOffer): ViewNode[] {
             el(
               "li",
               {},
-              el("strong", {}, `${item.server}/${tool.name}`),
+              "Tool ",
+              el("code", {}, tool.name),
               ", fingerprint ",
               el("code", {}, tool.fingerprint),
             ),
@@ -292,6 +293,7 @@ export function updateBeltView(
   const name = state.name ?? "";
   const requiresFreshOffer = state.requiresFreshOffer === true;
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
+  children.push(el("p", {}, "Gained: ", ...offer.gained));
 
   if (state.message !== undefined && state.message.length > 0) {
     children.push(el("p", { class: "error", role: "status" }, state.message));
