@@ -237,6 +237,59 @@ test("changed meanwhile (modified or deleted) returns changed and writes nothing
   assert.deepEqual(missingResult, { status: "changed" });
 });
 
+test("mismatched belt name cannot redirect an update to another entry", async (t) => {
+  const { library } = await sandbox(t);
+  const beltA = baseBelt({ name: "belt-a" });
+  const beltB = baseBelt({ name: "belt-b" });
+  const storedA = await library.put(JSON.stringify(beltA, null, 2), "saved");
+  const storedB = await library.put(JSON.stringify(beltB, null, 2), "saved");
+  assert.equal(storedA.status, "stored");
+  assert.equal(storedB.status, "stored");
+  const offer = offerBeltUpdate(storedA.entry, beltA, [
+    skill("new-skill", "skills/new-skill", COMMIT_B),
+  ]);
+  assert.ok(offer);
+
+  const result = await answerBeltUpdate({
+    offer,
+    belt: beltB,
+    answer: { choice: "update" },
+    library,
+  });
+  assert.deepEqual(result, { status: "changed" });
+  assert.equal((await library.get(storedA.entry.id))?.text, storedA.entry.text);
+  assert.equal((await library.get(storedB.entry.id))?.text, storedB.entry.text);
+});
+
+test("concurrent update answers allow only one replacement", async (t) => {
+  const { library } = await sandbox(t);
+  const belt = baseBelt();
+  const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
+  assert.equal(stored.status, "stored");
+  const offer = offerBeltUpdate(stored.entry, belt, [
+    skill("new-skill", "skills/new-skill", COMMIT_B),
+  ]);
+  assert.ok(offer);
+
+  const results = await Promise.all(
+    Array.from({ length: 2 }, () =>
+      answerBeltUpdate({
+        offer,
+        belt,
+        answer: { choice: "update" },
+        library,
+      }),
+    ),
+  );
+  assert.deepEqual(results.map((result) => result.status).sort(), [
+    "changed",
+    "updated",
+  ]);
+  const current = await library.get(stored.entry.id);
+  assert.ok(current);
+  assert.equal(JSON.parse(current.text).items.length, 3);
+});
+
 test("name taken and invalid names on save-as-new do not overwrite", async (t) => {
   const { library } = await sandbox(t);
   const belt = baseBelt();
