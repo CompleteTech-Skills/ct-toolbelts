@@ -215,7 +215,7 @@ test("mixed usage reports estimated item sizes with estimated context capacity",
         userSetting: null,
       },
       expectedContextBasis: "total-window",
-      expectedContextNote: "the agent did not report its context size",
+      expectedContextNote: "free space is estimated from the reported window",
     },
   ]) {
     let state = startUsageContext(scenario.initial);
@@ -317,7 +317,7 @@ test("estimated usage with user-supplied window explains both reasons", () => {
   );
 });
 
-test("mid-session total-window fallback explains missing reported context size", () => {
+test("mid-session total-window fallback explains estimated free space", () => {
   let state = startUsageContext({
     report: { totalWindow: 10_000, freeSpace: null },
     userSetting: null,
@@ -341,7 +341,7 @@ test("mid-session total-window fallback explains missing reported context size",
   const snapshot = buildLoadedSnapshot(state);
   assert.equal(
     snapshot.warning.note,
-    "Estimate: the agent did not report its context size.",
+    "Estimate: free space is estimated from the reported window.",
   );
 });
 
@@ -367,11 +367,11 @@ test("unknown capacity with reported and estimated usage explains missing capaci
   assert.equal(reportedSnap.warning.confirm, "none");
   assert.equal(
     reportedSnap.warning.note,
-    "The context size is not known, so there is no score. Estimate: the agent did not report its context size.",
+    "The context size is not known, so there is no score. Estimate: context capacity is unknown.",
   );
   assert.equal(
     scoreWarningText(reportedSnap.warning),
-    "unknown Unknown The context size is not known, so there is no score. Estimate: the agent did not report its context size.",
+    "unknown Unknown The context size is not known, so there is no score. Estimate: context capacity is unknown.",
   );
 
   let estimatedState = startUsageContext({
@@ -393,11 +393,11 @@ test("unknown capacity with reported and estimated usage explains missing capaci
   assert.equal(estimatedSnap.warning.level, null);
   assert.equal(
     estimatedSnap.warning.note,
-    "The context size is not known, so there is no score. Estimate: item sizes are estimated and the agent did not report its context size.",
+    "The context size is not known, so there is no score. Estimate: item sizes are estimated and context capacity is unknown.",
   );
   assert.equal(
     scoreWarningText(estimatedSnap.warning),
-    "unknown Unknown The context size is not known, so there is no score. Estimate: item sizes are estimated and the agent did not report its context size.",
+    "unknown Unknown The context size is not known, so there is no score. Estimate: item sizes are estimated and context capacity is unknown.",
   );
 });
 
