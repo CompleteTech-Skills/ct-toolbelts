@@ -145,6 +145,7 @@ test("preserves flow scalars and rejects missing separators and entries", () => 
   for (const tasks of [
     "[one,,two]",
     "[,one]",
+    "[one[two]",
     '["one" "two"]',
     "[one, ,two]",
   ]) {
