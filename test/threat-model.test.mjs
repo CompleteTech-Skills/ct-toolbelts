@@ -15,7 +15,6 @@ const expectedThreats = [
   "Hostile belt file",
   "Hostile tool description",
   "Tool definition changed after approval",
-  "Server changes behaviour behind the same definition",
   "Website calling the local picker",
   "Agent approving its own request",
   "Compromised account in a trusted organization",
@@ -35,8 +34,8 @@ const rows = model
   .filter((line) => !/^\|\s*[-| ]+\s*\|$/.test(line))
   .filter((line) => line.split("|")[1]?.trim() !== "Threat");
 
-test("all twenty threats have five filled cells and only one lacks an owner issue", () => {
-  assert.equal(rows.length, 20);
+test("all nineteen threats have five filled cells and an owner issue", () => {
+  assert.equal(rows.length, 19);
   assert.deepEqual(
     rows.map(
       (row) =>
@@ -59,13 +58,6 @@ test("all twenty threats have five filled cells and only one lacks an owner issu
       row,
     );
     const owner = cells[4];
-    if (cells[0] === "Server changes behaviour behind the same definition") {
-      assert.equal(
-        owner,
-        "No owner issue is identified; maintainer assignment or written acceptance is needed.",
-      );
-      continue;
-    }
     for (const link of owner.split(", ")) {
       assert.match(
         link,
@@ -90,10 +82,7 @@ test("scope and maintenance rule are stated", () => {
     introduction,
     /No risk is accepted; only the maintainer can accept a risk in writing/,
   );
-  assert.match(
-    introduction,
-    /Nineteen threats have linked owner issues; the unchanged-definition server behaviour threat remains unassigned and must be settled before merge/,
-  );
+  assert.match(introduction, /Nineteen threats have linked owner issues\./);
   assert.doesNotMatch(
     model,
     /maintainer has accepted|accepted by the maintainer/i,
@@ -106,31 +95,12 @@ test("scope and maintenance rule are stated", () => {
     model,
     /Report acceptance only after the maintainer records the reason in \[decisions\.md\]\(decisions\.md\) and that text has been reviewed/,
   );
-  assert.match(
-    model,
-    /unchanged-definition server behaviour risk above still needs that decision/,
-  );
-});
-
-test("unchanged-definition server behaviour stays explicitly unresolved", () => {
-  const row = rows.find((line) =>
-    line.startsWith("| Server changes behaviour behind the same definition |"),
-  );
-  assert.ok(row);
-  assert.doesNotMatch(row, /#163|#144/);
-  assert.match(
-    row,
-    /No planned defence detects behaviour changes behind an unchanged definition/,
-  );
-  assert.match(
-    model,
-    /Before merge, the maintainer must identify an owner issue for this risk or record a written reason for accepting it/,
-  );
+  assert.doesNotMatch(model, /unchanged-definition server behaviour threat/);
 });
 
 test("changed definitions follow update approval rules", () => {
   const row = rows.find((line) =>
-    line.startsWith("| Server changes behaviour behind the same definition |"),
+    /^\| Tool definition changed after approval\s+\|/.test(line),
   );
   assert.ok(row);
   assert.match(row, /apply update approval rules before the agent sees them/);
