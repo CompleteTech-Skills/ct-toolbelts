@@ -86,11 +86,11 @@ test("loadedItemsView shows score warning fields first and lists loaded items wi
   assert.match(html, /tool.*Small Tool.*about 120 tokens \(estimate\)/);
   assert.match(
     html,
-    /<form method="post" action="\/action"><input type="hidden" name="action" value="unload"><input type="hidden" name="item" value="s-big"><button type="submit">Unload Big Skill<\/button><\/form>/,
+    /<form method="post" action="\/action"><input type="hidden" name="action" value="unload"><input type="hidden" name="item" value="s-big"><button type="submit" id="unload-item-[0-9a-f]{64}">Unload Big Skill<\/button><\/form>/,
   );
   assert.match(
     html,
-    /<form method="post" action="\/action"><input type="hidden" name="action" value="unload"><input type="hidden" name="item" value="t-small"><button type="submit">Unload Small Tool<\/button><\/form>/,
+    /<form method="post" action="\/action"><input type="hidden" name="action" value="unload"><input type="hidden" name="item" value="t-small"><button type="submit" id="unload-item-[0-9a-f]{64}">Unload Small Tool<\/button><\/form>/,
   );
   assert.equal(view.announcement, null);
 });
