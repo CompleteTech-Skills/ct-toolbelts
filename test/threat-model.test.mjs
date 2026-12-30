@@ -120,6 +120,15 @@ test("unchanged-definition server behaviour stays explicitly unresolved", () => 
   );
 });
 
+test("changed definitions follow update approval rules", () => {
+  const row = rows.find((line) =>
+    line.startsWith("| Server changes behaviour behind the same definition |"),
+  );
+  assert.ok(row);
+  assert.match(row, /apply update approval rules before the agent sees them/);
+  assert.doesNotMatch(row, /require approval when the fingerprint changes/);
+});
+
 test("scanner defences cover selected scanners and the all-off case", () => {
   const scannerRows = [
     "Harmful skill",
