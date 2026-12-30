@@ -341,8 +341,42 @@ function inferTasks(description: string | undefined): Task[] | undefined {
 
 const opaqueTokenPattern = /^(?=.*\d)[0-9a-f]{8,}$/iu;
 const versionTokenPattern = /^v\d+$/iu;
+const leadingArticles = new Set(["a", "an", "the"]);
+const taskNegationPattern =
+  /\b(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall|do|does|did)n['’]t|shan['’]t|won['’]t|cannot|can['’]t|never)\s+([\p{L}]+)\s+([^.,;!?\n]+)/giu;
 
-function inferTasksFromName(name: string): Task[] | undefined {
+function stripLeadingArticles(tokens: readonly string[]): string[] {
+  let start = 0;
+  while (start < tokens.length && leadingArticles.has(tokens[start]!)) start++;
+  return tokens.slice(start);
+}
+
+function isTaskNegatedInDescription(
+  task: Task,
+  description: string | undefined,
+): boolean {
+  if (!description) return false;
+  const targetWords = stripLeadingArticles(words(task.object));
+  if (targetWords.length === 0) return false;
+  for (const match of description.matchAll(taskNegationPattern)) {
+    const word = (match[1] ?? "").toLowerCase();
+    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+    if (verb !== task.verb) continue;
+    const objectWords = stripLeadingArticles(words(match[2] ?? ""));
+    if (
+      objectWords.length >= targetWords.length &&
+      targetWords.every((token, index) => objectWords[index] === token)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function inferTasksFromName(
+  name: string,
+  description?: string,
+): Task[] | undefined {
   const trimmed = name.trim();
   const match = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
   if (!match) return undefined;
@@ -367,7 +401,9 @@ function inferTasksFromName(name: string): Task[] | undefined {
     return undefined;
   if (objectWords.some((token) => opaqueTokenPattern.test(token)))
     return undefined;
-  return [{ verb, object }];
+  const task = { verb, object };
+  if (isTaskNegatedInDescription(task, description)) return undefined;
+  return [task];
 }
 
 function inferUseCases(description: string | undefined): string[] | undefined {
@@ -400,7 +436,8 @@ export function inferFields(entry: IndexEntry): IndexEntry {
   }
   if (!result.tasks) {
     const value =
-      inferTasks(entry.description) ?? inferTasksFromName(entry.name);
+      inferTasks(entry.description) ??
+      inferTasksFromName(entry.name, entry.description);
     if (value) result.tasks = { value, origin: "worked-out" };
   }
   if (!result.useCases) {
