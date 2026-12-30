@@ -1,0 +1,242 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createPublicBeltIndex } from "../packages/core/src/public-belt-index.ts";
+
+const url = "https://example.test/index.json";
+const valid = {
+  id: "belt:one",
+  name: "One",
+  kind: { value: "belt", origin: "stated" },
+  sources: { value: ["public"], origin: "stated" },
+  private: false,
+  mayBeSaved: true,
+};
+const skill = {
+  ...valid,
+  id: "skill:one",
+  kind: { value: "skill", origin: "stated" },
+};
+
+function memoryFile(initial) {
+  let text = initial;
+  return {
+    get text() {
+      return text;
+    },
+    async read() {
+      return text;
+    },
+    async replace(value) {
+      text = value;
+    },
+  };
+}
+
+function make(options = {}) {
+  const file = options.file ?? memoryFile();
+  let calls = 0;
+  const fetch =
+    options.fetch ??
+    (async (_url, request) => {
+      assert.deepEqual(request, {
+        method: "GET",
+        redirect: "error",
+        credentials: "omit",
+        signal: request.signal,
+      });
+      return new Response(JSON.stringify([valid]), { status: 200 });
+    });
+  return {
+    file,
+    get calls() {
+      return calls;
+    },
+    index: createPublicBeltIndex({
+      url,
+      file,
+      fetch: async (...args) => {
+        calls++;
+        return fetch(...args);
+      },
+      now: options.now ?? (() => new Date("2026-12-30T12:00:00.000Z")),
+      parse: options.parse ?? JSON.parse,
+      ...options.config,
+    }),
+  };
+}
+
+test("second call uses the saved index without requesting again", async () => {
+  const fixture = make();
+  const first = await fixture.index.get();
+  const second = await fixture.index.get();
+  assert.equal(fixture.calls, 1);
+  assert.equal(first.from, "download");
+  assert.equal(second.from, "saved");
+  assert.deepEqual(second.entries, [valid]);
+});
+
+test("expired and future saved copies refresh", async () => {
+  for (const fetchedAt of [
+    "2026-12-29T11:59:59.999Z",
+    "2026-12-31T00:00:00.000Z",
+  ]) {
+    const fixture = make({
+      file: memoryFile(
+        JSON.stringify({
+          format: 1,
+          url,
+          fetchedAt,
+          text: JSON.stringify([valid]),
+        }),
+      ),
+    });
+    const result = await fixture.index.get();
+    assert.equal(fixture.calls, 1);
+    assert.equal(result.from, "download");
+  }
+});
+
+test("offline failure returns valid saved data as stale without changing its timestamp", async () => {
+  const fetchedAt = "2026-12-29T11:00:00.000Z";
+  const file = memoryFile(
+    JSON.stringify({
+      format: 1,
+      url,
+      fetchedAt,
+      text: JSON.stringify([valid]),
+    }),
+  );
+  const fixture = make({
+    file,
+    fetch: async () => {
+      throw new Error("offline");
+    },
+  });
+  const result = await fixture.index.get({ refresh: true });
+  assert.equal(result.from, "stale");
+  assert.equal(result.fetchedAt, fetchedAt);
+  assert.equal(JSON.parse(file.text).fetchedAt, fetchedAt);
+});
+
+test("offline without a saved copy rejects clearly", async () => {
+  const fixture = make({
+    fetch: async () => {
+      throw new Error("offline");
+    },
+  });
+  await assert.rejects(fixture.index.get(), /public belt index.*unavailable/i);
+});
+
+test("refuses a body larger than five MiB while streaming", async () => {
+  let canceled = false;
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new Uint8Array(5 * 1024 * 1024));
+      controller.enqueue(new Uint8Array(1));
+    },
+    cancel() {
+      canceled = true;
+    },
+  });
+  const fixture = make({ fetch: async () => new Response(body) });
+  await assert.rejects(fixture.index.get(), /5 MiB/);
+  assert.equal(canceled, true);
+});
+
+test("skips invalid, non-belt, and private entries", async () => {
+  const fixture = make({
+    fetch: async () =>
+      new Response(
+        JSON.stringify([
+          valid,
+          skill,
+          { ...valid, id: "private", private: true },
+          { nope: true },
+        ]),
+      ),
+  });
+  const result = await fixture.index.get();
+  assert.deepEqual(result.entries, [valid]);
+  assert.equal(result.skipped, 3);
+});
+
+test("all-invalid nonempty download fails and damaged saved file is replaced", async () => {
+  const file = memoryFile("not json");
+  const fixture = make({
+    file,
+    fetch: async () => new Response(JSON.stringify([skill])),
+  });
+  await assert.rejects(fixture.index.get(), /no valid public belts/i);
+  assert.equal(file.text, "not json");
+
+  const replaced = make({ file });
+  assert.equal((await replaced.index.get()).from, "download");
+  assert.equal(JSON.parse(file.text).format, 1);
+});
+
+test("concurrent get calls share a download", async () => {
+  let resolve;
+  const response = new Promise((done) => {
+    resolve = done;
+  });
+  const fixture = make({ fetch: async () => response });
+  const first = fixture.index.get();
+  const second = fixture.index.get({ refresh: true });
+  resolve(new Response(JSON.stringify([valid])));
+  const [a, b] = await Promise.all([first, second]);
+  assert.equal(fixture.calls, 1);
+  assert.deepEqual(a, b);
+});
+
+test("rejects unsafe URLs at creation", () => {
+  for (const unsafe of [
+    "http://example.test",
+    "https://user@example.test",
+    "https://example.test/?q=x",
+    "https://example.test/?",
+    "https://example.test/#x",
+    "https://example.test/#",
+  ]) {
+    assert.throws(
+      () =>
+        createPublicBeltIndex({
+          url: unsafe,
+          file: memoryFile(),
+          fetch: globalThis.fetch,
+          now: () => new Date(),
+          parse: JSON.parse,
+        }),
+      TypeError,
+    );
+  }
+});
+
+test("passes a timed GET request without user identifying headers", async () => {
+  let request;
+  const fixture = make({
+    fetch: async (requestedUrl, options) => {
+      assert.equal(requestedUrl, url);
+      request = options;
+      return new Response("[]");
+    },
+  });
+  await fixture.index.get();
+  assert.equal(request.method, "GET");
+  assert.equal(request.redirect, "error");
+  assert.equal(request.credentials, "omit");
+  assert.ok(request.signal instanceof AbortSignal);
+  assert.equal("headers" in request, false);
+});
+
+test("failed save does not fail the downloaded result", async () => {
+  const file = {
+    async read() {
+      return undefined;
+    },
+    async replace() {
+      throw new Error("read only");
+    },
+  };
+  const fixture = make({ file });
+  assert.equal((await fixture.index.get()).entries.length, 1);
+});
