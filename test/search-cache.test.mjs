@@ -538,7 +538,7 @@ test("failed disk revocation rejects and retries for hits, refreshes, and expire
   }
 });
 
-test("a failed clear leaves disk revocation retryable by a memory-only search", async () => {
+test("a failed clear rejects, and its disk revocation is retryable by a memory-only search", async () => {
   const storage = memoryFile();
   let fail = false;
   const file = {
@@ -551,7 +551,16 @@ test("a failed clear leaves disk revocation retryable by a memory-only search", 
   const cache = createSearchCache({ file, now: () => 100 });
   await cache.search("s", input, diskPolicy, async () => answer("secret"));
   fail = true;
-  await cache.clear();
+  await assert.rejects(cache.clear(), /disk full/);
+  const beforeRetry = createSearchCache({ file, now: () => 100 });
+  assert.deepEqual(
+    (
+      await beforeRetry.search("s", input, diskPolicy, async () =>
+        answer("new"),
+      )
+    ).results,
+    ["secret"],
+  );
   await assert.rejects(
     cache.search("s", input, memoryPolicy, async () => answer("new")),
     /disk full/,
@@ -559,4 +568,42 @@ test("a failed clear leaves disk revocation retryable by a memory-only search", 
   fail = false;
   await cache.search("s", input, memoryPolicy, async () => answer("new"));
   assert.doesNotMatch(await storage.read(), /secret/);
+  const afterRetry = createSearchCache({ file, now: () => 100 });
+  assert.deepEqual(
+    (
+      await afterRetry.search("s", input, memoryPolicy, async () =>
+        answer("new"),
+      )
+    ).results,
+    ["new"],
+  );
+});
+
+test("expired disk results reject when their removal cannot be persisted", async () => {
+  let now = 0;
+  let fail = false;
+  const storage = memoryFile();
+  const file = {
+    read: storage.read,
+    replace: async (text) => {
+      if (fail) throw new Error("disk full");
+      await storage.replace(text);
+    },
+  };
+  const cache = createSearchCache({ file, now: () => now });
+  await cache.search("s", input, { ...diskPolicy, keepMs: 10 }, async () =>
+    answer("expired"),
+  );
+  now = 10;
+  fail = true;
+  let asks = 0;
+  await assert.rejects(
+    cache.search("s", input, diskPolicy, async () => {
+      asks++;
+      return answer("fresh");
+    }),
+    /disk full/,
+  );
+  assert.equal(asks, 0);
+  assert.match(await storage.read(), /expired/);
 });

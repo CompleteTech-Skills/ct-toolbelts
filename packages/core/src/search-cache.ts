@@ -203,7 +203,7 @@ export function createSearchCache(options: {
           expired = true;
         }
       }
-      if (expired) await persist();
+      if (expired) await persist(true);
       const key = searchKey(source, input);
       if (!policy.saveToDisk) {
         const pending = inFlight.get(key);
@@ -303,7 +303,7 @@ export function createSearchCache(options: {
       memory.clear();
       for (const key of diskKeys) revoke(key);
       state.results = {};
-      await persist();
+      await persist(true);
     },
   };
 }
