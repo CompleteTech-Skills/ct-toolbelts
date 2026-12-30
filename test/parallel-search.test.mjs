@@ -50,7 +50,7 @@ test("runs every source and collects successes and a reported failure", async ()
     {
       source: "limited",
       reason: "limit-reached",
-      message: "Try later",
+      message: "Source rate limit reached.",
       retryAt: 123,
     },
   ]);
@@ -181,7 +181,7 @@ test("returns only failures and marks malformed responses", async () => {
   );
   assert.deepEqual(result.found, []);
   assert.deepEqual(result.skipped, [
-    { source: "offline", reason: "offline", message: "Unavailable" },
+    { source: "offline", reason: "offline", message: "Source is offline." },
     {
       source: "malformed",
       reason: "bad-response",
@@ -234,4 +234,94 @@ test("validates limits and duplicate source names, and accepts an empty source l
     found: [],
     skipped: [],
   });
+});
+
+test("uses fixed messages for every reported failure kind", async () => {
+  const expected = {
+    offline: "Source is offline.",
+    "limit-reached": "Source rate limit reached.",
+    "sign-in-needed": "Source requires sign-in.",
+    "bad-response": "Source returned an invalid response.",
+    "not-installed": "Source is not installed.",
+  };
+  const sources = Object.keys(expected).map((kind) =>
+    source(kind, {
+      ok: false,
+      kind,
+      message: "token=example-secret",
+      retryAt: 42,
+    }),
+  );
+  const result = await searchAllSources(sources, null, { timeLimitMs: 100 });
+  assert.deepEqual(
+    result.skipped,
+    Object.entries(expected).map(([kind, message]) => ({
+      source: kind,
+      reason: kind,
+      message,
+      retryAt: 42,
+    })),
+  );
+});
+
+test("accepts the maximum timer delay and rejects the next millisecond", async () => {
+  let delay;
+  await searchAllSources([source("ok", { ok: true, results: [] })], null, {
+    timeLimitMs: 2147483647,
+    startTimer(_callback, ms) {
+      delay = ms;
+      return () => {};
+    },
+  });
+  assert.equal(delay, 2147483647);
+  assert.throws(
+    () => searchAllSources([], null, { timeLimitMs: 2147483648 }),
+    RangeError,
+  );
+});
+
+test("treats throwing response accessors and iterators as invalid and ignores late answers", async () => {
+  const getter = {
+    get ok() {
+      throw new Error("private");
+    },
+  };
+  const results = [];
+  results[Symbol.iterator] = () => {
+    throw new Error("private");
+  };
+  const late = deferred();
+  let timeout;
+  const pending = searchAllSources(
+    [
+      source("getter", getter),
+      source("iterator", { ok: true, results }),
+      source("good", { ok: true, results: [1] }),
+      { source: "late", search: () => late.promise },
+    ],
+    null,
+    {
+      timeLimitMs: 10,
+      startTimer(cb) {
+        timeout = cb;
+        return () => {};
+      },
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  timeout();
+  const result = await pending;
+  late.resolve(getter);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(result.found, [
+    { source: "good", results: [1], more: false },
+  ]);
+  assert.deepEqual(
+    result.skipped.map(({ source, reason }) => [source, reason]),
+    [
+      ["getter", "bad-response"],
+      ["iterator", "bad-response"],
+      ["late", "timeout"],
+    ],
+  );
 });

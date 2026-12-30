@@ -36,13 +36,15 @@ export type StartTimer = (callback: () => void, ms: number) => () => void;
 const ERROR_MESSAGE = "Source search failed.";
 const BAD_RESPONSE_MESSAGE = "Source returned an invalid response.";
 const TIMEOUT_MESSAGE = "Source search timed out.";
-const FAILURE_KINDS = new Set<SourceFailureKind>([
-  "offline",
-  "limit-reached",
-  "sign-in-needed",
-  "bad-response",
-  "not-installed",
-]);
+const FAILURE_MESSAGES: Record<SourceFailureKind, string> = {
+  offline: "Source is offline.",
+  "limit-reached": "Source rate limit reached.",
+  "sign-in-needed": "Source requires sign-in.",
+  "bad-response": BAD_RESPONSE_MESSAGE,
+  "not-installed": "Source is not installed.",
+};
+const FAILURE_KINDS = new Set<string>(Object.keys(FAILURE_MESSAGES));
+const MAX_TIMER_MS = 2_147_483_647;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null;
@@ -56,36 +58,42 @@ function readAnswer<R>(
   | undefined {
   if (!isRecord(answer)) return undefined;
 
-  if (answer.ok === true) {
+  const ok = answer.ok;
+  if (ok === true) {
+    const results = answer.results;
+    const more = answer.more;
     if (
-      !Array.isArray(answer.results) ||
-      (answer.more !== undefined && typeof answer.more !== "boolean")
+      !Array.isArray(results) ||
+      (more !== undefined && typeof more !== "boolean")
     ) {
       return undefined;
     }
     return {
       ok: true,
-      results: [...(answer.results as R[])],
-      more: answer.more ?? false,
+      results: [...(results as R[])],
+      more: more ?? false,
     };
   }
 
+  const kind = answer.kind;
+  const message = answer.message;
+  const retryAt = answer.retryAt;
   if (
-    answer.ok !== false ||
-    typeof answer.kind !== "string" ||
-    !FAILURE_KINDS.has(answer.kind as SourceFailureKind) ||
-    typeof answer.message !== "string" ||
-    (answer.retryAt !== undefined &&
-      (typeof answer.retryAt !== "number" || !Number.isFinite(answer.retryAt)))
+    ok !== false ||
+    typeof kind !== "string" ||
+    !FAILURE_KINDS.has(kind) ||
+    typeof message !== "string" ||
+    (retryAt !== undefined &&
+      (typeof retryAt !== "number" || !Number.isFinite(retryAt)))
   ) {
     return undefined;
   }
 
   return {
     ok: false,
-    kind: answer.kind as SourceFailureKind,
-    message: answer.message,
-    ...(answer.retryAt === undefined ? {} : { retryAt: answer.retryAt }),
+    kind: kind as SourceFailureKind,
+    message: FAILURE_MESSAGES[kind as SourceFailureKind],
+    ...(retryAt === undefined ? {} : { retryAt }),
   };
 }
 
@@ -98,8 +106,14 @@ export function searchAllSources<I, R>(
     signal?: AbortSignal;
   },
 ): Promise<SearchAllResult<R>> {
-  if (!Number.isFinite(options.timeLimitMs) || options.timeLimitMs <= 0) {
-    throw new RangeError("timeLimitMs must be a positive finite number");
+  if (
+    !Number.isFinite(options.timeLimitMs) ||
+    options.timeLimitMs < 1 ||
+    options.timeLimitMs > MAX_TIMER_MS
+  ) {
+    throw new RangeError(
+      "timeLimitMs must be between 1 and 2147483647 milliseconds",
+    );
   }
 
   const names = new Set<string>();
@@ -191,7 +205,13 @@ export function searchAllSources<I, R>(
       try {
         Promise.resolve(source.search(input, controllers[index]!.signal)).then(
           (answer) => {
-            const parsed = readAnswer<R>(answer);
+            if (finished || !pending.has(index)) return;
+            let parsed: ReturnType<typeof readAnswer<R>>;
+            try {
+              parsed = readAnswer<R>(answer);
+            } catch {
+              parsed = undefined;
+            }
             if (!parsed) {
               mark(index, {
                 source: source.source,
