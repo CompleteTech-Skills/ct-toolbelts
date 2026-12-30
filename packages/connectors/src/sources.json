@@ -1,0 +1,47 @@
+{
+  "format": 1,
+  "revision": 1,
+  "sources": [
+    {
+      "id": "skillsmp",
+      "name": "SkillsMP",
+      "connector": "skillsmp",
+      "baseUrl": "https://skillsmp.com",
+      "enabled": true,
+      "saveResults": false,
+      "dailyLimit": 50
+    },
+    {
+      "id": "skills.sh",
+      "name": "skills.sh",
+      "connector": "skills.sh",
+      "baseUrl": "https://skills.sh",
+      "enabled": true,
+      "saveResults": true
+    },
+    {
+      "id": "skills-directory",
+      "name": "Skills Directory",
+      "connector": "skills-directory",
+      "baseUrl": "https://www.skillsdirectory.com",
+      "enabled": true,
+      "saveResults": false
+    },
+    {
+      "id": "lobehub",
+      "name": "LobeHub",
+      "connector": "lobehub",
+      "baseUrl": "https://market.lobehub.com",
+      "enabled": false,
+      "saveResults": false
+    },
+    {
+      "id": "agentskill.sh",
+      "name": "agentskill.sh",
+      "connector": "agentskill.sh",
+      "baseUrl": "https://agentskill.sh",
+      "enabled": true,
+      "saveResults": false
+    }
+  ]
+}
