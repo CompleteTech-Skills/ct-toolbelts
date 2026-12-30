@@ -82,6 +82,14 @@ const isRecord = (value: unknown): value is Record<string, unknown> =>
 const isNonNegativeInt = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
+function safeCountValue(value: unknown): number | string {
+  return isNonNegativeInt(value) ? value : typeof value;
+}
+
+function safeBooleanValue(value: unknown): boolean | string {
+  return typeof value === "boolean" ? value : typeof value;
+}
+
 function formatValue(value: unknown): string {
   if (value === undefined) return "undefined";
   try {
@@ -332,20 +340,35 @@ function compareCaseResult(
 
   if (actualDropped !== expected.dropped) {
     differences.push(
-      makeDiff(caseId, caseIndex, "dropped", expected.dropped, actualDropped),
+      makeDiff(
+        caseId,
+        caseIndex,
+        "dropped",
+        expected.dropped,
+        safeCountValue(actualDropped),
+      ),
     );
   }
 
   if (actualMore !== expected.more) {
     differences.push(
-      makeDiff(caseId, caseIndex, "more", expected.more, actualMore),
+      makeDiff(
+        caseId,
+        caseIndex,
+        "more",
+        expected.more,
+        safeBooleanValue(actualMore),
+      ),
     );
   }
 
   if (expected.total === null) {
     if (actualTotal !== undefined) {
       const sanitizedActual = isRecord(actualTotal)
-        ? { count: actualTotal.count, exact: actualTotal.exact }
+        ? {
+            count: safeCountValue(actualTotal.count),
+            exact: safeBooleanValue(actualTotal.exact),
+          }
         : typeof actualTotal;
       differences.push(
         makeDiff(caseId, caseIndex, "total", undefined, sanitizedActual),
@@ -370,7 +393,7 @@ function compareCaseResult(
             caseIndex,
             "total.count",
             expected.total.count,
-            actualTotal.count,
+            safeCountValue(actualTotal.count),
           ),
         );
       }
@@ -381,7 +404,7 @@ function compareCaseResult(
             caseIndex,
             "total.exact",
             expected.total.exact,
-            actualTotal.exact,
+            safeBooleanValue(actualTotal.exact),
           ),
         );
       }

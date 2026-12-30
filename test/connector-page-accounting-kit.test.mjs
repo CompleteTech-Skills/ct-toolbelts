@@ -518,6 +518,57 @@ test("reports unexpected total metadata when total is expected to be absent (nul
   );
 });
 
+test("does not expose malformed accounting values in reports or errors", async () => {
+  const secret = "BODY_LIKE_VALUE_MUST_NOT_BE_PRINTED_381";
+  const response = {
+    ok: true,
+    results: [],
+    dropped: secret,
+    more: secret,
+    total: { count: secret, exact: true },
+  };
+  const entry = {
+    id: "malformed-accounting-values",
+    input: { text: "x" },
+    expected: {
+      names: [],
+      dropped: 0,
+      more: false,
+      total: { count: 1, exact: true },
+    },
+  };
+
+  const report = await checkPageAccounting(
+    createSyntheticConnector([response]),
+    [entry],
+  );
+  const formatted = formatPageAccountingReport(report);
+  assert.doesNotMatch(formatted, new RegExp(secret));
+  assert.doesNotMatch(JSON.stringify(report), new RegExp(secret));
+  assert.deepEqual(
+    report.differences
+      .filter((difference) =>
+        ["dropped", "more", "total.count"].includes(difference.field),
+      )
+      .map((difference) => [difference.field, difference.actual]),
+    [
+      ["dropped", "string"],
+      ["more", "string"],
+      ["total.count", "string"],
+    ],
+  );
+
+  await assert.rejects(
+    assertPageAccounting(createSyntheticConnector([response]), [entry]),
+    (error) => {
+      assert.ok(error instanceof PageAccountingError);
+      assert.doesNotMatch(error.message, new RegExp(secret));
+      assert.doesNotMatch(JSON.stringify(error.report), new RegExp(secret));
+      return true;
+    },
+  );
+});
+
 test("rejects invalid connector and inconsistent case definitions", async () => {
   const connector = createSyntheticConnector([]);
   await assert.rejects(
