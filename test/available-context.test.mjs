@@ -321,3 +321,80 @@ test("preserves measured decimal capacity across loads and expansions", () => {
   assert.equal(mixedScore.tokensUsed, 1.4);
   assert.deepEqual(resident.items, [tool("a", 0.7)]);
 });
+
+test("unload tracks removed and retained text through later measurements", () => {
+  const start = startContext(
+    measured({ totalWindow: 10_000, freeSpace: null }),
+  );
+  const state = changeContext(
+    start,
+    { type: "load", items: [tool("gone", 500), skill("kept", 300)] },
+    {
+      phase: "start",
+      report: { totalWindow: 10_000, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  const before = structuredClone(state);
+  const unloaded = changeContext(
+    state,
+    { type: "unload", ids: ["gone", "kept"], removedIds: ["gone"] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 10_000, freeSpace: 9_200 },
+      userSetting: null,
+    },
+  );
+  assert.deepEqual(state, before);
+  assert.deepEqual(unloaded.items, [skill("kept", 300)]);
+  assert.deepEqual(toLoadScoreInput(unloaded).residentTokens, [500, 300]);
+  const next = changeContext(
+    unloaded,
+    { type: "load", items: [tool("new", 200)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 10_000, freeSpace: 9_700 },
+      userSetting: null,
+    },
+  );
+  assert.deepEqual(toLoadScoreInput(next).residentTokens, [300]);
+  assert.equal(next.available.tokens, 10_000);
+  assert.equal(calculateLoadScore(toLoadScoreInput(next)).tokensUsed, 500);
+  assert.equal(calculateLoadScore(toLoadScoreInput(next)).itemCount, 2);
+  const empty = changeContext(
+    unloaded,
+    { type: "unload", ids: ["kept"], removedIds: ["kept"] },
+    {
+      phase: "start",
+      report: { totalWindow: 10_000, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  assert.equal(calculateLoadScore(toLoadScoreInput(empty)).display, "0");
+  assert.throws(
+    () =>
+      changeContext(
+        state,
+        { type: "unload", ids: ["gone"], removedIds: ["kept"] },
+        {
+          phase: "start",
+          report: { totalWindow: 10_000, freeSpace: null },
+          userSetting: null,
+        },
+      ),
+    /removed/,
+  );
+  assert.throws(
+    () =>
+      changeContext(
+        state,
+        { type: "unload", ids: ["gone"], removedIds: ["gone", "gone"] },
+        {
+          phase: "start",
+          report: { totalWindow: 10_000, freeSpace: null },
+          userSetting: null,
+        },
+      ),
+    /duplicate/,
+  );
+});

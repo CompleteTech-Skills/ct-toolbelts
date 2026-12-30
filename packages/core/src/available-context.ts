@@ -21,7 +21,12 @@ export type ContextState = {
 };
 export type ContextChange =
   | { type: "load" | "expand"; items: readonly ContextItem[] }
-  | { type: "unload"; ids: readonly string[] };
+  | {
+      type: "unload";
+      ids: readonly string[];
+      /** Unloaded items whose text has also been removed; others remain counted. */
+      removedIds?: readonly string[];
+    };
 export type Measured = {
   phase: "start" | "mid-session";
   report: ContextReport;
@@ -102,7 +107,16 @@ export function changeContext(
       if (!s.items.some((item) => item.id === id))
         throw new Error(`unknown item id: ${id}`);
     }
-    items = s.items.map((item) => ({ ...item }));
+    const removed = new Set(c.removedIds ?? []);
+    if (removed.size !== (c.removedIds?.length ?? 0))
+      throw new Error("duplicate removed ids in context change");
+    for (const id of removed) {
+      if (!c.ids.includes(id))
+        throw new Error(`removed id not unloaded: ${id}`);
+    }
+    items = s.items
+      .filter((item) => !removed.has(item.id))
+      .map((item) => ({ ...item }));
   } else {
     for (const item of c.items) validNumber("item tokens", item.tokens);
     items = s.items.map((item) => ({ ...item }));
