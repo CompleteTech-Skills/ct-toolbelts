@@ -1,8 +1,8 @@
 /** Read-only comparison of caller-supplied download and load approval facts. */
 
 import {
-  approvalEvidenceMatches,
   decideApproval,
+  type ApprovalEvidence,
   type ApprovalDecision,
   type ApprovalFacts,
 } from "./approval-decisions.ts";
@@ -57,9 +57,61 @@ function directDecision(item: ApprovalStageItem): ApprovalDecision {
   return decideApproval(item.facts);
 }
 
+const approvalOperations = ["search", "download", "load", "unload"] as const;
+const approvalScopes = [
+  "skill",
+  "belt",
+  "provider",
+  "source",
+  "organization",
+] as const;
+const approvalSettings = [
+  "one-time",
+  "one-time-plus-updates",
+  "never-ask",
+] as const;
+
+function everyPresent<T>(
+  values: readonly T[],
+  predicate: (value: T) => boolean,
+): boolean {
+  for (let index = 0; index < values.length; index += 1) {
+    if (!Object.hasOwn(values, index) || !predicate(values[index]!))
+      return false;
+  }
+  return true;
+}
+
+function evidenceMatches(
+  facts: ApprovalFacts,
+  evidence: ApprovalEvidence | undefined,
+): boolean {
+  if (!evidence) return false;
+  const scopeGrant = facts.setting === "never-ask";
+  return (
+    evidence.valid === true &&
+    approvalScopes.includes(evidence.scope) &&
+    approvalSettings.includes(evidence.setting) &&
+    evidence.scope === facts.scope &&
+    evidence.scopeId === facts.scopeId &&
+    evidence.setting === facts.setting &&
+    Array.isArray(evidence.operations) &&
+    everyPresent(evidence.operations, (operation) =>
+      approvalOperations.includes(operation),
+    ) &&
+    (evidence.operations.includes(facts.operation) ||
+      (scopeGrant &&
+        facts.operation === "download" &&
+        evidence.operations.includes("load"))) &&
+    (facts.operation === "search" ||
+      scopeGrant ||
+      evidence.itemId === facts.itemId)
+  );
+}
+
 function coverage(facts: ApprovalFacts): DownloadCoverage {
   const evidence = facts.evidence;
-  if (facts.operation !== "download" || !approvalEvidenceMatches(facts))
+  if (facts.operation !== "download" || !evidenceMatches(facts, evidence))
     return "not-covered";
   if (evidence?.operations.includes("download")) return "explicit-operation";
   if (

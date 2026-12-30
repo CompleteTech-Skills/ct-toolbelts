@@ -181,6 +181,20 @@ test("download coverage requires evidence that matches the direct approval rule"
   }
 });
 
+test("download coverage rejects sparse operation evidence", () => {
+  const sparseOperations = ["download", "load"];
+  delete sparseOperations[1];
+  const download = stage("skill", itemId, v1, "download", {
+    evidenceOverrides: { operations: sparseOperations },
+  });
+  const [row] = compareApprovalDownloadLoadStages({
+    download: [download],
+    load: [],
+  });
+  assert.equal(row.download.outcome, "approval-required");
+  assert.equal(row.downloadCoverage, "not-covered");
+});
+
 test("changed pins stay unmatched and each stage follows the direct update and sibling rules", () => {
   const download = stage("skill", itemId, v1, "download", {
     evidenceOverrides: { operations: ["download", "load"] },

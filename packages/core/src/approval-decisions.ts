@@ -91,27 +91,16 @@ function nonblank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
-/** Check whether supplied evidence covers this operation and its identity. */
-export function approvalEvidenceMatches(facts: ApprovalFacts): boolean {
-  const evidence = facts.evidence;
-  const scopeGrant = facts.setting === "never-ask";
-  return (
-    evidence?.valid === true &&
-    scopes.includes(evidence.scope) &&
-    settings.includes(evidence.setting) &&
-    evidence.scope === facts.scope &&
-    evidence.scopeId === facts.scopeId &&
-    evidence.setting === facts.setting &&
-    Array.isArray(evidence.operations) &&
-    evidence.operations.every((operation) => operations.includes(operation)) &&
-    (evidence.operations.includes(facts.operation) ||
-      (scopeGrant &&
-        facts.operation === "download" &&
-        evidence.operations.includes("load"))) &&
-    (facts.operation === "search" ||
-      scopeGrant ||
-      evidence.itemId === facts.itemId)
-  );
+function everyPresent<T>(
+  values: readonly T[],
+  predicate: (value: T) => boolean,
+): boolean {
+  for (let index = 0; index < values.length; index += 1) {
+    if (!Object.hasOwn(values, index) || !predicate(values[index]!)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 /** Evaluate supplied immutable facts without changing or persisting them. */
@@ -176,7 +165,26 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   // Never-ask grants cover the scope; versions remain tied to each item.
   const scopeGrant = facts.setting === "never-ask";
   const evidence = facts.evidence;
-  if (!evidence || !approvalEvidenceMatches(facts)) {
+  const evidenceMatches =
+    evidence?.valid === true &&
+    scopes.includes(evidence.scope) &&
+    settings.includes(evidence.setting) &&
+    evidence.scope === facts.scope &&
+    evidence.scopeId === facts.scopeId &&
+    evidence.setting === facts.setting &&
+    Array.isArray(evidence.operations) &&
+    everyPresent(evidence.operations, (operation) =>
+      operations.includes(operation),
+    ) &&
+    (evidence.operations.includes(facts.operation) ||
+      (scopeGrant &&
+        facts.operation === "download" &&
+        evidence.operations.includes("load"))) &&
+    (facts.operation === "search" ||
+      scopeGrant ||
+      evidence.itemId === facts.itemId);
+
+  if (!evidenceMatches) {
     return decision(
       "approval-required",
       "No valid approval evidence matches this operation and scope.",
@@ -242,7 +250,8 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   if (scopeGrant && evidence.observedVersions !== undefined) {
     if (
       !Array.isArray(evidence.observedVersions) ||
-      !evidence.observedVersions.every(
+      !everyPresent(
+        evidence.observedVersions,
         (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
       )
     ) {
