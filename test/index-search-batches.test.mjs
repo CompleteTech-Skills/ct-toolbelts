@@ -1,0 +1,427 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { combineSearchResults } from "../packages/core/src/combined-search-results.ts";
+import {
+  entriesFromSearchResults,
+  ingestSearchBatch,
+  mergedSkillToListing,
+} from "../packages/core/src/index-search-batches.ts";
+import { openLocalIndex } from "../packages/core/src/local-index.ts";
+
+function memoryFile(initial) {
+  let text = initial;
+  let fail = false;
+  return {
+    file: {
+      async read() {
+        return text;
+      },
+      async replace(value) {
+        if (fail) throw new Error("write failed");
+        text = value;
+      },
+    },
+    setFail(value) {
+      fail = value;
+    },
+    getText() {
+      return text;
+    },
+  };
+}
+
+const listing = (source, listingUrl, overrides = {}) => ({
+  source,
+  name: "shared-skill",
+  listingUrl,
+  scores: [],
+  ...overrides,
+});
+
+test("ingests successive pages incrementally, preserves provenance across duplicate sites, and handles version changes across reopen", async () => {
+  const stored = memoryFile();
+  let index = await openLocalIndex(stored.file);
+
+  const page1 = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: true,
+        results: [
+          listing("alpha", "https://alpha.example/deploy", {
+            name: "deploy-check",
+            repo: "github.com/team/skills",
+            path: "skills/deploy-check",
+            description: "Check deploy config before release.",
+            provider: "team",
+            sourceVersion: "1.0.0",
+            tags: ["deploy", "ci"],
+            categories: ["infrastructure"],
+          }),
+          listing("alpha", "https://alpha.example/only-alpha", {
+            name: "alpha-only",
+            repo: "github.com/team/alpha",
+            path: "skills/alpha-only",
+            sourceVersion: "0.1.0",
+          }),
+        ],
+      },
+      {
+        source: "beta",
+        more: false,
+        results: [
+          listing("beta", "https://beta.example/deploy", {
+            name: "deploy-check",
+            repo: "github.com/TEAM/skills",
+            path: "skills/deploy-check",
+            sourceVersion: "1.0.0",
+            tags: ["release", "ci"],
+            categories: ["infrastructure"],
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  const firstResult = await ingestSearchBatch(index, "search:public", page1, {
+    mayBeSaved: true,
+    private: false,
+  });
+
+  assert.equal(firstResult.entries.length, 2);
+  assert.deepEqual(firstResult.moreSources, ["alpha"]);
+  assert.deepEqual(firstResult.skipped, []);
+
+  const deployId = `skill:${JSON.stringify(["repo", "github.com/team/skills", "skills/deploy-check"])}`;
+  const alphaOnlyId = `skill:${JSON.stringify(["repo", "github.com/team/alpha", "skills/alpha-only"])}`;
+
+  const deployEntry = index.get(deployId);
+  assert.ok(deployEntry);
+  assert.equal(deployEntry.version, "1.0.0");
+  assert.equal(deployEntry.provider?.value, "team");
+  assert.equal(deployEntry.category?.value, "infrastructure");
+  assert.deepEqual(deployEntry.sources.value, ["alpha", "beta"]);
+  assert.equal(deployEntry.sources.origin, "stated");
+  assert.deepEqual(deployEntry.sourceTags, ["ci", "deploy", "release"]);
+  assert.equal(deployEntry.private, false);
+  assert.equal(deployEntry.mayBeSaved, true);
+
+  // Page 2 is partial (beta timed out) and introduces a new skill plus a newer version of deploy-check.
+  const page2 = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/deploy", {
+            name: "deploy-check",
+            repo: "github.com/team/skills",
+            path: "skills/deploy-check",
+            description: "Updated deploy checker.",
+            sourceVersion: "2.0.0",
+          }),
+          listing("alpha", "https://alpha.example/url-only", {
+            name: "url-only-skill",
+            sourceVersion: "1.2.3",
+          }),
+        ],
+      },
+    ],
+    skipped: [
+      {
+        source: "beta",
+        reason: "timeout",
+        message: "Source search timed out.",
+      },
+    ],
+  });
+
+  const secondResult = await ingestSearchBatch(index, "search:public", page2, {
+    mayBeSaved: true,
+    private: false,
+  });
+
+  assert.equal(secondResult.entries.length, 2);
+  assert.deepEqual(secondResult.skipped, [
+    {
+      source: "beta",
+      reason: "timeout",
+      message: "Source search timed out.",
+    },
+  ]);
+
+  // Earlier entry from page 1 must NOT be deleted because page 2 was partial.
+  assert.ok(index.get(alphaOnlyId));
+  assert.equal(index.get(deployId)?.version, "2.0.0");
+  assert.equal(index.get(deployId)?.description, "Updated deploy checker.");
+
+  const urlOnlyId = `skill:${JSON.stringify(["url", "https://alpha.example/url-only"])}`;
+  assert.equal(index.get(urlOnlyId)?.version, "1.2.3");
+
+  // Private batch ingested separately must stay out of shareable() after reopen.
+  const privateBatch = combineSearchResults({
+    found: [
+      {
+        source: "internal",
+        more: false,
+        results: [
+          listing("internal", "https://internal.example/secret-tool", {
+            name: "secret-tool",
+            repo: "github.com/team/private",
+            path: "skills/secret-tool",
+            sourceVersion: "0.5.0",
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  await ingestSearchBatch(index, "search:private", privateBatch, {
+    mayBeSaved: true,
+    private: true,
+  });
+
+  // Unsaveable batch stays in memory only and does not persist across reopen.
+  const ephemeralBatch = combineSearchResults({
+    found: [
+      {
+        source: "temp",
+        more: false,
+        results: [
+          listing("temp", "https://temp.example/ephemeral", {
+            name: "ephemeral-skill",
+            repo: "github.com/team/temp",
+            path: "skills/ephemeral",
+            description: "DO NOT PERSIST",
+            sourceVersion: "9.9.9",
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  await ingestSearchBatch(index, "search:temp", ephemeralBatch, {
+    mayBeSaved: false,
+    private: false,
+  });
+
+  const ephemeralId = `skill:${JSON.stringify(["repo", "github.com/team/temp", "skills/ephemeral"])}`;
+  const privateId = `skill:${JSON.stringify(["repo", "github.com/team/private", "skills/secret-tool"])}`;
+
+  assert.ok(index.get(ephemeralId));
+  assert.equal(stored.getText().includes("DO NOT PERSIST"), false);
+  assert.equal(stored.getText().includes("ephemeral-skill"), false);
+
+  // Reopen from storage and inspect all() and shareable().
+  index = await openLocalIndex(stored.file);
+
+  assert.deepEqual(
+    index.all().map((item) => item.id),
+    [alphaOnlyId, privateId, deployId, urlOnlyId].sort(),
+  );
+  assert.deepEqual(
+    index.shareable().map((item) => item.id),
+    [alphaOnlyId, deployId, urlOnlyId].sort(),
+  );
+  assert.equal(index.get(deployId)?.version, "2.0.0");
+  assert.equal(index.get(privateId)?.private, true);
+  assert.equal(index.get(ephemeralId), undefined);
+});
+
+test("omits version when duplicate sites disagree on sourceVersion and keeps unique agreed version", () => {
+  const conflicting = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+            sourceVersion: "1.0.0",
+          }),
+        ],
+      },
+      {
+        source: "beta",
+        more: false,
+        results: [
+          listing("beta", "https://beta.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+            sourceVersion: "2.0.0",
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  const mappedConflict = mergedSkillToListing(conflicting.results[0]);
+  assert.equal(mappedConflict.version, undefined);
+  assert.deepEqual(mappedConflict.sources, ["alpha", "beta"]);
+
+  const agreed = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+            sourceVersion: " 1.4.0 ",
+          }),
+        ],
+      },
+      {
+        source: "beta",
+        more: false,
+        results: [
+          listing("beta", "https://beta.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+            sourceVersion: "1.4.0",
+          }),
+        ],
+      },
+      {
+        source: "gamma",
+        more: false,
+        results: [
+          listing("gamma", "https://gamma.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  const mappedAgreed = mergedSkillToListing(agreed.results[0]);
+  assert.equal(mappedAgreed.version, "1.4.0");
+  assert.deepEqual(mappedAgreed.sources, ["alpha", "beta", "gamma"]);
+});
+
+test("requires explicit boolean permissions and leaves index untouched on refusal or invalid input", async () => {
+  const stored = memoryFile();
+  const index = await openLocalIndex(stored.file);
+
+  const existing = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/existing", {
+            name: "existing",
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  await ingestSearchBatch(index, "search:public", existing, {
+    mayBeSaved: true,
+    private: false,
+  });
+  const before = stored.getText();
+
+  const next = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/new", { name: "new" }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  for (const bad of [
+    undefined,
+    null,
+    {},
+    { mayBeSaved: true },
+    { private: false },
+    { mayBeSaved: "true", private: false },
+    { mayBeSaved: true, private: 0 },
+  ]) {
+    assert.throws(() => entriesFromSearchResults(next, bad), TypeError);
+    await assert.rejects(
+      ingestSearchBatch(index, "search:public", next, bad),
+      TypeError,
+    );
+  }
+
+  assert.equal(stored.getText(), before);
+  assert.equal(index.all().length, 1);
+
+  // Invalid batch entry fails before modifying index or storage.
+  const badBatch = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [listing("alpha", "   ", { name: "bad-url" })],
+      },
+    ],
+    skipped: [],
+  });
+
+  await assert.rejects(
+    ingestSearchBatch(index, "search:public", badBatch, {
+      mayBeSaved: true,
+      private: false,
+    }),
+    TypeError,
+  );
+  assert.equal(stored.getText(), before);
+  assert.equal(index.all().length, 1);
+
+  // Write failure propagates and leaves prior state intact.
+  stored.setFail(true);
+  await assert.rejects(
+    ingestSearchBatch(index, "search:public", next, {
+      mayBeSaved: true,
+      private: false,
+    }),
+    /write failed/,
+  );
+  assert.equal(stored.getText(), before);
+  assert.equal(index.all().length, 1);
+});
+
+test("caps merged provenance, tags, and categories at the index entry limit", () => {
+  const many = Array.from({ length: 25 }, (_, i) =>
+    listing(`s-${String(i).padStart(2, "0")}`, `https://s-${i}.example/x`, {
+      repo: "github.com/team/many",
+      path: "skills/many",
+      tags: [`tag-${String(i).padStart(2, "0")}`],
+      categories: [`cat-${String(i).padStart(2, "0")}`],
+    }),
+  );
+
+  const combined = combineSearchResults({
+    found: [{ source: "batch", more: false, results: many }],
+    skipped: [],
+  });
+
+  const [entry] = entriesFromSearchResults(combined, {
+    mayBeSaved: false,
+    private: false,
+  });
+
+  assert.equal(entry.sources.value.length, 20);
+  assert.equal(entry.sourceTags?.length, 20);
+  assert.equal(entry.sourceCategories?.length, 20);
+  assert.equal(entry.mayBeSaved, false);
+  assert.equal(entry.private, false);
+});
