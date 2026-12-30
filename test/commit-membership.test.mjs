@@ -18,6 +18,7 @@ function response(status, body, headers = {}) {
 function defaultFetch(
   compareBody = {
     status: "ahead",
+    ahead_by: 1,
     behind_by: 0,
     merge_base_commit: { sha: commit },
   },
@@ -84,10 +85,16 @@ test("fork-only and fork commits based on the tip are refused", async () => {
   for (const compare of [
     {
       status: "diverged",
-      behind_by: 0,
+      ahead_by: 1,
+      behind_by: 1,
       merge_base_commit: { sha: "c".repeat(40) },
     },
-    { status: "behind", behind_by: 1, merge_base_commit: { sha: tip } },
+    {
+      status: "behind",
+      ahead_by: 0,
+      behind_by: 1,
+      merge_base_commit: { sha: tip },
+    },
   ]) {
     const { fetch } = defaultFetch(compare);
     const result = await createMembershipCheck({ fetch, now: () => 1 })(
@@ -114,8 +121,9 @@ test("negative answer refreshes a remembered tip before comparing", async () => 
     }
     return response(200, {
       status: "behind",
+      ahead_by: 0,
       behind_by: 1,
-      merge_base_commit: { sha: commit },
+      merge_base_commit: { sha: tip },
     });
   };
   const check = createMembershipCheck({ fetch, now: () => 10_000 });
@@ -188,11 +196,106 @@ test("request timeout is reported as offline", async () => {
   assert.equal(isTrustedCommit(result), false);
 });
 
+test("body timeouts and network failures are offline", async () => {
+  for (const fetch of [
+    async () => ({ ok: true, status: 200, json: () => new Promise(() => {}) }),
+    async (_url, { signal }) => ({
+      ok: true,
+      status: 200,
+      json: () =>
+        new Promise((_, reject) =>
+          signal.addEventListener("abort", () =>
+            reject(new DOMException("aborted", "AbortError")),
+          ),
+        ),
+    }),
+    async () => ({
+      ok: true,
+      status: 200,
+      json: async () => {
+        throw new TypeError("network error");
+      },
+    }),
+  ]) {
+    const result = await createMembershipCheck({
+      fetch,
+      now: () => 1,
+      timeoutMs: 10,
+    })(repository, commit);
+    assert.deepEqual(result, { status: "unknown", reason: "offline" });
+  }
+});
+
+test("contradictory compare data cannot establish a negative", async () => {
+  for (const compare of [
+    {
+      status: "diverged",
+      ahead_by: 1,
+      behind_by: 0,
+      merge_base_commit: { sha: "c".repeat(40) },
+    },
+    {
+      status: "diverged",
+      ahead_by: 0,
+      behind_by: 1,
+      merge_base_commit: { sha: "c".repeat(40) },
+    },
+    {
+      status: "diverged",
+      ahead_by: 1,
+      behind_by: 1,
+      merge_base_commit: { sha: tip },
+    },
+    {
+      status: "behind",
+      ahead_by: 1,
+      behind_by: 1,
+      merge_base_commit: { sha: tip },
+    },
+    {
+      status: "behind",
+      ahead_by: 0,
+      behind_by: -1,
+      merge_base_commit: { sha: tip },
+    },
+    {
+      status: "behind",
+      ahead_by: 0,
+      behind_by: 1,
+      merge_base_commit: { sha: commit },
+    },
+    {
+      status: "behind",
+      ahead_by: 0,
+      behind_by: 1,
+      merge_base_commit: { sha: "bad" },
+    },
+    { status: "behind", behind_by: 1, merge_base_commit: { sha: tip } },
+  ]) {
+    const { fetch, calls } = defaultFetch(compare);
+    assert.deepEqual(
+      await createMembershipCheck({ fetch, now: () => 1 })(repository, commit),
+      { status: "unknown", reason: "invalid-response" },
+    );
+    assert.equal(calls.length, 3);
+  }
+});
+
 test("a compare result outside the strict membership rule is unknown", async () => {
   for (const compare of [
-    { status: "ahead", behind_by: 1, merge_base_commit: { sha: commit } },
-    { status: "identical", behind_by: 0, merge_base_commit: { sha: commit } },
-    { status: "ahead", behind_by: 0, merge_base_commit: {} },
+    {
+      status: "ahead",
+      ahead_by: 1,
+      behind_by: 1,
+      merge_base_commit: { sha: commit },
+    },
+    {
+      status: "identical",
+      ahead_by: 0,
+      behind_by: 0,
+      merge_base_commit: { sha: commit },
+    },
+    { status: "ahead", ahead_by: 1, behind_by: 0, merge_base_commit: {} },
   ]) {
     const { fetch } = defaultFetch(compare);
     assert.equal(

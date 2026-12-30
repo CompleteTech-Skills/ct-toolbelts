@@ -76,47 +76,50 @@ export function createMembershipCheck({
   async function request(url: string): Promise<RequestResult> {
     const controller = new AbortController();
     let timeout: ReturnType<typeof setTimeout> | undefined;
-    let timedOut = false;
     const timed = new Promise<never>((_, reject) => {
       timeout = setTimeout(() => {
-        timedOut = true;
         controller.abort();
         reject(new Error("Request timed out"));
       }, timeoutMs);
     });
     try {
-      const response = await Promise.race([
-        fetcher(url, {
+      const operation = async (): Promise<RequestResult> => {
+        const response = await fetcher(url, {
           headers: { Accept: "application/vnd.github+json" },
           redirect: "manual",
           signal: controller.signal,
-        }),
-        timed,
-      ]);
-      if (response.status >= 300 && response.status < 400)
-        return { ok: false, result: unknown("moved") };
-      if (response.status === 404)
-        return { ok: false, result: unknown("not-found") };
-      if (
-        response.status === 429 ||
-        (response.status === 403 &&
-          (response.headers.get("x-ratelimit-remaining") === "0" ||
-            response.headers.has("retry-after")))
-      ) {
-        return {
-          ok: false,
-          result: unknown("rate-limited", retryTime(response, now)),
-        };
-      }
-      if (!response.ok)
-        return { ok: false, result: unknown("invalid-response") };
-      try {
-        return { ok: true, data: await response.json() };
-      } catch {
-        return { ok: false, result: unknown("invalid-response") };
-      }
+        });
+        if (response.status >= 300 && response.status < 400)
+          return { ok: false, result: unknown("moved") };
+        if (response.status === 404)
+          return { ok: false, result: unknown("not-found") };
+        if (
+          response.status === 429 ||
+          (response.status === 403 &&
+            (response.headers.get("x-ratelimit-remaining") === "0" ||
+              response.headers.has("retry-after")))
+        ) {
+          return {
+            ok: false,
+            result: unknown("rate-limited", retryTime(response, now)),
+          };
+        }
+        if (!response.ok)
+          return { ok: false, result: unknown("invalid-response") };
+        try {
+          return { ok: true, data: await response.json() };
+        } catch (error) {
+          return {
+            ok: false,
+            result: unknown(
+              error instanceof SyntaxError ? "invalid-response" : "offline",
+            ),
+          };
+        }
+      };
+      return await Promise.race([operation(), timed]);
     } catch {
-      return { ok: false, result: unknown(timedOut ? "offline" : "offline") };
+      return { ok: false, result: unknown("offline") };
     } finally {
       if (timeout !== undefined) clearTimeout(timeout);
     }
@@ -183,19 +186,39 @@ export function createMembershipCheck({
       if (
         !validObject(data) ||
         typeof data.status !== "string" ||
-        !Number.isInteger(data.behind_by) ||
+        !Number.isSafeInteger(data.behind_by) ||
+        !Number.isSafeInteger(data.ahead_by) ||
+        typeof data.behind_by !== "number" ||
+        data.behind_by < 0 ||
+        typeof data.ahead_by !== "number" ||
+        data.ahead_by < 0 ||
         !validObject(data.merge_base_commit) ||
-        typeof data.merge_base_commit.sha !== "string"
+        typeof data.merge_base_commit.sha !== "string" ||
+        !FULL_SHA.test(data.merge_base_commit.sha) ||
+        data.merge_base_commit.sha.length !== commit.length ||
+        tip.tip.length !== commit.length
       ) {
         return unknown("invalid-response");
       }
-      if (data.status === "behind" || data.status === "diverged") {
+      const mergeBase = data.merge_base_commit.sha.toLowerCase();
+      if (
+        (data.status === "behind" &&
+          data.behind_by > 0 &&
+          data.ahead_by === 0 &&
+          mergeBase === tip.tip) ||
+        (data.status === "diverged" &&
+          data.behind_by > 0 &&
+          data.ahead_by > 0 &&
+          mergeBase !== commit &&
+          mergeBase !== tip.tip)
+      ) {
         return { status: "not-member", branch: tip.branch, tip: tip.tip };
       }
       if (
         data.status === "ahead" &&
         data.behind_by === 0 &&
-        data.merge_base_commit.sha.toLowerCase() === commit
+        data.ahead_by > 0 &&
+        mergeBase === commit
       ) {
         return { status: "member", branch: tip.branch, tip: tip.tip };
       }
