@@ -14,7 +14,7 @@ const MAX_FILE_BYTES = 256 * 1024;
 
 function descriptionFrom(contents: string): string | undefined {
   const lines = contents.replace(/^\uFEFF/, "").split(/\r?\n/);
-  if (lines[0] !== "---") return undefined;
+  if (!/^---\s*$/.test(lines[0] ?? "")) return undefined;
   const end = lines.findIndex(
     (line, index) => index > 0 && /^(?:---|\.\.\.)\s*$/.test(line),
   );

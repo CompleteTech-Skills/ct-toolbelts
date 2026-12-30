@@ -23,6 +23,7 @@ import {
   sourceChangeView,
   type SourceChangeViewInput,
 } from "./source-change-view.ts";
+import { enabledLabel } from "./source-entry-labels.ts";
 
 export const ACCEPT_SOURCE_ACTION = "accept-source";
 export const LEAVE_SOURCE_PENDING_ACTION = "leave-pending";
@@ -100,18 +101,11 @@ function parseRevision(raw: string): number | undefined {
   return Number.isSafeInteger(parsed) ? parsed : undefined;
 }
 
-function enabledLabel(entry: SourceEntry): string {
-  if (!entry.enabled) return "Disabled";
-  if (entry.connector === "lobehub") {
-    return "Disabled by default (separate opt-in required)";
-  }
-  return "Enabled";
-}
-
 function renderPendingReviewControl(
   entry: SourceEntry,
   active: SourceEntry | undefined,
   revision: number,
+  optIns: ReadonlySet<string>,
 ): ViewNode {
   const changeKind: SourceReviewChangeKind =
     active === undefined ? "new-source" : "address-changed";
@@ -157,7 +151,7 @@ function renderPendingReviewControl(
     el("dt", {}, "Connector"),
     el("dd", {}, el("code", {}, entry.connector)),
     el("dt", {}, "Status when accepted"),
-    el("dd", {}, enabledLabel(entry)),
+    el("dd", {}, enabledLabel(entry, optIns)),
     el("dt", {}, "Save results"),
     el("dd", {}, entry.saveResults ? "Yes" : "No"),
   );
@@ -193,6 +187,7 @@ function renderPendingReviewControl(
 export function sourceReviewView(input: SourceChangeViewInput): PickerView {
   const baseView = sourceChangeView(input);
   const { state } = input;
+  const optIns = input.optIns ?? new Set<string>();
   if (state.waiting.length === 0) {
     return baseView;
   }
@@ -212,7 +207,12 @@ export function sourceReviewView(input: SourceChangeViewInput): PickerView {
       `Revision ${revision}: choose whether to accept a pending source or leave it pending. Nothing is saved or enabled outside the returned state.`,
     ),
     ...state.waiting.map((entry) =>
-      renderPendingReviewControl(entry, activeById.get(entry.id), revision),
+      renderPendingReviewControl(
+        entry,
+        activeById.get(entry.id),
+        revision,
+        optIns,
+      ),
     ),
     actionForm(
       CANCEL_SOURCE_REVIEW_ACTION,
