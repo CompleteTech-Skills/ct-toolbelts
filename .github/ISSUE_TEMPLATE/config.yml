@@ -1,1 +1,5 @@
 blank_issues_enabled: false
+contact_links:
+  - name: Security problem or harmful belt
+    url: https://github.com/CompleteTech-Skills/ct-toolbelts/security/advisories/new
+    about: Report it privately. Please don't open a public issue.
