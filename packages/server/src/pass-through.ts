@@ -18,6 +18,13 @@ export type Approve = (
   args: Record<string, unknown>,
 ) => Promise<boolean>;
 
+export class ToolServerRestartedError extends Error {
+  constructor() {
+    super("Tool server restarted; review its tools before calling again.");
+    this.name = "ToolServerRestartedError";
+  }
+}
+
 export function serversFromConfig(
   agent: "claude-code" | "codex" | "antigravity" | "pi",
   parsed: unknown,
@@ -54,41 +61,10 @@ type LoadedTool = {
 };
 
 function displayTool(tool: ToolDefinition, warning = false): string {
-  const schema = tool.inputSchema;
-  const properties =
-    schema !== null && typeof schema === "object" && !Array.isArray(schema)
-      ? (schema as Record<string, unknown>).properties
-      : undefined;
-  const required =
-    schema !== null && typeof schema === "object" && !Array.isArray(schema)
-      ? (schema as Record<string, unknown>).required
-      : undefined;
-  const requiredNames = new Set(
-    Array.isArray(required)
-      ? required.filter((name): name is string => typeof name === "string")
-      : [],
-  );
-  const inputs =
-    properties !== null &&
-    typeof properties === "object" &&
-    !Array.isArray(properties)
-      ? Object.entries(properties as Record<string, unknown>).map(
-          ([name, property]) => {
-            const type =
-              property !== null &&
-              typeof property === "object" &&
-              !Array.isArray(property)
-                ? (property as Record<string, unknown>).type
-                : undefined;
-            return `${name}: ${typeof type === "string" ? type : "unknown"}${requiredNames.has(name) ? " (required)" : ""}`;
-          },
-        )
-      : [];
+  const schema = JSON.stringify(tool.inputSchema);
   const description =
-    typeof tool.description === "string"
-      ? tool.description.replace(/\s+/g, " ").trim().split("\n", 1)[0]
-      : "";
-  return `${warning ? "Warning: " : ""}${String(tool.name)}(${inputs.join(", ")})${description ? ` — ${description}` : ""}`;
+    typeof tool.description === "string" ? tool.description : "";
+  return `${warning ? "Warning: " : ""}${String(tool.name)} input schema: ${schema ?? "unavailable"}${description ? `\nDescription: ${description}` : ""}`;
 }
 
 export function createPassThrough(deps: {
@@ -277,10 +253,43 @@ export function createPassThrough(deps: {
                 : "Tool is not loaded",
           );
         const connection = await connectionFor(current.server);
+        const revision = revisions.get(current.server) ?? 0;
+        const definitions = await connection.listTools();
+        const latest = definitions.find(
+          (tool) => tool.name === current.tool.name,
+        );
+        if (!latest) {
+          if (loaded.get(name) === current) loaded.delete(name);
+          throw new Error("Tool is not loaded");
+        }
+        if (
+          (await toolFingerprint(latest)) !==
+          (await toolFingerprint(current.tool))
+        ) {
+          const decision = await deps.review(
+            current.server,
+            latest,
+            current.expectedFingerprint,
+          );
+          if (loaded.get(name) !== current) continue;
+          if (decision === "hold") {
+            loaded.delete(name);
+            held.add(name);
+            throw new Error("Tool is held");
+          }
+          if (decision === "warn") {
+            loaded.delete(name);
+            reloadRequired.add(name);
+            throw new Error("Tool requires reload to display warning");
+          }
+          loaded.set(name, { ...current, tool: latest });
+          continue;
+        }
         if (
           loaded.get(name) !== current ||
           dirty.has(current.server) ||
-          refreshes.has(current.server)
+          refreshes.has(current.server) ||
+          (revisions.get(current.server) ?? 0) !== revision
         )
           continue;
         if ((await deps.approve(current.server, current.tool, args)) !== true)
@@ -291,7 +300,12 @@ export function createPassThrough(deps: {
           refreshes.has(current.server)
         )
           continue;
-        return connection.callTool(current.tool.name as string, args);
+        try {
+          return await connection.callTool(current.tool.name as string, args);
+        } catch (error) {
+          if (error instanceof ToolServerRestartedError) continue;
+          throw error;
+        }
       }
     },
   };
