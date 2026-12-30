@@ -134,6 +134,21 @@ test("a newer search-only copy does not remove a saved copy from disk", async ()
   assert.equal(reopened.get("y").version, "1");
 });
 
+test("a newer search-only copy preserves private saved data across restart", async () => {
+  const stored = memoryFile();
+  let index = await openLocalIndex(stored.file);
+  await index.add("private-saved", [
+    entry("x", { version: "1", private: true }),
+  ]);
+  await index.add("search", [entry("x", { version: "2", mayBeSaved: false })]);
+  assert.equal(index.get("x").version, "1");
+  assert.equal(index.get("x").private, true);
+  assert.deepEqual(index.shareable(), []);
+  index = await openLocalIndex(stored.file);
+  assert.equal(index.get("x").version, "1");
+  assert.equal(index.get("x").private, true);
+});
+
 test("merged source labels stay within the entry limit", async () => {
   const index = await openLocalIndex(memoryFile().file);
   await index.add("first", [
@@ -148,6 +163,18 @@ test("merged source labels stay within the entry limit", async () => {
   assert.equal(index.get("x").sources.value.length, 20);
   assert.equal(index.all()[0].sources.value.length, 20);
   assert.equal(index.shareable().length, 1);
+});
+
+test("shareable keeps working when saveable scopes exceed the source limit", async () => {
+  const index = await openLocalIndex(memoryFile().file);
+  await index.add("first", [
+    entry("x", {
+      sources: Array.from({ length: 20 }, (_, i) => `source-${i}`),
+    }),
+  ]);
+  await index.add("second", [entry("x", { sources: ["source-extra"] })]);
+  assert.equal(index.shareable().length, 1);
+  assert.equal(index.shareable()[0].sources.value.length, 20);
 });
 
 test("same-scope duplicates merge metadata across adds and within a batch", async () => {
@@ -166,6 +193,47 @@ test("same-scope duplicates merge metadata across adds and within a batch", asyn
     "third",
     "fourth",
   ]);
+  assert.equal(index.get("x").description, "kept");
+});
+
+test("same-scope search-only text stays out of saved records", async () => {
+  for (const update of ["add", "refresh"]) {
+    const stored = memoryFile();
+    const index = await openLocalIndex(stored.file);
+    await index.add("s", [
+      entry("x", {
+        version: "1",
+        mayBeSaved: false,
+        description: "SEARCH-ONLY TEXT",
+      }),
+    ]);
+    await index[update]("s", [entry("x", { version: "1" })]);
+    assert.equal(stored.getText().includes("SEARCH-ONLY TEXT"), false);
+    assert.equal(index.get("x").mayBeSaved, true);
+  }
+});
+
+test("refresh replaces old metadata and sources in memory and after restart", async () => {
+  const stored = memoryFile();
+  let index = await openLocalIndex(stored.file);
+  await index.refresh("s", [
+    entry("x", { version: "1", sources: ["old"], description: "OLD" }),
+  ]);
+  await index.refresh("s", [entry("x", { version: "1", sources: ["new"] })]);
+  assert.deepEqual(index.get("x").sources.value, ["new"]);
+  assert.equal(index.get("x").description, undefined);
+  index = await openLocalIndex(stored.file);
+  assert.deepEqual(index.get("x").sources.value, ["new"]);
+  assert.equal(index.get("x").description, undefined);
+});
+
+test("refresh merges same-version duplicates from the refreshed batch", async () => {
+  const index = await openLocalIndex(memoryFile().file);
+  await index.refresh("s", [
+    entry("x", { version: "1", sources: ["first"], description: "kept" }),
+    entry("x", { version: "1", sources: ["second"] }),
+  ]);
+  assert.deepEqual(index.get("x").sources.value, ["first", "second"]);
   assert.equal(index.get("x").description, "kept");
 });
 
