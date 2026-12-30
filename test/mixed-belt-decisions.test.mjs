@@ -391,3 +391,144 @@ test("failed scan evidence pauses skills and tools under every setting", () => {
     );
   }
 });
+
+test("malformed tool servers do not shift later tool decisions", () => {
+  const result = decideMixedBelt({
+    belt: {
+      items: [
+        { kind: "tool", server: "bad", tools: null },
+        {
+          kind: "tool",
+          server: "srv",
+          tools: [
+            { name: "first", fingerprint: FP_A },
+            { name: "second", fingerprint: FP_B },
+          ],
+        },
+      ],
+    },
+    operation: "load",
+    scope: "belt",
+    scopeId: "belt:demo",
+    setting: "one-time",
+    evidence: evidence({ itemId: "srv/first", approvedVersion: FP_A }),
+    skillFacts: [],
+    toolFacts: [
+      {
+        server: "srv",
+        name: "first",
+        fingerprint: FP_A,
+        isNewItem: false,
+        scan: "passed",
+      },
+      {
+        server: "srv",
+        name: "second",
+        fingerprint: FP_B,
+        isNewItem: false,
+        scan: "passed",
+      },
+    ],
+  });
+  assert.deepEqual(
+    result.map(({ itemId, outcome }) => [itemId, outcome]),
+    [
+      ["srv/first", "allowed"],
+      ["srv/second", "approval-required"],
+    ],
+  );
+});
+
+test("duplicate exact-version facts keep failed scans paused", () => {
+  const result = decideMixedBelt({
+    belt: {
+      items: [
+        {
+          kind: "skill",
+          name: "alpha",
+          repo: "github.com/acme/skills",
+          path: "alpha",
+          commit: COMMIT_A,
+        },
+        {
+          kind: "tool",
+          server: "srv",
+          tools: [{ name: "run", fingerprint: FP_A }],
+        },
+      ],
+    },
+    operation: "load",
+    scope: "belt",
+    scopeId: "belt:demo",
+    setting: "never-ask",
+    evidence: evidence({ setting: "never-ask" }),
+    skillFacts: [
+      {
+        repo: "github.com/acme/skills",
+        path: "alpha",
+        commit: COMMIT_A,
+        isNewItem: false,
+        scan: "passed",
+      },
+      {
+        repo: "github.com/acme/skills",
+        path: "alpha",
+        commit: COMMIT_A,
+        isNewItem: false,
+        scan: "failed",
+      },
+    ],
+    toolFacts: [
+      {
+        server: "srv",
+        name: "run",
+        fingerprint: FP_A,
+        isNewItem: false,
+        scan: "passed",
+      },
+      {
+        server: "srv",
+        name: "run",
+        fingerprint: FP_A,
+        isNewItem: false,
+        scan: "failed",
+      },
+    ],
+  });
+  assert.deepEqual(
+    result.map(({ outcome }) => outcome),
+    ["paused", "paused"],
+  );
+});
+
+test("search approvals do not require per-item skill or tool facts", () => {
+  const result = decideMixedBelt({
+    belt: {
+      items: [
+        {
+          kind: "skill",
+          name: "alpha",
+          repo: "github.com/acme/skills",
+          path: "alpha",
+          commit: COMMIT_A,
+        },
+        {
+          kind: "tool",
+          server: "srv",
+          tools: [{ name: "run", fingerprint: FP_A }],
+        },
+      ],
+    },
+    operation: "search",
+    scope: "belt",
+    scopeId: "belt:demo",
+    setting: "one-time",
+    evidence: evidence({ operations: ["search"] }),
+    skillFacts: [],
+    toolFacts: [],
+  });
+  assert.deepEqual(
+    result.map(({ outcome }) => outcome),
+    ["allowed", "allowed"],
+  );
+});

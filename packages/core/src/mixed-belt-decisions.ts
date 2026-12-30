@@ -149,7 +149,47 @@ export function decideMixedBelt(
       };
       const key = `${beltItem.repo}\0${beltItem.path}`;
       const matches = skillFactsByIdentity.get(key) ?? [];
+      if (input.operation === "search") {
+        const decision = decideApproval({
+          operation: "search",
+          scope: input.scope,
+          scopeId: input.scopeId,
+          setting: input.setting,
+          itemId,
+          currentVersion: beltItem.commit,
+          ...(input.evidence === undefined ? {} : { evidence: input.evidence }),
+        });
+        result.push(Object.freeze({ ...base, ...decision }));
+        continue;
+      }
+      const failedExactScan =
+        (input.operation === "download" || input.operation === "load") &&
+        matches.some(
+          (fact) => fact.commit === beltItem.commit && fact.scan === "failed",
+        );
       if (matches.length !== 1) {
+        if (failedExactScan) {
+          const failed = matches.find(
+            (fact) => fact.commit === beltItem.commit && fact.scan === "failed",
+          )!;
+          const decision = decideApproval({
+            operation: input.operation,
+            scope: input.scope,
+            scopeId: input.scopeId,
+            setting: input.setting,
+            itemId,
+            currentVersion: beltItem.commit,
+            isNewItem: failed.isNewItem ?? false,
+            scan: "failed",
+            ...(Object.hasOwn(failed, "evidence")
+              ? { evidence: failed.evidence }
+              : input.evidence === undefined
+                ? {}
+                : { evidence: input.evidence }),
+          });
+          result.push(Object.freeze({ ...base, ...decision }));
+          continue;
+        }
         result.push(
           unresolved(
             base,
@@ -173,11 +213,7 @@ export function decideMixedBelt(
       const scanFailed =
         (input.operation === "download" || input.operation === "load") &&
         fact.scan === "failed";
-      if (
-        input.operation !== "search" &&
-        typeof fact.isNewItem !== "boolean" &&
-        !scanFailed
-      ) {
+      if (typeof fact.isNewItem !== "boolean" && !scanFailed) {
         result.push(
           unresolved(
             base,
@@ -218,6 +254,11 @@ export function decideMixedBelt(
       continue;
     }
     if (beltItem.kind === "tool") {
+      if (!Array.isArray(beltItem.tools)) {
+        // decideNamedTools emits one unverified placeholder for this server.
+        toolIndex += 1;
+        continue;
+      }
       const tools = Array.isArray(beltItem.tools) ? beltItem.tools : [];
       for (const tool of tools) {
         const decision = toolDecisions[toolIndex++];
@@ -243,24 +284,35 @@ export function decideMixedBelt(
         const exact =
           factMatches.length === 1 &&
           factMatches[0].fingerprint === fingerprint;
-        const effective = !exact
-          ? unresolved(
-              {
-                kind: "tool" as const,
-                itemId: id,
-                name,
-                version: fingerprint,
-                repo: null,
-                path: null,
-                server,
-              },
-              factMatches.length === 0
-                ? "Tool fingerprint evidence is missing for this server and tool."
-                : factMatches.length > 1
-                  ? "More than one tool fact matches this server and tool."
-                  : "Tool fingerprint evidence does not match the exact belt fingerprint.",
-            )
-          : decision;
+        const failedExactScan =
+          (input.operation === "download" || input.operation === "load") &&
+          factMatches.some(
+            (fact) =>
+              fact.fingerprint === fingerprint && fact.scan === "failed",
+          );
+        const effective =
+          input.operation === "search"
+            ? decision
+            : failedExactScan && factMatches.length > 1
+              ? decision
+              : !exact
+                ? unresolved(
+                    {
+                      kind: "tool" as const,
+                      itemId: id,
+                      name,
+                      version: fingerprint,
+                      repo: null,
+                      path: null,
+                      server,
+                    },
+                    factMatches.length === 0
+                      ? "Tool fingerprint evidence is missing for this server and tool."
+                      : factMatches.length > 1
+                        ? "More than one tool fact matches this server and tool."
+                        : "Tool fingerprint evidence does not match the exact belt fingerprint.",
+                  )
+                : decision;
         result.push(
           Object.freeze({
             kind: "tool",
