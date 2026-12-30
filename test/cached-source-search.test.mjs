@@ -1,0 +1,205 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { createCachedSourceSearch } from "../packages/core/src/cached-source-search.ts";
+import { searchAllSources } from "../packages/core/src/parallel-search.ts";
+import { createSearchCache } from "../packages/core/src/search-cache.ts";
+
+function memoryFile() {
+  let text;
+  return {
+    read: async () => text,
+    replace: async (next) => {
+      text = next;
+    },
+  };
+}
+
+function listing(source, name) {
+  return {
+    source,
+    name,
+    listingUrl: `https://example.test/${name}`,
+    scores: [],
+  };
+}
+
+test("caches by source and full input, expires, and keeps live pagination", async () => {
+  let now = 100;
+  const cache = createSearchCache({ file: memoryFile(), now: () => now });
+  const calls = { alpha: [], beta: [] };
+  const connectors = ["alpha", "beta"].map((source) => ({
+    source,
+    async search(input) {
+      calls[source].push(input);
+      return {
+        ok: true,
+        results: [listing(source, `${input.owner}-${input.page}`)],
+        more: input.page === 2,
+        dropped: 0,
+      };
+    },
+  }));
+  const policy = { saveToDisk: false, keepMs: 50 };
+  const sources = connectors.map((connector) =>
+    createCachedSourceSearch(connector, cache, policy),
+  );
+  const input = { text: "query", owner: "alice", limit: 5, page: 2 };
+  const first = await searchAllSources(sources, input, { timeLimitMs: 1000 });
+  const repeated = await searchAllSources(sources, input, {
+    timeLimitMs: 1000,
+  });
+  assert.deepEqual(calls.alpha, [input]);
+  assert.deepEqual(calls.beta, [input]);
+  assert.equal(first.found[0].more, true);
+  assert.equal(repeated.found[0].more, true);
+
+  await searchAllSources(
+    sources,
+    { ...input, owner: "bob" },
+    { timeLimitMs: 1000 },
+  );
+  await searchAllSources(sources, { ...input, page: 3 }, { timeLimitMs: 1000 });
+  assert.equal(calls.alpha.length, 3);
+  now = 150;
+  await searchAllSources(sources, input, { timeLimitMs: 1000 });
+  assert.equal(calls.alpha.length, 4);
+  assert.equal(calls.beta.length, 4);
+});
+
+test("passes cancellation to connector queries and reports one exhausted source", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
+  let alphaCalls = 0;
+  let betaCalls = 0;
+  let receivedSignal;
+  const alpha = {
+    source: "alpha",
+    async search(input, signal) {
+      alphaCalls++;
+      receivedSignal = signal;
+      if (input.text === "pending") return new Promise(() => {});
+      return {
+        ok: true,
+        results: [listing("alpha", "ok")],
+        more: false,
+        dropped: 0,
+      };
+    },
+  };
+  const beta = {
+    source: "beta",
+    async search() {
+      betaCalls++;
+      return {
+        ok: true,
+        results: [listing("beta", "ok")],
+        more: true,
+        dropped: 0,
+      };
+    },
+  };
+  const sources = [
+    createCachedSourceSearch(alpha, cache, {
+      saveToDisk: false,
+      keepMs: 10,
+      dailyLimit: 1,
+    }),
+    createCachedSourceSearch(beta, cache, {
+      saveToDisk: false,
+      keepMs: 10,
+    }),
+  ];
+  const result = await searchAllSources(
+    sources,
+    { text: "first" },
+    {
+      timeLimitMs: 1000,
+    },
+  );
+  assert.deepEqual(
+    result.found.map(({ source, more }) => [source, more]),
+    [
+      ["alpha", false],
+      ["beta", true],
+    ],
+  );
+  const exhausted = await searchAllSources(
+    sources,
+    { text: "second" },
+    { timeLimitMs: 1000 },
+  );
+  assert.deepEqual(
+    exhausted.found.map(({ source }) => source),
+    ["beta"],
+  );
+  assert.deepEqual(
+    exhausted.skipped.map(({ source, reason }) => [source, reason]),
+    [["alpha", "limit-reached"]],
+  );
+  assert.equal(alphaCalls, 1);
+  assert.equal(betaCalls, 2);
+
+  const controller = new AbortController();
+  let observedSignal;
+  const waiting = createCachedSourceSearch(
+    {
+      source: "cancel",
+      search(_input, signal) {
+        observedSignal = signal;
+        return new Promise(() => {});
+      },
+    },
+    cache,
+    { saveToDisk: false, keepMs: 10 },
+  );
+  const pending = searchAllSources(
+    [waiting],
+    { text: "pending" },
+    {
+      timeLimitMs: 1000,
+      signal: controller.signal,
+    },
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort(new Error("cancel"));
+  await assert.rejects(pending, /cancel/);
+  assert.equal(observedSignal.aborted, true);
+});
+
+test("a failed connector query is retried and can recover", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 42 });
+  let calls = 0;
+  const source = createCachedSourceSearch(
+    {
+      source: "recovering",
+      async search() {
+        calls++;
+        if (calls === 1) throw new Error("temporary failure");
+        return {
+          ok: true,
+          results: [listing("recovering", "recovered")],
+          more: false,
+          dropped: 0,
+        };
+      },
+    },
+    cache,
+    { saveToDisk: false, keepMs: 100 },
+  );
+  const failed = await searchAllSources(
+    [source],
+    { text: "query" },
+    {
+      timeLimitMs: 1000,
+    },
+  );
+  assert.equal(failed.skipped[0].reason, "error");
+  const recovered = await searchAllSources(
+    [source],
+    { text: "query" },
+    {
+      timeLimitMs: 1000,
+    },
+  );
+  assert.equal(recovered.found[0].results[0].name, "recovered");
+  assert.equal(calls, 2);
+});
