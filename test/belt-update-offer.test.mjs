@@ -262,7 +262,13 @@ test("mismatched belt name cannot redirect an update to another entry", async (t
 });
 
 test("concurrent update answers allow only one replacement", async (t) => {
-  const { library } = await sandbox(t);
+  const { library, root } = await sandbox(t);
+  const otherLibrary = openBeltLibrary({
+    root,
+    read: (text, origin) =>
+      readBelt(text, origin === "imported" ? "portable" : "local"),
+    now: () => new Date(Date.UTC(2026, 0, 2, 3, 4, 6)),
+  });
   const belt = baseBelt();
   const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
   assert.equal(stored.status, "stored");
@@ -272,12 +278,12 @@ test("concurrent update answers allow only one replacement", async (t) => {
   assert.ok(offer);
 
   const results = await Promise.all(
-    Array.from({ length: 2 }, () =>
+    [library, otherLibrary].map((answerLibrary) =>
       answerBeltUpdate({
         offer,
         belt,
         answer: { choice: "update" },
-        library,
+        library: answerLibrary,
       }),
     ),
   );
