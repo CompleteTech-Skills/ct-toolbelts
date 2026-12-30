@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import {
   nodeEventFiles,
   openSessionEvents,
@@ -207,6 +207,21 @@ test("use of an unloaded item throws and failed append leaves state unchanged", 
   assert.equal((await events.record({ type: "use", item })).type, "use");
 });
 
+test("failed append does not expose another handle's replayed events", async () => {
+  const { api } = memoryFiles();
+  const first = await opener(api);
+  const second = await opener(api);
+  await first.record({ type: "round-end" });
+  const append = api.append;
+  api.append = async () => {
+    throw new Error("write failed");
+  };
+  await assert.rejects(second.record({ type: "round-end" }), /write failed/);
+  assert.deepEqual(second.list(), []);
+  api.append = append;
+  assert.equal((await second.record({ type: "round-end" })).round, 2);
+});
+
 test("parallel records append and appear in call order", async () => {
   const { api, files } = memoryFiles({
     append: () => new Promise((resolve) => setTimeout(resolve, 2)),
@@ -229,6 +244,18 @@ test("parallel records append and appear in call order", async () => {
 });
 
 test("node file adapter creates private directories and files; relative roots are refused", async () => {
+  if (process.platform === "win32") {
+    await assert.rejects(
+      openSessionEvents({
+        root: join(tmpdir(), "events"),
+        sessionId: "x",
+        files: nodeEventFiles(),
+        now: () => new Date(),
+      }),
+      /privacy cannot be verified/,
+    );
+    return;
+  }
   const root = await mkdtemp(join(tmpdir(), "session-events-"));
   try {
     await assert.rejects(
@@ -255,10 +282,8 @@ test("node file adapter creates private directories and files; relative roots ar
     const file = await stat(path);
     assert.equal(directory.isDirectory(), true);
     assert.equal(file.isFile(), true);
-    if (process.platform !== "win32") {
-      assert.equal(directory.mode & 0o777, 0o700);
-      assert.equal(file.mode & 0o777, 0o600);
-    }
+    assert.equal(directory.mode & 0o777, 0o700);
+    assert.equal(file.mode & 0o777, 0o600);
     assert.match(await readFile(path, "utf8"), /round-end/);
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -373,28 +398,41 @@ test("node adapter locks across instances and restricts an existing file before 
     const path = join(root, "events.jsonl");
     await writeFile(path, "old", { mode: 0o644 });
     await chmod(path, 0o644);
-    await a.withLock(path, async () => {
-      const modulePath = new URL(
-        "../packages/core/src/session-events.ts",
-        import.meta.url,
-      ).href;
-      const child = spawnSync(
-        process.execPath,
-        [
-          "--experimental-strip-types",
-          "--input-type=module",
-          "-e",
-          `
-        import { nodeEventFiles } from ${JSON.stringify(modulePath)};
-        try { await nodeEventFiles().withLock(process.argv[1], async () => {}); process.exit(2); }
-        catch (error) { if (error.code !== "EEXIST") process.exit(3); }
-      `,
-          path,
-        ],
-        { encoding: "utf8" },
-      );
-      assert.equal(child.status, 0, child.stderr);
+    const modulePath = new URL(
+      "../packages/core/src/session-events.ts",
+      import.meta.url,
+    ).href;
+    const child = spawn(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "-e",
+        `
+      import { nodeEventFiles } from ${JSON.stringify(modulePath)};
+      await nodeEventFiles().withLock(process.argv[1], async () => {
+        console.log("locked");
+        await new Promise((resolve) => setInterval(resolve, 10000));
+      });
+    `,
+        path,
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    await new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.stdout.once("data", resolve);
     });
+    let acquired = false;
+    const waiting = b.withLock(path, async () => {
+      acquired = true;
+    });
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    assert.equal(acquired, false);
+    child.kill("SIGKILL");
+    await new Promise((resolve) => child.once("exit", resolve));
+    await waiting;
+    assert.equal(acquired, true);
     await b.withLock(path, async () => {});
     await a.append(path, "new");
     if (process.platform !== "win32") assert.equal(modeAtWrite, 0o600);
@@ -404,6 +442,14 @@ test("node adapter locks across instances and restricts an existing file before 
   } finally {
     await rm(root, { recursive: true, force: true });
   }
+});
+
+test("Windows roots fail closed when private ACLs cannot be verified", async () => {
+  const files = nodeEventFiles(open, "win32");
+  await assert.rejects(
+    files.mkdir(join(tmpdir(), "events")),
+    /privacy cannot be verified/,
+  );
 });
 
 test("existing shared roots are rejected without changing their permissions", async () => {

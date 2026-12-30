@@ -1,5 +1,13 @@
 import { createHash } from "node:crypto";
-import { lstat, mkdir, open, readFile, rmdir } from "node:fs/promises";
+import {
+  lstat,
+  mkdir,
+  open,
+  readlink,
+  readFile,
+  symlink,
+  unlink,
+} from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
 export type ItemRef = { kind: "skill" | "tool" | "belt"; id: string };
@@ -124,7 +132,7 @@ export async function openSessionEvents(o: {
   let used = new Set<string>();
   let round = 1;
 
-  async function replay(): Promise<string | null> {
+  async function replay() {
     let fileText = await o.files.read(path);
     const restored: SessionEvent[] = [];
     if (fileText !== null && fileText.length > 0) {
@@ -174,13 +182,19 @@ export async function openSessionEvents(o: {
       if (event.type === "round-end") nextRound++;
     }
 
-    events = restored;
-    loaded = nextLoaded;
-    used = nextUsed;
-    round = nextRound;
-    return fileText;
+    return {
+      fileText,
+      events: restored,
+      loaded: nextLoaded,
+      used: nextUsed,
+      round: nextRound,
+    };
   }
-  await o.files.withLock(path, replay);
+  const initial = await o.files.withLock(path, replay);
+  events = initial.events;
+  loaded = initial.loaded;
+  used = initial.used;
+  round = initial.round;
 
   let queue: Promise<void> = Promise.resolve();
   return {
@@ -188,12 +202,15 @@ export async function openSessionEvents(o: {
       const event = copyNewEvent(input);
       const pending = queue.then(() =>
         o.files.withLock(path, async () => {
-          const fileText = await replay();
+          const state = await replay();
+          const fileText = state.fileText;
+          let nextLoaded = state.loaded;
+          let nextUsed = state.used;
           const key = "item" in event ? itemKey(event.item) : "";
           if (event.type === "use") {
-            if (!loaded.has(key))
+            if (!state.loaded.has(key))
               throw new Error("Cannot use an item that is not loaded");
-            if (used.has(key)) return null;
+            if (state.used.has(key)) return null;
           }
           const date = o.now();
           if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
@@ -206,16 +223,16 @@ export async function openSessionEvents(o: {
               item: event.item,
               cause: event.cause,
               time: timestamp,
-              round,
+              round: state.round,
             };
           else if (event.type === "round-end")
-            stored = { type: "round-end", time: timestamp, round };
+            stored = { type: "round-end", time: timestamp, round: state.round };
           else
             stored = {
               type: event.type,
               item: event.item,
               time: timestamp,
-              round,
+              round: state.round,
             };
           const needsSeparator =
             fileText !== null &&
@@ -224,11 +241,15 @@ export async function openSessionEvents(o: {
           Object.freeze(stored);
           const serialized = `${needsSeparator ? "\n" : ""}${JSON.stringify(stored)}\n`;
           await o.files.append(path, serialized);
-          events.push(stored);
-          if (event.type === "load") loaded.add(key);
-          if (event.type === "unload") loaded.delete(key);
-          if (event.type === "use") used.add(key);
-          if (event.type === "round-end") round++;
+          nextLoaded = new Set(state.loaded);
+          nextUsed = new Set(state.used);
+          if (event.type === "load") nextLoaded.add(key);
+          if (event.type === "unload") nextLoaded.delete(key);
+          if (event.type === "use") nextUsed.add(key);
+          events = [...state.events, stored];
+          loaded = nextLoaded;
+          used = nextUsed;
+          round = state.round + (event.type === "round-end" ? 1 : 0);
           return stored;
         }),
       );
@@ -246,14 +267,21 @@ export async function openSessionEvents(o: {
 
 const localLocks = new Map<string, Promise<void>>();
 
-export function nodeEventFiles(openFile: typeof open = open): EventFiles {
+export function nodeEventFiles(
+  openFile: typeof open = open,
+  platform = process.platform,
+): EventFiles {
   return {
     async mkdir(path) {
+      if (platform === "win32")
+        throw new Error(
+          "Session event root privacy cannot be verified on Windows",
+        );
       await mkdir(path, { recursive: true, mode: 0o700 });
       const directory = await lstat(path);
       if (!directory.isDirectory())
         throw new Error("Session event root must be a directory");
-      if (process.platform !== "win32" && (directory.mode & 0o077) !== 0)
+      if ((directory.mode & 0o077) !== 0)
         throw new Error("Session event root must be private");
     },
     async read(path) {
@@ -282,8 +310,8 @@ export function nodeEventFiles(openFile: typeof open = open): EventFiles {
         await handle.close();
       }
     },
-    // An existing lock fails closed. A lock left by a terminated process must
-    // be removed only after confirming that no writer is still using it.
+    // The symlink target atomically records the owning PID at acquisition.
+    // Contenders wait for live owners and remove locks after the owner exits.
     async withLock(path, action) {
       const previous = localLocks.get(path) ?? Promise.resolve();
       let release!: () => void;
@@ -294,11 +322,45 @@ export function nodeEventFiles(openFile: typeof open = open): EventFiles {
       await previous;
       try {
         const lock = `${path}.lock`;
-        await mkdir(lock, { mode: 0o700 });
+        for (;;) {
+          try {
+            await symlink(String(process.pid), lock);
+            break;
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+            let owner: string;
+            try {
+              owner = await readlink(lock);
+            } catch (readError) {
+              if ((readError as NodeJS.ErrnoException).code === "ENOENT")
+                continue;
+              throw readError;
+            }
+            const pid = Number(owner);
+            let alive = Number.isSafeInteger(pid) && pid > 0;
+            if (alive) {
+              try {
+                process.kill(pid, 0);
+              } catch (probeError) {
+                alive = (probeError as NodeJS.ErrnoException).code !== "ESRCH";
+              }
+            }
+            if (!alive) {
+              try {
+                await unlink(lock);
+              } catch (removeError) {
+                if ((removeError as NodeJS.ErrnoException).code !== "ENOENT")
+                  throw removeError;
+              }
+              continue;
+            }
+            await new Promise((resolve) => setTimeout(resolve, 10));
+          }
+        }
         try {
           return await action();
         } finally {
-          await rmdir(lock);
+          await unlink(lock);
         }
       } finally {
         if (localLocks.get(path) === current) localLocks.delete(path);
