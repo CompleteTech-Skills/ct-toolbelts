@@ -80,6 +80,25 @@ test("keeps capacity unknown separate from a reached level", () => {
   );
 });
 
+test("reports count-only reached levels when capacity is unknown", () => {
+  assert.deepEqual(
+    calculateRepeatedItemCapacities({ items: loadedTools(150, 0) }, 0),
+    [
+      { threshold: 25, status: "impossible", additionalItems: null },
+      { threshold: 50, status: "impossible", additionalItems: null },
+      { threshold: 75, status: "impossible", additionalItems: null },
+    ],
+  );
+  assert.deepEqual(
+    calculateRepeatedItemCapacities({ items: loadedTools(60, 0) }, 0),
+    [
+      { threshold: 25, status: "impossible", additionalItems: null },
+      { threshold: 50, status: "unknown", additionalItems: null },
+      { threshold: 75, status: "unknown", additionalItems: null },
+    ],
+  );
+});
+
 test("preserves retained text, resident accounting, and custom multipliers", () => {
   const input = {
     items: [

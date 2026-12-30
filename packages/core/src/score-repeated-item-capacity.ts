@@ -20,7 +20,7 @@ export function calculateRepeatedItemCapacities(
   if (baseline.display === "unknown") {
     return DEFAULT_WARNING_THRESHOLDS.map((threshold) => ({
       threshold,
-      status: "unknown",
+      status: baseline.itemCount / 2 >= threshold ? "impossible" : "unknown",
       additionalItems: null,
     }));
   }
