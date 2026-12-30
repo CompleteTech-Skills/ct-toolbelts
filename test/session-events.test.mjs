@@ -77,6 +77,35 @@ function opener(files, sessionId = "session-a") {
   });
 }
 
+async function removeTempRoot(root, remove = rm) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      await remove(root, { recursive: true, force: true });
+      return;
+    } catch (error) {
+      if (error.code !== "ENOTEMPTY" || attempt === 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+  }
+}
+
+test("temporary session roots retry transient ENOTEMPTY during cleanup", async () => {
+  const attempts = [];
+  await removeTempRoot("/synthetic/session-root", async (path, options) => {
+    attempts.push([path, options]);
+    if (attempts.length === 1) {
+      const error = new Error("directory changed during cleanup");
+      error.code = "ENOTEMPTY";
+      throw error;
+    }
+  });
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[0], [
+    "/synthetic/session-root",
+    { recursive: true, force: true },
+  ]);
+});
+
 test("rounds start at one and advance after round-end", async () => {
   const { api } = memoryFiles();
   const events = await opener(api);
@@ -285,7 +314,7 @@ test("node file adapter creates private directories and files; relative roots ar
     assert.equal(file.mode & 0o777, 0o600);
     assert.match(await readFile(path, "utf8"), /round-end/);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
 
@@ -448,7 +477,7 @@ test("node adapter locks across instances and restricts an existing file before 
       assert.equal((await stat(path)).mode & 0o777, 0o600);
     assert.equal(await readFile(path, "utf8"), "oldnew");
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
 
@@ -491,7 +520,7 @@ test("stale lock recovery keeps the lock path gated until recovery finishes", as
     assert.equal(secondEntered, true);
     assert.deepEqual(await readdir(root), []);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
 
@@ -523,7 +552,7 @@ for (const platform of new Set([process.platform, "win32"])) {
         "999999999:stale",
       );
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeTempRoot(root);
     }
   });
 }
@@ -545,7 +574,7 @@ test("Windows locks publish complete owner records without privileged symlinks",
     await files.withLock(path, checkOwner);
     assert.deepEqual(await readdir(root), []);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
 
@@ -570,7 +599,7 @@ test("a failed Windows owner write leaves no partial lock or temporary file", as
     );
     assert.deepEqual(await readdir(root), []);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
 
@@ -602,7 +631,7 @@ test("existing shared roots are rejected without changing their permissions", as
     assert.equal((await stat(root)).mode, mode);
     assert.equal(await readFile(join(root, "unrelated"), "utf8"), "data");
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
 
@@ -632,7 +661,7 @@ test("node adapters queue overlapping operations within one process", async () =
     await Promise.all([first, second]);
     assert.equal(ran, true);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
 
@@ -688,7 +717,7 @@ for (const platform of new Set([process.platform, "win32"])) {
       await nodeEventFiles(open, platform).withLock(path, async () => {});
       assert.deepEqual(await readdir(root), ["marker"]);
     } finally {
-      await rm(root, { recursive: true, force: true });
+      await removeTempRoot(root);
     }
   });
 }
@@ -712,6 +741,6 @@ test("lock release tolerates a missing lock and preserves a replacement", async 
         : await readlink(lock);
     assert.equal(owner, replacement);
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await removeTempRoot(root);
   }
 });
