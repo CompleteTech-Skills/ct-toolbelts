@@ -232,7 +232,12 @@ export async function handleUnload(
     return loadedItemsView(after, outcome, deps.newSession);
   }
 
-  const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
+  const stillLoaded = after.loaded.find((row) => row.id === target.id);
+  const outcomeText =
+    stillLoaded === undefined
+      ? `${target.name} unloaded.`
+      : `Unload request for ${target.name} succeeded. Current snapshot: ${stillLoaded.name} is still loaded.`;
+  const parts = [outcomeText, scoreWarningText(after.warning)];
   if (deps.newSession === undefined) {
     const stayingNames = sortBySize(after.staying).map((row) => row.name);
     if (stayingNames.length > 0) {
