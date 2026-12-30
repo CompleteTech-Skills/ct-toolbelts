@@ -189,17 +189,26 @@ test("tracks part names that match inherited object properties", () => {
       textMode: "additional",
       part: "toString",
     },
+    {
+      kind: "skill",
+      name: "prototype-parts",
+      event: "instructions-read",
+      text: "new snapshot",
+      textMode: "current",
+    },
+    {
+      kind: "skill",
+      name: "prototype-parts",
+      event: "instructions-read",
+      text: "abcd",
+      textMode: "additional",
+      part: "__proto__",
+    },
   ];
   const result = estimatePartReleaseAttribution(events)[0];
-  assert.deepEqual(
-    result.parts,
-    Object.fromEntries([
-      ["constructor", 2],
-      ["__proto__", 1],
-      ["toString", 2],
-    ]),
-  );
-  assert.equal(result.totalTokens, 6);
+  assert.deepEqual(result.parts, Object.fromEntries([["__proto__", 1]]));
+  assert.equal(result.totalTokens, 4);
+  assert.equal(result.unattributedTokens, 3);
   assert.equal(
     result.initialSummaryTokens +
       Object.values(result.parts).reduce((sum, tokens) => sum + tokens, 0) +
