@@ -162,8 +162,15 @@ function hasContextDelta(state: UsageContextState, usage: Usage): boolean {
     const sizeExpanded = item.tokens > prevContext.tokens;
     const sizeShrank = item.tokens < prevContext.tokens;
     const unloaded = (prevItem?.loaded ?? true) && !item.loaded;
+    const reloaded = prevItem !== undefined && !prevItem.loaded && item.loaded;
 
-    if (definitionDisplayed || sizeExpanded || sizeShrank || unloaded) {
+    if (
+      definitionDisplayed ||
+      sizeExpanded ||
+      sizeShrank ||
+      unloaded ||
+      reloaded
+    ) {
       delta = true;
     }
   }
@@ -218,7 +225,7 @@ export async function startAdapterUsageContext(
 /**
  * Applies a supplied item observation to usage context state. Only reads a
  * fresh context measurement from the adapter when an item loads, unloads,
- * expands, or changes size; ordinary chat rounds reuse the existing state.
+ * reloads, expands, or changes size; ordinary chat rounds reuse the existing state.
  */
 export async function observeAdapterUsageContext(
   options: ObserveAdapterUsageContextOptions,

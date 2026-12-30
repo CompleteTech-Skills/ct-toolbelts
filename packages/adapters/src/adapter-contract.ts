@@ -51,15 +51,16 @@ export async function readContext(
     return { totalWindow: null, freeSpace: null };
   }
   const report = await adapter.contextSize.use();
+  const snapshot = { ...report };
   for (const key of ["totalWindow", "freeSpace"] as const) {
-    const value = report[key];
+    const value = snapshot[key];
     if (value !== null && (!Number.isFinite(value) || value < 0)) {
       throw new RangeError(
         `${key} must be a finite non-negative number or null`,
       );
     }
   }
-  return report;
+  return snapshot;
 }
 
 export async function pinBelt(

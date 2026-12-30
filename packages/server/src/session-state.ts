@@ -135,28 +135,35 @@ export async function writeLockOwner(
   }
 }
 
-async function readLockOwner(lock: string): Promise<LockOwner | undefined> {
-  try {
-    const value: unknown = JSON.parse(
-      await readFile(join(lock, "owner.json"), "utf8"),
-    );
-    if (
-      !record(value) ||
-      !Number.isSafeInteger(value.pid) ||
-      (value.pid as number) <= 0 ||
-      typeof value.startedAt !== "string" ||
-      typeof value.heartbeatAt !== "number" ||
-      !Number.isFinite(value.heartbeatAt)
-    )
-      throw new Error(`invalid owner record in session lock ${lock}`);
-    return {
-      pid: value.pid as number,
-      startedAt: value.startedAt,
-      heartbeatAt: value.heartbeatAt,
-    };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
+export async function readLockOwner(
+  lock: string,
+  readOwner: (path: string) => Promise<string> = (path) =>
+    readFile(path, "utf8"),
+): Promise<LockOwner | undefined> {
+  const path = join(lock, "owner.json");
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const value: unknown = JSON.parse(await readOwner(path));
+      if (
+        !record(value) ||
+        !Number.isSafeInteger(value.pid) ||
+        (value.pid as number) <= 0 ||
+        typeof value.startedAt !== "string" ||
+        typeof value.heartbeatAt !== "number" ||
+        !Number.isFinite(value.heartbeatAt)
+      )
+        throw new Error(`invalid owner record in session lock ${lock}`);
+      return {
+        pid: value.pid as number,
+        startedAt: value.startedAt,
+        heartbeatAt: value.heartbeatAt,
+      };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return undefined;
+      if ((code !== "EPERM" && code !== "EACCES") || attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   }
 }
 

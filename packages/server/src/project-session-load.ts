@@ -46,17 +46,15 @@ function buildAfterContext(
 ): SessionScoreContext {
   const hasFreeContext =
     context.freeContext !== undefined && context.freeContext !== null;
-  if (!hasFreeContext || !context.residentTokens) {
-    return context;
-  }
+  if (!hasFreeContext || !context.residentTokens) return context;
 
-  const residentEntries = Object.entries(context.residentTokens).filter(
-    ([key]) => preExistingKeys.has(key),
+  const capacityOnly = new Set(
+    (context.capacityOnlyResidents ?? []).map((resident) => resident.key),
   );
-  return {
-    ...context,
-    residentTokens: Object.fromEntries(residentEntries),
-  };
+  const residentEntries = Object.entries(context.residentTokens).filter(
+    ([key]) => preExistingKeys.has(key) || capacityOnly.has(key),
+  );
+  return { ...context, residentTokens: Object.fromEntries(residentEntries) };
 }
 
 const charCount = (text: string): number => [...text].length;
@@ -135,11 +133,13 @@ function recordProjectedItem(
  * the session, the proposed items, or the context measurement.
  *
  * Overlapping items are merged by itemKey while keeping the largest shown text.
+ * Measured residents contribute to capacity on both sides, including residents
+ * whose session text was cleared after unload.
  * Context accounting mirrors server load recording on a private snapshot so
  * expanded definitions and skill parts are reflected without shrinking prior
  * entries or exposing unseen tool definitions in code mode.
- * Only items already present in the current session contribute residentTokens
- * to freeContext, keeping contextCapacity identical on both sides.
+ * Existing residents and cleared capacity-only residents remain represented
+ * in freeContext, keeping contextCapacity identical on both sides.
  */
 export function projectSessionLoad(
   state: SessionState,
@@ -157,9 +157,7 @@ export function projectSessionLoad(
       mergeLoadedItem(merged, item);
     }
   }
-  for (const key of Object.keys(state.inContext)) {
-    preExistingKeys.add(key);
-  }
+  for (const key of Object.keys(state.inContext)) preExistingKeys.add(key);
   for (const item of proposed) {
     mergeLoadedItem(merged, item);
   }
