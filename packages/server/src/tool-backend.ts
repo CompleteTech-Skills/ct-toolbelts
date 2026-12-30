@@ -35,6 +35,8 @@ export type ToolBackendDeps = {
     set(name: string, fingerprint: string): Promise<void>;
   };
   timeoutMs: number;
+  /** Maximum time a tool search waits for each user's server. */
+  searchTimeoutMs?: number;
   /** Whether the user selected any scanners for tool definitions. */
   scannersEnabled: boolean;
 };
@@ -297,13 +299,24 @@ export function createToolBackend(deps: ToolBackendDeps): {
       await Promise.all(
         [...deps.servers.keys()].map(async (server) => {
           let tools: ToolDefinition[];
+          let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            tools = await connect(server).listTools();
+            tools = await Promise.race([
+              connect(server).listTools(),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                  () => reject(new Error("search timed out")),
+                  deps.searchTimeoutMs ?? 3_000,
+                );
+              }),
+            ]);
           } catch (error) {
             missed.push(
               `${server}: ${plainLine(error instanceof Error ? error.message : "not available", 120)}`,
             );
             return;
+          } finally {
+            if (timer) clearTimeout(timer);
           }
           for (const tool of tools) {
             if (
@@ -401,7 +414,10 @@ export function withTools(
     async search(args) {
       if (args.type === "skill" || args.type === "belt")
         return skills.search(args);
-      const own = await tools.search(String(args.query));
+      const [own, skillsResult] = await Promise.all([
+        tools.search(String(args.query)),
+        args.type === "tool" ? Promise.resolve(undefined) : skills.search(args),
+      ]);
       const notes = own.missed.length
         ? [`Servers not searched: ${own.missed.join("; ")}`]
         : [];
@@ -412,7 +428,7 @@ export function withTools(
             : ["No tool found. Tools come from the servers the user added."]),
           ...notes,
         ].join("\n");
-      return [...own.lines, ...notes, await skills.search(args)].join("\n");
+      return [...own.lines, ...notes, skillsResult].join("\n");
     },
     load: (name) => (tools.owns(name) ? tools.load(name) : skills.load(name)),
     runTool: tools.runTool,
