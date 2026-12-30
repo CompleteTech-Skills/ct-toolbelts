@@ -1,0 +1,148 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { addBeltProblemItemContext } from "../packages/core/src/belt-problem-item-context.ts";
+
+const validFingerprint = `sha256:${"a".repeat(64)}`;
+
+function renderTool(name, fingerprint = validFingerprint) {
+  return `      - name: ${JSON.stringify(name)}\n        fingerprint: ${JSON.stringify(fingerprint)}`;
+}
+
+function renderServer(server, tools, itemExtra = "") {
+  return [
+    "  - kind: tool",
+    `    server: ${server}`,
+    `    package: "npm:@example-org/tools@1.2.3"`,
+    ...(itemExtra ? [itemExtra] : []),
+    "    tools:",
+    ...tools,
+  ].join("\n");
+}
+
+function belt(items) {
+  return [
+    "format_version: 1",
+    "name: context-test",
+    'version: "1.0.0"',
+    "items:",
+    ...items,
+    "",
+  ].join("\n");
+}
+
+function contextual(text, field) {
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  return addBeltProblemItemContext(text, result.problems).find(
+    (problem) => problem.field === field,
+  );
+}
+
+test("labels repeated nested tool names with their distinct server and item names", () => {
+  const text = belt([
+    renderServer('"first-server"', [renderTool("shared", "sha256:bad")]),
+    renderServer('"second-server"', [renderTool("shared", "sha256:bad")]),
+  ]);
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const enriched = addBeltProblemItemContext(text, result.problems);
+  assert.deepEqual(
+    enriched
+      .filter((problem) => problem.field.endsWith(".fingerprint"))
+      .map(({ field, displayLabel }) => [field, displayLabel]),
+    [
+      ["items[0].tools[0].fingerprint", "first-server / shared"],
+      ["items[1].tools[0].fingerprint", "second-server / shared"],
+    ],
+  );
+  assert.deepEqual(
+    enriched.map(({ line, field, fix }) => [line, field, fix]),
+    result.problems.map(({ line, field, fix }) => [line, field, fix]),
+  );
+});
+
+test("finds names elsewhere in the enclosing item and decodes quoted labels", () => {
+  const text = belt([
+    [
+      "  - kind: tool",
+      "    tools:",
+      renderTool("worker-tool", "sha256:bad"),
+      '    server: "later-server"',
+      '    package: "npm:@example-org/tools@1.2.3"',
+    ].join("\n"),
+  ]);
+  assert.equal(
+    contextual(text, "items[0].tools[0].fingerprint").displayLabel,
+    "later-server / worker-tool",
+  );
+});
+
+test("falls back to the original fields for root errors and ambiguous item names", () => {
+  const text = belt([
+    renderServer('"same-server"', [renderTool("one", "sha256:bad")]),
+    renderServer('"same-server"', [renderTool("two", "sha256:bad")]),
+  ]).replace("format_version: 1", "format_version: 2");
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const enriched = addBeltProblemItemContext(text, result.problems);
+  assert.equal(
+    enriched.find((problem) => problem.field === "format_version").displayLabel,
+    undefined,
+  );
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    undefined,
+  );
+});
+
+test("leaves problems unlabelled after the document is corrected", () => {
+  const text = belt([
+    renderServer('"fixed-server"', [renderTool("fixed-tool")]),
+  ]);
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, true);
+  assert.deepEqual(addBeltProblemItemContext(text, []), []);
+});
+
+test("supports JSON and omits labels when an enclosing name is absent", () => {
+  const text = JSON.stringify(
+    {
+      format_version: 1,
+      name: "context-test",
+      version: "1.0.0",
+      items: [
+        {
+          kind: "tool",
+          server: "json-server",
+          package: "npm:@example-org/tools@1.2.3",
+          tools: [{ name: "json-tool", fingerprint: "sha256:bad" }],
+        },
+        {
+          kind: "tool",
+          package: "npm:@example-org/tools@1.2.3",
+          tools: [{ name: "unnamed-server-tool", fingerprint: "sha256:bad" }],
+        },
+      ],
+    },
+    null,
+    2,
+  );
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const enriched = addBeltProblemItemContext(text, result.problems);
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    "json-server / json-tool",
+  );
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[1].tools[0].fingerprint",
+    ).displayLabel,
+    undefined,
+  );
+});
