@@ -392,7 +392,10 @@ function analyzeSkillUnverified(
   if (typeof single.fact.isNewItem !== "boolean") {
     missingFields.push("isNewItem");
   }
-  if (versioned && single.fact.scan === undefined) {
+  if (
+    versioned &&
+    (single.fact.scan === undefined || single.fact.scan === "missing")
+  ) {
     missingFields.push("scan");
   }
   if (missingFields.length > 0) {
@@ -468,6 +471,20 @@ function analyzeToolUnverified(
   }
 
   if (input.operation === "search") {
+    if (matches.length > 1) {
+      const compared = compareToolFactGroup(matches);
+      return buildEntry(decision, {
+        cause: compared.cause,
+        factSource: "toolFacts",
+        factPositions: matches.map((entry) => entry.position),
+        competingFactCount: matches.length,
+        disagreeingFields: compared.disagreeingFields,
+        missingFields: [],
+        hasIdenticalRepeats: compared.hasIdenticalRepeats,
+        hasContradiction: compared.hasContradiction,
+        identicalRepeatGroups: compared.identicalRepeatGroups,
+      });
+    }
     return buildEntry(decision, {
       cause: "unknown",
       factSource: null,
@@ -529,7 +546,10 @@ function analyzeToolUnverified(
   if (typeof single.fact.isNewItem !== "boolean") {
     missingFields.push("isNewItem");
   }
-  if (versioned && single.fact.scan === undefined) {
+  if (
+    versioned &&
+    (single.fact.scan === undefined || single.fact.scan === "missing")
+  ) {
     missingFields.push("scan");
   }
   if (missingFields.length > 0) {

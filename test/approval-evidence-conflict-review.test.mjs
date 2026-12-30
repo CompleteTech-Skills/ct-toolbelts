@@ -760,6 +760,95 @@ test("honest unknown cause is reported when no fact conflict or missing fact can
   assert.equal(dupReview.unresolved[1].cause, "unknown");
 });
 
+test("search reports matching duplicate tool facts", () => {
+  const belt = defaultBelt();
+  const base = {
+    belt,
+    operation: "search",
+    scope: "belt",
+    scopeId: SCOPE_ID,
+    setting: "one-time",
+    skillFacts: [],
+  };
+
+  for (const [facts, cause, fields] of [
+    [
+      [
+        { server: "alpha", name: "lookup", fingerprint: FP_A, isNewItem: true },
+        {
+          server: "alpha",
+          name: "lookup",
+          fingerprint: FP_A,
+          isNewItem: false,
+        },
+      ],
+      "conflicting-facts",
+      ["isNewItem"],
+    ],
+    [
+      [
+        { server: "alpha", name: "lookup", fingerprint: FP_A, isNewItem: true },
+        { server: "alpha", name: "lookup", fingerprint: FP_A, isNewItem: true },
+      ],
+      "identical-duplicate-facts",
+      [],
+    ],
+  ]) {
+    const input = freeze({ ...base, toolFacts: facts });
+    const review = reviewApprovalEvidenceConflicts(input);
+    assert.deepStrictEqual(review.decisions, decideMixedBelt(input));
+    const entry = review.unresolved.find(
+      (item) => item.itemId === "alpha/lookup",
+    );
+    assert.ok(entry);
+    assert.equal(entry.cause, cause);
+    assert.deepStrictEqual(entry.factPositions, [0, 1]);
+    assert.equal(entry.competingFactCount, 2);
+    assert.deepStrictEqual(entry.disagreeingFields, fields);
+  }
+});
+
+test("load reports explicit missing scans for skills and tools", () => {
+  const belt = defaultBelt();
+  const input = freeze({
+    belt,
+    operation: "load",
+    scope: "belt",
+    scopeId: SCOPE_ID,
+    setting: "one-time",
+    skillFacts: [
+      {
+        repo: REPO,
+        path: PATH_A,
+        commit: COMMIT_A,
+        isNewItem: false,
+        scan: "missing",
+      },
+    ],
+    toolFacts: [
+      {
+        server: "alpha",
+        name: "lookup",
+        fingerprint: FP_A,
+        isNewItem: false,
+        scan: "missing",
+      },
+    ],
+  });
+
+  const review = reviewApprovalEvidenceConflicts(input);
+  assert.deepStrictEqual(review.decisions, decideMixedBelt(input));
+  const skill = review.unresolved.find(
+    (item) => item.itemId === `${REPO}/${PATH_A}`,
+  );
+  const tool = review.unresolved.find((item) => item.itemId === "alpha/lookup");
+  assert.equal(skill.cause, "missing-evidence");
+  assert.deepStrictEqual(skill.missingFields, ["scan"]);
+  assert.equal(tool.cause, "missing-evidence");
+  assert.deepStrictEqual(tool.missingFields, ["scan"]);
+  assert.equal(review.counts.missingEvidence, 4);
+});
+
 test("failed exact scan remains paused and never appears as unverified or granted", () => {
   const belt = makeBelt([
     {
