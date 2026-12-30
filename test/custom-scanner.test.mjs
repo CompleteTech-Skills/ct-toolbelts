@@ -314,6 +314,28 @@ test("fails runScanners for invalid SARIF result kinds", async (t) => {
   }
 });
 
+test("accepts each SARIF 2.1.0 result kind", () => {
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  for (const kind of [
+    "notApplicable",
+    "pass",
+    "fail",
+    "review",
+    "open",
+    "informational",
+  ]) {
+    const document = JSON.parse(sarif());
+    document.runs[0].results[0].kind = kind;
+    assert.doesNotThrow(
+      () => scanner.parse({ stdout: JSON.stringify(document) }),
+      kind,
+    );
+  }
+});
+
 test("runs a custom scanner through runScanners with a fake process runner", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "custom-scanner-"));
   t.after(() => rm(root, { recursive: true, force: true }));
