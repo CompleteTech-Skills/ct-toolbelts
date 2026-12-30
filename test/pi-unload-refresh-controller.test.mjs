@@ -164,3 +164,34 @@ test("failed post-unload read exposes refresh recovery without unloading twice",
   );
   assert.match(controller.render(100).join("\n"), /Unload \(not available\)/);
 });
+
+test("external snapshot refresh exits recovery-only mode and allows unload", async () => {
+  const backend = makeBackend({
+    loaded: [
+      row("skill:first", "skill", "first", 300),
+      row("skill:next", "skill", "next", 200),
+    ],
+    staying: [],
+    warning: warning("44"),
+  });
+  let failAfterUnload = true;
+  const deps = {
+    async read() {
+      if (failAfterUnload && backend.counts().unloads > 0) {
+        failAfterUnload = false;
+        throw new Error("synthetic refresh failure");
+      }
+      return await backend.deps.read();
+    },
+    unload: backend.deps.unload,
+  };
+  const controller = createPiUnloadRefreshController(
+    await backend.deps.read(),
+    deps,
+  );
+  await unloadFocusedFirstRow(controller);
+  controller.refresh(await backend.deps.read());
+  await unloadFocusedFirstRow(controller, true);
+  assert.equal(backend.counts().unloads, 2);
+  assert.deepEqual(controller.snapshot().loaded, []);
+});

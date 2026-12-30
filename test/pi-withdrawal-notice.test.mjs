@@ -136,6 +136,16 @@ test("missing check date is explicit", () => {
   assert.match(lines(screen, 100), /No saved check is available/);
 });
 
+test("unknown notice status remains visible in ordinary belt review", () => {
+  const unknown = check(null);
+  assert.equal(unknown.status, "unknown");
+  const screen = createPiWithdrawalNoticeScreen(input(unknown), () => {});
+  const rendered = lines(screen, 100);
+  assert.equal(screen.stage(), "belt-review");
+  assert.match(rendered, /has no confirmed notice status/i);
+  assert.match(rendered, /No saved notice check is available/);
+});
+
 test("long reasons remain fully readable across terminal wraps", () => {
   const reason = `Confirmed issue. ${"z".repeat(400)}`;
   const longCheck = check(list([notice({ reason })]));

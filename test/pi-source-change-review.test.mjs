@@ -75,6 +75,28 @@ test("details show the destination, mark changed address stale, and return to th
   assert.match(screen.render(160).join("\n"), /Changed address: Same/);
 });
 
+test("Back restores inspected source focus for select and leave-pending actions", () => {
+  for (const [actionIndex, expected] of [
+    [1, "select"],
+    [2, "leave-pending"],
+  ]) {
+    actionFocus = false;
+    const initial = update(base, 2, [
+      source("active", "Same", "https://changed.example"),
+      source("other", "Other", "https://other.example"),
+    ]);
+    const intents = [];
+    const screen = createPiSourceChangeReview(initial, (intent) =>
+      intents.push(intent),
+    );
+    runAction(screen, 0);
+    screen.handleInput("\x1b");
+    runAction(screen, actionIndex);
+    assert.equal(intents[0]?.type, expected);
+    assert.equal(intents[0]?.sourceId, "active");
+  }
+});
+
 test("damaged revision preserves last usable list; leave pending and cancel are review intents", () => {
   actionFocus = false;
   const initial = update(base, 2, [

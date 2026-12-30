@@ -200,6 +200,7 @@ export function createPiSourceChangeReview(
   let notices = noticeText(initialNotices);
   let selectedId: string | null = null;
   let openRow: ReviewRow | null = null;
+  let inspectedRowId: string | null = null;
   let stale = false;
   const screen = createScreen(listView(current, notices, selectedId), onEvent);
 
@@ -222,6 +223,8 @@ export function createPiSourceChangeReview(
         openRow = null;
         stale = false;
         refreshView();
+        if (inspectedRowId !== null) screen.focusRow(inspectedRowId);
+        inspectedRowId = null;
       }
       return;
     }
@@ -233,6 +236,7 @@ export function createPiSourceChangeReview(
     if (row === undefined) return;
     const reviewRow = { entry: cloneEntry(row), kind: entryKind(current, row) };
     if (event.actionId === PI_SOURCE_INSPECT_ACTION) {
+      inspectedRowId = row.id;
       openRow = reviewRow;
       stale = false;
       refreshView();
@@ -262,6 +266,8 @@ export function createPiSourceChangeReview(
         openRow = null;
         stale = false;
         refreshView();
+        if (inspectedRowId !== null) screen.focusRow(inspectedRowId);
+        inspectedRowId = null;
         return;
       }
       screen.handleInput(data);

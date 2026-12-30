@@ -30,6 +30,10 @@ function safe(value: string): string {
 function beltReviewView(input: WithdrawalReviewInput): ScreenView {
   const { belt } = input;
   const notices = [
+    input.noticeCheck.text,
+    input.noticeCheck.lastChecked === null
+      ? "No saved notice check is available."
+      : `Last checked: ${safe(input.noticeCheck.lastChecked)}${input.noticeCheck.stale ? " (saved result is stale)" : ""}`,
     ...(belt.description ? [safe(belt.description)] : []),
     "Reviewing this notice does not approve loading. The belt's ordinary load checks still apply.",
     `${belt.warning.symbol} ${safe(belt.warning.label)}: ${safe(belt.warning.score)}`,

@@ -95,7 +95,10 @@ export function createPiUnloadRefreshController(
   return {
     render: (width) => screen.render(width),
     snapshot: () => screen.snapshot(),
-    refresh: (snapshot, notice) => screen.refresh(snapshot, notice),
+    refresh: (snapshot, notice) => {
+      recoveryOnly = false;
+      screen.refresh(snapshot, notice);
+    },
     async handleInput(data) {
       screen.handleInput(data);
       await operation;

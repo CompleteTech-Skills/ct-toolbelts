@@ -143,3 +143,59 @@ test("keyboard Add sends the focused candidate identity to the completion interf
     ["example/one:skills/one"],
   );
 });
+
+test("Finish waits for a pending Add before returning the final additions", async () => {
+  const c = await completion();
+  let resolveLoad;
+  const finished = [];
+  const builder = createPiPartialBeltBuilder({
+    completion: c,
+    resolveDraftItem: (result, need) => ({
+      ...item(result.name, result.origin.repo, result.origin.path),
+      need,
+    }),
+    load: () => () =>
+      new Promise((resolve) => {
+        resolveLoad = resolve;
+      }),
+    onFinish: (result) => finished.push(result),
+  });
+  const candidate = builder.view().candidates[0];
+  const adding = builder.add(candidate.id);
+  builder.finish();
+  assert.deepEqual(finished, []);
+  resolveLoad({ status: "loaded" });
+  await adding;
+  assert.equal(finished.length, 1);
+  assert.deepEqual(
+    finished[0].added.map(({ ref }) => ref.id),
+    [`${candidate.origin.repo}:${candidate.origin.path}`],
+  );
+});
+
+test("keyboard Add reports a rejected load and leaves the need uncovered", async () => {
+  const c = await completion();
+  const builder = createPiPartialBeltBuilder({
+    completion: c,
+    resolveDraftItem: (result, need) => ({
+      ...item(result.name, result.origin.repo, result.origin.path),
+      need,
+    }),
+    load: () => async () => {
+      throw new Error("synthetic load failure");
+    },
+    onFinish: () => {},
+  });
+  builder.screen.handleInput("\t");
+  builder.screen.handleInput("\x1b[B");
+  builder.screen.handleInput("\t");
+  builder.screen.handleInput("\x1b[B");
+  builder.screen.handleInput("\x1b[B");
+  builder.screen.handleInput("\r");
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(c.missing(), ["one", "two"]);
+  assert.match(
+    builder.view().notices.join(" "),
+    /same-name could not be added: synthetic load failure/,
+  );
+});

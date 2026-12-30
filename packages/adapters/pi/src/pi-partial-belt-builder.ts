@@ -71,6 +71,8 @@ export function createPiPartialBeltBuilder(
   );
   let notice = "";
   let ended = false;
+  let finishing = false;
+  const pendingAdds = new Set<Promise<void>>();
 
   function viewState() {
     const candidates = options.completion.candidates().results;
@@ -117,29 +119,30 @@ export function createPiPartialBeltBuilder(
         {
           id: PREVIOUS_NEED,
           label: "Previous need",
-          enabled: allNeeds.length > 1,
+          enabled: !finishing && allNeeds.length > 1,
           confirm: false,
         },
         {
           id: NEXT_NEED,
           label: "Next need",
-          enabled: allNeeds.length > 1,
+          enabled: !finishing && allNeeds.length > 1,
           confirm: false,
         },
         {
           id: ADD_SELECTED,
           label: "Add selected",
-          enabled: state.need !== null && state.candidates.length > 0,
+          enabled:
+            !finishing && state.need !== null && state.candidates.length > 0,
           confirm: false,
         },
         {
           id: REMOVE_ADDED,
           label: "Remove added",
-          enabled: state.added.length > 0,
+          enabled: !finishing && state.added.length > 0,
           confirm: false,
         },
-        { id: FINISH, label: "Finish", enabled: true, confirm: false },
-        { id: CANCEL, label: "Cancel", enabled: true, confirm: false },
+        { id: FINISH, label: "Finish", enabled: !finishing, confirm: false },
+        { id: CANCEL, label: "Cancel", enabled: !finishing, confirm: false },
       ],
     };
   }
@@ -150,7 +153,8 @@ export function createPiPartialBeltBuilder(
   }
 
   function requireActive(): void {
-    if (ended) throw new Error("Partial belt builder is already finished");
+    if (ended || finishing)
+      throw new Error("Partial belt builder is already finishing");
   }
 
   function switchNeed(delta: -1 | 1): void {
@@ -162,7 +166,7 @@ export function createPiPartialBeltBuilder(
     refresh();
   }
 
-  async function add(resultId: string): Promise<void> {
+  async function performAdd(resultId: string): Promise<void> {
     requireActive();
     const need = allNeeds[needIndex];
     if (need === undefined) return;
@@ -186,6 +190,25 @@ export function createPiPartialBeltBuilder(
     refresh();
   }
 
+  function add(resultId: string): Promise<void> {
+    requireActive();
+    const pending = performAdd(resultId);
+    pendingAdds.add(pending);
+    void pending
+      .finally(() => {
+        pendingAdds.delete(pending);
+        if (finishing && pendingAdds.size === 0) completeFinish();
+      })
+      .catch(() => {});
+    return pending;
+  }
+
+  function completeFinish(): void {
+    if (ended) return;
+    ended = true;
+    options.onFinish({ status: "finished", added: options.completion.added() });
+  }
+
   function remove(ref: ItemRef): boolean {
     requireActive();
     const removed = options.completion.remove(ref);
@@ -198,8 +221,12 @@ export function createPiPartialBeltBuilder(
 
   function finish(): void {
     requireActive();
-    ended = true;
-    options.onFinish({ status: "finished", added: options.completion.added() });
+    if (pendingAdds.size > 0) {
+      finishing = true;
+      refresh();
+      return;
+    }
+    completeFinish();
   }
 
   function cancel(): void {
@@ -220,7 +247,14 @@ export function createPiPartialBeltBuilder(
       event.actionId === ADD_SELECTED &&
       event.rowId?.startsWith(CANDIDATE_PREFIX)
     ) {
-      void add(event.rowId.slice(CANDIDATE_PREFIX.length));
+      const candidateId = event.rowId.slice(CANDIDATE_PREFIX.length);
+      const candidate = options.completion
+        .candidates()
+        .results.find((entry) => entry.id === candidateId);
+      void add(candidateId).catch((error: unknown) => {
+        notice = `${candidate?.name ?? candidateId} could not be added: ${error instanceof Error ? error.message : String(error)}`;
+        refresh();
+      });
     } else if (
       event.actionId === REMOVE_ADDED &&
       event.rowId?.startsWith(ADDED_PREFIX)
