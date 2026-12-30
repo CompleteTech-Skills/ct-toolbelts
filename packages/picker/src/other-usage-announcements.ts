@@ -30,21 +30,22 @@ function filteredSummary(
 export function announceOtherItemsChange(
   previous: OtherItemsReport | undefined,
   current: OtherItemsReport,
-  snapshot: LoadedSnapshot,
+  previousSnapshot: LoadedSnapshot,
+  currentSnapshot: LoadedSnapshot,
 ): string | null {
   if (previous === undefined) return null;
 
   if (previous.supported !== current.supported) {
     if (current.supported) {
-      const summary = filteredSummary(current, snapshot);
+      const summary = filteredSummary(current, currentSnapshot);
       return `Other items are now reported: ${summaryText(summary as OtherItemsSummary)}.`;
     }
     return "Other item reporting is no longer supported.";
   }
   if (!current.supported || !previous.supported) return null;
 
-  const before = filteredSummary(previous, snapshot);
-  const after = filteredSummary(current, snapshot);
+  const before = filteredSummary(previous, previousSnapshot);
+  const after = filteredSummary(current, currentSnapshot);
   if (
     before === null ||
     after === null ||
@@ -78,9 +79,15 @@ export function appendOtherItemsAnnouncement(
   view: PickerView,
   previous: OtherItemsReport | undefined,
   current: OtherItemsReport,
-  snapshot: LoadedSnapshot,
+  previousSnapshot: LoadedSnapshot,
+  currentSnapshot: LoadedSnapshot,
 ): PickerView {
-  const change = announceOtherItemsChange(previous, current, snapshot);
+  const change = announceOtherItemsChange(
+    previous,
+    current,
+    previousSnapshot,
+    currentSnapshot,
+  );
   if (change === null) return view;
   return {
     ...view,
