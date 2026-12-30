@@ -487,6 +487,23 @@ export function applyUsageContext(
   return buildState(nextContext, nextItems, usage.basis);
 }
 
+export function updateUsageContextSetting(
+  state: UsageContextState,
+  userSetting: number,
+): UsageContextState {
+  const context = changeContext(
+    state.context,
+    { type: "load", items: [] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: null },
+      userSetting,
+    },
+    state.context.items,
+  );
+  return buildState(context, state.items, state.usageBasis);
+}
+
 export function getScoreInput(state: UsageContextState): ScoreInputReport {
   return {
     input: state.scoreInput,

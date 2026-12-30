@@ -13,6 +13,7 @@ import {
   applyUsageContext,
   getScoreInput,
   startUsageContext,
+  updateUsageContextSetting,
   usageItemId,
   type ScoreInputReport,
   type UsageContextState,
@@ -232,7 +233,13 @@ export async function observeAdapterUsageContext(
   const usage = resolveUsage(options.observation);
 
   if (!hasContextDelta(options.state, usage)) {
-    const nextState = applyUsageContext(options.state, usage);
+    const appliedState = applyUsageContext(options.state, usage);
+    const nextState =
+      appliedState.contextBasis === "user-setting" &&
+      userSetting !== null &&
+      userSetting !== appliedState.context.available.tokens
+        ? updateUsageContextSetting(appliedState, userSetting)
+        : appliedState;
     return buildObservation(nextState, phase, null, false);
   }
 

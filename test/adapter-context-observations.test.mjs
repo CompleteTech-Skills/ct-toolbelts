@@ -125,6 +125,29 @@ test("unsupported adapter uses supplied userSetting and labels capacity as estim
   });
 });
 
+test("ordinary round applies a changed user setting without reading context", async () => {
+  const adapter = unsupportedAdapter();
+  const started = await startAdapterUsageContext({
+    adapter,
+    userSetting: 128_000,
+  });
+
+  const updated = await observeAdapterUsageContext({
+    state: started.state,
+    adapter,
+    phase: "mid-session",
+    userSetting: 200_000,
+    observation: { events: [] },
+  });
+
+  assert.equal(updated.measured, false);
+  assert.equal(updated.report, null);
+  assert.equal(updated.state.context.available.tokens, 200_000);
+  assert.equal(updated.score.input.totalContext, 200_000);
+  assert.equal(updated.estimates.capacityBasis, "user-setting");
+  assert.equal(updated.estimates.capacityEstimate, true);
+});
+
 test("mid-session expansion uses fresh freeSpace plus measured residents", async () => {
   const { adapter, getCalls } = fakeAdapter([
     { totalWindow: 100_000, freeSpace: null },
