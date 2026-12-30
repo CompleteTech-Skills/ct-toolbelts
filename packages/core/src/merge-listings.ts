@@ -206,7 +206,9 @@ export function mergeListings<L extends MergeableListing>(
         : undefined;
     },
   );
-  joinBuckets(refBuckets);
+  for (const bucket of refBuckets.values()) {
+    joinBuckets(groupBy(bucket, (index) => key(listings[index]!.name)));
+  }
   for (const [refKey, bucket] of refBuckets) {
     const [repo, ref] = JSON.parse(refKey) as [string, string];
     let longest = -1;

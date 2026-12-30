@@ -264,6 +264,26 @@ test("does not resolve a root branch ref to a differently named skill", () => {
   );
 });
 
+test("resolves mixed-name root refs independently within a ref bucket", () => {
+  const repo = "github.com/a/skills";
+  const input = [
+    listing("root", { repo, path: ".", name: "shared" }),
+    listing("matching-ref", { repo, refAndPath: "release/x", name: "shared" }),
+    listing("other-ref", { repo, refAndPath: "release/x", name: "other" }),
+  ];
+  const result = mergeListings(input);
+  assert.equal(result.length, 2);
+  assert.deepEqual(result, mergeListings([...input].reverse()));
+  assert.deepEqual(
+    result.find((group) => group.foundOn.includes("root")).foundOn,
+    ["matching-ref", "root"],
+  );
+  assert.deepEqual(
+    result.find((group) => group.foundOn.includes("other-ref")).foundOn,
+    ["other-ref"],
+  );
+});
+
 test("takes origin paths only from listings identifying the repo", () => {
   for (const knownPath of ["skills/skill", undefined]) {
     const hidden = listing("hidden", {
