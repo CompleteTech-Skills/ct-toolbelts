@@ -168,3 +168,31 @@ test("recomputes explanations after a late explicit folder and ignores input ord
     explainMergedSkillOrigins(completed),
   );
 });
+
+test("scopes content match evidence to each merged listing group", () => {
+  const explanations = explainMergedSkillOrigins([
+    listing("alpha", {
+      repo: sharedRepo,
+      path: folder,
+      contentHash: "h1",
+    }),
+    listing("beta", {
+      repo: sharedRepo,
+      path: "other/thing",
+      contentHash: "h2",
+      name: "other-skill",
+    }),
+    listing("beta", { contentHash: "h1" }),
+    listing("beta", { contentHash: "h3", name: "unmatched-skill" }),
+  ]);
+  const matched = bySource(explanations, "alpha");
+  const unmatched = explanations.find(
+    (item) => item.name === "unmatched-skill",
+  );
+
+  assert.deepEqual(matched.foundOn, ["alpha", "beta"]);
+  assert.deepEqual(matched.evidence.chosenOriginSites, ["alpha"]);
+  assert.deepEqual(matched.evidence.contentMatchSites, ["beta"]);
+  assert.ok(unmatched);
+  assert.deepEqual(unmatched.evidence.contentMatchSites, []);
+});

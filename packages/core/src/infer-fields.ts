@@ -342,8 +342,12 @@ function inferTasks(description: string | undefined): Task[] | undefined {
 const opaqueTokenPattern = /^(?=.*\d)[0-9a-f]{8,}$/iu;
 const versionTokenPattern = /^v\d+$/iu;
 const leadingArticles = new Set(["a", "an", "the"]);
-const taskNegationPattern =
-  /\b(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall|do|does|did)n['’]t|shan['’]t|won['’]t|cannot|can['’]t|never)\s+([\p{L}]+)\s+([^.,;!?\n]+)/giu;
+const taskNegation =
+  "(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\\s+not|(?:should|must|would|could|shall|do|does|did)n['’]t|shan['’]t|won['’]t|cannot|can['’]t|never)";
+const taskNegationPattern = new RegExp(
+  `\\b${taskNegation}\\s+([\\p{L}]+)\\s+([^.,;!?\\n]*?)(?=\\s+\\b${taskNegation}\\s+[\\p{L}]+\\s+|[.,;!?\\n]|$)`,
+  "giu",
+);
 
 function stripLeadingArticles(tokens: readonly string[]): string[] {
   let start = 0;
@@ -362,9 +366,10 @@ function isTaskNegatedInDescription(
     const word = (match[1] ?? "").toLowerCase();
     const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
     if (verb !== task.verb) continue;
-    const objectWords = stripLeadingArticles(words(match[2] ?? ""));
+    const objectText = (match[2] ?? "").split(/\bwhen\b/iu, 1)[0]?.trim();
+    const objectWords = stripLeadingArticles(words(objectText ?? ""));
     if (
-      objectWords.length >= targetWords.length &&
+      objectWords.length === targetWords.length &&
       targetWords.every((token, index) => objectWords[index] === token)
     ) {
       return true;

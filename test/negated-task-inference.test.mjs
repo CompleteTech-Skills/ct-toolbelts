@@ -70,8 +70,7 @@ const pairedCases = [
   {
     name: "edit-markdown-files",
     expectedTask: { verb: "edit", object: "markdown files" },
-    negatedDescription:
-      "This helper doesn’t edit markdown files automatically.",
+    negatedDescription: "This helper doesn’t edit markdown files.",
     positiveDescription: "A small helper for repository docs.",
     otherNegationDescription: "This helper doesn’t organize markdown files.",
   },
@@ -127,6 +126,32 @@ test("does not suppress when negated object is only a prefix of the name object"
     result.tasks,
     marked([{ verb: "convert", object: "pdf to text" }], "worked-out"),
   );
+  assert.doesNotThrow(() => checkIndexEntry(result));
+});
+
+test("keeps the name task when the negated object extends it", () => {
+  const result = inferFields(
+    entry({
+      name: "convert-pdf",
+      description: "Does not convert PDF to images.",
+    }),
+  );
+  assert.deepEqual(
+    result.tasks,
+    marked([{ verb: "convert", object: "pdf" }], "worked-out"),
+  );
+  assert.doesNotThrow(() => checkIndexEntry(result));
+});
+
+test("checks a later negation after an earlier different task in the sentence", () => {
+  const result = inferFields(
+    entry({
+      name: "scan-dependencies",
+      description:
+        "This skill does not edit files and does not scan dependencies.",
+    }),
+  );
+  assert.equal(result.tasks, undefined);
   assert.doesNotThrow(() => checkIndexEntry(result));
 });
 

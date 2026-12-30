@@ -45,31 +45,31 @@ export function explainMergedSkillOrigins<L extends MergeableListing>(
       .filter((listing) => listing.repo !== undefined && listing.contentHash)
       .map((listing) => listing.contentHash!),
   );
-  const sitesWithRepository = new Set(
-    listings
-      .filter((listing) => listing.repo !== undefined)
-      .map((listing) => listing.source),
-  );
-  const contentMatchSites = new Set(
-    listings
-      .filter(
-        (listing) =>
-          listing.repo === undefined &&
-          !sitesWithRepository.has(listing.source) &&
-          listing.contentHash !== undefined &&
-          listing.contentHash !== "" &&
-          hashesWithRepository.has(listing.contentHash),
-      )
-      .map((listing) => listing.source),
-  );
-  return mergeListings(listings).map((merged) =>
-    explainMerged(merged, contentMatchSites),
-  );
+  return mergeListings(listings).map((merged) => {
+    const sitesWithRepository = new Set(
+      merged.listings
+        .filter((listing) => listing.repo !== undefined)
+        .map((listing) => listing.source),
+    );
+    const contentMatchSites = new Set(
+      merged.listings
+        .filter(
+          (listing) =>
+            listing.repo === undefined &&
+            !sitesWithRepository.has(listing.source) &&
+            listing.contentHash !== undefined &&
+            listing.contentHash !== "" &&
+            hashesWithRepository.has(listing.contentHash),
+        )
+        .map((listing) => listing.source),
+    );
+    return explainMerged(merged, contentMatchSites);
+  });
 }
 
 function explainMerged<L extends MergeableListing>(
   merged: MergedListing<L>,
-  allContentMatchSites: ReadonlySet<string>,
+  contentMatchSites: ReadonlySet<string>,
 ): MergedSkillOriginExplanation {
   const origin = resolveMergedSkillOrigin(merged);
   const foundOn = [...merged.foundOn];
@@ -102,7 +102,7 @@ function explainMerged<L extends MergeableListing>(
         evidence.sites.push(listing.source);
       refMatches.set(key, evidence);
     }
-    if (listing.repo === undefined && allContentMatchSites.has(listing.source))
+    if (listing.repo === undefined && contentMatchSites.has(listing.source))
       contentSites.add(listing.source);
   }
 
