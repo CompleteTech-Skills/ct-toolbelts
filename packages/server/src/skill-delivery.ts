@@ -116,6 +116,7 @@ export async function describeSkill(
 
 export function createSkillReader(isLoaded: (name: string) => boolean): {
   add(skill: DeliveredSkill): void;
+  get(name: string): DeliveredSkill | undefined;
   remove(name: string): void;
   read(name: string, file?: string): Promise<string>;
 } {
@@ -123,6 +124,9 @@ export function createSkillReader(isLoaded: (name: string) => boolean): {
   return {
     add(skill) {
       skills.set(skill.name, skill);
+    },
+    get(name) {
+      return skills.get(name);
     },
     remove(name) {
       skills.delete(name);

@@ -51,12 +51,17 @@ export async function prepareSkill(
     ): Promise<ApprovalDecision>;
     download(item: SkillItem): Promise<CachedSkillFolder>;
     scan(folder: CachedSkillFolder): Promise<ScanReport>;
-    reader: { add(s: DeliveredSkill): void; remove(name: string): void };
+    reader: {
+      add(s: DeliveredSkill): void;
+      get(name: string): DeliveredSkill | undefined;
+      remove(name: string): void;
+    };
     isLoaded(name: string): boolean;
   },
 ): Promise<Prepared> {
   let wasLoaded = false;
   let added = false;
+  let previous: DeliveredSkill | undefined;
   try {
     wasLoaded = deps.isLoaded(item.name);
     const downloadDecision = await deps.decide("download", item, "missing");
@@ -124,6 +129,7 @@ export async function prepareSkill(
     const delivered = await describeSkill(item.name, folder);
     if (loadDecision.outcome === "soft-warning")
       delivered.shown = `Warning: updated since approval. ${delivered.shown}`;
+    previous = deps.reader.get(item.name);
     deps.reader.add(delivered);
     added = !wasLoaded;
     const ready: LoadedItem[] = [
@@ -131,9 +137,11 @@ export async function prepareSkill(
     ];
     return prepared(ready, [], () => {
       if (added) deps.reader.remove(item.name);
+      else if (previous) deps.reader.add(previous);
     });
   } catch (error) {
     if (added) deps.reader.remove(item.name);
+    else if (previous) deps.reader.add(previous);
     return prepared(
       [],
       [{ label: item.name, status: "failed", reason: errorReason(error) }],
@@ -155,23 +163,22 @@ export async function prepareTools(
     }>;
     unload(key: string): void;
     isLoaded(key: string): boolean;
+    listLoaded(): string[];
   },
 ): Promise<Prepared> {
-  const wasLoaded = new Map<string, boolean>();
+  const loadedBefore = new Set(deps.listLoaded());
   const added = new Set<string>();
-  try {
-    for (const tool of item.tools) {
-      const key = `${item.server}/${tool.name}`;
-      wasLoaded.set(key, deps.isLoaded(key));
+  const collectNewLoads = () => {
+    for (const key of deps.listLoaded()) {
+      if (!loadedBefore.has(key)) added.add(key);
     }
+  };
+  try {
     const result = await deps.load(item.server, item.tools);
+    collectNewLoads();
     const requested = new Set(
       item.tools.map((tool) => `${item.server}/${tool.name}`),
     );
-    for (const tool of result.items) {
-      if (requested.has(tool.name) && !wasLoaded.get(tool.name))
-        added.add(tool.name);
-    }
     const requestedNames = new Set(item.tools.map((tool) => tool.name));
     const unexpectedStatus = [...result.missing, ...result.held].find(
       (name) => !requestedNames.has(name),
@@ -211,6 +218,7 @@ export async function prepareTools(
       for (const key of added) deps.unload(key);
     });
   } catch (error) {
+    collectNewLoads();
     return prepared(
       [],
       [{ label: item.server, status: "failed", reason: errorReason(error) }],

@@ -46,6 +46,7 @@ function skillDeps(overrides = {}) {
   const calls = [];
   const added = [];
   const removed = [];
+  const entries = new Map();
   return {
     calls,
     added,
@@ -66,9 +67,14 @@ function skillDeps(overrides = {}) {
       reader: {
         add(value) {
           calls.push(["add"]);
+          entries.set(value.name, value);
           added.push(value);
         },
+        get(name) {
+          return entries.get(name);
+        },
         remove(name) {
+          entries.delete(name);
           removed.push(name);
         },
       },
@@ -106,7 +112,7 @@ test("download is never called when the first approval is not allowed", async ()
       throw new Error("unexpected");
     },
     scan: async () => report,
-    reader: { add() {}, remove() {} },
+    reader: { add() {}, get() {}, remove() {} },
     isLoaded: () => false,
   });
   assert.equal(downloads, 0);
@@ -122,7 +128,7 @@ test("thrown preparation errors return one failed entry", async () => {
       throw new Error("offline download failed");
     },
     scan: async () => report,
-    reader: { add() {}, remove() {} },
+    reader: { add() {}, get() {}, remove() {} },
     isLoaded: () => false,
   });
   assert.deepEqual(prepared.failed, [
@@ -194,6 +200,22 @@ test("load soft-warning prefixes the shown description and release preserves ear
   assert.deepEqual(state.removed, []);
 });
 
+test("releasing a same-named skill restores the previous reader entry", async (t) => {
+  const cached = await folderFixture(t);
+  const original = {
+    kind: "skill",
+    name: "sample",
+    shown: "original",
+    folder: cached,
+  };
+  const state = skillDeps({ folder: cached, loaded: ["sample"] });
+  state.deps.reader.add(original);
+  const prepared = await prepareSkill(skill, state.deps);
+  assert.notEqual(state.deps.reader.get("sample"), original);
+  await prepared.release();
+  assert.equal(state.deps.reader.get("sample"), original);
+});
+
 test("tool preparation reports missing and held tools and maps loaded names", async () => {
   const item = {
     kind: "tool",
@@ -205,16 +227,22 @@ test("tool preparation reports missing and held tools and maps loaded names", as
     ],
   };
   const unloaded = [];
+  const loaded = new Set();
   const prepared = await prepareTools(item, {
     async load() {
+      loaded.add("demo/one");
       return {
         items: [{ kind: "tool", name: "demo/one", shown: "first" }],
         missing: ["two"],
         held: ["three"],
       };
     },
-    unload: (key) => unloaded.push(key),
-    isLoaded: () => false,
+    unload: (key) => {
+      unloaded.push(key);
+      loaded.delete(key);
+    },
+    isLoaded: (key) => loaded.has(key),
+    listLoaded: () => [...loaded],
   });
   assert.deepEqual(prepared.ready, [
     { kind: "tool", server: "demo", name: "one", shown: "first" },
@@ -237,6 +265,7 @@ test("unexpected tool names fail and earlier loaded tools survive release", asyn
     tools: [{ name: "one", fingerprint: "a" }],
   };
   const unloaded = [];
+  const loaded = new Set(["demo/other"]);
   const prepared = await prepareTools(item, {
     async load() {
       return {
@@ -246,10 +275,68 @@ test("unexpected tool names fail and earlier loaded tools survive release", asyn
       };
     },
     unload: (key) => unloaded.push(key),
-    isLoaded: (key) => key === "demo/other",
+    isLoaded: (key) => loaded.has(key),
+    listLoaded: () => [...loaded],
   });
   assert.equal(prepared.failed.length, 1);
   assert.match(prepared.failed[0].reason, /not requested/i);
   await prepared.release();
   assert.deepEqual(unloaded, []);
+});
+
+test("unexpected newly loaded tools are cleaned up while prior loads survive", async () => {
+  const item = {
+    kind: "tool",
+    server: "demo",
+    tools: [{ name: "one", fingerprint: "a" }],
+  };
+  const loaded = new Set(["demo/other"]);
+  const unloaded = [];
+  const prepared = await prepareTools(item, {
+    async load() {
+      loaded.add("demo/one");
+      loaded.add("demo/new-other");
+      return {
+        items: [{ kind: "tool", name: "demo/new-other", shown: "other" }],
+        missing: [],
+        held: [],
+      };
+    },
+    unload(key) {
+      unloaded.push(key);
+      loaded.delete(key);
+    },
+    isLoaded: (key) => loaded.has(key),
+    listLoaded: () => [...loaded],
+  });
+  assert.match(prepared.failed[0].reason, /not requested/i);
+  await prepared.release();
+  assert.deepEqual(new Set(unloaded), new Set(["demo/one", "demo/new-other"]));
+  assert.deepEqual([...loaded], ["demo/other"]);
+});
+
+test("tools newly loaded before a loader error are cleaned up", async () => {
+  const item = {
+    kind: "tool",
+    server: "demo",
+    tools: [{ name: "one", fingerprint: "a" }],
+  };
+  const loaded = new Set();
+  const unloaded = [];
+  const prepared = await prepareTools(item, {
+    async load() {
+      loaded.add("demo/one");
+      loaded.add("demo/other");
+      throw new Error("loader failed after installing tools");
+    },
+    unload(key) {
+      unloaded.push(key);
+      loaded.delete(key);
+    },
+    isLoaded: (key) => loaded.has(key),
+    listLoaded: () => [...loaded],
+  });
+  await prepared.release();
+  assert.deepEqual(new Set(unloaded), new Set(["demo/one", "demo/other"]));
+  assert.deepEqual([...loaded], []);
 });
