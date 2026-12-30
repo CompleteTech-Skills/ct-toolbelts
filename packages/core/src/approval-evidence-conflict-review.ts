@@ -394,7 +394,8 @@ function analyzeSkillUnverified(
   }
   if (
     versioned &&
-    (single.fact.scan === undefined || single.fact.scan === "missing")
+    (single.fact.scan === undefined ||
+      (input.operation === "load" && single.fact.scan === "missing"))
   ) {
     missingFields.push("scan");
   }
@@ -548,7 +549,8 @@ function analyzeToolUnverified(
   }
   if (
     versioned &&
-    (single.fact.scan === undefined || single.fact.scan === "missing")
+    (single.fact.scan === undefined ||
+      (input.operation === "load" && single.fact.scan === "missing"))
   ) {
     missingFields.push("scan");
   }

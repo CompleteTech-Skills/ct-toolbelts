@@ -849,6 +849,57 @@ test("load reports explicit missing scans for skills and tools", () => {
   assert.equal(review.counts.missingEvidence, 4);
 });
 
+test("download does not report an expected missing scan as missing evidence", () => {
+  const belt = defaultBelt();
+  const input = freeze({
+    belt,
+    operation: "download",
+    scope: "belt",
+    scopeId: SCOPE_ID,
+    setting: "one-time",
+    skillFacts: [
+      {
+        repo: REPO,
+        path: PATH_A,
+        commit: COMMIT_A,
+        isNewItem: false,
+        scan: "missing",
+        evidence: makeEvidence({
+          setting: "one-time",
+          operation: "download",
+          itemId: `${REPO}/${PATH_A}`,
+        }),
+      },
+    ],
+    toolFacts: [
+      {
+        server: "alpha",
+        name: "lookup",
+        fingerprint: FP_A,
+        isNewItem: false,
+        scan: "missing",
+        evidence: makeEvidence({
+          setting: "one-time",
+          operation: "download",
+          itemId: "alpha/lookup",
+        }),
+      },
+    ],
+  });
+
+  const review = reviewApprovalEvidenceConflicts(input);
+  assert.deepStrictEqual(review.decisions, decideMixedBelt(input));
+  const reviewedAlphaItems = review.unresolved.filter((entry) =>
+    [`${REPO}/${PATH_A}`, "alpha/lookup"].includes(entry.itemId),
+  );
+  assert.equal(reviewedAlphaItems.length, 2);
+  for (const entry of reviewedAlphaItems) {
+    assert.equal(entry.outcome, "unverified");
+    assert.equal(entry.cause, "unknown");
+    assert.equal(entry.missingFields.includes("scan"), false);
+  }
+});
+
 test("failed exact scan remains paused and never appears as unverified or granted", () => {
   const belt = makeBelt([
     {
