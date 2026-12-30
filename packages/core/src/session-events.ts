@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { appendFile, chmod, mkdir, readFile } from "node:fs/promises";
+import { chmod, mkdir, open, readFile, rmdir } from "node:fs/promises";
 import { isAbsolute, join, resolve } from "node:path";
 
 export type ItemRef = { kind: "skill" | "tool" | "belt"; id: string };
@@ -14,6 +14,8 @@ export type EventFiles = {
   mkdir(path: string): Promise<void>;
   read(path: string): Promise<string | null>;
   append(path: string, text: string): Promise<void>;
+  truncate(path: string, byteLength: number): Promise<void>;
+  withLock<T>(path: string, action: () => Promise<T>): Promise<T>;
 };
 
 const kinds = ["skill", "tool", "belt"] as const;
@@ -91,13 +93,13 @@ function readStored(value: unknown): SessionEvent {
     invalid();
   if (!Number.isSafeInteger(round) || (round as number) < 1) invalid();
   const base = { time, round: round as number };
-  if (type === "round-end") return { type, ...base };
+  if (type === "round-end") return Object.freeze({ type, ...base });
   const item = copyItem(source.item);
   if (type === "load") {
     if (source.cause !== "user" && source.cause !== "automatic") invalid();
-    return { type, item, cause: source.cause, ...base };
+    return Object.freeze({ type, item, cause: source.cause, ...base });
   }
-  return { type: type as "use" | "unload", item, ...base };
+  return Object.freeze({ type: type as "use" | "unload", item, ...base });
 }
 
 export async function openSessionEvents(o: {
@@ -117,96 +119,119 @@ export async function openSessionEvents(o: {
     `${createHash("sha256").update(o.sessionId).digest("hex")}.jsonl`,
   );
   await o.files.mkdir(root);
-  let fileText = await o.files.read(path);
-  const events: SessionEvent[] = [];
-  if (fileText !== null && fileText.length > 0) {
-    const lines = fileText.split("\n");
-    const hasTornLastLine = !fileText.endsWith("\n");
-    const completeCount = hasTornLastLine ? lines.length - 1 : lines.length - 1;
-    for (let index = 0; index < completeCount; index++) {
-      if (!lines[index]) invalid();
-      let parsed: unknown;
-      try {
-        parsed = JSON.parse(lines[index]);
-      } catch {
-        invalid();
+  let events: SessionEvent[] = [];
+  let loaded = new Set<string>();
+  let used = new Set<string>();
+  let round = 1;
+
+  async function replay(): Promise<string | null> {
+    let fileText = await o.files.read(path);
+    const restored: SessionEvent[] = [];
+    if (fileText !== null && fileText.length > 0) {
+      const lines = fileText.split("\n");
+      const hasTornLastLine = !fileText.endsWith("\n");
+      const completeCount = hasTornLastLine
+        ? lines.length - 1
+        : lines.length - 1;
+      for (let index = 0; index < completeCount; index++) {
+        if (!lines[index]) invalid();
+        let parsed: unknown;
+        try {
+          parsed = JSON.parse(lines[index]);
+        } catch {
+          invalid();
+        }
+        restored.push(readStored(parsed));
       }
-      events.push(readStored(parsed));
-    }
-    if (hasTornLastLine) {
-      const last = lines.at(-1)!;
-      try {
-        events.push(readStored(JSON.parse(last)));
-      } catch (error) {
-        if (error instanceof SyntaxError) {
-          // A non-JSON final fragment is the only damage that can be ignored.
-        } else {
-          throw error;
+      if (hasTornLastLine) {
+        const last = lines.at(-1)!;
+        try {
+          restored.push(readStored(JSON.parse(last)));
+        } catch (error) {
+          if (error instanceof SyntaxError) {
+            // Remove only the incomplete final fragment before any later append.
+            const prefix = fileText.slice(0, fileText.lastIndexOf("\n") + 1);
+            await o.files.truncate(path, Buffer.byteLength(prefix, "utf8"));
+            fileText = prefix;
+          } else {
+            throw error;
+          }
         }
       }
     }
-  }
 
-  const loaded = new Set<string>();
-  const used = new Set<string>();
-  let round = 1;
-  for (const event of events) {
-    if (event.round !== round) invalid();
-    if (event.type === "load") loaded.add(itemKey(event.item));
-    if (event.type === "unload") loaded.delete(itemKey(event.item));
-    if (event.type === "use") {
-      if (!loaded.has(itemKey(event.item))) invalid();
-      used.add(itemKey(event.item));
+    const nextLoaded = new Set<string>();
+    const nextUsed = new Set<string>();
+    let nextRound = 1;
+    for (const event of restored) {
+      if (event.round !== nextRound) invalid();
+      if (event.type === "load") nextLoaded.add(itemKey(event.item));
+      if (event.type === "unload") nextLoaded.delete(itemKey(event.item));
+      if (event.type === "use") {
+        if (!nextLoaded.has(itemKey(event.item))) invalid();
+        nextUsed.add(itemKey(event.item));
+      }
+      if (event.type === "round-end") nextRound++;
     }
-    if (event.type === "round-end") round++;
+
+    events = restored;
+    loaded = nextLoaded;
+    used = nextUsed;
+    round = nextRound;
+    return fileText;
   }
+  await o.files.withLock(path, replay);
 
   let queue: Promise<void> = Promise.resolve();
   return {
     async record(input) {
-      const pending = queue.then(async () => {
-        const event = copyNewEvent(input);
-        const key = "item" in event ? itemKey(event.item) : "";
-        if (event.type === "use") {
-          if (!loaded.has(key))
-            throw new Error("Cannot use an item that is not loaded");
-          if (used.has(key)) return null;
-        }
-        const date = o.now();
-        if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
-          invalid();
-        const timestamp = date.toISOString();
-        let stored: SessionEvent;
-        if (event.type === "load")
-          stored = {
-            type: "load",
-            item: event.item,
-            cause: event.cause,
-            time: timestamp,
-            round,
-          };
-        else if (event.type === "round-end")
-          stored = { type: "round-end", time: timestamp, round };
-        else
-          stored = {
-            type: event.type,
-            item: event.item,
-            time: timestamp,
-            round,
-          };
-        const needsSeparator =
-          fileText !== null && fileText.length > 0 && !fileText.endsWith("\n");
-        Object.freeze(stored);
-        const serialized = `${needsSeparator ? "\n" : ""}${JSON.stringify(stored)}\n`;
-        await o.files.append(path, serialized);
-        fileText = `${fileText ?? ""}${serialized}`;
-        events.push(stored);
-        if (event.type === "load") loaded.add(key);
-        if (event.type === "unload") loaded.delete(key);
-        if (event.type === "use") used.add(key);
-        if (event.type === "round-end") round++;
-        return stored;
-      });
+      const event = copyNewEvent(input);
+      const pending = queue.then(() =>
+        o.files.withLock(path, async () => {
+          const fileText = await replay();
+          const key = "item" in event ? itemKey(event.item) : "";
+          if (event.type === "use") {
+            if (!loaded.has(key))
+              throw new Error("Cannot use an item that is not loaded");
+            if (used.has(key)) return null;
+          }
+          const date = o.now();
+          if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
+            invalid();
+          const timestamp = date.toISOString();
+          let stored: SessionEvent;
+          if (event.type === "load")
+            stored = {
+              type: "load",
+              item: event.item,
+              cause: event.cause,
+              time: timestamp,
+              round,
+            };
+          else if (event.type === "round-end")
+            stored = { type: "round-end", time: timestamp, round };
+          else
+            stored = {
+              type: event.type,
+              item: event.item,
+              time: timestamp,
+              round,
+            };
+          const needsSeparator =
+            fileText !== null &&
+            fileText.length > 0 &&
+            !fileText.endsWith("\n");
+          Object.freeze(stored);
+          const serialized = `${needsSeparator ? "\n" : ""}${JSON.stringify(stored)}\n`;
+          await o.files.append(path, serialized);
+          events.push(stored);
+          if (event.type === "load") loaded.add(key);
+          if (event.type === "unload") loaded.delete(key);
+          if (event.type === "use") used.add(key);
+          if (event.type === "round-end") round++;
+          return stored;
+        }),
+      );
       queue = pending.then(
         () => undefined,
         () => undefined,
@@ -219,7 +244,7 @@ export async function openSessionEvents(o: {
   };
 }
 
-export function nodeEventFiles(): EventFiles {
+export function nodeEventFiles(openFile: typeof open = open): EventFiles {
   return {
     async mkdir(path) {
       await mkdir(path, { recursive: true, mode: 0o700 });
@@ -234,8 +259,33 @@ export function nodeEventFiles(): EventFiles {
       }
     },
     async append(path, text) {
-      await appendFile(path, text, { encoding: "utf8", mode: 0o600 });
-      await chmod(path, 0o600);
+      const handle = await openFile(path, "a", 0o600);
+      try {
+        await handle.chmod(0o600);
+        await handle.appendFile(text, "utf8");
+      } finally {
+        await handle.close();
+      }
+    },
+    async truncate(path, byteLength) {
+      const handle = await openFile(path, "r+");
+      try {
+        await handle.chmod(0o600);
+        await handle.truncate(byteLength);
+      } finally {
+        await handle.close();
+      }
+    },
+    // An existing lock fails closed. A lock left by a terminated process must
+    // be removed only after confirming that no writer is still using it.
+    async withLock(path, action) {
+      const lock = `${path}.lock`;
+      await mkdir(lock, { mode: 0o700 });
+      try {
+        return await action();
+      } finally {
+        await rmdir(lock);
+      }
     },
   };
 }

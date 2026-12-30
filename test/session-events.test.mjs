@@ -1,9 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  open,
+  readFile,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
+import { spawnSync } from "node:child_process";
 import {
   nodeEventFiles,
   openSessionEvents,
@@ -17,12 +26,28 @@ const sessionPath = (id) =>
 
 function memoryFiles({ append } = {}) {
   const files = new Map();
+  const locks = new Set();
   return {
     files,
     api: {
       async mkdir() {},
       async read(path) {
         return files.get(path) ?? null;
+      },
+      async truncate(path, length) {
+        files.set(
+          path,
+          Buffer.from(files.get(path)).subarray(0, length).toString(),
+        );
+      },
+      async withLock(path, action) {
+        if (locks.has(path)) throw new Error("session locked");
+        locks.add(path);
+        try {
+          return await action();
+        } finally {
+          locks.delete(path);
+        }
       },
       async append(path, text) {
         if (append) await append(path, text);
@@ -146,6 +171,8 @@ test("opening ignores one incomplete final line and appends on a new line", asyn
   await events.record({ type: "round-end" });
   assert.match(files.get(file), /\n\{"type":"round-end"/);
   assert.equal(events.list()[1].round, 2);
+  assert.equal((await opener(api)).list()[1].round, 2);
+  assert.equal(files.get(file).includes('{"type":"load"'), false);
 });
 
 test("damage before the last line throws", async () => {
@@ -227,6 +254,149 @@ test("node file adapter creates private directories and files; relative roots ar
       assert.equal(file.mode & 0o777, 0o600);
     }
     assert.match(await readFile(path, "utf8"), /round-end/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("record snapshots inputs before queued work starts", async () => {
+  const { api } = memoryFiles();
+  const events = await opener(api);
+  const ref = { kind: "skill", id: "writer" };
+  const input = { type: "load", item: ref, cause: "user" };
+  const pending = events.record(input);
+  ref.id = "other";
+  input.cause = "automatic";
+  assert.equal((await pending).item.id, "writer");
+  assert.equal(events.list()[0].cause, "user");
+});
+
+test("restored events and nested items cannot change", async () => {
+  const { api } = memoryFiles();
+  const first = await opener(api);
+  await first.record({ type: "load", item, cause: "user" });
+  await first.record({ type: "round-end" });
+  const reopened = await opener(api);
+  assert.throws(() => {
+    reopened.list()[1].round = 100;
+  }, TypeError);
+  assert.throws(() => {
+    reopened.list()[0].item.id = "changed";
+  }, TypeError);
+  assert.equal(reopened.list()[1].round, 1);
+});
+
+test("separate handles replay persisted state and coordinate overlapping writes", async () => {
+  let release;
+  let block = false;
+  const { api } = memoryFiles({
+    append: async () => {
+      if (block)
+        await new Promise((resolve) => {
+          release = resolve;
+        });
+    },
+  });
+  const a = await opener(api);
+  const b = await opener(api);
+  await a.record({ type: "round-end" });
+  assert.equal((await b.record({ type: "round-end" })).round, 2);
+  block = true;
+  const pending = a.record({ type: "round-end" });
+  while (!release) await new Promise((resolve) => setImmediate(resolve));
+  await assert.rejects(b.record({ type: "round-end" }), /locked/);
+  release();
+  await pending;
+  assert.deepEqual(
+    (await opener(api)).list().map((event) => event.round),
+    [1, 2, 3],
+  );
+});
+
+test("failed writes reconcile both complete and partial bytes before retry", async () => {
+  for (const partial of [false, true]) {
+    const { api, files } = memoryFiles();
+    const original = api.append;
+    let fail = true;
+    api.append = async (path, text) => {
+      if (fail) {
+        fail = false;
+        files.set(
+          path,
+          (files.get(path) ?? "") + (partial ? text.slice(0, 12) : text),
+        );
+        throw new Error("write failed");
+      }
+      await original(path, text);
+    };
+    const events = await opener(api);
+    await assert.rejects(events.record({ type: "round-end" }), /write failed/);
+    assert.equal(events.list().length, 0);
+    assert.equal(
+      (await events.record({ type: "round-end" })).round,
+      partial ? 1 : 2,
+    );
+    assert.deepEqual(
+      (await opener(api)).list().map((e) => e.round),
+      partial ? [1] : [1, 2],
+    );
+  }
+});
+
+test("node adapter locks across instances and restricts an existing file before append", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-lock-"));
+  try {
+    let modeAtWrite;
+    const a = nodeEventFiles(async (...args) => {
+      const handle = await open(...args);
+      return new Proxy(handle, {
+        get(target, key) {
+          if (key === "appendFile")
+            return async (...writeArgs) => {
+              modeAtWrite = (await target.stat()).mode & 0o777;
+              return target.appendFile(...writeArgs);
+            };
+          const value = target[key];
+          return typeof value === "function" ? value.bind(target) : value;
+        },
+      });
+    });
+    const b = nodeEventFiles();
+    const path = join(root, "events.jsonl");
+    await writeFile(path, "old", { mode: 0o644 });
+    await chmod(path, 0o644);
+    await a.withLock(path, async () => {
+      await assert.rejects(
+        b.withLock(path, async () => {}),
+        { code: "EEXIST" },
+      );
+      const modulePath = new URL(
+        "../packages/core/src/session-events.ts",
+        import.meta.url,
+      ).href;
+      const child = spawnSync(
+        process.execPath,
+        [
+          "--experimental-strip-types",
+          "--input-type=module",
+          "-e",
+          `
+        import { nodeEventFiles } from ${JSON.stringify(modulePath)};
+        try { await nodeEventFiles().withLock(process.argv[1], async () => {}); process.exit(2); }
+        catch (error) { if (error.code !== "EEXIST") process.exit(3); }
+      `,
+          path,
+        ],
+        { encoding: "utf8" },
+      );
+      assert.equal(child.status, 0, child.stderr);
+    });
+    await b.withLock(path, async () => {});
+    await a.append(path, "new");
+    if (process.platform !== "win32") assert.equal(modeAtWrite, 0o600);
+    if (process.platform !== "win32")
+      assert.equal((await stat(path)).mode & 0o777, 0o600);
+    assert.equal(await readFile(path, "utf8"), "oldnew");
   } finally {
     await rm(root, { recursive: true, force: true });
   }
