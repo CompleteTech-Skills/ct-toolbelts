@@ -1,3 +1,5 @@
+import beltSchema from "./belt.schema.json" with { type: "json" };
+
 export type OfferServer = {
   readonly server: string;
   readonly package?: string;
@@ -53,8 +55,10 @@ type ParsedAddress =
   | { kind: "package"; package: string; version: string; command: string[] }
   | { kind: "url"; url: string; host: string };
 
-const exactVersion =
-  /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$/;
+// Use the belt's own origin patterns and limits so planning follows its format.
+const originFields = beltSchema.$defs.toolServer.properties;
+const packagePattern = new RegExp(originFields.package.pattern);
+const urlPattern = new RegExp(originFields.url.pattern);
 const safeKeyName = /^[A-Z][A-Z0-9_]{0,63}$/;
 
 function origin(server: {
@@ -74,7 +78,11 @@ function parseAddress(source: OfferServer): ParsedAddress | undefined {
     return undefined;
   if (source.package !== undefined) {
     const raw = source.package;
-    if (/[\u0000-\u0020\u007f]/u.test(raw)) return undefined;
+    if (
+      raw.length > originFields.package.maxLength ||
+      !packagePattern.test(raw)
+    )
+      return undefined;
     const colon = raw.indexOf(":");
     if (colon < 1) return undefined;
     const kind = raw.slice(0, colon);
@@ -84,15 +92,6 @@ function parseAddress(source: OfferServer): ParsedAddress | undefined {
     if (at <= 0 || at === spec.length - 1) return undefined;
     const packageName = spec.slice(0, at);
     const version = spec.slice(at + 1);
-    if (!exactVersion.test(version)) return undefined;
-    if (
-      kind === "npm" &&
-      !/^(?:@[a-z0-9._~-]+\/)?[a-z0-9._~-]+$/i.test(packageName)
-    ) {
-      return undefined;
-    }
-    if (kind === "oci" && !/^[a-z0-9._:/-]+$/i.test(packageName))
-      return undefined;
     return {
       kind: "package",
       package: packageName,
@@ -105,7 +104,8 @@ function parseAddress(source: OfferServer): ParsedAddress | undefined {
   }
   if (source.url !== undefined) {
     const raw = source.url;
-    if (/[\u0000-\u0020\u007f]/u.test(raw)) return undefined;
+    if (raw.length > originFields.url.maxLength || !urlPattern.test(raw))
+      return undefined;
     try {
       const parsed = new URL(raw);
       if (
@@ -146,12 +146,23 @@ export function planServerOffers(
       else plan.blocked.push({ server: server.server, reason: "no-address" });
       continue;
     }
+    const address = parseAddress(server);
+    if (address === undefined) {
+      plan.blocked.push({ server: server.server, reason: "bad-address" });
+      continue;
+    }
     const matching = named.some((entry) => {
       const knownOrigin = origin(entry);
-      return (
-        knownOrigin?.kind === suppliedOrigin.kind &&
-        knownOrigin.value === suppliedOrigin.value
-      );
+      if (knownOrigin?.kind !== suppliedOrigin.kind) return false;
+      if (knownOrigin.kind === "url" && address.kind === "url") {
+        const knownAddress = parseAddress({
+          server: entry.server,
+          url: knownOrigin.value,
+          tools: [],
+        });
+        return knownAddress?.kind === "url" && knownAddress.url === address.url;
+      }
+      return knownOrigin.value === suppliedOrigin.value;
     });
     if (matching) {
       plan.present.push(server.server);
@@ -159,11 +170,6 @@ export function planServerOffers(
     }
     if (named.length > 0) {
       plan.blocked.push({ server: server.server, reason: "name-in-use" });
-      continue;
-    }
-    const address = parseAddress(server);
-    if (address === undefined) {
-      plan.blocked.push({ server: server.server, reason: "bad-address" });
       continue;
     }
     const tools = server.tools.map((tool) => tool.name);

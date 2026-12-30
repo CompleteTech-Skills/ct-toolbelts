@@ -292,3 +292,109 @@ test("accepts frozen offers and does not mutate them", async () => {
   assert.deepEqual(result, [{ server: "a", status: "refused" }]);
   assert.deepEqual(input[0].tools, [{ name: "tool" }]);
 });
+
+test("package offers follow belt SemVer, name, length and OCI tag restrictions", () => {
+  const valid = [
+    "npm:@scope/tool@1.2.3-alpha.1+build.01",
+    "oci:registry.example:5000/team/my__image@1.2.3-rc.1",
+    `oci:image@1.2.3-${"a".repeat(122)}`,
+  ];
+  const invalid = [
+    "npm:tool@1.2.3-01",
+    "npm:tool@1.2.3-alpha.01",
+    "npm:Tool@1.2.3",
+    "npm:~tool@1.2.3",
+    "npm:tool@1.2.3\n",
+    "oci:registry.example/image@1.2.3+build",
+    "oci:registry.example/Image@1.2.3",
+    "oci:registry.example//image@1.2.3",
+    "oci:image_@1.2.3",
+    `oci:image@1.2.3-${"a".repeat(123)}`,
+    `npm:${"a".repeat(250)}@1.2.3`,
+  ];
+  for (const [values, expected] of [
+    [valid, "offers"],
+    [invalid, "blocked"],
+  ]) {
+    for (const value of values) {
+      const plan = planServerOffers(
+        [{ server: "a", package: value, tools: [] }],
+        [],
+      );
+      assert.equal(plan[expected].length, 1, value);
+    }
+  }
+});
+
+test("URL offers enforce the original belt URI restrictions and parser check", () => {
+  const valid = ["https://example.test", "https://[::1]:443/a%20b?q=x/y#part"];
+  const invalid = [
+    "https:example.com",
+    "https:///example.com",
+    "https://user@example.test",
+    "https://example.test/invalid%xy",
+    "https://example.test/é",
+    "https://example.test/\\path",
+    "https://-example.test",
+    "https://256.1.1.1/",
+    "https://example.test:65536",
+    `https://example.test/${"a".repeat(2048)}`,
+  ];
+  for (const [values, expected] of [
+    [valid, "offers"],
+    [invalid, "blocked"],
+  ]) {
+    for (const value of values) {
+      const plan = planServerOffers(
+        [{ server: "a", url: value, tools: [] }],
+        [],
+      );
+      assert.equal(plan[expected].length, 1, value);
+    }
+  }
+});
+
+test("saved URL offers match on replan using validated canonical URLs", async () => {
+  for (const url of [
+    "https://EXAMPLE.test:443",
+    "https://example.test/a/../b",
+  ]) {
+    const input = [{ server: "a", url, tools: [] }];
+    const known = [];
+    const plan = planServerOffers(input, known);
+    const result = await runServerOffers(plan.offers, {
+      ask: async () => true,
+      keyNames: async () => [],
+      storeKey: async () => true,
+      saveServer: async ({ offer }) =>
+        known.push({ server: offer.server, url: offer.url }),
+    });
+    assert.equal(result[0].status, "added");
+    assert.deepEqual(planServerOffers(input, known), {
+      present: ["a"],
+      offers: [],
+      blocked: [],
+    });
+    assert.deepEqual(
+      planServerOffers(
+        [{ ...input[0], url: known[0].url }],
+        [{ server: "a", url }],
+      ).present,
+      ["a"],
+    );
+  }
+  assert.equal(
+    planServerOffers(
+      [{ server: "a", url: "https:example.test", tools: [] }],
+      [{ server: "a", url: "https:example.test" }],
+    ).blocked[0].reason,
+    "bad-address",
+  );
+  assert.equal(
+    planServerOffers(
+      [{ server: "a", url: "https://example.test", tools: [] }],
+      [{ server: "a", url: "https:example.test" }],
+    ).blocked[0].reason,
+    "name-in-use",
+  );
+});
