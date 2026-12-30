@@ -52,7 +52,7 @@ function makePartialSearchWithDuplicates() {
             source: "skills.sh",
             name: "Style check",
             listingUrl: "https://skills.sh/example/style-check",
-            provider: "Style Org",
+            provider: "Claimed Style Org",
             repo: "github.com/style-org/style-skills",
             path: "skills/style-check",
             scores: [{ label: "Stars", value: 9, max: 10 }],
@@ -127,8 +127,8 @@ test("partial search merges duplicates, keeps skipped reasons, and shows fitting
   assert.ok(beltPos > -1 && linkPos > beltPos);
   assert.match(html, /Approved locally/);
 
-  // Merged skill keeps origin fallback as provider, merged sources, and separate scores
-  assert.match(html, /github\.com\/example-org\/site-skills/);
+  // Merged skill uses its repository owner, merged sources, and separate scores
+  assert.match(html, /<dt>Provider<\/dt><dd>example-org<\/dd>/);
   assert.match(html, /skills\.sh, skillsmp/);
   assert.match(html, /skills\.sh: Installs 120/);
   assert.match(html, /skillsmp: Rating 4\.5 \/ 5/);
@@ -136,7 +136,8 @@ test("partial search merges duplicates, keeps skipped reasons, and shows fitting
 
   // Missing trust label is never inferred from official or saved status
   assert.match(html, /Trust not known/);
-  assert.match(html, /Style Org/);
+  assert.match(html, /style-org/);
+  assert.doesNotMatch(html, /Claimed Style Org/);
   assert.match(html, /skills\.sh: Stars 9 \/ 10/);
 
   // Select the fitting belt and verify previewScore sees precisely the resolved set
@@ -210,6 +211,62 @@ test("partial search merges duplicates, keeps skipped reasons, and shows fitting
       beltOutcome.beltInput,
     ),
     { ok: true, items: ["skill-link", "tool-fetch"] },
+  );
+});
+
+test("provider labels come from valid repository owners, never listing claims", () => {
+  const combined = combineSearchResults({
+    found: [
+      {
+        source: "skillsmp",
+        more: false,
+        results: [
+          {
+            source: "skillsmp",
+            name: "Claimed skill",
+            listingUrl: "https://skillsmp.com/example/claimed",
+            provider: "Official Team",
+            repo: "github.com/unknown-org/claimed-skill",
+            path: "skills/claimed",
+            scores: [],
+          },
+          {
+            source: "skillsmp",
+            name: "Claim without repo",
+            listingUrl: "https://skillsmp.com/example/no-repo",
+            provider: "Trusted Publisher",
+            scores: [],
+          },
+          {
+            source: "skillsmp",
+            name: "Claim with malformed repo",
+            listingUrl: "https://skillsmp.com/example/malformed-repo",
+            provider: "Another Publisher",
+            repo: "https://github.com/claimed-org/claimed-skill",
+            scores: [],
+          },
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  const snapshot = buildSearchSelection({
+    text: "claimed",
+    combined,
+    respondingSources: 1,
+  });
+
+  assert.deepEqual(
+    snapshot.rows.map((row) => row.provider),
+    [null, null, "unknown-org"],
+  );
+  const html = renderNodes(snapshot.view.body);
+  assert.match(html, /unknown-org/);
+  assert.match(html, /Provider not known/);
+  assert.doesNotMatch(
+    html,
+    /Official Team|Trusted Publisher|Another Publisher/,
   );
 });
 

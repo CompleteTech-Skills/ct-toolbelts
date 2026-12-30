@@ -125,6 +125,15 @@ function firstNonEmpty(
   return undefined;
 }
 
+function repositoryOwner(repo: string | undefined): string | null {
+  if (repo === undefined) return null;
+  const match =
+    /^github\.com\/([A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?)\/[A-Za-z0-9._-]+$/.exec(
+      repo,
+    );
+  return match?.[1] ?? null;
+}
+
 function skillRowFromMerged(
   merged: MergedListing<SourceListing>,
   trustLabels: Readonly<Record<string, string>> | undefined,
@@ -132,15 +141,7 @@ function skillRowFromMerged(
   const description = firstNonEmpty(
     merged.listings.map((listing) => listing.description),
   );
-  const statedProvider = firstNonEmpty(
-    merged.listings.map((listing) => listing.provider),
-  );
-  const provider =
-    statedProvider !== undefined
-      ? statedProvider
-      : merged.origin !== null
-        ? merged.origin.repo
-        : null;
+  const provider = repositoryOwner(merged.origin?.repo);
 
   const scores: ResultRow["scores"] = merged.listings.flatMap((listing) =>
     listing.scores.map((score) => ({
