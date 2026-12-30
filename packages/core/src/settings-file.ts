@@ -143,7 +143,8 @@ export function nodeSettingsFiles(): SettingsFiles {
       );
       let handle: Awaited<ReturnType<typeof open>> | undefined;
       try {
-        handle = await open(temp, "wx");
+        handle = await open(temp, "wx", 0o600);
+        await handle.chmod(0o600);
         await handle.writeFile(text, "utf8");
         await handle.sync();
         await handle.close();

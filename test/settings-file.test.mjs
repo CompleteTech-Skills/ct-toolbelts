@@ -148,6 +148,29 @@ test("round trip writes format 1 JSON with trailing newline", async (t) => {
   assert.equal(raw, '{"format":1,"value":["alpha","beta"]}\n');
 });
 
+test(
+  "replacement settings files stay owner-only on POSIX",
+  {
+    skip: process.platform === "win32",
+  },
+  async (t) => {
+    const dir = await makeTempDir(t);
+    const path = join(dir, "settings.json");
+    const settings = openSettingsFile({
+      path,
+      files: nodeSettingsFiles(),
+      check: checkStringList,
+      empty: [],
+    });
+
+    await settings.update(() => ["first"]);
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+
+    await settings.update((items) => [...items, "second"]);
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+  },
+);
+
 test("reads CRLF-terminated file cleanly", async (t) => {
   const dir = await makeTempDir(t);
   const path = join(dir, "settings.json");
