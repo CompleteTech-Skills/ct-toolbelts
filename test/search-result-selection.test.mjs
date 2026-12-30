@@ -429,6 +429,15 @@ test("score preview omits unavailable items while keeping them in the belt view"
             tokens: 2500,
           },
           {
+            id: "empty-status-skill",
+            kind: "skill",
+            name: "Empty status skill",
+            provider: "Example",
+            trust: "Trust not known",
+            tokens: 1500,
+            unavailable: "",
+          },
+          {
             id: "removed-skill",
             kind: "skill",
             name: "Removed skill",
@@ -460,13 +469,23 @@ test("score preview omits unavailable items while keeping them in the belt view"
   assert.equal(outcome.ok, true);
   assert.deepEqual(
     previewItems.map((item) => item.id),
-    ["available-skill"],
+    ["available-skill", "empty-status-skill"],
   );
   assert.deepEqual(
     outcome.beltInput.items.map((item) => item.id),
-    ["available-skill", "removed-skill"],
+    ["available-skill", "empty-status-skill", "removed-skill"],
   );
-  assert.equal(outcome.beltInput.items[1].unavailable, "Removed upstream");
+  assert.equal(outcome.beltInput.items[2].unavailable, "Removed upstream");
+  assert.deepEqual(
+    readLoadRequest(
+      {
+        request: ["req-unavailable-item"],
+        item: ["available-skill", "empty-status-skill"],
+      },
+      outcome.beltInput,
+    ),
+    { ok: true, items: ["available-skill", "empty-status-skill"] },
+  );
 });
 
 test("refuses stale, unknown, duplicate, belt-as-item, and invalid selections with no side effects", async () => {

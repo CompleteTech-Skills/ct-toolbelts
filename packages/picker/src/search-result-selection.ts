@@ -375,7 +375,9 @@ export async function selectSearchResult(
       requestId: options.requestId,
       target,
       items: resolvedItems
-        .filter((item) => item.unavailable === undefined)
+        .filter(
+          (item) => item.unavailable === undefined || item.unavailable === "",
+        )
         .map(cloneBeltItem),
     });
   } catch {
