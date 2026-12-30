@@ -164,14 +164,26 @@ export function changeContext(
     }
   }
 
+  const measuredResidentItems =
+    s.measurement?.residentItems.map(({ id, kind, tokens }) => ({
+      id,
+      kind,
+      tokens,
+    })) ?? s.items;
+
   return {
-    available: availableFor(m.phase, m.report, m.userSetting, s.items),
+    available: availableFor(
+      m.phase,
+      m.report,
+      m.userSetting,
+      measuredResidentItems,
+    ),
     items,
     ...(m.phase === "mid-session" && m.report.freeSpace !== null
       ? {
           measurement: {
             freeSpace: m.report.freeSpace,
-            residentItems: s.items
+            residentItems: measuredResidentItems
               .filter(isResident)
               .map(({ id, kind, tokens }) => ({ id, kind, tokens })),
           },

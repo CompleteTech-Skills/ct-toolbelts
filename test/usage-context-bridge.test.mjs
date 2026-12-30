@@ -278,6 +278,67 @@ test("smaller current snapshots replace current tokens and retain resident capac
   assert.equal(calculateLoadScore(smaller.scoreInput).contextCapacity, 100);
 });
 
+test("fresh measurements retain the original resident tokens after expansion", () => {
+  const start = startUsageContext(totalWindow(100));
+  const loaded = applyUsageContext(
+    start,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "writer",
+          tokens: 10,
+          loaded: true,
+          resident: true,
+          residentTokens: 10,
+        },
+      ],
+    },
+    midSession(90, 100),
+  );
+  const expanded = applyUsageContext(
+    loaded,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "writer",
+          tokens: 30,
+          loaded: true,
+          resident: true,
+          residentTokens: 10,
+        },
+      ],
+    },
+    midSession(90, 100),
+  );
+  const replaced = applyUsageContext(
+    expanded,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "writer",
+          tokens: 2,
+          loaded: true,
+          resident: true,
+          residentTokens: 10,
+        },
+      ],
+    },
+    midSession(90, 100),
+  );
+
+  assert.equal(replaced.context.available.tokens, 100);
+  assert.equal(replaced.scoreInput.items[0].tokens, 2);
+  assert.equal(replaced.scoreInput.items[0].residentTokens, 10);
+  assert.equal(calculateLoadScore(replaced.scoreInput).contextCapacity, 100);
+  assert.equal(calculateLoadScore(replaced.scoreInput).level, "good");
+});
+
 test("retained estimated items keep the estimate label through reported updates", () => {
   const start = startUsageContext(totalWindow(10_000));
   const estimated = applyUsageContext(
