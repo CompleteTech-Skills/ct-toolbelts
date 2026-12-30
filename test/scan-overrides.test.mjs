@@ -201,6 +201,45 @@ test("additional malware families stay scoped to finding identity", () => {
   }
 });
 
+test("unknown scan types stay finding scoped by default", () => {
+  for (const type of [
+    "cryptojacking",
+    "cryptojacker",
+    "bootkit",
+    "stalkerware",
+    "webshell",
+    "reverse-shell",
+    "shellcode",
+    "downloader",
+    "scareware",
+    "crimeware",
+    "riskware",
+    "malcode",
+    "command-and-control",
+    "new-scanner-category",
+  ]) {
+    assert.equal(isMalwareType(type), true, type);
+    const finding = { ...malwareFinding, type, matched: "evilA()" };
+    const overrides = createOverrides(skill, [finding], {
+      by: "person",
+      now: fixedNow(),
+    });
+    assert.equal(overrides[0].kind, "finding", type);
+    assert.equal(
+      overrideCovers(overrides, skill, {
+        ...finding,
+        file: "src/b.ts",
+        rule: "rule-2",
+        matched: "evilB()",
+      }),
+      false,
+      type,
+    );
+  }
+  assert.equal(isMalwareType("prompt-injection"), false);
+  assert.equal(isMalwareType("data-exfiltration"), false);
+});
+
 test("createOverrides refuses agent and empty findings without calling now", () => {
   let called = 0;
   const now = () => {

@@ -26,42 +26,7 @@ export type ScanOverride =
       createdAt: string;
     };
 
-const MALWARE_PARTS = new Set([
-  "malware",
-  "malicious",
-  "virus",
-  "viruses",
-  "trojan",
-  "trojans",
-  "ransomware",
-  "ransomwares",
-  "spyware",
-  "spywares",
-  "rootkit",
-  "rootkits",
-  "keylogger",
-  "keyloggers",
-  "worm",
-  "worms",
-  "backdoor",
-  "backdoors",
-  "malwares",
-  "stealer",
-  "infostealer",
-  "botnet",
-  "dropper",
-  "adware",
-  "cryptominer",
-  "cryptominers",
-  "miner",
-  "miners",
-  "keylogging",
-  "wiper",
-  "wipers",
-  "hijacker",
-  "hijackers",
-  "ransom",
-]);
+const TYPE_SCOPED_TYPES = new Set(["prompt-injection", "data-exfiltration"]);
 
 const FINDING_KEYS = new Set(["kind", "identity", "type", "createdAt"]);
 const TYPE_KEYS = new Set(["kind", "repository", "path", "type", "createdAt"]);
@@ -123,12 +88,10 @@ export function scanType(type: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-/** Return true when the type contains a malware keyword or when it is blank. */
+/** Return true unless the normalized type is explicitly safe for type scope. */
 export function isMalwareType(type: string): boolean {
   const normalized = scanType(type);
-  if (normalized === "") return true;
-  const compact = normalized.replaceAll("-", "");
-  return [...MALWARE_PARTS].some((part) => compact.includes(part));
+  return normalized === "" || !TYPE_SCOPED_TYPES.has(normalized);
 }
 
 /** Collision-safe key for an override, excluding createdAt. */
