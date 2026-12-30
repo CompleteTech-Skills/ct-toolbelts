@@ -167,13 +167,17 @@ test("a newer search-only copy preserves private saved data across restart", asy
 });
 
 test("private search-only results keep saved copies private across scopes and refresh", async () => {
-  for (const mode of ["cross-scope", "refresh"]) {
+  for (const mode of ["cross-scope", "same-scope-add", "refresh"]) {
     const stored = memoryFile();
     let index = await openLocalIndex(stored.file);
     await index.add("saved", [entry("x", { version: "1" })]);
     await index.add("saved-other", [entry("x", { version: "1" })]);
     if (mode === "cross-scope") {
       await index.add("search", [
+        entry("x", { version: "1", private: true, mayBeSaved: false }),
+      ]);
+    } else if (mode === "same-scope-add") {
+      await index.add("saved", [
         entry("x", { version: "1", private: true, mayBeSaved: false }),
       ]);
     } else {
