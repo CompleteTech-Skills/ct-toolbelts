@@ -107,6 +107,148 @@ function reportedUsage(reported: readonly UsageItem[]): Usage {
   };
 }
 
+/** Report agent usage when available; otherwise estimate it from observed events. */
+export function contextUsage(input: {
+  reported?: readonly UsageItem[];
+  events: readonly SeenEvent[];
+}): Usage {
+  for (const event of input.events) {
+    if (
+      !kinds.has(event.kind) ||
+      !eventNames.has(event.event) ||
+      (event.kind === "tool" &&
+        (typeof event.serverId !== "string" || event.serverId.length === 0)) ||
+      (event.textMode !== undefined &&
+        event.textMode !== "current" &&
+        event.textMode !== "additional") ||
+      (event.part !== undefined &&
+        (typeof event.part !== "string" || event.part.length === 0))
+    ) {
+      throw new TypeError("Unknown usage event kind or event name");
+    }
+  }
+
+  if (input.reported !== undefined) {
+    return {
+      basis: "reported",
+      items: input.reported.map((item) => ({ ...item })),
+    };
+  }
+
+  const byKind = new Map<
+    SeenEvent["kind"],
+    Map<string, Map<string, EstimatedItem>>
+  >();
+  const items: EstimatedItem[] = [];
+
+  for (const event of input.events) {
+    let byName = byKind.get(event.kind);
+    if (byName === undefined) {
+      byName = new Map();
+      byKind.set(event.kind, byName);
+    }
+
+    const serverId = event.kind === "tool" ? event.serverId : "";
+    let byServer = byName.get(serverId);
+    if (byServer === undefined) {
+      byServer = new Map();
+      byName.set(serverId, byServer);
+    }
+    let estimate = byServer.get(event.name);
+    if (estimate === undefined) {
+      estimate = {
+        item: {
+          ...(event.kind === "tool"
+            ? { kind: "tool" as const, serverId: event.serverId }
+            : { kind: "skill" as const }),
+          name: event.name,
+          tokens: 0,
+          loaded: false,
+          resident: event.resident ?? false,
+          inContext: false,
+          ...(event.kind === "tool" ? { definitionInContext: false } : {}),
+        },
+        codePoints: 0,
+        represented: new Set(),
+        parts: new Map(),
+        codeMode: event.codeMode ?? false,
+      };
+      byServer.set(event.name, estimate);
+      items.push(estimate);
+    }
+
+    if (event.codeMode !== undefined) estimate.codeMode = event.codeMode;
+    if (event.resident !== undefined) estimate.item.resident = event.resident;
+    if (event.event === "loaded") {
+      estimate.item.loaded = true;
+      estimate.item.inContext = true;
+    }
+    if (event.kind === "tool") {
+      if (
+        event.event === "definition-shown" ||
+        (event.event === "loaded" &&
+          (!estimate.codeMode || event.text !== undefined))
+      ) {
+        estimate.item.definitionInContext = true;
+      }
+    }
+    if (
+      event.event === "instructions-read" ||
+      event.event === "definition-shown"
+    )
+      estimate.item.inContext = true;
+    if (event.event === "unloaded") estimate.item.loaded = false;
+
+    if (event.text !== undefined) {
+      const text = event.text;
+      if (event.textMode === "current") {
+        estimate.codePoints = countCodePoints(text);
+        estimate.lastCodeUnit =
+          text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
+        estimate.represented = new Set(
+          [...estimate.represented].filter((fragment) =>
+            text.includes(fragment),
+          ),
+        );
+        for (const [part, fragments] of estimate.parts) {
+          const retained = new Set(
+            [...fragments].filter((fragment) => text.includes(fragment)),
+          );
+          if (retained.size === 0) estimate.parts.delete(part);
+          else estimate.parts.set(part, retained);
+        }
+        estimate.represented.add(text);
+        estimate.item.inContext = text.length > 0;
+        if (event.kind === "tool" && text.length === 0) {
+          estimate.item.definitionInContext = false;
+        }
+      } else if (event.part !== undefined) {
+        let fragments = estimate.parts.get(event.part);
+        if (fragments === undefined) {
+          fragments = new Set();
+          estimate.parts.set(event.part, fragments);
+        }
+        if (!fragments.has(text)) {
+          appendText(estimate, text);
+          fragments.add(text);
+          estimate.represented.add(text);
+        }
+      } else if (!estimate.represented.has(text)) {
+        appendText(estimate, text);
+        estimate.represented.add(text);
+      }
+      estimate.item.tokens = Math.ceil(estimate.codePoints / 4);
+    }
+    if (event.resident === true) {
+      estimate.item.residentTokens = estimate.item.tokens;
+    } else if (event.resident === false) {
+      delete estimate.item.residentTokens;
+    }
+  }
+
+  return { basis: "estimated", items: items.map(({ item }) => item) };
+}
+
 /** Create an in-memory accumulator that estimates usage incrementally as events arrive. */
 export function createUsageAccumulator(): UsageAccumulator {
   const byKind = new Map<
@@ -238,24 +380,4 @@ export function createUsageAccumulator(): UsageAccumulator {
       items.length = 0;
     },
   };
-}
-
-/** Report agent usage when available; otherwise estimate it from observed events. */
-export function contextUsage(input: {
-  reported?: readonly UsageItem[];
-  events: readonly SeenEvent[];
-}): Usage {
-  for (const event of input.events) {
-    validateEvent(event);
-  }
-
-  if (input.reported !== undefined) {
-    return reportedUsage(input.reported);
-  }
-
-  const accumulator = createUsageAccumulator();
-  for (const event of input.events) {
-    accumulator.observe(event);
-  }
-  return accumulator.snapshot();
 }
