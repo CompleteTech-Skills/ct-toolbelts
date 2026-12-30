@@ -1,8 +1,0 @@
-{
-  "title": "Test local index refresh after source version rollback",
-  "summary": "I added an offline regression test for a source that refreshes from version A to version B and then returns to version A with corrected descriptive metadata. The test verifies current lookups, task and use case search results, saved records after reopening, and preservation of a neighbouring entry at each refresh. It also confirms a memory-only entry is available only until the index is reopened.",
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/index-version-rollback-refresh.test.mjs (1 passed). ./check is the final required gate.",
-  "limits": [
-    "Node 22.19 and the GitHub operating-system matrix remain for CI to exercise."
-  ]
-}
