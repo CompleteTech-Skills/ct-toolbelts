@@ -31,6 +31,8 @@ export type UnloadDeps = {
   newSession?: NewSessionSupport;
 };
 
+export const REFRESH_LOADED_ITEMS_ACTION = "refresh-loaded-items";
+
 function compareCodeUnits(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
@@ -154,6 +156,22 @@ export async function handleUnload(
   values: ActionValues,
   deps: UnloadDeps,
 ): Promise<PickerView> {
+  const rawActions = Object.hasOwn(values, "action")
+    ? values.action
+    : undefined;
+  if (
+    Array.isArray(rawActions) &&
+    rawActions.length === 1 &&
+    rawActions[0] === REFRESH_LOADED_ITEMS_ACTION
+  ) {
+    const refreshed = await deps.read();
+    return loadedItemsView(
+      refreshed,
+      `Loaded items and score refreshed. ${scoreWarningText(refreshed.warning)}`,
+      deps.newSession,
+    );
+  }
+
   const before = await deps.read();
   const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
   if (
@@ -175,26 +193,32 @@ export async function handleUnload(
     return loadedItemsView(before, "That item is not loaded.", deps.newSession);
   }
 
-  let result: { ok: true } | { ok: false; message: string };
+  let result: { ok: true } | { ok: false; message: string } | undefined;
+  let outcome = "The unload outcome could not be confirmed.";
   try {
     result = await deps.unload(target.id);
   } catch {
-    const after = await deps.read();
-    return loadedItemsView(
-      after,
-      `${target.name} was not unloaded. The unload failed.`,
-      deps.newSession,
-    );
+    outcome = `${target.name}: the unload request failed, so its outcome could not be confirmed.`;
   }
 
-  const after = await deps.read();
-  if (!result.ok) {
+  if (result !== undefined && !result.ok) {
     const detail = result.message.trim();
-    const notice =
+    outcome =
       detail === ""
         ? `${target.name} was not unloaded.`
         : `${target.name} was not unloaded. ${detail}`;
-    return loadedItemsView(after, notice, deps.newSession);
+  } else if (result?.ok === true) {
+    outcome = `${target.name} unloaded.`;
+  }
+
+  let after: LoadedSnapshot;
+  try {
+    after = await deps.read();
+  } catch {
+    return unavailableSnapshotView(outcome);
+  }
+  if (result?.ok !== true) {
+    return loadedItemsView(after, outcome, deps.newSession);
   }
 
   const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
@@ -205,4 +229,20 @@ export async function handleUnload(
     }
   }
   return loadedItemsView(after, parts.join(" "), deps.newSession);
+}
+
+function unavailableSnapshotView(outcome: string): PickerView {
+  const notice = `${outcome} The updated size and score data are unavailable. Refresh to read the current state.`;
+  return {
+    title: "Loaded items",
+    body: [
+      el("p", { role: "status" }, notice),
+      actionForm(
+        REFRESH_LOADED_ITEMS_ACTION,
+        {},
+        el("button", { type: "submit" }, "Refresh loaded items and score"),
+      ),
+    ],
+    announcement: notice,
+  };
 }
