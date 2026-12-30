@@ -136,6 +136,93 @@ test("finds permission rules", () => {
   });
 });
 
+test("finds bare server-wide permission rules without similar names", () => {
+  const result = findLeftovers({
+    agent: "claude-code",
+    configs: [
+      {
+        path: "settings.json",
+        format: "json",
+        text: JSON.stringify({
+          permissions: {
+            allow: [
+              "mcp__ct-toolbelts",
+              "mcp__plugin_ct-toolbelts_ct-toolbelts",
+              "mcp__ct-toolbelts-extra",
+              "mcp__plugin_ct-toolbelts_ct-toolbelts-extra",
+            ],
+          },
+        }),
+      },
+    ],
+    folders: [],
+    copiedSkills: [],
+  });
+
+  assert.deepEqual(result, {
+    leftovers: [
+      { kind: "permission", path: "settings.json", name: "mcp__ct-toolbelts" },
+      {
+        kind: "permission",
+        path: "settings.json",
+        name: "mcp__plugin_ct-toolbelts_ct-toolbelts",
+      },
+    ],
+    unchecked: [],
+  });
+});
+
+test("finds TOML servers written as assignments and inline tables", () => {
+  const configs = [
+    {
+      path: "dotted.toml",
+      format: "toml",
+      text: 'mcp_servers.ct-toolbelts.command = "ct-toolbelts"',
+    },
+    {
+      path: "root-inline.toml",
+      format: "toml",
+      text: 'mcp_servers = { "ct-toolbelts" = { command = "ct-toolbelts" } }',
+    },
+    {
+      path: "quoted-dotted.toml",
+      format: "toml",
+      text: '[mcp_servers]\n"ct-toolbelts".command = "ct-toolbelts"',
+    },
+    {
+      path: "bare-key.toml",
+      format: "toml",
+      text: '[mcp_servers]\nct-toolbelts.command = "ct-toolbelts"',
+    },
+    {
+      path: "quoted-inline.toml",
+      format: "toml",
+      text: '[mcp_servers]\n"ct-toolbelts" = { command = "ct-toolbelts" }',
+    },
+  ];
+  const result = findLeftovers({
+    agent: "codex",
+    configs,
+    folders: [],
+    copiedSkills: [],
+  });
+
+  assert.deepEqual(result, {
+    leftovers: [
+      "bare-key.toml",
+      "dotted.toml",
+      "quoted-dotted.toml",
+      "quoted-inline.toml",
+      "root-inline.toml",
+    ].map((path) => ({
+      kind: "server-entry",
+      path,
+      name: "ct-toolbelts",
+    })),
+    unchecked: [],
+  });
+});
+
 test("comments and strings are not entries", () => {
   const result = findLeftovers({
     agent: "codex",

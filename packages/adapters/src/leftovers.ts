@@ -20,6 +20,10 @@ const PERMISSION_PREFIXES = [
   "mcp__ct-toolbelts__",
   "mcp__plugin_ct-toolbelts_ct-toolbelts__",
 ] as const;
+const PERMISSION_SERVER_NAMES = [
+  "mcp__ct-toolbelts",
+  "mcp__plugin_ct-toolbelts_ct-toolbelts",
+] as const;
 
 type MultilineDelimiter = '"""' | "'''";
 
@@ -78,7 +82,12 @@ function scanJsonValue(
         if (!Array.isArray(list)) continue;
         for (const item of list) {
           if (typeof item !== "string") continue;
-          if (PERMISSION_PREFIXES.some((prefix) => item.startsWith(prefix))) {
+          if (
+            PERMISSION_SERVER_NAMES.includes(
+              item as (typeof PERMISSION_SERVER_NAMES)[number],
+            ) ||
+            PERMISSION_PREFIXES.some((prefix) => item.startsWith(prefix))
+          ) {
             addUnique(seen, leftovers, {
               kind: "permission",
               path,
@@ -255,20 +264,103 @@ function updateMultilineState(
   return state;
 }
 
+function parseTomlAssignmentKey(line: string): string[] | null {
+  let i = skipWhitespace(line, 0);
+  const segments: string[] = [];
+  while (i < line.length) {
+    i = skipWhitespace(line, i);
+    const ch = line[i];
+    let parsed: { value: string; next: number } | null;
+    if (ch === '"' || ch === "'") {
+      parsed = parseQuotedKey(line, i, ch);
+    } else {
+      parsed = parseBareKey(line, i);
+    }
+    if (parsed === null) return null;
+    segments.push(parsed.value);
+    i = skipWhitespace(line, parsed.next);
+    if (line[i] === ".") {
+      i += 1;
+      continue;
+    }
+    if (line[i] === "=") return segments;
+    return null;
+  }
+  return null;
+}
+
+function hasInlineServerKey(line: string): boolean {
+  // Inline tables use the same key syntax as ordinary assignments. A server
+  // entry is present when its exact key appears inside the mcp_servers value.
+  const start = line.indexOf("=");
+  if (start < 0) return false;
+  let i = start + 1;
+  let quoted: '"' | "'" | null = null;
+  while (i < line.length) {
+    const ch = line[i];
+    if (quoted !== null) {
+      if (quoted === '"' && ch === "\\") {
+        i += 2;
+        continue;
+      }
+      if (ch === quoted) quoted = null;
+      i += 1;
+      continue;
+    }
+    if (ch === "#") return false;
+    if (ch === '"' || ch === "'") {
+      const parsed = parseQuotedKey(line, i, ch);
+      if (parsed?.value === SERVER_NAME) {
+        const next = skipWhitespace(line, parsed.next);
+        if (line[next] === "=") return true;
+      }
+      quoted = ch;
+    } else if (line.startsWith(SERVER_NAME, i)) {
+      const before = i === 0 ? "" : (line[i - 1] ?? "");
+      const after = line[i + SERVER_NAME.length] ?? "";
+      if (!/[A-Za-z0-9_-]/.test(before) && !/[A-Za-z0-9_-]/.test(after)) {
+        let next = skipWhitespace(line, i + SERVER_NAME.length);
+        if (line[next] === "=") return true;
+      }
+    }
+    i += 1;
+  }
+  return false;
+}
+
 function hasTomlServerEntry(text: string): boolean {
   const lines = text.split(/\r?\n/);
   let multiline: MultilineDelimiter | null = null;
+  let table: string[] = [];
 
   for (const line of lines) {
     if (multiline === null) {
       const segments = parseTomlTableHeader(line);
-      if (
-        segments !== null &&
-        segments.length >= 2 &&
-        segments[0] === TOML_ROOT_KEY &&
-        segments[1] === SERVER_NAME
-      ) {
-        return true;
+      if (segments !== null) {
+        table = segments;
+        if (
+          segments.length >= 2 &&
+          segments[0] === TOML_ROOT_KEY &&
+          segments[1] === SERVER_NAME
+        )
+          return true;
+      } else {
+        const key = parseTomlAssignmentKey(line);
+        if (key !== null) {
+          const fullKey = [...table, ...key];
+          if (
+            fullKey.length >= 2 &&
+            fullKey[0] === TOML_ROOT_KEY &&
+            fullKey[1] === SERVER_NAME
+          )
+            return true;
+          if (
+            fullKey.length === 1 &&
+            fullKey[0] === TOML_ROOT_KEY &&
+            hasInlineServerKey(line)
+          )
+            return true;
+        }
       }
     }
     multiline = updateMultilineState(line, multiline);
