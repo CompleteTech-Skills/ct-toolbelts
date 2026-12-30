@@ -185,11 +185,14 @@ export function createToolBackend(deps: ToolBackendDeps): {
     const id = `tool:${name}`;
     const fingerprint = await toolFingerprint(tool);
     const check = checkToolDefinition(tool);
+    // The built-in description check is not one of the user's selected
+    // scanners. Current selected scanners scan skill folders, not MCP tool
+    // definitions, so selected scanning has no evidence for this definition.
     const scan =
       check.evidence === "failed"
         ? "failed"
         : deps.scannersEnabled
-          ? check.evidence
+          ? "missing"
           : "disabled";
     const decide = (evidence: ApprovalEvidence | undefined) =>
       decideApproval({
@@ -213,6 +216,13 @@ export function createToolBackend(deps: ToolBackendDeps): {
       outcome.set(name, {
         waiting: false,
         message: `${name} is paused, because its description did not pass the check and was not loaded. ${why.join(" ")} Tell the user.`,
+      });
+      return "hold";
+    }
+    if (decision.outcome === "unverified") {
+      outcome.set(name, {
+        waiting: false,
+        message: `${name} is paused because no selected scanner checked its tool definition. The tool was not loaded.`,
       });
       return "hold";
     }
@@ -336,7 +346,9 @@ export function createToolBackend(deps: ToolBackendDeps): {
                 line:
                   check.evidence === "failed"
                     ? `tool ${server}/${tool.name}: paused: its description did not pass the check`
-                    : `tool ${server}/${tool.name}: ${plainLine(about, 160)}`,
+                    : deps.scannersEnabled
+                      ? `tool ${server}/${tool.name}: paused: no selected scanner checked its definition`
+                      : `tool ${server}/${tool.name}: ${plainLine(about, 160)} (Not scanned.)`,
               });
           }
         }),

@@ -1,0 +1,16 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Tool definitions were counted as scanned even though selected scanners never received them.",
+      "done": "The local description check is no longer treated as scanner evidence. With selected scanners, search labels tools as paused and load holds them because no selected scanner checked that definition; with all scanners off, loaded tools are marked Not scanned. test/program.test.mjs verifies both cases and the existing hostile-description hold."
+    },
+    {
+      "i": 1,
+      "point": "A stale recovery lock left by a stopped process blocked later grant saves.",
+      "done": "Stale recovery locks now get an age check and are removed after a second age check. test/program.test.mjs starts with both trust.json.lock and trust.json.lock.recovery stale and verifies a grant save succeeds."
+    }
+  ],
+  "tests": "Node v24.24.0; exact installed TypeScript 5.9.3 and Prettier 3.10.3 were available. npm run format:check was not run yet. npm run typecheck passed. node --experimental-strip-types --test test/program.test.mjs passed: 25 tests. Earlier runs of that targeted file failed first with 6 then 1 existing tool-flow expectations after selected scanners stopped counting as tool scans; test fixtures were updated to turn scanners off for those tool-flow cases, and the final targeted run passed. ./check is pending.",
+  "left": []
+}

@@ -118,6 +118,12 @@ async function newHome(t) {
   return home;
 }
 const dataRoot = (home) => dirname(libraryRoot(process.platform, {}, home));
+async function turnScannersOff(home) {
+  await writeFile(
+    join(dataRoot(home), "scanners.json"),
+    JSON.stringify({ enabled: [], allOffConfirmedAt: "2026-12-30T00:00:00Z" }),
+  );
+}
 
 function start(t, o) {
   const lines = [];
@@ -659,6 +665,7 @@ test("a tool goes from search to a call, after the person allows it by name", as
     web: { url: "https://mcp.example.org" },
     broken: { command: "ct-toolbelts-no-such-program" },
   });
+  await turnScannersOff(home);
   const p = start(t, { world: w, home, answer: asItIs, args: session("one") });
   await p.hello();
   assert.deepEqual(await seen("start"), []);
@@ -707,6 +714,7 @@ test("a tool that the person did not allow never runs", async (t) => {
     ["Yes, this version only", /"waiting"/], // a choice for skills, not tools
   ]) {
     const { home, seen } = await withServer(t);
+    await turnScannersOff(home);
     const p = start(t, { world: world(), home, answer: () => answer });
     await p.hello();
     assert.match(
@@ -721,6 +729,7 @@ test("a tool that the person did not allow never runs", async (t) => {
 
 test("a changed tool asks again, and a hostile description is paused", async (t) => {
   const { home, wording } = await withServer(t);
+  await turnScannersOff(home);
   const p = start(t, { world: world(), home, answer: asItIs });
   await p.hello();
   await p.call("load", { name: "sums/add_numbers" });
@@ -766,8 +775,23 @@ test("with every scanner off, tool versions are marked and approved separately",
   assert.match(p.asked[1], /changed since you approved it/);
 });
 
+test("selected scanners do not count as scanning tool definitions", async (t) => {
+  const { home } = await withServer(t);
+  const p = start(t, { world: world(), home, answer: asItIs });
+  await p.hello();
+  const found = await p.call("search", { query: "add numbers", type: "tool" });
+  assert.match(
+    found.text,
+    /paused: no selected scanner checked its definition/,
+  );
+  const loaded = await p.call("load", { name: "sums/add_numbers" });
+  assert.match(loaded.text, /paused because no selected scanner checked/);
+  assert.equal(p.asked.length, 0);
+});
+
 test("a restarted server reviews changed tools before the next call", async (t) => {
   const { home, seen, wording } = await withServer(t);
+  await turnScannersOff(home);
   const p = start(t, { world: world(), home, answer: asItIs });
   await p.hello();
   await p.call("load", { name: "sums/add_numbers" });
@@ -789,6 +813,7 @@ test("a restarted server reviews changed tools before the next call", async (t) 
 
 test("a new process runs an approved tool without asking, and servers stop with the program", async (t) => {
   const { home, seen } = await withServer(t);
+  await turnScannersOff(home);
   const first = start(t, {
     world: world(),
     home,
@@ -813,6 +838,7 @@ test("a new process runs an approved tool without asking, and servers stop with 
 
 test("a server gets its own settings, not everything in the environment", async (t) => {
   const { home } = await withServer(t);
+  await turnScannersOff(home);
   const p = start(t, { world: world(), home, answer: asItIs });
   await p.hello();
   await p.call("load", { name: "sums/show_settings" });
@@ -839,8 +865,10 @@ test("a lock left behind by a stopped program does not block approvals", async (
   const path = join(dataRoot(home), "trust.json");
   await mkdir(dataRoot(home), { recursive: true });
   await writeFile(`${path}.lock`, "");
+  await writeFile(`${path}.lock.recovery`, "");
   const old = new Date(Date.now() - 60_000);
   await utimes(`${path}.lock`, old, old);
+  await utimes(`${path}.lock.recovery`, old, old);
   const p = start(t, { world: world(), home, answer: yes });
   await p.hello();
   assert.match((await p.call("search", { query: "pdf" })).text, /Load one/);

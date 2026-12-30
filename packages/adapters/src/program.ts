@@ -164,6 +164,23 @@ async function withGrantFileLock<T>(
             await recovery.close();
             await rm(`${lock}.recovery`, { force: true });
           }
+        } else {
+          // A stopped process may have left the recovery claim behind too.
+          // Recheck its age after observing EEXIST so a live claim is not
+          // removed merely because another process previously saw it stale.
+          const recoveryPath = `${lock}.recovery`;
+          const recoveryAge = await stat(recoveryPath).then(
+            ({ mtimeMs }) => Date.now() - mtimeMs,
+            () => 0,
+          );
+          if (recoveryAge > STALE_LOCK_MS) {
+            const currentRecoveryAge = await stat(recoveryPath).then(
+              ({ mtimeMs }) => Date.now() - mtimeMs,
+              () => 0,
+            );
+            if (currentRecoveryAge > STALE_LOCK_MS)
+              await rm(recoveryPath, { force: true });
+          }
         }
       }
       await delay(10);
