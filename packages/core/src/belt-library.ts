@@ -112,8 +112,9 @@ export function openBeltLibrary(o: {
   now: () => Date;
   fs?: Partial<LibraryFs>;
 }) {
+  const { root, read, now } = o;
   const fs: LibraryFs = { ...defaultFs, ...o.fs };
-  const filePath = (id: string) => join(o.root, `${id}.json`);
+  const filePath = (id: string) => join(root, `${id}.json`);
 
   async function readEntry(id: string): Promise<LibraryEntry | undefined> {
     if (!validId.test(id)) return undefined;
@@ -140,7 +141,7 @@ export function openBeltLibrary(o: {
         typeof record.text !== "string"
       )
         return undefined;
-      const parsed = o.read(record.text, record.origin);
+      const parsed = read(record.text, record.origin);
       if (
         !parsed.ok ||
         typeof parsed.belt.name !== "string" ||
@@ -162,8 +163,8 @@ export function openBeltLibrary(o: {
   }
 
   async function ensureRoot() {
-    await fs.mkdir(o.root, { recursive: true, mode: 0o700 });
-    await fs.chmod(o.root, 0o700);
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    await fs.chmod(root, 0o700);
   }
 
   async function writeEntry(
@@ -178,12 +179,12 @@ export function openBeltLibrary(o: {
     const entry: LibraryEntry = {
       id,
       origin,
-      storedAt: o.now().toISOString(),
+      storedAt: now().toISOString(),
       name,
       version,
       text,
     };
-    const temp = join(o.root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
+    const temp = join(root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
     await ensureRoot();
     let handle: FileHandle | undefined;
     try {
@@ -219,7 +220,7 @@ export function openBeltLibrary(o: {
     putOptions: { replace?: boolean } = {},
   ): Promise<PutResult> {
     if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const parsed = o.read(text, origin);
+    const parsed = read(text, origin);
     if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
     const { name, version } = parsed.belt;
     if (typeof name !== "string" || typeof version !== "string")
@@ -241,7 +242,7 @@ export function openBeltLibrary(o: {
   ): Promise<ReplaceIfUnchangedResult> {
     if (!validId.test(id)) return { status: "changed" };
     if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const next = o.read(text, origin);
+    const next = read(text, origin);
     if (!next.ok || beltId(origin, next.belt.name) !== id) {
       return next.ok
         ? { status: "changed" }
@@ -274,7 +275,7 @@ export function openBeltLibrary(o: {
   }> {
     let names: string[];
     try {
-      names = await fs.readdir(o.root);
+      names = await fs.readdir(root);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
         return { entries: [], unreadable: [] };
