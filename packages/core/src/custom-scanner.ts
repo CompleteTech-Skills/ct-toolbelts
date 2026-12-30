@@ -242,25 +242,7 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
       const item = record(rawRule, `rules[${ruleIndex}]`);
       if (typeof item.id === "string") ruleMap.set(item.id, item);
     }
-    const toolConfiguration =
-      run.toolConfiguration === undefined
-        ? undefined
-        : record(run.toolConfiguration, "toolConfiguration");
-    const configuredRules = toolConfiguration?.rules;
-    if (configuredRules !== undefined && !Array.isArray(configuredRules))
-      throw new TypeError("SARIF toolConfiguration.rules must be an array");
     const configuredLevels = new Map<string, unknown>();
-    for (const rawConfiguration of configuredRules ?? []) {
-      const configuration = record(rawConfiguration, "toolConfiguration rule");
-      if (typeof configuration.id === "string") {
-        const settings =
-          configuration.configuration === undefined
-            ? undefined
-            : record(configuration.configuration, "rule configuration");
-        if (settings && Object.hasOwn(settings, "level"))
-          configuredLevels.set(configuration.id, settings.level);
-      }
-    }
     if (run.invocations !== undefined) {
       if (!Array.isArray(run.invocations))
         throw new TypeError("SARIF invocations must be an array");
@@ -268,6 +250,40 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
         const item = record(invocation, "invocation");
         if (item.executionSuccessful === false)
           throw new TypeError("SARIF invocation failed");
+        if (item.ruleConfigurationOverrides !== undefined) {
+          if (!Array.isArray(item.ruleConfigurationOverrides))
+            throw new TypeError(
+              "SARIF invocation.ruleConfigurationOverrides must be an array",
+            );
+          for (const rawOverride of item.ruleConfigurationOverrides) {
+            const override = record(rawOverride, "rule configuration override");
+            const descriptor =
+              override.descriptor === undefined
+                ? undefined
+                : record(override.descriptor, "override descriptor");
+            const descriptorId =
+              typeof descriptor?.id === "string" ? descriptor.id : undefined;
+            const descriptorIndex =
+              typeof descriptor?.index === "number" &&
+              Number.isInteger(descriptor.index) &&
+              descriptor.index >= 0
+                ? descriptor.index
+                : undefined;
+            const ruleId =
+              descriptorId ??
+              (descriptorIndex === undefined
+                ? undefined
+                : (record(rules[descriptorIndex], "override rule").id as
+                    string | undefined));
+            if (ruleId === undefined) continue;
+            const configuration =
+              override.configuration === undefined
+                ? undefined
+                : record(override.configuration, "override configuration");
+            if (configuration && Object.hasOwn(configuration, "level"))
+              configuredLevels.set(ruleId, configuration.level);
+          }
+        }
         for (const property of [
           "toolExecutionNotifications",
           "toolConfigurationNotifications",

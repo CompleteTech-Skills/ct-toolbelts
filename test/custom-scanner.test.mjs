@@ -173,7 +173,7 @@ test("rejects failed SARIF invocations", () => {
   );
 });
 
-test("inherits SARIF rule levels, including run rule configuration", () => {
+test("inherits SARIF rule levels, including invocation rule overrides", () => {
   const scanner = createCustomScanner(
     definition({ output: { format: "sarif" } }),
     "user",
@@ -188,9 +188,24 @@ test("inherits SARIF rule levels, including run rule configuration", () => {
     "high",
   );
 
-  inherited.runs[0].toolConfiguration = {
-    rules: [{ id: "R1", configuration: { level: "note" } }],
+  inherited.runs[0].tool.driver.rules[0].defaultConfiguration.level = "warning";
+  inherited.runs[0].invocations = [
+    {
+      ruleConfigurationOverrides: [
+        { descriptor: { id: "R1" }, configuration: { level: "error" } },
+      ],
+    },
+  ];
+  assert.equal(
+    scanner.parse({ stdout: JSON.stringify(inherited) })[0].severity,
+    "high",
+  );
+
+  inherited.runs[0].invocations[0].ruleConfigurationOverrides[0].descriptor = {
+    index: 0,
   };
+  inherited.runs[0].invocations[0].ruleConfigurationOverrides[0].configuration.level =
+    "note";
   assert.equal(
     scanner.parse({ stdout: JSON.stringify(inherited) })[0].severity,
     "low",
