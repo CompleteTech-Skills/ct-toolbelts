@@ -191,6 +191,65 @@ test("submitted query edits stay in the screen snapshot and applied intent", () 
   ]);
 });
 
+test("unsubmitted query edits stay in the screen snapshot and applied intent", () => {
+  const snapshot = {
+    query: {
+      text: "scan",
+      filters: {
+        task: "find secrets",
+        category: "security",
+        kind: "tool",
+      },
+    },
+    entries: makeTiedEntries(),
+  };
+  const intents = [];
+  const screen = createFilterRecoveryScreen(snapshot, (intent) =>
+    intents.push(intent),
+  );
+
+  screen.handleInput(" changed");
+  assert.ok(
+    screen.render(100).some((line) => line.includes("Query: scan changed")),
+  );
+  screen.handleInput("\t"); // leave Query without submitting
+  screen.handleInput("\x1b[B"); // focus category
+  screen.handleInput("\t"); // rows -> actions
+  screen.handleInput("\r"); // apply
+
+  assert.equal(screen.snapshot().query.text, "scan changed");
+  assert.equal(intents[0].query.text, "scan changed");
+});
+
+test("refresh with an unchanged query keeps pending query edits", () => {
+  const snapshot = {
+    query: {
+      text: "scan",
+      filters: {
+        task: "find secrets",
+        category: "security",
+        kind: "tool",
+      },
+    },
+    entries: makeTiedEntries(),
+  };
+  const intents = [];
+  const screen = createFilterRecoveryScreen(snapshot, (intent) =>
+    intents.push(intent),
+  );
+
+  screen.handleInput(" changed");
+  screen.refresh(snapshot);
+  assert.ok(
+    screen.render(100).some((line) => line.includes("Query: scan changed")),
+  );
+  screen.handleInput("\t");
+  screen.handleInput("\t");
+  screen.handleInput("\r");
+
+  assert.equal(intents[0].query.text, "scan changed");
+});
+
 test("single remaining choice stays focused across Up/Down and applies cleanly", () => {
   const snapshot = {
     query: {

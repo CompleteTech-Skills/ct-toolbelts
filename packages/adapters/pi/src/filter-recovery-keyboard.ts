@@ -278,10 +278,14 @@ export function createFilterRecoveryScreen(
   options: FilterRecoveryScreenViewOptions = {},
 ): FilterRecoveryScreen {
   let current = cloneSnapshot(initialSnapshot);
+  let queryDraft = current.query.text;
+  let lastSnapshotQuery = current.query.text;
+  let focusedPart: "query" | "rows" | "actions" = "query";
   const screen = createScreen(
     filterRecoveryScreenView(current, options),
     (event) => {
       if (event.type === "query") {
+        queryDraft = event.text;
         current = {
           ...current,
           query: { ...current.query, text: event.text },
@@ -301,10 +305,59 @@ export function createFilterRecoveryScreen(
       return screen.render(width);
     },
     handleInput(data: string): void {
+      const wasQueryFocused = focusedPart === "query";
+      if (wasQueryFocused) {
+        if (data === "\x7f" || data === "\b") {
+          const points = Array.from(queryDraft);
+          points.pop();
+          queryDraft = points.join("");
+        } else if (data === " ") {
+          queryDraft += " ";
+        } else if (
+          data !== "\r" &&
+          data !== "\x1b" &&
+          data !== "\t" &&
+          data !== "\x1b[Z" &&
+          !data.startsWith("\x1b") &&
+          !/[\x9b]/.test(data)
+        ) {
+          queryDraft += data.replace(
+            /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]+/g,
+            " ",
+          );
+        }
+      }
       screen.handleInput(data);
+      if (data === "\t") {
+        focusedPart =
+          focusedPart === "query"
+            ? "rows"
+            : focusedPart === "rows"
+              ? "actions"
+              : "query";
+      } else if (data === "\x1b[Z") {
+        focusedPart =
+          focusedPart === "query"
+            ? "actions"
+            : focusedPart === "actions"
+              ? "rows"
+              : "query";
+      }
+      if (wasQueryFocused && current.query.text !== queryDraft) {
+        current = {
+          ...current,
+          query: { ...current.query, text: queryDraft },
+        };
+      }
     },
     refresh(nextSnapshot: FilterRecoverySnapshot, notice?: string): void {
       const next = cloneSnapshot(nextSnapshot);
+      if (next.query.text === lastSnapshotQuery) {
+        next.query.text = queryDraft;
+      } else {
+        queryDraft = next.query.text;
+      }
+      lastSnapshotQuery = nextSnapshot.query.text;
       const view = filterRecoveryScreenView(next, { notice });
       current = next;
       screen.update(view);
