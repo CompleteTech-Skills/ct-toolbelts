@@ -209,8 +209,13 @@ export function createCommandEventRecorder(
 
   return {
     recordOutcome(outcome: ServerCommandOutcome): Promise<SessionEvent[]> {
+      let planned: NewSessionEvent[];
+      try {
+        planned = eventsForOutcome(outcome);
+      } catch (error) {
+        return Promise.reject(error);
+      }
       const pending = queue.then(async () => {
-        const planned = eventsForOutcome(outcome);
         const recorded: SessionEvent[] = [];
         for (const event of planned) {
           const stored = await events.record(event);
