@@ -85,8 +85,17 @@ export async function rescanBelts(o: {
           reason: failure.reason,
         });
       }
-      if (report.failures.some((failure) => failure.scanner === "folder"))
+      if (report.failures.some((failure) => failure.scanner === "folder")) {
+        if (
+          report.findings.some(
+            (finding) =>
+              finding.severity === "high" || finding.severity === "critical",
+          )
+        ) {
+          newFindingsUnknown = true;
+        }
         continue;
+      }
       const known =
         entry.knownFindingKeys === null
           ? null
@@ -97,6 +106,15 @@ export async function rescanBelts(o: {
           scanner: "known findings",
           reason: "Known finding keys are unavailable.",
         });
+        if (
+          report.findings.some(
+            (finding) =>
+              finding.severity === "high" || finding.severity === "critical",
+          )
+        ) {
+          newFindingsUnknown = true;
+        }
+        continue;
       }
 
       for (const finding of report.findings) {

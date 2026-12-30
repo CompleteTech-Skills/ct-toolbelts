@@ -113,19 +113,21 @@ test("known findings do not cause a hold", async () => {
   assert.equal(result.results[0].status, "no-new-findings");
 });
 
-test("missing known keys hold deduplicated serious findings and report unknown count", async () => {
+test("missing known keys fail closed for serious findings", async () => {
   const serious = finding("scanner-a", "critical");
-  const held = [];
+  let holds = 0;
   const result = await rescanBelts(
     options({
       belts: [{ belt: belt(), knownFindingKeys: null }],
       scanSkill: async () => report({ findings: [serious, serious] }),
-      putOnHold: async (_belt, evidence) => held.push(...evidence),
+      putOnHold: async () => {
+        holds += 1;
+      },
     }),
   );
-  assert.equal(held.length, 1);
-  assert.equal(held[0].severity, "critical");
-  assert.equal(result.results[0].status, "sent-to-hold");
+  assert.equal(holds, 0);
+  assert.equal(result.results[0].status, "failed");
+  assert.equal(result.results[0].totalFindings, 2);
   assert.equal(result.results[0].newFindings, null);
   assert.match(rescanText(result.results), /new count unknown/);
   assert.equal(result.ok, false);
@@ -203,7 +205,7 @@ test("findings from a failed scanner remain hold evidence", async () => {
   assert.doesNotMatch(rescanText(result.results), /private failure detail/);
 });
 
-test("folder integrity failures exclude every finding from that skill", async () => {
+test("folder integrity failures exclude every finding and make serious counts unknown", async () => {
   const held = [];
   const first = skill("changed-skill");
   const second = skill("clean-skill");
@@ -233,9 +235,32 @@ test("folder integrity failures exclude every finding from that skill", async ()
     [second.path],
   );
   assert.equal(result.results[0].totalFindings, 2);
-  assert.equal(result.results[0].newFindings, 1);
+  assert.equal(result.results[0].newFindings, null);
   assert.equal(result.results[0].status, "sent-to-hold");
   assert.equal(result.ok, false);
+});
+
+test("a single folder-invalid skill reports serious findings as unknown", async () => {
+  const item = skill("changed-skill");
+  let holds = 0;
+  const result = await rescanBelts(
+    options({
+      belts: [{ belt: belt("sample", "1.2.3", [item]), knownFindingKeys: [] }],
+      scanSkill: async () =>
+        report({
+          findings: [finding("scanner-a", "critical")],
+          failures: [{ scanner: "folder", reason: "private folder detail" }],
+        }),
+      putOnHold: async () => {
+        holds += 1;
+      },
+    }),
+  );
+  assert.equal(holds, 0);
+  assert.equal(result.results[0].status, "failed");
+  assert.equal(result.results[0].totalFindings, 1);
+  assert.equal(result.results[0].newFindings, null);
+  assert.match(rescanText(result.results), /new count unknown/);
 });
 
 test("tool-only belts say that there were no skills to scan", async () => {
