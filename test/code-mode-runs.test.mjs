@@ -146,3 +146,19 @@ test("does not mix measured totals with optional load estimates", () => {
   assert.equal(summary.pairedTokenDifference, 50);
   assert.deepEqual(summary.loadEstimates, { normal: 10, code: 5 });
 });
+
+test("rejects repeated runs for the same mode regardless of input order", () => {
+  const normal100 = run({ totalTokens: 100 });
+  const normal50 = run({ totalTokens: 50 });
+  const code90 = run({ mode: "code", totalTokens: 90 });
+
+  for (const rows of [
+    [normal100, normal50, code90],
+    [normal50, normal100, code90],
+  ]) {
+    assert.throws(
+      () => compareCodeModeRuns(rows),
+      /repeated normal run for agent Claude Code, version 1\.0\.0, job search, belt small-belt, size small/,
+    );
+  }
+});

@@ -123,6 +123,11 @@ export function compareCodeModeRuns(
   for (const row of rows) {
     const key = pairKey(row);
     const pair = pairRows.get(key) ?? {};
+    if (pair[row.mode] !== undefined) {
+      throw new Error(
+        `repeated ${row.mode} run for agent ${row.agent}, version ${row.version}, job ${row.job}, belt ${row.belt}, size ${row.beltSize}`,
+      );
+    }
     pair[row.mode] = row;
     pairRows.set(key, pair);
 
