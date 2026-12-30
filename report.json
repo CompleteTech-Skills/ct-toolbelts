@@ -1,11 +1,8 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Test unload accounting for crossed shared belt members",
+  "summary": "I added a synthetic planUnload regression test for three belts with distinct pairwise shared members and no three way shared member. It checks all six belt removal orders against the membership owners, including an independently loaded used skill. The test verifies last owner removal, once only retained text reporting, the new session offer, and final unnamed unload accounting.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/unload-crossed-shared-members.test.mjs (7 passed). ./check is the final required gate.",
+  "limits": [
+    "The brief marks this work HOLD pending #91; the test is ready, but the owner must resolve that dependency before the issue is considered unblocked."
+  ]
 }
