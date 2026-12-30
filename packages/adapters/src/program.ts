@@ -25,6 +25,7 @@ import {
 } from "../../core/src/scanner-choice.ts";
 import { runProgram } from "../../core/src/scanner-process.ts";
 import { skillSpector } from "../../core/src/scanners.ts";
+import { ciscoSkillScanner } from "../../core/src/scanners/cisco-skill-scanner.ts";
 import { razin } from "../../core/src/scanners/razin.ts";
 import {
   cacheSkillFolder,
@@ -63,7 +64,11 @@ export type ProgramDeps = {
   answerTimeoutMs?: number;
 };
 
-const connectedScanners: readonly SkillScanner[] = [skillSpector, razin];
+const connectedScanners: readonly SkillScanner[] = [
+  ciscoSkillScanner,
+  skillSpector,
+  razin,
+];
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
