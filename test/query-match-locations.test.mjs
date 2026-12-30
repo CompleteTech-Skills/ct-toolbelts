@@ -330,6 +330,23 @@ test("filter-only task and useCase matches include only values satisfying every 
     filters: { task: "review tests" },
   });
   assert.equal(taskResult.hits.length, 1);
+  assert.deepEqual(
+    taskResult.hits[0].matched.filter((match) => match.field === "task"),
+    [
+      {
+        field: "task",
+        word: "review",
+        filterOnly: true,
+        filterWords: ["review", "tests"],
+      },
+      {
+        field: "task",
+        word: "tests",
+        filterOnly: true,
+        filterWords: ["review", "tests"],
+      },
+    ],
+  );
   const taskLocations = locateQueryMatches(taskResult.hits[0], entry);
   assert.deepEqual(
     taskLocations.matches.find(
