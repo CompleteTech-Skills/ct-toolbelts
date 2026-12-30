@@ -63,7 +63,15 @@ test("all twenty threats have five filled cells and matching issue links", () =>
         /\[#(\d+)\]\(https:\/\/github\.com\/CompleteTech-Skills\/ct-toolbelts\/issues\/(\d+)\)/g,
       ),
     ];
-    assert.ok(links.length > 0, row);
+    if (cells[0] === "Server changes behaviour behind the same definition") {
+      assert.equal(links.length, 0, row);
+      assert.match(
+        cells[4],
+        /No owner issue is identified; maintainer assignment or written acceptance is needed/,
+      );
+    } else {
+      assert.ok(links.length > 0, row);
+    }
     for (const [, label, urlNumber] of links)
       assert.equal(label, urlNumber, row);
     assert.doesNotMatch(cells[4], /Accepted/i, row);
@@ -86,5 +94,17 @@ test("scope and maintenance rule are stated", () => {
   assert.match(
     model,
     /## Keeping this current[\s\S]*new threat needs an owner issue, or the maintainer's written reason/,
+  );
+});
+
+test("unchanged-definition server behaviour has no unsupported owner links", () => {
+  const row = rows.find((line) =>
+    line.startsWith("| Server changes behaviour behind the same definition |"),
+  );
+  assert.ok(row);
+  assert.doesNotMatch(row, /#163|#144/);
+  assert.match(
+    row,
+    /No owner issue is identified; maintainer assignment or written acceptance is needed/,
   );
 });
