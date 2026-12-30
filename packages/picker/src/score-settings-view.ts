@@ -70,6 +70,7 @@ export function readScoreSettings(values: ActionValues): SettingsCheck {
 export function scoreSettingsView(
   settings: ScoreSettings,
   problems: readonly string[] = [],
+  submittedValues?: ActionValues,
 ): PickerView {
   const body: ViewNode[] = [];
 
@@ -85,6 +86,13 @@ export function scoreSettingsView(
 
   const fieldRows = FIELDS.map((field) => {
     const id = `score-setting-${field.key}`;
+    const submitted = submittedValues?.[field.key];
+    const value =
+      Array.isArray(submitted) &&
+      submitted.length === 1 &&
+      typeof submitted[0] === "string"
+        ? submitted[0]
+        : plainDecimal(settings[field.key]);
     return el(
       "div",
       {},
@@ -95,7 +103,7 @@ export function scoreSettingsView(
         name: field.key,
         type: "text",
         inputmode: "decimal",
-        value: plainDecimal(settings[field.key]),
+        value,
       }),
     );
   });

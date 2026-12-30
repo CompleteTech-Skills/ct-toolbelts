@@ -108,10 +108,10 @@ export async function refreshLibraryBeltIndex(
   if (
     input.index === null ||
     typeof input.index !== "object" ||
-    typeof (input.index as { replaceScope?: unknown }).replaceScope !==
+    typeof (input.index as { replaceScopes?: unknown }).replaceScopes !==
       "function"
   ) {
-    throw new TypeError("index must provide a replaceScope method");
+    throw new TypeError("index must provide a replaceScopes method");
   }
 
   const library = input.library as BeltLibraryReader;
@@ -142,8 +142,10 @@ export async function refreshLibraryBeltIndex(
     }
   }
 
-  await index.replaceScope(scopes.saved, savedEntries);
-  await index.replaceScope(scopes.imported, importedEntries);
+  await index.replaceScopes([
+    { scope: scopes.saved, entries: savedEntries },
+    { scope: scopes.imported, entries: importedEntries },
+  ]);
 
   return {
     status: "refreshed",
