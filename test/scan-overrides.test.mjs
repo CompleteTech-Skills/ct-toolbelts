@@ -171,6 +171,36 @@ test("compact malware names cannot create broad type overrides", () => {
   }
 });
 
+test("additional malware families stay scoped to finding identity", () => {
+  for (const type of [
+    "Adware",
+    "Cryptominer",
+    "Cryptominers",
+    "Miner",
+    "Keylogging",
+    "Wiper",
+    "Hijacker",
+    "Ransom",
+  ]) {
+    const finding = { ...malwareFinding, type, matched: "evilA()" };
+    const overrides = createOverrides(skill, [finding], {
+      by: "person",
+      now: fixedNow(),
+    });
+    assert.equal(overrides[0].kind, "finding", type);
+    assert.equal(
+      overrideCovers(overrides, skill, {
+        ...finding,
+        file: "src/other.ts",
+        rule: "other-rule",
+        matched: "evilB()",
+      }),
+      false,
+      type,
+    );
+  }
+});
+
 test("createOverrides refuses agent and empty findings without calling now", () => {
   let called = 0;
   const now = () => {

@@ -50,6 +50,17 @@ const MALWARE_PARTS = new Set([
   "infostealer",
   "botnet",
   "dropper",
+  "adware",
+  "cryptominer",
+  "cryptominers",
+  "miner",
+  "miners",
+  "keylogging",
+  "wiper",
+  "wipers",
+  "hijacker",
+  "hijackers",
+  "ransom",
 ]);
 
 const FINDING_KEYS = new Set(["kind", "identity", "type", "createdAt"]);
