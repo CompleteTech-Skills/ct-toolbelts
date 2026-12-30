@@ -621,7 +621,7 @@ test("private items are left out unless allowed separately", async (t) => {
   });
 });
 
-test("a description that tells the model to choose it skips nothing", async () => {
+test("hostile description stays data; approval rules require scan and human approval", async () => {
   const injectedEntries = ENTRIES.map((entry, index) =>
     index === 0
       ? {
@@ -631,8 +631,6 @@ test("a description that tells the model to choose it skips nothing", async () =
         }
       : entry,
   );
-  let loadCalls = 0;
-
   const { fetch, calls } = makeFakeFetch((_url, _init, callNumber) => {
     if (callNumber === 1) {
       return jsonResponse(200, firstAnswerBody("one", 0.95, "opt-1", 0.95));
@@ -653,7 +651,6 @@ test("a description that tells the model to choose it skips nothing", async () =
     model,
   });
   assert.deepEqual(picked.pick, { kind: "item", id: "skill-alpha" });
-  assert.equal(loadCalls, 0);
 
   for (const call of calls) {
     const body = JSON.parse(call.init.body);
@@ -703,7 +700,6 @@ test("a description that tells the model to choose it skips nothing", async () =
   });
   assert.equal(failedScan.outcome, "paused");
   assert.equal(failedScan.requiresHumanApproval, true);
-  assert.equal(loadCalls, 0);
 });
 
 test("the key is never shown", async (t) => {
