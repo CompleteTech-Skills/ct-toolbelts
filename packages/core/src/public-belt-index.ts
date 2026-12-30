@@ -148,7 +148,7 @@ export function createPublicBeltIndex(o: {
       let savedResult: PublicIndexResult | undefined;
       if (saved) {
         try {
-          const checked = checkedEntries(o.parse, saved.text);
+          const checked = checkedEntries(JSON.parse, saved.text);
           savedResult = {
             ...checked,
             skipped: saved.skipped,

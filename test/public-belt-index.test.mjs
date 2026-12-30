@@ -75,6 +75,39 @@ test("second call uses the saved index without requesting again", async () => {
   assert.deepEqual(second.entries, [valid]);
 });
 
+test("a saved index is parsed independently of the upstream response shape", async () => {
+  const file = memoryFile();
+  const now = () => new Date("2026-12-30T12:00:00.000Z");
+  const parse = (text) => JSON.parse(text).entries;
+  const first = make({
+    file,
+    now,
+    parse,
+    fetch: async () => new Response(JSON.stringify({ entries: [valid] })),
+  });
+
+  assert.deepEqual((await first.index.get()).entries, [valid]);
+
+  const fresh = make({ file, now, parse });
+  const saved = await fresh.index.get();
+  assert.equal(fresh.calls, 0);
+  assert.equal(saved.from, "saved");
+  assert.deepEqual(saved.entries, [valid]);
+
+  const offline = make({
+    file,
+    now: () => new Date("2026-12-31T12:00:00.000Z"),
+    parse,
+    fetch: async () => {
+      throw new Error("offline");
+    },
+  });
+  const stale = await offline.index.get();
+  assert.equal(offline.calls, 1);
+  assert.equal(stale.from, "stale");
+  assert.deepEqual(stale.entries, [valid]);
+});
+
 test("expired and future saved copies refresh", async () => {
   for (const fetchedAt of [
     "2026-12-29T11:59:59.999Z",
