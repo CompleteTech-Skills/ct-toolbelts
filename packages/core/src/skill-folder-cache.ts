@@ -646,6 +646,7 @@ export async function cacheSkillFolder(
   validIdentity(identity);
   identity.commit = identity.commit.toLowerCase();
   const root = resolve(options.cacheRoot);
+  const { readSnapshot, writeFile } = options;
   const key = cacheKey(identity);
   const {
     slot,
@@ -669,7 +670,7 @@ export async function cacheSkillFolder(
   }
   let snapshot;
   try {
-    snapshot = await options.readSnapshot({ ...identity });
+    snapshot = await readSnapshot({ ...identity });
   } catch (error) {
     const latest = await lookup(root, key, identity);
     if (latest.slot !== slot && latest.current)
@@ -717,7 +718,7 @@ export async function cacheSkillFolder(
           directories.add(parent);
         }
       }
-      await writeSynced(target, file.bytes, file.executable, options.writeFile);
+      await writeSynced(target, file.bytes, file.executable, writeFile);
     }
     for (const directory of [...directories].reverse())
       await syncDirectory(directory);
