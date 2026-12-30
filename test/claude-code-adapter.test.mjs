@@ -310,6 +310,27 @@ test("round listener errors do not block other listeners", async () => {
   unsub2();
 });
 
+test("rejected async round listeners do not block other listeners", async () => {
+  const { adapter, receiveHook, sessionId } = setup();
+  const seen = [];
+  const unsub1 = adapter.rounds.use(async () => {
+    seen.push("first");
+    await Promise.resolve();
+    throw new Error("async listener failed");
+  });
+  const unsub2 = adapter.rounds.use(() => {
+    seen.push("second");
+  });
+
+  receiveHook({ session_id: sessionId, hook_event_name: "Stop" });
+  assert.deepEqual(seen, ["first", "second"]);
+  await new Promise((resolve) => setTimeout(resolve, 0));
+  assert.deepEqual(seen, ["first", "second"]);
+
+  unsub1();
+  unsub2();
+});
+
 test("presence uses provided function and never guesses", async () => {
   const { adapter } = setup({
     presence: async () => "present",

@@ -70,7 +70,8 @@ export function createClaudeCodeAdapter(deps: ClaudeCodeDeps): {
       const event: RoundEnd = { sessionId };
       for (const listener of [...roundListeners]) {
         try {
-          listener(event);
+          const result: unknown = listener(event);
+          void Promise.resolve(result).catch(() => {});
         } catch {
           // One throwing listener must not stop the others.
         }
