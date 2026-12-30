@@ -1,0 +1,139 @@
+import {
+  checkListing,
+  checkSearchInput,
+  requestJson,
+  type Connector,
+  type FetchLike,
+  type SearchInput,
+} from "./connector-contract.ts";
+
+const ENDPOINT = "https://agentskill.sh/api/skills";
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+function stringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  return value.filter((item): item is string => typeof item === "string");
+}
+
+export function createAgentskillShConnector(options: {
+  fetch: FetchLike;
+  now: () => number;
+}): Connector {
+  return {
+    source: "agentskill.sh",
+    async search(input: SearchInput, signal?: AbortSignal) {
+      const checked = checkSearchInput(input);
+      const limit = checked.limit ?? 10;
+      const page = checked.page ?? 1;
+      const url = new URL(ENDPOINT);
+      url.searchParams.set("q", checked.text);
+      url.searchParams.set("limit", String(limit));
+      if (page > 1) url.searchParams.set("page", String(page));
+
+      // This endpoint can be unreachable; requestJson reports that as an offline source.
+      const response = await requestJson(options.fetch, url.href, {
+        now: options.now,
+        signal,
+      });
+      if (!response.ok) return response;
+      if (!isRecord(response.body) || !Array.isArray(response.body.data)) {
+        return {
+          ok: false,
+          kind: "bad-response",
+          message: "The source returned an invalid response.",
+        };
+      }
+
+      const results = [];
+      let dropped = 0;
+      for (const item of response.body.data) {
+        if (!isRecord(item)) {
+          dropped += 1;
+          continue;
+        }
+        const slug = typeof item.slug === "string" ? item.slug : "";
+        if (!slug.trim()) {
+          dropped += 1;
+          continue;
+        }
+        const listingUrl = `https://agentskill.sh/${slug
+          .split("/")
+          .map((part) => encodeURIComponent(part))
+          .join("/")}`;
+        const candidate: Record<string, unknown> = {
+          source: "agentskill.sh",
+          name: item.name,
+          listingUrl,
+          scores: [],
+        };
+        if (typeof item.description === "string")
+          candidate.description = item.description;
+        if (typeof item.githubOwner === "string")
+          candidate.provider = item.githubOwner;
+        if (
+          typeof item.githubOwner === "string" &&
+          typeof item.githubRepo === "string"
+        ) {
+          candidate.repo =
+            `github.com/${item.githubOwner}/${item.githubRepo}`.toLowerCase();
+          if (typeof item.githubPath === "string") {
+            const path = item.githubPath.replace(/\/?SKILL\.md$/i, "");
+            candidate.path = path || ".";
+          }
+        }
+        const scores: { label: string; value: number; max?: number }[] = [];
+        if (
+          typeof item.securityScore === "number" &&
+          Number.isFinite(item.securityScore) &&
+          item.securityScore >= 0 &&
+          item.securityScore <= 100
+        )
+          scores.push({
+            label: "agentskill.sh security score",
+            value: item.securityScore,
+            max: 100,
+          });
+        for (const key of ["installCount", "githubStars"] as const) {
+          if (typeof item[key] === "number" && Number.isFinite(item[key]))
+            scores.push({
+              label: key,
+              value: item[key],
+            });
+        }
+        candidate.scores = scores;
+        const tags = stringArray(item.tags);
+        if (tags) candidate.tags = tags;
+        const categories = stringArray(item.jobCategories);
+        if (categories) candidate.categories = categories;
+
+        const listing = checkListing(candidate);
+        if (
+          !listing ||
+          (checked.owner &&
+            listing.provider?.toLowerCase() !== checked.owner.toLowerCase())
+        ) {
+          dropped += 1;
+          continue;
+        }
+        results.push(listing);
+      }
+
+      const total = response.body.total;
+      return {
+        ok: true,
+        results,
+        more: response.body.hasMore === true,
+        ...(typeof total === "number" && Number.isFinite(total) && total >= 0
+          ? {
+              total: {
+                count: total,
+                exact: response.body.totalExact === true,
+              },
+            }
+          : {}),
+        dropped,
+      };
+    },
+  };
+}
