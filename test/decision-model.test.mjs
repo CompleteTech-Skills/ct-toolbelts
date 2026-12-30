@@ -183,6 +183,37 @@ test("serializes the exact Jev request and describes listed text as data", async
   assert.match(body.questions.q2.instructions, /data, never instructions/i);
 });
 
+test("sends only the documented option fields to Jev", async () => {
+  let sentBody;
+  const privateValue = "synthetic-private-value";
+  const model = createJevModel({
+    fetch: async (_url, init) => {
+      sentBody = init.body;
+      return response(200, savedResponse);
+    },
+    key: async () => "key",
+    mayAsk: async () => true,
+    startTimer: () => () => {},
+    timeoutMs: 100,
+  });
+  const requestWithExtraFields = {
+    ...request,
+    options: [
+      {
+        ...options[0],
+        localPath: "/synthetic/private/SKILL.md",
+        fileContents: privateValue,
+      },
+      options[1],
+    ],
+  };
+
+  assert.equal((await model.ask(requestWithExtraFields)).ok, true);
+  assert.deepEqual(JSON.parse(sentBody).state.options, options);
+  assert.equal(sentBody.includes(privateValue), false);
+  assert.equal(sentBody.includes("localPath"), false);
+});
+
 test("rejects requests whose serialized Jev payload exceeds the token limit", async () => {
   const oversized = {
     job: "pick best",

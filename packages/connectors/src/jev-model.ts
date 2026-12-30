@@ -220,7 +220,17 @@ export function createJevModel(options: JevOptions): DecisionModel {
       if (!validRequest(request)) return failure("invalid-request");
       const payload = JSON.stringify({
         model: "jev-latest",
-        state: { job: request.job, options: request.options },
+        state: {
+          job: request.job,
+          options: request.options.map((option) => ({
+            id: option.id,
+            kind: option.kind,
+            name: option.name,
+            ...(option.description === undefined
+              ? {}
+              : { description: option.description }),
+          })),
+        },
         questions: Object.fromEntries(
           request.questions.map((question, index) => [
             `q${index}`,
