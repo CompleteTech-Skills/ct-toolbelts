@@ -36,8 +36,35 @@ function pinKey(pin: SavedPin): string {
   return JSON.stringify([pin.belt, pin.agent, pin.project]);
 }
 
-function pinLabel(pin: SavedPin): string {
-  return `${pin.belt} — ${pin.agent} — ${pin.project === null ? "every session" : `this project (${pin.project})`}`;
+function sameProject(a: string | null, b: string | null): boolean {
+  if (a === null || b === null) return a === b;
+  if (process.platform === "win32") {
+    return a.toLowerCase() === b.toLowerCase();
+  }
+  return a === b;
+}
+
+function pinScopeLabel(pin: SavedPin, currentProject: string | null): string {
+  if (pin.project === null) return "every session";
+  if (currentProject !== null && sameProject(pin.project, currentProject)) {
+    return `this project (${pin.project})`;
+  }
+  return `other project (${pin.project})`;
+}
+
+function pinButtonScopeLabel(
+  pin: SavedPin,
+  currentProject: string | null,
+): string {
+  if (pin.project === null) return "every session";
+  if (currentProject !== null && sameProject(pin.project, currentProject)) {
+    return "this project";
+  }
+  return `other project: ${pin.project}`;
+}
+
+function pinLabel(pin: SavedPin, currentProject: string | null): string {
+  return `${pin.belt} — ${pin.agent} — ${pinScopeLabel(pin, currentProject)}`;
 }
 
 function pinView(
@@ -133,15 +160,16 @@ function pinView(
     body.push(el("p", {}, "No pins saved."));
   } else {
     for (const pin of pins) {
+      const label = pinLabel(pin, context.project);
       body.push(
         actionForm(
           "pin-remove",
           { pin: pinKey(pin) },
-          el("span", {}, pinLabel(pin)),
+          el("span", {}, label),
           el(
             "button",
-            { type: "submit", "aria-label": `Unpin ${pinLabel(pin)}` },
-            `Unpin ${pin.belt} for ${pin.agent} (${pin.project === null ? "every session" : "this project"})`,
+            { type: "submit", "aria-label": `Unpin ${label}` },
+            `Unpin ${pin.belt} for ${pin.agent} (${pinButtonScopeLabel(pin, context.project)})`,
           ),
         ),
       );
@@ -157,16 +185,25 @@ export function createPinManagementScreen(
   store: PinStore,
   context: PinManagementContext,
 ): PickerHandlers {
+  if (!context || typeof context !== "object") {
+    throw new TypeError("Pin management context is invalid");
+  }
+  const { belt, madeIn, project } = context;
   if (
-    !context ||
-    typeof context !== "object" ||
-    typeof context.belt !== "string"
+    typeof belt !== "string" ||
+    !agents.includes(madeIn) ||
+    (project !== null && typeof project !== "string")
   ) {
     throw new TypeError("Pin management context is invalid");
   }
+  const boundContext: Readonly<PinManagementContext> = Object.freeze({
+    belt,
+    madeIn,
+    project,
+  });
 
   async function view(message: string | null = null): Promise<PickerView> {
-    return pinView(context, await store.list(), message);
+    return pinView(boundContext, await store.list(), message);
   }
 
   async function update(message: string | null = null) {
@@ -183,7 +220,7 @@ export function createPinManagementScreen(
         if (scope !== "project" && scope !== "every-session") {
           return update("Choose a pin scope.");
         }
-        if (scope === "project" && context.project === null) {
+        if (scope === "project" && boundContext.project === null) {
           return update("Project scope is unavailable; no pin was saved.");
         }
         const selected = values.alsoIn ?? [];
@@ -194,9 +231,9 @@ export function createPinManagementScreen(
           return update("The selected agents were invalid; no pin was saved.");
         }
         await store.pin({
-          belt: context.belt,
-          project: scope === "project" ? context.project : null,
-          madeIn: context.madeIn,
+          belt: boundContext.belt,
+          project: scope === "project" ? boundContext.project : null,
+          madeIn: boundContext.madeIn,
           alsoIn: selected as PinAgent[],
         });
         return update("Pin saved.");
@@ -217,7 +254,7 @@ export function createPinManagementScreen(
           return update("That pin is no longer available.");
         }
         await store.unpin(target);
-        return update(`Unpinned ${pinLabel(target)}.`);
+        return update(`Unpinned ${pinLabel(target, boundContext.project)}.`);
       },
       "pin-cancel": async () => ({
         title: "Manage pinned belts",
