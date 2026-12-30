@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The unload report omits earlier retained context and its new-session guidance.",
-      "done": "The report now lists plan.earlierInContext separately and offers a new session when either retained-context list has entries. The focused test covers both empty-load and follow-up unload cases. Also made source labels explicit only when source-kind metadata is supplied; otherwise they say load, as covered by the focused test."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/unload-belt-member-label-collision.test.mjs (5 passed); node --experimental-strip-types --test --test-concurrency=1 test/report-earlier-retained-items.test.mjs (3 passed); npm run typecheck (passed); npm run format:check (passed). The required ./check gate is pending.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
