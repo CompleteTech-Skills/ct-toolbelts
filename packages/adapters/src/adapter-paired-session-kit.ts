@@ -103,7 +103,8 @@ export async function checkPairedAdapterSessions(
           );
         }
       }
-      unsubscribes[0]?.();
+      const firstUnsubscribe = unsubscribes.shift();
+      firstUnsubscribe?.();
       await left.deliverRound({ sessionId: left.label });
       await right.deliverRound({ sessionId: right.label });
       if ((counts.get(left.label) ?? 0) !== 1)

@@ -12,6 +12,7 @@ function makePair({
   sharedContext = false,
   unsupportedRounds = false,
   unsupportedContext = false,
+  nonIdempotentUnsubscribe = false,
 } = {}) {
   const listeners = new Set();
   let sharedReport = { totalWindow: null, freeSpace: null };
@@ -27,7 +28,13 @@ function makePair({
             use(listener) {
               const target = sharedListeners ? listeners : ownListeners;
               target.add(listener);
-              return () => target.delete(listener);
+              let subscribed = true;
+              return () => {
+                if (nonIdempotentUnsubscribe && !subscribed)
+                  throw new Error("listener already removed");
+                subscribed = false;
+                target.delete(listener);
+              };
             },
           },
       contextSize: unsupportedContext
@@ -57,6 +64,13 @@ function makePair({
 
 test("independent instances isolate rounds, unsubscribe, and interleaved context", async () => {
   const result = await checkPairedAdapterSessions(makePair());
+  assert.deepEqual(result, { problems: [], unsupported: [] });
+});
+
+test("calls a non-idempotent unsubscribe only once", async () => {
+  const result = await checkPairedAdapterSessions(
+    makePair({ nonIdempotentUnsubscribe: true }),
+  );
   assert.deepEqual(result, { problems: [], unsupported: [] });
 });
 
