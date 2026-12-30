@@ -176,7 +176,7 @@ test("skill compact messages and picker details agree across abbreviation bounda
     assert.ok(notice.text.includes(`Changes: ${expectedUrl}`));
     assert.ok(
       row.includes(
-        `<a href="${expectedUrl}" rel="noopener noreferrer" target="_blank">Compare versions</a>`,
+        `<a href="${expectedUrl}" aria-label="Compare versions for ${name} from ${compact.previous} to ${compact.current}" rel="noopener noreferrer" target="_blank">Compare versions</a>`,
       ),
       `Expected comparison link in detail row for ${item.label}`,
     );
@@ -356,7 +356,7 @@ test("mixed skill and tool notices render together in order without cross-row le
   assert.match(rows[0], /<h3>skill: writer<\/h3>/);
   assert.ok(
     rows[0].includes(
-      `<a href="${skillNotice.changesUrl}" rel="noopener noreferrer" target="_blank">Compare versions</a>`,
+      `<a href="${skillNotice.changesUrl}" aria-label="Compare versions for writer from ${skillNotice.previousVersion} to ${skillNotice.currentVersion}" rel="noopener noreferrer" target="_blank">Compare versions</a>`,
     ),
   );
   assert.doesNotMatch(rows[0], /local-mcp|Changed fields:/);
