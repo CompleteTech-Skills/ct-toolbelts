@@ -147,7 +147,7 @@ function assertInstructionInvariants(text) {
   );
 }
 
-test("instructions stay single-line and within 250 chars across competing pin orders and legal name lengths", async (t) => {
+test("instructions stay single-line and within 250 chars across competing pin orders and display-safe name lengths", async (t) => {
   const skill = (name) => ({ kind: "skill", name, shown: `skill ${name}` });
   const tool = (server, name) => ({
     kind: "tool",
@@ -207,19 +207,25 @@ test("instructions stay single-line and within 250 chars across competing pin or
     },
   };
 
-  // Pick a legal skill name whose formatted notice fits right at the 250-char boundary.
-  const exactPrefix = `${serverInstructions} Already loaded: `;
-  const exactSuffix = ".";
-  const exactSkillLen =
-    MAX_INSTRUCTIONS - exactPrefix.length - exactSuffix.length;
-  assert.ok(exactSkillLen > 0 && exactSkillLen <= 200);
-  const exactSkill = `e${"x".repeat(exactSkillLen - 1)}`;
-  const overSkill = `e${"x".repeat(exactSkillLen)}`;
+  // A valid tool identity can reach the exact boundary while each component
+  // remains within the belt schema's 64-character server and 128-character
+  // tool-name limits.
+  const exactToolPrefix = `${serverInstructions} Pinned tools; definitions unavailable in normal mode: `;
+  const exactToolLen = MAX_INSTRUCTIONS - exactToolPrefix.length - 1;
+  const exactServer = "s".repeat(27);
+  const exactToolName = "t".repeat(exactToolLen - exactServer.length - 1);
+  assert.ok(exactToolName.length > 0);
+  assert.ok(exactServer.length <= 64 && exactToolName.length <= 128);
+  const exactTool = `${exactServer}/${exactToolName}`;
+  assert.equal(exactTool.length, exactToolLen);
 
   catalog["exact-fit"] = {
     kind: "return",
-    response: { status: "loaded", items: [skill(exactSkill)] },
+    response: { status: "loaded", items: [tool(exactServer, exactToolName)] },
   };
+  const overSkillLen =
+    MAX_INSTRUCTIONS - serverInstructions.length - " Already loaded: ".length;
+  const overSkill = `e${"x".repeat(overSkillLen - 1)}`;
   catalog["one-over"] = {
     kind: "return",
     response: { status: "loaded", items: [skill(overSkill)] },
@@ -227,12 +233,12 @@ test("instructions stay single-line and within 250 chars across competing pin or
 
   const cases = [
     {
-      name: "single skill hits exact 250-char boundary",
+      name: "valid tool identity hits exact 250-char boundary",
       belts: ["exact-fit"],
       expectedLoaded: ["exact-fit"],
       assertText(text) {
         assert.equal(text.length, MAX_INSTRUCTIONS);
-        assert.equal(text, `${exactPrefix}${exactSkill}${exactSuffix}`);
+        assert.equal(text, `${exactToolPrefix}${exactTool}.`);
       },
     },
     {
@@ -245,7 +251,7 @@ test("instructions stay single-line and within 250 chars across competing pin or
       },
     },
     {
-      name: "max legal 200-char skill name falls back while remaining discoverable in status",
+      name: "out-of-contract 200-char skill name stays display-safe and discoverable in status",
       belts: ["long-200"],
       expectedLoaded: ["long-200"],
       assertText(text) {
