@@ -225,7 +225,10 @@ test("plain and qualified conflicts resolve independently without changing the o
     assert.ok(row?.includes("retained skill:"));
     assert.ok(row.includes(item.commit));
   }
-  assert.ok(!html.includes(COMMIT_D));
+  const conflictRows = rows.filter((row) =>
+    labels.some((label) => row.startsWith(label)),
+  );
+  assert.ok(conflictRows.every((row) => !row.includes(COMMIT_D)));
   assert.deepEqual(offer, before);
 });
 

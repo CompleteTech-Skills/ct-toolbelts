@@ -1,6 +1,10 @@
 /** Picker form for the core BeltUpdateOffer model. */
 
-import type { Belt, BeltItem } from "../../core/src/belt-reader.ts";
+import {
+  readBelt,
+  type Belt,
+  type BeltItem,
+} from "../../core/src/belt-reader.ts";
 import {
   answerBeltUpdate,
   type BeltUpdateLibrary,
@@ -80,7 +84,7 @@ function messageFor(result: BeltUpdateResult): string {
 // aliases only for display so they never enter the belt saved on submit.
 function conflictLookupItems(offer: BeltUpdateOffer): BeltItem[] {
   if (offer.conflicts.length === 0) return offer.items;
-  const labels = new Set(offer.conflicts);
+  const labels = new Set([...offer.gained, ...offer.conflicts]);
   const items = [...offer.items];
   for (const item of offer.items) {
     if (item.kind !== "skill") continue;
@@ -195,6 +199,90 @@ function conflictNodes(label: string, items: readonly BeltItem[]): ViewNode[] {
   ];
 }
 
+function addedItemNodes(offer: BeltUpdateOffer): ViewNode[] {
+  const original = readBelt(
+    offer.entry.text,
+    offer.entry.origin === "imported" ? "portable" : "local",
+  );
+  if (!original.ok) {
+    return [
+      el(
+        "li",
+        {},
+        "Added item details unavailable because the original belt could not be read.",
+      ),
+    ];
+  }
+
+  const originalSkills = new Set(
+    original.belt.items
+      .filter((item) => item.kind === "skill")
+      .map((item) => `${item.repo}\0${item.path}`),
+  );
+  const originalServers = new Map(
+    original.belt.items
+      .filter((item) => item.kind === "tool")
+      .map((item) => [item.server, item]),
+  );
+  const nodes: ViewNode[] = [];
+
+  for (const item of offer.items) {
+    if (item.kind === "skill") {
+      if (originalSkills.has(`${item.repo}\0${item.path}`)) continue;
+      nodes.push(
+        el(
+          "li",
+          {},
+          el("strong", {}, item.name),
+          " — repository ",
+          el("code", {}, item.repo),
+          ", folder ",
+          el("code", {}, item.path),
+          ", commit ",
+          el("code", {}, item.commit),
+        ),
+      );
+      continue;
+    }
+
+    const originalServer = originalServers.get(item.server);
+    const originalToolNames = new Set(
+      originalServer?.tools.map((tool) => tool.name) ?? [],
+    );
+    const addedTools = item.tools.filter(
+      (tool) => !originalToolNames.has(tool.name),
+    );
+    if (addedTools.length === 0) continue;
+
+    nodes.push(
+      el(
+        "li",
+        {},
+        el("strong", {}, item.server),
+        ...(item.package ? [" — package ", el("code", {}, item.package)] : []),
+        ...(item.url ? [" — address ", el("code", {}, item.url)] : []),
+        el(
+          "ul",
+          {},
+          ...addedTools.map((tool) =>
+            el(
+              "li",
+              {},
+              el("strong", {}, `${item.server}/${tool.name}`),
+              ", fingerprint ",
+              el("code", {}, tool.fingerprint),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  return nodes.length > 0
+    ? nodes
+    : [el("li", {}, "No added item details are available.")];
+}
+
 /** Render the update offer with original name, versions, gains, conflicts, and actions. */
 export function updateBeltView(
   proposal: BeltUpdateOffer,
@@ -224,7 +312,7 @@ export function updateBeltView(
       "section",
       {},
       el("h3", {}, "Added items"),
-      el("ul", {}, ...offer.gained.map((item) => el("li", {}, item))),
+      el("ul", {}, ...addedItemNodes(offer)),
     ),
     el(
       "section",
