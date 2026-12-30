@@ -48,11 +48,29 @@ export async function connectMcp(
   let nextId = 0;
   const pending = new Map<number, Pending>();
   const changedListeners = new Set<() => void>();
+  let failure: Error | undefined;
+
+  const fail = (cause: unknown) => {
+    if (failure) return;
+    failure = cause instanceof Error ? cause : new Error(String(cause));
+    for (const entry of pending.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(failure);
+    }
+    pending.clear();
+    void Promise.resolve()
+      .then(() => transport.close())
+      .catch(() => {});
+  };
 
   transport.onMessage((message) => {
     if (!record(message) || message.jsonrpc !== "2.0") return;
     if (message.method === "ping" && Object.hasOwn(message, "id")) {
-      void transport.send({ jsonrpc: "2.0", id: message.id, result: {} });
+      void Promise.resolve()
+        .then(() =>
+          transport.send({ jsonrpc: "2.0", id: message.id, result: {} }),
+        )
+        .catch(fail);
       return;
     }
     if (message.method === "notifications/tools/list_changed") {
@@ -84,6 +102,7 @@ export async function connectMcp(
   });
 
   const request = (method: string, params?: Record<string, unknown>) => {
+    if (failure) return Promise.reject(failure);
     const id = ++nextId;
     return new Promise<Record<string, unknown>>((resolve, reject) => {
       const timer = setTimeout(() => {
@@ -150,6 +169,7 @@ export async function connectMcp(
       changedListeners.add(callback);
     },
     close() {
+      failure ??= new Error("MCP connection closed");
       for (const entry of pending.values()) {
         clearTimeout(entry.timer);
         entry.reject(new Error("MCP connection closed"));

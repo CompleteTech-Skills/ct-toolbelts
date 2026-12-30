@@ -101,6 +101,14 @@ export function createPassThrough(deps: {
   const held = new Set<string>();
   const dirty = new Set<string>();
   const refreshes = new Map<string, Promise<void>>();
+  const generations = new Map<string, number>();
+  const revisions = new Map<string, number>();
+
+  const invalidate = (key: string) => {
+    const generation = (generations.get(key) ?? 0) + 1;
+    generations.set(key, generation);
+    return generation;
+  };
 
   const connectionFor = (server: string) => {
     let connection = connections.get(server);
@@ -108,7 +116,10 @@ export function createPassThrough(deps: {
       connection = Promise.resolve()
         .then(() => deps.connect(server))
         .then((connected) => {
-          connected.onToolsChanged(() => dirty.add(server));
+          connected.onToolsChanged(() => {
+            dirty.add(server);
+            revisions.set(server, (revisions.get(server) ?? 0) + 1);
+          });
           return connected;
         })
         .catch((error: unknown) => {
@@ -172,7 +183,12 @@ export function createPassThrough(deps: {
 
   return {
     async load(server: string, namedTools: NamedTool[]) {
+      const tokens = namedTools.map((requested) =>
+        invalidate(`${server}/${requested.name}`),
+      );
       const connection = await connectionFor(server);
+      await refresh(server);
+      const revision = revisions.get(server) ?? 0;
       const definitions = await connection.listTools();
       const byName = new Map(
         definitions
@@ -182,9 +198,17 @@ export function createPassThrough(deps: {
       const items: { kind: "tool"; name: string; shown: string }[] = [];
       const missing: string[] = [];
       const newlyHeld: string[] = [];
-      for (const requested of namedTools) {
+      for (const [index, requested] of namedTools.entries()) {
         const tool = byName.get(requested.name);
         const key = `${server}/${requested.name}`;
+        const ensureCurrent = () => {
+          if (
+            generations.get(key) !== tokens[index] ||
+            (revisions.get(server) ?? 0) !== revision
+          )
+            throw new Error("Tool load was superseded");
+        };
+        ensureCurrent();
         if (!tool) {
           loaded.delete(key);
           held.delete(key);
@@ -192,6 +216,7 @@ export function createPassThrough(deps: {
           continue;
         }
         const decision = await deps.review(server, tool, requested.fingerprint);
+        ensureCurrent();
         if (decision === "hold") {
           loaded.delete(key);
           held.add(key);
@@ -213,6 +238,7 @@ export function createPassThrough(deps: {
       return { items, missing, held: newlyHeld };
     },
     unload(name: string) {
+      invalidate(name);
       loaded.delete(name);
       held.delete(name);
     },

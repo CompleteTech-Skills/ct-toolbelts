@@ -82,6 +82,7 @@ test("MCP connection initializes, pages tools, responds to ping and rejects JSON
   });
   await changed;
   transport.emit({ jsonrpc: "2.0", id: "ping-1", method: "ping" });
+  await new Promise((resolve) => setImmediate(resolve));
   assert.ok(
     transport.sent.some((message) => message.id === "ping-1" && message.result),
   );
@@ -473,4 +474,92 @@ test("unload during refresh review cannot restore the tool", async () => {
   gate.resolve();
   await assert.rejects(run, /not loaded/);
   assert.equal(f.calls.length, 0);
+});
+
+test("unload and newer loads supersede pending explicit loads", async () => {
+  for (const action of ["unload", "newer"]) {
+    const started = deferred();
+    const gate = deferred();
+    let reviews = 0;
+    const f = fixture({
+      review: async () => {
+        if (++reviews === 1) {
+          started.resolve();
+          await gate.promise;
+          return "load";
+        }
+        return "hold";
+      },
+    });
+    const old = f.pass.load("srv", named);
+    await started.promise;
+    if (action === "unload") f.pass.unload("srv/write");
+    else assert.deepEqual((await f.pass.load("srv", named)).held, ["write"]);
+    gate.resolve();
+    await assert.rejects(old, /superseded/);
+    await assert.rejects(f.pass.run("srv/write", {}), /held|not loaded/);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("a notification and refresh invalidate an older explicit load", async () => {
+  const started = deferred();
+  const gate = deferred();
+  let reviews = 0;
+  const f = fixture({
+    review: async (_server, definition) => {
+      if (++reviews === 2) {
+        started.resolve();
+        await gate.promise;
+      }
+      return definition.description === "held" ? "hold" : "load";
+    },
+  });
+  await f.pass.load("srv", named);
+  const old = f.pass.load("srv", named);
+  await started.promise;
+  f.change(tool("write", "held"));
+  await assert.rejects(f.pass.run("srv/write", {}), /held/);
+  gate.resolve();
+  await assert.rejects(old, /superseded/);
+  await assert.rejects(f.pass.run("srv/write", {}), /held/);
+  assert.equal(f.calls.length, 0);
+});
+
+test("a notification during listing invalidates the old list result", async () => {
+  const started = deferred();
+  const gate = deferred();
+  const f = fixture({
+    list: async (definition) => {
+      started.resolve();
+      await gate.promise;
+      return [definition];
+    },
+  });
+  const load = f.pass.load("srv", named);
+  await started.promise;
+  f.change(tool("write", "changed"));
+  gate.resolve();
+  await assert.rejects(load, /superseded/);
+  await assert.rejects(f.pass.run("srv/write", {}), /not loaded/);
+});
+
+test("failed ping reply closes the connection and rejects pending and future requests", async () => {
+  let closed = 0;
+  const transport = fakeTransport(async (message, t) => {
+    if (message.method === "initialize")
+      t.emit({ jsonrpc: "2.0", id: message.id, result: {} });
+    if (message.id === "ping") throw Error("write failed");
+  });
+  transport.close = async () => {
+    closed++;
+    throw Error("close failed");
+  };
+  const connection = await connectMcp(transport, { timeoutMs: 1000 });
+  const pending = connection.listTools();
+  transport.emit({ jsonrpc: "2.0", id: "ping", method: "ping" });
+  await assert.rejects(pending, /write failed/);
+  await assert.rejects(connection.listTools(), /write failed/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(closed, 1);
 });
