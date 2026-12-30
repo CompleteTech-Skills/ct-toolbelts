@@ -76,16 +76,6 @@ function decision(
   });
 }
 
-function pausedForFailedScan(
-  coverage: ApprovalDecision["tableCoverage"],
-): ApprovalDecision {
-  return decision(
-    "paused",
-    "The security scan failed; the item is paused.",
-    coverage,
-  );
-}
-
 function nonblank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
@@ -93,10 +83,16 @@ function nonblank(value: unknown): value is string {
 /** Evaluate supplied immutable facts without changing or persisting them. */
 export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   const coverage = facts.tableRowDisclosed === true ? "verified" : "unverified";
+  const versioned =
+    facts.operation === "download" || facts.operation === "load";
+  if (versioned && facts.scan === "failed") {
+    return decision(
+      "paused",
+      "The security scan failed; the item is paused.",
+      coverage,
+    );
+  }
   if (coverage === "unverified") {
-    if (facts.operation === "load" && facts.scan === "failed") {
-      return pausedForFailedScan(coverage);
-    }
     return decision(
       "unverified",
       "The applicable approval table row is undisclosed.",
@@ -116,12 +112,6 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   }
 
   if (
-    (facts.operation === "download" || facts.operation === "load") &&
-    facts.scan === "failed"
-  ) {
-    return pausedForFailedScan(coverage);
-  }
-  if (
     !nonblank(facts.scopeId) ||
     !nonblank(facts.itemId) ||
     (facts.scope === "skill" && facts.itemId !== facts.scopeId)
@@ -133,21 +123,10 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     );
   }
 
-  // Search and unload are distinct from acquiring or loading an item.
-  if (facts.operation === "search")
-    return decision(
-      "allowed",
-      "Searching does not grant download or load approval.",
-      coverage,
-    );
-  if (facts.operation === "unload")
-    return decision(
-      "allowed",
-      "Unloading does not require approval.",
-      coverage,
-    );
-
-  if (facts.scan !== "passed")
+  // Retrieval supplies the files for the local scan. A missing result is
+  // expected before retrieval; a chosen scanner failing to run is a failure.
+  const beforeScan = facts.operation === "download" && facts.scan === "missing";
+  if (versioned && !beforeScan && facts.scan !== "passed")
     return decision(
       "unverified",
       "Scan evidence is missing, ambiguous, or invalid.",
@@ -169,6 +148,10 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     );
   }
 
+  // A scope grant covers additions, but a known item's version must come
+  // from that item, not a different member of the same scope.
+  const scopeGrant =
+    facts.setting === "never-ask" && (!versioned || facts.isNewItem);
   const evidence = facts.evidence;
   const evidenceMatches =
     evidence?.valid === true &&
@@ -180,8 +163,7 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     Array.isArray(evidence.operations) &&
     evidence.operations.every((operation) => operations.includes(operation)) &&
     evidence.operations.includes(facts.operation) &&
-    (facts.setting === "never-ask" ||
-      (nonblank(evidence.itemId) && evidence.itemId === facts.itemId));
+    (scopeGrant || evidence.itemId === facts.itemId);
 
   if (!evidenceMatches) {
     return decision(
@@ -191,15 +173,22 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     );
   }
 
-  if (facts.setting === "never-ask") {
+  if (!versioned) {
     return decision(
       "allowed",
-      "The matching scope approval covers existing and new items, including downloads.",
+      `The approval covers this ${facts.operation} operation.`,
       coverage,
     );
   }
 
   if (facts.isNewItem) {
+    if (scopeGrant) {
+      return decision(
+        "allowed",
+        "The matching scope approval covers this new item.",
+        coverage,
+      );
+    }
     return decision(
       "approval-required",
       "A new item needs approval under this setting.",
@@ -218,7 +207,10 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   if (sameVersion)
     return decision("allowed", "The exact approved version matches.", coverage);
 
-  if (facts.setting === "one-time-plus-updates") {
+  if (
+    facts.setting === "one-time-plus-updates" ||
+    facts.setting === "never-ask"
+  ) {
     return decision(
       "soft-warning",
       "The approved item changed; updates remain covered with a soft warning.",

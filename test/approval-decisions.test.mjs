@@ -28,22 +28,71 @@ function evidence(overrides = {}) {
 }
 
 test("search, download, load, and unload are independent operations", () => {
+  const operations = ["search", "download", "load", "unload"];
+  for (const operation of operations) {
+    const facts = { ...base, operation };
+    assert.equal(decideApproval(facts).outcome, "approval-required", operation);
+    for (const approved of operations) {
+      const result = decideApproval({
+        ...facts,
+        evidence: evidence({ operations: [approved] }),
+      });
+      assert.equal(
+        result.outcome,
+        operation === approved ? "allowed" : "approval-required",
+        `${operation} with ${approved} approval`,
+      );
+    }
+  }
+});
+
+test("search and unload need matching evidence but no scan or version", () => {
+  for (const operation of ["search", "unload"]) {
+    const facts = { ...base, operation, scan: "missing", currentVersion: "" };
+    const grant = { operations: [operation], approvedVersion: undefined };
+    assert.equal(
+      decideApproval({ ...facts, evidence: evidence(grant) }).outcome,
+      "allowed",
+    );
+    for (const mismatch of [
+      { valid: false },
+      { scopeId: "belt:other" },
+      { itemId: "skill:other" },
+      { setting: "one-time-plus-updates" },
+      { operations: [operation, "unknown"] },
+    ]) {
+      assert.equal(
+        decideApproval({
+          ...facts,
+          evidence: evidence({ ...grant, ...mismatch }),
+        }).outcome,
+        "approval-required",
+      );
+    }
+  }
+});
+
+test("a first download needs approval and the subsequent load needs a passed scan", () => {
+  const facts = { ...base, operation: "download", scan: "missing" };
+  assert.equal(decideApproval(facts).outcome, "approval-required");
   assert.equal(
-    decideApproval({ ...base, operation: "search" }).outcome,
-    "allowed",
-  );
-  assert.equal(
-    decideApproval({ ...base, operation: "unload" }).outcome,
-    "allowed",
-  );
-  assert.equal(
-    decideApproval({ ...base, operation: "download" }).outcome,
+    decideApproval({ ...facts, evidence: evidence({ operations: ["load"] }) })
+      .outcome,
     "approval-required",
   );
+  const approved = { ...facts, evidence: evidence() };
+  assert.equal(decideApproval(approved).outcome, "allowed");
   assert.equal(
-    decideApproval({ ...base, operation: "load" }).outcome,
+    decideApproval({ ...approved, currentVersion: "v2" }).outcome,
     "approval-required",
   );
+  const load = { ...approved, operation: "load" };
+  assert.equal(decideApproval(load).outcome, "unverified");
+  assert.equal(decideApproval({ ...load, scan: "passed" }).outcome, "allowed");
+  for (const scan of ["invalid", "ambiguous", undefined]) {
+    assert.equal(decideApproval({ ...approved, scan }).outcome, "unverified");
+    assert.equal(decideApproval({ ...load, scan }).outcome, "unverified");
+  }
 });
 
 test("an exact version is allowed; a changed version asks again for one time", () => {
@@ -79,6 +128,8 @@ test("never ask covers additions and downloads in approved non-skill scopes", ()
       scopeId: `id:${scope}`,
       setting: "never-ask",
       operations: ["download", "load"],
+      itemId: undefined,
+      approvedVersion: undefined,
     });
     const facts = {
       ...base,
@@ -87,10 +138,21 @@ test("never ask covers additions and downloads in approved non-skill scopes", ()
       scopeId: `id:${scope}`,
       setting: "never-ask",
       isNewItem: true,
+      scan: "missing",
+      evidence: approval,
     };
+    assert.equal(decideApproval(facts).outcome, "allowed", scope);
     assert.equal(
-      decideApproval({ ...facts, evidence: approval }).outcome,
-      "allowed",
+      decideApproval({
+        ...facts,
+        evidence: { ...approval, operations: ["load"] },
+      }).outcome,
+      "approval-required",
+      scope,
+    );
+    assert.equal(
+      decideApproval({ ...facts, operation: "load" }).outcome,
+      "unverified",
       scope,
     );
   }
@@ -150,18 +212,6 @@ test("versions and new items follow each setting across every documented scope",
           `${scope}/${setting} changed`,
         );
         assert.equal(newItem.outcome, "unverified", `${scope}/${setting} new`);
-      } else if (setting === "never-ask") {
-        assert.equal(
-          sameVersion.outcome,
-          "allowed",
-          `${scope}/${setting} exact`,
-        );
-        assert.equal(
-          changedVersion.outcome,
-          "allowed",
-          `${scope}/${setting} changed`,
-        );
-        assert.equal(newItem.outcome, "allowed", `${scope}/${setting} new`);
       } else {
         assert.equal(
           sameVersion.outcome,
@@ -174,8 +224,12 @@ test("versions and new items follow each setting across every documented scope",
           `${scope}/${setting} changed`,
         );
         assert.equal(
+          changedVersion.requiresHumanApproval,
+          setting === "one-time",
+        );
+        assert.equal(
           newItem.outcome,
-          "approval-required",
+          setting === "never-ask" ? "allowed" : "approval-required",
           `${scope}/${setting} new`,
         );
       }
@@ -193,33 +247,32 @@ test("every failed scan pauses download and load under every setting", () => {
         setting,
         operations: [operation],
       });
-      assert.equal(
-        decideApproval({
+      for (const tableRowDisclosed of [true, false]) {
+        const result = decideApproval({
           ...base,
           setting,
           scope,
+          scopeId: approval.scopeId,
           operation,
           scan: "failed",
+          tableRowDisclosed,
           evidence: approval,
-        }).outcome,
-        "paused",
-      );
+        });
+        assert.equal(result.outcome, "paused", `${operation}/${setting}`);
+        assert.equal(
+          result.tableCoverage,
+          tableRowDisclosed ? "verified" : "unverified",
+        );
+        assert.equal(result.requiresHumanApproval, true);
+      }
     }
   }
 });
 
-test("a failed load scan still pauses when the approval table row is undisclosed", () => {
-  for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
-    const result = decideApproval({
-      ...base,
-      setting,
-      scan: "failed",
-      tableRowDisclosed: false,
-      evidence: evidence({ setting }),
-    });
-    assert.equal(result.outcome, "paused", setting);
-    assert.equal(result.tableCoverage, "unverified", setting);
-    assert.equal(result.requiresHumanApproval, true, setting);
+test("a failed scan takes precedence over invalid facts and missing approval", () => {
+  for (const operation of ["download", "load"]) {
+    const facts = { ...base, operation, scan: "failed", setting: "unknown" };
+    assert.equal(decideApproval(facts).outcome, "paused");
   }
 });
 
@@ -272,7 +325,7 @@ test("scope, operation, setting, evidence, and table uncertainty never imply con
 });
 
 test("versioned approval requires both nonblank versions", () => {
-  for (const setting of ["one-time", "one-time-plus-updates"]) {
+  for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
     for (const version of [undefined, "", "   "]) {
       for (const facts of [
         {
@@ -302,7 +355,7 @@ test("versioned approval requires both nonblank versions", () => {
 });
 
 test("approval identities bind scope and item without blank identifiers", () => {
-  for (const setting of ["one-time", "one-time-plus-updates"]) {
+  for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
     for (const facts of [
       {
         ...base,
