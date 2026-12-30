@@ -93,8 +93,8 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
             refListing.refAndPath !== undefined &&
             pathListing.path !== undefined
           ) {
-            const suffixMatches = members.filter(
-              (candidate) =>
+            const suffixPaths = new Set(
+              members.flatMap((candidate) =>
                 candidate.repo?.toLowerCase() ===
                   refListing.repo!.toLowerCase() &&
                 candidate.name === refListing.name &&
@@ -105,12 +105,27 @@ export function explainListingMergeWitnesses<L extends MergeableListing>(
                     (_, start, parts) =>
                       start > 0 &&
                       parts.slice(start).join("/") === candidate.path,
-                  ),
+                  )
+                  ? [candidate.path]
+                  : [],
+              ),
             );
-            if (
-              suffixMatches.length === 1 &&
-              suffixMatches[0] === pathListing
-            ) {
+            const pathMatches =
+              pathListing.path !== undefined &&
+              suffixPaths.has(pathListing.path) &&
+              suffixPaths.size === 1;
+            const rootMatches =
+              pathListing.path === "." &&
+              members.some(
+                (candidate) =>
+                  candidate.repo?.toLowerCase() ===
+                    refListing.repo!.toLowerCase() &&
+                  candidate.name === refListing.name &&
+                  candidate.path === ".",
+              ) &&
+              (suffixPaths.size === 0 ||
+                (suffixPaths.size === 1 && suffixPaths.has(".")));
+            if (pathMatches || rootMatches) {
               link(left, right, "repository-ref");
               continue;
             }

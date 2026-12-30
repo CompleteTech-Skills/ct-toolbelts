@@ -91,3 +91,44 @@ test("keeps same-name folders distinct and preserves separate URLs from one sour
   );
   assert.equal(first.witnesses[0].evidence[0].kind, "repository-folder");
 });
+
+test("counts duplicate records of one folder once for pathless ref evidence", () => {
+  const input = [
+    item("alpha", "one", {
+      repo: "github.com/example/skills",
+      path: "skills/one",
+    }),
+    item("beta", "duplicate", {
+      repo: "github.com/example/skills",
+      path: "skills/one",
+    }),
+    item("gamma", "ref", {
+      repo: "github.com/example/skills",
+      refAndPath: "main/skills/one",
+    }),
+  ];
+  const [group] = explain(input);
+  const refWitness = group.witnesses.find(
+    (witness) => witness.listing === input[2],
+  );
+  assert.ok(refWitness);
+  assert.deepEqual(
+    refWitness.evidence.map((evidence) => evidence.kind),
+    ["repository-ref", "repository-ref"],
+  );
+});
+
+test("matches a pathless ref to a root skill", () => {
+  const input = [
+    item("alpha", "root", {
+      repo: "github.com/example/skills",
+      path: ".",
+    }),
+    item("beta", "ref", {
+      repo: "github.com/example/skills",
+      refAndPath: "main",
+    }),
+  ];
+  const [group] = explain(input);
+  assert.equal(group.witnesses[1].evidence[0].kind, "repository-ref");
+});
