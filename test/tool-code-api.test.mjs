@@ -76,6 +76,21 @@ test("keeps suffix collisions unique and stable across input order", async () =>
   assert.deepEqual(calls, await make([...entries].reverse()));
 });
 
+test("keeps generated server identifiers unique across suffix collisions", async () => {
+  const entries = ["a b", "a-b", "a_b_d44362"].map((server) => ({
+    server,
+    tool: tool("read"),
+  }));
+  const make = async (values) => {
+    const api = createToolCodeApi();
+    await api.update(values);
+    return values.map(({ server }) => api.lookUp(`${server}/read`).call).sort();
+  };
+  const calls = await make(entries);
+  assert.equal(new Set(calls).size, 3);
+  assert.deepEqual(calls, await make([...entries].reverse()));
+});
+
 test("list includes short summaries and never exposes schemas", async () => {
   const api = createToolCodeApi();
   await api.update([
@@ -181,7 +196,7 @@ test("falls back to unknown when additional properties conflict with declared fi
   );
 });
 
-test("a newer completed update cannot be overwritten by an older pending update", async () => {
+test("updates commit in call order when they overlap", async () => {
   const api = createToolCodeApi();
   const read = { server: "srv", tool: tool("read") };
   await api.update([read]);
@@ -214,12 +229,13 @@ test("a newer completed update cannot be overwritten by an older pending update"
   try {
     const pending = api.update([read]);
     await started;
-    assert.deepEqual(await api.update([]), {
+    const unloading = api.update([]);
+    releaseFirst();
+    assert.deepEqual(await pending, { created: [], removed: [] });
+    assert.deepEqual(await unloading, {
       created: [],
       removed: ["srv/read"],
     });
-    releaseFirst();
-    assert.deepEqual(await pending, { created: [], removed: [] });
   } finally {
     Object.defineProperty(globalThis, "crypto", {
       configurable: true,
@@ -228,6 +244,57 @@ test("a newer completed update cannot be overwritten by an older pending update"
   }
   assert.deepEqual(api.list(), []);
   assert.throws(() => api.lookUp("srv.read"), /not loaded/u);
+});
+
+test("a failed newer update does not cancel an older valid update", async () => {
+  const api = createToolCodeApi();
+  await api.update([{ server: "srv", tool: tool("read") }]);
+  const crypto = globalThis.crypto;
+  const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
+  let releaseFirst;
+  let firstDigestStarted;
+  const started = new Promise((resolve) => {
+    firstDigestStarted = resolve;
+  });
+  const blocked = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: {
+      subtle: {
+        async digest(...args) {
+          firstDigestStarted();
+          await blocked;
+          return originalDigest(...args);
+        },
+      },
+    },
+  });
+  try {
+    const pending = api.update([{ server: "srv", tool: tool("write") }]);
+    await started;
+    const failed = api.update([
+      { server: "srv", tool: tool("duplicate") },
+      { server: "srv", tool: tool("duplicate") },
+    ]);
+    releaseFirst();
+    assert.deepEqual(await pending, {
+      created: ["srv/write"],
+      removed: ["srv/read"],
+    });
+    await assert.rejects(failed, /Duplicate tool key: srv\/duplicate/u);
+  } finally {
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: crypto,
+    });
+  }
+  assert.deepEqual(
+    api.list().map(({ key }) => key),
+    ["srv/write"],
+  );
+  assert.equal(api.lookUp("srv.write").key, "srv/write");
 });
 
 test("refuses unloaded names", () => {

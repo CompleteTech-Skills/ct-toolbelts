@@ -245,7 +245,7 @@ export function createToolCodeApi(): {
   resolve(call: string): string;
 } {
   let entries = new Map<string, Entry>();
-  let updateGeneration = 0;
+  let updateQueue: Promise<void> = Promise.resolve();
   const byName = (name: string): Entry => {
     const entry =
       entries.get(name) ??
@@ -254,60 +254,65 @@ export function createToolCodeApi(): {
     return entry;
   };
   return {
-    async update(tools) {
-      const generation = ++updateGeneration;
-      const keys = new Set<string>();
-      for (const item of tools) {
-        const name = item.tool.name;
-        if (typeof item.server !== "string" || typeof name !== "string")
-          throw new TypeError("Tool server and name must be strings");
-        const key = `${item.server}/${name}`;
-        if (keys.has(key)) throw new Error(`Duplicate tool key: ${key}`);
-        keys.add(key);
-      }
-      const servers = assignIdentifiers(tools.map((item) => item.server));
-      const toolNames = assignIdentifiers(
-        tools.map((item) => item.tool.name as string),
+    update(tools) {
+      const operation = updateQueue.then(async () => {
+        const keys = new Set<string>();
+        for (const item of tools) {
+          const name = item.tool.name;
+          if (typeof item.server !== "string" || typeof name !== "string")
+            throw new TypeError("Tool server and name must be strings");
+          const key = `${item.server}/${name}`;
+          if (keys.has(key)) throw new Error(`Duplicate tool key: ${key}`);
+          keys.add(key);
+        }
+        const servers = assignIdentifiers(tools.map((item) => item.server));
+        const toolNames = assignIdentifiers(
+          tools.map((item) => item.tool.name as string),
+        );
+        const staged = new Map<string, Entry>();
+        for (const item of tools) {
+          const name = item.tool.name as string;
+          const key = `${item.server}/${name}`;
+          const call = `${servers.get(item.server)}.${toolNames.get(name)}`;
+          const fingerprint = await toolFingerprint(item.tool);
+          const old = entries.get(key);
+          const declarationText =
+            old && old.call === call && old.fingerprint === fingerprint
+              ? old.declaration
+              : declaration(toolNames.get(name) as string, item.tool);
+          const summary = cleanOutsideText(item.tool.description).slice(0, 120);
+          staged.set(key, {
+            server: item.server,
+            tool: item.tool,
+            key,
+            call,
+            fingerprint,
+            declaration: declarationText,
+            summary,
+          });
+        }
+        const created = [...staged.values()]
+          .filter((entry) => {
+            const old = entries.get(entry.key);
+            return (
+              !old ||
+              old.call !== entry.call ||
+              old.fingerprint !== entry.fingerprint
+            );
+          })
+          .map((entry) => entry.key)
+          .sort();
+        const removed = [...entries.keys()]
+          .filter((key) => !staged.has(key))
+          .sort();
+        entries = staged;
+        return { created, removed };
+      });
+      updateQueue = operation.then(
+        () => undefined,
+        () => undefined,
       );
-      const staged = new Map<string, Entry>();
-      for (const item of tools) {
-        const name = item.tool.name as string;
-        const key = `${item.server}/${name}`;
-        const call = `${servers.get(item.server)}.${toolNames.get(name)}`;
-        const fingerprint = await toolFingerprint(item.tool);
-        const old = entries.get(key);
-        const declarationText =
-          old && old.call === call && old.fingerprint === fingerprint
-            ? old.declaration
-            : declaration(toolNames.get(name) as string, item.tool);
-        const summary = cleanOutsideText(item.tool.description).slice(0, 120);
-        staged.set(key, {
-          server: item.server,
-          tool: item.tool,
-          key,
-          call,
-          fingerprint,
-          declaration: declarationText,
-          summary,
-        });
-      }
-      if (generation !== updateGeneration) return { created: [], removed: [] };
-      const created = [...staged.values()]
-        .filter((entry) => {
-          const old = entries.get(entry.key);
-          return (
-            !old ||
-            old.call !== entry.call ||
-            old.fingerprint !== entry.fingerprint
-          );
-        })
-        .map((entry) => entry.key)
-        .sort();
-      const removed = [...entries.keys()]
-        .filter((key) => !staged.has(key))
-        .sort();
-      entries = staged;
-      return { created, removed };
+      return operation;
     },
     list() {
       return [...entries.values()].map(({ call, key, summary }) => ({
