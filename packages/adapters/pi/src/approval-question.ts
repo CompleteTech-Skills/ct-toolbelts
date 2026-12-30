@@ -24,6 +24,14 @@ const cleanName = (value: string): string =>
     .replace(/[\p{Cc}\p{Cf}\u202a-\u202e\u2066-\u2069]/giu, " ")
     .replace(/ {2,}/gu, " ")
     .trim();
+const escapeFormatCharacters = (value: string): string =>
+  value.replace(/\p{Cf}/gu, (character) => {
+    let escaped = "";
+    for (let i = 0; i < character.length; i++) {
+      escaped += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
+    }
+    return escaped;
+  });
 
 export function questionText(question: PiQuestion): {
   title: string;
@@ -43,10 +51,11 @@ export function questionText(question: PiQuestion): {
   const server = cleanName(question.server);
   const tool = cleanName(question.tool);
   const title = `Approve ${server} / ${tool}?`;
-  const serialized = JSON.stringify(question.args, null, 2);
-  if (serialized === undefined) {
+  const rawSerialized = JSON.stringify(question.args, null, 2);
+  if (rawSerialized === undefined) {
     throw new TypeError("Tool input cannot be written as JSON.");
   }
+  const serialized = escapeFormatCharacters(rawSerialized);
   const shown = serialized.slice(0, 4000);
   const hidden = serialized.length - shown.length;
   const readOnly = question.readOnlyLabel
@@ -111,7 +120,13 @@ export async function askInPi(
     }
 
     Promise.resolve()
-      .then(() => ask.confirm(text.title, text.message))
+      .then(() => {
+        if (settled || signal.aborted) {
+          onAbort();
+          return undefined;
+        }
+        return ask.confirm(text.title, text.message);
+      })
       .then((response) => {
         if (response === true) {
           finish({

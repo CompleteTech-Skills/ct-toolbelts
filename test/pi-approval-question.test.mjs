@@ -87,10 +87,25 @@ test("a late yes is ignored", async () => {
     toolQuestion,
     controller.signal,
   );
+  await Promise.resolve();
   controller.abort();
   assert.equal((await pending).answer, "waiting");
   resolveConfirm(true);
   await Promise.resolve();
+});
+
+test("abort before the confirmation dispatch does not open a prompt", async () => {
+  const controller = new AbortController();
+  let called = false;
+  const pending = askInPi(
+    { mode: "tui", confirm: async () => (called = true) },
+    toolQuestion,
+    controller.signal,
+  );
+  controller.abort();
+  assert.equal((await pending).answer, "waiting");
+  await Promise.resolve();
+  assert.equal(called, false);
 });
 
 test("the question shows server, tool and input", () => {
@@ -128,6 +143,17 @@ test("hostile names stay on one line", () => {
   assert.equal(question.title, "Approve bad server name / tool name?");
   assert.equal(question.title.includes("\n"), false);
   assert.equal(question.message.includes("\u202E"), false);
+});
+
+test("tool input escapes BMP and astral format characters as JSON escapes", () => {
+  const args = { path: "name\u202Egpj.exe", marker: "x\u{E0001}y" };
+  const question = questionText({ ...toolQuestion, args });
+  assert.equal(question.message.includes("\u202E"), false);
+  assert.equal(question.message.includes("\u{E0001}"), false);
+  const shown = question.message.split("Input:\n")[1];
+  assert.match(shown, /name\\u202egpj\.exe/);
+  assert.match(shown, /x\\udb40\\udc01y/);
+  assert.deepEqual(JSON.parse(shown), args);
 });
 
 test("every load item is listed", () => {
