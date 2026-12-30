@@ -205,6 +205,49 @@ test("one cancelled caller does not cancel a shared source search", async () => 
   assert.equal(calls, 1);
 });
 
+test("a private joiner prevents a shared result from being saved to disk", async () => {
+  let stored;
+  const file = {
+    read: async () => stored,
+    replace: async (next) => {
+      stored = next;
+    },
+  };
+  const cache = createSearchCache({ file, now: () => 1000 });
+  let finishSearch;
+  const connector = {
+    source: "policy-shared",
+    search() {
+      return new Promise((resolve) => {
+        finishSearch = () =>
+          resolve({
+            ok: true,
+            results: [listing("policy-shared", "private")],
+            more: false,
+            dropped: 0,
+          });
+      });
+    },
+  };
+  const publicSource = createCachedSourceSearch(connector, cache, {
+    saveToDisk: true,
+    keepMs: 100,
+  });
+  const privateSource = createCachedSourceSearch(connector, cache, {
+    saveToDisk: false,
+    keepMs: 100,
+  });
+
+  const publicSearch = publicSource.search({ text: "same" });
+  await new Promise((resolve) => setImmediate(resolve));
+  const privateSearch = privateSource.search({ text: "same" });
+  await new Promise((resolve) => setImmediate(resolve));
+  finishSearch();
+  await Promise.all([publicSearch, privateSearch]);
+
+  assert.deepEqual(JSON.parse(stored).results, {});
+});
+
 test("a caller after the last cancellation waits for a fresh request", async () => {
   const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
   let calls = 0;

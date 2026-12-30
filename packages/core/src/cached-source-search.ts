@@ -69,6 +69,7 @@ export function createCachedSourceSearch(
         if (signal?.aborted) throw signal.reason;
         shared = inFlight.get(key);
       }
+      let answerPromise: Promise<CachedAnswer<SavedAnswer>>;
       if (!shared) {
         const controller = new AbortController();
         let pending: SharedRequest;
@@ -82,6 +83,14 @@ export function createCachedSourceSearch(
         pending = { controller, callers: 0, promise };
         shared = pending;
         inFlight.set(key, shared);
+        answerPromise = promise;
+      } else {
+        // Let the cache apply each adapter's policy even when this adapter
+        // joins an upstream request already reserved by another one. The cache
+        // shares the pending answer and runs reserve() for every caller.
+        answerPromise = cache.search(connector.source, input, policy, () =>
+          connector.search(input, shared!.controller.signal),
+        );
       }
       shared.callers++;
       let active = true;
@@ -100,7 +109,7 @@ export function createCachedSourceSearch(
                 reject(signal.reason);
               };
               signal.addEventListener("abort", onAbort, { once: true });
-              shared!.promise.then(
+              answerPromise.then(
                 (value) => {
                   signal.removeEventListener("abort", onAbort);
                   resolve(value);
@@ -112,7 +121,7 @@ export function createCachedSourceSearch(
               );
               if (signal.aborted) onAbort();
             })
-          : await shared.promise;
+          : await answerPromise;
       } finally {
         leave();
       }
