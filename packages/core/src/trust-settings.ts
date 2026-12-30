@@ -57,6 +57,14 @@ function nonblank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function validOrganizationLogin(login: string): boolean {
+  return (
+    login.length >= 1 &&
+    login.length <= 39 &&
+    /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(login)
+  );
+}
+
 function validEvidence(value: unknown): value is ApprovalEvidence {
   if (!record(value) || !exactKeys(value, evidenceKeys)) return false;
   if (
@@ -152,6 +160,7 @@ export function checkTrustState(value: unknown): TrustState {
       !record(organization) ||
       !exactKeys(organization, ["login", "membership"]) ||
       !nonblank(organization.login) ||
+      !validOrganizationLogin(organization.login) ||
       (organization.membership !== "confirmed" &&
         organization.membership !== "unchecked")
     ) {
@@ -167,6 +176,17 @@ function grantKey(grant: ApprovalEvidence): string {
     grant.scopeId,
     grant.itemId ?? null,
     grant.setting,
+    grant.valid,
+    grant.approvedVersion ?? null,
+    [...grant.operations].sort(),
+    grant.observedVersions === undefined
+      ? null
+      : [...grant.observedVersions]
+          .map(({ itemId, version }) => [itemId, version])
+          .sort(
+            ([aItem, aVersion], [bItem, bVersion]) =>
+              compare(aItem, bItem) || compare(aVersion, bVersion),
+          ),
   ]);
 }
 

@@ -105,6 +105,53 @@ test("removes each approval, provider, and source grant, including exact duplica
   }
 });
 
+test("keeps grants with different evidence in separate removable rows", () => {
+  const grants = [
+    approval(),
+    approval({ approvedVersion: "v2" }),
+    approval({ operations: ["download"] }),
+    approval({ valid: false }),
+    approval({ observedVersions: [{ itemId: "skill:alpha", version: "v1" }] }),
+  ];
+  const state = {
+    grants: grants.map((grant) => saved(grant)),
+    organizations: [],
+  };
+  const rows = listTrust(state);
+  assert.equal(rows.length, grants.length);
+  const versionRow = rows.find((row) => row.version === "v2");
+  const result = removeTrust(state, versionRow.key, "user");
+  assert.equal(result.status, "removed");
+  assert.equal(result.state.grants.length, grants.length - 1);
+  assert.ok(
+    result.state.grants.some(
+      ({ grant }) => grant.approvedVersion === "v1" && grant.valid,
+    ),
+  );
+});
+
+test("canonicalizes operation and observed-version order for exact duplicates", () => {
+  const first = approval({
+    operations: ["load", "download"],
+    observedVersions: [
+      { itemId: "skill:zeta", version: "v2" },
+      { itemId: "skill:alpha", version: "v1" },
+    ],
+  });
+  const second = approval({
+    operations: ["download", "load"],
+    observedVersions: [
+      { itemId: "skill:alpha", version: "v1" },
+      { itemId: "skill:zeta", version: "v2" },
+    ],
+  });
+  assert.equal(
+    listTrust({ grants: [saved(first), saved(second)], organizations: [] })
+      .length,
+    1,
+  );
+});
+
 test("removing marked organization removes case-insensitive organization grants too", () => {
   const orgGrant = approval({
     scope: "organization",
@@ -204,6 +251,14 @@ test("checkTrustState rejects malformed fields and freezes a valid copy", () => 
     },
     { ...valid, grants: [{ ...saved(approval()), savedAt: 4 }] },
     { ...valid, organizations: [{ login: "Acme", membership: "maybe" }] },
+    {
+      ...valid,
+      organizations: [{ login: "Acme Corp", membership: "confirmed" }],
+    },
+    {
+      ...valid,
+      organizations: [{ login: "invalid/login", membership: "unchecked" }],
+    },
   ];
   for (const value of bad)
     assert.throws(() => checkTrustState(value), TypeError);
