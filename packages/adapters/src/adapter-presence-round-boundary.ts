@@ -10,6 +10,7 @@ export type PresenceRoundBoundaryOptions = {
   deliverRound: (event: RoundEnd) => void | Promise<void>;
   settlePresence: () => void;
   expectedPresence: boolean;
+  sessionId?: string;
 };
 
 /** Checks that a pending presence query does not interfere with round listeners. */
@@ -53,7 +54,10 @@ export async function checkAdapterPresenceRoundBoundary(
   }
 
   if (rounds?.supported) {
-    const expectedSessions = ["presence-round-1", "presence-round-2"];
+    const expectedSessions =
+      options.sessionId !== undefined
+        ? [options.sessionId, options.sessionId]
+        : ["presence-round-1", "presence-round-2"];
     const received: string[] = [];
     let afterDispose = 0;
     let disposed = false;
@@ -88,7 +92,10 @@ export async function checkAdapterPresenceRoundBoundary(
         unsubscribe();
         unsubscribe = undefined;
         await options.deliverRound({
-          sessionId: "presence-round-after-dispose",
+          sessionId:
+            options.sessionId !== undefined
+              ? options.sessionId
+              : "presence-round-after-dispose",
         });
         if (afterDispose !== 0)
           problems.push("round listener was called after unsubscribing");

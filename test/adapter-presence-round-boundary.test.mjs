@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { checkAdapterPresenceRoundBoundary } from "../packages/adapters/src/adapter-presence-round-boundary.ts";
+import { createClaudeCodeAdapter } from "../packages/adapters/claude-code/src/adapter.ts";
 
 const unsupported = {
   supported: false,
@@ -54,6 +55,34 @@ test("pending presence keeps round identities and disposal intact", async () => 
     assert.deepEqual(result, { problems: [], unsupported: [] });
     assert.equal(fixture.listeners.size, 0);
   }
+});
+
+test("session-scoped Claude Code rounds use the configured session identity", async () => {
+  const sessionId = "synthetic-session-a";
+  const answerPromise = deferred();
+  const { adapter, receiveHook } = createClaudeCodeAdapter({
+    sessionId,
+    openPage: async () => "opened",
+    savePin: async () => {},
+    presence: () => answerPromise.promise,
+  });
+  let delivered = 0;
+
+  const result = await checkAdapterPresenceRoundBoundary(adapter, {
+    sessionId,
+    deliverRound(event) {
+      assert.equal(event.sessionId, sessionId);
+      receiveHook({ session_id: event.sessionId, hook_event_name: "Stop" });
+      delivered++;
+    },
+    settlePresence() {
+      answerPromise.resolve("present");
+    },
+    expectedPresence: true,
+  });
+
+  assert.deepEqual(result, { problems: [], unsupported: [] });
+  assert.equal(delivered, 3);
 });
 
 test("unsupported capabilities are reported and a later query can succeed", async () => {

@@ -2,10 +2,15 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The presence round-boundary check must support session-scoped adapters.",
+      "done": "Added an optional sessionId and used it for both expected rounds and the after-unsubscribe probe. The regression test runs the check against createClaudeCodeAdapter with synthetic Stop hooks and passes. Without the change, its two same-session round events would fail the check."
+    },
+    {
+      "i": 1,
+      "point": "The open review finding has the same session identity defect.",
+      "done": "Resolved by the same sessionId option and real-adapter regression test described above."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "In repo/, Node v24.24.0; installed TypeScript 5.9.3 and Prettier 3.10.3. Ran node_modules/.bin/prettier --write packages/adapters/src/adapter-presence-round-boundary.ts test/adapter-presence-round-boundary.test.mjs (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/adapter-presence-round-boundary.test.mjs (3 passed, 0 failed). The required ./check final gate is pending.",
+  "left": ["Node 22.19 and cross-platform CI were not run locally."]
 }
