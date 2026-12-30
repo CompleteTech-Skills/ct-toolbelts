@@ -176,7 +176,7 @@ test("expansion preserves retained resident text through later measurements", ()
       { type: "load", items: [tool("new", 200)] },
       mid,
     );
-    assert.deepEqual(toLoadScoreInput(later).residentTokens, [expected]);
+    assert.equal(toLoadScoreInput(later).items[0].residentTokens, expected);
     assert.equal(later.available.tokens, 9_100 + expected);
     const score = calculateLoadScore(toLoadScoreInput(later));
     assert.equal(score.tokensUsed, expected + 200);
@@ -281,7 +281,6 @@ test("uses free space plus only the pre-change items", () => {
   assert.deepEqual(toLoadScoreInput(loaded), {
     items: [{ kind: "tool", tokens: 900, loaded: true }],
     freeContext: 60_000,
-    residentTokens: [],
   });
 });
 
@@ -397,7 +396,10 @@ test("unload tracks removed and retained text through later measurements", () =>
   );
   assert.deepEqual(state, before);
   assert.deepEqual(unloaded.items, [skill("kept", 300)]);
-  assert.deepEqual(toLoadScoreInput(unloaded).residentTokens, [500, 300]);
+  assert.deepEqual(
+    toLoadScoreInput(unloaded).items.map((item) => item.residentTokens),
+    [300, 500],
+  );
   const next = changeContext(
     unloaded,
     { type: "load", items: [tool("new", 200)] },
@@ -407,7 +409,10 @@ test("unload tracks removed and retained text through later measurements", () =>
       userSetting: null,
     },
   );
-  assert.deepEqual(toLoadScoreInput(next).residentTokens, [300]);
+  assert.deepEqual(
+    toLoadScoreInput(next).items.map((item) => item.residentTokens),
+    [300, undefined],
+  );
   assert.equal(next.available.tokens, 10_000);
   assert.equal(calculateLoadScore(toLoadScoreInput(next)).tokensUsed, 500);
   assert.equal(calculateLoadScore(toLoadScoreInput(next)).itemCount, 2);
@@ -475,7 +480,7 @@ test("deferred definitions enter the score only when their text becomes resident
     { type: "load", items: [tool("ordinary", 200)] },
     mid,
   );
-  assert.deepEqual(toLoadScoreInput(mixed).residentTokens, []);
+  assert.equal(toLoadScoreInput(mixed).items[0].resident, undefined);
   assert.equal(mixed.available.tokens, 9_800);
   assert.equal(calculateLoadScore(toLoadScoreInput(mixed)).itemCount, 1);
   assert.equal(calculateLoadScore(toLoadScoreInput(mixed)).tokensUsed, 200);
@@ -484,7 +489,10 @@ test("deferred definitions enter the score only when their text becomes resident
     { type: "expand", items: [tool("deferred", 100)] },
     mid,
   );
-  assert.deepEqual(toLoadScoreInput(expanded).residentTokens, [200]);
+  assert.deepEqual(
+    toLoadScoreInput(expanded).items.map((item) => item.residentTokens),
+    [undefined, 200],
+  );
   assert.equal(expanded.available.tokens, 10_000);
   assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).itemCount, 2);
   assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).tokensUsed, 300);
@@ -524,7 +532,7 @@ test("expanding a deferred definition uses its resident size for later measureme
   assert.deepEqual(expanded.items, [tool("deferred", 100)]);
   assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).display, "3");
   assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).tokensUsed, 100);
-  assert.deepEqual(toLoadScoreInput(expanded).residentTokens, []);
+  assert.equal(toLoadScoreInput(expanded).items[0].resident, undefined);
 
   const measuredAgain = changeContext(
     expanded,
@@ -535,7 +543,7 @@ test("expanding a deferred definition uses its resident size for later measureme
       userSetting: null,
     },
   );
-  assert.deepEqual(toLoadScoreInput(measuredAgain).residentTokens, [100]);
+  assert.equal(toLoadScoreInput(measuredAgain).items[0].residentTokens, 100);
   assert.equal(measuredAgain.available.tokens, 9_800);
   assert.equal(
     calculateLoadScore(toLoadScoreInput(measuredAgain)).tokensUsed,

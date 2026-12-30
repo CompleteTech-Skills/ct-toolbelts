@@ -19,7 +19,14 @@ export type ContextItem = {
 export type ContextState = {
   available: AvailableContext;
   items: readonly ContextItem[];
-  measurement?: { freeSpace: number; residentTokens: readonly number[] };
+  measurement?: {
+    freeSpace: number;
+    residentItems: readonly {
+      id: string;
+      kind: ContextItem["kind"];
+      tokens: number;
+    }[];
+  };
 };
 export type ContextChange =
   | { type: "load" | "expand"; items: readonly ContextItem[] }
@@ -164,9 +171,9 @@ export function changeContext(
       ? {
           measurement: {
             freeSpace: m.report.freeSpace,
-            residentTokens: s.items
+            residentItems: s.items
               .filter(isResident)
-              .map((item) => item.tokens),
+              .map(({ id, kind, tokens }) => ({ id, kind, tokens })),
           },
         }
       : {}),
@@ -174,17 +181,42 @@ export function changeContext(
 }
 
 export function toLoadScoreInput(s: ContextState): LoadScoreInput {
+  const residentItems = new Map(
+    s.measurement?.residentItems.map(({ id, kind, tokens }) => [
+      id,
+      { kind, tokens },
+    ]),
+  );
+  const currentIds = new Set(s.items.map(({ id }) => id));
   const input: LoadScoreInput = {
-    items: s.items.map(({ kind, tokens, definitionInContext }) => ({
-      kind,
-      tokens,
-      loaded: true,
-      ...(definitionInContext === undefined ? {} : { definitionInContext }),
-    })),
+    items: s.items
+      .map(({ id, kind, tokens, definitionInContext }) => ({
+        kind,
+        tokens,
+        loaded: true,
+        ...(definitionInContext === undefined ? {} : { definitionInContext }),
+        ...(residentItems.has(id)
+          ? {
+              resident: true,
+              residentTokens: residentItems.get(id)?.tokens,
+            }
+          : {}),
+      }))
+      .concat(
+        (s.measurement?.residentItems ?? [])
+          .filter(({ id }) => !currentIds.has(id))
+          .map(({ kind, tokens }) => ({
+            kind,
+            tokens,
+            loaded: false,
+            inContext: false,
+            resident: true,
+            residentTokens: tokens,
+          })),
+      ),
   };
   if (s.measurement) {
     input.freeContext = s.measurement.freeSpace;
-    input.residentTokens = [...s.measurement.residentTokens];
   } else if (s.available.tokens !== null)
     input.totalContext = s.available.tokens;
   return input;
