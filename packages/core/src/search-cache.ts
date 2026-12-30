@@ -136,7 +136,11 @@ export function createSearchCache(options: {
   let state = emptyState();
   let loadPromise: Promise<void> | undefined;
   let writes = Promise.resolve();
-  const inFlight = new Map<string, Promise<CachedAnswer<SavedAnswer>>>();
+  const inFlight = new Map<
+    string,
+    { promise: Promise<CachedAnswer<SavedAnswer>>; diskAllowed: boolean }
+  >();
+  let generation = 0;
   const memory = new Map<string, StoredResult>();
 
   async function load(): Promise<void> {
@@ -195,6 +199,11 @@ export function createSearchCache(options: {
       }
       if (expired) await persist();
       const key = searchKey(source, input);
+      if (!policy.saveToDisk) {
+        const pending = inFlight.get(key);
+        if (pending) pending.diskAllowed = false;
+        if (diskKeys.delete(key)) await persist();
+      }
       const saved = memory.get(key);
       if (saved && now - saved.fetchedAt < policy.keepMs) {
         return {
@@ -204,7 +213,7 @@ export function createSearchCache(options: {
         } as CachedAnswer<A>;
       }
       const existing = inFlight.get(key);
-      if (existing) return (await existing) as CachedAnswer<A>;
+      if (existing) return (await existing.promise) as CachedAnswer<A>;
       const blockedUntil = state.blocks[source];
       if (blockedUntil !== undefined && blockedUntil > now) {
         return {
@@ -228,40 +237,61 @@ export function createSearchCache(options: {
         return limited;
       }
 
+      const requestGeneration = generation;
+      const pending: {
+        promise: Promise<CachedAnswer<SavedAnswer>>;
+        diskAllowed: boolean;
+      } = {
+        promise: Promise.resolve({
+          ok: false,
+          kind: "pending",
+          message: "pending",
+        }),
+        diskAllowed: policy.saveToDisk,
+      };
       const request = (async (): Promise<CachedAnswer<SavedAnswer>> => {
         state.counts[requestDay] = count + 1;
         await persist();
-        const fetchedAt = options.now();
         const answer = await ask();
+        const fetchedAt = options.now();
         if (answer.ok) {
           const result: StoredResult = {
             fetchedAt,
             keepMs: policy.keepMs,
-            answer: { ok: true, results: answer.results },
+            answer,
           };
-          memory.set(key, result);
-          if (policy.saveToDisk) diskKeys.add(key);
-          await persist();
+          if (requestGeneration === generation) {
+            memory.set(key, result);
+            if (pending.diskAllowed) diskKeys.add(key);
+            else diskKeys.delete(key);
+            await persist();
+          }
           return { ...answer, fetchedAt };
         }
         if (answer.retryAt !== undefined && answer.retryAt > options.now()) {
-          state.blocks[source] = answer.retryAt;
+          state.blocks[source] = Math.max(
+            state.blocks[source] ?? 0,
+            answer.retryAt,
+          );
           await persist();
         }
         return answer;
       })();
-      inFlight.set(key, request);
+      pending.promise = request;
+      inFlight.set(key, pending);
       try {
         return (await request) as CachedAnswer<A>;
       } finally {
-        inFlight.delete(key);
+        if (inFlight.get(key) === pending) inFlight.delete(key);
       }
     },
     async clear() {
       await load();
+      generation++;
+      inFlight.clear();
       memory.clear();
       diskKeys.clear();
-      state = emptyState();
+      state.results = {};
       await persist();
     },
   };

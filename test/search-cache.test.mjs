@@ -282,3 +282,212 @@ function memoryFile() {
     },
   };
 }
+
+test("memory-only policy removes previously saved data on hits and refreshes", async () => {
+  for (const keepMs of [1000, 50]) {
+    let now = 0;
+    const file = memoryFile();
+    const cache = createSearchCache({ file, now: () => now });
+    await cache.search(
+      "s",
+      input,
+      { saveToDisk: true, keepMs: 1000 },
+      async () => answer("old secret"),
+    );
+    now = 100;
+    const result = await cache.search(
+      "s",
+      input,
+      { saveToDisk: false, keepMs },
+      async () => answer("new secret"),
+    );
+    assert.deepEqual(result.results, [
+      keepMs === 1000 ? "old secret" : "new secret",
+    ]);
+    const text = await file.read();
+    assert.equal(text.includes("secret"), false);
+    const restarted = createSearchCache({ file, now: () => now });
+    assert.deepEqual(
+      (
+        await restarted.search("s", input, memoryPolicy, async () =>
+          answer("fresh"),
+        )
+      ).results,
+      ["fresh"],
+    );
+  }
+});
+
+test("concurrent retry responses retain the latest deadline in either order", async () => {
+  for (const deadlines of [
+    [1000, 200],
+    [200, 1000],
+  ]) {
+    const cache = createSearchCache({ file: memoryFile(), now: () => 100 });
+    const releases = [];
+    const requests = deadlines.map((retryAt, i) =>
+      cache.search(
+        "s",
+        { text: String(i) },
+        memoryPolicy,
+        () =>
+          new Promise((resolve) => {
+            releases[i] = () =>
+              resolve({ ok: false, kind: "wait", message: "wait", retryAt });
+          }),
+      ),
+    );
+    while (releases.length < 2)
+      await new Promise((resolve) => setImmediate(resolve));
+    releases[0]();
+    await requests[0];
+    releases[1]();
+    await requests[1];
+    const blocked = await cache.search(
+      "s",
+      { text: "third" },
+      memoryPolicy,
+      async () => answer("wrong"),
+    );
+    assert.equal(blocked.retryAt, 1000);
+  }
+});
+
+test("successful metadata survives cache hits and restart", async () => {
+  const file = memoryFile();
+  const cache = createSearchCache({ file, now: () => 100 });
+  const original = {
+    ok: true,
+    results: ["item"],
+    nextPage: 2,
+    totalIsExact: false,
+  };
+  await cache.search("s", input, diskPolicy, async () => original);
+  for (const instance of [cache, createSearchCache({ file, now: () => 100 })]) {
+    const hit = await instance.search("s", input, diskPolicy, async () =>
+      answer("wrong"),
+    );
+    assert.equal(hit.fromCache, true);
+    assert.equal(hit.nextPage, 2);
+    assert.equal(hit.totalIsExact, false);
+  }
+});
+
+test("clear retains daily counts and retry blocks through restart", async () => {
+  for (const retry of [false, true]) {
+    const file = memoryFile();
+    const cache = createSearchCache({ file, now: () => 100 });
+    const policy = { ...memoryPolicy, dailyLimit: retry ? 5 : 1 };
+    await cache.search("s", input, policy, async () =>
+      retry
+        ? { ok: false, kind: "wait", message: "wait", retryAt: 1000 }
+        : answer("one"),
+    );
+    await cache.clear();
+    for (const instance of [
+      cache,
+      createSearchCache({ file, now: () => 100 }),
+    ]) {
+      const result = await instance.search(
+        "s",
+        { text: "other" },
+        policy,
+        async () => answer("wrong"),
+      );
+      assert.equal(result.kind, "limit-reached");
+      if (retry) assert.equal(result.retryAt, 1000);
+    }
+  }
+});
+
+test("clear separates pending requests and prevents old completion from restoring results or deleting new work", async () => {
+  const file = memoryFile();
+  const cache = createSearchCache({ file, now: () => 100 });
+  let oldRelease, newRelease, oldStarted, newStarted;
+  let freshStarted = false;
+  const oldReady = new Promise((resolve) => (oldStarted = resolve));
+  const newReady = new Promise((resolve) => (newStarted = resolve));
+  const old = cache.search(
+    "s",
+    input,
+    diskPolicy,
+    () =>
+      new Promise((resolve) => {
+        oldRelease = resolve;
+        oldStarted();
+      }),
+  );
+  await oldReady;
+  await cache.clear();
+  const fresh = cache.search(
+    "s",
+    input,
+    diskPolicy,
+    () =>
+      new Promise((resolve) => {
+        newRelease = resolve;
+        freshStarted = true;
+        newStarted();
+      }),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(freshStarted, true);
+  await newReady;
+  oldRelease(answer("old"));
+  await old;
+  assert.equal((await file.read()).includes("old"), false);
+  let extraAsks = 0;
+  const joined = cache.search("s", input, diskPolicy, async () => {
+    extraAsks++;
+    return answer("wrong");
+  });
+  newRelease(answer("new"));
+  assert.deepEqual((await fresh).results, ["new"]);
+  assert.deepEqual((await joined).results, ["new"]);
+  assert.equal(extraAsks, 0);
+  assert.equal((await file.read()).includes("old"), false);
+});
+
+test("successful cache lifetime starts when the answer arrives", async () => {
+  let now = 0;
+  const cache = createSearchCache({ file: memoryFile(), now: () => now });
+  const policy = { ...memoryPolicy, keepMs: 100 };
+  const first = await cache.search("s", input, policy, async () => {
+    now = 150;
+    return answer("slow");
+  });
+  const second = await cache.search("s", input, policy, async () =>
+    answer("wrong"),
+  );
+  assert.equal(first.fetchedAt, 150);
+  assert.equal(second.fromCache, true);
+  assert.deepEqual(second.results, ["slow"]);
+});
+
+test("a memory-only caller revokes disk storage of an in-flight result", async () => {
+  const file = memoryFile();
+  const cache = createSearchCache({ file, now: () => 100 });
+  let release, started;
+  const ready = new Promise((resolve) => {
+    started = resolve;
+  });
+  const first = cache.search(
+    "s",
+    input,
+    diskPolicy,
+    () =>
+      new Promise((resolve) => {
+        release = resolve;
+        started();
+      }),
+  );
+  await ready;
+  const second = cache.search("s", input, memoryPolicy, async () =>
+    answer("wrong"),
+  );
+  await new Promise((resolve) => setImmediate(resolve));
+  release(answer("private"));
+  assert.deepEqual((await first).results, ["private"]);
+  assert.deepEqual((await second).results, ["private"]);
+  assert.equal((await file.read()).includes("private"), false);
+});
