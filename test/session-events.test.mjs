@@ -801,10 +801,21 @@ test("stale lock recovery serializes competing child processes", async (t) => {
           ]);
         // Keep child stderr and let all writers finish before removing the root.
         const results = await Promise.allSettled([run(), run(), run(), run()]);
-        for (const result of results) {
-          if (result.status === "rejected") throw result.reason;
+        for (const [index, result] of results.entries()) {
+          if (result.status === "rejected") {
+            throw new Error(
+              `lock contender ${index + 1} failed on ${platform}`,
+              {
+                cause: result.reason,
+              },
+            );
+          }
         }
-        assert.equal(await readFile(marker, "utf8"), "xxxx");
+        assert.equal(
+          await readFile(marker, "utf8"),
+          "xxxx",
+          `all contenders must finish on ${platform}`,
+        );
         await nodeEventFiles(open, platform).withLock(path, async () => {});
         assert.deepEqual(await readdir(root), ["marker"]);
       } finally {
