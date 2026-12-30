@@ -116,11 +116,6 @@ export function createUpdateOfferKeyboard(
         screen.update(makeView(offer, true, name, message));
         return;
       }
-      if (event.type === "query-input" && editingName) {
-        name = event.text;
-        screen.update(makeView(offer, true, name, message));
-        return;
-      }
       if (event.type !== "action") return;
       if (!editingName && event.actionId === UPDATE_ACTION) {
         answer("update");
@@ -139,7 +134,13 @@ export function createUpdateOfferKeyboard(
 
   return {
     render: (width) => screen.render(width),
-    handleInput: (data) => screen.handleInput(data),
+    handleInput(data) {
+      screen.handleInput(data);
+      if (editingName) {
+        name = screen.getQueryText();
+        screen.update(makeView(offer, true, name, message));
+      }
+    },
     refresh(nextOffer) {
       offer = nextOffer;
       editingName = false;

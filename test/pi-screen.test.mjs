@@ -384,3 +384,16 @@ test("backspace edits the query and tab cycles cleanly", () => {
   screen.handleInput("\r");
   assert.deepEqual(events.at(-1), { type: "query", text: "abc" });
 });
+
+test("query edits are readable without emitting screen events", () => {
+  const events = [];
+  const screen = createScreen(makeView(), (event) => events.push(event));
+
+  screen.handleInput("typed");
+  screen.handleInput(" ");
+  screen.handleInput("name");
+  screen.handleInput("\x7f");
+
+  assert.equal(screen.getQueryText(), "typed nam");
+  assert.deepEqual(events, []);
+});
