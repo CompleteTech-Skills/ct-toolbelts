@@ -18,7 +18,10 @@ type WrappedUnloadDeps = {
   wrapped: UnloadDeps;
 };
 
-const wrappedUnloadDeps = new WeakMap<UnloadDeps, WrappedUnloadDeps>();
+const wrappedUnloadDeps = new WeakMap<
+  UnloadDeps,
+  Map<string, WrappedUnloadDeps>
+>();
 
 function attributedToToolBelts(
   snapshot: LoadedSnapshot,
@@ -69,38 +72,65 @@ export async function handleUnloadWithOtherView(
     return handleUnload(values, deps);
   }
 
-  let shared = wrappedUnloadDeps.get(deps);
-  if (shared === undefined) {
-    shared = {
-      wrapped: {
-        async read() {
-          shared!.latest = undefined;
-          const snapshot = await deps.read();
-          shared!.latest = snapshot;
-          return snapshot;
-        },
-        unload(id) {
-          return deps.unload(id);
-        },
-        ...(deps.newSession !== undefined
-          ? { newSession: deps.newSession }
-          : {}),
+  const rawActions = Object.hasOwn(values, "action")
+    ? values.action
+    : undefined;
+  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
+  const itemId =
+    (rawActions === undefined ||
+      (Array.isArray(rawActions) &&
+        rawActions.length === 1 &&
+        rawActions[0] === "unload")) &&
+    Array.isArray(rawItems) &&
+    rawItems.length === 1 &&
+    typeof rawItems[0] === "string" &&
+    rawItems[0] !== ""
+      ? rawItems[0]
+      : undefined;
+
+  let requests = wrappedUnloadDeps.get(deps);
+  if (requests === undefined) {
+    requests = new Map();
+    wrappedUnloadDeps.set(deps, requests);
+  }
+
+  const shared = itemId === undefined ? undefined : requests.get(itemId);
+  const requestState: WrappedUnloadDeps = shared ?? {
+    wrapped: {
+      async read() {
+        requestState.latest = undefined;
+        const snapshot = await deps.read();
+        requestState.latest = snapshot;
+        return snapshot;
       },
-    };
-    wrappedUnloadDeps.set(deps, shared);
-  }
-
-  const view = await handleUnload(values, shared.wrapped);
-  if (shared.latest === undefined) {
-    return view;
-  }
-
-  const section = otherItemsSection(
-    filterOtherItems(otherReport, shared.latest),
-  );
-  return {
-    title: view.title,
-    body: [...view.body, section],
-    announcement: view.announcement,
+      unload(id) {
+        return deps.unload(id);
+      },
+      ...(deps.newSession !== undefined ? { newSession: deps.newSession } : {}),
+    },
   };
+
+  if (itemId !== undefined && shared === undefined) {
+    requests.set(itemId, requestState);
+  }
+
+  try {
+    const view = await handleUnload(values, requestState.wrapped);
+    if (requestState.latest === undefined) {
+      return view;
+    }
+
+    const section = otherItemsSection(
+      filterOtherItems(otherReport, requestState.latest),
+    );
+    return {
+      title: view.title,
+      body: [...view.body, section],
+      announcement: view.announcement,
+    };
+  } finally {
+    if (itemId !== undefined && requests.get(itemId) === requestState) {
+      requests.delete(itemId);
+    }
+  }
 }

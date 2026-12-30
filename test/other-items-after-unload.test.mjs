@@ -96,6 +96,56 @@ test("other usage unload actions share an overlapping request", async () => {
   assert.equal(reads, 2);
 });
 
+test("overlapping unloads keep each request's outside-item snapshot", async () => {
+  const unloadResolvers = new Map();
+  const readResolvers = new Map();
+  let reads = 0;
+  let unloads = 0;
+  const started = (count, getCount) =>
+    new Promise((resolve) => {
+      const check = () => {
+        if (getCount() === count) resolve();
+        else setImmediate(check);
+      };
+      check();
+    });
+  const deps = {
+    async read() {
+      reads += 1;
+      const index = reads;
+      if (index === 1) return snapshot([row("a", "skill", "alpha")]);
+      if (index === 2) return snapshot([row("b", "tool", "beta")]);
+      return new Promise((resolve) => readResolvers.set(index, resolve));
+    },
+    unload(id) {
+      unloads += 1;
+      return new Promise((resolve) => unloadResolvers.set(id, resolve));
+    },
+  };
+  const report = {
+    supported: true,
+    items: [
+      { kind: "skill", name: "alpha", tokens: 12 },
+      { kind: "tool", name: "beta", tokens: 15 },
+      { kind: "skill", name: "outside", tokens: 20 },
+    ],
+  };
+  const first = handleUnloadWithOtherView({ item: ["a"] }, deps, report);
+  const second = handleUnloadWithOtherView({ item: ["b"] }, deps, report);
+  await started(2, () => unloads);
+  unloadResolvers.get("a")({ ok: true });
+  unloadResolvers.get("b")({ ok: true });
+  await started(4, () => reads);
+  readResolvers.get(3)(snapshot([row("a", "skill", "alpha")]));
+  readResolvers.get(4)(snapshot([row("b", "tool", "beta")]));
+
+  const [firstView, secondView] = await Promise.all([first, second]);
+  assert.doesNotMatch(sectionHtml(firstView), /skill alpha:/);
+  assert.match(sectionHtml(firstView), /tool beta:/);
+  assert.doesNotMatch(sectionHtml(secondView), /tool beta:/);
+  assert.match(sectionHtml(secondView), /skill alpha:/);
+});
+
 test("failed unload preserves its status and outside items never gain controls or score", async () => {
   const current = snapshot([row("stay", "tool", "inside")]);
   const view = await handleUnloadWithOtherView(
