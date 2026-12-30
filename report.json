@@ -2,12 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "GitHub reports that the PR check fails on ubuntu-latest with Node 24, but the review point does not name the failing test or provide its log.",
-      "done": "Could not reproduce the failure: all six PR test files and the focused cache replay test pass on Node 24.24.0 on Linux, and formatting and type checking pass. No code change is supported by this evidence."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "On Linux with Node 24.24.0, ran node --experimental-strip-types --test --test-concurrency=1 on each PR test file: test/save-selection-capacity.test.mjs (2 passed), test/adapter-capability-failure-isolation.test.mjs (10), test/shipped-file-context-history.test.mjs (1), test/notice-belt-member-turnover.test.mjs (6), test/notice-multiple-tools-one-server.test.mjs (4), and test/idle-reminder-disposal.test.mjs (3). Also ran test/merge-after-cache-replay.test.mjs (1 passed), npm run format:check (passed), and npm run typecheck (passed). The GitHub ubuntu-latest check could not be reproduced locally; its failing step or test was not provided. No full test suite was run.",
-  "left": [
-    "The reported GitHub failure remains unidentified because the review point contains no failing test name or detailed log. The targeted tests and local checks pass; resolving a different failure requires the GitHub check log."
-  ]
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "left": []
 }
