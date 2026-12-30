@@ -65,6 +65,37 @@ test("successful unload keeps current outside summary, retained controls, status
   assert.match(html, /outside/);
 });
 
+test("other usage unload actions share an overlapping request", async () => {
+  let resolveUnload;
+  let unloads = 0;
+  let reads = 0;
+  const deps = {
+    async read() {
+      reads += 1;
+      return snapshot(reads === 1 ? [row("shared", "skill", "guide")] : []);
+    },
+    unload() {
+      unloads += 1;
+      return new Promise((resolve) => {
+        resolveUnload = resolve;
+      });
+    },
+  };
+  const report = { supported: true, items: [] };
+  const first = handleUnloadWithOtherView({ item: ["shared"] }, deps, report);
+  const overlapping = handleUnloadWithOtherView(
+    { item: ["shared"] },
+    deps,
+    report,
+  );
+  await Promise.resolve();
+  await Promise.resolve();
+  assert.equal(unloads, 1);
+  resolveUnload({ ok: true });
+  await Promise.all([first, overlapping]);
+  assert.equal(reads, 2);
+});
+
 test("failed unload preserves its status and outside items never gain controls or score", async () => {
   const current = snapshot([row("stay", "tool", "inside")]);
   const view = await handleUnloadWithOtherView(

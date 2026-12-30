@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The unload controller was never used by the picker action handlers, so repeated clicks could invoke unload twice.",
+      "done": "handleUnload now shares a pending request by dependency instance and item, and handleUnloadWithOtherView reuses its wrapped dependencies. test/unload-double-submission.test.mjs and test/other-items-after-unload.test.mjs verify overlapping calls through both public handlers invoke unload once."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "In repo/: prettier 3.10.3 formatted the four changed source and test files. node --experimental-strip-types --test --test-concurrency=1 test/unload-double-submission.test.mjs passed 4 tests; node --experimental-strip-types --test --test-concurrency=1 test/other-items-after-unload.test.mjs passed 6 tests. The first run of the latter test file failed because the new assertion checked before the async read completed; the test was corrected to await that read and then passed. tsc --project tsconfig.json --noEmit passed. git diff --check passed. npm ls --depth=0 showed yaml 2.8.1 instead of 2.9.1, ajv 8.20.0 instead of 8.21.0, and @types/node 22.19.0 instead of 22.20.8, so the exact pinned dependency set is unavailable. ./check is the final required gate.",
   "left": []
 }

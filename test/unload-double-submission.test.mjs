@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { createUnloadDoubleSubmissionController } from "../packages/picker/src/unload-double-submission.ts";
+import { handleUnload } from "../packages/picker/src/loaded-items.ts";
 
 const warning = (score) => ({
   symbol: "•",
@@ -65,6 +66,30 @@ test("identical overlapping clicks share one request and render the latest snaps
   const text = JSON.stringify(view.body);
   assert.ok(text.indexOf("new") < text.indexOf("large"));
   assert.match(text, /Unloaded, but still counting/);
+});
+
+test("handleUnload shares overlapping requests for the same deps and item", async () => {
+  const removal = deferred();
+  let unloads = 0;
+  let reads = 0;
+  const deps = {
+    async read() {
+      reads += 1;
+      return snapshot(reads === 1 ? [row("shared", "shared", 100)] : []);
+    },
+    unload() {
+      unloads += 1;
+      return removal.promise;
+    },
+  };
+
+  const first = handleUnload(click("shared"), deps);
+  const overlapping = handleUnload(click("shared"), deps);
+  await Promise.resolve();
+  assert.equal(unloads, 1);
+  removal.resolve({ ok: true });
+  await Promise.all([first, overlapping]);
+  assert.equal(reads, 2);
 });
 
 test("a refusal settles the pending action so the user can retry", async () => {

@@ -13,6 +13,13 @@ import type { ActionValues, PickerView } from "./picker-view.ts";
 
 export type { OtherItem, OtherItemsReport } from "./other-items.ts";
 
+type WrappedUnloadDeps = {
+  latest?: LoadedSnapshot;
+  wrapped: UnloadDeps;
+};
+
+const wrappedUnloadDeps = new WeakMap<UnloadDeps, WrappedUnloadDeps>();
+
 function attributedToToolBelts(
   snapshot: LoadedSnapshot,
 ): Array<{ kind: "skill" | "tool"; name: string }> {
@@ -62,26 +69,34 @@ export async function handleUnloadWithOtherView(
     return handleUnload(values, deps);
   }
 
-  let latest: LoadedSnapshot | undefined;
-  const wrappedDeps: UnloadDeps = {
-    async read() {
-      latest = undefined;
-      const snapshot = await deps.read();
-      latest = snapshot;
-      return snapshot;
-    },
-    unload(id) {
-      return deps.unload(id);
-    },
-    ...(deps.newSession !== undefined ? { newSession: deps.newSession } : {}),
-  };
+  let shared = wrappedUnloadDeps.get(deps);
+  if (shared === undefined) {
+    shared = {
+      wrapped: {
+        async read() {
+          const snapshot = await deps.read();
+          shared!.latest = snapshot;
+          return snapshot;
+        },
+        unload(id) {
+          return deps.unload(id);
+        },
+        ...(deps.newSession !== undefined
+          ? { newSession: deps.newSession }
+          : {}),
+      },
+    };
+    wrappedUnloadDeps.set(deps, shared);
+  }
 
-  const view = await handleUnload(values, wrappedDeps);
-  if (latest === undefined) {
+  const view = await handleUnload(values, shared.wrapped);
+  if (shared.latest === undefined) {
     return view;
   }
 
-  const section = otherItemsSection(filterOtherItems(otherReport, latest));
+  const section = otherItemsSection(
+    filterOtherItems(otherReport, shared.latest),
+  );
   return {
     title: view.title,
     body: [...view.body, section],
