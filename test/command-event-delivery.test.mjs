@@ -140,6 +140,7 @@ test("records completed fixed-tool exchanges from results and snapshots only", a
   await f.delivery.record({
     command: "unload",
     name: "first",
+    belts: ["first"],
     before: second,
     after: remaining,
     result: response({ unloaded: "first", content: "private unload response" }),
@@ -234,4 +235,64 @@ test("records completed fixed-tool exchanges from results and snapshots only", a
   ]) {
     assert.equal(raw.includes(secret), false, `log contains ${secret}`);
   }
+});
+
+test("preserves explicit unload identity and removes members lost on replacement", async (t) => {
+  const f = await fixture(t);
+  const oldMember = { kind: "skill", name: "old", shown: "old text" };
+  const shared = { kind: "skill", name: "shared", shown: "shared text" };
+  const newMember = { kind: "skill", name: "new", shown: "new text" };
+  const empty = state({});
+  const initial = state({ bundle: [oldMember, shared] });
+  await f.delivery.record({
+    command: "load",
+    name: "bundle",
+    cause: "user",
+    isBelt: true,
+    before: empty,
+    after: initial,
+    result: response({ status: "loaded" }),
+  });
+  const replaced = state({ bundle: [shared, newMember] });
+  await f.delivery.record({
+    command: "load",
+    name: "bundle",
+    cause: "user",
+    isBelt: true,
+    before: initial,
+    after: replaced,
+    result: response({ status: "loaded" }),
+  });
+  const standalone = state({ notes: [oldMember] });
+  await f.delivery.record({
+    command: "load",
+    name: "notes",
+    cause: "user",
+    isBelt: false,
+    before: empty,
+    after: standalone,
+    result: response({ status: "loaded" }),
+  });
+  await f.delivery.record({
+    command: "unload",
+    name: "notes",
+    before: standalone,
+    after: empty,
+    result: response({ unloaded: "notes" }),
+  });
+
+  assert.deepEqual(
+    f.eventLog.list().map(({ type, item }) => ({ type, item })),
+    [
+      { type: "load", item: { kind: "belt", id: "belt:bundle" } },
+      { type: "load", item: { kind: "skill", id: "skill:old" } },
+      { type: "load", item: { kind: "skill", id: "skill:shared" } },
+      { type: "unload", item: { kind: "skill", id: "skill:old" } },
+      { type: "load", item: { kind: "belt", id: "belt:bundle" } },
+      { type: "load", item: { kind: "skill", id: "skill:shared" } },
+      { type: "load", item: { kind: "skill", id: "skill:new" } },
+      { type: "load", item: { kind: "skill", id: "skill:old" } },
+      { type: "unload", item: { kind: "skill", id: "skill:old" } },
+    ],
+  );
 });

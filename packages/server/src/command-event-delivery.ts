@@ -25,6 +25,7 @@ type LoadExchange = {
 type UnloadExchange = {
   command: "unload";
   name?: string;
+  belts?: readonly string[];
   result: CompletedToolResult;
   before: SessionState;
   after: SessionState;
@@ -85,6 +86,21 @@ export function createCommandEventDelivery(events: CommandEventLog): {
         if (body?.status !== "loaded") return;
         const members = exchange.after.loads[exchange.name];
         if (!Array.isArray(members)) return;
+        const afterKeys = new Set(loadedItems(exchange.after).map(itemKey));
+        const removed = uniqueByKey(loadedItems(exchange.before)).filter(
+          (item) => !afterKeys.has(itemKey(item)),
+        );
+        if (removed.length > 0) {
+          await recorder.recordOutcome({
+            command: "unload",
+            status: "unloaded",
+            removed: removed.map((item) =>
+              item.kind === "tool"
+                ? { kind: "tool", server: item.server, name: item.name }
+                : { kind: "skill", name: item.name },
+            ),
+          });
+        }
         await recorder.recordOutcome({
           command: "load",
           status: "loaded",
@@ -106,13 +122,10 @@ export function createCommandEventDelivery(events: CommandEventLog): {
         const before = uniqueByKey(loadedItems(exchange.before));
         const afterKeys = new Set(loadedItems(exchange.after).map(itemKey));
         const removed = before.filter((item) => !afterKeys.has(itemKey(item)));
-        const removedBelts = Object.keys(exchange.before.loads).filter(
-          (name) => !Object.hasOwn(exchange.after.loads, name),
-        );
         await recorder.recordOutcome({
           command: "unload",
           status: "unloaded",
-          ...(removedBelts.length > 0 ? { belts: removedBelts } : {}),
+          ...(exchange.belts ? { belts: exchange.belts } : {}),
           removed: removed.map((item) =>
             item.kind === "tool"
               ? { kind: "tool", server: item.server, name: item.name }
