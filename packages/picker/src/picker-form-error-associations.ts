@@ -329,11 +329,7 @@ function containsErrorChild(
   return { found, visible, text: texts.join(" ") };
 }
 
-function isErrorLikeTarget(
-  target: IndexedElement,
-  association: "aria-errormessage" | "aria-describedby" | "aria-labelledby",
-): boolean {
-  if (association === "aria-errormessage") return true;
+function isErrorLikeTarget(target: IndexedElement): boolean {
   if (hasErrorMarker(target.node)) return true;
   return containsErrorChild(target.node, target.ancestors).visible;
 }
@@ -502,7 +498,7 @@ export function auditPickerFormErrors(
         }
 
         const sharedCount = referenceCounts.get(targetId) ?? 0;
-        const looksLikeError = isErrorLikeTarget(target, association);
+        const looksLikeError = isErrorLikeTarget(target);
 
         if (sharedCount > 1) {
           const problem: FormErrorProblem = {

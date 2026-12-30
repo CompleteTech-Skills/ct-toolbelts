@@ -254,6 +254,14 @@ test("does not treat plain hints or hidden marked children as error feedback", (
         "aria-describedby": "email-hint",
       }),
       el("p", { id: "email-hint" }, "Required. Use your work email."),
+      el("label", { for: "hint-only-error-message" }, "Work email"),
+      el("input", {
+        id: "hint-only-error-message",
+        name: "work-email",
+        "aria-invalid": "true",
+        "aria-errormessage": "work-email-hint",
+      }),
+      el("p", { id: "work-email-hint" }, "Required. Use your work email."),
       el("label", { for: "hidden-child" }, "Phone"),
       el("input", {
         id: "hidden-child",
@@ -279,6 +287,7 @@ test("does not treat plain hints or hidden marked children as error feedback", (
     ]),
     [
       ["hint-only", "missing-error-association", "none"],
+      ["hint-only-error-message", "missing-error-association", "none"],
       ["hidden-child", "missing-error-association", "none"],
     ],
   );
