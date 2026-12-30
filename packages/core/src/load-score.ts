@@ -17,6 +17,8 @@ export type LoadScoreInput = {
    * The score uses this space plus the tokens of resident items.
    */
   freeContext?: number;
+  /** Pre-measurement sizes, when current items may have since changed. */
+  residentTokens?: readonly number[];
   multiplier?: number;
 };
 
@@ -97,7 +99,7 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
     itemCount += 1;
     itemTokens += tokens;
     exactTokens = add(exactTokens, decimalFraction(tokens));
-    if (item.resident) {
+    if (item.resident && input.residentTokens === undefined) {
       residentTokenCount += tokens;
       residentTokens = add(residentTokens, decimalFraction(tokens));
     }
@@ -107,6 +109,11 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
   let capacityFraction: Fraction | null = null;
   if (input.freeContext !== undefined) {
     const free = nonNegativeFinite("freeContext", input.freeContext);
+    for (const value of input.residentTokens ?? []) {
+      const tokens = nonNegativeFinite("resident tokens", value);
+      residentTokenCount += tokens;
+      residentTokens = add(residentTokens, decimalFraction(tokens));
+    }
     contextCapacity = free + residentTokenCount;
     capacityFraction = add(decimalFraction(free), residentTokens);
   } else if (input.totalContext !== undefined) {

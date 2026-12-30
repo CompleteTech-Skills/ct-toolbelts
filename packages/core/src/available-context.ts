@@ -17,6 +17,7 @@ export type ContextItem = {
 export type ContextState = {
   available: AvailableContext;
   items: readonly ContextItem[];
+  measurement?: { freeSpace: number; residentTokens: readonly number[] };
 };
 export type ContextChange =
   | { type: "load" | "expand"; items: readonly ContextItem[] }
@@ -121,6 +122,14 @@ export function changeContext(
   return {
     available: availableFor(m.phase, m.report, m.userSetting, s.items),
     items,
+    ...(m.phase === "mid-session" && m.report.freeSpace !== null
+      ? {
+          measurement: {
+            freeSpace: m.report.freeSpace,
+            residentTokens: s.items.map((item) => item.tokens),
+          },
+        }
+      : {}),
   };
 }
 
@@ -128,6 +137,10 @@ export function toLoadScoreInput(s: ContextState): LoadScoreInput {
   const input: LoadScoreInput = {
     items: s.items.map(({ kind, tokens }) => ({ kind, tokens, loaded: true })),
   };
-  if (s.available.tokens !== null) input.totalContext = s.available.tokens;
+  if (s.measurement) {
+    input.freeContext = s.measurement.freeSpace;
+    input.residentTokens = [...s.measurement.residentTokens];
+  } else if (s.available.tokens !== null)
+    input.totalContext = s.available.tokens;
   return input;
 }

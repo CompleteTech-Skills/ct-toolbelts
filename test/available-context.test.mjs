@@ -214,7 +214,7 @@ test("labels fallback estimates and distinguishes zero from unknown", () => {
   assert.equal("totalContext" in toLoadScoreInput(unknown), false);
 });
 
-test("uses free space plus only the pre-change items and passes totalContext", () => {
+test("uses free space plus only the pre-change items", () => {
   const state = startContext(
     measured({ totalWindow: 200_000, freeSpace: null }),
   );
@@ -230,9 +230,9 @@ test("uses free space plus only the pre-change items and passes totalContext", (
   assert.equal(loaded.available.tokens, 60_000);
   assert.deepEqual(toLoadScoreInput(loaded), {
     items: [{ kind: "tool", tokens: 900, loaded: true }],
-    totalContext: 60_000,
+    freeContext: 60_000,
+    residentTokens: [],
   });
-  assert.equal("freeContext" in toLoadScoreInput(loaded), false);
 });
 
 test("rejects invalid numbers and duplicate ids without mutating inputs", () => {
@@ -277,4 +277,47 @@ test("rejects invalid numbers and duplicate ids without mutating inputs", () => 
   );
   assert.deepEqual(state, before);
   assert.deepEqual(items, [tool("a", 900)]);
+});
+
+test("preserves measured decimal capacity across loads and expansions", () => {
+  const start = startContext(measured({ totalWindow: 20, freeSpace: null }));
+  const resident = changeContext(
+    start,
+    { type: "load", items: [tool("a", 0.7)] },
+    {
+      phase: "start",
+      report: { totalWindow: 20, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  const measurement = {
+    phase: "mid-session",
+    report: { totalWindow: 20, freeSpace: 4.9 },
+    userSetting: null,
+  };
+  const unchanged = changeContext(
+    resident,
+    { type: "load", items: [tool("a", 0.7)] },
+    measurement,
+  );
+  assert.equal(calculateLoadScore(toLoadScoreInput(unchanged)).display, "31.8");
+  const expanded = changeContext(
+    resident,
+    { type: "expand", items: [tool("a", 1.4)] },
+    measurement,
+  );
+  const expandedScore = calculateLoadScore(toLoadScoreInput(expanded));
+  assert.equal(expandedScore.display, "63");
+  assert.equal(expandedScore.itemCount, 1);
+  assert.equal(expandedScore.tokensUsed, 1.4);
+  const mixed = changeContext(
+    resident,
+    { type: "load", items: [tool("b", 0.7)] },
+    measurement,
+  );
+  const mixedScore = calculateLoadScore(toLoadScoreInput(mixed));
+  assert.equal(mixedScore.display, "63.5");
+  assert.equal(mixedScore.itemCount, 2);
+  assert.equal(mixedScore.tokensUsed, 1.4);
+  assert.deepEqual(resident.items, [tool("a", 0.7)]);
 });

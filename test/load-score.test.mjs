@@ -235,3 +235,19 @@ test("uses exact decimal inputs including fractional tokens and exponent notatio
   });
   assert.equal(result.display, "1.2");
 });
+
+test("uses a pre-change resident snapshot without double-counting items", () => {
+  const score = calculateLoadScore({
+    items: [{ kind: "tool", tokens: 1.4, loaded: true, resident: true }],
+    freeContext: 4.9,
+    residentTokens: [0.7],
+  });
+  assert.equal(score.display, "63");
+  assert.equal(score.itemCount, 1);
+  assert.equal(score.tokensUsed, 1.4);
+  assert.throws(
+    () =>
+      calculateLoadScore({ items: [], freeContext: 1, residentTokens: [NaN] }),
+    RangeError,
+  );
+});
