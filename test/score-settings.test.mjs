@@ -329,3 +329,27 @@ test("scoreSettingsView renders four labelled inputs, save and reset actions, an
   const errorHtml = renderPage(errorView);
   assert.match(errorHtml, /Warning limit must be lower than slow down limit\./);
 });
+
+test("scoreSettingsView renders tiny valid numbers as plain decimals that the form accepts", () => {
+  const settings = {
+    warning: 25,
+    slowDown: 50,
+    strongWarning: 75,
+    multiplier: 0.0000001,
+  };
+  const html = renderPage(scoreSettingsView(settings));
+
+  assert.match(
+    html,
+    /<input id="score-setting-multiplier" name="multiplier" type="text" inputmode="decimal" value="0\.0000001">/,
+  );
+  assert.deepEqual(
+    readScoreSettings({
+      warning: ["25"],
+      slowDown: ["50"],
+      strongWarning: ["75"],
+      multiplier: ["0.0000001"],
+    }),
+    { ok: true, settings },
+  );
+});

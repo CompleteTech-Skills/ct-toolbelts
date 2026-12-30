@@ -20,6 +20,26 @@ const FIELDS = [
 
 const PLAIN_DECIMAL = /^\d+(?:\.\d+)?$/;
 
+function plainDecimal(value: number): string {
+  const text = String(value);
+  const exponentIndex = text.search(/[eE]/);
+  if (exponentIndex === -1) return text;
+
+  const mantissa = text.slice(0, exponentIndex);
+  const exponent = Number(text.slice(exponentIndex + 1));
+  const dotIndex = mantissa.indexOf(".");
+  const decimalIndex = dotIndex === -1 ? mantissa.length : dotIndex;
+  const digits = mantissa.replace(".", "");
+  const nextDecimalIndex = decimalIndex + exponent;
+  if (nextDecimalIndex <= 0) {
+    return `0.${"0".repeat(-nextDecimalIndex)}${digits}`;
+  }
+  if (nextDecimalIndex >= digits.length) {
+    return `${digits}${"0".repeat(nextDecimalIndex - digits.length)}`;
+  }
+  return `${digits.slice(0, nextDecimalIndex)}.${digits.slice(nextDecimalIndex)}`;
+}
+
 export function readScoreSettings(values: ActionValues): SettingsCheck {
   const problems: string[] = [];
   const parsed: Record<string, number> = {};
@@ -75,7 +95,7 @@ export function scoreSettingsView(
         name: field.key,
         type: "text",
         inputmode: "decimal",
-        value: String(settings[field.key]),
+        value: plainDecimal(settings[field.key]),
       }),
     );
   });
