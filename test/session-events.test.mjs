@@ -571,6 +571,7 @@ for (const platform of new Set([process.platform, "win32"])) {
     try {
       const path = join(root, "session");
       await seedLock(`${path}.lock`, "999999999:stale", platform);
+      await seedLock(`${path}.lock.recovery`, "999999999:stale", platform);
       const modulePath = new URL(
         "../packages/core/src/session-events.ts",
         import.meta.url,
@@ -607,8 +608,8 @@ for (const platform of new Set([process.platform, "win32"])) {
             code === 0 ? resolve() : reject(new Error(`child exited ${code}`)),
           );
         });
-      await Promise.all([run(), run()]);
-      assert.equal(await readFile(marker, "utf8"), "xx");
+      await Promise.all([run(), run(), run(), run()]);
+      assert.equal(await readFile(marker, "utf8"), "xxxx");
       await nodeEventFiles(open, platform).withLock(path, async () => {});
       assert.deepEqual(await readdir(root), ["marker"]);
     } finally {

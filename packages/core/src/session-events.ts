@@ -6,6 +6,7 @@ import {
   open,
   readlink,
   readFile,
+  rename,
   symlink,
   unlink,
 } from "node:fs/promises";
@@ -370,6 +371,48 @@ export function nodeEventFiles(
             return (error as NodeJS.ErrnoException).code !== "ESRCH";
           }
         };
+        const removeStaleLock = async (
+          file: string,
+          expectedOwner: string,
+        ): Promise<boolean> => {
+          const tombstone = `${file}.${randomUUID()}.stale`;
+          try {
+            await rename(file, tombstone);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code === "ENOENT")
+              return false;
+            throw error;
+          }
+
+          let tombstoneOwner: string | undefined;
+          try {
+            tombstoneOwner = await readOwner(tombstone);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
+          if (tombstoneOwner === expectedOwner && !pidIsAlive(tombstoneOwner)) {
+            await unlink(tombstone);
+            return true;
+          }
+
+          // Restore with an exclusive hard link so a newly-created lock is
+          // never replaced. Keep retrying until the slot is available.
+          for (;;) {
+            try {
+              await link(tombstone, file);
+              await unlink(tombstone);
+              return false;
+            } catch (error) {
+              if ((error as NodeJS.ErrnoException).code === "EEXIST") {
+                await new Promise((resolve) => setTimeout(resolve, 10));
+                continue;
+              }
+              if ((error as NodeJS.ErrnoException).code === "ENOENT")
+                return false;
+              throw error;
+            }
+          }
+        };
         for (;;) {
           try {
             await createLock(owner, lock);
@@ -405,26 +448,14 @@ export function nodeEventFiles(
                     throw readError;
                   }
                   if (!pidIsAlive(currentRecovery)) {
-                    try {
-                      await unlink(recovery);
-                    } catch (removeError) {
-                      if (
-                        (removeError as NodeJS.ErrnoException).code !== "ENOENT"
-                      )
-                        throw removeError;
-                    }
+                    await removeStaleLock(recovery, currentRecovery);
                   } else {
                     await new Promise((resolve) => setTimeout(resolve, 10));
                   }
                 }
               }
               try {
-                const currentOwner = await readOwner(lock);
-                if (currentOwner === owner || !pidIsAlive(currentOwner))
-                  await unlink(lock);
-              } catch (removeError) {
-                if ((removeError as NodeJS.ErrnoException).code !== "ENOENT")
-                  throw removeError;
+                await removeStaleLock(lock, owner);
               } finally {
                 await releaseLock(recovery, recoveryOwner);
               }
