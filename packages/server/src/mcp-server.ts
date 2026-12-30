@@ -672,7 +672,9 @@ export async function serve(
   input: AsyncIterable<string>,
   output: ServeOutput,
 ): Promise<void> {
+  if (isOutputClosed(output)) return;
   const processLine = async (line: string): Promise<boolean> => {
+    if (isOutputClosed(output)) return false;
     if (!line.trim()) return true;
     let message: unknown;
     try {
@@ -685,11 +687,12 @@ export async function serve(
       });
     }
     const response = await server.handle(message);
-    if (!response) return true;
+    if (!response) return !isOutputClosed(output);
     return writeLine(output, response);
   };
   let pending = "";
   for await (const chunk of input) {
+    if (isOutputClosed(output)) return;
     pending += chunk;
     let boundary: number;
     while ((boundary = pending.indexOf("\n")) !== -1) {
@@ -697,5 +700,5 @@ export async function serve(
       pending = pending.slice(boundary + 1);
     }
   }
-  if (pending.trim()) await processLine(pending);
+  if (pending.trim() && !isOutputClosed(output)) await processLine(pending);
 }
