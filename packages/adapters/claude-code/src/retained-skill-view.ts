@@ -2,6 +2,7 @@ import type { ViewElement } from "../../../picker/src/picker-view.ts";
 import {
   retainedAnnouncement,
   retainedSection,
+  findRetained,
   type NewSessionSupport,
   type RetainedItem,
 } from "../../../picker/src/retained-items.ts";
@@ -15,12 +16,38 @@ export type RetainedSkillView = {
 };
 
 export function claudeRetainedSkillItems(state: SessionState): RetainedItem[] {
-  return usedSkillsThatStay(state).map((skill) => ({
-    id: `skill:${skill.name}`,
-    kind: "skill",
-    name: skill.name,
-    tokens: skill.tokens,
-  }));
+  const usedSkills = new Set(
+    usedSkillsThatStay(state).map((skill) => skill.name),
+  );
+  const loaded = new Set<string>();
+  for (const items of Object.values(state.loads)) {
+    for (const item of items) {
+      loaded.add(
+        item.kind === "tool"
+          ? `tool:${item.server}/${item.name}`
+          : `skill:${item.name}`,
+      );
+    }
+  }
+
+  return findRetained(
+    Object.entries(state.inContext)
+      .filter(
+        ([id, item]) =>
+          item.kind === "tool" ||
+          (item.kind === "skill" &&
+            usedSkills.has(item.name) &&
+            !loaded.has(id)),
+      )
+      .map(([id, item]) => ({
+        id,
+        kind: item.kind,
+        name: item.name,
+        tokens: item.tokens,
+        loaded: loaded.has(id),
+        inContext: true,
+      })),
+  );
 }
 
 export function buildClaudeRetainedSkillView(

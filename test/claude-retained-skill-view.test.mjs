@@ -11,7 +11,11 @@ const skill = (name) => ({ kind: "skill", name, shown: `Skill ${name}` });
 function sharedTransitionState() {
   return {
     loads: {
-      "belt-a": [skill("shared-guide"), skill("file-only-skill")],
+      "belt-a": [
+        skill("shared-guide"),
+        skill("file-only-skill"),
+        { kind: "tool", server: "docs", name: "search", shown: "Search" },
+      ],
       "belt-b": [skill("shared-guide"), skill("unused-desc")],
     },
     inContext: {
@@ -70,6 +74,12 @@ test("full transition: shared ownership, final unload, reload, and fresh empty s
   );
   assert.deepEqual(afterFirstView.items, [
     {
+      id: "tool:docs/search",
+      kind: "tool",
+      name: "docs/search",
+      tokens: 500,
+    },
+    {
       id: "skill:file-only-skill",
       kind: "skill",
       name: "file-only-skill",
@@ -84,10 +94,10 @@ test("full transition: shared ownership, final unload, reload, and fresh empty s
   assert.doesNotMatch(firstHtml, /shared-guide/);
   assert.doesNotMatch(firstHtml, /unused-desc/);
   assert.doesNotMatch(firstHtml, /no-parts/);
-  assert.doesNotMatch(firstHtml, /docs\/search/);
+  assert.match(firstHtml, /tool: docs\/search/);
   assert.equal(
     afterFirstView.announcement,
-    "Still in the conversation: skill file-only-skill. These unloaded items still use context and count in the load score.",
+    "Still in the conversation: tool docs/search, skill file-only-skill. These unloaded items still use context and count in the load score.",
   );
 
   // 3. Final active owner unloads: both used skills stay, largest first.
@@ -99,6 +109,12 @@ test("full transition: shared ownership, final unload, reload, and fresh empty s
     supported,
   );
   assert.deepEqual(afterFinalView.items, [
+    {
+      id: "tool:docs/search",
+      kind: "tool",
+      name: "docs/search",
+      tokens: 500,
+    },
     {
       id: "skill:file-only-skill",
       kind: "skill",
@@ -121,10 +137,10 @@ test("full transition: shared ownership, final unload, reload, and fresh empty s
   assert.match(finalHtml, /about 240 tokens \(estimate\)/);
   assert.doesNotMatch(finalHtml, /unused-desc/);
   assert.doesNotMatch(finalHtml, /no-parts/);
-  assert.doesNotMatch(finalHtml, /docs\/search/);
+  assert.match(finalHtml, /tool: docs\/search/);
   assert.equal(
     afterFinalView.announcement,
-    "Still in the conversation: skill file-only-skill, skill shared-guide. These unloaded items still use context and count in the load score.",
+    "Still in the conversation: tool docs/search, skill file-only-skill, skill shared-guide. These unloaded items still use context and count in the load score.",
   );
 
   // 4. Reload one skill: it is suppressed again while the other remains.
@@ -132,6 +148,12 @@ test("full transition: shared ownership, final unload, reload, and fresh empty s
   afterReload.loads["belt-c"] = [skill("shared-guide")];
   const afterReloadView = buildClaudeRetainedSkillView(afterReload, supported);
   assert.deepEqual(afterReloadView.items, [
+    {
+      id: "tool:docs/search",
+      kind: "tool",
+      name: "docs/search",
+      tokens: 500,
+    },
     {
       id: "skill:file-only-skill",
       kind: "skill",
@@ -145,7 +167,7 @@ test("full transition: shared ownership, final unload, reload, and fresh empty s
   assert.doesNotMatch(reloadHtml, /shared-guide/);
   assert.equal(
     afterReloadView.announcement,
-    "Still in the conversation: skill file-only-skill. These unloaded items still use context and count in the load score.",
+    "Still in the conversation: tool docs/search, skill file-only-skill. These unloaded items still use context and count in the load score.",
   );
 
   // 5. Fresh empty session: nothing retained and no new-session section.
