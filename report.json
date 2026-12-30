@@ -2,12 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The pull request conflicts with main in packages/adapters/pi/src/screen.ts.",
-      "done": "The conflict is confirmed by git merge-tree --write-tree main work, which exits 1 and reports a content conflict in screen.ts; repo rules require leaving it open."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "In repo/ on Node v24.24.0, npm run format:check passed (Prettier 3.10.3); npm run typecheck passed (TypeScript 5.9.3); node --experimental-strip-types --test --test-concurrency=1 test/filter-recovery-keyboard.test.mjs passed (14 tests). git merge-tree --write-tree main work reported a screen.ts content conflict and exited 1. ./check therefore cannot pass its merge-tree gate without resolving a conflict, which repo rules forbid.",
-  "left": [
-    "The screen.ts conflict with main remains open for the owner, as required by repo rules. ./check requires that conflict to be resolved, so it cannot report All right while the conflict remains open."
-  ]
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "left": []
 }
