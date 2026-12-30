@@ -200,3 +200,33 @@ test("reports sources that fail before their first successful page", async () =>
   ]);
   assert.equal(receipts.summary.totalResults, 0);
 });
+
+test("rejects histories that omit successful page boundaries", async () => {
+  const lifecycle = await startSearchPageLifecycle(
+    [
+      {
+        source: "growing",
+        async search(input) {
+          return {
+            ok: true,
+            results: Array.from({ length: input.page }, (_, index) => ({
+              id: `${input.page}-${index}`,
+            })),
+            more: input.page < 3,
+          };
+        },
+      },
+    ],
+    { text: "offline fixture" },
+    { timeLimitMs: 20 },
+  );
+  const page1 = lifecycle.snapshot();
+  const page2 = await lifecycle.next();
+  const page3 = await lifecycle.next();
+
+  assert.throws(
+    () => buildSearchSourcePageReceipts([page1, page3]),
+    RangeError,
+  );
+  assert.throws(() => buildSearchSourcePageReceipts([page3]), RangeError);
+});

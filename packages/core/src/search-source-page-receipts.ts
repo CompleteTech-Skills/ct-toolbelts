@@ -49,6 +49,11 @@ export function buildSearchSourcePageReceipts<R>(
       const key = `${progress.page}:${progress.results.length}`;
       const seen = seenProgress.get(progress.source) ?? new Set<string>();
       if (seen.has(key)) continue;
+      if (previous === undefined && progress.page !== 1) {
+        throw new RangeError(
+          "The first observed successful page for a source must be page 1.",
+        );
+      }
       if (previous !== undefined) {
         if (
           progress.page < previous.page ||
@@ -63,6 +68,11 @@ export function buildSearchSourcePageReceipts<R>(
             );
           }
           continue;
+        }
+        if (progress.page !== previous.page + 1) {
+          throw new RangeError(
+            "Newly observed successful pages must advance by one page.",
+          );
         }
       }
 
