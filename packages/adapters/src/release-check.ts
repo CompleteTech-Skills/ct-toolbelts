@@ -76,6 +76,7 @@ function tokenizeJs(source: string): Token[] {
   const skipQuotedString = (start: number, quote: string): number => {
     let cursor = start + 1;
     while (cursor < len) {
+      if (source[cursor] === "\n" || source[cursor] === "\r") return cursor;
       if (source[cursor] === "\\") cursor += 2;
       else if (source[cursor] === quote) return cursor + 1;
       else cursor += 1;
@@ -105,18 +106,18 @@ function tokenizeJs(source: string): Token[] {
     return cursor;
   };
 
-  const regexMayStart = (): boolean => {
-    const prev = tokens[tokens.length - 1];
-    const beforePrev = tokens[tokens.length - 2];
+  const regexMayStart = (stream: readonly Token[]): boolean => {
+    const prev = stream[stream.length - 1];
+    const beforePrev = stream[stream.length - 2];
     if (!prev) return true;
     if (prev.kind === "punct" && prev.value === ")") {
       let depth = 0;
-      for (let index = tokens.length - 1; index >= 0; index -= 1) {
-        const token = tokens[index];
+      for (let index = stream.length - 1; index >= 0; index -= 1) {
+        const token = stream[index];
         if (token.kind !== "punct") continue;
         if (token.value === ")") depth += 1;
         else if (token.value === "(" && --depth === 0) {
-          const before = tokens[index - 1];
+          const before = stream[index - 1];
           if (
             before?.kind === "ident" &&
             ["if", "while", "for", "with", "switch", "catch"].includes(
@@ -161,11 +162,9 @@ function tokenizeJs(source: string): Token[] {
   ): { end: number; body: string } => {
     let cursor = start;
     let depth = 1;
-    let previous = "";
-    let beforePrevious = "";
-    const setPrevious = (value: string) => {
-      beforePrevious = previous;
-      previous = value;
+    const expressionTokens: Token[] = [];
+    const pushPunct = (value: string) => {
+      expressionTokens.push({ kind: "punct", value });
     };
     while (cursor < len && depth > 0) {
       const current = source[cursor];
@@ -173,7 +172,7 @@ function tokenizeJs(source: string): Token[] {
       if (current === "'" || current === '"') {
         const end = skipQuotedString(cursor, current);
         cursor = end;
-        setPrevious("value");
+        expressionTokens.push({ kind: "string", value: "" });
       } else if (current === "`") {
         cursor += 1;
         while (cursor < len && source[cursor] !== "`") {
@@ -183,20 +182,15 @@ function tokenizeJs(source: string): Token[] {
           } else cursor += 1;
         }
         cursor += 1;
-        setPrevious("value");
+        expressionTokens.push({ kind: "other" });
       } else if (
         current === "/" &&
         next !== "/" &&
         next !== "*" &&
-        (previous === "" ||
-          ("([{,=:+-*%!&|?;>".includes(previous) &&
-            !(
-              (previous === "+" || previous === "-") &&
-              beforePrevious === previous
-            )))
+        regexMayStart(expressionTokens)
       ) {
         cursor = skipRegex(cursor);
-        setPrevious("value");
+        expressionTokens.push({ kind: "other" });
       } else if (current === "/" && next === "/") {
         cursor += 2;
         while (
@@ -216,13 +210,24 @@ function tokenizeJs(source: string): Token[] {
       } else if (current === "{") {
         depth += 1;
         cursor += 1;
-        setPrevious("{");
+        pushPunct("{");
       } else if (current === "}") {
         depth -= 1;
         cursor += 1;
-        setPrevious("}");
+        pushPunct("}");
+      } else if (/[A-Za-z_$]/.test(current)) {
+        let end = cursor + 1;
+        while (end < len && /[A-Za-z0-9_$]/.test(source[end])) end += 1;
+        expressionTokens.push({
+          kind: "ident",
+          value: source.slice(cursor, end),
+        });
+        cursor = end;
       } else {
-        if (!/\s/.test(current)) setPrevious(current);
+        if (!/\s/.test(current)) {
+          if ("()*,.[]=:+-%!&|?>;".includes(current)) pushPunct(current);
+          else expressionTokens.push({ kind: "other" });
+        }
         cursor += 1;
       }
     }
@@ -280,7 +285,7 @@ function tokenizeJs(source: string): Token[] {
     }
 
     // A slash after an expression-starting operator or keyword opens a regex.
-    if (ch === "/" && regexMayStart()) {
+    if (ch === "/" && regexMayStart(tokens)) {
       i = skipRegex(i);
       tokens.push({ kind: "other" });
       continue;

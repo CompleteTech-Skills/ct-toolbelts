@@ -315,6 +315,38 @@ test("regex after control headers cannot hide following imports", () => {
   }
 });
 
+test("regex starts inside template expressions follow JavaScript context", () => {
+  const cases = [
+    [
+      'const t = `${typeof /\'/ === "object"}`;\nimport "missing-after-typeof-regex";',
+      "missing-after-typeof-regex",
+    ],
+    [
+      'const t = `${(() => { return /\'/.test(x); })()}`;\nimport "missing-after-return-regex";',
+      "missing-after-return-regex",
+    ],
+    [
+      'const t = `${(() => { if (x) /\'/.test(y); })()}`;\nimport "missing-after-if-regex";',
+      "missing-after-if-regex",
+    ],
+    [
+      'const t = `${(() => { {} /\'/.test(x); })()}`;\nimport "missing-after-brace-regex";',
+      "missing-after-brace-regex",
+    ],
+  ];
+
+  for (const [source, missingPackage] of cases) {
+    assert.ok(runtimeImports(source).includes(missingPackage));
+    const problems = checkRelease(
+      cleanInput({
+        manifest: { ...cleanInput().manifest, dependencies: {} },
+        files: [{ path: "dist/template-regex.js", bytes: bytes(source) }],
+      }),
+    );
+    assert.ok(problems.some((problem) => problem.includes(missingPackage)));
+  }
+});
+
 test("postfix increments and decrements before division keep imports visible", () => {
   const cases = [
     [
