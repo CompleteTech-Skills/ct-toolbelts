@@ -27,15 +27,18 @@ test("aligns out-of-order context snapshots and counts exactly", () => {
   );
 
   assert.deepEqual(
-    result.comparison.items.map(({ source, id, status, measuredTokens }) => [
-      source,
-      id,
-      status,
-      measuredTokens,
-    ]),
+    result.comparison.items.map(
+      ({ source, id, observationId, status, measuredTokens }) => [
+        source,
+        id,
+        observationId,
+        status,
+        measuredTokens,
+      ],
+    ),
     [
-      ["agent-a", "tool", "measured", 0],
-      ["agent-a", "tool", "measured", 5],
+      ["agent-a", "tool", "snapshot-1", "measured", 0],
+      ["agent-a", "tool", "snapshot-2", "measured", 5],
     ],
   );
   assert.equal(result.comparison.sampleCount, 2);
@@ -81,6 +84,17 @@ test("keeps changed tool definitions under distinct observation identities", () 
   );
 
   assert.equal(result.comparison.sampleCount, 2);
+  assert.deepEqual(
+    result.comparison.items.map(({ source, id, observationId }) => [
+      source,
+      id,
+      observationId,
+    ]),
+    [
+      ["agent-a", "tool", "definition-v1"],
+      ["agent-a", "tool", "definition-v2"],
+    ],
+  );
   assert.deepEqual(result.unmatchedContexts, []);
   assert.deepEqual(result.unmatchedMeasurements, []);
 });

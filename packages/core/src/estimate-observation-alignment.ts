@@ -39,7 +39,11 @@ export type AmbiguousObservationPair = ObservationAlignmentKey & {
 
 /** Alignment diagnostics and comparison of uniquely matched observations. */
 export type EstimateObservationAlignment = {
-  comparison: ItemEstimateComparisonSummary;
+  comparison: Omit<ItemEstimateComparisonSummary, "items"> & {
+    items: (ItemEstimateComparisonSummary["items"][number] & {
+      observationId: string;
+    })[];
+  };
   unmatchedContexts: ObservationAlignmentKey[];
   unmatchedMeasurements: ObservationAlignmentKey[];
   ambiguousPairs: AmbiguousObservationPair[];
@@ -187,8 +191,15 @@ export function alignEstimateObservations(
 
   ambiguousPairs.sort((left, right) => compareText(keyOf(left), keyOf(right)));
   aligned.sort((left, right) => compareText(keyOf(left), keyOf(right)));
+  const comparison = compareItemEstimates(aligned);
   return {
-    comparison: compareItemEstimates(aligned),
+    comparison: {
+      ...comparison,
+      items: comparison.items.map((item, index) => ({
+        ...item,
+        observationId: aligned[index].observationId,
+      })),
+    },
     unmatchedContexts: sortKeys(unmatchedContexts),
     unmatchedMeasurements: sortKeys(unmatchedMeasurements),
     ambiguousPairs,
