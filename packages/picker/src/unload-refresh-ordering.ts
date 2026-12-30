@@ -21,10 +21,17 @@ export function createUnloadRefreshCoordinator(
   let currentView = initialView;
   let mutations = Promise.resolve();
   let pendingMutations = 0;
+  let mutationAnnouncement: string | null = null;
+  let latestRequestSettled = Promise.resolve();
+  let settledGeneration = 0;
 
   return {
     async handle(values) {
       const request = ++generation;
+      let settleRequest!: () => void;
+      latestRequestSettled = new Promise<void>((resolve) => {
+        settleRequest = resolve;
+      });
       try {
         const rawActions = Object.hasOwn(values, "action")
           ? values.action
@@ -40,6 +47,17 @@ export function createUnloadRefreshCoordinator(
             await pending;
           }
           nextView = await handleUnload(values, deps);
+          if (mutationAnnouncement !== null) {
+            const announcement = nextView.announcement;
+            nextView = {
+              ...nextView,
+              announcement:
+                announcement === null
+                  ? mutationAnnouncement
+                  : `${mutationAnnouncement} ${announcement}`,
+            };
+            mutationAnnouncement = null;
+          }
         } else {
           const operation =
             pendingMutations === 0
@@ -54,6 +72,7 @@ export function createUnloadRefreshCoordinator(
             pendingMutations -= 1;
           });
           nextView = await operation;
+          mutationAnnouncement = nextView.announcement;
         }
         if (request === generation) {
           currentView = nextView;
@@ -63,6 +82,13 @@ export function createUnloadRefreshCoordinator(
         if (request === generation) {
           throw error;
         }
+      } finally {
+        if (request === generation) settledGeneration = request;
+        settleRequest();
+      }
+      while (settledGeneration < generation) {
+        const latest = latestRequestSettled;
+        await latest;
       }
       return currentView;
     },

@@ -133,7 +133,8 @@ test("a refresh waits for an in-flight unload before reading", async () => {
     unload,
     refreshPending,
   ]);
-  assert.equal(unloadView, initial);
+  assert.equal(unloadView, refreshedView);
+  assert.match(unloadView.announcement, /Target unloaded\./);
   assert.match(refreshedView.announcement, /Loaded items and score refreshed/);
   assert.match(renderNodes(refreshedView.body), /No loaded items\./);
   assert.doesNotMatch(renderNodes(refreshedView.body), /Unload Target/);
@@ -170,7 +171,7 @@ test("overlapping unloads run in order so neither committed result is lost", asy
   firstUnloadResult.resolve();
   const [alphaView, betaView] = await Promise.all([alpha, beta]);
   assert.deepEqual(unloadCalls, ["alpha", "beta"]);
-  assert.equal(alphaView, initial);
+  assert.equal(alphaView, betaView);
   assert.match(betaView.announcement, /Beta unloaded\./);
   assert.match(renderNodes(betaView.body), /No loaded items\./);
 });
