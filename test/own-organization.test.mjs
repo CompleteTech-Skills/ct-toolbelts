@@ -184,6 +184,49 @@ test("non-members are refused; unavailable and thrown checks require confirmatio
   }
 });
 
+test("unavailable membership warnings describe the actual outcome", async () => {
+  const pending = await markOrganization(
+    noOrganizations,
+    "my-org",
+    async () => "unavailable",
+    false,
+  );
+  assert.equal(pending.status, "needs-confirmation");
+  assert.equal(
+    pending.warning,
+    "GitHub membership could not be checked. Confirm to mark this organization without confirmed membership.",
+  );
+  assert.deepEqual(noOrganizations, []);
+
+  const unchecked = await markOrganization(
+    noOrganizations,
+    "my-org",
+    async () => "unavailable",
+    true,
+  );
+  assert.equal(unchecked.status, "marked");
+  assert.equal(unchecked.organizations[0].membership, "unchecked");
+  assert.equal(
+    unchecked.warning,
+    "GitHub membership could not be checked. This organization is marked without confirmed membership.",
+  );
+
+  const confirmed = await markOrganization(
+    [{ login: "my-org", membership: "confirmed" }],
+    "MY-ORG",
+    async () => "unavailable",
+    true,
+  );
+  assert.equal(confirmed.status, "marked");
+  assert.deepEqual(confirmed.organizations, [
+    { login: "my-org", membership: "confirmed" },
+  ]);
+  assert.equal(
+    confirmed.warning,
+    "GitHub membership could not be checked. This organization remains marked with previously confirmed membership.",
+  );
+});
+
 test("invalid and look-alike logins are refused without checking membership", async () => {
   let checks = 0;
   for (const login of [

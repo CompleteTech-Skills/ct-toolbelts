@@ -66,7 +66,11 @@ export async function markOrganization(
     };
   }
   if (membership === "unavailable" && !acceptUnchecked) {
-    return { status: "needs-confirmation", warning: unavailableWarning };
+    return {
+      status: "needs-confirmation",
+      warning:
+        "GitHub membership could not be checked. Confirm to mark this organization without confirmed membership.",
+    };
   }
 
   const existingIndex = list.findIndex(
@@ -90,7 +94,12 @@ export async function markOrganization(
   return {
     status: "marked",
     organizations: freezeOrganizations(organizations),
-    warning: membership === "unavailable" ? unavailableWarning : null,
+    warning:
+      membership !== "unavailable"
+        ? null
+        : state === "confirmed"
+          ? "GitHub membership could not be checked. This organization remains marked with previously confirmed membership."
+          : unavailableWarning,
   };
 }
 
