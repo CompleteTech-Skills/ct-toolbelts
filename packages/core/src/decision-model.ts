@@ -42,18 +42,23 @@ export interface DecisionModel {
 
 const MAX_OPTIONS = 255;
 const MAX_ESTIMATED_TOKENS = 24_000;
+// The Jev request adds JSON keys and repeats each option's name and
+// description in a best-question criteria map.
+const REQUEST_OVERHEAD_TOKENS = 512;
 
 function optionSize(option: ModelOption): number {
-  return estimateItemSize(
-    `${option.id}${option.kind}${option.name}${option.description ?? ""}`,
-  );
+  const optionText = `${option.id}${option.kind}${option.name}${option.description ?? ""}`;
+  const bestCriteria = option.description
+    ? `${option.name}: ${option.description}`
+    : option.name;
+  return estimateItemSize(optionText) + estimateItemSize(bestCriteria);
 }
 
 export function limitOptions(
   job: string,
   options: readonly ModelOption[],
 ): ModelOption[] {
-  let tokens = estimateItemSize(job);
+  let tokens = estimateItemSize(job) + REQUEST_OVERHEAD_TOKENS;
   const limited: ModelOption[] = [];
   for (const option of options) {
     if (limited.length >= MAX_OPTIONS) break;

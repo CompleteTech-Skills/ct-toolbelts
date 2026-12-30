@@ -105,13 +105,67 @@ test("limits options by count and estimated tokens while preserving their order"
     many.slice(0, 255).map((option) => option.id),
   );
   const large = [
-    { id: "first", kind: "skill", name: "x".repeat(95984) },
-    { id: "second", kind: "skill", name: "later" },
+    { id: "first", kind: "skill", name: "x".repeat(40000) },
+    { id: "second", kind: "skill", name: "later".repeat(4000) },
   ];
   assert.deepEqual(
     limitOptions("j", large).map((option) => option.id),
     ["first"],
   );
+});
+
+test("limited options fit Jev requests with amount, best, and fits questions", async () => {
+  const large = ["a", "b"].map((id) => ({
+    id,
+    kind: "skill",
+    name: id,
+    description: "x".repeat(23_998),
+  }));
+  const limited = limitOptions("pick", large);
+  assert.equal(limited.length, 1);
+
+  const model = createJevModel({
+    fetch: async (_url, init) => {
+      const sent = JSON.parse(init.body);
+      assert.deepEqual(sent.state.options, limited);
+      const question = Object.values(sent.questions)[0];
+      const answer =
+        question.type === "noul"
+          ? { type: "noul", noul: 0.9 }
+          : {
+              type: "choice",
+              choice: question.criteria.one ? "one" : limited[0].id,
+              confidence: 0.9,
+              probabilities: {},
+            };
+      return response(200, {
+        model: "jev-latest",
+        answers: { q0: answer },
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+    },
+    key: async () => "key",
+    mayAsk: async () => true,
+    startTimer: () => () => {},
+    timeoutMs: 100,
+  });
+
+  for (const question of [
+    { type: "amount" },
+    { type: "best" },
+    { type: "fits", option: limited[0].id },
+  ]) {
+    assert.equal(
+      (
+        await model.ask({
+          job: "pick",
+          options: limited,
+          questions: [question],
+        })
+      ).ok,
+      true,
+    );
+  }
 });
 
 test("invalid requests, duplicate ids, and unknown fits options are refused", async () => {
