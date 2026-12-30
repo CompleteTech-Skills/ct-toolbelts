@@ -164,6 +164,40 @@ test("high finding through runScanners fails with mapped fields", async (t) => {
   assert.equal(calls[1].args.includes("--quiet-output"), true);
 });
 
+test("informational classification preserves high and critical severity", async (t) => {
+  const folder = await skillFixture(t);
+  const run = withRazinReport(async (req) => {
+    if (req.args[0] === "--version") {
+      return okResult({ stdout: "razin 2.0.0" });
+    }
+    const reportPath = req.args[req.args.indexOf("--quiet-output") + 1];
+    await writeFile(
+      reportPath,
+      [
+        findingLine({
+          rule_id: "R-HIGH-INFO",
+          severity: "high",
+          classification: "informational",
+        }),
+        findingLine({
+          rule_id: "R-CRITICAL-INFO",
+          severity: "critical",
+          classification: "informational",
+        }),
+        summaryLine(2),
+      ].join("\n") + "\n",
+    );
+    return okResult();
+  });
+
+  const report = await runScanners(folder, [razin], run);
+  assert.equal(report.evidence, "failed");
+  assert.deepEqual(
+    report.findings.map((finding) => finding.severity),
+    ["high", "critical"],
+  );
+});
+
 test("clean report through runScanners passes", async (t) => {
   const folder = await skillFixture(t);
   const run = withRazinReport(async (req) => {

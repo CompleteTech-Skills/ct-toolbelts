@@ -15,7 +15,7 @@ export const nodeReportFolder: ReportFolder = {
   remove: (path) => rm(path, { recursive: true, force: true }),
 };
 
-const severities = new Set(["low", "medium", "high"]);
+const severities = new Set(["low", "medium", "high", "critical"]);
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -209,9 +209,9 @@ export const razin: SkillScanner = {
           throw new Error("Razin finding line has invalid fields.");
         }
         const severity: ScanFinding["severity"] =
-          classification === "informational"
+          classification === "informational" && rawSeverity === "low"
             ? "info"
-            : (rawSeverity as "low" | "medium" | "high");
+            : (rawSeverity as ScanFinding["severity"]);
         const message =
           nonBlankString(data.title) ??
           nonBlankString(data.description) ??
