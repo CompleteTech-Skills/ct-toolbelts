@@ -336,6 +336,31 @@ test("offline use rejects a saved copy with no saveable belts", async () => {
   assert.equal(offline.calls, 1);
 });
 
+test("offline use keeps a genuinely empty saved index as stale", async () => {
+  const file = memoryFile(
+    JSON.stringify({
+      format: 2,
+      url,
+      fetchedAt: "2026-12-29T11:00:00.000Z",
+      text: "[]",
+      leftOut: 0,
+      skipped: 0,
+    }),
+  );
+  const fixture = make({
+    file,
+    fetch: async () => {
+      throw new Error("offline");
+    },
+  });
+
+  const result = await fixture.index.get();
+
+  assert.equal(result.from, "stale");
+  assert.deepEqual(result.entries, []);
+  assert.equal(fixture.calls, 1);
+});
+
 test("continues to download when reading the saved copy fails", async () => {
   let reads = 0;
   const file = {
