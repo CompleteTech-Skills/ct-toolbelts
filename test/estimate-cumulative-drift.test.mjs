@@ -29,6 +29,12 @@ test("keeps active item contributions and reports cancellation in the total", ()
       type: "release",
       id: "b",
     },
+    {
+      sessionId: "session-a",
+      label: "remove-under-text",
+      type: "remove",
+      id: "b",
+    },
   ]);
 
   assert.deepEqual(
@@ -41,6 +47,7 @@ test("keeps active item contributions and reports cancellation in the total", ()
     ),
     [
       { estimatedTokens: 2, measuredTokens: 1, signedDifference: 1 },
+      { estimatedTokens: 3, measuredTokens: 3, signedDifference: 0 },
       { estimatedTokens: 3, measuredTokens: 3, signedDifference: 0 },
       { estimatedTokens: 2, measuredTokens: 1, signedDifference: 1 },
     ],
@@ -59,14 +66,40 @@ test("keeps active item contributions and reports cancellation in the total", ()
     {
       sessionId: "session-a",
       direction: "overestimation",
-      startIndex: 2,
-      startLabel: "release-under",
-      endIndex: 2,
-      endLabel: "release-under",
+      startIndex: 3,
+      startLabel: "remove-under-text",
+      endIndex: 3,
+      endLabel: "remove-under-text",
       peakSignedDifference: 1,
-      endedAt: { index: 2, label: "release-under" },
+      endedAt: { index: 3, label: "remove-under-text" },
     },
   ]);
+});
+
+test("release keeps an item's context contribution until explicit removal", () => {
+  const result = compareCumulativeDrift([
+    {
+      sessionId: "s",
+      label: "load",
+      type: "expand",
+      observation: observation("a", "abcdefgh", 1),
+    },
+    { sessionId: "s", label: "unload", type: "release", id: "a" },
+    { sessionId: "s", label: "text-gone", type: "remove", id: "a" },
+  ]);
+
+  assert.deepEqual(
+    result.snapshots.map(({ itemCount, estimatedTokens, measuredTokens }) => ({
+      itemCount,
+      estimatedTokens,
+      measuredTokens,
+    })),
+    [
+      { itemCount: 1, estimatedTokens: 2, measuredTokens: 1 },
+      { itemCount: 1, estimatedTokens: 2, measuredTokens: 1 },
+      { itemCount: 0, estimatedTokens: 0, measuredTokens: 0 },
+    ],
+  );
 });
 
 test("replaces an expansion and closes an interval on sign reversal", () => {

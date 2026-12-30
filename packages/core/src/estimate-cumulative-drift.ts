@@ -11,7 +11,7 @@ export type CumulativeDriftExpansion = {
   observation: ItemSizeObservation;
 };
 
-/** A release removes an item's current observation from a session. */
+/** A release unloads an item while its text can remain in session context. */
 export type CumulativeDriftRelease = {
   sessionId: string;
   label: string;
@@ -19,8 +19,16 @@ export type CumulativeDriftRelease = {
   id: string;
 };
 
+/** A removal deletes an unloaded item's text from the session context. */
+export type CumulativeDriftRemoval = {
+  sessionId: string;
+  label: string;
+  type: "remove";
+  id: string;
+};
+
 export type CumulativeDriftUpdate =
-  CumulativeDriftExpansion | CumulativeDriftRelease;
+  CumulativeDriftExpansion | CumulativeDriftRelease | CumulativeDriftRemoval;
 
 export type CumulativeDriftSnapshot = {
   index: number;
@@ -63,6 +71,8 @@ type ActiveInterval = {
   peakSignedDifference: number;
 };
 
+type SessionItem = { observation: ItemSizeObservation; loaded: boolean };
+
 function finishInterval(interval: ActiveInterval): CumulativeDriftInterval {
   return {
     ...interval,
@@ -72,8 +82,9 @@ function finishInterval(interval: ActiveInterval): CumulativeDriftInterval {
 
 /**
  * Compare cumulative estimate drift across ordered context updates. Expansions
- * replace the item's active observation and releases remove it. Context text is
- * passed only to compareItemEstimates and is never included in the result.
+ * replace the item's observation, releases mark it unloaded, and removals drop
+ * its text from context. Context text is passed only to compareItemEstimates
+ * and is never included in the result.
  */
 export function compareCumulativeDrift(
   updates: readonly CumulativeDriftUpdate[],
@@ -82,7 +93,7 @@ export function compareCumulativeDrift(
     throw new TypeError("Updates must be an array");
   }
 
-  const activeBySession = new Map<string, Map<string, ItemSizeObservation>>();
+  const itemsBySession = new Map<string, Map<string, SessionItem>>();
   const intervalsBySession = new Map<string, ActiveInterval>();
   const snapshots: CumulativeDriftSnapshot[] = [];
   const intervals: CumulativeDriftInterval[] = [];
@@ -102,31 +113,46 @@ export function compareCumulativeDrift(
       throw new TypeError("Update label must be a non-empty string");
     }
 
-    let active = activeBySession.get(update.sessionId);
-    if (active === undefined) {
-      active = new Map();
-      activeBySession.set(update.sessionId, active);
+    let items = itemsBySession.get(update.sessionId);
+    if (items === undefined) {
+      items = new Map();
+      itemsBySession.set(update.sessionId, items);
     }
 
     if (update.type === "expand") {
       const checked = compareItemEstimates([update.observation]).items[0];
       if (checked === undefined)
         throw new TypeError("Expansion observation is required");
-      active.set(checked.id, update.observation);
+      items.set(checked.id, { observation: update.observation, loaded: true });
     } else if (update.type === "release") {
       if (typeof update.id !== "string" || update.id.trim() === "") {
         throw new TypeError("Release id must be a non-empty string");
       }
-      if (!active.delete(update.id)) {
+      const item = items.get(update.id);
+      if (item === undefined || !item.loaded) {
         throw new RangeError(
           "Cannot release an item that is not active in the session",
         );
       }
+      item.loaded = false;
+    } else if (update.type === "remove") {
+      if (typeof update.id !== "string" || update.id.trim() === "") {
+        throw new TypeError("Removal id must be a non-empty string");
+      }
+      const item = items.get(update.id);
+      if (item === undefined || item.loaded) {
+        throw new RangeError(
+          "Cannot remove an item that is not released in the session",
+        );
+      }
+      items.delete(update.id);
     } else {
-      throw new TypeError("Update type must be expand or release");
+      throw new TypeError("Update type must be expand, release, or remove");
     }
 
-    const comparison = compareItemEstimates([...active.values()]);
+    const comparison = compareItemEstimates(
+      [...items.values()].map(({ observation }) => observation),
+    );
     let estimatedTokens = 0;
     let measuredTokens = 0;
     for (const item of comparison.items) {
