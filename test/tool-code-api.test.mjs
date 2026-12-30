@@ -163,6 +163,73 @@ test("failed updates preserve the prior loaded set and duplicate keys fail", asy
   );
 });
 
+test("falls back to unknown when additional properties conflict with declared fields", async () => {
+  const schema = {
+    type: "object",
+    properties: { count: { type: "number" } },
+    required: ["count"],
+    additionalProperties: { type: "string" },
+  };
+  assert.equal(schemaToType(schema), "unknown");
+  const api = createToolCodeApi();
+  await api.update([
+    { server: "srv", tool: tool("read", { inputSchema: schema }) },
+  ]);
+  assert.match(
+    api.lookUp("srv.read").declaration,
+    /input: Record<string, unknown>/u,
+  );
+});
+
+test("a newer completed update cannot be overwritten by an older pending update", async () => {
+  const api = createToolCodeApi();
+  const read = { server: "srv", tool: tool("read") };
+  await api.update([read]);
+  const crypto = globalThis.crypto;
+  const originalDigest = crypto.subtle.digest.bind(crypto.subtle);
+  let releaseFirst;
+  let firstDigestStarted;
+  const started = new Promise((resolve) => {
+    firstDigestStarted = resolve;
+  });
+  const blocked = new Promise((resolve) => {
+    releaseFirst = resolve;
+  });
+  let calls = 0;
+  Object.defineProperty(globalThis, "crypto", {
+    configurable: true,
+    value: {
+      subtle: {
+        async digest(...args) {
+          calls += 1;
+          if (calls === 1) {
+            firstDigestStarted();
+            await blocked;
+          }
+          return originalDigest(...args);
+        },
+      },
+    },
+  });
+  try {
+    const pending = api.update([read]);
+    await started;
+    assert.deepEqual(await api.update([]), {
+      created: [],
+      removed: ["srv/read"],
+    });
+    releaseFirst();
+    assert.deepEqual(await pending, { created: [], removed: [] });
+  } finally {
+    Object.defineProperty(globalThis, "crypto", {
+      configurable: true,
+      value: crypto,
+    });
+  }
+  assert.deepEqual(api.list(), []);
+  assert.throws(() => api.lookUp("srv.read"), /not loaded/u);
+});
+
 test("refuses unloaded names", () => {
   const api = createToolCodeApi();
   assert.throws(() => api.lookUp("missing.tool"), {

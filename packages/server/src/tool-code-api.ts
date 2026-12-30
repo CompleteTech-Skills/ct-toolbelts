@@ -149,6 +149,13 @@ function schemaType(
           return unknown();
         const entries = Object.entries(properties);
         if (entries.length > 200) return unknown();
+        if (
+          entries.length > 0 &&
+          value.additionalProperties !== undefined &&
+          value.additionalProperties !== true &&
+          value.additionalProperties !== false
+        )
+          return unknown();
         const required = new Set(
           Array.isArray(value.required)
             ? value.required.filter(
@@ -238,6 +245,7 @@ export function createToolCodeApi(): {
   resolve(call: string): string;
 } {
   let entries = new Map<string, Entry>();
+  let updateGeneration = 0;
   const byName = (name: string): Entry => {
     const entry =
       entries.get(name) ??
@@ -247,6 +255,7 @@ export function createToolCodeApi(): {
   };
   return {
     async update(tools) {
+      const generation = ++updateGeneration;
       const keys = new Set<string>();
       for (const item of tools) {
         const name = item.tool.name;
@@ -282,6 +291,7 @@ export function createToolCodeApi(): {
           summary,
         });
       }
+      if (generation !== updateGeneration) return { created: [], removed: [] };
       const created = [...staged.values()]
         .filter((entry) => {
           const old = entries.get(entry.key);
