@@ -392,3 +392,30 @@ test("orders groups by first affected line even when an earlier item has a later
     ],
   );
 });
+
+test("keeps diagnostic lines and groups stable for LF and CRLF documents", () => {
+  const lf = [
+    "format_version: 1",
+    "name: line-ending-check",
+    "version: invalid",
+    "items:",
+    "  - kind: skill",
+    "    name: sample",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/sample",
+    "    commit: short",
+  ].join("\n");
+
+  const lfResult = readBelt(lf, "portable");
+  const crlfResult = readBelt(lf.replaceAll("\n", "\r\n"), "portable");
+  assert.equal(lfResult.ok, false);
+  assert.equal(crlfResult.ok, false);
+  assert.deepEqual(
+    buildBeltDiagnosticOutline(crlfResult),
+    buildBeltDiagnosticOutline(lfResult),
+  );
+  assert.equal(
+    formatBeltDiagnosticOutline(crlfResult),
+    formatBeltDiagnosticOutline(lfResult),
+  );
+});
