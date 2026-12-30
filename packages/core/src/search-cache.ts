@@ -1,3 +1,9 @@
+import {
+  openLockFile,
+  retryWindowsFileOperation,
+  type LockFileOptions,
+} from "./lock-file.ts";
+
 /** A successful source response or a source failure. */
 export type SavedAnswer =
   | { ok: true; results: readonly unknown[] }
@@ -94,6 +100,10 @@ function nextUtcMidnight(now: number): number {
 
 function isRecord(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function copySuccessful<A extends SavedAnswer>(answer: A): A {
+  return answer.ok ? structuredClone(answer) : answer;
 }
 
 function parseState(text: string | undefined): State {
@@ -216,10 +226,11 @@ export function createSearchCache(options: {
     const now = options.now();
     let removed = false;
     for (const [id, result] of memory) {
-      if (result.fetchedAt + result.keepMs <= now) memory.delete(id);
+      if (result.fetchedAt > now || result.fetchedAt + result.keepMs <= now)
+        memory.delete(id);
     }
     for (const [id, result] of Object.entries(state.results)) {
-      if (result.fetchedAt + result.keepMs <= now) {
+      if (result.fetchedAt > now || result.fetchedAt + result.keepMs <= now) {
         delete state.results[id];
         removed = true;
       }
@@ -279,7 +290,11 @@ export function createSearchCache(options: {
     // without rewriting a stale snapshot.
     if (answer.ok) {
       if (inFlight.get(key) !== pending) return;
-      const result: StoredResult = { fetchedAt, keepMs, answer };
+      const result: StoredResult = {
+        fetchedAt,
+        keepMs,
+        answer: copySuccessful(answer),
+      };
       memory.set(key, result);
       if (!pending.diskAllowed) return;
       await withState(async (state) => {
@@ -304,9 +319,14 @@ export function createSearchCache(options: {
       ask: () => Promise<A>,
     ): Promise<CachedAnswer<A>> {
       const key = searchKey(source, input);
+      const snapshot: SourcePolicy = {
+        saveToDisk: policy.saveToDisk,
+        keepMs: policy.keepMs,
+        dailyLimit: policy.dailyLimit,
+      };
       const { promise } = await serialized(file, async () => {
         const immediate = await withState((state) =>
-          reserve(state, source, key, policy),
+          reserve(state, source, key, snapshot),
         );
         if (immediate) return { promise: Promise.resolve(immediate) };
         const existing = inFlight.get(key);
@@ -315,7 +335,7 @@ export function createSearchCache(options: {
         // Return the pending promise inside an object so neither the queue nor
         // the file lock waits for the upstream response.
         const pending: Pending = {
-          diskAllowed: policy.saveToDisk,
+          diskAllowed: snapshot.saveToDisk,
           promise: request().finally(() =>
             serialized(file, async () => {
               if (inFlight.get(key) === pending) inFlight.delete(key);
@@ -329,12 +349,12 @@ export function createSearchCache(options: {
           const answer = await ask();
           const fetchedAt = options.now();
           await serialized(file, () =>
-            record(source, key, policy.keepMs, pending, answer, fetchedAt),
+            record(source, key, snapshot.keepMs, pending, answer, fetchedAt),
           );
           return answer.ok ? { ...answer, fetchedAt } : answer;
         }
       });
-      return (await promise) as CachedAnswer<A>;
+      return copySuccessful((await promise) as CachedAnswer<A>);
     },
     async clear() {
       await serialized(file, () =>
@@ -356,33 +376,37 @@ export function createSearchCache(options: {
  * path reserve each request under a sibling .lock file. If a process dies while
  * holding the lock, remove it only after confirming no writer is active.
  */
-export function nodeCacheFile(path: string): CacheFile {
+export function nodeCacheFile(
+  path: string,
+  lockOptions?: Pick<
+    LockFileOptions,
+    | "open"
+    | "platform"
+    | "delay"
+    | "delayMs"
+    | "maxAttempts"
+    | "maxTransientAttempts"
+  > & { rename?: typeof rename },
+): CacheFile {
+  const renameFile = lockOptions?.rename ?? rename;
+  const retry = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, lockOptions);
   return {
     async withLock(operation) {
       await mkdir(dirname(path), { recursive: true });
       const lock = path + ".lock";
       // Never steal a live writer's lock. Bound the wait if a writer crashed.
-      let handle: Awaited<ReturnType<typeof open>>;
-      for (let attempt = 0; ; attempt++) {
-        try {
-          handle = await open(lock, "wx", 0o600);
-          break;
-        } catch (error) {
-          if ((error as { code?: string }).code !== "EEXIST" || attempt >= 500)
-            throw error;
-          await delay(10);
-        }
-      }
+      const handle = await openLockFile(lock, lockOptions);
       try {
         await handle.close();
         return await operation();
       } finally {
-        await rm(lock, { force: true });
+        await retry(() => rm(lock, { force: true }));
       }
     },
     async read() {
       try {
-        return await readFile(path, "utf8");
+        return await retry(() => readFile(path, "utf8"));
       } catch (error) {
         if ((error as { code?: string }).code === "ENOENT") return undefined;
         throw error;
@@ -399,10 +423,12 @@ export function nodeCacheFile(path: string): CacheFile {
         await handle.sync();
         await handle.close();
         handle = undefined;
-        await rename(temporary, path);
+        await retry(() => renameFile(temporary, path));
       } catch (error) {
         if (handle) await handle.close().catch(() => undefined);
-        await rm(temporary, { force: true }).catch(() => undefined);
+        await retry(() => rm(temporary, { force: true })).catch(
+          () => undefined,
+        );
         throw error;
       }
     },
@@ -413,4 +439,3 @@ const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
 const { mkdir, open, readFile, rename, rm } =
   process.getBuiltinModule("node:fs/promises");
 const { dirname } = process.getBuiltinModule("node:path");
-const { setTimeout: delay } = process.getBuiltinModule("node:timers/promises");

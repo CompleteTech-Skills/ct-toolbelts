@@ -116,22 +116,37 @@ export function searchAllSources<I, R>(
     );
   }
 
+  const entries: {
+    name: string;
+    target: SearchSource<I, R>;
+    search: SearchSource<I, R>["search"] | undefined;
+    captureFailed: boolean;
+  }[] = [];
   const names = new Set<string>();
   for (const source of sources) {
-    if (names.has(source.source)) {
+    const name = source.source;
+    if (names.has(name)) {
       throw new RangeError("source names must be unique");
     }
-    names.add(source.source);
+    names.add(name);
+    let search: SearchSource<I, R>["search"] | undefined;
+    let captureFailed = false;
+    try {
+      search = source.search;
+    } catch {
+      captureFailed = true;
+    }
+    entries.push({ name, target: source, search, captureFailed });
   }
 
-  if (sources.length === 0) return Promise.resolve({ found: [], skipped: [] });
+  if (entries.length === 0) return Promise.resolve({ found: [], skipped: [] });
 
   return new Promise<SearchAllResult<R>>((resolve, reject) => {
     const states: (
       SearchAllResult<R>["found"][number] | SkippedSource | undefined
-    )[] = Array(sources.length).fill(undefined);
-    const controllers = sources.map(() => new AbortController());
-    const pending = new Set(sources.map((_, index) => index));
+    )[] = Array(entries.length).fill(undefined);
+    const controllers = entries.map(() => new AbortController());
+    const pending = new Set(entries.map((_, index) => index));
     let clearTimer: (() => void) | undefined;
     let finished = false;
 
@@ -176,7 +191,7 @@ export function searchAllSources<I, R>(
       if (finished) return;
       for (const index of pending) {
         states[index] = {
-          source: sources[index]!.source,
+          source: entries[index]!.name,
           reason: "timeout",
           message: TIMEOUT_MESSAGE,
         };
@@ -200,10 +215,23 @@ export function searchAllSources<I, R>(
       });
     clearTimer = startTimer(onTimeout, options.timeLimitMs);
 
-    sources.forEach((source, index) => {
+    entries.forEach((entry, index) => {
       if (finished) return;
+      if (entry.captureFailed) {
+        mark(index, {
+          source: entry.name,
+          reason: "error",
+          message: ERROR_MESSAGE,
+        });
+        return;
+      }
       try {
-        Promise.resolve(source.search(input, controllers[index]!.signal)).then(
+        Promise.resolve(
+          Reflect.apply(entry.search!, entry.target, [
+            input,
+            controllers[index]!.signal,
+          ]),
+        ).then(
           (answer) => {
             if (finished || !pending.has(index)) return;
             let parsed: ReturnType<typeof readAnswer<R>>;
@@ -214,19 +242,19 @@ export function searchAllSources<I, R>(
             }
             if (!parsed) {
               mark(index, {
-                source: source.source,
+                source: entry.name,
                 reason: "bad-response",
                 message: BAD_RESPONSE_MESSAGE,
               });
             } else if (parsed.ok) {
               mark(index, {
-                source: source.source,
+                source: entry.name,
                 results: parsed.results,
                 more: parsed.more,
               });
             } else {
               mark(index, {
-                source: source.source,
+                source: entry.name,
                 reason: parsed.kind,
                 message: parsed.message,
                 ...(parsed.retryAt === undefined
@@ -237,14 +265,14 @@ export function searchAllSources<I, R>(
           },
           () =>
             mark(index, {
-              source: source.source,
+              source: entry.name,
               reason: "error",
               message: ERROR_MESSAGE,
             }),
         );
       } catch {
         mark(index, {
-          source: source.source,
+          source: entry.name,
           reason: "error",
           message: ERROR_MESSAGE,
         });

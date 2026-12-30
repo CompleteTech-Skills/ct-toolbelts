@@ -58,7 +58,8 @@ function assertNow(now: Date): number {
   return time;
 }
 
-function safeText(value: string): string {
+/** Remove control and formatting characters before showing notice text. */
+export function safeBeltNoticeText(value: string): string {
   return value.replace(unsafeTextPattern, " ");
 }
 
@@ -147,7 +148,7 @@ export function checkBeltNotice(o: {
       needsPerson: false,
       stale: true,
       lastChecked: null,
-      text: `The public belt notice list was never checked. ${safeText(o.belt)} has no confirmed notice status.`,
+      text: `The public belt notice list was never checked. ${safeBeltNoticeText(o.belt)} has no confirmed notice status.`,
     };
   }
 
@@ -164,19 +165,23 @@ export function checkBeltNotice(o: {
 
   if (notice !== null) {
     const state = notice.state === "withdrawn" ? "withdrawn" : "on hold";
+    const issueText = `The notice was issued on ${safeBeltNoticeText(notice.at)}.`;
+    const checkedText = checkedAt
+      ? `${stale ? "The saved list is out of date. " : ""}The saved list was last checked on ${safeBeltNoticeText(checkedAt)}.`
+      : "The saved list is out of date; its last check date is unavailable.";
     return {
       status: "warn",
       notice,
       needsPerson: true,
       stale,
       lastChecked: checkedAt,
-      text: `${safeText(o.belt)} is ${state}: ${safeText(notice.reason)} You can still choose to load it.`,
+      text: `${safeBeltNoticeText(o.belt)} is ${state}: ${safeBeltNoticeText(notice.reason)} ${issueText} ${checkedText} You can still choose to load it.`,
     };
   }
 
   if (stale) {
     const checkedText = checkedAt
-      ? `The list was last checked on ${safeText(checkedAt)}.`
+      ? `The list was last checked on ${safeBeltNoticeText(checkedAt)}.`
       : "The list has never been checked.";
     return {
       status: "unknown",
@@ -184,7 +189,7 @@ export function checkBeltNotice(o: {
       needsPerson: false,
       stale: true,
       lastChecked: checkedAt,
-      text: `The notice status for ${safeText(o.belt)} is unknown because the saved list is out of date. ${checkedText}`,
+      text: `The notice status for ${safeBeltNoticeText(o.belt)} is unknown because the saved list is out of date. ${checkedText}`,
     };
   }
 
@@ -194,6 +199,6 @@ export function checkBeltNotice(o: {
     needsPerson: false,
     stale: false,
     lastChecked: checkedAt,
-    text: `No withdrawn or on-hold notice for ${safeText(o.belt)} appears in the current saved list.`,
+    text: `No withdrawn or on-hold notice for ${safeBeltNoticeText(o.belt)} appears in the current saved list.`,
   };
 }

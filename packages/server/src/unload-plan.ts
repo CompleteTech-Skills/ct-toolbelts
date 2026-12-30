@@ -6,6 +6,7 @@ export type UnloadPlan = {
   stillLoaded: string[];
   sharedKept: string[];
   staysInContext: { name: string; kind: "skill" | "tool"; tokens: number }[];
+  earlierInContext: { name: string; kind: "skill" | "tool"; tokens: number }[];
   message: string;
 };
 
@@ -80,6 +81,8 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
   let nextLoads: Record<string, LoadedItem[]>;
   let candidateItems: LoadedItem[];
   let unloadedLabel: string;
+  let targetItem: LoadedItem | undefined;
+  let unloadedWholeLoad = false;
 
   if (name === undefined) {
     nextLoads = {};
@@ -96,6 +99,7 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
     );
     candidateItems = state.loads[name]!;
     unloadedLabel = name;
+    unloadedWholeLoad = true;
   } else {
     const target = resolveTargetItem(
       allUnique,
@@ -112,16 +116,28 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
         .filter(([, items]) => items.length > 0),
     );
     candidateItems = [target];
-    unloadedLabel = displayName(target);
+    targetItem = target;
+    unloadedLabel = Object.hasOwn(state.loads, target.name)
+      ? `item ${targetKey}`
+      : displayName(target);
   }
 
   const remainingKeys = new Set<string>();
   const remainingDisplayNames: string[] = [];
+  const shadowedSelectors: string[] = [];
   for (const items of Object.values(nextLoads)) {
     for (const item of items) {
-      remainingKeys.add(itemKey(item));
+      const key = itemKey(item);
+      remainingKeys.add(key);
       remainingDisplayNames.push(displayName(item));
+      if (unloadedWholeLoad && item.name === name) {
+        shadowedSelectors.push(key);
+      }
     }
+  }
+  const sortedShadowedSelectors = uniqueSorted(shadowedSelectors);
+  if (unloadedWholeLoad && sortedShadowedSelectors.length > 0) {
+    unloadedLabel = `load ${name}`;
   }
 
   const seenCandidates = new Set<string>();
@@ -157,12 +173,22 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
       });
     }
   }
+  const earlierInContext = Object.entries(state.inContext)
+    .filter(([key]) => !allUnique.has(key))
+    .map(([, entry]) => ({
+      name: entry.name,
+      kind: entry.kind,
+      tokens: entry.tokens,
+    }));
 
   const parts: string[] = [];
   if (name === undefined && loadEntries.length === 0) {
     parts.push("Nothing was loaded.");
   } else {
     parts.push(`Unloaded ${unloadedLabel}.`);
+  }
+  if (targetItem && Object.hasOwn(nextLoads, targetItem.name)) {
+    parts.push(`Load ${targetItem.name} is still loaded.`);
   }
   if (sharedKept.length > 0) {
     parts.push(
@@ -171,6 +197,16 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
   }
   if (stillLoaded.length > 0) {
     parts.push(`Still loaded: ${stillLoaded.join(", ")}.`);
+  }
+  if (sortedShadowedSelectors.length === 1) {
+    const selector = sortedShadowedSelectors[0]!;
+    parts.push(
+      `Same-named item still loaded: ${selector}. Use ${selector} to unload just that item.`,
+    );
+  } else if (sortedShadowedSelectors.length > 1) {
+    parts.push(
+      `Same-named items still loaded: ${sortedShadowedSelectors.join(", ")}. Use an explicit selector to unload just that item.`,
+    );
   }
   if (staysInContext.length > 0) {
     const list = staysInContext
@@ -183,6 +219,20 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
       `Stays in the conversation and keeps counting in the load score until a new session: ${list}. Start a new session to clear it.`,
     );
   }
+  if (earlierInContext.length > 0) {
+    const list = earlierInContext
+      .map(
+        (entry) =>
+          `${entry.name} (${entry.tokens} ${entry.tokens === 1 ? "token" : "tokens"})`,
+      )
+      .join(", ");
+    parts.push(`Earlier items still in the conversation: ${list}.`);
+    if (staysInContext.length === 0) {
+      parts.push(
+        "They keep counting in the load score until a new session. Start a new session to clear it.",
+      );
+    }
+  }
 
   return {
     loads: nextLoads,
@@ -190,6 +240,7 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
     stillLoaded,
     sharedKept,
     staysInContext,
+    earlierInContext,
     message: parts.join(" "),
   };
 }

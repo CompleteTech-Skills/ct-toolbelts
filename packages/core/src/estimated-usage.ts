@@ -9,6 +9,8 @@ export type SeenEvent = (
   text?: string;
   /** "current" replaces prior context; otherwise distinct fragments accumulate. */
   textMode?: "current" | "additional";
+  /** Identity of one file or other part in an additive observation. */
+  part?: string;
   /** Mark this event's resulting context as the measurement-time resident snapshot. */
   resident?: boolean;
   /** Code-mode tools have no definition in context until shown. */
@@ -47,6 +49,7 @@ type EstimatedItem = {
   item: UsageItem;
   texts: string[];
   represented: Set<string>;
+  parts: Map<string, Set<string>>;
   codeMode: boolean;
 };
 
@@ -63,14 +66,19 @@ export function contextUsage(input: {
         (typeof event.serverId !== "string" || event.serverId.length === 0)) ||
       (event.textMode !== undefined &&
         event.textMode !== "current" &&
-        event.textMode !== "additional")
+        event.textMode !== "additional") ||
+      (event.part !== undefined &&
+        (typeof event.part !== "string" || event.part.length === 0))
     ) {
       throw new TypeError("Unknown usage event kind or event name");
     }
   }
 
   if (input.reported !== undefined) {
-    return { basis: "reported", items: input.reported as UsageItem[] };
+    return {
+      basis: "reported",
+      items: input.reported.map((item) => ({ ...item })),
+    };
   }
 
   const byKind = new Map<
@@ -108,6 +116,7 @@ export function contextUsage(input: {
         },
         texts: [],
         represented: new Set(),
+        parts: new Map(),
         codeMode: event.codeMode ?? false,
       };
       byServer.set(event.name, estimate);
@@ -145,10 +154,28 @@ export function contextUsage(input: {
             text.includes(fragment),
           ),
         );
+        for (const [part, fragments] of estimate.parts) {
+          const retained = new Set(
+            [...fragments].filter((fragment) => text.includes(fragment)),
+          );
+          if (retained.size === 0) estimate.parts.delete(part);
+          else estimate.parts.set(part, retained);
+        }
         estimate.represented.add(text);
         estimate.item.inContext = text.length > 0;
         if (event.kind === "tool" && text.length === 0) {
           estimate.item.definitionInContext = false;
+        }
+      } else if (event.part !== undefined) {
+        let fragments = estimate.parts.get(event.part);
+        if (fragments === undefined) {
+          fragments = new Set();
+          estimate.parts.set(event.part, fragments);
+        }
+        if (!fragments.has(text)) {
+          estimate.texts.push(text);
+          fragments.add(text);
+          estimate.represented.add(text);
         }
       } else if (!estimate.represented.has(text)) {
         estimate.texts.push(text);

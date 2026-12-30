@@ -6,6 +6,11 @@ import {
   type ViewNode,
 } from "./picker-view.ts";
 import { scoreWarningText, type ScoreWarning } from "./score-warning.ts";
+import {
+  retainedAnnouncement,
+  retainedSection,
+  type NewSessionSupport,
+} from "./retained-items.ts";
 
 export type LoadedRow = {
   id: string;
@@ -23,7 +28,10 @@ export type LoadedSnapshot = {
 export type UnloadDeps = {
   read(): Promise<LoadedSnapshot>;
   unload(id: string): Promise<{ ok: true } | { ok: false; message: string }>;
+  newSession?: NewSessionSupport;
 };
+
+export const REFRESH_LOADED_ITEMS_ACTION = "refresh-loaded-items";
 
 function compareCodeUnits(a: string, b: string): number {
   if (a < b) return -1;
@@ -75,6 +83,7 @@ function warningSection(warning: ScoreWarning): ViewNode {
 export function loadedItemsView(
   snapshot: LoadedSnapshot,
   notice?: string,
+  newSession?: NewSessionSupport,
 ): PickerView {
   const loaded = sortBySize(snapshot.loaded);
   const staying = sortBySize(snapshot.staying);
@@ -111,7 +120,20 @@ export function loadedItemsView(
   }
   body.push(el("section", {}, ...loadedChildren));
 
-  if (staying.length > 0) {
+  let announcement: string | null = notice === undefined ? null : notice;
+  if (newSession !== undefined) {
+    const retained = retainedSection(staying, newSession);
+    if (retained !== null) {
+      body.push(retained);
+    }
+    const retainedNote = retainedAnnouncement(staying);
+    if (retainedNote !== null) {
+      announcement =
+        announcement === null
+          ? retainedNote
+          : `${announcement} ${retainedNote}`;
+    }
+  } else if (staying.length > 0) {
     body.push(
       el(
         "section",
@@ -126,7 +148,7 @@ export function loadedItemsView(
   return {
     title: "Loaded items",
     body,
-    announcement: notice === undefined ? null : notice,
+    announcement,
   };
 }
 
@@ -134,6 +156,22 @@ export async function handleUnload(
   values: ActionValues,
   deps: UnloadDeps,
 ): Promise<PickerView> {
+  const rawActions = Object.hasOwn(values, "action")
+    ? values.action
+    : undefined;
+  if (
+    Array.isArray(rawActions) &&
+    rawActions.length === 1 &&
+    rawActions[0] === REFRESH_LOADED_ITEMS_ACTION
+  ) {
+    const refreshed = await deps.read();
+    return loadedItemsView(
+      refreshed,
+      `Loaded items and score refreshed. ${scoreWarningText(refreshed.warning)}`,
+      deps.newSession,
+    );
+  }
+
   const before = await deps.read();
   const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
   if (
@@ -142,40 +180,69 @@ export async function handleUnload(
     typeof rawItems[0] !== "string" ||
     rawItems[0] === ""
   ) {
-    return loadedItemsView(before, "Choose one loaded item to unload.");
+    return loadedItemsView(
+      before,
+      "Choose one loaded item to unload.",
+      deps.newSession,
+    );
   }
 
   const id = rawItems[0];
   const target = before.loaded.find((row) => row.id === id);
   if (target === undefined) {
-    return loadedItemsView(before, "That item is not loaded.");
+    return loadedItemsView(before, "That item is not loaded.", deps.newSession);
   }
 
-  let result: { ok: true } | { ok: false; message: string };
+  let result: { ok: true } | { ok: false; message: string } | undefined;
+  let outcome = "The unload outcome could not be confirmed.";
   try {
     result = await deps.unload(target.id);
   } catch {
-    const after = await deps.read();
-    return loadedItemsView(
-      after,
-      `${target.name} was not unloaded. The unload failed.`,
-    );
+    outcome = `${target.name}: the unload request failed, so its outcome could not be confirmed.`;
   }
 
-  const after = await deps.read();
-  if (!result.ok) {
+  if (result !== undefined && !result.ok) {
     const detail = result.message.trim();
-    const notice =
+    outcome =
       detail === ""
         ? `${target.name} was not unloaded.`
         : `${target.name} was not unloaded. ${detail}`;
-    return loadedItemsView(after, notice);
+  } else if (result?.ok === true) {
+    outcome = `${target.name} unloaded.`;
   }
 
-  const stayingNames = sortBySize(after.staying).map((row) => row.name);
-  const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
-  if (stayingNames.length > 0) {
-    parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+  let after: LoadedSnapshot;
+  try {
+    after = await deps.read();
+  } catch {
+    return unavailableSnapshotView(outcome);
   }
-  return loadedItemsView(after, parts.join(" "));
+  if (result?.ok !== true) {
+    return loadedItemsView(after, outcome, deps.newSession);
+  }
+
+  const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
+  if (deps.newSession === undefined) {
+    const stayingNames = sortBySize(after.staying).map((row) => row.name);
+    if (stayingNames.length > 0) {
+      parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+    }
+  }
+  return loadedItemsView(after, parts.join(" "), deps.newSession);
+}
+
+function unavailableSnapshotView(outcome: string): PickerView {
+  const notice = `${outcome} The updated size and score data are unavailable. Refresh to read the current state.`;
+  return {
+    title: "Loaded items",
+    body: [
+      el("p", { role: "status" }, notice),
+      actionForm(
+        REFRESH_LOADED_ITEMS_ACTION,
+        {},
+        el("button", { type: "submit" }, "Refresh loaded items and score"),
+      ),
+    ],
+    announcement: notice,
+  };
 }

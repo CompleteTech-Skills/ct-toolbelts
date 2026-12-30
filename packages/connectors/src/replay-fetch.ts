@@ -53,7 +53,29 @@ function matchesRequestHeaders(
   });
 }
 
-export function createReplayFetch(saved: unknown): FetchLike {
+export type ReplayFetchOptions = {
+  mode?: "reuse" | "sequential";
+  trackCompletion?: boolean;
+};
+
+export type ReplayFetch = FetchLike & {
+  readonly remainingCount?: number;
+  readonly remainingPositions?: readonly number[];
+  assertComplete?: () => void;
+};
+
+export function createReplayFetch(
+  saved: unknown,
+  options?: ReplayFetchOptions,
+): ReplayFetch {
+  if (
+    options?.mode !== undefined &&
+    options.mode !== "reuse" &&
+    options.mode !== "sequential"
+  ) {
+    throw new RangeError("Unknown replay mode.");
+  }
+  const sequential = options?.mode === "sequential";
   const exchanges =
     typeof saved === "object" &&
     saved !== null &&
@@ -61,7 +83,8 @@ export function createReplayFetch(saved: unknown): FetchLike {
     Array.isArray(saved.exchanges)
       ? saved.exchanges
       : [];
-  return async (url, init) => {
+  const consumed = new Set<number>();
+  const fetch: ReplayFetch = async (url, init) => {
     if (init.method !== "GET")
       throw new UnexpectedRequestError("Replay only accepts GET requests.");
     let requested: string;
@@ -70,7 +93,8 @@ export function createReplayFetch(saved: unknown): FetchLike {
     } catch {
       throw new UnexpectedRequestError("Replay request URL is invalid.");
     }
-    const exchange = exchanges.find((candidate) => {
+    const matchIndex = exchanges.findIndex((candidate, index) => {
+      if (sequential && consumed.has(index)) return false;
       if (
         typeof candidate !== "object" ||
         candidate === null ||
@@ -96,6 +120,7 @@ export function createReplayFetch(saved: unknown): FetchLike {
         return false;
       }
     });
+    const exchange = matchIndex === -1 ? undefined : exchanges[matchIndex];
     if (
       !exchange ||
       typeof exchange !== "object" ||
@@ -115,6 +140,7 @@ export function createReplayFetch(saved: unknown): FetchLike {
         "Saved exchange has an invalid response.",
       );
     }
+    if (sequential) consumed.add(matchIndex);
     const headers =
       typeof response.headers === "object" && response.headers !== null
         ? response.headers
@@ -133,4 +159,25 @@ export function createReplayFetch(saved: unknown): FetchLike {
         "body" in response ? JSON.stringify(response.body) : "",
     };
   };
+  if (sequential && options?.trackCompletion === true) {
+    const remainingPositions = () =>
+      exchanges.flatMap((_exchange, index) =>
+        consumed.has(index) ? [] : [index + 1],
+      );
+    Object.defineProperties(fetch, {
+      remainingCount: { get: () => exchanges.length - consumed.size },
+      remainingPositions: { get: remainingPositions },
+      assertComplete: {
+        value: () => {
+          const remaining = remainingPositions();
+          if (remaining.length > 0) {
+            throw new Error(
+              `Replay has unused fixture positions: ${remaining.join(", ")}.`,
+            );
+          }
+        },
+      },
+    });
+  }
+  return fetch;
 }

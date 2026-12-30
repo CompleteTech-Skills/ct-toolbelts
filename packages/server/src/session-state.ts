@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export type LoadedItem =
@@ -55,6 +55,30 @@ function validate(x: unknown): asserts x is SessionState {
         )))
   )
     throw new Error("invalid session state");
+
+  const state = x as SessionState;
+  for (const [key, entry] of Object.entries(state.inContext)) {
+    if (
+      (entry.kind === "skill" && key !== `skill:${entry.name}`) ||
+      (entry.kind === "tool" &&
+        (key !== `tool:${entry.name}` ||
+          !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry.name)))
+    )
+      throw new Error("invalid session state");
+  }
+
+  if (state.contextParts !== undefined) {
+    for (const [key, parts] of Object.entries(state.contextParts)) {
+      const entry = state.inContext[key];
+      if (
+        !entry ||
+        entry.kind !== "skill" ||
+        key !== `skill:${entry.name}` ||
+        !Object.keys(parts).length
+      )
+        throw new Error("invalid session state");
+    }
+  }
 }
 export async function openSession(
   root: string,
@@ -87,28 +111,59 @@ export async function openSession(
 
 type LockOwner = { pid: number; startedAt: string; heartbeatAt: number };
 
-async function readLockOwner(lock: string): Promise<LockOwner | undefined> {
+export async function writeLockOwner(
+  lock: string,
+  owner: LockOwner,
+  renameFile: typeof rename = rename,
+): Promise<void> {
+  const temporary = join(lock, `owner.${randomUUID()}.tmp`);
+  await writeFile(temporary, JSON.stringify(owner), { flag: "wx" });
   try {
-    const value: unknown = JSON.parse(
-      await readFile(join(lock, "owner.json"), "utf8"),
-    );
-    if (
-      !record(value) ||
-      !Number.isSafeInteger(value.pid) ||
-      (value.pid as number) <= 0 ||
-      typeof value.startedAt !== "string" ||
-      typeof value.heartbeatAt !== "number" ||
-      !Number.isFinite(value.heartbeatAt)
-    )
-      throw new Error(`invalid owner record in session lock ${lock}`);
-    return {
-      pid: value.pid as number,
-      startedAt: value.startedAt,
-      heartbeatAt: value.heartbeatAt,
-    };
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-    throw error;
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await renameFile(temporary, join(lock, "owner.json"));
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if ((code !== "EPERM" && code !== "EACCES") || attempt >= 4)
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
+export async function readLockOwner(
+  lock: string,
+  readOwner: (path: string) => Promise<string> = (path) =>
+    readFile(path, "utf8"),
+): Promise<LockOwner | undefined> {
+  const path = join(lock, "owner.json");
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      const value: unknown = JSON.parse(await readOwner(path));
+      if (
+        !record(value) ||
+        !Number.isSafeInteger(value.pid) ||
+        (value.pid as number) <= 0 ||
+        typeof value.startedAt !== "string" ||
+        typeof value.heartbeatAt !== "number" ||
+        !Number.isFinite(value.heartbeatAt)
+      )
+        throw new Error(`invalid owner record in session lock ${lock}`);
+      return {
+        pid: value.pid as number,
+        startedAt: value.startedAt,
+        heartbeatAt: value.heartbeatAt,
+      };
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException).code;
+      if (code === "ENOENT") return undefined;
+      if ((code !== "EPERM" && code !== "EACCES") || attempt >= 4) throw error;
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
   }
 }
 
@@ -141,16 +196,14 @@ export async function withSession<T>(
     try {
       await mkdir(lock);
       try {
-        await writeFile(join(lock, "owner.json"), JSON.stringify(owner), {
-          flag: "wx",
-        });
+        await writeLockOwner(lock, owner);
       } catch (error) {
         await rm(lock, { recursive: true, force: true });
         throw error;
       }
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!(await isSessionLockContention(error, lock))) throw error;
       const current = await readLockOwner(lock);
       if (current && !processExists(current.pid)) {
         throw new Error(
@@ -175,19 +228,7 @@ export async function withSession<T>(
   let heartbeat = Promise.resolve();
   const heartbeatTimer = setInterval(() => {
     heartbeat = heartbeat
-      .then(async () => {
-        const temporary = join(lock, `owner.${randomUUID()}.tmp`);
-        await writeFile(
-          temporary,
-          JSON.stringify({ ...owner, heartbeatAt: Date.now() }),
-          { flag: "wx" },
-        );
-        try {
-          await rename(temporary, join(lock, "owner.json"));
-        } finally {
-          await rm(temporary, { force: true });
-        }
-      })
+      .then(() => writeLockOwner(lock, { ...owner, heartbeatAt: Date.now() }))
       .catch(() => undefined);
   }, 5000);
   try {
@@ -202,5 +243,19 @@ export async function withSession<T>(
         cause: error,
       });
     }
+  }
+}
+
+export async function isSessionLockContention(
+  error: unknown,
+  lock: string,
+): Promise<boolean> {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "EEXIST") return true;
+  if (code !== "EPERM") return false;
+  try {
+    return (await stat(lock)).isDirectory();
+  } catch {
+    return false;
   }
 }

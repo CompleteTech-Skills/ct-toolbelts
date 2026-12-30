@@ -14,6 +14,13 @@ agent has no such form, nothing is searched or loaded.
 
 # Tools from other servers
 
+None of the connected scanners reads MCP tool definitions, so every tool is
+marked `Not scanned`, whichever scanners are on. A built-in check pauses tools
+whose description gives the agent instructions. For other tools, the person
+approves each tool by name and sees its server and description. A changed
+definition needs fresh approval. A matching definition fingerprint cannot show
+whether the server changed what the tool does.
+
 `src/tool-backend.ts` adds the tools of MCP servers that the user listed in
 `servers.json`, in the Tool Belts data folder:
 
@@ -36,7 +43,5 @@ It has the same shape that agents use, so an entry can be copied over:
 - A server starts when a search or a load first needs it, and stops with the
   program. It gets its own `env` settings and a few basics such as `PATH`, not
   the rest of the environment.
-- The person allows each tool by name when it loads. A changed definition asks
-  again, and a hostile description is paused.
 - Any key under `env` is stored as plain text in that file.
 - Servers with a web address are not available yet.

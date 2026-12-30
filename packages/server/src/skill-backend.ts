@@ -112,7 +112,11 @@ function placeOf(listing: SourceListing): { id: string; place: Place } | null {
   };
 }
 
-function flagReasons(screen: PauseScreen): string {
+const MAX_REASONS = 20;
+const REASON_LIMIT = 300;
+
+/** What the scan found. "complete" is false when some of it had to be left out. */
+function flagReasons(screen: PauseScreen): { text: string; complete: boolean } {
   const reasons = [
     ...screen.blocking.map((group) => {
       const worst = group.findings.some((f) => f.severity === "critical")
@@ -121,13 +125,21 @@ function flagReasons(screen: PauseScreen): string {
       const place = group.file
         ? ` in ${group.file}${group.line === null ? "" : `, line ${group.line}`}`
         : "";
-      return `${worst}, ${group.type}${place} (${group.scanners.join(" and ")}, rule ${group.findings[0]!.rule})`;
+      const rules = [...new Set(group.findings.map((f) => f.rule))];
+      return `${worst}, ${group.type}${place} (${group.scanners.join(" and ")}, ${rules.length === 1 ? "rule" : "rules"} ${rules.join(", ")})`;
     }),
     ...screen.failures.map((f) => `${f.scanner}: ${f.reason}`),
   ];
-  const shown = reasons.slice(0, 5).map((reason) => plainLine(reason, 200));
-  const more = reasons.length > 5 ? `; and ${reasons.length - 5} more` : "";
-  return `${shown.join("; ")}${more}`;
+  const more = reasons.length - MAX_REASONS;
+  return {
+    text: `${reasons
+      .slice(0, MAX_REASONS)
+      .map((reason) => plainLine(reason, REASON_LIMIT))
+      .join("; ")}${more > 0 ? `; and ${more} more` : ""}`,
+    complete:
+      more <= 0 &&
+      reasons.every((reason) => [...reason].length <= REASON_LIMIT),
+  };
 }
 
 export function createSkillBackend(deps: SkillBackendDeps): Backend {
@@ -221,7 +233,9 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
     screen: PauseScreen,
   ): Promise<"once" | "for-good" | null> {
     if (!screen.choices.includes("allow-once")) return null;
-    const forGood = screen.choices.includes("override");
+    const reasons = flagReasons(screen);
+    // Nobody can allow something for good that the question does not show.
+    const forGood = screen.choices.includes("override") && reasons.complete;
     // Malware is only ever allowed finding by finding. Other types are not.
     const wholeTypes = [
       ...new Set(
@@ -238,8 +252,8 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
       kind: forGood ? "flagged" : "flagged-once",
       message: `${
         screen.blocking.length
-          ? `The security scan paused the skill ${screen.item.id}. It found: ${flagReasons(screen)}. This can be a false alarm or a real attack. Load it anyway?`
-          : `The skill ${screen.item.id} could not be checked: ${flagReasons(screen)}. Load it without a complete check?`
+          ? `The security scan paused the skill ${screen.item.id}. It found: ${reasons.text}. This can be a false alarm or a real attack. Load it anyway?`
+          : `The skill ${screen.item.id} could not be checked: ${reasons.text}. Load it without a complete check?`
       } Only say yes if you trust github.com/${screen.item.repository}.${always}`,
     });
     if (answer === "this-version") {
@@ -369,7 +383,7 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
         if ((await askAboutFlags(screen)) === null)
           return {
             status: "refused",
-            message: `${name} is paused by the security scan and was not loaded. It found: ${flagReasons(screen)}. Tell the user. Only the user can allow it.`,
+            message: `${name} is paused by the security scan and was not loaded. It found: ${flagReasons(screen).text}. Tell the user. Only the user can allow it.`,
           };
         evidence = "passed";
       }

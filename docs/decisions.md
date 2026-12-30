@@ -48,6 +48,8 @@ A saved belt may name a server that has no address, for a server that exists onl
 
 **Why:** A fingerprint shows that a tool's definition changed. It can't show that a remote server changed what the tool does behind the same definition, so the docs must say that.
 
+**Unresolved risk:** a remote server can change what a tool does without changing its definition. Nothing on the user's computer can see that. This risk has no owner issue or recorded maintainer acceptance, so it remains open for a maintainer decision before merge. The [threat model](threat-model.md) lists it.
+
 Work: [Write the belt file schema and its reference page](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/61), [Create a fingerprint for each tool definition](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/162), [Pass through tools from other MCP servers](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/88).
 
 ## Pinned Belts
@@ -125,6 +127,8 @@ Tool Belts doesn't pick one scanner for everyone. It connects to several, and th
 A high or critical finding from any chosen scanner pauses the item. A scanner that crashes or is missing also pauses it. One scanner finding nothing never clears another scanner's finding, and a good score from a site never clears a local finding.
 
 Setup starts with Cisco Skill Scanner selected, because it raised the fewest false alarms in a small test and sends nothing out by default. Scanners that send data out, such as Snyk's, ask first. A user can turn every scanner off. Items are then marked "not scanned", and every new version asks first.
+
+These scanners read skill folders, not MCP tool definitions. Tool Belts checks each definition for instructions aimed at the agent and pauses it if it finds any. Every other tool is marked "not scanned" and asks first for each exact version, whichever scanners are on. Using an MCP tool never means turning off the scans of skills.
 
 **Why:** Tool Belts exists to let people combine the tools they want, and scanners are no different. No scanner catches everything, so the result says "no known patterns found", never "safe".
 

@@ -316,7 +316,7 @@ function inferCategory(entry: IndexEntry): Category | undefined {
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
-  for (const sentence of description.split(/[.!?]+/u)) {
+  for (const sentence of description.split(/[.!?]+(?=\s|$)/u)) {
     const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
     if (!match) continue;
     const word = (match[1] ?? "").toLowerCase();
@@ -337,6 +337,37 @@ function inferTasks(description: string | undefined): Task[] | undefined {
     if (tasks.length === 5) break;
   }
   return tasks.length ? tasks : undefined;
+}
+
+const opaqueTokenPattern = /^(?=.*\d)[0-9a-f]{8,}$/iu;
+const versionTokenPattern = /^v\d+$/iu;
+
+function inferTasksFromName(name: string): Task[] | undefined {
+  const trimmed = name.trim();
+  const match = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
+  if (!match) return undefined;
+  const word = (match[1] ?? "").toLowerCase();
+  const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+  if (!verb) return undefined;
+  const rawObject = (match[2] ?? "").replace(/[\s_-]+$/u, "").trim();
+  if (!rawObject || /[:/\\@?=#]/u.test(rawObject)) return undefined;
+  const object = rawObject.replace(/[\s_-]+/gu, " ");
+  const objectWords = words(object);
+  if (objectWords.length < 1 || objectWords.length > 8 || object.length > 120)
+    return undefined;
+  if (
+    objectWords.every(
+      (token) =>
+        genericWords.has(token) ||
+        /^\d+$/u.test(token) ||
+        versionTokenPattern.test(token) ||
+        opaqueTokenPattern.test(token),
+    )
+  )
+    return undefined;
+  if (objectWords.some((token) => opaqueTokenPattern.test(token)))
+    return undefined;
+  return [{ verb, object }];
 }
 
 function inferUseCases(description: string | undefined): string[] | undefined {
@@ -368,7 +399,8 @@ export function inferFields(entry: IndexEntry): IndexEntry {
     if (value) result.category = { value, origin: "worked-out" };
   }
   if (!result.tasks) {
-    const value = inferTasks(entry.description);
+    const value =
+      inferTasks(entry.description) ?? inferTasksFromName(entry.name);
     if (value) result.tasks = { value, origin: "worked-out" };
   }
   if (!result.useCases) {

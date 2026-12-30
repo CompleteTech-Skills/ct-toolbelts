@@ -11,6 +11,7 @@ import {
   rm,
 } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
+import { nodeEventFiles } from "./session-events.ts";
 
 export type BeltOrigin = "saved" | "imported";
 export type ReadLibraryBelt = (
@@ -31,6 +32,7 @@ export type PutResult =
   | { status: "stored"; entry: LibraryEntry }
   | { status: "exists"; entry: LibraryEntry }
   | { status: "invalid"; problems: readonly unknown[] };
+export type ReplaceIfUnchangedResult = PutResult | { status: "changed" };
 
 type FileHandle = {
   writeFile(data: string): Promise<void>;
@@ -115,11 +117,18 @@ export function openBeltLibrary(o: {
 
   async function readEntry(id: string): Promise<LibraryEntry | undefined> {
     if (!validId.test(id)) return undefined;
+    const path = filePath(id);
+    let content: string;
     try {
-      const path = filePath(id);
       const info = await fs.lstat(path);
       if (!info.isFile() || info.isSymbolicLink()) return undefined;
-      const raw: unknown = JSON.parse(await fs.readFile(path, "utf8"));
+      content = await fs.readFile(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    try {
+      const raw: unknown = JSON.parse(content);
       if (!raw || typeof raw !== "object") return undefined;
       const record = raw as Record<string, unknown>;
       if (
@@ -152,18 +161,19 @@ export function openBeltLibrary(o: {
     }
   }
 
-  async function put(
-    text: string,
+  async function ensureRoot() {
+    await fs.mkdir(o.root, { recursive: true, mode: 0o700 });
+    await fs.chmod(o.root, 0o700);
+  }
+
+  async function writeEntry(
+    id: string,
     origin: BeltOrigin,
-    putOptions: { replace?: boolean } = {},
+    name: string,
+    version: string,
+    text: string,
+    replace: boolean,
   ): Promise<PutResult> {
-    if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const parsed = o.read(text, origin);
-    if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
-    const { name, version } = parsed.belt;
-    if (typeof name !== "string" || typeof version !== "string")
-      return { status: "invalid", problems: ["Invalid belt identity"] };
-    const id = beltId(origin, name);
     const target = filePath(id);
     const entry: LibraryEntry = {
       id,
@@ -174,8 +184,7 @@ export function openBeltLibrary(o: {
       text,
     };
     const temp = join(o.root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
-    await fs.mkdir(o.root, { recursive: true, mode: 0o700 });
-    await fs.chmod(o.root, 0o700);
+    await ensureRoot();
     let handle: FileHandle | undefined;
     try {
       handle = await fs.open(temp, "wx", 0o600);
@@ -185,7 +194,7 @@ export function openBeltLibrary(o: {
       await handle.sync();
       await handle.close();
       handle = undefined;
-      if (putOptions.replace) {
+      if (replace) {
         await fs.rename(temp, target);
         return { status: "stored", entry };
       }
@@ -201,6 +210,61 @@ export function openBeltLibrary(o: {
     } finally {
       if (handle) await handle.close().catch(() => undefined);
       await fs.rm(temp, { force: true }).catch(() => undefined);
+    }
+  }
+
+  async function put(
+    text: string,
+    origin: BeltOrigin,
+    putOptions: { replace?: boolean } = {},
+  ): Promise<PutResult> {
+    if (!validOrigin(origin)) throw new Error("Invalid belt origin");
+    const parsed = o.read(text, origin);
+    if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
+    const { name, version } = parsed.belt;
+    if (typeof name !== "string" || typeof version !== "string")
+      return { status: "invalid", problems: ["Invalid belt identity"] };
+    const id = beltId(origin, name);
+    if (!putOptions.replace)
+      return writeEntry(id, origin, name, version, text, false);
+    await ensureRoot();
+    return nodeEventFiles().withLock(filePath(id), () =>
+      writeEntry(id, origin, name, version, text, true),
+    );
+  }
+
+  async function replaceIfUnchanged(
+    id: string,
+    expectedText: string,
+    text: string,
+    origin: BeltOrigin,
+  ): Promise<ReplaceIfUnchangedResult> {
+    if (!validId.test(id)) return { status: "changed" };
+    if (!validOrigin(origin)) throw new Error("Invalid belt origin");
+    const next = o.read(text, origin);
+    if (!next.ok || beltId(origin, next.belt.name) !== id) {
+      return next.ok
+        ? { status: "changed" }
+        : { status: "invalid", problems: next.problems };
+    }
+    const { name, version } = next.belt;
+    if (typeof name !== "string" || typeof version !== "string")
+      return { status: "invalid", problems: ["Invalid belt identity"] };
+    try {
+      return await nodeEventFiles().withLock(filePath(id), async () => {
+        const current = await readEntry(id);
+        if (
+          !current ||
+          current.text !== expectedText ||
+          current.origin !== origin
+        )
+          return { status: "changed" };
+        return writeEntry(id, origin, name, version, text, true);
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return { status: "changed" };
+      throw error;
     }
   }
 
@@ -221,7 +285,13 @@ export function openBeltLibrary(o: {
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
       const id = name.slice(0, -5);
-      const entry = await readEntry(id);
+      let entry: LibraryEntry | undefined;
+      try {
+        entry = await readEntry(id);
+      } catch {
+        unreadable.push(name);
+        continue;
+      }
       if (entry) entries.push(entry);
       else unreadable.push(name);
     }
@@ -240,5 +310,5 @@ export function openBeltLibrary(o: {
     return { entries, unreadable };
   }
 
-  return { put, list, get: readEntry };
+  return { put, list, get: readEntry, replaceIfUnchanged };
 }

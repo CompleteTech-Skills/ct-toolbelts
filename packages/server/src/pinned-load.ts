@@ -158,33 +158,57 @@ export function pinnedInstructions(
   base: string,
   result: PinnedResult,
   max = 250,
+  canLookUpTool = false,
 ): string {
   if (result.loaded.length === 0 && result.notLoaded.length === 0) return base;
 
-  const loadedNames = result.loaded.flatMap(({ items }) =>
-    items.map((item) =>
-      safeName(
-        item.kind === "skill" ? item.name : `${item.server}/${item.name}`,
-      ),
-    ),
-  );
+  const seenNames = new Set<string>();
+  const loadedNames: string[] = [];
+  const toolNames: string[] = [];
+  for (const { items } of result.loaded) {
+    for (const item of items) {
+      if (item.kind === "skill") {
+        const identity = `skill:${item.name}`;
+        if (seenNames.has(identity)) continue;
+        seenNames.add(identity);
+        loadedNames.push(safeName(item.name));
+      } else {
+        const identity = `tool:${item.server}/${item.name}`;
+        if (seenNames.has(identity)) continue;
+        seenNames.add(identity);
+        const name = safeName(`${item.server}/${item.name}`);
+        if (canLookUpTool) loadedNames.push(name);
+        else toolNames.push(name);
+      }
+    }
+  }
   const skippedNames = result.notLoaded.map(
     ({ belt, status }) => `${safeName(belt)} (${status})`,
   );
-  const renderNotice = (loaded: string[], skipped: string[], more = 0) =>
-    `${loaded.length ? ` Already loaded: ${loaded.join(", ")}.` : ""}${result.notLoaded.length ? ` Not loaded${skipped.length ? `: ${skipped.join(", ")}.` : "."}` : ""}${more ? ` and ${more} more.` : ""}`;
+  const renderNotice = (
+    loaded: string[],
+    tools: string[],
+    skipped: string[],
+    more = 0,
+  ) =>
+    `${loaded.length ? ` Already loaded: ${loaded.join(", ")}.` : ""}${tools.length ? ` Pinned tools; definitions unavailable in normal mode: ${tools.join(", ")}.` : ""}${result.notLoaded.length ? ` Not loaded${skipped.length ? `: ${skipped.join(", ")}.` : "."}` : ""}${more ? ` and ${more} more.` : ""}`;
   const limit = Number.isFinite(max) ? Math.max(0, max) : 250;
   let loaded: string[] = [];
+  let tools: string[] = [];
   let skipped: string[] = [];
   const fit = (notice: string) => {
-    if (notice.length > limit) return undefined;
-    return `${base.slice(0, limit - notice.length)}${notice}`;
+    if (base.length + notice.length > limit) return undefined;
+    return `${base}${notice}`;
   };
-  // Keep a short fallback notice even when the base leaves no room for names.
-  let text = fit(result.notLoaded.length ? " Not loaded." : "") ?? "";
+  const fallback = result.notLoaded.length
+    ? " Skipped."
+    : " Pinned items loaded.";
+  // Preserve the full base even when no pin notice fits within the limit.
+  let text = fit(fallback) ?? base;
 
   const candidates = [
     ...skippedNames.map((name) => ({ group: "skipped" as const, name })),
+    ...toolNames.map((name) => ({ group: "tools" as const, name })),
     ...loadedNames.map((name) => ({ group: "loaded" as const, name })),
   ];
   for (let index = 0; index < candidates.length; index++) {
@@ -193,11 +217,14 @@ export function pinnedInstructions(
       candidate.group === "loaded" ? [...loaded, candidate.name] : loaded;
     const nextSkipped =
       candidate.group === "skipped" ? [...skipped, candidate.name] : skipped;
+    const nextTools =
+      candidate.group === "tools" ? [...tools, candidate.name] : tools;
     const more = candidates.length - index - 1;
-    const trial = fit(renderNotice(nextLoaded, nextSkipped, more));
+    const trial = fit(renderNotice(nextLoaded, nextTools, nextSkipped, more));
     if (trial === undefined) break;
     loaded = nextLoaded;
     skipped = nextSkipped;
+    tools = nextTools;
     text = trial;
   }
   return text;

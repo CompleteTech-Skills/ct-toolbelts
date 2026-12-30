@@ -53,6 +53,36 @@ const fieldLocation = (field: string, fallback: number) =>
     : rootLocation(field, fallback));
 const rootFieldName = (field: string) =>
   /[.\[]/.test(field) ? JSON.stringify(field) : field;
+function stringFix(field: string, rule: Record<string, any>, value: string) {
+  let fix = "Use text matching the documented belt format.";
+  if (field === "version")
+    fix =
+      "Use a SemVer version such as 1.2.3, with optional prerelease or build metadata.";
+  else if (field.endsWith(".commit"))
+    fix = "Use a full commit ID of 40 or 64 lowercase hexadecimal characters.";
+  else if (field.endsWith(".repo"))
+    fix = "Use github.com/owner/repository in lowercase, with no URL scheme.";
+  else if (field.endsWith(".path"))
+    fix =
+      "Use a relative skill folder with nonempty segments; use . for the repository root and do not use . or .. segments.";
+  else if (field.endsWith(".fingerprint"))
+    fix =
+      "Use sha256: followed by exactly 64 lowercase hexadecimal characters.";
+
+  const length = [...value].length;
+  const tooShort = rule.minLength !== undefined && length < rule.minLength;
+  const tooLong = rule.maxLength !== undefined && length > rule.maxLength;
+  if (tooShort || tooLong) {
+    const min = rule.minLength ?? 0;
+    const max = rule.maxLength;
+    const bound =
+      max === undefined
+        ? `Use at least ${min} Unicode code point${min === 1 ? "" : "s"}.`
+        : `Use ${min} to ${max} Unicode code points.`;
+    fix = `${fix} ${bound}`;
+  }
+  return fix;
+}
 const trimYaml = (text: string) => trimYamlEnd(text.replace(/^[ \t]+/, ""));
 
 function trimYamlEnd(text: string, inFlow = false): string {
@@ -867,7 +897,7 @@ function validate(
         line,
         field,
         message: "Text does not match the belt format or its limits.",
-        fix: "Use a value matching the documented format and limits.",
+        fix: stringFix(field, rule, value),
       });
     if (rule.format === "uri") {
       try {
@@ -934,27 +964,33 @@ export function readBelt(
     if (root && Array.isArray(root.items)) {
       const repos = new Set<string>();
       const servers = new Set<string>();
+      const usableIdentity = (value: unknown): value is string =>
+        typeof value === "string" && value.trim().length > 0;
       root.items.forEach((item: any, i: number) => {
         if (item?.kind === "skill") {
-          const id = `${item.repo}\0${item.path}`;
-          if (repos.has(id))
-            problems.push({
-              line: location(`items[${i}]`, result.line),
-              field: `items[${i}]`,
-              message: "Skill repository and path are repeated.",
-              fix: "Keep one entry for each repository path.",
-            });
-          repos.add(id);
+          if (usableIdentity(item.repo) && usableIdentity(item.path)) {
+            const id = JSON.stringify([item.repo, item.path]);
+            if (repos.has(id))
+              problems.push({
+                line: location(`items[${i}]`, result.line),
+                field: `items[${i}]`,
+                message: "Skill repository and path are repeated.",
+                fix: "Keep one entry for each repository path.",
+              });
+            repos.add(id);
+          }
         }
         if (item?.kind === "tool") {
-          if (servers.has(item.server))
-            problems.push({
-              line: location(`items[${i}].server`, result.line),
-              field: `items[${i}].server`,
-              message: "Server name is repeated.",
-              fix: "Give each server a unique name.",
-            });
-          servers.add(item.server);
+          if (usableIdentity(item.server)) {
+            if (servers.has(item.server))
+              problems.push({
+                line: location(`items[${i}].server`, result.line),
+                field: `items[${i}].server`,
+                message: "Server name is repeated.",
+                fix: "Give each server a unique name.",
+              });
+            servers.add(item.server);
+          }
           const names = new Set<string>();
           if (Array.isArray(item.tools))
             item.tools.forEach((tool: any, j: number) => {
@@ -962,7 +998,7 @@ export function readBelt(
                 !tool ||
                 typeof tool !== "object" ||
                 Array.isArray(tool) ||
-                typeof tool.name !== "string"
+                !usableIdentity(tool.name)
               )
                 return;
               if (names.has(tool.name))

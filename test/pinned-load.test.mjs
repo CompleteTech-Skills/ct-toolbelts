@@ -125,9 +125,25 @@ test("instructions name loaded and skipped belts without exposing reasons", () =
   const text = pinnedInstructions("Base.", result);
   assert.equal(
     text,
-    "Base. Already loaded: skill/a, srv/tool. Not loaded: two (waiting).",
+    "Base. Already loaded: skill/a. Pinned tools; definitions unavailable in normal mode: srv/tool. Not loaded: two (waiting).",
   );
   assert.doesNotMatch(text, /secret reason/);
+});
+
+test("tool lookup mode reports pinned tools as ready", () => {
+  const result = {
+    loaded: [
+      {
+        belt: "one",
+        items: [{ kind: "tool", server: "srv", name: "tool", shown: "x" }],
+      },
+    ],
+    notLoaded: [],
+  };
+  assert.equal(
+    pinnedInstructions("Base.", result, 250, true),
+    "Base. Already loaded: srv/tool.",
+  );
 });
 
 test("instruction names are sanitized, bounded, and report omitted belts", () => {
@@ -137,6 +153,7 @@ test("instruction names are sanitized, bounded, and report omitted belts", () =>
         belt: "belt",
         items: [
           item("bad name"),
+          { kind: "tool", server: "srv", name: "format", shown: "x" },
           ...Array.from({ length: 30 }, (_, i) => item(`skill-${i}`)),
         ],
       },
@@ -146,6 +163,7 @@ test("instruction names are sanitized, bounded, and report omitted belts", () =>
   const text = pinnedInstructions("Base", result);
   assert.ok(text.length <= 250, text);
   assert.match(text, /an item/);
+  assert.match(text, /Pinned tools; definitions unavailable in normal mode:/);
   assert.match(text, /Not loaded: pending \(failed\)/);
   assert.match(text, /and \d+ more/);
 });
@@ -157,23 +175,22 @@ test("keeps the generic skipped-belt fallback within the character limit", () =>
   };
 
   const short = pinnedInstructions("Base.", result, 20);
-  assert.equal(short, "Base. Not loaded.");
+  assert.equal(short, "Base. Skipped.");
   assert.ok(short.length <= 20);
 
   const defaultLimit = pinnedInstructions("A".repeat(240), result);
-  assert.match(defaultLimit, /a \(failed\)/);
-  assert.ok(!defaultLimit.startsWith("A".repeat(240)));
+  assert.ok(defaultLimit.startsWith("A".repeat(240)));
+  assert.match(defaultLimit, /Skipped\./);
   assert.ok(defaultLimit.length <= 250);
 });
 
-test("reserves space to name loaded items after a long base", () => {
+test("keeps the full base when loaded item names do not fit", () => {
   const result = {
     loaded: [{ belt: "ready", items: [item("skill")] }],
     notLoaded: [],
   };
-  const text = pinnedInstructions("A".repeat(300), result);
-  assert.match(text, /Already loaded: skill\./);
-  assert.ok(text.length <= 250);
+  const base = "A".repeat(300);
+  assert.equal(pinnedInstructions(base, result), base);
 });
 
 test("returns the base unchanged when nothing is pinned", () => {

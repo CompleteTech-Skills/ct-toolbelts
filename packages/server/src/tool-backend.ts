@@ -9,7 +9,7 @@ import {
 } from "../../core/src/tool-fingerprint.ts";
 import { connectMcp, type McpConnection } from "./mcp-client.ts";
 import type { Backend } from "./mcp-server.ts";
-import { createPassThrough } from "./pass-through.ts";
+import { createPassThrough, ToolServerRestartedError } from "./pass-through.ts";
 import {
   plainLine,
   waiting,
@@ -35,6 +35,8 @@ export type ToolBackendDeps = {
     set(name: string, fingerprint: string): Promise<void>;
   };
   timeoutMs: number;
+  /** Maximum time a tool search waits for each user's server. */
+  searchTimeoutMs?: number;
 };
 
 const MAX_TOOLS = 10;
@@ -110,7 +112,12 @@ function lastingConnection(
   };
   return {
     listTools: async () => (await live()).listTools(),
-    callTool: async (name, args) => (await live()).callTool(name, args),
+    callTool: async (name, args) => {
+      const restarting = startedBefore && current === undefined;
+      const connection = await live();
+      if (restarting) throw new ToolServerRestartedError();
+      return connection.callTool(name, args);
+    },
     onToolsChanged: (callback) => void listeners.add(callback),
     async close() {
       finished = true;
@@ -175,6 +182,9 @@ export function createToolBackend(deps: ToolBackendDeps): {
     const id = `tool:${name}`;
     const fingerprint = await toolFingerprint(tool);
     const check = checkToolDefinition(tool);
+    // No connected scanner can read a tool definition, whatever the user chose.
+    // So every tool counts as unscanned, and each exact version asks first.
+    const scan = check.evidence === "failed" ? "failed" : "disabled";
     const decide = (evidence: ApprovalEvidence | undefined) =>
       decideApproval({
         operation: "load",
@@ -184,7 +194,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
         currentVersion: fingerprint,
         isNewItem: evidence === undefined,
         setting: evidence?.setting ?? "one-time",
-        scan: check.evidence,
+        scan,
         ...(evidence ? { evidence } : {}),
       });
     const saved = await deps.grants.find("skill", id);
@@ -205,9 +215,9 @@ export function createToolBackend(deps: ToolBackendDeps): {
         record(tool.annotations) && tool.annotations.readOnlyHint === true;
       const answer = await deps.ask({
         kind: "tool",
-        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? It can then run it without asking again. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${readOnly ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
+        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? This tool was not scanned. The agent can run it without asking again until its definition changes. A matching definition fingerprint cannot show whether the server changed what the tool does. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${readOnly ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
       });
-      if (answer === "no" || answer === "unavailable") {
+      if (answer !== "this-version") {
         outcome.set(
           name,
           answer === "no"
@@ -220,8 +230,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
         valid: true,
         scope: "skill",
         scopeId: id,
-        setting:
-          answer === "with-updates" ? "one-time-plus-updates" : "one-time",
+        setting: "one-time",
         operations: ["load"],
         itemId: id,
         approvedVersion: fingerprint,
@@ -230,8 +239,12 @@ export function createToolBackend(deps: ToolBackendDeps): {
       if (decision.outcome === "allowed")
         await deps.grants.save(grant, `Tool ${name}`);
     }
-    if (decision.outcome === "allowed") return "load";
-    if (decision.outcome === "soft-warning") return "warn";
+    if (decision.outcome === "allowed") {
+      return "load";
+    }
+    if (decision.outcome === "soft-warning") {
+      return "warn";
+    }
     outcome.set(name, {
       waiting: false,
       message: `${name} was not loaded. ${decision.reason}`,
@@ -248,6 +261,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
 
   const split = (name: string) => {
     const at = name.indexOf("/");
+    if (at <= 0) return { server: "", tool: name };
     return { server: name.slice(0, at), tool: name.slice(at + 1) };
   };
 
@@ -264,6 +278,8 @@ export function createToolBackend(deps: ToolBackendDeps): {
 
   return {
     owns(name) {
+      const at = name.indexOf("/");
+      if (at <= 0) return false;
       const { server, tool } = split(name);
       return deps.servers.has(server) && tool !== "" && !tool.includes("/");
     },
@@ -275,13 +291,24 @@ export function createToolBackend(deps: ToolBackendDeps): {
       await Promise.all(
         [...deps.servers.keys()].map(async (server) => {
           let tools: ToolDefinition[];
+          let timer: ReturnType<typeof setTimeout> | undefined;
           try {
-            tools = await connect(server).listTools();
+            tools = await Promise.race([
+              connect(server).listTools(),
+              new Promise<never>((_, reject) => {
+                timer = setTimeout(
+                  () => reject(new Error("search timed out")),
+                  deps.searchTimeoutMs ?? 3_000,
+                );
+              }),
+            ]);
           } catch (error) {
             missed.push(
               `${server}: ${plainLine(error instanceof Error ? error.message : "not available", 120)}`,
             );
             return;
+          } finally {
+            if (timer) clearTimeout(timer);
           }
           for (const tool of tools) {
             if (
@@ -290,6 +317,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
             )
               continue;
             const about = String(tool.description ?? "");
+            const check = checkToolDefinition(tool);
             const own = words(
               `${server} ${tool.name.replace(/[_.-]/g, " ")} ${about}`,
             );
@@ -297,16 +325,21 @@ export function createToolBackend(deps: ToolBackendDeps): {
             if (score > 0)
               matches.push({
                 score,
-                line: `tool ${server}/${tool.name}: ${plainLine(about, 160)}`,
+                line:
+                  check.evidence === "failed"
+                    ? `tool ${server}/${tool.name}: paused: its description did not pass the check`
+                    : `tool ${server}/${tool.name}: ${plainLine(about, 160)} (Not scanned.)`,
               });
           }
         }),
       );
       matches.sort((a, b) => b.score - a.score || (a.line < b.line ? -1 : 1));
-      return {
-        lines: matches.slice(0, MAX_TOOLS).map(({ line }) => line),
-        missed: missed.sort(),
-      };
+      const lines = matches.slice(0, MAX_TOOLS).map(({ line }) => line);
+      if (lines.length)
+        lines.unshift(
+          "To load an unpaused tool, use the name before the colon.",
+        );
+      return { lines, missed: missed.sort() };
     },
 
     async load(name) {
@@ -336,7 +369,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
             kind: "tool",
             server,
             name: tool,
-            shown: plainLine(item.shown, 1200),
+            shown: `${item.shown} (Not scanned.)`,
           },
         ],
       };
@@ -375,18 +408,21 @@ export function withTools(
     async search(args) {
       if (args.type === "skill" || args.type === "belt")
         return skills.search(args);
-      const own = await tools.search(String(args.query));
+      const [own, skillsResult] = await Promise.all([
+        tools.search(String(args.query)),
+        args.type === "tool" ? Promise.resolve(undefined) : skills.search(args),
+      ]);
       const notes = own.missed.length
         ? [`Servers not searched: ${own.missed.join("; ")}`]
         : [];
       if (args.type === "tool")
         return [
           ...(own.lines.length
-            ? ["Load one by the name before the colon.", ...own.lines]
+            ? own.lines
             : ["No tool found. Tools come from the servers the user added."]),
           ...notes,
         ].join("\n");
-      return [...own.lines, ...notes, await skills.search(args)].join("\n");
+      return [...own.lines, ...notes, skillsResult].join("\n");
     },
     load: (name) => (tools.owns(name) ? tools.load(name) : skills.load(name)),
     runTool: tools.runTool,

@@ -1,15 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  open,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { createAgentskillShConnector } from "../../connectors/src/agentskill-sh.ts";
 import type {
   Connector,
@@ -21,6 +12,7 @@ import { createHeadReader } from "../../connectors/src/git-protocol.ts";
 import { createSkillsmpConnector } from "../../connectors/src/skillsmp.ts";
 import type { ApprovalEvidence } from "../../core/src/approval-decisions.ts";
 import { libraryRoot } from "../../core/src/belt-library.ts";
+import { openLockFile, type LockFileHandle } from "../../core/src/lock-file.ts";
 import { searchAllSources } from "../../core/src/parallel-search.ts";
 import {
   runScanners,
@@ -134,36 +126,69 @@ async function withGrantFileLock<T>(
 ): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const lock = `${path}.lock`;
-  let handle: Awaited<ReturnType<typeof open>>;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      handle = await open(lock, "wx", 0o600);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 500)
-        throw error;
+  const handle = await openLockFile(lock, {
+    async onExist() {
       // A save takes milliseconds. An old lock was left by a program that stopped.
       const age = await stat(lock).then(
         ({ mtimeMs }) => Date.now() - mtimeMs,
         () => 0,
       );
-      if (age > STALE_LOCK_MS) await rm(lock, { force: true });
-      await delay(10);
-    }
-  }
+      if (age > STALE_LOCK_MS) {
+        // Only one process may remove a stale lock. Without this guard, two
+        // readers can both observe the old mtime and the slower one can remove
+        // the fresh lock created by the faster one.
+        let recovery: LockFileHandle | undefined;
+        try {
+          recovery = await openLockFile(`${lock}.recovery`, { maxAttempts: 0 });
+        } catch (recoveryError) {
+          if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
+            throw recoveryError;
+        }
+        if (recovery) {
+          try {
+            const currentAge = await stat(lock).then(
+              ({ mtimeMs }) => Date.now() - mtimeMs,
+              () => 0,
+            );
+            if (currentAge > STALE_LOCK_MS) await rm(lock, { force: true });
+          } finally {
+            await recovery.close();
+            await rm(`${lock}.recovery`, { force: true });
+          }
+        } else {
+          // A stopped process may have left the recovery claim behind too.
+          // Recheck its age after observing EEXIST so a live claim is not
+          // removed merely because another process previously saw it stale.
+          const recoveryPath = `${lock}.recovery`;
+          const recoveryAge = await stat(recoveryPath).then(
+            ({ mtimeMs }) => Date.now() - mtimeMs,
+            () => 0,
+          );
+          if (recoveryAge > STALE_LOCK_MS) {
+            const currentRecoveryAge = await stat(recoveryPath).then(
+              ({ mtimeMs }) => Date.now() - mtimeMs,
+              () => 0,
+            );
+            if (currentRecoveryAge > STALE_LOCK_MS)
+              await rm(recoveryPath, { force: true });
+          }
+        }
+      }
+    },
+  });
   const mark = randomUUID();
   const isMine = async () =>
     (await readFile(lock, "utf8").catch(() => "")) === mark;
   try {
-    await handle.writeFile(mark);
     await handle.close();
+    // "r+" never creates the file, so a lock that was taken over stays theirs.
+    await writeFile(lock, mark, { flag: "r+" });
     return await operation(async () => {
       // After a very slow save, another program may have taken over.
       if (!(await isMine()))
         throw new Error("Saving took too long. Nothing was saved. Try again.");
     });
   } finally {
-    await handle.close().catch(() => {});
     if (await isMine()) await rm(lock, { force: true });
   }
 }
@@ -298,7 +323,9 @@ async function readScannerChoice(path: string): Promise<ScannerChoice> {
     !Array.isArray(value.enabled) ||
     !value.enabled.every((id) => typeof id === "string" && known.has(id)) ||
     // Turning every scanner off only counts when a person confirmed it.
-    (value.enabled.length === 0 && typeof value.allOffConfirmedAt !== "string")
+    (value.enabled.length === 0 &&
+      (typeof value.allOffConfirmedAt !== "string" ||
+        !Number.isFinite(Date.parse(value.allOffConfirmedAt))))
   )
     throw new Error(`${path} is not a valid scanner choice.`);
   return {
