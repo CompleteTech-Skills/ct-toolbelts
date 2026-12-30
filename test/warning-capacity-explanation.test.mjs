@@ -110,6 +110,42 @@ test("distinguishes start window from free space plus resident tokens", () => {
   );
 });
 
+test("uses only resident tokens included in score capacity", () => {
+  const cases = [
+    {
+      kind: "skill",
+      tokens: 500,
+      loaded: false,
+      resident: true,
+      inContext: false,
+    },
+    {
+      kind: "tool",
+      tokens: 500,
+      loaded: true,
+      resident: true,
+      definitionInContext: false,
+    },
+  ];
+
+  for (const item of cases) {
+    const input = { items: [item], freeContext: 60_000 };
+    const score = calculateLoadScore(input);
+    const explanation = createWarningCapacityExplanation({
+      warning: describeScore(score, { estimate: false, personPresent: true }),
+      score,
+      input,
+      expanded: true,
+    });
+
+    assert.equal(score.contextCapacity, 60_000);
+    assert.match(
+      explanation.explanation,
+      /60,000 free tokens \+ 0 measured resident tokens = 60,000 tokens/,
+    );
+  }
+});
+
 test("keeps explanation text after unload and replaces it when measurements change", () => {
   const beforeUnload = makeExample(examples[4], true);
   const returned = toggleWarningCapacityExplanation(beforeUnload, "return");

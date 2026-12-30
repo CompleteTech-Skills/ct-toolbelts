@@ -1,4 +1,8 @@
-import type { LoadScore, LoadScoreInput } from "../../core/src/load-score.ts";
+import {
+  calculateResidentTokenTotal,
+  type LoadScore,
+  type LoadScoreInput,
+} from "../../core/src/load-score.ts";
 import { actionForm, el, type PickerView } from "./picker-view.ts";
 import type { ScoreWarning } from "./score-warning.ts";
 
@@ -26,14 +30,6 @@ function formatTokens(value: number): string {
   );
 }
 
-function residentTokens(input: LoadScoreInput): number {
-  let total = input.residentTokens ?? 0;
-  for (const item of input.items) {
-    if (item.resident) total += item.residentTokens ?? item.tokens;
-  }
-  return total;
-}
-
 function explanationText(input: WarningCapacityExplanationInput): string {
   const lines = [
     `Counted items: ${formatTokens(input.score.itemCount)}.`,
@@ -41,8 +37,9 @@ function explanationText(input: WarningCapacityExplanationInput): string {
   ];
 
   if (input.input.freeContext !== undefined) {
-    const resident = residentTokens(input.input);
-    const capacity = input.input.freeContext + resident;
+    const resident = calculateResidentTokenTotal(input.input);
+    const capacity =
+      input.score.contextCapacity ?? input.input.freeContext + resident;
     lines.push(
       `Available context: ${formatTokens(input.input.freeContext)} free tokens + ${formatTokens(resident)} measured resident tokens = ${formatTokens(capacity)} tokens.`,
     );
