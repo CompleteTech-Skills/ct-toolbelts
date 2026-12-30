@@ -83,6 +83,32 @@ test("uses the longest path suffix for a branch containing a slash", () => {
   );
 });
 
+test("does not match a branch path suffix to a differently named skill", () => {
+  const input = [
+    listing("docs-site", {
+      name: "docs",
+      repo: "github.com/a/b",
+      path: "docs",
+    }),
+    listing("api-site", {
+      name: "api",
+      repo: "github.com/a/b",
+      refAndPath: "feature/docs",
+    }),
+  ];
+  for (const ordered of [input, [...input].reverse()]) {
+    const result = mergeListings(ordered);
+    assert.equal(result.length, 2);
+    assert.deepEqual(
+      result.map((group) => [group.name, group.foundOn]),
+      [
+        ["api", ["api-site"]],
+        ["docs", ["docs-site"]],
+      ],
+    );
+  }
+});
+
 test("joins repo-less hashes when exactly one known group matches", () => {
   const result = mergeListings([
     listing("repo", {

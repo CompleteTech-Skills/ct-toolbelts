@@ -218,11 +218,15 @@ export function mergeListings<L extends MergeableListing>(
       const path = refParts.slice(start).join("/");
       const pathListings = byRepoPath.get(key(repo, path));
       if (pathListings === undefined) continue;
+      const matchingListings = pathListings.filter(
+        (candidate) => listings[candidate]!.name === listings[bucket[0]!]!.name,
+      );
+      if (matchingListings.length === 0) continue;
       if (path.length > longest) {
         longest = path.length;
-        candidateRoots = new Set(pathListings.map(find));
+        candidateRoots = new Set(matchingListings.map(find));
       } else if (path.length === longest) {
-        for (const candidate of pathListings)
+        for (const candidate of matchingListings)
           candidateRoots.add(find(candidate));
       }
     }
