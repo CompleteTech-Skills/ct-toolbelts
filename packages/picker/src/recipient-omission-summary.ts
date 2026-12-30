@@ -4,6 +4,7 @@ import type { LoadableItem } from "../../core/src/unavailable-items.ts";
 import type {
   RecipientChoiceActionResult,
   RecipientChoiceReview,
+  RecipientChoiceScreenOptions,
 } from "./recipient-choice-screen.ts";
 
 function countLabel(count: number, singular: string, plural: string): string {
@@ -18,11 +19,16 @@ function countLabel(count: number, singular: string, plural: string): string {
 export function recipientOmissionSummary<T extends LoadableItem>(
   review: RecipientChoiceReview<T>,
   result: RecipientChoiceActionResult<T>,
+  options?: Pick<RecipientChoiceScreenOptions, "reviewId">,
 ): string | null {
+  const expectedReviewId =
+    options?.reviewId !== undefined && options.reviewId.trim().length > 0
+      ? options.reviewId
+      : review.reviewId;
   if (
     result.status !== "continue" ||
     result.choice !== "load-rest" ||
-    result.reviewId !== review.reviewId ||
+    result.reviewId !== expectedReviewId ||
     review.availability.unavailable.length === 0
   ) {
     return null;

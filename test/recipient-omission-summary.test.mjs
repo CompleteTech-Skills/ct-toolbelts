@@ -135,3 +135,34 @@ test("load-all remains without an omission summary even when review lists unavai
     null,
   );
 });
+
+test("honors the explicit review ID used by the choice handler", () => {
+  const recipientReview = review({
+    availability: {
+      available: [],
+      unavailable: [
+        {
+          item: skill("private", "skills/private"),
+          label: "private",
+          tools: [],
+          reason: "repo-no-access",
+          message: "Repository not accessible.",
+        },
+      ],
+      choices: ["load-rest", "cancel"],
+    },
+  });
+
+  assert.match(
+    recipientOmissionSummary(recipientReview, loadRest("custom-review"), {
+      reviewId: "custom-review",
+    }),
+    /Left out 1 skill and 0 tools\./,
+  );
+  assert.equal(
+    recipientOmissionSummary(recipientReview, loadRest("other-review"), {
+      reviewId: "custom-review",
+    }),
+    null,
+  );
+});
