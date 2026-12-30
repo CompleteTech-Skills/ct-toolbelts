@@ -33,6 +33,14 @@ export async function continueSourcePages<I extends { page?: number }, R>(
     signal?: AbortSignal;
   },
 ): Promise<SourcePageContinuationResult<R>> {
+  const sourceNames = new Set<string>();
+  for (const source of sources) {
+    if (sourceNames.has(source.source)) {
+      throw new RangeError("source names must be unique");
+    }
+    sourceNames.add(source.source);
+  }
+
   const sourceByName = new Map(
     sources.map((source) => [source.source, source]),
   );
@@ -55,6 +63,9 @@ export async function continueSourcePages<I extends { page?: number }, R>(
   const continuing = state.progress.filter(
     ({ source, more }) => more && !alreadySkipped.has(source),
   );
+  if (continuing.some(({ page }) => !Number.isSafeInteger(page + 1))) {
+    throw new RangeError("Invalid source page progress.");
+  }
   const next = await searchAllSources(
     continuing.map((progress) => {
       const source = sourceByName.get(progress.source)!;
