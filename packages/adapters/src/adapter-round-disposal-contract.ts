@@ -183,6 +183,9 @@ export function checkRoundDisposalContract(
       rounds.use as (onEnd: (event: RoundEnd) => void) => unknown
     )((event: RoundEnd) => {
       calls.retiring[phase]++;
+      if (phase === "subscribing") {
+        problems.push("retiring listener was called during subscription");
+      }
       recordSessionProblem(
         problems,
         "retiring",
@@ -202,9 +205,6 @@ export function checkRoundDisposalContract(
         }
       }
     });
-    if (calls.retiring.subscribing > 0) {
-      problems.push("retiring listener was called during subscription");
-    }
     if (typeof unsubscribeRetiring !== "function") {
       problems.push(
         "rounds did not return an unsubscribe function for retiring listener",
@@ -215,6 +215,9 @@ export function checkRoundDisposalContract(
       rounds.use as (onEnd: (event: RoundEnd) => void) => unknown
     )((event: RoundEnd) => {
       calls.continuing[phase]++;
+      if (phase === "subscribing") {
+        problems.push("continuing listener was called during subscription");
+      }
       recordSessionProblem(
         problems,
         "continuing",
@@ -223,9 +226,6 @@ export function checkRoundDisposalContract(
         expectedSessionId,
       );
     });
-    if (calls.continuing.subscribing > 0) {
-      problems.push("continuing listener was called during subscription");
-    }
     if (typeof unsubscribeContinuing !== "function") {
       problems.push(
         "rounds did not return an unsubscribe function for continuing listener",
@@ -250,6 +250,9 @@ export function checkRoundDisposalContract(
       rounds.use as (onEnd: (event: RoundEnd) => void) => unknown
     )((event: RoundEnd) => {
       calls.replacement[phase]++;
+      if (phase === "subscribing") {
+        problems.push("replacement listener was called during subscription");
+      }
       recordSessionProblem(
         problems,
         "replacement",
@@ -258,9 +261,6 @@ export function checkRoundDisposalContract(
         expectedSessionId,
       );
     });
-    if (calls.replacement.subscribing > 0) {
-      problems.push("replacement listener was called during subscription");
-    }
     if (typeof unsubscribeReplacement !== "function") {
       problems.push(
         "rounds did not return an unsubscribe function for replacement listener",

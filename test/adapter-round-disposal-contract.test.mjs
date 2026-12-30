@@ -217,6 +217,76 @@ test("emitter replaying previous events during replacement subscription is caugh
   assert.equal(listeners.size, 0);
 });
 
+test("replay to the retiring consumer during continuing subscription is caught", () => {
+  const listeners = new Set();
+  let subscriptions = 0;
+  const result = checkRoundDisposalContract({
+    adapter: {
+      rounds: {
+        supported: true,
+        use(onEnd) {
+          subscriptions++;
+          if (subscriptions === 2) {
+            for (const listener of [...listeners]) {
+              listener({ sessionId: "session-1" });
+            }
+          }
+          listeners.add(onEnd);
+          return () => listeners.delete(onEnd);
+        },
+      },
+    },
+    endRound() {
+      for (const listener of [...listeners]) {
+        listener({ sessionId: "session-1" });
+      }
+    },
+  });
+
+  assert.equal(result.supported, true);
+  assert.ok(
+    result.problems.some((p) =>
+      /retiring listener was called during subscription/i.test(p),
+    ),
+  );
+  assert.equal(listeners.size, 0);
+});
+
+test("replay to the continuing consumer during replacement subscription is caught", () => {
+  const listeners = new Set();
+  let subscriptions = 0;
+  const result = checkRoundDisposalContract({
+    adapter: {
+      rounds: {
+        supported: true,
+        use(onEnd) {
+          subscriptions++;
+          if (subscriptions === 3) {
+            for (const listener of [...listeners]) {
+              listener({ sessionId: "session-1" });
+            }
+          }
+          listeners.add(onEnd);
+          return () => listeners.delete(onEnd);
+        },
+      },
+    },
+    endRound() {
+      for (const listener of [...listeners]) {
+        listener({ sessionId: "session-1" });
+      }
+    },
+  });
+
+  assert.equal(result.supported, true);
+  assert.ok(
+    result.problems.some((p) =>
+      /continuing listener was called during subscription/i.test(p),
+    ),
+  );
+  assert.equal(listeners.size, 0);
+});
+
 test("duplicate delivery in a round is caught and listeners are cleaned up", () => {
   const listeners = new Set();
   const result = checkRoundDisposalContract({
