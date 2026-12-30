@@ -1,5 +1,6 @@
 import type { CacheFile } from "./search-cache.ts";
 import { checkIndexEntry, type IndexEntry } from "./index-entry.ts";
+import { PUBLIC_LIST_MAX_BYTES } from "./public-list-limit.ts";
 
 export type PublicIndexResult = {
   entries: IndexEntry[];
@@ -16,7 +17,6 @@ type SavedIndex = {
   leftOut: number;
   skipped: number;
 };
-const MAX_BYTES = 5 * 1024 * 1024;
 const DEFAULT_KEEP_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 10_000;
 
@@ -81,7 +81,7 @@ async function readBody(response: Response): Promise<string> {
       const { done, value } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BYTES) {
+      if (size > PUBLIC_LIST_MAX_BYTES) {
         await reader.cancel();
         throw new TypeError("public belt index body exceeds 5 MiB");
       }

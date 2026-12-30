@@ -13,6 +13,7 @@ import {
   type SkillItem,
   type ToolServerItem,
 } from "./belt-reader.ts";
+import { PUBLIC_LIST_MAX_BYTES } from "./public-list-limit.ts";
 
 export type BeltListEntry = { file: string; sha256: string; belt: Belt };
 export type BeltList = { list_version: 1; belts: BeltListEntry[] };
@@ -152,6 +153,18 @@ export function buildBeltList(
     belts: entries,
   };
   const text = `${JSON.stringify(list, null, 2)}\n`;
+  if (new TextEncoder().encode(text).byteLength > PUBLIC_LIST_MAX_BYTES) {
+    return {
+      ok: false,
+      problems: [
+        {
+          file: "belts/index.json",
+          message:
+            "Serialized public belt list exceeds the 5 MiB reader limit.",
+        },
+      ],
+    };
+  }
   return { ok: true, list, text };
 }
 
