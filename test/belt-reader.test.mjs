@@ -146,6 +146,7 @@ test("preserves flow scalars and rejects missing separators and entries", () => 
     "[one,,two]",
     "[,one]",
     "[one[two]",
+    "[one{two]",
     '["one" "two"]',
     "[one, ,two]",
   ]) {
