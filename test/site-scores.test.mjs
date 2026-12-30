@@ -100,6 +100,31 @@ test("poor security grades from other sources warn with the shown value", () => 
   );
 });
 
+test("lowercase poor security grades warn across non-directory sources", () => {
+  const view = siteScoreView(
+    [
+      {
+        source: "other-site",
+        listingUrl: "https://example.test/other/example-skill",
+        scores: [{ label: "Security grade", value: "f" }],
+      },
+      {
+        source: "agentskill.sh",
+        listingUrl: "https://example.test/agents/example-skill",
+        scores: [{ label: "Grade", value: "d" }],
+      },
+    ],
+    "passed",
+  );
+  assert.deepEqual(
+    view.lines.map(({ shown, tone }) => [shown, tone]),
+    [
+      ["f", "warning"],
+      ["d", "warning"],
+    ],
+  );
+});
+
 test("poor grade limits apply to shown grades", () => {
   const view = siteScoreView(
     [

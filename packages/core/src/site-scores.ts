@@ -117,7 +117,9 @@ export function siteScoreView(
 
       const poor =
         (isGrade &&
-          limits.poorGrades.some((grade) => grade.toUpperCase() === shown)) ||
+          limits.poorGrades.some(
+            (grade) => grade.toUpperCase() === shown.toUpperCase(),
+          )) ||
         (isAgentSecurityNumber && (score.value as number) < limits.poorBelow);
       const tone = poor ? "warning" : "plain";
       const text = poor
