@@ -30,10 +30,14 @@ function isValidIdentityPart(value: unknown): value is string {
   return isExactNonblank(value) && !value.includes("/");
 }
 
-function isValidServerQualifiedToolId(id: string): boolean {
-  const parts = id.split("/");
-  if (parts.length !== 2) return false;
-  return isValidIdentityPart(parts[0]) && isValidIdentityPart(parts[1]);
+function serverQualifiedToolId(id: string): string | undefined {
+  const qualifiedId = id.startsWith("tool:") ? id.slice("tool:".length) : id;
+  const parts = qualifiedId.split("/");
+  if (parts.length !== 2) return undefined;
+  if (!isValidIdentityPart(parts[0]) || !isValidIdentityPart(parts[1])) {
+    return undefined;
+  }
+  return `${parts[0]}/${parts[1]}`;
 }
 
 function cloneRef(ref: ItemRef): ItemRef {
@@ -78,8 +82,8 @@ function isValidTool(value: unknown): value is BeltTool {
  * Prepare one SaveCandidate per eligible session reference when metadata may
  * supply grouped tool server entries.
  *
- * Each server-qualified tool reference (`server/tool`) resolves to exactly one
- * tool definition while keeping its server origin and tool fingerprint.
+ * Each tool reference (`tool:server/name`, or the legacy `server/name` form)
+ * resolves to exactly one tool definition while keeping its server origin and tool fingerprint.
  * Eligible order is preserved; sibling tools are never added. Missing and
  * ambiguous references are reported separately without throwing.
  */
@@ -170,11 +174,12 @@ export function prepareIndividualSaveCandidates(
     }
 
     if (ref.kind === "tool") {
-      if (!isValidServerQualifiedToolId(ref.id)) {
+      const toolId = serverQualifiedToolId(ref.id);
+      if (toolId === undefined) {
         missing.push(cloneRef(ref));
         continue;
       }
-      const matches = toolsById.get(ref.id) ?? [];
+      const matches = toolsById.get(toolId) ?? [];
       if (matches.length === 0) {
         missing.push(cloneRef(ref));
       } else if (matches.length > 1) {

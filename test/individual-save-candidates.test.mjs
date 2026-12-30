@@ -6,6 +6,7 @@ import {
   answerSaveQuestion,
   buildSaveQuestion,
 } from "../packages/core/src/save-question.ts";
+import { toItemRef } from "../packages/server/src/command-event-records.ts";
 
 const COMMIT_A = "a".repeat(40);
 const FP_1 = `sha256:${"1".repeat(64)}`;
@@ -67,6 +68,32 @@ function makeFixture() {
 
   return { groupedSiteTools, otherServer, skill, metadata };
 }
+
+test("resolves canonical tool refs emitted by the server", () => {
+  const { metadata } = makeFixture();
+  const eligible = [
+    toItemRef({ kind: "tool", server: "site-tools", name: "check_links" }),
+  ];
+
+  assert.deepEqual(eligible, [
+    { kind: "tool", id: "tool:site-tools/check_links" },
+  ]);
+  const result = prepareIndividualSaveCandidates(eligible, metadata);
+
+  assert.deepEqual(result.missing, []);
+  assert.deepEqual(result.ambiguous, []);
+  assert.deepEqual(result.candidates, [
+    {
+      ref: eligible[0],
+      item: {
+        kind: "tool",
+        server: "site-tools",
+        package: "npm:@example/site-tools@1.2.3",
+        tools: [{ name: "check_links", fingerprint: FP_1 }],
+      },
+    },
+  ]);
+});
 
 test("baseline: buildSaveQuestion labels grouped tool candidate from first tool and copies all tools", () => {
   const { groupedSiteTools } = makeFixture();
