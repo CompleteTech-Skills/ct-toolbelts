@@ -52,19 +52,49 @@ export function hasFallbackLabelCollision(
   return items.some((item) => item.provider === FALLBACK_PROVIDER_LABEL);
 }
 
-export function providerDisplayLabel(
-  provider: string | null,
-  hasCollision: boolean,
-): string {
-  if (provider === null) {
-    return hasCollision
-      ? `${FALLBACK_PROVIDER_LABEL} (unknown publisher)`
-      : FALLBACK_PROVIDER_LABEL;
+export function providerDisplayLabels(
+  items: readonly ApprovalItem[],
+): ReadonlyMap<string, string> {
+  const hasCollision = hasFallbackLabelCollision(items);
+  const supplied = new Set(
+    items.flatMap((item) => (item.provider === null ? [] : [item.provider])),
+  );
+  const labels = new Map<string, string>();
+
+  function uniqueGeneratedLabel(candidate: string): string {
+    if (!supplied.has(candidate)) {
+      supplied.add(candidate);
+      return candidate;
+    }
+    let suffix = 2;
+    while (supplied.has(`${candidate} ${suffix}`)) suffix += 1;
+    const label = `${candidate} ${suffix}`;
+    supplied.add(label);
+    return label;
   }
-  if (hasCollision && provider === FALLBACK_PROVIDER_LABEL) {
-    return `${provider} (named provider)`;
+
+  if (hasCollision) {
+    labels.set(
+      providerGroupKey(FALLBACK_PROVIDER_LABEL),
+      uniqueGeneratedLabel(`${FALLBACK_PROVIDER_LABEL} (named provider)`),
+    );
+    labels.set(
+      providerGroupKey(null),
+      uniqueGeneratedLabel(`${FALLBACK_PROVIDER_LABEL} (unknown publisher)`),
+    );
+  } else if (items.some((item) => item.provider === null)) {
+    labels.set(providerGroupKey(null), FALLBACK_PROVIDER_LABEL);
   }
-  return provider;
+
+  for (const item of items) {
+    if (!labels.has(providerGroupKey(item.provider))) {
+      labels.set(
+        providerGroupKey(item.provider),
+        item.provider ?? FALLBACK_PROVIDER_LABEL,
+      );
+    }
+  }
+  return labels;
 }
 
 export function sortForApproval(
@@ -141,7 +171,7 @@ function readOnlyItem(
 
 function askGroups(
   items: readonly ApprovalItem[],
-  hasCollision: boolean,
+  labels: ReadonlyMap<string, string>,
 ): ViewNode[] {
   const counts = new Map<string, number>();
   for (const item of items) {
@@ -154,9 +184,7 @@ function askGroups(
     const key = providerGroupKey(item.provider);
     if (key !== activeKey) {
       activeKey = key;
-      groups.push(
-        el("h3", {}, providerDisplayLabel(item.provider, hasCollision)),
-      );
+      groups.push(el("h3", {}, labels.get(key) ?? FALLBACK_PROVIDER_LABEL));
     }
     const showOrigin = (counts.get(ambiguityKey(item)) ?? 0) > 1;
     groups.push(el("section", {}, ...itemDetails(item, showOrigin)));
@@ -174,7 +202,7 @@ export function beltApprovalView(
       ? details
       : bindNoticeReviewChanges(request.items, details as NoticeReviewBinding);
   const { ask, covered, blocked } = sortForApproval(request.items);
-  const hasCollision = hasFallbackLabelCollision(request.items);
+  const labels = providerDisplayLabels(request.items);
   const body: ViewNode[] = [
     el("p", {}, `Review new items in ${request.belt}.`),
   ];
@@ -214,7 +242,8 @@ export function beltApprovalView(
       body.push(
         readOnlyItem(
           item,
-          providerDisplayLabel(item.provider, hasCollision),
+          labels.get(providerGroupKey(item.provider)) ??
+            FALLBACK_PROVIDER_LABEL,
           ...extra,
         ),
       );
@@ -227,7 +256,8 @@ export function beltApprovalView(
       body.push(
         readOnlyItem(
           item,
-          providerDisplayLabel(item.provider, hasCollision),
+          labels.get(providerGroupKey(item.provider)) ??
+            FALLBACK_PROVIDER_LABEL,
           el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
         ),
       );
@@ -247,7 +277,7 @@ export function beltApprovalView(
             value: JSON.stringify([item.id, item.version]),
           }),
         ]),
-        ...askGroups(ask, hasCollision),
+        ...askGroups(ask, labels),
         ...choices,
         el("button", { type: "submit" }, `Approve these ${ask.length} items`),
       ),

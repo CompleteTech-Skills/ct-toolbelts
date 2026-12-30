@@ -2,8 +2,7 @@ import type { Belt } from "../../core/src/belt-reader.ts";
 import type { ChangedItem } from "../../core/src/update-notice.ts";
 import {
   beltApprovalView,
-  hasFallbackLabelCollision,
-  providerDisplayLabel,
+  providerDisplayLabels,
   providerGroupKey,
   sortForApproval,
 } from "./belt-approval.ts";
@@ -85,7 +84,7 @@ export function summarizeBeltReviewRequest(
   request: ApprovalRequest,
 ): BeltReviewProgress {
   const { ask, covered, blocked } = sortForApproval(request.items);
-  const hasCollision = hasFallbackLabelCollision(request.items);
+  const labels = providerDisplayLabels(request.items);
   const byProvider = new Map<
     string,
     {
@@ -104,7 +103,7 @@ export function summarizeBeltReviewRequest(
     if (group === undefined) {
       group = {
         provider,
-        label: providerDisplayLabel(provider, hasCollision),
+        label: labels.get(key) ?? UNKNOWN_PROVIDER_LABEL,
         needsDecision: 0,
         covered: 0,
         pausedItems: [],

@@ -508,6 +508,68 @@ test("keeps default unknown label when no provider supplies the fallback text", 
   assert.deepEqual(askHeadings(html), [UNKNOWN_PROVIDER_LABEL]);
 });
 
+test("keeps generated fallback labels unique from supplied provider names", () => {
+  const namedLabel = `${UNKNOWN_PROVIDER_LABEL} (named provider)`;
+  const request = {
+    requestId: "req-generated-label-collision",
+    belt: "generated-label-collision-belt",
+    items: [
+      {
+        id: "fallback-provider",
+        kind: "skill",
+        name: "fallback-provider",
+        version: "v1",
+        provider: UNKNOWN_PROVIDER_LABEL,
+        trust: "Synthetic",
+        flags: [],
+        decision: decision("approval-required"),
+      },
+      {
+        id: "generated-name",
+        kind: "skill",
+        name: "generated-name",
+        version: "v1",
+        provider: namedLabel,
+        trust: "Synthetic",
+        flags: [],
+        decision: decision("approval-required"),
+      },
+      {
+        id: "generated-name-two",
+        kind: "skill",
+        name: "generated-name-two",
+        version: "v1",
+        provider: `${namedLabel} 2`,
+        trust: "Synthetic",
+        flags: [],
+        decision: decision("approval-required"),
+      },
+      {
+        id: "unknown-provider",
+        kind: "skill",
+        name: "unknown-provider",
+        version: "v1",
+        provider: null,
+        trust: "Synthetic",
+        flags: [],
+        decision: decision("approval-required"),
+      },
+    ],
+  };
+
+  const progress = summarizeBeltReviewRequest(request);
+  const labels = progress.providers.map(({ label }) => label);
+  assert.equal(new Set(labels).size, labels.length);
+  assert.ok(labels.includes(`${namedLabel} 3`));
+  assert.ok(labels.includes(`${UNKNOWN_PROVIDER_LABEL} (unknown publisher)`));
+
+  const html = renderNodes(beltApprovalView(request, []).body);
+  const headings = askHeadings(html);
+  assert.equal(new Set(headings).size, headings.length);
+  assert.ok(headings.includes(`${namedLabel} 3`));
+  assert.deepEqual(labels, headings);
+});
+
 test("preserves collision disambiguation when fail-closed unresolved review blocks everything", () => {
   const belt = {
     format_version: 1,
