@@ -39,19 +39,24 @@ function listingFields(item: MergeableListing): (string | null)[] {
 // Sort preserved data by its contents, rather than property insertion order.
 function dataKey(value: unknown, ancestors = new Set<object>()): string {
   if (value === null) return "null";
-  if (typeof value !== "object") return `${typeof value}:${String(value)}`;
-  if (ancestors.has(value)) return "[circular]";
+  if (typeof value !== "object")
+    return JSON.stringify([typeof value, String(value)]);
+  if (ancestors.has(value)) return "circular";
   ancestors.add(value);
   const result = Array.isArray(value)
-    ? JSON.stringify(value.map((item: unknown) => dataKey(item, ancestors)))
-    : JSON.stringify(
+    ? JSON.stringify([
+        "array",
+        value.map((item: unknown) => dataKey(item, ancestors)),
+      ])
+    : JSON.stringify([
+        "object",
         Object.keys(value)
           .sort(compare)
           .map((name) => [
             name,
             dataKey((value as Record<string, unknown>)[name], ancestors),
           ]),
-      );
+      ]);
   ancestors.delete(value);
   return result;
 }
@@ -165,6 +170,12 @@ export function mergeListings<L extends MergeableListing>(
           candidateRoots.add(find(candidate));
       }
     }
+    // A whole ref can also be a branch name for a root skill. If a
+    // non-root suffix matches as well, the branch/path boundary is unknown.
+    const rootListings = ref ? byRepoPath.get(key(repo, ".")) : undefined;
+    if (rootListings !== undefined) {
+      for (const candidate of rootListings) candidateRoots.add(find(candidate));
+    }
     if (candidateRoots.size === 1) {
       const candidate = candidateRoots.values().next().value as number;
       for (const index of bucket) join(index, candidate);
@@ -259,7 +270,11 @@ export function mergeListings<L extends MergeableListing>(
     const known = sortedListings.find((item) => item.repo !== undefined);
     const paths = new Set(
       sortedListings.flatMap((item) =>
-        item.path === undefined ? [] : [item.path],
+        item.repo === undefined ||
+        item.repo.toLowerCase() !== known?.repo?.toLowerCase() ||
+        item.path === undefined
+          ? []
+          : [item.path],
       ),
     );
     const origin =

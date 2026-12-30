@@ -219,3 +219,71 @@ test("assigns duplicate signature IDs consistently with preserved data", () => {
   ];
   assert.deepEqual(mergeListings(input), mergeListings([...input].reverse()));
 });
+
+test("resolves root branch refs only when no non-root path also matches", () => {
+  const repo = "github.com/a/skills";
+  for (const refAndPath of ["main", "feature/release"]) {
+    const input = [
+      listing("root", { repo, path: "." }),
+      listing("ref", { repo, refAndPath }),
+    ];
+    const result = mergeListings(input);
+    assert.equal(result.length, 1);
+    assert.deepEqual(result[0].foundOn, ["ref", "root"]);
+    assert.equal(result[0].origin.path, ".");
+    assert.deepEqual(result, mergeListings([...input].reverse()));
+  }
+  const ambiguous = [
+    listing("root", { repo, path: "." }),
+    listing("nested", { repo, path: "release" }),
+    listing("ref", { repo, refAndPath: "feature/release" }),
+  ];
+  assert.equal(mergeListings(ambiguous).length, 3);
+  assert.deepEqual(
+    mergeListings(ambiguous),
+    mergeListings([...ambiguous].reverse()),
+  );
+});
+
+test("takes origin paths only from listings identifying the repo", () => {
+  for (const knownPath of ["skills/skill", undefined]) {
+    const hidden = listing("hidden", {
+      path: "bundled/skill",
+      contentHash: "same",
+    });
+    const known = listing("known", {
+      repo: "github.com/a/b",
+      ...(knownPath === undefined ? {} : { path: knownPath }),
+      contentHash: "same",
+    });
+    const result = mergeListings([known, hidden]);
+    assert.equal(result.length, 1);
+    assert.deepEqual(result[0].origin, {
+      repo: "github.com/a/b",
+      ...(knownPath === undefined ? {} : { path: knownPath }),
+    });
+    assert.equal(
+      result[0].listings.find((item) => item.source === "hidden").path,
+      "bundled/skill",
+    );
+  }
+});
+
+test("distinguishes preserved arrays and objects within and across groups", () => {
+  for (const common of [{ repo: "github.com/a/b", path: "folder" }, {}]) {
+    for (const [a, b] of [
+      [[], {}],
+      [[{}], [[]]],
+      [{ nested: [] }, { nested: {} }],
+    ]) {
+      const input = [
+        listing("site", { ...common, extra: a }),
+        listing("site", { ...common, extra: b }),
+      ];
+      assert.deepEqual(
+        mergeListings(input),
+        mergeListings([...input].reverse()),
+      );
+    }
+  }
+});
