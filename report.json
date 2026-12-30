@@ -1,11 +1,6 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Bridge round save questions to picker pages",
+  "summary": "I added a picker prompt bridge that keeps the round coordinator waiting for a person’s submission and settles a closed page without saving. The bridge shows the dialog’s suggested name and used item defaults, then shows validation or name collision corrections on retry. The test covers a fake library, one accepted submission, explicit save behavior, and an abandoned presentation; project opt out remains a separate dialog choice.",
+  "tests": "Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/round-save-prompt-bridge.test.mjs passed (2 tests); ./check passed.",
+  "limits": ["The picker host must connect its rendered page actions and close lifecycle to handleAction() and close(); this bridge is tested with an in-process fake presentation and library."]
 }
