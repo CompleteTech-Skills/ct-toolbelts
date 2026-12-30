@@ -22,7 +22,30 @@ export type BeltListResult =
   | { ok: false; problems: { file: string; message: string }[] };
 
 const IGNORED_FILES = new Set([".gitkeep", "LICENSING.md", "index.json"]);
+const INDEX_STAGE_FILE =
+  /^\.index\.json\.\d+\.[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\.tmp$/;
 const utf8Decoder = new TextDecoder("utf-8", { fatal: true });
+
+type BeltFolderFileSystem = {
+  readdir(folder: string): Promise<string[]>;
+  lstat(filePath: string): ReturnType<typeof lstat>;
+  readFile(filePath: string): Promise<Buffer>;
+};
+
+const DEFAULT_BELT_FOLDER_FS: BeltFolderFileSystem = {
+  readdir,
+  lstat,
+  readFile,
+};
+
+function isMissingFile(error: unknown): boolean {
+  return (
+    typeof error === "object" &&
+    error !== null &&
+    "code" in error &&
+    error.code === "ENOENT"
+  );
+}
 
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -170,13 +193,20 @@ export function buildBeltList(
 
 export async function readBeltFolder(
   folder: string,
+  fileSystem: BeltFolderFileSystem = DEFAULT_BELT_FOLDER_FS,
 ): Promise<{ name: string; text: string }[]> {
-  const dirEntries = await readdir(folder);
+  const dirEntries = await fileSystem.readdir(folder);
   const files: { name: string; text: string }[] = [];
 
   for (const name of [...dirEntries].sort(compareCodeUnits)) {
     const fullPath = path.join(folder, name);
-    const stat = await lstat(fullPath);
+    let stat;
+    try {
+      stat = await fileSystem.lstat(fullPath);
+    } catch (error) {
+      if (INDEX_STAGE_FILE.test(name) && isMissingFile(error)) continue;
+      throw error;
+    }
     if (stat.isSymbolicLink()) {
       throw new Error(`Symbolic link is not allowed in belts folder: ${name}`);
     }
@@ -191,11 +221,20 @@ export async function readBeltFolder(
     if (IGNORED_FILES.has(name)) {
       continue;
     }
+    if (INDEX_STAGE_FILE.test(name)) {
+      continue;
+    }
     if (!name.endsWith(".yaml") || name === ".yaml") {
       throw new Error(`Unexpected file in belts folder: ${name}`);
     }
 
-    const bytes = await readFile(fullPath);
+    let bytes;
+    try {
+      bytes = await fileSystem.readFile(fullPath);
+    } catch (error) {
+      if (INDEX_STAGE_FILE.test(name) && isMissingFile(error)) continue;
+      throw error;
+    }
     let text: string;
     try {
       text = utf8Decoder.decode(bytes);
