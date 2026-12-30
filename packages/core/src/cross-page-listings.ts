@@ -19,7 +19,7 @@ export class CrossPageListings {
   add(batch: SearchAllResult<SourceListing>): CombinedSearchResults {
     for (const found of batch.found) {
       this.pages.set(found.source, {
-        results: [...found.results],
+        results: found.results.map(cloneListing),
         more: found.more,
       });
       this.skippedBySource.delete(found.source);
@@ -37,7 +37,7 @@ export class CrossPageListings {
         .sort(([left], [right]) => compare(left, right))
         .map(([source, page]) => ({
           source,
-          results: [...page.results],
+          results: page.results.map(cloneListing),
           more: page.more,
         })),
       skipped: [...this.skippedBySource.values()].map((entry) => ({
@@ -47,6 +47,9 @@ export class CrossPageListings {
     return combineSearchResults(search);
   }
 }
+
+const cloneListing = (listing: SourceListing): SourceListing =>
+  structuredClone(listing);
 
 const compare = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
