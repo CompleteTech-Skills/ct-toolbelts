@@ -91,6 +91,18 @@ function nonblank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function everyPresent<T>(
+  values: readonly T[],
+  predicate: (value: T) => boolean,
+): boolean {
+  for (let index = 0; index < values.length; index += 1) {
+    if (!Object.hasOwn(values, index) || !predicate(values[index]!)) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Evaluate supplied immutable facts without changing or persisting them. */
 export function decideApproval(facts: ApprovalFacts): ApprovalDecision;
 /** @deprecated The legacy disclosure field is ignored; omit it in new callers. */
@@ -161,7 +173,9 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     evidence.scopeId === facts.scopeId &&
     evidence.setting === facts.setting &&
     Array.isArray(evidence.operations) &&
-    evidence.operations.every((operation) => operations.includes(operation)) &&
+    everyPresent(evidence.operations, (operation) =>
+      operations.includes(operation),
+    ) &&
     (evidence.operations.includes(facts.operation) ||
       (scopeGrant &&
         facts.operation === "download" &&
@@ -236,7 +250,8 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   if (scopeGrant && evidence.observedVersions !== undefined) {
     if (
       !Array.isArray(evidence.observedVersions) ||
-      !evidence.observedVersions.every(
+      !everyPresent(
+        evidence.observedVersions,
         (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
       )
     ) {

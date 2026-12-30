@@ -220,16 +220,15 @@ function summarizeNewSibling(
   downloadDecision: ApprovalDecision,
   siblingLabel: string,
 ): string {
-  if (
-    loadDecision.outcome === "allowed" &&
+  const downloadSummary =
     downloadDecision.outcome === "allowed"
-  ) {
-    return `Downloads and loads ${siblingLabel} without asking again.`;
-  }
-  if (loadDecision.outcome === "allowed") {
-    return `Loads ${siblingLabel} without asking, but asks before downloading.`;
-  }
-  return `Asks before downloading or loading ${siblingLabel}.`;
+      ? `downloads ${siblingLabel} without asking again`
+      : `asks before downloading ${siblingLabel}`;
+  const loadSummary =
+    loadDecision.outcome === "allowed"
+      ? `loads ${siblingLabel} without asking again`
+      : `asks before loading ${siblingLabel}`;
+  return `Download: ${downloadSummary}. Load: ${loadSummary}.`;
 }
 
 /** Build pure, synthetic next-use examples for each approval choice allowed for the target. */
@@ -427,7 +426,7 @@ export function approvalChoiceExamplesView(
     el(
       "p",
       {},
-      `These examples compare version ${examples.approvedVersion} with an update to ${examples.nextVersion} for this ${examples.scope}.`,
+      `These examples use ${examples.subjectName}: version ${examples.approvedVersion} and an update to ${examples.nextVersion} for this ${examples.scope}.`,
     ),
     el(
       "table",

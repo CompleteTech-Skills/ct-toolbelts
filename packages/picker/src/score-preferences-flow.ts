@@ -13,6 +13,10 @@ export type ScorePreferencesInput = {
   file: SettingsFile;
   loadInput: Omit<LoadScoreInput, "multiplier">;
   estimate: boolean;
+  usageBasis?: Parameters<typeof describeScore>[1]["usageBasis"];
+  contextBasis?: Parameters<typeof describeScore>[1]["contextBasis"];
+  usageEstimate?: Parameters<typeof describeScore>[1]["usageEstimate"];
+  contextEstimate?: Parameters<typeof describeScore>[1]["contextEstimate"];
   personPresent: boolean;
 };
 
@@ -59,14 +63,19 @@ export function createScorePreferencesFlow(
   const buildState = (
     settings: ScoreSettings,
     problems: readonly string[] = [],
+    submittedValues?: ActionValues,
   ): ScorePreferencesState => {
     const score = scoreWithSettings(input.loadInput, settings);
     const warning = describeScore(score, {
       estimate: input.estimate,
       personPresent: input.personPresent,
+      usageBasis: input.usageBasis,
+      contextBasis: input.contextBasis,
+      usageEstimate: input.usageEstimate,
+      contextEstimate: input.contextEstimate,
     });
     const problemList = [...problems];
-    const view = scoreSettingsView(settings, problemList);
+    const view = scoreSettingsView(settings, problemList, submittedValues);
     return {
       settings: { ...settings },
       score,
@@ -105,19 +114,21 @@ export function createScorePreferencesFlow(
         if (action === "save-levels") {
           const checked = readScoreSettings(captured);
           if (!checked.ok) {
-            return buildState(current, checked.problems);
+            return buildState(current, checked.problems, captured);
           }
 
           let saved;
           try {
             saved = await store.save(checked.settings);
           } catch {
-            return buildState(current, [
-              "Could not save score settings. Previous values were kept.",
-            ]);
+            return buildState(
+              current,
+              ["Could not save score settings. Previous values were kept."],
+              captured,
+            );
           }
           if (!saved.ok) {
-            return buildState(current, saved.problems);
+            return buildState(current, saved.problems, captured);
           }
 
           current = { ...saved.settings };

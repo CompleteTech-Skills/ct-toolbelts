@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { handleUnload } from "../packages/picker/src/loaded-items.ts";
+import { handleUnloadWithOtherView } from "../packages/picker/src/other-usage-summary.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
 
 const warning = (score) => ({
   symbol: "•",
@@ -142,4 +144,40 @@ test("independent dependency instances do not share pending requests", async () 
   firstRemoval.resolve({ ok: true });
   secondRemoval.resolve({ ok: true });
   await Promise.all([first, second]);
+});
+
+test("paired outside-item reports keep sharing overlapping unloads", async () => {
+  const removal = deferred();
+  let reads = 0;
+  let unloads = 0;
+  const before = snapshot([row("shared", "shared", 50)]);
+  const after = snapshot([]);
+  const deps = {
+    async read() {
+      reads += 1;
+      return {
+        snapshot: reads === 1 ? before : after,
+        otherReport: {
+          supported: true,
+          items: [{ kind: "tool", name: "outside", tokens: 20 }],
+        },
+      };
+    },
+    unload() {
+      unloads += 1;
+      return removal.promise;
+    },
+  };
+
+  const first = handleUnloadWithOtherView(click("shared"), deps);
+  const overlapping = handleUnloadWithOtherView(click("shared"), deps);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(unloads, 1);
+
+  removal.resolve({ ok: true });
+  const [view, overlappingView] = await Promise.all([first, overlapping]);
+  assert.equal(reads, 2);
+  assert.equal(unloads, 1);
+  assert.match(renderNodes(view.body), /outside/);
+  assert.match(renderNodes(overlappingView.body), /outside/);
 });
