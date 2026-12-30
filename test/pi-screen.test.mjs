@@ -307,6 +307,40 @@ test("lines fit narrow terminal column widths and keep Unicode intact", () => {
   }
 });
 
+test("terminal cursor and delete keys do not change the query", () => {
+  const events = [];
+  const screen = createScreen(makeView({ query: "alpha" }), (event) =>
+    events.push(event),
+  );
+
+  for (const key of [
+    "\x1b[D", // Left
+    "\x1b[C", // Right
+    "\x1b[H", // Home
+    "\x1b[F", // End
+    "\x1b[3~", // Delete
+    "\x1bOD", // SS3 Left
+  ]) {
+    screen.handleInput(key);
+  }
+  screen.handleInput("\r");
+
+  assert.deepEqual(events, [{ type: "query", text: "alpha" }]);
+});
+
+test("wide symbols wrap without exceeding terminal columns", () => {
+  for (const symbol of ["✅", "⚡", "☕", "⌚"]) {
+    const screen = createScreen(makeView({ title: symbol }), () => {});
+    assert.ok(
+      screen.render(1).includes("?"),
+      `${symbol} should use the narrow fallback`,
+    );
+  }
+
+  const screen = createScreen(makeView({ title: "abcd✅" }), () => {});
+  assert.deepEqual(screen.render(5).slice(0, 2), ["abcd", "✅"]);
+});
+
 test("backspace edits the query and tab cycles cleanly", () => {
   const events = [];
   const screen = createScreen(makeView({ query: "ab" }), (event) =>
