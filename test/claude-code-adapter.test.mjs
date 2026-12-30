@@ -221,10 +221,14 @@ test("malformed input is harmless", async () => {
     42,
     [],
     {},
-    { session_id: sessionId },
-    { session_id: sessionId, context_window: null },
-    { session_id: sessionId, context_window: "bad" },
-    { session_id: sessionId, hook_event_name: 123 },
+    {
+      session_id: sessionId,
+      hook_event_name: 123,
+      context_window: {
+        context_window_size: 120000,
+        total_input_tokens: 30000,
+      },
+    },
     {
       get session_id() {
         throw new Error("boom");
@@ -236,11 +240,27 @@ test("malformed input is harmless", async () => {
     assert.doesNotThrow(() => receiveHook(input));
   }
 
-  unsub();
   assert.deepEqual(await readContext(adapter), {
     totalWindow: 120000,
     freeSpace: 90000,
   });
+
+  for (const context_window of [undefined, null, "bad"]) {
+    receiveStatus({ session_id: sessionId, context_window });
+    assert.deepEqual(await readContext(adapter), {
+      totalWindow: null,
+      freeSpace: null,
+    });
+    receiveStatus({
+      session_id: sessionId,
+      context_window: {
+        context_window_size: 120000,
+        total_input_tokens: 30000,
+      },
+    });
+  }
+
+  unsub();
   assert.equal(ends, 0);
 });
 

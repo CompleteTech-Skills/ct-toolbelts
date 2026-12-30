@@ -43,7 +43,10 @@ export function createClaudeCodeAdapter(deps: ClaudeCodeDeps): {
       if (!isRecord(raw)) return;
       if (raw.session_id !== sessionId) return;
       const contextWindow = raw.context_window;
-      if (!isRecord(contextWindow)) return;
+      if (!isRecord(contextWindow)) {
+        context = { totalWindow: null, freeSpace: null };
+        return;
+      }
 
       const size = parsePositiveFinite(contextWindow.context_window_size);
       const tokens = parseNonNegativeFinite(contextWindow.total_input_tokens);
