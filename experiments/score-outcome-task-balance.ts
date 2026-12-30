@@ -41,6 +41,7 @@ const LEVEL_ORDER: readonly LoadScoreLevel[] = [
   "slow-down",
   "strong-warning",
 ];
+const RATE_TOLERANCE = 1e-9;
 
 function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -65,6 +66,7 @@ function relation(
   first: number,
   second: number,
 ): LevelOrderingChange["pooled"] {
+  if (Math.abs(first - second) <= RATE_TOLERANCE) return "tied";
   return first > second
     ? "first-higher"
     : first < second

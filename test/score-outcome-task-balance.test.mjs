@@ -69,6 +69,48 @@ test("equal task weighting exposes a level ordering change from an overrepresent
   ]);
 });
 
+test("rounding noise does not report an ordering change for mathematically tied rates", () => {
+  const records = [
+    ...["task-a", "task-b", "task-c"].flatMap((taskId) => [
+      {
+        taskId,
+        agentVersion: "v1",
+        load: easyLoad,
+        outcome: "success",
+      },
+      ...Array.from({ length: 9 }, () => ({
+        taskId,
+        agentVersion: "v1",
+        load: easyLoad,
+        outcome: "failure",
+      })),
+    ]),
+    {
+      taskId: "task-d",
+      agentVersion: "v1",
+      load: warningLoad,
+      outcome: "success",
+    },
+    ...Array.from({ length: 9 }, () => ({
+      taskId: "task-d",
+      agentVersion: "v1",
+      load: warningLoad,
+      outcome: "failure",
+    })),
+  ];
+
+  const agent = analyzeScoreOutcomeTaskBalance(records).agents[0];
+  const good = agent.levels.find((level) => level.level === "good");
+  const strongWarning = agent.levels.find(
+    (level) => level.level === "strong-warning",
+  );
+  assert.equal(good.summary.successRate, 0.1);
+  assert.equal(strongWarning.summary.successRate, 0.1);
+  assert.equal(good.equalTaskSuccessRate, 0.10000000000000002);
+  assert.equal(strongWarning.equalTaskSuccessRate, 0.1);
+  assert.deepEqual(agent.orderingChanges, []);
+});
+
 test("balanced repeats preserve rates, unknown scores report coverage, and versions stay separate", () => {
   const records = [
     {
