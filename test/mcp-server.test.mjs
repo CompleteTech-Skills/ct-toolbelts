@@ -659,7 +659,7 @@ test("a session with a dead lock owner fails promptly with the stale lock identi
 
 test("a session with an expired lock heartbeat reports the owner instead of waiting", async (t) => {
   const { createHash } = await import("node:crypto");
-  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { mkdir, utimes, writeFile } = await import("node:fs/promises");
   const { withSession } =
     await import("../packages/server/src/session-state.ts");
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
@@ -669,14 +669,17 @@ test("a session with an expired lock heartbeat reports the owner instead of wait
     `${createHash("sha256").update("expired").digest("hex")}.lock`,
   );
   await mkdir(lock);
+  const ownerPath = join(lock, "owner.json");
   await writeFile(
-    join(lock, "owner.json"),
+    ownerPath,
     JSON.stringify({
       pid: process.pid,
       startedAt: "2026-12-30T00:00:00.000Z",
       heartbeatAt: Date.now() - 31_000,
     }),
   );
+  const expiredAt = new Date(Date.now() - 31_000);
+  await utimes(ownerPath, expiredAt, expiredAt);
   await assert.rejects(
     () => withSession(root, "expired", async () => "unreachable"),
     /stale session lock .* heartbeat expired/,
@@ -840,6 +843,8 @@ test("session lock is released after an operation throws", async (t) => {
 });
 
 test("a long session operation does not time out another instance", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { stat } = await import("node:fs/promises");
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { withSession } =
@@ -856,13 +861,21 @@ test("a long session operation does not time out another instance", async (t) =>
     });
   });
   await ready;
+  const ownerPath = join(
+    root,
+    `${createHash("sha256").update("shared").digest("hex")}.lock`,
+    "owner.json",
+  );
+  const startedAt = Date.now();
   let settled = false;
   const waiting = withSession(root, "shared", async () => "available").finally(
     () => {
       settled = true;
     },
   );
-  await new Promise((resolve) => setTimeout(resolve, 10500));
+  await new Promise((resolve) => setTimeout(resolve, 5500));
+  assert.ok((await stat(ownerPath)).mtimeMs > startedAt);
+  await new Promise((resolve) => setTimeout(resolve, 5000));
   assert.equal(settled, false);
   release();
   await held;

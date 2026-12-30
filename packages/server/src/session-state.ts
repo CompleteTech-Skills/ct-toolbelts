@@ -1,5 +1,13 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  rename,
+  rm,
+  stat,
+  utimes,
+  writeFile,
+} from "node:fs/promises";
 import { join } from "node:path";
 
 export type LoadedItem =
@@ -125,10 +133,11 @@ async function readLockOwner(lock: string): Promise<LockOwner | undefined> {
       !Number.isFinite(value.heartbeatAt)
     )
       throw new Error(`invalid owner record in session lock ${lock}`);
+    const heartbeatAt = (await stat(join(lock, "owner.json"))).mtimeMs;
     return {
       pid: value.pid as number,
       startedAt: value.startedAt,
-      heartbeatAt: value.heartbeatAt,
+      heartbeatAt,
     };
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -202,17 +211,8 @@ export async function withSession<T>(
   const heartbeatTimer = setInterval(() => {
     heartbeat = heartbeat
       .then(async () => {
-        const temporary = join(lock, `owner.${randomUUID()}.tmp`);
-        await writeFile(
-          temporary,
-          JSON.stringify({ ...owner, heartbeatAt: Date.now() }),
-          { flag: "wx" },
-        );
-        try {
-          await rename(temporary, join(lock, "owner.json"));
-        } finally {
-          await rm(temporary, { force: true });
-        }
+        const now = new Date();
+        await utimes(join(lock, "owner.json"), now, now);
       })
       .catch(() => undefined);
   }, 5000);
