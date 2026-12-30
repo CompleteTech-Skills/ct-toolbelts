@@ -106,5 +106,9 @@ export function submitApprovalScopeForm(
   return {
     ...result,
     navigation: Object.freeze({ ...navigation, subject, choices }),
+    view: approvalScopeFormView(
+      { ...navigation, subject, choices },
+      { message: result.message },
+    ),
   };
 }

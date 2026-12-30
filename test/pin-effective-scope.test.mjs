@@ -70,6 +70,22 @@ test("different-agent pins are listed separately and do not affect this session"
   ]);
 });
 
+test("removing another agent's pin excludes it from unaffected agents", async () => {
+  const pins = [
+    { belt: "codex-belt", agent: "codex", project },
+    { belt: "pi-belt", agent: "pi", project: null },
+  ];
+
+  const preview = await previewPinEffectiveScope({
+    pins,
+    agent: "codex",
+    project,
+    removing: pins[1],
+  });
+
+  assert.deepEqual(preview.unaffectedAgents, []);
+});
+
 test("a project scope survives removal of the broader every-session scope", async () => {
   const pins = [
     { belt: "kit", agent: "codex", project: null },

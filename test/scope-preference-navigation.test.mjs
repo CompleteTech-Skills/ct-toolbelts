@@ -250,5 +250,30 @@ test("empty choice can be corrected and returns the final proposed preference", 
     corrected.message,
     /proposed One time plus updates for skills\.sh/i,
   );
+  const correctedRadios = collect(
+    { tag: "root", attrs: {}, children: corrected.view.body },
+    (node) => node.tag === "input" && node.attrs.type === "radio",
+  );
+  assert.equal(
+    correctedRadios.find(
+      (radio) => radio.attrs.value === "one-time-plus-updates",
+    ).attrs.checked,
+    true,
+  );
+  assert.equal(
+    correctedRadios.find((radio) => radio.attrs.value === "one-time").attrs
+      .checked,
+    undefined,
+  );
+  const resubmitted = submitApprovalScopeForm(
+    {
+      ...formFields(corrected.view, APPROVAL_SCOPE_SUBMIT_ACTION),
+      setting: [
+        correctedRadios.find((radio) => radio.attrs.checked).attrs.value,
+      ],
+    },
+    corrected.navigation,
+  );
+  assert.equal(resubmitted.proposal.setting, "one-time-plus-updates");
   assert.deepEqual(accessibilityProblems(corrected.view), []);
 });

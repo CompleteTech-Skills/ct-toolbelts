@@ -78,7 +78,7 @@ export async function previewPinEffectiveScope(
     currentBelts,
     nextSessionBelts,
     belts,
-    unaffectedAgents: input.pins
+    unaffectedAgents: remaining
       .filter((pin) => pin.agent !== input.agent)
       .map((pin) => ({ ...pin })),
   };
