@@ -107,7 +107,7 @@ test("enforces inclusive name, description and item count limits", () => {
   maxItems.items = Array.from({ length: 50 }, (_, index) => ({
     kind: "skill",
     name: `s${index}`,
-    repo: "org/repo",
+    repo: "github.com/org/repo",
     path: `skills/s${index}`,
     commit: "0123456789abcdef0123456789abcdef01234567",
   }));
@@ -143,8 +143,7 @@ test("accepts qualified repositories and rejects dot segments", () => {
     "repo",
     [
       "github.com/example-org/skills",
-      "example-org/skills",
-      "a/" + "b".repeat(198),
+      "github.com/a/" + "b".repeat(187),
     ],
     [
       "../..",
@@ -152,7 +151,10 @@ test("accepts qualified repositories and rejects dot segments", () => {
       "./org/repo",
       "host/./repo",
       "host/org/..",
-      "a/" + "b".repeat(199),
+      "example-org/skills",
+      "github.com/Example-org/skills",
+      "github.com/example-org/Skills",
+      "github.com/a/" + "b".repeat(188),
       "a",
       "a//b",
       "a/b/c/d",
@@ -162,6 +164,7 @@ test("accepts qualified repositories and rejects dot segments", () => {
 
 test("requires canonical skill folder paths in local and portable belts", () => {
   const valid = [
+    ".",
     "site-review",
     "skills/site-review",
     "skills/.hidden/v1.2_alpha",
@@ -173,7 +176,6 @@ test("requires canonical skill folder paths in local and portable belts", () => 
     "/skills/site-review",
     "skills/site-review/",
     "skills//site-review",
-    ".",
     "./skills/site-review",
     "skills/./site-review",
     "skills/site-review/.",
@@ -356,11 +358,14 @@ test("checks npm and OCI origins and strict SemVer", () => {
   const valid = [
     "oci:example-org/site-tools@1.4.2",
     "oci:ghcr.io/example-org/site-tools@1.4.2",
-    "oci:localhost:5000/org/site-tools@1.4.2-rc.1+build.3",
+    "oci:localhost:5000/org/site-tools@1.4.2-rc.1",
+    "oci:org/tools@1.2.3-" + "a".repeat(122),
     "npm:site-tools@1.2.3--",
     "npm:@example-org/site-tools@1.2.3-alpha.1+build",
   ];
   const invalid = [
+    "oci:localhost:5000/org/site-tools@1.4.2-rc.1+build.3",
+    "oci:org/tools@1.2.3-" + "a".repeat(123),
     "oci:@example-org/site-tools@1.4.2",
     "npm:site-tools@01.02.03",
     "npm:site-tools@1.2.3-..",
@@ -370,6 +375,14 @@ test("checks npm and OCI origins and strict SemVer", () => {
     "npm:site-tools@1.2.3+..",
   ];
   checkField(server, "package", valid, invalid);
+  // OCI distribution tags use [\w][\w.-]{0,127}; map the final @ to :.
+  const tagGrammar = /^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$/;
+  for (const origin of valid.filter((value) => value.startsWith("oci:"))) {
+    const at = origin.lastIndexOf("@");
+    const reference = `${origin.slice(4, at)}:${origin.slice(at + 1)}`;
+    assert.match(reference.slice(reference.lastIndexOf(":") + 1), tagGrammar);
+  }
+  assert.doesNotMatch("1.4.2-rc.1+build.3", tagGrammar);
   checkField(
     root,
     "version",
