@@ -257,7 +257,7 @@ test("failed writes do not lose an answer or its in-memory count", async () => {
   assert.ok(writes > 0);
 });
 
-test("node cache file is written with owner-only permissions", async (t) => {
+test("node cache file is readable and owner-only on POSIX", async (t) => {
   const path = join(await sandbox(t), "cache.json");
   const cache = createSearchCache({
     file: nodeCacheFile(path),
@@ -266,7 +266,11 @@ test("node cache file is written with owner-only permissions", async (t) => {
   await cache.search("skills.sh", input, diskPolicy, async () =>
     answer("saved"),
   );
-  assert.equal((await stat(path)).mode & 0o777, 0o600);
+  assert.ok(JSON.parse(await readFile(path, "utf8")));
+  // Windows does not implement POSIX permission bits.
+  if (process.platform !== "win32") {
+    assert.equal((await stat(path)).mode & 0o777, 0o600);
+  }
 });
 
 function memoryFile() {
