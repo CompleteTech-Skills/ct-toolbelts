@@ -111,6 +111,14 @@ export async function openSession(
 
 type LockOwner = { pid: number; startedAt: string; heartbeatAt: number };
 
+export function isOwnerReadUnavailable(
+  error: unknown,
+  platform = process.platform,
+): boolean {
+  const code = (error as NodeJS.ErrnoException | undefined)?.code;
+  return code === "ENOENT" || (platform === "win32" && code === "EPERM");
+}
+
 async function readLockOwner(lock: string): Promise<LockOwner | undefined> {
   try {
     const value: unknown = JSON.parse(
@@ -131,7 +139,7 @@ async function readLockOwner(lock: string): Promise<LockOwner | undefined> {
       heartbeatAt: value.heartbeatAt,
     };
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+    if (isOwnerReadUnavailable(error)) return undefined;
     throw error;
   }
 }

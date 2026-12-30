@@ -839,6 +839,14 @@ test("session lock is released after an operation throws", async (t) => {
   );
 });
 
+test("session owner reads treat Windows removal races as temporarily ownerless", async () => {
+  const { isOwnerReadUnavailable } =
+    await import("../packages/server/src/session-state.ts");
+  assert.equal(isOwnerReadUnavailable({ code: "ENOENT" }, "linux"), true);
+  assert.equal(isOwnerReadUnavailable({ code: "EPERM" }, "win32"), true);
+  assert.equal(isOwnerReadUnavailable({ code: "EPERM" }, "linux"), false);
+});
+
 test("a long session operation does not time out another instance", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
   t.after(() => rm(root, { recursive: true, force: true }));
