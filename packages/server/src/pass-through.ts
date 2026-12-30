@@ -105,54 +105,68 @@ export function createPassThrough(deps: {
   const connectionFor = (server: string) => {
     let connection = connections.get(server);
     if (!connection) {
-      connection = deps.connect(server);
+      connection = Promise.resolve()
+        .then(() => deps.connect(server))
+        .then((connected) => {
+          connected.onToolsChanged(() => dirty.add(server));
+          return connected;
+        })
+        .catch((error: unknown) => {
+          connections.delete(server);
+          throw error;
+        });
       connections.set(server, connection);
-      void connection.then((connected) =>
-        connected.onToolsChanged(() => dirty.add(server)),
-      );
     }
     return connection;
   };
 
   async function refresh(server: string): Promise<void> {
-    if (!dirty.has(server)) return;
-    let active = refreshes.get(server);
-    if (!active) {
-      active = (async () => {
+    while (true) {
+      let active = refreshes.get(server);
+      if (!active) {
+        if (!dirty.has(server)) return;
         dirty.delete(server);
-        const connection = await connectionFor(server);
-        const tools = await connection.listTools();
-        const byName = new Map(
-          tools
-            .filter((tool) => typeof tool.name === "string")
-            .map((tool) => [tool.name as string, tool]),
-        );
-        for (const [key, entry] of loaded) {
-          if (entry.server !== server) continue;
-          const current = byName.get(entry.tool.name as string);
-          if (!current) {
-            loaded.delete(key);
-            continue;
+        active = (async () => {
+          try {
+            const connection = await connectionFor(server);
+            const tools = await connection.listTools();
+            const byName = new Map(
+              tools
+                .filter((tool) => typeof tool.name === "string")
+                .map((tool) => [tool.name as string, tool]),
+            );
+            for (const [key, entry] of loaded) {
+              if (entry.server !== server) continue;
+              const current = byName.get(entry.tool.name as string);
+              if (!current) {
+                if (loaded.get(key) === entry) loaded.delete(key);
+                continue;
+              }
+              const decision = await deps.review(
+                server,
+                current,
+                entry.expectedFingerprint,
+              );
+              if (loaded.get(key) !== entry) continue;
+              if (decision === "hold") {
+                loaded.delete(key);
+                held.add(key);
+              } else {
+                loaded.set(key, { ...entry, tool: current });
+              }
+            }
+          } catch (error) {
+            dirty.add(server);
+            throw error;
           }
-          const decision = await deps.review(
-            server,
-            current,
-            entry.expectedFingerprint,
-          );
-          if (decision === "hold") {
-            loaded.delete(key);
-            held.add(key);
-          } else {
-            loaded.set(key, { ...entry, tool: current });
-          }
-        }
-      })();
-      refreshes.set(server, active);
-    }
-    try {
-      await active;
-    } finally {
-      if (refreshes.get(server) === active) refreshes.delete(server);
+        })();
+        refreshes.set(server, active);
+      }
+      try {
+        await active;
+      } finally {
+        if (refreshes.get(server) === active) refreshes.delete(server);
+      }
     }
   }
 
@@ -172,6 +186,8 @@ export function createPassThrough(deps: {
         const tool = byName.get(requested.name);
         const key = `${server}/${requested.name}`;
         if (!tool) {
+          loaded.delete(key);
+          held.delete(key);
           missing.push(requested.name);
           continue;
         }
@@ -201,19 +217,35 @@ export function createPassThrough(deps: {
       held.delete(name);
     },
     async run(name: string, args: Record<string, unknown>) {
-      const entry = loaded.get(name);
-      if (!entry)
-        throw new Error(held.has(name) ? "Tool is held" : "Tool is not loaded");
-      await refresh(entry.server);
-      const current = loaded.get(name);
-      if (!current)
-        throw new Error(held.has(name) ? "Tool is held" : "Tool is not loaded");
-      if ((await deps.approve(current.server, current.tool, args)) !== true)
-        throw new Error("Tool call requires approval");
-      return (await connectionFor(current.server)).callTool(
-        current.tool.name as string,
-        args,
-      );
+      while (true) {
+        const entry = loaded.get(name);
+        if (!entry)
+          throw new Error(
+            held.has(name) ? "Tool is held" : "Tool is not loaded",
+          );
+        await refresh(entry.server);
+        const current = loaded.get(name);
+        if (!current)
+          throw new Error(
+            held.has(name) ? "Tool is held" : "Tool is not loaded",
+          );
+        const connection = await connectionFor(current.server);
+        if (
+          loaded.get(name) !== current ||
+          dirty.has(current.server) ||
+          refreshes.has(current.server)
+        )
+          continue;
+        if ((await deps.approve(current.server, current.tool, args)) !== true)
+          throw new Error("Tool call requires approval");
+        if (
+          loaded.get(name) !== current ||
+          dirty.has(current.server) ||
+          refreshes.has(current.server)
+        )
+          continue;
+        return connection.callTool(current.tool.name as string, args);
+      }
     },
   };
 }

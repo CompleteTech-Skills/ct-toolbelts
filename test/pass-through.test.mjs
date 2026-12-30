@@ -273,3 +273,204 @@ test("changed tools require review again and held or unapproved calls have no si
   ]);
   assert.equal(await pass2.run("srv/write", {}), result);
 });
+
+function deferred() {
+  let resolve, reject;
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+function fixture(options = {}) {
+  let definition = tool("write");
+  let changed;
+  const calls = [];
+  const connection = {
+    listTools: () =>
+      options.list
+        ? options.list(definition)
+        : Promise.resolve(definition ? [definition] : []),
+    async callTool(...args) {
+      calls.push(args);
+    },
+    onToolsChanged(callback) {
+      changed = callback;
+    },
+  };
+  const pass = createPassThrough({
+    connect: options.connect ?? (async () => connection),
+    review: options.review ?? (async () => "load"),
+    approve: options.approve ?? (async () => true),
+  });
+  return {
+    pass,
+    connection,
+    calls,
+    change(value) {
+      definition = value;
+      changed();
+    },
+    set(value) {
+      definition = value;
+    },
+  };
+}
+const named = [{ name: "write", fingerprint: "expected" }];
+
+test("concurrent calls wait for review and changes during refresh are reviewed again", async () => {
+  const gate = deferred();
+  const started = deferred();
+  let lists = 0;
+  const f = fixture({
+    list: async (definition) => {
+      if (++lists === 2) {
+        started.resolve();
+        await gate.promise;
+      }
+      return [definition];
+    },
+    review: async (_server, definition) =>
+      definition.description === "held" ? "hold" : "load",
+  });
+  await f.pass.load("srv", named);
+  f.change(tool("write", "intermediate"));
+  const a = f.pass.run("srv/write", {});
+  await started.promise;
+  const b = f.pass.run("srv/write", {});
+  f.change(tool("write", "held"));
+  gate.resolve();
+  await Promise.all([assert.rejects(a, /held/), assert.rejects(b, /held/)]);
+  assert.equal(lists, 3);
+  assert.equal(f.calls.length, 0);
+});
+
+test("failed listing or review keeps changes pending for a retry", async () => {
+  for (const failure of ["list", "review"]) {
+    let fail = false;
+    let lists = 0;
+    const f = fixture({
+      list: async (definition) => {
+        lists++;
+        if (fail && failure === "list") throw Error("list failed");
+        return [definition];
+      },
+      review: async () => {
+        if (fail && failure === "review") throw Error("review failed");
+        return "load";
+      },
+    });
+    await f.pass.load("srv", named);
+    f.change(tool("write", "changed"));
+    fail = true;
+    await assert.rejects(f.pass.run("srv/write", {}), /failed/);
+    assert.equal(f.calls.length, 0);
+    fail = false;
+    await f.pass.run("srv/write", {});
+    assert.equal(lists, 3);
+    assert.equal(f.calls.length, 1);
+  }
+});
+
+test("unload or changed definition during approval prevents stale dispatch", async () => {
+  for (const action of ["unload", "change"]) {
+    const gate = deferred();
+    const started = deferred();
+    let approvals = 0;
+    const f = fixture({
+      approve: async () => {
+        approvals++;
+        started.resolve();
+        await gate.promise;
+        return true;
+      },
+      review: async (_server, definition) =>
+        definition.description === "held" ? "hold" : "load",
+    });
+    await f.pass.load("srv", named);
+    const run = f.pass.run("srv/write", {});
+    await started.promise;
+    if (action === "unload") f.pass.unload("srv/write");
+    else f.change(tool("write", "held"));
+    gate.resolve();
+    await assert.rejects(run, /held|not loaded/);
+    assert.equal(f.calls.length, 0);
+  }
+});
+
+test("changed definition approved during a call requires a fresh approval", async () => {
+  const gate = deferred();
+  const started = deferred();
+  const approved = [];
+  const f = fixture({
+    approve: async (_server, definition) => {
+      approved.push(definition.description);
+      if (approved.length === 1) {
+        started.resolve();
+        await gate.promise;
+      }
+      return true;
+    },
+  });
+  await f.pass.load("srv", named);
+  const run = f.pass.run("srv/write", {});
+  await started.promise;
+  f.change(tool("write", "new"));
+  gate.resolve();
+  await run;
+  assert.deepEqual(approved, ["Do work", "new"]);
+  assert.equal(f.calls.length, 1);
+});
+
+test("reload removes a previously loaded tool that is now missing", async () => {
+  const f = fixture();
+  await f.pass.load("srv", named);
+  f.set(null);
+  assert.deepEqual((await f.pass.load("srv", named)).missing, ["write"]);
+  await assert.rejects(f.pass.run("srv/write", {}), /not loaded/);
+  assert.equal(f.calls.length, 0);
+});
+
+test("a rejected connection is handled and the next load retries", async () => {
+  let attempts = 0;
+  const connection = {
+    async listTools() {
+      return [tool("write")];
+    },
+    onToolsChanged() {},
+  };
+  const f = fixture({
+    connect: async () => {
+      if (++attempts === 1) throw Error("offline");
+      return connection;
+    },
+  });
+  await assert.rejects(f.pass.load("srv", named), /offline/);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal((await f.pass.load("srv", named)).items.length, 1);
+  assert.equal(attempts, 2);
+});
+
+test("unload during refresh review cannot restore the tool", async () => {
+  const started = deferred();
+  const gate = deferred();
+  let reviews = 0;
+  const f = fixture({
+    review: async () => {
+      if (++reviews === 2) {
+        started.resolve();
+        await gate.promise;
+      }
+      return "load";
+    },
+  });
+  await f.pass.load("srv", named);
+  f.change(tool("write", "changed"));
+  const run = f.pass.run("srv/write", {});
+  await started.promise;
+  f.pass.unload("srv/write");
+  gate.resolve();
+  await assert.rejects(run, /not loaded/);
+  assert.equal(f.calls.length, 0);
+});
