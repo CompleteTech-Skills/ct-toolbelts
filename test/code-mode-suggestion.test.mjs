@@ -4,6 +4,7 @@ import {
   compareCodeMode,
   openCodeModeChoices,
 } from "../packages/core/src/code-mode-suggestion.ts";
+import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 
 function memoryFile(initial) {
   return {
@@ -153,4 +154,26 @@ test("no-item listing scores use exact half-up rounding", () => {
     listingTokens: 173,
   });
   assert.equal(result.codeMode.display, "43.3");
+});
+
+test("ordinary and mixed resident loads count each item's tokens once", () => {
+  const ordinary = calculateLoadScore({
+    items: [{ kind: "tool", tokens: 200, loaded: true }],
+    totalContext: 1000,
+  });
+  assert.equal(ordinary.itemCount, 1);
+  assert.equal(ordinary.tokensUsed, 200);
+
+  const mixed = compareCodeMode({
+    items: [
+      { kind: "tool", tokens: 100, loaded: true, resident: true },
+      { kind: "skill", tokens: 200, loaded: true },
+    ],
+    context: { freeContext: 900 },
+    listingTokens: 50,
+  });
+  assert.equal(mixed.normal.itemCount, 2);
+  assert.equal(mixed.codeMode.itemCount, 2);
+  assert.equal(mixed.normal.tokensUsed, 300);
+  assert.equal(mixed.codeMode.tokensUsed, 350);
 });
