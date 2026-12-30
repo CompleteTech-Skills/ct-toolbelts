@@ -1,4 +1,9 @@
-import { calculateLoadScore } from "../../core/src/load-score.ts";
+import {
+  checkScoreSettings,
+  DEFAULT_SCORE_SETTINGS,
+  scoreWithSettings,
+  type ScoreSettings,
+} from "../../core/src/score-settings.ts";
 import {
   getScoreInput,
   usageItemId,
@@ -16,6 +21,9 @@ import { describeScore } from "./score-warning.ts";
 
 export type UsageUnloadSnapshotOptions = {
   personPresent?: boolean;
+  /** Full validated score settings; cannot be combined with multiplier. */
+  settings?: ScoreSettings;
+  /** Legacy multiplier override using default thresholds; cannot be combined with settings. */
   multiplier?: number;
 };
 
@@ -23,8 +31,28 @@ export type UsageUnloadObservationSource = {
   readState(): UsageContextState | Promise<UsageContextState>;
   unload(id: string): Promise<{ ok: true } | { ok: false; message: string }>;
   personPresent?: boolean;
+  /** Full validated score settings; cannot be combined with multiplier. */
+  settings?: ScoreSettings;
+  /** Legacy multiplier override using default thresholds; cannot be combined with settings. */
   multiplier?: number;
 };
+
+function resolveScoreSettings(
+  options: Pick<UsageUnloadSnapshotOptions, "settings" | "multiplier">,
+  fallbackMultiplier?: number,
+): ScoreSettings {
+  if (options.settings !== undefined && options.multiplier !== undefined) {
+    throw new RangeError("Provide either settings or multiplier, not both.");
+  }
+  if (options.settings !== undefined) {
+    return options.settings;
+  }
+  const multiplier = options.multiplier ?? fallbackMultiplier;
+  return {
+    ...DEFAULT_SCORE_SETTINGS,
+    ...(multiplier === undefined ? {} : { multiplier }),
+  };
+}
 
 function displayName(item: BridgedItem): string {
   if (item.kind === "tool" && item.serverId !== undefined) {
@@ -89,11 +117,9 @@ export function buildLoadedSnapshot(
   }
 
   const report = getScoreInput(state);
-  const scoreInput =
-    options.multiplier === undefined
-      ? report.input
-      : { ...report.input, multiplier: options.multiplier };
-  const score = calculateLoadScore(scoreInput);
+  const { multiplier: stateMultiplier, ...loadInput } = report.input;
+  const settings = resolveScoreSettings(options, stateMultiplier);
+  const score = scoreWithSettings(loadInput, settings);
   const warning = describeScore(score, {
     estimate: report.estimate,
     personPresent: options.personPresent ?? true,
@@ -109,13 +135,23 @@ export function buildLoadedSnapshot(
 export function createUsageUnloadDeps(
   source: UsageUnloadObservationSource,
 ): UnloadDeps {
+  const configured =
+    source.settings === undefined && source.multiplier === undefined
+      ? undefined
+      : resolveScoreSettings(source);
+  let settings: ScoreSettings | undefined;
+  if (configured !== undefined) {
+    const checked = checkScoreSettings(configured);
+    if (!checked.ok) {
+      throw new RangeError(checked.problems.join(" "));
+    }
+    settings = checked.settings;
+  }
   const options: UsageUnloadSnapshotOptions = {
     ...(source.personPresent === undefined
       ? {}
       : { personPresent: source.personPresent }),
-    ...(source.multiplier === undefined
-      ? {}
-      : { multiplier: source.multiplier }),
+    ...(settings === undefined ? {} : { settings }),
   };
   return {
     async read(): Promise<LoadedSnapshot> {
