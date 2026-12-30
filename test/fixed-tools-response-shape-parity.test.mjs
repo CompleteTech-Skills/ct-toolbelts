@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
@@ -69,12 +69,10 @@ function memoryOutput() {
 
 test("direct handler and line serve return the same fixed-tool conversation", async (t) => {
   const roots = await Promise.all([
-    mkdtemp(join(tmpdir(), "response-shape-direct-")),
-    mkdtemp(join(tmpdir(), "response-shape-serve-")),
+    mkdtemp(join(tmpdir(), "d-")),
+    mkdtemp(join(tmpdir(), "s-")),
   ]);
-  const [directRoot, serveRoot] = await Promise.all(
-    roots.map((root) => realpath(root)),
-  );
+  const [directRoot, serveRoot] = roots;
   t.after(async () =>
     Promise.all(
       roots.map((root) => rm(root, { recursive: true, force: true })),
