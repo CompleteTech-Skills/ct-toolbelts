@@ -4,6 +4,8 @@ export type ContextSizeAnswer =
   | { state: "skipped" }
   | { state: "set"; tokens: number };
 export type SettingsFile = {
+  /** Shared stores must serialize read/modify/replace across all their handles. */
+  withLock?<T>(operation: () => Promise<T>): Promise<T>;
   read(): Promise<string | undefined>;
   replace(text: string): Promise<void>;
 };
@@ -66,21 +68,37 @@ function readMap(text: string | undefined): Record<string, number | "skipped"> {
   return result;
 }
 
-export function openContextSizes(file: SettingsFile): ContextSizeStore {
-  let changes = Promise.resolve();
+const updateQueues = new WeakMap<SettingsFile, Promise<void>>();
 
+export function openContextSizes(file: SettingsFile): ContextSizeStore {
   async function update(
     key: ContextKey,
     value: number | "skipped",
   ): Promise<void> {
     const encodedKey = validateKey(key);
-    const operation = changes.then(async () => {
-      const values = readMap(await file.read());
-      values[encodedKey] = value;
-      await file.replace(JSON.stringify(values));
+    const previous = updateQueues.get(file) ?? Promise.resolve();
+    let release!: () => void;
+    const current = new Promise<void>((resolve) => {
+      release = resolve;
     });
-    changes = operation.catch(() => undefined);
-    await operation;
+    const tail = previous.then(() => current);
+    updateQueues.set(file, tail);
+    await previous;
+    try {
+      const apply = async (): Promise<void> => {
+        const values = readMap(await file.read());
+        values[encodedKey] = value;
+        await file.replace(JSON.stringify(values));
+      };
+      if (file.withLock) {
+        await file.withLock(apply);
+      } else {
+        await apply();
+      }
+    } finally {
+      if (updateQueues.get(file) === tail) updateQueues.delete(file);
+      release();
+    }
   }
 
   return {

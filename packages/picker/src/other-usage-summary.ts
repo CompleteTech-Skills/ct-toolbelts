@@ -1,10 +1,15 @@
-import { loadedItemsView, type LoadedSnapshot } from "./loaded-items.ts";
+import {
+  handleUnload,
+  loadedItemsView,
+  type LoadedSnapshot,
+  type UnloadDeps,
+} from "./loaded-items.ts";
 import {
   otherItemsSection,
   withoutLoaded,
   type OtherItemsReport,
 } from "./other-items.ts";
-import type { PickerView } from "./picker-view.ts";
+import type { ActionValues, PickerView } from "./picker-view.ts";
 
 export type { OtherItem, OtherItemsReport } from "./other-items.ts";
 
@@ -45,5 +50,27 @@ export function loadedItemsWithOtherView(
     title: base.title,
     body: [...base.body, section],
     announcement: base.announcement,
+  };
+}
+
+export async function handleUnloadWithOtherView(
+  values: ActionValues,
+  deps: UnloadDeps,
+  otherReport?: OtherItemsReport,
+): Promise<PickerView> {
+  const view = await handleUnload(values, deps);
+  if (otherReport === undefined) return view;
+
+  let latest: LoadedSnapshot;
+  try {
+    latest = await deps.read();
+  } catch {
+    return view;
+  }
+  const section = otherItemsSection(filterOtherItems(otherReport, latest));
+  return {
+    title: view.title,
+    body: [...view.body, section],
+    announcement: view.announcement,
   };
 }

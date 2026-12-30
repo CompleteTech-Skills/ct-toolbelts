@@ -259,7 +259,10 @@ test("handleUnload re-reads and uses fixed wording when unload throws", async ()
   );
 
   assert.equal(readCount, 2);
-  assert.match(view.announcement, /Sticky Tool was not unloaded/);
+  assert.match(
+    view.announcement,
+    /Sticky Tool: the unload request failed, so its outcome could not be confirmed/,
+  );
   assert.doesNotMatch(view.announcement, /secret internal stack details/);
   const html = renderNodes(view.body);
   assert.doesNotMatch(html, /secret internal stack details/);
