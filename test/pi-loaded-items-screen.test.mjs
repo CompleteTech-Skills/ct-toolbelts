@@ -357,6 +357,34 @@ test("duplicate item IDs are rejected before rendering", () => {
   );
 });
 
+test("refresh with duplicate IDs preserves the current snapshot and view", () => {
+  const initial = makeSnapshot();
+  const screen = createLoadedItemsScreen(initial, () => {});
+  const previousSnapshot = screen.snapshot();
+  const previousView = screen.render(80);
+
+  const invalidSnapshots = [
+    makeSnapshot({
+      loaded: [
+        { id: "dup", kind: "tool", name: "a", tokens: 10 },
+        { id: "dup", kind: "tool", name: "b", tokens: 20 },
+      ],
+    }),
+    makeSnapshot({
+      staying: [
+        { id: "dup", kind: "tool", name: "a", tokens: 10 },
+        { id: "dup", kind: "tool", name: "b", tokens: 20 },
+      ],
+    }),
+  ];
+
+  for (const invalidSnapshot of invalidSnapshots) {
+    assert.throws(() => screen.refresh(invalidSnapshot), RangeError);
+    assert.deepEqual(screen.snapshot(), previousSnapshot);
+    assert.deepEqual(screen.render(80), previousView);
+  }
+});
+
 test("snapshot returned by controller is a defensive copy", () => {
   const initial = makeSnapshot();
   const screen = createLoadedItemsScreen(initial, () => {});

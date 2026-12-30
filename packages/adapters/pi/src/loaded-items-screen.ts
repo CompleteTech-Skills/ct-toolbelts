@@ -199,8 +199,10 @@ export function createLoadedItemsScreen(
       screen.handleInput(data);
     },
     refresh(nextSnapshot: LoadedSnapshot, notice?: string): void {
-      current = cloneSnapshot(nextSnapshot);
-      screen.update(loadedItemsScreenView(current, { notice }));
+      const next = cloneSnapshot(nextSnapshot);
+      const view = loadedItemsScreenView(next, { notice });
+      current = next;
+      screen.update(view);
     },
     snapshot(): LoadedSnapshot {
       return cloneSnapshot(current);
