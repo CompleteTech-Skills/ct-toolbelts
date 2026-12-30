@@ -146,6 +146,9 @@ test("renders original name, current and proposed versions, gains, conflicts, an
     skill("site-check", "skills/site-check", COMMIT_C),
   ]);
   const html = renderPage(updateBeltView(offer));
+  const submitButtons = [
+    ...html.matchAll(/<button\b[^>]*type="submit"[^>]*>/g),
+  ];
 
   assert.match(html, /sample-belt/);
   assert.match(html, /1\.2\.3/);
@@ -157,6 +160,10 @@ test("renders original name, current and proposed versions, gains, conflicts, an
   assert.match(html, /name="name" value="" maxlength="64" required/);
   assert.match(html, /name="choice" value="save-as-new"/);
   assert.match(html, /name="choice" value="not-now" formnovalidate/);
+  assert.match(
+    submitButtons[0]?.[0] ?? "",
+    /name="choice" value="save-as-new"/,
+  );
 });
 
 test("update submits through core, keeps original name, and raises version", async () => {

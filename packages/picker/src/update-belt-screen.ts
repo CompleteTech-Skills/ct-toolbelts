@@ -139,17 +139,6 @@ export function updateBeltView(
         : [el("p", {}, "None.")]),
     ),
     el(
-      "button",
-      {
-        type: "submit",
-        name: "choice",
-        value: "update",
-        formnovalidate: true,
-        ...(requiresFreshOffer ? { disabled: true } : {}),
-      },
-      "Update belt",
-    ),
-    el(
       "label",
       {},
       "New belt name",
@@ -165,6 +154,17 @@ export function updateBeltView(
       "button",
       { type: "submit", name: "choice", value: "save-as-new" },
       "Save as new",
+    ),
+    el(
+      "button",
+      {
+        type: "submit",
+        name: "choice",
+        value: "update",
+        formnovalidate: true,
+        ...(requiresFreshOffer ? { disabled: true } : {}),
+      },
+      "Update belt",
     ),
     el(
       "button",
