@@ -202,7 +202,7 @@ export function createPiSourceChangeReview(
   let openRow: ReviewRow | null = null;
   let inspectedRowId: string | null = null;
   let stale = false;
-  const screen = createScreen(listView(current, notices, selectedId), onEvent);
+  let screen = createScreen(listView(current, notices, selectedId), onEvent);
 
   function refreshView(): void {
     screen.update(
@@ -214,7 +214,23 @@ export function createPiSourceChangeReview(
 
   function restoreInspectedSourceFocus(): void {
     if (inspectedRowId === null) return;
-    screen.update(listView(current, notices, selectedId), inspectedRowId);
+    const focused = current.waiting.find(
+      (entry) => entry.id === inspectedRowId,
+    );
+    if (focused !== undefined) {
+      const focusedFirst = {
+        ...current,
+        waiting: [
+          focused,
+          ...current.waiting.filter((entry) => entry.id !== inspectedRowId),
+        ],
+      };
+      screen = createScreen(
+        listView(focusedFirst, notices, selectedId),
+        onEvent,
+      );
+      screen.update(listView(current, notices, selectedId));
+    }
     inspectedRowId = null;
   }
 

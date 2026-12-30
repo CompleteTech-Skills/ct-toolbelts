@@ -255,7 +255,7 @@ export function createScreen(
 ): {
   render(width: number): string[];
   handleInput(data: string): void;
-  update(view: ScreenView, focusRowId?: string): void;
+  update(view: ScreenView): void;
   query(): string;
 } {
   let currentView = copyView(view);
@@ -306,29 +306,6 @@ export function createScreen(
         0,
         Math.min(currentView.actions.length - 1, actionIndex + delta),
       );
-    }
-  }
-
-  function update(nextView: ScreenView, focusRowId?: string): void {
-    const previousHostQuery = currentView.query;
-    currentView = copyView(nextView);
-    if (currentView.query !== previousHostQuery) {
-      queryText = currentView.query;
-    }
-    pendingConfirmActionId = null;
-
-    if (focusedRowId !== null && findRowIndex(focusedRowId) === -1) {
-      focusedRowId = null;
-    }
-    if (focusRowId !== undefined && findRowIndex(focusRowId) !== -1) {
-      focusedRowId = focusRowId;
-      part = "rows";
-    }
-
-    if (currentView.actions.length === 0) {
-      actionIndex = 0;
-    } else if (actionIndex >= currentView.actions.length) {
-      actionIndex = currentView.actions.length - 1;
     }
   }
 
@@ -500,6 +477,25 @@ export function createScreen(
         return;
       }
       queryText += sanitizeQueryInput(data);
+    }
+  }
+
+  function update(nextView: ScreenView): void {
+    const previousHostQuery = currentView.query;
+    currentView = copyView(nextView);
+    if (currentView.query !== previousHostQuery) {
+      queryText = currentView.query;
+    }
+    pendingConfirmActionId = null;
+
+    if (focusedRowId !== null && findRowIndex(focusedRowId) === -1) {
+      focusedRowId = null;
+    }
+
+    if (currentView.actions.length === 0) {
+      actionIndex = 0;
+    } else if (actionIndex >= currentView.actions.length) {
+      actionIndex = currentView.actions.length - 1;
     }
   }
 

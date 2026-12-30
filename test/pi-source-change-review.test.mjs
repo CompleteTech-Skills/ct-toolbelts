@@ -98,6 +98,7 @@ test("Escape from details rows and Back restore source focus for both review act
         screen.handleInput("\x1b");
       }
       screen.handleInput("\t");
+      screen.handleInput("\t");
       for (let i = 0; i < actionIndex; i++) screen.handleInput("\x1b[B");
       screen.handleInput("\r");
       assert.equal(intents[0]?.type, expected);
