@@ -344,7 +344,10 @@ export function readLibraryNoticeOverviewAction(
   if (row === undefined || !row.noticeCheck.needsPerson) {
     return overview;
   }
-  const review = withdrawalReviewScreen(row.reviewInput);
+  const review = withdrawalReviewScreen({
+    ...row.reviewInput,
+    showActions: false,
+  });
   const body: ViewNode[] = [
     ...review.body,
     actionForm(

@@ -147,6 +147,7 @@ test("navigates from a named warning to the existing review screen and back", ()
   assert.match(detailHtml, /Last checked: 2026-12-29T10:00:00\.000Z/);
   assert.match(detailHtml, /Back to notice overview/);
   assert.match(detailHtml, /value="back-to-overview"/);
+  assert.doesNotMatch(detailHtml, /value="(?:review-notice|cancel-notice)"/);
 
   const back = readLibraryNoticeOverviewAction(
     { action: ["back-to-overview"] },
