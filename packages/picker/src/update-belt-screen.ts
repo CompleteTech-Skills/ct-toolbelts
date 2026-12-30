@@ -1,0 +1,229 @@
+/** Picker form for the core BeltUpdateOffer model. */
+
+import type { Belt } from "../../core/src/belt-reader.ts";
+import {
+  answerBeltUpdate,
+  type BeltUpdateLibrary,
+  type BeltUpdateOffer,
+  type BeltUpdateResult,
+} from "../../core/src/belt-update-offer.ts";
+import {
+  actionForm,
+  el,
+  type ActionValues,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
+
+export const UPDATE_BELT_ACTION = "update-belt-answer";
+
+export type UpdateBeltViewState = {
+  name?: string;
+  message?: string;
+  requiresFreshOffer?: boolean;
+};
+
+export type UpdateBeltSubmitOptions = {
+  requiresFreshOffer?: boolean;
+};
+
+export type UpdateBeltSubmission = {
+  result: BeltUpdateResult;
+  view: PickerView;
+  requiresFreshOffer: boolean;
+};
+
+const CHANGED_MESSAGE =
+  "The original belt changed during review. Request a fresh update offer before retrying.";
+
+function one(values: ActionValues, key: string): string | null {
+  if (!Object.hasOwn(values, key)) return null;
+  const entries = values[key];
+  return entries?.length === 1 ? (entries[0] ?? null) : null;
+}
+
+function problemText(problem: unknown): string {
+  if (typeof problem === "string") return problem;
+  if (problem && typeof problem === "object") {
+    const record = problem as Record<string, unknown>;
+    const message = typeof record.message === "string" ? record.message : "";
+    const fix = typeof record.fix === "string" ? record.fix : "";
+    return [message, fix].filter(Boolean).join(" ");
+  }
+  return String(problem);
+}
+
+function messageFor(result: BeltUpdateResult): string {
+  if (result.status === "updated") {
+    return `Belt updated to version ${result.entry.version}.`;
+  }
+  if (result.status === "saved") {
+    return `Belt saved as "${result.entry.name}".`;
+  }
+  if (result.status === "changed") {
+    return CHANGED_MESSAGE;
+  }
+  if (result.status === "name-taken") {
+    return "That belt name is already taken.";
+  }
+  if (result.status === "invalid") {
+    return (
+      result.problems.map(problemText).join(" ") ||
+      "The belt could not be saved."
+    );
+  }
+  return "Nothing was saved.";
+}
+
+/** Translate picker form values into the core answerBeltUpdate contract. */
+export function updateBeltAnswer(
+  offer: BeltUpdateOffer,
+  values: ActionValues,
+): unknown {
+  if (one(values, "action") !== UPDATE_BELT_ACTION) {
+    return { choice: "invalid-action" };
+  }
+
+  const choice = one(values, "choice");
+  if (choice === "update" && offer.choices.includes("update")) {
+    return { choice: "update" };
+  }
+  if (choice === "not-now" && offer.choices.includes("not-now")) {
+    return { choice: "not-now" };
+  }
+  if (choice === "save-as-new" && offer.choices.includes("save-as-new")) {
+    return { choice: "save-as-new", name: one(values, "name") ?? "" };
+  }
+  return { choice: "invalid-action" };
+}
+
+/** Render the update offer with original name, versions, gains, conflicts, and actions. */
+export function updateBeltView(
+  offer: BeltUpdateOffer,
+  state: UpdateBeltViewState = {},
+): PickerView {
+  const name = state.name ?? "";
+  const requiresFreshOffer = state.requiresFreshOffer === true;
+  const children: ViewNode[] = [el("h2", {}, "Update belt?")];
+
+  if (state.message !== undefined && state.message.length > 0) {
+    children.push(el("p", { class: "error", role: "status" }, state.message));
+  }
+
+  children.push(
+    el(
+      "dl",
+      {},
+      el("dt", {}, "Original belt"),
+      el("dd", {}, offer.entry.name),
+      el("dt", {}, "Current version"),
+      el("dd", {}, offer.entry.version),
+      el("dt", {}, "Proposed version"),
+      el("dd", {}, offer.nextVersion),
+    ),
+    el(
+      "section",
+      {},
+      el("h3", {}, "Added items"),
+      el("ul", {}, ...offer.gained.map((item) => el("li", {}, item))),
+    ),
+    el(
+      "section",
+      {},
+      el("h3", {}, "Conflicts"),
+      ...(offer.conflicts.length > 0
+        ? [
+            el("p", {}, "Keeping the original item versions for:"),
+            el("ul", {}, ...offer.conflicts.map((item) => el("li", {}, item))),
+          ]
+        : [el("p", {}, "None.")]),
+    ),
+    el(
+      "button",
+      {
+        type: "submit",
+        name: "choice",
+        value: "update",
+        formnovalidate: true,
+        ...(requiresFreshOffer ? { disabled: true } : {}),
+      },
+      "Update belt",
+    ),
+    el(
+      "label",
+      {},
+      "New belt name",
+      el("input", {
+        type: "text",
+        name: "name",
+        value: name,
+        maxlength: "64",
+        required: true,
+      }),
+    ),
+    el(
+      "button",
+      { type: "submit", name: "choice", value: "save-as-new" },
+      "Save as new",
+    ),
+    el(
+      "button",
+      {
+        type: "submit",
+        name: "choice",
+        value: "not-now",
+        formnovalidate: true,
+      },
+      "Not now",
+    ),
+  );
+
+  return {
+    title: "Update belt",
+    body: [actionForm(UPDATE_BELT_ACTION, {}, ...children)],
+    announcement: state.message ?? null,
+  };
+}
+
+/** Submit a picker action through the existing core belt update handler. */
+export async function submitUpdateBelt(
+  offer: BeltUpdateOffer,
+  belt: Belt,
+  values: ActionValues,
+  library: BeltUpdateLibrary,
+  options: UpdateBeltSubmitOptions = {},
+): Promise<UpdateBeltSubmission> {
+  const answer = updateBeltAnswer(offer, values);
+  const enteredName = one(values, "name") ?? "";
+  const isUpdate =
+    one(values, "action") === UPDATE_BELT_ACTION &&
+    one(values, "choice") === "update";
+
+  if (options.requiresFreshOffer === true && isUpdate) {
+    return {
+      result: { status: "changed" },
+      requiresFreshOffer: true,
+      view: updateBeltView(offer, {
+        name: enteredName,
+        message: CHANGED_MESSAGE,
+        requiresFreshOffer: true,
+      }),
+    };
+  }
+
+  const result = await answerBeltUpdate({ offer, belt, answer, library });
+  const requiresFreshOffer =
+    options.requiresFreshOffer === true || result.status === "changed";
+  const shouldKeepName =
+    one(values, "choice") === "save-as-new" && result.status !== "saved";
+
+  return {
+    result,
+    requiresFreshOffer,
+    view: updateBeltView(offer, {
+      name: shouldKeepName ? enteredName : "",
+      message: messageFor(result),
+      requiresFreshOffer,
+    }),
+  };
+}
