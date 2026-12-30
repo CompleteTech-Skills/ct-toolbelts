@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, unlink } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, unlink } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -47,7 +47,9 @@ function outcomes(index) {
 }
 
 test("clearing and relearning the local index restores current search results", async () => {
-  const folder = await mkdtemp(path.join(os.tmpdir(), "index-clear-relearn-"));
+  const folder = await realpath(
+    await mkdtemp(path.join(os.tmpdir(), "index-clear-relearn-")),
+  );
   const filename = path.join(folder, "local-index.json");
   const file = nodeIndexFile(filename);
   try {
