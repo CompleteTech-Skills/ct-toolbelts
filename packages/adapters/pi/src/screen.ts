@@ -240,13 +240,12 @@ function nextPart(part: ScreenPart, delta: 1 | -1): ScreenPart {
   return order[(index + delta + order.length) % order.length] ?? "query";
 }
 
-function dropLastCodePoint(text: string): string {
-  const points = Array.from(text);
-  if (points.length === 0) {
-    return "";
-  }
-  points.pop();
-  return points.join("");
+const graphemeSegmenter = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
+function graphemes(text: string): string[] {
+  return Array.from(graphemeSegmenter.segment(text), (part) => part.segment);
 }
 
 export function createScreen(
@@ -261,6 +260,7 @@ export function createScreen(
 } {
   let currentView = copyView(view);
   let queryText = currentView.query;
+  let queryCursor = graphemes(queryText).length;
   let part: ScreenPart = "query";
   let focusedRowId: string | null = currentView.rows[0]?.id ?? null;
   let actionIndex = 0;
@@ -323,7 +323,13 @@ export function createScreen(
     }
 
     const queryMarker = part === "query" ? ">" : " ";
-    logicalLines.push(`${queryMarker} Query: ${sanitizeQueryInput(queryText)}`);
+    const queryParts = graphemes(sanitizeQueryInput(queryText));
+    const cursor = part === "query" ? "│" : "";
+    const queryWithCursor =
+      queryParts.slice(0, queryCursor).join("") +
+      cursor +
+      queryParts.slice(queryCursor).join("");
+    logicalLines.push(`${queryMarker} Query: ${queryWithCursor}`);
 
     if (currentView.rows.length === 0) {
       logicalLines.push("  (no items)");
@@ -404,6 +410,36 @@ export function createScreen(
       return;
     }
 
+    if (part === "query") {
+      if (data === "\x1b[D" || data === "\x1bOD") {
+        cancelConfirm();
+        queryCursor = Math.max(0, queryCursor - 1);
+        return;
+      }
+      if (data === "\x1b[C" || data === "\x1bOC") {
+        cancelConfirm();
+        queryCursor = Math.min(graphemes(queryText).length, queryCursor + 1);
+        return;
+      }
+      if (data === "\x1b[H" || data === "\x1b[1~" || data === "\x1bOH") {
+        cancelConfirm();
+        queryCursor = 0;
+        return;
+      }
+      if (data === "\x1b[F" || data === "\x1b[4~" || data === "\x1bOF") {
+        cancelConfirm();
+        queryCursor = graphemes(queryText).length;
+        return;
+      }
+      if (data === "\x1b[3~") {
+        cancelConfirm();
+        const parts = graphemes(queryText);
+        parts.splice(queryCursor, 1);
+        queryText = parts.join("");
+        return;
+      }
+    }
+
     if (data === "\x1b") {
       if (pendingConfirmActionId !== null) {
         cancelConfirm();
@@ -455,7 +491,10 @@ export function createScreen(
         return;
       }
       if (part === "query") {
-        queryText += " ";
+        const parts = graphemes(queryText);
+        parts.splice(queryCursor, 0, " ");
+        queryText = parts.join("");
+        queryCursor += 1;
       }
       return;
     }
@@ -463,7 +502,12 @@ export function createScreen(
     if (data === "\x7f" || data === "\b") {
       cancelConfirm();
       if (part === "query") {
-        queryText = dropLastCodePoint(queryText);
+        const parts = graphemes(queryText);
+        if (queryCursor > 0) {
+          parts.splice(queryCursor - 1, 1);
+          queryCursor -= 1;
+          queryText = parts.join("");
+        }
       }
       return;
     }
@@ -477,7 +521,11 @@ export function createScreen(
       if (data.startsWith("\x1b") || /[\x9b]/.test(data)) {
         return;
       }
-      queryText += sanitizeQueryInput(data);
+      const insertion = graphemes(sanitizeQueryInput(data));
+      const parts = graphemes(queryText);
+      parts.splice(queryCursor, 0, ...insertion);
+      queryText = parts.join("");
+      queryCursor += insertion.length;
     }
   }
 
@@ -486,6 +534,7 @@ export function createScreen(
     currentView = copyView(nextView);
     if (currentView.query !== previousHostQuery) {
       queryText = currentView.query;
+      queryCursor = graphemes(queryText).length;
     }
     pendingConfirmActionId = null;
 
