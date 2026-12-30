@@ -2,12 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The pull request conflicts with main.",
-      "done": "Confirmed with git merge-tree --write-tree main work: main deletes report.json while work modifies it, producing a modify/delete conflict. The repair rules forbid merging and require this conflict to stay open."
+      "point": "A write started during a newer pending prompt read can overwrite the active prompt answer when it finishes.",
+      "done": "Added active prompt identity checks and a regression test for this timing; it fails on the original code and passes with the fix. The PLY UV text in this point is unrelated: this repository and PR diff contain no references/model3d/ply.md or serialize_ply code."
     }
   ],
-  "tests": "Node 24.24.0: git merge-tree --write-tree main work reported a modify/delete conflict in report.json and exited 1. No source or test files were changed, so no targeted tests apply. ./check is expected to stop at its required conflict-free merge-tree gate.",
-  "left": [
-    "The report.json modify/delete conflict with main needs a maintainer decision; the repair rules prohibit merging main here."
-  ]
+  "tests": "Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/context-prompt-late-writes.test.mjs passed (4 tests). The new regression test failed against the original source as expected. The full test suite and GitHub CI matrix were not run; repository rules limit local tests to touched test files.",
+  "left": []
 }
