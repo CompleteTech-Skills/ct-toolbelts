@@ -30,8 +30,38 @@ type CheckOptions = {
   holds: readonly PastHold[];
   maxHoldsPerDay: number;
   now: Date;
+  holdCapacity: HoldCapacity;
   holdEvidence?: HoldEvidence;
 };
+
+/**
+ * Share this instance across report executions for one quota. `holds` passed
+ * to those executions must remain the baseline snapshot; this store tracks
+ * successful and in-flight reservations made after that snapshot.
+ */
+export class HoldCapacity {
+  private readonly reservations = new Map<number, number>();
+  private nextReservation = 0;
+
+  reserve(
+    holds: readonly PastHold[],
+    now: number,
+    maximum: number,
+  ): (() => void) | null {
+    const windowStart = now - 24 * 60 * 60 * 1000;
+    const activeReservations = [...this.reservations.values()].filter(
+      (reservedAt) => reservedAt >= windowStart && reservedAt <= now,
+    ).length;
+    const used = holdsInWindow(holds, now) + activeReservations;
+    if (used >= maximum) return null;
+
+    const reservation = this.nextReservation++;
+    this.reservations.set(reservation, now);
+    return () => {
+      this.reservations.delete(reservation);
+    };
+  }
+}
 
 type RefusalReason =
   "not-allowed" | "invalid" | "daily-hold-limit" | "no-evidence";
@@ -192,7 +222,8 @@ export function checkReportAction(
     !Number.isSafeInteger(o.maxHoldsPerDay) ||
     o.maxHoldsPerDay < 0 ||
     !(o.now instanceof Date) ||
-    Number.isNaN(o.now.getTime())
+    Number.isNaN(o.now.getTime()) ||
+    !(o.holdCapacity instanceof HoldCapacity)
   ) {
     return refused("invalid");
   }
@@ -227,7 +258,18 @@ export async function runReportAction(
       await tools.scanVersion(check.action.belt, check.action.version);
       break;
     case "hold-belt":
-      await tools.holdBelt(check.action.belt, check.action.version);
+      const release = o.holdCapacity.reserve(
+        o.holds,
+        o.now.getTime(),
+        o.maxHoldsPerDay,
+      );
+      if (release === null) return refused("daily-hold-limit");
+      try {
+        await tools.holdBelt(check.action.belt, check.action.version);
+      } catch (error) {
+        release();
+        throw error;
+      }
       break;
     case "draft-reply":
       await tools.draftReply(check.action.reportId, check.action.text);
