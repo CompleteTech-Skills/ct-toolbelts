@@ -70,6 +70,14 @@ test("reports a reported to saved estimate transition and clears when reporting 
   assert.equal(edit.saved.tokens, 64_000);
   assert.equal(reporter.update(fallback).message, transition.message);
 
+  const changed = await save(flow, key, 128_000);
+  const refreshed = reporter.update(changed);
+  assert.equal(changed.chosen.tokens, 128_000);
+  assert.equal(
+    refreshed.message,
+    "The model stopped reporting context size. Using your saved estimate of 128000 tokens.",
+  );
+
   const restored = await flow.open({
     key,
     report: { totalWindow: 128_000, freeSpace: null },
@@ -112,7 +120,31 @@ test("a skipped answer reports unknown capacity, not a known size", async () => 
   );
   assert.equal(lost.chosen, null);
   assert.equal(lost.freeSpaceLabel, "Free space not known");
+
+  await transitionEditSaveAndRefresh(flow, reporter, lost, keyState, 90_000);
 });
+
+async function transitionEditSaveAndRefresh(
+  flow,
+  reporter,
+  lost,
+  contextKey,
+  tokens,
+) {
+  const edit = await reporter.update(lost).edit();
+  assert.ok(edit.view);
+  const changed = await save(flow, contextKey, tokens);
+  const refreshed = reporter.update(changed);
+  assert.equal(changed.chosen.tokens, tokens);
+  assert.equal(
+    changed.freeSpaceLabel,
+    `Free space: ${tokens} tokens (estimate)`,
+  );
+  assert.equal(
+    refreshed.message,
+    `The model stopped reporting context size. Using your saved estimate of ${tokens} tokens.`,
+  );
+}
 
 test("keeps a total report when free-space is missing and isolates agents with the same model name", async () => {
   const flow = createContextPromptFlow(openContextSizes(memoryFile()));

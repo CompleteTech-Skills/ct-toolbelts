@@ -47,7 +47,7 @@ export function createContextAnswerLostReport(
         !switched &&
         previous !== undefined &&
         sameKey(previous, state) &&
-        hasReport(previous)
+        (hasReport(previous) || message !== null)
       ) {
         message = transitionMessage(state);
       }
