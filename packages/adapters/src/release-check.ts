@@ -105,6 +105,7 @@ function tokenizeJs(source: string): Token[] {
 
   const regexMayStart = (): boolean => {
     const prev = tokens[tokens.length - 1];
+    const beforePrev = tokens[tokens.length - 2];
     if (!prev) return true;
     if (prev.kind === "punct" && prev.value === ")") {
       let depth = 0;
@@ -125,7 +126,15 @@ function tokenizeJs(source: string): Token[] {
         }
       }
     }
-    if (prev.kind === "punct") return "({[,=:+-*%!&|?;}>".includes(prev.value);
+    if (prev.kind === "punct") {
+      if (
+        (prev.value === "+" || prev.value === "-") &&
+        beforePrev?.kind === "punct" &&
+        beforePrev.value === prev.value
+      )
+        return false;
+      return "({[,=:+-*%!&|?;}>".includes(prev.value);
+    }
     return (
       prev.kind === "ident" &&
       [
@@ -151,13 +160,18 @@ function tokenizeJs(source: string): Token[] {
     let cursor = start;
     let depth = 1;
     let previous = "";
+    let beforePrevious = "";
+    const setPrevious = (value: string) => {
+      beforePrevious = previous;
+      previous = value;
+    };
     while (cursor < len && depth > 0) {
       const current = source[cursor];
       const next = cursor + 1 < len ? source[cursor + 1] : "";
       if (current === "'" || current === '"') {
         const end = skipQuotedString(cursor, current);
         cursor = end;
-        previous = "value";
+        setPrevious("value");
       } else if (current === "`") {
         cursor += 1;
         while (cursor < len && source[cursor] !== "`") {
@@ -167,15 +181,20 @@ function tokenizeJs(source: string): Token[] {
           } else cursor += 1;
         }
         cursor += 1;
-        previous = "value";
+        setPrevious("value");
       } else if (
         current === "/" &&
         next !== "/" &&
         next !== "*" &&
-        (previous === "" || "([{,=:+-*%!&|?;>".includes(previous))
+        (previous === "" ||
+          ("([{,=:+-*%!&|?;>".includes(previous) &&
+            !(
+              (previous === "+" || previous === "-") &&
+              beforePrevious === previous
+            )))
       ) {
         cursor = skipRegex(cursor);
-        previous = "value";
+        setPrevious("value");
       } else if (current === "/" && next === "/") {
         cursor += 2;
         while (
@@ -195,13 +214,13 @@ function tokenizeJs(source: string): Token[] {
       } else if (current === "{") {
         depth += 1;
         cursor += 1;
-        previous = "{";
+        setPrevious("{");
       } else if (current === "}") {
         depth -= 1;
         cursor += 1;
-        previous = "}";
+        setPrevious("}");
       } else {
-        if (!/\s/.test(current)) previous = current;
+        if (!/\s/.test(current)) setPrevious(current);
         cursor += 1;
       }
     }

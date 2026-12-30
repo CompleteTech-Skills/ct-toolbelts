@@ -284,6 +284,38 @@ test("regex after control headers cannot hide following imports", () => {
   }
 });
 
+test("postfix increments and decrements before division keep imports visible", () => {
+  const cases = [
+    [
+      'let n = 4; const half = n++ / 2; import("missing-after-increment");',
+      "missing-after-increment",
+    ],
+    [
+      'let n = 4; const half = n-- / 2; import("missing-after-decrement");',
+      "missing-after-decrement",
+    ],
+    [
+      'let n = 4; const text = `${n++ / 2, import("missing-in-template-increment")}`;',
+      "missing-in-template-increment",
+    ],
+    [
+      'let n = 4; const text = `${n-- / 2, import("missing-in-template-decrement")}`;',
+      "missing-in-template-decrement",
+    ],
+  ];
+
+  for (const [source, missingPackage] of cases) {
+    assert.ok(runtimeImports(source).includes(missingPackage));
+    const problems = checkRelease(
+      cleanInput({
+        manifest: { ...cleanInput().manifest, dependencies: {} },
+        files: [{ path: "dist/postfix.js", bytes: bytes(source) }],
+      }),
+    );
+    assert.ok(problems.some((problem) => problem.includes(missingPackage)));
+  }
+});
+
 test("TypeScript and secret files are refused", () => {
   const secretContent = "DO_NOT_LEAK_ENV_VALUE";
   const input = cleanInput({
