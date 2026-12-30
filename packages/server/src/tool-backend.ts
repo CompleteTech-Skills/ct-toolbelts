@@ -233,7 +233,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
         record(tool.annotations) && tool.annotations.readOnlyHint === true;
       const answer = await deps.ask({
         kind: "tool",
-        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? This tool was not scanned. The agent can run it without asking again until its definition changes. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${readOnly ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
+        message: `${saved ? "This tool changed since you approved it. " : ""}Let the agent use the tool ${String(tool.name)} from your server ${server}? This tool was not scanned. The agent can run it without asking again until its definition changes. A matching definition fingerprint cannot show whether the server changed what the tool does. The server describes it as: "${plainLine(String(tool.description ?? "no description"), 300)}"${readOnly ? " The server says it only reads, which Tool Belts cannot check." : ""}`,
       });
       if (answer !== "this-version") {
         outcome.set(
@@ -392,7 +392,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
             kind: "tool",
             server,
             name: tool,
-            shown: `${plainLine(item.shown, 1200)}${notScanned.has(name) ? " (Not scanned.)" : ""}`,
+            shown: `${item.shown}${notScanned.has(name) ? " (Not scanned.)" : ""}`,
           },
         ],
       };

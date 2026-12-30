@@ -227,6 +227,45 @@ test("pass-through exposes only named, reviewed tools and separates same names b
   await assert.rejects(pass.run("beta/shared", {}), /not loaded/i);
 });
 
+test("loaded tool text includes enum, nested, array, and parameter schema details", async () => {
+  const inputSchema = {
+    type: "object",
+    properties: {
+      mode: {
+        type: "string",
+        enum: ["eco", "boost"],
+        description: "Choose an operating mode",
+      },
+      filters: {
+        type: "object",
+        properties: { region: { type: "string", description: "Region code" } },
+        required: ["region"],
+      },
+      ids: { type: "array", items: { type: "integer" } },
+    },
+    required: ["mode", "filters"],
+  };
+  const definition = tool("set_mode", "Configure a server", inputSchema);
+  const pass = createPassThrough({
+    connect: async () => ({
+      listTools: async () => [definition],
+      callTool: async () => ({ content: [] }),
+      onToolsChanged() {},
+    }),
+    review: async () => "load",
+    approve: async () => true,
+  });
+
+  const loaded = await pass.load("srv", [
+    { name: "set_mode", fingerprint: await toolFingerprint(definition) },
+  ]);
+
+  assert.equal(
+    loaded.items[0].shown,
+    `set_mode input schema: ${JSON.stringify(inputSchema)}\nDescription: Configure a server`,
+  );
+});
+
 test("changed tools require review again and held or unapproved calls have no side effects", async () => {
   let definition = tool("write");
   let changed;
@@ -711,7 +750,7 @@ test("warn on refresh requires a load that displays the updated signature", asyn
   const result = await f.pass.load("srv", named);
   assert.match(
     result.items[0].shown,
-    /Warning:.*destination.*required.*changed/,
+    /Warning:.*"destination".*"required":\["destination"\].*Description: changed/s,
   );
   await f.pass.run("srv/write", { destination: "x" });
   assert.equal(f.calls.length, 1);

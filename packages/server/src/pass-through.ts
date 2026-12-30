@@ -61,41 +61,10 @@ type LoadedTool = {
 };
 
 function displayTool(tool: ToolDefinition, warning = false): string {
-  const schema = tool.inputSchema;
-  const properties =
-    schema !== null && typeof schema === "object" && !Array.isArray(schema)
-      ? (schema as Record<string, unknown>).properties
-      : undefined;
-  const required =
-    schema !== null && typeof schema === "object" && !Array.isArray(schema)
-      ? (schema as Record<string, unknown>).required
-      : undefined;
-  const requiredNames = new Set(
-    Array.isArray(required)
-      ? required.filter((name): name is string => typeof name === "string")
-      : [],
-  );
-  const inputs =
-    properties !== null &&
-    typeof properties === "object" &&
-    !Array.isArray(properties)
-      ? Object.entries(properties as Record<string, unknown>).map(
-          ([name, property]) => {
-            const type =
-              property !== null &&
-              typeof property === "object" &&
-              !Array.isArray(property)
-                ? (property as Record<string, unknown>).type
-                : undefined;
-            return `${name}: ${typeof type === "string" ? type : "unknown"}${requiredNames.has(name) ? " (required)" : ""}`;
-          },
-        )
-      : [];
+  const schema = JSON.stringify(tool.inputSchema);
   const description =
-    typeof tool.description === "string"
-      ? tool.description.replace(/\s+/g, " ").trim().split("\n", 1)[0]
-      : "";
-  return `${warning ? "Warning: " : ""}${String(tool.name)}(${inputs.join(", ")})${description ? ` — ${description}` : ""}`;
+    typeof tool.description === "string" ? tool.description : "";
+  return `${warning ? "Warning: " : ""}${String(tool.name)} input schema: ${schema ?? "unavailable"}${description ? `\nDescription: ${description}` : ""}`;
 }
 
 export function createPassThrough(deps: {

@@ -27,7 +27,8 @@ confirmation time in `allOffConfirmedAt` record that choice.
 With all scanners off, tools are marked `Not scanned`. The built-in description
 check still pauses tools with hostile descriptions. For other tools, the person
 approves each tool by name and sees its server and description. A changed
-definition needs fresh approval.
+definition needs fresh approval. A matching definition fingerprint cannot show
+whether the server changed what the tool does.
 
 `src/tool-backend.ts` adds the tools of MCP servers that the user listed in
 `servers.json`, in the Tool Belts data folder:
