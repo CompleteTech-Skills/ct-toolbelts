@@ -1,0 +1,212 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  checkTrustState,
+  emptyTrustState,
+  listTrust,
+  removeTrust,
+} from "../packages/core/src/trust-settings.ts";
+import { decideApproval } from "../packages/core/src/approval-decisions.ts";
+
+const approval = (overrides = {}) => ({
+  valid: true,
+  scope: "skill",
+  scopeId: "skill:alpha",
+  setting: "one-time",
+  operations: ["load"],
+  itemId: "skill:alpha",
+  approvedVersion: "v1",
+  ...overrides,
+});
+const saved = (
+  grant,
+  label = grant.scopeId,
+  savedAt = "2026-12-30T00:00:00Z",
+) => ({
+  grant,
+  label,
+  savedAt,
+});
+
+test("lists every group, keeps invalid grants visible, and sorts rows", () => {
+  const state = {
+    grants: [
+      saved(approval({ valid: false })),
+      saved(
+        approval({
+          scope: "provider",
+          scopeId: "provider:zed",
+          setting: "never-ask",
+        }),
+        "Zed",
+      ),
+      saved(
+        approval({
+          scope: "source",
+          scopeId: "source:one",
+          setting: "one-time-plus-updates",
+        }),
+        "Source",
+      ),
+      saved(
+        approval({
+          scope: "organization",
+          scopeId: "solo-org",
+          setting: "never-ask",
+        }),
+        "Solo",
+      ),
+    ],
+    organizations: [{ login: "marked-org", membership: "unchecked" }],
+  };
+  const rows = listTrust(state);
+  assert.deepEqual(
+    rows.map(({ group }) => group),
+    ["approval", "provider", "source", "organization", "organization"],
+  );
+  assert.equal(rows[0].version, "v1");
+  assert.equal(rows[0].setting, "one-time");
+  assert.equal(
+    rows.find((row) => row.scopeId === "marked-org").membership,
+    "unchecked",
+  );
+  assert.equal(rows.find((row) => row.scopeId === "solo-org").membership, null);
+  assert.equal(
+    rows.find((row) => row.scopeId === "skill:alpha").label,
+    "skill:alpha",
+  );
+});
+
+test("removes each approval, provider, and source grant, including exact duplicates", () => {
+  for (const grant of [
+    approval(),
+    approval({
+      scope: "provider",
+      scopeId: "provider:zed",
+      setting: "never-ask",
+    }),
+    approval({
+      scope: "source",
+      scopeId: "source:one",
+      setting: "one-time-plus-updates",
+    }),
+  ]) {
+    const state = {
+      grants: [saved(grant), saved({ ...grant })],
+      organizations: [],
+    };
+    const row = listTrust(state)[0];
+    const result = removeTrust(state, row.key, "user");
+    assert.equal(result.status, "removed");
+    assert.deepEqual(result.state.grants, []);
+    assert.notEqual(result.state, state);
+    assert.ok(Object.isFrozen(result.state));
+    assert.ok(Object.isFrozen(result.state.grants));
+  }
+});
+
+test("removing marked organization removes case-insensitive organization grants too", () => {
+  const orgGrant = approval({
+    scope: "organization",
+    scopeId: "Acme",
+    setting: "never-ask",
+  });
+  const unrelated = approval({
+    scope: "organization",
+    scopeId: "other",
+    setting: "never-ask",
+  });
+  const state = {
+    grants: [
+      saved(orgGrant),
+      saved({ ...orgGrant, scopeId: "ACME" }),
+      saved(unrelated),
+    ],
+    organizations: [{ login: "acme", membership: "confirmed" }],
+  };
+  const row = listTrust(state).find(
+    (item) => item.group === "organization" && item.scopeId === "acme",
+  );
+  assert.equal(row.setting, "never-ask");
+  assert.equal(removeTrust(state, row.key, "user").state.grants.length, 1);
+  const result = removeTrust(state, row.key, "user");
+  assert.deepEqual(result.state.organizations, []);
+  assert.deepEqual(
+    result.state.grants.map(({ grant }) => grant.scopeId),
+    ["other"],
+  );
+});
+
+test("removes an unmarked organization grant as an ordinary grant", () => {
+  const grant = approval({
+    scope: "organization",
+    scopeId: "solo",
+    setting: "one-time",
+  });
+  const state = { grants: [saved(grant)], organizations: [] };
+  const row = listTrust(state)[0];
+  assert.equal(row.group, "organization");
+  assert.equal(removeTrust(state, row.key, "user").state.grants.length, 0);
+});
+
+test("agent removal is refused without changing state; missing keys are not found", () => {
+  const state = { grants: [saved(approval())], organizations: [] };
+  const key = listTrust(state)[0].key;
+  const refused = removeTrust(state, key, "agent");
+  assert.equal(refused.status, "refused");
+  assert.equal(refused.state, state);
+  assert.equal(removeTrust(state, "missing", "user").status, "not-found");
+});
+
+test("removed evidence makes the next approval decision ask", () => {
+  const grant = approval();
+  const state = { grants: [saved(grant)], organizations: [] };
+  const next = removeTrust(state, listTrust(state)[0].key, "user").state;
+  assert.equal(next.grants.length, 0);
+  assert.equal(
+    decideApproval({
+      operation: "load",
+      scope: "skill",
+      scopeId: "skill:alpha",
+      setting: "one-time",
+      itemId: "skill:alpha",
+      currentVersion: "v1",
+      isNewItem: false,
+      scan: "passed",
+      evidence: next.grants[0]?.grant,
+    }).outcome,
+    "approval-required",
+  );
+});
+
+test("checkTrustState rejects malformed fields and freezes a valid copy", () => {
+  const valid = {
+    grants: [saved(approval())],
+    organizations: [{ login: "acme", membership: "confirmed" }],
+  };
+  const checked = checkTrustState(valid);
+  assert.deepEqual(checked, valid);
+  assert.ok(
+    Object.isFrozen(checked) &&
+      Object.isFrozen(checked.grants[0].grant.operations),
+  );
+  const bad = [
+    null,
+    {},
+    { ...valid, grants: [saved(approval({ valid: "yes" }))] },
+    { ...valid, grants: [saved(approval({ scope: "other" }))] },
+    { ...valid, grants: [saved(approval({ operations: ["bogus"] }))] },
+    {
+      ...valid,
+      grants: [
+        saved(approval({ observedVersions: [{ itemId: "x", version: 3 }] })),
+      ],
+    },
+    { ...valid, grants: [{ ...saved(approval()), savedAt: 4 }] },
+    { ...valid, organizations: [{ login: "Acme", membership: "maybe" }] },
+  ];
+  for (const value of bad)
+    assert.throws(() => checkTrustState(value), TypeError);
+  assert.deepEqual(emptyTrustState, { grants: [], organizations: [] });
+  assert.ok(Object.isFrozen(emptyTrustState));
+});
