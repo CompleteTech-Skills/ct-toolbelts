@@ -87,6 +87,30 @@ export async function openSession(
 
 type LockOwner = { pid: number; startedAt: string; heartbeatAt: number };
 
+export async function writeLockOwner(
+  lock: string,
+  owner: LockOwner,
+  renameFile: typeof rename = rename,
+): Promise<void> {
+  const temporary = join(lock, `owner.${randomUUID()}.tmp`);
+  await writeFile(temporary, JSON.stringify(owner), { flag: "wx" });
+  try {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        await renameFile(temporary, join(lock, "owner.json"));
+        return;
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code;
+        if ((code !== "EPERM" && code !== "EACCES") || attempt >= 4)
+          throw error;
+        await new Promise((resolve) => setTimeout(resolve, 10));
+      }
+    }
+  } finally {
+    await rm(temporary, { force: true });
+  }
+}
+
 async function readLockOwner(lock: string): Promise<LockOwner | undefined> {
   try {
     const value: unknown = JSON.parse(
@@ -140,15 +164,11 @@ export async function withSession<T>(
   for (;;) {
     try {
       await mkdir(lock);
-      const temporary = join(lock, `owner.${randomUUID()}.tmp`);
       try {
-        await writeFile(temporary, JSON.stringify(owner), { flag: "wx" });
-        await rename(temporary, join(lock, "owner.json"));
+        await writeLockOwner(lock, owner);
       } catch (error) {
         await rm(lock, { recursive: true, force: true });
         throw error;
-      } finally {
-        await rm(temporary, { force: true });
       }
       break;
     } catch (error) {
@@ -177,19 +197,7 @@ export async function withSession<T>(
   let heartbeat = Promise.resolve();
   const heartbeatTimer = setInterval(() => {
     heartbeat = heartbeat
-      .then(async () => {
-        const temporary = join(lock, `owner.${randomUUID()}.tmp`);
-        await writeFile(
-          temporary,
-          JSON.stringify({ ...owner, heartbeatAt: Date.now() }),
-          { flag: "wx" },
-        );
-        try {
-          await rename(temporary, join(lock, "owner.json"));
-        } finally {
-          await rm(temporary, { force: true });
-        }
-      })
+      .then(() => writeLockOwner(lock, { ...owner, heartbeatAt: Date.now() }))
       .catch(() => undefined);
   }, 5000);
   try {
