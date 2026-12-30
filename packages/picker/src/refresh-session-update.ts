@@ -184,6 +184,13 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         ) {
           return { status: submitted.result.status, view: submitted.view };
         }
+        if (
+          submitted.result.status === "name-taken" ||
+          submitted.result.status === "invalid"
+        ) {
+          view = submitted.view;
+          continue;
+        }
         if (submitted.result.status === "changed")
           return { status: "changed", view: submitted.view };
         return { status: "not-saved", view: submitted.view };

@@ -62,6 +62,10 @@ function fixture() {
       writes++;
       const parsed = readBelt(text, "portable");
       if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
+      const existing = [...entries.values()].find(
+        (entry) => entry.name === parsed.belt.name,
+      );
+      if (existing) return { status: "exists", entry: { ...existing } };
       const entry = {
         id: `saved-${++seq}`,
         origin,
@@ -288,6 +292,58 @@ test("cancellation and not-now never write; unchanged update uses conditional re
   assert.equal(
     (await saveNew.library.get(saveNew.original.id)).text,
     saveNew.original.text,
+  );
+});
+
+test("a taken save-as-new name stays in the dialog until a free name is saved", async () => {
+  const f = fixture();
+  const reserved = {
+    ...f.original,
+    id: "library-reserved-copy",
+    name: "sample-copy",
+    text: JSON.stringify({ ...base, name: "sample-copy" }, null, 2),
+  };
+  f.entries.set(reserved.id, reserved);
+
+  let prompts = 0;
+  const result = await dialogFor(f, async (_view) => {
+    prompts++;
+    if (prompts === 1) {
+      return promptChoice("save-as-new", "sample-copy");
+    }
+    assert.match(renderPage(_view), /already taken/i);
+    return promptChoice("save-as-new", "sample-copy-new");
+  }).present();
+
+  assert.equal(result.status, "saved");
+  assert.equal(prompts, 2);
+  assert.equal(f.writes, 2);
+  assert.equal(f.replaceCalls, 0);
+  assert.equal(
+    [...f.entries.values()].some((entry) => entry.name === "sample-copy-new"),
+    true,
+  );
+});
+
+test("an invalid save-as-new name stays in the dialog until corrected", async () => {
+  const f = fixture();
+  let prompts = 0;
+  const result = await dialogFor(f, async (_view) => {
+    prompts++;
+    if (prompts === 1) {
+      return promptChoice("save-as-new", "not a valid name");
+    }
+    assert.match(renderPage(_view), /invalid/i);
+    return promptChoice("save-as-new", "sample-copy");
+  }).present();
+
+  assert.equal(result.status, "saved");
+  assert.equal(prompts, 2);
+  assert.equal(f.writes, 1);
+  assert.equal(f.replaceCalls, 0);
+  assert.equal(
+    [...f.entries.values()].some((entry) => entry.name === "sample-copy"),
+    true,
   );
 });
 
