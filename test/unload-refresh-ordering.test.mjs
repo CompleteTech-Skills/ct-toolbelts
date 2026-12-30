@@ -143,6 +143,75 @@ test("a refresh waits for an in-flight unload before reading", async () => {
   assert.equal(published[0], refreshedView);
 });
 
+test("a discarded refresh cannot consume an unload confirmation", async () => {
+  const firstRefreshRead = deferred();
+  const unloadRead = deferred();
+  const newerRefreshRead = deferred();
+  let reads = 0;
+  let loaded = true;
+  const coordinator = createUnloadRefreshCoordinator(
+    {
+      read() {
+        const index = reads++;
+        if (index === 0) return firstRefreshRead.promise;
+        if (index === 2) return unloadRead.promise;
+        if (index === 3) return newerRefreshRead.promise;
+        return Promise.resolve(
+          snapshot(loaded ? [row("target", "Target", 500)] : [], [], "30"),
+        );
+      },
+      async unload() {
+        loaded = false;
+        return { ok: true };
+      },
+    },
+    initial,
+  );
+
+  const olderRefresh = coordinator.handle(refresh);
+  const unload = coordinator.handle({ item: ["target"] });
+  await new Promise((resolve) => setImmediate(resolve));
+  const newerRefresh = coordinator.handle(refresh);
+
+  unloadRead.resolve(snapshot([], [], "18"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 4);
+
+  firstRefreshRead.resolve(snapshot([row("stale", "Stale", 100)], [], "8"));
+  newerRefreshRead.resolve(snapshot([], [], "18"));
+  const [unloadView, olderView, newerView] = await Promise.all([
+    unload,
+    olderRefresh,
+    newerRefresh,
+  ]);
+  assert.equal(unloadView, newerView);
+  assert.equal(olderView, newerView);
+  assert.match(newerView.announcement, /Target unloaded\./);
+  assert.match(newerView.announcement, /Loaded items and score refreshed/);
+});
+
+test("a refresh after a published unload announces only the refresh", async () => {
+  let loaded = true;
+  const coordinator = createUnloadRefreshCoordinator(
+    {
+      async read() {
+        return snapshot(loaded ? [row("target", "Target", 500)] : [], [], "40");
+      },
+      async unload() {
+        loaded = false;
+        return { ok: true };
+      },
+    },
+    initial,
+  );
+
+  const unloaded = await coordinator.handle({ item: ["target"] });
+  assert.match(unloaded.announcement, /Target unloaded\./);
+  const refreshed = await coordinator.handle(refresh);
+  assert.match(refreshed.announcement, /^Loaded items and score refreshed/);
+  assert.doesNotMatch(refreshed.announcement, /Target unloaded\./);
+});
+
 test("overlapping unloads run in order so neither committed result is lost", async () => {
   const firstUnloadResult = deferred();
   const unloadCalls = [];

@@ -47,17 +47,6 @@ export function createUnloadRefreshCoordinator(
             await pending;
           }
           nextView = await handleUnload(values, deps);
-          if (mutationAnnouncement !== null) {
-            const announcement = nextView.announcement;
-            nextView = {
-              ...nextView,
-              announcement:
-                announcement === null
-                  ? mutationAnnouncement
-                  : `${mutationAnnouncement} ${announcement}`,
-            };
-            mutationAnnouncement = null;
-          }
         } else {
           const operation =
             pendingMutations === 0
@@ -75,6 +64,21 @@ export function createUnloadRefreshCoordinator(
           mutationAnnouncement = nextView.announcement;
         }
         if (request === generation) {
+          if (isRefresh && mutationAnnouncement !== null) {
+            const announcement = nextView.announcement;
+            nextView = {
+              ...nextView,
+              announcement:
+                announcement === null
+                  ? mutationAnnouncement
+                  : `${mutationAnnouncement} ${announcement}`,
+            };
+            mutationAnnouncement = null;
+          } else if (!isRefresh) {
+            // The unload view already carries this announcement. Keep it only
+            // when a newer request superseded that view and needs the message.
+            mutationAnnouncement = null;
+          }
           currentView = nextView;
           publish?.(nextView);
         }

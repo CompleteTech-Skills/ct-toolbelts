@@ -75,16 +75,16 @@ function messageFor(result: BeltUpdateResult): string {
   return "Nothing was saved.";
 }
 
-type ConflictMatch =
+type DisambiguatedConflictMatch =
   | { kind: "skill"; repo: string; path: string; commit: string }
   | { kind: "tool"; server: string; fingerprint: string }
   | { kind: "tool-server"; server: string };
 
-function findConflictMatches(
+function findDisambiguatedConflictMatches(
   label: string,
   items: readonly BeltItem[],
-): ConflictMatch[] {
-  const matches: ConflictMatch[] = [];
+): DisambiguatedConflictMatch[] {
+  const matches: DisambiguatedConflictMatch[] = [];
   for (const item of items) {
     if (item.kind === "skill") {
       if (
@@ -117,8 +117,11 @@ function findConflictMatches(
   return matches;
 }
 
-function conflictNodes(label: string, items: readonly BeltItem[]): ViewNode[] {
-  const matches = findConflictMatches(label, items);
+function disambiguatedConflictNodes(
+  label: string,
+  items: readonly BeltItem[],
+): ViewNode[] {
+  const matches = findDisambiguatedConflictMatches(label, items);
   if (matches.length === 0) {
     return [
       label,
@@ -224,7 +227,7 @@ export function updateBeltView(
               "ul",
               {},
               ...offer.conflicts.map((item) =>
-                el("li", {}, ...conflictNodes(item, offer.items)),
+                el("li", {}, ...disambiguatedConflictNodes(item, offer.items)),
               ),
             ),
           ]
