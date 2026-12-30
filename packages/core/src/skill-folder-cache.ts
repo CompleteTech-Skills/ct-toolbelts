@@ -579,10 +579,23 @@ async function lookup(
   const path = join(root, latest === 0n ? key : `${key}.${latest}`);
   const info = await lstat(path);
   if (latest === 0n && info.isDirectory()) {
-    // A matching legacy manifest identifies the directory but cannot attest
-    // to completeness or original Git modes. Require a fresh snapshot. With
-    // no readable matching manifest, leave this ambiguous destination alone.
-    await readManifest(path, identity);
+    // Preserve legacy and ambiguous directories while publishing a separate
+    // generation. Only treat an unreadable manifest as damage if a payload
+    // directory identifies the expected legacy layout.
+    try {
+      await readManifest(path, identity);
+    } catch (error) {
+      if (!(error instanceof SyntaxError) && !hasCode(error, "ENOENT"))
+        throw error;
+      let payload: FileInfo;
+      try {
+        payload = await lstat(join(path, "payload"));
+      } catch (payloadError) {
+        if (hasCode(payloadError, "ENOENT")) throw error;
+        throw payloadError;
+      }
+      if (!payload.isDirectory()) throw error;
+    }
     return {
       slot,
       damage: new Error("Legacy cache requires a fresh snapshot"),

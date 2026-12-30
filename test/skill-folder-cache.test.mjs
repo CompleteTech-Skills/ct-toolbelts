@@ -865,6 +865,43 @@ test("refreshes a matching legacy directory without trusting or replacing it", a
   assert.deepEqual(await request(root, offline), refreshed);
 });
 
+for (const [name, contents] of [
+  ["missing", undefined],
+  ["empty", ""],
+  ["malformed", "{"],
+]) {
+  test(`refreshes a legacy payload with ${name} manifest`, async (t) => {
+    const root = await sandbox(t);
+    const seed = join(root, "seed");
+    const first = await request(seed, async () => snapshot());
+    const legacy = join(root, await publicationKey(seed));
+    await mkdir(legacy);
+    await rename(first.path, join(legacy, "payload"));
+    const manifest = join(legacy, "manifest.json");
+    if (contents !== undefined) await writeFile(manifest, contents);
+
+    await assert.rejects(
+      request(root, offline),
+      /stored copy is damaged.*reader unavailable/i,
+    );
+    let reads = 0;
+    const repaired = await request(root, async () => {
+      reads++;
+      return snapshot();
+    });
+    assert.equal(reads, 1);
+    assert.notEqual(dirname(repaired.path), legacy);
+    assert.equal(
+      await readFile(join(legacy, "payload", "SKILL.md"), "utf8"),
+      "# Example skill\n",
+    );
+    if (contents === undefined)
+      await assert.rejects(lstat(manifest), { code: "ENOENT" });
+    else assert.equal(await readFile(manifest, "utf8"), contents);
+    assert.deepEqual(await request(root, offline), repaired);
+  });
+}
+
 test("sync failures before publication abort; after publication they preserve the winner", async (t) => {
   const root = await sandbox(t);
   const fs = process.getBuiltinModule("node:fs/promises");
