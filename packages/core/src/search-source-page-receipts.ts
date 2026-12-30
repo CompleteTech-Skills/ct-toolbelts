@@ -84,7 +84,9 @@ export function buildSearchSourcePageReceipts<R>(
     }
   }
 
-  const finalSnapshot = snapshots[snapshots.length - 1]!;
+  const finalSnapshot = snapshots.reduce((latest, snapshot) =>
+    snapshot.round > latest.round ? snapshot : latest,
+  );
   const summary = summarizePagedSearchProgress(finalSnapshot);
   const sources = summary.sources.map((source) => {
     const steps = stepsBySource.get(source.source) ?? [];

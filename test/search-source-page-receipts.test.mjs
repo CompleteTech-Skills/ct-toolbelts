@@ -110,6 +110,10 @@ test("records each newly observed page once and preserves partial results on tim
     snapshots[1],
     snapshots[2],
   ]);
+  const earlierSnapshotLast = buildSearchSourcePageReceipts([
+    ...snapshots,
+    snapshots[0],
+  ]);
 
   assert.deepEqual(repeated.sources, [
     {
@@ -160,6 +164,10 @@ test("records each newly observed page once and preserves partial results on tim
       .found.reduce((total, entry) => total + entry.results.length, 0),
   );
   assert.equal(repeated.summary.partialFailureCount, 1);
+  assert.deepEqual(
+    earlierSnapshotLast,
+    buildSearchSourcePageReceipts(snapshots),
+  );
   assert.equal(
     repeated.summary.sources.find((source) => source.source === "empty").empty,
     false,
