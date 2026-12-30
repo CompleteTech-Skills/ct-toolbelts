@@ -283,6 +283,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
 
   const split = (name: string) => {
     const at = name.indexOf("/");
+    if (at <= 0) return { server: "", tool: name };
     return { server: name.slice(0, at), tool: name.slice(at + 1) };
   };
 
@@ -299,6 +300,8 @@ export function createToolBackend(deps: ToolBackendDeps): {
 
   return {
     owns(name) {
+      const at = name.indexOf("/");
+      if (at <= 0) return false;
       const { server, tool } = split(name);
       return deps.servers.has(server) && tool !== "" && !tool.includes("/");
     },
