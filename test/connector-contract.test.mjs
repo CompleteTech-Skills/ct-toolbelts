@@ -290,3 +290,90 @@ test("a connector can report the not-installed failure kind", async () => {
     message: "This source is not installed.",
   });
 });
+
+test("listing paths use portable relative segments", () => {
+  const base = {
+    source: "ok",
+    name: "x",
+    listingUrl: "https://example.com",
+    scores: [],
+  };
+  for (const path of [
+    "..\\outside",
+    "C:\\outside",
+    "C:outside",
+    "/absolute",
+    "a//b",
+    "a/./b",
+    "a/../b",
+    "a/",
+    "a b",
+    "x".repeat(241),
+  ]) {
+    assert.equal(
+      Object.hasOwn(checkListing({ ...base, path }), "path"),
+      false,
+      path,
+    );
+  }
+  for (const path of [".", "folder/file-name_1.md"]) {
+    assert.equal(checkListing({ ...base, path }).path, path);
+  }
+});
+
+test("replay matches authentication state and declared non-secret headers", async () => {
+  const url = "https://example.com/search?q=test";
+  const exchange = (auth, status, headers) => ({
+    request: { method: "GET", url, auth, ...(headers ? { headers } : {}) },
+    response: { status, body: {} },
+  });
+  const fetch = createReplayFetch({
+    exchanges: [
+      exchange("none", 401),
+      exchange("bearer", 200, { Accept: "application/json" }),
+    ],
+  });
+  const call = (headers) =>
+    fetch(url, { method: "GET", headers, redirect: "error" });
+  assert.equal((await call({})).status, 401);
+  assert.equal(
+    (
+      await call({
+        authorization: "Bearer synthetic",
+        ACCEPT: "application/json",
+      })
+    ).status,
+    200,
+  );
+  for (const headers of [
+    { Authorization: "Basic synthetic" },
+    {
+      Authorization: "Bearer synthetic",
+      authorization: "Bearer synthetic",
+      Accept: "application/json",
+    },
+    { Authorization: "Bearer synthetic" },
+    { Cookie: "session=synthetic" },
+    { "X-API-Key": "synthetic" },
+    { "Proxy-Authorization": "synthetic" },
+  ])
+    await assert.rejects(call(headers), UnexpectedRequestError);
+  for (const auth of [undefined, "unknown"]) {
+    const unknown = createReplayFetch({ exchanges: [exchange(auth, 200)] });
+    await assert.rejects(
+      unknown(url, { method: "GET", headers: {}, redirect: "error" }),
+      UnexpectedRequestError,
+    );
+  }
+  const unsafe = createReplayFetch({
+    exchanges: [exchange("bearer", 200, { Authorization: "Bearer synthetic" })],
+  });
+  await assert.rejects(
+    unsafe(url, {
+      method: "GET",
+      headers: { Authorization: "Bearer synthetic" },
+      redirect: "error",
+    }),
+    UnexpectedRequestError,
+  );
+});

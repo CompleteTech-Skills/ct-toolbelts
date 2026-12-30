@@ -14,6 +14,48 @@ function canonicalUrl(input: string): string {
   return url.href;
 }
 
+// Fixtures describe authentication by state only; they never contain credentials.
+function matchesRequestHeaders(
+  request: Record<string, unknown>,
+  headers: Record<string, string>,
+): boolean {
+  const actual = new Map(
+    Object.entries(headers).map(([key, value]) => [key.toLowerCase(), value]),
+  );
+  if (actual.size !== Object.keys(headers).length) return false;
+  // Unmodelled credential channels cannot match any fixture.
+  if (
+    ["cookie", "proxy-authorization", "x-api-key"].some((key) =>
+      actual.has(key),
+    )
+  )
+    return false;
+  const authorization = actual.get("authorization");
+  if (request.auth === "none") {
+    if (authorization !== undefined) return false;
+  } else if (request.auth === "bearer") {
+    if (authorization === undefined || !/^Bearer\s+\S+$/i.test(authorization))
+      return false;
+  } else return false;
+  if (request.headers === undefined) return true;
+  if (
+    typeof request.headers !== "object" ||
+    request.headers === null ||
+    Array.isArray(request.headers)
+  )
+    return false;
+  return Object.entries(request.headers).every(([key, value]) => {
+    const name = key.toLowerCase();
+    return (
+      !["authorization", "cookie", "proxy-authorization", "x-api-key"].includes(
+        name,
+      ) &&
+      typeof value === "string" &&
+      actual.get(name) === value
+    );
+  });
+}
+
 export function createReplayFetch(saved: unknown): FetchLike {
   const exchanges =
     typeof saved === "object" &&
@@ -50,7 +92,8 @@ export function createReplayFetch(saved: unknown): FetchLike {
       try {
         return (
           request.method === "GET" &&
-          canonicalUrl(String(request.url)) === requested
+          canonicalUrl(String(request.url)) === requested &&
+          matchesRequestHeaders(request, init.headers)
         );
       } catch {
         return false;

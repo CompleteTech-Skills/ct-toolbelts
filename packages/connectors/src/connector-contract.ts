@@ -192,7 +192,8 @@ export function checkListing(value: unknown): SourceListing | null {
   if (
     path !== undefined &&
     (path === "." ||
-      (!path.startsWith("/") &&
+      (path.length <= 240 &&
+        /^[A-Za-z0-9._/-]+$/.test(path) &&
         path
           .split("/")
           .every((part) => part !== "" && part !== "." && part !== "..")))
