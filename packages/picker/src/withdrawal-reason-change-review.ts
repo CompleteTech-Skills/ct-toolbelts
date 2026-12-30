@@ -57,6 +57,14 @@ function comparisonMessage(
   ) {
     return `New version-specific notice applies to ${safeBeltNoticeText(version)}.`;
   }
+  if (previous.notice === null && current.notice !== null) {
+    return current.notice.version === null
+      ? "A new notice applies to all versions."
+      : "A new notice was added to the saved results.";
+  }
+  if (previous.notice !== null && current.notice === null) {
+    return "The current saved result has no matching notice. This comparison alone does not establish that the earlier notice was lifted.";
+  }
   if (previous.notice !== null && current.notice !== null) {
     const beforeState = stateName(previous);
     const afterState = stateName(current);
@@ -68,16 +76,20 @@ function comparisonMessage(
     }
   }
   if (
-    previous.stale !== current.stale ||
-    previous.lastChecked !== current.lastChecked
+    ((previous.notice === null &&
+      current.notice === null &&
+      previous.status === current.status) ||
+      (previous.notice !== null &&
+        current.notice !== null &&
+        previous.notice.state === current.notice.state &&
+        previous.notice.reason === current.notice.reason)) &&
+    (previous.stale !== current.stale ||
+      previous.lastChecked !== current.lastChecked)
   ) {
     return "Freshness changed; the notice content and state are unchanged.";
   }
   if (current.status === "unknown") {
     return "The current status is unknown; no change to the earlier notice can be confirmed.";
-  }
-  if (previous.notice !== null && current.notice === null) {
-    return "The current saved result has no matching notice. This comparison alone does not establish that the earlier notice was lifted.";
   }
   return "No notice change was found in these saved results.";
 }

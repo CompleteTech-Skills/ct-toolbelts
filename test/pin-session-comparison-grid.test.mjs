@@ -97,3 +97,25 @@ test("unmatched belt has a concise empty state and no table", async () => {
     assert.doesNotMatch(output, /<table>/);
   });
 });
+
+test("normalizes project paths before comparing saved scopes", async () => {
+  await withStore(async (store, dir) => {
+    const project = resolve(join(dir, "work"));
+    const belt = "team/shared";
+    await store.pin({ belt, project, madeIn: "codex" });
+    await store.pin({ belt, project: null, madeIn: "codex" });
+    const output = html(
+      await pinSessionComparisonGrid(store, {
+        belt,
+        agents: ["codex"],
+        projects: [
+          { label: "Trailing separator", path: `${project}/` },
+          { label: "Parent segment", path: join(dir, "nested", "..", "work") },
+        ],
+      }),
+    );
+    assert.match(output, /Trailing separator.*Project and every session/);
+    assert.match(output, /Parent segment.*Project and every session/);
+    assert.equal((output.match(/<td>team\/shared<\/td>/g) ?? []).length, 3);
+  });
+});

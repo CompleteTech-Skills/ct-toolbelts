@@ -86,6 +86,27 @@ test("identifies a newly applicable version-specific notice", () => {
   );
 });
 
+test("identifies a newly added all-versions notice even when freshness changes", () => {
+  const result = view(
+    check([], "2026-12-20T10:00:00.000Z"),
+    check([notice({ version: null })], "2026-12-29T10:00:00.000Z"),
+  );
+  const html = renderNodes(result.body);
+  assert.match(html, /A new notice applies to all versions/);
+  assert.doesNotMatch(html, /Freshness changed/);
+});
+
+test("reports a missing matching notice before its newer check date", () => {
+  const result = view(
+    check([notice()], "2026-12-20T10:00:00.000Z"),
+    check([], "2026-12-29T10:00:00.000Z"),
+  );
+  const html = renderNodes(result.body);
+  assert.match(html, /no matching notice/);
+  assert.match(html, /does not establish that the earlier notice was lifted/);
+  assert.doesNotMatch(html, /Freshness changed/);
+});
+
 test("calls out freshness-only updates without claiming the notice changed", () => {
   const result = view(
     check([notice()], "2026-12-20T10:00:00.000Z"),

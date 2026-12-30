@@ -1,4 +1,4 @@
-import { isAbsolute } from "node:path";
+import { isAbsolute, resolve } from "node:path";
 import type { PinAgent, PinStore } from "../../core/src/pin-store.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
@@ -80,7 +80,7 @@ export async function pinSessionComparisonGrid(
       beltPins.some(
         (pin) =>
           pin.agent === session.agent &&
-          sameProject(pin.project, session.project!.path),
+          sameProject(pin.project, resolve(session.project!.path)),
       );
     const everySessionPin = beltPins.some(
       (pin) => pin.agent === session.agent && pin.project === null,
