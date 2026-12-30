@@ -1051,6 +1051,44 @@ test("the question says when always covers a whole type, and malware never is", 
   }
 });
 
+test("the question lists each finding, also when the text is the same", async (t) => {
+  withFindings.world = world();
+  const home = await newHome(t);
+  const same = (count) =>
+    Array.from({ length: count }, (_, i) => ({
+      ...flagged("malware", "M1"),
+      severity: i ? "high" : "critical",
+      line: i + 1,
+    }));
+  const findings = { now: same(21) };
+  const always = "Yes, always allow what was found";
+  const p = withFindings(t, home, findings, [always, always]);
+  await p.hello();
+  assert.match(await p.load(), /is paused/); // 21 findings, so no "always"
+  findings.now = same(2);
+  assert.match(await p.load(), /"loaded"/);
+  assert.match(p.asked.at(-1), /critical, malware in SKILL\.md, line 1 /);
+  assert.match(p.asked.at(-1), /high, malware in SKILL\.md, line 2 /);
+});
+
+test("an old answer for a whole type that is judged one by one now only asks again", async (t) => {
+  withFindings.world = world();
+  const home = await newHome(t);
+  const findings = { now: [flagged("prompt-injection")] };
+  const always = "Yes, always allow what was found";
+  const p = withFindings(t, home, findings, [always, "No, keep it paused"]);
+  await p.hello();
+  assert.match(await p.load(), /"loaded"/);
+  const path = join(dataRoot(home), "overrides.json");
+  const saved = await readFile(path, "utf8");
+  assert.match(saved, /"type": "prompt-injection"/);
+  await writeFile(path, saved.replace("prompt-injection", "data-exfiltration"));
+  findings.now = [flagged("data-exfiltration")];
+  assert.match(await p.load(), /is paused by the security scan/);
+  findings.now = [];
+  assert.match(await p.load(), /"loaded"/); // and it stops nothing else
+});
+
 test("nothing can be allowed for good that the question does not show", async (t) => {
   withFindings.world = world();
   const home = await newHome(t);
