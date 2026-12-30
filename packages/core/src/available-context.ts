@@ -60,6 +60,19 @@ function isResident(item: ContextItem): boolean {
   return item.kind !== "tool" || item.definitionInContext !== false;
 }
 
+function validateItems(
+  items: readonly ContextItem[],
+  duplicateMessage: string,
+): void {
+  const ids = new Set<string>();
+  for (const item of items) {
+    if (ids.has(item.id)) throw new Error(duplicateMessage);
+    ids.add(item.id);
+    if (!Number.isFinite(item.tokens) || item.tokens < 0)
+      throw new RangeError("item tokens must be a finite non-negative number");
+  }
+}
+
 function availableFor(
   phase: Measured["phase"],
   report: ContextReport,
@@ -110,6 +123,9 @@ export function changeContext(
   residentSnapshot?: readonly ContextItem[],
 ): ContextState {
   validateMeasurement(m);
+  if (residentSnapshot !== undefined) {
+    validateItems(residentSnapshot, "duplicate ids in resident snapshot");
+  }
   const ids = c.type === "unload" ? c.ids : c.items.map((item) => item.id);
   if (new Set(ids).size !== ids.length) {
     throw new Error("duplicate ids in context change");
@@ -132,12 +148,7 @@ export function changeContext(
       .filter((item) => !removed.has(item.id))
       .map((item) => ({ ...item }));
   } else {
-    for (const item of c.items) {
-      if (!Number.isFinite(item.tokens) || item.tokens < 0)
-        throw new RangeError(
-          "item tokens must be a finite non-negative number",
-        );
-    }
+    validateItems(c.items, "duplicate ids in context change");
     items = s.items.map((item) => ({ ...item }));
     for (const incoming of c.items) {
       const index = items.findIndex((item) => item.id === incoming.id);

@@ -196,21 +196,21 @@ export function openSaveMemory(file: CacheFile): SaveMemory {
       if (!Number.isSafeInteger(afterRounds) || afterRounds < 1) {
         throw new RangeError("afterRounds must be a positive integer");
       }
+      const pKey = projectKey(o.project);
       const items = addedItems(o.events, o.beltItems);
+      let completedRounds = 0;
+      for (const event of o.events) {
+        if (event.type === "round-end") completedRounds++;
+      }
       const state = await readMemory();
       if (state === null) {
         return { ask: false, items, reason: "memory-unreadable" };
       }
-      const pKey = projectKey(o.project);
       const entry = Object.hasOwn(state.projects, pKey)
         ? state.projects[pKey]
         : undefined;
       if (entry?.optedOut) {
         return { ask: false, items, reason: "opted-out" };
-      }
-      let completedRounds = 0;
-      for (const event of o.events) {
-        if (event.type === "round-end") completedRounds++;
       }
       if (completedRounds < afterRounds) {
         return { ask: false, items, reason: "too-early" };

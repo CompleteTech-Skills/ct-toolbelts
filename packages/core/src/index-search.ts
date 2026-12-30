@@ -196,10 +196,25 @@ function cleanOneLine(text: string): string {
   return text.replace(WHITESPACE_RE, " ").trim();
 }
 
+function safePrefix(text: string, maxLength: number): string {
+  let end = maxLength;
+  if (
+    end > 0 &&
+    end < text.length &&
+    text.charCodeAt(end - 1) >= 0xd800 &&
+    text.charCodeAt(end - 1) <= 0xdbff &&
+    text.charCodeAt(end) >= 0xdc00 &&
+    text.charCodeAt(end) <= 0xdfff
+  ) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
 function truncateLine(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  if (maxLength <= 1) return text.slice(0, maxLength);
-  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+  if (maxLength <= 1) return safePrefix(text, maxLength);
+  return `${safePrefix(text, maxLength - 1).trimEnd()}…`;
 }
 
 function formatLine(entry: IndexEntry): string {
