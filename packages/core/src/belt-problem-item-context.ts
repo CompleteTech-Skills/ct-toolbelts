@@ -34,26 +34,6 @@ function namesFromYaml(text: string): ItemNames[] {
   }
 }
 
-function namesFromJson(text: string): ItemNames[] | undefined {
-  let root: unknown;
-  try {
-    root = JSON.parse(text);
-  } catch {
-    return undefined;
-  }
-  if (!root || typeof root !== "object" || !Array.isArray((root as any).items))
-    return [];
-  return (root as any).items.map((item: any) => ({
-    ...(typeof item?.server === "string" ? { server: item.server } : {}),
-    ...(typeof item?.name === "string" ? { name: item.name } : {}),
-    tools: Array.isArray(item?.tools)
-      ? item.tools.map((tool: any) =>
-          typeof tool?.name === "string" ? tool.name : undefined,
-        )
-      : [],
-  }));
-}
-
 function unique(
   values: (string | undefined)[],
   value: string | undefined,
@@ -89,9 +69,7 @@ export function addBeltProblemItemContext(
   text: string,
   problems: readonly BeltProblem[],
 ): BeltProblemWithItemContext[] {
-  const items = text.trimStart().startsWith("{")
-    ? (namesFromJson(text) ?? namesFromYaml(text))
-    : namesFromYaml(text);
+  const items = namesFromYaml(text);
   return problems.map((problem) => {
     const displayLabel = contextLabel(problem.field, items);
     return displayLabel ? { ...problem, displayLabel } : { ...problem };

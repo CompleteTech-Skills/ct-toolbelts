@@ -147,6 +147,33 @@ test("supports JSON and omits labels when an enclosing name is absent", () => {
   );
 });
 
+test("omits labels for JSON items with duplicate identity keys", () => {
+  const text = `{
+    "format_version": 1,
+    "name": "context-test",
+    "version": "1.0.0",
+    "items": [{
+      "kind": "tool",
+      "server": "first-server",
+      "server": "second-server",
+      "package": "npm:@example-org/tools@1.2.3",
+      "tools": [{"name": "json-tool", "fingerprint": "sha256:bad"}]
+    }]
+  }`;
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const problem = result.problems.find(
+    (entry) => entry.field === "items[0].server",
+  );
+  assert.equal(problem?.message, "Duplicate mapping key.");
+  assert.equal(
+    addBeltProblemItemContext(text, result.problems).find(
+      (entry) => entry.field === "items[0].server",
+    )?.displayLabel,
+    undefined,
+  );
+});
+
 test("keeps unnamed JSON tools in their original positions", () => {
   const text = JSON.stringify({
     format_version: 1,
