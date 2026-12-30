@@ -281,6 +281,14 @@ export function createFilterRecoveryScreen(
   const screen = createScreen(
     filterRecoveryScreenView(current, options),
     (event) => {
+      if (event.type === "query") {
+        current = {
+          ...current,
+          query: { ...current.query, text: event.text },
+        };
+        screen.update(filterRecoveryScreenView(current, options));
+        return;
+      }
       const intent = resolveFilterRecoveryEvent(event, current);
       if (intent !== null) {
         emit(intent);

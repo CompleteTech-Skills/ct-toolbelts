@@ -147,6 +147,50 @@ test("tied suggestions follow existing picker order and preserve remaining filte
   });
 });
 
+test("submitted query edits stay in the screen snapshot and applied intent", () => {
+  const snapshot = {
+    query: {
+      text: "scan",
+      filters: {
+        task: "find secrets",
+        category: "security",
+        kind: "tool",
+      },
+    },
+    entries: makeTiedEntries(),
+  };
+  const intents = [];
+  const screen = createFilterRecoveryScreen(snapshot, (intent) =>
+    intents.push(intent),
+  );
+
+  screen.handleInput(" changed");
+  screen.handleInput("\r"); // submit the edited query
+  assert.equal(screen.snapshot().query.text, "scan changed");
+  assert.ok(
+    screen.render(100).some((line) => line.includes("Query: scan changed")),
+  );
+
+  screen.handleInput("\t"); // query -> rows
+  screen.handleInput("\x1b[B"); // focus category
+  screen.handleInput("\t"); // rows -> actions
+  screen.handleInput("\r"); // apply
+
+  assert.deepEqual(intents, [
+    {
+      type: "apply",
+      removedFilter: "category",
+      query: {
+        text: "scan changed",
+        filters: {
+          task: "find secrets",
+          kind: "tool",
+        },
+      },
+    },
+  ]);
+});
+
 test("single remaining choice stays focused across Up/Down and applies cleanly", () => {
   const snapshot = {
     query: {
