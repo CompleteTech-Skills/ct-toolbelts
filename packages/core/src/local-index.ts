@@ -150,13 +150,22 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       for (const entry of checked) {
         const sameId = [...next.values()]
           .map((values) => values.get(entry.id))
-          .find((existing) => existing !== undefined);
-        if (sameId !== undefined && sameId.version !== entry.version) {
-          for (const values of next.values()) values.delete(entry.id);
-          for (const value of current.keys())
-            if (value === entry.id) current.delete(value);
+          .filter((existing): existing is IndexEntry => existing !== undefined);
+        const hasSavedCopy = sameId.some((existing) => existing.mayBeSaved);
+        if (!entry.mayBeSaved && hasSavedCopy) {
+          // Search-only results can enrich other scopes, but cannot replace a saved copy.
+          if (!current.has(entry.id)) current.set(entry.id, entry);
+          continue;
         }
-        current.set(entry.id, entry);
+        const replacesVersion = sameId.some(
+          (existing) => existing.version !== entry.version,
+        );
+        const nextEntry = copy(entry);
+        if (replacesVersion) {
+          nextEntry.private ||= sameId.some((existing) => existing.private);
+          for (const values of next.values()) values.delete(entry.id);
+        }
+        current.set(entry.id, nextEntry);
       }
       if (current.size > 0) next.set(scope, current);
       else next.delete(scope);

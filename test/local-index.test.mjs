@@ -108,6 +108,32 @@ test("private wins and non-savable entries enrich memory without reaching disk",
   assert.ok(!stored.getText().includes('"mayBeSaved":false'));
 });
 
+test("a private copy stays private when a newer version replaces it across scopes", async () => {
+  const stored = memoryFile();
+  const index = await openLocalIndex(stored.file);
+  await index.add("private", [entry("x", { version: "1", private: true })]);
+  await index.add("public", [entry("x", { version: "2", private: false })]);
+  assert.equal(index.get("x").version, "2");
+  assert.equal(index.get("x").private, true);
+  assert.deepEqual(index.shareable(), []);
+});
+
+test("a newer search-only copy does not remove a saved copy from disk", async () => {
+  const stored = memoryFile();
+  const index = await openLocalIndex(stored.file);
+  await index.add("saved", [entry("y", { version: "1" })]);
+  await index.add("search", [entry("y", { version: "2", mayBeSaved: false })]);
+  assert.equal(index.get("y").mayBeSaved, true);
+  assert.equal(
+    JSON.parse(stored.getText()).records.some(
+      (record) => record.scope === "saved" && record.entry.id === "y",
+    ),
+    true,
+  );
+  const reopened = await openLocalIndex(stored.file);
+  assert.equal(reopened.get("y").version, "1");
+});
+
 test("validates a whole batch and leaves the previous state after a failed write", async () => {
   const stored = memoryFile();
   const index = await openLocalIndex(stored.file);

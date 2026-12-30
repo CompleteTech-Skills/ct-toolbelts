@@ -1,0 +1,16 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "A newer version replaced a private copy across scopes and lost its private flag.",
+      "done": "Saveable version replacements now carry forward the private flag from every existing copy. The cross-scope regression test verifies get() remains private and shareable() excludes the item."
+    },
+    {
+      "i": 1,
+      "point": "A newer search-only copy removed a saved copy from another scope and from disk.",
+      "done": "Search-only entries no longer replace saved copies. The regression test checks the saved record remains on disk and is present after reopening the index."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0, Prettier 3.10.3, and TypeScript 5.9.3 are installed. `node --experimental-strip-types --test --test-concurrency=1 test/local-index.test.mjs` passed all 9 tests. `node_modules/.bin/tsc --project tsconfig.json --noEmit` passed. `npm run format:check`, `npm run typecheck`, and `node --experimental-strip-types --test test/local-index.test.mjs` are the portable equivalents. An initial test assertion expected merged get().version to prefer the search-only version; it failed because the existing merge behavior prefers saveable metadata. The test now checks the saved record and restart behavior required by the repair. An initial formatter invocation lacked Node on PATH and did not run; it was rerun with Node 24 on PATH.",
+  "left": []
+}
