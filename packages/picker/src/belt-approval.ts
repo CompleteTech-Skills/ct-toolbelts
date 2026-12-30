@@ -36,12 +36,35 @@ type SortedApproval = {
   blocked: ApprovalItem[];
 };
 
+const FALLBACK_PROVIDER_LABEL = "Provider not known";
+
 function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function providerLabel(item: ApprovalItem): string {
-  return item.provider ?? "Provider not known";
+export function providerGroupKey(provider: string | null): string {
+  return provider === null ? "\0unknown" : `p:${provider}`;
+}
+
+export function hasFallbackLabelCollision(
+  items: readonly ApprovalItem[],
+): boolean {
+  return items.some((item) => item.provider === FALLBACK_PROVIDER_LABEL);
+}
+
+export function providerDisplayLabel(
+  provider: string | null,
+  hasCollision: boolean,
+): string {
+  if (provider === null) {
+    return hasCollision
+      ? `${FALLBACK_PROVIDER_LABEL} (unknown publisher)`
+      : FALLBACK_PROVIDER_LABEL;
+  }
+  if (hasCollision && provider === FALLBACK_PROVIDER_LABEL) {
+    return `${provider} (named provider)`;
+  }
+  return provider;
 }
 
 export function sortForApproval(
@@ -66,7 +89,7 @@ export function sortForApproval(
     const rightUnknown = right.provider === null;
     if (leftUnknown !== rightUnknown) return leftUnknown ? 1 : -1;
     return (
-      compareCodeUnits(providerLabel(left), providerLabel(right)) ||
+      compareCodeUnits(left.provider ?? "", right.provider ?? "") ||
       compareCodeUnits(left.name, right.name) ||
       compareCodeUnits(left.id, right.id)
     );
@@ -102,29 +125,38 @@ function itemDetails(item: ApprovalItem, showOrigin = false): ViewNode[] {
   ];
 }
 
-function readOnlyItem(item: ApprovalItem, ...extra: ViewNode[]): ViewNode {
+function readOnlyItem(
+  item: ApprovalItem,
+  displayLabel: string,
+  ...extra: ViewNode[]
+): ViewNode {
   return el(
     "section",
     {},
-    el("p", {}, "Provider: ", providerLabel(item)),
+    el("p", {}, "Provider: ", displayLabel),
     ...itemDetails(item),
     ...extra,
   );
 }
 
-function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
+function askGroups(
+  items: readonly ApprovalItem[],
+  hasCollision: boolean,
+): ViewNode[] {
   const counts = new Map<string, number>();
   for (const item of items) {
     const key = ambiguityKey(item);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
   const groups: ViewNode[] = [];
-  let activeProvider: string | null = null;
+  let activeKey: string | null = null;
   for (const item of items) {
-    const label = providerLabel(item);
-    if (label !== activeProvider) {
-      activeProvider = label;
-      groups.push(el("h3", {}, label));
+    const key = providerGroupKey(item.provider);
+    if (key !== activeKey) {
+      activeKey = key;
+      groups.push(
+        el("h3", {}, providerDisplayLabel(item.provider, hasCollision)),
+      );
     }
     const showOrigin = (counts.get(ambiguityKey(item)) ?? 0) > 1;
     groups.push(el("section", {}, ...itemDetails(item, showOrigin)));
@@ -142,6 +174,7 @@ export function beltApprovalView(
       ? details
       : bindNoticeReviewChanges(request.items, details as NoticeReviewBinding);
   const { ask, covered, blocked } = sortForApproval(request.items);
+  const hasCollision = hasFallbackLabelCollision(request.items);
   const body: ViewNode[] = [
     el("p", {}, `Review new items in ${request.belt}.`),
   ];
@@ -178,7 +211,13 @@ export function beltApprovalView(
           ),
         );
       }
-      body.push(readOnlyItem(item, ...extra));
+      body.push(
+        readOnlyItem(
+          item,
+          providerDisplayLabel(item.provider, hasCollision),
+          ...extra,
+        ),
+      );
     }
   }
 
@@ -188,6 +227,7 @@ export function beltApprovalView(
       body.push(
         readOnlyItem(
           item,
+          providerDisplayLabel(item.provider, hasCollision),
           el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
         ),
       );
@@ -207,7 +247,7 @@ export function beltApprovalView(
             value: JSON.stringify([item.id, item.version]),
           }),
         ]),
-        ...askGroups(ask),
+        ...askGroups(ask, hasCollision),
         ...choices,
         el("button", { type: "submit" }, `Approve these ${ask.length} items`),
       ),
