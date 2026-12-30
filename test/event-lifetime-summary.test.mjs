@@ -131,3 +131,39 @@ test("summarizes recorded lifetimes in sequence across rounds and reopen", async
 test("returns an empty summary for no recorded events", () => {
   assert.deepEqual(summarizeSessionEventLifetimes([]), []);
 });
+
+test("keeps overlapping loads until an unload and assigns use to the latest", () => {
+  const item = { kind: "skill", id: "reloaded" };
+  assert.deepEqual(
+    summarizeSessionEventLifetimes([
+      { type: "load", item, cause: "user", round: 1 },
+      { type: "load", item, cause: "automatic", round: 2 },
+      { type: "use", item, round: 2 },
+      { type: "load", item, cause: "automatic", round: 3 },
+      { type: "unload", item, round: 4 },
+    ]),
+    [
+      {
+        item,
+        loadRound: 1,
+        cause: "user",
+        firstUseRound: null,
+        unloadRound: 4,
+      },
+      {
+        item,
+        loadRound: 2,
+        cause: "automatic",
+        firstUseRound: 2,
+        unloadRound: 4,
+      },
+      {
+        item,
+        loadRound: 3,
+        cause: "automatic",
+        firstUseRound: null,
+        unloadRound: 4,
+      },
+    ],
+  );
+});

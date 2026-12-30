@@ -17,7 +17,7 @@ export function summarizeSessionEventLifetimes(
   events: readonly SessionEvent[],
 ): SessionEventLifetime[] {
   const lifetimes: SessionEventLifetime[] = [];
-  const active = new Map<string, SessionEventLifetime>();
+  const active = new Map<string, SessionEventLifetime[]>();
 
   for (const event of events) {
     if (event.type === "load") {
@@ -29,16 +29,22 @@ export function summarizeSessionEventLifetimes(
         unloadRound: null,
       };
       lifetimes.push(lifetime);
-      active.set(key(event.item), lifetime);
+      const itemKey = key(event.item);
+      const itemLifetimes = active.get(itemKey) ?? [];
+      itemLifetimes.push(lifetime);
+      active.set(itemKey, itemLifetimes);
     } else if (event.type === "use") {
-      const lifetime = active.get(key(event.item));
+      const itemLifetimes = active.get(key(event.item));
+      const lifetime = itemLifetimes?.at(-1);
       if (lifetime && lifetime.firstUseRound === null)
         lifetime.firstUseRound = event.round;
     } else if (event.type === "unload") {
       const itemKey = key(event.item);
-      const lifetime = active.get(itemKey);
-      if (lifetime) {
-        lifetime.unloadRound = event.round;
+      const itemLifetimes = active.get(itemKey);
+      if (itemLifetimes) {
+        for (const lifetime of itemLifetimes) {
+          lifetime.unloadRound = event.round;
+        }
         active.delete(itemKey);
       }
     }
