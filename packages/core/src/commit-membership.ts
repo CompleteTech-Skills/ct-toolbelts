@@ -30,7 +30,10 @@ const FULL_SHA = /^(?:[a-f\d]{40}|[a-f\d]{64})$/i;
 function parseRepository(value: string): string {
   if (typeof value !== "string") throw new TypeError("Invalid repository");
   const normalized = value.replace(/^github\.com\//i, "").toLowerCase();
-  if (!/^[a-z\d](?:[a-z\d-]*[a-z\d])?\/[a-z\d._-]+$/i.test(normalized)) {
+  if (
+    !/^[a-z\d](?:[a-z\d-]*[a-z\d])?\/[a-z\d._-]+$/i.test(normalized) ||
+    /\/(?:\.|\.\.)$/.test(normalized)
+  ) {
     throw new TypeError("Repository must be owner/name");
   }
   return normalized;

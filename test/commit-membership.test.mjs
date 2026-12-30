@@ -326,3 +326,23 @@ test("rejects short IDs and malformed inputs before any request", async () => {
   }
   assert.equal(requests, 0);
 });
+
+test("rejects dot path segments as repository names before any request", async () => {
+  let requests = 0;
+  const check = createMembershipCheck({
+    fetch: async () => {
+      requests++;
+      return response(404, {});
+    },
+    now: () => 1,
+  });
+  for (const repo of [
+    "owner/.",
+    "owner/..",
+    "github.com/owner/.",
+    "github.com/owner/..",
+  ]) {
+    await assert.rejects(check(repo, commit), TypeError);
+  }
+  assert.equal(requests, 0);
+});
