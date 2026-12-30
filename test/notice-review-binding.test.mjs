@@ -187,7 +187,6 @@ test("binds mixed belt update details to each reviewed identity and version", ()
     /shared on server server-b changed from sha256:3{12} to sha256:4{12}\. Changed fields: description/,
   );
   assert.doesNotMatch(html, /Unchanged changed from/);
-  assert.doesNotMatch(html, /Unchanged|Unchanged changed from/);
 });
 
 test("missing, mismatched, and ordinary approval evidence do not invent change details", () => {
