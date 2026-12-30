@@ -1,6 +1,7 @@
 import { estimateItemSize } from "../../core/src/item-size.ts";
 import {
   openSession,
+  withSession,
   type LoadedItem,
   type SessionState,
 } from "./session-state.ts";
@@ -20,7 +21,14 @@ export type Backend = {
   readSkill(name: string, file?: string): Promise<string>;
   status(s: SessionState): Promise<string>;
   lookUpTool?(a: Record<string, unknown>): Promise<unknown>;
-  runScript?(a: Record<string, unknown>): Promise<unknown>;
+  // The script backend must sandbox scripts and route every tool call through this callback.
+  runScript?(
+    a: Record<string, unknown>,
+    runTool: (
+      name: string,
+      args: Record<string, unknown>,
+    ) => Promise<Record<string, unknown>>,
+  ): Promise<unknown>;
 };
 
 const instructions =
@@ -187,10 +195,15 @@ export async function createServer({
   sessionId: string;
   codeMode?: boolean;
 }): Promise<{ handle(message: unknown): Promise<object | null> }> {
-  const session = await openSession(root, sessionId);
-  const state = session.state;
+  await openSession(root, sessionId);
+  codeMode = codeMode && !!backend.lookUpTool && !!backend.runScript;
   const tools = fixedTools(codeMode);
-  const call = async (name: string, raw: unknown): Promise<unknown> => {
+  const call = async (
+    name: string,
+    raw: unknown,
+    session: Awaited<ReturnType<typeof openSession>>,
+  ): Promise<unknown> => {
+    const state = session.state;
     if (name === "search") {
       const a = validate(raw, ["query"], ["category", "type"]);
       str(a, "query");
@@ -210,12 +223,29 @@ export async function createServer({
       const result = await backend.load(itemName);
       if (result.status === "loaded") {
         state.loads[itemName] = result.items;
-        for (const item of result.items)
-          state.inContext[keyFor(item)] ??= {
-            kind: item.kind,
-            name: item.name,
-            tokens: estimateItemSize(item.shown),
-          };
+        for (const item of result.items) {
+          if (codeMode && item.kind === "tool") continue;
+          const key = keyFor(item);
+          const size = estimateItemSize(item.shown);
+          if (item.kind === "skill") {
+            state.contextParts ??= {};
+            const parts = (state.contextParts[key] ??= state.inContext[key]
+              ? { legacy: state.inContext[key].tokens }
+              : {});
+            parts.shown = Math.max(parts.shown ?? 0, size);
+            const total = Object.values(parts).reduce((a, b) => a + b, 0);
+            state.inContext[key] = {
+              kind: item.kind,
+              name: item.name,
+              tokens: Math.max(state.inContext[key]?.tokens ?? 0, total),
+            };
+          } else
+            state.inContext[key] = {
+              kind: item.kind,
+              name: item.name,
+              tokens: Math.max(state.inContext[key]?.tokens ?? 0, size),
+            };
+        }
         await session.save();
       }
       return result;
@@ -233,7 +263,7 @@ export async function createServer({
       let itemName = str(a, "name")!;
       if (!isRecord(a.arguments))
         throw new Error("arguments must be an object");
-      if (itemName === "tool") {
+      if (itemName === "tool" && !loaded(state, "tool", itemName)) {
         const candidates = [
           ...new Set(
             Object.values(state.loads)
@@ -259,28 +289,65 @@ export async function createServer({
       if (!loaded(state, "skill", itemName))
         throw new Error(`${itemName} is not loaded`);
       const text = await backend.readSkill(itemName, file);
-      if (file === undefined) {
-        const instructionsText =
-          state.loads[itemName]?.find(
-            (item) => item.kind === "skill" && item.name === itemName,
-          )?.shown ?? "";
-        state.inContext[keyFor({ kind: "skill", name: itemName })] = {
-          kind: "skill",
-          name: itemName,
-          tokens: estimateItemSize(`${text}${instructionsText}`),
-        };
-        await session.save();
-      }
+      const key = keyFor({ kind: "skill", name: itemName });
+      state.contextParts ??= {};
+      const parts = (state.contextParts[key] ??= state.inContext[key]
+        ? { legacy: state.inContext[key].tokens }
+        : {});
+      const part = file === undefined ? "instructions" : `file:${file}`;
+      parts[part] = Math.max(parts[part] ?? 0, estimateItemSize(text));
+      const total = Object.values(parts).reduce((a, b) => a + b, 0);
+      state.inContext[key] = {
+        kind: "skill",
+        name: itemName,
+        tokens: Math.max(state.inContext[key]?.tokens ?? 0, total),
+      };
+      await session.save();
       return text;
     }
     if (name === "status") {
       validate(raw, []);
       return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode)} tokens`;
     }
-    if (name === "look_up_tool" && codeMode && backend.lookUpTool)
-      return backend.lookUpTool(validate(raw, ["name"]));
-    if (name === "run_script" && codeMode && backend.runScript)
-      return backend.runScript(validate(raw, ["script"]));
+    if (name === "look_up_tool" && codeMode && backend.lookUpTool) {
+      const a = validate(raw, ["name"]);
+      const itemName = str(a, "name")!;
+      if (!loaded(state, "tool", itemName))
+        throw new Error(`${itemName} is not loaded`);
+      const result = await backend.lookUpTool(a);
+      const text = typeof result === "string" ? result : JSON.stringify(result);
+      if (typeof text !== "string") throw new Error("invalid tool definition");
+      const key = keyFor({ kind: "tool", name: itemName });
+      state.inContext[key] = {
+        kind: "tool",
+        name: itemName,
+        tokens: Math.max(
+          state.inContext[key]?.tokens ?? 0,
+          estimateItemSize(text),
+        ),
+      };
+      await session.save();
+      return result;
+    }
+    if (name === "run_script" && codeMode && backend.runScript) {
+      const a = validate(raw, ["script"]);
+      str(a, "script");
+      let active = true;
+      try {
+        return await backend.runScript(a, async (toolName, args) => {
+          if (
+            !active ||
+            typeof toolName !== "string" ||
+            !isRecord(args) ||
+            !loaded(state, "tool", toolName)
+          )
+            throw new Error(`${toolName} is not loaded`);
+          return backend.runTool(toolName, args);
+        });
+      } finally {
+        active = false;
+      }
+    }
     throw new Error(`Unknown tool: ${name}`);
   };
   const handleMessage = async (message: unknown): Promise<object | null> => {
@@ -308,10 +375,12 @@ export async function createServer({
       if (message.method === "tools/list")
         return { jsonrpc: "2.0", id, result: { tools } };
       if (message.method === "tools/call") {
-        const p = validate(message.params, ["name", "arguments"]);
+        const p = validate(message.params, ["name"], ["arguments"]);
         const name = str(p, "name")!;
         try {
-          const result = await call(name, p.arguments);
+          const result = await withSession(root, sessionId, (session) =>
+            call(name, "arguments" in p ? p.arguments : {}, session),
+          );
           return {
             jsonrpc: "2.0",
             id,
@@ -381,8 +450,8 @@ export async function serve(
   input: AsyncIterable<string>,
   output: { write(data: string): unknown },
 ): Promise<void> {
-  for await (const line of input) {
-    if (!line.trim()) continue;
+  const processLine = async (line: string) => {
+    if (!line.trim()) return;
     let message: unknown;
     try {
       message = JSON.parse(line);
@@ -390,9 +459,19 @@ export async function serve(
       output.write(
         `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`,
       );
-      continue;
+      return;
     }
     const response = await server.handle(message);
     if (response) output.write(`${JSON.stringify(response)}\n`);
+  };
+  let pending = "";
+  for await (const chunk of input) {
+    pending += chunk;
+    let boundary: number;
+    while ((boundary = pending.indexOf("\n")) !== -1) {
+      await processLine(pending.slice(0, boundary));
+      pending = pending.slice(boundary + 1);
+    }
   }
+  if (pending.trim()) await processLine(pending);
 }

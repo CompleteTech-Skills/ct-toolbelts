@@ -290,7 +290,7 @@ test("damaged state throws and JSON lines report parse errors", async (t) => {
         return { message };
       },
     },
-    ["{bad", JSON.stringify({ id: 9 })],
+    ["{bad\n", JSON.stringify({ id: 9 })],
     {
       write(line) {
         outputs.push(JSON.parse(line));
@@ -335,4 +335,266 @@ test("concurrent messages are handled one at a time", async (t) => {
     [1, 2],
   );
   assert.equal(maximum, 1);
+});
+
+test("code mode validates, authorizes, and counts only returned definitions", async (t) => {
+  const { root, server, text, b } = await setup(t, "one", { codeMode: true });
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  await text("load", { name: "pack" });
+  assert.equal(
+    (await openSession(root, "one")).state.inContext["tool:format_doc"],
+    undefined,
+  );
+  assert.match(await text("look_up_tool", { name: 3 }), /string/);
+  assert.match(await text("look_up_tool", { name: "other" }), /not loaded/);
+  assert.match(await text("run_script", { script: 5 }), /string/);
+  await text("look_up_tool", { name: "format_doc" });
+  assert.ok(
+    (await openSession(root, "one")).state.inContext["tool:format_doc"].tokens >
+      0,
+  );
+  await text("unload", {});
+  assert.ok(
+    (await openSession(root, "one")).state.inContext["tool:format_doc"],
+  );
+  const noHandlers = await createServer({
+    root,
+    sessionId: "no-handlers",
+    codeMode: true,
+    backend: { ...b.value, runScript: undefined },
+  });
+  const list = await noHandlers.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+  });
+  assert.equal(list.result.tools.length, 6);
+});
+
+test("scripts use the checked session tool callback", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  let callback;
+  const b = backend({
+    async runScript(a, run) {
+      callback = run;
+      return run(a.script, {});
+    },
+  });
+  const server = await createServer({
+    root,
+    sessionId: "script",
+    backend: b.value,
+    codeMode: true,
+  });
+  const call = async (name, args) =>
+    (
+      await server.handle({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      })
+    ).result;
+  await call("load", { name: "pack" });
+  assert.match(
+    (await call("run_script", { script: "other" })).content[0].text,
+    /not loaded/,
+  );
+  assert.equal(
+    (await call("run_script", { script: "format_doc" })).isError,
+    undefined,
+  );
+  await assert.rejects(() => callback("format_doc", {}), /not loaded/);
+  assert.equal(b.calls.filter(([name]) => name === "runTool").length, 1);
+});
+
+test("skill context counts belt instructions and distinct files without shrinking", async (t) => {
+  const { estimateItemSize } =
+    await import("../packages/core/src/item-size.ts");
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  const { text, root, b } = await setup(t);
+  b.value.readSkill = async (_name, file) =>
+    file === "extra.md" ? "Supplementary text here" : "Instructions text here";
+  await text("load", { name: "pack" });
+  await text("read_skill", { name: "plain-style" });
+  await text("read_skill", { name: "plain-style", file: "extra.md" });
+  const expected = [
+    itemSkill.shown,
+    "Instructions text here",
+    "Supplementary text here",
+  ].reduce((sum, x) => sum + estimateItemSize(x), 0);
+  assert.equal(
+    (await openSession(root, "one")).state.inContext["skill:plain-style"]
+      .tokens,
+    expected,
+  );
+  b.value.readSkill = async () => "x";
+  await text("read_skill", { name: "plain-style", file: "extra.md" });
+  await text("unload", {});
+  assert.equal(
+    (await openSession(root, "one")).state.inContext["skill:plain-style"]
+      .tokens,
+    expected,
+  );
+});
+
+test("nested corrupt states fail on open", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = join(
+    root,
+    `${createHash("sha256").update("bad").digest("hex")}.json`,
+  );
+  for (const value of [
+    { loads: { pack: null }, inContext: {} },
+    {
+      loads: { pack: [{ kind: "belt", name: "x", shown: "x" }] },
+      inContext: {},
+    },
+    { loads: {}, inContext: { x: { kind: "tool", name: "x", tokens: -1 } } },
+    { loads: {}, inContext: {}, contextParts: { x: { file: "bad" } } },
+  ]) {
+    await writeFile(path, JSON.stringify(value));
+    await assert.rejects(
+      () => openSession(root, "bad"),
+      /invalid session state/,
+    );
+  }
+});
+
+test("same-session instances see current loads and authorization", async (t) => {
+  const { root, server, text, b } = await setup(t);
+  const other = await createServer({
+    root,
+    sessionId: "one",
+    backend: b.value,
+  });
+  const call = async (target, name, args = {}) =>
+    (
+      await target.handle({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name, arguments: args },
+      })
+    ).result;
+  await Promise.all([
+    text("load", { name: "pack" }),
+    call(other, "load", { name: "other" }),
+  ]);
+  assert.match((await call(server, "status")).content[0].text, /pack/);
+  assert.match((await call(server, "status")).content[0].text, /other/);
+  await call(other, "unload", { name: "pack" });
+  assert.match(
+    (await call(server, "run_tool", { name: "format_doc", arguments: {} }))
+      .content[0].text,
+    /not loaded/,
+  );
+});
+
+test("stream framing supports split and combined lines and a final partial line", async () => {
+  const output = [];
+  await serve(
+    {
+      async handle(m) {
+        return m;
+      },
+    },
+    ['{"id":', '1}\n{"id":2}\n{"id":', "3}"],
+    {
+      write(x) {
+        output.push(JSON.parse(x));
+      },
+    },
+  );
+  assert.deepEqual(output, [{ id: 1 }, { id: 2 }, { id: 3 }]);
+});
+
+test("omitted call arguments default to an object but invalid values fail", async (t) => {
+  const { server } = await setup(t);
+  const call = (params) =>
+    server.handle({ jsonrpc: "2.0", id: 1, method: "tools/call", params });
+  assert.equal((await call({ name: "status" })).result.isError, undefined);
+  assert.equal(
+    (await call({ name: "status", arguments: null })).result.isError,
+    true,
+  );
+});
+
+test("exact tool named tool takes precedence over the alias", async (t) => {
+  const { text, b } = await setup(t);
+  b.value.load = async () => ({
+    status: "loaded",
+    items: [itemTool, { kind: "tool", name: "tool", shown: "tool" }],
+  });
+  await text("load", { name: "pack" });
+  await text("run_tool", { name: "tool", arguments: {} });
+  assert.equal(
+    b.calls.filter(([name]) => name === "runTool").at(-1)[1],
+    "tool",
+  );
+});
+
+test("session lock coordinates separate processes", async (t) => {
+  const { spawn } = await import("node:child_process");
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const moduleUrl = new URL(
+    "../packages/server/src/session-state.ts",
+    import.meta.url,
+  ).href;
+  const source = `import { withSession } from ${JSON.stringify(moduleUrl)};
+    await withSession(process.argv[1], "shared", async (s) => {
+      process.stdout.write("locked\\n");
+      await new Promise(resolve => setTimeout(resolve, 150));
+      s.state.loads.first = [{ kind: "tool", name: "first", shown: "first" }];
+      await s.save();
+    });`;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--input-type=module", "-e", source, root],
+    { stdio: ["ignore", "pipe", "pipe"] },
+  );
+  const ended = new Promise((resolve, reject) => {
+    let errors = "";
+    child.stderr.on("data", (data) => {
+      errors += data;
+    });
+    child.on("error", reject);
+    child.on("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error(errors)),
+    );
+  });
+  await new Promise((resolve, reject) => {
+    child.stdout.once("data", resolve);
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (code !== 0) reject(new Error("child failed before locking"));
+    });
+  });
+  const b = backend();
+  const server = await createServer({
+    root,
+    sessionId: "shared",
+    backend: b.value,
+  });
+  await server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "load", arguments: { name: "other" } },
+  });
+  await ended;
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  assert.deepEqual(
+    Object.keys((await openSession(root, "shared")).state.loads).sort(),
+    ["first", "other"],
+  );
 });
