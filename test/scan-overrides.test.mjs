@@ -108,16 +108,17 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
 });
 
 test("plural and acronym malware names stay scoped to finding identity", () => {
-  for (const type of [
-    "Rootkits",
-    "Keyloggers",
-    "Spywares",
-    "Ransomwares",
-    "Malwares",
-    "MALWAREDetected",
-    "TROJANDownloader",
-    "IOCMalware",
+  for (const [type, normalized] of [
+    ["Rootkits", "rootkits"],
+    ["Keyloggers", "keyloggers"],
+    ["Spywares", "spywares"],
+    ["Ransomwares", "ransomwares"],
+    ["Malwares", "malwares"],
+    ["MALWAREDetected", "malware-detected"],
+    ["TROJANDownloader", "trojan-downloader"],
+    ["IOCMalware", "ioc-malware"],
   ]) {
+    assert.equal(scanType(type), normalized, type);
     const finding = { ...malwareFinding, type };
     const overrides = createOverrides(skill, [finding], {
       by: "person",
