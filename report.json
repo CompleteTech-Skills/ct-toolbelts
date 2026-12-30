@@ -2,10 +2,12 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The second belt never requested the exact shared folder revision that the first belt had warmed.",
+      "done": "Belt two now includes and requests the warmed shared revision with the offline reader, then checks its identity and bytes; a separate new folder at a later revision preserves the other cache cases. The focused cross-belt test passes."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "Node 24.24.0: npm run format:check passed; npm run typecheck passed with TypeScript 5.9.3; node --experimental-strip-types --test test/folder-cache-cross-belt-reuse.test.mjs passed (1 test). Prettier write and git diff --check passed. npm ls --depth=0 found the pinned @types/node 22.20.8, ajv 8.21.0, and yaml 2.9.1 unavailable (installed versions were 22.19.0, 8.20.0, and 2.8.1), so the typecheck and test did not use the exact dependency set. Two intermediate focused test runs failed: one fixture violated the belt parser's duplicate repository/path rule; after removing that duplicate, a read-count expectation still counted an unnecessary read. Both were corrected; the final focused test passed. No other test files were run.",
+  "left": [
+    "The exact pinned @types/node, ajv, and yaml versions are not installed in this offline environment; those integration gates need to be rerun with the pinned dependencies."
+  ]
 }

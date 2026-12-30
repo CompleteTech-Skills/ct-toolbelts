@@ -10,6 +10,7 @@ import { cacheSkillFolder } from "../packages/core/src/skill-folder-cache.ts";
 const repository = "example-org/cross-belt-fixture";
 const sharedFolder = "skills/shared";
 const siblingFolder = "skills/sibling";
+const newFolder = "skills/new";
 
 function objectId(type, bytes) {
   return createHash("sha1")
@@ -43,6 +44,10 @@ function revision(label, sharedText) {
   const siblingFiles = new Map([
     ["SKILL.md", Buffer.from("# Sibling skill\n")],
     ["notes.md", Buffer.from("sibling bytes\n")],
+  ]);
+  const newFiles = new Map([
+    ["SKILL.md", Buffer.from(`# New ${label}\n`)],
+    ["notes.md", Buffer.from(`new ${label} bytes\n`)],
   ]);
 
   function tree(entries) {
@@ -86,6 +91,7 @@ function revision(label, sharedText) {
         new Map([
           ["shared", sharedFiles],
           ["sibling", siblingFiles],
+          ["new", newFiles],
         ]),
       ],
     ]),
@@ -100,9 +106,11 @@ function revision(label, sharedText) {
     commit,
     shared: makeSnapshot(sharedFolder, commit, sharedEntries, git),
     sibling: makeSnapshot(siblingFolder, commit, siblingFiles, git),
+    new: makeSnapshot(newFolder, commit, newFiles, git),
     expected: new Map([
       [sharedFolder, sharedEntries],
       [siblingFolder, siblingFiles],
+      [newFolder, newFiles],
     ]),
   };
 }
@@ -158,9 +166,15 @@ items:
     commit: ${firstRevision.commit}
     found_on: [gamma]
   - kind: skill
-    name: shared-new
+    name: shared
     repo: github.com/${repository}
     path: ${sharedFolder}
+    commit: ${firstRevision.commit}
+    found_on: [epsilon]
+  - kind: skill
+    name: new
+    repo: github.com/${repository}
+    path: ${newFolder}
     commit: ${secondRevision.commit}
     found_on: [delta, alpha]
 `);
@@ -172,13 +186,13 @@ items:
   );
   assert.deepEqual(
     beltTwo.items.map((item) => item.path),
-    [siblingFolder, sharedFolder],
+    [siblingFolder, sharedFolder, newFolder],
   );
 
   const available = new Map([
     [`${sharedFolder}@${firstRevision.commit}`, firstRevision.shared],
     [`${siblingFolder}@${firstRevision.commit}`, firstRevision.sibling],
-    [`${sharedFolder}@${secondRevision.commit}`, secondRevision.shared],
+    [`${newFolder}@${secondRevision.commit}`, secondRevision.new],
   ]);
   const reads = [];
   const readSnapshot = async (identity) => {
@@ -237,17 +251,27 @@ items:
         error: "offline reader must not be contacted",
       },
       {
-        key: `${sharedFolder}@${secondRevision.commit}`,
+        key: `${sharedFolder}@${firstRevision.commit}`,
+        hit: true,
+        error: undefined,
+      },
+      {
+        key: `${newFolder}@${secondRevision.commit}`,
         hit: false,
         error: "offline reader must not be contacted",
       },
     ],
   );
+  await assertCached(
+    offlineResults[1].cached,
+    identity(beltTwo.items[1]),
+    firstRevision.expected.get(sharedFolder),
+  );
   assert.deepEqual(reads, [identity(beltOne.items[0])]);
 
   for (const item of beltTwo.items) {
     const expectedRevision =
-      item.path === siblingFolder ? firstRevision : secondRevision;
+      item.commit === firstRevision.commit ? firstRevision : secondRevision;
     const cached = await request(item);
     await assertCached(
       cached,
@@ -258,7 +282,7 @@ items:
   assert.deepEqual(reads, [
     identity(beltOne.items[0]),
     identity(beltTwo.items[0]),
-    identity(beltTwo.items[1]),
+    identity(beltTwo.items[2]),
   ]);
 
   for (const belt of [beltTwo, beltOne]) {
@@ -276,6 +300,6 @@ items:
   assert.deepEqual(reads, [
     identity(beltOne.items[0]),
     identity(beltTwo.items[0]),
-    identity(beltTwo.items[1]),
+    identity(beltTwo.items[2]),
   ]);
 });
