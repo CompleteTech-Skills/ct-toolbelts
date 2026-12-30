@@ -117,11 +117,18 @@ export function openBeltLibrary(o: {
 
   async function readEntry(id: string): Promise<LibraryEntry | undefined> {
     if (!validId.test(id)) return undefined;
+    const path = filePath(id);
+    let content: string;
     try {
-      const path = filePath(id);
       const info = await fs.lstat(path);
       if (!info.isFile() || info.isSymbolicLink()) return undefined;
-      const raw: unknown = JSON.parse(await fs.readFile(path, "utf8"));
+      content = await fs.readFile(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    try {
+      const raw: unknown = JSON.parse(content);
       if (!raw || typeof raw !== "object") return undefined;
       const record = raw as Record<string, unknown>;
       if (
@@ -278,7 +285,13 @@ export function openBeltLibrary(o: {
     for (const name of names) {
       if (!name.endsWith(".json")) continue;
       const id = name.slice(0, -5);
-      const entry = await readEntry(id);
+      let entry: LibraryEntry | undefined;
+      try {
+        entry = await readEntry(id);
+      } catch {
+        unreadable.push(name);
+        continue;
+      }
       if (entry) entries.push(entry);
       else unreadable.push(name);
     }
