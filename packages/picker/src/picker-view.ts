@@ -209,10 +209,12 @@ export const PICKER_COLOURS = [
   },
 ] as const;
 
-export const PICKER_SCRIPT = `document.addEventListener("submit", async (event) => {
+export const PICKER_SCRIPT = `let latestRequest = 0;
+document.addEventListener("submit", async (event) => {
   const form = event.target;
   if (!(form instanceof HTMLFormElement)) return;
   event.preventDefault();
+  const requestId = ++latestRequest;
   const submitter = event.submitter;
   const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
   const announcement = document.getElementById("announcement");
@@ -225,15 +227,18 @@ export const PICKER_SCRIPT = `document.addEventListener("submit", async (event) 
     });
     if (!response.ok) throw new Error("Picker request failed");
     const update = await response.json();
+    if (requestId !== latestRequest) return;
     const main = document.getElementById("main");
     if (!main || typeof update.title !== "string" || typeof update.main !== "string") throw new Error("Invalid picker response");
     document.title = update.title;
+    const heading = document.querySelector("h1");
+    if (heading) heading.textContent = update.title;
     main.innerHTML = update.main;
     if (announcement) announcement.textContent = typeof update.announcement === "string" ? update.announcement : "";
     const nextFocus = focusedId ? document.getElementById(focusedId) : null;
-    (nextFocus || document.querySelector("h1"))?.focus();
+    (nextFocus || heading)?.focus();
   } catch {
-    if (announcement) announcement.textContent = "The request failed. Reopen the picker from the agent.";
+    if (requestId === latestRequest && announcement) announcement.textContent = "The request failed. Reopen the picker from the agent.";
   }
 });`;
 

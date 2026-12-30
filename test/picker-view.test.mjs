@@ -95,3 +95,122 @@ test("picker script parses and implements fetch submission", () => {
   assert.match(PICKER_SCRIPT, /fetch\("\/action"/);
   assert.match(PICKER_SCRIPT, /reopen the picker from the agent/i);
 });
+
+test("updates and focuses the heading when a response changes the title", async () => {
+  const heading = {
+    textContent: "Search belts",
+    focus() {
+      this.focused = true;
+    },
+  };
+  const main = { innerHTML: "" };
+  const announcement = { textContent: "" };
+  const document = {
+    title: "Search belts",
+    activeElement: null,
+    addEventListener(_type, listener) {
+      this.listener = listener;
+    },
+    getElementById(id) {
+      return id === "main" ? main : announcement;
+    },
+    querySelector() {
+      return heading;
+    },
+  };
+  class Form {}
+  class Element {}
+  class Data {
+    constructor() {}
+  }
+  const fetch = async () => ({
+    ok: true,
+    json: async () => ({
+      title: "Approve belt",
+      main: "<p>Review</p>",
+      announcement: "Review items",
+    }),
+  });
+  new Function(
+    "document",
+    "HTMLFormElement",
+    "HTMLElement",
+    "FormData",
+    "fetch",
+    PICKER_SCRIPT,
+  )(document, Form, Element, Data, fetch);
+  await document.listener({
+    target: new Form(),
+    preventDefault() {},
+    submitter: null,
+  });
+  assert.equal(document.title, "Approve belt");
+  assert.equal(heading.textContent, "Approve belt");
+  assert.equal(heading.focused, true);
+  assert.equal(main.innerHTML, "<p>Review</p>");
+  assert.equal(announcement.textContent, "Review items");
+});
+
+test("ignores an older response that arrives after a newer submission", async () => {
+  const heading = { textContent: "Search belts", focus() {} };
+  const main = { innerHTML: "" };
+  const announcement = { textContent: "" };
+  const document = {
+    title: "Search belts",
+    activeElement: null,
+    addEventListener(_type, listener) {
+      this.listener = listener;
+    },
+    getElementById(id) {
+      return id === "main" ? main : announcement;
+    },
+    querySelector() {
+      return heading;
+    },
+  };
+  class Form {}
+  class Element {}
+  class Data {
+    constructor() {}
+  }
+  const pending = [];
+  const fetch = () => new Promise((resolve) => pending.push(resolve));
+  new Function(
+    "document",
+    "HTMLFormElement",
+    "HTMLElement",
+    "FormData",
+    "fetch",
+    PICKER_SCRIPT,
+  )(document, Form, Element, Data, fetch);
+  const submit = () =>
+    document.listener({
+      target: new Form(),
+      preventDefault() {},
+      submitter: null,
+    });
+  const older = submit();
+  const newer = submit();
+  pending[1]({
+    ok: true,
+    json: async () => ({
+      title: "Newer",
+      main: "new",
+      announcement: "new done",
+    }),
+  });
+  await newer;
+  pending[0]({
+    ok: true,
+    json: async () => ({
+      title: "Older",
+      main: "old",
+      announcement: "old done",
+    }),
+  });
+  await older;
+  assert.equal(document.title, "Newer");
+  assert.equal(heading.textContent, "Newer");
+  assert.equal(main.innerHTML, "new");
+  assert.equal(announcement.textContent, "new done");
+});
