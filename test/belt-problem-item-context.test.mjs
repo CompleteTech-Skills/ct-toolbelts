@@ -330,3 +330,21 @@ test("labels tool problems in flow-style YAML items", () => {
     "flow-server / flow-tool",
   );
 });
+
+test("labels an inline flow-style items list", () => {
+  const text = [
+    "format_version: 1",
+    "name: context-test",
+    'version: "1.0.0"',
+    'items: [{kind: tool, server: inline-server, package: "npm:@example-org/tools@1.2.3", tools: [{name: inline-tool, fingerprint: "sha256:bad"}]}]',
+    "",
+  ].join("\n");
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  assert.equal(
+    addBeltProblemItemContext(text, result.problems).find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    "inline-server / inline-tool",
+  );
+});
