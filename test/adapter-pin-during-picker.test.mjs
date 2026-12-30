@@ -216,3 +216,17 @@ test("a fake that silently drops delivery is detected by injected observers", ()
     ],
   );
 });
+
+test("an unexpected server pin is reported alongside the expected pin", () => {
+  const observation = {
+    pickerCalls: [{ url: "http://127.0.0.1:5/picker", outcome: "opened" }],
+    deliveries: [{ pin, destination: { by: "server" }, outcome: "stored" }],
+    storedPins: [pin, { ...pin, belt: "other-belt" }],
+    folderWrites: 0,
+  };
+
+  assert.deepEqual(
+    pinDuringPickerProblems(pin, observation, { by: "server" }),
+    ["successful pin was not stored exactly once on the server"],
+  );
+});

@@ -30,13 +30,13 @@ export function pinDuringPickerProblems(
     problems.push("pinning wrote to an agent folder");
   }
   if (result?.by === "server") {
-    const matching = observation.storedPins.filter(
-      (pin) =>
-        pin.belt === expected.belt &&
-        pin.agent === expected.agent &&
-        pin.project === expected.project,
-    );
-    if (matching.length !== 1) {
+    const stored = observation.storedPins;
+    if (
+      stored.length !== 1 ||
+      stored[0]?.belt !== expected.belt ||
+      stored[0]?.agent !== expected.agent ||
+      stored[0]?.project !== expected.project
+    ) {
       problems.push("successful pin was not stored exactly once on the server");
     }
     const storedDeliveries = observation.deliveries.filter(
