@@ -75,12 +75,9 @@ function buildContext(
   userSetting: number | null,
 ): ContextState {
   const report = copyReport(request.report);
-  if (
-    request.phase === "mid-session" &&
-    request.previousContext !== undefined
-  ) {
+  if (request.phase === "mid-session") {
     return changeContext(
-      request.previousContext,
+      request.previousContext ?? startContext({ report, userSetting }),
       request.change ?? { type: "load", items: [] },
       { phase: "mid-session", report, userSetting },
     );

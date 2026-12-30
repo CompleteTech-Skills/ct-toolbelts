@@ -490,6 +490,34 @@ test("subtracts loaded items from mid-session free-space estimates", async () =>
   assert.equal(midSetting.scoreInput.items[0].tokens, 10_000);
 });
 
+test("uses mid-session reports without a previous context", async () => {
+  const flow = createContextPromptFlow(openContextSizes(memoryFile(undefined)));
+  const key = { agent: "codex", model: "model-a" };
+
+  const measured = await flow.open({
+    key,
+    report: { totalWindow: 150_000, freeSpace: 110_000 },
+    personPresent: true,
+    phase: "mid-session",
+  });
+  assert.equal(measured.context.available.basis, "free-space");
+  assert.equal(measured.estimate, false);
+  assert.equal(measured.freeSpaceLabel, "Free space: 110000 tokens");
+
+  const estimated = await flow.open({
+    key,
+    report: { totalWindow: 200_000, freeSpace: null },
+    personPresent: true,
+    phase: "mid-session",
+  });
+  assert.equal(estimated.context.available.basis, "total-window");
+  assert.equal(estimated.estimate, true);
+  assert.equal(
+    estimated.freeSpaceLabel,
+    "Free space: 200000 tokens (estimate)",
+  );
+});
+
 test("rejects handle before open", async () => {
   const flow = createContextPromptFlow(openContextSizes(memoryFile(undefined)));
   await assert.rejects(
