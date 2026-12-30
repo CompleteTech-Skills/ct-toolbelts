@@ -87,7 +87,13 @@ export function compareEstimateRetentionDiscrepancies(input: {
     throw new TypeError("Events and reported usage must be arrays");
   }
 
-  const estimated: UsageItem[] = contextUsage({ events: input.events }).items;
+  const estimated: UsageItem[] = contextUsage({
+    events: input.events,
+  }).items.filter(
+    (item) =>
+      item.inContext !== false &&
+      !(item.kind === "tool" && item.definitionInContext === false),
+  );
   const reportByIdentity = new Map<string, ReportedUsageItem>();
   for (const item of input.reported) {
     validateReportedItem(item);

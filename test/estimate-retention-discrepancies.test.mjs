@@ -123,3 +123,63 @@ test("synthetic opposite matched errors remain visible when their signed total c
   assert.equal(result.matched.overestimatedTokens, 1);
   assert.equal(result.matched.underestimatedTokens, 1);
 });
+
+test("items absent from context are excluded before estimate and match counts", () => {
+  const result = compareEstimateRetentionDiscrepancies({
+    events: [
+      {
+        kind: "tool",
+        serverId: "synthetic-server",
+        name: "unshown-code-tool",
+        event: "loaded",
+        codeMode: true,
+      },
+      {
+        kind: "tool",
+        serverId: "synthetic-server",
+        name: "cleared-tool",
+        event: "loaded",
+        text: "abcdefgh",
+      },
+      {
+        kind: "tool",
+        serverId: "synthetic-server",
+        name: "cleared-tool",
+        event: "unloaded",
+        text: "",
+        textMode: "current",
+      },
+    ],
+    reported: [
+      {
+        kind: "tool",
+        serverId: "synthetic-server",
+        name: "unshown-code-tool",
+        tokens: 0,
+      },
+      {
+        kind: "tool",
+        serverId: "synthetic-server",
+        name: "cleared-tool",
+        tokens: 0,
+      },
+    ],
+  });
+
+  assert.equal(result.estimatedItemCount, 0);
+  assert.deepEqual(result.retainedEstimateOnly, {
+    itemCount: 0,
+    estimatedTokens: 0,
+  });
+  assert.deepEqual(result.matched, {
+    itemCount: 0,
+    knownCount: 0,
+    unknownCount: 0,
+    estimatedTokens: 0,
+    reportedTokens: 0,
+    signedDifferenceTokens: 0,
+    overestimatedTokens: 0,
+    underestimatedTokens: 0,
+  });
+  assert.equal(result.reportOnly.itemCount, 2);
+});
