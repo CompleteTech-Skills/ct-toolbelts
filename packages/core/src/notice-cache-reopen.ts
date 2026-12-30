@@ -167,10 +167,9 @@ export function createNoticeCacheReopen(
         throw new TypeError("Belt name and version must be strings");
       }
 
-      const currentNow = readNow(now);
-
       return files.withLock(filePath, async () => {
         const saved = await readSaved();
+        const currentNow = readNow(now);
         const stale = needsRefresh(saved, currentNow, maxAgeMs);
 
         if (saved !== null && !stale) {

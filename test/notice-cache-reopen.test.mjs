@@ -326,6 +326,44 @@ test("expired data without a match returns unknown instead of clear", async () =
   assert.match(html, new RegExp(`Last checked: ${T0.replace(/\./g, "\\.")}`));
 });
 
+test("a check waiting for the cache lock samples the clock after the wait", async () => {
+  const storage = memoryFiles();
+  const clock = makeClock(T0);
+  const initial = createNoticeCacheReopen({
+    path: cachePath,
+    files: storage.api,
+    now: clock.now,
+    maxAgeMs: 1_000,
+    supplier: () => noticeList([], T0),
+  });
+  await initial.check({ belt: "starter", version: "1.2.0" });
+
+  let calls = 0;
+  const queued = createNoticeCacheReopen({
+    path: cachePath,
+    files: storage.api,
+    now: clock.now,
+    maxAgeMs: 1_000,
+    supplier: () => {
+      calls += 1;
+      throw new Error("offline");
+    },
+  });
+
+  let pending;
+  await storage.api.withLock(cachePath, async () => {
+    pending = queued.check({ belt: "starter", version: "1.2.0" });
+    clock.set(new Date(Date.parse(T0) + 2_000).toISOString());
+  });
+  const result = await pending;
+
+  assert.equal(calls, 1);
+  assert.equal(result.source, "cache");
+  assert.equal(result.noticeCheck.status, "unknown");
+  assert.equal(result.noticeCheck.stale, true);
+  assert.equal(result.saved.checkedAt, T0);
+});
+
 test("no previous check returns unknown distinct from clear and never saves a check date", async () => {
   const storage = memoryFiles();
   const cache = createNoticeCacheReopen({
