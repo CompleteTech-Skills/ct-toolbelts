@@ -61,6 +61,9 @@ test("parseSourceList validates shape, size, keys, connectors, ids, and origins"
     list([source({ baseUrl: "https://test.localhost" })]),
     list([source({ baseUrl: "https://localhost." })]),
     list([source({ baseUrl: "https://test.localhost." })]),
+    list([source({ baseUrl: "https://printer" })]),
+    list([source({ baseUrl: "https://printer.local" })]),
+    list([source({ baseUrl: "https://sub.printer.local." })]),
     list([source({ baseUrl: "https://127.0.0.1." })]),
   ];
   for (const invalid of malformed)
@@ -218,6 +221,24 @@ test("loads newer fetched data, saves changes, and preserves state on fetch or s
   });
   assert.equal(failed.state.list.revision, 1);
   assert.equal(failed.notices[0].kind, "update-failed");
+});
+
+test("rejects local hostnames in fetched and saved source states", async () => {
+  const unsafe = source({ baseUrl: "https://printer.local" });
+  const saved = JSON.stringify(state([source()], 3));
+  const fetched = await loadSources({
+    readSaved: async () => saved,
+    save: async () => assert.fail("invalid update must not be saved"),
+    fetchText: async () => JSON.stringify(list([unsafe], 4)),
+  });
+  assert.equal(fetched.state.list.revision, 3);
+  assert.equal(fetched.notices[0].kind, "update-failed");
+
+  const recovered = await loadSources({
+    readSaved: async () => JSON.stringify(state([unsafe], 3)),
+    save: async () => {},
+  });
+  assert.deepEqual(recovered.state.list, BUILT_IN_SOURCES);
 });
 
 test("a transient read failure never overwrites unread saved data", async () => {

@@ -5,6 +5,13 @@ export type SourceEntry = {
   id: string;
   name: string;
   connector: ConnectorType;
+  // Syntax validation alone cannot establish a public destination. Before a
+  // connector uses this origin, it must resolve the host for each connection,
+  // reject non-public addresses (including mapped addresses), and pin the
+  // connection to a checked address while verifying TLS for the original host.
+  // Disable redirects or repeat these checks for each redirect; do not use a
+  // proxy that resolves the destination outside this enforcement. No connector
+  // transport is implemented here, so callers must supply that protection.
   baseUrl: string;
   enabled: boolean;
   saveResults: boolean;
@@ -135,6 +142,9 @@ function validateSource(value: unknown): SourceEntry {
     url.password !== "" ||
     url.port !== "" ||
     url.origin !== source.baseUrl ||
+    !host.includes(".") ||
+    host === "local" ||
+    host.endsWith(".local") ||
     host === "localhost" ||
     host.endsWith(".localhost") ||
     ipv4 ||
