@@ -326,7 +326,7 @@ test("failed unload rereads observations and reports failure without removing th
   assert.equal(session.reads, 4);
   assert.match(
     thrownFailure.announcement ?? "",
-    /writer was not unloaded\. The unload failed\./,
+    /writer: the unload request failed, so its outcome could not be confirmed/,
   );
   assert.deepEqual(
     collectElements(

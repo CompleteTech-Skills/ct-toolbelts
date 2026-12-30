@@ -31,6 +31,7 @@ export type StarCommandState = {
   read(): Promise<StarState>;
   completeCommand(events: readonly SessionEvent[]): Promise<StarCommandResult>;
   recordStar(timing: ThanksTiming): Promise<StarNoticeResult>;
+  setDontAskAgain(): Promise<StarState>;
 };
 
 function assertLockedFile(file: unknown): asserts file is StarStateFile {
@@ -95,6 +96,16 @@ export function openStarCommandState(file: StarStateFile): StarCommandState {
           state: noticed.state,
           message: noticed.message,
         };
+      });
+    },
+
+    async setDontAskAgain(): Promise<StarState> {
+      return file.withLock(async () => {
+        const current = readStarState(await file.read());
+        if (current.dontAskAgain) return current;
+        const next = { ...current, dontAskAgain: true };
+        await file.replace(writeStarState(next));
+        return next;
       });
     },
   };

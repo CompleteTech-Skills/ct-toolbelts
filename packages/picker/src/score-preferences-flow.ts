@@ -29,11 +29,32 @@ export type ScorePreferencesFlow = {
   handle(values: ActionValues): Promise<ScorePreferencesState>;
 };
 
+function captureValues(values: ActionValues): ActionValues {
+  const captured: Record<string, string[]> = Object.create(null);
+  for (const key of Object.keys(values)) {
+    const entries = values[key];
+    if (Array.isArray(entries)) {
+      captured[key] = [...entries];
+    }
+  }
+  return captured;
+}
+
 export function createScorePreferencesFlow(
   input: ScorePreferencesInput,
 ): ScorePreferencesFlow {
   const store = openScoreSettings(input.file);
   let current: ScoreSettings | undefined;
+  let queue: Promise<void> = Promise.resolve();
+
+  const enqueue = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = queue.then(task);
+    queue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  };
 
   const buildState = (
     settings: ScoreSettings,
@@ -56,62 +77,69 @@ export function createScorePreferencesFlow(
   };
 
   return {
-    async open(): Promise<ScorePreferencesState> {
-      const loaded = await store.read();
-      current = { ...loaded.settings };
-      const problems = loaded.problem === null ? [] : [loaded.problem];
-      return buildState(current, problems);
-    },
-
-    async handle(values: ActionValues): Promise<ScorePreferencesState> {
-      if (current === undefined) {
+    open(): Promise<ScorePreferencesState> {
+      return enqueue(async () => {
         const loaded = await store.read();
         current = { ...loaded.settings };
-      }
+        const problems = loaded.problem === null ? [] : [loaded.problem];
+        return buildState(current, problems);
+      });
+    },
 
-      const actions = Object.hasOwn(values, "action")
-        ? values.action
-        : undefined;
-      const action =
-        Array.isArray(actions) && actions.length === 1 ? actions[0] : undefined;
-
-      if (action === "save-levels") {
-        const checked = readScoreSettings(values);
-        if (!checked.ok) {
-          return buildState(current, checked.problems);
+    handle(values: ActionValues): Promise<ScorePreferencesState> {
+      const captured = captureValues(values);
+      return enqueue(async () => {
+        if (current === undefined) {
+          const loaded = await store.read();
+          current = { ...loaded.settings };
         }
 
-        let saved;
-        try {
-          saved = await store.save(checked.settings);
-        } catch {
-          return buildState(current, [
-            "Could not save score settings. Previous values were kept.",
-          ]);
+        const actions = Object.hasOwn(captured, "action")
+          ? captured.action
+          : undefined;
+        const action =
+          Array.isArray(actions) && actions.length === 1
+            ? actions[0]
+            : undefined;
+
+        if (action === "save-levels") {
+          const checked = readScoreSettings(captured);
+          if (!checked.ok) {
+            return buildState(current, checked.problems);
+          }
+
+          let saved;
+          try {
+            saved = await store.save(checked.settings);
+          } catch {
+            return buildState(current, [
+              "Could not save score settings. Previous values were kept.",
+            ]);
+          }
+          if (!saved.ok) {
+            return buildState(current, saved.problems);
+          }
+
+          current = { ...saved.settings };
+          return buildState(current);
         }
-        if (!saved.ok) {
-          return buildState(current, saved.problems);
+
+        if (action === "reset-levels") {
+          let defaults: ScoreSettings;
+          try {
+            defaults = await store.restoreDefaults();
+          } catch {
+            return buildState(current, [
+              "Could not restore default score settings. Previous values were kept.",
+            ]);
+          }
+
+          current = { ...defaults };
+          return buildState(current);
         }
 
-        current = { ...saved.settings };
-        return buildState(current);
-      }
-
-      if (action === "reset-levels") {
-        let defaults: ScoreSettings;
-        try {
-          defaults = await store.restoreDefaults();
-        } catch {
-          return buildState(current, [
-            "Could not restore default score settings. Previous values were kept.",
-          ]);
-        }
-
-        current = { ...defaults };
-        return buildState(current);
-      }
-
-      return buildState(current, ["Unknown score settings action."]);
+        return buildState(current, ["Unknown score settings action."]);
+      });
     },
   };
 }

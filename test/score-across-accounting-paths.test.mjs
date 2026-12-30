@@ -305,6 +305,7 @@ async function runLifecycle(t, { multiplier, unknown = false }) {
             [guideKey]: GUIDE_EXPANDED_TOKENS,
             [searchKey]: SEARCH_TOKENS,
           },
+          capacityOnlyResidents: [{ key: searchKey, kind: "tool" }],
         }),
     ...multOpt,
   });

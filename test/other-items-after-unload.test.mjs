@@ -112,6 +112,34 @@ test("unavailable report remains visible after unload", async () => {
   assert.match(renderNodes(view.body), /inside unloaded\./);
 });
 
+test("keeps the refresh view when snapshots stay unavailable after unload", async () => {
+  let reads = 0;
+  const view = await handleUnloadWithOtherView(
+    { item: ["remove"] },
+    {
+      async read() {
+        reads += 1;
+        if (reads === 1) return snapshot([row("remove", "tool", "inside")]);
+        throw new Error("snapshot unavailable");
+      },
+      async unload() {
+        return { ok: true };
+      },
+    },
+    {
+      supported: true,
+      items: [{ kind: "skill", name: "outside", tokens: 25 }],
+    },
+  );
+
+  const html = renderNodes(view.body);
+  assert.equal(reads, 3);
+  assert.match(view.announcement, /inside unloaded\./);
+  assert.match(html, /updated size and score data are unavailable/);
+  assert.match(html, /Refresh loaded items and score/);
+  assert.doesNotMatch(html, /Good<\/strong> 12|Unload inside/);
+});
+
 test("uses refreshed outside report when a size changes from unknown to zero", async () => {
   const deps = {
     async read() {
