@@ -123,7 +123,10 @@ test("runs only safe read-only git commands and accepts valid belts and docs", a
       "belts/sample.yaml",
     ),
   ]);
-  const { calls, git } = makeFakeGit({ tree, blobs: { [OID_2]: beltBytes } });
+  const { calls, git } = makeFakeGit({
+    tree,
+    blobs: { [OID_1]: enc.encode("valid documentation\n"), [OID_2]: beltBytes },
+  });
 
   const result = await checkPullRequestBelts({
     number: "42",
@@ -138,8 +141,42 @@ test("runs only safe read-only git commands and accepts valid belts and docs", a
     ["fetch", "--no-tags", "--depth=1", "origin", "refs/pull/42/head"],
     ["rev-parse", "FETCH_HEAD"],
     ["ls-tree", "-r", "-z", "--long", "FETCH_HEAD", "--", "belts/"],
+    ["cat-file", "blob", OID_1],
+    ["cat-file", "blob", OID_1],
     ["cat-file", "blob", OID_2],
   ]);
+});
+
+test("refuses invalid UTF-8 in README.md and LICENSING.md", async () => {
+  const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0x80]);
+  for (const name of ["README.md", "LICENSING.md"]) {
+    const tree = concatBytes([
+      treeRecord(
+        "100644",
+        "blob",
+        OID_1,
+        invalidUtf8.byteLength,
+        `belts/${name}`,
+      ),
+      treeRecord("100644", "blob", OID_2, 1, "belts/sample.yaml"),
+    ]);
+    const { git } = makeFakeGit({
+      tree,
+      blobs: { [OID_1]: invalidUtf8, [OID_2]: enc.encode("x") },
+    });
+    const result = await checkPullRequestBelts({
+      number: "42",
+      headSha: HEAD_SHA,
+      git,
+    });
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.lines.some((entry) =>
+        entry.includes(`invalid UTF-8 in "${name}"`),
+      ),
+    );
+    assertAllLinesSafe(result.lines);
+  }
 });
 
 test("passes when no belts are present", async () => {

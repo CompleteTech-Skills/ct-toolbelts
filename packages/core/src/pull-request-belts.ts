@@ -194,24 +194,24 @@ export async function checkPullRequestBelts(o: {
       continue;
     }
     if (ALLOWED_EXTRA_FILES.has(entry.name)) {
-      if (entry.name === "index.json") {
-        const blob = await o.git(["cat-file", "blob", entry.oid]);
-        if (blob.byteLength > MAX_BLOB_BYTES) {
-          ok = false;
-          lines.push(
-            line(
-              `Refused oversized blob ${JSON.stringify(entry.name)} (${blob.byteLength} bytes).`,
-            ),
-          );
-          continue;
-        }
-        indexText = decodeStrict(blob);
-        if (indexText === undefined) {
-          ok = false;
-          lines.push(
-            line(`Refused invalid UTF-8 in ${JSON.stringify(entry.name)}.`),
-          );
-        }
+      const blob = await o.git(["cat-file", "blob", entry.oid]);
+      if (blob.byteLength > MAX_BLOB_BYTES) {
+        ok = false;
+        lines.push(
+          line(
+            `Refused oversized blob ${JSON.stringify(entry.name)} (${blob.byteLength} bytes).`,
+          ),
+        );
+        continue;
+      }
+      const text = decodeStrict(blob);
+      if (text === undefined) {
+        ok = false;
+        lines.push(
+          line(`Refused invalid UTF-8 in ${JSON.stringify(entry.name)}.`),
+        );
+      } else if (entry.name === "index.json") {
+        indexText = text;
       }
       continue;
     }
