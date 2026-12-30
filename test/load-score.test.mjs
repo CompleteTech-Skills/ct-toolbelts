@@ -114,6 +114,60 @@ test("after unload, only the skill text still in context counts", () => {
   assert.equal(after.contextCapacity, 10_000);
 });
 
+test("an unloaded resident skill keeps its count and tokens", () => {
+  const result = calculateLoadScore({
+    items: [{ kind: "skill", tokens: 200, loaded: false, resident: true }],
+    freeContext: 9_800,
+  });
+  assert.equal(result.itemCount, 1);
+  assert.equal(result.tokensUsed, 200);
+  assert.equal(result.contextCapacity, 10_000);
+});
+
+test("unlisted resident items match listed items for both capacity modes", () => {
+  const listed = [
+    { kind: "skill", tokens: 120.1, loaded: false, resident: true },
+    { kind: "tool", tokens: 79.9, loaded: false, resident: true },
+  ];
+  const listedFree = calculateLoadScore({ items: listed, freeContext: 800 });
+  const unlistedFree = calculateLoadScore({
+    items: [],
+    freeContext: 800,
+    residentTokens: 200,
+    residentCount: 2,
+  });
+  assert.deepEqual(unlistedFree, listedFree);
+
+  const listedTotal = calculateLoadScore({
+    items: listed,
+    totalContext: 1_000,
+  });
+  const unlistedTotal = calculateLoadScore({
+    items: [],
+    totalContext: 1_000,
+    residentTokens: 200,
+    residentCount: 2,
+  });
+  assert.deepEqual(unlistedTotal, listedTotal);
+});
+
+test("unlisted resident inputs must be paired and valid", () => {
+  for (const input of [
+    { residentTokens: 1 },
+    { residentCount: 1 },
+    { residentTokens: -1, residentCount: 1 },
+    { residentTokens: Infinity, residentCount: 1 },
+    { residentTokens: 1, residentCount: -1 },
+    { residentTokens: 1, residentCount: Infinity },
+    { residentTokens: 1, residentCount: 0.5 },
+  ]) {
+    assert.throws(
+      () => calculateLoadScore({ items: [], ...input }),
+      RangeError,
+    );
+  }
+});
+
 test("ordinary tools count without a marker; code-mode tools count when present", () => {
   const result = calculateLoadScore({
     items: [
