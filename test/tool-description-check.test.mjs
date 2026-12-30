@@ -208,6 +208,26 @@ test("inspects nested schema values, arrays, and object keys across all five fie
   assert.match(messages, /annotations\.custom\[0\]\.note/);
 });
 
+test("escapes hidden and control characters in key paths", () => {
+  for (const [key, escaped] of [
+    ["a\u200Bb", "aU+200Bb"],
+    ["x\u001B[2Jy", "xU+001B[2Jy"],
+  ]) {
+    const result = checkToolDefinition({
+      name: "tool",
+      inputSchema: { [key]: key[1] },
+    });
+    const hiddenFindings = result.findings.filter(
+      (finding) => finding.rule === "hidden-characters",
+    );
+    assert.equal(hiddenFindings.length, 2);
+    for (const finding of hiddenFindings) {
+      assert.ok(finding.message.includes(escaped));
+      assert.ok(!finding.message.includes(key[1]));
+    }
+  }
+});
+
 test("flags token-waster above limit without failing evidence", () => {
   assert.equal(defaultToolCheckSettings.tokenLimit, 2000);
 

@@ -87,6 +87,15 @@ function formatCodePoint(cp: number): string {
   return `U+${cp.toString(16).toUpperCase().padStart(4, "0")}`;
 }
 
+function safePathSegment(text: string): string {
+  let result = "";
+  for (const ch of text) {
+    const cp = ch.codePointAt(0)!;
+    result += isHiddenCodePoint(cp) ? formatCodePoint(cp) : ch;
+  }
+  return result;
+}
+
 function toCodePoints(text: string): number[] {
   const result: number[] = [];
   for (const ch of text) {
@@ -376,7 +385,7 @@ export function checkToolDefinition(
 
       const record = value as Record<string, unknown>;
       for (const key of keys) {
-        const keyPath = `${path}.${key}`;
+        const keyPath = `${path}.${safePathSegment(key)}`;
         inspectText(key, keyPath, findings);
         let child: unknown;
         try {
