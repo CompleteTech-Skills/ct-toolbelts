@@ -22,10 +22,17 @@ const example = JSON.parse(exampleText);
 
 const ajv = new Ajv2020({ strict: true });
 addFormats(ajv);
-const validateLocal = ajv.compile(schema);
-const validatePortable = ajv.compile({
+const validateLocalSchema = ajv.compile(schema);
+const validatePortableSchema = ajv.compile({
   $ref: `${schema.$id}#/$defs/portableBelt`,
 });
+const validationExample = docs.match(/```js belt-validation\r?\n([\s\S]*?)\r?\n```/)?.[1];
+assert.ok(validationExample, "reference page contains the mandatory validation step");
+const { validateBelt } = await import(
+  `data:text/javascript,${encodeURIComponent(validationExample)}`
+);
+const validateLocal = (belt) => validateBelt(belt, validateLocalSchema);
+const validatePortable = (belt) => validateBelt(belt, validatePortableSchema);
 
 test("strict validation rejects unknown keywords on the skill path", () => {
   const invalid = structuredClone(schema);
@@ -469,6 +476,9 @@ test("validates HTTPS server URLs in local and portable belts", () => {
     "https://mcp.example.org/tools?x=one%20two#section",
     "https://localhost:8080/",
     "https://[::1]:443/tools",
+    "https://192.168.1.1/",
+    "https://127.1/",
+    "https://example.123abc/",
   ];
   const invalid = [
     "http://mcp.example.org",
@@ -483,6 +493,11 @@ test("validates HTTPS server URLs in local and portable belts", () => {
     "https://mcp.example.org:abc/",
     "https://mcp.example.org:65536/",
     "https://[:::]/",
+    "https://999.999.999.999/",
+    "https://256.1.1.1/",
+    "https://1.2.3.256/",
+    "https://example.123/",
+    "https://0x100000000/",
   ];
   checkField(remoteServer, "url", valid, invalid);
 });

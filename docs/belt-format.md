@@ -71,7 +71,29 @@ A tool server requires `kind: "tool"`, `server` (following the belt name rule), 
 - `name`: 1–128 ASCII letters, digits, `_`, `-` or `.`, including in the first position. For example, `_private` is a valid [MCP tool name](https://modelcontextprotocol.io/specification/2025-11-25/server/tools).
 - `fingerprint`: the literal prefix `sha256:` followed by exactly 64 lowercase hexadecimal digits. The fingerprint represents the canonical JSON definition (RFC 8785) of name, description, input schema, output schema and annotations. It detects a changed definition, but cannot detect changed behavior behind an unchanged remote definition.
 
-A server may have exactly one portable origin: `package` or `url`. A package has an exact SemVer version, such as `npm:@example-org/site-tools@1.4.2` or `oci:ghcr.io/example-org/site-tools@1.4.2`; ranges and floating tags are not allowed. For OCI, `oci:<image>@<version>` maps to the image reference `<image>:<version>`: the version is an OCI tag of at most 128 characters and must be SemVer without build metadata (`+` is not allowed in a tag). OCI tags can be moved, so this version is not a content digest. A URL must use HTTPS, have an explicit DNS-style host or bracketed IPv6 address, and contain no userinfo credentials. IPv6 addresses use hexadecimal notation; embedded IPv4 notation is not supported. URL paths, queries and fragments use URI characters and percent-encoded bytes. In saved local data only, both origin fields may be omitted for a server that exists on that machine. The root schema validates saved local data. For portable belts, validate against the `#/$defs/portableBelt` schema instead; it rejects origin-less servers. Export warnings and public repository rejection are planned application behavior, outside this schema.
+A server may have exactly one portable origin: `package` or `url`. A package has an exact SemVer version, such as `npm:@example-org/site-tools@1.4.2` or `oci:ghcr.io/example-org/site-tools@1.4.2`; ranges and floating tags are not allowed. For OCI, `oci:<image>@<version>` maps to the image reference `<image>:<version>`: the version is an OCI tag of at most 128 characters and must be SemVer without build metadata (`+` is not allowed in a tag). OCI tags can be moved, so this version is not a content digest. A URL must use HTTPS, have an explicit DNS-style host or bracketed IPv6 address, and contain no userinfo credentials. IPv6 addresses use hexadecimal notation; embedded IPv4 notation is not supported. URL paths, queries and fragments use URI characters and percent-encoded bytes. In saved local data only, both origin fields may be omitted for a server that exists on that machine. For saved local data, use the root schema. For portable belts, use the `#/$defs/portableBelt` schema instead; it rejects origin-less servers. Both modes also require the URL parser check below. Export warnings and public repository rejection are planned application behavior, outside this schema.
+
+## Mandatory URL validation
+
+Schema validation alone is not enough: the URI format and host pattern can accept numeric hosts that the WHATWG URL parser rejects, such as `https://256.1.1.1/`. In both local and portable validation, first validate with the appropriate schema and its URI format, then parse every tool server URL with a WHATWG-compatible URL parser. Reject the entire belt if parsing fails. This check is offline and does not resolve hosts or contact servers. For example, given a compiled schema validator for the chosen mode, the following implements this mandatory step:
+
+```js belt-validation
+export function validateBelt(belt, validateSchema) {
+  if (!validateSchema(belt)) return false;
+  for (const item of belt.items) {
+    if (item.kind === "tool" && item.url !== undefined) {
+      try {
+        new URL(item.url);
+      } catch {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+```
+
+The schema still enforces the HTTPS, authority, port and character restrictions; parsing does not replace those checks. Applications must also enforce the duplicate rules below. URLs can contain secrets in paths or queries, so export and sharing checks must detect and remove credentials separately.
 
 Unknown fields are rejected. That includes fields attempting to enable code mode or a decision model: those are user settings and a belt cannot switch them on.
 
@@ -103,4 +125,4 @@ These fragments show why the corresponding entries are rejected:
 
 ## Testing the schema
 
-`node --test test/belt-schema.test.mjs` validates both Draft 2020-12 entry points in strict mode. The tests require Ajv 8 and `ajv-formats` 3 (tested with `ajv@8.20.0` and `ajv-formats@3.0.1`) in `node_modules` at the repository root or an ancestor directory. A missing dependency or an unknown schema keyword fails the run.
+`node --test test/belt-schema.test.mjs` validates both Draft 2020-12 entry points in strict mode and runs the mandatory URL parser check. The tests require Ajv 8 and `ajv-formats` 3 (tested with `ajv@8.20.0` and `ajv-formats@3.0.1`) in `node_modules` at the repository root or an ancestor directory. A missing dependency or an unknown schema keyword fails the run.

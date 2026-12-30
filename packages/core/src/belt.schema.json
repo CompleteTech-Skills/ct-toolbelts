@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "https://complete.tech/toolbelts/belt.schema.json",
   "title": "Tool Belt file",
-  "description": "Portable description of a named set of skills and tools.",
+  "description": "Portable description of a named set of skills and tools. Both local and portable validation also require the URL parser check in docs/belt-format.md.",
   "type": "object",
   "additionalProperties": false,
   "required": ["format_version", "name", "version", "items"],
