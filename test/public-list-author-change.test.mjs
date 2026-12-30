@@ -222,7 +222,7 @@ test("distinguishes a term moving between belts from disappearing entirely", () 
   assert.match(report, /retire Me/);
 });
 
-test("preserves exact spelling of tasks and reports metadata edits as unchanged", () => {
+test("preserves first spelling of searchable terms and ignores metadata edits", () => {
   const before = buildListOrThrow([
     {
       name: "stable.yaml",
@@ -256,7 +256,7 @@ test("preserves exact spelling of tasks and reports metadata edits as unchanged"
   assert.deepEqual(result.tasks.moved, []);
   assert.deepEqual(result.tasks.reduced, []);
   assert.deepEqual(result.tasks.expanded, []);
-  assert.equal(result.tasks.unchangedCount, 2);
+  assert.equal(result.tasks.unchangedCount, 1);
 
   assert.deepEqual(result.categories.gained, []);
   assert.deepEqual(result.categories.lost, []);
@@ -264,10 +264,10 @@ test("preserves exact spelling of tasks and reports metadata edits as unchanged"
   assert.equal(result.categories.unchangedCount, 1);
 
   const report = formatPublicListAuthorChange(result);
-  assert.match(report, /Tasks: no coverage changes \(2 unchanged\)\./);
+  assert.match(report, /Tasks: no coverage changes \(1 unchanged\)\./);
   assert.match(report, /Categories: no coverage changes \(1 unchanged\)\./);
 
-  // Changing case alone is reported as a loss of the old spelling and gain of the new spelling.
+  // Changing case alone does not change search coverage.
   const recased = buildListOrThrow([
     {
       name: "stable.yaml",
@@ -279,17 +279,89 @@ test("preserves exact spelling of tasks and reports metadata edits as unchanged"
     },
   ]);
   const caseResult = comparePublicListAuthorChange(before, recased);
-  assert.deepEqual(caseResult.tasks.lost, [
+  assert.deepEqual(caseResult.tasks.lost, []);
+  assert.deepEqual(caseResult.tasks.gained, []);
+  assert.equal(caseResult.tasks.unchangedCount, 1);
+  assert.match(
+    formatPublicListAuthorChange(caseResult),
+    /Tasks: no coverage changes \(1 unchanged\)\./,
+  );
+});
+
+test("treats plural-s and NFKC spelling changes as unchanged search coverage", () => {
+  const before = buildListOrThrow([
+    {
+      name: "stable.yaml",
+      text: makeBeltYaml({
+        name: "stable",
+        tasks: ["check API Specs", "audit Ａlogs"],
+        category: "software-development",
+      }),
+    },
+  ]);
+  const after = buildListOrThrow([
+    {
+      name: "stable.yaml",
+      text: makeBeltYaml({
+        name: "stable",
+        tasks: ["check api spec", "audit Alogs"],
+        category: "software-development",
+      }),
+    },
+  ]);
+
+  const result = comparePublicListAuthorChange(before, after);
+
+  assert.deepEqual(result.tasks.gained, []);
+  assert.deepEqual(result.tasks.lost, []);
+  assert.deepEqual(result.tasks.moved, []);
+  assert.deepEqual(result.tasks.reduced, []);
+  assert.deepEqual(result.tasks.expanded, []);
+  assert.equal(result.tasks.unchangedCount, 2);
+  assert.deepEqual(result.categories.gained, []);
+  assert.deepEqual(result.categories.lost, []);
+  assert.equal(result.categories.unchangedCount, 1);
+});
+
+test("uses the first spelling when reporting normalized term coverage changes", () => {
+  const before = buildListOrThrow([
+    {
+      name: "stable.yaml",
+      text: makeBeltYaml({
+        name: "stable",
+        tasks: ["check API Specs"],
+      }),
+    },
+    {
+      name: "zeta.yaml",
+      text: makeBeltYaml({
+        name: "zeta",
+        tasks: ["check api spec"],
+      }),
+    },
+  ]);
+  const after = buildListOrThrow([
+    {
+      name: "zeta.yaml",
+      text: makeBeltYaml({
+        name: "zeta",
+        tasks: ["check api spec"],
+      }),
+    },
+  ]);
+
+  const result = comparePublicListAuthorChange(before, after);
+
+  assert.deepEqual(result.tasks.reduced, [
     {
       term: "check API Specs",
-      beforeFiles: ["belts/stable.yaml"],
-      afterFiles: [],
+      beforeFiles: ["belts/stable.yaml", "belts/zeta.yaml"],
+      afterFiles: ["belts/zeta.yaml"],
       removedFrom: ["belts/stable.yaml"],
       addedTo: [],
     },
   ]);
-  assert.deepEqual(caseResult.tasks.gained, []);
-  assert.equal(caseResult.tasks.unchangedCount, 1);
+  assert.match(formatPublicListAuthorChange(result), /check API Specs/);
 });
 
 test("tracks repeated tasks shared across multiple belts without false gains or losses", () => {

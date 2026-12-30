@@ -28,6 +28,12 @@ export type PublicListAuthorChange = {
 };
 
 const ENTRY_ID_PREFIX = "belt:";
+const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
+
+type TermFiles = {
+  term: string;
+  files: Set<string>;
+};
 
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -35,6 +41,18 @@ function compareCodeUnits(a: string, b: string): number {
 
 function sortedStrings(values: Iterable<string>): string[] {
   return [...values].sort(compareCodeUnits);
+}
+
+function stemPluralS(word: string): string {
+  if (word.length > 2 && word.endsWith("s") && !word.endsWith("ss")) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
+function termKey(term: string): string {
+  const words = term.normalize("NFKC").toLowerCase().match(WORD_RE) ?? [];
+  return words.map(stemPluralS).join(" ");
 }
 
 function fileFromEntryId(id: string): string {
@@ -60,24 +78,25 @@ function fileFromEntryId(id: string): string {
 }
 
 function addFile(
-  map: Map<string, Set<string>>,
+  map: Map<string, TermFiles>,
   term: string,
   file: string,
 ): void {
-  let files = map.get(term);
-  if (files === undefined) {
-    files = new Set<string>();
-    map.set(term, files);
+  const key = termKey(term);
+  let value = map.get(key);
+  if (value === undefined) {
+    value = { term, files: new Set<string>() };
+    map.set(key, value);
   }
-  files.add(file);
+  value.files.add(file);
 }
 
 function collectTermFiles(entries: readonly IndexEntry[]): {
-  tasks: Map<string, Set<string>>;
-  categories: Map<string, Set<string>>;
+  tasks: Map<string, TermFiles>;
+  categories: Map<string, TermFiles>;
 } {
-  const tasks = new Map<string, Set<string>>();
-  const categories = new Map<string, Set<string>>();
+  const tasks = new Map<string, TermFiles>();
+  const categories = new Map<string, TermFiles>();
 
   for (const entry of entries) {
     const file = fileFromEntryId(entry.id);
@@ -95,8 +114,8 @@ function collectTermFiles(entries: readonly IndexEntry[]): {
 }
 
 function summarizeTermChanges(
-  beforeMap: Map<string, Set<string>>,
-  afterMap: Map<string, Set<string>>,
+  beforeMap: Map<string, TermFiles>,
+  afterMap: Map<string, TermFiles>,
 ): TermChangeSummary {
   const allTerms = sortedStrings(
     new Set([...beforeMap.keys(), ...afterMap.keys()]),
@@ -109,9 +128,12 @@ function summarizeTermChanges(
   const expanded: TermChange[] = [];
   let unchangedCount = 0;
 
-  for (const term of allTerms) {
-    const beforeSet = beforeMap.get(term) ?? new Set<string>();
-    const afterSet = afterMap.get(term) ?? new Set<string>();
+  for (const key of allTerms) {
+    const beforeValue = beforeMap.get(key);
+    const afterValue = afterMap.get(key);
+    const term = beforeValue?.term ?? afterValue?.term ?? key;
+    const beforeSet = beforeValue?.files ?? new Set<string>();
+    const afterSet = afterValue?.files ?? new Set<string>();
     const beforeFiles = sortedStrings(beforeSet);
     const afterFiles = sortedStrings(afterSet);
     const removedFrom = beforeFiles.filter((file) => !afterSet.has(file));
