@@ -147,7 +147,7 @@ test("never ask covers additions and downloads in approved non-skill scopes", ()
         ...facts,
         evidence: { ...approval, operations: ["load"] },
       }).outcome,
-      "approval-required",
+      "allowed",
       scope,
     );
     assert.equal(
@@ -437,4 +437,90 @@ test("malformed operation evidence and uncertain facts never grant consent", () 
     const result = decideApproval(facts);
     assert.equal(result.requiresHumanApproval, true);
   }
+});
+
+
+test("never-ask scope retains each admitted item's observed version", () => {
+  const grant = evidence({
+    setting: "never-ask",
+    operations: ["load"],
+    itemId: undefined,
+    approvedVersion: undefined,
+  });
+  const facts = { ...base, setting: "never-ask", evidence: grant, isNewItem: true };
+  assert.equal(decideApproval(facts).outcome, "allowed");
+  const observedVersions = [
+    { itemId: "skill:writer", version: "v1" },
+    { itemId: "skill:other", version: "v7" },
+  ];
+  const known = {
+    ...facts,
+    isNewItem: false,
+    evidence: { ...grant, observedVersions },
+  };
+  assert.equal(decideApproval(known).outcome, "allowed");
+  assert.equal(decideApproval({ ...known, currentVersion: "v2" }).outcome, "soft-warning");
+  assert.equal(
+    decideApproval({ ...known, itemId: "skill:other", currentVersion: "v7" }).outcome,
+    "allowed",
+  );
+  assert.equal(
+    decideApproval({ ...known, itemId: "skill:other", currentVersion: "v1" }).outcome,
+    "soft-warning",
+  );
+  for (const versions of [
+    undefined,
+    [],
+    [{ itemId: "skill:writer", version: "" }],
+    [observedVersions[0], observedVersions[0]],
+  ]) {
+    assert.equal(
+      decideApproval({ ...known, evidence: { ...grant, observedVersions: versions } })
+        .requiresHumanApproval,
+      true,
+    );
+  }
+  assert.equal(decideApproval({ ...facts, currentVersion: "" }).requiresHumanApproval, true);
+  assert.equal(
+    decideApproval({ ...facts, evidence: { ...grant, operations: ["search"] } })
+      .requiresHumanApproval,
+    true,
+  );
+});
+
+test("disabled scanners require explicit approval for each unscanned version", () => {
+  for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
+    const grant = evidence({ setting });
+    const facts = { ...base, setting, scan: "disabled", evidence: grant };
+    assert.equal(decideApproval(facts).outcome, "allowed");
+    assert.match(decideApproval(facts).reason, /unscanned/);
+    assert.equal(decideApproval({ ...facts, isNewItem: true }).outcome, "allowed");
+    assert.equal(
+      decideApproval({ ...facts, currentVersion: "v2" }).outcome,
+      "approval-required",
+    );
+    assert.equal(
+      decideApproval({ ...facts, evidence: { ...grant, itemId: "skill:other" } })
+        .requiresHumanApproval,
+      true,
+    );
+    assert.equal(decideApproval({ ...facts, scan: "missing" }).outcome, "unverified");
+    assert.equal(decideApproval({ ...facts, scan: "failed" }).outcome, "paused");
+  }
+  const grant = evidence({
+    setting: "never-ask",
+    itemId: undefined,
+    approvedVersion: undefined,
+    operations: ["load"],
+  });
+  assert.equal(
+    decideApproval({
+      ...base,
+      setting: "never-ask",
+      scan: "disabled",
+      isNewItem: true,
+      evidence: grant,
+    }).outcome,
+    "approval-required",
+  );
 });

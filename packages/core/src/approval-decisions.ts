@@ -2,11 +2,19 @@
 
 export type ApprovalOperation = "search" | "download" | "load" | "unload";
 export type ApprovalScope =
-  "skill" | "belt" | "provider" | "source" | "organization";
-export type ApprovalSetting =
-  "one-time" | "one-time-plus-updates" | "never-ask";
+  | "skill"
+  | "belt"
+  | "provider"
+  | "source"
+  | "organization";
+export type ApprovalSetting = "one-time" | "one-time-plus-updates" | "never-ask";
 export type ScanEvidence =
-  "passed" | "failed" | "missing" | "ambiguous" | "invalid";
+  | "passed"
+  | "failed"
+  | "disabled"
+  | "missing"
+  | "ambiguous"
+  | "invalid";
 
 export interface ApprovalEvidence {
   readonly valid: boolean;
@@ -16,6 +24,11 @@ export interface ApprovalEvidence {
   readonly operations: readonly ApprovalOperation[];
   readonly itemId?: string;
   readonly approvedVersion?: string;
+  // Versions observed for items admitted by a never-ask scope grant.
+  readonly observedVersions?: readonly {
+    readonly itemId: string;
+    readonly version: string;
+  }[];
 }
 
 export interface ApprovalFacts {
@@ -32,7 +45,11 @@ export interface ApprovalFacts {
 }
 
 export type ApprovalOutcome =
-  "allowed" | "approval-required" | "soft-warning" | "paused" | "unverified";
+  | "allowed"
+  | "approval-required"
+  | "soft-warning"
+  | "paused"
+  | "unverified";
 
 export interface ApprovalDecision {
   readonly outcome: ApprovalOutcome;
@@ -126,7 +143,12 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   // Retrieval supplies the files for the local scan. A missing result is
   // expected before retrieval; a chosen scanner failing to run is a failure.
   const beforeScan = facts.operation === "download" && facts.scan === "missing";
-  if (versioned && !beforeScan && facts.scan !== "passed")
+  if (
+    versioned &&
+    !beforeScan &&
+    facts.scan !== "passed" &&
+    facts.scan !== "disabled"
+  )
     return decision(
       "unverified",
       "Scan evidence is missing, ambiguous, or invalid.",
@@ -148,10 +170,8 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     );
   }
 
-  // A scope grant covers additions, but a known item's version must come
-  // from that item, not a different member of the same scope.
-  const scopeGrant =
-    facts.setting === "never-ask" && (!versioned || facts.isNewItem);
+  // Never-ask grants cover the scope; versions remain tied to each item.
+  const scopeGrant = facts.setting === "never-ask";
   const evidence = facts.evidence;
   const evidenceMatches =
     evidence?.valid === true &&
@@ -162,7 +182,10 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     evidence.setting === facts.setting &&
     Array.isArray(evidence.operations) &&
     evidence.operations.every((operation) => operations.includes(operation)) &&
-    evidence.operations.includes(facts.operation) &&
+    (evidence.operations.includes(facts.operation) ||
+      (scopeGrant &&
+        facts.operation === "download" &&
+        evidence.operations.includes("load"))) &&
     (scopeGrant || evidence.itemId === facts.itemId);
 
   if (!evidenceMatches) {
@@ -177,6 +200,35 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision(
       "allowed",
       `The approval covers this ${facts.operation} operation.`,
+      coverage,
+    );
+  }
+
+  if (!nonblank(facts.currentVersion)) {
+    return decision(
+      "unverified",
+      "The current version is missing or blank.",
+      coverage,
+    );
+  }
+
+  // A disabled scanner requires explicit approval of this exact item/version.
+  if (facts.scan === "disabled") {
+    if (
+      evidence.itemId === facts.itemId &&
+      nonblank(evidence.approvedVersion) &&
+      evidence.approvedVersion === facts.currentVersion &&
+      evidence.operations.includes(facts.operation)
+    ) {
+      return decision(
+        "allowed",
+        "The unscanned version was explicitly approved.",
+        coverage,
+      );
+    }
+    return decision(
+      "approval-required",
+      "This unscanned version needs explicit approval.",
       coverage,
     );
   }
@@ -196,14 +248,36 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     );
   }
 
-  if (!nonblank(facts.currentVersion) || !nonblank(evidence.approvedVersion)) {
+  let approvedVersion =
+    evidence.itemId === facts.itemId ? evidence.approvedVersion : undefined;
+  if (scopeGrant && evidence.observedVersions !== undefined) {
+    if (
+      !Array.isArray(evidence.observedVersions) ||
+      !evidence.observedVersions.every(
+        (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
+      )
+    ) {
+      return decision("unverified", "Observed item versions are invalid.", coverage);
+    }
+    const matches = evidence.observedVersions.filter(
+      (entry) => entry.itemId === facts.itemId,
+    );
+    if (matches.length > 1)
+      return decision(
+        "unverified",
+        "Observed item versions are ambiguous.",
+        coverage,
+      );
+    if (matches.length === 1) approvedVersion = matches[0].version;
+  }
+  if (!nonblank(approvedVersion)) {
     return decision(
       "unverified",
       "The current or approved version is missing or blank.",
       coverage,
     );
   }
-  const sameVersion = evidence.approvedVersion === facts.currentVersion;
+  const sameVersion = approvedVersion === facts.currentVersion;
   if (sameVersion)
     return decision("allowed", "The exact approved version matches.", coverage);
 
