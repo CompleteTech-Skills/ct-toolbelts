@@ -12,6 +12,15 @@ updates:
         update-types:
           - minor
           - patch
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+      # @types/node major version follows the oldest supported Node.js (22);
+      # see docs/decisions.md, "Repo and Language".
+      - dependency-name: "@types/node"
+        update-types:
+          - version-update:semver-major
   - package-ecosystem: github-actions
     directory: /
     schedule:
@@ -24,3 +33,11 @@ updates:
       interval: weekly
       day: monday
     open-pull-requests-limit: 3
+    # The experiment is finished and its results belong to the pinned versions.
+    # Only version updates are ignored; security updates stay possible.
+    ignore:
+      - dependency-name: "*"
+        update-types:
+          - version-update:semver-major
+          - version-update:semver-minor
+          - version-update:semver-patch
