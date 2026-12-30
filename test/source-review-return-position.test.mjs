@@ -481,6 +481,107 @@ test("changed proposal shows new details before accepting any new intention", ()
   );
 });
 
+test("accepting the changed last entry returns without a stale proposal warning", () => {
+  let snapshot = {
+    state: {
+      list: baseActiveList(2),
+      waiting: [makeSource({ id: "solo", name: "Solo" })],
+    },
+    notices: [],
+  };
+  const flow = createSourceReviewReturnPosition({
+    readSnapshot: () => snapshot,
+  });
+  const focused = flow.openEntry("solo");
+  const oldAccept = formsOf(focused.view).find(
+    (form) => form.fields.action?.[0] === ACCEPT_SOURCE_ACTION,
+  );
+  assert.ok(oldAccept);
+
+  snapshot = {
+    ...structuredClone(snapshot),
+    state: {
+      ...structuredClone(snapshot.state),
+      waiting: [
+        makeSource({
+          id: "solo",
+          name: "Solo",
+          baseUrl: "https://updated-solo.example",
+        }),
+      ],
+    },
+  };
+  const stale = flow.submit(oldAccept.fields);
+  assert.equal(stale.status, "rejected");
+  assert.equal(stale.reason, "entry-changed");
+  assert.deepEqual(flow.intentions(), []);
+
+  const currentAccept = formsOf(stale.view).find(
+    (form) => form.fields.action?.[0] === ACCEPT_SOURCE_ACTION,
+  );
+  assert.ok(currentAccept);
+  const accepted = flow.submit(currentAccept.fields);
+  assert.equal(accepted.intention?.kind, "accept-source");
+  assert.equal(flow.intentions().length, 1);
+  assert.doesNotMatch(
+    accepted.view.announcement,
+    /before recording any new intention/,
+  );
+  assert.doesNotMatch(
+    renderNodes(accepted.view.body),
+    /before recording any new intention/,
+  );
+});
+
+test("leaving the changed last entry pending returns without a stale proposal warning", () => {
+  let snapshot = {
+    state: {
+      list: baseActiveList(2),
+      waiting: [makeSource({ id: "solo", name: "Solo" })],
+    },
+    notices: [],
+  };
+  const flow = createSourceReviewReturnPosition({
+    readSnapshot: () => snapshot,
+  });
+  const focused = flow.openEntry("solo");
+  const oldLeave = formsOf(focused.view).find(
+    (form) => form.fields.action?.[0] === LEAVE_SOURCE_PENDING_ACTION,
+  );
+  assert.ok(oldLeave);
+  snapshot = {
+    ...structuredClone(snapshot),
+    state: {
+      ...structuredClone(snapshot.state),
+      waiting: [
+        makeSource({
+          id: "solo",
+          name: "Solo",
+          baseUrl: "https://updated-solo.example",
+        }),
+      ],
+    },
+  };
+
+  const stale = flow.submit(oldLeave.fields);
+  assert.equal(stale.reason, "entry-changed");
+  const currentLeave = formsOf(stale.view).find(
+    (form) => form.fields.action?.[0] === LEAVE_SOURCE_PENDING_ACTION,
+  );
+  assert.ok(currentLeave);
+  const left = flow.submit(currentLeave.fields);
+  assert.equal(left.intention?.kind, "leave-pending");
+  assert.equal(flow.intentions().length, 1);
+  assert.doesNotMatch(
+    left.view.announcement,
+    /before recording any new intention/,
+  );
+  assert.doesNotMatch(
+    renderNodes(left.view.body),
+    /before recording any new intention/,
+  );
+});
+
 test("replacement revision supersedes stale actions and displays updated proposal before intention", () => {
   let snapshot = threePendingSnapshot();
   const flow = createSourceReviewReturnPosition({

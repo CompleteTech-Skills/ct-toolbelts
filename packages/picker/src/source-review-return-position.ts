@@ -1197,6 +1197,22 @@ export function createSourceReviewReturnPosition(
     }
 
     // Overview after leave-pending, accept-last, next-when-done, or other rejection.
+    if (
+      baseResult.intention !== null &&
+      baseResult.intention.kind !== "cancel-review" &&
+      rememberedPlace?.sourceId === baseResult.intention.sourceId &&
+      (action === LEAVE_SOURCE_PENDING_ACTION ||
+        action === ACCEPT_SOURCE_ACTION)
+    ) {
+      const sourceId = baseResult.intention.sourceId;
+      const entry = afterSnapshot.state.waiting.find(
+        (item) => item.id === sourceId,
+      );
+      if (entry !== undefined) {
+        rememberedPlace = capturePlace(afterSnapshot, entry);
+      }
+    }
+
     const resolution =
       rememberedPlace !== null &&
       (action === LEAVE_SOURCE_PENDING_ACTION ||
