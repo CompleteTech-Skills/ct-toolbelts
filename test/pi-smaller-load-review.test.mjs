@@ -102,7 +102,35 @@ test("a retry at 75 still waits and its returned review remains read only", () =
   screen.handleInput("\r");
   assert.ok(screen.render(120).some((line) => line.includes("75 (limit 75)")));
   assert.ok(screen.render(120).some((line) => line.includes("still waiting")));
+  const rows = screen.view().rows;
+  assert.ok(rows.some((row) => row.id === "omitted:large-b"));
+  assert.ok(rows.some((row) => row.id === "omitted:small"));
+  assert.ok(
+    rows
+      .filter((row) => row.id.startsWith("omitted:"))
+      .every((row) => row.detail.includes("still scores 75 (limit 75)")),
+  );
   assert.deepEqual(waitingRequests.snapshot(), before);
+});
+
+test("Escape emits a close intent from the smaller-load review", () => {
+  const waitingRequests = queue();
+  const request = pending(waitingRequests);
+  const intents = [];
+  const screen = createPiSmallerLoadReview(
+    {
+      requested,
+      context,
+      belt,
+      waitingRequests,
+      pendingRequestId: request.id,
+      chosenIds: ["small"],
+    },
+    (intent) => intents.push(intent),
+  );
+
+  screen.handleInput("\x1b");
+  assert.deepEqual(intents, [{ type: "close" }]);
 });
 
 test("same display names remain distinct by item identity", () => {

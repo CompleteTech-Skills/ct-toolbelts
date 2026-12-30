@@ -15,10 +15,12 @@ export const SHOW_FULL_REQUEST_ACTION = "show-full-request";
 export const SHOW_SMALLER_LOAD_ACTION = "show-smaller-load";
 export const RETURN_TO_PENDING_REQUEST_ACTION = "return-to-pending-request";
 
-export type PiSmallerLoadReviewIntent = {
-  type: "return-to-pending-request";
-  requestId: string;
-};
+export type PiSmallerLoadReviewIntent =
+  | {
+      type: "return-to-pending-request";
+      requestId: string;
+    }
+  | { type: "close" };
 
 export type PiSmallerLoadReviewInput = Omit<
   WaitingLoadRetryInput,
@@ -95,6 +97,8 @@ function makeView(
     ReturnType<typeof planWaitingLoadRetry>["plan"],
     { status: "refused" }
   >,
+  requested: readonly RequestedItem[],
+  chosenIds: readonly string[],
 ): ScreenView {
   const rows: ScreenRow[] = [];
   const notices = [
@@ -129,7 +133,17 @@ function makeView(
     );
   }
 
-  const leftOut = smaller.status === "go-ahead" ? smaller.leftOut : [];
+  const leftOut =
+    smaller.status === "go-ahead"
+      ? smaller.leftOut
+      : ordered(requested.filter((item) => !chosenIds.includes(item.id))).map(
+          (item) => ({
+            id: item.id,
+            name: item.name,
+            tokens: item.tokens,
+            reason: `Left out; the smaller selection still scores ${smaller.score.display} (limit ${smaller.limit}).`,
+          }),
+        );
   if (leftOut.length > 0) {
     notices.push("Left out from this selection:");
     for (const item of leftOut) {
@@ -155,7 +169,7 @@ function resolveEvent(
   page: ReviewPage,
   requestId: string,
 ): ReviewPage | PiSmallerLoadReviewIntent | null {
-  if (event.type === "close") return null;
+  if (event.type === "close") return { type: "close" };
   if (event.type !== "action") return null;
   if (event.actionId === RETURN_TO_PENDING_REQUEST_ACTION) {
     return { type: "return-to-pending-request", requestId };
@@ -208,12 +222,26 @@ export function createPiSmallerLoadReview(
   const smallerPlan = smallerResult.plan;
 
   let page: ReviewPage = "full";
-  let currentView = makeView(page, fullPlan, requestId, smallerPlan);
+  let currentView = makeView(
+    page,
+    fullPlan,
+    requestId,
+    smallerPlan,
+    input.requested,
+    input.chosenIds,
+  );
   const screen = createScreen(currentView, (event) => {
     const result = resolveEvent(event, page, input.pendingRequestId);
     if (result === "full" || result === "smaller") {
       page = result;
-      currentView = makeView(page, fullPlan, requestId, smallerPlan);
+      currentView = makeView(
+        page,
+        fullPlan,
+        requestId,
+        smallerPlan,
+        input.requested,
+        input.chosenIds,
+      );
       screen.update(currentView);
     } else if (result !== null) {
       emit(result);
