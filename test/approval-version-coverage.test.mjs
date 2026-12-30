@@ -66,6 +66,25 @@ test("shows a matching history version separately on an updated item", () => {
   assert.equal(result.currentVersion, CURRENT);
 });
 
+test("does not report explicit approval when observed history takes precedence", () => {
+  const input = facts({
+    evidence: {
+      valid: true,
+      scope: "belt",
+      scopeId: "belt:example",
+      setting: "never-ask",
+      operations: ["load"],
+      itemId: ITEM,
+      approvedVersion: CURRENT,
+      observedVersions: [{ itemId: ITEM, version: HISTORY }],
+    },
+  });
+  const result = explainApprovalVersionCoverage(input);
+  assert.equal(result.decision.outcome, "soft-warning");
+  assert.equal(result.explicitApprovalVersion, null);
+  assert.deepEqual(result.matchingHistoryVersions, [HISTORY]);
+});
+
 test("retains conflicting explicit, history, and current observations", () => {
   const input = facts({
     setting: "one-time-plus-updates",

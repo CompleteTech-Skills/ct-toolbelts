@@ -37,15 +37,6 @@ export function explainApprovalVersionCoverage(
         facts.setting === "never-ask" &&
         facts.operation === "download" &&
         evidence.operations.includes("load")));
-  const explicitApprovalVersion =
-    inScope &&
-    operationCovered &&
-    facts.operation !== "search" &&
-    evidence.itemId === facts.itemId &&
-    typeof evidence.approvedVersion === "string" &&
-    evidence.approvedVersion.trim().length > 0
-      ? evidence.approvedVersion
-      : null;
   const matchingHistoryVersions: string[] = [];
   if (
     inScope &&
@@ -59,6 +50,21 @@ export function explainApprovalVersionCoverage(
       }
     }
   }
+  const observedHistoryAgreesWithExplicitVersion =
+    matchingHistoryVersions.length === 0 ||
+    matchingHistoryVersions.every(
+      (version) => version === evidence?.approvedVersion,
+    );
+  const explicitApprovalVersion =
+    inScope &&
+    operationCovered &&
+    facts.operation !== "search" &&
+    evidence.itemId === facts.itemId &&
+    typeof evidence.approvedVersion === "string" &&
+    evidence.approvedVersion.trim().length > 0 &&
+    observedHistoryAgreesWithExplicitVersion
+      ? evidence.approvedVersion
+      : null;
   const operationExplicitlyListed =
     inScope &&
     Array.isArray(evidence.operations) &&
