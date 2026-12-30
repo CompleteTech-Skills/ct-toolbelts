@@ -177,7 +177,9 @@ export function createWaitingQueueReopen(options: {
 
     async agentWaitingMessage(id) {
       const request = (await this.list()).find((entry) => entry.id === id);
-      return request ? agentWaitingMessage(request) : undefined;
+      return request?.status === "waiting"
+        ? agentWaitingMessage(request)
+        : undefined;
     },
 
     async decline(id, selection) {
