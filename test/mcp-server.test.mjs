@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  mkdtemp,
+  rename,
+  rm,
+  readFile,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -836,6 +843,37 @@ test("session lock is released after an operation throws", async (t) => {
   assert.equal(
     await withSession(root, "shared", async () => "available"),
     "available",
+  );
+});
+
+test("session owner updates retry transient Windows rename errors", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = join(root, "session.lock");
+  await mkdir(lock);
+  const { writeLockOwner } =
+    await import("../packages/server/src/session-state.ts");
+  await writeLockOwner(lock, {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    heartbeatAt: 1,
+  });
+  let attempts = 0;
+  await writeLockOwner(
+    lock,
+    { pid: process.pid, startedAt: new Date().toISOString(), heartbeatAt: 2 },
+    async (...paths) => {
+      attempts += 1;
+      if (attempts === 1) {
+        throw Object.assign(new Error("sharing violation"), { code: "EPERM" });
+      }
+      await rename(...paths);
+    },
+  );
+  assert.equal(attempts, 2);
+  assert.equal(
+    JSON.parse(await readFile(join(lock, "owner.json"), "utf8")).heartbeatAt,
+    2,
   );
 });
 
