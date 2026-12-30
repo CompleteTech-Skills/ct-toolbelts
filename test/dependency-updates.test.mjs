@@ -14,6 +14,7 @@ test("Dependabot updates the root, Actions, and finished experiment", async () =
   assert.equal(config.version, 2);
   assert.equal(config.updates.length, 3);
   for (const update of config.updates) {
+    assert.ok(Number.isInteger(update["open-pull-requests-limit"]));
     assert.ok(update["open-pull-requests-limit"] > 0);
   }
 
