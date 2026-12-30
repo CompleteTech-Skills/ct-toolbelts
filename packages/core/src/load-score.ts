@@ -8,6 +8,8 @@ export type LoadItem = {
   inContext?: boolean;
   /** This item remains in context, even if unloaded, and was present when freeContext was measured. */
   resident?: boolean;
+  /** Tokens present at measurement; omitted means the current total was measured. */
+  residentTokens?: number;
 };
 
 export type LoadScoreInput = {
@@ -100,8 +102,12 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
     itemTokens += tokens;
     exactTokens = add(exactTokens, decimalFraction(tokens));
     if (item.resident) {
-      residentTokenCount += tokens;
-      residentTokens = add(residentTokens, decimalFraction(tokens));
+      const measured = nonNegativeFinite(
+        "resident tokens",
+        item.residentTokens ?? tokens,
+      );
+      residentTokenCount += measured;
+      residentTokens = add(residentTokens, decimalFraction(measured));
     }
   }
 

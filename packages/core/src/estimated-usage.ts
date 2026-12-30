@@ -9,7 +9,7 @@ export type SeenEvent = (
   text?: string;
   /** "current" replaces prior context; otherwise distinct fragments accumulate. */
   textMode?: "current" | "additional";
-  /** Whether this item was already in context when free space was measured. */
+  /** Mark this event's resulting context as the measurement-time resident snapshot. */
   resident?: boolean;
   /** Code-mode tools have no definition in context until shown. */
   codeMode?: boolean;
@@ -22,6 +22,8 @@ export type UsageItem = (
   tokens: number;
   loaded: boolean;
   resident: boolean;
+  /** Estimated tokens at the marked measurement, before later changes. */
+  residentTokens?: number;
   /** Observed context can remain after an item is unloaded. */
   inContext?: boolean;
   definitionInContext?: boolean;
@@ -140,6 +142,11 @@ export function contextUsage(input: {
         estimate.texts.push(text);
       }
       estimate.item.tokens = estimateItemSize(estimate.texts.join(""));
+    }
+    if (event.resident === true) {
+      estimate.item.residentTokens = estimate.item.tokens;
+    } else if (event.resident === false) {
+      delete estimate.item.residentTokens;
     }
   }
 

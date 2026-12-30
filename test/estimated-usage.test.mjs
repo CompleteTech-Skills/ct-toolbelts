@@ -374,6 +374,105 @@ test("scores measured residents and new loads once, including reported items", (
   );
 });
 
+test("keeps measurement-time resident tokens across additions and replacements", () => {
+  for (const [text, textMode, current] of [
+    ["y".repeat(80), "additional", 30],
+    ["y".repeat(120), "current", 30],
+    ["y".repeat(8), "current", 2],
+  ]) {
+    const usage = contextUsage({
+      events: [
+        {
+          kind: "skill",
+          name: "old",
+          event: "loaded",
+          text: "x".repeat(40),
+          resident: true,
+        },
+        {
+          kind: "skill",
+          name: "old",
+          event: "instructions-read",
+          text,
+          textMode,
+        },
+      ],
+    });
+    assert.equal(usage.items[0].residentTokens, 10);
+    const result = calculateLoadScore({ items: usage.items, freeContext: 90 });
+    assert.equal(result.tokensUsed, current);
+    assert.equal(result.contextCapacity, 100);
+    if (current === 30) {
+      assert.equal(result.display, "75.5");
+      assert.equal(result.level, "strong-warning");
+    }
+    const mixed = calculateLoadScore({
+      items: [...usage.items, { kind: "tool", tokens: 5, loaded: true }],
+      freeContext: 90,
+    });
+    assert.equal(mixed.itemCount, 2);
+    assert.equal(mixed.tokensUsed, current + 5);
+    assert.equal(mixed.contextCapacity, 100);
+  }
+});
+
+test("accepts measured reported totals and refreshes explicit measurement markers", () => {
+  const reported = contextUsage({
+    reported: [
+      {
+        kind: "skill",
+        name: "s",
+        tokens: 30,
+        loaded: true,
+        resident: true,
+        residentTokens: 10,
+      },
+    ],
+    events: [],
+  });
+  assert.equal(
+    calculateLoadScore({ items: reported.items, freeContext: 90 }).display,
+    "75.5",
+  );
+  assert.throws(
+    () =>
+      calculateLoadScore({
+        items: [{ ...reported.items[0], residentTokens: -1 }],
+        freeContext: 90,
+      }),
+    RangeError,
+  );
+  const usage = contextUsage({
+    events: [
+      {
+        kind: "skill",
+        name: "s",
+        event: "loaded",
+        text: "x".repeat(40),
+        resident: true,
+      },
+      {
+        kind: "skill",
+        name: "s",
+        event: "instructions-read",
+        text: "y".repeat(80),
+        resident: true,
+      },
+      {
+        kind: "skill",
+        name: "s",
+        event: "instructions-read",
+        text: "z".repeat(40),
+      },
+    ],
+  });
+  assert.equal(usage.items[0].residentTokens, 30);
+  assert.equal(
+    calculateLoadScore({ items: usage.items, freeContext: 70 }).contextCapacity,
+    100,
+  );
+});
+
 test("counts ordinary tools but waits for code-mode and unknown definitions", () => {
   const events = [
     {
