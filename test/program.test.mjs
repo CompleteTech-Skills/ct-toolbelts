@@ -8,6 +8,7 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import {
   createLocator,
+  openGrants,
   runProgramCommand,
 } from "../packages/adapters/src/program.ts";
 import { libraryRoot } from "../packages/core/src/belt-library.ts";
@@ -283,6 +284,100 @@ test("a finding, or a scanner that cannot run, pauses the skill", async (t) => {
   }
 });
 
+test("a paused scan does not save approval for a later scanner-off load", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  const first = start(t, {
+    world: w,
+    home,
+    answer: yes,
+    args: session("paused"),
+    scanners: [scanner([{ severity: "high", type: "bad", rule: "R1" }])],
+  });
+  await first.hello();
+  await first.call("search", { query: "pdf" });
+  assert.match((await first.call("load", { name: id })).text, /paused/);
+  await first.stop();
+
+  await mkdir(dataRoot(home), { recursive: true });
+  await writeFile(
+    join(dataRoot(home), "scanners.json"),
+    JSON.stringify({ enabled: [], allOffConfirmedAt: "2026-12-30T00:00:00Z" }),
+  );
+  const second = start(t, {
+    world: w,
+    home,
+    args: session("paused"),
+    scanners: [],
+    answer: () => "Yes, and later updates too",
+  });
+  await second.hello();
+  await second.call("search", { query: "pdf" });
+  assert.match(
+    (await second.call("load", { name: id })).text,
+    /"status":"loaded"/,
+  );
+  assert.ok(second.asked.length >= 1);
+  assert.match(second.asked[0], /Download and load the skill/);
+});
+
+test("another process reload updates the version this backend reads", async (t) => {
+  const w = world();
+  const home = await newHome(t);
+  const first = start(t, {
+    world: w,
+    home,
+    answer: yes,
+    args: session("shared"),
+  });
+  await first.hello();
+  await first.call("search", { query: "pdf" });
+  await first.call("load", { name: id });
+  w.current = snapshot("OSPREY");
+
+  const second = start(t, {
+    world: w,
+    home,
+    args: session("shared"),
+    answer: (message, count) =>
+      count === 1 ? "Yes, and later updates too" : "Yes, this version only",
+  });
+  await second.hello();
+  assert.match(
+    (await second.call("load", { name: id })).text,
+    /"status":"loaded"/,
+  );
+  assert.match((await first.call("read_skill", { name: id })).text, /OSPREY/);
+  assert.doesNotMatch(
+    (await first.call("read_skill", { name: id })).text,
+    /HERON/,
+  );
+  await second.stop();
+});
+
+test("concurrent grant saves through separate stores keep both approvals", async (t) => {
+  const home = await newHome(t);
+  const path = join(home, "trust.json");
+  const now = () => new Date("2026-12-30T00:00:00Z");
+  const a = openGrants(path, now);
+  const b = openGrants(path, now);
+  const evidence = (scopeId) => ({
+    valid: true,
+    scope: "skill",
+    scopeId,
+    setting: "one-time",
+    operations: ["download", "load"],
+    itemId: scopeId,
+    approvedVersion: "a".repeat(40),
+  });
+  await Promise.all([
+    a.save(evidence("alpha"), "alpha"),
+    b.save(evidence("beta"), "beta"),
+  ]);
+  assert.equal((await a.find("skill", "alpha"))?.scopeId, "alpha");
+  assert.equal((await b.find("skill", "beta"))?.scopeId, "beta");
+});
+
 test("a new process finds its session, and another session does not see it", async (t) => {
   const w = world();
   const home = await newHome(t);
@@ -406,6 +501,7 @@ test("the newest commit comes from the default branch only", async () => {
     (await locate({ repo, refAndPath: "main/skills/a" })).folder,
     "skills/a",
   );
+  assert.equal((await locate({ repo, refAndPath: "main" })).folder, ".");
   await assert.rejects(
     locate({ repo, refAndPath: "other/skills/a" }),
     /default branch/,

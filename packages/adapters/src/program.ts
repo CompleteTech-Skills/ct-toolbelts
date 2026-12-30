@@ -102,6 +102,7 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 }
 
 /** Approvals live in a file of their own. No tool the agent has can change them. */
+const grantWrites = new Map<string, Promise<void>>();
 export function openGrants(path: string, now: () => Date): GrantStore {
   type Saved = { grant: ApprovalEvidence; label: string; savedAt: string };
   const read = async (): Promise<{
@@ -129,16 +130,24 @@ export function openGrants(path: string, now: () => Date): GrantStore {
       )?.grant;
     },
     async save(grant, label) {
-      const saved = await read();
-      const others = saved.grants.filter(
-        (entry) =>
-          entry.grant.scope !== grant.scope ||
-          entry.grant.scopeId !== grant.scopeId,
-      );
-      await writeJson(path, {
-        ...saved,
-        grants: [...others, { grant, label, savedAt: now().toISOString() }],
+      const previous = grantWrites.get(path) ?? Promise.resolve();
+      const write = previous.then(async () => {
+        const saved = await read();
+        const others = saved.grants.filter(
+          (entry) =>
+            entry.grant.scope !== grant.scope ||
+            entry.grant.scopeId !== grant.scopeId,
+        );
+        await writeJson(path, {
+          ...saved,
+          grants: [...others, { grant, label, savedAt: now().toISOString() }],
+        });
       });
+      grantWrites.set(
+        path,
+        write.catch(() => {}),
+      );
+      await write;
     },
   };
 }
@@ -229,11 +238,17 @@ export function createLocator(fetcher: typeof fetch) {
       throw new Error("GitHub did not name a default branch.");
     let folder = place.path;
     if (folder === undefined) {
-      if (!place.refAndPath?.startsWith(`${branch}/`))
+      if (
+        place.refAndPath !== branch &&
+        !place.refAndPath?.startsWith(`${branch}/`)
+      )
         throw new Error(
           "The listing does not point to the repository's default branch.",
         );
-      folder = place.refAndPath.slice(branch.length + 1);
+      folder =
+        place.refAndPath === branch
+          ? "."
+          : place.refAndPath.slice(branch.length + 1);
     }
     const commit = (
       await (

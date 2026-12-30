@@ -108,6 +108,7 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
   const listed = new Map<string, Place>();
   const reader = createSkillReader(() => true);
   const inMemory = new Set<string>();
+  const loadedIdentity = new Map<string, SkillFolderIdentity>();
   let searchAllowed = false;
 
   async function maySearch(): Promise<Answer | "allowed"> {
@@ -185,7 +186,6 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
       itemId: id,
       approvedVersion: identity.commit,
     };
-    await deps.grants.save(grant, id);
     return grant;
   }
 
@@ -243,6 +243,7 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
 
       const saved = await deps.grants.find("skill", name);
       let grant = saved;
+      let saveGrant = false;
       const first = decide("download", name, identity.commit, "missing", grant);
       if (first.outcome === "approval-required") {
         const answer = await askForSkill(name, identity, saved !== undefined);
@@ -257,6 +258,7 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
             message: `${name} was not loaded. ${waiting}`,
           };
         grant = answer;
+        saveGrant = true;
       } else if (
         first.outcome !== "allowed" &&
         first.outcome !== "soft-warning"
@@ -297,6 +299,8 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
           report.evidence,
           answer,
         );
+        grant = answer;
+        saveGrant = true;
       }
       if (decision.outcome !== "allowed" && decision.outcome !== "soft-warning")
         return {
@@ -306,6 +310,8 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
 
       const skill = await deliver(name, folder);
       await deps.origins.set(name, identity);
+      loadedIdentity.set(name, identity);
+      if (saveGrant && grant) await deps.grants.save(grant, name);
       const notes = [
         decision.outcome === "soft-warning"
           ? "Changed since the user approved it."
@@ -329,12 +335,20 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
     },
 
     async readSkill(name, file) {
-      if (!inMemory.has(name)) {
-        // A new process: the exact version is read again and verified.
-        const identity = await deps.origins.get(name);
-        if (!identity)
-          throw new Error(`${name} has to be loaded again before it is read.`);
+      // Another process can reload this session. Follow its persisted origin,
+      // even when this backend already has an older version in memory.
+      const identity = await deps.origins.get(name);
+      if (!identity)
+        throw new Error(`${name} has to be loaded again before it is read.`);
+      const loaded = loadedIdentity.get(name);
+      if (
+        !inMemory.has(name) ||
+        loaded?.repository !== identity.repository ||
+        loaded?.folder !== identity.folder ||
+        loaded?.commit !== identity.commit
+      ) {
         await deliver(name, await deps.download(identity));
+        loadedIdentity.set(name, identity);
       }
       return reader.read(name, file);
     },
