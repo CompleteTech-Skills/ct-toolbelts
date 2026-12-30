@@ -468,7 +468,11 @@ export async function loadSources(options: {
     try {
       await options.save(JSON.stringify(state));
     } catch {
-      // The in-memory state remains usable when persistence is unavailable.
+      notices.push({
+        kind: "update-failed",
+        message:
+          "The source list was updated for this session but could not be saved for next time.",
+      });
     }
   }
   return { state, notices };
