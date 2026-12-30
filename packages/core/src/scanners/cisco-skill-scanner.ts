@@ -47,6 +47,7 @@ function finding(value: unknown): Omit<ScanFinding, "scanner"> {
     item.line_number > 0
       ? item.line_number
       : null;
+  const snippet = item.snippet;
 
   return {
     severity,
@@ -54,7 +55,7 @@ function finding(value: unknown): Omit<ScanFinding, "scanner"> {
     rule,
     file,
     line,
-    matched: text(item.snippet) || null,
+    matched: typeof snippet === "string" && snippet.trim() ? snippet : null,
     message: text(item.title) || text(item.description),
   };
 }

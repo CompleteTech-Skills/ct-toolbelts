@@ -137,6 +137,15 @@ test("file paths are normalized and unsafe or blank paths are discarded", () => 
     assert.equal(parse(path), null);
 });
 
+test("matched snippets preserve exact nonblank content", () => {
+  const parse = (snippet) =>
+    ciscoSkillScanner.parse({
+      stdout: report([finding({ snippet })]),
+    })[0].matched;
+  assert.equal(parse("dangerous call() "), "dangerous call() ");
+  assert.equal(parse("  "), null);
+});
+
 test("severity, fallback message, invalid reports, and failed analyzers", () => {
   for (const [severity, expected] of [
     ["CRITICAL", "critical"],
