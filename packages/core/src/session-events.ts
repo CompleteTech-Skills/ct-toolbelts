@@ -153,43 +153,59 @@ export async function openSessionEvents(o: {
         }
         restored.push(readStored(parsed));
       }
+      let truncatedPrefix: string | null = null;
       if (hasTornLastLine) {
         const last = lines.at(-1)!;
         try {
           restored.push(readStored(JSON.parse(last)));
         } catch (error) {
           if (error instanceof SyntaxError) {
-            // Remove only the incomplete final fragment before any later append.
-            const prefix = fileText.slice(0, fileText.lastIndexOf("\n") + 1);
-            await o.files.truncate(path, Buffer.byteLength(prefix, "utf8"));
-            fileText = prefix;
+            // Defer truncation until complete records pass state checks.
+            truncatedPrefix = fileText.slice(0, fileText.lastIndexOf("\n") + 1);
           } else {
             throw error;
           }
         }
       }
-    }
 
-    const nextLoaded = new Set<string>();
-    const nextUsed = new Set<string>();
-    let nextRound = 1;
-    for (const event of restored) {
-      if (event.round !== nextRound) invalid();
-      if (event.type === "load") nextLoaded.add(itemKey(event.item));
-      if (event.type === "unload") nextLoaded.delete(itemKey(event.item));
-      if (event.type === "use") {
-        if (!nextLoaded.has(itemKey(event.item))) invalid();
-        nextUsed.add(itemKey(event.item));
+      const nextLoaded = new Set<string>();
+      const nextUsed = new Set<string>();
+      let nextRound = 1;
+      for (const event of restored) {
+        if (event.round !== nextRound) invalid();
+        if (event.type === "load") nextLoaded.add(itemKey(event.item));
+        if (event.type === "unload") nextLoaded.delete(itemKey(event.item));
+        if (event.type === "use") {
+          if (!nextLoaded.has(itemKey(event.item))) invalid();
+          nextUsed.add(itemKey(event.item));
+        }
+        if (event.type === "round-end") nextRound++;
       }
-      if (event.type === "round-end") nextRound++;
+
+      if (truncatedPrefix !== null) {
+        // Remove only the incomplete final fragment before any later append.
+        await o.files.truncate(
+          path,
+          Buffer.byteLength(truncatedPrefix, "utf8"),
+        );
+        fileText = truncatedPrefix;
+      }
+
+      return {
+        fileText,
+        events: restored,
+        loaded: nextLoaded,
+        used: nextUsed,
+        round: nextRound,
+      };
     }
 
     return {
       fileText,
       events: restored,
-      loaded: nextLoaded,
-      used: nextUsed,
-      round: nextRound,
+      loaded: new Set<string>(),
+      used: new Set<string>(),
+      round: 1,
     };
   }
   const initial = await o.files.withLock(path, replay);
@@ -212,7 +228,13 @@ export async function openSessionEvents(o: {
           if (event.type === "use") {
             if (!state.loaded.has(key))
               throw new Error("Cannot use an item that is not loaded");
-            if (state.used.has(key)) return null;
+            if (state.used.has(key)) {
+              events = state.events;
+              loaded = state.loaded;
+              used = state.used;
+              round = state.round;
+              return null;
+            }
           }
           const date = o.now();
           if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
