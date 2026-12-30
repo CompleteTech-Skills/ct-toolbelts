@@ -489,7 +489,7 @@ export function applyUsageContext(
 
 export function updateUsageContextSetting(
   state: UsageContextState,
-  userSetting: number,
+  userSetting: number | null,
 ): UsageContextState {
   const context = changeContext(
     state.context,

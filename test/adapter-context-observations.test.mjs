@@ -148,6 +148,46 @@ test("ordinary round applies a changed user setting without reading context", as
   assert.equal(updated.estimates.capacityEstimate, true);
 });
 
+test("ordinary round applies a user setting when capacity is unknown", async () => {
+  const adapter = unsupportedAdapter();
+  const started = await startAdapterUsageContext({ adapter });
+  assert.equal(started.state.context.available.basis, "unknown");
+
+  const updated = await observeAdapterUsageContext({
+    state: started.state,
+    adapter,
+    phase: "mid-session",
+    userSetting: 200_000,
+    observation: { events: [] },
+  });
+
+  assert.equal(updated.measured, false);
+  assert.equal(updated.state.context.available.tokens, 200_000);
+  assert.equal(updated.state.context.available.basis, "user-setting");
+  assert.equal(updated.score.input.totalContext, 200_000);
+});
+
+test("ordinary round clears a user setting when passed null", async () => {
+  const adapter = unsupportedAdapter();
+  const started = await startAdapterUsageContext({
+    adapter,
+    userSetting: 128_000,
+  });
+
+  const updated = await observeAdapterUsageContext({
+    state: started.state,
+    adapter,
+    phase: "mid-session",
+    userSetting: null,
+    observation: { events: [] },
+  });
+
+  assert.equal(updated.measured, false);
+  assert.equal(updated.state.context.available.tokens, null);
+  assert.equal(updated.state.context.available.basis, "unknown");
+  assert.equal(updated.score.input.totalContext, undefined);
+});
+
 test("mid-session expansion uses fresh freeSpace plus measured residents", async () => {
   const { adapter, getCalls } = fakeAdapter([
     { totalWindow: 100_000, freeSpace: null },

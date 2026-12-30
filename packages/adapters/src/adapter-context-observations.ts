@@ -235,8 +235,8 @@ export async function observeAdapterUsageContext(
   if (!hasContextDelta(options.state, usage)) {
     const appliedState = applyUsageContext(options.state, usage);
     const nextState =
-      appliedState.contextBasis === "user-setting" &&
-      userSetting !== null &&
+      (appliedState.contextBasis === "user-setting" ||
+        appliedState.contextBasis === "unknown") &&
       userSetting !== appliedState.context.available.tokens
         ? updateUsageContextSetting(appliedState, userSetting)
         : appliedState;
