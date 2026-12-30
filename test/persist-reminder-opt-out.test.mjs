@@ -145,17 +145,22 @@ test("Don't ask again persists through idle delivery, reopen, and overlapping us
 
   const reopened = openStarCommandState(store.file);
   const secondFake = fakeAdapter();
+  const shownAfterReopen = [];
+  const errorsAfterReopen = [];
   const afterReopen = startReminderIdleDelivery({
     adapter: secondFake.adapter,
     sessionId: "s",
     getMessage: () => ({ ...message, id: "reminder-2" }),
     isTurnedOff: async () => (await reopened.read()).dontAskAgain,
-    show: () => assert.fail("opted-out reminder was shown"),
+    show: (view) => shownAfterReopen.push(view),
     onNotNow: async () => {},
     onNever: async () => reopened.setDontAskAgain(),
+    onError: (error) => errorsAfterReopen.push(error),
   });
   secondFake.emit();
   await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(shownAfterReopen, []);
+  assert.deepEqual(errorsAfterReopen, []);
   assert.equal(store.state.uses, 5);
   await delivery.dispose();
   await afterReopen.dispose();
