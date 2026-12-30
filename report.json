@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "JSON duplicate keys must make item identity ambiguous, as YAML duplicate keys do.",
-      "done": "Item context now uses the YAML parser for JSON and YAML, so duplicate keys reject all extracted identities. The duplicate-server regression test confirms the reader reports the duplicate and the duplicate-key problem has no display label."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "In repo/, Node v24.24.0: Prettier write completed on the changed TypeScript, test and report files; npm run typecheck passed; node --experimental-strip-types --test test/belt-problem-item-context.test.mjs passed (14 tests). The first targeted test run failed because the regression expected a nested fingerprint problem; the reader reports only the duplicate-key problem, so the assertion now checks that problem. Installed yaml 2.8.1, @types/node 22.19.0 and ajv 8.20.0 differ from pinned versions 2.9.1, 22.20.8 and 8.21.0. ./check is the final gate.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
