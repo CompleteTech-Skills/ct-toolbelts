@@ -68,6 +68,21 @@ const request = (cacheRoot, readSnapshot, extra = {}) =>
     ...extra,
   });
 
+test("a false completeness assertion is trusted, so commit matching remains open", async (t) => {
+  const cacheRoot = await sandbox(t);
+  const partial = snapshot();
+  partial.entries = [partial.entries[0]];
+  const first = await request(cacheRoot, async () => partial);
+  assert.deepEqual(first.files, ["SKILL.md"]);
+  let reads = 0;
+  const reused = await request(cacheRoot, async () => {
+    reads++;
+    return snapshot();
+  });
+  assert.equal(reads, 0);
+  assert.deepEqual(reused, first);
+});
+
 async function listFiles(root) {
   const found = [];
   async function walk(dir) {

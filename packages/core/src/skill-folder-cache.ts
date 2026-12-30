@@ -80,6 +80,7 @@ export type CacheSkillFolderOptions = SkillFolderIdentity & {
   // Return complete: true only after verifying the entire folder, bytes and
   // modes against the requested commit; reject truncated or unverified reads.
   // This cache trusts that assertion and cannot independently prove it.
+  // Commit-matching acceptance remains open until a verified reader is supplied.
   readSnapshot: (identity: SkillFolderIdentity) => Promise<SkillFolderSnapshot>;
   writeFile?: (path: string, bytes: Uint8Array) => Promise<void>;
 };
