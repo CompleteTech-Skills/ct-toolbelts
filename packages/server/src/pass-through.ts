@@ -99,6 +99,7 @@ export function createPassThrough(deps: {
   const connections = new Map<string, Promise<McpConnection>>();
   const loaded = new Map<string, LoadedTool>();
   const held = new Set<string>();
+  const reloadRequired = new Set<string>();
   const dirty = new Set<string>();
   const refreshes = new Map<string, Promise<void>>();
   const generations = new Map<string, number>();
@@ -162,6 +163,9 @@ export function createPassThrough(deps: {
               if (decision === "hold") {
                 loaded.delete(key);
                 held.add(key);
+              } else if (decision === "warn") {
+                loaded.delete(key);
+                reloadRequired.add(key);
               } else {
                 loaded.set(key, { ...entry, tool: current });
               }
@@ -183,9 +187,14 @@ export function createPassThrough(deps: {
 
   return {
     async load(server: string, namedTools: NamedTool[]) {
-      const tokens = namedTools.map((requested) =>
-        invalidate(`${server}/${requested.name}`),
-      );
+      const tokens = namedTools.map((requested) => {
+        const key = `${server}/${requested.name}`;
+        const token = invalidate(key);
+        loaded.delete(key);
+        held.delete(key);
+        reloadRequired.delete(key);
+        return token;
+      });
       const connection = await connectionFor(server);
       await refresh(server);
       const revision = revisions.get(server) ?? 0;
@@ -198,62 +207,74 @@ export function createPassThrough(deps: {
       const items: { kind: "tool"; name: string; shown: string }[] = [];
       const missing: string[] = [];
       const newlyHeld: string[] = [];
-      for (const [index, requested] of namedTools.entries()) {
+      const reviewed: {
+        key: string;
+        tool: ToolDefinition;
+        fingerprint: string;
+      }[] = [];
+      const ensureCurrent = () => {
+        if (
+          namedTools.some(
+            (requested, index) =>
+              generations.get(`${server}/${requested.name}`) !== tokens[index],
+          ) ||
+          (revisions.get(server) ?? 0) !== revision
+        )
+          throw new Error("Tool load was superseded");
+      };
+      for (const requested of namedTools) {
         const tool = byName.get(requested.name);
         const key = `${server}/${requested.name}`;
-        const ensureCurrent = () => {
-          if (
-            generations.get(key) !== tokens[index] ||
-            (revisions.get(server) ?? 0) !== revision
-          )
-            throw new Error("Tool load was superseded");
-        };
         ensureCurrent();
         if (!tool) {
-          loaded.delete(key);
-          held.delete(key);
           missing.push(requested.name);
           continue;
         }
         const decision = await deps.review(server, tool, requested.fingerprint);
         ensureCurrent();
         if (decision === "hold") {
-          loaded.delete(key);
-          held.add(key);
           newlyHeld.push(requested.name);
           continue;
         }
-        held.delete(key);
-        loaded.set(key, {
-          server,
-          tool,
-          expectedFingerprint: requested.fingerprint,
-        });
+        reviewed.push({ key, tool, fingerprint: requested.fingerprint });
         items.push({
           kind: "tool",
           name: key,
           shown: displayTool(tool, decision === "warn"),
         });
       }
+      ensureCurrent();
+      for (const name of newlyHeld) held.add(`${server}/${name}`);
+      for (const { key, tool, fingerprint } of reviewed)
+        loaded.set(key, { server, tool, expectedFingerprint: fingerprint });
       return { items, missing, held: newlyHeld };
     },
     unload(name: string) {
       invalidate(name);
       loaded.delete(name);
       held.delete(name);
+      reloadRequired.delete(name);
     },
     async run(name: string, args: Record<string, unknown>) {
       while (true) {
         const entry = loaded.get(name);
         if (!entry)
           throw new Error(
-            held.has(name) ? "Tool is held" : "Tool is not loaded",
+            held.has(name)
+              ? "Tool is held"
+              : reloadRequired.has(name)
+                ? "Tool requires reload to display warning"
+                : "Tool is not loaded",
           );
         await refresh(entry.server);
         const current = loaded.get(name);
         if (!current)
           throw new Error(
-            held.has(name) ? "Tool is held" : "Tool is not loaded",
+            held.has(name)
+              ? "Tool is held"
+              : reloadRequired.has(name)
+                ? "Tool requires reload to display warning"
+                : "Tool is not loaded",
           );
         const connection = await connectionFor(current.server);
         if (

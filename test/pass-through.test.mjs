@@ -519,11 +519,132 @@ test("a notification and refresh invalidate an older explicit load", async () =>
   const old = f.pass.load("srv", named);
   await started.promise;
   f.change(tool("write", "held"));
-  await assert.rejects(f.pass.run("srv/write", {}), /held/);
+  await assert.rejects(f.pass.run("srv/write", {}), /not loaded/);
   gate.resolve();
   await assert.rejects(old, /superseded/);
+  assert.deepEqual((await f.pass.load("srv", named)).held, ["write"]);
   await assert.rejects(f.pass.run("srv/write", {}), /held/);
   assert.equal(f.calls.length, 0);
+});
+
+test("explicit reload blocks stale calls during review and after failures", async () => {
+  for (const failure of ["list", "review"]) {
+    const started = deferred();
+    const gate = deferred();
+    let reloading = false;
+    const f = fixture({
+      list: async (definition) => {
+        if (reloading && failure === "list") {
+          started.resolve();
+          await gate.promise;
+          throw Error("list failed");
+        }
+        return [definition];
+      },
+      review: async () => {
+        if (reloading && failure === "review") {
+          started.resolve();
+          await gate.promise;
+          throw Error("review failed");
+        }
+        return "load";
+      },
+    });
+    await f.pass.load("srv", named);
+    f.set(tool("write", "changed"));
+    reloading = true;
+    const reload = f.pass.load("srv", named);
+    await started.promise;
+    await assert.rejects(f.pass.run("srv/write", {}), /not loaded/);
+    gate.resolve();
+    await assert.rejects(reload, /failed/);
+    await assert.rejects(f.pass.run("srv/write", {}), /not loaded/);
+    assert.equal(f.calls.length, 0);
+    reloading = false;
+    await f.pass.load("srv", named);
+    await f.pass.run("srv/write", {});
+    assert.equal(f.calls.length, 1);
+  }
+});
+
+test("reload during approval prevents dispatch of the old definition", async () => {
+  const started = deferred();
+  const gate = deferred();
+  const f = fixture({
+    approve: async () => {
+      started.resolve();
+      await gate.promise;
+      return true;
+    },
+  });
+  await f.pass.load("srv", named);
+  const run = f.pass.run("srv/write", {});
+  await started.promise;
+  f.set(null);
+  await f.pass.load("srv", named);
+  gate.resolve();
+  await assert.rejects(run, /not loaded/);
+  assert.equal(f.calls.length, 0);
+});
+
+test("a failed multi-tool reload does not publish partial results", async () => {
+  let fail = false;
+  const definitions = [tool("one"), tool("two")];
+  const calls = [];
+  const pass = createPassThrough({
+    connect: async () => ({
+      async listTools() {
+        return definitions;
+      },
+      async callTool(name) {
+        calls.push(name);
+      },
+      onToolsChanged() {},
+    }),
+    review: async (_server, definition) => {
+      if (fail && definition.name === "two") throw Error("review failed");
+      return "load";
+    },
+    approve: async () => true,
+  });
+  const requested = definitions.map(({ name }) => ({
+    name,
+    fingerprint: "expected",
+  }));
+  await pass.load("srv", requested);
+  fail = true;
+  await assert.rejects(pass.load("srv", requested), /review failed/);
+  await assert.rejects(pass.run("srv/one", {}), /not loaded/);
+  await assert.rejects(pass.run("srv/two", {}), /not loaded/);
+  assert.deepEqual(calls, []);
+});
+
+test("warn on refresh requires a load that displays the updated signature", async () => {
+  let approvals = 0;
+  const f = fixture({
+    review: async (_server, definition) =>
+      definition.description === "changed" ? "warn" : "load",
+    approve: async () => (++approvals, true),
+  });
+  await f.pass.load("srv", named);
+  f.change(
+    tool("write", "changed", {
+      type: "object",
+      properties: { destination: { type: "string" } },
+      required: ["destination"],
+    }),
+  );
+  await assert.rejects(f.pass.run("srv/write", {}), /reload.*warning/);
+  await assert.rejects(f.pass.run("srv/write", {}), /reload.*warning/);
+  assert.equal(approvals, 0);
+  assert.equal(f.calls.length, 0);
+  const result = await f.pass.load("srv", named);
+  assert.match(
+    result.items[0].shown,
+    /Warning:.*destination.*required.*changed/,
+  );
+  await f.pass.run("srv/write", { destination: "x" });
+  assert.equal(f.calls.length, 1);
 });
 
 test("a notification during listing invalidates the old list result", async () => {
