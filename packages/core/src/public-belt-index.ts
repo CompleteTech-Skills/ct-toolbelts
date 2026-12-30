@@ -117,11 +117,16 @@ export function createPublicBeltIndex(o: {
   const keepMs = o.keepMs ?? DEFAULT_KEEP_MS;
   const timeoutMs = o.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   let pending: Promise<PublicIndexResult> | undefined;
+  let downloaded: PublicIndexResult | undefined;
 
   async function get(options?: {
     refresh?: boolean;
   }): Promise<PublicIndexResult> {
     if (pending) return pending;
+    if (downloaded && !options?.refresh) {
+      const age = o.now().getTime() - Date.parse(downloaded.fetchedAt);
+      if (age >= 0 && age < keepMs) return { ...downloaded, from: "saved" };
+    }
     const operation: Promise<PublicIndexResult> = (async () => {
       let saved: SavedIndex | undefined;
       try {
@@ -138,9 +143,6 @@ export function createPublicBeltIndex(o: {
             from: "stale",
             fetchedAt: saved.fetchedAt,
           };
-          const age = o.now().getTime() - Date.parse(saved.fetchedAt);
-          if (!options?.refresh && age >= 0 && age < keepMs)
-            return { ...savedResult, from: "saved" };
         } catch {
           savedResult = undefined;
         }
@@ -173,7 +175,8 @@ export function createPublicBeltIndex(o: {
         } catch {
           // The fetched result is useful even when the cache is read only.
         }
-        return { ...checked, from: "download", fetchedAt };
+        downloaded = { ...checked, from: "download", fetchedAt };
+        return downloaded;
       } catch (error) {
         if (savedResult) return savedResult;
         const detail = error instanceof Error ? error.message : String(error);

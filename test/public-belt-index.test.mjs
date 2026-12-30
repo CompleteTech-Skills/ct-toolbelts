@@ -160,7 +160,7 @@ test("skips invalid, non-belt, and private entries", async () => {
   assert.equal(result.skipped, 3);
 });
 
-test("saves only public belts that allow saving", async () => {
+test("keeps unsaveable belts in memory but out of the saved copy", async () => {
   const noSave = { ...valid, id: "belt:no-save", mayBeSaved: false };
   const privateBelt = { ...valid, id: "belt:private", private: true };
   const fixture = make({
@@ -179,7 +179,7 @@ test("saves only public belts that allow saving", async () => {
 
   const cached = await fixture.index.get();
   assert.equal(cached.from, "saved");
-  assert.deepEqual(cached.entries, [valid]);
+  assert.deepEqual(cached.entries, [valid, noSave]);
   assert.equal(fixture.calls, 1);
 });
 
