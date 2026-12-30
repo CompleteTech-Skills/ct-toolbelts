@@ -234,3 +234,23 @@ test("supports same-indent item lists whose first item field is on the dash", ()
     "first-server / first-tool",
   );
 });
+
+test("does not use a same-indent tool entry as the item's name", () => {
+  const text = belt([
+    [
+      "  - kind: tool",
+      '    package: "npm:@example-org/tools@1.2.3"',
+      "    tools:",
+      '    - name: "lonely-tool"',
+      '      fingerprint: "sha256:bad"',
+    ].join("\n"),
+  ]);
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  assert.equal(
+    addBeltProblemItemContext(text, result.problems).find(
+      (problem) => problem.field === "items[0].server",
+    ).displayLabel,
+    undefined,
+  );
+});

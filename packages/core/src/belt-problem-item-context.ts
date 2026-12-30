@@ -82,8 +82,8 @@ function namesFromYaml(text: string): ItemNames[] {
     const itemIndent = block[0]!.indent;
     const direct = block.filter(
       (line) =>
-        line.indent === itemIndent + 2 ||
-        (line === block[0] && line.indent === itemIndent),
+        (line.indent === itemIndent + 2 || line === block[0]) &&
+        (line === block[0] || !/^-(?:\s|$)/.test(line.text)),
     );
     const server = direct.find((line) => mappingEntry(line)?.key === "server");
     const name = direct.find((line) => mappingEntry(line)?.key === "name");
