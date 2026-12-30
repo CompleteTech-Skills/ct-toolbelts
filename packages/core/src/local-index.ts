@@ -49,7 +49,9 @@ function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
     }
   }
   merged.sources = {
-    value: [...sourceValues],
+    // The entry schema permits at most 20 source labels. Keep the first labels
+    // in stable scope/entry order so every merged read remains valid.
+    value: [...sourceValues].slice(0, 20),
     origin: ordered.at(-1)!.sources.origin,
   };
   merged.private = isPrivate;
@@ -59,8 +61,8 @@ function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
 
 export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
   const scopes = new Map<string, Map<string, IndexEntry>>();
+  const text = await file.read();
   try {
-    const text = await file.read();
     if (text !== undefined) {
       const parsed: unknown = JSON.parse(text);
       if (
@@ -143,18 +145,24 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       const next = new Map(
         [...scopes].map(([name, values]) => [name, new Map(values)]),
       );
+      const previous = new Map(next.get(scope));
       const current = replace
         ? new Map<string, IndexEntry>()
-        : new Map(next.get(scope));
+        : new Map(previous);
       next.set(scope, current);
       for (const entry of checked) {
         const sameId = [...next.values()]
           .map((values) => values.get(entry.id))
           .filter((existing): existing is IndexEntry => existing !== undefined);
+        const priorInScope = previous.get(entry.id);
+        if (priorInScope && !sameId.includes(priorInScope))
+          sameId.push(priorInScope);
         const hasSavedCopy = sameId.some((existing) => existing.mayBeSaved);
         if (!entry.mayBeSaved && hasSavedCopy) {
           // Search-only results can enrich other scopes, but cannot replace a saved copy.
-          if (!current.has(entry.id)) current.set(entry.id, entry);
+          const priorSaved = previous.get(entry.id);
+          if (priorSaved?.mayBeSaved) current.set(entry.id, priorSaved);
+          else if (!current.has(entry.id)) current.set(entry.id, entry);
           continue;
         }
         const replacesVersion = sameId.some(
@@ -165,7 +173,13 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
           nextEntry.private ||= sameId.some((existing) => existing.private);
           for (const values of next.values()) values.delete(entry.id);
         }
-        current.set(entry.id, nextEntry);
+        const sameScopeEntry = current.get(entry.id) ?? priorInScope;
+        current.set(
+          entry.id,
+          sameScopeEntry && sameScopeEntry.version === entry.version
+            ? mergeEntries([sameScopeEntry, nextEntry])
+            : nextEntry,
+        );
       }
       if (current.size > 0) next.set(scope, current);
       else next.delete(scope);

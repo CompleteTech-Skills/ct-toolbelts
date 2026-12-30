@@ -134,6 +134,101 @@ test("a newer search-only copy does not remove a saved copy from disk", async ()
   assert.equal(reopened.get("y").version, "1");
 });
 
+test("merged source labels stay within the entry limit", async () => {
+  const index = await openLocalIndex(memoryFile().file);
+  await index.add("first", [
+    entry("x", {
+      mayBeSaved: false,
+      sources: Array.from({ length: 20 }, (_, i) => `source-${i}`),
+    }),
+  ]);
+  await index.add("second", [
+    entry("x", { mayBeSaved: false, sources: ["source-extra"] }),
+  ]);
+  assert.equal(index.get("x").sources.value.length, 20);
+  assert.equal(index.all()[0].sources.value.length, 20);
+  assert.equal(index.shareable().length, 1);
+});
+
+test("same-scope duplicates merge metadata across adds and within a batch", async () => {
+  const index = await openLocalIndex(memoryFile().file);
+  await index.add("s", [
+    entry("x", { version: "1", sources: ["first"], description: "kept" }),
+  ]);
+  await index.add("s", [entry("x", { version: "1", sources: ["second"] })]);
+  await index.add("s", [
+    entry("x", { version: "1", sources: ["third"] }),
+    entry("x", { version: "1", sources: ["fourth"] }),
+  ]);
+  assert.deepEqual(index.get("x").sources.value, [
+    "first",
+    "second",
+    "third",
+    "fourth",
+  ]);
+  assert.equal(index.get("x").description, "kept");
+});
+
+test("refresh preserves privacy and saved copies against search-only results", async () => {
+  const stored = memoryFile();
+  let index = await openLocalIndex(stored.file);
+  await index.add("s", [entry("x", { version: "1", private: true })]);
+  await index.refresh("s", [
+    entry("x", { version: "1", private: false, mayBeSaved: false }),
+  ]);
+  assert.equal(index.get("x").private, true);
+  assert.deepEqual(index.shareable(), []);
+  await index.refresh("s", [entry("x", { version: "2", private: false })]);
+  assert.equal(index.get("x").version, "2");
+  assert.equal(index.get("x").private, true);
+
+  await index.add("saved", [entry("y", { version: "1" })]);
+  await index.refresh("saved", [
+    entry("y", { version: "2", mayBeSaved: false }),
+  ]);
+  assert.equal(index.get("y").version, "1");
+  assert.equal(
+    JSON.parse(stored.getText()).records.some(
+      (record) => record.scope === "saved" && record.entry.id === "y",
+    ),
+    true,
+  );
+  index = await openLocalIndex(stored.file);
+  assert.equal(index.get("y").version, "1");
+});
+
+test("a read I/O error rejects before an index can overwrite saved data", async () => {
+  const original = JSON.stringify({
+    version: 1,
+    records: [{ scope: "saved", entry: entry("keep") }],
+  });
+  let text = original;
+  let shouldFail = true;
+  const file = {
+    async read() {
+      if (shouldFail) {
+        shouldFail = false;
+        const error = new Error("temporary read failure");
+        error.code = "EMFILE";
+        throw error;
+      }
+      return text;
+    },
+    async replace(value) {
+      text = value;
+    },
+  };
+  await assert.rejects(openLocalIndex(file), /temporary read failure/);
+  const index = await openLocalIndex(file);
+  await index.add("other", [entry("new")]);
+  assert.deepEqual(
+    JSON.parse(text)
+      .records.map((record) => record.entry.id)
+      .sort(),
+    ["keep", "new"],
+  );
+});
+
 test("validates a whole batch and leaves the previous state after a failed write", async () => {
   const stored = memoryFile();
   const index = await openLocalIndex(stored.file);
