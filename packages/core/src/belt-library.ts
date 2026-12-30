@@ -11,6 +11,7 @@ import {
   rm,
 } from "node:fs/promises";
 import { join, posix, win32 } from "node:path";
+import { nodeEventFiles } from "./session-events.ts";
 
 export type BeltOrigin = "saved" | "imported";
 export type ReadLibraryBelt = (
@@ -31,6 +32,7 @@ export type PutResult =
   | { status: "stored"; entry: LibraryEntry }
   | { status: "exists"; entry: LibraryEntry }
   | { status: "invalid"; problems: readonly unknown[] };
+export type ReplaceIfUnchangedResult = PutResult | { status: "changed" };
 
 type FileHandle = {
   writeFile(data: string): Promise<void>;
@@ -204,6 +206,34 @@ export function openBeltLibrary(o: {
     }
   }
 
+  async function replaceIfUnchanged(
+    id: string,
+    expectedText: string,
+    text: string,
+    origin: BeltOrigin,
+  ): Promise<ReplaceIfUnchangedResult> {
+    if (!validId.test(id)) return { status: "changed" };
+    const next = o.read(text, origin);
+    if (!next.ok || beltId(origin, next.belt.name) !== id) {
+      return next.ok
+        ? { status: "changed" }
+        : { status: "invalid", problems: next.problems };
+    }
+    return nodeEventFiles().withLock(filePath(id), async () => {
+      const current = await readEntry(id);
+      if (
+        !current ||
+        current.text !== expectedText ||
+        current.origin !== origin
+      )
+        return { status: "changed" };
+      const result = await put(text, origin, { replace: true });
+      if (result.status !== "stored") return result;
+      if (result.entry.id !== id) return { status: "changed" };
+      return result;
+    });
+  }
+
   async function list(): Promise<{
     entries: LibraryEntry[];
     unreadable: string[];
@@ -240,5 +270,5 @@ export function openBeltLibrary(o: {
     return { entries, unreadable };
   }
 
-  return { put, list, get: readEntry };
+  return { put, list, get: readEntry, replaceIfUnchanged };
 }

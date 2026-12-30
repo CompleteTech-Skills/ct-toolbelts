@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawn } from "node:child_process";
 import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import {
@@ -227,6 +228,7 @@ test("changed meanwhile (modified or deleted) returns changed and writes nothing
     put: async () => {
       throw new Error("put must not be called");
     },
+    replaceIfUnchanged: async () => ({ status: "changed" }),
   };
   const missingResult = await answerBeltUpdate({
     offer,
@@ -261,39 +263,65 @@ test("mismatched belt name cannot redirect an update to another entry", async (t
   assert.equal((await library.get(storedB.entry.id))?.text, storedB.entry.text);
 });
 
-test("concurrent update answers allow only one replacement", async (t) => {
+test("concurrent child processes allow only one replacement", async (t) => {
   const { library, root } = await sandbox(t);
-  const otherLibrary = openBeltLibrary({
-    root,
-    read: (text, origin) =>
-      readBelt(text, origin === "imported" ? "portable" : "local"),
-    now: () => new Date(Date.UTC(2026, 0, 2, 3, 4, 6)),
-  });
   const belt = baseBelt();
   const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
   assert.equal(stored.status, "stored");
-  const offer = offerBeltUpdate(stored.entry, belt, [
-    skill("new-skill", "skills/new-skill", COMMIT_B),
-  ]);
-  assert.ok(offer);
-
-  const results = await Promise.all(
-    [library, otherLibrary].map((answerLibrary) =>
-      answerBeltUpdate({
-        offer,
-        belt,
-        answer: { choice: "update" },
-        library: answerLibrary,
-      }),
-    ),
+  const offers = ["link-audit", "image-audit"].map((name) =>
+    offerBeltUpdate(stored.entry, belt, [
+      skill(name, `skills/${name}`, COMMIT_B),
+    ]),
   );
-  assert.deepEqual(results.map((result) => result.status).sort(), [
-    "changed",
-    "updated",
-  ]);
+  assert.ok(offers.every(Boolean));
+  const script = `
+    import { openBeltLibrary } from "./packages/core/src/belt-library.ts";
+    import { readBelt } from "./packages/core/src/belt-reader.ts";
+    import { answerBeltUpdate } from "./packages/core/src/belt-update-offer.ts";
+    const belt = ${JSON.stringify(belt)};
+    const library = openBeltLibrary({ root: process.env.LIBRARY_ROOT, read: (text, origin) => readBelt(text, origin === "imported" ? "portable" : "local"), now: () => new Date("2026-01-02T03:04:06.000Z") });
+    const offer = JSON.parse(process.env.OFFER);
+    const result = await answerBeltUpdate({ offer, belt, answer: { choice: "update" }, library });
+    process.stdout.write(result.status);
+  `;
+  const run = (offer) =>
+    new Promise((resolve, reject) => {
+      const child = spawn(
+        process.execPath,
+        ["--experimental-strip-types", "--input-type=module", "-e", script],
+        {
+          cwd: process.cwd(),
+          env: {
+            ...process.env,
+            LIBRARY_ROOT: root,
+            OFFER: JSON.stringify(offer),
+          },
+          stdio: ["ignore", "pipe", "pipe"],
+        },
+      );
+      let stdout = "";
+      let stderr = "";
+      child.stdout.setEncoding("utf8").on("data", (chunk) => {
+        stdout += chunk;
+      });
+      child.stderr.setEncoding("utf8").on("data", (chunk) => {
+        stderr += chunk;
+      });
+      child.on("error", reject);
+      child.on("close", (code) =>
+        code === 0 ? resolve(stdout) : reject(new Error(stderr)),
+      );
+    });
+  const results = await Promise.all(offers.map(run));
+  assert.deepEqual(results.sort(), ["changed", "updated"]);
   const current = await library.get(stored.entry.id);
   assert.ok(current);
-  assert.equal(JSON.parse(current.text).items.length, 3);
+  const itemNames = JSON.parse(current.text).items.map((item) => item.name);
+  assert.equal(itemNames.length, 3);
+  assert.equal(
+    itemNames.includes("link-audit") !== itemNames.includes("image-audit"),
+    true,
+  );
 });
 
 test("name taken and invalid names on save-as-new do not overwrite", async (t) => {

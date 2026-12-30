@@ -1,4 +1,9 @@
-import type { BeltOrigin, LibraryEntry, PutResult } from "./belt-library.ts";
+import type {
+  BeltOrigin,
+  LibraryEntry,
+  PutResult,
+  ReplaceIfUnchangedResult,
+} from "./belt-library.ts";
 import type { Belt, BeltItem } from "./belt-reader.ts";
 import { mergeBeltItems } from "./merge-belt-items.ts";
 
@@ -18,6 +23,12 @@ export type BeltUpdateLibrary = {
     origin: BeltOrigin,
     options?: { replace?: boolean },
   ): Promise<PutResult>;
+  replaceIfUnchanged(
+    id: string,
+    expectedText: string,
+    text: string,
+    origin: BeltOrigin,
+  ): Promise<ReplaceIfUnchangedResult>;
 };
 
 export type BeltUpdateResult =
@@ -30,27 +41,6 @@ export type BeltUpdateResult =
 const VALID_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const SEMVER =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
-
-const updateLocks = new Map<string, Promise<void>>();
-
-async function withUpdateLock<T>(
-  id: string,
-  action: () => Promise<T>,
-): Promise<T> {
-  const previous = updateLocks.get(id) ?? Promise.resolve();
-  let release!: () => void;
-  const current = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  updateLocks.set(id, current);
-  await previous;
-  try {
-    return await action();
-  } finally {
-    if (updateLocks.get(id) === current) updateLocks.delete(id);
-    release();
-  }
-}
 
 function bumpMinor(version: string): string {
   const match = SEMVER.exec(version);
@@ -119,28 +109,26 @@ export async function answerBeltUpdate(o: {
 
   if (record.choice === "update") {
     if (belt.name !== offer.entry.name) return { status: "changed" };
-    return withUpdateLock(offer.entry.id, async () => {
-      const current = await library.get(offer.entry.id);
-      if (!current || current.text !== offer.entry.text) {
-        return { status: "changed" };
-      }
-      const text = buildBeltText(
-        belt,
-        offer.entry.name,
-        offer.nextVersion,
-        offer.items,
-      );
-      const result = await library.put(text, offer.entry.origin, {
-        replace: true,
-      });
-      if (result.status === "stored") {
-        return { status: "updated", entry: result.entry };
-      }
-      if (result.status === "exists") {
-        return { status: "name-taken" };
-      }
-      return { status: "invalid", problems: result.problems };
-    });
+    const text = buildBeltText(
+      belt,
+      offer.entry.name,
+      offer.nextVersion,
+      offer.items,
+    );
+    const result = await library.replaceIfUnchanged(
+      offer.entry.id,
+      offer.entry.text,
+      text,
+      offer.entry.origin,
+    );
+    if (result.status === "stored") {
+      return { status: "updated", entry: result.entry };
+    }
+    if (result.status === "exists") {
+      return { status: "name-taken" };
+    }
+    if (result.status === "changed") return { status: "changed" };
+    return { status: "invalid", problems: result.problems };
   }
 
   if (record.choice === "save-as-new") {
