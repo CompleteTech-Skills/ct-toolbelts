@@ -110,7 +110,12 @@ export function beltView(input: BeltViewInput): PickerView {
     el("p", {}, "Changed ticks need a new score first."),
     el(
       "button",
-      { type: "submit", name: "action", value: "score-items" },
+      {
+        type: "submit",
+        name: "action",
+        value: "score-items",
+        formnovalidate: true,
+      },
       "Update score",
     ),
   ];

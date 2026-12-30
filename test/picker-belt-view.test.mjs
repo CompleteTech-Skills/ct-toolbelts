@@ -158,6 +158,10 @@ test("strong warning requires confirmation click in view and readLoadRequest", (
     html,
     /<input type="checkbox" name="confirmed" value="yes" required>/,
   );
+  assert.match(
+    html,
+    /<button type="submit" name="action" value="score-items" formnovalidate>Update score<\/button>/,
+  );
   assert.match(html, /Load anyway/);
   assert.match(html, />Load</);
 
