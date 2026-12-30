@@ -276,12 +276,18 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
           Number.isInteger(componentRef.index)
         )
           componentIndex = componentRef.index + 1;
+        else if (typeof componentRef.guid === "string")
+          componentIndex = components.findIndex(
+            (component) => component.guid === componentRef.guid,
+          );
         else if (typeof componentRef.name === "string")
           componentIndex = components.findIndex(
             (component) => component.name === componentRef.name,
           );
         else componentIndex = -1;
       }
+      if (!componentRules[componentIndex])
+        throw new TypeError("SARIF rule component could not be resolved");
       return componentIndex;
     };
     const ruleFor = (
@@ -293,16 +299,34 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
       const descriptor = record(reference, "rule descriptor");
       const componentIndex = componentIndexFor(reference, defaultComponent);
       const availableRules = componentRules[componentIndex];
-      if (!availableRules) return undefined;
+      if (!availableRules)
+        throw new TypeError("SARIF rule component could not be resolved");
       if (
         typeof descriptor.index === "number" &&
         Number.isInteger(descriptor.index)
-      )
-        return availableRules[descriptor.index];
+      ) {
+        const indexedRule = availableRules[descriptor.index];
+        if (!indexedRule)
+          throw new TypeError("SARIF rule index could not be resolved");
+        return indexedRule;
+      }
       const id =
         typeof descriptor.id === "string" ? descriptor.id : referencedId;
-      if (id !== undefined)
-        return availableRules.find((item) => item.id === id);
+      if (id !== undefined) {
+        const matchedRule = availableRules.find((item) => item.id === id);
+        if (
+          !matchedRule &&
+          (descriptor.toolComponent !== undefined ||
+            descriptor.index !== undefined)
+        )
+          throw new TypeError("SARIF rule identifier could not be resolved");
+        return matchedRule;
+      }
+      if (
+        descriptor.toolComponent !== undefined ||
+        descriptor.index !== undefined
+      )
+        throw new TypeError("SARIF rule reference could not be resolved");
       return undefined;
     };
     const configuredLevels = new Map<string, unknown>();

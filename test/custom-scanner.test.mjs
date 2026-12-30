@@ -318,6 +318,57 @@ test("scores SARIF rules from tool extensions and resolves their overrides", asy
   assert.equal(report.findings[0].severity, "high");
 });
 
+test("resolves SARIF extension rules by guid and fails closed when unresolved", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "custom-scanner-extension-guid-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "SKILL.md"), "skill text\n");
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const document = JSON.parse(sarif());
+  document.runs[0].tool.extensions = [
+    {
+      name: "extension-scanner",
+      guid: "g-1",
+      rules: [
+        {
+          id: "E1",
+          properties: { "security-severity": "9.5" },
+        },
+      ],
+    },
+  ];
+  document.runs[0].results = [
+    {
+      rule: { id: "E1", toolComponent: { guid: "g-1" } },
+      kind: "fail",
+      message: { text: "extension finding" },
+    },
+  ];
+  const runDocument = async () =>
+    runScanners(
+      { path: root, files: ["SKILL.md"] },
+      [scanner],
+      async ({ args }) => ({
+        exitCode: 0,
+        stdout: args[0] === "--version" ? "1.2.3\n" : JSON.stringify(document),
+        stderr: "",
+        timedOut: false,
+        networkBlocked: true,
+      }),
+    );
+
+  let report = await runDocument();
+  assert.equal(report.evidence, "failed");
+  assert.equal(report.findings[0].severity, "critical");
+
+  document.runs[0].results[0].rule.toolComponent.guid = "missing";
+  report = await runDocument();
+  assert.equal(report.evidence, "failed");
+  assert.equal(report.failures.length, 1);
+});
+
 test("fails runScanners when SARIF invocation reports an error notification", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "custom-scanner-notification-"));
   t.after(() => rm(root, { recursive: true, force: true }));
