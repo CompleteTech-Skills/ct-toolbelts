@@ -61,7 +61,13 @@ export function createUnloadRefreshCoordinator(
             pendingMutations -= 1;
           });
           nextView = await operation;
-          mutationAnnouncement = nextView.announcement;
+          if (nextView.announcement !== null) {
+            mutationAnnouncement =
+              mutationAnnouncement === null
+                ? nextView.announcement
+                : `${mutationAnnouncement} ${nextView.announcement}`;
+          }
+          nextView = { ...nextView, announcement: mutationAnnouncement };
         }
         if (request === generation) {
           if (isRefresh && mutationAnnouncement !== null) {

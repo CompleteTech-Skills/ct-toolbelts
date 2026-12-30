@@ -241,6 +241,7 @@ test("overlapping unloads run in order so neither committed result is lost", asy
   const [alphaView, betaView] = await Promise.all([alpha, beta]);
   assert.deepEqual(unloadCalls, ["alpha", "beta"]);
   assert.equal(alphaView, betaView);
+  assert.match(betaView.announcement, /Alpha unloaded\./);
   assert.match(betaView.announcement, /Beta unloaded\./);
   assert.match(renderNodes(betaView.body), /No loaded items\./);
 });
