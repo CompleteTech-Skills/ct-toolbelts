@@ -33,8 +33,58 @@ function belt(
 
 function snapshot(files) {
   const result = buildBeltList(files);
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result));
   return result.text;
+}
+
+function toolBelt({
+  packageName = "npm:@example/tools@1.0.0",
+  toolOrder = ["one", "two"],
+} = {}) {
+  const tools = {
+    one: "1".repeat(64),
+    two: "2".repeat(64),
+  };
+  return [
+    "format_version: 1",
+    "name: tools",
+    "version: 1.0.0",
+    "license: CC-BY-4.0",
+    "tasks:",
+    "  - check tools",
+    "category: testing-and-quality",
+    "items:",
+    "  - kind: tool",
+    "    server: example-tools",
+    `    package: ${packageName}`,
+    "    tools:",
+    ...toolOrder.flatMap((name) => [
+      `      - name: ${name}`,
+      `        fingerprint: sha256:${tools[name]}`,
+    ]),
+    "",
+  ].join("\n");
+}
+
+function skillOrderBelt(names) {
+  return [
+    "format_version: 1",
+    "name: skills",
+    "version: 1.0.0",
+    "license: CC-BY-4.0",
+    "tasks:",
+    "  - check skills",
+    "category: testing-and-quality",
+    "items:",
+    ...names.flatMap((name) => [
+      "  - kind: skill",
+      `    name: ${name}`,
+      `    repo: github.com/example/${name}`,
+      `    path: skills/${name}`,
+      `    commit: "${String(name === "first" ? 1 : 2).repeat(40)}"`,
+    ]),
+    "",
+  ].join("\n");
 }
 
 test("explains mixed file and belt changes deterministically", () => {
@@ -133,4 +183,70 @@ test("invalid fresh source input is not described as an empty list", () => {
     { name: "broken.yaml", text: "format_version: 2\n" },
   ]);
   assert.equal(result.status, "invalid");
+});
+
+test("package changes are reported as pin changes even when tool fingerprints stay fixed", () => {
+  const previous = snapshot([{ name: "tools.yaml", text: toolBelt() }]);
+  const result = explainPublicListChanges(previous, [
+    {
+      name: "tools.yaml",
+      text: toolBelt({ packageName: "npm:@example/tools@2.0.0" }),
+    },
+  ]);
+  assert.equal(result.status, "changed");
+  assert.equal(result.changed[0]?.pinChanged, true);
+});
+
+test("tool ordering does not count as a pin change", () => {
+  const previous = snapshot([{ name: "tools.yaml", text: toolBelt() }]);
+  const result = explainPublicListChanges(previous, [
+    { name: "tools.yaml", text: toolBelt({ toolOrder: ["two", "one"] }) },
+  ]);
+  assert.equal(result.status, "changed");
+  assert.equal(result.changed[0]?.beltChange, "items");
+  assert.equal(result.changed[0]?.pinChanged, false);
+});
+
+test("belt item ordering does not count as a pin change", () => {
+  const previous = snapshot([
+    { name: "skills.yaml", text: skillOrderBelt(["first", "second"]) },
+  ]);
+  const result = explainPublicListChanges(previous, [
+    { name: "skills.yaml", text: skillOrderBelt(["second", "first"]) },
+  ]);
+  assert.equal(result.status, "changed");
+  assert.equal(result.changed[0]?.beltChange, "items");
+  assert.equal(result.changed[0]?.pinChanged, false);
+});
+
+test("snapshot object key ordering does not count as a belt change", () => {
+  const canonical = JSON.parse(
+    snapshot([{ name: "alpha.yaml", text: belt("alpha") }]),
+  );
+  const entry = canonical.belts[0];
+  canonical.belts[0] = {
+    belt: Object.fromEntries(
+      Object.entries(entry.belt)
+        .reverse()
+        .map(([key, value]) => [
+          key,
+          key === "items"
+            ? value.map((item) =>
+                Object.fromEntries(Object.entries(item).reverse()),
+              )
+            : value,
+        ]),
+    ),
+    sha256: entry.sha256,
+    file: entry.file,
+  };
+  const result = explainPublicListChanges(JSON.stringify(canonical), [
+    { name: "alpha.yaml", text: belt("alpha") },
+  ]);
+  assert.deepEqual(result, {
+    status: "unchanged",
+    added: [],
+    removed: [],
+    changed: [],
+  });
 });

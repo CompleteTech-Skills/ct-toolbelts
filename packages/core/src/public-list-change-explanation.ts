@@ -39,21 +39,50 @@ function validatedSnapshot(text: string): BeltList {
 }
 
 function jsonEqual(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+  if (a === b) return true;
+  if (Array.isArray(a) || Array.isArray(b)) {
+    return (
+      Array.isArray(a) &&
+      Array.isArray(b) &&
+      a.length === b.length &&
+      a.every((value, index) => jsonEqual(value, b[index]))
+    );
+  }
+  if (
+    a === null ||
+    b === null ||
+    typeof a !== "object" ||
+    typeof b !== "object"
+  )
+    return false;
+  const aRecord = a as Record<string, unknown>;
+  const bRecord = b as Record<string, unknown>;
+  const aKeys = Object.keys(aRecord).sort();
+  const bKeys = Object.keys(bRecord).sort();
+  return (
+    aKeys.length === bKeys.length &&
+    aKeys.every(
+      (key, index) =>
+        key === bKeys[index] && jsonEqual(aRecord[key], bRecord[key]),
+    )
+  );
 }
 
 function pins(belt: BeltList["belts"][number]["belt"]): string[] {
   const out: string[] = [];
   for (const item of belt.items) {
     if (item.kind === "skill")
-      out.push(`skill:${item.repo}/${item.path}@${item.commit}`);
+      out.push(JSON.stringify(["skill", item.repo, item.path, item.commit]));
     else {
+      out.push(JSON.stringify(["server", item.server, item.package, item.url]));
       for (const tool of item.tools) {
-        out.push(`tool:${item.server}/${tool.name}@${tool.fingerprint}`);
+        out.push(
+          JSON.stringify(["tool", item.server, tool.name, tool.fingerprint]),
+        );
       }
     }
   }
-  return out;
+  return out.sort();
 }
 
 function classifyBeltChange(
