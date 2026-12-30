@@ -147,6 +147,23 @@ export function toSessionScoreInput(
     scoreItems.push(scoreItem);
   }
 
+  // Keep departed residents in measured capacity without adding them to the
+  // current load's item count or token total.
+  if (hasFreeContext && context.residentTokens) {
+    for (const [key, rawTokens] of Object.entries(context.residentTokens)) {
+      if (seenKeys.has(key) || Object.hasOwn(state.inContext, key)) continue;
+      const tokens = nonNegativeFinite(`residentTokens[${key}]`, rawTokens);
+      scoreItems.push({
+        kind: key.startsWith("tool:") ? "tool" : "skill",
+        tokens,
+        loaded: false,
+        inContext: false,
+        resident: true,
+        residentTokens: tokens,
+      });
+    }
+  }
+
   return {
     items: scoreItems,
     ...(freeContext !== undefined

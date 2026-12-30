@@ -381,18 +381,10 @@ test("default multiplier (5): both accounting paths match hand calculations acro
     display: "25.5",
     level: "warning",
   };
-  // toSessionScoreInput ignores residentTokens keys absent from both loads and inContext (3400+400=3800).
-  const exp5Session = {
-    itemCount: 1,
-    tokensUsed: 400,
-    contextCapacity: 3_800,
-    percentUsed: (400 / 3_800) * 100,
-    rawScore: 1019 / 38,
-    display: "26.8",
-    level: "warning",
-  };
+  // The removed tool stays in the measured capacity even though it left session state.
   assertScore(results.step5.usage, exp5Usage, "step5 usage");
-  assertScore(results.step5.session, exp5Session, "step5 session");
+  assertScore(results.step5.session, exp5Usage, "step5 session");
+  assert.deepEqual(results.step5.session, results.step5.usage);
 });
 
 test("fractional multiplier (2.5): both accounting paths match hand calculations across lifecycle", async (t) => {
@@ -456,16 +448,11 @@ test("fractional multiplier (2.5): both accounting paths match hand calculations
     level: "good",
   };
   const exp5Session = {
-    itemCount: 1,
-    tokensUsed: 400,
-    contextCapacity: 3_800,
-    percentUsed: (400 / 3_800) * 100,
-    rawScore: 519 / 38,
-    display: "13.7",
-    level: "good",
+    ...exp5Usage,
   };
   assertScore(results.step5.usage, exp5Usage, "step5 usage");
   assertScore(results.step5.session, exp5Session, "step5 session");
+  assert.deepEqual(results.step5.session, results.step5.usage);
 });
 
 test("unknown capacity: both accounting paths agree on counts, tokens, display and null level", async (t) => {
