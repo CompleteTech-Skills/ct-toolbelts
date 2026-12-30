@@ -26,8 +26,20 @@ export type SkippedSource = {
   retryAt?: number;
 };
 
+export type FoundSource<R> = { source: string; results: R[]; more: boolean };
+
+export type SourceOutcome<R> =
+  | { status: "found"; source: string; results: R[]; more: boolean }
+  | {
+      status: "skipped";
+      source: string;
+      reason: SourceFailureKind | "timeout" | "error";
+      message: string;
+      retryAt?: number;
+    };
+
 export type SearchAllResult<R> = {
-  found: { source: string; results: R[]; more: boolean }[];
+  found: FoundSource<R>[];
   skipped: SkippedSource[];
 };
 
@@ -104,6 +116,7 @@ export function searchAllSources<I, R>(
     timeLimitMs: number;
     startTimer?: StartTimer;
     signal?: AbortSignal;
+    onSource?: (outcome: SourceOutcome<R>) => void;
   },
 ): Promise<SearchAllResult<R>> {
   if (
@@ -115,6 +128,13 @@ export function searchAllSources<I, R>(
       "timeLimitMs must be between 1 and 2147483647 milliseconds",
     );
   }
+  if (
+    options.onSource !== undefined &&
+    typeof options.onSource !== "function"
+  ) {
+    throw new TypeError("onSource must be a function");
+  }
+  const onSource = options.onSource;
 
   const entries: {
     name: string;
@@ -179,25 +199,55 @@ export function searchAllSources<I, R>(
       clearResources();
       reject(options.signal?.reason);
     };
-    const mark = (
-      index: number,
-      state: SearchAllResult<R>["found"][number] | SkippedSource,
-    ) => {
+    const notify = (state: FoundSource<R> | SkippedSource) => {
+      if (!onSource) return;
+      const outcome: SourceOutcome<R> =
+        "results" in state
+          ? {
+              status: "found",
+              source: state.source,
+              results: [...state.results],
+              more: state.more,
+            }
+          : {
+              status: "skipped",
+              source: state.source,
+              reason: state.reason,
+              message: state.message,
+              ...(state.retryAt === undefined
+                ? {}
+                : { retryAt: state.retryAt }),
+            };
+      try {
+        onSource(outcome);
+      } catch {
+        // Leave the deadline and remaining sources intact if the observer throws.
+      }
+    };
+    const mark = (index: number, state: FoundSource<R> | SkippedSource) => {
       if (finished || !pending.delete(index)) return;
       states[index] = state;
+      notify(state);
       if (pending.size === 0) finish();
     };
     const onTimeout = () => {
       if (finished) return;
+      const timedOut: SkippedSource[] = [];
       for (const index of pending) {
-        states[index] = {
+        const state: SkippedSource = {
           source: entries[index]!.name,
           reason: "timeout",
           message: TIMEOUT_MESSAGE,
         };
+        states[index] = state;
+        timedOut.push(state);
         controllers[index]!.abort();
       }
       pending.clear();
+      for (const state of timedOut) {
+        if (finished) break;
+        notify(state);
+      }
       finish();
     };
 
