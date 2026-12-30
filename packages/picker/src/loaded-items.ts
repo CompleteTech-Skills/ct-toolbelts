@@ -164,12 +164,23 @@ export async function handleUnload(
     rawActions.length === 1 &&
     rawActions[0] === REFRESH_LOADED_ITEMS_ACTION
   ) {
-    const refreshed = await deps.read();
-    return loadedItemsView(
-      refreshed,
-      `Loaded items and score refreshed. ${scoreWarningText(refreshed.warning)}`,
-      deps.newSession,
-    );
+    let refreshed: LoadedSnapshot;
+    try {
+      refreshed = await deps.read();
+    } catch {
+      return unavailableSnapshotView("Refresh failed.");
+    }
+    const parts = [
+      "Loaded items and score refreshed.",
+      scoreWarningText(refreshed.warning),
+    ];
+    if (deps.newSession === undefined) {
+      const stayingNames = sortBySize(refreshed.staying).map((row) => row.name);
+      if (stayingNames.length > 0) {
+        parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+      }
+    }
+    return loadedItemsView(refreshed, parts.join(" "), deps.newSession);
   }
 
   const before = await deps.read();

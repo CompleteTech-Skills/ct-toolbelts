@@ -59,6 +59,7 @@ export function createScorePreferencesFlow(
   const buildState = (
     settings: ScoreSettings,
     problems: readonly string[] = [],
+    submittedValues?: ActionValues,
   ): ScorePreferencesState => {
     const score = scoreWithSettings(input.loadInput, settings);
     const warning = describeScore(score, {
@@ -66,7 +67,7 @@ export function createScorePreferencesFlow(
       personPresent: input.personPresent,
     });
     const problemList = [...problems];
-    const view = scoreSettingsView(settings, problemList);
+    const view = scoreSettingsView(settings, problemList, submittedValues);
     return {
       settings: { ...settings },
       score,
@@ -105,19 +106,21 @@ export function createScorePreferencesFlow(
         if (action === "save-levels") {
           const checked = readScoreSettings(captured);
           if (!checked.ok) {
-            return buildState(current, checked.problems);
+            return buildState(current, checked.problems, captured);
           }
 
           let saved;
           try {
             saved = await store.save(checked.settings);
           } catch {
-            return buildState(current, [
-              "Could not save score settings. Previous values were kept.",
-            ]);
+            return buildState(
+              current,
+              ["Could not save score settings. Previous values were kept."],
+              captured,
+            );
           }
           if (!saved.ok) {
-            return buildState(current, saved.problems);
+            return buildState(current, saved.problems, captured);
           }
 
           current = { ...saved.settings };

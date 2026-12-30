@@ -128,6 +128,10 @@ test("broad scopes include sibling comparison, Never ask download coverage, and 
     const bySetting = new Map(examples.rows.map((row) => [row.setting, row]));
 
     const oneTime = bySetting.get("one-time");
+    assert.equal(
+      oneTime.scenarios[2].summary,
+      `Download: asks before downloading a new item from this ${scope}. Load: asks before loading a new item from this ${scope}.`,
+    );
     assert.deepEqual(
       oneTime.scenarios.map((s) => [
         s.scenario,
@@ -143,6 +147,10 @@ test("broad scopes include sibling comparison, Never ask download coverage, and 
     );
 
     const withUpdates = bySetting.get("one-time-plus-updates");
+    assert.equal(
+      withUpdates.scenarios[2].summary,
+      `Download: asks before downloading a new item from this ${scope}. Load: asks before loading a new item from this ${scope}.`,
+    );
     assert.deepEqual(
       withUpdates.scenarios.map((s) => [
         s.scenario,
@@ -158,6 +166,10 @@ test("broad scopes include sibling comparison, Never ask download coverage, and 
     );
 
     const neverAsk = bySetting.get("never-ask");
+    assert.equal(
+      neverAsk.scenarios[2].summary,
+      `Download: downloads a new item from this ${scope} without asking again. Load: loads a new item from this ${scope} without asking again.`,
+    );
     assert.deepEqual(
       neverAsk.scenarios.map((s) => [
         s.scenario,
@@ -211,6 +223,7 @@ test("rendered view is accessible, separates failed checks, and introduces no in
     assert.deepEqual(checked, []);
 
     const html = renderNodes([section]);
+    assert.match(html, new RegExp(`These examples use Example ${scope}`));
     const tableEnd = html.indexOf("</table>");
     assert.ok(tableEnd > 0);
     const failedIndex = html.indexOf("Separate from approval:");
@@ -230,6 +243,8 @@ test("rendered view is accessible, separates failed checks, and introduces no in
     } else {
       assert.match(html, new RegExp(`New item from this ${scope}`));
       assert.match(html, /includes downloading and loading new items/i);
+      assert.match(html, /Download: asks before downloading/i);
+      assert.match(html, /Load: asks before loading/i);
     }
   }
 });

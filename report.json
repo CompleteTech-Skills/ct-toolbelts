@@ -1,6 +1,11 @@
 {
-  "title": "Test save prompts after empty rounds",
-  "summary": "I added an integration test using the real session event store, persisted save memory, and a recording presenter. It verifies that empty rounds and a round with one user added skill do not consume the save question claim, then checks the skill and tool are presented once with correct use marks. It reopens history and memory to verify later empty rounds stay silent, including after project opt-out.",
-  "tests": "Node 24: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/save-after-empty-rounds.test.mjs passed (1 test). ./check is the final required gate.",
-  "limits": []
+  "points": [
+    {
+      "i": 0,
+      "point": "The pull request branch conflicted with main and needed the intervening main changes merged.",
+      "done": "Merged main into work and resolved the sole report.json delete/modify conflict by retaining this required repair report; git merge-tree confirms no remaining conflict."
+    }
+  ],
+  "tests": "In repo/, prettier --write report.json passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/save-after-empty-rounds.test.mjs test/belt-distributed-task-coverage.test.mjs test/trust-removal-reopen-failure.test.mjs test/antigravity-manual-context-fallback.test.mjs test/accessible-source-coverage-updates.test.mjs test/subset-later-selection.test.mjs passed (14 tests). The full test suite was not run.",
+  "left": []
 }
