@@ -1,0 +1,244 @@
+import { createHash, randomBytes } from "node:crypto";
+import {
+  chmod,
+  lstat,
+  link,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+} from "node:fs/promises";
+import { join, posix, win32 } from "node:path";
+
+export type BeltOrigin = "saved" | "imported";
+export type ReadLibraryBelt = (
+  text: string,
+  origin: BeltOrigin,
+) =>
+  | { ok: true; belt: { name: string; version: string } }
+  | { ok: false; problems: readonly unknown[] };
+export type LibraryEntry = {
+  id: string;
+  origin: BeltOrigin;
+  storedAt: string;
+  name: string;
+  version: string;
+  text: string;
+};
+export type PutResult =
+  | { status: "stored"; entry: LibraryEntry }
+  | { status: "exists"; entry: LibraryEntry }
+  | { status: "invalid"; problems: readonly unknown[] };
+
+type FileHandle = {
+  writeFile(data: string): Promise<void>;
+  sync(): Promise<void>;
+  close(): Promise<void>;
+};
+export type LibraryFs = {
+  chmod(path: string, mode: number): Promise<void>;
+  lstat(
+    path: string,
+  ): Promise<{ isFile(): boolean; isSymbolicLink(): boolean }>;
+  link(existingPath: string, newPath: string): Promise<void>;
+  mkdir(
+    path: string,
+    options: { recursive: true; mode: number },
+  ): Promise<unknown>;
+  open(path: string, flags: "wx", mode: number): Promise<FileHandle>;
+  readFile(path: string, encoding: "utf8"): Promise<string>;
+  readdir(path: string): Promise<string[]>;
+  rename(oldPath: string, newPath: string): Promise<void>;
+  rm(path: string, options: { force: true }): Promise<void>;
+};
+
+const defaultFs: LibraryFs = {
+  chmod,
+  lstat,
+  link,
+  mkdir,
+  open,
+  readFile,
+  readdir,
+  rename,
+  rm,
+};
+const validId = /^[a-f0-9]{64}$/;
+
+export function libraryRoot(
+  platform: string,
+  env: Record<string, string | undefined>,
+  home: string,
+): string {
+  let path: typeof posix | typeof win32;
+  let base: string;
+  if (platform === "linux") {
+    path = posix;
+    const xdg = env.XDG_DATA_HOME;
+    base =
+      xdg && path.isAbsolute(xdg) ? xdg : path.join(home, ".local", "share");
+  } else if (platform === "darwin") {
+    path = posix;
+    base = path.join(home, "Library", "Application Support");
+  } else if (platform === "win32") {
+    path = win32;
+    const local = env.LOCALAPPDATA;
+    base =
+      local && path.isAbsolute(local)
+        ? local
+        : path.join(home, "AppData", "Local");
+  } else {
+    throw new Error("Unsupported platform");
+  }
+  if (!home || !path.isAbsolute(home)) throw new Error("Home must be absolute");
+  return path.join(base, "ct-toolbelts", "belts");
+}
+
+function beltId(origin: BeltOrigin, name: string): string {
+  return createHash("sha256").update(`${origin}\0${name}`).digest("hex");
+}
+
+function validOrigin(value: unknown): value is BeltOrigin {
+  return value === "saved" || value === "imported";
+}
+
+export function openBeltLibrary(o: {
+  root: string;
+  read: ReadLibraryBelt;
+  now: () => Date;
+  fs?: Partial<LibraryFs>;
+}) {
+  const fs: LibraryFs = { ...defaultFs, ...o.fs };
+  const filePath = (id: string) => join(o.root, `${id}.json`);
+
+  async function readEntry(id: string): Promise<LibraryEntry | undefined> {
+    if (!validId.test(id)) return undefined;
+    try {
+      const path = filePath(id);
+      const info = await fs.lstat(path);
+      if (!info.isFile() || info.isSymbolicLink()) return undefined;
+      const raw: unknown = JSON.parse(await fs.readFile(path, "utf8"));
+      if (!raw || typeof raw !== "object") return undefined;
+      const record = raw as Record<string, unknown>;
+      if (
+        record.format !== 1 ||
+        !validOrigin(record.origin) ||
+        typeof record.storedAt !== "string" ||
+        !Number.isFinite(Date.parse(record.storedAt)) ||
+        new Date(record.storedAt).toISOString() !== record.storedAt ||
+        typeof record.text !== "string"
+      )
+        return undefined;
+      const parsed = o.read(record.text, record.origin);
+      if (
+        !parsed.ok ||
+        typeof parsed.belt.name !== "string" ||
+        typeof parsed.belt.version !== "string" ||
+        beltId(record.origin, parsed.belt.name) !== id
+      )
+        return undefined;
+      return {
+        id,
+        origin: record.origin,
+        storedAt: record.storedAt,
+        name: parsed.belt.name,
+        version: parsed.belt.version,
+        text: record.text,
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async function put(
+    text: string,
+    origin: BeltOrigin,
+    putOptions: { replace?: boolean } = {},
+  ): Promise<PutResult> {
+    if (!validOrigin(origin)) throw new Error("Invalid belt origin");
+    const parsed = o.read(text, origin);
+    if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
+    const { name, version } = parsed.belt;
+    if (typeof name !== "string" || typeof version !== "string")
+      return { status: "invalid", problems: ["Invalid belt identity"] };
+    const id = beltId(origin, name);
+    const target = filePath(id);
+    const entry: LibraryEntry = {
+      id,
+      origin,
+      storedAt: o.now().toISOString(),
+      name,
+      version,
+      text,
+    };
+    const temp = join(o.root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
+    await fs.mkdir(o.root, { recursive: true, mode: 0o700 });
+    await fs.chmod(o.root, 0o700);
+    let handle: FileHandle | undefined;
+    try {
+      handle = await fs.open(temp, "wx", 0o600);
+      await handle.writeFile(
+        JSON.stringify({ format: 1, origin, storedAt: entry.storedAt, text }),
+      );
+      await handle.sync();
+      await handle.close();
+      handle = undefined;
+      if (putOptions.replace) {
+        await fs.rename(temp, target);
+        return { status: "stored", entry };
+      }
+      try {
+        await fs.link(temp, target);
+        return { status: "stored", entry };
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        const existing = await readEntry(id);
+        if (!existing) throw new Error("Existing library entry is unreadable");
+        return { status: "exists", entry: existing };
+      }
+    } finally {
+      if (handle) await handle.close().catch(() => undefined);
+      await fs.rm(temp, { force: true }).catch(() => undefined);
+    }
+  }
+
+  async function list(): Promise<{
+    entries: LibraryEntry[];
+    unreadable: string[];
+  }> {
+    let names: string[];
+    try {
+      names = await fs.readdir(o.root);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return { entries: [], unreadable: [] };
+      throw error;
+    }
+    const entries: LibraryEntry[] = [];
+    const unreadable: string[] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const id = name.slice(0, -5);
+      const entry = await readEntry(id);
+      if (entry) entries.push(entry);
+      else unreadable.push(name);
+    }
+    entries.sort((a, b) =>
+      a.name < b.name
+        ? -1
+        : a.name > b.name
+          ? 1
+          : a.id < b.id
+            ? -1
+            : a.id > b.id
+              ? 1
+              : 0,
+    );
+    unreadable.sort();
+    return { entries, unreadable };
+  }
+
+  return { put, list, get: readEntry };
+}
