@@ -132,7 +132,7 @@ export function mergeListings<L extends MergeableListing>(
   listings: readonly L[],
 ): MergedListing<L>[] {
   // Validate even single listings, which may never reach a sort comparator.
-  for (const listing of listings) dataKey(listing);
+  const orderingKeys = listings.map((listing) => dataKey(listing));
   const parent = listings.map((_, index) => index);
   const find = (index: number): number => {
     let root = index;
@@ -316,12 +316,12 @@ export function mergeListings<L extends MergeableListing>(
   }
 
   const merged = [...groups.values()].map((indices) => {
-    const sortedListings = indices
-      .map((index) => listings[index]!)
-      .sort(
-        (left, right) =>
-          compareFields(left, right) || compare(dataKey(left), dataKey(right)),
-      );
+    const sortedIndices = [...indices].sort(
+      (leftIndex, rightIndex) =>
+        compareFields(listings[leftIndex]!, listings[rightIndex]!) ||
+        compare(orderingKeys[leftIndex]!, orderingKeys[rightIndex]!),
+    );
+    const sortedListings = sortedIndices.map((index) => listings[index]!);
     const known = sortedListings.find((item) => item.repo !== undefined);
     const paths = new Set(
       sortedListings.flatMap((item) =>
@@ -346,9 +346,12 @@ export function mergeListings<L extends MergeableListing>(
     ].sort(compare);
     const name = sortedListings[0]!.name;
     const signature = JSON.stringify(sortedListings.map(listingFields));
+    const data = JSON.stringify(
+      sortedIndices.map((index) => orderingKeys[index]),
+    );
     return {
       signature,
-      data: JSON.stringify(sortedListings.map((item) => dataKey(item))),
+      data,
       value: {
         id: stableId(signature),
         name,
