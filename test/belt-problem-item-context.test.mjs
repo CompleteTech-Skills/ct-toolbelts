@@ -358,6 +358,64 @@ test("labels tool problems in flow-style YAML items", () => {
   );
 });
 
+test("omits labels when server, item, or tool names are blank", () => {
+  const text = JSON.stringify({
+    format_version: 1,
+    name: "context-test",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "tool",
+        server: "   ",
+        package: "npm:@example-org/tools@1.2.3",
+        tools: [{ name: "named-tool", fingerprint: "sha256:bad" }],
+      },
+      {
+        kind: "tool",
+        server: "server-two",
+        package: "npm:@example-org/tools@1.2.3",
+        tools: [
+          { name: "", fingerprint: "sha256:bad" },
+          { name: "second-tool", fingerprint: "sha256:bad" },
+        ],
+      },
+      {
+        kind: "skill",
+        name: "   ",
+        repo: "github.com/example-org/skills",
+        path: "skills/sample",
+        commit: "bad",
+      },
+    ],
+  });
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const enriched = addBeltProblemItemContext(text, result.problems);
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    undefined,
+  );
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[1].tools[0].fingerprint",
+    ).displayLabel,
+    undefined,
+  );
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[1].tools[1].fingerprint",
+    ).displayLabel,
+    "server-two / second-tool",
+  );
+  assert.equal(
+    enriched.find((problem) => problem.field === "items[2].commit")
+      .displayLabel,
+    undefined,
+  );
+});
+
 test("labels an inline flow-style items list", () => {
   const text = [
     "format_version: 1",

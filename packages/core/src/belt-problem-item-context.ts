@@ -11,6 +11,10 @@ type ItemNames = {
   tools: (string | undefined)[];
 };
 
+function usableName(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 function namesFromYaml(text: string): ItemNames[] {
   try {
     const root: unknown = parseYaml(text);
@@ -21,11 +25,11 @@ function namesFromYaml(text: string): ItemNames[] {
     )
       return [];
     return (root as any).items.map((item: any) => ({
-      ...(typeof item?.server === "string" ? { server: item.server } : {}),
-      ...(typeof item?.name === "string" ? { name: item.name } : {}),
+      ...(usableName(item?.server) ? { server: item.server } : {}),
+      ...(usableName(item?.name) ? { name: item.name } : {}),
       tools: Array.isArray(item?.tools)
         ? item.tools.map((tool: any) =>
-            typeof tool?.name === "string" ? tool.name : undefined,
+            usableName(tool?.name) ? tool.name : undefined,
           )
         : [],
     }));
