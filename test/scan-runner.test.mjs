@@ -5,6 +5,7 @@ import {
   mkdir,
   readFile,
   rm,
+  stat,
   symlink,
   writeFile,
 } from "node:fs/promises";
@@ -249,31 +250,29 @@ test("process runner enforces output limit and reports timeout", async () => {
   assert.equal(timeout.exitCode, null);
 });
 
-test("folder inventory detects additions, type changes, and modes", async (t) => {
+async function assertInventoryChange(folder, change) {
+  const report = await runScanners(
+    folder,
+    [scanner()],
+    runWith(async () => {
+      await change();
+      return result();
+    }),
+  );
+  assert.equal(report.evidence, "failed");
+  assert.equal(
+    report.failures.some((failure) => failure.scanner === "folder"),
+    true,
+  );
+}
+
+test("folder inventory detects additions", async (t) => {
   for (const change of [
     async (root) => writeFile(join(root, "extra.txt"), "extra"),
     async (root) => mkdir(join(root, "new-directory")),
-    async (root) => {
-      await rm(join(root, "nested", "tool.ts"));
-      await symlink("../SKILL.md", join(root, "nested", "tool.ts"));
-    },
-    async (root) => chmod(join(root, "SKILL.md"), 0o755),
-    async (root) => chmod(join(root, "nested"), 0o700),
   ]) {
     const folder = await fixture(t);
-    const report = await runScanners(
-      folder,
-      [scanner()],
-      runWith(async () => {
-        await change(folder.path);
-        return result();
-      }),
-    );
-    assert.equal(report.evidence, "failed");
-    assert.equal(
-      report.failures.some((failure) => failure.scanner === "folder"),
-      true,
-    );
+    await assertInventoryChange(folder, () => change(folder.path));
   }
   const folder = await fixture(t);
   await writeFile(join(folder.path, "extra.txt"), "extra");
@@ -282,6 +281,53 @@ test("folder inventory detects additions, type changes, and modes", async (t) =>
     "failed",
   );
 });
+
+test("folder inventory detects a file replaced with a symlink", async (t) => {
+  const folder = await fixture(t);
+  const probe = join(folder.path, "link-probe");
+  try {
+    await symlink("SKILL.md", probe);
+  } catch (error) {
+    if (["EPERM", "EACCES", "ENOSYS", "ENOTSUP"].includes(error.code)) {
+      t.skip(`Symlink creation unavailable: ${error.code}`);
+      return;
+    }
+    throw error;
+  }
+  await rm(probe);
+  await assertInventoryChange(folder, async () => {
+    await rm(join(folder.path, "nested", "tool.ts"));
+    await symlink("../SKILL.md", join(folder.path, "nested", "tool.ts"));
+  });
+});
+
+test(
+  "folder inventory detects Unix file and directory mode changes",
+  { skip: process.platform === "win32" },
+  async (t) => {
+    for (const name of ["SKILL.md", "nested"]) {
+      const folder = await fixture(t);
+      const path = join(folder.path, name);
+      const mode = (await stat(path)).mode & 0o777;
+      await assertInventoryChange(folder, () => chmod(path, mode ^ 0o010));
+    }
+  },
+);
+
+test(
+  "folder inventory detects Windows file writable attribute changes",
+  { skip: process.platform !== "win32" },
+  async (t) => {
+    const folder = await fixture(t);
+    const path = join(folder.path, "SKILL.md");
+    await chmod(path, 0o666);
+    try {
+      await assertInventoryChange(folder, () => chmod(path, 0o444));
+    } finally {
+      await chmod(path, 0o666);
+    }
+  },
+);
 
 test("offline scanners require isolation for both version and scan", async (t) => {
   const folder = await fixture(t);
