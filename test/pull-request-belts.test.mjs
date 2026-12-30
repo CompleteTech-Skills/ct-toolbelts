@@ -177,7 +177,6 @@ test("refuses links, executables, submodules, subfolders, and disallowed names",
     treeRecord("160000", "commit", OID_1, "-", "belts/submod"),
     treeRecord("100644", "blob", OID_1, 10, "belts/sub/nested.yaml"),
     treeRecord("100644", "blob", OID_1, 10, "belts/extra.json"),
-    treeRecord("100644", "blob", OID_1, 10, "belts/index.json"),
   ]);
   const { calls, git } = makeFakeGit({ tree });
   const result = await checkPullRequestBelts({
@@ -187,12 +186,95 @@ test("refuses links, executables, submodules, subfolders, and disallowed names",
   });
   assert.equal(result.ok, false);
   assert.equal(result.checked, 0);
-  assert.equal(result.lines.length, 6);
+  assert.equal(result.lines.length, 5);
   assertAllLinesSafe(result.lines);
   assert.equal(
     calls.some((args) => args[0] === "cat-file"),
     false,
   );
+});
+
+test("accepts a valid belt index that lists the public belt files", async () => {
+  const beltBytes = enc.encode(validBelt);
+  const indexBytes = enc.encode(
+    JSON.stringify({
+      list_version: 1,
+      belts: [{ file: "belts/sample.yaml" }],
+    }),
+  );
+  const tree = concatBytes([
+    treeRecord(
+      "100644",
+      "blob",
+      OID_1,
+      beltBytes.byteLength,
+      "belts/sample.yaml",
+    ),
+    treeRecord(
+      "100644",
+      "blob",
+      OID_2,
+      indexBytes.byteLength,
+      "belts/index.json",
+    ),
+  ]);
+  const { calls, git } = makeFakeGit({
+    tree,
+    blobs: { [OID_1]: beltBytes, [OID_2]: indexBytes },
+  });
+
+  const result = await checkPullRequestBelts({
+    number: "42",
+    headSha: HEAD_SHA,
+    git,
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.checked, 1);
+  assertAllLinesSafe(result.lines);
+  assert.equal(calls.filter((args) => args[0] === "cat-file").length, 2);
+});
+
+test("refuses a stale belt index", async () => {
+  const beltBytes = enc.encode(validBelt);
+  const indexBytes = enc.encode(
+    JSON.stringify({
+      list_version: 1,
+      belts: [{ file: "belts/missing.yaml" }],
+    }),
+  );
+  const tree = concatBytes([
+    treeRecord(
+      "100644",
+      "blob",
+      OID_1,
+      beltBytes.byteLength,
+      "belts/sample.yaml",
+    ),
+    treeRecord(
+      "100644",
+      "blob",
+      OID_2,
+      indexBytes.byteLength,
+      "belts/index.json",
+    ),
+  ]);
+  const { git } = makeFakeGit({
+    tree,
+    blobs: { [OID_1]: beltBytes, [OID_2]: indexBytes },
+  });
+
+  const result = await checkPullRequestBelts({
+    number: "42",
+    headSha: HEAD_SHA,
+    git,
+  });
+
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.lines.some((entry) => entry.includes('invalid "index.json"')),
+  );
+  assertAllLinesSafe(result.lines);
 });
 
 test("refuses blobs over 256 KiB and invalid UTF-8", async () => {

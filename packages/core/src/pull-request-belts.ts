@@ -1,4 +1,8 @@
-import { checkPublicBelt, isPublicBeltFileName } from "./public-belt-file.ts";
+import {
+  checkPublicBelt,
+  checkPublicBeltIndex,
+  isPublicBeltFileName,
+} from "./public-belt-file.ts";
 
 export type RunGit = (args: readonly string[]) => Promise<Uint8Array>;
 
@@ -12,7 +16,11 @@ const PR_NUMBER_PATTERN = /^[1-9][0-9]{0,9}$/;
 const SHA_PATTERN = /^[0-9a-f]{40}$/;
 const LS_TREE_META_PATTERN =
   /^([0-7]{6}) (blob|tree|commit|tag) ([0-9a-f]{40}) +(-|[0-9]+)$/;
-const ALLOWED_EXTRA_FILES = new Set(["LICENSING.md", "README.md"]);
+const ALLOWED_EXTRA_FILES = new Set([
+  "LICENSING.md",
+  "README.md",
+  "index.json",
+]);
 const REGULAR_FILE_MODE = "100644";
 const MAX_BLOB_BYTES = 256 * 1024;
 const BELTS_PREFIX = "belts/";
@@ -170,6 +178,8 @@ export async function checkPullRequestBelts(o: {
   const lines: string[] = [];
   let ok = true;
   let checked = 0;
+  let indexText: string | undefined;
+  const beltFiles = new Set<string>();
 
   if (malformed) {
     ok = false;
@@ -184,6 +194,25 @@ export async function checkPullRequestBelts(o: {
       continue;
     }
     if (ALLOWED_EXTRA_FILES.has(entry.name)) {
+      if (entry.name === "index.json") {
+        const blob = await o.git(["cat-file", "blob", entry.oid]);
+        if (blob.byteLength > MAX_BLOB_BYTES) {
+          ok = false;
+          lines.push(
+            line(
+              `Refused oversized blob ${JSON.stringify(entry.name)} (${blob.byteLength} bytes).`,
+            ),
+          );
+          continue;
+        }
+        indexText = decodeStrict(blob);
+        if (indexText === undefined) {
+          ok = false;
+          lines.push(
+            line(`Refused invalid UTF-8 in ${JSON.stringify(entry.name)}.`),
+          );
+        }
+      }
       continue;
     }
     if (!isPublicBeltFileName(entry.name)) {
@@ -193,6 +222,7 @@ export async function checkPullRequestBelts(o: {
       );
       continue;
     }
+    beltFiles.add(entry.name);
 
     const blob = await o.git(["cat-file", "blob", entry.oid]);
     checked += 1;
@@ -226,6 +256,11 @@ export async function checkPullRequestBelts(o: {
     } else {
       lines.push(line(`OK ${JSON.stringify(entry.name)}.`));
     }
+  }
+
+  if (indexText !== undefined && !checkPublicBeltIndex(indexText, beltFiles)) {
+    ok = false;
+    lines.push(line('Refused invalid "index.json" for the belt files.'));
   }
 
   if (ok && checked === 0 && lines.length === 0) {
