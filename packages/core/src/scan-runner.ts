@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
-import { readFile } from "node:fs/promises";
+import { lstat, readFile, readdir } from "node:fs/promises";
+import { join } from "node:path";
 import type { CachedSkillFolder } from "./skill-folder-cache.ts";
 import type { ScanEvidence } from "./approval-decisions.ts";
 
@@ -56,12 +57,27 @@ const severities = new Set<ScanSeverity>([
 
 async function folderDigest(folder: CachedSkillFolder): Promise<string> {
   const hash = createHash("sha256");
-  const paths = [...folder.files].sort();
-  for (const path of paths) {
-    const bytes = await readFile(`${folder.path}/${path}`);
-    const fileHash = createHash("sha256").update(bytes).digest("hex");
-    hash.update(`${Buffer.byteLength(path)}:${path}:${fileHash}\n`);
+  const files: string[] = [];
+  async function visit(path: string, relative: string): Promise<void> {
+    const info = await lstat(path);
+    if (!info.isDirectory() && !info.isFile())
+      throw new Error("Unsupported skill folder entry");
+    const kind = info.isDirectory() ? "directory" : "file";
+    hash.update(JSON.stringify([relative, kind, info.mode & 0o7777]));
+    hash.update("\n");
+    if (info.isDirectory()) {
+      for (const name of (await readdir(path)).sort())
+        await visit(join(path, name), relative ? `${relative}/${name}` : name);
+    } else {
+      files.push(relative);
+      const bytes = await readFile(path);
+      hash.update(createHash("sha256").update(bytes).digest("hex"));
+      hash.update("\n");
+    }
   }
+  await visit(folder.path, "");
+  if (JSON.stringify(files.sort()) !== JSON.stringify([...folder.files].sort()))
+    throw new Error("Skill folder inventory does not match cache");
   return hash.digest("hex");
 }
 
@@ -113,6 +129,13 @@ export async function runScanners(
         timeoutMs: scanner.timeoutMs,
         blockNetwork: scanner.offline,
       });
+      if (scanner.offline && !version.networkBlocked) {
+        failures.push({
+          scanner: scanner.id,
+          reason: "Version check lacked network isolation.",
+        });
+        continue;
+      }
       if (version.timedOut) {
         failures.push({
           scanner: scanner.id,
@@ -150,6 +173,13 @@ export async function runScanners(
         timeoutMs: scanner.timeoutMs,
         blockNetwork: scanner.offline,
       });
+      if (scanner.offline && !result.networkBlocked) {
+        failures.push({
+          scanner: scanner.id,
+          reason: "Scan lacked network isolation.",
+        });
+        continue;
+      }
       if (result.timedOut) {
         failures.push({ scanner: scanner.id, reason: "Scan timed out." });
         continue;

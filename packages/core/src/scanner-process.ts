@@ -115,6 +115,15 @@ export const runProgram: RunProgram = async ({
         networkBlocked = true;
       }
     }
+    if (blockNetwork && !networkBlocked) {
+      return {
+        exitCode: null,
+        stdout: "",
+        stderr: "Requested network isolation is unavailable.",
+        timedOut: false,
+        networkBlocked: false,
+      };
+    }
     const result = await execute(
       actualProgram,
       actualArgs,

@@ -1,5 +1,13 @@
 import assert from "node:assert/strict";
-import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import {
+  chmod,
+  mkdtemp,
+  mkdir,
+  readFile,
+  rm,
+  symlink,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -11,7 +19,7 @@ const result = (overrides = {}) => ({
   stdout: "",
   stderr: "",
   timedOut: false,
-  networkBlocked: false,
+  networkBlocked: true,
   ...overrides,
 });
 
@@ -239,4 +247,91 @@ test("process runner enforces output limit and reports timeout", async () => {
   });
   assert.equal(timeout.timedOut, true);
   assert.equal(timeout.exitCode, null);
+});
+
+test("folder inventory detects additions, type changes, and modes", async (t) => {
+  for (const change of [
+    async (root) => writeFile(join(root, "extra.txt"), "extra"),
+    async (root) => mkdir(join(root, "new-directory")),
+    async (root) => {
+      await rm(join(root, "nested", "tool.ts"));
+      await symlink("../SKILL.md", join(root, "nested", "tool.ts"));
+    },
+    async (root) => chmod(join(root, "SKILL.md"), 0o755),
+    async (root) => chmod(join(root, "nested"), 0o700),
+  ]) {
+    const folder = await fixture(t);
+    const report = await runScanners(
+      folder,
+      [scanner()],
+      runWith(async () => {
+        await change(folder.path);
+        return result();
+      }),
+    );
+    assert.equal(report.evidence, "failed");
+    assert.equal(
+      report.failures.some((failure) => failure.scanner === "folder"),
+      true,
+    );
+  }
+  const folder = await fixture(t);
+  await writeFile(join(folder.path, "extra.txt"), "extra");
+  assert.equal(
+    (await runScanners(folder, [], runWith(result()))).evidence,
+    "failed",
+  );
+});
+
+test("offline scanners require isolation for both version and scan", async (t) => {
+  const folder = await fixture(t);
+  for (const failingPhase of ["version", "scan"]) {
+    const calls = [];
+    const report = await runScanners(folder, [scanner()], async ({ args }) => {
+      const phase = args[0] === "--version" ? "version" : "scan";
+      calls.push(phase);
+      return result({
+        stdout: phase === "version" ? "1.2.3" : "",
+        networkBlocked: phase !== failingPhase,
+      });
+    });
+    assert.equal(report.evidence, "failed");
+    assert.match(report.failures[0].reason, /isolation/);
+    assert.equal(calls.length, failingPhase === "version" ? 1 : 2);
+  }
+  const online = await runScanners(
+    folder,
+    [scanner({ offline: false })],
+    async ({ args }) =>
+      result({
+        stdout: args[0] === "--version" ? "1.2.3" : "",
+        networkBlocked: false,
+      }),
+  );
+  assert.equal(online.evidence, "passed");
+});
+
+test("unavailable isolation does not launch the requested program", async (t) => {
+  const folder = await fixture(t);
+  const marker = join(folder.path, "marker");
+  const previousPath = process.env.PATH;
+  process.env.PATH = folder.path;
+  try {
+    const outcome = await runProgram({
+      program: process.execPath,
+      args: [
+        "-e",
+        "require('node:fs').writeFileSync(process.argv[1], 'ran')",
+        marker,
+      ],
+      timeoutMs: 1000,
+      blockNetwork: true,
+    });
+    assert.equal(outcome.networkBlocked, false);
+    assert.equal(outcome.exitCode, null);
+    await assert.rejects(readFile(marker), { code: "ENOENT" });
+  } finally {
+    if (previousPath === undefined) delete process.env.PATH;
+    else process.env.PATH = previousPath;
+  }
 });
