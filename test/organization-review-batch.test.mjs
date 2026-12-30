@@ -152,4 +152,11 @@ test("review offers a validated return action that preserves its cursor", () => 
     }),
     { status: "invalid" },
   );
+  assert.deepEqual(
+    readOrganizationReviewBatchReturn({
+      action: [ORGANIZATION_REVIEW_BATCH_RETURN_ACTION],
+      after: [""],
+    }),
+    { status: "return-to-list", cursor: null },
+  );
 });
