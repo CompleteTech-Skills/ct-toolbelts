@@ -158,6 +158,73 @@ test("findings from a failed scanner remain hold evidence", async () => {
   assert.doesNotMatch(rescanText(result.results), /private failure detail/);
 });
 
+test("folder integrity failures exclude every finding from that skill", async () => {
+  const held = [];
+  const first = skill("changed-skill");
+  const second = skill("clean-skill");
+  const result = await rescanBelts(
+    options({
+      belts: [
+        {
+          belt: belt("sample", "1.2.3", [first, second]),
+          knownFindingKeys: [],
+        },
+      ],
+      scanSkill: async (item) =>
+        item.name === first.name
+          ? report({
+              failures: [
+                { scanner: "folder", reason: "private folder detail" },
+              ],
+            })
+          : report(),
+      putOnHold: async (_belt, evidence) => {
+        held.push(...evidence);
+      },
+    }),
+  );
+  assert.deepEqual(
+    held.map((entry) => entry.path),
+    [second.path],
+  );
+  assert.equal(result.results[0].totalFindings, 2);
+  assert.equal(result.results[0].newFindings, 1);
+  assert.equal(result.results[0].status, "sent-to-hold");
+  assert.equal(result.ok, false);
+});
+
+test("tool-only belts say that there were no skills to scan", async () => {
+  let scans = 0;
+  const result = await rescanBelts(
+    options({
+      belts: [
+        {
+          belt: belt("tools-only", "1.0.0", [
+            {
+              kind: "tool",
+              server: "local",
+              tools: [{ name: "inspect", fingerprint: "v1" }],
+            },
+          ]),
+          knownFindingKeys: [],
+        },
+      ],
+      scanSkill: async () => {
+        scans += 1;
+        return report({ findings: [] });
+      },
+    }),
+  );
+  assert.equal(scans, 0);
+  assert.equal(result.ok, true);
+  assert.equal(result.results[0].status, "no-skills");
+  assert.match(
+    rescanText(result.results),
+    /tools-only 1\.0\.0: no skills to scan/,
+  );
+  assert.doesNotMatch(rescanText(result.results), /no known patterns found/);
+});
+
 test("low findings hold nothing", async () => {
   let holds = 0;
   const result = await rescanBelts(
