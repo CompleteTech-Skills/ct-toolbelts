@@ -335,13 +335,7 @@ function isErrorLikeTarget(
 ): boolean {
   if (association === "aria-errormessage") return true;
   if (hasErrorMarker(target.node)) return true;
-  return containsErrorChild(target.node, target.ancestors).found;
-}
-
-function isExplicitlyNamedErrorText(text: string): boolean {
-  return /\b(error|invalid|required|must\s+be|enter\s+a\s+|cannot\s+be)\b/i.test(
-    text,
-  );
+  return containsErrorChild(target.node, target.ancestors).visible;
 }
 
 export function auditPickerFormErrors(
@@ -508,10 +502,7 @@ export function auditPickerFormErrors(
         }
 
         const sharedCount = referenceCounts.get(targetId) ?? 0;
-        const looksLikeError =
-          isErrorLikeTarget(target, association) ||
-          (association === "aria-describedby" &&
-            isExplicitlyNamedErrorText(text));
+        const looksLikeError = isErrorLikeTarget(target, association);
 
         if (sharedCount > 1) {
           const problem: FormErrorProblem = {

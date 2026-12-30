@@ -241,6 +241,49 @@ test("detects missing, hidden, and empty referenced error messages", () => {
   );
 });
 
+test("does not treat plain hints or hidden marked children as error feedback", () => {
+  const candidate = view(
+    el(
+      "form",
+      {},
+      el("label", { for: "hint-only" }, "Work email"),
+      el("input", {
+        id: "hint-only",
+        name: "email",
+        "aria-invalid": "true",
+        "aria-describedby": "email-hint",
+      }),
+      el("p", { id: "email-hint" }, "Required. Use your work email."),
+      el("label", { for: "hidden-child" }, "Phone"),
+      el("input", {
+        id: "hidden-child",
+        name: "phone",
+        "aria-invalid": "true",
+        "aria-describedby": "phone-description",
+      }),
+      el(
+        "p",
+        { id: "phone-description" },
+        "Use digits only. ",
+        el("span", { class: "error", hidden: true }, "Wrong number."),
+      ),
+    ),
+  );
+
+  const report = auditPickerFormErrors(candidate);
+  assert.deepEqual(
+    report.problems.map((problem) => [
+      problem.field.id,
+      problem.kind,
+      problem.association,
+    ]),
+    [
+      ["hint-only", "missing-error-association", "none"],
+      ["hidden-child", "missing-error-association", "none"],
+    ],
+  );
+});
+
 test("distinguishes repeated forms and checks only invalid forms and fields", () => {
   const repeated = view(
     el(
