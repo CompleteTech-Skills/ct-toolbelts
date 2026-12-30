@@ -8,7 +8,14 @@ export type PublicIndexResult = {
   skipped: number;
 };
 
-type SavedIndex = { format: 1; url: string; fetchedAt: string; text: string };
+type SavedIndex = {
+  format: 1;
+  url: string;
+  fetchedAt: string;
+  text: string;
+  leftOut: number;
+  skipped: number;
+};
 const MAX_BYTES = 5 * 1024 * 1024;
 const DEFAULT_KEEP_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_TIMEOUT_MS = 10_000;
@@ -28,7 +35,11 @@ function parseSaved(
       (value as SavedIndex).url !== url ||
       typeof (value as SavedIndex).fetchedAt !== "string" ||
       !Number.isFinite(Date.parse((value as SavedIndex).fetchedAt)) ||
-      typeof (value as SavedIndex).text !== "string"
+      typeof (value as SavedIndex).text !== "string" ||
+      !Number.isSafeInteger((value as SavedIndex).leftOut) ||
+      (value as SavedIndex).leftOut < 0 ||
+      !Number.isSafeInteger((value as SavedIndex).skipped) ||
+      (value as SavedIndex).skipped < 0
     )
       return undefined;
     return value as SavedIndex;
@@ -140,11 +151,20 @@ export function createPublicBeltIndex(o: {
           const checked = checkedEntries(o.parse, saved.text);
           savedResult = {
             ...checked,
+            skipped: saved.skipped,
             from: "stale",
             fetchedAt: saved.fetchedAt,
           };
         } catch {
           savedResult = undefined;
+        }
+      }
+
+      if (saved && savedResult && !options?.refresh && saved.leftOut === 0) {
+        const age = o.now().getTime() - Date.parse(saved.fetchedAt);
+        if (age >= 0 && age < keepMs) {
+          downloaded = { ...savedResult, from: "saved" };
+          return downloaded;
         }
       }
 
@@ -170,6 +190,8 @@ export function createPublicBeltIndex(o: {
               url: o.url,
               fetchedAt,
               text: JSON.stringify(saveableEntries),
+              leftOut: checked.entries.length - saveableEntries.length,
+              skipped: checked.skipped,
             }),
           );
         } catch {

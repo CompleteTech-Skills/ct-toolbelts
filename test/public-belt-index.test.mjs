@@ -87,6 +87,8 @@ test("expired and future saved copies refresh", async () => {
           url,
           fetchedAt,
           text: JSON.stringify([valid]),
+          leftOut: 0,
+          skipped: 0,
         }),
       ),
     });
@@ -104,6 +106,8 @@ test("offline failure returns valid saved data as stale without changing its tim
       url,
       fetchedAt,
       text: JSON.stringify([valid]),
+      leftOut: 0,
+      skipped: 2,
     }),
   );
   const fixture = make({
@@ -115,7 +119,31 @@ test("offline failure returns valid saved data as stale without changing its tim
   const result = await fixture.index.get({ refresh: true });
   assert.equal(result.from, "stale");
   assert.equal(result.fetchedAt, fetchedAt);
+  assert.equal(result.skipped, 2);
   assert.equal(JSON.parse(file.text).fetchedAt, fetchedAt);
+});
+
+test("a new loader uses a fresh complete disk copy without requesting", async () => {
+  const fetchedAt = "2026-12-30T11:00:00.000Z";
+  const file = memoryFile(
+    JSON.stringify({
+      format: 1,
+      url,
+      fetchedAt,
+      text: JSON.stringify([valid]),
+      leftOut: 0,
+      skipped: 2,
+    }),
+  );
+  const fixture = make({ file });
+
+  const result = await fixture.index.get();
+
+  assert.equal(fixture.calls, 0);
+  assert.equal(result.from, "saved");
+  assert.equal(result.fetchedAt, fetchedAt);
+  assert.equal(result.skipped, 2);
+  assert.deepEqual(result.entries, [valid]);
 });
 
 test("offline without a saved copy rejects clearly", async () => {
@@ -176,11 +204,33 @@ test("keeps unsaveable belts in memory but out of the saved copy", async () => {
   assert.equal(saved.text.includes("belt:no-save"), false);
   assert.equal(saved.text.includes("belt:private"), false);
   assert.equal(saved.text.includes("skill:one"), false);
+  assert.equal(saved.leftOut, 1);
+  assert.equal(saved.skipped, 2);
 
   const cached = await fixture.index.get();
   assert.equal(cached.from, "saved");
   assert.deepEqual(cached.entries, [valid, noSave]);
   assert.equal(fixture.calls, 1);
+});
+
+test("a fresh disk copy with unsaveable belts downloads again", async () => {
+  const noSave = { ...valid, id: "belt:no-save", mayBeSaved: false };
+  const file = memoryFile();
+  const first = make({
+    file,
+    fetch: async () => new Response(JSON.stringify([valid, noSave])),
+  });
+  await first.index.get();
+
+  const second = make({
+    file,
+    fetch: async () => new Response(JSON.stringify([valid, noSave])),
+  });
+  const result = await second.index.get();
+
+  assert.equal(second.calls, 1);
+  assert.equal(result.from, "download");
+  assert.deepEqual(result.entries, [valid, noSave]);
 });
 
 test("continues to download when reading the saved copy fails", async () => {
