@@ -104,31 +104,61 @@ export async function checkAdapter(
     if (!options.endRound) {
       problems.push("rounds needs an endRound trigger to be checked");
     } else {
-      let calls = 0;
+      let phase: "subscribing" | "round-1" | "round-2" | "unsubscribed" =
+        "subscribing";
+      const phaseCalls = {
+        subscribing: 0,
+        "round-1": 0,
+        "round-2": 0,
+        unsubscribed: 0,
+      };
       let unsubscribe: (() => void) | undefined;
       let cleaned = false;
       try {
         unsubscribe = rounds.use((event: RoundEnd) => {
-          calls++;
+          phaseCalls[phase]++;
           if (
             !event ||
+            typeof event !== "object" ||
             typeof event.sessionId !== "string" ||
             !event.sessionId.trim()
           ) {
-            problems.push("round listener received an invalid event");
+            problems.push(
+              phase === "subscribing"
+                ? "round listener received an invalid event during subscription"
+                : phase === "unsubscribed"
+                  ? "round listener received an invalid event after unsubscribing"
+                  : `round listener received an invalid event on ${phase}`,
+            );
           }
         });
+        if (phaseCalls.subscribing > 0) {
+          problems.push("round listener was called during subscription");
+        }
         if (typeof unsubscribe !== "function") {
           problems.push("rounds did not return an unsubscribe function");
         } else {
+          phase = "round-1";
           options.endRound();
-          if (calls !== 1)
-            problems.push("round listener was not called exactly once");
-          unsubscribe();
+          if (phaseCalls["round-1"] !== 1) {
+            problems.push(
+              `round listener was not called exactly once on round-1 (got ${phaseCalls["round-1"]})`,
+            );
+          }
+
+          phase = "round-2";
+          options.endRound();
+          if (phaseCalls["round-2"] !== 1) {
+            problems.push(
+              `round listener was not called exactly once on round-2 (got ${phaseCalls["round-2"]})`,
+            );
+          }
+
+          phase = "unsubscribed";
           cleaned = true;
-          const afterUnsubscribe = calls;
+          unsubscribe();
           options.endRound();
-          if (calls !== afterUnsubscribe) {
+          if (phaseCalls.unsubscribed !== 0) {
             problems.push("round listener was called after unsubscribing");
           }
         }
