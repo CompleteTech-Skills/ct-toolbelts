@@ -364,6 +364,39 @@ test("treats repeated ambiguous labels conservatively without guessing pairings"
   assert.equal(ambiguousOnly.hasChanges, false);
 });
 
+test("reports inventory changes when a repeated label count changes", () => {
+  const result = compareOtherItemSizeCorrections(
+    {
+      supported: true,
+      items: [
+        { kind: "tool", name: "dup", tokens: 100 },
+        { kind: "tool", name: "dup", tokens: 200 },
+        { kind: "skill", name: "unique", tokens: 50 },
+      ],
+    },
+    {
+      supported: true,
+      items: [
+        { kind: "tool", name: "dup", tokens: 100 },
+        { kind: "skill", name: "unique", tokens: 75 },
+      ],
+    },
+  );
+
+  assert.equal(result.status, "inventory-changed");
+  assert.equal(result.inventoryUnchanged, false);
+  assert.equal(result.corrections.length, 1);
+  assert.equal(result.ambiguous[0].previousCount, 2);
+  assert.equal(result.ambiguous[0].currentCount, 1);
+
+  const html = renderNodes([otherItemSizeCorrectionsSection(result)]);
+  assert.match(html, /inventory changed between reports/);
+  assert.match(
+    html,
+    /tool dup: ambiguous repeated label \(2 entries before, 1 entry now\)/,
+  );
+});
+
 test("distinguishes unsupported reports from empty inventories and handles a temporary gap in reporting", () => {
   const before = {
     supported: true,

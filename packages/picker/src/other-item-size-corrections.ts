@@ -406,7 +406,10 @@ export function compareOtherItemSizeCorrections(
   removed.sort(compareByKindAndName);
   ambiguous.sort(compareByKindAndName);
 
-  const inventoryUnchanged = added.length === 0 && removed.length === 0;
+  const inventoryUnchanged =
+    added.length === 0 &&
+    removed.length === 0 &&
+    ambiguous.every((entry) => entry.previousCount === entry.currentCount);
   const hasChanges = corrections.length > 0;
 
   let status: SizeCorrectionStatus;
