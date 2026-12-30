@@ -207,6 +207,16 @@ test("finds TOML servers written as assignments and inline tables", () => {
       text: 'mcp_servers = { "ct-toolbelts" = { command = "ct-toolbelts" } }',
     },
     {
+      path: "root-inline-dotted.toml",
+      format: "toml",
+      text: 'mcp_servers = { ct-toolbelts.command = "ct-toolbelts" }',
+    },
+    {
+      path: "root-inline-quoted-dotted.toml",
+      format: "toml",
+      text: 'mcp_servers = { "ct-toolbelts".command = "ct-toolbelts" }',
+    },
+    {
       path: "quoted-dotted.toml",
       format: "toml",
       text: '[mcp_servers]\n"ct-toolbelts".command = "ct-toolbelts"',
@@ -235,6 +245,8 @@ test("finds TOML servers written as assignments and inline tables", () => {
       "dotted.toml",
       "quoted-dotted.toml",
       "quoted-inline.toml",
+      "root-inline-dotted.toml",
+      "root-inline-quoted-dotted.toml",
       "root-inline.toml",
     ].map((path) => ({
       kind: "server-entry",

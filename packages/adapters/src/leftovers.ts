@@ -290,12 +290,13 @@ function parseTomlAssignmentKey(line: string): string[] | null {
 }
 
 function hasInlineServerKey(line: string): boolean {
-  // Inline tables use the same key syntax as ordinary assignments. A server
-  // entry is present when its exact key appears inside the mcp_servers value.
   const start = line.indexOf("=");
   if (start < 0) return false;
   let i = start + 1;
   let quoted: '"' | "'" | null = null;
+  let tableDepth = 0;
+  let arrayDepth = 0;
+  let expectsKey = false;
   while (i < line.length) {
     const ch = line[i];
     if (quoted !== null) {
@@ -309,19 +310,48 @@ function hasInlineServerKey(line: string): boolean {
     }
     if (ch === "#") return false;
     if (ch === '"' || ch === "'") {
-      const parsed = parseQuotedKey(line, i, ch);
-      if (parsed?.value === SERVER_NAME) {
+      if (expectsKey && tableDepth === 1 && arrayDepth === 0) {
+        const parsed = parseQuotedKey(line, i, ch);
+        if (parsed === null) return false;
         const next = skipWhitespace(line, parsed.next);
-        if (line[next] === "=") return true;
+        if (
+          parsed.value === SERVER_NAME &&
+          (line[next] === "=" || line[next] === ".")
+        )
+          return true;
+        i = parsed.next;
+        expectsKey = false;
+        continue;
       }
       quoted = ch;
-    } else if (line.startsWith(SERVER_NAME, i)) {
-      const before = i === 0 ? "" : (line[i - 1] ?? "");
-      const after = line[i + SERVER_NAME.length] ?? "";
-      if (!/[A-Za-z0-9_-]/.test(before) && !/[A-Za-z0-9_-]/.test(after)) {
-        let next = skipWhitespace(line, i + SERVER_NAME.length);
-        if (line[next] === "=") return true;
+    } else if (ch === "{") {
+      tableDepth += 1;
+      if (tableDepth === 1) expectsKey = true;
+    } else if (ch === "}") {
+      tableDepth -= 1;
+      if (tableDepth <= 0) return false;
+      expectsKey = false;
+    } else if (ch === "[") {
+      arrayDepth += 1;
+    } else if (ch === "]") {
+      arrayDepth = Math.max(0, arrayDepth - 1);
+    } else if (expectsKey && tableDepth === 1 && arrayDepth === 0) {
+      const parsed = parseBareKey(line, i);
+      if (parsed !== null) {
+        const next = skipWhitespace(line, parsed.next);
+        if (
+          parsed.value === SERVER_NAME &&
+          (line[next] === "=" || line[next] === ".")
+        )
+          return true;
+        i = parsed.next;
+        expectsKey = false;
+        continue;
       }
+    } else if (ch === "," && tableDepth === 1 && arrayDepth === 0) {
+      expectsKey = true;
+    } else if (ch === "=" && tableDepth === 1 && arrayDepth === 0) {
+      expectsKey = false;
     }
     i += 1;
   }
