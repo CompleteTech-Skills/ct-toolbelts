@@ -42,7 +42,7 @@ export function reviewMergeAliasCollisions<L extends MergeableListing>(
         label: summary.primaryName,
         role: "primary",
         sources: summary.primarySources,
-        repeatedWithinSite: false,
+        repeatedWithinSite: summary.primaryRepeatedWithinSite,
       },
       ...summary.aliases.map((alias) => ({
         label: alias.name,

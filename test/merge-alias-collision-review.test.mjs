@@ -123,3 +123,38 @@ test("keeps unresolved result identity explicit and output stable under reordere
     );
   }
 });
+
+test("reports repeated primary labels within a site", () => {
+  const sharedRepo = "github.com/example/skills";
+  const input = [
+    listing("alpha", "common", {
+      repo: sharedRepo,
+      path: "skills/common",
+      listingUrl: "https://alpha.example/common-1",
+    }),
+    listing("alpha", "common", {
+      repo: sharedRepo,
+      path: "skills/common",
+      listingUrl: "https://alpha.example/common-2",
+    }),
+    listing("beta", "common-alias", {
+      repo: sharedRepo,
+      path: "skills/common",
+    }),
+    listing("gamma", "common", { contentHash: "sha256:common" }),
+  ];
+
+  const common = reviewMergeAliasCollisions(mergeListings(input)).find(
+    (entry) => entry.label === "common",
+  );
+
+  assert.ok(common);
+  assert.equal(common.results.length, 2);
+  const alphaResult = common.results.find((result) =>
+    result.sources.includes("alpha"),
+  );
+  assert.ok(alphaResult);
+  assert.equal(alphaResult.role, "primary");
+  assert.equal(alphaResult.repeatedWithinSite, true);
+  assert.deepEqual(alphaResult.sources, ["alpha"]);
+});
