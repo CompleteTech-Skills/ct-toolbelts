@@ -142,3 +142,39 @@ test("clear and unknown notices retain belt view and do not add a review gate", 
     assert.doesNotMatch(html, /Review notice and continue/);
   }
 });
+
+test("review screen strips control and direction characters from notice display fields", () => {
+  const unsafe = input(check(list([notice()])), {
+    beltName: "re\u202Esearch\nteam",
+    version: "1.2\u2066.0",
+    noticeCheck: {
+      ...check(list([notice()])),
+      notice: notice({
+        reason: "Safe\u202Egnisraw\nline2",
+        at: "2026-12-28\u202E08:00:00Z",
+      }),
+      lastChecked: "2026-12-29\u202E10:00:00Z",
+      text: "warning\u202Etext\nline",
+    },
+  });
+  const result = withdrawalReviewScreen(unsafe);
+  const rendered = renderNodes(result.body);
+  const combined = `${result.view.title} ${rendered} ${result.view.announcement}`;
+
+  assert.equal(result.view.title, "Review notice for re search team");
+  assert.match(rendered, /re search team \(1\.2 .0\) is withdrawn/);
+  assert.match(rendered, /Reason: Safe gnisraw line2/);
+  assert.match(rendered, /Notice issued: 2026-12-28 08:00:00Z/);
+  assert.match(rendered, /Last checked: 2026-12-29 10:00:00Z/);
+  assert.match(result.view.announcement, /Safe gnisraw line2/);
+  assert.doesNotMatch(combined, /[\p{Cc}\p{Cf}\u2028\u2029]/u);
+
+  const continued = readWithdrawalReviewAction(
+    { action: ["review-notice"], request: ["request-1"] },
+    unsafe,
+  );
+  assert.doesNotMatch(
+    `${renderNodes(continued.body)} ${continued.view.announcement}`,
+    /[\p{Cc}\p{Cf}\u2028\u2029]/u,
+  );
+});

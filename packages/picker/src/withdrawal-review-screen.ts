@@ -1,4 +1,7 @@
-import type { NoticeCheck } from "../../core/src/belt-notices.ts";
+import {
+  safeBeltNoticeText,
+  type NoticeCheck,
+} from "../../core/src/belt-notices.ts";
 import { beltView, type BeltViewInput } from "./belt-view.ts";
 import {
   actionForm,
@@ -34,7 +37,7 @@ function validRequest(values: ActionValues, requestId: string): boolean {
 
 function beltScreen(input: WithdrawalReviewInput): WithdrawalReviewScreen {
   const view = beltView(input.belt);
-  const noticeText = input.noticeCheck.text;
+  const noticeText = safeBeltNoticeText(input.noticeCheck.text);
   const body = [
     el(
       "section",
@@ -42,7 +45,13 @@ function beltScreen(input: WithdrawalReviewInput): WithdrawalReviewScreen {
       el("p", {}, noticeText),
       ...(input.noticeCheck.lastChecked === null
         ? [el("p", {}, "No saved check is available.")]
-        : [el("p", {}, `Last checked: ${input.noticeCheck.lastChecked}`)]),
+        : [
+            el(
+              "p",
+              {},
+              `Last checked: ${safeBeltNoticeText(input.noticeCheck.lastChecked)}`,
+            ),
+          ]),
       el(
         "p",
         {},
@@ -70,16 +79,17 @@ export function withdrawalReviewScreen(
 
   const notice = input.noticeCheck.notice;
   const state = notice?.state === "withdrawn" ? "withdrawn" : "on hold";
+  const beltName = safeBeltNoticeText(input.beltName);
+  const version = safeBeltNoticeText(input.version);
+  const reason = safeBeltNoticeText(notice?.reason ?? input.noticeCheck.text);
   const details: ViewNode[] = [
-    el("h2", {}, `${input.beltName} (${input.version}) is ${state}`),
-    el(
-      "p",
-      {},
-      el("strong", {}, `Reason: ${notice?.reason ?? input.noticeCheck.text}`),
-    ),
+    el("h2", {}, `${beltName} (${version}) is ${state}`),
+    el("p", {}, el("strong", {}, `Reason: ${reason}`)),
   ];
   if (notice !== null) {
-    details.push(el("p", {}, `Notice issued: ${notice.at}`));
+    details.push(
+      el("p", {}, `Notice issued: ${safeBeltNoticeText(notice.at)}`),
+    );
   }
   details.push(
     el(
@@ -87,7 +97,7 @@ export function withdrawalReviewScreen(
       {},
       input.noticeCheck.lastChecked === null
         ? "No saved check is available."
-        : `Last checked: ${input.noticeCheck.lastChecked}${input.noticeCheck.stale ? " (saved result is stale)" : ""}`,
+        : `Last checked: ${safeBeltNoticeText(input.noticeCheck.lastChecked)}${input.noticeCheck.stale ? " (saved result is stale)" : ""}`,
     ),
     el(
       "p",
@@ -109,9 +119,9 @@ export function withdrawalReviewScreen(
     el("section", { "aria-label": "Belt notice requires review" }, ...details),
   ];
   const view = {
-    title: `Review notice for ${input.beltName}`,
+    title: `Review notice for ${beltName}`,
     body,
-    announcement: `${input.beltName} is ${state}. ${notice?.reason ?? input.noticeCheck.text} A person must review this warning.`,
+    announcement: `${beltName} is ${state}. ${reason} A person must review this warning.`,
   };
   return { stage: "notice-review", view, body };
 }
