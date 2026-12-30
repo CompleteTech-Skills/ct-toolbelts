@@ -11,6 +11,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { retryWindowsFileOperation } from "./lock-file.ts";
 
 export type ItemRef = { kind: "skill" | "tool" | "belt"; id: string };
 export type LoadCause = "user" | "automatic";
@@ -273,7 +274,21 @@ export function nodeEventFiles(
   openFile: typeof open = open,
   platform = process.platform,
   renameFile: typeof rename = rename,
+  lockFiles: {
+    link?: typeof link;
+    readFile?: typeof readFile;
+    unlink?: typeof unlink;
+  } = {},
 ): EventFiles {
+  const retry = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, { platform });
+  const {
+    link: publish = link,
+    readFile: readLockFile = readFile,
+    unlink: remove = unlink,
+  } = lockFiles;
+  const linkFile = (from: string, to: string) => retry(() => publish(from, to));
+  const unlinkFile = (path: string) => retry(() => remove(path));
   // Publish the owner atomically. Windows symlinks can require elevated
   // privileges, so link a fully written file on the same volume there.
   async function createLock(owner: string, path: string) {
@@ -286,13 +301,13 @@ export function nodeEventFiles(
       } finally {
         await handle.close();
       }
-      await link(pending, path);
+      await linkFile(pending, path);
     } catch (error) {
-      await unlink(pending);
+      await unlinkFile(pending);
       throw error;
     }
     try {
-      await unlink(pending);
+      await unlinkFile(pending);
     } catch (error) {
       // A failed acquisition must not leave a live owner blocking retries.
       await releaseLock(path, owner);
@@ -300,11 +315,23 @@ export function nodeEventFiles(
     }
   }
   const readOwner = (path: string) =>
-    platform === "win32" ? readFile(path, "utf8") : readlink(path);
+    platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+
+  async function currentOwner(path: string) {
+    try {
+      return await retry(() => readOwner(path));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return undefined;
+    }
+  }
 
   async function releaseLock(path: string, owner: string) {
     try {
-      if ((await readOwner(path)) === owner) await unlink(path);
+      // Check ownership again if deletion was delayed by a sharing violation.
+      await retry(async () => {
+        if ((await readOwner(path)) === owner) await remove(path);
+      });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -378,21 +405,16 @@ export function nodeEventFiles(
         ): Promise<boolean> => {
           const tombstone = `${file}.${randomUUID()}.stale`;
           try {
-            await renameFile(file, tombstone);
+            await retry(() => renameFile(file, tombstone));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT")
               return false;
             throw error;
           }
 
-          let tombstoneOwner: string | undefined;
-          try {
-            tombstoneOwner = await readOwner(tombstone);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          }
+          const tombstoneOwner = await currentOwner(tombstone);
           if (tombstoneOwner === expectedOwner && !pidIsAlive(tombstoneOwner)) {
-            await unlink(tombstone);
+            await unlinkFile(tombstone);
             return true;
           }
 
@@ -400,8 +422,8 @@ export function nodeEventFiles(
           // never replaced. Keep retrying until the slot is available.
           for (;;) {
             try {
-              await link(tombstone, file);
-              await unlink(tombstone);
+              await linkFile(tombstone, file);
+              await unlinkFile(tombstone);
               return false;
             } catch (error) {
               if ((error as NodeJS.ErrnoException).code === "EEXIST") {
@@ -425,15 +447,12 @@ export function nodeEventFiles(
             } catch (recoveryError) {
               if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
                 throw recoveryError;
-              let currentRecovery: string;
-              try {
-                currentRecovery = await readOwner(recovery);
-              } catch (readError) {
-                if ((readError as NodeJS.ErrnoException).code === "ENOENT")
-                  continue;
-                throw readError;
-              }
+              const currentRecovery = await currentOwner(recovery);
+              if (currentRecovery === undefined) continue;
               if (!pidIsAlive(currentRecovery)) {
+                // The holder may have released the gate and exited since our read.
+                if ((await currentOwner(recovery)) !== currentRecovery)
+                  continue;
                 // There is no gate protecting recovery-gate reclamation.
                 // Removing it here would let two contenders move a live
                 // replacement out of the way. Fail closed instead.
@@ -455,16 +474,10 @@ export function nodeEventFiles(
             } catch (error) {
               if ((error as NodeJS.ErrnoException).code !== "EEXIST")
                 throw error;
-              let currentOwner: string;
-              try {
-                currentOwner = await readOwner(lock);
-              } catch (readError) {
-                if ((readError as NodeJS.ErrnoException).code === "ENOENT")
-                  continue;
-                throw readError;
-              }
-              if (pidIsAlive(currentOwner)) liveOwner = true;
-              else await removeStaleLock(lock, currentOwner);
+              const holder = await currentOwner(lock);
+              if (holder === undefined) continue;
+              if (pidIsAlive(holder)) liveOwner = true;
+              else await removeStaleLock(lock, holder);
             }
           } finally {
             await releaseLock(recovery, recoveryOwner);
