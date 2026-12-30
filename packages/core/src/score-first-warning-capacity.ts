@@ -39,16 +39,16 @@ export function calculateFirstWarningCapacities(
 
     let high = 1;
     while ((scoreAt(high) ?? Infinity) >= threshold) {
-      high *= 2;
-      if (!Number.isSafeInteger(high)) {
+      if (high === Number.MAX_SAFE_INTEGER) {
         throw new RangeError("required context capacity exceeds safe integers");
       }
+      high = Math.min(high * 2, Number.MAX_SAFE_INTEGER);
     }
 
     const zeroScore = scoreAt(0);
     let low = zeroScore !== null && zeroScore < threshold ? 0 : 1;
     while (low < high) {
-      const middle = Math.floor((low + high) / 2);
+      const middle = low + Math.floor((high - low) / 2);
       if ((scoreAt(middle) ?? Infinity) < threshold) high = middle;
       else low = middle + 1;
     }
