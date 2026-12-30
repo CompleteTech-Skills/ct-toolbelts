@@ -74,40 +74,42 @@ function requestId(message: BeltLogMessage["message"]): string | undefined {
 }
 
 function callsFor(trial: Trial): Call[] {
-  const replies = new Map<string, BeltLogMessage["message"][]>();
-  for (const record of trial.messages) {
-    if (record.direction !== "out") continue;
-    const id = requestId(record.message);
-    if (id === undefined) continue;
-    const pending = replies.get(id) ?? [];
-    pending.push(record.message);
-    replies.set(id, pending);
-  }
-
   const calls: Call[] = [];
+  const pending = new Map<string, (Call | undefined)[]>();
   for (const record of trial.messages) {
     const message = record.message;
-    if (
-      record.direction !== "in" ||
-      message.method !== "tools/call" ||
-      message.id === undefined
-    ) {
+    const id = requestId(message);
+    if (id === undefined) continue;
+
+    if (record.direction === "in") {
+      let call: Call | undefined;
+      if (message.method === "tools/call") {
+        const params = message.params ?? {};
+        call = {
+          name: String(params.name ?? ""),
+          target: String(
+            (params.arguments as Record<string, unknown> | undefined)?.name ??
+              "",
+          ),
+          successful: false,
+        };
+        calls.push(call);
+      }
+      const requests = pending.get(id) ?? [];
+      requests.push(call);
+      pending.set(id, requests);
       continue;
     }
-    const params = message.params ?? {};
-    const name = String(params.name ?? "");
-    const id = requestId(message)!;
-    const reply = replies.get(id)?.shift();
-    calls.push({
-      name,
-      target: String(
-        (params.arguments as Record<string, unknown> | undefined)?.name ?? "",
-      ),
-      successful:
-        reply?.result !== undefined &&
-        reply.result.isError !== true &&
-        reply.error === undefined,
-    });
+
+    const requests = pending.get(id);
+    const call = requests?.shift();
+    if (requests?.length === 0) pending.delete(id);
+    if (call) {
+      call.successful =
+        message.result !== undefined &&
+        message.result.isError !== true &&
+        message.error === undefined;
+    }
   }
   return calls;
 }

@@ -161,6 +161,36 @@ test("matches replies by request ID inside each trial and keeps evidence types s
   );
 });
 
+test("matches replies in message order when another request shares the ID", () => {
+  const result = countTrials([
+    trial("failed-load", "belt", [
+      {
+        direction: "in",
+        message: { id: 1, method: "initialize" },
+      },
+      reply(1),
+      call(1, "load", { name: "report-kit" }),
+      reply(1, { isError: true }),
+    ]),
+    trial("missing-load", "belt", [
+      {
+        direction: "in",
+        message: { id: 2, method: "ping" },
+      },
+      reply(2),
+      call(2, "load", { name: "report-kit" }),
+    ]),
+  ]);
+
+  assert.deepEqual(
+    result.groups.map(({ passes, successfulBeltLoads }) => ({
+      passes,
+      successfulBeltLoads,
+    })),
+    [{ passes: 0, successfulBeltLoads: 0 }],
+  );
+});
+
 test("a completed no-hint trial passes without a search, while incomplete trials stay separate", () => {
   const result = countTrials([
     trial("quiet", "no-hint", []),
