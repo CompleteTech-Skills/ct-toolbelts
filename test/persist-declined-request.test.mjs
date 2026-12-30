@@ -75,6 +75,10 @@ test("a declined request stays refused after reopening and permits a later reque
   const first = makeQueue(storage.api);
   const added = await first.add(request);
 
+  assert.match(
+    await first.agentWaitingMessage(added.id),
+    /is waiting for the user/,
+  );
   assert.equal(await first.decline(added.id, selected(added)), "declined");
   assert.equal(await first.agentWaitingMessage(added.id), undefined);
   const reopened = makeQueue(storage.api);
