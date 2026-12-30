@@ -1,0 +1,167 @@
+import type { Belt, SkillItem } from "./belt-reader.ts";
+import type { ScanReport, ScanSeverity } from "./scan-runner.ts";
+import { findingKey, identifyFinding } from "./finding-identity.ts";
+
+export type RescanEvidence = {
+  kind: "finding";
+  repo: string;
+  path: string;
+  commit: string;
+  scanner: string;
+  severity: ScanSeverity;
+  key: string;
+  observedAt: string;
+};
+export type RescanBelt = {
+  belt: Belt;
+  knownFindingKeys: readonly string[] | null;
+};
+export type RescanResult = {
+  belt: string;
+  version: string;
+  status: "no-new-findings" | "sent-to-hold" | "failed";
+  newFindings: number;
+  failures: { skill: string; scanner: string; reason: string }[];
+};
+
+export async function rescanBelts(o: {
+  belts: readonly RescanBelt[];
+  scanSkill(item: SkillItem): Promise<ScanReport>;
+  putOnHold(belt: Belt, evidence: readonly RescanEvidence[]): Promise<void>;
+  now: () => Date;
+}): Promise<{ ok: boolean; results: RescanResult[] }> {
+  const results: RescanResult[] = [];
+
+  for (const entry of o.belts) {
+    const { belt } = entry;
+    const failures: RescanResult["failures"] = [];
+    const evidence: RescanEvidence[] = [];
+    const seen = new Set<string>();
+    const skills = belt.items.filter(
+      (item): item is SkillItem => item.kind === "skill",
+    );
+
+    for (const item of skills) {
+      let report: ScanReport;
+      try {
+        report = await o.scanSkill(item);
+      } catch {
+        failures.push({
+          skill: item.name,
+          scanner: "scan",
+          reason: "Scan could not complete.",
+        });
+        continue;
+      }
+
+      if (report.evidence === "disabled") {
+        failures.push({
+          skill: item.name,
+          scanner: "scanners",
+          reason: "No scanners ran.",
+        });
+      }
+      for (const failure of report.failures) {
+        failures.push({
+          skill: item.name,
+          scanner: failure.scanner,
+          reason: failure.reason,
+        });
+      }
+      if (entry.knownFindingKeys === null) {
+        failures.push({
+          skill: item.name,
+          scanner: "known findings",
+          reason: "Known finding keys are unavailable.",
+        });
+        continue;
+      }
+
+      const known = new Set(entry.knownFindingKeys);
+      const failedScanners = new Set(report.failures.map((f) => f.scanner));
+      for (const finding of report.findings) {
+        if (
+          (finding.severity !== "high" && finding.severity !== "critical") ||
+          failedScanners.has(finding.scanner)
+        )
+          continue;
+        try {
+          const key = findingKey(
+            identifyFinding(
+              {
+                repository: item.repo,
+                path: item.path,
+                skillSha256: report.skillSha256,
+              },
+              finding,
+            ),
+          );
+          if (known.has(key) || seen.has(key)) continue;
+          seen.add(key);
+          evidence.push({
+            kind: "finding",
+            repo: item.repo,
+            path: item.path,
+            commit: item.commit,
+            scanner: finding.scanner,
+            severity: finding.severity,
+            key,
+            observedAt: o.now().toISOString(),
+          });
+        } catch {
+          failures.push({
+            skill: item.name,
+            scanner: finding.scanner || "scan",
+            reason: "Finding identity could not be built.",
+          });
+        }
+      }
+    }
+
+    let status: RescanResult["status"] = "no-new-findings";
+    if (evidence.length > 0) {
+      try {
+        await o.putOnHold(belt, evidence);
+        status = "sent-to-hold";
+      } catch {
+        status = "failed";
+        failures.push({
+          skill: "belt",
+          scanner: "hold",
+          reason: "Evidence could not be sent to hold.",
+        });
+      }
+    } else if (failures.length > 0) {
+      status = "failed";
+    }
+
+    results.push({
+      belt: belt.name,
+      version: belt.version,
+      status,
+      newFindings: evidence.length,
+      failures,
+    });
+  }
+
+  return {
+    ok: results.every((result) => result.failures.length === 0),
+    results,
+  };
+}
+
+export function rescanText(results: readonly RescanResult[]): string {
+  return results
+    .map((result) => {
+      const heading = `${result.belt} ${result.version}:`;
+      const summary =
+        result.status === "sent-to-hold"
+          ? `${result.newFindings} new finding(s) sent to hold`
+          : "no known patterns found";
+      const scanners = [...new Set(result.failures.map((f) => f.scanner))];
+      return scanners.length
+        ? `${heading} ${summary}; failed scanners: ${scanners.join(", ")}`
+        : `${heading} ${summary}`;
+    })
+    .join("\n");
+}
