@@ -15,6 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { cacheSkillFolder } from "../packages/core/src/skill-folder-cache.ts";
 
 const repo = "example-org/skills";
@@ -34,7 +35,12 @@ async function sandbox(t) {
 function fixture(
   algorithm = "sha1",
   message = "first",
-  { extra = [], scriptMode = "100755", emptyNames = [] } = {},
+  {
+    extra = [],
+    scriptMode = "100755",
+    emptyNames = [],
+    rootFolder = false,
+  } = {},
 ) {
   const trees = {};
   function object(type, body) {
@@ -78,14 +84,14 @@ function fixture(
     ["40000", "other", example],
     ["40000", "sibling", refs],
   );
-  const root = tree(["40000", "skills", skills]);
+  const root = rootFolder ? example : tree(["40000", "skills", skills]);
   const author = "Fixture <fixture@example.invalid> 1700000000 +0000";
   const body = Buffer.from(
     `tree ${root}\nauthor ${author}\ncommitter ${author}\n\n${message}\n`,
   );
   return {
     repository: repo,
-    folder,
+    folder: rootFolder ? "." : folder,
     commit: object("commit", body),
     complete: true,
     git: { commit: body.toString("base64"), trees },
@@ -198,6 +204,95 @@ test("follows the exact folder from the commit root", async (t) => {
     );
     assert.deepEqual(await readdir(root), []);
   }
+});
+
+test("accepts every schema-valid skill path and rejects unsafe folder spellings", async (t) => {
+  const valid = [
+    ".",
+    "site-review",
+    "skills/site-review",
+    "skills/.hidden/v1.2_alpha",
+    "skills/...",
+    "a".repeat(240),
+  ];
+  for (const path of valid) {
+    if (path === ".") {
+      const root = await sandbox(t);
+      const data = fixture("sha1", "root", { rootFolder: true });
+      const result = await cacheSkillFolder({
+        repository: repo,
+        folder: path,
+        commit: data.commit,
+        cacheRoot: root,
+        readSnapshot: async () => data,
+      });
+      assert.equal(result.identity.folder, ".");
+      continue;
+    }
+    const root = await sandbox(t);
+    let reads = 0;
+    await assert.rejects(
+      cacheSkillFolder({
+        repository: repo,
+        folder: path,
+        commit: commitA,
+        cacheRoot: root,
+        readSnapshot: async () => {
+          reads++;
+          return { ...snapshot(), folder: path };
+        },
+      }),
+      /Git/,
+      path,
+    );
+    assert.equal(reads, 1, path);
+    assert.deepEqual(await readdir(root), []);
+  }
+  for (const path of ["./a", "a/.", "..", "", "/absolute"]) {
+    const root = await sandbox(t);
+    let reads = 0;
+    await assert.rejects(
+      cacheSkillFolder({
+        repository: repo,
+        folder: path,
+        commit: commitA,
+        cacheRoot: root,
+        readSnapshot: async () => {
+          reads++;
+          return snapshot();
+        },
+      }),
+      /Invalid folder identity/,
+      path,
+    );
+    assert.equal(reads, 0, path);
+    assert.deepEqual(await readdir(root), []);
+  }
+});
+
+test("caches a repository-root skill and reads it back offline", async (t) => {
+  const root = await sandbox(t);
+  const data = fixture("sha1", "root skill", { rootFolder: true });
+  const options = {
+    repository: repo,
+    folder: ".",
+    commit: data.commit,
+    cacheRoot: root,
+  };
+  const first = await cacheSkillFolder({
+    ...options,
+    readSnapshot: async () => data,
+  });
+  assert.equal(
+    await readFile(join(first.path, "SKILL.md"), "utf8"),
+    "# Example skill\n",
+  );
+  assert.deepEqual(
+    await cacheSkillFolder({ ...options, readSnapshot: offline }),
+    first,
+  );
+  const nested = await request(root, async () => snapshot());
+  assert.notEqual(first.path, nested.path);
 });
 
 async function listFiles(root) {
@@ -618,6 +713,143 @@ test("rejects portable path collisions and Windows-unsafe names before publishin
     );
     assert.deepEqual(await readdir(cacheRoot), []);
   }
+});
+
+test("rejects Unicode case-fold collisions in files and parent folders", async (t) => {
+  const pairs = [
+    ["ΟΔΟΣ", "οδοσ"],
+    ["Σ", "σ"],
+    ["Σ", "ς"],
+    ["ſ", "s"],
+    ["ß", "SS"],
+    ["ß", "ẞ"],
+    ["K", "K"],
+    ["É", "e\u0301"],
+  ];
+  for (const [first, second] of pairs) {
+    const root = await sandbox(t);
+    const file = (path) => ({
+      path,
+      kind: "file",
+      executable: false,
+      bytes: Buffer.from(path),
+    });
+    const data = fixture("sha1", `${first}-${second}`, {
+      extra: [file(first), file(second)],
+    });
+    await assert.rejects(
+      request(root, async () => data, { commit: data.commit }),
+      /duplicate|conflict/i,
+      `${first} / ${second} files`,
+    );
+    assert.deepEqual(await readdir(root), []);
+
+    const folderRoot = await sandbox(t);
+    const folders = fixture("sha1", `${first}-${second}`, {
+      emptyNames: [first, second],
+    });
+    await assert.rejects(
+      request(folderRoot, async () => folders, { commit: folders.commit }),
+      /duplicate|conflict/i,
+      `${first} / ${second} parent folders`,
+    );
+    assert.deepEqual(await readdir(folderRoot), []);
+  }
+});
+
+test("revalidates generations made with the previous portable folding", async (t) => {
+  const root = await sandbox(t);
+  // Model the previous version's folding while retaining the real publication
+  // and Git verification code. The module and cache live in the fixture only.
+  const source = await readFile(
+    new URL("../packages/core/src/skill-folder-cache.ts", import.meta.url),
+    "utf8",
+  );
+  const oldSource = source.replace(
+    /function portablePathKey\(path: string\): string \{[\s\S]*?\n\}/,
+    'function portablePathKey(path: string): string { return path.normalize("NFD").toLowerCase().normalize("NFD"); }',
+  );
+  assert.notEqual(oldSource, source);
+  const oldModule = join(root, "old-cache.ts");
+  await writeFile(oldModule, oldSource);
+  const { cacheSkillFolder: oldCache } = await import(
+    pathToFileURL(oldModule).href
+  );
+  const pair = ["Σ", "ς"];
+  for (const kind of ["files", "directories", "distinct"]) {
+    const names = kind === "distinct" ? ["alpha", "beta"] : pair;
+    const extra =
+      kind === "directories"
+        ? []
+        : names.map((path) => ({
+            path,
+            kind: "file",
+            executable: false,
+            bytes: Buffer.from(path),
+          }));
+    const data = fixture("sha1", kind, {
+      extra,
+      emptyNames: kind === "directories" ? names : [],
+    });
+    const cacheRoot = join(root, kind);
+    const options = {
+      repository: repo,
+      folder,
+      commit: data.commit,
+      cacheRoot,
+      readSnapshot: async () => data,
+    };
+    // A filesystem that folds these names cannot contain an old generation.
+    try {
+      await oldCache(options);
+    } catch (error) {
+      if (kind !== "distinct" && ["EEXIST", "ENOTEMPTY"].includes(error.code)) {
+        t.diagnostic(`Filesystem cannot store the ${kind} collision`);
+        continue;
+      }
+      throw error;
+    }
+    if (kind === "distinct") {
+      assert.deepEqual(
+        (
+          await request(cacheRoot, offline, { commit: data.commit })
+        ).files.sort(),
+        data.entries.map((entry) => entry.path).sort(),
+      );
+    } else {
+      await assert.rejects(
+        request(cacheRoot, offline, { commit: data.commit }),
+        /stored copy is damaged.*duplicate portable snapshot path.*reader unavailable/i,
+      );
+      let reads = 0;
+      await assert.rejects(
+        request(
+          cacheRoot,
+          async () => {
+            reads++;
+            return data;
+          },
+          { commit: data.commit },
+        ),
+        /duplicate portable snapshot path/i,
+      );
+      assert.equal(reads, 1);
+    }
+  }
+});
+
+test("allows ordinary distinct portable names", async (t) => {
+  const root = await sandbox(t);
+  const files = ["alpha.txt", "beta.txt"].map((path) => ({
+    path,
+    kind: "file",
+    executable: false,
+    bytes: Buffer.from(path),
+  }));
+  const data = fixture("sha1", "different names", { extra: files });
+  const result = await request(root, async () => data, { commit: data.commit });
+  assert.ok(result.files.includes("alpha.txt"));
+  assert.ok(result.files.includes("beta.txt"));
 });
 
 test("uses code-unit ordering for distinct paths that collate equally", async (t) => {
