@@ -1,6 +1,31 @@
 import type { UpdateNotice } from "../../core/src/update-notice.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 
+function shortVersion(value: string): string {
+  if (value.startsWith("sha256:")) {
+    const hex = value.slice("sha256:".length);
+    return hex.length > 12 ? `sha256:${hex.slice(0, 12)}` : value;
+  }
+  return value.length > 12 ? value.slice(0, 12) : value;
+}
+
+function versionPair(previous: string, current: string): [string, string] {
+  const previousShort = shortVersion(previous);
+  const currentShort = shortVersion(current);
+  if (previousShort !== currentShort) {
+    return [previousShort, currentShort];
+  }
+  return [previous, current];
+}
+
+function comparisonLabel(notice: UpdateNotice, identity: string): string {
+  const [previous, current] = versionPair(
+    notice.previousVersion,
+    notice.currentVersion,
+  );
+  return `Compare versions for ${identity} from ${previous} to ${current}`;
+}
+
 function noticeRow(notice: UpdateNotice): ViewElement {
   const identity =
     notice.kind === "tool" && notice.server !== null
@@ -21,7 +46,18 @@ function noticeRow(notice: UpdateNotice): ViewElement {
 
   if (notice.changesUrl !== null) {
     details.push(
-      el("p", {}, el("a", { href: notice.changesUrl }, "Compare versions")),
+      el(
+        "p",
+        {},
+        el(
+          "a",
+          {
+            href: notice.changesUrl,
+            "aria-label": comparisonLabel(notice, identity),
+          },
+          "Compare versions",
+        ),
+      ),
     );
   }
 
