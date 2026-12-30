@@ -35,7 +35,7 @@ const rows = model
   .filter((line) => !/^\|\s*[-| ]+\s*\|$/.test(line))
   .filter((line) => line.split("|")[1]?.trim() !== "Threat");
 
-test("all twenty threats have five filled cells and owner links", () => {
+test("all twenty threats have five filled cells and only one lacks an owner issue", () => {
   assert.equal(rows.length, 20);
   assert.deepEqual(
     rows.map(
@@ -58,21 +58,21 @@ test("all twenty threats have five filled cells and owner links", () => {
       cells.every((cell) => cell.length > 0),
       row,
     );
-    const links = [
-      ...cells[4].matchAll(
-        /\[#(\d+)\]\(https:\/\/github\.com\/CompleteTech-Skills\/ct-toolbelts\/issues\/(\d+)\)/g,
-      ),
-    ];
+    const owner = cells[4];
     if (cells[0] === "Server changes behaviour behind the same definition") {
-      assert.match(
-        cells[4],
-        /Accepted by the maintainer on 30 December 2026, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
+      assert.equal(
+        owner,
+        "No owner issue is identified; maintainer assignment or written acceptance is needed.",
       );
-    } else {
-      assert.ok(links.length > 0, row);
+      continue;
     }
-    for (const [, label, urlNumber] of links)
-      assert.equal(label, urlNumber, row);
+    for (const link of owner.split(", ")) {
+      assert.match(
+        link,
+        /^\[#(\d+)\]\(https:\/\/github\.com\/CompleteTech-Skills\/ct-toolbelts\/issues\/\1\)$/,
+        row,
+      );
+    }
   }
 });
 
@@ -84,26 +84,43 @@ test("local markdown links in the model resolve", async () => {
 });
 
 test("scope and maintenance rule are stated", () => {
-  assert.match(model, /planned safeguards, not test results/);
-  assert.match(model, /The maintainer has accepted one risk in writing/);
+  const introduction = model.split("\n|")[0];
+  assert.match(introduction, /planned safeguards, not test results/);
+  assert.match(
+    introduction,
+    /No risk is accepted; only the maintainer can accept a risk in writing/,
+  );
+  assert.doesNotMatch(
+    model,
+    /maintainer has accepted|accepted by the maintainer/i,
+  );
   assert.match(
     model,
     /## Keeping this current[\s\S]*new threat needs an owner issue, or the maintainer's written reason/,
   );
+  assert.match(
+    model,
+    /Report acceptance only after the maintainer records the reason in \[decisions\.md\]\(decisions\.md\) and that text has been reviewed/,
+  );
+  assert.match(
+    model,
+    /unchanged-definition server behaviour risk above still needs that decision/,
+  );
 });
 
-test("unchanged-definition server behaviour has written maintainer acceptance", () => {
+test("unchanged-definition server behaviour stays explicitly unresolved", () => {
   const row = rows.find((line) =>
     line.startsWith("| Server changes behaviour behind the same definition |"),
   );
   assert.ok(row);
+  assert.doesNotMatch(row, /#163|#144/);
   assert.match(
     row,
     /No planned defence detects behaviour changes behind an unchanged definition/,
   );
   assert.match(
-    row,
-    /Accepted by the maintainer on 30 December 2026, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
+    model,
+    /Before merge, the maintainer must identify an owner issue for this risk or record a written reason for accepting it/,
   );
 });
 
