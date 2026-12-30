@@ -6,11 +6,16 @@ export type ReportAction =
 
 export type PastHold = { belt: string; version: string; at: string };
 
+export type HoldEvidence =
+  | { type: "scanner-finding"; belt: string; version: string }
+  | { type: "repo-gone"; belt: string; version: string }
+  | { type: "owner-changed"; belt: string; version: string };
+
 export type ActionCheck =
   | { allowed: true; action: ReportAction }
   | {
       allowed: false;
-      reason: "not-allowed" | "invalid" | "daily-hold-limit";
+      reason: "not-allowed" | "invalid" | "daily-hold-limit" | "no-evidence";
       needsPerson: true;
     };
 
@@ -25,9 +30,11 @@ type CheckOptions = {
   holds: readonly PastHold[];
   maxHoldsPerDay: number;
   now: Date;
+  holdEvidence?: HoldEvidence;
 };
 
-type RefusalReason = "not-allowed" | "invalid" | "daily-hold-limit";
+type RefusalReason =
+  "not-allowed" | "invalid" | "daily-hold-limit" | "no-evidence";
 
 const refused = (reason: RefusalReason): ActionCheck => ({
   allowed: false,
@@ -88,6 +95,27 @@ function hasExactKeys(
   return (
     actual.length === expected.length &&
     actual.every((key, index) => key === expected[index])
+  );
+}
+
+function supportsHold(
+  evidence: unknown,
+  belt: string,
+  version: string,
+): boolean {
+  if (!isRecord(evidence)) return false;
+  const fields = safeOwnValues(evidence);
+  if (
+    fields === null ||
+    !hasExactKeys(fields, ["type", "belt", "version"]) ||
+    fields.belt !== belt ||
+    fields.version !== version
+  ) {
+    return false;
+  }
+  return (
+    typeof fields.type === "string" &&
+    ["scanner-finding", "repo-gone", "owner-changed"].includes(fields.type)
   );
 }
 
@@ -173,6 +201,12 @@ export function checkReportAction(
     holdsInWindow(o.holds, o.now.getTime()) >= o.maxHoldsPerDay
   ) {
     return refused("daily-hold-limit");
+  }
+  if (
+    action.type === "hold-belt" &&
+    !supportsHold(o.holdEvidence, action.belt, action.version)
+  ) {
+    return refused("no-evidence");
   }
   return { allowed: true, action };
 }

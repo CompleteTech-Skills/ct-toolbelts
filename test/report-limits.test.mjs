@@ -34,9 +34,63 @@ test("the four allowed actions call exactly their matching tool once", async () 
   ];
   for (const [index, action] of actions.entries()) {
     const { calls, tools } = toolSpies();
-    const result = await runReportAction(action, tools, options);
+    const actionOptions =
+      action.type === "hold-belt"
+        ? {
+            ...options,
+            holdEvidence: {
+              type: "scanner-finding",
+              belt: action.belt,
+              version: action.version,
+            },
+          }
+        : options;
+    const result = await runReportAction(action, tools, actionOptions);
     assert.deepEqual(result, { allowed: true, action });
     assert.deepEqual(calls, [expected[index]]);
+  }
+});
+
+test("holds require evidence tied to the exact belt and version", async () => {
+  const hold = { type: "hold-belt", belt: "sample-belt", version: "1.0.0" };
+  const evidenceTypes = ["scanner-finding", "repo-gone", "owner-changed"];
+
+  for (const type of evidenceTypes) {
+    const { calls, tools } = toolSpies();
+    const evidence = { type, belt: hold.belt, version: hold.version };
+    assert.deepEqual(
+      await runReportAction(hold, tools, {
+        ...options,
+        holdEvidence: evidence,
+      }),
+      { allowed: true, action: hold },
+    );
+    assert.deepEqual(calls, [["holdBelt", hold.belt, hold.version]]);
+  }
+
+  for (const holdEvidence of [
+    undefined,
+    { type: "scanner-finding", belt: "other-belt", version: hold.version },
+    { type: "scanner-finding", belt: hold.belt, version: "2.0.0" },
+    { type: "user-report", belt: hold.belt, version: hold.version },
+    {
+      type: "scanner-finding",
+      belt: hold.belt,
+      version: hold.version,
+      report: "bad",
+    },
+  ]) {
+    const { calls, tools } = toolSpies();
+    const result = await runReportAction(hold, tools, {
+      ...options,
+      holdEvidence,
+    });
+    assert.deepEqual(result, {
+      allowed: false,
+      reason: "no-evidence",
+      needsPerson: true,
+    });
+    assert.deepEqual(calls, []);
   }
 });
 
@@ -142,7 +196,18 @@ test("scan and hold require belt names and SemVer values from the belt schema", 
     { type: "hold-belt", belt: "a".repeat(64), version: "1.0.0-rc.1+build.5" },
     { type: "scan-version", belt: "sample.belt_2", version: "0.1.0" },
   ]) {
-    assert.equal(checkReportAction(action, options).allowed, true);
+    const actionOptions =
+      action.type === "hold-belt"
+        ? {
+            ...options,
+            holdEvidence: {
+              type: "scanner-finding",
+              belt: action.belt,
+              version: action.version,
+            },
+          }
+        : options;
+    assert.equal(checkReportAction(action, actionOptions).allowed, true);
   }
 });
 
@@ -164,7 +229,15 @@ test("the hold limit counts undone, malformed and future dated holds", () => {
   assert.equal(
     checkReportAction(
       { type: "hold-belt", belt: "b", version: "1.0.0" },
-      { ...options, holds: [hold("2026-12-29T11:59:59.999Z")] },
+      {
+        ...options,
+        holds: [hold("2026-12-29T11:59:59.999Z")],
+        holdEvidence: {
+          type: "scanner-finding",
+          belt: "b",
+          version: "1.0.0",
+        },
+      },
     ).allowed,
     true,
   );
