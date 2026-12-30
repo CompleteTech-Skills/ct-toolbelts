@@ -1,0 +1,151 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { mergeListings } from "../packages/core/src/merge-listings.ts";
+
+const listing = (source, overrides = {}) => ({
+  source,
+  name: "shared-skill",
+  listingUrl: `https://${source}/shared-skill`,
+  ...overrides,
+});
+
+test("merges one skill listed on three sites and sorts its sites", () => {
+  const result = mergeListings([
+    listing("zeta", { repo: "github.com/Owner/Repo", path: "skills/a" }),
+    listing("alpha", { repo: "github.com/owner/repo", path: "skills/a" }),
+    listing("middle", { repo: "github.com/OWNER/REPO", path: "skills/a" }),
+  ]);
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].foundOn, ["alpha", "middle", "zeta"]);
+  assert.deepEqual(result[0].origin, {
+    repo: "github.com/owner/repo",
+    path: "skills/a",
+  });
+});
+
+test("does not merge the same name from different repos", () => {
+  const result = mergeListings([
+    listing("one", { repo: "github.com/a/skills", path: "x" }),
+    listing("two", { repo: "github.com/b/skills", path: "x" }),
+  ]);
+  assert.equal(result.length, 2);
+  assert.notEqual(result[0].id, result[1].id);
+});
+
+test("does not merge two folders with the same name", () => {
+  const result = mergeListings([
+    listing("one", { repo: "github.com/a/skills", path: "first" }),
+    listing("two", { repo: "github.com/a/skills", path: "second" }),
+    listing("unknown", { repo: "github.com/a/skills" }),
+  ]);
+  assert.equal(result.length, 3);
+});
+
+test("uses the longest path suffix for a branch containing a slash", () => {
+  const result = mergeListings([
+    listing("short", { repo: "github.com/a/skills", path: "skills" }),
+    listing("nested", { repo: "github.com/a/skills", path: "skills/pdf" }),
+    listing("branch-ref", {
+      repo: "github.com/a/skills",
+      refAndPath: "feature/release/skills/pdf",
+    }),
+  ]);
+  assert.equal(result.length, 2);
+  assert.deepEqual(
+    result.find((group) => group.foundOn.includes("branch-ref")).origin,
+    {
+      repo: "github.com/a/skills",
+      path: "skills/pdf",
+    },
+  );
+});
+
+test("joins repo-less hashes when exactly one known group matches", () => {
+  const result = mergeListings([
+    listing("repo", {
+      repo: "github.com/a/skills",
+      path: "folder",
+      contentHash: "equal",
+    }),
+    listing("hidden", { contentHash: "equal" }),
+  ]);
+  assert.equal(result.length, 1);
+  assert.deepEqual(result[0].origin, {
+    repo: "github.com/a/skills",
+    path: "folder",
+  });
+});
+
+test("leaves repo-less hash ambiguous when two known groups match", () => {
+  const result = mergeListings([
+    listing("repo-a", {
+      repo: "github.com/a/skills",
+      path: "a",
+      contentHash: "equal",
+    }),
+    listing("repo-b", {
+      repo: "github.com/b/skills",
+      path: "b",
+      contentHash: "equal",
+    }),
+    listing("hidden", { contentHash: "equal" }),
+  ]);
+  assert.equal(result.length, 3);
+  assert.equal(
+    result.find((group) => group.foundOn.includes("hidden")).origin,
+    null,
+  );
+});
+
+test("joins repo-less equal hashes when no known repo has that hash", () => {
+  const result = mergeListings([
+    listing("hidden-b", { contentHash: "only-hidden" }),
+    listing("hidden-a", { contentHash: "only-hidden" }),
+    listing("without-hash"),
+  ]);
+  assert.equal(result.length, 2);
+  assert.deepEqual(
+    result.find((group) => group.foundOn.includes("hidden-a")).foundOn,
+    ["hidden-a", "hidden-b"],
+  );
+  assert.equal(
+    result.find((group) => group.foundOn.includes("hidden-a")).origin,
+    null,
+  );
+});
+
+test("joins no-path same-name listings only when one repo group has that name", () => {
+  const unique = mergeListings([
+    listing("known", { repo: "github.com/a/skills", path: "only" }),
+    listing("no-path", { repo: "github.com/a/skills" }),
+  ]);
+  assert.equal(unique.length, 1);
+
+  const ambiguous = mergeListings([
+    listing("first", { repo: "github.com/a/skills", path: "one" }),
+    listing("second", { repo: "github.com/a/skills", path: "two" }),
+    listing("no-path", { repo: "github.com/a/skills" }),
+  ]);
+  assert.equal(ambiguous.length, 3);
+});
+
+test("shuffled input produces identical output and does not mutate inputs", () => {
+  const input = [
+    listing("repo-less", { contentHash: "hash" }),
+    listing("site-b", {
+      repo: "github.com/a/skills",
+      path: "folder",
+      contentHash: "hash",
+    }),
+    listing("site-a", {
+      repo: "github.com/a/skills",
+      path: "folder",
+      contentHash: "hash",
+    }),
+  ];
+  const before = structuredClone(input);
+  const forward = mergeListings(input);
+  const reverse = mergeListings([...input].reverse());
+  assert.deepEqual(forward, reverse);
+  assert.deepEqual(input, before);
+});

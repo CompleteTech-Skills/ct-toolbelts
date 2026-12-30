@@ -1,0 +1,284 @@
+/** Fields supplied by one site's listing of a skill. */
+export type MergeableListing = {
+  source: string;
+  name: string;
+  listingUrl: string;
+  repo?: string;
+  path?: string;
+  refAndPath?: string;
+  contentHash?: string;
+};
+
+export type MergedListing<L extends MergeableListing> = {
+  id: string;
+  name: string;
+  origin: { repo: string; path?: string } | null;
+  foundOn: string[];
+  listings: L[];
+};
+
+const compare = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+function key(...parts: string[]): string {
+  return JSON.stringify(parts);
+}
+
+function stableId(value: string): string {
+  // FNV-1a, using two 32-bit lanes to keep IDs compact and deterministic.
+  let first = 0x811c9dc5;
+  let second = 0x9e3779b9;
+  for (let index = 0; index < value.length; index += 1) {
+    const code = value.charCodeAt(index);
+    first = Math.imul(first ^ code, 0x01000193) >>> 0;
+    second = Math.imul(second ^ code, 0x85ebca6b) >>> 0;
+  }
+  return `listing-${first.toString(16).padStart(8, "0")}${second
+    .toString(16)
+    .padStart(8, "0")}`;
+}
+
+/** Merge duplicate listings while preserving deterministic, order-free output. */
+export function mergeListings<L extends MergeableListing>(
+  listings: readonly L[],
+): MergedListing<L>[] {
+  const parent = listings.map((_, index) => index);
+  const find = (index: number): number => {
+    let root = index;
+    while (parent[root] !== root) root = parent[root]!;
+    while (parent[index] !== index) {
+      const next = parent[index]!;
+      parent[index] = root;
+      index = next;
+    }
+    return root;
+  };
+  const join = (left: number, right: number): void => {
+    const leftRoot = find(left);
+    const rightRoot = find(right);
+    if (leftRoot !== rightRoot)
+      parent[Math.max(leftRoot, rightRoot)] = Math.min(leftRoot, rightRoot);
+  };
+  const groupBy = (
+    indices: number[],
+    getKey: (index: number) => string | undefined,
+  ): Map<string, number[]> => {
+    const groups = new Map<string, number[]>();
+    for (const index of indices) {
+      const itemKey = getKey(index);
+      if (itemKey === undefined) continue;
+      const group = groups.get(itemKey) ?? [];
+      group.push(index);
+      groups.set(itemKey, group);
+    }
+    return groups;
+  };
+  const joinBuckets = (buckets: Map<string, number[]>): void => {
+    for (const bucket of buckets.values()) {
+      for (let offset = 1; offset < bucket.length; offset += 1) {
+        join(bucket[0]!, bucket[offset]!);
+      }
+    }
+  };
+
+  // Rule 1: exact path within a case-insensitive repo.
+  joinBuckets(
+    groupBy(
+      listings.map((_, index) => index),
+      (index) => {
+        const item = listings[index]!;
+        return item.repo !== undefined && item.path !== undefined
+          ? key(item.repo.toLowerCase(), item.path)
+          : undefined;
+      },
+    ),
+  );
+
+  // Rule 2: a pathless ref can identify the longest known path suffix.
+  const byRepoPath = new Map<string, number[]>();
+  for (let index = 0; index < listings.length; index += 1) {
+    const item = listings[index]!;
+    if (item.repo === undefined || item.path === undefined) continue;
+    const itemKey = key(item.repo.toLowerCase(), item.path);
+    const bucket = byRepoPath.get(itemKey) ?? [];
+    bucket.push(index);
+    byRepoPath.set(itemKey, bucket);
+  }
+  const refBuckets = groupBy(
+    listings.map((_, index) => index),
+    (index) => {
+      const item = listings[index]!;
+      return item.repo !== undefined &&
+        item.path === undefined &&
+        item.refAndPath !== undefined
+        ? key(item.repo.toLowerCase(), item.refAndPath)
+        : undefined;
+    },
+  );
+  joinBuckets(refBuckets);
+  for (const [refKey, bucket] of refBuckets) {
+    const [repo, ref] = JSON.parse(refKey) as [string, string];
+    let longest = -1;
+    let candidateRoots = new Set<number>();
+    const refParts = ref.split("/");
+    for (let start = 1; start < refParts.length; start += 1) {
+      const path = refParts.slice(start).join("/");
+      const pathListings = byRepoPath.get(key(repo, path));
+      if (pathListings === undefined) continue;
+      if (path.length > longest) {
+        longest = path.length;
+        candidateRoots = new Set(pathListings.map(find));
+      } else if (path.length === longest) {
+        for (const candidate of pathListings)
+          candidateRoots.add(find(candidate));
+      }
+    }
+    if (candidateRoots.size === 1) {
+      const candidate = candidateRoots.values().next().value as number;
+      for (const index of bucket) join(index, candidate);
+    }
+  }
+
+  // Rule 3: listings lacking both path forms can join one uniquely named group.
+  const noPathByRepoName = groupBy(
+    listings.map((_, index) => index),
+    (index) => {
+      const item = listings[index]!;
+      return item.repo !== undefined &&
+        item.path === undefined &&
+        item.refAndPath === undefined
+        ? key(item.repo.toLowerCase(), item.name)
+        : undefined;
+    },
+  );
+  joinBuckets(noPathByRepoName);
+  const knownByRepoName = new Map<string, Set<number>>();
+  for (let index = 0; index < listings.length; index += 1) {
+    const item = listings[index]!;
+    if (
+      item.repo === undefined ||
+      (item.path === undefined && item.refAndPath === undefined)
+    )
+      continue;
+    const itemKey = key(item.repo.toLowerCase(), item.name);
+    const roots = knownByRepoName.get(itemKey) ?? new Set<number>();
+    roots.add(find(index));
+    knownByRepoName.set(itemKey, roots);
+  }
+  for (const [repoNameKey, bucket] of noPathByRepoName) {
+    const roots = knownByRepoName.get(repoNameKey) ?? new Set<number>();
+    if (roots.size === 1) {
+      const candidate = roots.values().next().value as number;
+      for (const index of bucket) join(index, candidate);
+    }
+  }
+
+  // Rule 4: repo-less hashes join a single known-repo group, when one exists.
+  const repoLessHashes = groupBy(
+    listings.map((_, index) => index),
+    (index) => {
+      const item = listings[index]!;
+      return item.repo === undefined && item.contentHash !== undefined
+        ? item.contentHash
+        : undefined;
+    },
+  );
+  joinBuckets(repoLessHashes);
+  const knownByHash = new Map<string, Set<number>>();
+  for (let index = 0; index < listings.length; index += 1) {
+    const item = listings[index]!;
+    if (item.repo === undefined || item.contentHash === undefined) continue;
+    const roots = knownByHash.get(item.contentHash) ?? new Set<number>();
+    roots.add(find(index));
+    knownByHash.set(item.contentHash, roots);
+  }
+  for (const [hash, bucket] of repoLessHashes) {
+    const knownRoots = knownByHash.get(hash) ?? new Set<number>();
+    if (knownRoots.size === 1) {
+      const candidate = knownRoots.values().next().value as number;
+      for (const index of bucket) join(index, candidate);
+    }
+  }
+
+  const groups = new Map<number, number[]>();
+  for (let index = 0; index < listings.length; index += 1) {
+    const root = find(index);
+    const group = groups.get(root) ?? [];
+    group.push(index);
+    groups.set(root, group);
+  }
+
+  const merged = [...groups.values()].map((indices) => {
+    const sortedListings = indices
+      .map((index) => listings[index]!)
+      .sort((left, right) =>
+        compare(
+          key(
+            left.source,
+            left.name,
+            left.listingUrl,
+            left.repo ?? "",
+            left.path ?? "",
+            left.refAndPath ?? "",
+            left.contentHash ?? "",
+          ),
+          key(
+            right.source,
+            right.name,
+            right.listingUrl,
+            right.repo ?? "",
+            right.path ?? "",
+            right.refAndPath ?? "",
+            right.contentHash ?? "",
+          ),
+        ),
+      );
+    const known = sortedListings.find((item) => item.repo !== undefined);
+    const paths = new Set(
+      sortedListings.flatMap((item) =>
+        item.path === undefined ? [] : [item.path],
+      ),
+    );
+    const origin =
+      known === undefined
+        ? null
+        : {
+            repo: known.repo!,
+            ...(paths.size === 1
+              ? { path: paths.values().next().value as string }
+              : {}),
+          };
+    const sources = [
+      ...new Set(sortedListings.map((item) => item.source)),
+    ].sort(compare);
+    const name = sortedListings[0]!.name;
+    const signature = JSON.stringify(
+      sortedListings.map((item) => [
+        item.source,
+        item.name,
+        item.listingUrl,
+        item.repo ?? null,
+        item.path ?? null,
+        item.refAndPath ?? null,
+        item.contentHash ?? null,
+      ]),
+    );
+    return {
+      signature,
+      value: {
+        id: stableId(signature),
+        name,
+        origin,
+        foundOn: sources,
+        listings: sortedListings,
+      },
+    };
+  });
+  merged.sort((left, right) => compare(left.signature, right.signature));
+  const usedIds = new Map<string, number>();
+  return merged.map(({ value }) => {
+    const count = usedIds.get(value.id) ?? 0;
+    usedIds.set(value.id, count + 1);
+    return count === 0 ? value : { ...value, id: `${value.id}-${count + 1}` };
+  });
+}
