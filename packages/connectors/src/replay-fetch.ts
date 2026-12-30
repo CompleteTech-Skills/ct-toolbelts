@@ -55,12 +55,19 @@ function matchesRequestHeaders(
 
 export type ReplayFetchOptions = {
   mode?: "reuse" | "sequential";
+  trackCompletion?: boolean;
+};
+
+export type ReplayFetch = FetchLike & {
+  readonly remainingCount?: number;
+  readonly remainingPositions?: readonly number[];
+  assertComplete?: () => void;
 };
 
 export function createReplayFetch(
   saved: unknown,
   options?: ReplayFetchOptions,
-): FetchLike {
+): ReplayFetch {
   if (
     options?.mode !== undefined &&
     options.mode !== "reuse" &&
@@ -77,7 +84,7 @@ export function createReplayFetch(
       ? saved.exchanges
       : [];
   const consumed = new Set<number>();
-  return async (url, init) => {
+  const fetch: ReplayFetch = async (url, init) => {
     if (init.method !== "GET")
       throw new UnexpectedRequestError("Replay only accepts GET requests.");
     let requested: string;
@@ -152,4 +159,25 @@ export function createReplayFetch(
         "body" in response ? JSON.stringify(response.body) : "",
     };
   };
+  if (sequential && options?.trackCompletion === true) {
+    const remainingPositions = () =>
+      exchanges.flatMap((_exchange, index) =>
+        consumed.has(index) ? [] : [index + 1],
+      );
+    Object.defineProperties(fetch, {
+      remainingCount: { get: () => exchanges.length - consumed.size },
+      remainingPositions: { get: remainingPositions },
+      assertComplete: {
+        value: () => {
+          const remaining = remainingPositions();
+          if (remaining.length > 0) {
+            throw new Error(
+              `Replay has unused fixture positions: ${remaining.join(", ")}.`,
+            );
+          }
+        },
+      },
+    });
+  }
+  return fetch;
 }

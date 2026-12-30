@@ -58,15 +58,29 @@ export async function handleUnloadWithOtherView(
   deps: UnloadDeps,
   otherReport?: OtherItemsReport,
 ): Promise<PickerView> {
-  const view = await handleUnload(values, deps);
-  if (otherReport === undefined) return view;
+  if (otherReport === undefined) {
+    return handleUnload(values, deps);
+  }
 
-  let latest: LoadedSnapshot;
-  try {
-    latest = await deps.read();
-  } catch {
+  let latest: LoadedSnapshot | undefined;
+  const wrappedDeps: UnloadDeps = {
+    async read() {
+      latest = undefined;
+      const snapshot = await deps.read();
+      latest = snapshot;
+      return snapshot;
+    },
+    unload(id) {
+      return deps.unload(id);
+    },
+    ...(deps.newSession !== undefined ? { newSession: deps.newSession } : {}),
+  };
+
+  const view = await handleUnload(values, wrappedDeps);
+  if (latest === undefined) {
     return view;
   }
+
   const section = otherItemsSection(filterOtherItems(otherReport, latest));
   return {
     title: view.title,
