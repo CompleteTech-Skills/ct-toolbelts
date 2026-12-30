@@ -283,31 +283,49 @@ test("compares repeated tasks across levels and highlights contrasting outcomes"
     },
   ]);
 
-  assert.equal(analysis.repeatedTasks.length, 1);
+  assert.equal(analysis.repeatedTasks.length, 2);
   const shared = analysis.repeatedTasks[0];
   assert.equal(shared.taskId, "shared-task");
-  assert.equal(shared.total, 5);
+  assert.equal(shared.agentVersion, "agent-a@1.0");
+  assert.equal(shared.total, 2);
   assert.deepEqual(shared.knownLevels, ["good", "strong-warning"]);
   assert.equal(shared.contrastingOutcomes, true);
   assert.deepEqual(shared.byLevel, [
     {
       level: "good",
-      summary: { total: 2, successes: 2, failures: 0, successRate: 1 },
+      summary: { total: 1, successes: 1, failures: 0, successRate: 1 },
     },
     {
       level: "strong-warning",
-      summary: { total: 2, successes: 1, failures: 1, successRate: 0.5 },
+      summary: { total: 1, successes: 0, failures: 1, successRate: 0 },
     },
   ]);
   assert.deepEqual(shared.unknownContext, {
+    total: 0,
+    successes: 0,
+    failures: 0,
+    successRate: null,
+  });
+
+  const agentBShared = analysis.agents[1].repeatedTasks[0];
+  assert.equal(agentBShared.taskId, "shared-task");
+  assert.equal(agentBShared.total, 3);
+  assert.deepEqual(agentBShared.byLevel, [
+    {
+      level: "good",
+      summary: { total: 1, successes: 1, failures: 0, successRate: 1 },
+    },
+    {
+      level: "strong-warning",
+      summary: { total: 1, successes: 1, failures: 0, successRate: 1 },
+    },
+  ]);
+  assert.deepEqual(agentBShared.unknownContext, {
     total: 1,
     successes: 0,
     failures: 1,
     successRate: 0,
   });
-
-  const agentBShared = analysis.agents[1].repeatedTasks[0];
-  assert.equal(agentBShared.taskId, "shared-task");
   // Unknown context failure stays separate from known-level contrast.
   assert.equal(agentBShared.contrastingOutcomes, false);
 });
@@ -451,5 +469,83 @@ test("formats markdown report with separate unknown context and coverage gaps", 
   assert.match(markdown, /## Coverage gaps/);
   assert.match(markdown, /### Unknown context \(separate\)/);
   assert.match(markdown, /## Repeated tasks across levels/);
+  assert.match(markdown, /\| Agent \| Task \| Level \| Samples \|/);
+  assert.match(markdown, /\| agent-a@1\.0 \| task-1 \| good \|/);
   assert.match(markdown, /## Unknown context totals/);
+});
+
+test("does not pool same task outcomes across agent versions", () => {
+  const analysis = analyzeScoreOutcomes([
+    {
+      taskId: "same-task",
+      agentVersion: "agent-a@1.0",
+      load: { items: loadedTools(20, 300), totalContext: 200_000 },
+      outcome: "success",
+    },
+    {
+      taskId: "same-task",
+      agentVersion: "agent-a@1.0",
+      load: { items: loadedTools(20, 300), totalContext: 200_000 },
+      outcome: "failure",
+    },
+    {
+      taskId: "same-task",
+      agentVersion: "agent-b@1.0",
+      load: { items: loadedTools(20, 300), totalContext: 200_000 },
+      outcome: "success",
+    },
+    {
+      taskId: "same-task",
+      agentVersion: "agent-b@1.0",
+      load: { items: loadedTools(20, 300), totalContext: 200_000 },
+      outcome: "success",
+    },
+  ]);
+
+  assert.deepEqual(
+    analysis.repeatedTasks.map((task) => ({
+      agentVersion: task.agentVersion,
+      total: task.total,
+      contrastingOutcomes: task.contrastingOutcomes,
+      byLevel: task.byLevel,
+    })),
+    [
+      {
+        agentVersion: "agent-a@1.0",
+        total: 2,
+        contrastingOutcomes: true,
+        byLevel: [
+          {
+            level: "good",
+            summary: {
+              total: 2,
+              successes: 1,
+              failures: 1,
+              successRate: 0.5,
+            },
+          },
+        ],
+      },
+      {
+        agentVersion: "agent-b@1.0",
+        total: 2,
+        contrastingOutcomes: false,
+        byLevel: [
+          {
+            level: "good",
+            summary: { total: 2, successes: 2, failures: 0, successRate: 1 },
+          },
+        ],
+      },
+    ],
+  );
+  const markdown = formatOutcomeAnalysisMarkdown(analysis);
+  assert.match(
+    markdown,
+    /\| agent-a@1\.0 \| same-task \| good \| 2 \| 1 \| 1 \| 50\.0% \| yes \|/,
+  );
+  assert.match(
+    markdown,
+    /\| agent-b@1\.0 \| same-task \| good \| 2 \| 2 \| 0 \| 100\.0% \| no \|/,
+  );
 });

@@ -74,6 +74,7 @@ export type RepeatedTaskLevelSummary = {
 
 export type RepeatedTaskComparison = {
   readonly taskId: string;
+  readonly agentVersion: string;
   readonly total: number;
   readonly knownLevels: readonly LoadScoreLevel[];
   readonly byLevel: readonly RepeatedTaskLevelSummary[];
@@ -244,17 +245,20 @@ function buildRepeatedTasks(
 ): RepeatedTaskComparison[] {
   const byTask = new Map<string, ScoredOutcomeRecord[]>();
   for (const record of records) {
-    let bucket = byTask.get(record.taskId);
+    const key = JSON.stringify([record.agentVersion, record.taskId]);
+    let bucket = byTask.get(key);
     if (!bucket) {
       bucket = [];
-      byTask.set(record.taskId, bucket);
+      byTask.set(key, bucket);
     }
     bucket.push(record);
   }
 
   const comparisons: RepeatedTaskComparison[] = [];
-  for (const [taskId, taskRecords] of byTask.entries()) {
+  for (const taskRecords of byTask.values()) {
     if (taskRecords.length < 2) continue;
+
+    const { taskId, agentVersion } = taskRecords[0];
 
     const knownRecords = taskRecords.filter((record) => record.level !== null);
     const unknownRecords = taskRecords.filter(
@@ -281,6 +285,7 @@ function buildRepeatedTasks(
     const knownSummary = summarize(knownRecords);
     comparisons.push({
       taskId,
+      agentVersion,
       total: taskRecords.length,
       knownLevels: byLevel.map((entry) => entry.level),
       byLevel,
@@ -290,7 +295,11 @@ function buildRepeatedTasks(
     });
   }
 
-  comparisons.sort((a, b) => compareText(a.taskId, b.taskId));
+  comparisons.sort(
+    (a, b) =>
+      compareText(a.agentVersion, b.agentVersion) ||
+      compareText(a.taskId, b.taskId),
+  );
   return comparisons;
 }
 
@@ -496,18 +505,18 @@ export function formatOutcomeAnalysisMarkdown(
     lines.push("None");
   } else {
     lines.push(
-      "| Task | Level | Samples | Successes | Failures | Success rate | Contrasting |",
-      "| --- | --- | --- | --- | --- | --- | --- |",
+      "| Agent | Task | Level | Samples | Successes | Failures | Success rate | Contrasting |",
+      "| --- | --- | --- | --- | --- | --- | --- | --- |",
     );
     for (const task of analysis.repeatedTasks) {
       for (const levelEntry of task.byLevel) {
         lines.push(
-          `| ${escapeCell(task.taskId)} | ${levelEntry.level} | ${levelEntry.summary.total} | ${levelEntry.summary.successes} | ${levelEntry.summary.failures} | ${formatRate(levelEntry.summary.successRate)} | ${task.contrastingOutcomes ? "yes" : "no"} |`,
+          `| ${escapeCell(task.agentVersion)} | ${escapeCell(task.taskId)} | ${levelEntry.level} | ${levelEntry.summary.total} | ${levelEntry.summary.successes} | ${levelEntry.summary.failures} | ${formatRate(levelEntry.summary.successRate)} | ${task.contrastingOutcomes ? "yes" : "no"} |`,
         );
       }
       if (task.unknownContext.total > 0) {
         lines.push(
-          `| ${escapeCell(task.taskId)} | unknown (separate) | ${task.unknownContext.total} | ${task.unknownContext.successes} | ${task.unknownContext.failures} | ${formatRate(task.unknownContext.successRate)} | n/a |`,
+          `| ${escapeCell(task.agentVersion)} | ${escapeCell(task.taskId)} | unknown (separate) | ${task.unknownContext.total} | ${task.unknownContext.successes} | ${task.unknownContext.failures} | ${formatRate(task.unknownContext.successRate)} | n/a |`,
         );
       }
     }
