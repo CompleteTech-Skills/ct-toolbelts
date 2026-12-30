@@ -18,9 +18,9 @@ export type SessionScoreContext = {
    * Ignored when scoring against totalContext.
    */
   residentTokens?: Readonly<Record<string, number>>;
-  /** Keys of loaded tools whose definitions have not entered context. */
+  /** Keys of tools whose definitions are absent from current context. */
   definitionAbsentKeys?: readonly string[];
-  /** Measured residents whose cleared entries may be absent from SessionState. */
+  /** Measured residents with no current text that may be missing from SessionState. */
   capacityOnlyResidents?: readonly {
     key: string;
     kind: LoadItem["kind"];
@@ -52,6 +52,10 @@ function readResidentTokens(
 /**
  * Convert persisted SessionState into a read-only LoadScoreInput for the
  * supplied context measurement without mutating state or context.
+ *
+ * With freeContext, each measured resident adds its original token count to
+ * capacity once. A hidden tool definition contributes no current items or
+ * tokens, even when its measured tokens contribute to capacity.
  */
 export function toSessionScoreInput(
   state: SessionState,
@@ -137,6 +141,7 @@ export function toSessionScoreInput(
 
   for (const [key, entry] of Object.entries(state.inContext)) {
     if (seenKeys.has(key)) continue;
+    seenKeys.add(key);
     const tokens = nonNegativeFinite(`inContext[${key}].tokens`, entry.tokens);
     const scoreItem: LoadItem = {
       kind: entry.kind,
@@ -159,15 +164,11 @@ export function toSessionScoreInput(
     scoreItems.push(scoreItem);
   }
 
-  // Measured residents can outlive their session entries after an unload.
-  // Keep those items in capacity without counting their cleared text as use.
-  const knownKeys = new Set([
-    ...loadedByKey.keys(),
-    ...Object.keys(state.inContext),
-  ]);
+  // Restore capacity for measured residents missing from the session.
   if (hasFreeContext && context.residentTokens) {
     for (const resident of context.capacityOnlyResidents ?? []) {
-      if (knownKeys.has(resident.key)) continue;
+      if (seenKeys.has(resident.key)) continue;
+      seenKeys.add(resident.key);
       const tokens = readResidentTokens(context.residentTokens, resident.key);
       if (tokens === undefined) continue;
       scoreItems.push({

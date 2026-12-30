@@ -55,6 +55,8 @@ export function handoffUsageContext(
     const itemKeys = new Map(
       state.items.map((item) => [item.id, sessionItemKey(item)]),
     );
+    // A tool can still be loaded after its definition leaves context.
+    const currentIds = new Set(state.context.items.map((item) => item.id));
     const residentTokens: Record<string, number> = {};
     const capacityOnlyResidents: { key: string; kind: "skill" | "tool" }[] = [];
     for (const resident of state.context.measurement.residentItems) {
@@ -66,11 +68,8 @@ export function handoffUsageContext(
         throw new Error(`Duplicate measured session item: ${key}`);
       }
       residentTokens[key] = resident.tokens;
-      const item = state.items.find(
-        (candidate) => candidate.id === resident.id,
-      );
-      if (item && !item.loaded && !item.inContext) {
-        capacityOnlyResidents.push({ key, kind: item.kind });
+      if (!currentIds.has(resident.id)) {
+        capacityOnlyResidents.push({ key, kind: resident.kind });
       }
     }
     context = {

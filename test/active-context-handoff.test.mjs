@@ -5,6 +5,7 @@ import {
   startUsageContext,
   usageItemId,
 } from "../packages/core/src/usage-context-bridge.ts";
+import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import { handoffUsageContext } from "../packages/server/src/active-context-handoff.ts";
 import { itemKey } from "../packages/server/src/unload-plan.ts";
 import { scoreSession } from "../packages/server/src/session-score-input.ts";
@@ -373,6 +374,59 @@ test("keeps absent-definition residents in capacity in every session placement",
     assert.equal(score.itemCount, 0);
     assert.equal(score.tokensUsed, 0);
   }
+});
+
+test("a hidden loaded tool missing from the snapshot still contributes measured capacity during ordinary loads", () => {
+  const initial = startUsageContext({
+    report: { totalWindow: 1_000, freeSpace: null },
+    userSetting: null,
+  });
+  const usage = applyUsageContext(
+    initial,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "tool",
+          serverId: "docs",
+          name: "hidden",
+          tokens: 120,
+          loaded: true,
+          resident: true,
+          residentTokens: 100,
+          definitionInContext: false,
+        },
+        skillItem(60, { resident: true, residentTokens: 40 }),
+      ],
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 860 },
+      userSetting: null,
+    },
+  );
+  const guide = loadedSkill("g".repeat(240));
+  const lookup = {
+    kind: "tool",
+    server: "docs",
+    name: "lookup",
+    shown: "x".repeat(80),
+  };
+  const { before, after, delta } = projectSessionLoad(
+    { loads: { existing: [guide] }, inContext: {} },
+    [guide, lookup],
+    handoffUsageContext(usage).context,
+  );
+
+  assert.deepEqual(before, calculateLoadScore(usage.scoreInput));
+  assert.equal(before.contextCapacity, 1_000);
+  assert.equal(before.itemCount, 1);
+  assert.equal(before.tokensUsed, 60);
+  assert.equal(after.contextCapacity, 1_000);
+  assert.equal(after.itemCount, 2);
+  assert.equal(after.tokensUsed, 80);
+  assert.equal(delta.itemCount, 1);
+  assert.equal(delta.tokensUsed, 20);
 });
 
 test("keeps cleared residents in projected capacity when absent from session", () => {
