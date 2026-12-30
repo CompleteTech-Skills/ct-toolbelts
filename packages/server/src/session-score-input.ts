@@ -143,7 +143,9 @@ export function toSessionScoreInput(
       tokens,
       loaded: false,
       inContext: true,
-      ...(entry.kind === "tool" ? { definitionInContext: true } : {}),
+      ...(entry.kind === "tool"
+        ? { definitionInContext: !definitionAbsentKeys.has(key) }
+        : {}),
     };
 
     if (hasFreeContext) {

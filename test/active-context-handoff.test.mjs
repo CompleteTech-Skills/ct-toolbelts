@@ -186,6 +186,69 @@ test("preserves each tool definition state for projected scoring", () => {
   assert.equal(scoreSession(state, context).tokensUsed, 100);
 });
 
+test("does not score an unloaded in-context tool with an absent definition", () => {
+  const initial = startUsageContext({
+    report: { totalWindow: 10_000, freeSpace: null },
+    userSetting: null,
+  });
+  const loaded = applyUsageContext(
+    initial,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "tool",
+          serverId: "belt",
+          name: "x",
+          tokens: 100,
+          loaded: true,
+          resident: false,
+          definitionInContext: false,
+        },
+      ],
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 9_900 },
+      userSetting: null,
+    },
+  );
+  const item = loaded.items[0];
+  const usage = {
+    ...loaded,
+    context: {
+      ...loaded.context,
+      measurement: {
+        freeSpace: 9_900,
+        residentItems: [{ id: item.id, kind: "tool", tokens: 100 }],
+      },
+    },
+    items: [
+      {
+        ...item,
+        loaded: false,
+        inContext: false,
+        resident: true,
+        residentTokens: 100,
+        definitionInContext: false,
+      },
+    ],
+  };
+  const context = handoffUsageContext(usage).context;
+  const state = {
+    loads: {},
+    inContext: {
+      "tool:belt/x": { kind: "tool", name: "belt/x", tokens: 100 },
+    },
+  };
+
+  assert.deepEqual(context.definitionAbsentKeys, ["tool:belt/x"]);
+  const score = scoreSession(state, context);
+  assert.equal(score.contextCapacity, 10_000);
+  assert.equal(score.itemCount, 0);
+  assert.equal(score.tokensUsed, 0);
+});
+
 test("keeps cleared residents in projected capacity when absent from session", () => {
   const initial = startUsageContext({
     report: { totalWindow: 20_000, freeSpace: null },
