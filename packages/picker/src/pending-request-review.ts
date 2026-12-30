@@ -49,6 +49,111 @@ function operationLabel(operation: WaitingRequest["operation"]): string {
   return operation === "download" ? "Download" : "Load";
 }
 
+function kindLabel(kind: WaitingRequest["kind"]): string {
+  switch (kind) {
+    case "approval":
+      return "Approval";
+    case "score":
+      return "Score question";
+    case "flagged":
+      return "Flagged item";
+  }
+}
+
+type RequestDisplayLabels = {
+  heading: string;
+  button: string;
+  operation: string;
+  kind: string;
+  itemName: string;
+  itemId: string;
+  version: string;
+  reason: string;
+  askedAt: string;
+};
+
+function countOccurrences(values: readonly string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const value of values) {
+    counts.set(value, (counts.get(value) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function buildRequestLabels(
+  requests: readonly WaitingRequest[],
+): RequestDisplayLabels[] {
+  const base = requests.map((request) => {
+    const operation = operationLabel(request.operation);
+    const kind = kindLabel(request.kind);
+    const kindLower = kind.toLowerCase();
+    const opLower = operation.toLowerCase();
+    const itemName = cleanText(request.itemName);
+    const itemId = cleanText(request.itemId);
+    const version = cleanText(request.version);
+    const reason = cleanText(request.reason);
+    const askedAt = cleanText(request.askedAt);
+    const id = cleanText(request.id);
+
+    return {
+      operation,
+      kind,
+      itemName,
+      itemId,
+      version,
+      reason,
+      askedAt,
+      id,
+      heading: `${operation} ${kindLower}: ${itemName} (${version})`,
+      button: `Open review for ${opLower} ${kindLower} of ${itemName} ${version}`,
+      headingWithItemId: `${operation} ${kindLower}: ${itemName} (${itemId}, ${version})`,
+      buttonWithItemId: `Open review for ${opLower} ${kindLower} of ${itemName} (${itemId}) ${version}`,
+      headingWithId: `${operation} ${kindLower}: ${itemName} (${itemId}, ${version}, ${id})`,
+      buttonWithId: `Open review for ${opLower} ${kindLower} of ${itemName} (${itemId}, ${id}) ${version}`,
+    };
+  });
+
+  const baseHeadingCounts = countOccurrences(
+    base.map((entry) => entry.heading),
+  );
+  const baseButtonCounts = countOccurrences(base.map((entry) => entry.button));
+
+  const withItemId = base.map((entry) => {
+    const needsItemId =
+      (baseHeadingCounts.get(entry.heading) ?? 0) > 1 ||
+      (baseButtonCounts.get(entry.button) ?? 0) > 1;
+    return {
+      ...entry,
+      heading: needsItemId ? entry.headingWithItemId : entry.heading,
+      button: needsItemId ? entry.buttonWithItemId : entry.button,
+    };
+  });
+
+  const itemIdHeadingCounts = countOccurrences(
+    withItemId.map((entry) => entry.heading),
+  );
+  const itemIdButtonCounts = countOccurrences(
+    withItemId.map((entry) => entry.button),
+  );
+
+  return withItemId.map((entry) => {
+    const needsId =
+      (itemIdHeadingCounts.get(entry.heading) ?? 0) > 1 ||
+      (itemIdButtonCounts.get(entry.button) ?? 0) > 1;
+    return {
+      heading: needsId ? entry.headingWithId : entry.heading,
+      button: needsId ? entry.buttonWithId : entry.button,
+      operation: entry.operation,
+      kind: entry.kind,
+      itemName: entry.itemName,
+      itemId: entry.itemId,
+      version: entry.version,
+      reason: entry.reason,
+      askedAt: entry.askedAt,
+    };
+  });
+}
+
 function cloneRequest(request: WaitingRequest): WaitingRequest {
   return Object.freeze({
     kind: request.kind,
@@ -90,40 +195,34 @@ export function listPendingRequests(
   return Object.freeze(waiting);
 }
 
-function renderRequestEntry(request: WaitingRequest): ViewNode {
-  const op = operationLabel(request.operation);
-  const itemName = cleanText(request.itemName);
-  const itemId = cleanText(request.itemId);
-  const version = cleanText(request.version);
-  const reason = cleanText(request.reason);
-  const askedAt = cleanText(request.askedAt);
-
+function renderRequestEntry(
+  request: WaitingRequest,
+  labels: RequestDisplayLabels,
+): ViewNode {
   return el(
     "section",
     {},
-    el("h3", {}, `${op}: ${itemName} (${version})`),
+    el("h3", {}, labels.heading),
     el(
       "dl",
       {},
+      el("dt", {}, "Request type"),
+      el("dd", {}, labels.kind),
       el("dt", {}, "Operation"),
-      el("dd", {}, op),
+      el("dd", {}, labels.operation),
       el("dt", {}, "Item"),
-      el("dd", {}, `${itemName} (${itemId})`),
+      el("dd", {}, `${labels.itemName} (${labels.itemId})`),
       el("dt", {}, "Version"),
-      el("dd", {}, version),
+      el("dd", {}, labels.version),
       el("dt", {}, "Reason"),
-      el("dd", {}, reason),
+      el("dd", {}, labels.reason),
       el("dt", {}, "Asked at"),
-      el("dd", {}, askedAt),
+      el("dd", {}, labels.askedAt),
     ),
     actionForm(
       OPEN_PENDING_REQUEST_ACTION,
       { requestId: request.id },
-      el(
-        "button",
-        { type: "submit" },
-        `Open review for ${op.toLowerCase()} of ${itemName} ${version}`,
-      ),
+      el("button", { type: "submit" }, labels.button),
     ),
   );
 }
@@ -155,6 +254,7 @@ export function pendingRequestReviewView(
     };
   }
 
+  const labels = buildRequestLabels(pending);
   const countText = `${pending.length} unanswered ${pending.length === 1 ? "request" : "requests"} waiting for review.`;
   body.push(
     el(
@@ -163,7 +263,9 @@ export function pendingRequestReviewView(
       "Select a request to reopen its review. Opening this list or a request never approves or answers it.",
     ),
     el("h2", {}, `Unanswered requests: ${pending.length}`),
-    ...pending.map(renderRequestEntry),
+    ...pending.map((request, index) =>
+      renderRequestEntry(request, labels[index]!),
+    ),
     actionForm(
       CANCEL_PENDING_REQUESTS_ACTION,
       {},
