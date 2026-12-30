@@ -34,6 +34,7 @@ export type BridgedItem = {
   readonly definitionInContext?: boolean;
   readonly resident: boolean;
   readonly residentTokens?: number;
+  readonly estimated: boolean;
 };
 
 export type UsageContextState = {
@@ -149,7 +150,11 @@ function toContextItem(
   };
 }
 
-function toBridgedItem(id: string, item: UsageItem): BridgedItem {
+function toBridgedItem(
+  id: string,
+  item: UsageItem,
+  estimated: boolean,
+): BridgedItem {
   const inContext = isItemInContext(item);
   return Object.freeze({
     id,
@@ -163,6 +168,7 @@ function toBridgedItem(id: string, item: UsageItem): BridgedItem {
       ? { definitionInContext: item.definitionInContext }
       : {}),
     resident: item.resident,
+    estimated,
     ...(item.residentTokens !== undefined
       ? { residentTokens: item.residentTokens }
       : {}),
@@ -176,7 +182,10 @@ function buildState(
 ): UsageContextState {
   const contextBasis = context.available.basis;
   const contextEstimate = context.available.estimate;
-  const estimate = contextEstimate || usageBasis === "estimated";
+  const estimate =
+    contextEstimate ||
+    usageBasis === "estimated" ||
+    items.some((item) => item.estimated && (item.inContext || item.resident));
   return Object.freeze({
     context,
     items: Object.freeze(items.slice()),
@@ -216,7 +225,8 @@ function sameBridgedItem(a: BridgedItem, b: BridgedItem): boolean {
     a.inContext === b.inContext &&
     a.definitionInContext === b.definitionInContext &&
     a.resident === b.resident &&
-    a.residentTokens === b.residentTokens
+    a.residentTokens === b.residentTokens &&
+    a.estimated === b.estimated
   );
 }
 
@@ -254,6 +264,7 @@ export function applyUsageContext(
   const residentSeeds: ContextItem[] = [];
   const toLoad: ContextItem[] = [];
   const toExpand: ContextItem[] = [];
+  const toReplace: ContextItem[] = [];
   const toUnloadIds: string[] = [];
   const toRemoveIds: string[] = [];
 
@@ -267,7 +278,7 @@ export function applyUsageContext(
     const prevContext = prevContextById.get(id);
     const prevItem = prevItemById.get(id);
     const inCtx = isItemInContext(item);
-    const bridged = toBridgedItem(id, item);
+    const bridged = toBridgedItem(id, item, usage.basis === "estimated");
 
     if (!prevItem || !sameBridgedItem(prevItem, bridged)) {
       hasItemDelta = true;
@@ -279,9 +290,16 @@ export function applyUsageContext(
       if (inCtx) {
         if (item.resident && !prevItem) {
           const seedTokens = item.residentTokens ?? item.tokens;
-          residentSeeds.push(toContextItem(id, item, seedTokens));
+          const seed = toContextItem(id, item, seedTokens);
+          residentSeeds.push(
+            seed.kind === "tool"
+              ? { ...seed, definitionInContext: true }
+              : seed,
+          );
           if (item.tokens > seedTokens) {
             toExpand.push(toContextItem(id, item, item.tokens));
+          } else if (item.tokens < seedTokens) {
+            toReplace.push(toContextItem(id, item));
           }
         } else {
           toLoad.push(toContextItem(id, item));
@@ -294,7 +312,10 @@ export function applyUsageContext(
       ) {
         // Seed a cleared snapshot that was already measured as resident so
         // capacity retains its resident tokens while context excludes it.
-        residentSeeds.push(toContextItem(id, item, item.residentTokens));
+        const seed = toContextItem(id, item, item.residentTokens);
+        residentSeeds.push(
+          seed.kind === "tool" ? { ...seed, definitionInContext: true } : seed,
+        );
         toUnloadIds.push(id);
         toRemoveIds.push(id);
         hasContextDelta = true;
@@ -314,6 +335,10 @@ export function applyUsageContext(
       prevContext.definitionInContext === false &&
       item.definitionInContext !== false;
     const sizeExpanded = item.tokens > prevContext.tokens;
+    if (item.tokens < prevContext.tokens) {
+      toReplace.push(toContextItem(id, item));
+      hasContextDelta = true;
+    }
     if (definitionDisplayed || sizeExpanded) {
       toExpand.push(toContextItem(id, item));
       hasContextDelta = true;
@@ -339,6 +364,11 @@ export function applyUsageContext(
     return buildState(state.context, nextItems, usage.basis);
   }
 
+  if (measured === undefined && state.context.measurement !== undefined) {
+    throw new Error(
+      "A fresh measurement is required for a mid-session context change",
+    );
+  }
   const transitionMeasured = measured ?? fallbackMeasured(state.context);
   const seedMeasured: Measured = {
     phase: "start",
@@ -404,6 +434,14 @@ export function applyUsageContext(
       { type: "load", items: [] },
       transitionMeasured,
     );
+  }
+
+  if (toReplace.length > 0) {
+    const replacements = new Map(toReplace.map((item) => [item.id, item]));
+    nextContext = {
+      ...nextContext,
+      items: nextContext.items.map((item) => replacements.get(item.id) ?? item),
+    };
   }
 
   return buildState(nextContext, nextItems, usage.basis);

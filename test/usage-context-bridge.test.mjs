@@ -159,6 +159,168 @@ test("resident tokens are counted once after skill expansion", () => {
   assert.equal(expanded.scoreInput.items[0].residentTokens, 10);
 });
 
+test("requires a fresh measurement for later mid-session loads", () => {
+  const start = startUsageContext(totalWindow(100_000));
+  const first = applyUsageContext(
+    start,
+    {
+      reported: [
+        {
+          kind: "skill",
+          name: "s1",
+          tokens: 10_000,
+          loaded: true,
+          resident: false,
+        },
+      ],
+      events: [],
+    },
+    midSession(100_000),
+  );
+  assert.equal(calculateLoadScore(first.scoreInput).contextCapacity, 100_000);
+
+  assert.throws(
+    () =>
+      applyUsageContext(first, {
+        reported: [
+          {
+            kind: "skill",
+            name: "s1",
+            tokens: 10_000,
+            loaded: true,
+            resident: false,
+          },
+          {
+            kind: "skill",
+            name: "s2",
+            tokens: 10_000,
+            loaded: true,
+            resident: false,
+          },
+        ],
+        events: [],
+      }),
+    /fresh measurement/,
+  );
+});
+
+test("counts a cleared resident tool in the measurement snapshot", () => {
+  const start = startUsageContext(totalWindow(1_000));
+  const cleared = applyUsageContext(
+    start,
+    {
+      events: [
+        {
+          kind: "tool",
+          serverId: "srv",
+          name: "lookup",
+          event: "loaded",
+          text: "x".repeat(40),
+          resident: true,
+        },
+        {
+          kind: "tool",
+          serverId: "srv",
+          name: "lookup",
+          event: "unloaded",
+          text: "",
+          textMode: "current",
+        },
+      ],
+    },
+    midSession(990, 1_000),
+  );
+
+  assert.equal(cleared.context.items.length, 0);
+  assert.equal(calculateLoadScore(cleared.scoreInput).contextCapacity, 1_000);
+});
+
+test("smaller current snapshots replace current tokens and retain resident capacity", () => {
+  const start = startUsageContext(totalWindow(100));
+  const larger = applyUsageContext(
+    start,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "writer",
+          tokens: 10,
+          loaded: true,
+          resident: true,
+          residentTokens: 10,
+        },
+      ],
+    },
+    midSession(90, 100),
+  );
+  const smaller = applyUsageContext(
+    larger,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "writer",
+          tokens: 2,
+          loaded: true,
+          resident: true,
+          residentTokens: 10,
+        },
+      ],
+    },
+    midSession(90, 100),
+  );
+
+  assert.equal(smaller.context.items[0].tokens, 2);
+  assert.equal(smaller.scoreInput.items[0].tokens, 2);
+  assert.equal(smaller.scoreInput.items[0].residentTokens, 10);
+  assert.equal(calculateLoadScore(smaller.scoreInput).contextCapacity, 100);
+});
+
+test("retained estimated items keep the estimate label through reported updates", () => {
+  const start = startUsageContext(totalWindow(10_000));
+  const estimated = applyUsageContext(
+    start,
+    {
+      events: [
+        {
+          kind: "skill",
+          name: "estimated",
+          event: "loaded",
+          text: "x".repeat(400),
+        },
+      ],
+    },
+    midSession(9_900, 10_000),
+  );
+  const mixed = applyUsageContext(
+    estimated,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "tool",
+          serverId: "srv",
+          name: "reported",
+          tokens: 20,
+          loaded: true,
+          resident: false,
+        },
+      ],
+    },
+    midSession(9_900, 10_000),
+  );
+
+  assert.equal(mixed.usageBasis, "reported");
+  assert.equal(mixed.estimate, true);
+  assert.equal(getScoreInput(mixed).estimate, true);
+  assert.equal(
+    mixed.items.find((item) => item.name === "estimated").estimated,
+    true,
+  );
+});
+
 test("direct resident snapshot counts resident tokens once after expansion", () => {
   const start = startUsageContext(totalWindow(100_000));
   const snapshot = applyUsageContext(
