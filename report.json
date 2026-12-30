@@ -1,8 +1,0 @@
-{
-  "title": "Summarize saved search result ages by source and page",
-  "summary": "I added a pure summary over supplied cached answers, source and page identities, and an injected current time. It reports empty successful pages separately from skipped requests, keeps retry deadlines separate from fetch dates, and reports per-source oldest and newest fetch times. The acceptance criteria for cache hits, page expiry, exhausted request budget, UTC reset, and side-effect-free summaries are covered by the focused test.",
-  "tests": "Passed `node --experimental-strip-types --test --test-concurrency=1 test/cache-result-age-summary.test.mjs` on Node 24.24.0 and `node_modules/.bin/tsc --project tsconfig.json --noEmit`.",
-  "limits": [
-    "Issue #71 remains a prerequisite tracked by the project roadmap; this change validates the standalone summary and cache behavior locally, not integration against that issue's connector contract."
-  ]
-}
