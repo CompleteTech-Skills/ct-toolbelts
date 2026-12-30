@@ -387,6 +387,22 @@ function auditRejectedListing(
   const fields: FieldAudit[] = [];
   const rejectedLists: RejectedListRecord[] = [];
 
+  for (const field of TEXT_FIELDS) {
+    const supplied = listing[field];
+    const limit = TEXT_LIMITS[field];
+    fields.push({
+      entryId,
+      field,
+      kind: "text",
+      status: supplied === undefined ? "absent" : "rejected",
+      unit: "code-units",
+      originalCount: supplied === undefined ? null : supplied.length,
+      retainedCount: supplied === undefined ? null : 0,
+      droppedCount: supplied === undefined ? 0 : supplied.length,
+      limit,
+    });
+  }
+
   for (const field of LIST_FIELDS) {
     const supplied = listing[field];
     if (supplied === undefined) {
@@ -431,11 +447,11 @@ function auditRejectedListing(
         entryId,
         field,
         kind: "list",
-        status: "preserved",
+        status: "rejected",
         unit: "items",
         originalCount: supplied.length,
-        retainedCount: supplied.length,
-        droppedCount: 0,
+        retainedCount: 0,
+        droppedCount: supplied.length,
         limit: MAX_LIST_COUNT,
         maxItemLength: MAX_LIST_ITEM_LENGTH,
       });

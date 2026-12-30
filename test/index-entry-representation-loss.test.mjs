@@ -320,6 +320,57 @@ test("records rejected lists separately without truncating or modifying inputs",
   assert.equal(JSON.stringify(listing), snapshot);
 });
 
+test("counts every supplied field as rejected when conversion fails", () => {
+  const invalidName = freezeDeep(
+    makeListing({
+      name: "",
+      description: "d".repeat(2500),
+      sources: ["valid-source"],
+      tags: ["valid-tag"],
+    }),
+  );
+  const invalidUrl = freezeDeep(
+    makeListing({
+      listingUrl: `https://catalog.test/${"u".repeat(601)}`,
+      repo: undefined,
+      path: undefined,
+      tags: ["valid-tag"],
+    }),
+  );
+
+  const report = auditIndexEntryRepresentationLoss([invalidName, invalidUrl]);
+  assert.equal(report.convertedListings, 0);
+  assert.equal(report.rejectedListings, 2);
+  assert.equal(report.counts.preserved, 0);
+  assert.equal(report.counts.shortened, 0);
+  assert.equal(report.counts.omitted, 0);
+  assert.equal(report.counts.rejected, 7);
+
+  const invalidNameFields = Object.fromEntries(
+    report.entries[0].fields.map((field) => [field.field, field]),
+  );
+  assert.equal(invalidNameFields.name.status, "rejected");
+  assert.equal(invalidNameFields.name.retainedCount, 0);
+  assert.equal(invalidNameFields.description.status, "rejected");
+  assert.equal(invalidNameFields.description.retainedCount, 0);
+  assert.equal(invalidNameFields.description.originalCount, 2500);
+  assert.equal(invalidNameFields.sources.status, "rejected");
+  assert.equal(invalidNameFields.sources.retainedCount, 0);
+  assert.equal(invalidNameFields.tags.status, "rejected");
+  assert.equal(invalidNameFields.tags.retainedCount, 0);
+  assert.equal(invalidNameFields.version.status, "absent");
+  assert.equal(invalidNameFields.provider.status, "absent");
+  assert.deepEqual(report.entries[0].rejectedLists, []);
+
+  const invalidUrlFields = Object.fromEntries(
+    report.entries[1].fields.map((field) => [field.field, field]),
+  );
+  assert.equal(invalidUrlFields.name.status, "rejected");
+  assert.equal(invalidUrlFields.name.retainedCount, 0);
+  assert.equal(invalidUrlFields.tags.status, "rejected");
+  assert.equal(invalidUrlFields.tags.retainedCount, 0);
+});
+
 test("records empty sources as rejected while allowing empty tags and categories", () => {
   const emptyOptional = freezeDeep(
     makeListing({
