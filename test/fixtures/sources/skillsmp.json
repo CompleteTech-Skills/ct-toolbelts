@@ -1,0 +1,156 @@
+{
+  "source": "skillsmp",
+  "retrieved": "2026-12-29",
+  "kind": "search",
+  "query": "pdf",
+  "note": "The status, headers, field names and value types come from a real response on this date. The skills, owners, text, ids and counts in the body are made up, because the site's listings are not ours to republish. Response headers are cut to content-type, cache-control, retry-after and rate limit headers.",
+  "exchanges": [
+    {
+      "purpose": "search",
+      "request": {
+        "method": "GET",
+        "url": "https://skillsmp.com/api/v1/skills/search?q=pdf&limit=5",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "public, s-maxage=600, stale-while-revalidate=3600",
+          "x-ratelimit-daily-limit": "50",
+          "x-ratelimit-daily-remaining": "49",
+          "x-ratelimit-daily-reset": "1798588800",
+          "x-ratelimit-minute-limit": "10",
+          "x-ratelimit-minute-remaining": "9"
+        },
+        "body": {
+          "success": true,
+          "data": {
+            "skills": [
+              {
+                "id": "example-org-1-example-skills-skills-example-skill-1-skill-md",
+                "name": "example-skill-1",
+                "author": "example-org-1",
+                "description": "Made-up description of a skill that works with PDF files.",
+                "contentLanguage": "en",
+                "license": "MIT",
+                "licenseSource": "repository",
+                "githubUrl": "https://github.com/example-org-1/example-skills/tree/main/skills/example-skill-1",
+                "skillUrl": "https://skillsmp.com/creators/example-org-1/example-skills/skills-example-skill-1",
+                "stars": 10,
+                "updatedAt": 1779015027
+              },
+              {
+                "id": "example-org-1-example-skills-skills-example-skill-2-skill-md",
+                "name": "example-skill-2",
+                "author": "example-org-1",
+                "description": "Made-up description of a skill that works with PDF files.",
+                "contentLanguage": "en",
+                "license": "MIT",
+                "licenseSource": "repository",
+                "githubUrl": "https://github.com/example-org-1/example-skills/tree/main/skills/example-skill-2",
+                "skillUrl": "https://skillsmp.com/creators/example-org-1/example-skills/skills-example-skill-2",
+                "stars": 20,
+                "updatedAt": 1779015027
+              },
+              {
+                "id": "example-org-2-example-skills-skills-example-skill-3-skill-md",
+                "name": "example-skill-3",
+                "author": "example-org-2",
+                "description": "Made-up description of a skill that works with PDF files.",
+                "contentLanguage": "ja",
+                "license": "MIT",
+                "licenseSource": "repository",
+                "githubUrl": "https://github.com/example-org-2/example-skills/tree/main/skills/example-skill-3",
+                "skillUrl": "https://skillsmp.com/creators/example-org-2/example-skills/skills-example-skill-3",
+                "stars": 30,
+                "updatedAt": 1778999500
+              }
+            ],
+            "pagination": {
+              "page": 1,
+              "limit": 5,
+              "total": 6,
+              "totalPages": 2,
+              "hasNext": true,
+              "hasPrev": false,
+              "totalIsExact": false
+            },
+            "filters": {
+              "search": "pdf",
+              "sortBy": "stars"
+            }
+          },
+          "meta": {
+            "responseTimeMs": 1233
+          }
+        }
+      },
+      "trimmed": [
+        "data.skills: first 3 of 5",
+        "meta.requestId removed"
+      ]
+    },
+    {
+      "purpose": "search by exact GitHub login",
+      "request": {
+        "method": "GET",
+        "url": "https://skillsmp.com/api/v1/skills/search?creator=example-org-3&q=pdf&limit=3",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "public, s-maxage=600, stale-while-revalidate=3600",
+          "x-ratelimit-daily-limit": "50",
+          "x-ratelimit-daily-remaining": "48",
+          "x-ratelimit-daily-reset": "1798588800",
+          "x-ratelimit-minute-limit": "10",
+          "x-ratelimit-minute-remaining": "9"
+        },
+        "body": {
+          "success": true,
+          "data": {
+            "skills": [
+              {
+                "id": "example-org-3-example-skills-skills-example-skill-4-skill-md",
+                "name": "example-skill-4",
+                "author": "example-org-3",
+                "description": "Made-up description of a skill that works with PDF files.",
+                "contentLanguage": "en",
+                "license": "NOASSERTION",
+                "licenseSource": "frontmatter",
+                "githubUrl": "https://github.com/example-org-3/example-skills/tree/main/skills/example-skill-4",
+                "skillUrl": "https://skillsmp.com/creators/example-org-3/example-skills/skills-example-skill-4",
+                "stars": 40,
+                "updatedAt": 1794669402
+              }
+            ],
+            "pagination": {
+              "page": 1,
+              "limit": 3,
+              "total": 4,
+              "totalPages": 2,
+              "hasNext": true,
+              "hasPrev": false,
+              "totalIsExact": false
+            },
+            "filters": {
+              "search": "pdf",
+              "sortBy": "stars",
+              "creator": "example-org-3"
+            }
+          },
+          "meta": {
+            "responseTimeMs": 1115
+          }
+        }
+      },
+      "trimmed": [
+        "data.skills: first 1 of 3",
+        "meta.requestId removed"
+      ]
+    }
+  ]
+}

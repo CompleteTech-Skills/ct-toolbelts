@@ -1,0 +1,29 @@
+{
+  "source": "skills-sh",
+  "retrieved": "2026-12-29",
+  "kind": "sign-in-needed",
+  "query": "pdf",
+  "note": "Response headers are cut to content-type, cache-control, retry-after and rate limit headers. This is NOT a search result. The documented API refuses a request without a Vercel token.",
+  "exchanges": [
+    {
+      "purpose": "search, documented endpoint without a token (failure kind: sign-in needed)",
+      "request": {
+        "method": "GET",
+        "url": "https://skills.sh/api/v1/skills/search?q=pdf&limit=5",
+        "auth": "none"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "cache-control": "public, max-age=0, must-revalidate",
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": "authentication_required",
+          "message": "This endpoint requires authentication. Pass a Vercel OIDC token (Authorization: Bearer <VERCEL_OIDC_TOKEN>) — see https://skills.sh/docs/api#authentication."
+        }
+      },
+      "trimmed": []
+    }
+  ]
+}
