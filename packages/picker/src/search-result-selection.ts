@@ -79,6 +79,10 @@ export type ScorePreviewResult = {
   score: LoadScore;
   estimate: boolean;
   personPresent: boolean;
+  usageBasis?: Parameters<typeof describeScore>[1]["usageBasis"];
+  contextBasis?: Parameters<typeof describeScore>[1]["contextBasis"];
+  usageEstimate?: Parameters<typeof describeScore>[1]["usageEstimate"];
+  contextEstimate?: Parameters<typeof describeScore>[1]["contextEstimate"];
 };
 
 export type SelectSearchResultOptions = {
@@ -387,6 +391,18 @@ export async function selectSearchResult(
   const warning = describeScore(preview.score, {
     estimate: preview.estimate,
     personPresent: preview.personPresent,
+    ...(preview.usageBasis === undefined
+      ? {}
+      : { usageBasis: preview.usageBasis }),
+    ...(preview.contextBasis === undefined
+      ? {}
+      : { contextBasis: preview.contextBasis }),
+    ...(preview.usageEstimate === undefined
+      ? {}
+      : { usageEstimate: preview.usageEstimate }),
+    ...(preview.contextEstimate === undefined
+      ? {}
+      : { contextEstimate: preview.contextEstimate }),
   });
 
   const beltInput: BeltViewInput = {
