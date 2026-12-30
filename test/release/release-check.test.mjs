@@ -193,6 +193,37 @@ test("an undeclared import is named", () => {
   }
 });
 
+test("regex quotes and template strings do not hide later imports", () => {
+  const cases = [
+    [
+      'const esc = (s) => s.replace(/"/g, "&quot;");\nimport fs from "missing-double-regex";',
+      "missing-double-regex",
+    ],
+    [
+      'const esc = (s) => s.replace(/\'/g, "&apos;");\nimport fs from "missing-single-regex";',
+      "missing-single-regex",
+    ],
+    [
+      'const s = `${"{"}`;\nimport fs from "missing-template-string";',
+      "missing-template-string",
+    ],
+  ];
+
+  for (const [source, missingPackage] of cases) {
+    const problems = checkRelease(
+      cleanInput({
+        manifest: { ...cleanInput().manifest, dependencies: {} },
+        files: [{ path: "dist/a.js", bytes: bytes(source) }],
+      }),
+    );
+    assert.ok(
+      problems.some((problem) => problem.includes(missingPackage)),
+      `expected ${missingPackage} to be reported, got: ${JSON.stringify(problems)}`,
+    );
+    assert.ok(runtimeImports(source).includes(missingPackage));
+  }
+});
+
 test("TypeScript and secret files are refused", () => {
   const secretContent = "DO_NOT_LEAK_ENV_VALUE";
   const input = cleanInput({

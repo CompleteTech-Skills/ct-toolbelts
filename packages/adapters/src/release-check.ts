@@ -71,6 +71,97 @@ function tokenizeJs(source: string): Token[] {
   const len = source.length;
   let i = 0;
 
+  const skipQuotedString = (start: number, quote: string): number => {
+    let cursor = start + 1;
+    while (cursor < len) {
+      if (source[cursor] === "\\") cursor += 2;
+      else if (source[cursor] === quote) return cursor + 1;
+      else cursor += 1;
+    }
+    return cursor;
+  };
+
+  const skipRegex = (start: number): number => {
+    let cursor = start + 1;
+    let inClass = false;
+    while (cursor < len) {
+      const current = source[cursor];
+      if (current === "\\") cursor += 2;
+      else if (current === "[") {
+        inClass = true;
+        cursor += 1;
+      } else if (current === "]") {
+        inClass = false;
+        cursor += 1;
+      } else if (current === "/" && !inClass) {
+        cursor += 1;
+        while (cursor < len && /[A-Za-z]/.test(source[cursor])) cursor += 1;
+        return cursor;
+      } else if (current === "\n" || current === "\r") return cursor;
+      else cursor += 1;
+    }
+    return cursor;
+  };
+
+  const regexMayStart = (): boolean => {
+    const prev = tokens[tokens.length - 1];
+    if (!prev) return true;
+    if (prev.kind === "punct") return "({[,=:+-*%!&|?;}>".includes(prev.value);
+    return (
+      prev.kind === "ident" &&
+      [
+        "return",
+        "case",
+        "throw",
+        "typeof",
+        "void",
+        "delete",
+        "in",
+        "of",
+        "yield",
+        "await",
+        "else",
+        "do",
+      ].includes(prev.value)
+    );
+  };
+
+  const skipTemplateExpression = (start: number): number => {
+    let cursor = start;
+    let depth = 1;
+    while (cursor < len && depth > 0) {
+      const current = source[cursor];
+      const next = cursor + 1 < len ? source[cursor + 1] : "";
+      if (current === "'" || current === '"') {
+        cursor = skipQuotedString(cursor, current);
+      } else if (current === "/" && next === "/") {
+        cursor += 2;
+        while (
+          cursor < len &&
+          source[cursor] !== "\n" &&
+          source[cursor] !== "\r"
+        )
+          cursor += 1;
+      } else if (current === "/" && next === "*") {
+        cursor += 2;
+        while (
+          cursor + 1 < len &&
+          !(source[cursor] === "*" && source[cursor + 1] === "/")
+        )
+          cursor += 1;
+        cursor = Math.min(len, cursor + 2);
+      } else if (current === "{") {
+        depth += 1;
+        cursor += 1;
+      } else if (current === "}") {
+        depth -= 1;
+        cursor += 1;
+      } else if (current === "\\") cursor += 2;
+      else cursor += 1;
+    }
+    return cursor;
+  };
+
   while (i < len) {
     const ch = source[i];
     const next = i + 1 < len ? source[i + 1] : "";
@@ -117,6 +208,13 @@ function tokenizeJs(source: string): Token[] {
       continue;
     }
 
+    // A slash after an expression-starting operator or keyword opens a regex.
+    if (ch === "/" && regexMayStart()) {
+      i = skipRegex(i);
+      tokens.push({ kind: "other" });
+      continue;
+    }
+
     // Template literal (only emit as string if it has no ${...} interpolation)
     if (ch === "`") {
       i += 1;
@@ -128,13 +226,7 @@ function tokenizeJs(source: string): Token[] {
           i += 2;
         } else if (source[i] === "$" && source[i + 1] === "{") {
           interpolated = true;
-          let depth = 1;
-          i += 2;
-          while (i < len && depth > 0) {
-            if (source[i] === "{") depth += 1;
-            else if (source[i] === "}") depth -= 1;
-            i += 1;
-          }
+          i = skipTemplateExpression(i + 2);
         } else {
           value += source[i];
           i += 1;
@@ -155,7 +247,7 @@ function tokenizeJs(source: string): Token[] {
     }
 
     // Punctuation
-    if ("(){}*;,.".includes(ch)) {
+    if ("(){}*;,.[]=:+-%!&|?>".includes(ch)) {
       tokens.push({ kind: "punct", value: ch });
       i += 1;
       continue;
