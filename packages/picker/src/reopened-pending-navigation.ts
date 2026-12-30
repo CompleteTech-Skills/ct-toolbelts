@@ -55,13 +55,59 @@ export type ReopenedPendingNavigation = {
 const UNAVAILABLE_MESSAGE =
   "Saved pending requests are unavailable right now. This does not mean the queue is empty. Try again to reload the list.";
 
+const REQUEST_KEYS = new Set([
+  "kind",
+  "itemId",
+  "itemName",
+  "version",
+  "operation",
+  "reason",
+  "id",
+  "askedAt",
+  "status",
+  "answeredAt",
+]);
+
+function isNonblank(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
+function isIsoTimestamp(value: unknown): value is string {
+  if (!isNonblank(value)) return false;
+  const parsed = Date.parse(value);
+  return Number.isFinite(parsed) && new Date(parsed).toISOString() === value;
+}
+
 function cloneRequest(request: WaitingRequest): WaitingRequest {
   if (
     request === null ||
     typeof request !== "object" ||
-    Array.isArray(request)
+    Array.isArray(request) ||
+    (Object.getPrototypeOf(request) !== Object.prototype &&
+      Object.getPrototypeOf(request) !== null)
   ) {
     throw new TypeError("Waiting request entry must be an object");
+  }
+  const keys = Object.keys(request);
+  if (
+    keys.length !== REQUEST_KEYS.size ||
+    keys.some((key) => !REQUEST_KEYS.has(key))
+  ) {
+    throw new TypeError("Waiting request entry has invalid fields");
+  }
+  if (
+    !["approval", "score", "flagged"].includes(request.kind) ||
+    !["download", "load"].includes(request.operation) ||
+    !isNonblank(request.itemId) ||
+    !isNonblank(request.itemName) ||
+    !isNonblank(request.version) ||
+    !isNonblank(request.reason) ||
+    !isNonblank(request.id) ||
+    !isIsoTimestamp(request.askedAt) ||
+    !["waiting", "approved", "refused"].includes(request.status) ||
+    (request.answeredAt !== null && !isIsoTimestamp(request.answeredAt))
+  ) {
+    throw new TypeError("Waiting request entry is malformed");
   }
   return Object.freeze({
     kind: request.kind,

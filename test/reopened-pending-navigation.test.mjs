@@ -341,13 +341,28 @@ test("rejects non-reader queue arguments and malformed list results", async () =
   assert.throws(() => createReopenedPendingNavigation(null), TypeError);
   assert.throws(() => createReopenedPendingNavigation({}), TypeError);
 
-  const nav = createReopenedPendingNavigation({
-    async list() {
-      return "not-an-array";
-    },
-  });
-  const result = await nav.open();
-  assert.equal(result.status, "unavailable");
+  for (const malformed of ["not-an-array", [{}], [{ status: "waiting" }]]) {
+    const nav = createReopenedPendingNavigation({
+      async list() {
+        return malformed;
+      },
+    });
+    const result = await nav.open();
+    assert.equal(result.status, "unavailable");
+    assert.match(
+      renderNodes(result.view.body),
+      /does not mean the queue is empty/i,
+    );
+
+    const selected = await nav.select({
+      action: [RETRY_PENDING_REQUESTS_ACTION],
+    });
+    assert.equal(selected.status, "unavailable");
+    assert.match(
+      renderNodes(selected.view.body),
+      /does not mean the queue is empty/i,
+    );
+  }
 });
 
 test("source performs read-only navigation only", async () => {
