@@ -11,30 +11,34 @@ const listing = (source, listingUrl, overrides = {}) => ({
   ...overrides,
 });
 
-function source(name, results, more = false, delay = 0, completed = []) {
+function source(name, results, more = false) {
+  let complete;
   return {
     source: name,
-    async search() {
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      completed.push(name);
-      return { ok: true, results, more };
-    },
+    search: () =>
+      new Promise((resolve) => {
+        complete = () => resolve({ ok: true, results, more });
+      }),
+    complete: () => complete(),
   };
 }
 
-async function search(sources, completed = []) {
-  const found = await searchAllSources(
+async function search(sources, completionOrder) {
+  const foundPromise = searchAllSources(
     sources,
     { text: "skill" },
-    {
-      timeLimitMs: 100,
-    },
+    { timeLimitMs: 100 },
   );
-  return { combined: combineSearchResults(found), completed };
+  for (const name of completionOrder) {
+    sources.find((entry) => entry.source === name).complete();
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  const found = await foundPromise;
+  return { combined: combineSearchResults(found), completed: completionOrder };
 }
 
 test("combines merged listings and preserves source attribution and paging", async () => {
-  const makeSources = (reverse, completed) => [
+  const makeSources = () => [
     source(
       "alpha",
       [
@@ -44,8 +48,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       true,
-      reverse ? 5 : 40,
-      completed,
     ),
     source(
       "beta",
@@ -56,8 +58,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      reverse ? 15 : 30,
-      completed,
     ),
     source(
       "gamma",
@@ -68,8 +68,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       true,
-      reverse ? 25 : 20,
-      completed,
     ),
     source(
       "elsewhere",
@@ -80,8 +78,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      reverse ? 35 : 10,
-      completed,
     ),
     source(
       "hidden",
@@ -91,8 +87,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      reverse ? 45 : 5,
-      completed,
     ),
     source(
       "known-hash",
@@ -104,8 +98,6 @@ test("combines merged listings and preserves source attribution and paging", asy
         }),
       ],
       false,
-      reverse ? 55 : 2,
-      completed,
     ),
     {
       source: "slow",
@@ -113,31 +105,22 @@ test("combines merged listings and preserves source attribution and paging", asy
     },
   ];
 
-  const forwardCompletion = [];
-  const reversedCompletion = [];
-  const forward = (await search(makeSources(false, forwardCompletion)))
+  const forwardOrder = [
+    "known-hash",
+    "hidden",
+    "elsewhere",
+    "gamma",
+    "beta",
+    "alpha",
+  ];
+  const reverseOrder = [...forwardOrder].reverse();
+  const forwardSources = makeSources();
+  const reverseSources = makeSources();
+  const forward = (await search(forwardSources, forwardOrder)).combined;
+  const reverseCompletion = (await search(reverseSources, reverseOrder))
     .combined;
-  const reverseCompletion = (
-    await search(makeSources(true, reversedCompletion))
-  ).combined;
 
   assert.deepEqual(forward, reverseCompletion);
-  assert.deepEqual(forwardCompletion, [
-    "known-hash",
-    "hidden",
-    "elsewhere",
-    "gamma",
-    "beta",
-    "alpha",
-  ]);
-  assert.deepEqual(reversedCompletion, [
-    "alpha",
-    "beta",
-    "gamma",
-    "elsewhere",
-    "hidden",
-    "known-hash",
-  ]);
   assert.equal(forward.results.length, 2);
 
   const shared = forward.results.find(
