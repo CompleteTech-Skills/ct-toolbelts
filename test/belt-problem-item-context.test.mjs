@@ -254,3 +254,27 @@ test("does not use a same-indent tool entry as the item's name", () => {
     undefined,
   );
 });
+
+test("keeps the item's own dash-line name separate from same-indent tools", () => {
+  const text = [
+    "format_version: 1",
+    "name: context-test",
+    'version: "1.0.0"',
+    "items:",
+    "  - name: item-name",
+    "    kind: tool",
+    '    package: "npm:@example-org/tools@1.2.3"',
+    "    tools:",
+    '    - name: "tool-name"',
+    '      fingerprint: "sha256:bad"',
+    "",
+  ].join("\n");
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  assert.equal(
+    addBeltProblemItemContext(text, result.problems).find(
+      (problem) => problem.field === "items[0].server",
+    ).displayLabel,
+    "item-name",
+  );
+});
