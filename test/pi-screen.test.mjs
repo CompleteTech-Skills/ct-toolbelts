@@ -21,6 +21,34 @@ function makeView(overrides = {}) {
   };
 }
 
+function terminalWidth(text) {
+  let width = 0;
+  for (const character of text) {
+    const codePoint = character.codePointAt(0);
+    if (/\p{Mark}/u.test(character) || codePoint === 0x200d) continue;
+    if (
+      codePoint >= 0x1100 &&
+      (codePoint <= 0x115f ||
+        codePoint === 0x2329 ||
+        codePoint === 0x232a ||
+        (codePoint >= 0x2e80 && codePoint <= 0xa4cf && codePoint !== 0x303f) ||
+        (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
+        (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+        (codePoint >= 0xfe10 && codePoint <= 0xfe19) ||
+        (codePoint >= 0xfe30 && codePoint <= 0xfe6f) ||
+        (codePoint >= 0xff00 && codePoint <= 0xff60) ||
+        (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
+        (codePoint >= 0x1f300 && codePoint <= 0x1faff) ||
+        (codePoint >= 0x20000 && codePoint <= 0x3fffd))
+    ) {
+      width += 2;
+    } else {
+      width += 1;
+    }
+  }
+  return width;
+}
+
 test("every enabled action is reachable by keyboard", () => {
   const events = [];
   const screen = createScreen(makeView(), (event) => events.push(event));
@@ -234,10 +262,10 @@ test("hostile names cannot draw on the terminal", () => {
   assert.ok(lines.some((line) => line.includes(">")));
 });
 
-test("lines fit narrow widths", () => {
+test("lines fit narrow terminal column widths and keep Unicode intact", () => {
   const screen = createScreen(
     makeView({
-      title: "A very long picker title with many words",
+      title: "A very long picker title with many words 中文字 😀",
       notices: ["Important notice that wraps across narrow screens"],
       rows: [
         {
@@ -256,10 +284,26 @@ test("lines fit narrow widths", () => {
     assert.ok(lines.length > 0);
     for (const line of lines) {
       assert.ok(
-        line.length <= width,
-        `line length ${line.length} exceeded width ${width}: ${JSON.stringify(line)}`,
+        terminalWidth(line) <= width,
+        `line width ${terminalWidth(line)} exceeded width ${width}: ${JSON.stringify(line)}`,
+      );
+      assert.ok(
+        !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
+          line,
+        ),
       );
     }
+  }
+
+  const emojiScreen = createScreen(makeView({ title: "😀" }), () => {});
+  const widthOneLines = emojiScreen.render(1);
+  assert.ok(widthOneLines.includes("?"));
+  for (const line of widthOneLines) {
+    assert.ok(
+      !/[\uD800-\uDBFF](?![\uDC00-\uDFFF])|(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]/u.test(
+        line,
+      ),
+    );
   }
 });
 
@@ -275,4 +319,8 @@ test("backspace edits the query and tab cycles cleanly", () => {
   screen.handleInput("\x7f");
   screen.handleInput("\r");
   assert.deepEqual(events, [{ type: "query", text: "abc " }]);
+
+  screen.handleInput("\b");
+  screen.handleInput("\r");
+  assert.deepEqual(events.at(-1), { type: "query", text: "abc" });
 });

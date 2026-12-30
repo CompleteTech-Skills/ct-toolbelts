@@ -50,31 +50,59 @@ function sanitizeQueryInput(text: string): string {
   return replaceUnsafeWithSpace(text);
 }
 
+function codePointWidth(ch: string): number {
+  const codePoint = ch.codePointAt(0) ?? 0;
+  if (/\p{Mark}/u.test(ch) || codePoint === 0x200d) {
+    return 0;
+  }
+  if (
+    codePoint >= 0x1100 &&
+    (codePoint <= 0x115f ||
+      codePoint === 0x2329 ||
+      codePoint === 0x232a ||
+      (codePoint >= 0x2e80 && codePoint <= 0xa4cf && codePoint !== 0x303f) ||
+      (codePoint >= 0xac00 && codePoint <= 0xd7a3) ||
+      (codePoint >= 0xf900 && codePoint <= 0xfaff) ||
+      (codePoint >= 0xfe10 && codePoint <= 0xfe19) ||
+      (codePoint >= 0xfe30 && codePoint <= 0xfe6f) ||
+      (codePoint >= 0xff00 && codePoint <= 0xff60) ||
+      (codePoint >= 0xffe0 && codePoint <= 0xffe6) ||
+      (codePoint >= 0x1f300 && codePoint <= 0x1faff) ||
+      (codePoint >= 0x20000 && codePoint <= 0x3fffd))
+  ) {
+    return 2;
+  }
+  return 1;
+}
+
 function wrapLine(text: string, width: number): string[] {
   if (text.length === 0) {
     return [""];
   }
   const out: string[] = [];
   let current = "";
+  let currentWidth = 0;
   for (const ch of text) {
-    if (ch.length > width) {
-      if (current.length > 0) {
+    const chWidth = codePointWidth(ch);
+    if (chWidth > width) {
+      if (currentWidth > 0) {
         out.push(current);
         current = "";
+        currentWidth = 0;
       }
-      for (let i = 0; i < ch.length; i += width) {
-        out.push(ch.slice(i, i + width));
-      }
+      out.push("?");
       continue;
     }
-    if (current.length + ch.length > width) {
+    if (currentWidth + chWidth > width) {
       out.push(current);
       current = ch;
+      currentWidth = chWidth;
     } else {
       current += ch;
+      currentWidth += chWidth;
     }
   }
-  if (current.length > 0) {
+  if (current.length > 0 || out.length === 0) {
     out.push(current);
   }
   return out;
@@ -314,7 +342,7 @@ export function createScreen(
       return;
     }
 
-    if (data === "\x7f") {
+    if (data === "\x7f" || data === "\b") {
       cancelConfirm();
       if (part === "query") {
         queryText = dropLastCodePoint(queryText);
