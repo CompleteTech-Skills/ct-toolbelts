@@ -18,6 +18,10 @@ export function contextSizeView(
   problem?: string,
 ): PickerView {
   const initial = saved.state === "set" ? String(saved.tokens) : "";
+  const describedBy =
+    problem === undefined
+      ? "context-size-identity context-size-help"
+      : "context-size-identity context-size-help context-size-error";
   const body = [
     el("p", {}, "Tell Tool Belts the context size for this agent and model."),
     ...(saved.state === "skipped"
@@ -29,11 +33,23 @@ export function contextSizeView(
           ),
         ]
       : []),
-    ...(problem === undefined ? [] : [el("p", { class: "error" }, problem)]),
+    ...(problem === undefined
+      ? []
+      : [el("p", { id: "context-size-error", class: "error" }, problem)]),
     actionForm(
       "save-context-size",
       { agent: key.agent, model: key.model },
       el("label", { for: "context-size" }, "Context size in tokens"),
+      el(
+        "p",
+        { id: "context-size-identity" },
+        `Agent: ${key.agent}. Model: ${key.model}.`,
+      ),
+      el(
+        "p",
+        { id: "context-size-help" },
+        `Enter a whole number from ${minimum.toLocaleString("en-US")} to ${maximum.toLocaleString("en-US")} tokens. Your answer is used as an estimate of the context window and affects estimated free space and load scores.`,
+      ),
       el("input", {
         id: "context-size",
         name: "tokens",
@@ -44,6 +60,8 @@ export function contextSizeView(
         inputmode: "numeric",
         value: initial,
         required: true,
+        "aria-describedby": describedBy,
+        ...(problem === undefined ? {} : { "aria-invalid": "true" }),
       }),
       el("button", { type: "submit" }, "Save"),
     ),
