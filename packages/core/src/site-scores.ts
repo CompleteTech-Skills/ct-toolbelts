@@ -82,10 +82,7 @@ export function siteScoreView(
       const shown = shownValue(listing.source, score.value, score.max);
       if (shown === undefined) continue;
 
-      const isGrade =
-        listing.source === "skills-directory" && /^[A-F]$/i.test(shown);
-
-      if (isGrade) {
+      if (listing.source === "skills-directory" && /^[A-F]$/i.test(shown)) {
         const text = "See the grade on Skills Directory";
         lines.push({
           site,
@@ -97,6 +94,10 @@ export function siteScoreView(
         });
         continue;
       }
+
+      const isGrade =
+        /^[A-F]$/i.test(shown) &&
+        (lowerLabel.includes("security") || lowerLabel.includes("grade"));
 
       const isAgentSecurityNumber =
         listing.source === "agentskill.sh" &&
@@ -120,7 +121,11 @@ export function siteScoreView(
         (isAgentSecurityNumber && (score.value as number) < limits.poorBelow);
       const tone = poor ? "warning" : "plain";
       const text = poor
-        ? `${site} reports ${shown} for ${score.label}.`
+        ? `${site} reports ${shown} for ${score.label}.${
+            isGrade
+              ? " This grade is not a guarantee that a skill is safe."
+              : ""
+          }`
         : `${site} reports ${shown} for ${score.label}.${
             pauses && isSecurity ? " This does not clear the local scan." : ""
           }`;

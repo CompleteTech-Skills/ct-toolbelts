@@ -73,6 +73,49 @@ test("a poor Skills Directory grade is not repeated before site approval", () =>
   assert.equal(view.lines[0].url, "https://example.test/skills/example-skill");
 });
 
+test("poor security grades from other sources warn with the shown value", () => {
+  const view = siteScoreView(
+    [
+      {
+        source: "other-site",
+        listingUrl: "https://example.test/other/example-skill",
+        scores: [
+          { label: "Security grade", value: "F" },
+          { label: "Grade", value: "C" },
+        ],
+      },
+    ],
+    "passed",
+  );
+  assert.deepEqual(
+    view.lines.map(({ shown, tone }) => [shown, tone]),
+    [
+      ["F", "warning"],
+      ["C", "plain"],
+    ],
+  );
+  assert.equal(
+    view.lines[0].text,
+    "other-site reports F for Security grade. This grade is not a guarantee that a skill is safe.",
+  );
+});
+
+test("poor grade limits apply to shown grades", () => {
+  const view = siteScoreView(
+    [
+      {
+        source: "other-site",
+        listingUrl: "https://example.test/other/example-skill",
+        scores: [{ label: "Grade", value: "B" }],
+      },
+    ],
+    "passed",
+    { poorGrades: ["B"], poorBelow: 50 },
+  );
+  assert.equal(view.lines[0].tone, "warning");
+  assert.match(view.lines[0].text, /reports B for Grade/);
+});
+
 test("every Skills Directory letter grade uses the listing link", () => {
   for (const grade of ["A", "B", "C", "D", "E", "F"]) {
     const view = siteScoreView(
