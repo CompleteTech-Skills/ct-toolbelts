@@ -1,6 +1,8 @@
 import { el, actionForm } from "./picker-view.ts";
 import type { PickerView, ViewNode, ActionValues } from "./picker-view.ts";
 import type { ApprovalDecision } from "../../core/src/approval-decisions.ts";
+import { createUpdateNotice } from "../../core/src/update-notice.ts";
+import type { ChangedItem } from "../../core/src/update-notice.ts";
 
 export type ApprovalItem = {
   id: string;
@@ -90,6 +92,7 @@ function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
 export function beltApprovalView(
   request: ApprovalRequest,
   choices: readonly ViewNode[],
+  changes: ReadonlyMap<string, ChangedItem> = new Map(),
 ): PickerView {
   const { ask, covered, blocked } = sortForApproval(request.items);
   const body: ViewNode[] = [
@@ -100,7 +103,32 @@ export function beltApprovalView(
     body.push(el("h2", {}, `Covered items: ${covered.length}`));
     for (const item of covered) {
       if (item.decision.outcome === "soft-warning") {
-        body.push(el("p", {}, `${item.name}: ${item.decision.reason}`));
+        const notice = changes.has(item.id)
+          ? createUpdateNotice(item.decision, changes.get(item.id)!)
+          : null;
+        body.push(
+          el(
+            "p",
+            {},
+            `${item.name}: ${item.decision.reason}`,
+            ...(notice === null
+              ? []
+              : [
+                  " ",
+                  notice.changesUrl === null
+                    ? notice.text
+                    : el(
+                        "span",
+                        {},
+                        notice.text.slice(
+                          0,
+                          notice.text.indexOf(notice.changesUrl),
+                        ),
+                        el("a", { href: notice.changesUrl }, notice.changesUrl),
+                      ),
+                ]),
+          ),
+        );
       }
     }
   }
