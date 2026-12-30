@@ -23,18 +23,31 @@ export interface ApprovalEvidence {
   }[];
 }
 
-export interface ApprovalFacts {
-  readonly operation: ApprovalOperation;
+interface CommonApprovalFacts {
   readonly scope: ApprovalScope;
   readonly scopeId: string;
   readonly setting: ApprovalSetting;
-  readonly itemId: string;
-  readonly currentVersion: string;
-  readonly isNewItem: boolean;
-  readonly scan: ScanEvidence;
   readonly tableRowDisclosed: boolean;
   readonly evidence?: ApprovalEvidence;
 }
+
+export type ApprovalFacts = CommonApprovalFacts &
+  (
+    | {
+        readonly operation: "search";
+        readonly itemId?: string;
+        readonly currentVersion?: string;
+        readonly isNewItem?: boolean;
+        readonly scan?: ScanEvidence;
+      }
+    | {
+        readonly operation: Exclude<ApprovalOperation, "search">;
+        readonly itemId: string;
+        readonly currentVersion: string;
+        readonly isNewItem: boolean;
+        readonly scan: ScanEvidence;
+      }
+  );
 
 export type ApprovalOutcome =
   "allowed" | "approval-required" | "soft-warning" | "paused" | "unverified";
@@ -118,8 +131,9 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
 
   if (
     !nonblank(facts.scopeId) ||
-    !nonblank(facts.itemId) ||
-    (facts.scope === "skill" && facts.itemId !== facts.scopeId)
+    (facts.operation !== "search" &&
+      (!nonblank(facts.itemId) ||
+        (facts.scope === "skill" && facts.itemId !== facts.scopeId)))
   ) {
     return decision(
       "unverified",
@@ -150,7 +164,7 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
       coverage,
     );
   }
-  if (typeof facts.isNewItem !== "boolean") {
+  if (facts.operation !== "search" && typeof facts.isNewItem !== "boolean") {
     return decision(
       "unverified",
       "The item status is missing or invalid.",
@@ -174,7 +188,9 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
       (scopeGrant &&
         facts.operation === "download" &&
         evidence.operations.includes("load"))) &&
-    (scopeGrant || evidence.itemId === facts.itemId);
+    (facts.operation === "search" ||
+      scopeGrant ||
+      evidence.itemId === facts.itemId);
 
   if (!evidenceMatches) {
     return decision(

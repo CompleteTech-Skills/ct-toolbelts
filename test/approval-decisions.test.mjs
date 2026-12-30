@@ -57,7 +57,7 @@ test("search and unload need matching evidence but no scan or version", () => {
     for (const mismatch of [
       { valid: false },
       { scopeId: "belt:other" },
-      { itemId: "skill:other" },
+      ...(operation === "unload" ? [{ itemId: "skill:other" }] : []),
       { setting: "one-time-plus-updates" },
       { operations: [operation, "unknown"] },
     ]) {
@@ -69,6 +69,50 @@ test("search and unload need matching evidence but no scan or version", () => {
         "approval-required",
       );
     }
+  }
+});
+
+test("search grants match the target before any item is discovered", () => {
+  for (const setting of ["one-time", "one-time-plus-updates", "never-ask"]) {
+    const facts = {
+      operation: "search",
+      scope: "provider",
+      scopeId: "provider:alpha",
+      setting,
+      tableRowDisclosed: true,
+    };
+    const grant = {
+      valid: true,
+      scope: "provider",
+      scopeId: "provider:alpha",
+      setting,
+      operations: ["search"],
+    };
+    assert.equal(
+      decideApproval({ ...facts, evidence: grant }).outcome,
+      "allowed",
+    );
+    assert.equal(
+      decideApproval({ ...facts, itemId: "", evidence: grant }).outcome,
+      "allowed",
+    );
+    for (const change of [
+      { scopeId: "provider:other" },
+      { operations: ["load"] },
+      { valid: false },
+    ]) {
+      assert.equal(
+        decideApproval({ ...facts, evidence: { ...grant, ...change } })
+          .requiresHumanApproval,
+        true,
+      );
+    }
+    assert.equal(
+      decideApproval({ ...facts, scopeId: "", evidence: grant })
+        .requiresHumanApproval,
+      true,
+    );
+    assert.equal(decideApproval(facts).requiresHumanApproval, true);
   }
 });
 
