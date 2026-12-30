@@ -5,7 +5,7 @@ import type {
 } from "../../connectors/src/source-list.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 import { sourceReviewView } from "./source-review-actions.ts";
-import { enabledLabel } from "./source-entry-labels.ts";
+import { activeEnabledLabel, enabledLabel } from "./source-entry-labels.ts";
 
 export type SourceChangeViewInput = {
   state: SourceState;
@@ -123,7 +123,7 @@ function renderChangedSource(item: ChangedSourceItem): ViewNode {
   }
   details.push(
     el("dt", {}, "Current active enabled state"),
-    el("dd", {}, enabledLabel(active)),
+    el("dd", {}, activeEnabledLabel(active)),
     el("dt", {}, "Proposed enabled state"),
     el("dd", {}, enabledLabel(proposed)),
     el("dt", {}, "Current active save results"),
@@ -433,7 +433,7 @@ function renderReviewSummarySection(summary: SourceChangeSummary): ViewNode {
           " (",
           el("code", {}, proposed.id),
           "). Pending destination is separate from the active destination currently used. Settings already applying while review is pending: ",
-          enabledLabel(active),
+          activeEnabledLabel(active),
           ", save results: ",
           formatSaveResults(active.saveResults),
           ", daily limit: ",

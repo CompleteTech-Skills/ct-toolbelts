@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { applySourceUpdate } from "../packages/connectors/src/source-list.ts";
+import {
+  applySourceUpdate,
+  BUILT_IN_SOURCES,
+  loadSources,
+} from "../packages/connectors/src/source-list.ts";
 import {
   renderNodes,
   renderPage,
@@ -233,6 +237,58 @@ test("comparison distinguishes active vs proposed settings when active entry dif
   assert.match(html, /Proposed save results<\/dt><dd>Not allowed<\/dd>/);
   assert.match(html, /Current active daily limit<\/dt><dd>100 per day<\/dd>/);
   assert.match(html, /Proposed daily limit<\/dt><dd>15 per day<\/dd>/);
+});
+
+test("active opted-in LobeHub state is labeled enabled in change and review summaries", async () => {
+  const optIns = new Set(["lobehub"]);
+  const loaded = await loadSources({
+    readSaved: async () => undefined,
+    save: async () => {},
+    lobehubOptIns: optIns,
+  });
+  const lobe = loaded.state.list.sources.find(
+    (source) => source.connector === "lobehub",
+  );
+  assert.ok(lobe);
+  assert.equal(lobe.enabled, true);
+
+  const changedList = {
+    ...BUILT_IN_SOURCES,
+    revision: BUILT_IN_SOURCES.revision + 1,
+    sources: BUILT_IN_SOURCES.sources.map((source) =>
+      source.id === lobe.id
+        ? {
+            ...source,
+            baseUrl: "https://updated-lobehub.example",
+            enabled: true,
+          }
+        : source,
+    ),
+  };
+  const state = applySourceUpdate(loaded.state, changedList, optIns).state;
+
+  const changeHtml = renderNodes(sourceChangeView({ state, notices: [] }).body);
+  assert.match(
+    changeHtml,
+    /Current active enabled state<\/dt><dd>Enabled<\/dd>/,
+  );
+  assert.doesNotMatch(
+    changeHtml,
+    /Current active enabled state<\/dt><dd>Disabled by default/,
+  );
+
+  const summaryView = sourceReviewChangeSummaryView({ state, notices: [] });
+  const summaryHtml = renderNodes([
+    findSectionByLabel(summaryView.body, "Review summary"),
+  ]);
+  assert.match(
+    summaryHtml,
+    /Settings already applying while review is pending: Enabled,/,
+  );
+  assert.doesNotMatch(
+    summaryHtml,
+    /Settings already applying.*Disabled by default/,
+  );
 });
 
 test("composes read-only summary with existing source review actions for new site, changed address, and unchanged neighbor", () => {

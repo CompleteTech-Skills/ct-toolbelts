@@ -7,3 +7,7 @@ export function enabledLabel(entry: SourceEntry): string {
   }
   return "Enabled";
 }
+
+export function activeEnabledLabel(entry: SourceEntry): string {
+  return entry.enabled ? "Enabled" : "Disabled";
+}
