@@ -80,6 +80,8 @@ test("does not credit an absent code-mode tool when it is released", () => {
   assert.equal(range.ifFullyReleased.contextCapacity, 100);
   assert.equal(range.ifTextStays.display, "50.5");
   assert.equal(range.ifFullyReleased.display, "50.5");
+  assert.equal(range.ifTextStays.level, "slow-down");
+  assert.equal(range.ifFullyReleased.level, "slow-down");
 });
 
 test("counts a visible tool while retaining unrelated background text", () => {
