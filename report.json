@@ -1,11 +1,9 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Preview proposed context size answers",
+  "summary": "I added a read only context answer preview for the named agent and model. It uses the existing context input validator and shows a valid candidate beside the current full window value, with free space labelled separately. It explains when a reported full window takes precedence and handles unanswered, invalid, and corrected answers after a model change. The preview does not write settings.",
+  "tests": "Node 24.24.0: npm run format:check; npm run typecheck; node --experimental-strip-types --test test/context-answer-unit-preview.test.mjs; ./check. The focused test passed with 5 tests. The first direct test command used system Node 18 and could not start because it lacks --experimental-strip-types; rerunning with Node 24 passed. ./check is the final gate.",
+  "limits": [
+    "The preview is a standalone PickerView module as requested; integrating it into the live context prompt flow remains open for the follow-up that owns that screen.",
+    "Validation and report precedence were verified with offline fixtures; behavior against live agent reports was not tested."
+  ]
 }
