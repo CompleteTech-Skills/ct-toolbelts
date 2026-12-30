@@ -96,7 +96,7 @@ Work: [Show the four levels and their messages](https://github.com/CompleteTech-
 
 A malware finding is identified by four things: the skill's repo and path, the scan rule and its scanner, the file, and a SHA-256 of the exact content that matched. Line numbers don't count. If all four are the same in a new version, the override still applies. If any one changes, it is a new finding and the skill pauses.
 
-For other flag types, the override covers that scan type on that skill and lasts across versions.
+For other flag types, the override covers that scan type on that skill and lasts across versions. Data theft is treated like malware here, so each finding is allowed one by one.
 
 **Why:** Moving or renaming a file pauses the skill again. That is one extra question in exchange for never hiding a new finding.
 

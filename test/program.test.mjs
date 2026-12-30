@@ -934,6 +934,7 @@ test("the question says when always covers a whole type, and malware never is", 
   for (const [type, whole] of [
     ["prompt-injection", true],
     ["malware", false],
+    ["data-exfiltration", false],
   ]) {
     withFindings.world = world();
     const home = await newHome(t);
