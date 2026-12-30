@@ -42,13 +42,20 @@ const beltRow = {
   scores: [],
 };
 
-test("searchStateFrom distinguishes offline from results", () => {
+test("searchStateFrom distinguishes all-source offline from a source outage", () => {
   const skippedOffline = [
     { source: "skills.sh", reason: "offline", message: "Source is offline." },
     { source: "skillsmp", reason: "offline", message: "Source is offline." },
   ];
-  assert.deepEqual(searchStateFrom("lint", [skillRow], skippedOffline), {
+  assert.deepEqual(searchStateFrom("lint", [], skippedOffline, 0), {
     state: "offline",
+    text: "lint",
+    rows: [],
+    skipped: skippedOffline,
+  });
+
+  assert.deepEqual(searchStateFrom("lint", [skillRow], skippedOffline, 1), {
+    state: "results",
     text: "lint",
     rows: [skillRow],
     skipped: skippedOffline,
@@ -62,14 +69,14 @@ test("searchStateFrom distinguishes offline from results", () => {
       message: "Source rate limit reached.",
     },
   ];
-  assert.deepEqual(searchStateFrom("lint", [skillRow], mixedSkipped), {
+  assert.deepEqual(searchStateFrom("lint", [skillRow], mixedSkipped, 1), {
     state: "results",
     text: "lint",
     rows: [skillRow],
     skipped: mixedSkipped,
   });
 
-  assert.deepEqual(searchStateFrom("lint", [], []), {
+  assert.deepEqual(searchStateFrom("lint", [], [], 1), {
     state: "results",
     text: "lint",
     rows: [],

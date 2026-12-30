@@ -184,8 +184,10 @@ export function searchStateFrom(
   text: string,
   rows: readonly ResultRow[],
   skipped: readonly SkippedSource[],
+  respondingSources: number,
 ): SearchState {
   if (
+    respondingSources === 0 &&
     skipped.length > 0 &&
     skipped.every((entry) => entry.reason === "offline")
   ) {
