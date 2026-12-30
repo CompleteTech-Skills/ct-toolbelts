@@ -1,0 +1,175 @@
+/** Picker form for the core SaveQuestion model. */
+
+import {
+  answerSaveQuestion,
+  type SaveAnswerResult,
+  type SaveQuestion,
+} from "../../core/src/save-question.ts";
+import type { PutResult } from "../../core/src/belt-library.ts";
+import type { ItemRef } from "../../core/src/session-events.ts";
+import {
+  actionForm,
+  el,
+  type ActionValues,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
+
+export const SAVE_QUESTION_ACTION = "save-question-answer";
+
+export type SaveQuestionViewState = {
+  name?: string;
+  selected?: readonly ItemRef[];
+  message?: string;
+};
+
+export type SaveQuestionSubmission = {
+  result: SaveAnswerResult;
+  view: PickerView;
+};
+
+function refKey(ref: ItemRef): string {
+  return `${ref.kind}\0${ref.id}`;
+}
+
+function one(values: ActionValues, key: string): string | null {
+  const entries = values[key];
+  return entries?.length === 1 ? (entries[0] ?? null) : null;
+}
+
+/** Translate the visible form indexes back to the question's distinct references. */
+export function saveQuestionAnswer(
+  question: SaveQuestion,
+  values: ActionValues,
+): unknown {
+  if (one(values, "action") !== SAVE_QUESTION_ACTION) {
+    return { choice: "invalid-action" };
+  }
+
+  const choice = one(values, "choice");
+  if (
+    choice !== "save" &&
+    choice !== "not-now" &&
+    choice !== "never-in-project"
+  ) {
+    return { choice: "invalid-action" };
+  }
+
+  const selected = (values.selected ?? []).flatMap((entry) => {
+    if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
+    const item = question.items[Number(entry)];
+    return item === undefined ? [] : [item.ref];
+  });
+  return {
+    choice,
+    name: one(values, "name") ?? question.suggestedName,
+    selected,
+  };
+}
+
+function messageFor(result: SaveAnswerResult): string {
+  if (result.status === "name-taken") return "That belt name is already taken.";
+  if (result.status === "invalid") {
+    return (
+      result.problems.map(String).join(" ") || "The belt could not be saved."
+    );
+  }
+  if (result.status === "saved") return "Belt saved.";
+  if (result.status === "opt-out")
+    return "I won’t ask to save a belt again in this project.";
+  return "Nothing was saved.";
+}
+
+/** Render the suggested name and each candidate as a separately labelled checkbox. */
+export function saveQuestionView(
+  question: SaveQuestion,
+  state: SaveQuestionViewState = {},
+): PickerView {
+  const name = state.name ?? question.suggestedName;
+  const selected = new Set(
+    (
+      state.selected ??
+      question.items.filter((item) => item.checked).map((item) => item.ref)
+    ).map(refKey),
+  );
+  const children: ViewNode[] = [el("h2", {}, "Save a belt?")];
+  if (state.message !== undefined && state.message.length > 0) {
+    children.push(el("p", { class: "error", role: "status" }, state.message));
+  }
+  children.push(
+    el(
+      "label",
+      {},
+      "Belt name",
+      el("input", {
+        type: "text",
+        name: "name",
+        value: name,
+        maxlength: "64",
+        required: true,
+      }),
+    ),
+    el(
+      "fieldset",
+      {},
+      el("legend", {}, "Items to include"),
+      ...question.items.map((item, index) =>
+        el(
+          "label",
+          {},
+          el("input", {
+            type: "checkbox",
+            name: "selected",
+            value: String(index),
+            ...(selected.has(refKey(item.ref)) ? { checked: true } : {}),
+          }),
+          item.label,
+          el("small", {}, ` (${item.ref.kind}: ${item.ref.id})`),
+        ),
+      ),
+    ),
+    el("button", { type: "submit", name: "choice", value: "save" }, "Save"),
+    el(
+      "button",
+      { type: "submit", name: "choice", value: "not-now" },
+      "Not now",
+    ),
+    el(
+      "button",
+      { type: "submit", name: "choice", value: "never-in-project" },
+      "Don’t ask in this project",
+    ),
+  );
+
+  return {
+    title: "Save a belt",
+    body: [actionForm(SAVE_QUESTION_ACTION, {}, ...children)],
+    announcement: state.message ?? null,
+  };
+}
+
+/** Submit a picker action through the existing core answer handler. */
+export async function submitSaveQuestion(
+  question: SaveQuestion,
+  values: ActionValues,
+  put: (text: string, origin: "saved") => Promise<PutResult>,
+): Promise<SaveQuestionSubmission> {
+  const answer = saveQuestionAnswer(question, values);
+  const result = await answerSaveQuestion(question, answer, put);
+  const choice = one(values, "choice");
+  const shouldKeepForm = choice === "save" && result.status !== "saved";
+  return {
+    result,
+    view: saveQuestionView(question, {
+      name: one(values, "name") ?? question.suggestedName,
+      selected: shouldKeepForm
+        ? (values.selected ?? []).flatMap((entry) => {
+            if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
+            const item = question.items[Number(entry)];
+            return item === undefined ? [] : [item.ref];
+          })
+        : undefined,
+      message: messageFor(result),
+    }),
+  };
+}
