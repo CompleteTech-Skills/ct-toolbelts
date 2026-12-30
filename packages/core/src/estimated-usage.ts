@@ -70,7 +70,10 @@ export function contextUsage(input: {
   }
 
   if (input.reported !== undefined) {
-    return { basis: "reported", items: input.reported as UsageItem[] };
+    return {
+      basis: "reported",
+      items: input.reported.map((item) => ({ ...item })),
+    };
   }
 
   const byKind = new Map<
