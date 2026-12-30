@@ -126,6 +126,50 @@ test("parses complete YAML descriptions and rejects invalid values", async (t) =
   }
 });
 
+async function makeTestSymlink(
+  target,
+  path,
+  create = symlink,
+  platform = process.platform,
+) {
+  try {
+    await create(target, path);
+    return true;
+  } catch (error) {
+    if (
+      platform === "win32" &&
+      (error.code === "EPERM" || error.code === "EACCES")
+    )
+      return false;
+    throw error;
+  }
+}
+
+test("handles unavailable Windows symlink privileges without hiding other failures", async () => {
+  for (const code of ["EPERM", "EACCES"]) {
+    const create = async () => {
+      throw Object.assign(new Error(code), { code });
+    };
+    assert.equal(
+      await makeTestSymlink("target", "link", create, "win32"),
+      false,
+    );
+    await assert.rejects(makeTestSymlink("target", "link", create, "linux"), {
+      code,
+    });
+  }
+  const create = async () => {
+    throw Object.assign(new Error("missing"), { code: "ENOENT" });
+  };
+  await assert.rejects(makeTestSymlink("target", "link", create, "win32"), {
+    code: "ENOENT",
+  });
+  assert.equal(
+    await makeTestSymlink("target", "link", async () => {}, "win32"),
+    true,
+  );
+});
+
 test("refuses unlisted paths, parent paths, and symlinks", async (t) => {
   const folder = await fixture(t);
   const reader = createSkillReader(() => true);
@@ -134,15 +178,25 @@ test("refuses unlisted paths, parent paths, and symlinks", async (t) => {
   await assert.rejects(reader.read("skill", "missing.md"));
   await assert.rejects(reader.read("skill", "/etc/passwd"));
   await assert.rejects(reader.read("skill", "references\\guide.md"));
-  await rm(join(folder.path, "references"), { recursive: true });
-  await mkdir(join(folder.path, "references"));
-  const outside = join(folder.path, "outside.md");
-  await writeFile(outside, "outside\n");
-  await symlink(outside, join(folder.path, "references", "guide.md"));
-  await assert.rejects(
-    reader.read("skill", "references/guide.md"),
-    /symbolic link/i,
-  );
+  await t.test("refuses a symlink when creation is supported", async (t) => {
+    await rm(join(folder.path, "references"), { recursive: true });
+    await mkdir(join(folder.path, "references"));
+    const outside = join(folder.path, "outside.md");
+    await writeFile(outside, "outside\n");
+    if (
+      !(await makeTestSymlink(
+        outside,
+        join(folder.path, "references", "guide.md"),
+      ))
+    ) {
+      t.skip("Windows symlink privilege is unavailable");
+      return;
+    }
+    await assert.rejects(
+      reader.read("skill", "references/guide.md"),
+      /symbolic link/i,
+    );
+  });
 });
 
 test("binary shipped files return path and size, and unloaded reads fail", async (t) => {
