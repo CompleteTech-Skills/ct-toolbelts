@@ -2,7 +2,10 @@ import {
   DEFAULT_SCORE_SETTINGS,
   type ScoreSettings,
 } from "../../../core/src/score-settings.ts";
-import { readScoreSettings } from "../../../picker/src/score-settings-view.ts";
+import {
+  plainDecimal,
+  readScoreSettings,
+} from "../../../picker/src/score-settings-view.ts";
 import { createScreen, type ScreenEvent, type ScreenView } from "./screen.ts";
 
 const FIELDS = [
@@ -21,10 +24,10 @@ export type PiScorePreferenceScreen = {
 
 function valuesFrom(settings: ScoreSettings): Record<FieldKey, string> {
   return {
-    warning: String(settings.warning),
-    slowDown: String(settings.slowDown),
-    strongWarning: String(settings.strongWarning),
-    multiplier: String(settings.multiplier),
+    warning: plainDecimal(settings.warning),
+    slowDown: plainDecimal(settings.slowDown),
+    strongWarning: plainDecimal(settings.strongWarning),
+    multiplier: plainDecimal(settings.multiplier),
   };
 }
 

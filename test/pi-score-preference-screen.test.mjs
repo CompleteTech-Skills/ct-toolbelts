@@ -38,6 +38,19 @@ test("edits decimal values and submits only a validated proposal", () => {
   ]);
 });
 
+test("submits an unchanged small multiplier as a plain decimal", () => {
+  const outcomes = [];
+  const initial = { ...defaults, multiplier: 0.0000001 };
+  const screen = createPiScorePreferenceScreen(initial, (outcome) =>
+    outcomes.push(outcome),
+  );
+
+  assert.match(screen.render(80).join(" "), /Multiplier: 0\.0000001/);
+  activate(screen, 1);
+
+  assert.deepEqual(outcomes, [{ type: "submit", settings: initial }]);
+});
+
 test("equal thresholds stay visible with parser corrections; correcting preserves other fields", () => {
   const outcomes = [];
   const screen = createPiScorePreferenceScreen(defaults, (outcome) =>
