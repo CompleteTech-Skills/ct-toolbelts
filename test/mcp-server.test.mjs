@@ -591,15 +591,16 @@ test("session lock coordinates separate processes", async (t) => {
   const source = `import { withSession } from ${JSON.stringify(moduleUrl)};
     await withSession(process.argv[1], "shared", async (s) => {
       process.stdout.write("locked\\n");
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await new Promise(resolve => process.stdin.once("data", resolve));
       s.state.loads.first = [{ kind: "tool", server: "alpha", name: "first", shown: "first" }];
       await s.save();
     });`;
   const child = spawn(
     process.execPath,
     ["--experimental-strip-types", "--input-type=module", "-e", source, root],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["pipe", "pipe", "pipe"] },
   );
+  t.after(() => child.kill());
   const ended = new Promise((resolve, reject) => {
     let errors = "";
     child.stderr.on("data", (data) => {
@@ -623,12 +624,22 @@ test("session lock coordinates separate processes", async (t) => {
     sessionId: "shared",
     backend: b.value,
   });
-  await server.handle({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name: "load", arguments: { name: "other" } },
-  });
+  let requestFinished = false;
+  const request = server
+    .handle({
+      jsonrpc: "2.0",
+      id: 1,
+      method: "tools/call",
+      params: { name: "load", arguments: { name: "other" } },
+    })
+    .then((result) => {
+      requestFinished = true;
+      return result;
+    });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(requestFinished, false, "the second process waits for the lock");
+  child.stdin.end("release\n");
+  await request;
   await ended;
   const { openSession } =
     await import("../packages/server/src/session-state.ts");
