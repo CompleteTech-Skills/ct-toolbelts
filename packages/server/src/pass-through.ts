@@ -1,0 +1,219 @@
+import { toolFingerprint } from "../../core/src/tool-fingerprint.ts";
+import type { ToolDefinition } from "../../core/src/tool-fingerprint.ts";
+import type { McpConnection } from "./mcp-client.ts";
+
+export type ServerRef = {
+  name: string;
+  origin: "agent" | "address";
+  url?: string;
+};
+export type Review = (
+  server: string,
+  tool: ToolDefinition,
+  expectedFingerprint: string,
+) => Promise<"load" | "warn" | "hold">;
+export type Approve = (
+  server: string,
+  tool: ToolDefinition,
+  args: Record<string, unknown>,
+) => Promise<boolean>;
+
+export function serversFromConfig(
+  agent: "claude-code" | "codex" | "antigravity" | "pi",
+  parsed: unknown,
+): ServerRef[] {
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
+    return [];
+  const root = parsed as Record<string, unknown>;
+  const field = agent === "codex" ? "mcp_servers" : "mcpServers";
+  const servers = root[field];
+  if (servers === null || typeof servers !== "object" || Array.isArray(servers))
+    return [];
+  return Object.keys(servers).map((name) => ({ name, origin: "agent" }));
+}
+
+export function serverFromAddress(name: string, address: string): ServerRef {
+  let url: URL;
+  try {
+    url = new URL(address);
+  } catch {
+    throw new TypeError("Server address must be a valid HTTPS URL");
+  }
+  if (url.protocol !== "https:")
+    throw new TypeError("Server address must use HTTPS");
+  if (url.username || url.password)
+    throw new TypeError("Server address must not contain credentials");
+  return { name, origin: "address", url: url.href };
+}
+
+type NamedTool = { name: string; fingerprint: string };
+type LoadedTool = {
+  server: string;
+  tool: ToolDefinition;
+  expectedFingerprint: string;
+};
+
+function displayTool(tool: ToolDefinition, warning = false): string {
+  const schema = tool.inputSchema;
+  const properties =
+    schema !== null && typeof schema === "object" && !Array.isArray(schema)
+      ? (schema as Record<string, unknown>).properties
+      : undefined;
+  const required =
+    schema !== null && typeof schema === "object" && !Array.isArray(schema)
+      ? (schema as Record<string, unknown>).required
+      : undefined;
+  const requiredNames = new Set(
+    Array.isArray(required)
+      ? required.filter((name): name is string => typeof name === "string")
+      : [],
+  );
+  const inputs =
+    properties !== null &&
+    typeof properties === "object" &&
+    !Array.isArray(properties)
+      ? Object.entries(properties as Record<string, unknown>).map(
+          ([name, property]) => {
+            const type =
+              property !== null &&
+              typeof property === "object" &&
+              !Array.isArray(property)
+                ? (property as Record<string, unknown>).type
+                : undefined;
+            return `${name}: ${typeof type === "string" ? type : "unknown"}${requiredNames.has(name) ? " (required)" : ""}`;
+          },
+        )
+      : [];
+  const description =
+    typeof tool.description === "string"
+      ? tool.description.replace(/\s+/g, " ").trim().split("\n", 1)[0]
+      : "";
+  return `${warning ? "Warning: " : ""}${String(tool.name)}(${inputs.join(", ")})${description ? ` — ${description}` : ""}`;
+}
+
+export function createPassThrough(deps: {
+  connect(server: string): Promise<McpConnection>;
+  review: Review;
+  approve: Approve;
+}) {
+  const connections = new Map<string, Promise<McpConnection>>();
+  const loaded = new Map<string, LoadedTool>();
+  const held = new Set<string>();
+  const dirty = new Set<string>();
+  const refreshes = new Map<string, Promise<void>>();
+
+  const connectionFor = (server: string) => {
+    let connection = connections.get(server);
+    if (!connection) {
+      connection = deps.connect(server);
+      connections.set(server, connection);
+      void connection.then((connected) =>
+        connected.onToolsChanged(() => dirty.add(server)),
+      );
+    }
+    return connection;
+  };
+
+  async function refresh(server: string): Promise<void> {
+    if (!dirty.has(server)) return;
+    let active = refreshes.get(server);
+    if (!active) {
+      active = (async () => {
+        dirty.delete(server);
+        const connection = await connectionFor(server);
+        const tools = await connection.listTools();
+        const byName = new Map(
+          tools
+            .filter((tool) => typeof tool.name === "string")
+            .map((tool) => [tool.name as string, tool]),
+        );
+        for (const [key, entry] of loaded) {
+          if (entry.server !== server) continue;
+          const current = byName.get(entry.tool.name as string);
+          if (!current) {
+            loaded.delete(key);
+            continue;
+          }
+          const decision = await deps.review(
+            server,
+            current,
+            entry.expectedFingerprint,
+          );
+          if (decision === "hold") {
+            loaded.delete(key);
+            held.add(key);
+          } else {
+            loaded.set(key, { ...entry, tool: current });
+          }
+        }
+      })();
+      refreshes.set(server, active);
+    }
+    try {
+      await active;
+    } finally {
+      if (refreshes.get(server) === active) refreshes.delete(server);
+    }
+  }
+
+  return {
+    async load(server: string, namedTools: NamedTool[]) {
+      const connection = await connectionFor(server);
+      const definitions = await connection.listTools();
+      const byName = new Map(
+        definitions
+          .filter((tool) => typeof tool.name === "string")
+          .map((tool) => [tool.name as string, tool]),
+      );
+      const items: { kind: "tool"; name: string; shown: string }[] = [];
+      const missing: string[] = [];
+      const newlyHeld: string[] = [];
+      for (const requested of namedTools) {
+        const tool = byName.get(requested.name);
+        const key = `${server}/${requested.name}`;
+        if (!tool) {
+          missing.push(requested.name);
+          continue;
+        }
+        const decision = await deps.review(server, tool, requested.fingerprint);
+        if (decision === "hold") {
+          loaded.delete(key);
+          held.add(key);
+          newlyHeld.push(requested.name);
+          continue;
+        }
+        held.delete(key);
+        loaded.set(key, {
+          server,
+          tool,
+          expectedFingerprint: requested.fingerprint,
+        });
+        items.push({
+          kind: "tool",
+          name: key,
+          shown: displayTool(tool, decision === "warn"),
+        });
+      }
+      return { items, missing, held: newlyHeld };
+    },
+    unload(name: string) {
+      loaded.delete(name);
+      held.delete(name);
+    },
+    async run(name: string, args: Record<string, unknown>) {
+      const entry = loaded.get(name);
+      if (!entry)
+        throw new Error(held.has(name) ? "Tool is held" : "Tool is not loaded");
+      await refresh(entry.server);
+      const current = loaded.get(name);
+      if (!current)
+        throw new Error(held.has(name) ? "Tool is held" : "Tool is not loaded");
+      if ((await deps.approve(current.server, current.tool, args)) !== true)
+        throw new Error("Tool call requires approval");
+      return (await connectionFor(current.server)).callTool(
+        current.tool.name as string,
+        args,
+      );
+    },
+  };
+}
