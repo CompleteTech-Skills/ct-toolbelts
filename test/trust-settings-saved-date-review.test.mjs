@@ -447,6 +447,39 @@ test("handles read failures and empty snapshots cleanly without side effects", a
   assert.throws(() => createTrustSavedDateReviewScreen(null), TypeError);
 });
 
+test("actions keep showing the unreadable notice after refresh fails", async () => {
+  const reader = memoryReader(
+    checkTrustState({
+      grants: [
+        saved(
+          grant({ scopeId: "skill:kept", itemId: "skill:kept" }),
+          "Kept skill",
+        ),
+      ],
+      organizations: [],
+    }),
+  );
+  const screen = createTrustSavedDateReviewScreen(reader);
+  assert.match(await screen.page(), /skill:kept/);
+
+  reader.set(new Error("read failed"));
+  const refreshed = await screen.actions[TRUST_REVIEW_REFRESH_ACTION]({});
+  assert.match(
+    refreshed.announcement ?? "",
+    /Current settings could not be read/,
+  );
+
+  const changedMode = await screen.actions[TRUST_REVIEW_MODE_ACTION]({
+    mode: ["newest-first"],
+  });
+  assert.match(
+    changedMode.announcement ?? "",
+    /Current settings could not be read/,
+  );
+  assert.match(changedMode.main, /Current settings could not be read/);
+  assert.doesNotMatch(changedMode.main, /skill:kept/);
+});
+
 test("serves read-only view safely over startPicker without exposing write actions", async () => {
   const state = checkTrustState({
     grants: [

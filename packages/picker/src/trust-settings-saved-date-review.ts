@@ -669,6 +669,7 @@ export function createTrustSavedDateReviewScreen(
       lastSnapshot = state;
       return state;
     } catch {
+      lastSnapshot = null;
       return null;
     }
   }
