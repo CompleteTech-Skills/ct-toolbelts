@@ -165,13 +165,17 @@ export function checkBeltNotice(o: {
 
   if (notice !== null) {
     const state = notice.state === "withdrawn" ? "withdrawn" : "on hold";
+    const issueText = `The notice was issued on ${safeBeltNoticeText(notice.at)}.`;
+    const checkedText = checkedAt
+      ? `${stale ? "The saved list is out of date. " : ""}The saved list was last checked on ${safeBeltNoticeText(checkedAt)}.`
+      : "The saved list is out of date; its last check date is unavailable.";
     return {
       status: "warn",
       notice,
       needsPerson: true,
       stale,
       lastChecked: checkedAt,
-      text: `${safeBeltNoticeText(o.belt)} is ${state}: ${safeBeltNoticeText(notice.reason)} You can still choose to load it.`,
+      text: `${safeBeltNoticeText(o.belt)} is ${state}: ${safeBeltNoticeText(notice.reason)} ${issueText} ${checkedText} You can still choose to load it.`,
     };
   }
 
