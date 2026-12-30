@@ -239,6 +239,27 @@ test("changed meanwhile (modified or deleted) returns changed and writes nothing
   assert.deepEqual(missingResult, { status: "changed" });
 });
 
+test("a removed library folder makes an accepted update return changed", async (t) => {
+  const { library, root } = await sandbox(t);
+  const belt = baseBelt();
+  const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
+  assert.equal(stored.status, "stored");
+  const offer = offerBeltUpdate(stored.entry, belt, [
+    skill("new-skill", "skills/new-skill", COMMIT_B),
+  ]);
+  assert.ok(offer);
+
+  await rm(root, { recursive: true, force: true });
+  const result = await answerBeltUpdate({
+    offer,
+    belt,
+    answer: { choice: "update" },
+    library,
+  });
+
+  assert.deepEqual(result, { status: "changed" });
+});
+
 test("mismatched belt name cannot redirect an update to another entry", async (t) => {
   const { library } = await sandbox(t);
   const beltA = baseBelt({ name: "belt-a" });

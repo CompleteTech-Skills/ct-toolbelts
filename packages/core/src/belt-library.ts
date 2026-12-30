@@ -219,19 +219,25 @@ export function openBeltLibrary(o: {
         ? { status: "changed" }
         : { status: "invalid", problems: next.problems };
     }
-    return nodeEventFiles().withLock(filePath(id), async () => {
-      const current = await readEntry(id);
-      if (
-        !current ||
-        current.text !== expectedText ||
-        current.origin !== origin
-      )
+    try {
+      return await nodeEventFiles().withLock(filePath(id), async () => {
+        const current = await readEntry(id);
+        if (
+          !current ||
+          current.text !== expectedText ||
+          current.origin !== origin
+        )
+          return { status: "changed" };
+        const result = await put(text, origin, { replace: true });
+        if (result.status !== "stored") return result;
+        if (result.entry.id !== id) return { status: "changed" };
+        return result;
+      });
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
         return { status: "changed" };
-      const result = await put(text, origin, { replace: true });
-      if (result.status !== "stored") return result;
-      if (result.entry.id !== id) return { status: "changed" };
-      return result;
-    });
+      throw error;
+    }
   }
 
   async function list(): Promise<{
