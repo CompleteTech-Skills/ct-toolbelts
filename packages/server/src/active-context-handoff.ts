@@ -3,7 +3,8 @@ import {
   type UsageContextState,
 } from "../../core/src/usage-context-bridge.ts";
 import type { SessionScoreContext } from "./session-score-input.ts";
-import { itemKey, type LoadedItem } from "./unload-plan.ts";
+import type { LoadedItem } from "./session-state.ts";
+import { itemKey } from "./unload-plan.ts";
 
 export type ActiveContextHandoff = {
   context: SessionScoreContext;
