@@ -318,6 +318,166 @@ test("scores SARIF rules from tool extensions and resolves their overrides", asy
   assert.equal(report.findings[0].severity, "high");
 });
 
+test("a bare SARIF ruleId inherits the extension score and fails the scan", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "custom-scanner-bare-rule-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "SKILL.md"), "skill text\n");
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const stdout = sarif({
+    tool: {
+      driver: { name: "driver", rules: [{ id: "D1" }] },
+      extensions: [
+        { name: "first", rules: [{ id: "E0" }] },
+        {
+          name: "second",
+          rules: [
+            {
+              id: "E1",
+              defaultConfiguration: { level: "error" },
+              properties: { "security-severity": "9.5" },
+            },
+          ],
+        },
+      ],
+    },
+    results: [
+      { ruleId: "E1", kind: "fail", message: { text: "extension finding" } },
+    ],
+  });
+  const report = await runScanners(
+    { path: root, files: ["SKILL.md"] },
+    [scanner],
+    async ({ args }) => ({
+      exitCode: 0,
+      stdout: args[0] === "--version" ? "1.2.3\n" : stdout,
+      stderr: "",
+      timedOut: false,
+      networkBlocked: true,
+    }),
+  );
+  assert.equal(report.evidence, "failed");
+  assert.deepEqual(report.failures, []);
+  assert.equal(report.findings[0].severity, "critical");
+});
+
+test("unqualified SARIF results and overrides share the resolved extension rule", () => {
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const tool = {
+    driver: { rules: [{ id: "D" }] },
+    extensions: [
+      {
+        name: "extension",
+        rules: [
+          { id: "E1", defaultConfiguration: { level: "error" } },
+          { id: "E2" },
+          { id: "E3" },
+        ],
+      },
+    ],
+  };
+  const toolComponent = { index: 0 };
+  const stdout = sarif({
+    tool,
+    invocations: [
+      {
+        ruleConfigurationOverrides: [
+          {
+            descriptor: { toolComponent, index: 1 },
+            configuration: { level: "error" },
+          },
+          { descriptor: { id: "E3" }, configuration: { level: "error" } },
+        ],
+      },
+    ],
+    results: [
+      { rule: { id: "E1" } },
+      { ruleId: "E2" },
+      { rule: { toolComponent, id: "E3" } },
+    ],
+  });
+  assert.deepEqual(
+    scanner.parse({ stdout }).map((finding) => finding.severity),
+    ["high", "high", "high"],
+  );
+});
+
+test("rejects missing or ambiguous SARIF rule IDs and respects explicit components", () => {
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const tool = {
+    driver: { rules: [{ id: "shared" }] },
+    extensions: [
+      {
+        name: "first",
+        rules: [
+          { id: "shared", defaultConfiguration: { level: "error" } },
+          { id: "duplicate" },
+          { id: "duplicate" },
+          { id: "both" },
+        ],
+      },
+      { name: "second", rules: [{ id: "both" }] },
+    ],
+  };
+  const parse = (result, invocations) =>
+    scanner.parse({
+      stdout: sarif({ tool, results: [result], invocations }),
+    });
+  for (const id of ["missing", "shared", "duplicate", "both"]) {
+    assert.throws(() => parse({ ruleId: id }), /SARIF rule/, id);
+    assert.throws(() => parse({ rule: { id } }), /SARIF rule/, id);
+  }
+  const qualified = {
+    rule: { id: "shared", toolComponent: { name: "first" } },
+  };
+  assert.equal(parse(qualified)[0].severity, "high");
+  assert.throws(
+    () =>
+      parse(qualified, [
+        {
+          ruleConfigurationOverrides: [
+            { descriptor: { id: "shared" }, configuration: { level: "note" } },
+          ],
+        },
+      ]),
+    /SARIF rule/,
+  );
+});
+
+test("rejects conflicting SARIF references instead of picking a lower severity rule", () => {
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const tool = {
+    driver: { name: "driver", rules: [{ id: "D" }] },
+    extensions: [
+      { name: "extension", rules: [{ id: "E" }] },
+      {
+        name: "extension",
+        rules: [{ id: "E", defaultConfiguration: { level: "error" } }],
+      },
+    ],
+  };
+  for (const rule of [
+    { id: "D" },
+    { index: 0 },
+    { toolComponent: { name: "extension" } },
+    { toolComponent: { index: 0, name: "driver" } },
+  ]) {
+    const stdout = sarif({ tool, results: [{ ruleId: "E", rule }] });
+    assert.throws(() => scanner.parse({ stdout }), /SARIF rule/);
+  }
+});
+
 test("resolves SARIF extension rules by guid and fails closed when unresolved", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "custom-scanner-extension-guid-"));
   t.after(() => rm(root, { recursive: true, force: true }));

@@ -215,6 +215,90 @@ function jsonFindings(
   });
 }
 
+type SarifRule = Record<string, unknown>;
+
+function sarifRuleLookup(components: Record<string, unknown>[]) {
+  const byId = new Map<string, { component: number; rule: SarifRule }[]>();
+  const componentRules = components.map((component, index) => {
+    const rules = component.rules === undefined ? [] : component.rules;
+    if (!Array.isArray(rules))
+      throw new TypeError("SARIF component.rules must be an array");
+    return rules.map((rawRule, ruleIndex) => {
+      const rule = record(rawRule, `component.rules[${ruleIndex}]`);
+      if (typeof rule.id === "string") {
+        const matches = byId.get(rule.id) ?? [];
+        matches.push({ component: index, rule });
+        byId.set(rule.id, matches);
+      }
+      return rule;
+    });
+  });
+
+  function componentIndexFor(reference: unknown): number {
+    const ref = record(reference, "rule toolComponent");
+    // SARIF numbers the extensions from zero. The driver precedes them here.
+    const matches = components.flatMap((component, index) => {
+      if (ref.index !== undefined && ref.index !== index - 1) return [];
+      if (
+        ref.guid !== undefined &&
+        (typeof ref.guid !== "string" || ref.guid !== component.guid)
+      )
+        return [];
+      if (
+        ref.name !== undefined &&
+        (typeof ref.name !== "string" || ref.name !== component.name)
+      )
+        return [];
+      return [index];
+    });
+    if (
+      matches.length !== 1 ||
+      (ref.index === undefined &&
+        ref.guid === undefined &&
+        ref.name === undefined)
+    )
+      throw new TypeError("SARIF rule component could not be resolved");
+    return matches[0];
+  }
+
+  return (
+    descriptor: Record<string, unknown>,
+    resultId?: unknown,
+  ): { id: string; entry?: SarifRule } => {
+    if (
+      resultId !== undefined &&
+      descriptor.id !== undefined &&
+      resultId !== descriptor.id
+    )
+      throw new TypeError("SARIF rule identifiers disagree");
+    const referencedId = resultId ?? descriptor.id;
+    const component =
+      descriptor.toolComponent === undefined
+        ? undefined
+        : componentIndexFor(descriptor.toolComponent);
+    if (descriptor.index !== undefined) {
+      const index = descriptor.index;
+      if (typeof index !== "number" || !Number.isInteger(index))
+        throw new TypeError("SARIF rule index must be an integer");
+      const entry = componentRules[component ?? 0][index];
+      if (!entry || (referencedId !== undefined && entry.id !== referencedId))
+        throw new TypeError("SARIF rule index could not be resolved");
+      return { id: requiredText(entry.id, "SARIF rule identifier"), entry };
+    }
+    const id = requiredText(referencedId, "SARIF rule identifier");
+    const matches = byId.get(id) ?? [];
+    const candidates =
+      component === undefined
+        ? matches
+        : matches.filter((entry) => entry.component === component);
+    if (candidates.length > 1)
+      throw new TypeError("SARIF rule identifier is ambiguous");
+    if (!candidates.length && component !== undefined)
+      throw new TypeError("SARIF rule identifier could not be resolved");
+    return { id, entry: candidates[0]?.rule };
+  };
+}
+
 function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
   let parsed: unknown;
   try {
@@ -234,9 +318,6 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
       throw new TypeError(`runs[${runIndex}].results must be an array`);
     const tool = record(run.tool, `runs[${runIndex}].tool`);
     const driver = record(tool.driver, `runs[${runIndex}].tool.driver`);
-    const rules = driver.rules === undefined ? [] : driver.rules;
-    if (!Array.isArray(rules))
-      throw new TypeError("SARIF driver.rules must be an array");
     const extensions = tool.extensions === undefined ? [] : tool.extensions;
     if (!Array.isArray(extensions))
       throw new TypeError("SARIF tool.extensions must be an array");
@@ -246,90 +327,10 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
         record(extension, `tool.extensions[${index}]`),
       ),
     ];
-    const componentRules = components.map((component, index) => {
-      const componentRulesValue =
-        index === 0
-          ? rules
-          : component.rules === undefined
-            ? []
-            : component.rules;
-      if (!Array.isArray(componentRulesValue))
-        throw new TypeError("SARIF component.rules must be an array");
-      return componentRulesValue.map((rawRule, ruleIndex) =>
-        record(rawRule, `component.rules[${ruleIndex}]`),
-      );
-    });
-    const componentIndexFor = (
-      reference: unknown,
-      defaultComponent: number,
-    ): number => {
-      if (reference === undefined) return defaultComponent;
-      const descriptor = record(reference, "rule descriptor");
-      let componentIndex = defaultComponent;
-      if (descriptor.toolComponent !== undefined) {
-        const componentRef = record(
-          descriptor.toolComponent,
-          "rule toolComponent",
-        );
-        if (
-          typeof componentRef.index === "number" &&
-          Number.isInteger(componentRef.index)
-        )
-          componentIndex = componentRef.index + 1;
-        else if (typeof componentRef.guid === "string")
-          componentIndex = components.findIndex(
-            (component) => component.guid === componentRef.guid,
-          );
-        else if (typeof componentRef.name === "string")
-          componentIndex = components.findIndex(
-            (component) => component.name === componentRef.name,
-          );
-        else componentIndex = -1;
-      }
-      if (!componentRules[componentIndex])
-        throw new TypeError("SARIF rule component could not be resolved");
-      return componentIndex;
-    };
-    const ruleFor = (
-      reference: unknown,
-      defaultComponent: number,
-      referencedId?: string,
-    ): Record<string, unknown> | undefined => {
-      if (reference === undefined) return undefined;
-      const descriptor = record(reference, "rule descriptor");
-      const componentIndex = componentIndexFor(reference, defaultComponent);
-      const availableRules = componentRules[componentIndex];
-      if (!availableRules)
-        throw new TypeError("SARIF rule component could not be resolved");
-      if (
-        typeof descriptor.index === "number" &&
-        Number.isInteger(descriptor.index)
-      ) {
-        const indexedRule = availableRules[descriptor.index];
-        if (!indexedRule)
-          throw new TypeError("SARIF rule index could not be resolved");
-        return indexedRule;
-      }
-      const id =
-        typeof descriptor.id === "string" ? descriptor.id : referencedId;
-      if (id !== undefined) {
-        const matchedRule = availableRules.find((item) => item.id === id);
-        if (
-          !matchedRule &&
-          (descriptor.toolComponent !== undefined ||
-            descriptor.index !== undefined)
-        )
-          throw new TypeError("SARIF rule identifier could not be resolved");
-        return matchedRule;
-      }
-      if (
-        descriptor.toolComponent !== undefined ||
-        descriptor.index !== undefined
-      )
-        throw new TypeError("SARIF rule reference could not be resolved");
-      return undefined;
-    };
-    const configuredLevels = new Map<string, unknown>();
+    const ruleFor = sarifRuleLookup(components);
+    // Key overrides by the resolved rule, or by ID when only the override
+    // declares the rule and there is no tool metadata for it.
+    const configuredLevels = new Map<SarifRule | string, unknown>();
     if (run.invocations !== undefined) {
       if (!Array.isArray(run.invocations))
         throw new TypeError("SARIF invocations must be an array");
@@ -344,34 +345,18 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
             );
           for (const rawOverride of item.ruleConfigurationOverrides) {
             const override = record(rawOverride, "rule configuration override");
-            const descriptor =
-              override.descriptor === undefined
-                ? undefined
-                : record(override.descriptor, "override descriptor");
-            const overrideRule = descriptor
-              ? ruleFor(
-                  descriptor,
-                  0,
-                  typeof descriptor.id === "string" ? descriptor.id : undefined,
-                )
-              : undefined;
-            const ruleId =
-              typeof overrideRule?.id === "string"
-                ? overrideRule.id
-                : typeof descriptor?.id === "string"
-                  ? descriptor.id
-                  : undefined;
-            if (ruleId === undefined) continue;
-            const componentIndex = componentIndexFor(descriptor, 0);
+            if (override.descriptor === undefined) continue;
+            const descriptor = record(
+              override.descriptor,
+              "override descriptor",
+            );
+            const { id, entry } = ruleFor(descriptor);
             const configuration =
               override.configuration === undefined
                 ? undefined
                 : record(override.configuration, "override configuration");
             if (configuration && Object.hasOwn(configuration, "level"))
-              configuredLevels.set(
-                `${componentIndex}:${ruleId}`,
-                configuration.level,
-              );
+              configuredLevels.set(entry ?? id, configuration.level);
           }
         }
         for (const property of [
@@ -398,23 +383,17 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
       const result = record(rawResult, `results[${resultIndex}]`);
       const resultRule =
         result.rule === undefined
-          ? undefined
+          ? {}
           : record(result.rule, "SARIF result.rule");
-      const rule = requiredText(
-        result.ruleId ?? resultRule?.id ?? ruleFor(resultRule, 0)?.id,
-        "SARIF result.ruleId or rule.id",
-      );
-      const componentIndex = componentIndexFor(resultRule, 0);
-      const ruleEntry = resultRule
-        ? ruleFor(resultRule, 0, rule)
-        : componentRules[0]?.find((item) => item.id === rule);
+      const { id: rule, entry: ruleEntry } = ruleFor(resultRule, result.ruleId);
+      const configuredLevel = configuredLevels.get(ruleEntry ?? rule);
       const defaultConfiguration =
         ruleEntry?.defaultConfiguration === undefined
           ? undefined
           : record(ruleEntry.defaultConfiguration, "rule.defaultConfiguration");
       const level =
         result.level ??
-        configuredLevels.get(`${componentIndex}:${rule}`) ??
+        configuredLevel ??
         defaultConfiguration?.level ??
         "warning";
       let severity: ScanSeverity;
@@ -429,6 +408,10 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
         kind !== "informational"
       )
         throw new TypeError("SARIF result has an unknown kind");
+      const informational =
+        kind === "pass" || kind === "notApplicable" || kind === "informational";
+      if (!informational && !ruleEntry && configuredLevel == null)
+        throw new TypeError("SARIF rule identifier could not be resolved");
       const properties = ruleEntry?.properties;
       const securitySeverity =
         properties && typeof properties === "object"
@@ -440,12 +423,7 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
           : typeof securitySeverity === "string" && securitySeverity.trim()
             ? Number(securitySeverity)
             : NaN;
-      if (
-        kind === "pass" ||
-        kind === "notApplicable" ||
-        kind === "informational"
-      )
-        severity = "info";
+      if (informational) severity = "info";
       else if (Number.isFinite(score) && score > 0)
         severity =
           score >= 9
