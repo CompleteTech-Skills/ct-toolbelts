@@ -78,7 +78,7 @@ export function scoreSettingsView(
     body.push(
       el(
         "ul",
-        { class: "error", role: "alert" },
+        { id: "score-settings-errors", class: "error", role: "alert" },
         ...problems.map((problem) => el("li", {}, problem)),
       ),
     );
@@ -114,7 +114,9 @@ export function scoreSettingsView(
       {},
       el(
         "fieldset",
-        {},
+        problems.length > 0
+          ? { "aria-describedby": "score-settings-errors" }
+          : {},
         el("legend", {}, "Load score levels and multiplier"),
         ...fieldRows,
       ),
