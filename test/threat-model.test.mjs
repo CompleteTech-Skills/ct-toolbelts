@@ -35,7 +35,7 @@ const rows = model
   .filter((line) => !/^\|\s*[-| ]+\s*\|$/.test(line))
   .filter((line) => line.split("|")[1]?.trim() !== "Threat");
 
-test("all twenty threats have five filled cells and matching issue links", () => {
+test("all twenty threats have five filled cells and owner links", () => {
   assert.equal(rows.length, 20);
   assert.deepEqual(
     rows.map(
@@ -66,14 +66,13 @@ test("all twenty threats have five filled cells and matching issue links", () =>
     if (cells[0] === "Server changes behaviour behind the same definition") {
       assert.match(
         cells[4],
-        /No owner issue is identified; maintainer assignment or written acceptance is needed/,
+        /Accepted by the maintainer on 30 December 2026, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
       );
     } else {
       assert.ok(links.length > 0, row);
     }
     for (const [, label, urlNumber] of links)
       assert.equal(label, urlNumber, row);
-    assert.doesNotMatch(cells[4], /Accepted/i, row);
   }
 });
 
@@ -86,37 +85,25 @@ test("local markdown links in the model resolve", async () => {
 
 test("scope and maintenance rule are stated", () => {
   assert.match(model, /planned safeguards, not test results/);
-  assert.match(
-    model,
-    /No risk is accepted; only the maintainer can accept a risk in writing/,
-  );
+  assert.match(model, /The maintainer has accepted one risk in writing/);
   assert.match(
     model,
     /## Keeping this current[\s\S]*new threat needs an owner issue, or the maintainer's written reason/,
   );
-  assert.match(
-    model,
-    /unchanged-definition server behaviour risk above still needs that decision/,
-  );
 });
 
-test("unchanged-definition server behaviour stays explicitly unresolved", () => {
+test("unchanged-definition server behaviour has written maintainer acceptance", () => {
   const row = rows.find((line) =>
     line.startsWith("| Server changes behaviour behind the same definition |"),
   );
   assert.ok(row);
-  assert.doesNotMatch(row, /#163|#144/);
   assert.match(
     row,
     /No planned defence detects behaviour changes behind an unchanged definition/,
   );
   assert.match(
-    model,
-    /Before merge, the maintainer must identify an owner issue for this risk or record a written reason for accepting it/,
-  );
-  assert.match(
     row,
-    /No owner issue is identified; maintainer assignment or written acceptance is needed/,
+    /Accepted by the maintainer on 30 December 2026, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
   );
 });
 
