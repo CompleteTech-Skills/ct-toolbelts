@@ -27,7 +27,6 @@ interface CommonApprovalFacts {
   readonly scope: ApprovalScope;
   readonly scopeId: string;
   readonly setting: ApprovalSetting;
-  readonly tableRowDisclosed: boolean;
   readonly evidence?: ApprovalEvidence;
 }
 
@@ -55,7 +54,6 @@ export type ApprovalOutcome =
 export interface ApprovalDecision {
   readonly outcome: ApprovalOutcome;
   readonly reason: string;
-  readonly tableCoverage: "verified" | "unverified";
   readonly requiresHumanApproval: boolean;
 }
 
@@ -78,15 +76,10 @@ const operations: readonly ApprovalOperation[] = [
   "unload",
 ];
 
-function decision(
-  outcome: ApprovalOutcome,
-  reason: string,
-  tableCoverage: ApprovalDecision["tableCoverage"],
-): ApprovalDecision {
+function decision(outcome: ApprovalOutcome, reason: string): ApprovalDecision {
   return Object.freeze({
     outcome,
     reason,
-    tableCoverage,
     requiresHumanApproval:
       outcome === "approval-required" ||
       outcome === "paused" ||
@@ -99,23 +92,16 @@ function nonblank(value: unknown): value is string {
 }
 
 /** Evaluate supplied immutable facts without changing or persisting them. */
+export function decideApproval(facts: ApprovalFacts): ApprovalDecision;
+/** @deprecated The legacy disclosure field is ignored; omit it in new callers. */
+export function decideApproval(
+  facts: ApprovalFacts & { readonly tableRowDisclosed: boolean },
+): ApprovalDecision;
 export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
-  const coverage = facts.tableRowDisclosed === true ? "verified" : "unverified";
   const versioned =
     facts.operation === "download" || facts.operation === "load";
   if (versioned && facts.scan === "failed") {
-    return decision(
-      "paused",
-      "The security scan failed; the item is paused.",
-      coverage,
-    );
-  }
-  if (coverage === "unverified") {
-    return decision(
-      "unverified",
-      "The applicable approval table row is undisclosed.",
-      coverage,
-    );
+    return decision("paused", "The security scan failed; the item is paused.");
   }
   if (
     !operations.includes(facts.operation) ||
@@ -125,7 +111,6 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision(
       "unverified",
       "The operation, scope, or setting is invalid or ambiguous.",
-      coverage,
     );
   }
 
@@ -138,7 +123,6 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision(
       "unverified",
       "The scope or item identity is missing or inconsistent.",
-      coverage,
     );
   }
 
@@ -154,22 +138,16 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision(
       "unverified",
       "Scan evidence is missing, ambiguous, or invalid.",
-      coverage,
     );
 
   if (facts.scope === "skill" && facts.setting === "never-ask") {
     return decision(
       "unverified",
       "Never ask is not an available setting for an individual skill.",
-      coverage,
     );
   }
   if (facts.operation !== "search" && typeof facts.isNewItem !== "boolean") {
-    return decision(
-      "unverified",
-      "The item status is missing or invalid.",
-      coverage,
-    );
+    return decision("unverified", "The item status is missing or invalid.");
   }
 
   // Never-ask grants cover the scope; versions remain tied to each item.
@@ -196,7 +174,6 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision(
       "approval-required",
       "No valid approval evidence matches this operation and scope.",
-      coverage,
     );
   }
 
@@ -204,16 +181,11 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision(
       "allowed",
       `The approval covers this ${facts.operation} operation.`,
-      coverage,
     );
   }
 
   if (!nonblank(facts.currentVersion)) {
-    return decision(
-      "unverified",
-      "The current version is missing or blank.",
-      coverage,
-    );
+    return decision("unverified", "The current version is missing or blank.");
   }
 
   // A disabled scanner requires explicit approval of this exact item/version.
@@ -227,13 +199,11 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
       return decision(
         "allowed",
         "The unscanned version was explicitly approved.",
-        coverage,
       );
     }
     return decision(
       "approval-required",
       "This unscanned version needs explicit approval.",
-      coverage,
     );
   }
 
@@ -242,7 +212,6 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
       return decision(
         "allowed",
         "The matching scope approval covers this new item.",
-        coverage,
       );
     }
     if (
@@ -254,13 +223,11 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
       return decision(
         "allowed",
         "The new item and exact version were explicitly approved.",
-        coverage,
       );
     }
     return decision(
       "approval-required",
       "A new item needs approval under this setting.",
-      coverage,
     );
   }
 
@@ -273,33 +240,24 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
         (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
       )
     ) {
-      return decision(
-        "unverified",
-        "Observed item versions are invalid.",
-        coverage,
-      );
+      return decision("unverified", "Observed item versions are invalid.");
     }
     const matches = evidence.observedVersions.filter(
       (entry) => entry.itemId === facts.itemId,
     );
     if (matches.length > 1)
-      return decision(
-        "unverified",
-        "Observed item versions are ambiguous.",
-        coverage,
-      );
+      return decision("unverified", "Observed item versions are ambiguous.");
     if (matches.length === 1) approvedVersion = matches[0].version;
   }
   if (!nonblank(approvedVersion)) {
     return decision(
       "unverified",
       "The current or approved version is missing or blank.",
-      coverage,
     );
   }
   const sameVersion = approvedVersion === facts.currentVersion;
   if (sameVersion)
-    return decision("allowed", "The exact approved version matches.", coverage);
+    return decision("allowed", "The exact approved version matches.");
 
   if (
     facts.setting === "one-time-plus-updates" ||
@@ -308,12 +266,10 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision(
       "soft-warning",
       "The approved item changed; updates remain covered with a soft warning.",
-      coverage,
     );
   }
   return decision(
     "approval-required",
     "This version differs from the exact approved version.",
-    coverage,
   );
 }
