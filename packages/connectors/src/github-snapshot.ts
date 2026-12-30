@@ -1,0 +1,308 @@
+import type {
+  SkillFolderEntry,
+  SkillFolderIdentity,
+  SkillFolderSnapshot,
+} from "../../core/src/skill-folder-cache.ts";
+
+export type FetchResponseLike = {
+  ok: boolean;
+  status: number;
+  headers: { get(name: string): string | null };
+  json(): Promise<unknown>;
+  arrayBuffer(): Promise<ArrayBuffer>;
+};
+
+export type FetchLike = (
+  input: string,
+  init: { method: "GET"; headers: Record<string, string>; signal: AbortSignal },
+) => Promise<FetchResponseLike>;
+
+export type GitHubSnapshotErrorKind =
+  | "not-found"
+  | "rate-limited"
+  | "offline"
+  | "too-large"
+  | "unsupported"
+  | "bad-response";
+
+export class GitHubSnapshotError extends Error {
+  readonly kind: GitHubSnapshotErrorKind;
+  readonly resetTime?: string;
+  constructor(
+    kind: GitHubSnapshotErrorKind,
+    message: string,
+    resetTime?: string,
+  ) {
+    super(message);
+    this.kind = kind;
+    this.resetTime = resetTime;
+    this.name = "GitHubSnapshotError";
+  }
+}
+
+type TreeEntry = {
+  path: string;
+  mode: string;
+  type: string;
+  sha: string;
+  size?: number;
+};
+type TreeResponse = { sha: string; truncated: boolean; tree: TreeEntry[] };
+
+const fail = (kind: GitHubSnapshotErrorKind, message: string): never => {
+  throw new GitHubSnapshotError(kind, message);
+};
+
+export function createGitHubSnapshotReader(options: {
+  fetch: FetchLike;
+  maxFiles?: number;
+  maxBytes?: number;
+  timeoutMs?: number;
+}): (identity: SkillFolderIdentity) => Promise<SkillFolderSnapshot> {
+  const maxFiles = options.maxFiles ?? 500;
+  const maxBytes = options.maxBytes ?? 10 * 1024 * 1024;
+  const timeoutMs = options.timeoutMs ?? 30_000;
+  if (
+    ![maxFiles, maxBytes, timeoutMs].every(Number.isSafeInteger) ||
+    maxFiles < 0 ||
+    maxBytes < 0 ||
+    timeoutMs <= 0
+  )
+    throw new TypeError("Invalid GitHub snapshot limits");
+
+  return async (identity) => {
+    const match =
+      /^(?:github\.com\/)?([a-z0-9][a-z0-9-]*)\/([a-z0-9_.-]+)$/i.exec(
+        identity.repository,
+      );
+    if (!match) return fail("bad-response", "Invalid GitHub snapshot identity");
+    if (!/^(?:[a-f\d]{40}|[a-f\d]{64})$/i.test(identity.commit))
+      return fail("bad-response", "Invalid GitHub snapshot identity");
+    const [, owner, repository] = match;
+    const parts = identity.folder === "" ? [] : identity.folder.split("/");
+    if (
+      parts.some(
+        (p) =>
+          !p || p === "." || p === ".." || p.includes("\\") || p.includes("\0"),
+      )
+    )
+      fail("bad-response", "Invalid GitHub folder path");
+    const base = `https://api.github.com/repos/${encodeURIComponent(owner!)}/${encodeURIComponent(repository!)}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    const trees: Record<string, string> = {};
+    const request = async (
+      url: string,
+      accept = "application/vnd.github+json",
+    ) => {
+      let response: FetchResponseLike;
+      try {
+        response = await options.fetch(url, {
+          method: "GET",
+          headers: { accept, "x-github-api-version": "2022-11-28" },
+          signal: controller.signal,
+        });
+      } catch {
+        fail(
+          controller.signal.aborted ? "offline" : "offline",
+          "GitHub request failed",
+        );
+      }
+      if (response!.status === 404)
+        fail("not-found", "GitHub object not found");
+      if (response!.status === 403 || response!.status === 429) {
+        const reset = response!.headers.get("x-ratelimit-reset");
+        let resetTime: string | undefined;
+        if (reset && /^\d+$/.test(reset)) {
+          const date = new Date(Number(reset) * 1000);
+          if (!Number.isNaN(date.getTime())) resetTime = date.toISOString();
+        }
+        throw new GitHubSnapshotError(
+          "rate-limited",
+          "GitHub rate limit reached",
+          resetTime,
+        );
+      }
+      if (!response!.ok)
+        fail("bad-response", "GitHub returned an unsuccessful response");
+      return response!;
+    };
+    const getTree = async (
+      sha: string,
+      recursive = false,
+    ): Promise<TreeResponse> => {
+      const response = await request(
+        `${base}/git/trees/${encodeURIComponent(sha)}${recursive ? "?recursive=1" : ""}`,
+      );
+      let value: unknown;
+      try {
+        value = await response.json();
+      } catch {
+        return fail("bad-response", "Invalid GitHub tree response");
+      }
+      if (!value || typeof value !== "object")
+        return fail("bad-response", "Invalid GitHub tree response");
+      const tree = value as TreeResponse;
+      if (
+        tree.sha !== sha ||
+        typeof tree.truncated !== "boolean" ||
+        !Array.isArray(tree.tree)
+      )
+        fail("bad-response", "GitHub tree identity does not match");
+      if (tree.truncated) fail("too-large", "GitHub tree is truncated");
+      for (const entry of tree.tree) {
+        if (
+          !entry ||
+          typeof entry.path !== "string" ||
+          typeof entry.mode !== "string" ||
+          typeof entry.type !== "string" ||
+          !/^[a-f\d]{40,64}$/i.test(entry.sha)
+        )
+          fail("bad-response", "Invalid GitHub tree entry");
+      }
+      return tree;
+    };
+    try {
+      const commitResponse = await request(
+        `${base}/git/commits/${encodeURIComponent(identity.commit)}`,
+        "application/vnd.github.raw",
+      );
+      const commitBytes = new Uint8Array(await commitResponse.arrayBuffer());
+      const commitHeader = new TextDecoder()
+        .decode(commitBytes.subarray(0, 80))
+        .match(/^tree ([a-f\d]+)\n/i);
+      if (!commitHeader || commitHeader[1]!.length !== identity.commit.length)
+        return fail("bad-response", "Invalid GitHub commit object");
+      const rootId = commitHeader[1]!.toLowerCase();
+      const hash = await import("node:crypto");
+      const algorithm = identity.commit.length === 40 ? "sha1" : "sha256";
+      const objectId = (type: string, bytes: Uint8Array) =>
+        hash
+          .createHash(algorithm)
+          .update(`${type} ${bytes.length}\0`)
+          .update(bytes)
+          .digest("hex");
+      if (objectId("commit", commitBytes) !== identity.commit.toLowerCase())
+        fail("bad-response", "GitHub commit does not match requested pin");
+      const b64 = (bytes: Uint8Array) => Buffer.from(bytes).toString("base64");
+      const treeBytes = (entries: TreeEntry[]) =>
+        Buffer.concat(
+          entries
+            .map((e) => [
+              Buffer.from(
+                `${e.mode === "040000" ? "40000" : e.mode} ${e.path}\0`,
+              ),
+              Buffer.from(e.sha, "hex"),
+            ])
+            .flat(),
+        );
+      let selected = rootId;
+      for (const part of parts) {
+        const tree = await getTree(selected);
+        const body = treeBytes(tree.tree);
+        if (objectId("tree", body) !== selected)
+          fail("bad-response", "GitHub tree does not match requested id");
+        trees[selected] = b64(body);
+        const child = tree.tree.find((entry) => entry.path === part);
+        if (!child) return fail("not-found", "GitHub folder not found");
+        if (
+          child.type === "commit" ||
+          child.mode === "160000" ||
+          child.mode === "120000"
+        )
+          fail("unsupported", "GitHub folder contains an unsupported entry");
+        if (child.type !== "tree" || child.mode !== "040000")
+          fail("not-found", "GitHub folder not found");
+        selected = child.sha;
+      }
+      const listing = await getTree(selected, true);
+      const rootBody = treeBytes(
+        listing.tree.filter((entry) => !entry.path.includes("/")),
+      );
+      if (objectId("tree", rootBody) !== selected)
+        fail("bad-response", "GitHub folder tree does not match requested id");
+      trees[selected] = b64(rootBody);
+      const files: TreeEntry[] = [];
+      const directories: TreeEntry[] = [];
+      let totalBytes = 0;
+      for (const entry of listing.tree) {
+        if (
+          entry.type === "commit" ||
+          entry.mode === "160000" ||
+          entry.mode === "120000"
+        )
+          fail("unsupported", "GitHub folder contains an unsupported entry");
+        if (entry.type === "tree" && entry.mode === "040000")
+          directories.push(entry);
+        else if (
+          entry.type === "blob" &&
+          (entry.mode === "100644" || entry.mode === "100755")
+        ) {
+          files.push(entry);
+          if (Number.isSafeInteger(entry.size) && entry.size! >= 0)
+            totalBytes += entry.size!;
+          else fail("bad-response", "GitHub blob size is missing");
+        } else
+          fail("unsupported", "GitHub folder contains an unsupported entry");
+      }
+      if (files.length > maxFiles || totalBytes > maxBytes)
+        fail("too-large", "GitHub folder exceeds configured limits");
+      for (const entry of directories) {
+        const body = treeBytes(
+          listing.tree.filter(
+            (item) =>
+              item.path.startsWith(`${entry.path}/`) &&
+              !item.path.slice(entry.path.length + 1).includes("/"),
+          ),
+        );
+        if (objectId("tree", body) !== entry.sha)
+          fail("bad-response", "GitHub tree does not match requested id");
+        trees[entry.sha] = b64(body);
+      }
+      const entries: SkillFolderEntry[] = [];
+      let next = 0;
+      const worker = async () => {
+        while (next < files.length) {
+          const item = files[next++]!;
+          const response = await request(
+            `${base}/git/blobs/${encodeURIComponent(item.sha)}`,
+            "application/vnd.github.raw",
+          );
+          const bytes = new Uint8Array(await response.arrayBuffer());
+          if (objectId("blob", bytes) !== item.sha)
+            fail("bad-response", "GitHub blob does not match listed object");
+          entries.push({
+            path: item.path,
+            kind: "file",
+            bytes,
+            executable: item.mode === "100755",
+          });
+        }
+      };
+      try {
+        await Promise.all(
+          Array.from({ length: Math.min(6, files.length) }, worker),
+        );
+      } catch (error) {
+        controller.abort();
+        throw error;
+      }
+      return {
+        ...identity,
+        complete: true,
+        git: { commit: b64(commitBytes), trees },
+        entries,
+      };
+    } catch (error) {
+      if (error instanceof GitHubSnapshotError) throw error;
+      throw new GitHubSnapshotError(
+        controller.signal.aborted ? "offline" : "bad-response",
+        controller.signal.aborted
+          ? "GitHub request timed out"
+          : "GitHub response could not be read",
+      );
+    } finally {
+      clearTimeout(timer);
+    }
+  };
+}
