@@ -1,11 +1,8 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Test save name suffix round trips in crowded libraries",
+  "summary": "I added round trip coverage for long job titles and fallback names when the first nine suggestions are already taken. The test checks mixed case matching and the truncation hyphen, then confirms the displayed suggestion saves unchanged through the save screen and reopens with only the selected item. It also checks that all earlier library entries remain intact and dismissal makes no writes.",
+  "tests": "Node 24.24.0: npm run typecheck passed; node --experimental-strip-types --test test/save-name-suffix-roundtrip.test.mjs passed (2 tests). npm run format:check and ./check are the remaining required gates.",
+  "limits": [
+    "The GitHub Node 22.19 and 24 Linux, macOS, and Windows matrix has not been run."
+  ]
 }
