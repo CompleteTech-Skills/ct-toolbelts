@@ -2,10 +2,12 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The review says the preserved listing comparison uses locale-sensitive ordering and fails on macOS.",
+      "done": "This point is already resolved in main and in the PR parent: test/merge-after-cache-replay.test.mjs defines compareCodeUnit and uses it for both listing arrays. The PR changes only the search timeout in that test. Its targeted test passes here; I found no localeCompare call in the comparison."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "On Linux with Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs passed (1 test); node --experimental-strip-types --test --test-concurrency=1 test/deferred-context-question.test.mjs passed (1 test). The macOS CI failure could not be reproduced on this Linux host.",
+  "left": [
+    "The reported macOS CI result was not reproducible here; macOS CI remains unverified locally."
+  ]
 }
