@@ -129,7 +129,9 @@ test("every saved source fixture replays its exchanges and ignores query order",
     const fetch = createReplayFetch(saved);
     for (const exchange of saved.exchanges) {
       const url = new URL(exchange.request.url);
-      const reordered = [...url.searchParams.entries()].reverse();
+      const reordered = [...url.searchParams.entries()].sort(([a], [b]) =>
+        b.localeCompare(a),
+      );
       url.search = "";
       for (const [key, value] of reordered) url.searchParams.append(key, value);
       const response = await fetch(url.href, {
@@ -376,4 +378,94 @@ test("replay matches authentication state and declared non-secret headers", asyn
     }),
     UnexpectedRequestError,
   );
+});
+
+test("listing repositories follow the belt identity rules", () => {
+  const base = {
+    source: "ok",
+    name: "x",
+    listingUrl: "https://example.com",
+    scores: [],
+  };
+  for (const repo of [
+    "github.com/-owner/repo",
+    "github.com/owner-/repo",
+    `github.com/${"a".repeat(40)}/repo`,
+    "github.com/owner/.",
+    "github.com/owner/..",
+    "github.com/owner/",
+    `github.com/a/${"r".repeat(188)}`,
+  ]) {
+    assert.equal(
+      Object.hasOwn(checkListing({ ...base, repo }), "repo"),
+      false,
+      repo,
+    );
+  }
+  for (const repo of [
+    "github.com/a/repo",
+    `github.com/${"a".repeat(39)}/...`,
+    "github.com/a--b/repo._-",
+    `github.com/a/${"r".repeat(187)}`,
+  ]) {
+    assert.equal(checkListing({ ...base, repo }).repo, repo);
+  }
+});
+
+test("replay preserves repeated query value order while sorting names", async () => {
+  const fetch = createReplayFetch({
+    exchanges: [
+      {
+        request: {
+          method: "GET",
+          url: "https://example.com/?sort=price&filter=x&sort=name",
+          auth: "none",
+        },
+        response: { status: 201, body: {} },
+      },
+      {
+        request: {
+          method: "GET",
+          url: "https://example.com/?sort=name&sort=price&filter=x",
+          auth: "none",
+        },
+        response: { status: 202, body: {} },
+      },
+    ],
+  });
+  const call = (url) =>
+    fetch(url, { method: "GET", headers: {}, redirect: "error" });
+  assert.equal(
+    (await call("https://example.com/?filter=x&sort=price&sort=name")).status,
+    201,
+  );
+  assert.equal(
+    (await call("https://example.com/?filter=x&sort=name&sort=price")).status,
+    202,
+  );
+  await assert.rejects(
+    call("https://example.com/?sort=price&sort=other&filter=x"),
+    UnexpectedRequestError,
+  );
+});
+
+test("requestJson does not parse oversized valid JSON", async () => {
+  const raw = JSON.stringify("é".repeat(1024 * 1024));
+  const originalParse = JSON.parse;
+  let parsed = false;
+  JSON.parse = (...args) => {
+    parsed = true;
+    return originalParse(...args);
+  };
+  try {
+    const result = await requestJson(
+      async () => fakeResponse(200, raw),
+      "https://example.com",
+      requestOptions,
+    );
+    assert.equal(result.kind, "bad-response");
+    assert.equal(parsed, false);
+  } finally {
+    JSON.parse = originalParse;
+  }
 });

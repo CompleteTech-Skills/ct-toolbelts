@@ -185,7 +185,10 @@ export function checkListing(value: unknown): SourceListing | null {
   const repo = cleanString(value.repo);
   if (
     repo !== undefined &&
-    /^github\.com\/[a-z0-9-]+\/[a-z0-9._-]+$/.test(repo)
+    repo.length <= 200 &&
+    /^github\.com\/[a-z0-9](?:[a-z0-9-]{0,37}[a-z0-9])?\/(?!\.{1,2}$)[a-z0-9._-]+$/.test(
+      repo,
+    )
   )
     result.repo = repo;
   const path = cleanString(value.path);
@@ -256,11 +259,14 @@ export async function requestJson(
       message: "The source could not be reached.",
     };
   }
+  const oversized = new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024;
   let body: unknown;
-  try {
-    body = JSON.parse(raw);
-  } catch {
-    body = undefined;
+  if (!oversized) {
+    try {
+      body = JSON.parse(raw);
+    } catch {
+      body = undefined;
+    }
   }
   const error = isRecord(body) ? body.error : undefined;
   const code =
@@ -304,7 +310,7 @@ export async function requestJson(
   if (
     response.status < 200 ||
     response.status >= 300 ||
-    new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024 ||
+    oversized ||
     body === undefined
   ) {
     return {

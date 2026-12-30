@@ -5,11 +5,8 @@ import {
 
 function canonicalUrl(input: string): string {
   const url = new URL(input);
-  const params = [...url.searchParams.entries()].sort(
-    ([ak, av], [bk, bv]) => ak.localeCompare(bk) || av.localeCompare(bv),
-  );
-  url.search = "";
-  for (const [key, value] of params) url.searchParams.append(key, value);
+  // URLSearchParams.sort is stable for entries with the same name.
+  url.searchParams.sort();
   url.hash = "";
   return url.href;
 }
