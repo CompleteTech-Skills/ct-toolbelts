@@ -342,11 +342,12 @@ export function applyUsageContext(
       prevContext.definitionInContext === false &&
       item.definitionInContext !== false;
     const sizeExpanded = item.tokens > prevContext.tokens;
+    const reloaded = prevItem !== undefined && !prevItem.loaded && item.loaded;
     if (item.tokens < prevContext.tokens) {
       toReplace.push(toContextItem(id, item));
       hasContextDelta = true;
     }
-    if (definitionDisplayed || sizeExpanded) {
+    if (definitionDisplayed || sizeExpanded || reloaded) {
       toExpand.push(toContextItem(id, item));
       hasContextDelta = true;
     }
