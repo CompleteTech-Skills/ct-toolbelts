@@ -142,6 +142,12 @@ export function accessibilityProblems(
       return id === undefined ? [] : [id];
     }),
   );
+  const textById = new Map(
+    elements.flatMap((node) => {
+      const id = attribute(node, "id");
+      return id === undefined ? [] : [[id, textOf(node.children)] as const];
+    }),
+  );
   const seenIds = new Set([PICKER_MAIN_ID, PICKER_ANNOUNCEMENT_ID]);
   const radios = new Map<ElementNode | undefined, Map<string, ElementNode[]>>();
   for (const node of elements) {
@@ -246,6 +252,20 @@ export function accessibilityProblems(
       }
       firstHeadingSeen = true;
       previousHeading = level;
+      const labelledBy = (attribute(node, "aria-labelledby") ?? "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      const referencedName = labelledBy
+        .map((target) => textById.get(target) ?? "")
+        .join(" ")
+        .trim();
+      if (!text && !ariaLabel && !referencedName) {
+        problems.push({
+          rule: "heading",
+          message: `View heading ${tag} needs a readable name.`,
+        });
+      }
     }
 
     if (id !== undefined) {
@@ -269,10 +289,14 @@ export function accessibilityProblems(
         referenceName === "for"
           ? [reference]
           : reference.trim().split(/\s+/).filter(Boolean);
-      if (targets.some((target) => !ids.has(target))) {
+      const missingTargets = targets.filter((target) => !ids.has(target));
+      if (missingTargets.length > 0) {
         problems.push({
           rule: "reference",
-          message: `${referenceName} must refer to an id in the view.`,
+          message:
+            missingTargets.length === 1
+              ? `${referenceName} refers to missing id "${missingTargets[0]}".`
+              : `${referenceName} refers to missing ids: ${missingTargets.map((target) => `"${target}"`).join(", ")}.`,
         });
       }
     }
