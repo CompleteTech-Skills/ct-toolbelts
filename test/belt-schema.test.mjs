@@ -150,26 +150,91 @@ test("extracts the reference example with LF and CRLF line endings", () => {
   );
 });
 
-test("accepts qualified repositories and rejects dot segments", () => {
-  checkField(
-    skill,
-    "repo",
-    ["github.com/example-org/skills", "github.com/a/" + "b".repeat(187)],
-    [
-      "../..",
-      "example-org/..",
-      "./org/repo",
-      "host/./repo",
-      "host/org/..",
-      "example-org/skills",
-      "github.com/Example-org/skills",
-      "github.com/example-org/Skills",
-      "github.com/a/" + "b".repeat(188),
-      "a",
-      "a//b",
-      "a/b/c/d",
-    ],
-  );
+test("accepts exact repo limits and refuses malformed GitHub repositories", () => {
+  const accepted = [
+    "github.com/a/x",
+    "github.com/a-b/x.y",
+    "github.com/a/.github",
+    "github.com/a/x..y",
+    `github.com/${"a".repeat(39)}/x`,
+    `github.com/a/${"x".repeat(187)}`,
+  ];
+  const refused = [
+    ["github.com/a/.", "pattern"],
+    ["github.com/a/..", "pattern"],
+    ["github.com/./x", "pattern"],
+    ["github.com/../x", "pattern"],
+    ["github.com/-/x", "pattern"],
+    ["github.com/-a/x", "pattern"],
+    ["github.com/a-/x", "pattern"],
+    ["github.com/a/x/", "pattern"],
+    ["github.com/a//x", "pattern"],
+    ["github.com/a/x/y", "pattern"],
+    ["https://github.com/a/x", "pattern"],
+    ["github.com/a", "pattern"],
+    ["github.com/a/x\n", "pattern"],
+    [`github.com/${"a".repeat(40)}/x`, "pattern"],
+    [`github.com/a/${"x".repeat(188)}`, "maxLength"],
+    ["../..", "pattern"],
+    ["./..", "pattern"],
+    ["../x", "pattern"],
+    ["a/.", "pattern"],
+    ["-/x", "pattern"],
+    ["github.com/skills", "pattern"],
+  ];
+
+  for (const [value, expectedKeyword] of refused) {
+    for (const [mode, validate] of [
+      ["local", validateLocalSchema],
+      ["portable", validatePortableSchema],
+    ]) {
+      const belt = structuredClone(example);
+      skill(belt).repo = value;
+      assert.equal(validate(belt), false, `${mode}: ${JSON.stringify(value)}`);
+      const repoErrors = validate.errors.filter(
+        (error) => error.instancePath === "/items/0/repo",
+      );
+      assert.ok(repoErrors.length > 0, `${mode}: repo error for ${value}`);
+      assert.ok(
+        repoErrors.some((error) => error.keyword === expectedKeyword),
+        `${mode}: expected ${expectedKeyword} error for ${value}, got ${JSON.stringify(repoErrors)}`,
+      );
+      assert.ok(
+        validate.errors.every(
+          (error) =>
+            error.instancePath === "/items/0/repo" ||
+            (error.keyword === "oneOf" && error.instancePath === "/items/0") ||
+            (error.keyword === "required" &&
+              error.instancePath === "/items/0" &&
+              error.params.missingProperty === "server") ||
+            (error.keyword === "allOf" && error.instancePath === ""),
+        ),
+        `${mode}: only repo validation failed for ${value}: ${JSON.stringify(validate.errors)}`,
+      );
+    }
+  }
+
+  for (const value of accepted) {
+    const belt = structuredClone(example);
+    skill(belt).repo = value;
+    checkBoth(belt, true, `repo: ${value}`);
+  }
+});
+
+test("repo tests catch removal of the dot-segment guard", () => {
+  const withoutDotSegmentGuard = structuredClone(schema);
+  delete withoutDotSegmentGuard.$id; // Do not register the same schema ID twice.
+  const repoPattern =
+    withoutDotSegmentGuard.$defs.skill.properties.repo.pattern;
+  const dotSegmentGuard = "(?!\\.{1,2}(?![\\s\\S]))";
+  assert.ok(repoPattern.includes(dotSegmentGuard));
+  withoutDotSegmentGuard.$defs.skill.properties.repo.pattern =
+    repoPattern.replace(dotSegmentGuard, "");
+
+  const validateWithoutGuard = ajv.compile(withoutDotSegmentGuard);
+  const belt = structuredClone(example);
+  skill(belt).repo = "github.com/a/..";
+  assert.equal(validateWithoutGuard(belt), true);
 });
 
 test("requires canonical skill folder paths in local and portable belts", () => {
