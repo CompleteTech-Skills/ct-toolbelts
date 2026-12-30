@@ -186,6 +186,70 @@ test("preserves each tool definition state for projected scoring", () => {
   assert.equal(scoreSession(state, context).tokensUsed, 100);
 });
 
+test("preserves absent tool definitions without a context measurement", () => {
+  const initial = startUsageContext({
+    report: { totalWindow: 10_000, freeSpace: null },
+    userSetting: null,
+  });
+  const usage = applyUsageContext(initial, {
+    basis: "reported",
+    items: [
+      {
+        kind: "tool",
+        serverId: "belt",
+        name: "hidden",
+        tokens: 100,
+        loaded: false,
+        resident: false,
+        definitionInContext: false,
+      },
+      {
+        kind: "tool",
+        serverId: "belt",
+        name: "context-only",
+        tokens: 100,
+        loaded: false,
+        resident: false,
+        definitionInContext: false,
+      },
+    ],
+  });
+  assert.equal(usage.context.measurement, undefined);
+
+  const context = handoffUsageContext(usage).context;
+  assert.deepEqual(context, {
+    totalContext: 10_000,
+    definitionAbsentKeys: ["tool:belt/hidden", "tool:belt/context-only"],
+  });
+  const loadedState = {
+    loads: {
+      belt: [
+        {
+          kind: "tool",
+          server: "belt",
+          name: "hidden",
+          shown: "x".repeat(400),
+        },
+      ],
+    },
+    inContext: {},
+  };
+  const inContextState = {
+    loads: {},
+    inContext: {
+      "tool:belt/context-only": {
+        kind: "tool",
+        name: "belt/context-only",
+        tokens: 100,
+      },
+    },
+  };
+  assert.equal(scoreSession(loadedState, context).itemCount, 0);
+  assert.equal(scoreSession(loadedState, context).tokensUsed, 0);
+  assert.equal(scoreSession(inContextState, context).itemCount, 0);
+  assert.equal(scoreSession(inContextState, context).tokensUsed, 0);
+});
+
 test("does not score an unloaded in-context tool with an absent definition", () => {
   const initial = startUsageContext({
     report: { totalWindow: 10_000, freeSpace: null },

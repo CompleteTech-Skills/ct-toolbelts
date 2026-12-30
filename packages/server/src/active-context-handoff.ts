@@ -42,13 +42,20 @@ function sessionItemKey(item: UsageContextState["items"][number]): string {
 export function handoffUsageContext(
   state: UsageContextState,
 ): ActiveContextHandoff {
+  const definitionAbsentKeys: string[] = [];
+  for (const item of state.items) {
+    if (item.kind === "tool" && item.definitionInContext === false) {
+      const key = sessionItemKey(item);
+      if (!definitionAbsentKeys.includes(key)) definitionAbsentKeys.push(key);
+    }
+  }
+
   let context: SessionScoreContext;
   if (state.context.measurement !== undefined) {
     const itemKeys = new Map(
       state.items.map((item) => [item.id, sessionItemKey(item)]),
     );
     const residentTokens: Record<string, number> = {};
-    const definitionAbsentKeys: string[] = [];
     const capacityOnlyResidents: { key: string; kind: "skill" | "tool" }[] = [];
     for (const resident of state.context.measurement.residentItems) {
       const key = itemKeys.get(resident.id);
@@ -66,12 +73,6 @@ export function handoffUsageContext(
         capacityOnlyResidents.push({ key, kind: item.kind });
       }
     }
-    for (const item of state.items) {
-      if (item.kind === "tool" && item.definitionInContext === false) {
-        const key = sessionItemKey(item);
-        if (!definitionAbsentKeys.includes(key)) definitionAbsentKeys.push(key);
-      }
-    }
     context = {
       freeContext: state.context.measurement.freeSpace,
       residentTokens,
@@ -79,9 +80,14 @@ export function handoffUsageContext(
       ...(definitionAbsentKeys.length > 0 ? { definitionAbsentKeys } : {}),
     };
   } else if (state.context.available.tokens !== null) {
-    context = { totalContext: state.context.available.tokens };
+    context = {
+      totalContext: state.context.available.tokens,
+      ...(definitionAbsentKeys.length > 0 ? { definitionAbsentKeys } : {}),
+    };
   } else {
-    context = {};
+    context = {
+      ...(definitionAbsentKeys.length > 0 ? { definitionAbsentKeys } : {}),
+    };
   }
 
   return {
