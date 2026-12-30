@@ -322,6 +322,16 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
         "warning";
       let severity: ScanSeverity;
       const kind = result.kind;
+      if (
+        kind !== undefined &&
+        kind !== "notApplicable" &&
+        kind !== "pass" &&
+        kind !== "fail" &&
+        kind !== "review" &&
+        kind !== "open" &&
+        kind !== "informational"
+      )
+        throw new TypeError("SARIF result has an unknown kind");
       const properties = ruleEntry?.properties;
       const securitySeverity =
         properties && typeof properties === "object"

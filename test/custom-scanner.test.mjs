@@ -288,6 +288,32 @@ test("fails runScanners when SARIF invocation reports an error notification", as
   }
 });
 
+test("fails runScanners for invalid SARIF result kinds", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "custom-scanner-kind-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "SKILL.md"), "skill text\n");
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  for (const kind of ["Fail", null, "bogus"]) {
+    const document = JSON.parse(sarif());
+    document.runs[0].results[0].kind = kind;
+    const report = await runScanners(
+      { path: root, files: ["SKILL.md"] },
+      [scanner],
+      async ({ args }) => ({
+        exitCode: 0,
+        stdout: args[0] === "--version" ? "1.2.3\n" : JSON.stringify(document),
+        stderr: "",
+        timedOut: false,
+        networkBlocked: true,
+      }),
+    );
+    assert.equal(report.evidence, "failed", `kind ${String(kind)}`);
+  }
+});
+
 test("runs a custom scanner through runScanners with a fake process runner", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "custom-scanner-"));
   t.after(() => rm(root, { recursive: true, force: true }));
