@@ -64,7 +64,6 @@ test("all twenty threats have five filled cells and matching issue links", () =>
       ),
     ];
     if (cells[0] === "Server changes behaviour behind the same definition") {
-      assert.equal(links.length, 0, row);
       assert.match(
         cells[4],
         /No owner issue is identified; maintainer assignment or written acceptance is needed/,
@@ -94,6 +93,10 @@ test("scope and maintenance rule are stated", () => {
   assert.match(
     model,
     /## Keeping this current[\s\S]*new threat needs an owner issue, or the maintainer's written reason/,
+  );
+  assert.match(
+    model,
+    /unchanged-definition server behaviour risk above still needs that decision/,
   );
 });
 

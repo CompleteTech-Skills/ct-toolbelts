@@ -28,3 +28,4 @@ Tool Belts is [still in design](../README.md#about). This model describes planne
 ## Keeping this current
 
 A new threat needs an owner issue, or the maintainer's written reason for accepting it.
+The unchanged-definition server behaviour risk above still needs that decision, so this model does not yet meet the ownership requirement for every threat.
