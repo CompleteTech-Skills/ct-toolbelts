@@ -4,6 +4,18 @@ import {
 } from "../../core/src/own-organization.ts";
 import { el, type PickerView } from "./picker-view.ts";
 
+export function organizationMembershipCounts(
+  organizations: readonly OwnOrganization[],
+): { readonly confirmed: number; readonly unchecked: number } {
+  let confirmed = 0;
+  let unchecked = 0;
+  for (const organization of organizations) {
+    if (organization.membership === "confirmed") confirmed += 1;
+    else unchecked += 1;
+  }
+  return { confirmed, unchecked };
+}
+
 export function organizationListView(
   organizations: readonly OwnOrganization[] = noOrganizations,
 ): PickerView {
@@ -49,9 +61,10 @@ export function organizationListView(
     ),
   );
 
+  const { confirmed, unchecked } = organizationMembershipCounts(organizations);
   return {
     title: "Your organizations",
     body,
-    announcement: `Showing ${organizations.length} marked ${organizations.length === 1 ? "organization" : "organizations"}.`,
+    announcement: `Showing ${organizations.length} marked ${organizations.length === 1 ? "organization" : "organizations"}: ${confirmed} ${confirmed === 1 ? "membership confirmed" : "memberships confirmed"}, ${unchecked} unchecked.`,
   };
 }
