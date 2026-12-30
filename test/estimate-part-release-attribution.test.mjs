@@ -131,6 +131,83 @@ test("rounds over combined parts and reconciles each prefix", () => {
   }
 });
 
+test("attributes additive reads after an initial current snapshot", () => {
+  const events = [
+    {
+      kind: "skill",
+      name: "snapshot-first",
+      event: "loaded",
+      text: "summary",
+      textMode: "current",
+    },
+    {
+      kind: "skill",
+      name: "snapshot-first",
+      event: "instructions-read",
+      text: "reference text",
+      textMode: "additional",
+      part: "refs/a.md",
+    },
+  ];
+  const result = estimatePartReleaseAttribution(events)[0];
+  assert.equal(result.initialSummaryTokens, 0);
+  assert.deepEqual(result.parts, { "refs/a.md": 4 });
+  assert.equal(result.totalTokens, 6);
+});
+
+test("tracks part names that match inherited object properties", () => {
+  const events = [
+    {
+      kind: "skill",
+      name: "prototype-parts",
+      event: "loaded",
+      text: "a",
+      textMode: "additional",
+      part: "SKILL.md",
+    },
+    {
+      kind: "skill",
+      name: "prototype-parts",
+      event: "instructions-read",
+      text: "bcdefghijk",
+      textMode: "additional",
+      part: "constructor",
+    },
+    {
+      kind: "skill",
+      name: "prototype-parts",
+      event: "instructions-read",
+      text: "xyzw",
+      textMode: "additional",
+      part: "__proto__",
+    },
+    {
+      kind: "skill",
+      name: "prototype-parts",
+      event: "instructions-read",
+      text: "12345678",
+      textMode: "additional",
+      part: "toString",
+    },
+  ];
+  const result = estimatePartReleaseAttribution(events)[0];
+  assert.deepEqual(
+    result.parts,
+    Object.fromEntries([
+      ["constructor", 2],
+      ["__proto__", 1],
+      ["toString", 2],
+    ]),
+  );
+  assert.equal(result.totalTokens, 6);
+  assert.equal(
+    result.initialSummaryTokens +
+      Object.values(result.parts).reduce((sum, tokens) => sum + tokens, 0) +
+      result.unattributedTokens,
+    result.totalTokens,
+  );
+});
+
 test("combined current replacements drop file attribution and preserve signed corrections, clears, and rereads", () => {
   const events = [
     {

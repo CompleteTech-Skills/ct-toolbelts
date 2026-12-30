@@ -35,6 +35,7 @@ export function estimatePartReleaseAttribution(
 
   const output = new Map<string, PartReleaseAttribution>();
   const hasSummary = new Set<string>();
+  const partsBySkill = new Map<string, Map<string, number>>();
   const prefixes: SeenEvent[] = [];
 
   for (let eventIndex = 0; eventIndex < events.length; eventIndex += 1) {
@@ -53,6 +54,7 @@ export function estimatePartReleaseAttribution(
         steps: [],
       };
       output.set(event.name, result);
+      partsBySkill.set(event.name, new Map());
     }
     if (event.text === undefined && event.event !== "instructions-read")
       continue;
@@ -70,13 +72,18 @@ export function estimatePartReleaseAttribution(
       // A snapshot may combine parts or clear them. File-level history is no
       // longer recoverable, so reset attribution to this unknown source.
       result.initialSummaryTokens = 0;
+      partsBySkill.set(event.name, new Map());
       result.parts = {};
       result.unattributedTokens = totalTokens;
+      hasSummary.add(event.name);
     } else if (!hasSummary.has(event.name)) {
       result.initialSummaryTokens += deltaTokens;
       hasSummary.add(event.name);
     } else if (event.part !== undefined) {
-      result.parts[event.part] = (result.parts[event.part] ?? 0) + deltaTokens;
+      const parts = partsBySkill.get(event.name);
+      if (parts === undefined) throw new Error("Missing skill part totals");
+      parts.set(event.part, (parts.get(event.part) ?? 0) + deltaTokens);
+      result.parts = Object.fromEntries(parts);
     } else {
       result.unattributedTokens += deltaTokens;
     }
