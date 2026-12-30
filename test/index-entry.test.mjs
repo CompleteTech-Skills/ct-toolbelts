@@ -165,7 +165,7 @@ test("only assigns a category for one known non-other category", () => {
   );
 });
 
-test("shortens listing text and lists before validation", () => {
+test("shortens listing display text before validation", () => {
   const entry = entryFromListing(
     {
       name: "n".repeat(250),
@@ -173,8 +173,7 @@ test("shortens listing text and lists before validation", () => {
       description: "d".repeat(2200),
       version: "v".repeat(150),
       provider: "p".repeat(150),
-      sources: Array.from({ length: 25 }, (_, i) => `source-${i}`),
-      tags: Array.from({ length: 25 }, (_, i) => `tag-${i}`),
+      sources: ["catalog"],
     },
     { mayBeSaved: false },
   );
@@ -182,9 +181,52 @@ test("shortens listing text and lists before validation", () => {
   assert.equal(entry.description.length, 2000);
   assert.equal(entry.version.length, 120);
   assert.equal(entry.provider.value.length, 120);
-  assert.equal(entry.sources.value.length, 20);
-  assert.equal(entry.sourceTags.length, 20);
   assert.ok(entry.id.length <= 500);
+});
+
+test("preserves listing labels at the limits and rejects unrepresentable lists", () => {
+  const base = { name: "item", listingUrl: "https://x.test", sources: ["x"] };
+  for (const [inputField, outputField] of [
+    ["sources", "sources"],
+    ["tags", "sourceTags"],
+    ["categories", "sourceCategories"],
+  ]) {
+    const labels = Array.from({ length: 20 }, (_, i) =>
+      `${i}`.padEnd(120, "x"),
+    );
+    const entry = entryFromListing(
+      { ...base, [inputField]: labels },
+      { mayBeSaved: false },
+    );
+    const actual =
+      inputField === "sources" ? entry.sources.value : entry[outputField];
+    assert.deepEqual(actual, labels);
+    assert.notEqual(actual, labels);
+    assert.throws(
+      () =>
+        entryFromListing(
+          { ...base, [inputField]: [...labels, "extra"] },
+          { mayBeSaved: false },
+        ),
+      new RegExp(outputField),
+    );
+    assert.throws(
+      () =>
+        entryFromListing(
+          { ...base, [inputField]: ["x".repeat(121)] },
+          { mayBeSaved: false },
+        ),
+      new RegExp(outputField),
+    );
+    assert.throws(
+      () =>
+        entryFromListing(
+          { ...base, [inputField]: Array(1) },
+          { mayBeSaved: false },
+        ),
+      new RegExp(outputField),
+    );
+  }
 });
 
 test("formats a task in plain language and exports the fixed categories", () => {

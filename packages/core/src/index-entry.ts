@@ -246,11 +246,6 @@ function shorten(value: string | undefined, max: number): string | undefined {
   return value.slice(0, max);
 }
 
-function shortenList(values: string[] | undefined): string[] | undefined {
-  if (values === undefined) return undefined;
-  return values.slice(0, MAX_LIST).map((value) => value.slice(0, 120));
-}
-
 export function entryFromListing(
   listing: ListingForIndex,
   options: { mayBeSaved: boolean; private?: boolean },
@@ -268,23 +263,22 @@ export function entryFromListing(
         : `skill:${JSON.stringify(["url", listing.listingUrl])}`,
     name: shorten(listing.name, 200)!,
     kind: { value: "skill", origin: "stated" },
-    sources: { value: shortenList(listing.sources) ?? [], origin: "stated" },
+    sources: { value: listing.sources, origin: "stated" },
     private: options.private ?? false,
     mayBeSaved: options.mayBeSaved,
   };
   const description = shorten(listing.description, 2000);
   const version = shorten(listing.version, 120);
   const provider = shorten(listing.provider, 120);
-  const tags = shortenList(listing.tags);
-  const categories = shortenList(listing.categories);
   if (description !== undefined) entry.description = description;
   if (version !== undefined) entry.version = version;
   if (provider !== undefined)
     entry.provider = { value: provider, origin: "stated" };
   if (category !== undefined)
     entry.category = { value: category, origin: "stated" };
-  if (tags !== undefined) entry.sourceTags = tags;
-  if (categories !== undefined) entry.sourceCategories = categories;
+  if (listing.tags !== undefined) entry.sourceTags = listing.tags;
+  if (listing.categories !== undefined)
+    entry.sourceCategories = listing.categories;
   return checkIndexEntry(entry);
 }
 

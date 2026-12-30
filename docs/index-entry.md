@@ -4,6 +4,8 @@ An entry describes one skill, tool or belt for local search. `id` is its stable 
 
 Listing conversion encodes the complete repo and path or listing URL in the ID as a tagged JSON array prefixed by `skill:`. The tags distinguish repo/path identities from listing URLs, and JSON string escaping preserves component boundaries. It rejects an ID longer than 500 characters instead of truncating it.
 
+Listing sources, tags and categories are preserved in full. Conversion rejects lists with more than 20 labels or labels longer than 120 characters; sources must also be non-empty. Display text may be shortened to fit its field limits.
+
 The category is chosen by the item's main job. Use the closest one only when it clearly fits; otherwise use `other`.
 
 | Category               | Boundary and example                                                                    |
