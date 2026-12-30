@@ -1,8 +1,0 @@
-{
-  "title": "Exercise connector replay across requested page sizes",
-  "summary": "I added an offline page-size replay helper and a synthetic connector contract test. The test uses the same query and owner at limits 2 and 3, verifies a short page keeps its explicit continuation signal, and checks a full final page, an empty page, and a recorded outage. It repeats the requests in reverse order and reports result mismatches with the requested page and limit. The offline replay acceptance criteria in the brief are met.",
-  "tests": "Node 24.24.0: npm run format:check passed for the changed files; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/connector-replay-page-size-contract.test.mjs passed (2 tests). ./check is the final gate.",
-  "limits": [
-    "This synthetic offline contract does not establish any real site's paging rules; those remain unverified."
-  ]
-}
