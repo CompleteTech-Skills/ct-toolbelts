@@ -277,7 +277,7 @@ test("pinned tool names never cut the server guidance", async (t) => {
   assert.ok(init.result.instructions.length <= 250);
 });
 
-test("normal mode keeps six tools and tells clients to load pinned tools for definitions", async (t) => {
+test("normal mode exposes pinned tool definitions when lookup is available", async (t) => {
   const definition = {
     name: "format_doc",
     description: "Formats a document",
@@ -286,6 +286,11 @@ test("normal mode keeps six tools and tells clients to load pinned tools for def
   const { handle, callTool } = await setup(t, "pinned-definitions", {
     pinned: { belts: ["pack"] },
     backend: {
+      async load(name) {
+        return name === "pack"
+          ? { status: "loaded", items: [toolA] }
+          : { status: "refused", message: "Name was not returned by search." };
+      },
       async lookUpTool() {
         return definition;
       },
@@ -299,27 +304,30 @@ test("normal mode keeps six tools and tells clients to load pinned tools for def
   });
   assert.deepEqual(
     listed.result.tools.map((tool) => tool.name),
-    ["search", "load", "unload", "run_tool", "read_skill", "status"],
+    [
+      "search",
+      "load",
+      "unload",
+      "run_tool",
+      "read_skill",
+      "status",
+      "look_up_tool",
+    ],
   );
-  const unavailable = await callTool("look_up_tool", {
+  const refusedResponse = await callTool("load", { name: "alpha/format_doc" });
+  const refused = JSON.parse(refusedResponse.content[0].text);
+  assert.equal(refused.status, "refused");
+  const available = await callTool("look_up_tool", {
     name: "alpha/format_doc",
   });
-  assert.equal(unavailable.isError, true);
-  assert.match(unavailable.content[0].text, /Unknown tool: look_up_tool/);
+  assert.deepEqual(JSON.parse(available.content[0].text), definition);
   const init = await handle({
     jsonrpc: "2.0",
     id: 2,
     method: "initialize",
     params: {},
   });
-  assert.match(
-    init.result.instructions,
-    /Load for tool definitions: alpha\/format_doc/,
-  );
-  assert.doesNotMatch(
-    init.result.instructions,
-    /Already loaded: alpha\/format_doc/,
-  );
+  assert.match(init.result.instructions, /Already loaded: alpha\/format_doc/);
   assert.ok(init.result.instructions.length <= 250);
 });
 

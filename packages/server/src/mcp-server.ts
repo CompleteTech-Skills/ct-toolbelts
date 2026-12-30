@@ -155,15 +155,18 @@ const codeTools = [
     },
   },
 ];
-export const fixedTools = (codeMode: boolean) => [
+export const fixedTools = (codeMode: boolean, canLookUpTool = codeMode) => [
   ...baseTools,
-  ...(codeMode ? [codeTools[0]!] : []),
+  ...(canLookUpTool ? [codeTools[0]!] : []),
   ...(codeMode ? [codeTools[1]!] : []),
 ];
-export function ownToolTokens(codeMode: boolean): number {
+export function ownToolTokens(
+  codeMode: boolean,
+  canLookUpTool = codeMode,
+): number {
   return estimateItemSize(
     JSON.stringify({
-      tools: fixedTools(codeMode),
+      tools: fixedTools(codeMode, canLookUpTool),
       instructions,
     }),
   );
@@ -298,6 +301,7 @@ export async function createServer({
 }): Promise<{ handle(message: unknown): Promise<object | null> }> {
   await openSession(root, sessionId);
   let initInstructions = instructions;
+  const canLookUpTool = !!backend.lookUpTool;
   if (pinned) {
     const pinnedResult = await withSession(root, sessionId, async (session) => {
       const result = await loadPinnedBelts({
@@ -328,11 +332,11 @@ export async function createServer({
       instructions,
       pinnedResult,
       250,
-      codeMode && !!backend.lookUpTool && !!backend.runScript,
+      canLookUpTool,
     );
   }
   codeMode = codeMode && !!backend.lookUpTool && !!backend.runScript;
-  const tools = fixedTools(codeMode);
+  const tools = fixedTools(codeMode, canLookUpTool);
   const call = async (
     name: string,
     raw: unknown,
@@ -434,9 +438,9 @@ export async function createServer({
     }
     if (name === "status") {
       validate(raw, []);
-      return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode)} tokens`;
+      return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode, canLookUpTool)} tokens`;
     }
-    if (name === "look_up_tool" && codeMode && backend.lookUpTool) {
+    if (name === "look_up_tool" && backend.lookUpTool) {
       const a = validate(raw, ["name"]);
       const itemName = str(a, "name")!;
       const item = resolveTool(state, itemName);
