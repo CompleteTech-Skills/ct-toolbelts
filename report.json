@@ -21,6 +21,6 @@
       "done": "Fixed with point 1; the same test verifies Enter after refresh does not submit an action."
     }
   ],
-  "tests": "Node 24.24.0. npm run format:check passed. npm run typecheck passed. node --experimental-strip-types --test --test-concurrency=1 test/update-offer-keyboard.test.mjs passed (5 tests). git diff --check passed. ./check remains the final required gate.",
+  "tests": "Node 24.24.0. npm run format:check passed. npm run typecheck passed. node --experimental-strip-types --test --test-concurrency=1 test/update-offer-keyboard.test.mjs passed (5 tests). git diff --check passed. An initial ./check call from repo/ could not find the driver; the final ./check is run from pya/.",
   "left": []
 }
