@@ -155,18 +155,15 @@ const codeTools = [
     },
   },
 ];
-export const fixedTools = (codeMode: boolean, canLookUpTool = codeMode) => [
+export const fixedTools = (codeMode: boolean) => [
   ...baseTools,
-  ...(canLookUpTool ? [codeTools[0]!] : []),
+  ...(codeMode ? [codeTools[0]!] : []),
   ...(codeMode ? [codeTools[1]!] : []),
 ];
-export function ownToolTokens(
-  codeMode: boolean,
-  canLookUpTool = codeMode,
-): number {
+export function ownToolTokens(codeMode: boolean): number {
   return estimateItemSize(
     JSON.stringify({
-      tools: fixedTools(codeMode, canLookUpTool),
+      tools: fixedTools(codeMode),
       instructions,
     }),
   );
@@ -301,7 +298,8 @@ export async function createServer({
 }): Promise<{ handle(message: unknown): Promise<object | null> }> {
   await openSession(root, sessionId);
   let initInstructions = instructions;
-  const canLookUpTool = !!backend.lookUpTool;
+  codeMode = codeMode && !!backend.lookUpTool && !!backend.runScript;
+  const canLookUpTool = codeMode;
   if (pinned) {
     const pinnedResult = await withSession(root, sessionId, async (session) => {
       const result = await loadPinnedBelts({
@@ -335,8 +333,7 @@ export async function createServer({
       canLookUpTool,
     );
   }
-  codeMode = codeMode && !!backend.lookUpTool && !!backend.runScript;
-  const tools = fixedTools(codeMode, canLookUpTool);
+  const tools = fixedTools(codeMode);
   const call = async (
     name: string,
     raw: unknown,
@@ -438,7 +435,7 @@ export async function createServer({
     }
     if (name === "status") {
       validate(raw, []);
-      return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode, canLookUpTool)} tokens`;
+      return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode)} tokens`;
     }
     if (name === "look_up_tool" && backend.lookUpTool) {
       const a = validate(raw, ["name"]);

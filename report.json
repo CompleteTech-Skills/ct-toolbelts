@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "Pinned tool definitions in normal mode were announced by tool name even though load only accepts search results.",
-      "done": "Normal mode now exposes look_up_tool when the backend supports it, and the pin notice says the tools are already loaded. The regression test verifies the lookup returns the definition and that load refuses alpha/format_doc when it is not a search result."
+      "point": "Normal mode exposed a seventh lookup tool despite the documented six-tool fixed list.",
+      "done": "The server now adds look_up_tool only when code mode is active. Tests verify the six-tool normal list and the pinned-tool guidance to load for definitions."
     }
   ],
-  "tests": "With Node v24.24.0, npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/mcp-server-loads.test.mjs passed (11/11); node --experimental-strip-types --test test/mcp-server.test.mjs passed (27/27).",
+  "tests": "Node v24.24.0; installed TypeScript 5.9.3 and Prettier 3.10.3. npm run format:check and npm run typecheck passed. node --experimental-strip-types --test test/mcp-server.test.mjs passed (27/27); node --experimental-strip-types --test test/mcp-server-loads.test.mjs passed (11/11). ./check will run after the required commit verification.",
   "left": []
 }

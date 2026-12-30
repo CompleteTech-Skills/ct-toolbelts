@@ -107,15 +107,7 @@ test("tool list stays fixed, code mode adds only its two tools, and instructions
   assert.deepEqual(after, before);
   assert.deepEqual(
     before.map((tool) => tool.name),
-    [
-      "search",
-      "load",
-      "unload",
-      "run_tool",
-      "read_skill",
-      "status",
-      "look_up_tool",
-    ],
+    ["search", "load", "unload", "run_tool", "read_skill", "status"],
   );
   assert.deepEqual(
     fixedTools(true)
@@ -238,7 +230,7 @@ test("only loaded results update session state; shared items remain loaded", asy
         params: { name: "status", arguments: {} },
       })
     ).result.content[0].text,
-    new RegExp(`Own tools: ${ownToolTokens(false, true)} tokens`),
+    new RegExp(`Own tools: ${ownToolTokens(false)} tokens`),
   );
   const isolated = await createServer({
     backend: b.value,
@@ -398,7 +390,7 @@ test("code mode validates, authorizes, and counts only returned definitions", as
     id: 1,
     method: "tools/list",
   });
-  assert.equal(list.result.tools.length, 7);
+  assert.equal(list.result.tools.length, 6);
 });
 
 test("scripts use the checked session tool callback", async (t) => {

@@ -277,22 +277,12 @@ test("pinned tool names never cut the server guidance", async (t) => {
   assert.ok(init.result.instructions.length <= 250);
 });
 
-test("normal mode exposes pinned tool definitions when lookup is available", async (t) => {
-  const definition = {
-    name: "format_doc",
-    description: "Formats a document",
-    inputSchema: { type: "object", properties: { text: { type: "string" } } },
-  };
-  const { handle, callTool } = await setup(t, "pinned-definitions", {
+test("normal mode keeps six fixed tools and guides pinned tools to load", async (t) => {
+  const { handle } = await setup(t, "pinned-definitions", {
     pinned: { belts: ["pack"] },
     backend: {
-      async load(name) {
-        return name === "pack"
-          ? { status: "loaded", items: [toolA] }
-          : { status: "refused", message: "Name was not returned by search." };
-      },
-      async lookUpTool() {
-        return definition;
+      async load() {
+        return { status: "loaded", items: [toolA] };
       },
     },
   });
@@ -304,30 +294,18 @@ test("normal mode exposes pinned tool definitions when lookup is available", asy
   });
   assert.deepEqual(
     listed.result.tools.map((tool) => tool.name),
-    [
-      "search",
-      "load",
-      "unload",
-      "run_tool",
-      "read_skill",
-      "status",
-      "look_up_tool",
-    ],
+    ["search", "load", "unload", "run_tool", "read_skill", "status"],
   );
-  const refusedResponse = await callTool("load", { name: "alpha/format_doc" });
-  const refused = JSON.parse(refusedResponse.content[0].text);
-  assert.equal(refused.status, "refused");
-  const available = await callTool("look_up_tool", {
-    name: "alpha/format_doc",
-  });
-  assert.deepEqual(JSON.parse(available.content[0].text), definition);
   const init = await handle({
     jsonrpc: "2.0",
     id: 2,
     method: "initialize",
     params: {},
   });
-  assert.match(init.result.instructions, /Already loaded: alpha\/format_doc/);
+  assert.match(
+    init.result.instructions,
+    /Load for tool definitions: alpha\/format_doc/,
+  );
   assert.ok(init.result.instructions.length <= 250);
 });
 
