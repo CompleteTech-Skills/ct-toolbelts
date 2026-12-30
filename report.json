@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The helper could count a context read as overlapping because the select promise was unsettled, even when the fixture had not entered its pending window.",
-      "done": "Supported pinning fixtures now require waitForPinPending. The helper waits for this fixture-owned signal before starting context work, and the context-first gate delays the underlying contextSize call until its release. Synthetic selectors hold a real pending gate; the late-pending regression in test/adapter-pin-context-independence.test.mjs detects the wrong report with default options."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node v24.24.0 in repo/: node --experimental-strip-types --test --test-concurrency=1 test/adapter-pin-context-independence.test.mjs passed (12 tests); tsc --project tsconfig.json --noEmit passed. An earlier targeted run failed while synthetic fixtures returned readiness without holding selection; the fixtures were corrected and the final targeted run passed. ./check is pending.",
-  "left": ["The cross-OS CI matrix was not run locally."]
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "left": []
 }
