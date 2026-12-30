@@ -160,6 +160,48 @@ test("skips invalid, non-belt, and private entries", async () => {
   assert.equal(result.skipped, 3);
 });
 
+test("saves only public belts that allow saving", async () => {
+  const noSave = { ...valid, id: "belt:no-save", mayBeSaved: false };
+  const privateBelt = { ...valid, id: "belt:private", private: true };
+  const fixture = make({
+    fetch: async () =>
+      new Response(JSON.stringify([valid, noSave, privateBelt, skill])),
+  });
+
+  const downloaded = await fixture.index.get();
+  assert.deepEqual(downloaded.entries, [valid, noSave]);
+  const saved = JSON.parse(fixture.file.text);
+  const savedEntries = JSON.parse(saved.text);
+  assert.deepEqual(savedEntries, [valid]);
+  assert.equal(saved.text.includes("belt:no-save"), false);
+  assert.equal(saved.text.includes("belt:private"), false);
+  assert.equal(saved.text.includes("skill:one"), false);
+
+  const cached = await fixture.index.get();
+  assert.equal(cached.from, "saved");
+  assert.deepEqual(cached.entries, [valid]);
+  assert.equal(fixture.calls, 1);
+});
+
+test("continues to download when reading the saved copy fails", async () => {
+  let reads = 0;
+  const file = {
+    async read() {
+      reads++;
+      throw new Error("EACCES");
+    },
+    async replace() {},
+  };
+  const fixture = make({ file });
+
+  const result = await fixture.index.get();
+
+  assert.equal(reads, 1);
+  assert.equal(fixture.calls, 1);
+  assert.equal(result.from, "download");
+  assert.deepEqual(result.entries, [valid]);
+});
+
 test("all-invalid nonempty download fails and damaged saved file is replaced", async () => {
   const file = memoryFile("not json");
   const fixture = make({

@@ -123,7 +123,12 @@ export function createPublicBeltIndex(o: {
   }): Promise<PublicIndexResult> {
     if (pending) return pending;
     const operation: Promise<PublicIndexResult> = (async () => {
-      const saved = parseSaved(await o.file.read(), o.url);
+      let saved: SavedIndex | undefined;
+      try {
+        saved = parseSaved(await o.file.read(), o.url);
+      } catch {
+        // A saved copy is optional; continue to the public index when it cannot be read.
+      }
       let savedResult: PublicIndexResult | undefined;
       if (saved) {
         try {
@@ -154,8 +159,16 @@ export function createPublicBeltIndex(o: {
         const checked = checkedEntries(o.parse, text);
         const fetchedAt = o.now().toISOString();
         try {
+          const saveableEntries = checked.entries.filter(
+            (entry) => entry.mayBeSaved,
+          );
           await o.file.replace(
-            JSON.stringify({ format: 1, url: o.url, fetchedAt, text }),
+            JSON.stringify({
+              format: 1,
+              url: o.url,
+              fetchedAt,
+              text: JSON.stringify(saveableEntries),
+            }),
           );
         } catch {
           // The fetched result is useful even when the cache is read only.
