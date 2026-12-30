@@ -1,3 +1,5 @@
+import { openLockFile, type LockFileOptions } from "./lock-file.ts";
+
 /** A successful source response or a source failure. */
 export type SavedAnswer =
   | { ok: true; results: readonly unknown[] }
@@ -356,23 +358,24 @@ export function createSearchCache(options: {
  * path reserve each request under a sibling .lock file. If a process dies while
  * holding the lock, remove it only after confirming no writer is active.
  */
-export function nodeCacheFile(path: string): CacheFile {
+export function nodeCacheFile(
+  path: string,
+  lockOptions?: Pick<
+    LockFileOptions,
+    | "open"
+    | "platform"
+    | "delay"
+    | "delayMs"
+    | "maxAttempts"
+    | "maxTransientAttempts"
+  >,
+): CacheFile {
   return {
     async withLock(operation) {
       await mkdir(dirname(path), { recursive: true });
       const lock = path + ".lock";
       // Never steal a live writer's lock. Bound the wait if a writer crashed.
-      let handle: Awaited<ReturnType<typeof open>>;
-      for (let attempt = 0; ; attempt++) {
-        try {
-          handle = await open(lock, "wx", 0o600);
-          break;
-        } catch (error) {
-          if ((error as { code?: string }).code !== "EEXIST" || attempt >= 500)
-            throw error;
-          await delay(10);
-        }
-      }
+      const handle = await openLockFile(lock, lockOptions);
       try {
         await handle.close();
         return await operation();
@@ -413,4 +416,3 @@ const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
 const { mkdir, open, readFile, rename, rm } =
   process.getBuiltinModule("node:fs/promises");
 const { dirname } = process.getBuiltinModule("node:path");
-const { setTimeout: delay } = process.getBuiltinModule("node:timers/promises");

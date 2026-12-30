@@ -1,15 +1,6 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import {
-  mkdir,
-  open,
-  readFile,
-  rename,
-  rm,
-  stat,
-  writeFile,
-} from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
-import { setTimeout as delay } from "node:timers/promises";
 import { createAgentskillShConnector } from "../../connectors/src/agentskill-sh.ts";
 import type {
   Connector,
@@ -21,6 +12,7 @@ import { createHeadReader } from "../../connectors/src/git-protocol.ts";
 import { createSkillsmpConnector } from "../../connectors/src/skillsmp.ts";
 import type { ApprovalEvidence } from "../../core/src/approval-decisions.ts";
 import { libraryRoot } from "../../core/src/belt-library.ts";
+import { openLockFile, type LockFileHandle } from "../../core/src/lock-file.ts";
 import { searchAllSources } from "../../core/src/parallel-search.ts";
 import {
   runScanners,
@@ -129,14 +121,8 @@ async function withGrantFileLock<T>(
 ): Promise<T> {
   await mkdir(dirname(path), { recursive: true, mode: 0o700 });
   const lock = `${path}.lock`;
-  let handle: Awaited<ReturnType<typeof open>>;
-  for (let attempt = 0; ; attempt++) {
-    try {
-      handle = await open(lock, "wx", 0o600);
-      break;
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 500)
-        throw error;
+  const handle = await openLockFile(lock, {
+    async onExist() {
       // A save takes milliseconds. An old lock was left by a program that stopped.
       const age = await stat(lock).then(
         ({ mtimeMs }) => Date.now() - mtimeMs,
@@ -146,9 +132,9 @@ async function withGrantFileLock<T>(
         // Only one process may remove a stale lock. Without this guard, two
         // readers can both observe the old mtime and the slower one can remove
         // the fresh lock created by the faster one.
-        let recovery: Awaited<ReturnType<typeof open>> | undefined;
+        let recovery: LockFileHandle | undefined;
         try {
-          recovery = await open(`${lock}.recovery`, "wx", 0o600);
+          recovery = await openLockFile(`${lock}.recovery`, { maxAttempts: 0 });
         } catch (recoveryError) {
           if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
             throw recoveryError;
@@ -183,9 +169,8 @@ async function withGrantFileLock<T>(
           }
         }
       }
-      await delay(10);
-    }
-  }
+    },
+  });
   try {
     await handle.close();
     return await operation();
