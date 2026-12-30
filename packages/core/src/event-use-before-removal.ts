@@ -165,6 +165,7 @@ export function summarizeUseBeforeRemoval(
 
   const activeIndividual = new Map<string, MutableInterval>();
   const activeBelts = new Set<string>();
+  const firstUseByItem = new Map<string, { round: number; time: string }>();
   const allIntervals: MutableInterval[] = [];
   let excludedBeltIntervals = 0;
   let nextRound = 1;
@@ -191,8 +192,8 @@ export function summarizeUseBeforeRemoval(
             cause: event.cause,
             loadedRound: event.round,
             loadedTime: event.time,
-            firstUsedRound: null,
-            firstUsedTime: null,
+            firstUsedRound: firstUseByItem.get(key)?.round ?? null,
+            firstUsedTime: firstUseByItem.get(key)?.time ?? null,
             useCount: 0,
             removedRound: null,
             removedTime: null,
@@ -212,6 +213,7 @@ export function summarizeUseBeforeRemoval(
         if (existing.firstUsedRound === null) {
           existing.firstUsedRound = event.round;
           existing.firstUsedTime = event.time;
+          firstUseByItem.set(key, { round: event.round, time: event.time });
         }
         existing.useCount += 1;
       }
