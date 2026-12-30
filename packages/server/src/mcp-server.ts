@@ -1,10 +1,17 @@
 import { estimateItemSize } from "../../core/src/item-size.ts";
+import { loadPinnedBelts, pinnedInstructions } from "./pinned-load.ts";
+import {
+  loadDescription,
+  searchDescription,
+  serverInstructions,
+} from "./search-guidance.ts";
 import {
   openSession,
   withSession,
   type LoadedItem,
   type SessionState,
 } from "./session-state.ts";
+import { planUnload } from "./unload-plan.ts";
 
 export type ToolResult = {
   content: Array<Record<string, unknown>>;
@@ -17,10 +24,12 @@ export type Backend = {
   search(a: Record<string, unknown>): Promise<string>;
   load(
     name: string,
+    options?: { cause: "user" | "automatic"; signal?: AbortSignal },
   ): Promise<
     | { status: "loaded"; items: LoadedItem[] }
     | { status: "waiting" | "refused"; message: string }
   >;
+  unload?(items: readonly LoadedItem[]): Promise<void>;
   runTool(
     server: string,
     name: string,
@@ -39,19 +48,20 @@ export type Backend = {
   ): Promise<unknown>;
 };
 
-const instructions =
-  "Find and load skills, tools and ready-made sets for the user. Search before looking through files when a request needs something you were not given.";
+const instructions = serverInstructions;
 const stringField = (description: string) => ({ type: "string", description });
 const baseTools = [
   {
     name: "search",
-    description: "Find skills, tools and ready-made belts.",
+    description: searchDescription,
     inputSchema: {
       type: "object",
       properties: {
         query: stringField("Search terms"),
         category: stringField("Optional category"),
         type: { type: "string", enum: ["skill", "tool", "belt"] },
+        task: stringField("Optional task"),
+        use_case: stringField("Optional use case"),
       },
       required: ["query"],
       additionalProperties: false,
@@ -60,7 +70,7 @@ const baseTools = [
   },
   {
     name: "load",
-    description: "Load a skill, tool or belt returned by search.",
+    description: loadDescription,
     inputSchema: {
       type: "object",
       properties: { name: stringField("Name from search") },
@@ -147,11 +157,15 @@ const codeTools = [
 ];
 export const fixedTools = (codeMode: boolean) => [
   ...baseTools,
-  ...(codeMode ? codeTools : []),
+  ...(codeMode ? [codeTools[0]!] : []),
+  ...(codeMode ? [codeTools[1]!] : []),
 ];
 export function ownToolTokens(codeMode: boolean): number {
   return estimateItemSize(
-    JSON.stringify({ tools: fixedTools(codeMode), instructions }),
+    JSON.stringify({
+      tools: fixedTools(codeMode),
+      instructions,
+    }),
   );
 }
 
@@ -222,20 +236,104 @@ function resolveTool(
 }
 const partTotal = (parts: Record<string, number>) =>
   Math.ceil(Object.values(parts).reduce((a, b) => a + b, 0) / 4);
+function normalizeContextParts(state: SessionState): void {
+  if (state.contextParts && state.contextPartsUnit !== "characters") {
+    for (const parts of Object.values(state.contextParts))
+      for (const part of Object.keys(parts)) parts[part] = parts[part]! * 4;
+    state.contextPartsUnit = "characters";
+  }
+}
+function recordLoad(
+  state: SessionState,
+  itemName: string,
+  items: LoadedItem[],
+  includeToolDefinitions = true,
+): void {
+  normalizeContextParts(state);
+  for (const item of items) {
+    if (
+      item.kind === "tool" &&
+      (!/^[A-Za-z0-9_.-]+$/.test(item.server) ||
+        !/^[A-Za-z0-9_.-]+$/.test(item.name))
+    )
+      throw new Error("invalid tool identity");
+  }
+  state.loads[itemName] = items;
+  for (const item of items) {
+    const key = keyFor(item);
+    const size = estimateItemSize(item.shown);
+    if (item.kind === "skill") {
+      state.contextParts ??= {};
+      state.contextPartsUnit = "characters";
+      const parts = (state.contextParts[key] ??= state.inContext[key]
+        ? { legacy: state.inContext[key].tokens * 4 }
+        : {});
+      parts.shown = Math.max(parts.shown ?? 0, [...item.shown].length);
+      const total = partTotal(parts);
+      state.inContext[key] = {
+        kind: item.kind,
+        name: item.name,
+        tokens: Math.max(state.inContext[key]?.tokens ?? 0, total),
+      };
+    } else if (includeToolDefinitions)
+      state.inContext[key] = {
+        kind: item.kind,
+        name: toolName(item),
+        tokens: Math.max(state.inContext[key]?.tokens ?? 0, size),
+      };
+  }
+}
 
 export async function createServer({
   backend,
   root,
   sessionId,
   codeMode = false,
+  pinned,
 }: {
   backend: Backend;
   root: string;
   sessionId: string;
   codeMode?: boolean;
+  pinned?: { belts: readonly string[]; timeoutMs?: number };
 }): Promise<{ handle(message: unknown): Promise<object | null> }> {
   await openSession(root, sessionId);
+  let initInstructions = instructions;
   codeMode = codeMode && !!backend.lookUpTool && !!backend.runScript;
+  const canLookUpTool = codeMode;
+  if (pinned) {
+    const pinnedResult = await withSession(root, sessionId, async (session) => {
+      const result = await loadPinnedBelts({
+        belts: pinned.belts,
+        timeoutMs: pinned.timeoutMs,
+        load: (belt, options) => backend.load(belt, options),
+      });
+      const loaded: typeof result.loaded = [];
+      const notLoaded = [...result.notLoaded];
+      let changed = false;
+      for (const entry of result.loaded) {
+        try {
+          recordLoad(session.state, entry.belt, entry.items, false);
+          loaded.push(entry);
+          changed = true;
+        } catch {
+          notLoaded.push({
+            belt: entry.belt,
+            status: "failed",
+            reason: "Load returned an invalid tool identity.",
+          });
+        }
+      }
+      if (changed) await session.save();
+      return { loaded, notLoaded };
+    });
+    initInstructions = pinnedInstructions(
+      instructions,
+      pinnedResult,
+      250,
+      canLookUpTool,
+    );
+  }
   const tools = fixedTools(codeMode);
   const call = async (
     name: string,
@@ -243,15 +341,17 @@ export async function createServer({
     session: Awaited<ReturnType<typeof openSession>>,
   ): Promise<unknown> => {
     const state = session.state;
-    if (state.contextParts && state.contextPartsUnit !== "characters") {
-      for (const parts of Object.values(state.contextParts))
-        for (const part of Object.keys(parts)) parts[part] = parts[part]! * 4;
-      state.contextPartsUnit = "characters";
-    }
+    normalizeContextParts(state);
     if (name === "search") {
-      const a = validate(raw, ["query"], ["category", "type"]);
+      const a = validate(
+        raw,
+        ["query"],
+        ["category", "type", "task", "use_case"],
+      );
       str(a, "query");
       str(a, "category", true);
+      str(a, "task", true);
+      str(a, "use_case", true);
       if (
         a.type !== undefined &&
         a.type !== "skill" &&
@@ -266,38 +366,7 @@ export async function createServer({
       const itemName = str(a, "name")!;
       const result = await backend.load(itemName);
       if (result.status === "loaded") {
-        for (const item of result.items) {
-          if (
-            item.kind === "tool" &&
-            (!/^[A-Za-z0-9_.-]+$/.test(item.server) ||
-              !/^[A-Za-z0-9_.-]+$/.test(item.name))
-          )
-            throw new Error("invalid tool identity");
-        }
-        state.loads[itemName] = result.items;
-        for (const item of result.items) {
-          const key = keyFor(item);
-          const size = estimateItemSize(item.shown);
-          if (item.kind === "skill") {
-            state.contextParts ??= {};
-            state.contextPartsUnit = "characters";
-            const parts = (state.contextParts[key] ??= state.inContext[key]
-              ? { legacy: state.inContext[key].tokens * 4 }
-              : {});
-            parts.shown = Math.max(parts.shown ?? 0, [...item.shown].length);
-            const total = partTotal(parts);
-            state.inContext[key] = {
-              kind: item.kind,
-              name: item.name,
-              tokens: Math.max(state.inContext[key]?.tokens ?? 0, total),
-            };
-          } else
-            state.inContext[key] = {
-              kind: item.kind,
-              name: toolName(item),
-              tokens: Math.max(state.inContext[key]?.tokens ?? 0, size),
-            };
-        }
+        recordLoad(state, itemName, result.items);
         await session.save();
       }
       return result.status === "loaded"
@@ -312,21 +381,26 @@ export async function createServer({
     if (name === "unload") {
       const a = validate(raw, [], ["name"]);
       const itemName = str(a, "name", true);
-      if (itemName !== undefined) {
-        if (!Object.hasOwn(state.loads, itemName)) {
-          const containingLoad = Object.entries(state.loads).find(([, items]) =>
-            items.some((item) => item.name === itemName),
-          )?.[0];
-          throw new Error(
-            containingLoad
-              ? `${itemName} is inside load ${containingLoad}; unload ${containingLoad}`
-              : `${itemName} is not a loaded load; current loads: ${Object.keys(state.loads).join(", ") || "none"}`,
-          );
-        }
-        delete state.loads[itemName];
-      } else state.loads = {};
+      const plan = planUnload(state, itemName);
+      state.loads = plan.loads;
       await session.save();
-      return { unloaded: itemName ?? "all", loads: state.loads };
+      let message = plan.message;
+      if (backend.unload && plan.removed.length > 0) {
+        try {
+          await backend.unload(plan.removed);
+        } catch (error) {
+          const detail = error instanceof Error ? error.message : String(error);
+          message = `${message} Cleanup failed: ${detail}`;
+        }
+      }
+      return {
+        unloaded: itemName ?? "all",
+        loads: plan.loads,
+        stillLoaded: plan.stillLoaded,
+        sharedKept: plan.sharedKept,
+        staysInContext: plan.staysInContext,
+        message,
+      };
     }
     if (name === "run_tool") {
       const a = validate(raw, ["name", "arguments"]);
@@ -421,7 +495,7 @@ export async function createServer({
             protocolVersion: "2025-11-25",
             capabilities: { tools: { listChanged: false } },
             serverInfo: { name: "ct-toolbelts", version: "0.0.0" },
-            instructions,
+            instructions: initInstructions,
           },
         };
       if (message.method === "ping") return { jsonrpc: "2.0", id, result: {} };
