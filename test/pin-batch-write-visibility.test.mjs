@@ -22,6 +22,7 @@ function deferred() {
 function controlledMemoryFile(initial) {
   let content = JSON.stringify({ format: 1, pins: initial });
   let pendingReplacement;
+  let replacementCount = 0;
   let lock = Promise.resolve();
 
   function handle() {
@@ -38,6 +39,7 @@ function controlledMemoryFile(initial) {
         return content;
       },
       async replace(text) {
+        replacementCount += 1;
         const replacement = pendingReplacement;
         pendingReplacement = undefined;
         if (replacement) {
@@ -54,6 +56,9 @@ function controlledMemoryFile(initial) {
     handle,
     raw() {
       return content;
+    },
+    replacementCount() {
+      return replacementCount;
     },
     pauseNextReplacement() {
       const started = deferred();
@@ -118,6 +123,7 @@ test("a multi-agent pin becomes visible as one replacement to independent reader
     { belt: batchBelt, agent: "pi", project },
     { belt: batchBelt, agent: "antigravity", project },
   ]);
+  assert.equal(file.replacementCount(), 1);
 
   const reopened = stores(file)[0];
   await assertSessions(reopened, afterBatch);
@@ -140,6 +146,7 @@ test("a rejected multi-agent replacement leaves no partial set and an explicit r
 
   replacement.finish({ reject: true });
   await assert.rejects(write, /replacement rejected/);
+  assert.equal(file.replacementCount(), 1);
   assert.equal(file.raw(), original);
   for (const reader of readers) await assertSessions(reader, beforeBatch);
 
@@ -147,6 +154,7 @@ test("a rejected multi-agent replacement leaves no partial set and an explicit r
     { belt: batchBelt, agent: "pi", project },
     { belt: batchBelt, agent: "antigravity", project },
   ]);
+  assert.equal(file.replacementCount(), 2);
   const reopened = stores(file)[0];
   await assertSessions(reopened, afterBatch);
   assert.deepEqual(await reopened.list(), [
