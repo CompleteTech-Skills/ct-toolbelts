@@ -27,12 +27,14 @@ export type SearchState =
       text: string;
       rows: readonly ResultRow[];
       skipped: readonly SkippedSource[];
+      selectedIds?: readonly string[];
     }
   | {
       state: "offline";
       text: string;
       rows: readonly ResultRow[];
       skipped: readonly SkippedSource[];
+      selectedIds?: readonly string[];
     }
   | { state: "error"; text: string; message: string };
 
@@ -93,7 +95,11 @@ function renderScore(score: SourceScore & { source: string }): string {
   return score.max === undefined ? base : `${base} / ${score.max}`;
 }
 
-function renderRow(row: ResultRow, index: number): ViewNode {
+function renderRow(
+  row: ResultRow,
+  index: number,
+  selectedIds: ReadonlySet<string>,
+): ViewNode {
   const children: ViewNode[] = [
     el("h3", { id: `result-name-${index}` }, row.name),
   ];
@@ -149,6 +155,7 @@ function renderRow(row: ResultRow, index: number): ViewNode {
           name: "item",
           value: row.id,
           form: PICK_ITEMS_FORM_ID,
+          ...(selectedIds.has(row.id) ? { checked: true } : {}),
         }),
         el("label", { for: checkboxId }, "Select ", row.name),
       ),
@@ -158,9 +165,17 @@ function renderRow(row: ResultRow, index: number): ViewNode {
   return el("li", { id: `result-${index}` }, ...children);
 }
 
-function renderRows(rows: readonly ResultRow[]): ViewNode[] {
+function renderRows(
+  rows: readonly ResultRow[],
+  selectedIds: readonly string[] = [],
+): ViewNode[] {
+  const selected = new Set(selectedIds);
   const nodes: ViewNode[] = [
-    el("ol", { id: "search-results" }, ...rows.map(renderRow)),
+    el(
+      "ol",
+      { id: "search-results" },
+      ...rows.map((row, index) => renderRow(row, index, selected)),
+    ),
   ];
 
   const hasPickable = rows.some((row) => row.kind !== "belt");
@@ -234,7 +249,7 @@ export function searchView(s: SearchState): PickerView {
         renderSkipped(s.skipped),
       ];
       if (s.rows.length > 0) {
-        body.push(...renderRows(s.rows));
+        body.push(...renderRows(s.rows, s.selectedIds));
       } else {
         body.push(el("p", {}, "No saved results."));
       }
@@ -261,7 +276,7 @@ export function searchView(s: SearchState): PickerView {
           ),
         );
       } else {
-        body.push(...renderRows(s.rows));
+        body.push(...renderRows(s.rows, s.selectedIds));
       }
       return {
         title: TITLE,
