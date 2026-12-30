@@ -7,8 +7,9 @@ body:
     attributes:
       value: >-
         This form is public. Keep vulnerabilities, harmful belts, and private
-        information out of public submissions. Retain any relevant details
-        privately until an authorized reporting route is available.
+        information out of public submissions. Report
+        those [privately](https://github.com/CompleteTech-Skills/ct-toolbelts/security/advisories/new)
+        instead.
   - type: input
     id: location
     attributes:
