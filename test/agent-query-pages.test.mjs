@@ -96,7 +96,7 @@ test("formats compact one-line hits without descriptions and keeps details on de
   // Header + one compact line for the single hit; no hidden notice.
   assert.equal(lines.length, 2);
   assert.match(lines[0], /^Results 1-1 of 1 \(end of results\)$/);
-  assert.match(lines[1], /^- belt:pdf-converter \| PDF Converter /);
+  assert.match(lines[1], /^- "belt:pdf-converter" \| PDF Converter /);
   assert.match(lines[1], /\[belt; documents-and-files \(worked out\)\]/);
   assert.match(lines[1], /matched: .*name\(pdf, converter\)/);
   assert.ok(
@@ -106,7 +106,7 @@ test("formats compact one-line hits without descriptions and keeps details on de
 
   // Details include the full description and worked-out markers from the snapshot.
   const detailText = session.details("belt:pdf-converter");
-  assert.match(detailText, /^Ref: belt:pdf-converter$/m);
+  assert.match(detailText, /^Ref: "belt:pdf-converter"$/m);
   assert.match(detailText, /^Name: PDF Converter$/m);
   assert.match(detailText, /^Kind: belt$/m);
   assert.match(detailText, /^Category: documents-and-files \(worked out\)$/m);
@@ -281,15 +281,41 @@ test("warns clearly when a wrongly guessed category hides a good match", async (
   );
   assert.match(
     session.firstPage.text,
-    /^- belt:pdf-kit \| PDF Toolkit \[belt; documents-and-files \(worked out\)\] \| hidden by: category$/m,
+    /^- "belt:pdf-kit" \| PDF Toolkit \[belt; documents-and-files \(worked out\)\] \| hidden by: category$/m,
   );
   assert.ok(!session.firstPage.text.includes("DETAILED_HIDDEN_DESC"));
 
   // The hidden match can still be inspected via its stable reference from the notice.
   const detail = session.details("belt:pdf-kit");
-  assert.match(detail, /^Ref: belt:pdf-kit$/m);
+  assert.match(detail, /^Ref: "belt:pdf-kit"$/m);
   assert.match(detail, /^Category: documents-and-files \(worked out\)$/m);
   assert.ok(detail.includes("DETAILED_HIDDEN_DESC"));
+});
+
+test("printed JSON references round-trip for shown and hidden whitespace IDs", async () => {
+  const index = await openLocalIndex(memoryFile());
+  const id =
+    'skill:["repo","github.com/example-org/skills","skills/pdf  kit\t"]';
+  await index.add("saved", [
+    makeEntry({
+      id,
+      name: "PDF Kit",
+      description: "Convert PDF files to text.",
+    }),
+  ]);
+
+  const shown = startAgentQuery(index, { text: "pdf" });
+  const shownRef = JSON.stringify(id);
+  assert.ok(shown.firstPage.text.includes(`- ${shownRef} | PDF Kit`));
+  assert.ok(shown.details(shownRef).includes(`Ref: ${shownRef}\n`));
+  assert.ok(shown.details(id).includes(`Ref: ${shownRef}\n`));
+
+  const hidden = startAgentQuery(index, {
+    text: "pdf",
+    filters: { category: "security" },
+  });
+  assert.ok(hidden.firstPage.text.includes(`- ${shownRef} | PDF Kit`));
+  assert.ok(hidden.details(shownRef).includes(`Ref: ${shownRef}\n`));
 });
 
 test("handles empty result, final page, and unavailable references cleanly", async () => {

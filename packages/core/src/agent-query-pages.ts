@@ -40,6 +40,10 @@ function cleanOneLine(text: string): string {
   return text.replace(CONTROL_CHARS_RE, " ").replace(WHITESPACE_RE, " ").trim();
 }
 
+function formatReference(ref: string): string {
+  return JSON.stringify(ref);
+}
+
 function cleanMultiline(text: string): string {
   return text
     .replace(/\r\n?/g, "\n")
@@ -100,7 +104,7 @@ function formatShortHitLine(
   entry: IndexEntry | undefined,
   matched: readonly FieldMatch[],
 ): string {
-  const safeRef = cleanOneLine(ref);
+  const safeRef = formatReference(ref);
   const name = entry
     ? truncateText(cleanOneLine(entry.name), MAX_NAME_LENGTH)
     : safeRef;
@@ -112,7 +116,7 @@ function formatHiddenHitLine(
   hidden: HiddenHit,
   entry: IndexEntry | undefined,
 ): string {
-  const safeRef = cleanOneLine(hidden.id);
+  const safeRef = formatReference(hidden.id);
   const name = entry
     ? truncateText(cleanOneLine(entry.name), MAX_NAME_LENGTH)
     : safeRef;
@@ -208,7 +212,7 @@ function formatPage(
 
 function formatEntryDetails(entry: IndexEntry): string {
   const lines: string[] = [
-    `Ref: ${cleanOneLine(entry.id)}`,
+    `Ref: ${formatReference(entry.id)}`,
     `Name: ${cleanOneLine(entry.name)}`,
     `Kind: ${formatMarked(cleanOneLine(entry.kind.value), entry.kind.origin)}`,
   ];
@@ -304,7 +308,17 @@ export function startAgentQuery(
       if (typeof ref !== "string" || ref.trim().length === 0) {
         return formatUnavailable(ref);
       }
-      const entry = session.details(ref);
+      let entry = session.details(ref);
+      if (entry === undefined) {
+        try {
+          const decoded: unknown = JSON.parse(ref);
+          if (typeof decoded === "string") {
+            entry = session.details(decoded);
+          }
+        } catch {
+          // Keep the original unavailable-reference behavior for plain text.
+        }
+      }
       if (entry === undefined) {
         return formatUnavailable(ref);
       }
