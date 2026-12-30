@@ -161,11 +161,12 @@ const codeTools = [
     },
   },
 ];
-export const fixedTools = (codeMode: boolean) => [
-  ...baseTools,
-  ...(codeMode ? [codeTools[0]!] : []),
-  ...(codeMode ? [codeTools[1]!] : []),
-];
+export const fixedTools = (codeMode: boolean) =>
+  structuredClone([
+    ...baseTools,
+    ...(codeMode ? [codeTools[0]!] : []),
+    ...(codeMode ? [codeTools[1]!] : []),
+  ]);
 export function ownToolTokens(codeMode: boolean): number {
   return estimateItemSize(
     JSON.stringify({
@@ -517,7 +518,11 @@ export async function createServer({
         };
       if (message.method === "ping") return { jsonrpc: "2.0", id, result: {} };
       if (message.method === "tools/list")
-        return { jsonrpc: "2.0", id, result: { tools } };
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: { tools: structuredClone(tools) },
+        };
       if (message.method === "tools/call") {
         const p = validate(message.params, ["name"], ["arguments", "_meta"]);
         const name = str(p, "name")!;
