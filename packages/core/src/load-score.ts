@@ -130,22 +130,37 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
 
   for (const item of input.items) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
-    const present =
-      item.inContext !== false &&
-      (item.loaded || item.resident || item.inContext) &&
-      !(item.kind === "tool" && item.definitionInContext === false);
-    if (present) {
-      itemCount += 1;
-      itemTokens += tokens;
-      exactTokens = add(exactTokens, decimalFraction(tokens));
+    if (item.inContext !== undefined || item.residentTokens !== undefined) {
+      const present =
+        item.inContext !== false &&
+        (item.loaded || item.resident || item.inContext) &&
+        !(item.kind === "tool" && item.definitionInContext === false);
+      if (present) {
+        itemCount += 1;
+        itemTokens += tokens;
+        exactTokens = add(exactTokens, decimalFraction(tokens));
+      }
+      if (item.resident && (present || item.residentTokens !== undefined)) {
+        const measured = nonNegativeFinite(
+          "resident tokens",
+          item.residentTokens ?? tokens,
+        );
+        residentTokenCount += measured;
+        residentTokens = add(residentTokens, decimalFraction(measured));
+      }
+      continue;
     }
-    if (item.resident && (present || item.residentTokens !== undefined)) {
-      const measured = nonNegativeFinite(
-        "resident tokens",
-        item.residentTokens ?? tokens,
-      );
-      residentTokenCount += measured;
-      residentTokens = add(residentTokens, decimalFraction(measured));
+    if (
+      (!item.loaded && !item.resident) ||
+      (item.kind === "tool" && item.definitionInContext === false)
+    )
+      continue;
+    itemCount += 1;
+    itemTokens += tokens;
+    exactTokens = add(exactTokens, decimalFraction(tokens));
+    if (item.resident) {
+      residentTokenCount += tokens;
+      residentTokens = add(residentTokens, decimalFraction(tokens));
     }
   }
 
