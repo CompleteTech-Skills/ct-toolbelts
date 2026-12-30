@@ -188,9 +188,45 @@ test("handles missing optional values, zero stars, invalid repos and missing pag
     source: "skills-directory",
     name: "bad-stars-skill",
     listingUrl: "https://www.skillsdirectory.com/skills/bad-stars-skill",
+    provider: "orgname",
     repo: "github.com/orgname/reponame",
     scores: [],
   });
+});
+
+test("uses the GitHub repository owner as provider and omits provider for invalid repositories", () => {
+  const result = mapSkillsDirectoryRegistryResponse({
+    registry: "skillsdirectory",
+    skills: [
+      {
+        name: "mismatched-author-skill",
+        slug: "mismatched-author-skill",
+        author: "example-org-9",
+        repository: "Example-Org-1/example-skills",
+      },
+      {
+        name: "invalid-repository-skill",
+        slug: "invalid-repository-skill",
+        author: "example-org-9",
+        repository: "not-a-repository",
+      },
+      {
+        name: "missing-repository-skill",
+        slug: "missing-repository-skill",
+        author: "example-org-9",
+      },
+    ],
+  });
+
+  assert.equal(result.ok, true);
+  assert.equal(result.dropped, 0);
+  assert.equal(result.results[0].provider, "example-org-1");
+  assert.equal(
+    result.results[0].repo,
+    "github.com/example-org-1/example-skills",
+  );
+  assert.equal("provider" in result.results[1], false);
+  assert.equal("provider" in result.results[2], false);
 });
 
 test("rejects malformed registry bodies as bad-response", () => {

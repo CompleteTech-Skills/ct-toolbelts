@@ -77,12 +77,10 @@ function mapRegistrySkill(item: unknown): SourceListing | null {
   if (typeof item.description === "string" && item.description.trim() !== "") {
     candidate.description = item.description;
   }
-  if (typeof item.author === "string" && item.author.trim() !== "") {
-    candidate.provider = item.author;
-  }
   const repo = toGithubRepo(item.repository);
   if (repo !== undefined) {
     candidate.repo = repo;
+    candidate.provider = repo.split("/")[1];
   }
   if (Array.isArray(item.tags)) {
     candidate.tags = item.tags.filter(
