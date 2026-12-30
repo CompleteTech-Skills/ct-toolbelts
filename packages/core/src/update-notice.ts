@@ -20,6 +20,7 @@ export type ChangedItem =
 export type UpdateNotice = {
   kind: "skill" | "tool";
   name: string;
+  server: string | null;
   previousVersion: string;
   currentVersion: string;
   changesUrl: string | null;
@@ -27,7 +28,7 @@ export type UpdateNotice = {
   text: string;
 };
 
-const commitPattern = /^(?:[0-9a-fA-F]{40}|[0-9a-fA-F]{64})$/;
+const commitPattern = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
 const fingerprintPattern = /^sha256:[0-9a-f]{64}$/;
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
@@ -73,6 +74,8 @@ export function createUpdateNotice(
   if (decision.outcome !== "soft-warning") return null;
 
   const name = safeText(item.name).slice(0, 200);
+  const server =
+    item.kind === "tool" ? safeText(item.server).slice(0, 200) : null;
   let previousVersion: string;
   let currentVersion: string;
   let previousHex: string;
@@ -89,7 +92,7 @@ export function createUpdateNotice(
       !commitPattern.test(currentVersion)
     )
       throw new TypeError(
-        "Skill commits must be 40 or 64 hexadecimal characters",
+        "Skill commits must be 40 or 64 lower-case hexadecimal characters",
       );
     previousHex = previousVersion;
     currentHex = currentVersion;
@@ -132,10 +135,11 @@ export function createUpdateNotice(
   return Object.freeze({
     kind: item.kind,
     name,
+    server,
     previousVersion,
     currentVersion,
     changesUrl,
     changedFields,
-    text: `${name} changed from ${versions}. ${detail}`,
+    text: `${server === null ? name : `${name} on server ${server}`} changed from ${versions}. ${detail}`,
   });
 }

@@ -74,6 +74,7 @@ test("skill notice links the exact repository comparison", () => {
   assert.deepEqual(notice, {
     kind: "skill",
     name: "writer",
+    server: null,
     previousVersion: previousCommit,
     currentVersion: currentCommit,
     changesUrl: `https://github.com/CompleteTech-Skills/ct-toolbelts/compare/${previousCommit}...${currentCommit}`,
@@ -113,6 +114,8 @@ test("tool notice names changed fields and never invents a link", () => {
     changedFields: ["description", "inputSchema"],
   };
   const notice = createUpdateNotice(decision, item);
+  assert.equal(notice.server, "local-server");
+  assert.match(notice.text, /local-server/);
   assert.equal(notice.changesUrl, null);
   assert.deepEqual(notice.changedFields, ["description", "inputSchema"]);
   assert.match(notice.text, /Changed fields: description, inputSchema\./);
@@ -120,6 +123,52 @@ test("tool notice names changed fields and never invents a link", () => {
 
   const noFields = createUpdateNotice(decision, { ...item, changedFields: [] });
   assert.match(noFields.text, /No comparison is available\./);
+});
+
+test("same-name tools identify their sanitized servers", () => {
+  const decision = approval("one-time-plus-updates");
+  const item = {
+    kind: "tool",
+    name: "search",
+    previousFingerprint,
+    currentFingerprint,
+  };
+  const alpha = createUpdateNotice(decision, {
+    ...item,
+    server: "alpha\n\u202ehost",
+  });
+  const beta = createUpdateNotice(decision, { ...item, server: "beta" });
+  assert.equal(alpha.server, "alpha  host");
+  assert.ok(alpha.text.includes(alpha.server));
+  assert.equal(beta.server, "beta");
+  assert.ok(beta.text.includes(beta.server));
+  assert.notEqual(alpha.text, beta.text);
+  assert.ok(Object.isFrozen(alpha));
+});
+
+test("skill commits require lowercase for both object ID lengths and positions", () => {
+  const decision = approval("one-time-plus-updates");
+  for (const length of [40, 64]) {
+    const lower = "a".repeat(length);
+    const upper = lower.toUpperCase();
+    const other = "b".repeat(length);
+    for (const [previousCommit, currentCommit] of [
+      [upper, other],
+      [other, upper],
+      [lower, upper],
+      [upper, lower],
+    ]) {
+      assert.throws(
+        () =>
+          createUpdateNotice(decision, {
+            ...skill,
+            previousCommit,
+            currentCommit,
+          }),
+        /commit/i,
+      );
+    }
+  }
 });
 
 test("hostile names are single-line plain text", () => {
