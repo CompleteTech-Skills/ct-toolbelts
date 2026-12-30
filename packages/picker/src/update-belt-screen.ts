@@ -1,6 +1,6 @@
 /** Picker form for the core BeltUpdateOffer model. */
 
-import type { Belt } from "../../core/src/belt-reader.ts";
+import type { Belt, BeltItem } from "../../core/src/belt-reader.ts";
 import {
   answerBeltUpdate,
   type BeltUpdateLibrary,
@@ -75,6 +75,92 @@ function messageFor(result: BeltUpdateResult): string {
   return "Nothing was saved.";
 }
 
+type ConflictMatch =
+  | { kind: "skill"; repo: string; path: string; commit: string }
+  | { kind: "tool"; server: string; fingerprint: string }
+  | { kind: "tool-server"; server: string };
+
+function findConflictMatches(
+  label: string,
+  items: readonly BeltItem[],
+): ConflictMatch[] {
+  const matches: ConflictMatch[] = [];
+  for (const item of items) {
+    if (item.kind === "skill") {
+      if (
+        item.name === label ||
+        `${item.name} (${item.repo}/${item.path})` === label
+      ) {
+        matches.push({
+          kind: "skill",
+          repo: item.repo,
+          path: item.path,
+          commit: item.commit,
+        });
+      }
+      continue;
+    }
+
+    if (item.server === label) {
+      matches.push({ kind: "tool-server", server: item.server });
+    }
+    for (const tool of item.tools) {
+      if (`${item.server}/${tool.name}` === label) {
+        matches.push({
+          kind: "tool",
+          server: item.server,
+          fingerprint: tool.fingerprint,
+        });
+      }
+    }
+  }
+  return matches;
+}
+
+function conflictNodes(label: string, items: readonly BeltItem[]): ViewNode[] {
+  const matches = findConflictMatches(label, items);
+  if (matches.length === 0) {
+    return [
+      label,
+      " — retained item details unavailable (no matching record in offer items)",
+    ];
+  }
+  if (matches.length > 1) {
+    return [
+      label,
+      ` — ambiguous conflict label (${matches.length} matching retained items; cannot identify which original record matched)`,
+    ];
+  }
+
+  const match = matches[0]!;
+  if (match.kind === "skill") {
+    return [
+      label,
+      " — retained skill: ",
+      el("code", {}, match.repo),
+      " path ",
+      el("code", {}, match.path),
+      ", commit ",
+      el("code", {}, match.commit),
+    ];
+  }
+  if (match.kind === "tool") {
+    return [
+      label,
+      " — retained tool: server ",
+      el("code", {}, match.server),
+      ", fingerprint ",
+      el("code", {}, match.fingerprint),
+    ];
+  }
+  return [
+    label,
+    " — retained tool server: ",
+    el("code", {}, match.server),
+    " (no single tool specified)",
+  ];
+}
+
 /** Translate picker form values into the core answerBeltUpdate contract. */
 export function updateBeltAnswer(
   offer: BeltUpdateOffer,
@@ -134,7 +220,13 @@ export function updateBeltView(
       ...(offer.conflicts.length > 0
         ? [
             el("p", {}, "Keeping the original item versions for:"),
-            el("ul", {}, ...offer.conflicts.map((item) => el("li", {}, item))),
+            el(
+              "ul",
+              {},
+              ...offer.conflicts.map((item) =>
+                el("li", {}, ...conflictNodes(item, offer.items)),
+              ),
+            ),
           ]
         : [el("p", {}, "None.")]),
     ),
