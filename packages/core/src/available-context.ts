@@ -1,0 +1,133 @@
+import type { LoadScoreInput } from "./load-score.ts";
+
+export type ContextReport = {
+  totalWindow: number | null;
+  freeSpace: number | null;
+};
+export type AvailableContext = {
+  tokens: number | null;
+  basis: "total-window" | "free-space" | "user-setting" | "unknown";
+  estimate: boolean;
+};
+export type ContextItem = {
+  id: string;
+  kind: "skill" | "tool";
+  tokens: number;
+};
+export type ContextState = {
+  available: AvailableContext;
+  items: readonly ContextItem[];
+};
+export type ContextChange =
+  | { type: "load" | "expand"; items: readonly ContextItem[] }
+  | { type: "unload"; ids: readonly string[] };
+export type Measured = {
+  phase: "start" | "mid-session";
+  report: ContextReport;
+  userSetting: number | null;
+};
+
+function validNumber(name: string, value: number | null): void {
+  if (value !== null && (!Number.isFinite(value) || value < 0)) {
+    throw new RangeError(
+      `${name} must be a finite non-negative number or null`,
+    );
+  }
+}
+
+function validateMeasurement(m: Omit<Measured, "phase"> | Measured): void {
+  validNumber("totalWindow", m.report.totalWindow);
+  validNumber("freeSpace", m.report.freeSpace);
+  validNumber("userSetting", m.userSetting);
+}
+
+function availableFor(
+  phase: Measured["phase"],
+  report: ContextReport,
+  userSetting: number | null,
+  existingItems: readonly ContextItem[],
+): AvailableContext {
+  if (phase === "start" && report.totalWindow !== null) {
+    return {
+      tokens: report.totalWindow,
+      basis: "total-window",
+      estimate: false,
+    };
+  }
+  if (phase === "mid-session" && report.freeSpace !== null) {
+    const residentTokens = existingItems.reduce(
+      (sum, item) => sum + item.tokens,
+      0,
+    );
+    const tokens = report.freeSpace + residentTokens;
+    validNumber("available context", tokens);
+    return { tokens, basis: "free-space", estimate: false };
+  }
+  if (phase === "mid-session" && report.totalWindow !== null) {
+    return {
+      tokens: report.totalWindow,
+      basis: "total-window",
+      estimate: true,
+    };
+  }
+  if (userSetting !== null) {
+    return { tokens: userSetting, basis: "user-setting", estimate: true };
+  }
+  return { tokens: null, basis: "unknown", estimate: true };
+}
+
+export function startContext(m: Omit<Measured, "phase">): ContextState {
+  validateMeasurement(m);
+  return {
+    available: availableFor("start", m.report, m.userSetting, []),
+    items: [],
+  };
+}
+
+export function changeContext(
+  s: ContextState,
+  c: ContextChange,
+  m: Measured,
+): ContextState {
+  validateMeasurement(m);
+  const ids = c.type === "unload" ? c.ids : c.items.map((item) => item.id);
+  if (new Set(ids).size !== ids.length) {
+    throw new Error("duplicate ids in context change");
+  }
+
+  let items: ContextItem[];
+  if (c.type === "unload") {
+    for (const id of c.ids) {
+      if (!s.items.some((item) => item.id === id))
+        throw new Error(`unknown item id: ${id}`);
+    }
+    items = s.items.map((item) => ({ ...item }));
+  } else {
+    for (const item of c.items) validNumber("item tokens", item.tokens);
+    items = s.items.map((item) => ({ ...item }));
+    for (const incoming of c.items) {
+      const index = items.findIndex((item) => item.id === incoming.id);
+      if (c.type === "expand") {
+        if (index < 0) throw new Error(`unknown item id: ${incoming.id}`);
+        items[index] = { ...incoming };
+      } else if (index < 0) {
+        items.push({ ...incoming });
+      } else if (incoming.tokens > items[index].tokens) {
+        items[index] = { ...incoming };
+      }
+    }
+  }
+
+  return {
+    available: availableFor(m.phase, m.report, m.userSetting, s.items),
+    items,
+  };
+}
+
+export function toLoadScoreInput(s: ContextState): LoadScoreInput {
+  const input: LoadScoreInput = {
+    items: s.items.map(({ kind, tokens }) => ({ kind, tokens, loaded: true })),
+  };
+  if (s.available.tokens !== null) input.totalContext = s.available.tokens;
+  return input;
+}

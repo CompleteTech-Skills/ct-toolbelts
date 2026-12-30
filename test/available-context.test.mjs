@@ -1,0 +1,280 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { calculateLoadScore } from "../packages/core/src/load-score.ts";
+import {
+  changeContext,
+  startContext,
+  toLoadScoreInput,
+} from "../packages/core/src/available-context.ts";
+
+const measured = (report, userSetting = null) => ({ report, userSetting });
+const tool = (id, tokens) => ({ id, kind: "tool", tokens });
+const skill = (id, tokens) => ({ id, kind: "skill", tokens });
+
+test("starts with the total window and matches start and mid-session examples", () => {
+  const start = startContext(
+    measured({ totalWindow: 200_000, freeSpace: null }),
+  );
+  assert.deepEqual(start.available, {
+    tokens: 200_000,
+    basis: "total-window",
+    estimate: false,
+  });
+  const loadedAtStart = changeContext(
+    start,
+    {
+      type: "load",
+      items: Array.from({ length: 20 }, (_, i) => tool(String(i), 900)),
+    },
+    {
+      phase: "start",
+      report: { totalWindow: 200_000, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  assert.equal(
+    calculateLoadScore(toLoadScoreInput(loadedAtStart)).display,
+    "32.5",
+  );
+  const loaded = changeContext(
+    start,
+    {
+      type: "load",
+      items: Array.from({ length: 20 }, (_, i) => tool(String(i), 900)),
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 200_000, freeSpace: 60_000 },
+      userSetting: null,
+    },
+  );
+  assert.equal(calculateLoadScore(toLoadScoreInput(loaded)).display, "85");
+  assert.equal(calculateLoadScore(toLoadScoreInput(start)).display, "0");
+});
+
+test("chat growth alone does not update state or score", () => {
+  const state = changeContext(
+    startContext(measured({ totalWindow: 200_000, freeSpace: null })),
+    { type: "load", items: [tool("a", 900)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 200_000, freeSpace: 60_000 },
+      userSetting: null,
+    },
+  );
+  const score = calculateLoadScore(toLoadScoreInput(state));
+  assert.equal(
+    calculateLoadScore(toLoadScoreInput(state)).display,
+    score.display,
+  );
+  assert.deepEqual(state.items, [tool("a", 900)]);
+});
+
+test("repeat load keeps the larger size and counts an id once", () => {
+  const initial = startContext(
+    measured({ totalWindow: 200_000, freeSpace: null }),
+  );
+  const first = changeContext(
+    initial,
+    { type: "load", items: [tool("a", 900)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 200_000, freeSpace: 60_000 },
+      userSetting: null,
+    },
+  );
+  const next = changeContext(
+    first,
+    { type: "load", items: [tool("a", 400), tool("b", 900)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 200_000, freeSpace: 59_100 },
+      userSetting: null,
+    },
+  );
+  assert.deepEqual(next.items, [tool("a", 900), tool("b", 900)]);
+  assert.equal(calculateLoadScore(toLoadScoreInput(next)).tokensUsed, 1800);
+  assert.equal(next.available.tokens, 60_000);
+});
+
+test("expand replaces a known item's full size; unknown ids throw", () => {
+  const state = startContext(
+    measured({ totalWindow: 100_000, freeSpace: null }),
+  );
+  const loaded = changeContext(
+    state,
+    { type: "load", items: [skill("s", 100)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 100_000, freeSpace: 99_900 },
+      userSetting: null,
+    },
+  );
+  const expanded = changeContext(
+    loaded,
+    { type: "expand", items: [skill("s", 300)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 100_000, freeSpace: 99_900 },
+      userSetting: null,
+    },
+  );
+  assert.deepEqual(expanded.items, [skill("s", 300)]);
+  assert.throws(
+    () =>
+      changeContext(
+        loaded,
+        { type: "expand", items: [tool("x", 1)] },
+        {
+          phase: "mid-session",
+          report: { totalWindow: 100_000, freeSpace: 99_900 },
+          userSetting: null,
+        },
+      ),
+    /unknown/,
+  );
+});
+
+test("unload recalculates but keeps item text counted; unknown ids throw", () => {
+  const initial = startContext(
+    measured({ totalWindow: 100_000, freeSpace: null }),
+  );
+  const state = changeContext(
+    initial,
+    { type: "load", items: [tool("a", 900)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 100_000, freeSpace: 99_100 },
+      userSetting: null,
+    },
+  );
+  const unloaded = changeContext(
+    state,
+    { type: "unload", ids: ["a"] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 100_000, freeSpace: 99_100 },
+      userSetting: null,
+    },
+  );
+  assert.deepEqual(unloaded.items, state.items);
+  assert.equal(calculateLoadScore(toLoadScoreInput(unloaded)).tokensUsed, 900);
+  assert.throws(
+    () =>
+      changeContext(
+        state,
+        { type: "unload", ids: ["missing"] },
+        {
+          phase: "mid-session",
+          report: { totalWindow: 100_000, freeSpace: 99_100 },
+          userSetting: null,
+        },
+      ),
+    /unknown/,
+  );
+});
+
+test("labels fallback estimates and distinguishes zero from unknown", () => {
+  const state = startContext(
+    measured({ totalWindow: null, freeSpace: null }, 12_000),
+  );
+  assert.deepEqual(state.available, {
+    tokens: 12_000,
+    basis: "user-setting",
+    estimate: true,
+  });
+  const fallback = changeContext(
+    state,
+    { type: "load", items: [] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 20_000, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  assert.deepEqual(fallback.available, {
+    tokens: 20_000,
+    basis: "total-window",
+    estimate: true,
+  });
+  const zero = startContext(measured({ totalWindow: 0, freeSpace: null }));
+  assert.deepEqual(zero.available, {
+    tokens: 0,
+    basis: "total-window",
+    estimate: false,
+  });
+  const unknown = startContext(
+    measured({ totalWindow: null, freeSpace: null }),
+  );
+  assert.deepEqual(unknown.available, {
+    tokens: null,
+    basis: "unknown",
+    estimate: true,
+  });
+  assert.equal("totalContext" in toLoadScoreInput(unknown), false);
+});
+
+test("uses free space plus only the pre-change items and passes totalContext", () => {
+  const state = startContext(
+    measured({ totalWindow: 200_000, freeSpace: null }),
+  );
+  const loaded = changeContext(
+    state,
+    { type: "load", items: [tool("new", 900)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: 200_000, freeSpace: 60_000 },
+      userSetting: null,
+    },
+  );
+  assert.equal(loaded.available.tokens, 60_000);
+  assert.deepEqual(toLoadScoreInput(loaded), {
+    items: [{ kind: "tool", tokens: 900, loaded: true }],
+    totalContext: 60_000,
+  });
+  assert.equal("freeContext" in toLoadScoreInput(loaded), false);
+});
+
+test("rejects invalid numbers and duplicate ids without mutating inputs", () => {
+  const items = [tool("a", 900)];
+  const state = startContext(
+    measured({ totalWindow: 100_000, freeSpace: null }),
+  );
+  const before = structuredClone(state);
+  assert.throws(
+    () => startContext(measured({ totalWindow: -1, freeSpace: null })),
+    RangeError,
+  );
+  assert.throws(
+    () => startContext(measured({ totalWindow: Infinity, freeSpace: null })),
+    RangeError,
+  );
+  assert.throws(
+    () =>
+      changeContext(
+        state,
+        { type: "load", items: [tool("x", NaN)] },
+        {
+          phase: "mid-session",
+          report: { totalWindow: 100_000, freeSpace: 10 },
+          userSetting: null,
+        },
+      ),
+    RangeError,
+  );
+  assert.throws(
+    () =>
+      changeContext(
+        state,
+        { type: "load", items: [tool("x", 1), skill("x", 2)] },
+        {
+          phase: "mid-session",
+          report: { totalWindow: 100_000, freeSpace: 10 },
+          userSetting: null,
+        },
+      ),
+    /duplicate/,
+  );
+  assert.deepEqual(state, before);
+  assert.deepEqual(items, [tool("a", 900)]);
+});
