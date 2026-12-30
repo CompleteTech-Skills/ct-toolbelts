@@ -13,7 +13,7 @@ function key(item) {
 }
 
 test("interleaved part histories stay attached to their item identities", () => {
-  const shared = "A😀BC"; // 5 Unicode code points -> 2 tokens per item.
+  const shared = "A😀😀😀"; // 4 Unicode code points (7 UTF-16 units) -> 1 token per item.
   const alphaCurrent = "xyz"; // 3 code points -> 1 token.
   const alphaOther = "12345"; // 5 code points -> 2 tokens.
   const toolVisible = "abcdef"; // 6 code points -> 2 tokens.
