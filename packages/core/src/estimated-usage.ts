@@ -107,16 +107,6 @@ function reportedUsage(reported: readonly UsageItem[]): Usage {
   };
 }
 
-/** Report agent usage when available; otherwise estimate it from observed events. */
-export function contextUsage(input: {
-  reported?: readonly UsageItem[];
-  events: readonly SeenEvent[];
-}): Usage {
-  const accumulator = createUsageAccumulator();
-  for (const event of input.events) accumulator.observe(event);
-  return accumulator.snapshot(input.reported);
-}
-
 /** Create an in-memory accumulator that estimates usage incrementally as events arrive. */
 export function createUsageAccumulator(): UsageAccumulator {
   const byKind = new Map<
@@ -248,4 +238,14 @@ export function createUsageAccumulator(): UsageAccumulator {
       items.length = 0;
     },
   };
+}
+
+/** Report agent usage when available; otherwise estimate it from observed events. */
+export function contextUsage(input: {
+  reported?: readonly UsageItem[];
+  events: readonly SeenEvent[];
+}): Usage {
+  const accumulator = createUsageAccumulator();
+  for (const event of input.events) accumulator.observe(event);
+  return accumulator.snapshot(input.reported);
 }
