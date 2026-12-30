@@ -135,6 +135,56 @@ test("expand replaces a known item's full size; unknown ids throw", () => {
   );
 });
 
+test("expansion preserves retained resident text through later measurements", () => {
+  const atStart = {
+    phase: "start",
+    report: { totalWindow: 10_000, freeSpace: null },
+    userSetting: null,
+  };
+  const mid = {
+    phase: "mid-session",
+    report: { totalWindow: 10_000, freeSpace: 9_100 },
+    userSetting: null,
+  };
+  const loaded = changeContext(
+    startContext(measured(atStart.report)),
+    { type: "load", items: [tool("a", 900)] },
+    atStart,
+  );
+  const unloaded = changeContext(
+    loaded,
+    { type: "unload", ids: ["a"] },
+    atStart,
+  );
+  assert.equal(calculateLoadScore(toLoadScoreInput(unloaded)).display, "23");
+
+  for (const [incoming, expected] of [
+    [tool("a", 400), 900],
+    [{ ...tool("a", 1_000), definitionInContext: false }, 1_000],
+  ]) {
+    const expanded = changeContext(
+      unloaded,
+      { type: "expand", items: [incoming] },
+      atStart,
+    );
+    assert.equal(
+      calculateLoadScore(toLoadScoreInput(expanded)).tokensUsed,
+      expected,
+    );
+    const later = changeContext(
+      expanded,
+      { type: "load", items: [tool("new", 200)] },
+      mid,
+    );
+    assert.deepEqual(toLoadScoreInput(later).residentTokens, [expected]);
+    assert.equal(later.available.tokens, 9_100 + expected);
+    const score = calculateLoadScore(toLoadScoreInput(later));
+    assert.equal(score.tokensUsed, expected + 200);
+    assert.equal(score.itemCount, 2);
+  }
+  assert.deepEqual(unloaded.items, [tool("a", 900)]);
+});
+
 test("unload recalculates but keeps item text counted; unknown ids throw", () => {
   const initial = startContext(
     measured({ totalWindow: 100_000, freeSpace: null }),

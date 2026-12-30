@@ -133,10 +133,9 @@ export function changeContext(
     items = s.items.map((item) => ({ ...item }));
     for (const incoming of c.items) {
       const index = items.findIndex((item) => item.id === incoming.id);
-      if (c.type === "expand") {
-        if (index < 0) throw new Error(`unknown item id: ${incoming.id}`);
-        items[index] = { ...incoming };
-      } else if (index < 0) {
+      if (index < 0) {
+        if (c.type === "expand")
+          throw new Error(`unknown item id: ${incoming.id}`);
         items.push({ ...incoming });
       } else {
         const previous = items[index];
