@@ -307,6 +307,73 @@ test("omits version when duplicate sites disagree on sourceVersion and keeps uni
   assert.deepEqual(mappedAgreed.sources, ["alpha", "beta", "gamma"]);
 });
 
+test("keeps an existing saved version when a page reports conflicting versions", async () => {
+  const stored = memoryFile();
+  let index = await openLocalIndex(stored.file);
+  const saved = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+            description: "Saved description.",
+            sourceVersion: "1.0.0",
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+  await ingestSearchBatch(index, "saved", saved, {
+    mayBeSaved: true,
+    private: false,
+  });
+
+  const conflicting = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+            sourceVersion: "1.0.0",
+          }),
+        ],
+      },
+      {
+        source: "beta",
+        more: false,
+        results: [
+          listing("beta", "https://beta.example/tool", {
+            repo: "github.com/team/repo",
+            path: "skills/tool",
+            sourceVersion: "2.0.0",
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+  const result = await ingestSearchBatch(index, "search", conflicting, {
+    mayBeSaved: true,
+    private: false,
+  });
+
+  const id = `skill:${JSON.stringify(["repo", "github.com/team/repo", "skills/tool"])}`;
+  assert.equal(result.entries[0].version, "1.0.0");
+  assert.equal(index.get(id)?.version, "1.0.0");
+  assert.equal(index.get(id)?.description, "Saved description.");
+  index = await openLocalIndex(stored.file);
+  assert.equal(index.get(id)?.version, "1.0.0");
+  assert.equal(index.get(id)?.description, "Saved description.");
+  assert.equal(stored.getText().includes('"scope":"saved"'), true);
+});
+
 test("requires explicit boolean permissions and leaves index untouched on refusal or invalid input", async () => {
   const stored = memoryFile();
   const index = await openLocalIndex(stored.file);
@@ -485,4 +552,31 @@ test("rejects more than 20 distinct sources, tags, or categories", () => {
       `${field} should be rejected when over limit`,
     );
   }
+});
+
+test("bounds long tags and categories to the index label limit", () => {
+  const longTag = `${"t".repeat(120)}tail`;
+  const longCategory = `${"c".repeat(120)}tail`;
+  const combined = combineSearchResults({
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://alpha.example/long-labels", {
+            tags: [longTag],
+            categories: [longCategory],
+          }),
+        ],
+      },
+    ],
+    skipped: [],
+  });
+
+  const [entry] = entriesFromSearchResults(combined, {
+    mayBeSaved: true,
+    private: false,
+  });
+  assert.deepEqual(entry.sourceTags, ["t".repeat(120)]);
+  assert.deepEqual(entry.sourceCategories, ["c".repeat(120)]);
 });
