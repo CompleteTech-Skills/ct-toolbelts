@@ -505,3 +505,37 @@ test("honours reported totalWindow over fallback and handles exact key and negat
   assert.equal(tooSmall.estimate, true);
   assert.equal(tooSmall.freeSpaceLabel, "Free space not known");
 });
+
+test("labels reported capacity minus loaded item estimates as estimated free space", async () => {
+  const file = memoryFile(undefined);
+  const flow = createContextPromptFlow(openContextSizes(file));
+  const key = { agent: "codex", model: "model-a" };
+  const report = { totalWindow: 200_000, freeSpace: null };
+  const initialState = startUsageContext({ report, userSetting: null });
+  const state = applyUsageContext(initialState, {
+    basis: "reported",
+    items: [
+      {
+        kind: "skill",
+        name: "loaded-skill",
+        tokens: 2_500,
+        loaded: true,
+        resident: false,
+      },
+    ],
+  });
+
+  const prompt = await flow.open({
+    key,
+    report,
+    personPresent: true,
+    phase: "mid-session",
+    previousContext: state.context,
+  });
+  const result = applyContextPromptEdit({ key, prompt, state });
+
+  assert.equal(result.applied, false);
+  assert.equal(result.freeSpaceLabel, "Free space: 197500 tokens (estimate)");
+  assert.equal(result.freeSpaceLabel, prompt.freeSpaceLabel);
+  assert.equal(result.estimate, true);
+});

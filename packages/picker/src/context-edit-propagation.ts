@@ -66,16 +66,25 @@ function hasReportedCapacity(
   );
 }
 
-function displayFreeSpace(state: UsageContextState): string {
+function displayFreeSpace(state: UsageContextState): {
+  label: string;
+  estimate: boolean;
+} {
   if (state.context.measurement !== undefined) {
-    return freeSpaceText(
-      state.context.measurement.freeSpace,
-      state.contextEstimate,
-    );
+    return {
+      label: freeSpaceText(
+        state.context.measurement.freeSpace,
+        state.contextEstimate,
+      ),
+      estimate: state.contextEstimate,
+    };
   }
   const total = state.context.available.tokens;
   if (total === null) {
-    return freeSpaceText(null, state.contextEstimate);
+    return {
+      label: freeSpaceText(null, state.contextEstimate),
+      estimate: state.contextEstimate,
+    };
   }
   const countedTokens = state.context.items.reduce(
     (sum, item) =>
@@ -88,7 +97,11 @@ function displayFreeSpace(state: UsageContextState): string {
   const remaining = total - countedTokens;
   const freeSpaceTokens =
     Number.isFinite(remaining) && remaining >= 0 ? remaining : null;
-  return freeSpaceText(freeSpaceTokens, state.contextEstimate);
+  const estimate = state.contextEstimate || countedTokens > 0;
+  return {
+    label: freeSpaceText(freeSpaceTokens, estimate),
+    estimate,
+  };
 }
 
 function buildResult(
@@ -98,6 +111,7 @@ function buildResult(
   problem: string | null,
 ): ContextEditPropagationResult {
   const score = getScoreInput(state);
+  const freeSpace = displayFreeSpace(state);
   return Object.freeze({
     prompt,
     state,
@@ -105,8 +119,8 @@ function buildResult(
     problem,
     scoreInput: score.input,
     score,
-    estimate: score.estimate,
-    freeSpaceLabel: displayFreeSpace(state),
+    estimate: score.estimate || freeSpace.estimate,
+    freeSpaceLabel: freeSpace.label,
   });
 }
 
