@@ -53,6 +53,7 @@ export type BeltReviewComparison =
       readonly newlyCovered: readonly SnapshotItemChange[];
       readonly nowPaused: readonly SnapshotItemChange[];
       readonly newlyBlocked: readonly SnapshotItemChange[];
+      readonly outcomeChanged: readonly SnapshotItemChange[];
       readonly versionChanged: readonly SnapshotItemChange[];
       readonly added: readonly SnapshotItemChange[];
       readonly removed: readonly SnapshotItemChange[];
@@ -76,6 +77,7 @@ export type BeltReviewComparison =
       readonly newlyCovered: readonly [];
       readonly nowPaused: readonly [];
       readonly newlyBlocked: readonly [];
+      readonly outcomeChanged: readonly [];
       readonly versionChanged: readonly [];
       readonly added: readonly [];
       readonly removed: readonly [];
@@ -92,6 +94,7 @@ export type BeltReviewComparison =
       readonly newlyCovered: readonly [];
       readonly nowPaused: readonly [];
       readonly newlyBlocked: readonly [];
+      readonly outcomeChanged: readonly [];
       readonly versionChanged: readonly [];
       readonly added: readonly [];
       readonly removed: readonly [];
@@ -235,6 +238,28 @@ export function compareBeltReviewSnapshots(
   previous: ApprovalRequest,
   current: ApprovalRequest,
 ): BeltReviewComparison {
+  const currIndexed = indexSnapshot(current.items);
+  if (currIndexed.duplicateIds.length > 0) {
+    return Object.freeze({
+      status: "ambiguous-snapshot" as const,
+      readOnly: true as const,
+      reason:
+        "The current snapshot contains duplicate item identifiers and cannot be reviewed unambiguously.",
+      requiresFreshView: true as const,
+      requestId: current.requestId,
+      belt: current.belt,
+      duplicateIds: Object.freeze(currIndexed.duplicateIds),
+      newlyAsk: emptyList,
+      newlyCovered: emptyList,
+      nowPaused: emptyList,
+      newlyBlocked: emptyList,
+      outcomeChanged: emptyList,
+      versionChanged: emptyList,
+      added: emptyList,
+      removed: emptyList,
+    });
+  }
+
   if (
     previous.requestId !== current.requestId ||
     previous.belt !== current.belt
@@ -253,6 +278,7 @@ export function compareBeltReviewSnapshots(
       newlyCovered: emptyList,
       nowPaused: emptyList,
       newlyBlocked: emptyList,
+      outcomeChanged: emptyList,
       versionChanged: emptyList,
       added: emptyList,
       removed: emptyList,
@@ -260,7 +286,6 @@ export function compareBeltReviewSnapshots(
   }
 
   const prevIndexed = indexSnapshot(previous.items);
-  const currIndexed = indexSnapshot(current.items);
   const allDuplicates = [
     ...new Set([...prevIndexed.duplicateIds, ...currIndexed.duplicateIds]),
   ].sort(compareCodeUnits);
@@ -279,6 +304,7 @@ export function compareBeltReviewSnapshots(
       newlyCovered: emptyList,
       nowPaused: emptyList,
       newlyBlocked: emptyList,
+      outcomeChanged: emptyList,
       versionChanged: emptyList,
       added: emptyList,
       removed: emptyList,
@@ -294,6 +320,7 @@ export function compareBeltReviewSnapshots(
   const newlyCovered: SnapshotItemChange[] = [];
   const nowPaused: SnapshotItemChange[] = [];
   const newlyBlocked: SnapshotItemChange[] = [];
+  const outcomeChanged: SnapshotItemChange[] = [];
   const versionChanged: SnapshotItemChange[] = [];
   const added: SnapshotItemChange[] = [];
   const removed: SnapshotItemChange[] = [];
@@ -337,6 +364,13 @@ export function compareBeltReviewSnapshots(
     ) {
       unchangedCount += 1;
     }
+    if (
+      change.presence === "same-version" &&
+      !change.bucketChanged &&
+      change.outcomeChanged
+    ) {
+      outcomeChanged.push(change);
+    }
   }
 
   const sortedCurrent = sortForApproval(current.items);
@@ -346,6 +380,7 @@ export function compareBeltReviewSnapshots(
     newlyCovered.length > 0 ||
     nowPaused.length > 0 ||
     newlyBlocked.length > 0 ||
+    outcomeChanged.length > 0 ||
     versionChanged.length > 0 ||
     added.length > 0 ||
     removed.length > 0;
@@ -362,6 +397,7 @@ export function compareBeltReviewSnapshots(
     newlyCovered: freezeList(newlyCovered),
     nowPaused: freezeList(nowPaused),
     newlyBlocked: freezeList(newlyBlocked),
+    outcomeChanged: freezeList(outcomeChanged),
     versionChanged: freezeList(versionChanged),
     added: freezeList(added),
     removed: freezeList(removed),
@@ -468,6 +504,10 @@ function summarySection(comparison: BeltReviewComparison): ViewNode {
     ...changeGroup("Covered elsewhere", comparison.newlyCovered),
     ...changeGroup("Now paused", comparison.nowPaused),
     ...changeGroup("Now blocked (other)", otherBlocked),
+    ...changeGroup(
+      "Outcome changed within the same review group",
+      comparison.outcomeChanged,
+    ),
     ...changeGroup("Present at a different version", comparison.versionChanged),
     ...changeGroup("Removed from request", comparison.removed),
   );

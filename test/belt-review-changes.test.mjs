@@ -175,6 +175,47 @@ test("treats a pure reorder as no review changes", () => {
   assert.doesNotMatch(html, /Present at a different version/);
 });
 
+test("reports outcome changes that stay within the same review group", () => {
+  const previous = request([
+    item("covered-item", "Alpha", "allowed"),
+    item("blocked-item", "Beta", "paused"),
+  ]);
+  const current = request([
+    item("covered-item", "Alpha", "soft-warning"),
+    item("blocked-item", "Beta", "unverified"),
+  ]);
+
+  const result = compareBeltReviewSnapshots(previous, current);
+  assert.equal(result.status, "compared");
+  assert.equal(result.hasChanges, true);
+  assert.equal(result.unchangedCount, 0);
+  assert.deepEqual(
+    result.outcomeChanged.map(({ id, previousOutcome, currentOutcome }) => ({
+      id,
+      previousOutcome,
+      currentOutcome,
+    })),
+    [
+      {
+        id: "covered-item",
+        previousOutcome: "allowed",
+        currentOutcome: "soft-warning",
+      },
+      {
+        id: "blocked-item",
+        previousOutcome: "paused",
+        currentOutcome: "unverified",
+      },
+    ],
+  );
+
+  const html = renderNodes(beltReviewChangesView(previous, current).body);
+  assert.match(html, /Outcome changed within the same review group: 2/);
+  assert.match(html, /allowed → soft-warning/);
+  assert.match(html, /paused → unverified/);
+  assert.doesNotMatch(html, /No items changed between the two snapshots/);
+});
+
 test("compares stable item identifiers and versions even when names coincide", () => {
   const previous = request([
     item("tool-old-server", "Alpha", "approval-required", {
@@ -300,6 +341,26 @@ test("reports a different requestId or belt as needing a fresh view", () => {
     assert.doesNotMatch(html, /Changes since previous snapshot/);
     assert.match(html, /Items needing approval: 1/);
   }
+});
+
+test("fails closed when a different request has duplicate current item identifiers", () => {
+  const previous = request([item("old", "Acme", "allowed")], "req-old");
+  const current = request(
+    [
+      item("dup", "Acme", "approval-required", { version: "v1" }),
+      item("dup", "Acme", "approval-required", { version: "v2" }),
+    ],
+    "req-new",
+  );
+
+  const result = compareBeltReviewSnapshots(previous, current);
+  assert.equal(result.status, "ambiguous-snapshot");
+  assert.deepEqual(result.duplicateIds, ["dup"]);
+
+  const html = renderNodes(beltReviewChangesView(previous, current).body);
+  assert.match(html, /Review comparison unavailable/);
+  assert.match(html, /Duplicate item identifiers: dup/);
+  assert.doesNotMatch(html, /approve-belt/);
 });
 
 test("fails closed on duplicate item identifiers in either snapshot", () => {
