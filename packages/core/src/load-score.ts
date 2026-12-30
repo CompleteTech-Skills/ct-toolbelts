@@ -4,7 +4,7 @@ export type LoadItem = {
   loaded: boolean;
   /** Set false for a code-mode tool whose definition is not yet in context. */
   definitionInContext?: boolean;
-  /** This item was already in context when freeContext was measured. */
+  /** This item remains in context, even if unloaded, and was present when freeContext was measured. */
   resident?: boolean;
 };
 
@@ -90,7 +90,7 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
   for (const item of input.items) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
     if (
-      !item.loaded ||
+      (!item.loaded && !item.resident) ||
       (item.kind === "tool" && item.definitionInContext === false)
     )
       continue;

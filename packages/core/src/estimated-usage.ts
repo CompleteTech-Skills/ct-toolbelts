@@ -1,15 +1,20 @@
 import { estimateItemSize } from "./item-size.ts";
 
-export type SeenEvent = {
-  kind: "skill" | "tool";
+export type SeenEvent = (
+  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+) & {
   name: string;
   event:
     "loaded" | "instructions-read" | "definition-shown" | "called" | "unloaded";
   text?: string;
+  /** "current" replaces prior context; otherwise distinct fragments accumulate.
+   * A fragment containing earlier fragments also replaces those fragments. */
+  textMode?: "current" | "additional";
 };
 
-export type UsageItem = {
-  kind: "skill" | "tool";
+export type UsageItem = (
+  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+) & {
   name: string;
   tokens: number;
   loaded: boolean;
@@ -32,7 +37,7 @@ const eventNames = new Set([
 
 type EstimatedItem = {
   item: UsageItem;
-  texts: Set<string>;
+  texts: string[];
 };
 
 /** Report agent usage when available; otherwise estimate it from observed events. */
@@ -41,7 +46,15 @@ export function contextUsage(input: {
   events: readonly SeenEvent[];
 }): Usage {
   for (const event of input.events) {
-    if (!kinds.has(event.kind) || !eventNames.has(event.event)) {
+    if (
+      !kinds.has(event.kind) ||
+      !eventNames.has(event.event) ||
+      (event.kind === "tool" &&
+        (typeof event.serverId !== "string" || event.serverId.length === 0)) ||
+      (event.textMode !== undefined &&
+        event.textMode !== "current" &&
+        event.textMode !== "additional")
+    ) {
       throw new TypeError("Unknown usage event kind or event name");
     }
   }
@@ -50,7 +63,10 @@ export function contextUsage(input: {
     return { basis: "reported", items: input.reported as UsageItem[] };
   }
 
-  const byKind = new Map<SeenEvent["kind"], Map<string, EstimatedItem>>();
+  const byKind = new Map<
+    SeenEvent["kind"],
+    Map<string, Map<string, EstimatedItem>>
+  >();
   const items: EstimatedItem[] = [];
 
   for (const event of input.events) {
@@ -60,28 +76,44 @@ export function contextUsage(input: {
       byKind.set(event.kind, byName);
     }
 
-    let estimate = byName.get(event.name);
+    const serverId = event.kind === "tool" ? event.serverId : "";
+    let byServer = byName.get(serverId);
+    if (byServer === undefined) {
+      byServer = new Map();
+      byName.set(serverId, byServer);
+    }
+    let estimate = byServer.get(event.name);
     if (estimate === undefined) {
       estimate = {
         item: {
-          kind: event.kind,
+          ...(event.kind === "tool"
+            ? { kind: "tool" as const, serverId: event.serverId }
+            : { kind: "skill" as const }),
           name: event.name,
           tokens: 0,
           loaded: false,
           resident: true,
         },
-        texts: new Set(),
+        texts: [],
       };
-      byName.set(event.name, estimate);
+      byServer.set(event.name, estimate);
       items.push(estimate);
     }
 
     if (event.event === "loaded") estimate.item.loaded = true;
     if (event.event === "unloaded") estimate.item.loaded = false;
 
-    if (event.text !== undefined && !estimate.texts.has(event.text)) {
-      estimate.texts.add(event.text);
-      estimate.item.tokens += estimateItemSize(event.text);
+    if (event.text !== undefined) {
+      const text = event.text;
+      if (event.textMode === "current") {
+        estimate.texts = [text];
+      } else if (!estimate.texts.some((previous) => previous.includes(text))) {
+        estimate.texts = estimate.texts.filter(
+          (previous) => !text.includes(previous),
+        );
+        estimate.texts.push(text);
+      }
+      estimate.item.tokens = estimateItemSize(estimate.texts.join(""));
     }
   }
 
