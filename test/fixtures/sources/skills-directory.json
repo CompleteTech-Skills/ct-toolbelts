@@ -1,0 +1,166 @@
+{
+  "source": "skills-directory",
+  "retrieved": "2026-12-29",
+  "kind": "search",
+  "query": "pdf",
+  "note": "The status, headers, field names and value types come from a real response on this date. The skills, owners, text, ids and counts in the body are made up, because the site's listings are not ours to republish. Response headers are cut to content-type, cache-control, retry-after and rate limit headers.",
+  "exchanges": [
+    {
+      "purpose": "search, registry endpoint",
+      "request": {
+        "method": "GET",
+        "url": "https://www.skillsdirectory.com/api/registry?q=pdf&limit=5",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "public, s-maxage=3600, stale-while-revalidate=86400"
+        },
+        "body": {
+          "registry": "skillsdirectory",
+          "version": "1.0.0",
+          "skills": [
+            {
+              "name": "example-skill-1",
+              "slug": "example-org-1-example-skill-1",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "repository": "example-org-1/example-skills",
+              "category": "ai-agents",
+              "author": "example-org-1",
+              "stars": 10,
+              "verified": false,
+              "tags": [
+                "pdf",
+                "example-tag-1",
+                "example-tag-2",
+                "example-tag-3",
+                "example-tag-4"
+              ]
+            },
+            {
+              "name": "example-skill-2",
+              "slug": "example-org-2-example-skill-2",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "repository": "example-org-2/example-skills",
+              "category": "ai-agents",
+              "author": "example-org-2",
+              "stars": 20,
+              "verified": false,
+              "tags": [
+                "pdf",
+                "example-tag-1",
+                "example-tag-2",
+                "example-tag-3",
+                "example-tag-4",
+                "example-tag-5",
+                "example-tag-6",
+                "example-tag-7",
+                "example-tag-8",
+                "example-tag-9"
+              ]
+            },
+            {
+              "name": "example-skill-3",
+              "slug": "example-org-3-example-skill-3",
+              "description": "Made-up description of a skill that works with PDF files.",
+              "repository": "example-org-3/example-skills",
+              "category": "ai-agents",
+              "author": "example-org-3",
+              "stars": 30,
+              "verified": false,
+              "tags": [
+                "pdf",
+                "example-tag-1"
+              ]
+            }
+          ],
+          "pagination": {
+            "total": 6,
+            "limit": 5,
+            "offset": 0,
+            "hasMore": true
+          }
+        }
+      },
+      "trimmed": [
+        "skills: first 3 of 5"
+      ]
+    },
+    {
+      "purpose": "detail, registry endpoint",
+      "request": {
+        "method": "GET",
+        "url": "https://www.skillsdirectory.com/api/registry/example-org-3-example-skill-3",
+        "auth": "none"
+      },
+      "response": {
+        "status": 200,
+        "headers": {
+          "content-type": "application/json",
+          "cache-control": "public, s-maxage=300, stale-while-revalidate=3600"
+        },
+        "body": {
+          "registry": "skillsdirectory",
+          "version": "1.0.0",
+          "skill": {
+            "name": "example-skill-3",
+            "slug": "example-org-3-example-skill-3",
+            "description": "Made-up description of a skill that works with PDF files.",
+            "repository": "example-org-3/example-skills",
+            "category": "ai-agents",
+            "author": {
+              "name": "example-org-3",
+              "url": "https://github.com/example-org-3",
+              "avatar": "https://github.com/example-org-3.png"
+            },
+            "github": {
+              "stars": 30,
+              "forks": 3,
+              "license": "NOASSERTION"
+            },
+            "verified": false,
+            "tags": [
+              "pdf",
+              "example-tag-1"
+            ],
+            "worksWith": [
+              "claude code",
+              "cursor",
+              "terminal",
+              "cli"
+            ],
+            "requiresTools": [
+              "example-tool-1",
+              "example-tool-2",
+              "example-tool-3"
+            ]
+          }
+        }
+      },
+      "trimmed": []
+    },
+    {
+      "purpose": "search, v1 endpoint without a key (failure kind: sign-in needed)",
+      "request": {
+        "method": "GET",
+        "url": "https://www.skillsdirectory.com/api/v1/skills?q=pdf&limit=5",
+        "auth": "none"
+      },
+      "response": {
+        "status": 401,
+        "headers": {
+          "content-type": "application/json"
+        },
+        "body": {
+          "error": {
+            "code": "MISSING_API_KEY",
+            "message": "API key is required. Provide it via Authorization: Bearer <key> or x-api-key header."
+          }
+        }
+      },
+      "trimmed": []
+    }
+  ]
+}

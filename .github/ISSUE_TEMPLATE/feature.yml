@@ -1,0 +1,32 @@
+name: "Feature request"
+description: "Suggest an improvement to Tool Belts."
+title: "[Feature] "
+labels: ["type:feature", "status:needs-triage"]
+body:
+  - type: markdown
+    attributes:
+      value: >-
+        This form is public. Keep vulnerabilities, harmful belts, and private
+        information out of public submissions. Retain any relevant details
+        privately until an authorized reporting route is available.
+  - type: textarea
+    id: task-problem
+    attributes:
+      label: Task or problem
+      description: What task should Tool Belts support, or what problem should it solve?
+    validations:
+      required: true
+  - type: textarea
+    id: desired-behavior
+    attributes:
+      label: Desired behavior
+      description: What should happen when this capability is available?
+    validations:
+      required: true
+  - type: textarea
+    id: workaround-example
+    attributes:
+      label: Workaround or example (optional)
+      description: Share a workaround or concrete example if it helps explain the request.
+    validations:
+      required: false
