@@ -17,6 +17,6 @@
     "quickjs-emscripten-core": "0.32.0"
   },
   "optionalDependencies": {
-    "isolated-vm": "6.2.0"
+    "isolated-vm": "7.0.3"
   }
 }
