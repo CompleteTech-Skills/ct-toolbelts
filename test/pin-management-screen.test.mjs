@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import { createPinManagementScreen } from "../packages/picker/src/pin-management-screen.ts";
 
 function memoryStore(initial = []) {
@@ -42,18 +43,19 @@ function actionValues(action, values = {}) {
 }
 
 test("renders current belt choices and labels each existing pin with its scope", async () => {
+  const project = resolve("/project/a");
   const store = memoryStore([
-    { belt: "same-belt", agent: "codex", project: "/project/a" },
+    { belt: "same-belt", agent: "codex", project },
     { belt: "same-belt", agent: "codex", project: null },
   ]);
   const screen = createPinManagementScreen(store, {
     belt: "same-belt",
     madeIn: "claude-code",
-    project: "/project/a",
+    project,
   });
   const html = await screen.page();
   assert.match(html, /Originating agent: claude-code/);
-  assert.match(html, /This project \(\/project\/a\)/);
+  assert.ok(html.includes(`This project (${project})`));
   assert.match(html, /Every session/);
   assert.match(html, /Unpin same-belt for codex \(this project\)/);
   assert.match(html, /Unpin same-belt for codex \(every session\)/);
@@ -64,11 +66,12 @@ test("renders current belt choices and labels each existing pin with its scope",
 });
 
 test("saving explicitly selected other agent and reopening shows the saved pin", async () => {
+  const project = resolve("/workspace/project");
   const store = memoryStore();
   const screen = createPinManagementScreen(store, {
     belt: "review-kit",
     madeIn: "codex",
-    project: "/workspace/project",
+    project,
   });
   const saved = await screen.actions["pin-save"](
     actionValues("pin-save", {
@@ -77,8 +80,8 @@ test("saving explicitly selected other agent and reopening shows the saved pin",
     }),
   );
   assert.deepEqual(store.pins, [
-    { belt: "review-kit", agent: "codex", project: "/workspace/project" },
-    { belt: "review-kit", agent: "pi", project: "/workspace/project" },
+    { belt: "review-kit", agent: "codex", project },
+    { belt: "review-kit", agent: "pi", project },
   ]);
   const reopened = await screen.page();
   assert.match(reopened, /review-kit — pi — this project/);
@@ -86,23 +89,24 @@ test("saving explicitly selected other agent and reopening shows the saved pin",
 });
 
 test("normalizes the bound project for labels, saves, and removal messages", async () => {
+  const project = resolve("/workspace/project");
   const store = memoryStore();
   const screen = createPinManagementScreen(store, {
     belt: "review-kit",
     madeIn: "codex",
-    project: "/workspace/project/",
+    project: `${project}/`,
   });
 
   const page = await screen.page();
-  assert.match(page, /This project \(\/workspace\/project\)/);
+  assert.ok(page.includes(`This project (${project})`));
   await screen.actions["pin-save"]({ scope: ["project"] });
   assert.deepEqual(store.pins, [
-    { belt: "review-kit", agent: "codex", project: "/workspace/project" },
+    { belt: "review-kit", agent: "codex", project },
   ]);
   assert.match(await screen.page(), /review-kit — codex — this project/);
 
   const removed = await screen.actions["pin-remove"]({
-    pin: [JSON.stringify(["review-kit", "codex", "/workspace/project"])],
+    pin: [JSON.stringify(["review-kit", "codex", project])],
   });
   assert.match(removed.main, /Unpinned review-kit — codex — this project/);
 });
@@ -120,22 +124,24 @@ test("rejects a non-absolute project context", () => {
 });
 
 test("removing one scope preserves the identical belt pin in the other scope", async () => {
+  const project = resolve("/project/a");
   const store = memoryStore([
-    { belt: "same-belt", agent: "codex", project: "/project/a" },
+    { belt: "same-belt", agent: "codex", project },
     { belt: "same-belt", agent: "codex", project: null },
   ]);
   const screen = createPinManagementScreen(store, {
     belt: "same-belt",
     madeIn: "codex",
-    project: "/project/a",
+    project,
   });
   const page = await screen.page();
-  assert.match(
-    page,
-    /name="pin" value="\[&quot;same-belt&quot;,&quot;codex&quot;,&quot;\/project\/a&quot;\]"/,
+  assert.ok(
+    page.includes(
+      `name="pin" value="[&quot;same-belt&quot;,&quot;codex&quot;,&quot;${project}&quot;]"`,
+    ),
   );
   await screen.actions["pin-remove"]({
-    pin: [JSON.stringify(["same-belt", "codex", "/project/a"])],
+    pin: [JSON.stringify(["same-belt", "codex", project])],
   });
   assert.deepEqual(store.pins, [
     { belt: "same-belt", agent: "codex", project: null },
