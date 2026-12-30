@@ -42,6 +42,30 @@ test("separates explicit origins from a third site's content match", () => {
   });
 });
 
+test("uses a pathless repository row's hash for its resolved group origin", () => {
+  const groups = mergeListings([
+    listing("alpha", { repo, path: "tools/shared" }),
+    listing("beta", { repo, contentHash: "same" }),
+    listing("gamma", { contentHash: "same" }),
+  ]);
+  assert.equal(groups.length, 1);
+
+  const result = breakDownMergedListingOrigin(
+    groupFor(groups, "gamma"),
+    groups,
+  );
+
+  assert.deepEqual(result, {
+    status: "resolved",
+    origin: { repo, path: "tools/shared" },
+    explicitOriginSites: ["alpha"],
+    explicitRepositorySites: ["beta"],
+    contentMatchedSites: ["gamma"],
+    ambiguousContentSites: [],
+    unassociatedSites: [],
+  });
+});
+
 test("counts duplicate rows from a source once in each evidence category", () => {
   const groups = mergeListings([
     listing("alpha", { repo, path: "tools/shared", contentHash: "same" }),

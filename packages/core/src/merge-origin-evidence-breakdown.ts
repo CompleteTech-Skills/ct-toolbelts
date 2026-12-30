@@ -43,17 +43,22 @@ export function breakDownMergedListingOrigin<L extends MergeableListing>(
 
   const originByHash = new Map<string, Set<string>>();
   for (const group of allGroups) {
+    const groupResolution = resolveMergedSkillOrigin(group);
+    if (groupResolution.status !== "resolved") continue;
+    const resolvedOrigin = originKey(
+      groupResolution.repo,
+      groupResolution.path,
+    );
     for (const listing of group.listings) {
       if (
         listing.repo === undefined ||
-        listing.path === undefined ||
         listing.contentHash === undefined ||
         listing.contentHash === ""
       )
         continue;
       const origins =
         originByHash.get(listing.contentHash) ?? new Set<string>();
-      origins.add(originKey(listing.repo, listing.path));
+      origins.add(resolvedOrigin);
       originByHash.set(listing.contentHash, origins);
     }
   }
