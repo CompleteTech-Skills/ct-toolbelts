@@ -30,6 +30,7 @@ const INSPECTED_FIELDS = [
 
 const MAX_DEPTH = 64;
 const EXTENDED_PICTOGRAPHIC = /\p{Extended_Pictographic}/u;
+const DEFAULT_IGNORABLE = /\p{Default_Ignorable_Code_Point}/u;
 
 const ORDER_RULES: readonly { label: string; pattern: RegExp }[] = [
   {
@@ -72,15 +73,10 @@ function isEmojiCodePoint(cp: number | undefined): boolean {
 }
 
 function isHiddenCodePoint(cp: number): boolean {
-  if (cp === 0x00ad || cp === 0x180e || cp === 0xfeff) return true;
-  if (cp >= 0x200b && cp <= 0x200f) return true;
-  if (cp >= 0x202a && cp <= 0x202e) return true;
-  if (cp >= 0x2060 && cp <= 0x206f) return true;
-  if (cp >= 0xe0000 && cp <= 0xe007f) return true;
   // Controls other than tab (0x09), LF (0x0A), and CR (0x0D).
   if (cp === 0x09 || cp === 0x0a || cp === 0x0d) return false;
   if (cp <= 0x1f || (cp >= 0x7f && cp <= 0x9f)) return true;
-  return false;
+  return DEFAULT_IGNORABLE.test(String.fromCodePoint(cp));
 }
 
 function formatCodePoint(cp: number): string {
@@ -122,6 +118,9 @@ function findHiddenCodePoints(text: string): string[] {
         continue;
       }
     }
+
+    // Allow the emoji presentation selector directly after an emoji base.
+    if (cp === 0xfe0f && isEmojiCodePoint(cps[i - 1])) continue;
 
     if (!seen.has(cp)) {
       seen.add(cp);
