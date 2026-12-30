@@ -72,6 +72,10 @@ function buildEstimateNote(
   if (contextEstimated) {
     if (options.contextBasis === "user-setting") {
       reasons.push("context size uses your setting");
+    } else if (options.contextBasis === "total-window") {
+      reasons.push("free space is estimated from the reported window");
+    } else if (options.contextBasis === "unknown") {
+      reasons.push("context capacity is unknown");
     } else {
       reasons.push("the agent did not report its context size");
     }
