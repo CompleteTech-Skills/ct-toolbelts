@@ -126,16 +126,12 @@ export function createCoalescedSnapshotReader(
         folder: identity.folder,
         commit: identity.commit,
       };
-      pending = (async () => {
-        try {
-          const snapshot = await readSnapshot(request);
-          return cloneSnapshot(snapshot);
-        } finally {
-          if (inFlight.get(key) === pending) {
-            inFlight.delete(key);
-          }
+      const read = (async () => cloneSnapshot(await readSnapshot(request)))();
+      pending = read.finally(() => {
+        if (inFlight.get(key) === pending) {
+          inFlight.delete(key);
         }
-      })();
+      });
       inFlight.set(key, pending);
     }
     const snapshot = await pending;

@@ -253,6 +253,29 @@ test("propagates rejected read, drops pending entry, and allows retry", async ()
   assert.deepEqual(retried, snapshot);
 });
 
+test("drops a synchronously rejected read and allows retry", async () => {
+  const snapshot = buildSyntheticSnapshot();
+  const failure = new Error("synchronous synthetic read failure");
+  let calls = 0;
+
+  const reader = createCoalescedSnapshotReader(() => {
+    calls += 1;
+    if (calls === 1) throw failure;
+    return Promise.resolve(cloneForFixture(snapshot));
+  });
+  const identity = {
+    repository: snapshot.repository,
+    folder: snapshot.folder,
+    commit: snapshot.commit,
+  };
+
+  await assert.rejects(reader(identity), (err) => err === failure);
+  const retried = await reader(identity);
+
+  assert.equal(calls, 2);
+  assert.deepEqual(retried, snapshot);
+});
+
 test("unrelated pins and case-distinct folders progress independently", async () => {
   const snapA = buildSyntheticSnapshot({
     repository: "example-org/sample-skills",
