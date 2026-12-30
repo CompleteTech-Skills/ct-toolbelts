@@ -124,7 +124,7 @@ export function toSessionScoreInput(
         : {}),
     };
 
-    if (hasFreeContext && !definitionAbsent) {
+    if (hasFreeContext) {
       const resident = readResidentTokens(context.residentTokens, key);
       if (resident !== undefined) {
         scoreItem.resident = true;

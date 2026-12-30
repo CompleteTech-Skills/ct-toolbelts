@@ -313,6 +313,68 @@ test("does not score an unloaded in-context tool with an absent definition", () 
   assert.equal(score.tokensUsed, 0);
 });
 
+test("keeps absent-definition residents in capacity in every session placement", () => {
+  const initial = startUsageContext({
+    report: { totalWindow: 10_000, freeSpace: null },
+    userSetting: null,
+  });
+  const loaded = applyUsageContext(
+    initial,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "tool",
+          serverId: "belt",
+          name: "hidden",
+          tokens: 100,
+          loaded: false,
+          resident: true,
+          residentTokens: 100,
+          inContext: false,
+          definitionInContext: false,
+        },
+      ],
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 9_900 },
+      userSetting: null,
+    },
+  );
+  const context = handoffUsageContext(loaded).context;
+  const key = "tool:belt/hidden";
+  const placements = [
+    {
+      loads: {
+        belt: [
+          {
+            kind: "tool",
+            server: "belt",
+            name: "hidden",
+            shown: "x".repeat(400),
+          },
+        ],
+      },
+      inContext: {},
+    },
+    {
+      loads: {},
+      inContext: {
+        [key]: { kind: "tool", name: "belt/hidden", tokens: 100 },
+      },
+    },
+    { loads: {}, inContext: {} },
+  ];
+
+  for (const state of placements) {
+    const score = scoreSession(state, context);
+    assert.equal(score.contextCapacity, 10_000);
+    assert.equal(score.itemCount, 0);
+    assert.equal(score.tokensUsed, 0);
+  }
+});
+
 test("keeps cleared residents in projected capacity when absent from session", () => {
   const initial = startUsageContext({
     report: { totalWindow: 20_000, freeSpace: null },
