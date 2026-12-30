@@ -160,6 +160,30 @@ test("incomplete and mismatched facts are uncertain instead of combined", () => 
   assert.equal(statuses(differentVersions)[2][1], "uncertain");
 });
 
+test("item and version disagreements do not change the search decision", () => {
+  const search = facts("one-time", "search", {
+    evidence: evidence("one-time", ["search"]),
+  });
+  for (const mismatch of [
+    { load: facts("one-time", "load", { itemId: "skill:other" }) },
+    { load: facts("one-time", "load", { currentVersion: "v2" }) },
+  ]) {
+    assert.deepEqual(
+      statuses({
+        search,
+        download: facts("one-time", "download"),
+        ...mismatch,
+      }),
+      [
+        ["search", "allowed"],
+        ["download", "uncertain"],
+        ["load", "uncertain"],
+        ["unload", "not-assessed"],
+      ],
+    );
+  }
+});
+
 test("failed checks pause download and load under every setting", () => {
   for (const setting of settings) {
     for (const operation of ["download", "load"]) {
@@ -173,6 +197,26 @@ test("failed checks pause download and load under every setting", () => {
         statuses(input).find(([name]) => name === operation)[1],
         "paused",
         `${setting}/${operation}`,
+      );
+    }
+  }
+});
+
+test("failed scans stay paused when a sibling assessment disagrees", () => {
+  for (const operation of ["download", "load"]) {
+    const sibling = operation === "download" ? "load" : "download";
+    for (const mismatch of [
+      { itemId: "skill:other" },
+      { currentVersion: "v2" },
+    ]) {
+      const input = {
+        [operation]: facts("one-time", operation, { scan: "failed" }),
+        [sibling]: facts("one-time", sibling, mismatch),
+      };
+      assert.equal(
+        statuses(input).find(([name]) => name === operation)[1],
+        "paused",
+        `${operation}/${JSON.stringify(mismatch)}`,
       );
     }
   }

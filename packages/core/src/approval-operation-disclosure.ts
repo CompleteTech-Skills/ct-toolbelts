@@ -50,22 +50,26 @@ function sharedInputProblem(
     return "The operation assessments use inconsistent scope or setting facts.";
   }
 
-  const itemFacts = assessments.filter(([operation]) => operation !== "search");
-  if (!sameValue(itemFacts.map(([, assessment]) => assessment.itemId))) {
-    return "The operation assessments refer to inconsistent items.";
-  }
+  return undefined;
+}
 
+function itemMismatch(
+  assessments: readonly (readonly [ApprovalOperation, ApprovalFacts])[],
+): boolean {
+  const itemFacts = assessments.filter(([operation]) => operation !== "search");
+  return !sameValue(itemFacts.map(([, assessment]) => assessment.itemId));
+}
+
+function versionMismatch(
+  assessments: readonly (readonly [ApprovalOperation, ApprovalFacts])[],
+): boolean {
   const versionFacts = assessments.filter(
     ([operation]) => operation === "download" || operation === "load",
   );
-  if (
+  return (
     versionFacts.length > 1 &&
     !sameValue(versionFacts.map(([, assessment]) => assessment.currentVersion))
-  ) {
-    return "Download and load use inconsistent current versions.";
-  }
-
-  return undefined;
+  );
 }
 
 function statusFor(
@@ -94,6 +98,8 @@ export function discloseApprovalOperations(
     return facts === undefined ? [] : [[operation, facts] as const];
   });
   const consistencyProblem = sharedInputProblem(entries);
+  const hasItemMismatch = itemMismatch(entries);
+  const hasVersionMismatch = versionMismatch(entries);
 
   return Object.freeze(
     operations.map((operation) => {
@@ -105,11 +111,41 @@ export function discloseApprovalOperations(
           reason: "No assessment was supplied for this operation.",
         });
       }
+      // decideApproval gives a failed scan precedence over other invalid facts.
+      if (
+        facts.operation === operation &&
+        (operation === "download" || operation === "load") &&
+        facts.scan === "failed"
+      ) {
+        const decision = decideApproval(facts);
+        return Object.freeze({
+          operation,
+          status: statusFor(decision),
+          reason: decision.reason,
+        });
+      }
       if (consistencyProblem !== undefined) {
         return Object.freeze({
           operation,
           status: "uncertain" as const,
           reason: consistencyProblem,
+        });
+      }
+      if (operation !== "search" && hasItemMismatch) {
+        return Object.freeze({
+          operation,
+          status: "uncertain" as const,
+          reason: "The operation assessments refer to inconsistent items.",
+        });
+      }
+      if (
+        (operation === "download" || operation === "load") &&
+        hasVersionMismatch
+      ) {
+        return Object.freeze({
+          operation,
+          status: "uncertain" as const,
+          reason: "Download and load use inconsistent current versions.",
         });
       }
 
