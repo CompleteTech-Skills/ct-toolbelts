@@ -1,8 +1,0 @@
-{
-  "title": "Test accessible mixed review navigation",
-  "summary": "I added a synthetic keyboard review journey covering partial search results, mixed skill and tool previews, and a return to partial results. The test checks accessible view trees and rendered picker updates, including labeled controls, step headings and actions, skipped sites, unavailable scoring, and score and level announcements when item counts stay equal.",
-  "tests": "Node 24.24.0: npm run format:check, npm run typecheck, and node --experimental-strip-types --test --test-concurrency=1 test/accessible-mixed-review-navigation.test.mjs passed. ./check is the final gate.",
-  "limits": [
-    "I did not run a browser or manually validate with a screen reader."
-  ]
-}
