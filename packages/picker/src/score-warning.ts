@@ -1,4 +1,14 @@
 import type { LoadScore, LoadScoreLevel } from "../../core/src/load-score.ts";
+import type { ScoreInputReport } from "../../core/src/usage-context-bridge.ts";
+
+export type DescribeScoreOptions = {
+  estimate: boolean;
+  personPresent: boolean;
+  usageBasis?: ScoreInputReport["usageBasis"];
+  contextBasis?: ScoreInputReport["contextBasis"];
+  usageEstimate?: boolean;
+  contextEstimate?: boolean;
+};
 
 export type ScoreWarning = {
   score: string;
@@ -27,13 +37,57 @@ const symbols: Record<LoadScoreLevel, string> = {
 const slowMessage =
   "Hey bro, slow down. This may not perform as well as you think.";
 
+function buildEstimateNote(
+  options: DescribeScoreOptions,
+  contextUnknown: boolean,
+): string | null {
+  const hasBreakdown =
+    options.usageBasis !== undefined ||
+    options.contextBasis !== undefined ||
+    options.usageEstimate !== undefined ||
+    options.contextEstimate !== undefined;
+
+  if (!hasBreakdown) {
+    return options.estimate
+      ? "Estimate: the agent did not report its context size."
+      : null;
+  }
+
+  const contextEstimated =
+    options.contextEstimate ??
+    (contextUnknown ||
+      options.contextBasis === "user-setting" ||
+      options.contextBasis === "unknown" ||
+      (options.contextBasis !== "free-space" &&
+        options.contextBasis !== "total-window" &&
+        options.estimate));
+
+  const usageEstimated =
+    options.usageEstimate ?? options.usageBasis === "estimated";
+
+  const reasons: string[] = [];
+  if (usageEstimated) {
+    reasons.push("item sizes are estimated");
+  }
+  if (contextEstimated) {
+    if (options.contextBasis === "user-setting") {
+      reasons.push("context size uses your setting");
+    } else {
+      reasons.push("the agent did not report its context size");
+    }
+  }
+
+  if (reasons.length === 0) {
+    return null;
+  }
+  return `Estimate: ${reasons.join(" and ")}.`;
+}
+
 export function describeScore(
   score: LoadScore,
-  options: { estimate: boolean; personPresent: boolean },
+  options: DescribeScoreOptions,
 ): ScoreWarning {
-  const estimateNote = options.estimate
-    ? "Estimate: the agent did not report its context size."
-    : null;
+  const estimateNote = buildEstimateNote(options, score.level === null);
 
   if (score.level === null) {
     const notes = [
