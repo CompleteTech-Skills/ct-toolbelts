@@ -214,14 +214,7 @@ export function createPiSourceChangeReview(
 
   function restoreInspectedSourceFocus(): void {
     if (inspectedRowId === null) return;
-    const index = current.waiting.findIndex(
-      (entry) => entry.id === inspectedRowId,
-    );
-    screen.handleInput("\x1b[Z");
-    for (let i = 0; i <= Math.max(index, 0); i += 1) {
-      screen.handleInput("\x1b[B");
-    }
-    screen.handleInput("\t");
+    screen.focusRow(inspectedRowId);
     inspectedRowId = null;
   }
 

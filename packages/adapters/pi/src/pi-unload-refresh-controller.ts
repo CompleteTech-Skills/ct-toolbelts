@@ -75,7 +75,10 @@ export function createPiUnloadRefreshController(
         recoveryOnly = true;
         const previous = screen.snapshot();
         screen.refresh(
-          { ...previous, loaded: [] },
+          {
+            ...previous,
+            loaded: previous.loaded.filter((row) => row.id !== intent.id),
+          },
           result.announcement ??
             "Updated size and score data are unavailable. Refresh to read the current state.",
         );
@@ -85,7 +88,10 @@ export function createPiUnloadRefreshController(
         recoveryOnly = true;
         const previous = screen.snapshot();
         screen.refresh(
-          { ...previous, loaded: [] },
+          {
+            ...previous,
+            loaded: previous.loaded.filter((row) => row.id !== intent.id),
+          },
           "Updated size and score data are unavailable. Refresh to read the current state.",
         );
       }

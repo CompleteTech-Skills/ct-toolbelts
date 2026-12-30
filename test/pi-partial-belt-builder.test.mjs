@@ -32,6 +32,15 @@ const results = combineSearchResults({
   ],
   skipped: [],
 });
+const resultsFor = (ids) => ({
+  ...results,
+  results: results.results.filter((candidate) => ids.includes(candidate.id)),
+});
+const pools = new Map([
+  ["one", resultsFor([results.results[0].id, results.results[1].id])],
+  ["two", resultsFor([results.results[2].id])],
+]);
+const searchResultsForNeed = (need) => pools.get(need) ?? resultsFor([]);
 
 async function completion() {
   const needs = ["one", "two"];
@@ -54,6 +63,7 @@ test("selects by result identity, switches needs, removes additions, and keeps i
   const finished = [];
   const builder = createPiPartialBeltBuilder({
     completion: c,
+    searchResultsForNeed,
     resolveDraftItem: (result, need) => ({
       ...item(result.name, result.origin.repo, result.origin.path),
       need,
@@ -64,7 +74,7 @@ test("selects by result identity, switches needs, removes additions, and keeps i
   assert.equal(builder.view().need, "one");
   assert.deepEqual(
     builder.view().candidates.map((candidate) => candidate.id),
-    results.results.map((candidate) => candidate.id),
+    pools.get("one").results.map((candidate) => candidate.id),
   );
 
   await builder.add(results.results[1].id);
@@ -73,6 +83,10 @@ test("selects by result identity, switches needs, removes additions, and keeps i
 
   builder.switchNeed(1);
   assert.equal(builder.view().need, "two");
+  assert.deepEqual(
+    builder.view().candidates.map((candidate) => candidate.id),
+    [results.results[2].id],
+  );
   await builder.add(results.results[2].id);
   assert.equal(c.missing().length, 0);
 
@@ -94,6 +108,7 @@ test("waiting and refused additions remain uncovered with their reasons, and can
   let loadIndex = 0;
   const builder = createPiPartialBeltBuilder({
     completion: c,
+    searchResultsForNeed,
     resolveDraftItem: (result, need) => ({
       ...item(result.name, result.origin.repo, result.origin.path),
       need,
@@ -112,7 +127,7 @@ test("waiting and refused additions remain uncovered with their reasons, and can
   assert.deepEqual(builder.view().missing, ["one", "two"]);
   assert.match(builder.view().notices.join(" "), /approval is pending/);
   await builder.switchNeed(1);
-  await builder.add(builder.view().candidates[1].id);
+  await builder.add(builder.view().candidates[0].id);
   assert.deepEqual(builder.view().missing, ["one", "two"]);
   assert.match(builder.view().notices.join(" "), /load was refused/);
   builder.cancel();
@@ -123,6 +138,7 @@ test("keyboard Add sends the focused candidate identity to the completion interf
   const c = await completion();
   const builder = createPiPartialBeltBuilder({
     completion: c,
+    searchResultsForNeed,
     resolveDraftItem: (result, need) => ({
       ...item(result.name, result.origin.repo, result.origin.path),
       need,
@@ -150,6 +166,7 @@ test("Finish waits for a pending Add before returning the final additions", asyn
   const finished = [];
   const builder = createPiPartialBeltBuilder({
     completion: c,
+    searchResultsForNeed,
     resolveDraftItem: (result, need) => ({
       ...item(result.name, result.origin.repo, result.origin.path),
       need,
@@ -177,6 +194,7 @@ test("keyboard Add reports a rejected load and leaves the need uncovered", async
   const c = await completion();
   const builder = createPiPartialBeltBuilder({
     completion: c,
+    searchResultsForNeed,
     resolveDraftItem: (result, need) => ({
       ...item(result.name, result.origin.repo, result.origin.path),
       need,

@@ -23,6 +23,7 @@ export type PiPartialBeltBuilderResult =
 
 export type PiPartialBeltBuilderOptions = {
   completion: PartialBeltCompletion;
+  searchResultsForNeed(need: string): CombinedSearchResults;
   resolveDraftItem(candidate: Candidate, need: string): DraftItem;
   load(candidate: Candidate, need: string): SingleItemLoad;
   onFinish(result: PiPartialBeltBuilderResult): void;
@@ -75,7 +76,9 @@ export function createPiPartialBeltBuilder(
   const pendingAdds = new Set<Promise<void>>();
 
   function viewState() {
-    const candidates = options.completion.candidates().results;
+    const need = allNeeds[needIndex];
+    const candidates =
+      need === undefined ? [] : options.searchResultsForNeed(need).results;
     const added = options.completion.added();
     const missing = options.completion.missing();
     return {
@@ -170,9 +173,10 @@ export function createPiPartialBeltBuilder(
     requireActive();
     const need = allNeeds[needIndex];
     if (need === undefined) return;
-    const candidate = options.completion
-      .candidates()
-      .results.find((entry) => entry.id === resultId);
+    const searchResults = options.searchResultsForNeed(need);
+    const candidate = searchResults.results.find(
+      (entry) => entry.id === resultId,
+    );
     if (candidate === undefined)
       throw new RangeError(`Candidate not found: ${resultId}`);
     const result = await options.completion.addSelected({
@@ -180,6 +184,7 @@ export function createPiPartialBeltBuilder(
       resultId,
       draftItem: options.resolveDraftItem(candidate, need),
       load: options.load(candidate, need),
+      searchResults,
     });
     notice =
       result.status === "waiting" || result.status === "refused"
@@ -248,9 +253,13 @@ export function createPiPartialBeltBuilder(
       event.rowId?.startsWith(CANDIDATE_PREFIX)
     ) {
       const candidateId = event.rowId.slice(CANDIDATE_PREFIX.length);
-      const candidate = options.completion
-        .candidates()
-        .results.find((entry) => entry.id === candidateId);
+      const need = allNeeds[needIndex];
+      const candidate =
+        need === undefined
+          ? undefined
+          : options
+              .searchResultsForNeed(need)
+              .results.find((entry) => entry.id === candidateId);
       void add(candidateId).catch((error: unknown) => {
         notice = `${candidate?.name ?? candidateId} could not be added: ${error instanceof Error ? error.message : String(error)}`;
         refresh();

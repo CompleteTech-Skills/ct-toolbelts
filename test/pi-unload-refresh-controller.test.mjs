@@ -165,6 +165,42 @@ test("failed post-unload read exposes refresh recovery without unloading twice",
   assert.match(controller.render(100).join("\n"), /Unload \(not available\)/);
 });
 
+test("failed post-unload read removes only the unloaded row", async () => {
+  const backend = makeBackend({
+    loaded: [
+      row("skill:first", "skill", "first", 300),
+      row("skill:next", "skill", "next", 200),
+    ],
+    staying: [],
+    warning: warning("44"),
+  });
+  let failAfterUnload = true;
+  const deps = {
+    async read() {
+      if (failAfterUnload && backend.counts().unloads > 0) {
+        failAfterUnload = false;
+        throw new Error("synthetic refresh failure");
+      }
+      return await backend.deps.read();
+    },
+    unload: backend.deps.unload,
+  };
+  const controller = createPiUnloadRefreshController(
+    await backend.deps.read(),
+    deps,
+  );
+
+  await unloadFocusedFirstRow(controller);
+  assert.deepEqual(
+    controller.snapshot().loaded.map((item) => item.id),
+    ["skill:next"],
+  );
+  assert.match(
+    controller.render(100).join("\n"),
+    /Refresh to read the current state/,
+  );
+});
+
 test("refused or thrown unload with a failed follow-up read keeps the item listed", async (t) => {
   for (const mode of ["refused", "thrown"]) {
     await t.test(mode, async () => {

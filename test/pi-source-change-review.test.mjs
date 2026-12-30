@@ -75,25 +75,34 @@ test("details show the destination, mark changed address stale, and return to th
   assert.match(screen.render(160).join("\n"), /Changed address: Same/);
 });
 
-test("Back restores inspected source focus for select and leave-pending actions", () => {
-  for (const [actionIndex, expected] of [
-    [1, "select"],
-    [2, "leave-pending"],
-  ]) {
-    actionFocus = false;
-    const initial = update(base, 2, [
-      source("active", "Same", "https://changed.example"),
-      source("other", "Other", "https://other.example"),
-    ]);
-    const intents = [];
-    const screen = createPiSourceChangeReview(initial, (intent) =>
-      intents.push(intent),
-    );
-    runAction(screen, 0);
-    screen.handleInput("\x1b");
-    runAction(screen, actionIndex);
-    assert.equal(intents[0]?.type, expected);
-    assert.equal(intents[0]?.sourceId, "active");
+test("Escape from details rows and Back restore source focus for both review actions", () => {
+  for (const returnMode of ["escape-rows", "back"]) {
+    for (const [actionIndex, expected] of [
+      [1, "select"],
+      [2, "leave-pending"],
+    ]) {
+      actionFocus = false;
+      const initial = update(base, 2, [
+        source("active", "Same", "https://changed.example"),
+        source("other", "Other", "https://other.example"),
+      ]);
+      const intents = [];
+      const screen = createPiSourceChangeReview(initial, (intent) =>
+        intents.push(intent),
+      );
+      runAction(screen, 0);
+      if (returnMode === "back") {
+        screen.handleInput("\r");
+      } else {
+        screen.handleInput("\x1b[Z");
+        screen.handleInput("\x1b");
+      }
+      screen.handleInput("\t");
+      for (let i = 0; i < actionIndex; i++) screen.handleInput("\x1b[B");
+      screen.handleInput("\r");
+      assert.equal(intents[0]?.type, expected);
+      assert.equal(intents[0]?.sourceId, "active");
+    }
   }
 });
 

@@ -256,6 +256,7 @@ export function createScreen(
   render(width: number): string[];
   handleInput(data: string): void;
   update(view: ScreenView): void;
+  focusRow(id: string): void;
   query(): string;
 } {
   let currentView = copyView(view);
@@ -499,5 +500,12 @@ export function createScreen(
     }
   }
 
-  return { render, handleInput, update, query: () => queryText };
+  function focusRow(id: string): void {
+    if (findRowIndex(id) === -1) return;
+    focusedRowId = id;
+    part = "rows";
+    cancelConfirm();
+  }
+
+  return { render, handleInput, update, focusRow, query: () => queryText };
 }
