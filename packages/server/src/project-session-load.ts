@@ -28,7 +28,11 @@ function mergeLoadedItem(
   const tokens = estimateItemSize(item.shown);
   const existing = target.get(key);
   if (existing) {
-    if (tokens > existing.tokens) {
+    if (
+      tokens > existing.tokens ||
+      (tokens === existing.tokens &&
+        charCount(item.shown) > charCount(existing.item.shown))
+    ) {
       target.set(key, { item: { ...item }, tokens });
     }
   } else {
@@ -116,7 +120,7 @@ function recordProjectedItem(
     return;
   }
 
-  if (includeToolDefinitions || existing) {
+  if (includeToolDefinitions) {
     const size = estimateItemSize(item.shown);
     state.inContext[key] = {
       kind: "tool",

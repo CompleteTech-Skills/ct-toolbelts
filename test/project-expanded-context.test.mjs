@@ -205,6 +205,30 @@ test("expanded skill preserves instructions and files when summary grows or shri
   });
 });
 
+test("skill summary character growth is kept when its token estimate ties", async (t) => {
+  await withTempRoot(t, async (root) => {
+    const initialSkill = skill("writer", "a");
+    const grownSkill = skill("writer", "abcd");
+    const backend = makeFakeBackend(
+      { initial: [initialSkill], grown: [grownSkill] },
+      { writer: { instructions: "i", files: {} } },
+    );
+    const sessionId = "skill-character-growth";
+    const server = await createServer({ backend, root, sessionId });
+
+    await callTool(server, 1, "load", { name: "initial" });
+    await callTool(server, 2, "read_skill", { name: "writer" });
+    const beforeState = (await openSession(root, sessionId)).state;
+    const context = { totalContext: 20_000 };
+    const projection = projectSessionLoad(beforeState, [grownSkill], context);
+
+    await callTool(server, 3, "load", { name: "grown" });
+    const afterState = (await openSession(root, sessionId)).state;
+    assert.deepEqual(projection.after, scoreSession(afterState, context));
+    assert.equal(projection.after.tokensUsed, 2);
+  });
+});
+
 test("overlapping belts match backend without double counting or losing growth", async (t) => {
   await withTempRoot(t, async (root) => {
     const sharedToolV1 = tool("alpha", "lint", "a".repeat(200)); // 50 tokens
@@ -350,13 +374,47 @@ test("code mode keeps unseen tool definitions excluded while growing seen defini
   assert.equal(result.before.itemCount, 1);
   assert.equal(result.before.tokensUsed, 50);
   assert.equal(result.after.itemCount, 2); // seenTool + newSkill only
-  assert.equal(result.after.tokensUsed, 250); // 150 + 100
+  assert.equal(result.after.tokensUsed, 150); // seen tool stays at 50 + new skill 100
   assert.equal(result.delta.itemCount, 1);
-  assert.equal(result.delta.tokensUsed, 200);
+  assert.equal(result.delta.tokensUsed, 100);
 
   assert.deepEqual(state, stateBefore);
   assert.deepEqual(proposed, proposedBefore);
   assert.deepEqual(context, contextBefore);
+});
+
+test("code-mode pinned reload keeps a previously exposed tool definition unchanged", async (t) => {
+  await withTempRoot(t, async (root) => {
+    const initialTool = tool("docs", "read", "r".repeat(200)); // 50 tokens
+    const longerTool = tool("docs", "read", "r".repeat(800)); // 200 tokens
+    const backend = makeFakeBackend({
+      initial: [initialTool],
+      pinned: [longerTool],
+    });
+    const sessionId = "code-mode-pinned-reload";
+    const firstServer = await createServer({
+      backend,
+      root,
+      sessionId,
+      codeMode: true,
+    });
+    await callTool(firstServer, 1, "load", { name: "initial" });
+    await callTool(firstServer, 2, "look_up_tool", { name: "docs/read" });
+    const beforeState = (await openSession(root, sessionId)).state;
+    const context = { totalContext: 20_000, codeMode: true };
+    const projection = projectSessionLoad(beforeState, [longerTool], context);
+
+    await createServer({
+      backend,
+      root,
+      sessionId,
+      codeMode: true,
+      pinned: { belts: ["pinned"] },
+    });
+    const afterState = (await openSession(root, sessionId)).state;
+    assert.deepEqual(projection.after, scoreSession(afterState, context));
+    assert.equal(projection.after.tokensUsed, 50);
+  });
 });
 
 test("legacy token-unit contextParts are normalized to characters without mutating state", () => {
