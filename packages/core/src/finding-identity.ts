@@ -16,6 +16,7 @@ export interface FindingIdentity {
   scanner: string;
   rule: string;
   file: string | null;
+  contentSource: "skill" | "match";
   contentSha256: string;
 }
 
@@ -108,15 +109,27 @@ export function identifyFinding(
     throw new TypeError("Matched content must not contain lone surrogates");
   }
 
-  const contentSha256 =
-    file === null || finding.matched === null || finding.matched.length === 0
-      ? skill.skillSha256
-      : createHash("sha256").update(finding.matched, "utf8").digest("hex");
+  let contentSource: FindingIdentity["contentSource"] = "skill";
+  let contentSha256 = skill.skillSha256;
+  if (file !== null && finding.matched !== null && finding.matched.length > 0) {
+    contentSource = "match";
+    contentSha256 = createHash("sha256")
+      .update(finding.matched, "utf8")
+      .digest("hex");
+  }
 
-  return { repository, path, scanner, rule, file, contentSha256 };
+  return {
+    repository,
+    path,
+    scanner,
+    rule,
+    file,
+    contentSource,
+    contentSha256,
+  };
 }
 
-/** Serialize the six identity parts as a collision-safe JSON array. */
+/** Serialize the seven identity parts as a collision-safe JSON array. */
 export function findingKey(identity: FindingIdentity): string {
   return JSON.stringify([
     identity.repository,
@@ -124,6 +137,7 @@ export function findingKey(identity: FindingIdentity): string {
     identity.scanner,
     identity.rule,
     identity.file,
+    identity.contentSource,
     identity.contentSha256,
   ]);
 }

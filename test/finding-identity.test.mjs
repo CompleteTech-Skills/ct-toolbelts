@@ -79,6 +79,29 @@ test("missing file or empty matched content uses the whole skill hash", () => {
   );
 });
 
+test("fallback and matched hashes remain distinct across transitions", () => {
+  for (const matched of [null, ""]) {
+    const fallback = identify({ skillSha256: digest("x") }, { matched });
+    const located = identify(
+      { skillSha256: "b2".repeat(32) },
+      { matched: "x" },
+    );
+    assert.equal(fallback.contentSha256, located.contentSha256);
+    assert.equal(fallback.contentSource, "skill");
+    assert.equal(located.contentSource, "match");
+    assert.equal(sameFinding(fallback, located), false);
+    assert.equal(sameFinding(located, fallback), false);
+    assert.equal(
+      sameFinding(
+        fallback,
+        identify({ skillSha256: digest("x") }, { matched }),
+      ),
+      true,
+    );
+  }
+  assert.equal(identify({}, { file: null }).contentSource, "skill");
+});
+
 test("matched text is hashed exactly as UTF-8, including whitespace", () => {
   assert.equal(identify().contentSha256, digest(finding.matched));
   assert.notEqual(
@@ -91,7 +114,7 @@ test("matched text is hashed exactly as UTF-8, including whitespace", () => {
   );
 });
 
-test("finding keys are JSON arrays in a fixed six-part order", () => {
+test("finding keys are JSON arrays in a fixed seven-part order", () => {
   const identity = identify();
   assert.equal(
     findingKey(identity),
@@ -101,6 +124,7 @@ test("finding keys are JSON arrays in a fixed six-part order", () => {
       "scanner-a",
       "rule-a",
       "src/check.ts",
+      "match",
       digest(finding.matched),
     ]),
   );
