@@ -241,6 +241,35 @@ test("same-scope duplicates merge metadata across adds and within a batch", asyn
   assert.equal(index.get("x").description, "kept");
 });
 
+test("same-scope search-only duplicates merge metadata across adds and within a batch", async () => {
+  for (const mode of ["adds", "batch"]) {
+    const stored = memoryFile();
+    const index = await openLocalIndex(stored.file);
+    const first = entry("x", {
+      version: "1",
+      mayBeSaved: false,
+      sources: ["first"],
+      description: "kept",
+    });
+    const second = entry("x", {
+      version: "1",
+      mayBeSaved: false,
+      sources: ["second"],
+    });
+
+    if (mode === "adds") {
+      await index.add("s", [first]);
+      await index.add("s", [second]);
+    } else {
+      await index.refresh("s", [first, second]);
+    }
+
+    assert.deepEqual(index.get("x").sources.value, ["first", "second"], mode);
+    assert.equal(index.get("x").description, "kept", mode);
+    assert.deepEqual(JSON.parse(stored.getText()).records, [], mode);
+  }
+});
+
 test("same-scope search-only text stays out of saved records", async () => {
   for (const update of ["add", "refresh"]) {
     const stored = memoryFile();

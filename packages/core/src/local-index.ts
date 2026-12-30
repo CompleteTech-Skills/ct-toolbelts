@@ -194,7 +194,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
           entry.id,
           sameScopeEntry &&
             sameScopeEntry.version === entry.version &&
-            sameScopeEntry.mayBeSaved
+            sameScopeEntry.mayBeSaved === nextEntry.mayBeSaved
             ? mergeEntries([sameScopeEntry, nextEntry])
             : nextEntry,
         );
