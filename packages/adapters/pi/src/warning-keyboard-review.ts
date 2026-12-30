@@ -13,7 +13,19 @@ export type WarningKeyboardReview = {
   handleInput(data: string): void;
   update(input: WarningReviewInput): void;
   response(): WarningReviewResult | null;
+  closed(): boolean;
 };
+
+function snapshotInput(input: WarningReviewInput): WarningReviewInput {
+  return {
+    proposal: {
+      proposalId: input.proposal.proposalId,
+      items: input.proposal.items.map((item) => ({ ...item })),
+    },
+    score: { ...input.score },
+    options: { ...input.options },
+  };
+}
 
 function itemLabel(
   item: WarningReviewInput["proposal"]["items"][number],
@@ -48,12 +60,14 @@ function toScreenView(input: WarningReviewInput): ScreenView {
       "Waiting for a person to be present. No confirmation is available.",
     );
   }
-  actions.push({
-    id: RETURN_TO_SELECTION_ACTION,
-    label: "Return to item selection",
-    enabled: true,
-    confirm: false,
-  });
+  if (warning.confirm !== "waiting") {
+    actions.push({
+      id: RETURN_TO_SELECTION_ACTION,
+      label: "Return to item selection",
+      enabled: true,
+      confirm: false,
+    });
+  }
 
   return {
     title: "Load score review",
@@ -71,10 +85,15 @@ function toScreenView(input: WarningReviewInput): ScreenView {
 export function createWarningKeyboardReview(
   initialInput: WarningReviewInput,
 ): WarningKeyboardReview {
-  let currentInput = initialInput;
+  let currentInput = snapshotInput(initialInput);
   let latestResponse: WarningReviewResult | null = null;
+  let wasClosed = false;
 
   function onEvent(event: ScreenEvent): void {
+    if (event.type === "close") {
+      wasClosed = true;
+      return;
+    }
     if (event.type !== "action") return;
     const review = createWarningConfirmationReview(currentInput);
     const values = {
@@ -90,10 +109,12 @@ export function createWarningKeyboardReview(
     render: (width) => screen.render(width),
     handleInput: (data) => screen.handleInput(data),
     update(input) {
-      currentInput = input;
+      currentInput = snapshotInput(input);
       latestResponse = null;
-      screen.update(toScreenView(input));
+      wasClosed = false;
+      screen.update(toScreenView(currentInput));
     },
     response: () => latestResponse,
+    closed: () => wasClosed,
   };
 }

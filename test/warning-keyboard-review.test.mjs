@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import { createWarningKeyboardReview } from "../packages/adapters/pi/src/warning-keyboard-review.ts";
+import { createWarningConfirmationReview } from "../packages/picker/src/warning-confirmation-review.ts";
 
 const items = [
   { id: "tool-a", kind: "tool", name: "Alpha", version: "1.0.0" },
@@ -118,7 +119,40 @@ test("waits without a person and shows no confirmation action", () => {
   const rendered = screen.render(120).join("\n");
   assert.match(rendered, /Waiting for a person to be present/);
   assert.doesNotMatch(rendered, /Confirm proposed load/);
+  assert.doesNotMatch(rendered, /Return to item selection/);
   assert.equal(screen.response(), null);
+});
+
+test("reports Escape dismissal and keeps Escape as confirmation cancel first", () => {
+  const screen = createWarningKeyboardReview(input(74.96));
+  assert.equal(screen.closed(), false);
+  enterActions(screen);
+  screen.handleInput("\r");
+  screen.handleInput("\x1b");
+  assert.equal(screen.closed(), false);
+  assert.equal(screen.response(), null);
+  screen.handleInput("\x1b");
+  assert.equal(screen.closed(), true);
+  screen.update(input(74.96));
+  assert.equal(screen.closed(), false);
+});
+
+test("confirms the displayed snapshot after caller-owned input is mutated", () => {
+  const proposed = [{ ...items[0] }, { ...items[1] }];
+  const reviewInput = input(74.96, undefined, proposed);
+  const displayedReview = createWarningConfirmationReview(reviewInput);
+  const screen = createWarningKeyboardReview(reviewInput);
+  const displayed = screen.render(120).join("\n");
+  proposed[0].id = "replacement-id";
+  proposed[0].name = "Replacement";
+  reviewInput.proposal.proposalId = "replacement-proposal";
+  assert.ok(displayed.includes("Tool: Alpha 1.0.0 (tool-a)"));
+  enterActions(screen);
+  screen.handleInput("\r");
+  screen.handleInput("\r");
+  assert.equal(screen.response()?.status, "confirmed");
+  assert.equal(screen.response()?.proposalId, "proposal-1");
+  assert.equal(screen.response()?.proposalToken, displayedReview.proposalToken);
 });
 
 test("refreshes a changed item proposal and cancels a dismissed extra confirmation step", () => {
