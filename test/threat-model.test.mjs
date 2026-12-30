@@ -97,7 +97,7 @@ test("scope and maintenance rule are stated", () => {
   );
 });
 
-test("unchanged-definition server behaviour has no unsupported owner links", () => {
+test("unchanged-definition server behaviour stays explicitly unresolved", () => {
   const row = rows.find((line) =>
     line.startsWith("| Server changes behaviour behind the same definition |"),
   );
@@ -107,4 +107,22 @@ test("unchanged-definition server behaviour has no unsupported owner links", () 
     row,
     /No owner issue is identified; maintainer assignment or written acceptance is needed/,
   );
+});
+
+test("scanner defences cover selected scanners and the all-off case", () => {
+  const scannerRows = [
+    "Harmful skill",
+    "Hostile tool description",
+    "Tool definition changed after approval",
+    "Skill built to attack the scanner",
+  ];
+
+  for (const threat of scannerRows) {
+    const row = rows.find((line) => line.startsWith(`| ${threat} `));
+    assert.ok(row, `missing row: ${threat}`);
+    assert.match(row, /user-selected scanners|selected scanners/, threat);
+    assert.match(row, /If all scanners are off/, threat);
+    assert.match(row, /“not scanned”/, threat);
+    assert.match(row, /approval for every new version/, threat);
+  }
 });
