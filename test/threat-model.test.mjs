@@ -90,6 +90,10 @@ test("scope and maintenance rule are stated", () => {
     introduction,
     /No risk is accepted; only the maintainer can accept a risk in writing/,
   );
+  assert.match(
+    introduction,
+    /Nineteen threats have linked owner issues; the unchanged-definition server behaviour threat remains unassigned and must be settled before merge/,
+  );
   assert.doesNotMatch(
     model,
     /maintainer has accepted|accepted by the maintainer/i,
