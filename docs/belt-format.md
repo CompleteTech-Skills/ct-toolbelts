@@ -1,6 +1,6 @@
 # Belt file format
 
-A belt is UTF-8 JSON (and therefore also valid YAML 1.2). The machine-readable schema is [`packages/core/src/belt.schema.json`](../packages/core/src/belt.schema.json), Draft 2020-12. YAML parsing is a separate concern; this schema does not parse YAML. Fingerprints are supplied values here; computing them from canonical tool definitions is also separate.
+A belt file contains one UTF-8 JSON object. Parse the file with `JSON.parse` or an equivalent JSON parser, then validate the result against the [Draft 2020-12 schema](../packages/core/src/belt.schema.json). The [README example](../README.md#a-belt-file) uses placeholders for the commit ID and tool fingerprints. Replace them before validation. Computing fingerprints from canonical tool definitions is a separate step.
 
 ## Versions and fields
 

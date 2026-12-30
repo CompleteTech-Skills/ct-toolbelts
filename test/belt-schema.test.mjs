@@ -417,59 +417,24 @@ test("the actual README mixed belt validates after replacing placeholders", asyn
     new URL("../README.md", import.meta.url),
     "utf8",
   );
-  const yaml = readme.match(/```yaml\r?\n([\s\S]*?)\r?\n```/)?.[1];
-  assert.ok(yaml);
-  // Parse the simple mapping/list subset used by this example; reject other syntax.
-  const lines = yaml
-    .replace("<full commit id>", "a".repeat(40))
-    .replaceAll("<hash of the tool's definition>", "b".repeat(64))
-    .split(/\r?\n/)
-    .map((line) => ({
-      indent: line.match(/^ */)[0].length,
-      text: line.trim(),
-    }));
-  function scalar(value) {
-    if (/^\[[^\]]*\]$/.test(value))
-      return value
-        .slice(1, -1)
-        .split(",")
-        .map((v) => v.trim());
-    if (/^(?:0|[1-9][0-9]*)$/.test(value)) return Number(value);
-    assert.match(value, /^[^\[\]{}]+$/);
-    return value;
-  }
-  function parse(index, indent) {
-    const list = lines[index].text.startsWith("- ");
-    const out = list ? [] : {};
-    while (index < lines.length && lines[index].indent === indent) {
-      let text = lines[index].text;
-      if (list) {
-        assert.ok(text.startsWith("- "));
-        text = text.slice(2);
-      }
-      const entry = text.match(/^([a-z_]+):(?: (.*))?$/);
-      assert.ok(entry, text);
-      const obj = list ? {} : out;
-      const [, key, value] = entry;
-      index++;
-      if (value !== undefined) obj[key] = scalar(value);
-      else {
-        assert.ok(index < lines.length && lines[index].indent > indent);
-        [obj[key], index] = parse(index, lines[index].indent);
-      }
-      if (list) {
-        if (index < lines.length && lines[index].indent > indent) {
-          const [rest, next] = parse(index, lines[index].indent);
-          Object.assign(obj, rest);
-          index = next;
-        }
-        out.push(obj);
-      }
-    }
-    return [out, index];
-  }
-  const [belt, end] = parse(0, 0);
-  assert.equal(end, lines.length);
+  const section = readme.split("### A Belt File")[1]?.split(/\r?\n### /)[0];
+  assert.ok(section, "README contains the belt file section");
+  const template = extractExample(section);
+  assert.ok(template, "README contains a JSON belt example");
+
+  const commit = "a".repeat(40);
+  const hashes = ["b".repeat(64), "c".repeat(64)];
+  const belt = JSON.parse(
+    template
+      .replace("<full commit id>", commit)
+      .replace("<hash of the tool's definition>", hashes[0])
+      .replace("<hash of the tool's definition>", hashes[1]),
+  );
+  assert.equal(skill(belt).commit, commit);
+  assert.deepEqual(
+    server(belt).tools.map((tool) => tool.fingerprint),
+    hashes.map((hash) => `sha256:${hash}`),
+  );
   checkBoth(belt, true);
 });
 
