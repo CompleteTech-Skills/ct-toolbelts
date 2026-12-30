@@ -2,15 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "A category word matching both the primary category and a source category lost the source category's unmarked evidence.",
-      "done": "Category matches now record each matching origin. The mixed development query regression in test/query-match-origin-summary.test.mjs confirms both worked-out and unmarked evidence are reported, and that the result is not counted as worked-out only."
-    },
-    {
-      "i": 1,
-      "point": "The open category-origin review finding remained true for mixed primary and source category matches.",
-      "done": "The same origin collection change resolves this duplicate finding; the mixed-match regression test verifies it."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "In repo/, Node 24.24.0: npm run format:check (Prettier 3.10.3, passed); npm run typecheck (TypeScript 5.9.3, passed); node --experimental-strip-types --test test/query-match-origin-summary.test.mjs (7 passed). The first formatter and type-check attempt failed because the required node_modules link was absent; after creating the documented local link, both passed. The targeted test also passed before and after formatting.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
