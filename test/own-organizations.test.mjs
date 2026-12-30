@@ -112,7 +112,7 @@ test("with a token searches code per org, finds private and public skills, norma
       assert.equal(parsed.pathname, "/search/code");
       assert.equal(init.headers.Authorization, `Bearer ${token}`);
       assert.equal(parsed.searchParams.get("per_page"), "2");
-      assert.equal(parsed.searchParams.get("page"), "2");
+      assert.equal(parsed.searchParams.get("page"), "1");
       return makeResponse(200, {
         total_count: 6,
         items: [
@@ -183,7 +183,7 @@ test("with a token searches code per org, finds private and public skills, norma
     text: "pdf",
     owner: "my-org",
     limit: 2,
-    page: 2,
+    page: 1,
   });
 
   assert.equal(requests.length, 1);
@@ -471,4 +471,145 @@ test("failure in a later organization returns that failure and never leaks token
   const succeeded = await okConnector.search({ text: "demo" });
   assert.equal(succeeded.ok, true);
   assert.equal(JSON.stringify(succeeded).includes(token), false);
+});
+
+test("authenticated pages include matches from later organizations after earlier pages", async () => {
+  const connector = createOwnOrganizationConnector({
+    fetch: async (url) => {
+      const parsed = new URL(url);
+      const org = parsed.searchParams.get("q").includes("org:org-one")
+        ? "org-one"
+        : "org-two";
+      const page = Number(parsed.searchParams.get("page"));
+      const number = (page - 1) * 2 + 1;
+      return makeResponse(200, {
+        total_count: 2,
+        items: [1, 2].map((offset) => ({
+          path: `skill-${number + offset - 1}/SKILL.md`,
+          html_url: `https://github.com/${org}/repo/blob/main/skill-${number + offset - 1}/SKILL.md`,
+          repository: { full_name: `${org}/repo`, private: false },
+        })),
+      });
+    },
+    now: () => 1_700_000_000_000,
+    organizations: async () => [{ login: "org-one" }, { login: "org-two" }],
+    token: async () => "tok-pagination",
+  });
+
+  const result = await connector.search({ text: "skill", limit: 2, page: 2 });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(
+    result.results.map((item) => item.repo),
+    ["github.com/org-two/repo", "github.com/org-two/repo"],
+  );
+  assert.deepEqual(
+    result.results.map((item) => item.path),
+    ["skill-1", "skill-2"],
+  );
+  assert.equal(result.more, false);
+});
+
+test("public search applies page offset to collected matches", async () => {
+  const connector = createOwnOrganizationConnector({
+    fetch: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === "/orgs/my-org/repos") {
+        return makeResponse(200, [
+          { full_name: "my-org/repo", default_branch: "main", private: false },
+        ]);
+      }
+      return makeResponse(200, {
+        tree: ["alpha", "beta"].map((name) => ({
+          path: `skills/${name}/SKILL.md`,
+          type: "blob",
+        })),
+      });
+    },
+    now: () => 1_700_000_000_000,
+    organizations: async () => [{ login: "my-org" }],
+    token: async () => null,
+  });
+
+  const result = await connector.search({ text: "skill", limit: 1, page: 2 });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(
+    result.results.map((item) => item.path),
+    ["skills/beta"],
+  );
+  assert.equal(result.more, false);
+});
+
+test("oversized recursive trees are marked truncated and later repositories still load", async () => {
+  const connector = createOwnOrganizationConnector({
+    fetch: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === "/orgs/my-org/repos") {
+        return makeResponse(200, [
+          { full_name: "my-org/large", default_branch: "main", private: false },
+          {
+            full_name: "my-org/usable",
+            default_branch: "main",
+            private: false,
+          },
+        ]);
+      }
+      if (parsed.pathname.includes("/large/")) {
+        return makeResponse(200, {
+          truncated: true,
+          tree: [{ path: `skills/${"x".repeat(2_100_000)}/SKILL.md` }],
+        });
+      }
+      return makeResponse(200, {
+        truncated: false,
+        tree: [{ path: "skills/pdf/SKILL.md", type: "blob" }],
+      });
+    },
+    now: () => 1_700_000_000_000,
+    organizations: async () => [{ login: "my-org" }],
+    token: async () => null,
+  });
+
+  const result = await connector.search({ text: "pdf" });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.equal(result.more, true);
+  assert.deepEqual(
+    result.results.map((item) => item.repo),
+    ["github.com/my-org/usable"],
+  );
+});
+
+test("empty public repositories are skipped without discarding prior matches", async () => {
+  const connector = createOwnOrganizationConnector({
+    fetch: async (url) => {
+      const parsed = new URL(url);
+      if (parsed.pathname === "/orgs/my-org/repos") {
+        return makeResponse(200, [
+          {
+            full_name: "my-org/usable",
+            default_branch: "main",
+            private: false,
+          },
+          { full_name: "my-org/empty", default_branch: "main", private: false },
+        ]);
+      }
+      if (parsed.pathname.includes("/empty/")) return makeResponse(409, {});
+      return makeResponse(200, {
+        tree: [{ path: "skills/pdf/SKILL.md", type: "blob" }],
+      });
+    },
+    now: () => 1_700_000_000_000,
+    organizations: async () => [{ login: "my-org" }],
+    token: async () => null,
+  });
+
+  const result = await connector.search({ text: "pdf" });
+  assert.equal(result.ok, true);
+  if (!result.ok) return;
+  assert.deepEqual(
+    result.results.map((item) => item.repo),
+    ["github.com/my-org/usable"],
+  );
 });

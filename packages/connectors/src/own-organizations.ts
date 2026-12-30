@@ -290,73 +290,88 @@ export function createOwnOrganizationConnector(o: {
             : `filename:SKILL.md org:${login}`;
           url.searchParams.set("q", q);
           url.searchParams.set("per_page", String(limit));
-          url.searchParams.set("page", String(page));
+          url.searchParams.set("per_page", String(limit));
 
-          const response = await requestJson(githubFetch, url.href, {
-            headers: buildHeaders(url.href, token),
-            signal,
-            now: o.now,
-          });
-          if (!response.ok) return finishFailure(response, takeRetryAt);
-          if (!isRecord(response.body) || !Array.isArray(response.body.items)) {
-            return {
-              ok: false,
-              kind: "bad-response",
-              message: "The source returned an invalid response.",
-            };
-          }
-          if (response.body.incomplete_results === true) more = true;
-          if (
-            typeof response.body.total_count === "number" &&
-            Number.isFinite(response.body.total_count) &&
-            page * limit < response.body.total_count
-          ) {
-            more = true;
-          }
+          const lastOrgPage = Math.min(page, Math.ceil(1000 / limit));
+          for (let orgPage = 1; orgPage <= lastOrgPage; orgPage += 1) {
+            url.searchParams.set("page", String(orgPage));
+            const response = await requestJson(githubFetch, url.href, {
+              headers: buildHeaders(url.href, token),
+              signal,
+              now: o.now,
+            });
+            if (!response.ok) return finishFailure(response, takeRetryAt);
+            if (
+              !isRecord(response.body) ||
+              !Array.isArray(response.body.items)
+            ) {
+              return {
+                ok: false,
+                kind: "bad-response",
+                message: "The source returned an invalid response.",
+              };
+            }
+            if (response.body.incomplete_results === true) more = true;
+            if (
+              typeof response.body.total_count === "number" &&
+              Number.isFinite(response.body.total_count) &&
+              orgPage * limit < response.body.total_count
+            ) {
+              more = true;
+            }
 
-          for (const item of response.body.items) {
-            if (
-              !isRecord(item) ||
-              typeof item.path !== "string" ||
-              typeof item.html_url !== "string" ||
-              !isRecord(item.repository) ||
-              typeof item.repository.full_name !== "string"
-            ) {
-              dropped += 1;
-              continue;
+            for (const item of response.body.items) {
+              if (
+                !isRecord(item) ||
+                typeof item.path !== "string" ||
+                typeof item.html_url !== "string" ||
+                !isRecord(item.repository) ||
+                typeof item.repository.full_name !== "string"
+              ) {
+                dropped += 1;
+                continue;
+              }
+              const parsedRepo = splitFullName(item.repository.full_name);
+              const parsedPath = splitSkillPath(item.path);
+              if (
+                !parsedRepo ||
+                !parsedPath ||
+                parsedRepo.owner.toLowerCase() !== login.toLowerCase()
+              ) {
+                dropped += 1;
+                continue;
+              }
+              const description =
+                typeof item.repository.description === "string"
+                  ? item.repository.description
+                  : undefined;
+              const added = addCandidate(
+                {
+                  owner: parsedRepo.owner,
+                  repoName: parsedRepo.repoName,
+                  path: parsedPath.folder,
+                  name:
+                    parsedPath.folder === "."
+                      ? parsedRepo.repoName
+                      : parsedPath.name,
+                  listingUrl: item.html_url,
+                  description,
+                  isPrivate: item.repository.private === true,
+                },
+                token,
+                seen,
+                results,
+              );
+              if (!added) dropped += 1;
             }
-            const parsedRepo = splitFullName(item.repository.full_name);
-            const parsedPath = splitSkillPath(item.path);
             if (
-              !parsedRepo ||
-              !parsedPath ||
-              parsedRepo.owner.toLowerCase() !== login.toLowerCase()
+              response.body.items.length < limit ||
+              (typeof response.body.total_count === "number" &&
+                Number.isFinite(response.body.total_count) &&
+                orgPage * limit >= response.body.total_count)
             ) {
-              dropped += 1;
-              continue;
+              break;
             }
-            const description =
-              typeof item.repository.description === "string"
-                ? item.repository.description
-                : undefined;
-            const added = addCandidate(
-              {
-                owner: parsedRepo.owner,
-                repoName: parsedRepo.repoName,
-                path: parsedPath.folder,
-                name:
-                  parsedPath.folder === "."
-                    ? parsedRepo.repoName
-                    : parsedPath.name,
-                listingUrl: item.html_url,
-                description,
-                isPrivate: item.repository.private === true,
-              },
-              token,
-              seen,
-              results,
-            );
-            if (!added) dropped += 1;
           }
         }
       } else {
@@ -424,7 +439,25 @@ export function createOwnOrganizationConnector(o: {
             );
             treeUrl.searchParams.set("recursive", "1");
 
-            const treeResponse = await requestJson(githubFetch, treeUrl.href, {
+            const treeFetch: FetchLike = async (url, init) => {
+              const response = await githubFetch(url, init);
+              if (response.status === 409) {
+                return {
+                  ...response,
+                  status: 200,
+                  text: async () => JSON.stringify({ tree: [] }),
+                };
+              }
+              const raw = await response.text();
+              if (new TextEncoder().encode(raw).byteLength <= 2 * 1024 * 1024) {
+                return { ...response, text: async () => raw };
+              }
+              return {
+                ...response,
+                text: async () => JSON.stringify({ truncated: true, tree: [] }),
+              };
+            };
+            const treeResponse = await requestJson(treeFetch, treeUrl.href, {
               headers: buildHeaders(treeUrl.href, null),
               signal,
               now: o.now,
@@ -486,17 +519,10 @@ export function createOwnOrganizationConnector(o: {
         }
       }
 
-      if (results.length > limit) {
-        more = true;
-        return {
-          ok: true,
-          results: results.slice(0, limit),
-          more,
-          dropped,
-        };
-      }
-
-      return { ok: true, results, more, dropped };
+      const offset = (page - 1) * limit;
+      const pageResults = results.slice(offset, offset + limit);
+      if (results.length > offset + limit) more = true;
+      return { ok: true, results: pageResults, more, dropped };
     },
   };
 }
