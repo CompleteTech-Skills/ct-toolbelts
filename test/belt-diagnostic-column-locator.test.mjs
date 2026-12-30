@@ -175,6 +175,24 @@ test("handles CRLF line endings identically for lines and columns", () => {
   );
 });
 
+test("ignores a leading BOM when locating first-line columns", () => {
+  const yaml = [
+    "\uFEFFformat_version: 2",
+    "name: bom-columns",
+    "version: 1.0.0",
+    "items: []",
+  ].join("\n");
+
+  const result = assertPreservesReadBelt(yaml, "portable");
+  assert.equal(result.ok, false);
+  const formatVersion = result.problems.find(
+    (problem) => problem.field === "format_version",
+  );
+  assert.ok(formatVersion);
+  assert.equal(formatVersion.line, 1);
+  assert.equal(formatVersion.column, 1);
+});
+
 test("omits column when a repeated nested key is ambiguous", () => {
   const yaml = [
     "format_version: 1",

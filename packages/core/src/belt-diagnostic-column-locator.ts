@@ -466,13 +466,8 @@ function scanYaml(
   let flowDepth = 0;
 
   for (let idx = 0; idx < rawLines.length; idx++) {
-    let raw = rawLines[idx]!;
+    const raw = rawLines[idx]!;
     const lineStart = lineStarts[idx]!;
-    let bomShift = 0;
-    if (idx === 0 && raw.startsWith("\uFEFF")) {
-      raw = raw.slice(1);
-      bomShift = 1;
-    }
     const leadingMatch = raw.match(/^\s*/);
     if (leadingMatch && leadingMatch[0].includes("\t")) return;
     const commentEnd = stripLineCommentEnd(raw, flowDepth);
@@ -484,11 +479,11 @@ function scanYaml(
     flowDepth = Math.max(0, flowDepth + flowBalanceDelta(body));
     lines.push({
       number: idx + 1,
-      start: lineStart + bomShift,
-      end: lineStart + bomShift + raw.length,
+      start: lineStart,
+      end: lineStart + raw.length,
       indent,
-      bodyStart: lineStart + bomShift + indent,
-      bodyEnd: lineStart + bomShift + commentEnd,
+      bodyStart: lineStart + indent,
+      bodyEnd: lineStart + commentEnd,
       raw,
       body,
     });
@@ -650,7 +645,7 @@ function scanYaml(
 }
 
 function buildLocationIndex(text: string): LocationIndex {
-  const source = normalizeLineEndings(text);
+  const source = normalizeLineEndings(text.replace(/^\uFEFF/, ""));
   const lineStarts = buildLineStarts(source);
   const index: LocationIndex = {
     positions: new Map(),
