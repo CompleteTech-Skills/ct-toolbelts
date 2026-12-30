@@ -2,25 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "Save as new could submit the last name committed with Enter instead of the text in the field.",
-      "done": "The screen emits query-input as text changes; the keyboard updates the name and action label from it. It focuses the name field when editing begins and explains the two Tab presses. The test saves typed-name without pressing Enter in the field."
-    },
-    {
-      "i": 1,
-      "point": "Refreshing while Save as new was focused could make the next Enter update the original belt.",
-      "done": "Refresh now focuses the query field. The regression test refreshes while Save as new is focused and verifies Enter emits no answer."
-    },
-    {
-      "i": 2,
-      "point": "The duplicate review finding repeats the stale name defect in point 0.",
-      "done": "Fixed with point 0; the same test verifies the saved name is the current typed text."
-    },
-    {
-      "i": 3,
-      "point": "The duplicate review finding repeats the refresh focus defect in point 1.",
-      "done": "Fixed with point 1; the same test verifies Enter after refresh does not submit an action."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0. npm run format:check passed. npm run typecheck passed. node --experimental-strip-types --test --test-concurrency=1 test/update-offer-keyboard.test.mjs passed (5 tests). git diff --check passed. An initial ./check call from repo/ could not find the driver; the final ./check is run from pya/.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
