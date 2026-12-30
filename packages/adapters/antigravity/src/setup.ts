@@ -103,6 +103,33 @@ function skipJsonValue(text: string, start: number): number {
   return i;
 }
 
+function hasUnsafeJsonNumber(text: string): boolean {
+  let i = 0;
+  while (i < text.length) {
+    if (text[i] === '"') {
+      i = scanStringEnd(text, i);
+      continue;
+    }
+    if (text[i] === "-" || (text[i] >= "0" && text[i] <= "9")) {
+      const start = i;
+      while (i < text.length && /[0-9eE+.-]/.test(text[i])) i += 1;
+      const token = text.slice(start, i);
+      const value = Number(token);
+      const hasNonZeroDigit = /[1-9]/.test(token);
+      if (
+        !Number.isFinite(value) ||
+        (Number.isInteger(value) && !Number.isSafeInteger(value)) ||
+        (value === 0 && hasNonZeroDigit)
+      ) {
+        return true;
+      }
+      continue;
+    }
+    i += 1;
+  }
+  return false;
+}
+
 function checkObjectDuplicateKeys(
   text: string,
   start: number,
@@ -173,6 +200,13 @@ function parseConfig(text: string): ParsedConfig {
   }
   if (!isPlainObject(parsed)) {
     return { ok: false, reason: "Root of mcp_config.json must be an object." };
+  }
+  if (hasUnsafeJsonNumber(text)) {
+    return {
+      ok: false,
+      reason:
+        "A number in mcp_config.json cannot be preserved safely by this planner.",
+    };
   }
   const duplicate = findDuplicateLocation(text);
   if (duplicate === "root") {

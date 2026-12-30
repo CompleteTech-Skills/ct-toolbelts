@@ -246,6 +246,20 @@ test("refuses non-object root, non-object mcpServers, and duplicate keys without
   }
 });
 
+test("refuses numbers that cannot survive JSON round trips in add and remove plans", () => {
+  for (const number of ["12345678901234567890", "1e400", "1e-400"]) {
+    const input = `{"id":${number},"mcpServers":{"other":{"args":[]}}}`;
+    const addPlan = planAddServer(input, SERVER);
+    assert.equal(addPlan.status, "refused");
+    assert.match(addPlan.reason, /number.*preserved safely/i);
+    assert.doesNotMatch(addPlan.reason, /12345678901234567890|1e400|1e-400/);
+
+    const removePlan = planRemoveServer(input);
+    assert.equal(removePlan.status, "refused");
+    assert.match(removePlan.reason, /number.*preserved safely/i);
+  }
+});
+
 test("updates existing ct-toolbelts with matching command and args to mark search eager", () => {
   const before = JSON.stringify({
     mcpServers: {
