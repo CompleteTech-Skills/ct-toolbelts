@@ -60,7 +60,12 @@ function itemKey(item: BeltItem): string {
 
 function copyItem(item: BeltItem): BeltItem {
   return item.kind === "skill"
-    ? { ...item }
+    ? {
+        ...item,
+        ...(item.found_on === undefined
+          ? {}
+          : { found_on: [...item.found_on] }),
+      }
     : { ...item, tools: item.tools.map((tool) => ({ ...tool })) };
 }
 
@@ -80,11 +85,14 @@ export function createBeltDraft(o: {
   }
   const entries = new Map<
     string,
-    { ref: ItemRef; item: BeltItem; need?: string }
+    { ref: ItemRef; item: BeltItem; needs: Set<string> }
   >();
   const pending = new Map<
     string,
-    Promise<Awaited<ReturnType<BeltDraft["add"]>>>
+    {
+      needs: Set<string>;
+      promise: Promise<Awaited<ReturnType<BeltDraft["add"]>>>;
+    }
   >();
 
   return {
@@ -95,24 +103,31 @@ export function createBeltDraft(o: {
         throw new TypeError(`Unknown need: ${candidate.need}`);
       if (candidate.ref.kind !== candidate.item.kind)
         throw new TypeError("Draft reference kind must match item kind");
-      if (
-        startingItems.has(key) ||
-        [...entries.values()].some((entry) => itemKey(entry.item) === key)
-      )
+      if (startingItems.has(key)) return { status: "already-there" };
+      const existing = entries.get(key);
+      if (existing) {
+        if (candidate.need !== undefined) existing.needs.add(candidate.need);
         return { status: "already-there" };
+      }
       const inFlight = pending.get(key);
-      if (inFlight) return inFlight;
+      if (inFlight) {
+        if (candidate.need !== undefined) inFlight.needs.add(candidate.need);
+        return inFlight.promise;
+      }
+      const coveredNeeds = new Set(
+        candidate.need === undefined ? [] : [candidate.need],
+      );
       const operation = (async () => {
         const result = await load();
         if (result.status !== "loaded") return result;
         entries.set(key, {
           ref: { ...candidate.ref },
           item: copyItem(candidate.item),
-          ...(candidate.need === undefined ? {} : { need: candidate.need }),
+          needs: coveredNeeds,
         });
         return { status: "added" } as const;
       })();
-      pending.set(key, operation);
+      pending.set(key, { needs: coveredNeeds, promise: operation });
       try {
         return await operation;
       } finally {
@@ -132,7 +147,7 @@ export function createBeltDraft(o: {
       return needs.filter(
         (need) =>
           baseMissing.has(need) &&
-          ![...entries.values()].some((entry) => entry.need === need),
+          ![...entries.values()].some((entry) => entry.needs.has(need)),
       );
     },
     added() {

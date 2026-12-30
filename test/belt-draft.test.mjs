@@ -79,6 +79,23 @@ test("draft without a start tracks only loaded items and returns copies", async 
   assert.equal(draft.added()[0].item.path, "a");
 });
 
+test("skill found_on arrays are copied on add and when returning added items", async () => {
+  const draft = createBeltDraft({ needs: ["test"] });
+  const candidate = item(
+    { kind: "skill", id: "one" },
+    { ...skill("o/r", "a"), found_on: ["skills.sh"] },
+    "test",
+  );
+  await draft.add(candidate, loaded);
+
+  candidate.item.found_on.push("skillsmp");
+  assert.deepEqual(draft.added()[0].item.found_on, ["skills.sh"]);
+
+  const returned = draft.added();
+  returned[0].item.found_on.push("another-source");
+  assert.deepEqual(draft.added()[0].item.found_on, ["skills.sh"]);
+});
+
 test("refused, waiting, and thrown loads leave the draft unchanged", async () => {
   const draft = createBeltDraft({ needs: ["test"] });
   const candidate = item(
@@ -166,6 +183,45 @@ test("parallel adds for one identity load once", async () => {
   ]);
   assert.equal(calls, 1);
   assert.equal(draft.added().length, 1);
+});
+
+test("deduplicated adds record every need, including while the item is loading", async () => {
+  const draft = createBeltDraft({ needs: ["lint", "test"] });
+  const first = item(
+    { kind: "skill", id: "checks" },
+    skill("o/r", "checks"),
+    "lint",
+  );
+  const second = item(
+    { kind: "skill", id: "other-ref" },
+    skill("o/r", "checks"),
+    "test",
+  );
+  let calls = 0;
+  let release;
+  const wait = new Promise((resolve) => {
+    release = resolve;
+  });
+  const load = async () => {
+    calls++;
+    await wait;
+    return { status: "loaded" };
+  };
+
+  const firstAdd = draft.add(first, load);
+  const concurrentAdd = draft.add(second, load);
+  release();
+  assert.deepEqual(await Promise.all([firstAdd, concurrentAdd]), [
+    { status: "added" },
+    { status: "added" },
+  ]);
+  assert.equal(calls, 1);
+  assert.deepEqual(draft.missing(), []);
+  assert.deepEqual(await draft.add(second, load), { status: "already-there" });
+  assert.deepEqual(draft.missing(), []);
+
+  assert.equal(draft.remove(first.ref), true);
+  assert.deepEqual(draft.missing(), ["lint", "test"]);
 });
 
 test("remove restores a need unless another item covers it", async () => {
