@@ -799,15 +799,48 @@ export function handleFilteredNavigation(
       return { ok: false, message: "Selected result is no longer available" };
     }
 
+    const currentEntries = snapshotEntries(index);
+    const currentEntry = currentEntries.find(
+      (candidate) => candidate.id === visibleHit.id,
+    );
+    let refreshReason: string | undefined;
+    if (currentEntry === undefined) {
+      refreshReason = "The selected item was removed from the index.";
+    } else if (currentEntry.version !== entry.version) {
+      refreshReason = "The selected item changed version.";
+    } else if (!matchesFilters(currentEntry, previous.text, previous.filters)) {
+      refreshReason =
+        "The selected item no longer matches the current filters.";
+    }
+
+    if (refreshReason !== undefined) {
+      const refreshed = buildState(
+        index,
+        previous.text,
+        previous.filters,
+        limit,
+        previous.offset,
+      );
+      const view: PickerView = {
+        ...refreshed.view,
+        announcement: `${refreshReason} Results have been refreshed; choose an item again. ${refreshed.view.announcement ?? ""}`,
+      };
+      const state: FilteredNavigationState = { ...refreshed, view };
+      return { ok: true, kind: "results", state, view };
+    }
+    if (currentEntry === undefined) {
+      return { ok: false, message: "Selected result is no longer available" };
+    }
+
     const view = renderSelectedView(
-      entry,
+      currentEntry,
       previous.text,
       previous.filters,
       previous.offset,
     );
     const state: FilteredNavigationState = {
       ...previous,
-      selectedEntry: entry,
+      selectedEntry: currentEntry,
       view,
     };
     return {
@@ -815,7 +848,7 @@ export function handleFilteredNavigation(
       kind: "selected",
       state,
       view,
-      selectedEntry: entry,
+      selectedEntry: currentEntry,
     };
   }
 
