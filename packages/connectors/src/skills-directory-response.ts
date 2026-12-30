@@ -31,7 +31,8 @@ function cleanSlug(value: unknown): string | undefined {
     trimmed === ".." ||
     trimmed.includes("/") ||
     trimmed.includes("\\") ||
-    /[\u0000-\u001f\u007f-\u009f]/.test(trimmed)
+    /[\u0000-\u001f\u007f-\u009f]/.test(trimmed) ||
+    /\p{Cs}/u.test(trimmed)
   ) {
     return undefined;
   }

@@ -126,6 +126,7 @@ test("drops invalid rows and counts them while preserving valid rows", () => {
     { name: "slash-slug", slug: "org/skill" },
     { name: "backslash-slug", slug: "org\\skill" },
     { name: "dot-slug", slug: ".." },
+    { name: "surrogate-slug", slug: "\ud800" },
     { slug: "missing-name" },
     { name: "   ", slug: "blank-name" },
   );
@@ -133,7 +134,7 @@ test("drops invalid rows and counts them while preserving valid rows", () => {
   const result = mapSkillsDirectoryRegistryResponse(body);
   assert.equal(result.ok, true);
   assert.equal(result.results.length, 3);
-  assert.equal(result.dropped, 10);
+  assert.equal(result.dropped, 11);
 });
 
 test("handles missing optional values, zero stars, invalid repos and missing pagination", () => {
