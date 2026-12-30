@@ -1,0 +1,168 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  createUnloadRefreshCoordinator,
+  REFRESH_LOADED_ITEMS_ACTION,
+} from "../packages/picker/src/unload-refresh-ordering.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+
+const warning = (score) => ({
+  score,
+  level: "good",
+  label: "Good",
+  symbol: "+",
+  message: null,
+  note: null,
+  confirm: "none",
+});
+const row = (id, name, tokens) => ({ id, kind: "skill", name, tokens });
+const snapshot = (loaded, staying = [], score = "18") => ({
+  loaded,
+  staying,
+  warning: warning(score),
+});
+const initial = {
+  title: "Loaded items",
+  body: [],
+  announcement: "Initial view",
+};
+const refresh = { action: [REFRESH_LOADED_ITEMS_ACTION] };
+
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((yes, no) => {
+    resolve = yes;
+    reject = no;
+  });
+  return { promise, resolve, reject };
+}
+
+test("newer refresh and unload results win when reads resolve out of order", async () => {
+  const reads = [deferred(), deferred(), deferred(), deferred()];
+  let readIndex = 0;
+  let unloads = 0;
+  const published = [];
+  const coordinator = createUnloadRefreshCoordinator(
+    {
+      read() {
+        return reads[readIndex++].promise;
+      },
+      async unload(id) {
+        unloads += 1;
+        assert.equal(id, "target");
+        return { ok: true };
+      },
+    },
+    initial,
+    (view) => published.push(view),
+  );
+
+  const olderRefresh = coordinator.handle(refresh);
+  const newerRefresh = coordinator.handle(refresh);
+  const userUnload = coordinator.handle({ item: ["target"] });
+  assert.equal(readIndex, 3);
+
+  reads[2].resolve(snapshot([row("target", "Target", 500)], [], "30"));
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(unloads, 1);
+  assert.equal(readIndex, 4);
+  reads[3].resolve(
+    snapshot(
+      [row("small", "Smallest", 100), row("large", "Largest", 900)],
+      [row("retained", "Retained", 300)],
+      "24",
+    ),
+  );
+
+  const finalView = await userUnload;
+  assert.match(finalView.announcement, /Target unloaded\./);
+  assert.match(finalView.announcement, /24 Good/);
+  const html = renderNodes(finalView.body);
+  assert.ok(html.indexOf("Largest") < html.indexOf("Smallest"));
+  assert.match(html, /Retained/);
+
+  reads[1].resolve(snapshot([row("newer", "Newer stale row", 200)], [], "11"));
+  reads[0].resolve(snapshot([row("older", "Older stale row", 100)], [], "8"));
+  assert.equal(await newerRefresh, finalView);
+  assert.equal(await olderRefresh, finalView);
+  assert.equal(published.length, 1);
+  assert.equal(published[0], finalView);
+  assert.doesNotMatch(renderNodes(published[0].body), /stale row/);
+  assert.equal(unloads, 1);
+});
+
+test("a rejected post-unload read keeps recovery available and refresh never unloads", async () => {
+  const recovered = deferred();
+  let reads = 0;
+  let unloads = 0;
+  const coordinator = createUnloadRefreshCoordinator(
+    {
+      async read() {
+        reads += 1;
+        if (reads === 1) return snapshot([row("target", "Target", 600)]);
+        if (reads === 2) throw new Error("temporary read failure");
+        return recovered.promise;
+      },
+      async unload() {
+        unloads += 1;
+        return { ok: true };
+      },
+    },
+    initial,
+  );
+
+  const unavailable = await coordinator.handle({ item: ["target"] });
+  assert.match(
+    unavailable.announcement,
+    /updated size and score data are unavailable/,
+  );
+  assert.match(renderNodes(unavailable.body), /Refresh loaded items and score/);
+  assert.equal(unloads, 1);
+
+  const recovery = coordinator.handle(refresh);
+  recovered.resolve(snapshot([row("largest", "Largest", 900)], [], "20"));
+  const refreshed = await recovery;
+  assert.match(refreshed.announcement, /Loaded items and score refreshed/);
+  assert.match(renderNodes(refreshed.body), /Largest/);
+  assert.equal(unloads, 1);
+});
+
+test("ordering state is local to each open warning view", async () => {
+  const firstRead = deferred();
+  const secondRead = deferred();
+  const firstPublished = [];
+  const secondPublished = [];
+  const first = createUnloadRefreshCoordinator(
+    {
+      read: () => firstRead.promise,
+      async unload() {
+        return { ok: true };
+      },
+    },
+    initial,
+    (view) => firstPublished.push(view),
+  );
+  const second = createUnloadRefreshCoordinator(
+    {
+      read: () => secondRead.promise,
+      async unload() {
+        return { ok: true };
+      },
+    },
+    initial,
+    (view) => secondPublished.push(view),
+  );
+
+  const firstPending = first.handle(refresh);
+  const secondPending = second.handle(refresh);
+  secondRead.resolve(snapshot([row("two", "Second view", 200)], [], "22"));
+  const secondView = await secondPending;
+  firstRead.resolve(snapshot([row("one", "First view", 100)], [], "11"));
+  const firstView = await firstPending;
+
+  assert.match(renderNodes(firstView.body), /First view/);
+  assert.match(renderNodes(secondView.body), /Second view/);
+  assert.equal(firstPublished[0], firstView);
+  assert.equal(secondPublished[0], secondView);
+});
