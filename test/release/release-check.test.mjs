@@ -1,0 +1,320 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import test from "node:test";
+import {
+  checksumList,
+  checkRelease,
+  runtimeImports,
+} from "../../packages/adapters/src/release-check.ts";
+
+const enc = new TextEncoder();
+const COMMIT_A = "a".repeat(40);
+const COMMIT_B = "b".repeat(40);
+
+function bytes(text) {
+  return enc.encode(text);
+}
+
+function sha256(text) {
+  return createHash("sha256").update(bytes(text)).digest("hex");
+}
+
+function cleanInput(overrides = {}) {
+  return {
+    tag: "v1.2.3",
+    tagCommit: COMMIT_A,
+    buildCommit: COMMIT_A,
+    dirty: false,
+    manifest: {
+      name: "ct-toolbelts",
+      version: "1.2.3",
+      private: false,
+      scripts: {
+        test: "node --test",
+        build: "tsc",
+      },
+      dependencies: {
+        yaml: "2.9.1",
+        "@scope/pkg": "1.0.0",
+      },
+      bin: {
+        "ct-toolbelts": "dist/cli.js",
+      },
+    },
+    files: [
+      { path: "package.json", bytes: bytes('{"name":"ct-toolbelts"}\n') },
+      {
+        path: "dist/cli.js",
+        bytes: bytes(
+          [
+            'import fs from "node:fs";',
+            'import { helper } from "./helper.js";',
+            'import yaml from "yaml";',
+            'import thing from "@scope/pkg/sub/path";',
+            'export { thing as exportedThing } from "@scope/pkg/other";',
+            'export async function load() { return import("yaml/util"); }',
+            "",
+          ].join("\n"),
+        ),
+      },
+      {
+        path: "dist/helper.js",
+        bytes: bytes("export const helper = () => 1;\n"),
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test("a clean release has no problems", () => {
+  assert.deepEqual(checkRelease(cleanInput()), []);
+});
+
+test("tag, version and commit must agree", () => {
+  const wrongTag = checkRelease(cleanInput({ tag: "v1.2.4" }));
+  assert.ok(wrongTag.some((p) => p.includes("tag") && p.includes("version")));
+
+  const zeroVersion = checkRelease(
+    cleanInput({
+      tag: "v0.0.0",
+      manifest: { ...cleanInput().manifest, version: "0.0.0" },
+    }),
+  );
+  assert.ok(zeroVersion.some((p) => p.includes("0.0.0")));
+
+  const missingVersion = checkRelease(
+    cleanInput({
+      manifest: { ...cleanInput().manifest, version: undefined },
+    }),
+  );
+  assert.ok(missingVersion.some((p) => p.includes("version")));
+
+  const diffCommits = checkRelease(cleanInput({ buildCommit: COMMIT_B }));
+  assert.ok(
+    diffCommits.some(
+      (p) => p.includes("tagCommit") && p.includes("buildCommit"),
+    ),
+  );
+
+  const upperCommit = checkRelease(
+    cleanInput({
+      tagCommit: "A".repeat(40),
+      buildCommit: "A".repeat(40),
+    }),
+  );
+  assert.ok(upperCommit.some((p) => p.includes("tagCommit")));
+  assert.ok(upperCommit.some((p) => p.includes("buildCommit")));
+
+  const shortCommit = checkRelease(
+    cleanInput({
+      tagCommit: "abc123",
+      buildCommit: "abc123",
+    }),
+  );
+  assert.ok(shortCommit.some((p) => p.includes("tagCommit")));
+  assert.ok(shortCommit.some((p) => p.includes("buildCommit")));
+});
+
+test("a dirty checkout is refused", () => {
+  const problems = checkRelease(cleanInput({ dirty: true }));
+  assert.ok(problems.some((p) => p.includes("dirty")));
+});
+
+test("manifest name, private, and bin rules are enforced", () => {
+  const wrongName = checkRelease(
+    cleanInput({
+      manifest: { ...cleanInput().manifest, name: "toolbelts" },
+    }),
+  );
+  assert.ok(wrongName.some((p) => p.includes("name")));
+
+  const isPrivate = checkRelease(
+    cleanInput({
+      manifest: { ...cleanInput().manifest, private: true },
+    }),
+  );
+  assert.ok(isPrivate.some((p) => p.includes("private")));
+
+  const badBin = checkRelease(
+    cleanInput({
+      manifest: {
+        ...cleanInput().manifest,
+        bin: { "ct-toolbelts": "dist/cli.js", toolbelts: "dist/cli.js" },
+      },
+    }),
+  );
+  assert.ok(badBin.some((p) => p.includes("bin") && p.includes("toolbelts")));
+
+  const stringBin = checkRelease(
+    cleanInput({
+      manifest: { ...cleanInput().manifest, bin: "dist/cli.js" },
+    }),
+  );
+  assert.deepEqual(stringBin, []);
+});
+
+test("an undeclared import is named", () => {
+  const secretToken = "TOP_SECRET_FILE_CONTENT_12345";
+  const problems = checkRelease(
+    cleanInput({
+      files: [
+        {
+          path: "dist/index.mjs",
+          bytes: bytes(
+            [
+              `// ${secretToken}`,
+              'import "missing-static";',
+              'export * from "@missing/scoped/deep";',
+              'const load = () => import("missing-dynamic");',
+              "",
+            ].join("\n"),
+          ),
+        },
+      ],
+    }),
+  );
+  assert.ok(
+    problems.some(
+      (p) => p.includes("dist/index.mjs") && p.includes("missing-static"),
+    ),
+  );
+  assert.ok(
+    problems.some(
+      (p) => p.includes("dist/index.mjs") && p.includes("@missing/scoped"),
+    ),
+  );
+  assert.ok(
+    problems.some(
+      (p) => p.includes("dist/index.mjs") && p.includes("missing-dynamic"),
+    ),
+  );
+  for (const problem of problems) {
+    assert.equal(problem.includes(secretToken), false);
+  }
+});
+
+test("TypeScript and secret files are refused", () => {
+  const secretContent = "DO_NOT_LEAK_ENV_VALUE";
+  const input = cleanInput({
+    files: [
+      { path: "dist/index.ts", bytes: bytes("export const x: number = 1;\n") },
+      { path: "dist/types.mts", bytes: bytes("export type X = 1;\n") },
+      { path: "dist/types.cts", bytes: bytes("export type Y = 1;\n") },
+      { path: ".env", bytes: bytes(`TOKEN=${secretContent}\n`) },
+      {
+        path: "config/.env.production",
+        bytes: bytes(`KEY=${secretContent}\n`),
+      },
+      {
+        path: "node_modules/yaml/index.js",
+        bytes: bytes("export default {};\n"),
+      },
+      { path: "test/foo.test.mjs", bytes: bytes("import 'node:test';\n") },
+      { path: "dist/helper.spec.js", bytes: bytes("export {};\n") },
+      { path: "/abs/path.js", bytes: bytes("export {};\n") },
+      { path: "../escape.js", bytes: bytes("export {};\n") },
+      { path: "dist\\win.js", bytes: bytes("export {};\n") },
+      { path: "dist/dup.js", bytes: bytes("export {};\n") },
+      { path: "dist/DUP.js", bytes: bytes("export {};\n") },
+    ],
+  });
+  const problems = checkRelease(input);
+  for (const badPath of [
+    "dist/index.ts",
+    "dist/types.mts",
+    "dist/types.cts",
+    ".env",
+    "config/.env.production",
+    "node_modules/yaml/index.js",
+    "test/foo.test.mjs",
+    "dist/helper.spec.js",
+    "/abs/path.js",
+    "../escape.js",
+    "dist\\win.js",
+    "dist/DUP.js",
+  ]) {
+    assert.ok(
+      problems.some((p) => p.includes(badPath)),
+      `expected problem naming ${badPath}, got: ${JSON.stringify(problems)}`,
+    );
+  }
+  for (const problem of problems) {
+    assert.equal(problem.includes(secretContent), false);
+  }
+});
+
+test("install scripts are refused", () => {
+  for (const name of ["preinstall", "install", "postinstall", "prepare"]) {
+    const problems = checkRelease(
+      cleanInput({
+        manifest: {
+          ...cleanInput().manifest,
+          scripts: { [name]: "echo hi" },
+        },
+      }),
+    );
+    assert.ok(
+      problems.some((p) => p.includes(`scripts.${name}`)),
+      `expected problem for scripts.${name}`,
+    );
+  }
+});
+
+test("runtimeImports extracts static, re-export, and literal dynamic imports", () => {
+  const source = [
+    "// import 'from-line-comment';",
+    "/* import 'from-block-comment'; */",
+    "const text = 'import \"from-string\"';",
+    'import a from "pkg-a";',
+    'import { b, c } from "pkg-b/sub";',
+    'import * as ns from "@org/lib/deep/path";',
+    'import "side-effect";',
+    'import builtin from "node:path";',
+    'import local from "./local.js";',
+    'import parent from "../parent.js";',
+    'export * from "reexport-all";',
+    'export * as rx from "@org/reexport/sub";',
+    'export { x } from "reexport-named";',
+    "const d1 = import('dyn-single');",
+    'const d2 = import(/* note */ "dyn-double");',
+    "const d3 = import(`@org/dyn/sub`);",
+    "const d4 = import(`./rel/${name}`);",
+    "const d5 = import(variableName);",
+    'const d6 = import("node:fs/promises");',
+  ].join("\n");
+
+  assert.deepEqual(runtimeImports(source), [
+    "@org/dyn",
+    "@org/lib",
+    "@org/reexport",
+    "dyn-double",
+    "dyn-single",
+    "pkg-a",
+    "pkg-b",
+    "reexport-all",
+    "reexport-named",
+    "side-effect",
+  ]);
+});
+
+test("checksums are repeatable and in order", () => {
+  const files = [
+    { path: "dist/b.js", bytes: bytes("b") },
+    { path: "dist/A.js", bytes: bytes("A") },
+    { path: "dist/a.js", bytes: bytes("a") },
+  ];
+  const expected =
+    `${sha256("A")}  dist/A.js\n` +
+    `${sha256("a")}  dist/a.js\n` +
+    `${sha256("b")}  dist/b.js\n`;
+
+  const first = checksumList(files);
+  const second = checksumList(files);
+  assert.equal(first, expected);
+  assert.equal(second, expected);
+  assert.deepEqual(
+    files.map((f) => f.path),
+    ["dist/b.js", "dist/A.js", "dist/a.js"],
+  );
+  assert.equal(checksumList([]), "");
+});
