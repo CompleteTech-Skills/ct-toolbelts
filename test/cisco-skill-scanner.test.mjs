@@ -191,8 +191,19 @@ test("failed analyzers and unreadable reports become failed evidence", async (t)
 });
 
 test("install help covers ready builds and Windows ARM", () => {
-  assert.match(ciscoInstallHelp("win32", "arm64"), /Go 1\.27\.1/);
-  assert.match(ciscoInstallHelp("win32", "arm64"), /another scanner/);
+  for (const [platform, arch] of [
+    ["win32", "arm64"],
+    ["linux", "ppc64"],
+    ["freebsd", "x64"],
+  ]) {
+    const help = ciscoInstallHelp(platform, arch);
+    assert.match(
+      help,
+      new RegExp(`no ready-made build for ${platform} ${arch}`),
+    );
+    assert.match(help, /supported platform or choose another scanner/);
+    assert.doesNotMatch(help, /Go|uv tool install/);
+  }
   for (const [platform, arch] of [
     ["linux", "x64"],
     ["linux", "arm64"],

@@ -98,7 +98,7 @@ export function ciscoInstallHelp(platform: string, arch: string): string {
     (platform === "win32" && arch === "x64");
   const requirements = "Cisco Skill Scanner 2.3.4 needs Python 3.11 to 3.14.";
   if (!supported)
-    return `${requirements} There is no ready-made build for ${platform} ${arch}; build it with Go 1.27.1 or later, or choose another scanner. Install command: ${install}.`;
+    return `${requirements} There is no ready-made build for ${platform} ${arch}; use a supported platform or choose another scanner.`;
   const buildNote =
     platform === "darwin"
       ? " The ready-made macOS build needs macOS 14+."
