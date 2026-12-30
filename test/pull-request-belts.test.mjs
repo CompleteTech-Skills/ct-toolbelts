@@ -1,7 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { readFile, mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  readFile,
+  mkdtemp,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -495,12 +502,14 @@ test("belt-check.mjs runs git without a shell against a local PR ref", async () 
       ["-C", work, "config", "commit.gpgsign", "false"],
       { env },
     );
+    await execFileAsync(
+      "git",
+      ["-C", work, "config", "core.autocrlf", "false"],
+      { env },
+    );
     await execFileAsync("git", ["-C", work, "checkout", "-b", "pr"], { env });
     const beltsDir = join(work, "belts");
-    await execFileAsync("node", [
-      "-e",
-      `import("node:fs").then(fs=>fs.mkdirSync(${JSON.stringify(beltsDir)},{recursive:true}))`,
-    ]);
+    await mkdir(beltsDir, { recursive: true });
     await writeFile(join(beltsDir, "sample.yaml"), validBelt, "utf8");
     await execFileAsync("git", ["-C", work, "add", "belts/sample.yaml"], {
       env,
