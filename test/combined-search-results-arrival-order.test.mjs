@@ -52,5 +52,9 @@ test("combines listings identically for explicitly gated source arrival orders",
 
   assert.deepEqual(forward, reverse);
   assert.deepEqual(forward.moreSources, ["alpha", "gamma"]);
+  assert.deepEqual(
+    forward.results.map((result) => result.foundOn),
+    [["alpha"], ["beta"], ["gamma"]],
+  );
   assert.equal(forward.results.length, 3);
 });
