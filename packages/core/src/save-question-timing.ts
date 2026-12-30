@@ -16,6 +16,16 @@ export type SaveDecision = {
   reason: SaveReason;
 };
 
+export type SaveClaimResult =
+  | { claimed: true }
+  | {
+      claimed: false;
+      reason: Extract<
+        SaveReason,
+        "already-asked" | "opted-out" | "memory-unreadable"
+      >;
+    };
+
 export type SaveMemory = {
   shouldAsk(o: {
     project: string;
@@ -24,6 +34,10 @@ export type SaveMemory = {
     afterRounds?: number;
   }): Promise<SaveDecision>;
   markAsked(project: string, items: readonly ItemRef[]): Promise<void>;
+  claimAsk?(
+    project: string,
+    items: readonly ItemRef[],
+  ): Promise<SaveClaimResult>;
   optOut(project: string): Promise<void>;
 };
 
@@ -154,27 +168,26 @@ export function openSaveMemory(file: CacheFile): SaveMemory {
     return parseMemory(raw);
   }
 
-  function runWrite(update: (state: MemoryState) => void): Promise<void> {
-    const task = writeQueue.then(async () => {
-      const execute = async () => {
-        const state = await readMemory();
-        if (state === null) {
-          throw new Error("Save question memory is unreadable");
-        }
-        update(state);
-        await file.replace(JSON.stringify(state));
-      };
-      if (file.withLock) {
-        await file.withLock(execute);
-      } else {
-        await execute();
-      }
-    });
+  function runLocked<T>(operation: () => Promise<T>): Promise<T> {
+    const task = writeQueue.then(() =>
+      file.withLock ? file.withLock(operation) : operation(),
+    );
     writeQueue = task.then(
       () => undefined,
       () => undefined,
     );
     return task;
+  }
+
+  function runWrite(update: (state: MemoryState) => void): Promise<void> {
+    return runLocked(async () => {
+      const state = await readMemory();
+      if (state === null) {
+        throw new Error("Save question memory is unreadable");
+      }
+      update(state);
+      await file.replace(JSON.stringify(state));
+    });
   }
 
   return {
@@ -222,6 +235,29 @@ export function openSaveMemory(file: CacheFile): SaveMemory {
           entry.asked.push(sKey);
         }
         state.projects[pKey] = entry;
+      });
+    },
+    claimAsk(project, items): Promise<SaveClaimResult> {
+      const pKey = projectKey(project);
+      const sKey = setKey(items);
+      return runLocked(async () => {
+        const state = await readMemory();
+        if (state === null) {
+          return { claimed: false, reason: "memory-unreadable" };
+        }
+        const entry = Object.hasOwn(state.projects, pKey)
+          ? state.projects[pKey]
+          : { optedOut: false, asked: [] };
+        if (entry.optedOut) {
+          return { claimed: false, reason: "opted-out" };
+        }
+        if (entry.asked.includes(sKey)) {
+          return { claimed: false, reason: "already-asked" };
+        }
+        entry.asked.push(sKey);
+        state.projects[pKey] = entry;
+        await file.replace(JSON.stringify(state));
+        return { claimed: true };
       });
     },
     optOut(project) {

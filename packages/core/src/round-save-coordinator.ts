@@ -114,6 +114,25 @@ export function createRoundSaveCoordinator(
       return { status: "skipped", reason: "too-few" };
     }
 
+    const eligibleItems = decision.items.map((item) => ({
+      kind: item.kind,
+      id: item.id,
+    }));
+
+    // Claim the set under the memory lock before presenting so a dismissed,
+    // interrupted, or concurrent session cannot re-prompt it.
+    if (options.memory.claimAsk) {
+      const claim = await options.memory.claimAsk(
+        options.project,
+        eligibleItems,
+      );
+      if (!claim.claimed) {
+        return { status: "skipped", reason: claim.reason };
+      }
+    } else {
+      await options.memory.markAsked(options.project, eligibleItems);
+    }
+
     const takenNames = options.takenNames ? await options.takenNames() : [];
     const job = options.job ? await options.job() : undefined;
     const question = buildSaveQuestion({
@@ -122,15 +141,6 @@ export function createRoundSaveCoordinator(
       takenNames,
       ...(job !== undefined ? { job } : {}),
     });
-
-    const eligibleItems = decision.items.map((item) => ({
-      kind: item.kind,
-      id: item.id,
-    }));
-
-    // Record the set as asked before awaiting the user response so a
-    // dismissed, interrupted, or concurrent round does not re-prompt it.
-    await options.memory.markAsked(options.project, eligibleItems);
 
     const answer = await options.present(question, eligibleItems);
     const optedOut = isExplicitOptOut(answer);
