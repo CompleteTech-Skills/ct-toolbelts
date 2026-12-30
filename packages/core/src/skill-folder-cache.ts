@@ -4,12 +4,30 @@ type FileInfo = {
   isFile(): boolean;
 };
 
+type Hash = {
+  update(data: string | Uint8Array): Hash;
+  digest(encoding: "hex"): string;
+};
+
 declare const process: {
   platform: string;
-  getBuiltinModule(name: "node:crypto"): {
-    createHash(algorithm: "sha256"): {
-      update(data: string | Uint8Array): { digest(encoding: "hex"): string };
+  getBuiltinModule(name: "node:buffer"): {
+    Buffer: {
+      from(
+        data: string,
+        encoding: "base64",
+      ): Uint8Array & {
+        toString(
+          encoding: "utf8" | "hex" | "base64",
+          start?: number,
+          end?: number,
+        ): string;
+      };
     };
+    isUtf8(data: Uint8Array): boolean;
+  };
+  getBuiltinModule(name: "node:crypto"): {
+    createHash(algorithm: "sha1" | "sha256"): Hash;
     randomUUID(): string;
   };
   getBuiltinModule(name: "node:fs/promises"): {
@@ -49,6 +67,7 @@ declare const process: {
   };
 };
 
+const { Buffer, isUtf8 } = process.getBuiltinModule("node:buffer");
 const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
 const { link, lstat, mkdir, open, readFile, readdir, rm } =
   process.getBuiltinModule("node:fs/promises");
@@ -69,18 +88,24 @@ export type SkillFolderEntry = {
   target?: string;
 };
 
+// Base64 of raw Git object bodies, without the type and length header.
+// Include the commit and the trees along the folder path and below it,
+// keyed by lowercase object ID. No sibling blobs or sibling trees are needed.
+type GitEvidence = {
+  commit: string;
+  trees: Record<string, string>;
+};
+
 export type SkillFolderSnapshot = SkillFolderIdentity & {
-  // The reader attests that it returned every file and its Git mode at commit.
   complete: true;
+  git: GitEvidence;
   entries: SkillFolderEntry[];
 };
 
 export type CacheSkillFolderOptions = SkillFolderIdentity & {
   cacheRoot: string;
-  // Return complete: true only after verifying the entire folder, bytes and
-  // modes against the requested commit; reject truncated or unverified reads.
-  // This cache trusts that assertion and cannot independently prove it.
-  // Commit-matching acceptance remains open until a verified reader is supplied.
+  // The reader identifies the repository and rejects truncated reads. The
+  // cache verifies the supplied objects against the pin, including on reuse.
   readSnapshot: (identity: SkillFolderIdentity) => Promise<SkillFolderSnapshot>;
   writeFile?: (path: string, bytes: Uint8Array) => Promise<void>;
 };
@@ -94,6 +119,7 @@ export type CachedSkillFolder = {
 type Manifest = {
   identity: SkillFolderIdentity;
   complete: true;
+  git: GitEvidence;
   files: Array<{ path: string; sha256: string; executable: boolean }>;
 };
 
@@ -154,6 +180,121 @@ function cacheKey(identity: SkillFolderIdentity): string {
 
 function comparePaths(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
+}
+
+function gitId(
+  commit: string,
+  type: "blob" | "tree" | "commit",
+  bytes: Uint8Array,
+): string {
+  return createHash(commit.length === 40 ? "sha1" : "sha256")
+    .update(`${type} ${bytes.length}\0`)
+    .update(bytes)
+    .digest("hex");
+}
+
+// Start with the requested ID, never a tree ID chosen by the reader. Keep
+// only the verified metadata needed to repeat this walk on an offline hit.
+function verifyGitFolder(
+  identity: SkillFolderIdentity,
+  evidence: GitEvidence,
+  fileCount: number,
+) {
+  const { commit, folder } = identity;
+  const width = commit.length / 2;
+  function object(type: "commit" | "tree", id: string, data: string) {
+    if (typeof data !== "string") throw new Error(`Missing Git ${type}`);
+    const body = Buffer.from(data, "base64");
+    if (gitId(commit, type, body) !== id)
+      throw new Error(`Git ${type} does not match ${id}`);
+    return body;
+  }
+
+  const body = object("commit", commit, evidence?.commit);
+  const header = body.toString("utf8", 0, 6 + commit.length);
+  if (!/^tree [0-9a-f]+\n$/.test(header) || header.length !== 6 + commit.length)
+    throw new Error("Invalid Git commit tree header");
+  const git: GitEvidence = { commit: body.toString("base64"), trees: {} };
+
+  function tree(id: string, wanted?: string) {
+    const raw = object("tree", id, evidence.trees?.[id]);
+    git.trees[id] = raw.toString("base64");
+    const entries = new Map<string, { mode: string; id: string }>();
+    // Git encodes each entry as mode SP name NUL followed by a binary ID.
+    for (let offset = 0; offset < raw.length;) {
+      const end = raw.indexOf(0, offset);
+      const next = end + 1 + width;
+      if (end < 0 || next > raw.length)
+        throw new Error("Truncated Git tree entry");
+      const start = offset;
+      offset = next;
+      // Unrelated siblings in an ancestor can have non-UTF-8 Git names.
+      if (!isUtf8(raw.subarray(start, end))) {
+        if (wanted !== undefined) continue;
+        throw new Error("Invalid UTF-8 in Git folder");
+      }
+      const field = raw.toString("utf8", start, end);
+      const space = field.indexOf(" ");
+      const name = field.slice(space + 1);
+      if (wanted !== undefined && name !== wanted) continue;
+      if (space < 1 || !name || name.includes("/") || entries.has(name))
+        throw new Error("Invalid Git tree entry");
+      entries.set(name, {
+        mode: field.slice(0, space),
+        id: raw.toString("hex", end + 1, next),
+      });
+    }
+    return entries;
+  }
+
+  let id = header.slice(5, -1);
+  for (const segment of folder.split("/")) {
+    const child = tree(id, segment).get(segment);
+    if (child?.mode !== "40000")
+      throw new Error("Folder missing from pinned Git commit");
+    id = child.id;
+  }
+
+  const expected = new Map<string, { id: string; executable: boolean }>();
+  const pending = [{ id, prefix: "" }];
+  while (pending.length) {
+    const current = pending.pop()!;
+    const entries = tree(current.id);
+    // Each directory must account for at least one file. Stop on a short
+    // snapshot before expanding any more shared subtrees.
+    if (
+      !entries.size ||
+      expected.size + pending.length + entries.size > fileCount
+    )
+      throw new Error("Snapshot does not match pinned Git folder");
+    for (const [name, entry] of entries) {
+      const path = current.prefix + name;
+      if (entry.mode === "40000") {
+        pending.push({ id: entry.id, prefix: path + "/" });
+      } else if (entry.mode === "100644" || entry.mode === "100755") {
+        expected.set(path, {
+          id: entry.id,
+          executable: entry.mode === "100755",
+        });
+      } else {
+        throw new Error(`Unsupported Git mode for ${path}`);
+      }
+    }
+  }
+
+  if (expected.size !== fileCount)
+    throw new Error("Snapshot does not match pinned Git folder");
+
+  function verifyFile(path: string, executable: boolean, bytes: Uint8Array) {
+    const file = expected.get(path);
+    if (
+      !file ||
+      file.executable !== executable ||
+      file.id !== gitId(commit, "blob", bytes)
+    )
+      throw new Error(`File does not match pinned Git commit: ${path}`);
+  }
+  return { git, verifyFile };
 }
 
 function validateSnapshot(
@@ -332,6 +473,11 @@ async function readCached(
   const manifest = await readManifest(finalPath, identity, checksum);
   if (manifest.complete !== true)
     throw new Error("Cached snapshot lacks a completeness attestation");
+  const verified = verifyGitFolder(
+    identity,
+    manifest.git,
+    manifest.files.length,
+  );
   const payload = join(finalPath, "payload");
   const payloadEntry = await lstat(payload);
   if (!payloadEntry.isDirectory())
@@ -355,6 +501,7 @@ async function readCached(
     const digest = createHash("sha256").update(bytes).digest("hex");
     if (digest !== file.sha256)
       throw new Error(`Cached file bytes do not match manifest: ${file.path}`);
+    verified.verifyFile(file.path, executable, bytes);
   }
   if (!manifest.files.some((file) => file.path === "SKILL.md"))
     throw new Error("Cached folder is incomplete: SKILL.md is missing");
@@ -482,6 +629,9 @@ export async function cacheSkillFolder(
     throw error;
   }
   const files = validateSnapshot(snapshot, identity);
+  const evidence = verifyGitFolder(identity, snapshot.git, files.length);
+  for (const file of files)
+    evidence.verifyFile(file.path, file.executable, file.bytes);
   const firstCreated = await mkdir(root, { recursive: true });
   if (firstCreated) {
     for (let path = root; ; path = dirname(path)) {
@@ -515,6 +665,7 @@ export async function cacheSkillFolder(
     const manifest: Manifest = {
       identity,
       complete: true,
+      git: evidence.git,
       files: files.map(({ path, sha256, executable }) => ({
         path,
         sha256,

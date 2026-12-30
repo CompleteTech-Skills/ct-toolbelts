@@ -19,8 +19,9 @@ import { cacheSkillFolder } from "../packages/core/src/skill-folder-cache.ts";
 
 const repo = "example-org/skills";
 const folder = "skills/example";
-const commitA = "a".repeat(40);
-const commitB = "b".repeat(40);
+const commitA = fixture().commit;
+const commitB = fixture("sha1", "second").commit;
+const commit256 = fixture("sha256").commit;
 
 async function sandbox(t) {
   const root = await mkdtemp(join(tmpdir(), "skill-folder-cache-"));
@@ -28,34 +29,76 @@ async function sandbox(t) {
   return root;
 }
 
-function snapshot(commit = commitA, overrides = {}) {
+// Build raw Git objects independently of the cache. Only metadata for the
+// requested path and its descendants is needed, even with sibling folders.
+function fixture(
+  algorithm = "sha1",
+  message = "first",
+  { extra = [], scriptMode = "100755" } = {},
+) {
+  const trees = {};
+  function object(type, body) {
+    return createHash(algorithm)
+      .update(Buffer.from(`${type} ${body.length}\0`))
+      .update(body)
+      .digest("hex");
+  }
+  function tree(...items) {
+    const body = Buffer.concat(
+      items.flatMap(([mode, name, id]) => [
+        Buffer.from(`${mode} ${name}\0`),
+        Buffer.from(id, "hex"),
+      ]),
+    );
+    const id = object("tree", body);
+    trees[id] = body.toString("base64");
+    return id;
+  }
+  const file = (path, contents, executable = false) => ({
+    path,
+    kind: "file",
+    executable,
+    bytes: Buffer.from(contents),
+  });
+  const skill = file("SKILL.md", "# Example skill\n");
+  const guide = file("references/guide.md", "Guide bytes\n");
+  const script = file("scripts/check.mjs", "export {};\n", true);
+  const refs = tree(["100644", "guide.md", object("blob", guide.bytes)]);
+  const scripts = tree([scriptMode, "check.mjs", object("blob", script.bytes)]);
+  const example = tree(
+    ["100644", "SKILL.md", object("blob", skill.bytes)],
+    ...extra.map(({ path, bytes }) => ["100644", path, object("blob", bytes)]),
+    ["40000", "references", refs],
+    ["40000", "scripts", scripts],
+  );
+  const skills = tree(
+    ["40000", "example", example],
+    ["40000", "other", example],
+    ["40000", "sibling", refs],
+  );
+  const root = tree(["40000", "skills", skills]);
+  const author = "Fixture <fixture@example.invalid> 1700000000 +0000";
+  const body = Buffer.from(
+    `tree ${root}\nauthor ${author}\ncommitter ${author}\n\n${message}\n`,
+  );
   return {
     repository: repo,
     folder,
-    commit,
+    commit: object("commit", body),
     complete: true,
-    entries: [
-      {
-        path: "SKILL.md",
-        kind: "file",
-        executable: false,
-        bytes: Buffer.from("# Example skill\n"),
-      },
-      {
-        path: "references/guide.md",
-        kind: "file",
-        executable: false,
-        bytes: Buffer.from("Guide bytes\n"),
-      },
-      {
-        path: "scripts/check.mjs",
-        kind: "file",
-        executable: false,
-        bytes: Buffer.from("export {};\n"),
-      },
-      ...(overrides.entries ?? []),
-    ],
+    git: { commit: body.toString("base64"), trees },
+    entries: [skill, guide, script, ...extra],
   };
+}
+
+function snapshot(commit = commitA, overrides = {}) {
+  const data = fixture(
+    commit.length === 64 ? "sha256" : "sha1",
+    commit.toLowerCase() === commitB ? "second" : "first",
+  );
+  data.commit = commit;
+  data.entries.push(...(overrides.entries ?? []));
+  return data;
 }
 
 const request = (cacheRoot, readSnapshot, extra = {}) =>
@@ -68,19 +111,59 @@ const request = (cacheRoot, readSnapshot, extra = {}) =>
     ...extra,
   });
 
-test("a false completeness assertion is trusted, so commit matching remains open", async (t) => {
-  const cacheRoot = await sandbox(t);
-  const partial = snapshot();
-  partial.entries = [partial.entries[0]];
-  const first = await request(cacheRoot, async () => partial);
-  assert.deepEqual(first.files, ["SKILL.md"]);
-  let reads = 0;
-  const reused = await request(cacheRoot, async () => {
-    reads++;
-    return snapshot();
-  });
-  assert.equal(reads, 0);
-  assert.deepEqual(reused, first);
+test("a complete flag cannot substitute for the pinned Git folder", async (t) => {
+  for (const commit of [commitA, commit256]) {
+    const root = await sandbox(t);
+    for (const change of [
+      (data) => (data.entries.length = 1),
+      (data) => (data.entries[1].bytes = Buffer.from("wrong guide")),
+      (data) => (data.entries[2].executable = false),
+      (data) => (data.entries[1].path = "references/Guide.md"),
+      (data) => data.entries.push({ ...data.entries[0], path: "extra" }),
+      (data) => delete data.git,
+      (data) => (data.git.commit = snapshot(commitB).git.commit),
+      (data) => (data.git.trees = {}),
+      (data) => {
+        const trees = data.git.trees;
+        trees[Object.keys(trees)[0]] = Buffer.from("short").toString("base64");
+      },
+    ]) {
+      const data = snapshot(commit);
+      change(data);
+      await assert.rejects(
+        request(root, async () => data, { commit }),
+        /Git/,
+      );
+      assert.deepEqual(await readdir(root), []);
+    }
+    const full = await request(root, async () => snapshot(commit), { commit });
+    assert.equal(full.files.length, 3);
+    assert.deepEqual(await request(root, offline, { commit }), full);
+  }
+});
+
+test("rejects a Git link represented as a regular snapshot file", async (t) => {
+  const root = await sandbox(t);
+  const data = fixture("sha1", "link", { scriptMode: "120000" });
+  data.entries[2].executable = false;
+  await assert.rejects(
+    request(root, async () => data, { commit: data.commit }),
+    /unsupported Git mode/i,
+  );
+  assert.deepEqual(await readdir(root), []);
+});
+
+test("follows the exact folder from the commit root", async (t) => {
+  const root = await sandbox(t);
+  for (const path of ["skills/sibling", "Skills/example", "example"]) {
+    await assert.rejects(
+      request(root, async () => ({ ...snapshot(), folder: path }), {
+        folder: path,
+      }),
+      /Git/,
+    );
+    assert.deepEqual(await readdir(root), []);
+  }
 });
 
 async function listFiles(root) {
@@ -209,7 +292,7 @@ test("a reader cannot change the pinned identity through its argument", async (t
 
 test("canonicalizes commit hex for requests, snapshots, manifests, and offline hits", async (t) => {
   const root = await sandbox(t);
-  for (const commit of [commitA, "ab12".repeat(16)]) {
+  for (const commit of [commitA, commit256]) {
     const upper = commit.toUpperCase();
     const first = await request(
       root,
@@ -315,12 +398,18 @@ test("requires a complete reader attestation and explicit file modes", async (t)
       complete,
       entries: [snapshot().entries[0]],
     };
-    await assert.rejects(request(root, async () => partial), /completeness/i);
+    await assert.rejects(
+      request(root, async () => partial),
+      /completeness/i,
+    );
     assert.deepEqual(await readdir(root), []);
   }
   const missingMode = snapshot();
   delete missingMode.entries[1].executable;
-  await assert.rejects(request(root, async () => missingMode), /executable/i);
+  await assert.rejects(
+    request(root, async () => missingMode),
+    /executable/i,
+  );
   assert.deepEqual(await readdir(root), []);
   const complete = await request(root, async () => snapshot());
   assert.equal(complete.files.length, 3);
@@ -330,19 +419,25 @@ test("requires a complete reader attestation and explicit file modes", async (t)
   );
 });
 
-test("refreshes entries published before the completeness contract", async (t) => {
-  const root = await sandbox(t);
-  const old = await request(root, async () => snapshot());
-  const entry = dirname(old.path);
+async function rewriteManifest(entry, change) {
   const manifestPath = join(entry, "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8"));
-  delete manifest.complete;
+  change(manifest);
   const raw = JSON.stringify(manifest);
   await writeFile(manifestPath, raw);
   const publication = join(entry, "publication");
   const parts = (await readFile(publication, "utf8")).split(" ");
   parts[2] = createHash("sha256").update(raw).digest("hex");
   await writeFile(publication, parts.join(" "));
+}
+
+test("refreshes entries published before the completeness contract", async (t) => {
+  const root = await sandbox(t);
+  const old = await request(root, async () => snapshot());
+  await rewriteManifest(
+    dirname(old.path),
+    (manifest) => delete manifest.complete,
+  );
   await assert.rejects(
     request(root, async () => {
       throw new Error("offline");
@@ -355,6 +450,27 @@ test("refreshes entries published before the completeness contract", async (t) =
     await request(root, async () => assert.fail("miss")),
     refreshed,
   );
+});
+
+test("rechecks Git evidence on hits even if local checksums agree", async (t) => {
+  const root = await sandbox(t);
+  const old = await request(root, async () => snapshot());
+  await rewriteManifest(dirname(old.path), (manifest) => delete manifest.git);
+  await assert.rejects(request(root, offline), /Git.*reader unavailable/);
+  const fresh = await request(root, async () => snapshot());
+  assert.notEqual(fresh.path, old.path);
+
+  const changed = Buffer.from("changed");
+  await writeFile(join(fresh.path, "SKILL.md"), changed);
+  await rewriteManifest(dirname(fresh.path), (manifest) => {
+    manifest.files[0].sha256 = createHash("sha256")
+      .update(changed)
+      .digest("hex");
+  });
+  await assert.rejects(request(root, offline), /Git.*reader unavailable/);
+  const repaired = await request(root, async () => snapshot());
+  assert.notEqual(repaired.path, fresh.path);
+  assert.deepEqual(await request(root, offline), repaired);
 });
 
 test("does not publish a failed read or a snapshot missing file bytes", async (t) => {
@@ -478,20 +594,19 @@ test("uses code-unit ordering for distinct paths that collate equally", async (t
     executable: false,
     bytes: Buffer.from(path),
   }));
-  const first = await request(cacheRoot, async () =>
-    snapshot(commitA, { entries }),
-  );
-  const offline = await request(cacheRoot, async () => {
-    throw new Error("reader unavailable");
-  });
-  assert.deepEqual(offline.files, [
+  const data = fixture("sha1", "ordering", { extra: entries.toReversed() });
+  data.entries.reverse();
+  const options = { commit: data.commit };
+  const first = await request(cacheRoot, async () => data, options);
+  const reused = await request(cacheRoot, offline, options);
+  assert.deepEqual(reused.files, [
     "SKILL.md",
     "ab.md",
     "a\u00adb.md",
     "references/guide.md",
     "scripts/check.mjs",
   ]);
-  assert.deepEqual(offline.files, first.files);
+  assert.deepEqual(reused.files, first.files);
 });
 
 test("verifies all staged files together before publishing", async (t) => {
@@ -880,11 +995,7 @@ test("a successful link into a concurrently vacated slot still returns the newes
 
 test("preserves ordinary Git executability without running any files", async (t) => {
   const root = await sandbox(t);
-  const read = async () => {
-    const data = snapshot();
-    data.entries[2].executable = true;
-    return data;
-  };
+  const read = async () => snapshot();
   const result = await request(root, read);
   const manifest = JSON.parse(
     await readFile(join(dirname(result.path), "manifest.json"), "utf8"),
