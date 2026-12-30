@@ -13,6 +13,8 @@ export type ContextItem = {
   id: string;
   kind: "skill" | "tool";
   tokens: number;
+  /** False when a code-mode tool's definition has not entered context. */
+  definitionInContext?: boolean;
 };
 export type ContextState = {
   available: AvailableContext;
@@ -47,6 +49,10 @@ function validateMeasurement(m: Omit<Measured, "phase"> | Measured): void {
   validNumber("userSetting", m.userSetting);
 }
 
+function isResident(item: ContextItem): boolean {
+  return item.kind !== "tool" || item.definitionInContext !== false;
+}
+
 function availableFor(
   phase: Measured["phase"],
   report: ContextReport,
@@ -62,7 +68,7 @@ function availableFor(
   }
   if (phase === "mid-session" && report.freeSpace !== null) {
     const residentTokens = existingItems.reduce(
-      (sum, item) => sum + item.tokens,
+      (sum, item) => sum + (isResident(item) ? item.tokens : 0),
       0,
     );
     const tokens = report.freeSpace + residentTokens;
@@ -118,7 +124,12 @@ export function changeContext(
       .filter((item) => !removed.has(item.id))
       .map((item) => ({ ...item }));
   } else {
-    for (const item of c.items) validNumber("item tokens", item.tokens);
+    for (const item of c.items) {
+      if (!Number.isFinite(item.tokens) || item.tokens < 0)
+        throw new RangeError(
+          "item tokens must be a finite non-negative number",
+        );
+    }
     items = s.items.map((item) => ({ ...item }));
     for (const incoming of c.items) {
       const index = items.findIndex((item) => item.id === incoming.id);
@@ -127,8 +138,20 @@ export function changeContext(
         items[index] = { ...incoming };
       } else if (index < 0) {
         items.push({ ...incoming });
-      } else if (incoming.tokens > items[index].tokens) {
-        items[index] = { ...incoming };
+      } else {
+        const previous = items[index];
+        if (
+          incoming.tokens > previous.tokens ||
+          (!isResident(previous) && isResident(incoming))
+        ) {
+          items[index] = {
+            ...incoming,
+            tokens: Math.max(previous.tokens, incoming.tokens),
+            ...(isResident(previous) && !isResident(incoming)
+              ? { definitionInContext: true }
+              : {}),
+          };
+        }
       }
     }
   }
@@ -140,7 +163,9 @@ export function changeContext(
       ? {
           measurement: {
             freeSpace: m.report.freeSpace,
-            residentTokens: s.items.map((item) => item.tokens),
+            residentTokens: s.items
+              .filter(isResident)
+              .map((item) => item.tokens),
           },
         }
       : {}),
@@ -149,7 +174,12 @@ export function changeContext(
 
 export function toLoadScoreInput(s: ContextState): LoadScoreInput {
   const input: LoadScoreInput = {
-    items: s.items.map(({ kind, tokens }) => ({ kind, tokens, loaded: true })),
+    items: s.items.map(({ kind, tokens, definitionInContext }) => ({
+      kind,
+      tokens,
+      loaded: true,
+      ...(definitionInContext === undefined ? {} : { definitionInContext }),
+    })),
   };
   if (s.measurement) {
     input.freeContext = s.measurement.freeSpace;

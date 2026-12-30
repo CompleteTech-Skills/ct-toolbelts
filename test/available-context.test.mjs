@@ -398,3 +398,80 @@ test("unload tracks removed and retained text through later measurements", () =>
     /duplicate/,
   );
 });
+
+test("deferred definitions enter the score only when their text becomes resident", () => {
+  const start = startContext(
+    measured({ totalWindow: 10_000, freeSpace: null }),
+  );
+  const deferred = { ...tool("deferred", 100), definitionInContext: false };
+  const atStart = {
+    phase: "start",
+    report: { totalWindow: 10_000, freeSpace: null },
+    userSetting: null,
+  };
+  const first = changeContext(
+    start,
+    { type: "load", items: [deferred] },
+    atStart,
+  );
+  assert.equal(calculateLoadScore(toLoadScoreInput(first)).display, "0");
+  const mid = {
+    phase: "mid-session",
+    report: { totalWindow: 10_000, freeSpace: 9_800 },
+    userSetting: null,
+  };
+  const mixed = changeContext(
+    first,
+    { type: "load", items: [tool("ordinary", 200)] },
+    mid,
+  );
+  assert.deepEqual(toLoadScoreInput(mixed).residentTokens, []);
+  assert.equal(mixed.available.tokens, 9_800);
+  assert.equal(calculateLoadScore(toLoadScoreInput(mixed)).itemCount, 1);
+  assert.equal(calculateLoadScore(toLoadScoreInput(mixed)).tokensUsed, 200);
+  const expanded = changeContext(
+    mixed,
+    { type: "expand", items: [tool("deferred", 100)] },
+    mid,
+  );
+  assert.deepEqual(toLoadScoreInput(expanded).residentTokens, [200]);
+  assert.equal(expanded.available.tokens, 10_000);
+  assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).itemCount, 2);
+  assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).tokensUsed, 300);
+  const reloaded = changeContext(
+    first,
+    { type: "load", items: [tool("deferred", 100)] },
+    atStart,
+  );
+  assert.equal(calculateLoadScore(toLoadScoreInput(reloaded)).tokensUsed, 100);
+  assert.deepEqual(first.items, [deferred]);
+});
+
+test("rejects null and other invalid item sizes for loads and expansions", () => {
+  const start = startContext(
+    measured({ totalWindow: 10_000, freeSpace: null }),
+  );
+  const measurement = {
+    phase: "start",
+    report: { totalWindow: 10_000, freeSpace: null },
+    userSetting: null,
+  };
+  const loaded = changeContext(
+    start,
+    { type: "load", items: [tool("x", 1)] },
+    measurement,
+  );
+  for (const tokens of [null, undefined, NaN, Infinity, -1, "1"]) {
+    for (const type of ["load", "expand"]) {
+      assert.throws(
+        () =>
+          changeContext(
+            loaded,
+            { type, items: [tool("x", tokens)] },
+            measurement,
+          ),
+        RangeError,
+      );
+    }
+  }
+});
