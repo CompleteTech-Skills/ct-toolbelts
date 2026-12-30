@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Category filter-only matches credited matching source categories as causes.",
+      "done": "searchIndex now marks category matches produced by the category filter, and clears that marker when the same match also comes from query text. locateQueryMatches omits source-category locations for filter-only matches. test/query-match-locations.test.mjs covers the reported security/security-checks case and the existing mixed text-and-filter case."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test test/query-match-locations.test.mjs (9 passed); node --experimental-strip-types --test test/index-search.test.mjs (13 passed). The first index-search test attempt failed because the shell PATH lacked the installed Node; rerunning with Node 24 on PATH passed. ./check is the required final gate.",
   "left": []
 }

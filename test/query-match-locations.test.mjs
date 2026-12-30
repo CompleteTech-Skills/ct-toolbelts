@@ -316,6 +316,31 @@ test("resolves filter matches including hyphenated category slugs", () => {
   );
 });
 
+test("does not attribute source categories to a category filter-only match", () => {
+  const entry = makeEntry({
+    id: "belt:security/audit",
+    name: "Audit Belt",
+    category: marked("security", "stated"),
+    sourceCategories: ["security-checks"],
+  });
+
+  const result = searchIndex([entry], { filters: { category: "security" } });
+  assert.equal(result.hits.length, 1);
+  assert.deepEqual(result.hits[0].matched, [
+    { field: "category", word: "security", filterOnly: true },
+  ]);
+
+  const located = locateQueryMatches(result.hits[0], entry);
+  assert.deepEqual(located.matches, [
+    {
+      field: "category",
+      word: "security",
+      origin: "stated",
+      locations: [{ index: 0, value: "security", origin: "stated" }],
+    },
+  ]);
+});
+
 test("keeps searchIndex one-line result and ranking unchanged", () => {
   const entries = [
     makeEntry({

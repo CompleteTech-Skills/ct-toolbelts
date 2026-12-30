@@ -18,6 +18,7 @@ export type FieldMatch = {
   field:
     "name" | "task" | "useCase" | "category" | "tag" | "description" | "kind";
   word: string;
+  filterOnly?: true;
 };
 
 export type IndexHit = {
@@ -235,11 +236,22 @@ function addMatch(
   seen: Set<string>,
   field: FieldMatch["field"],
   word: string,
+  filterOnly = false,
 ): void {
   const key = `${field}\0${word}`;
-  if (seen.has(key)) return;
+  if (seen.has(key)) {
+    if (!filterOnly && field === "category") {
+      const existing = matched.find(
+        (match) => match.field === field && match.word === word,
+      );
+      if (existing?.filterOnly) delete existing.filterOnly;
+    }
+    return;
+  }
   seen.add(key);
-  matched.push({ field, word });
+  matched.push(
+    filterOnly ? { field, word, filterOnly: true } : { field, word },
+  );
 }
 
 export function searchIndex(
@@ -303,7 +315,7 @@ export function searchIndex(
 
     if (hasCategoryFilter) {
       if (entry.category?.value === categoryFilter) {
-        addMatch(matched, seenMatches, "category", categoryFilter);
+        addMatch(matched, seenMatches, "category", categoryFilter, true);
       } else {
         hiddenBy.push("category");
       }

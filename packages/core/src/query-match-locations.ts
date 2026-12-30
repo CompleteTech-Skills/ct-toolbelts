@@ -109,6 +109,9 @@ function assertFieldMatch(
   if (typeof value.word !== "string") {
     throw new TypeError(`hit.matched[${index}].word must be a string`);
   }
+  if (value.filterOnly !== undefined && value.filterOnly !== true) {
+    throw new TypeError(`hit.matched[${index}].filterOnly is invalid`);
+  }
 }
 
 function locateFieldMatch(
@@ -189,12 +192,14 @@ function locateFieldMatch(
         );
         matchedEntryCategory = true;
       }
-      const sourceCategories = entry.sourceCategories ?? [];
-      for (let i = 0; i < sourceCategories.length; i++) {
-        const value = sourceCategories[i];
-        if (valueMatchesSlugOrWord(value, word)) {
-          locations.push(makeLocation(i, value));
-          matchedSourceCategory = true;
+      if (match.filterOnly !== true) {
+        const sourceCategories = entry.sourceCategories ?? [];
+        for (let i = 0; i < sourceCategories.length; i++) {
+          const value = sourceCategories[i];
+          if (valueMatchesSlugOrWord(value, word)) {
+            locations.push(makeLocation(i, value));
+            matchedSourceCategory = true;
+          }
         }
       }
       if (matchedEntryCategory && !matchedSourceCategory) {
