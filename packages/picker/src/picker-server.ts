@@ -51,13 +51,16 @@ function answer(
   response.end(body);
 }
 
-function cookieValue(request: IncomingMessage): string | undefined {
+function cookieValue(
+  request: IncomingMessage,
+  cookieName: string,
+): string | undefined {
   const cookie = request.headers.cookie;
   if (typeof cookie !== "string") return undefined;
   for (const part of cookie.split(";")) {
     const item = part.trim();
-    if (item.startsWith("picker_session="))
-      return item.slice("picker_session=".length);
+    if (item.startsWith(`${cookieName}=`))
+      return item.slice(cookieName.length + 1);
   }
   return undefined;
 }
@@ -95,6 +98,7 @@ export async function startPicker(
     options.randomToken ?? (() => randomBytes(32).toString("base64url"));
   const launchToken = makeToken();
   const launchDigest = digest(launchToken);
+  const cookieName = `picker_${launchDigest.toString("hex").slice(0, 16)}`;
   let used = false;
   let sessionCookie = "";
   let stopping: Promise<void> | undefined;
@@ -138,15 +142,12 @@ export async function startPicker(
         return;
       }
 
-      if (request.method === "GET" && path === "/" && !cookieValue(request)) {
-        const supplied = new URL(request.url ?? "/", origin).searchParams.get(
-          "token",
-        );
-        if (
-          used ||
-          supplied === null ||
-          !timingSafeEqual(digest(supplied), launchDigest)
-        ) {
+      const supplied =
+        request.method === "GET" && path === "/"
+          ? new URL(request.url ?? "/", origin).searchParams.get("token")
+          : null;
+      if (supplied !== null) {
+        if (used || !timingSafeEqual(digest(supplied), launchDigest)) {
           answer(response, 403);
           return;
         }
@@ -159,13 +160,13 @@ export async function startPicker(
         response.setHeader("Location", "/");
         response.setHeader(
           "Set-Cookie",
-          `picker_session=${sessionCookie}; HttpOnly; SameSite=Strict; Path=/`,
+          `${cookieName}=${sessionCookie}; HttpOnly; SameSite=Strict; Path=/`,
         );
         response.end();
         return;
       }
 
-      const suppliedCookie = cookieValue(request);
+      const suppliedCookie = cookieValue(request, cookieName);
       if (
         !suppliedCookie ||
         !sessionCookie ||

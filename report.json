@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "A valid launch token was skipped when another picker cookie was present, and all picker instances used the same cookie name.",
+      "done": "Launch-token redemption now runs whenever a GET / request supplies a token, regardless of cookies. Each instance names its cookie from its launch-token digest. The picker-server regression test passes both with picker A still open and after it closes."
+    }
+  ],
+  "tests": "In repo/, `node_modules/.bin/prettier --write packages/picker/src/picker-server.ts test/picker-server.test.mjs`, `node_modules/.bin/tsc --project tsconfig.json --noEmit`, and `node --experimental-strip-types --test --test-concurrency=1 test/picker-server.test.mjs` passed. The first targeted test run had one failure because the new test's token stub did not match its URL; the fixture was corrected and the rerun passed all 8 tests. Exact installed versions were checked by the final ./check run.",
+  "left": []
+}

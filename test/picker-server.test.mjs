@@ -55,10 +55,14 @@ const launch = async (t, customHandlers = handlers(), options = {}) => {
       req.end();
     });
   const origin = `http://${address.host}`;
+  const launchToken = options.launchToken ?? "secret-1";
   const redeem = async () => {
-    const response = await request(`/?token=secret-1`, {
-      headers: { host: address.host },
-    });
+    const response = await request(
+      `/?token=${encodeURIComponent(launchToken)}`,
+      {
+        headers: { host: address.host },
+      },
+    );
     return {
       response,
       cookie: response.headers["set-cookie"]?.[0]?.split(";", 1)[0],
@@ -72,7 +76,10 @@ test("one-time token grants a strict cookie and only same-origin requests work",
   const { response, cookie } = await redeem();
   assert.equal(response.status, 303);
   assert.equal(response.headers.location, "/");
-  assert.match(response.headers["set-cookie"][0], /^picker_session=secret-2;/);
+  assert.match(
+    response.headers["set-cookie"][0],
+    /^picker_[0-9a-f]{16}=secret-2;/,
+  );
   assert.match(response.headers["set-cookie"][0], /HttpOnly/);
   assert.match(response.headers["set-cookie"][0], /SameSite=Strict/);
   assert.match(response.headers["set-cookie"][0], /Path=\//);
@@ -95,6 +102,40 @@ test("one-time token grants a strict cookie and only same-origin requests work",
       assert.ok(result.headers[header], header);
     }
     assert.equal(result.headers["access-control-allow-origin"], undefined);
+  }
+});
+
+test("separate picker launches redeem with cookies from another instance", async (t) => {
+  for (const closeFirst of [false, true]) {
+    const first = await launch(t, handlers(), {
+      launchToken: "first-launch",
+      randomToken: (() => {
+        let tokenNumber = 0;
+        return () => ["first-launch", "first-session"][tokenNumber++];
+      })(),
+    });
+    const firstRedeemed = await first.redeem();
+    assert.equal(firstRedeemed.response.status, 303);
+
+    const second = await launch(t, handlers(), {
+      launchToken: "second-launch",
+      randomToken: (() => {
+        let tokenNumber = 0;
+        return () => ["second-launch", "second-session"][tokenNumber++];
+      })(),
+    });
+    if (closeFirst) await first.running.close();
+    const response = await second.request(`/?token=second-launch`, {
+      headers: {
+        host: second.address.host,
+        cookie: firstRedeemed.cookie,
+      },
+    });
+    assert.equal(response.status, 303);
+    assert.match(
+      response.headers["set-cookie"][0],
+      /^picker_[0-9a-f]{16}=second-session;/,
+    );
   }
 });
 
