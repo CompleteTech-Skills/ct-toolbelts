@@ -2,10 +2,20 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The pull request branch conflicted with main.",
+      "done": "Merged main and resolved the screen API conflict by retaining main's query() accessor alongside the pull request's focusQuery() behavior. The Pi screen and update-offer keyboard tests pass."
+    },
+    {
+      "i": 1,
+      "point": "Typing a save-as-new name could leave the action disabled or submit stale text.",
+      "done": "The keyboard reads the current query text after each input. test/update-offer-keyboard.test.mjs verifies saving typed-name without pressing Enter in the field."
+    },
+    {
+      "i": 2,
+      "point": "Refreshing while Save as new had focus could submit Update belt on the next Enter.",
+      "done": "Refresh focuses the query field and clears name-edit mode. test/update-offer-keyboard.test.mjs verifies Enter after refresh submits no action."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "Node 24.24.0, Prettier 3.10.3, and TypeScript 5.9.3 are installed. In repo/, prettier --write on the changed TypeScript and test files completed; tsc --project tsconfig.json --noEmit passed; node --experimental-strip-types --test --test-concurrency=1 test/pi-screen.test.mjs passed (12 tests); the same command for test/update-offer-keyboard.test.mjs passed (5 tests). An initial invocation omitted the required PATH setup and could not find node; rerunning with the installed Node passed. ./check is the final gate.",
   "left": []
 }

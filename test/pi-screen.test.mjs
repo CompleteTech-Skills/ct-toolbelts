@@ -394,6 +394,6 @@ test("query edits are readable without emitting screen events", () => {
   screen.handleInput("name");
   screen.handleInput("\x7f");
 
-  assert.equal(screen.getQueryText(), "typed nam");
+  assert.equal(screen.query(), "typed nam");
   assert.deepEqual(events, []);
 });

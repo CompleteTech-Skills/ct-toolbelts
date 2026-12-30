@@ -137,7 +137,7 @@ export function createUpdateOfferKeyboard(
     handleInput(data) {
       screen.handleInput(data);
       if (editingName) {
-        name = screen.getQueryText();
+        name = screen.query();
         screen.update(makeView(offer, true, name, message));
       }
     },

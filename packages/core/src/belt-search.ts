@@ -173,7 +173,10 @@ export async function searchBelts(o: {
   local(): Promise<readonly BeltCandidate[]>;
   publicBelts(): Promise<readonly IndexEntry[]>;
 }): Promise<BeltSearchResult> {
-  const localBelts = await o.local();
+  const needs = [...o.needs];
+  const localBelts = (await o.local()).map((candidate) =>
+    structuredClone(candidate),
+  );
 
   let publicUnavailable = false;
   let publicEntries: readonly IndexEntry[] = [];
@@ -191,7 +194,7 @@ export async function searchBelts(o: {
     })),
   ];
 
-  const matches = rankBelts(o.needs, candidates);
+  const matches = rankBelts(needs, candidates);
 
   if (matches.length === 0) {
     return {
