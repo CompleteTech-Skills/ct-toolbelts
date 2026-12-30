@@ -25,7 +25,12 @@ function displayedItemId(values: ActionValues): string | null {
   return items[0];
 }
 
-/** Create one controller for each picker instance. */
+/**
+ * Groundwork for unload deduplication. This controller is not wired into the
+ * picker or handleUnloadWithOtherView; existing unload actions are unchanged.
+ * A host must create one controller per picker instance and route its unload
+ * actions through it for overlapping requests to be shared.
+ */
 export function createUnloadDoubleSubmissionController(
   deps: UnloadDeps,
 ): UnloadDoubleSubmissionHandler {
