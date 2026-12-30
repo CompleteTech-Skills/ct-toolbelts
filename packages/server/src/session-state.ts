@@ -55,6 +55,30 @@ function validate(x: unknown): asserts x is SessionState {
         )))
   )
     throw new Error("invalid session state");
+
+  const state = x as SessionState;
+  for (const [key, entry] of Object.entries(state.inContext)) {
+    if (
+      (entry.kind === "skill" && key !== `skill:${entry.name}`) ||
+      (entry.kind === "tool" &&
+        (key !== `tool:${entry.name}` ||
+          !/^[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+$/.test(entry.name)))
+    )
+      throw new Error("invalid session state");
+  }
+
+  if (state.contextParts !== undefined) {
+    for (const [key, parts] of Object.entries(state.contextParts)) {
+      const entry = state.inContext[key];
+      if (
+        !entry ||
+        entry.kind !== "skill" ||
+        key !== `skill:${entry.name}` ||
+        !Object.keys(parts).length
+      )
+        throw new Error("invalid session state");
+    }
+  }
 }
 export async function openSession(
   root: string,
