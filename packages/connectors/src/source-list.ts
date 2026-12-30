@@ -16,7 +16,12 @@ export type SourceList = {
   revision: number;
   sources: SourceEntry[];
 };
-export type SourceState = { list: SourceList; waiting: SourceEntry[] };
+export type SourceState = {
+  list: SourceList;
+  waiting: SourceEntry[];
+  // Remote availability is kept apart from the caller's local opt-in.
+  lobehubAvailability?: Record<string, boolean>;
+};
 export type SourceNotice = {
   kind: "new-source" | "address-changed" | "removed" | "update-failed";
   id?: string;
@@ -141,7 +146,11 @@ function validateSource(value: unknown): SourceEntry {
 }
 
 export function parseSourceList(text: string): SourceList {
-  if (new TextEncoder().encode(text).byteLength > 64 * 1024) {
+  return parseList(text, true);
+}
+
+function parseList(text: string, limitSize: boolean): SourceList {
+  if (limitSize && new TextEncoder().encode(text).byteLength > 64 * 1024) {
     throw new Error("Source list exceeds 64 KiB");
   }
   let value: unknown;
@@ -185,12 +194,35 @@ function sameEntry(left: SourceEntry, right: SourceEntry): boolean {
   );
 }
 
+function withOptIns(
+  state: SourceState,
+  optIns: ReadonlySet<string>,
+): SourceState {
+  const availability = { ...state.lobehubAvailability };
+  const sources = state.list.sources.map((source) => {
+    if (source.connector !== "lobehub") return { ...source };
+    const available = availability[source.id] ?? source.enabled;
+    availability[source.id] = available;
+    return { ...source, enabled: available && optIns.has(source.id) };
+  });
+  const { lobehubAvailability: _availability, ...rest } = state;
+  return {
+    ...rest,
+    list: { ...state.list, sources },
+    ...(Object.keys(availability).length
+      ? { lobehubAvailability: availability }
+      : {}),
+  };
+}
+
 export function applySourceUpdate(
   state: SourceState,
   update: SourceList,
+  optIns: ReadonlySet<string> = new Set(),
 ): { state: SourceState; notices: SourceNotice[] } {
+  state = withOptIns(state, optIns);
   if (update.revision <= state.list.revision) {
-    return { state: structuredClone(state), notices: [] };
+    return { state, notices: [] };
   }
   const notices: SourceNotice[] = [];
   const current = new Map(
@@ -201,6 +233,7 @@ export function applySourceUpdate(
   );
   const waiting: SourceEntry[] = [];
   const sources: SourceEntry[] = [];
+  const availability: Record<string, boolean> = {};
   for (const next of update.sources) {
     const old = current.get(next.id);
     if (!old) {
@@ -217,7 +250,19 @@ export function applySourceUpdate(
       old.baseUrl !== next.baseUrl ||
       old.connector !== next.connector
     ) {
-      sources.push({ ...old, enabled: next.enabled });
+      const limit =
+        old.dailyLimit === undefined
+          ? next.dailyLimit
+          : next.dailyLimit === undefined
+            ? old.dailyLimit
+            : Math.min(old.dailyLimit, next.dailyLimit);
+      sources.push({
+        ...old,
+        enabled: next.enabled,
+        saveResults: old.saveResults && next.saveResults,
+        ...(limit === undefined ? {} : { dailyLimit: limit }),
+      });
+      if (old.connector === "lobehub") availability[old.id] = next.enabled;
       waiting.push({ ...next });
       const prior = priorWaiting.get(next.id);
       if (!prior || !sameEntry(prior, next)) {
@@ -229,6 +274,7 @@ export function applySourceUpdate(
       }
     } else {
       sources.push({ ...next });
+      if (next.connector === "lobehub") availability[next.id] = next.enabled;
     }
   }
   for (const old of state.list.sources) {
@@ -241,30 +287,45 @@ export function applySourceUpdate(
     }
   }
   return {
-    state: {
-      list: { format: 1, revision: update.revision, sources },
-      waiting,
-    },
+    state: withOptIns(
+      {
+        list: { format: 1, revision: update.revision, sources },
+        waiting,
+        lobehubAvailability: availability,
+      },
+      optIns,
+    ),
     notices,
   };
 }
 
-export function acceptSource(state: SourceState, id: string): SourceState {
+export function acceptSource(
+  state: SourceState,
+  id: string,
+  optIns: ReadonlySet<string> = new Set(),
+): SourceState {
   const accepted = state.waiting.find((source) => source.id === id);
-  if (!accepted) return structuredClone(state);
-  return {
-    list: {
-      format: 1,
-      revision: state.list.revision,
-      sources: [
-        ...state.list.sources.filter((source) => source.id !== id),
-        { ...accepted },
-      ],
+  if (!accepted) return withOptIns(state, optIns);
+  const availability = { ...state.lobehubAvailability };
+  if (accepted.connector === "lobehub") availability[id] = accepted.enabled;
+  else delete availability[id];
+  return withOptIns(
+    {
+      list: {
+        format: 1,
+        revision: state.list.revision,
+        sources: [
+          ...state.list.sources.filter((source) => source.id !== id),
+          { ...accepted },
+        ],
+      },
+      waiting: state.waiting
+        .filter((source) => source.id !== id)
+        .map((source) => ({ ...source })),
+      lobehubAvailability: availability,
     },
-    waiting: state.waiting
-      .filter((source) => source.id !== id)
-      .map((source) => ({ ...source })),
-  };
+    optIns,
+  );
 }
 
 function parseSavedState(text: string): SourceState {
@@ -273,21 +334,35 @@ function parseSavedState(text: string): SourceState {
     throw new Error("Invalid saved state");
   const saved = value as Record<string, unknown>;
   if (
-    !hasOnlyKeys(saved, ["list", "waiting"]) ||
+    !hasOnlyKeys(saved, ["list", "waiting", "lobehubAvailability"]) ||
     !Array.isArray(saved.waiting)
   ) {
     const list = parseSourceList(text);
     return { list, waiting: [] };
   }
-  const list = parseSourceList(JSON.stringify(saved.list));
-  const waitingList = parseSourceList(
+  const list = parseList(JSON.stringify(saved.list), false);
+  const waitingList = parseList(
     JSON.stringify({
       format: 1,
       revision: list.revision,
       sources: saved.waiting,
     }),
+    false,
   );
-  return { list, waiting: waitingList.sources };
+  const availability = saved.lobehubAvailability;
+  if (
+    availability !== undefined &&
+    (!availability ||
+      typeof availability !== "object" ||
+      Array.isArray(availability) ||
+      Object.values(availability).some((value) => typeof value !== "boolean"))
+  )
+    throw new Error("Invalid availability");
+  return {
+    list,
+    waiting: waitingList.sources,
+    lobehubAvailability: availability as Record<string, boolean> | undefined,
+  };
 }
 
 function equalState(left: SourceState, right: SourceState): boolean {
@@ -298,12 +373,26 @@ export async function loadSources(options: {
   readSaved(): Promise<string | undefined>;
   save(text: string): Promise<void>;
   fetchText?: (url: string) => Promise<string>;
+  // Supply only IDs the user explicitly opted into after registration is explained.
+  lobehubOptIns?: ReadonlySet<string>;
 }): Promise<{ state: SourceState; notices: SourceNotice[] }> {
   const builtIn = parseSourceList(JSON.stringify(BUILT_IN_SOURCES));
   let state: SourceState;
   let damagedSavedState = false;
+  let readFailed = false;
+  const notices: SourceNotice[] = [];
+  let saved: string | undefined;
   try {
-    const saved = await options.readSaved();
+    saved = await options.readSaved();
+  } catch {
+    readFailed = true;
+    notices.push({
+      kind: "update-failed",
+      message:
+        "Saved sources could not be read; the built-in list is in use for this session.",
+    });
+  }
+  try {
     state =
       saved === undefined
         ? { list: structuredClone(builtIn), waiting: [] }
@@ -312,15 +401,16 @@ export async function loadSources(options: {
     damagedSavedState = true;
     state = { list: structuredClone(builtIn), waiting: [] };
   }
+  const optIns = options.lobehubOptIns ?? new Set<string>();
+  state = withOptIns(state, optIns);
   const beforeUpdates = structuredClone(state);
-  const notices: SourceNotice[] = [];
-  const builtInResult = applySourceUpdate(state, builtIn);
+  const builtInResult = applySourceUpdate(state, builtIn, optIns);
   state = builtInResult.state;
   notices.push(...builtInResult.notices);
   if (options.fetchText) {
     try {
       const fetched = parseSourceList(await options.fetchText(SOURCE_LIST_URL));
-      const result = applySourceUpdate(state, fetched);
+      const result = applySourceUpdate(state, fetched, optIns);
       state = result.state;
       notices.push(...result.notices);
     } catch {
@@ -331,7 +421,7 @@ export async function loadSources(options: {
       });
     }
   }
-  if (damagedSavedState || !equalState(beforeUpdates, state)) {
+  if (!readFailed && (damagedSavedState || !equalState(beforeUpdates, state))) {
     try {
       await options.save(JSON.stringify(state));
     } catch {

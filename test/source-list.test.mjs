@@ -181,3 +181,129 @@ test("loads newer fetched data, saves changes, and preserves state on fetch or s
   assert.equal(failed.state.list.revision, 1);
   assert.equal(failed.notices[0].kind, "update-failed");
 });
+
+test("a transient read failure never overwrites unread saved data", async () => {
+  const original = state([source({ enabled: false })], 5, [
+    source({ id: "pending" }),
+  ]);
+  let saved = JSON.stringify(original);
+  for (const fetchText of [
+    undefined,
+    async () => JSON.stringify(list([source()], 6)),
+  ]) {
+    const result = await loadSources({
+      readSaved: async () => {
+        throw new Error("temporary");
+      },
+      save: async (text) => {
+        saved = text;
+      },
+      fetchText,
+    });
+    assert.equal(saved, JSON.stringify(original));
+    assert.equal(result.notices[0].kind, "update-failed");
+  }
+  const restored = await loadSources({
+    readSaved: async () => saved,
+    save: async () => {},
+  });
+  assert.equal(restored.state.list.revision, 5);
+  assert.equal(restored.state.list.sources[0].enabled, false);
+  assert.equal(restored.state.waiting[0].id, "pending");
+});
+
+test("LobeHub requires local opt-in regardless of remote availability or acceptance", async () => {
+  const lobe = BUILT_IN_SOURCES.sources.find(
+    (item) => item.connector === "lobehub",
+  );
+  const available = { ...lobe, enabled: true };
+  const optIns = new Set([lobe.id]);
+  let updated = applySourceUpdate(state([lobe]), list([available])).state;
+  assert.equal(updated.list.sources[0].enabled, false);
+  assert.equal(
+    applySourceUpdate(updated, list([available], 3), optIns).state.list
+      .sources[0].enabled,
+    true,
+  );
+  assert.equal(
+    applySourceUpdate(updated, list([available], 3)).state.list.sources[0]
+      .enabled,
+    false,
+  );
+  const moved = { ...available, baseUrl: "https://new.example" };
+  updated = applySourceUpdate(updated, list([moved], 3)).state;
+  assert.equal(updated.list.sources[0].enabled, false);
+  assert.equal(acceptSource(updated, lobe.id).list.sources[0].enabled, false);
+  assert.equal(
+    acceptSource(updated, lobe.id, optIns).list.sources[0].enabled,
+    true,
+  );
+  const pending = applySourceUpdate(state([]), list([available])).state;
+  assert.equal(acceptSource(pending, lobe.id).list.sources[0].enabled, false);
+  let saved = JSON.stringify(updated);
+  const loaded = await loadSources({
+    readSaved: async () => saved,
+    save: async (text) => {
+      saved = text;
+    },
+    lobehubOptIns: optIns,
+  });
+  assert.equal(loaded.state.list.sources[0].enabled, true);
+  const disabled = applySourceUpdate(
+    loaded.state,
+    list([{ ...moved, enabled: false }], 4),
+    optIns,
+  ).state;
+  assert.equal(disabled.list.sources[0].enabled, false);
+  const noConsent = await loadSources({
+    readSaved: async () => saved,
+    save: async () => {},
+  });
+  assert.equal(noConsent.state.list.sources[0].enabled, false);
+});
+
+test("pending address changes apply restrictions but not relaxations", () => {
+  const old = source({ saveResults: true, dailyLimit: 50 });
+  const moved = source({
+    baseUrl: "https://new.example",
+    saveResults: false,
+    dailyLimit: 10,
+  });
+  const result = applySourceUpdate(state([old]), list([moved])).state;
+  assert.equal(result.list.sources[0].saveResults, false);
+  assert.equal(result.list.sources[0].dailyLimit, 10);
+  const relaxed = applySourceUpdate(
+    result,
+    list([{ ...moved, saveResults: true, dailyLimit: 100 }], 3),
+  ).state;
+  assert.equal(relaxed.list.sources[0].saveResults, false);
+  assert.equal(relaxed.list.sources[0].dailyLimit, 10);
+});
+
+test("merged saved state larger than the remote limit reloads offline", async () => {
+  const old = source({ name: "a".repeat(34000) });
+  const other = source({ id: "other", name: "Other" });
+  const update = list([
+    { ...old, name: "short", baseUrl: "https://new.example" },
+    { ...other, name: "b".repeat(34000) },
+  ]);
+  parseSourceList(JSON.stringify(update));
+  let saved = JSON.stringify(state([old, other]));
+  const first = await loadSources({
+    readSaved: async () => saved,
+    save: async (text) => {
+      saved = text;
+    },
+    fetchText: async () => JSON.stringify(update),
+  });
+  assert.ok(
+    new TextEncoder().encode(JSON.stringify(first.state.list)).length > 65536,
+  );
+  const restored = await loadSources({
+    readSaved: async () => saved,
+    save: async () => {
+      throw new Error("unexpected save");
+    },
+  });
+  assert.deepEqual(restored.state, first.state);
+});
