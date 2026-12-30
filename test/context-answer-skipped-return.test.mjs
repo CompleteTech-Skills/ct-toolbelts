@@ -383,6 +383,74 @@ test("detects an answer changed elsewhere while editing without overwriting it",
   });
 });
 
+test("conditional save and skip keep a competing write made before the locked check", async () => {
+  const file = memoryFile(
+    JSON.stringify({
+      [pairKey("codex", "m1")]: "skipped",
+      [pairKey("claude", "m2")]: "skipped",
+    }),
+  );
+  let competingWrite = null;
+  const lockedFile = {
+    read: () => file.read(),
+    replace: (text) => file.replace(text),
+    async withLock(operation) {
+      if (competingWrite !== null) {
+        const { key, value } = competingWrite;
+        competingWrite = null;
+        const contents = JSON.parse(file.content);
+        contents[pairKey(key.agent, key.model)] = value;
+        await file.replace(JSON.stringify(contents));
+      }
+      return operation();
+    },
+  };
+  const store = openContextSizes(lockedFile);
+  const controller = createSkippedContextReturn({
+    keys: [
+      { agent: "codex", model: "m1" },
+      { agent: "claude", model: "m2" },
+    ],
+    store,
+  });
+
+  await controller.open();
+  await controller.select({ agent: "codex", model: "m1" });
+  competingWrite = {
+    key: { agent: "codex", model: "m1" },
+    value: 5_000,
+  };
+  const saveConflict = await controller.handle({
+    action: [SAVE_CONTEXT_SIZE_ACTION],
+    agent: ["codex"],
+    model: ["m1"],
+    tokens: ["7000"],
+  });
+  assert.equal(saveConflict.changedElsewhere, true);
+  assert.match(saveConflict.problem ?? "", /changed elsewhere to 5000 tokens/i);
+  assert.deepEqual(await store.get({ agent: "codex", model: "m1" }), {
+    state: "set",
+    tokens: 5_000,
+  });
+
+  await controller.select({ agent: "claude", model: "m2" });
+  competingWrite = {
+    key: { agent: "claude", model: "m2" },
+    value: 9_000,
+  };
+  const skipConflict = await controller.handle({
+    action: [SKIP_CONTEXT_SIZE_ACTION],
+    agent: ["claude"],
+    model: ["m2"],
+  });
+  assert.equal(skipConflict.changedElsewhere, true);
+  assert.match(skipConflict.problem ?? "", /changed elsewhere to 9000 tokens/i);
+  assert.deepEqual(await store.get({ agent: "claude", model: "m2" }), {
+    state: "set",
+    tokens: 9_000,
+  });
+});
+
 test("keeps edit view and prior skipped state when storage fails", async () => {
   const file = memoryFile(
     JSON.stringify({

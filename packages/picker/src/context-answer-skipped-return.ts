@@ -585,23 +585,9 @@ export function createSkippedContextReturn(
       }
 
       if (action === SKIP_CONTEXT_SIZE_ACTION) {
-        let latest: ContextSizeAnswer;
+        let applied: boolean;
         try {
-          latest = await store.get(editingKey);
-        } catch {
-          return editingState(
-            editingKey,
-            editingSaved,
-            editingIndex,
-            "Could not check saved context size. Previous value was kept.",
-            null,
-          );
-        }
-        if (latest.state !== "skipped") {
-          return handleChangedElsewhere(editingKey, latest, editingIndex);
-        }
-        try {
-          await store.skip(editingKey);
+          applied = await store.skipIfSkipped(editingKey);
         } catch {
           return editingState(
             editingKey,
@@ -610,6 +596,17 @@ export function createSkippedContextReturn(
             "Could not save context size choice. Previous value was kept.",
             null,
           );
+        }
+        if (!applied) {
+          let latest: ContextSizeAnswer;
+          try {
+            latest = await store.get(editingKey);
+          } catch {
+            return unavailableState(
+              "Could not read saved context size choices. Previous view was kept.",
+            );
+          }
+          return handleChangedElsewhere(editingKey, latest, editingIndex);
         }
         const savedKey = editingKey;
         const savedIndex = editingIndex;
@@ -635,24 +632,9 @@ export function createSkippedContextReturn(
         );
       }
 
-      let latest: ContextSizeAnswer;
+      let applied: boolean;
       try {
-        latest = await store.get(editingKey);
-      } catch {
-        return editingState(
-          editingKey,
-          editingSaved,
-          editingIndex,
-          "Could not check saved context size. Previous value was kept.",
-          null,
-        );
-      }
-      if (latest.state !== "skipped") {
-        return handleChangedElsewhere(editingKey, latest, editingIndex);
-      }
-
-      try {
-        await store.set(editingKey, checked.tokens);
+        applied = await store.setIfSkipped(editingKey, checked.tokens);
       } catch {
         return editingState(
           editingKey,
@@ -661,6 +643,17 @@ export function createSkippedContextReturn(
           "Could not save context size. Previous value was kept.",
           null,
         );
+      }
+      if (!applied) {
+        let latest: ContextSizeAnswer;
+        try {
+          latest = await store.get(editingKey);
+        } catch {
+          return unavailableState(
+            "Could not read saved context size choices. Previous view was kept.",
+          );
+        }
+        return handleChangedElsewhere(editingKey, latest, editingIndex);
       }
 
       const savedKey = editingKey;
