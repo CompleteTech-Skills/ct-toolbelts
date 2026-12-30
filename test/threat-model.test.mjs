@@ -62,7 +62,7 @@ test("all twenty threats have five filled cells and only one lacks an owner issu
     if (cells[0] === "Server changes behaviour behind the same definition") {
       assert.equal(
         owner,
-        "No owner issue is identified; maintainer assignment or written acceptance is needed.",
+        "Accepted, see [Tools in a Belt](decisions.md#tools-in-a-belt).",
       );
       continue;
     }
@@ -88,15 +88,11 @@ test("scope and maintenance rule are stated", () => {
   assert.match(introduction, /planned safeguards, not test results/);
   assert.match(
     introduction,
-    /No risk is accepted; only the maintainer can accept a risk in writing/,
+    /Only the maintainer can accept a risk, in writing/,
   );
   assert.match(
     introduction,
-    /Nineteen threats have linked owner issues; the unchanged-definition server behaviour threat remains unassigned and must be settled before merge/,
-  );
-  assert.doesNotMatch(
-    model,
-    /maintainer has accepted|accepted by the maintainer/i,
+    /Nineteen threats have linked owner issues, and one risk is accepted in \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
   );
   assert.match(
     model,
@@ -108,11 +104,11 @@ test("scope and maintenance rule are stated", () => {
   );
   assert.match(
     model,
-    /unchanged-definition server behaviour risk above still needs that decision/,
+    /One risk is accepted: a server that changes its behaviour behind an unchanged definition/,
   );
 });
 
-test("unchanged-definition server behaviour remains disclosed and unresolved", () => {
+test("unchanged-definition server behaviour is disclosed, and accepted with a reason", async () => {
   const row = rows.find((line) =>
     line.startsWith("| Server changes behaviour behind the same definition |"),
   );
@@ -127,15 +123,21 @@ test("unchanged-definition server behaviour remains disclosed and unresolved", (
   );
   assert.match(
     row,
-    /No owner issue is identified; maintainer assignment or written acceptance is needed/,
+    /Accepted, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
   );
+  const decisions = await readFile(
+    resolve(dirname(file), "decisions.md"),
+    "utf8",
+  );
+  const section = decisions.split("## Tools in a Belt")[1].split("\n## ")[0];
   assert.match(
-    model,
-    /Before merge, the maintainer must identify an owner issue for this risk or record a written reason for accepting it/,
+    section,
+    /\*\*Accepted risk, decided on [A-Z][a-z]+ \d+, \d{4}:\*\*/,
   );
+  assert.match(section, /each belt tool is approved by name/);
 });
 
-test("an unowned threat cannot be presented as ready to merge", () => {
+test("only the one accepted risk has no owner issue", () => {
   const unowned = rows.filter((row) => {
     const owner = row.split("|").slice(1, -1)[4].trim();
     return !owner
@@ -154,11 +156,7 @@ test("an unowned threat cannot be presented as ready to merge", () => {
   );
   assert.match(
     unowned[0],
-    /No owner issue is identified; maintainer assignment or written acceptance is needed/,
-  );
-  assert.match(
-    model,
-    /Before merge, the maintainer must identify an owner issue for this risk or record a written reason for accepting it/,
+    /Accepted, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
   );
 });
 
