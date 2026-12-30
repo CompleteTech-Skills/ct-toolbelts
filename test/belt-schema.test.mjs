@@ -26,8 +26,13 @@ const validateLocalSchema = ajv.compile(schema);
 const validatePortableSchema = ajv.compile({
   $ref: `${schema.$id}#/$defs/portableBelt`,
 });
-const validationExample = docs.match(/```js belt-validation\r?\n([\s\S]*?)\r?\n```/)?.[1];
-assert.ok(validationExample, "reference page contains the mandatory validation step");
+const validationExample = docs.match(
+  /```js belt-validation\r?\n([\s\S]*?)\r?\n```/,
+)?.[1];
+assert.ok(
+  validationExample,
+  "reference page contains the mandatory validation step",
+);
 const { validateBelt } = await import(
   `data:text/javascript,${encodeURIComponent(validationExample)}`
 );
@@ -148,10 +153,7 @@ test("accepts qualified repositories and rejects dot segments", () => {
   checkField(
     skill,
     "repo",
-    [
-      "github.com/example-org/skills",
-      "github.com/a/" + "b".repeat(187),
-    ],
+    ["github.com/example-org/skills", "github.com/a/" + "b".repeat(187)],
     [
       "../..",
       "example-org/..",
