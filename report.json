@@ -2,12 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The session lock test used one setImmediate turn as proof that the competing request had reached the lock, which can vary by operating system and Node version.",
-      "done": "Removed the scheduler-dependent assertion while preserving the held cross-process lock and final check that both writes survive; test/mcp-server.test.mjs passes."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node v24.24.0. In repo/, npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/mcp-server.test.mjs passed (33 tests); node --experimental-strip-types --test test/folder-offline-relocation-manifest.test.mjs passed (1 test). Each test command used --test-concurrency=1. No targeted command failed.",
-  "left": [
-    "The reported macOS / Node 22.19.0 runner is unavailable locally, so its result could not be reproduced here."
-  ]
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "left": []
 }
