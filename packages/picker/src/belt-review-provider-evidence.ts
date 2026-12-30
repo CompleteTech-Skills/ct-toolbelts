@@ -15,6 +15,11 @@ export type ProviderEvidenceMember = {
 
 export type ProviderRepositoryEvidence = {
   readonly repository: string;
+  readonly folders: readonly ProviderFolderEvidence[];
+};
+
+export type ProviderFolderEvidence = {
+  readonly path: string;
   readonly skills: readonly ProviderEvidenceMember[];
 };
 
@@ -41,7 +46,7 @@ export type BeltReviewProviderEvidence = {
 
 type MutableProviderGroup = {
   provider: string | null;
-  repositories: Map<string, ProviderEvidenceMember[]>;
+  repositories: Map<string, Map<string, ProviderEvidenceMember[]>>;
   servers: Map<string, ProviderEvidenceMember[]>;
   unknownOrigins: ProviderEvidenceMember[];
   questions: ProviderEvidenceMember[];
@@ -118,9 +123,11 @@ export function beltReviewProviderEvidence(
     if (!originMatchesItem(item)) {
       group.unknownOrigins.push(member);
     } else if (item.origin?.kind === "skill") {
-      const skills = group.repositories.get(item.origin.repo) ?? [];
+      const folders = group.repositories.get(item.origin.repo) ?? new Map();
+      const skills = folders.get(item.origin.path) ?? [];
       skills.push(member);
-      group.repositories.set(item.origin.repo, skills);
+      folders.set(item.origin.path, skills);
+      group.repositories.set(item.origin.repo, folders);
     } else if (item.origin?.kind === "tool") {
       const tools = group.servers.get(item.origin.server) ?? [];
       tools.push(member);
@@ -139,9 +146,14 @@ export function beltReviewProviderEvidence(
       label: group.provider ?? "Provider not known",
       repositories: [...group.repositories]
         .sort(([left], [right]) => compareCodeUnits(left, right))
-        .map(([repository, skills]) => ({
+        .map(([repository, folders]) => ({
           repository,
-          skills: sortedMembers(skills),
+          folders: [...folders]
+            .sort(([left], [right]) => compareCodeUnits(left, right))
+            .map(([path, skills]) => ({
+              path,
+              skills: sortedMembers(skills),
+            })),
         })),
       servers: [...group.servers]
         .sort(([left], [right]) => compareCodeUnits(left, right))

@@ -103,38 +103,51 @@ test("breaks matching provider labels down by distinct origins and preserves mem
   );
   const known = evidence.providers[0];
   assert.deepEqual(
-    known.repositories.map(({ repository, skills }) => ({
+    known.repositories.map(({ repository, folders }) => ({
       repository,
-      skills: skills.map(({ name, version, trust, flags, outcome }) => ({
-        name,
-        version,
-        trust,
-        flags,
-        outcome,
+      folders: folders.map(({ path, skills }) => ({
+        path,
+        skills: skills.map(({ name, version, trust, flags, outcome }) => ({
+          name,
+          version,
+          trust,
+          flags,
+          outcome,
+        })),
       })),
     })),
     [
       {
         repository: "github.com/example/one",
-        skills: [
+        folders: [
           {
-            name: "helper",
-            version: commitA,
-            trust: "Synthetic verified trust",
-            flags: ["network"],
-            outcome: "approval-required",
+            path: "skills/helper",
+            skills: [
+              {
+                name: "helper",
+                version: commitA,
+                trust: "Synthetic verified trust",
+                flags: ["network"],
+                outcome: "approval-required",
+              },
+            ],
           },
         ],
       },
       {
         repository: "github.com/example/two",
-        skills: [
+        folders: [
           {
-            name: "helper",
-            version: commitB,
-            trust: "Synthetic community trust",
-            flags: ["exec"],
-            outcome: "approval-required",
+            path: "skills/helper",
+            skills: [
+              {
+                name: "helper",
+                version: commitB,
+                trust: "Synthetic community trust",
+                flags: ["exec"],
+                outcome: "approval-required",
+              },
+            ],
           },
         ],
       },
@@ -210,4 +223,87 @@ test("keeps unknown origins explicit and produces identical evidence for reorder
   );
   assert.deepEqual(forward, beltReviewProviderEvidence(reversedOriginless));
   assert.equal(forward.questions.length, 5);
+});
+
+test("groups same named skills by repository and folder", () => {
+  const sameRepositoryBelt = {
+    format_version: 1,
+    name: "same-repository-folders",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "skill",
+        name: "helper",
+        repo: "github.com/example/one",
+        path: "skills/a",
+        commit: commitA,
+      },
+      {
+        kind: "skill",
+        name: "helper",
+        repo: "github.com/example/one",
+        path: "skills/b",
+        commit: commitB,
+      },
+    ],
+  };
+  const sameRepositoryFacts = [
+    fact(skill("github.com/example/one", "skills/a"), commitA),
+    fact(skill("github.com/example/one", "skills/b"), commitB),
+  ];
+  const evidence = beltReviewProviderEvidence(
+    beltReviewRequest(
+      sameRepositoryBelt,
+      "request-same-repository-folders",
+      sameRepositoryFacts,
+    ),
+  );
+
+  assert.deepEqual(evidence.providers[0].repositories, [
+    {
+      repository: "github.com/example/one",
+      folders: [
+        {
+          path: "skills/a",
+          skills: [
+            {
+              id: JSON.stringify([
+                "skill",
+                "github.com/example/one",
+                "skills/a",
+              ]),
+              kind: "skill",
+              name: "helper",
+              version: commitA,
+              trust: "Synthetic verified trust",
+              flags: [],
+              outcome: "approval-required",
+              reason: "approval-required synthetic",
+              requiresHumanApproval: true,
+            },
+          ],
+        },
+        {
+          path: "skills/b",
+          skills: [
+            {
+              id: JSON.stringify([
+                "skill",
+                "github.com/example/one",
+                "skills/b",
+              ]),
+              kind: "skill",
+              name: "helper",
+              version: commitB,
+              trust: "Synthetic verified trust",
+              flags: [],
+              outcome: "approval-required",
+              reason: "approval-required synthetic",
+              requiresHumanApproval: true,
+            },
+          ],
+        },
+      ],
+    },
+  ]);
 });
