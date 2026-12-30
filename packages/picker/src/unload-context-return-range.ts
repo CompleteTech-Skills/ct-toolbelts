@@ -63,7 +63,14 @@ export function unloadContextReturnRanges(
     );
     const releasedItems = input.items.map((candidate, index) =>
       index === itemIndex
-        ? { ...candidate, loaded: false, inContext: false }
+        ? {
+            ...candidate,
+            loaded: false,
+            inContext: false,
+            ...(candidate.resident && candidate.residentTokens === undefined
+              ? { residentTokens: candidate.tokens }
+              : {}),
+          }
         : { ...candidate },
     );
     const ifTextStays = score({ ...input, items: stayedItems }, settings);

@@ -2,10 +2,12 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Releasing a resident item without residentTokens dropped its implicit measured credit from the preview capacity.",
+      "done": "The release copy now records residentTokens from tokens when needed; the regression test verifies capacity 140 and display 36.2 for the released outcome."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "Node 24.24.0. Prettier wrote the two changed source and test files. npm run typecheck passed. node --experimental-strip-types --test --test-concurrency=1 test/unload-context-return-range.test.mjs passed all 6 tests. The initial format command failed because the shell PATH omitted Node; rerunning with the installed Node 24 passed. ./check is the final required gate.",
+  "left": [
+    "The PR description lists integration and dependency work held for owner decisions, including issues #118, #108, #103, #104, #107, #94, #100, #93, #99, #90, and #89; those items are outside this confirmed score-preview repair."
+  ]
 }
