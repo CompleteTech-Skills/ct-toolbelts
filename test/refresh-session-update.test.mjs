@@ -1,0 +1,317 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { createSessionUpdateDialog } from "../packages/picker/src/refresh-session-update.ts";
+import { renderPage } from "../packages/picker/src/picker-view.ts";
+import { UPDATE_BELT_ACTION } from "../packages/picker/src/update-belt-screen.ts";
+
+const ref = (id, kind = "skill") => ({ kind, id });
+const skill = (
+  name,
+  path,
+  commit = "a".repeat(40),
+  repo = "github.com/example-org/sample-skills",
+) => ({
+  kind: "skill",
+  name,
+  repo,
+  path,
+  commit,
+});
+const tool = (name, fingerprint, packageName = "npm:@example/tools@1.0.0") => ({
+  kind: "tool",
+  server: "example",
+  package: packageName,
+  tools: [
+    { name, fingerprint: `sha256:${fingerprint.repeat(64).slice(0, 64)}` },
+  ],
+});
+const base = {
+  format_version: 1,
+  name: "sample-belt",
+  version: "1.2.3",
+  description: "A sample belt.",
+  license: "CC-BY-4.0",
+  items: [skill("base", "skills/base")],
+};
+const itemEvent = (type, item) =>
+  type === "load"
+    ? { type, item, cause: "user", time: "2026-12-30T10:00:00.000Z", round: 1 }
+    : { type, item, time: "2026-12-30T10:00:01.000Z", round: 1 };
+
+function fixture() {
+  let seq = 0;
+  const entries = new Map();
+  let writes = 0;
+  let replaceCalls = 0;
+  const original = {
+    id: "library-original",
+    origin: "imported",
+    storedAt: "2026-12-30T10:00:00.000Z",
+    name: base.name,
+    version: base.version,
+    text: JSON.stringify(base, null, 2),
+  };
+  entries.set(original.id, original);
+  const library = {
+    async get(id) {
+      const value = entries.get(id);
+      return value && { ...value };
+    },
+    async put(text, origin) {
+      writes++;
+      const parsed = readBelt(text, "portable");
+      if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
+      const entry = {
+        id: `saved-${++seq}`,
+        origin,
+        storedAt: original.storedAt,
+        name: parsed.belt.name,
+        version: parsed.belt.version,
+        text,
+      };
+      entries.set(entry.id, entry);
+      return { status: "stored", entry };
+    },
+    async replaceIfUnchanged(id, expectedText, text, origin) {
+      replaceCalls++;
+      const current = entries.get(id);
+      if (!current || current.text !== expectedText)
+        return { status: "changed" };
+      const parsed = readBelt(text, "portable");
+      if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
+      const entry = { ...current, origin, version: parsed.belt.version, text };
+      entries.set(id, entry);
+      return { status: "stored", entry };
+    },
+  };
+  const a = ref("a");
+  const b = ref("b");
+  return {
+    entries,
+    original,
+    library,
+    get writes() {
+      return writes;
+    },
+    get replaceCalls() {
+      return replaceCalls;
+    },
+    session: {
+      events: [itemEvent("load", a)],
+      beltItems: [],
+      candidates: [{ ref: a, item: skill("added", "skills/added") }],
+    },
+    a,
+    b,
+  };
+}
+
+function promptChoice(choice, name = "sample-belt-copy") {
+  return { action: [UPDATE_BELT_ACTION], choice: [choice], name: [name] };
+}
+
+function dialogFor(f, prompt) {
+  return createSessionUpdateDialog({
+    library: f.library,
+    loaded: { id: f.original.id, version: f.original.version },
+    beltItems: [],
+    getSession: () => f.session,
+    prompt,
+  });
+}
+
+test("removal during review replaces the offer with a no longer available message and saves nothing", async () => {
+  const f = fixture();
+  let prompts = 0;
+  const dialog = dialogFor(f, async () => {
+    prompts++;
+    if (prompts === 1)
+      f.session = { ...f.session, events: [itemEvent("unload", f.a)] };
+    return promptChoice("update");
+  });
+  const result = await dialog.present();
+  assert.equal(result.status, "no-gains");
+  assert.equal(prompts, 1);
+  assert.match(renderPage(result.view), /no longer.*update/i);
+  assert.equal(f.writes, 0);
+  assert.equal(f.replaceCalls, 0);
+  assert.equal((await f.library.get(f.original.id)).text, f.original.text);
+});
+
+test("changed tool fingerprint with same name requires a fresh choice and updates refreshed content", async () => {
+  const f = fixture();
+  const toolRef = ref("tool-ref", "tool");
+  f.session = {
+    events: [itemEvent("load", toolRef)],
+    beltItems: [],
+    candidates: [{ ref: toolRef, item: tool("run", "a") }],
+  };
+  let prompts = 0;
+  const dialog = dialogFor(f, async (_view, offer) => {
+    prompts++;
+    if (prompts === 1) {
+      assert.match(offer.gained.join(" "), /example\/run/);
+      f.session = {
+        ...f.session,
+        candidates: [{ ref: toolRef, item: tool("run", "b") }],
+      };
+      return promptChoice("update");
+    }
+    assert.match(renderPage(_view), /example\/run/);
+    return promptChoice("update");
+  });
+  const result = await dialog.present();
+  assert.equal(result.status, "updated");
+  assert.equal(prompts, 2);
+  assert.equal(f.replaceCalls, 1);
+  const stored = readBelt(
+    (await f.library.get(f.original.id)).text,
+    "portable",
+  );
+  assert.equal(stored.ok, true);
+  assert.equal(
+    stored.belt.items[1].tools[0].fingerprint,
+    tool("run", "b").tools[0].fingerprint,
+  );
+});
+
+test("new sibling addition is included after a fresh choice", async () => {
+  const f = fixture();
+  let prompts = 0;
+  const dialog = dialogFor(f, async () => {
+    prompts++;
+    if (prompts === 1) {
+      f.session = {
+        ...f.session,
+        events: [...f.session.events, itemEvent("load", f.b)],
+        candidates: [
+          ...f.session.candidates,
+          {
+            ref: f.b,
+            item: skill("sibling", "skills/sibling", "b".repeat(40)),
+          },
+        ],
+      };
+    }
+    return promptChoice("update");
+  });
+  const result = await dialog.present();
+  assert.equal(result.status, "updated");
+  assert.equal(prompts, 2);
+  assert.equal(
+    readBelt((await f.library.get(f.original.id)).text, "portable").belt.items
+      .length,
+    3,
+  );
+});
+
+test("missing metadata after refresh is explained without saving", async () => {
+  const f = fixture();
+  let prompts = 0;
+  const dialog = dialogFor(f, async () => {
+    prompts++;
+    f.session = { ...f.session, candidates: [] };
+    return promptChoice("update");
+  });
+  const result = await dialog.present();
+  assert.equal(result.status, "missing-metadata");
+  assert.match(renderPage(result.view), /metadata/i);
+  assert.equal(prompts, 1);
+  assert.equal(f.writes, 0);
+  assert.equal(f.replaceCalls, 0);
+});
+
+test("cancellation and not-now never write; unchanged update uses conditional replacement", async () => {
+  const cancelled = fixture();
+  const cancelResult = await dialogFor(cancelled, async () => null).present();
+  assert.equal(cancelResult.status, "cancelled");
+  assert.equal(cancelled.writes, 0);
+  assert.equal(cancelled.replaceCalls, 0);
+
+  const dismissed = fixture();
+  const dismissResult = await dialogFor(dismissed, async () =>
+    promptChoice("not-now"),
+  ).present();
+  assert.equal(dismissResult.status, "not-saved");
+  assert.equal(dismissed.writes, 0);
+  assert.equal(dismissed.replaceCalls, 0);
+
+  const unchanged = fixture();
+  const updateResult = await dialogFor(unchanged, async () =>
+    promptChoice("update"),
+  ).present();
+  assert.equal(updateResult.status, "updated");
+  assert.equal(unchanged.replaceCalls, 1);
+  assert.equal(unchanged.writes, 0);
+
+  const saveNew = fixture();
+  const savedResult = await dialogFor(saveNew, async () =>
+    promptChoice("save-as-new", "sample-copy"),
+  ).present();
+  assert.equal(savedResult.status, "saved");
+  assert.equal(saveNew.writes, 1);
+  assert.equal(saveNew.replaceCalls, 0);
+  assert.equal(
+    (await saveNew.library.get(saveNew.original.id)).text,
+    saveNew.original.text,
+  );
+});
+
+test("changed name with same ref and item name is detected by identity and origin", async () => {
+  const f = fixture();
+  let prompts = 0;
+  const dialog = dialogFor(f, async () => {
+    prompts++;
+    if (prompts === 1) {
+      f.session = {
+        ...f.session,
+        candidates: [
+          {
+            ref: f.a,
+            item: skill(
+              "added",
+              "skills/added",
+              "a".repeat(40),
+              "github.com/elsewhere/skills",
+            ),
+          },
+        ],
+      };
+    } else return null;
+    return promptChoice("update");
+  });
+  const result = await dialog.present();
+  assert.equal(result.status, "cancelled");
+  assert.equal(prompts, 2);
+  assert.equal(f.replaceCalls, 0);
+});
+
+test("tool server origin changes even with the same server and tool names", async () => {
+  const f = fixture();
+  const toolRef = ref("tool-origin", "tool");
+  f.session = {
+    events: [itemEvent("load", toolRef)],
+    beltItems: [],
+    candidates: [
+      { ref: toolRef, item: tool("run", "a", "npm:@example/tools@1.0.0") },
+    ],
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, async () => {
+    prompts++;
+    if (prompts === 1) {
+      f.session = {
+        ...f.session,
+        candidates: [
+          { ref: toolRef, item: tool("run", "a", "npm:@example/tools@2.0.0") },
+        ],
+      };
+      return promptChoice("update");
+    }
+    return null;
+  }).present();
+  assert.equal(result.status, "cancelled");
+  assert.equal(prompts, 2);
+  assert.equal(f.replaceCalls, 0);
+});
