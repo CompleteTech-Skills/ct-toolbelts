@@ -96,6 +96,9 @@ export function buildLoadedSnapshot(
   const score = calculateLoadScore(scoreInput);
   const warning = describeScore(score, {
     estimate: report.estimate,
+    usageBasis: report.usageBasis,
+    contextBasis: report.contextBasis,
+    contextEstimate: report.contextEstimate,
     personPresent: options.personPresent ?? true,
   });
 
