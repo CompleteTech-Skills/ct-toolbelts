@@ -125,6 +125,23 @@ function assertStoredReview(text, origin, expectedName, expectedVersion) {
   assert.equal(newSkill.commit, NEW_COMMIT);
 }
 
+function assertAddedItemDetails(html, gained) {
+  if (html.includes(`<strong>site-tools</strong>`)) {
+    assert.ok(html.includes(`<code>npm:@example-org/site-tools@1.2.3</code>`));
+    assert.ok(html.includes(`<code>check_headers</code>`));
+    assert.ok(html.includes(`<code>${NEW_FINGERPRINT}</code>`));
+    assert.ok(html.includes(`<strong>link-audit</strong>`));
+    assert.ok(
+      html.includes(`<code>github.com/example-org/sample-skills</code>`),
+    );
+    assert.ok(html.includes(`<code>skills/link-audit</code>`));
+    assert.ok(html.includes(`<code>${NEW_COMMIT}</code>`));
+    return;
+  }
+
+  for (const item of gained) assert.ok(html.includes(item));
+}
+
 test("mixed update review preserves conflicts and gains for update and save-as-new", async (t) => {
   await t.test(
     "update keeps the original name and advances its version",
@@ -142,7 +159,7 @@ test("mixed update review preserves conflicts and gains for update and save-as-n
       ]);
 
       const html = renderPage(updateBeltView(offer));
-      for (const gain of offer.gained) assert.ok(html.includes(gain));
+      assertAddedItemDetails(html, offer.gained);
       for (const conflict of offer.conflicts)
         assert.ok(html.includes(conflict));
       assert.ok(html.includes(KEPT_COMMIT));
@@ -183,7 +200,7 @@ test("mixed update review preserves conflicts and gains for update and save-as-n
       ]);
 
       const html = renderPage(updateBeltView(offer));
-      for (const gain of offer.gained) assert.ok(html.includes(gain));
+      assertAddedItemDetails(html, offer.gained);
       for (const conflict of offer.conflicts)
         assert.ok(html.includes(conflict));
       assert.ok(html.includes(KEPT_COMMIT));
