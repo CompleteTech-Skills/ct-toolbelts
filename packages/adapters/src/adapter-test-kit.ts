@@ -8,8 +8,12 @@ import type {
 
 type CheckOptions = {
   endRound?: () => void;
-  // Read the isolated synthetic server used by the adapter under test.
+  // Both hooks must observe the same isolated environment used by the adapter.
+  // The append-only log records every write, including removed or overwritten files.
   inspectServerPins?: () => Promise<readonly Pin[]>;
+  inspectPinWrites?: () => Promise<
+    readonly ({ by: "server" } | { by: "folder"; folder: string })[]
+  >;
 };
 
 const parts = [
@@ -155,15 +159,19 @@ export async function checkAdapter(
       typeof methods.deliver !== "function"
     ) {
       problems.push("pinning is missing or malformed");
-    } else if (!options.inspectServerPins) {
+    } else if (!options.inspectServerPins || !options.inspectPinWrites) {
       problems.push(
-        "pinning needs an isolated server inspection hook to be checked",
+        "pinning needs isolated server and write inspection hooks to be checked",
       );
     } else {
+      const inspectPinWrites = options.inspectPinWrites;
       try {
         const before = await options.inspectServerPins();
         if (before.length !== 0) {
           problems.push("pinning test server is not empty");
+        }
+        if ((await inspectPinWrites()).length !== 0) {
+          problems.push("pinning test write log is not empty");
         }
         let selected: unknown;
         let delivered = 0;
@@ -180,7 +188,13 @@ export async function checkAdapter(
                 ) {
                   problems.push("pinning selection received an invalid pin");
                 }
-                selected = await methods.select(received);
+                try {
+                  selected = await methods.select(received);
+                } finally {
+                  if ((await inspectPinWrites()).length !== 0) {
+                    problems.push("pinning selection wrote to the environment");
+                  }
+                }
                 if (
                   received.belt !== expected.belt ||
                   received.agent !== expected.agent ||
@@ -205,7 +219,21 @@ export async function checkAdapter(
             },
           },
         };
-        const result = await pinBelt(checkedAdapter, pin);
+        let result: Awaited<ReturnType<typeof pinBelt>>;
+        try {
+          result = await pinBelt(checkedAdapter, pin);
+        } finally {
+          const writes = await inspectPinWrites();
+          if (writes.some((write) => write.by !== "server")) {
+            problems.push("pinning wrote to an unintended folder");
+          }
+          if (
+            delivered === 1 &&
+            writes.filter((write) => write.by === "server").length !== 1
+          ) {
+            problems.push("pinning did not record exactly one server write");
+          }
+        }
         if (result.by === "server") {
           const stored = await options.inspectServerPins();
           if (

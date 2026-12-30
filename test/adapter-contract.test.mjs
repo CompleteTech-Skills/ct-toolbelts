@@ -12,6 +12,7 @@ const unsupported = { supported: false, reason: "not available in this agent" };
 function makeAdapter(overrides = {}) {
   const roundListeners = new Set();
   const serverPins = [];
+  const writes = [];
   const adapter = {
     agent: "claude-code",
     openPicker: { supported: true, use: async () => "opened" },
@@ -32,6 +33,7 @@ function makeAdapter(overrides = {}) {
         select: async () => ({ by: "server" }),
         deliver: async (pin) => {
           serverPins.push({ ...pin });
+          writes.push({ by: "server" });
         },
       },
     },
@@ -39,14 +41,21 @@ function makeAdapter(overrides = {}) {
     presence: { supported: true, use: async () => "present" },
     ...overrides,
   };
-  return { adapter, roundListeners, inspectServerPins: async () => serverPins };
+  return {
+    adapter,
+    roundListeners,
+    inspectServerPins: async () => serverPins,
+    inspectPinWrites: async () => writes,
+  };
 }
 
 test("full adapter passes the shared contract checks", async () => {
-  const { adapter, roundListeners, inspectServerPins } = makeAdapter();
+  const { adapter, roundListeners, inspectServerPins, inspectPinWrites } =
+    makeAdapter();
   assert.deepEqual(
     await checkAdapter(adapter, {
       inspectServerPins,
+      inspectPinWrites,
       endRound() {
         for (const listener of roundListeners) {
           listener({ sessionId: "fake-session" });
@@ -213,22 +222,24 @@ test("unverified folders never reach delivery", async () => {
 
 test("kit rejects a shared destination without delivering", async () => {
   let deliveries = 0;
-  const { adapter, roundListeners, inspectServerPins } = makeAdapter({
-    pinning: {
-      supported: true,
-      use: {
-        select: async () => ({
-          by: "agent-folder",
-          folder: "/work/.agents/skills",
-        }),
-        deliver: async () => {
-          deliveries++;
+  const { adapter, roundListeners, inspectServerPins, inspectPinWrites } =
+    makeAdapter({
+      pinning: {
+        supported: true,
+        use: {
+          select: async () => ({
+            by: "agent-folder",
+            folder: "/work/.agents/skills",
+          }),
+          deliver: async () => {
+            deliveries++;
+          },
         },
       },
-    },
-  });
+    });
   const problems = await checkAdapter(adapter, {
     inspectServerPins,
+    inspectPinWrites,
     endRound() {
       for (const listener of roundListeners) listener({ sessionId: "session" });
     },
@@ -260,7 +271,7 @@ test("kit rejects invalid round events and actual listener leaks", async () => {
 test("kit accepts one-shot unsubscribe", async () => {
   let listener;
   let calls = 0;
-  const { adapter, inspectServerPins } = makeAdapter({
+  const { adapter, inspectServerPins, inspectPinWrites } = makeAdapter({
     rounds: {
       supported: true,
       use: (fn) => {
@@ -274,6 +285,7 @@ test("kit accepts one-shot unsubscribe", async () => {
   });
   const problems = await checkAdapter(adapter, {
     inspectServerPins,
+    inspectPinWrites,
     endRound() {
       listener?.({ sessionId: "session" });
     },
@@ -290,14 +302,17 @@ test("kit detects no-op and misdirected pin delivery", async () => {
       wrongServer.push(pin);
     },
   ]) {
-    const { adapter, inspectServerPins } = makeAdapter({
+    const { adapter, inspectServerPins, inspectPinWrites } = makeAdapter({
       rounds: unsupported,
       pinning: {
         supported: true,
         use: { select: async () => ({ by: "server" }), deliver },
       },
     });
-    const problems = await checkAdapter(adapter, { inspectServerPins });
+    const problems = await checkAdapter(adapter, {
+      inspectServerPins,
+      inspectPinWrites,
+    });
     assert.ok(
       problems.includes(
         "pinning did not store the synthetic pin on the server",
@@ -333,9 +348,10 @@ test("context accepts extra metadata", async () => {
   });
   assert.deepEqual(await readContext(adapter), report);
   assert.deepEqual(
-    await checkAdapter(adapter, { inspectServerPins: async () => [] }).then(
-      (problems) => problems.filter((p) => p.includes("context")),
-    ),
+    await checkAdapter(adapter, {
+      inspectServerPins: async () => [],
+      inspectPinWrites: async () => [],
+    }).then((problems) => problems.filter((p) => p.includes("context"))),
     [],
   );
 });
@@ -411,11 +427,80 @@ test("caller changes while selecting cannot change the delivered snapshot", asyn
 });
 
 test("kit catches a selector that changes the synthetic pin", async () => {
-  const { adapter, inspectServerPins } = makeAdapter({ rounds: unsupported });
+  const { adapter, inspectServerPins, inspectPinWrites } = makeAdapter({
+    rounds: unsupported,
+  });
   adapter.pinning.use.select = async (pin) => {
     pin.agent = "codex";
     return { by: "server" };
   };
-  const problems = await checkAdapter(adapter, { inspectServerPins });
+  const problems = await checkAdapter(adapter, {
+    inspectServerPins,
+    inspectPinWrites,
+  });
   assert.ok(problems.some((p) => p.includes("pinning")));
+});
+
+test("kit detects writes during selection and unintended folder delivery", async () => {
+  for (const phase of ["selection", "delivery"]) {
+    const writes = [];
+    const serverPins = [];
+    const { adapter } = makeAdapter({
+      rounds: unsupported,
+      pinning: {
+        supported: true,
+        use: {
+          select: async () => {
+            if (phase === "selection")
+              writes.push({ by: "folder", folder: "/work/.agents/skills" });
+            return { by: "server" };
+          },
+          deliver: async (pin) => {
+            serverPins.push({ ...pin });
+            writes.push({ by: "server" });
+            if (phase === "delivery")
+              writes.push({ by: "folder", folder: "/work/other" });
+          },
+        },
+      },
+    });
+    const problems = await checkAdapter(adapter, {
+      inspectServerPins: async () => serverPins,
+      inspectPinWrites: async () => writes,
+    });
+    assert.ok(
+      problems.some((p) =>
+        p.includes(phase === "selection" ? "selection wrote" : "unintended"),
+      ),
+      problems.join(", "),
+    );
+  }
+});
+
+test("kit requires write observation even when server inspection is provided", async () => {
+  const { adapter, inspectServerPins } = makeAdapter({ rounds: unsupported });
+  let selected = false;
+  adapter.pinning.use.select = async () => {
+    selected = true;
+    return { by: "server" };
+  };
+  const problems = await checkAdapter(adapter, { inspectServerPins });
+  assert.ok(problems.some((p) => p.includes("inspection hooks")));
+  assert.equal(selected, false);
+});
+
+test("kit detects a server write during selection", async () => {
+  const { adapter, inspectServerPins, inspectPinWrites } = makeAdapter({
+    rounds: unsupported,
+  });
+  const deliver = adapter.pinning.use.deliver;
+  adapter.pinning.use.select = async (pin) => {
+    await deliver(pin);
+    return { by: "server" };
+  };
+  const problems = await checkAdapter(adapter, {
+    inspectServerPins,
+    inspectPinWrites,
+  });
+  assert.ok(problems.some((p) => p.includes("selection wrote")));
 });
