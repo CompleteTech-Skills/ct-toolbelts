@@ -85,6 +85,40 @@ test("saving explicitly selected other agent and reopening shows the saved pin",
   assert.match(saved.main, /Pin saved\./);
 });
 
+test("normalizes the bound project for labels, saves, and removal messages", async () => {
+  const store = memoryStore();
+  const screen = createPinManagementScreen(store, {
+    belt: "review-kit",
+    madeIn: "codex",
+    project: "/workspace/project/",
+  });
+
+  const page = await screen.page();
+  assert.match(page, /This project \(\/workspace\/project\)/);
+  await screen.actions["pin-save"]({ scope: ["project"] });
+  assert.deepEqual(store.pins, [
+    { belt: "review-kit", agent: "codex", project: "/workspace/project" },
+  ]);
+  assert.match(await screen.page(), /review-kit — codex — this project/);
+
+  const removed = await screen.actions["pin-remove"]({
+    pin: [JSON.stringify(["review-kit", "codex", "/workspace/project"])],
+  });
+  assert.match(removed.main, /Unpinned review-kit — codex — this project/);
+});
+
+test("rejects a non-absolute project context", () => {
+  assert.throws(
+    () =>
+      createPinManagementScreen(memoryStore(), {
+        belt: "review-kit",
+        madeIn: "codex",
+        project: "workspace/project",
+      }),
+    TypeError,
+  );
+});
+
 test("removing one scope preserves the identical belt pin in the other scope", async () => {
   const store = memoryStore([
     { belt: "same-belt", agent: "codex", project: "/project/a" },

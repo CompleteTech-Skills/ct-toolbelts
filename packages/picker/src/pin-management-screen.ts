@@ -1,3 +1,4 @@
+import { isAbsolute, resolve } from "node:path";
 import type { PinAgent, PinStore, SavedPin } from "../../core/src/pin-store.ts";
 import {
   actionForm,
@@ -192,14 +193,17 @@ export function createPinManagementScreen(
   if (
     typeof belt !== "string" ||
     !agents.includes(madeIn) ||
-    (project !== null && typeof project !== "string")
+    (project !== null &&
+      (typeof project !== "string" ||
+        project.includes("\0") ||
+        !isAbsolute(project)))
   ) {
     throw new TypeError("Pin management context is invalid");
   }
   const boundContext: Readonly<PinManagementContext> = Object.freeze({
     belt,
     madeIn,
-    project,
+    project: project === null ? null : resolve(project),
   });
 
   async function view(message: string | null = null): Promise<PickerView> {
