@@ -143,6 +143,11 @@ test("does not report skills with missing or non-string identity components as d
     lineOf(text, '"name": "real-b"') - 2,
     JSON.stringify(dupSkills[0]),
   );
+  assert.match(dupSkills[0].fix, /Keep the first entry at items\[6\]/i);
+  assert.match(
+    dupSkills[0].fix,
+    new RegExp(`line ${lineOf(text, '"name": "real-a"') - 2}\\b`),
+  );
 
   for (const field of [
     "items[0].repo",
