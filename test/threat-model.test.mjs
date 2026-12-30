@@ -145,6 +145,10 @@ test("unchanged-definition server behaviour is disclosed, and accepted with a re
     section,
     /With all scanners off, each new version still needs approval/,
   );
+  assert.doesNotMatch(
+    section,
+    /each belt tool is approved by name|a changed definition asks again/,
+  );
 });
 
 test("only the one accepted risk has no owner issue", () => {
