@@ -315,6 +315,38 @@ test("matches Japanese words as substrings and handles NFKC and plural s", () =>
   assert.ok(nfkcAndPlural.hits.some((h) => h.id === "belt:docs/pdf-kit"));
 });
 
+test("preserves Thai combining marks in search and filters", () => {
+  const entries = [
+    makeEntry({
+      id: "thai:matching",
+      name: "ที่",
+      tasks: marked([{ verb: "ที่", object: "ที่" }]),
+      useCases: marked(["ที่"]),
+    }),
+    makeEntry({
+      id: "thai:unrelated",
+      name: "ทดสอบ",
+      tasks: marked([{ verb: "ทดสอบ", object: "ทดสอบ" }]),
+      useCases: marked(["ทดสอบ"]),
+    }),
+  ];
+
+  assert.deepEqual(
+    searchIndex(entries, { text: "ที่" }).hits.map((hit) => hit.id),
+    ["thai:matching"],
+  );
+  assert.deepEqual(
+    searchIndex(entries, { filters: { task: "ที่" } }).hits.map((hit) => hit.id),
+    ["thai:matching"],
+  );
+  assert.deepEqual(
+    searchIndex(entries, { filters: { useCase: "ที่" } }).hits.map(
+      (hit) => hit.id,
+    ),
+    ["thai:matching"],
+  );
+});
+
 test("formats line as a single line of at most 160 characters", () => {
   const entry = makeEntry({
     id: "long:1",

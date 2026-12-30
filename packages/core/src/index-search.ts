@@ -58,7 +58,7 @@ const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 50;
 const MAX_HIDDEN_BEST = 3;
 
-const WORD_RE = /[\p{L}\p{N}]+/gu;
+const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const CJK_OR_THAI_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 const WHITESPACE_RE = /\s+/g;
