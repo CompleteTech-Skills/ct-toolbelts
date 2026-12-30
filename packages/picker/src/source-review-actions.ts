@@ -105,6 +105,7 @@ function renderPendingReviewControl(
   entry: SourceEntry,
   active: SourceEntry | undefined,
   revision: number,
+  optIns: ReadonlySet<string>,
 ): ViewNode {
   const changeKind: SourceReviewChangeKind =
     active === undefined ? "new-source" : "address-changed";
@@ -150,7 +151,7 @@ function renderPendingReviewControl(
     el("dt", {}, "Connector"),
     el("dd", {}, el("code", {}, entry.connector)),
     el("dt", {}, "Status when accepted"),
-    el("dd", {}, enabledLabel(entry)),
+    el("dd", {}, enabledLabel(entry, optIns)),
     el("dt", {}, "Save results"),
     el("dd", {}, entry.saveResults ? "Yes" : "No"),
   );
@@ -186,6 +187,7 @@ function renderPendingReviewControl(
 export function sourceReviewView(input: SourceChangeViewInput): PickerView {
   const baseView = sourceChangeView(input);
   const { state } = input;
+  const optIns = input.optIns ?? new Set<string>();
   if (state.waiting.length === 0) {
     return baseView;
   }
@@ -205,7 +207,12 @@ export function sourceReviewView(input: SourceChangeViewInput): PickerView {
       `Revision ${revision}: choose whether to accept a pending source or leave it pending. Nothing is saved or enabled outside the returned state.`,
     ),
     ...state.waiting.map((entry) =>
-      renderPendingReviewControl(entry, activeById.get(entry.id), revision),
+      renderPendingReviewControl(
+        entry,
+        activeById.get(entry.id),
+        revision,
+        optIns,
+      ),
     ),
     actionForm(
       CANCEL_SOURCE_REVIEW_ACTION,

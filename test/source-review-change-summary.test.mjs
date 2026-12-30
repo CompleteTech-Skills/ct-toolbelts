@@ -267,7 +267,9 @@ test("active opted-in LobeHub state is labeled enabled in change and review summ
   };
   const state = applySourceUpdate(loaded.state, changedList, optIns).state;
 
-  const changeHtml = renderNodes(sourceChangeView({ state, notices: [] }).body);
+  const changeHtml = renderNodes(
+    sourceChangeView({ state, notices: [], optIns }).body,
+  );
   assert.match(
     changeHtml,
     /Current active enabled state<\/dt><dd>Enabled<\/dd>/,
@@ -276,8 +278,17 @@ test("active opted-in LobeHub state is labeled enabled in change and review summ
     changeHtml,
     /Current active enabled state<\/dt><dd>Disabled by default/,
   );
+  assert.match(
+    changeHtml,
+    /Proposed enabled state<\/dt><dd>Enabled while the opt-in remains on<\/dd>/,
+  );
 
-  const summaryView = sourceReviewChangeSummaryView({ state, notices: [] });
+  const summaryView = sourceReviewChangeSummaryView({
+    state,
+    notices: [],
+    optIns,
+  });
+  const reviewHtml = renderNodes(summaryView.body);
   const summaryHtml = renderNodes([
     findSectionByLabel(summaryView.body, "Review summary"),
   ]);
@@ -288,6 +299,29 @@ test("active opted-in LobeHub state is labeled enabled in change and review summ
   assert.doesNotMatch(
     summaryHtml,
     /Settings already applying.*Disabled by default/,
+  );
+  assert.match(
+    reviewHtml,
+    /Status when accepted<\/dt><dd>Enabled while the opt-in remains on<\/dd>/,
+  );
+  const acceptForm = extractForms({
+    tag: "div",
+    attrs: {},
+    children: summaryView.body,
+  }).find(
+    (form) =>
+      form.fields.action?.[0] === ACCEPT_SOURCE_ACTION &&
+      form.fields.sourceId?.[0] === lobe.id,
+  );
+  assert.ok(acceptForm);
+  const accepted = resolveSourceReviewAction(acceptForm.fields, state, {
+    optIns,
+  });
+  assert.equal(accepted.status, "accepted");
+  assert.equal(
+    accepted.nextState.list.sources.find((source) => source.id === lobe.id)
+      ?.enabled,
+    true,
   );
 });
 

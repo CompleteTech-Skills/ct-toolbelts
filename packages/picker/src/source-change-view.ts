@@ -10,6 +10,7 @@ import { activeEnabledLabel, enabledLabel } from "./source-entry-labels.ts";
 export type SourceChangeViewInput = {
   state: SourceState;
   notices: readonly SourceNotice[];
+  optIns?: ReadonlySet<string>;
 };
 
 export type ChangedSourceComparison = {
@@ -54,7 +55,10 @@ function formatDailyLimit(dailyLimit: number | undefined): string {
   return dailyLimit === undefined ? "No limit" : `${dailyLimit} per day`;
 }
 
-function renderNewSource(item: NewSourceItem): ViewNode {
+function renderNewSource(
+  item: NewSourceItem,
+  optIns: ReadonlySet<string>,
+): ViewNode {
   if (item.kind === "notice") {
     return el(
       "li",
@@ -82,7 +86,7 @@ function renderNewSource(item: NewSourceItem): ViewNode {
       el("dt", {}, "Connector"),
       el("dd", {}, el("code", {}, entry.connector)),
       el("dt", {}, "Proposed enabled state"),
-      el("dd", {}, enabledLabel(entry)),
+      el("dd", {}, enabledLabel(entry, optIns)),
       el("dt", {}, "Proposed save results"),
       el("dd", {}, formatSaveResults(entry.saveResults)),
       el("dt", {}, "Proposed daily limit"),
@@ -93,7 +97,10 @@ function renderNewSource(item: NewSourceItem): ViewNode {
   );
 }
 
-function renderChangedSource(item: ChangedSourceItem): ViewNode {
+function renderChangedSource(
+  item: ChangedSourceItem,
+  optIns: ReadonlySet<string>,
+): ViewNode {
   if (item.kind === "notice") {
     return el(
       "li",
@@ -125,7 +132,7 @@ function renderChangedSource(item: ChangedSourceItem): ViewNode {
     el("dt", {}, "Current active enabled state"),
     el("dd", {}, activeEnabledLabel(active)),
     el("dt", {}, "Proposed enabled state"),
-    el("dd", {}, enabledLabel(proposed)),
+    el("dd", {}, enabledLabel(proposed, optIns)),
     el("dt", {}, "Current active save results"),
     el("dd", {}, formatSaveResults(active.saveResults)),
     el("dt", {}, "Proposed save results"),
@@ -163,7 +170,7 @@ function renderRemovedSource(notice: SourceNotice): ViewNode {
 }
 
 export function sourceChangeView(input: SourceChangeViewInput): PickerView {
-  const { state, notices } = input;
+  const { state, notices, optIns = new Set<string>() } = input;
   const activeById = new Map<string, SourceEntry>(
     state.list.sources.map((source) => [source.id, source]),
   );
@@ -274,7 +281,7 @@ export function sourceChangeView(input: SourceChangeViewInput): PickerView {
         "section",
         {},
         el("h2", {}, "New sources waiting for approval"),
-        el("ul", {}, ...newItems.map(renderNewSource)),
+        el("ul", {}, ...newItems.map((item) => renderNewSource(item, optIns))),
       ),
     );
   }
@@ -285,7 +292,11 @@ export function sourceChangeView(input: SourceChangeViewInput): PickerView {
         "section",
         {},
         el("h2", {}, "Address or connector changes waiting for approval"),
-        el("ul", {}, ...changedItems.map(renderChangedSource)),
+        el(
+          "ul",
+          {},
+          ...changedItems.map((item) => renderChangedSource(item, optIns)),
+        ),
       ),
     );
   }
@@ -389,7 +400,10 @@ function changedWhatLabel(comparison: ChangedSourceComparison): string {
   return "Source update pending";
 }
 
-function renderReviewSummarySection(summary: SourceChangeSummary): ViewNode {
+function renderReviewSummarySection(
+  summary: SourceChangeSummary,
+  optIns: ReadonlySet<string>,
+): ViewNode {
   const children: ViewNode[] = [
     el("h2", {}, "Review summary"),
     el(
@@ -413,7 +427,7 @@ function renderReviewSummarySection(summary: SourceChangeSummary): ViewNode {
           " (",
           el("code", {}, entry.id),
           "). Not active yet. Proposed settings: ",
-          enabledLabel(entry),
+          enabledLabel(entry, optIns),
           ", save results: ",
           formatSaveResults(entry.saveResults),
           ", daily limit: ",
@@ -476,6 +490,7 @@ export function sourceReviewChangeSummaryView(
   const reviewView = sourceReviewView(input);
   const summarySection = renderReviewSummarySection(
     summarizeSourceChanges(input.state),
+    input.optIns ?? new Set<string>(),
   );
 
   if (input.state.waiting.length === 0) {
