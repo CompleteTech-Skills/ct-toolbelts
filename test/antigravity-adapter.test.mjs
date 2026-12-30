@@ -108,15 +108,6 @@ test("size zero means unknown", async () => {
     freeSpace: null,
   });
 
-  receiveStatusLine(
-    { context_window: { context_window_size: 0 } },
-    "conv-main",
-  );
-  assert.deepEqual(await readContext(adapter), {
-    totalWindow: null,
-    freeSpace: null,
-  });
-
   for (const bad of [
     null,
     undefined,
@@ -131,12 +122,20 @@ test("size zero means unknown", async () => {
     { context_window: { context_window_size: Number.POSITIVE_INFINITY } },
     { context_window: { context_window_size: "200000" } },
   ]) {
+    receiveStatusLine(
+      { context_window: { context_window_size: 200_000 } },
+      "conv-main",
+    );
+    assert.deepEqual(await readContext(adapter), {
+      totalWindow: 200_000,
+      freeSpace: null,
+    });
     assert.doesNotThrow(() => receiveStatusLine(bad, "conv-main"));
+    assert.deepEqual(await readContext(adapter), {
+      totalWindow: null,
+      freeSpace: null,
+    });
   }
-  assert.deepEqual(await readContext(adapter), {
-    totalWindow: null,
-    freeSpace: null,
-  });
 });
 
 test("free space is not guessed", async () => {
@@ -217,6 +216,10 @@ test("account data is never kept or shown", async () => {
       },
     });
     assert.doesNotThrow(() => receiveStatusLine(throwingPayload, "conv-main"));
+    assert.deepEqual(await readContext(adapter), {
+      totalWindow: null,
+      freeSpace: null,
+    });
     assert.equal(logs.length, 0);
   } finally {
     console.log = origLog;

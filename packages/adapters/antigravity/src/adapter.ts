@@ -96,21 +96,26 @@ export function createAntigravityAdapter(deps: AntigravityDeps): {
   function receiveStatusLine(raw: unknown, conversationId: string): void {
     if (conversationId !== deps.conversationId) return;
     try {
-      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return;
-      const cw = (raw as { context_window?: unknown }).context_window;
-      if (typeof cw !== "object" || cw === null || Array.isArray(cw)) return;
-      const size = (cw as { context_window_size?: unknown })
-        .context_window_size;
-      if (size === 0) {
+      if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
         totalWindow = null;
         return;
       }
+      const cw = (raw as { context_window?: unknown }).context_window;
+      if (typeof cw !== "object" || cw === null || Array.isArray(cw)) {
+        totalWindow = null;
+        return;
+      }
+      const size = (cw as { context_window_size?: unknown })
+        .context_window_size;
       if (typeof size === "number" && Number.isFinite(size) && size > 0) {
         totalWindow = size;
+      } else {
+        totalWindow = null;
       }
     } catch {
-      // Malformed status line input changes nothing and never throws or
-      // exposes account data.
+      // Malformed status line input clears the cached size and never throws
+      // or exposes account data.
+      totalWindow = null;
     }
   }
 
