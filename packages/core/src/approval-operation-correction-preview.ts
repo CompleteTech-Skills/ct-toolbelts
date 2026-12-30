@@ -99,7 +99,7 @@ export function previewApprovalOperationCorrection(
     const matches =
       facts.scope === input.scope &&
       facts.scopeId === input.scopeId &&
-      facts.itemId === input.identity;
+      (replacement.setting === "never-ask" || facts.itemId === input.identity);
     if (matches && facts.setting !== replacement.setting) {
       throw new TypeError(
         "Replacement evidence setting conflicts with matching facts.",

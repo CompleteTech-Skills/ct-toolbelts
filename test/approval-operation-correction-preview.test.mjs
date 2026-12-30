@@ -89,6 +89,55 @@ test("updated versions and same-label items from another provider remain distinc
   assert.equal(result[0].proposedOutcome, "allowed");
 });
 
+test("never-ask correction previews every item in the matching scope", () => {
+  const otherItemId = "github.com/example/skills/beta";
+  const neverAskRow = (itemId) => ({
+    ...row("load", itemId, {
+      setting: "never-ask",
+      evidence: undefined,
+    }),
+  });
+  const replacement = {
+    valid: true,
+    scope,
+    scopeId,
+    setting: "never-ask",
+    operations: ["load"],
+    observedVersions: [
+      { itemId: skillId, version: "v1" },
+      { itemId: otherItemId, version: "v1" },
+    ],
+  };
+
+  const result = previewApprovalOperationCorrection({
+    facts: [neverAskRow(skillId), neverAskRow(otherItemId)],
+    scope,
+    scopeId,
+    identity: skillId,
+    evidence: replacement,
+  });
+
+  assert.deepEqual(
+    result.map(({ itemId, previousOutcome, proposedOutcome }) => ({
+      itemId,
+      previousOutcome,
+      proposedOutcome,
+    })),
+    [
+      {
+        itemId: skillId,
+        previousOutcome: "approval-required",
+        proposedOutcome: "allowed",
+      },
+      {
+        itemId: otherItemId,
+        previousOutcome: "approval-required",
+        proposedOutcome: "allowed",
+      },
+    ],
+  );
+});
+
 test("search, download, load, and unload are compared separately in input order", () => {
   const facts = [
     {
