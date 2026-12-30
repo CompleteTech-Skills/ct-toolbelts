@@ -1,0 +1,146 @@
+[
+  {
+    "id": "none-01",
+    "request": "Explain the difference between a left join and an inner join.",
+    "needs": "none",
+    "why": "General SQL knowledge that needs no extra tool or team rules."
+  },
+  {
+    "id": "none-02",
+    "request": "Fix the off-by-one bug in this loop function.",
+    "needs": "none",
+    "why": "Everyday debugging task using only the code already shown."
+  },
+  {
+    "id": "none-03",
+    "request": "Rename this variable from tmp to totalCount across the file.",
+    "needs": "none",
+    "why": "Simple local edit that needs no outside tool or guide."
+  },
+  {
+    "id": "none-04",
+    "request": "Summarize these three paragraphs into two short sentences.",
+    "needs": "none",
+    "why": "Plain text summary with everything needed in the message."
+  },
+  {
+    "id": "none-05",
+    "request": "Convert this list of dates from DD/MM/YYYY to YYYY-MM-DD.",
+    "needs": "none",
+    "why": "Self-contained formatting request that needs nothing loaded."
+  },
+  {
+    "id": "none-06",
+    "request": "What does HTTP status code 429 mean?",
+    "needs": "none",
+    "why": "Standard reference question that needs no tool or local convention."
+  },
+  {
+    "id": "none-07",
+    "request": "Write a regular expression that matches a five-digit postal code.",
+    "needs": "none",
+    "why": "Everyday coding question with no missing tool or team policy."
+  },
+  {
+    "id": "none-08",
+    "request": "Sort these JSON keys alphabetically and remove duplicate entries.",
+    "needs": "none",
+    "why": "Direct transformation of data already provided in the prompt."
+  },
+  {
+    "id": "one-01",
+    "request": "Format this draft article according to our team house style.",
+    "needs": "one",
+    "why": "Needs a single local house style skill that defines team writing rules."
+  },
+  {
+    "id": "one-02",
+    "request": "Draft release notes for version 2.4 following our changelog convention.",
+    "needs": "one",
+    "why": "Needs a single skill describing how the team writes release notes."
+  },
+  {
+    "id": "one-03",
+    "request": "Take a full-page screenshot of this local web page and save it as a PNG.",
+    "needs": "one",
+    "why": "Needs a browser or screenshot tool that is not built in."
+  },
+  {
+    "id": "one-04",
+    "request": "Extract all tables from this PDF invoice into CSV rows.",
+    "needs": "one",
+    "why": "Needs a single PDF extraction tool."
+  },
+  {
+    "id": "one-05",
+    "request": "Check whether this API design matches our internal naming rules.",
+    "needs": "one",
+    "why": "Needs the team naming rules skill to check against local conventions."
+  },
+  {
+    "id": "one-06",
+    "request": "Run an accessibility contrast check on the colors in this stylesheet.",
+    "needs": "one",
+    "why": "Needs a single color contrast checking tool or skill."
+  },
+  {
+    "id": "one-07",
+    "request": "Look up the current open bug count in our issue tracker.",
+    "needs": "one",
+    "why": "Needs a single issue tracker query tool."
+  },
+  {
+    "id": "one-08",
+    "request": "Write a post-incident summary using our team template and tone.",
+    "needs": "one",
+    "why": "Needs a single skill containing the team incident report template."
+  },
+  {
+    "id": "several-01",
+    "request": "Prepare a release: run tests, check the changelog style, tag the version, and draft release notes.",
+    "needs": "several",
+    "why": "Combines test and tagging tools with release note writing guidance."
+  },
+  {
+    "id": "several-02",
+    "request": "Audit this web app: capture screenshots, inspect accessibility issues, and write a prioritized report in our format.",
+    "needs": "several",
+    "why": "Needs browser capture, accessibility checks, and a report-writing skill."
+  },
+  {
+    "id": "several-03",
+    "request": "Migrate this database schema: inspect live tables, validate migration SQL against team rules, and prepare rollback steps.",
+    "needs": "several",
+    "why": "Needs database inspection tools plus team migration and rollback skills."
+  },
+  {
+    "id": "several-04",
+    "request": "Review this pull request: check security findings, verify test coverage, and post comments using our review checklist.",
+    "needs": "several",
+    "why": "Combines security and coverage tools with a review checklist skill."
+  },
+  {
+    "id": "several-05",
+    "request": "Publish updated docs: extract API definitions, check house style, rebuild the site, and verify broken links.",
+    "needs": "several",
+    "why": "Needs extraction, build, and link-check tools alongside house style rules."
+  },
+  {
+    "id": "several-06",
+    "request": "Investigate slow checkout requests: pull traces, inspect query plans, and write a tuning brief for the team.",
+    "needs": "several",
+    "why": "Needs tracing and database tools together with reporting guidance."
+  },
+  {
+    "id": "several-07",
+    "request": "Onboard a new service: scaffold configs, wire up log formatting rules, scan dependencies, and check deployment readiness.",
+    "needs": "several",
+    "why": "Needs scaffolding, scanning, and checklist skills as a coordinated set."
+  },
+  {
+    "id": "several-08",
+    "request": "Import vendor CSV exports: validate columns, deduplicate records, load into the staging database, and summarize errors.",
+    "needs": "several",
+    "why": "Combines data validation, database loading, and summary reporting items."
+  }
+]
