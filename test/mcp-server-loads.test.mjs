@@ -251,6 +251,32 @@ test("pinned belt is ready before the first request and uses automatic cause", a
   assert.ok(state.inContext["skill:plain-style"]);
 });
 
+test("normal mode exposes definitions for pinned tools", async (t) => {
+  const definition = {
+    name: "format_doc",
+    description: "Formats a document",
+    inputSchema: { type: "object", properties: { text: { type: "string" } } },
+  };
+  const { handle, callJson } = await setup(t, "pinned-definitions", {
+    pinned: { belts: ["pack"] },
+    backend: {
+      async lookUpTool() {
+        return definition;
+      },
+    },
+  });
+
+  const listed = await handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/list",
+  });
+  assert.ok(listed.result.tools.some((tool) => tool.name === "look_up_tool"));
+
+  const found = await callJson("look_up_tool", { name: "alpha/format_doc" });
+  assert.deepEqual(found, definition);
+});
+
 test("failed pin never breaks createServer and is named in instructions", async (t) => {
   const { handle } = await setup(t, "pinned-fail", {
     pinned: { belts: ["broken", "single"] },

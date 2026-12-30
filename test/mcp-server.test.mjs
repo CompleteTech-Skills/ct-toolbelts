@@ -107,7 +107,15 @@ test("tool list stays fixed, code mode adds only its two tools, and instructions
   assert.deepEqual(after, before);
   assert.deepEqual(
     before.map((tool) => tool.name),
-    ["search", "load", "unload", "run_tool", "read_skill", "status"],
+    [
+      "search",
+      "load",
+      "unload",
+      "run_tool",
+      "read_skill",
+      "status",
+      "look_up_tool",
+    ],
   );
   assert.deepEqual(
     fixedTools(true)
@@ -230,7 +238,7 @@ test("only loaded results update session state; shared items remain loaded", asy
         params: { name: "status", arguments: {} },
       })
     ).result.content[0].text,
-    new RegExp(`Own tools: ${ownToolTokens(false)} tokens`),
+    new RegExp(`Own tools: ${ownToolTokens(false, true)} tokens`),
   );
   const isolated = await createServer({
     backend: b.value,
@@ -250,17 +258,17 @@ test("only loaded results update session state; shared items remain loaded", asy
   );
 });
 
-test("unloading an item inside a belt reports the containing load", async (t) => {
+test("unloading an item inside a belt keeps the other items loaded", async (t) => {
   const { text, result } = await setup(t);
   await text("load", { name: "pack" });
-  assert.match(
-    await text("unload", { name: "plain-style" }),
-    /inside load pack/,
+  const unloaded = JSON.parse(await text("unload", { name: "plain-style" }));
+  assert.deepEqual(unloaded.stillLoaded, ["alpha/format_doc"]);
+  assert.deepEqual(
+    unloaded.staysInContext.map((item) => item.name),
+    ["plain-style"],
   );
-  assert.match(
-    await text("read_skill", { name: "plain-style" }),
-    /Full skill instructions/,
-  );
+  assert.deepEqual(unloaded.loads, { pack: [itemTool] });
+  assert.match(await text("read_skill", { name: "plain-style" }), /not loaded/);
   assert.match((await result("status")).content[0].text, /Loaded: pack/);
 });
 
@@ -390,7 +398,7 @@ test("code mode validates, authorizes, and counts only returned definitions", as
     id: 1,
     method: "tools/list",
   });
-  assert.equal(list.result.tools.length, 6);
+  assert.equal(list.result.tools.length, 7);
 });
 
 test("scripts use the checked session tool callback", async (t) => {
