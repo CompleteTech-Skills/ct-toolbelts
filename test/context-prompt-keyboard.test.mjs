@@ -21,6 +21,26 @@ function memoryFile() {
   };
 }
 
+function delayedMemoryFile() {
+  const file = memoryFile();
+  let markReplaceStarted;
+  const replaceStarted = new Promise((resolve) => {
+    markReplaceStarted = resolve;
+  });
+  return {
+    get writes() {
+      return file.writes;
+    },
+    read: () => file.read(),
+    replaceStarted,
+    async replace(value) {
+      markReplaceStarted();
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      return file.replace(value);
+    },
+  };
+}
+
 const unreported = { totalWindow: null, freeSpace: null };
 const keyA = { agent: "pi", model: "model-a" };
 const keyB = { agent: "pi", model: "model-b" };
@@ -161,4 +181,57 @@ test("a measured window closes the keyboard and supplies an exact estimate label
     estimate: false,
   });
   assert.equal(file.writes, 0);
+});
+
+test("close stays effective when a save is pending", async () => {
+  const file = delayedMemoryFile();
+  const keyboard = createPiContextPromptKeyboard(
+    createContextPromptFlow(openContextSizes(file)),
+  );
+  await keyboard.open({ key: keyA, report: unreported, personPresent: true });
+
+  const pendingSave = keyboard.save("32000");
+  await file.replaceStarted;
+  const closed = keyboard.close();
+  assert.equal(closed.visible, false);
+  const saved = await pendingSave;
+
+  assert.equal(saved.visible, false);
+  assert.equal(saved.view, null);
+  assert.equal(file.writes, 1);
+  assert.deepEqual(await openContextSizes(file).get(keyA), {
+    state: "set",
+    tokens: 32_000,
+  });
+});
+
+test("opening another model during a pending save preserves its keyboard", async () => {
+  const file = delayedMemoryFile();
+  const keyboard = createPiContextPromptKeyboard(
+    createContextPromptFlow(openContextSizes(file)),
+  );
+  await keyboard.open({ key: keyA, report: unreported, personPresent: true });
+
+  const pendingSave = keyboard.save("32000");
+  const openingModelB = keyboard.open({
+    key: keyB,
+    report: unreported,
+    personPresent: true,
+  });
+  await pendingSave;
+  const modelB = await openingModelB;
+  assert.equal(modelB.visible, true);
+  assert.equal(modelB.view.model, "model-b");
+  assert.equal(modelB.view.tokens, "");
+
+  const savedB = await keyboard.save("64000");
+  assert.equal(savedB.visible, false);
+  assert.deepEqual(await openContextSizes(file).get(keyA), {
+    state: "set",
+    tokens: 32_000,
+  });
+  assert.deepEqual(await openContextSizes(file).get(keyB), {
+    state: "set",
+    tokens: 64_000,
+  });
 });

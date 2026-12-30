@@ -2,10 +2,12 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Pending save and skip results could overwrite a close or a newer keyboard opened for another model.",
+      "done": "Serialized asynchronous keyboard actions and made close invalidate any in-flight result. The close-during-save and open-model-b-during-save cases pass in test/context-prompt-keyboard.test.mjs."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test test/context-prompt-keyboard.test.mjs (4 passed). Early runs of the new close test failed because close happened before the simulated write began, then because the assertion expected the stale keyboard snapshot to include the completed save; the test now waits for the write and verifies persisted data separately. ./check is the final required gate.",
+  "left": [
+    "The PR brief says dependencies #118 and #98 remain open for their owners."
+  ]
 }
