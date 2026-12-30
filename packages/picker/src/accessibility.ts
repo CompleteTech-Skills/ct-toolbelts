@@ -1,0 +1,276 @@
+import {
+  PICKER_ANNOUNCEMENT_ID,
+  PICKER_MAIN_ID,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
+import type { ScoreWarning } from "./score-warning.ts";
+import { scoreWarningText } from "./score-warning.ts";
+
+export type AccessibilityProblem = {
+  rule:
+    | "name"
+    | "label"
+    | "keyboard"
+    | "heading"
+    | "duplicate-id"
+    | "group"
+    | "reference";
+  message: string;
+};
+
+type ElementNode = Exclude<ViewNode, string>;
+
+function attribute(node: ElementNode, name: string): string | undefined {
+  const entry = Object.entries(node.attrs).find(
+    ([key]) => key.toLowerCase() === name,
+  );
+  return entry && typeof entry[1] === "string" ? entry[1] : undefined;
+}
+
+function textOf(nodes: readonly ViewNode[]): string {
+  return nodes
+    .map((node) => (typeof node === "string" ? node : textOf(node.children)))
+    .join("")
+    .trim();
+}
+
+function collect(
+  nodes: readonly ViewNode[],
+  ancestors: readonly ElementNode[] = [],
+  elements: ElementNode[] = [],
+  paths = new Map<ElementNode, readonly ElementNode[]>(),
+): {
+  elements: ElementNode[];
+  paths: Map<ElementNode, readonly ElementNode[]>;
+} {
+  for (const node of nodes) {
+    if (typeof node === "string") continue;
+    elements.push(node);
+    paths.set(node, ancestors);
+    collect(node.children, [...ancestors, node], elements, paths);
+  }
+  return { elements, paths };
+}
+
+function fieldsetWithLegend(
+  ancestors: readonly ElementNode[],
+): ElementNode | undefined {
+  return ancestors.find(
+    (ancestor) =>
+      ancestor.tag.toLowerCase() === "fieldset" &&
+      ancestor.children.some(
+        (child) =>
+          typeof child !== "string" &&
+          child.tag.toLowerCase() === "legend" &&
+          textOf(child.children) !== "",
+      ),
+  );
+}
+
+export function accessibilityProblems(
+  view: PickerView,
+): AccessibilityProblem[] {
+  const problems: AccessibilityProblem[] = [];
+  const { elements, paths } = collect(view.body);
+  const ids = new Set(
+    elements.flatMap((node) => {
+      const id = attribute(node, "id");
+      return id === undefined ? [] : [id];
+    }),
+  );
+  const seenIds = new Set([PICKER_MAIN_ID, PICKER_ANNOUNCEMENT_ID]);
+  const radios = new Map<ElementNode | undefined, Map<string, ElementNode[]>>();
+  for (const node of elements) {
+    if (
+      node.tag.toLowerCase() === "input" &&
+      (attribute(node, "type") ?? "").toLowerCase() === "radio"
+    ) {
+      const name = attribute(node, "name");
+      if (name !== undefined) {
+        const form = (paths.get(node) ?? []).find(
+          (ancestor) => ancestor.tag.toLowerCase() === "form",
+        );
+        const groups = radios.get(form) ?? new Map<string, ElementNode[]>();
+        groups.set(name, [...(groups.get(name) ?? []), node]);
+        radios.set(form, groups);
+      }
+    }
+  }
+  const checkedRadioGroups = new Map<ElementNode | undefined, Set<string>>();
+  let firstHeadingSeen = false;
+  let previousHeading = 2;
+
+  for (const node of elements) {
+    const tag = node.tag.toLowerCase();
+    const ariaLabel = (attribute(node, "aria-label") ?? "").trim();
+    const text = textOf(node.children);
+    const id = attribute(node, "id");
+    const ancestors = paths.get(node) ?? [];
+
+    if ((tag === "button" || tag === "a") && !text && !ariaLabel) {
+      problems.push({
+        rule: "name",
+        message: `${tag} needs visible text or a non-empty aria-label.`,
+      });
+    }
+
+    if (tag === "input" || tag === "select") {
+      const hidden =
+        tag === "input" &&
+        (attribute(node, "type") ?? "").toLowerCase() === "hidden";
+      const wrappingLabel = ancestors.some((ancestor) => {
+        if (
+          ancestor.tag.toLowerCase() !== "label" ||
+          textOf(ancestor.children) === ""
+        )
+          return false;
+        const target = attribute(ancestor, "for");
+        return target === undefined || (id !== undefined && target === id);
+      });
+      const matchingLabel =
+        id !== undefined &&
+        elements.some(
+          (candidate) =>
+            candidate.tag.toLowerCase() === "label" &&
+            attribute(candidate, "for") === id &&
+            textOf(candidate.children) !== "",
+        );
+      if (!hidden && !wrappingLabel && !matchingLabel && !ariaLabel) {
+        problems.push({
+          rule: "label",
+          message: `${tag} needs a visible label or a non-empty aria-label.`,
+        });
+      }
+    }
+
+    const role = (attribute(node, "role") ?? "").toLowerCase();
+    const tabindex = attribute(node, "tabindex");
+    if (
+      (tabindex !== undefined && Number(tabindex) > 0) ||
+      (role === "button" && tag !== "button") ||
+      (role === "link" &&
+        (tag !== "a" || attribute(node, "href") === undefined))
+    ) {
+      problems.push({
+        rule: "keyboard",
+        message:
+          "Avoid positive tabindex and button or link roles on other elements.",
+      });
+    }
+
+    if (/^h[1-6]$/.test(tag)) {
+      const level = Number(tag[1]);
+      if (
+        level === 1 ||
+        (!firstHeadingSeen && level !== 2) ||
+        (firstHeadingSeen && level > previousHeading + 1)
+      ) {
+        problems.push({
+          rule: "heading",
+          message:
+            "View headings must start at h2, contain no h1, and not skip a level when descending.",
+        });
+      }
+      firstHeadingSeen = true;
+      previousHeading = level;
+    }
+
+    if (id !== undefined) {
+      if (seenIds.has(id)) {
+        problems.push({
+          rule: "duplicate-id",
+          message: `The id "${id}" is used more than once.`,
+        });
+      }
+      seenIds.add(id);
+    }
+
+    for (const referenceName of [
+      "for",
+      "aria-describedby",
+      "aria-labelledby",
+    ]) {
+      const reference = attribute(node, referenceName);
+      if (reference === undefined) continue;
+      const targets =
+        referenceName === "for"
+          ? [reference]
+          : reference.trim().split(/\s+/).filter(Boolean);
+      if (targets.some((target) => !ids.has(target))) {
+        problems.push({
+          rule: "reference",
+          message: `${referenceName} must refer to an id in the view.`,
+        });
+      }
+    }
+
+    if (
+      tag === "input" &&
+      (attribute(node, "type") ?? "").toLowerCase() === "radio"
+    ) {
+      const name = attribute(node, "name");
+      const form = ancestors.find(
+        (ancestor) => ancestor.tag.toLowerCase() === "form",
+      );
+      const checkedNames = checkedRadioGroups.get(form) ?? new Set<string>();
+      if (name !== undefined && !checkedNames.has(name)) {
+        checkedNames.add(name);
+        checkedRadioGroups.set(form, checkedNames);
+        const group = radios.get(form)?.get(name) ?? [];
+        const fieldset = fieldsetWithLegend(ancestors);
+        if (
+          !fieldset ||
+          group.some((radio) => !paths.get(radio)?.includes(fieldset))
+        ) {
+          problems.push({
+            rule: "group",
+            message: `Radio group "${name}" needs a fieldset with a visible legend.`,
+          });
+        }
+      }
+    }
+  }
+
+  return problems;
+}
+
+export function contrastRatio(foreground: string, background: string): number {
+  const luminance = (colour: string): number => {
+    if (!/^#[\da-f]{6}$/i.test(colour)) {
+      throw new TypeError("Colours must use #rrggbb format");
+    }
+    const channels = [1, 3, 5].map(
+      (index) => parseInt(colour.slice(index, index + 2), 16) / 255,
+    );
+    const [red, green, blue] = channels.map((channel) =>
+      channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * red! + 0.7152 * green! + 0.0722 * blue!;
+  };
+  const first = luminance(foreground);
+  const second = luminance(background);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
+export function meetsContrast(
+  foreground: string,
+  background: string,
+  use: "text" | "control",
+): boolean {
+  return contrastRatio(foreground, background) >= (use === "text" ? 4.5 : 3);
+}
+
+export function announceResults(found: number, skipped: number): string {
+  return `${found} ${found === 1 ? "result" : "results"} found; ${skipped} ${skipped === 1 ? "item" : "items"} skipped.`;
+}
+
+export function announceScoreChange(
+  before: ScoreWarning | null,
+  after: ScoreWarning,
+): string | null {
+  if (before !== null && scoreWarningText(before) === scoreWarningText(after)) {
+    return null;
+  }
+  return `Load score ${scoreWarningText(after)}`;
+}
