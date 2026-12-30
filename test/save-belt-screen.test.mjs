@@ -185,6 +185,53 @@ test("validation and name conflicts keep submitted name and selection visible", 
   assert.match(conflictHtml, /already taken/);
 });
 
+test("core belt validation problems show their fix for 51 selected items", async () => {
+  const candidates = Array.from({ length: 51 }, (_, index) => {
+    const id = String(index + 1).padStart(2, "0");
+    return {
+      ref: { kind: "skill", id: `skill:${id}` },
+      item: {
+        ...itemA,
+        name: `skill-${id}`,
+        path: `skills/${id}`,
+        commit: (index + 1).toString(16).padStart(40, "0"),
+      },
+    };
+  });
+  const q = buildSaveQuestion({
+    candidates,
+    events: candidates.map(({ ref }) => ({
+      type: "use",
+      item: ref,
+      time,
+      round: 1,
+    })),
+    job: "large session",
+    takenNames: [],
+  });
+
+  const submitted = await submitSaveQuestion(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["save"],
+      name: ["large-session"],
+      selected: candidates.map((_, index) => String(index)),
+    },
+    async (text) => {
+      const parsed = readBelt(text, "local");
+      assert.equal(parsed.ok, false);
+      return { status: "invalid", problems: parsed.problems };
+    },
+  );
+
+  assert.equal(submitted.result.status, "invalid");
+  const html = renderPage(submitted.view);
+  assert.match(html, /Use between 1 and 50 entries\./);
+  assert.doesNotMatch(html, /\[object Object\]/);
+  assert.equal((html.match(/type="checkbox"[^>]*checked/g) ?? []).length, 51);
+});
+
 test("invalid selections map only displayed candidate indexes", () => {
   const q = question();
   assert.deepEqual(

@@ -71,13 +71,25 @@ function messageFor(result: SaveAnswerResult): string {
   if (result.status === "name-taken") return "That belt name is already taken.";
   if (result.status === "invalid") {
     return (
-      result.problems.map(String).join(" ") || "The belt could not be saved."
+      result.problems.map(problemText).join(" ") ||
+      "The belt could not be saved."
     );
   }
   if (result.status === "saved") return "Belt saved.";
   if (result.status === "opt-out")
     return "I won’t ask to save a belt again in this project.";
   return "Nothing was saved.";
+}
+
+function problemText(problem: unknown): string {
+  if (typeof problem === "string") return problem;
+  if (problem && typeof problem === "object") {
+    const record = problem as Record<string, unknown>;
+    const message = typeof record.message === "string" ? record.message : "";
+    const fix = typeof record.fix === "string" ? record.fix : "";
+    return [message, fix].filter(Boolean).join(" ");
+  }
+  return String(problem);
 }
 
 /** Render the suggested name and each candidate as a separately labelled checkbox. */
