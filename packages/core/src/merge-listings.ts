@@ -227,12 +227,18 @@ export function mergeListings<L extends MergeableListing>(
     // A whole ref can also be a branch name for a root skill. If a
     // non-root suffix matches as well, the branch/path boundary is unknown.
     const rootListings = ref ? byRepoPath.get(key(repo, ".")) : undefined;
-    if (rootListings !== undefined) {
-      for (const candidate of rootListings) candidateRoots.add(find(candidate));
-    }
-    if (candidateRoots.size === 1) {
-      const candidate = candidateRoots.values().next().value as number;
-      for (const index of bucket) join(index, candidate);
+    for (const index of bucket) {
+      const item = listings[index]!;
+      const matchingRoots = rootListings?.filter(
+        (candidate) => listings[candidate]!.name === item.name,
+      );
+      const candidates = new Set(candidateRoots);
+      for (const candidate of matchingRoots ?? [])
+        candidates.add(find(candidate));
+      if (candidates.size === 1) {
+        const candidate = candidates.values().next().value as number;
+        join(index, candidate);
+      }
     }
   }
 

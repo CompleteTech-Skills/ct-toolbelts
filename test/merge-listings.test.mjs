@@ -245,6 +245,25 @@ test("resolves root branch refs only when no non-root path also matches", () => 
   );
 });
 
+test("does not resolve a root branch ref to a differently named skill", () => {
+  const repo = "github.com/a/skills";
+  const input = [
+    listing("root", { repo, path: ".", name: "shared" }),
+    listing("ref", {
+      repo,
+      refAndPath: "release/x",
+      name: "other",
+    }),
+  ];
+  const result = mergeListings(input);
+  assert.equal(result.length, 2);
+  assert.deepEqual(result, mergeListings([...input].reverse()));
+  assert.deepEqual(
+    result.map((group) => group.foundOn),
+    [["ref"], ["root"]],
+  );
+});
+
 test("takes origin paths only from listings identifying the repo", () => {
   for (const knownPath of ["skills/skill", undefined]) {
     const hidden = listing("hidden", {
