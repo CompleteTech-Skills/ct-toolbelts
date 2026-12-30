@@ -93,8 +93,17 @@ test("batch retry preserves successes and binds each selected failure to its ori
   }));
   const calls = [];
   let alphaTwoAvailable = false;
+  let releaseAlpha;
+  const betaRead = new Promise((resolve) => {
+    releaseAlpha = resolve;
+  });
   const readSnapshot = async (identity) => {
+    // Force the selected retry reads to arrive in the opposite order.
+    if (alphaTwoAvailable && identity.commit === snapshots[1].commit)
+      await betaRead;
     calls.push({ ...identity });
+    if (alphaTwoAvailable && identity.commit === snapshots[2].commit)
+      releaseAlpha();
     const item = snapshots.find(
       (candidate) =>
         candidate.folder === identity.folder &&
@@ -127,7 +136,10 @@ test("batch retry preserves successes and binds each selected failure to its ori
     ["cached", "cached", "failed", "cached"],
   );
   assert.deepEqual(
-    calls.slice(4).map(({ folder, commit }) => [folder, commit]),
+    calls
+      .slice(4)
+      .map(({ folder, commit }) => [folder, commit])
+      .sort(([left], [right]) => left.localeCompare(right)),
     [
       ["skills/alpha", snapshots[1].commit],
       ["skills/beta", snapshots[2].commit],
