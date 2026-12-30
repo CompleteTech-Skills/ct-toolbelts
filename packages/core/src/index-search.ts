@@ -62,6 +62,9 @@ const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const CJK_OR_THAI_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 const WHITESPACE_RE = /\s+/g;
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
 
 const STOP_WORDS = new Set([
   "a",
@@ -198,8 +201,15 @@ function cleanOneLine(text: string): string {
 
 function truncateLine(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  if (maxLength <= 1) return text.slice(0, maxLength);
-  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+  if (maxLength <= 1) return "…";
+
+  let prefix = "";
+  const prefixBudget = maxLength - 1;
+  for (const { segment } of GRAPHEME_SEGMENTER.segment(text)) {
+    if (prefix.length + segment.length > prefixBudget) break;
+    prefix += segment;
+  }
+  return `${prefix.trimEnd()}…`;
 }
 
 function formatLine(entry: IndexEntry): string {
