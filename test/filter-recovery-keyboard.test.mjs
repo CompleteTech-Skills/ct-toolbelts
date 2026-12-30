@@ -191,6 +191,28 @@ test("submitted query edits stay in the screen snapshot and applied intent", () 
   ]);
 });
 
+test("embedded terminal escapes use the screen's sanitized query when applying", () => {
+  const snapshot = {
+    query: {
+      text: "scan",
+      filters: { task: "find secrets", category: "security", kind: "tool" },
+    },
+    entries: makeTiedEntries(),
+  };
+  const intents = [];
+  const screen = createFilterRecoveryScreen(snapshot, (intent) =>
+    intents.push(intent),
+  );
+
+  screen.handleInput("a\x1b[B");
+  assert.ok(screen.render(100).some((line) => line.includes("Query: scana ")));
+  screen.handleInput("\t"); // query -> rows
+  screen.handleInput("\t"); // rows -> actions
+  screen.handleInput("\r"); // apply
+
+  assert.equal(intents[0].query.text, "scana ");
+});
+
 test("unsubmitted query edits stay in the screen snapshot and applied intent", () => {
   const snapshot = {
     query: {
@@ -221,7 +243,7 @@ test("unsubmitted query edits stay in the screen snapshot and applied intent", (
   assert.equal(intents[0].query.text, "scan changed");
 });
 
-test("refresh with an unchanged query keeps pending query edits", () => {
+test("refresh with an unchanged host query replaces pending query edits", () => {
   const snapshot = {
     query: {
       text: "scan",
@@ -240,14 +262,12 @@ test("refresh with an unchanged query keeps pending query edits", () => {
 
   screen.handleInput(" changed");
   screen.refresh(snapshot);
-  assert.ok(
-    screen.render(100).some((line) => line.includes("Query: scan changed")),
-  );
+  assert.ok(screen.render(100).some((line) => line.includes("Query: scan")));
   screen.handleInput("\t");
   screen.handleInput("\t");
   screen.handleInput("\r");
 
-  assert.equal(intents[0].query.text, "scan changed");
+  assert.equal(intents[0].query.text, "scan");
 });
 
 test("single remaining choice stays focused across Up/Down and applies cleanly", () => {
@@ -414,6 +434,31 @@ test("refreshed query keeps focus on surviving suggestion and applies refreshed 
       },
     },
   ]);
+});
+
+test("refresh always replaces the displayed and applied query text", () => {
+  const initial = {
+    query: {
+      text: "A",
+      filters: { task: "find secrets", category: "security", kind: "tool" },
+    },
+    entries: makeTiedEntries(),
+  };
+  const intents = [];
+  const screen = createFilterRecoveryScreen(initial, (intent) =>
+    intents.push(intent),
+  );
+
+  screen.handleInput("B");
+  screen.refresh(initial); // same host query must replace the locally typed B
+  screen.handleInput("C");
+  screen.refresh({ ...initial, query: { ...initial.query, text: "AB" } });
+  assert.ok(screen.render(100).some((line) => line.includes("Query: AB")));
+
+  screen.handleInput("\t"); // query -> rows
+  screen.handleInput("\t"); // rows -> actions
+  screen.handleInput("\r"); // apply
+  assert.equal(intents[0].query.text, "AB");
 });
 
 test("refreshed query removing highlighted suggestion clears focus and prevents accidental apply", () => {

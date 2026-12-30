@@ -256,6 +256,8 @@ export function createScreen(
   render(width: number): string[];
   handleInput(data: string): void;
   update(view: ScreenView): void;
+  queryText(): string;
+  setQueryText(text: string): void;
 } {
   let currentView = copyView(view);
   let queryText = currentView.query;
@@ -498,5 +500,15 @@ export function createScreen(
     }
   }
 
-  return { render, handleInput, update };
+  function setQueryText(text: string): void {
+    queryText = text;
+  }
+
+  return {
+    render,
+    handleInput,
+    update,
+    queryText: () => queryText,
+    setQueryText,
+  };
 }
