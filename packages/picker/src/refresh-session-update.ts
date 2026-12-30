@@ -58,8 +58,11 @@ function stable(value: unknown): string {
   return JSON.stringify(value) ?? "undefined";
 }
 
-function additionsSnapshot(session: SessionUpdateSnapshot): string {
-  const refs = addedItems(session.events, session.beltItems);
+function additionsSnapshot(
+  session: SessionUpdateSnapshot,
+  beltItems: readonly ItemRef[],
+): string {
+  const refs = addedItems(session.events, beltItems);
   const candidates = new Map<string, unknown[]>();
   for (const candidate of session.candidates) {
     const key = `${candidate.ref.kind}\0${candidate.ref.id}`;
@@ -110,7 +113,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
       };
       let belt = parseOfferBelt(offer);
       if (!belt) return { status: "missing-belt", view: null };
-      let snapshot = additionsSnapshot(session);
+      let snapshot = additionsSnapshot(session, options.beltItems);
       let view = updateBeltView(offer);
 
       while (true) {
@@ -127,7 +130,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
           events: session.events,
           candidates: session.candidates,
         });
-        const nextSnapshot = additionsSnapshot(session);
+        const nextSnapshot = additionsSnapshot(session, options.beltItems);
 
         if (refreshed.status === "missing-metadata") {
           return {

@@ -111,15 +111,48 @@ function promptChoice(choice, name = "sample-belt-copy") {
   return { action: [UPDATE_BELT_ACTION], choice: [choice], name: [name] };
 }
 
-function dialogFor(f, prompt) {
+function dialogFor(f, prompt, beltItems = []) {
   return createSessionUpdateDialog({
     library: f.library,
     loaded: { id: f.original.id, version: f.original.version },
-    beltItems: [],
+    beltItems,
     getSession: () => f.session,
     prompt,
   });
 }
+
+test("candidate changes are detected when session and offer belt baselines differ", async () => {
+  const f = fixture();
+  f.session = {
+    ...f.session,
+    beltItems: [f.a],
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, async () => {
+    prompts++;
+    if (prompts === 1) {
+      f.session = {
+        ...f.session,
+        candidates: [
+          {
+            ref: f.a,
+            item: skill("added", "skills/added", "b".repeat(40)),
+          },
+        ],
+      };
+    }
+    return promptChoice("update");
+  }).present();
+
+  assert.equal(result.status, "updated");
+  assert.equal(prompts, 2);
+  const stored = readBelt(
+    (await f.library.get(f.original.id)).text,
+    "portable",
+  );
+  assert.equal(stored.ok, true);
+  assert.equal(stored.belt.items[1].commit, "b".repeat(40));
+});
 
 test("removal during review replaces the offer with a no longer available message and saves nothing", async () => {
   const f = fixture();
