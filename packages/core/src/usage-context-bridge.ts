@@ -426,14 +426,24 @@ export function applyUsageContext(
     });
   }
 
-  const residentSnapshot = state.context.measurement
-    ? [
-        ...state.context.measurement.residentItems
-          .filter(({ id }) => !toRemoveIds.includes(id))
-          .map(({ id, kind, tokens }) => ({ id, kind, tokens })),
-        ...residentSeeds,
-      ]
-    : undefined;
+  // A fresh free-space reading already accounts for every item currently in
+  // context, including items loaded since the previous measurement. Preserve
+  // their pre-observation token totals and add newly discovered resident seeds.
+  const previouslyMeasuredTokens = new Map(
+    state.context.measurement?.residentItems.map(({ id, tokens }) => [
+      id,
+      tokens,
+    ]),
+  );
+  const residentSnapshot = [
+    ...state.context.items.map(({ id, kind, tokens, definitionInContext }) => ({
+      id,
+      kind,
+      tokens: previouslyMeasuredTokens.get(id) ?? tokens,
+      ...(definitionInContext === undefined ? {} : { definitionInContext }),
+    })),
+    ...residentSeeds,
+  ];
 
   let nextContext = baseContext;
   if (changes.length > 0) {

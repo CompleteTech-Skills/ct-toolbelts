@@ -339,7 +339,7 @@ test("fresh measurements retain the original resident tokens after expansion", (
   assert.equal(calculateLoadScore(replaced.scoreInput).level, "good");
 });
 
-test("a resident seed after measurement preserves only measured residents", () => {
+test("a resident seed preserves all pre-observation items in the new measurement", () => {
   const start = startUsageContext(totalWindow(1_000));
   const first = applyUsageContext(
     start,
@@ -384,15 +384,70 @@ test("a resident seed after measurement preserves only measured residents", () =
         { kind: "skill", name: "d", tokens: 50, loaded: true, resident: true },
       ],
     },
-    midSession(900, 1_000),
+    midSession(800, 1_000),
   );
 
   assert.equal(third.context.available.tokens, 1_050);
   assert.deepEqual(
     third.context.measurement.residentItems.map(({ tokens }) => tokens),
-    [100, 50],
+    [100, 100, 50],
   );
   assert.equal(calculateLoadScore(third.scoreInput).contextCapacity, 1_050);
+});
+
+test("fresh measurements include items loaded since the prior measurement", () => {
+  const start = startUsageContext(totalWindow(1_000));
+  const a = applyUsageContext(
+    start,
+    {
+      basis: "reported",
+      items: [
+        { kind: "skill", name: "a", tokens: 10, loaded: true, resident: true },
+      ],
+    },
+    midSession(990, 1_000),
+  );
+  const b = applyUsageContext(
+    a,
+    {
+      basis: "reported",
+      items: [
+        { kind: "skill", name: "a", tokens: 10, loaded: true, resident: true },
+        {
+          kind: "skill",
+          name: "b",
+          tokens: 150,
+          loaded: true,
+          resident: false,
+        },
+      ],
+    },
+    midSession(990, 1_000),
+  );
+  const d = applyUsageContext(
+    b,
+    {
+      basis: "reported",
+      items: [
+        { kind: "skill", name: "a", tokens: 10, loaded: true, resident: true },
+        {
+          kind: "skill",
+          name: "b",
+          tokens: 150,
+          loaded: true,
+          resident: false,
+        },
+        { kind: "skill", name: "d", tokens: 10, loaded: true, resident: false },
+      ],
+    },
+    midSession(840, 1_000),
+  );
+
+  const score = calculateLoadScore(d.scoreInput);
+  assert.equal(score.contextCapacity, 1_000);
+  assert.equal(score.tokensUsed, 170);
+  assert.equal(score.display, "44");
+  assert.equal(score.level, "warning");
 });
 
 test("retained estimated items keep the estimate label through reported updates", () => {
