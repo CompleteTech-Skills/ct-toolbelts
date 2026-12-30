@@ -15,6 +15,7 @@ import {
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, join, relative, sep } from "node:path";
+import { pathToFileURL } from "node:url";
 import { cacheSkillFolder } from "../packages/core/src/skill-folder-cache.ts";
 
 const repo = "example-org/skills";
@@ -753,6 +754,87 @@ test("rejects Unicode case-fold collisions in files and parent folders", async (
       `${first} / ${second} parent folders`,
     );
     assert.deepEqual(await readdir(folderRoot), []);
+  }
+});
+
+test("revalidates generations made with the previous portable folding", async (t) => {
+  const root = await sandbox(t);
+  // Model the previous version's folding while retaining the real publication
+  // and Git verification code. The module and cache live in the fixture only.
+  const source = await readFile(
+    new URL("../packages/core/src/skill-folder-cache.ts", import.meta.url),
+    "utf8",
+  );
+  const oldSource = source.replace(
+    /function portablePathKey\(path: string\): string \{[\s\S]*?\n\}/,
+    'function portablePathKey(path: string): string { return path.normalize("NFD").toLowerCase().normalize("NFD"); }',
+  );
+  assert.notEqual(oldSource, source);
+  const oldModule = join(root, "old-cache.ts");
+  await writeFile(oldModule, oldSource);
+  const { cacheSkillFolder: oldCache } = await import(
+    pathToFileURL(oldModule).href
+  );
+  const pair = ["Σ", "ς"];
+  for (const kind of ["files", "directories", "distinct"]) {
+    const names = kind === "distinct" ? ["alpha", "beta"] : pair;
+    const extra =
+      kind === "directories"
+        ? []
+        : names.map((path) => ({
+            path,
+            kind: "file",
+            executable: false,
+            bytes: Buffer.from(path),
+          }));
+    const data = fixture("sha1", kind, {
+      extra,
+      emptyNames: kind === "directories" ? names : [],
+    });
+    const cacheRoot = join(root, kind);
+    const options = {
+      repository: repo,
+      folder,
+      commit: data.commit,
+      cacheRoot,
+      readSnapshot: async () => data,
+    };
+    // A filesystem that folds these names cannot contain an old generation.
+    try {
+      await oldCache(options);
+    } catch (error) {
+      if (kind !== "distinct" && ["EEXIST", "ENOTEMPTY"].includes(error.code)) {
+        t.diagnostic(`Filesystem cannot store the ${kind} collision`);
+        continue;
+      }
+      throw error;
+    }
+    if (kind === "distinct") {
+      assert.deepEqual(
+        (
+          await request(cacheRoot, offline, { commit: data.commit })
+        ).files.sort(),
+        data.entries.map((entry) => entry.path).sort(),
+      );
+    } else {
+      await assert.rejects(
+        request(cacheRoot, offline, { commit: data.commit }),
+        /stored copy is damaged.*duplicate portable snapshot path.*reader unavailable/i,
+      );
+      let reads = 0;
+      await assert.rejects(
+        request(
+          cacheRoot,
+          async () => {
+            reads++;
+            return data;
+          },
+          { commit: data.commit },
+        ),
+        /duplicate portable snapshot path/i,
+      );
+      assert.equal(reads, 1);
+    }
   }
 });
 
