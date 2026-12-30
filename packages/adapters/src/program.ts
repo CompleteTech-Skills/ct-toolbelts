@@ -1,5 +1,13 @@
 import { createHash, randomBytes, randomUUID } from "node:crypto";
-import { mkdir, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import {
+  mkdir,
+  open,
+  readFile,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createAgentskillShConnector } from "../../connectors/src/agentskill-sh.ts";
@@ -9,6 +17,7 @@ import type {
   SourceListing,
 } from "../../connectors/src/connector-contract.ts";
 import { createGitHubSnapshotReader } from "../../connectors/src/github-snapshot.ts";
+import { createHeadReader } from "../../connectors/src/git-protocol.ts";
 import { createSkillsmpConnector } from "../../connectors/src/skillsmp.ts";
 import type { ApprovalEvidence } from "../../core/src/approval-decisions.ts";
 import { libraryRoot } from "../../core/src/belt-library.ts";
@@ -39,6 +48,12 @@ import {
   type GrantStore,
   type OriginStore,
 } from "../../server/src/skill-backend.ts";
+import {
+  createToolBackend,
+  readServers,
+  withTools,
+  type ServerEntry,
+} from "../../server/src/tool-backend.ts";
 import type { AgentId } from "./adapter-contract.ts";
 import { runCommand } from "./command.ts";
 import { createPersonQuestions } from "./person-questions.ts";
@@ -63,6 +78,9 @@ export type ProgramDeps = {
   scanners?: readonly SkillScanner[];
   readSnapshot?: CacheSkillFolderOptions["readSnapshot"];
   answerTimeoutMs?: number;
+  serverTimeoutMs?: number;
+  /** How long the newest commit of a repository is remembered. */
+  keepCommitMs?: number;
 };
 
 const connectedScanners: readonly SkillScanner[] = [
@@ -103,6 +121,7 @@ async function writeJson(path: string, value: unknown): Promise<void> {
 }
 
 /** Approvals live in a file of their own. No tool the agent has can change them. */
+const STALE_LOCK_MS = 10_000;
 const grantWrites = new Map<string, Promise<void>>();
 async function withGrantFileLock<T>(
   path: string,
@@ -118,6 +137,52 @@ async function withGrantFileLock<T>(
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "EEXIST" || attempt >= 500)
         throw error;
+      // A save takes milliseconds. An old lock was left by a program that stopped.
+      const age = await stat(lock).then(
+        ({ mtimeMs }) => Date.now() - mtimeMs,
+        () => 0,
+      );
+      if (age > STALE_LOCK_MS) {
+        // Only one process may remove a stale lock. Without this guard, two
+        // readers can both observe the old mtime and the slower one can remove
+        // the fresh lock created by the faster one.
+        let recovery: Awaited<ReturnType<typeof open>> | undefined;
+        try {
+          recovery = await open(`${lock}.recovery`, "wx", 0o600);
+        } catch (recoveryError) {
+          if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
+            throw recoveryError;
+        }
+        if (recovery) {
+          try {
+            const currentAge = await stat(lock).then(
+              ({ mtimeMs }) => Date.now() - mtimeMs,
+              () => 0,
+            );
+            if (currentAge > STALE_LOCK_MS) await rm(lock, { force: true });
+          } finally {
+            await recovery.close();
+            await rm(`${lock}.recovery`, { force: true });
+          }
+        } else {
+          // A stopped process may have left the recovery claim behind too.
+          // Recheck its age after observing EEXIST so a live claim is not
+          // removed merely because another process previously saw it stale.
+          const recoveryPath = `${lock}.recovery`;
+          const recoveryAge = await stat(recoveryPath).then(
+            ({ mtimeMs }) => Date.now() - mtimeMs,
+            () => 0,
+          );
+          if (recoveryAge > STALE_LOCK_MS) {
+            const currentRecoveryAge = await stat(recoveryPath).then(
+              ({ mtimeMs }) => Date.now() - mtimeMs,
+              () => 0,
+            );
+            if (currentRecoveryAge > STALE_LOCK_MS)
+              await rm(recoveryPath, { force: true });
+          }
+        }
+      }
       await delay(10);
     }
   }
@@ -209,6 +274,29 @@ function openOrigins(path: string): OriginStore {
   };
 }
 
+function openFingerprints(path: string) {
+  const read = async () => {
+    const value = await readJson(path);
+    return isRecord(value) ? value : {};
+  };
+  return {
+    async get(name: string) {
+      const saved = await read();
+      const value = Object.hasOwn(saved, name) ? saved[name] : undefined;
+      return typeof value === "string" ? value : undefined;
+    },
+    async set(name: string, fingerprint: string) {
+      const entries = Object.entries(await read()).filter(
+        ([key]) => key !== name,
+      );
+      await writeJson(
+        path,
+        Object.fromEntries([...entries, [name, fingerprint]]),
+      );
+    },
+  };
+}
+
 async function readScannerChoice(path: string): Promise<ScannerChoice> {
   const value = await readJson(path);
   if (value === undefined) return defaultScannerChoice;
@@ -218,7 +306,9 @@ async function readScannerChoice(path: string): Promise<ScannerChoice> {
     !Array.isArray(value.enabled) ||
     !value.enabled.every((id) => typeof id === "string" && known.has(id)) ||
     // Turning every scanner off only counts when a person confirmed it.
-    (value.enabled.length === 0 && typeof value.allOffConfirmedAt !== "string")
+    (value.enabled.length === 0 &&
+      (typeof value.allOffConfirmedAt !== "string" ||
+        !Number.isFinite(Date.parse(value.allOffConfirmedAt))))
   )
     throw new Error(`${path} is not a valid scanner choice.`);
   return {
@@ -230,27 +320,13 @@ async function readScannerChoice(path: string): Promise<ScannerChoice> {
   };
 }
 
-/** Asks GitHub for the default branch and its newest commit. */
-export function createLocator(fetcher: typeof fetch) {
-  const ask = async (path: string, accept: string) => {
-    let response: Response;
-    try {
-      response = await fetcher(`https://api.github.com/repos/${path}`, {
-        headers: { Accept: accept, "User-Agent": "ct-toolbelts" },
-        redirect: "error",
-        signal: AbortSignal.timeout(15_000),
-      });
-    } catch {
-      throw new Error(
-        "GitHub could not be reached, or the repository has moved.",
-      );
-    }
-    if (response.status === 403 || response.status === 429)
-      throw new Error("GitHub's request limit is reached. Try again later.");
-    if (!response.ok)
-      throw new Error(`GitHub answered ${response.status} for ${path}.`);
-    return response;
-  };
+/** Finds a listed folder at the newest commit of the default branch. */
+export function createLocator(
+  readHead: (repo: string) => Promise<{
+    commit: string;
+    branch: string | null;
+  }>,
+) {
   return async (place: {
     repo: string;
     path?: string;
@@ -258,17 +334,13 @@ export function createLocator(fetcher: typeof fetch) {
   }): Promise<SkillFolderIdentity> => {
     if (!/^[a-z0-9][a-z0-9-]*\/[a-z0-9_.-]+$/i.test(place.repo))
       throw new Error("The listing does not name a GitHub repository.");
-    const about: unknown = await (
-      await ask(place.repo, "application/vnd.github+json")
-    ).json();
-    const branch = isRecord(about) ? about.default_branch : undefined;
-    if (typeof branch !== "string" || !branch)
-      throw new Error("GitHub did not name a default branch.");
+    const { commit, branch } = await readHead(place.repo);
     let folder = place.path;
     if (folder === undefined) {
       if (
-        place.refAndPath !== branch &&
-        !place.refAndPath?.startsWith(`${branch}/`)
+        !branch ||
+        (place.refAndPath !== branch &&
+          !place.refAndPath?.startsWith(`${branch}/`))
       )
         throw new Error(
           "The listing does not point to the repository's default branch.",
@@ -278,16 +350,6 @@ export function createLocator(fetcher: typeof fetch) {
           ? "."
           : place.refAndPath.slice(branch.length + 1);
     }
-    const commit = (
-      await (
-        await ask(
-          `${place.repo}/commits/${encodeURIComponent(branch)}`,
-          "application/vnd.github.sha",
-        )
-      ).text()
-    ).trim();
-    if (!/^[a-f0-9]{40}$/.test(commit))
-      throw new Error("GitHub did not return a commit.");
     return { repository: place.repo.toLowerCase(), folder, commit };
   };
 }
@@ -307,6 +369,7 @@ export async function runProgramCommand(
     timeoutMs: o.answerTimeoutMs ?? 10 * 60 * 1000,
   });
 
+  const closers: (() => Promise<void>)[] = [];
   const createHandler = async ({
     agent,
     session,
@@ -322,6 +385,21 @@ export async function runProgramCommand(
     const grants = openGrants(join(root, "trust.json"), now);
     const readSnapshot =
       o.readSnapshot ?? createGitHubSnapshotReader({ fetch: o.fetch });
+    const locate = createLocator(
+      createHeadReader({
+        fetch: o.fetch,
+        now: Date.now,
+        ...(o.keepCommitMs === undefined ? {} : { keepMs: o.keepCommitMs }),
+      }),
+    );
+    let servers = new Map<string, ServerEntry>();
+    let serverProblem: string | undefined;
+    try {
+      servers = readServers(await readJson(join(root, "servers.json")));
+    } catch (error) {
+      // Skills still work, and a search for tools says what is wrong.
+      serverProblem = `servers.json was not used. ${error instanceof Error ? error.message : ""}`;
+    }
     const available = o.scanners ?? connectedScanners;
     const choice = await readScannerChoice(join(root, "scanners.json"));
     const infos = choice.enabled.map((id) =>
@@ -330,7 +408,7 @@ export async function runProgramCommand(
 
     const open = async (sessionKey: string): Promise<MessageHandler> => {
       const file = createHash("sha256").update(sessionKey).digest("hex");
-      const backend = createSkillBackend({
+      const skills = createSkillBackend({
         siteNames: connectors.map(({ source }) => siteNames[source] ?? source),
         async search(text) {
           const result = await searchAllSources<SearchInput, SourceListing>(
@@ -346,7 +424,7 @@ export async function runProgramCommand(
             })),
           };
         },
-        locate: createLocator(o.fetch),
+        locate,
         download: (identity) =>
           cacheSkillFolder({
             ...identity,
@@ -385,8 +463,19 @@ export async function runProgramCommand(
         origins: openOrigins(join(root, "origins", `${file}.json`)),
         contextWindow: async () => null,
       });
+      const tools = createToolBackend({
+        servers,
+        ...(serverProblem === undefined ? {} : { problem: serverProblem }),
+        surroundings: o.env,
+        ask: questions.ask,
+        grants,
+        fingerprints: openFingerprints(join(root, "tools", `${file}.json`)),
+        timeoutMs: o.serverTimeoutMs ?? 60_000,
+        scannersEnabled: choice.enabled.length > 0,
+      });
+      closers.push(tools.close);
       return createServer({
-        backend,
+        backend: withTools(skills, tools),
         root: join(root, "sessions"),
         sessionId: sessionKey,
       });
@@ -405,13 +494,18 @@ export async function runProgramCommand(
     });
   };
 
-  return runCommand(args, {
-    version: o.version,
-    nodeVersion: o.nodeVersion,
-    newSessionId: randomUUID,
-    input: questions.messages(o.input),
-    output: o.output,
-    errors: o.errors,
-    createHandler,
-  });
+  try {
+    return await runCommand(args, {
+      version: o.version,
+      nodeVersion: o.nodeVersion,
+      newSessionId: randomUUID,
+      input: questions.messages(o.input),
+      output: o.output,
+      errors: o.errors,
+      createHandler,
+    });
+  } finally {
+    // The servers this program started stop with it.
+    await Promise.all(closers.map((close) => close()));
+  }
 }

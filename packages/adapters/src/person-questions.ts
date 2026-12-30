@@ -9,6 +9,10 @@ const choices = {
     ["Yes, and later updates too", "with-updates"],
     ["No", "no"],
   ],
+  tool: [
+    ["Yes, this tool as it is now", "this-version"],
+    ["No", "no"],
+  ],
   search: [
     ["Yes, for this session", "this-version"],
     ["Yes, always", "with-updates"],

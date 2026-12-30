@@ -18,7 +18,7 @@ import { createSkillReader, describeSkill } from "./skill-delivery.ts";
 export type Answer = "this-version" | "with-updates" | "no" | "unavailable";
 export type AskPerson = (question: {
   message: string;
-  kind: "search" | "skill";
+  kind: "search" | "skill" | "tool";
 }) => Promise<Answer>;
 
 export type SkillSearch = (text: string) => Promise<{
@@ -58,7 +58,7 @@ export type SkillBackendDeps = {
 
 const SEARCH_SCOPE = "skill-sites";
 const MAX_RESULTS = 10;
-const waiting =
+export const waiting =
   "It needs the user's approval, and nobody has answered. Do not treat this as a yes. You can carry on with other work.";
 
 /** Listing and scanner text comes from strangers: one line, no hidden characters. */
@@ -358,7 +358,9 @@ export function createSkillBackend(deps: SkillBackendDeps): Backend {
       const active = new Set(
         Object.values(state.loads)
           .flat()
-          .map((item) => item.name),
+          .map((item) =>
+            item.kind === "tool" ? `${item.server}/${item.name}` : item.name,
+          ),
       );
       const entries = Object.values(state.inContext);
       const left = entries
