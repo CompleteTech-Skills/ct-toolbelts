@@ -124,3 +124,210 @@ test("reports source lines and refuses unsupported or hostile syntax", () => {
   assert.equal(tooDeep.ok, false);
   assert.match(tooDeep.problems[0].message, /nesting depth/);
 });
+
+const readme = await readFile(new URL("../README.md", import.meta.url), "utf8");
+const mixed = readme
+  .match(/```yaml\r?\n([\s\S]*?)\r?\n```/)[1]
+  .replace("<full commit id>", "a".repeat(40))
+  .replaceAll("<hash of the tool's definition>", "b".repeat(64));
+
+test("preserves flow scalars and rejects missing separators and entries", () => {
+  for (const tasks of [
+    "[site review, quality checks]",
+    '["one, two", three]',
+    "[one, two,]",
+  ]) {
+    const text = mixed.replace("items:", `tasks: ${tasks}\nitems:`);
+    const result = readBelt(text, "portable");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.belt, parseYaml(text));
+  }
+  for (const tasks of [
+    "[one,,two]",
+    "[,one]",
+    '["one" "two"]',
+    "[one, ,two]",
+  ]) {
+    assert.equal(
+      readBelt(mixed.replace("items:", `tasks: ${tasks}\nitems:`), "local").ok,
+      false,
+      tasks,
+    );
+  }
+});
+
+test("enforces uniqueness and own schema properties", () => {
+  for (const text of [
+    mixed.replace("items:", "tasks: [build, build]\nitems:"),
+    mixed.replace("skills.sh, skillsmp", "skills.sh, skills.sh"),
+    JSON.stringify({ ...example, constructor: "draft" }),
+  ]) {
+    const result = readBelt(text, "local");
+    assert.equal(result.ok, false);
+    assert.ok(
+      result.problems.some((p) => /Duplicate|Unknown/.test(p.message)),
+      JSON.stringify(result),
+    );
+  }
+  const reordered = structuredClone(example.items[0]);
+  const dup = {
+    ...example,
+    items: [reordered, Object.fromEntries(Object.entries(reordered).reverse())],
+  };
+  assert.ok(
+    readBelt(JSON.stringify(dup), "local").problems.some(
+      (p) => p.message === "Duplicate entry.",
+    ),
+  );
+});
+
+test("reports exact nested YAML and JSON lines including later duplicates", () => {
+  const bad = mixed.replace("path: skills/example-skill", "path: bad path");
+  const result = readBelt(bad, "local");
+  assert.ok(
+    result.problems.some(
+      (p) =>
+        p.field === "items[0].path" &&
+        p.line === bad.split("\n").findIndex((x) => x.includes("path:")) + 1,
+    ),
+  );
+  const version = mixed.replace("version: 1.0.0", "version: 1.0");
+  assert.ok(
+    readBelt(version, "local").problems.some(
+      (p) => p.field === "version" && p.line === 3,
+    ),
+  );
+  const json = JSON.stringify(
+    { ...example, items: [{ ...example.items[0], path: "bad path" }] },
+    null,
+    2,
+  );
+  assert.ok(
+    readBelt(json, "local").problems.some(
+      (p) =>
+        p.field === "items[0].path" &&
+        p.line === json.split("\n").findIndex((x) => x.includes('"path"')) + 1,
+    ),
+  );
+  const dup = mixed.replace(
+    "  - kind: tool",
+    '  - kind: skill\n    name: other\n    repo: github.com/example-org/skills\n    path: skills/example-skill\n    commit: "' +
+      "a".repeat(40) +
+      '"\n  - kind: tool',
+  );
+  const line = dup.split("\n").findIndex((x) => x.includes("name: other"));
+  assert.ok(
+    readBelt(dup, "local").problems.some(
+      (p) => p.field === "items[1]" && p.line === line,
+    ),
+  );
+});
+
+test("resolves YAML core numbers and leaves underscore strings alone", () => {
+  for (const value of [
+    "012",
+    "1_000",
+    "0x12",
+    "0o12",
+    "0b10",
+    "-0x10",
+    "1.2",
+    "1e3",
+    "12_0.0",
+  ]) {
+    const text = mixed.replace("items:", `category: ${value}\nitems:`);
+    const expected = parseYaml(text).category;
+    const result = readBelt(text, "local");
+    if (typeof expected === "string") {
+      assert.equal(result.ok, true, value);
+      assert.equal(result.belt.category, expected);
+    } else
+      assert.ok(
+        result.problems.some((p) => p.field === "category"),
+        value,
+      );
+  }
+});
+
+test("handles quotes, comments and indicator characters as text", () => {
+  for (const description of [
+    "It's ready # note",
+    '"Review *all* pages"',
+    '"Use &anchor and !tag"',
+    "Review *all* pages",
+  ]) {
+    const text = mixed.replace(
+      "description: Build, test and deploy a marketing site",
+      `description: ${description}`,
+    );
+    const result = readBelt(text, "portable");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.belt, parseYaml(text));
+  }
+});
+
+test("rejects inconsistent list mapping indentation", () => {
+  const text = mixed.replace(
+    "    name: example-skill",
+    "      name: example-skill",
+  );
+  assert.equal(readBelt(text, "local").ok, false);
+});
+
+test("accepts multiline flow values in item and nested tool mappings", () => {
+  const text = mixed
+    .replace(
+      "found_on: [skills.sh, skillsmp]",
+      "found_on: [skills.sh,\n      skillsmp]",
+    )
+    .replace(
+      "      - name: create_page\n        fingerprint: sha256:" +
+        "b".repeat(64),
+      "      - {name: create_page,\n         fingerprint: sha256:" +
+        "b".repeat(64) +
+        "}",
+    );
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.belt, parseYaml(text));
+});
+
+test("counts Unicode code points at schema boundaries", () => {
+  for (const n of [33, 64, 65]) {
+    const data = { ...example, category: "😀".repeat(n) };
+    assert.equal(readBelt(JSON.stringify(data), "local").ok, n <= 64);
+  }
+  assert.equal(
+    readBelt(
+      JSON.stringify({ ...example, description: "😀".repeat(500) }),
+      "local",
+    ).ok,
+    true,
+  );
+});
+
+test("validates local and portable origins separately for README example", () => {
+  assert.equal(readBelt(mixed, "portable").ok, true);
+  const local = mixed.replace(
+    "    package: npm:@example-org/mcp-server@1.4.2\n",
+    "",
+  );
+  assert.equal(readBelt(local, "local").ok, true);
+  assert.equal(readBelt(local, "portable").ok, false);
+});
+
+test("reports later multiline flow entries on their original source lines", () => {
+  const text = mixed.replace(
+    "found_on: [skills.sh, skillsmp]",
+    "found_on: [skills.sh, # comment\n\n      skills.sh]",
+  );
+  const result = readBelt(text, "local");
+  const line =
+    text.split("\n").findIndex((row) => row.includes("skills.sh]")) + 1;
+  assert.ok(
+    result.problems.some(
+      (p) => p.field === "items[0].found_on[1]" && p.line === line,
+    ),
+    JSON.stringify(result),
+  );
+});
