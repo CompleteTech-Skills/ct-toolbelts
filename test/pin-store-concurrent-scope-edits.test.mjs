@@ -281,20 +281,24 @@ for (const scenario of RELEASE_ORDERS) {
         sessionB.actions["pin-save"]({ scope: ["every-session"] }),
     };
 
-    const inFlight = [];
-    for (let i = 0; i < scenario.order.length; i += 1) {
-      const label = scenario.order[i];
-      const pause = shared.pauseNextLockedRead();
-      const promise = runners[label]();
-      await pause.entered;
-      inFlight.push(promise);
-      pause.release();
-      // Wait for this operation to finish releasing its lock before starting the next.
-      await promise;
+    const pause = shared.pauseNextLockedRead();
+    const inFlight = [runners[scenario.order[0]]()];
+    await pause.entered;
+
+    for (const label of scenario.order.slice(1)) {
+      inFlight.push(runners[label]());
     }
 
+    // Yield so every edit attempts to acquire the held lock before release.
+    await new Promise((res) => setImmediate(res));
+    assert.equal(shared.activeLocks, 1);
+    assert.equal(shared.writes.length, 0);
+
+    pause.release();
     await Promise.all(inFlight);
+    assert.equal(shared.activeLocks, 0);
     assert.equal(shared.maxConcurrentLocks, 1);
+    assert.equal(shared.writes.length, 3);
 
     const reopened = openPinStore(shared.file);
     await assertSessionMatrix(
