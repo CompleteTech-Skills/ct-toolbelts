@@ -46,6 +46,10 @@ const MALWARE_PARTS = new Set([
   "backdoor",
   "backdoors",
   "malwares",
+  "stealer",
+  "infostealer",
+  "botnet",
+  "dropper",
 ]);
 
 const FINDING_KEYS = new Set(["kind", "identity", "type", "createdAt"]);
@@ -108,11 +112,12 @@ export function scanType(type: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-/** Return true when any hyphen-separated part is a malware keyword or when the type is blank. */
+/** Return true when the type contains a malware keyword or when it is blank. */
 export function isMalwareType(type: string): boolean {
   const normalized = scanType(type);
   if (normalized === "") return true;
-  return normalized.split("-").some((part) => MALWARE_PARTS.has(part));
+  const compact = normalized.replaceAll("-", "");
+  return [...MALWARE_PARTS].some((part) => compact.includes(part));
 }
 
 /** Collision-safe key for an override, excluding createdAt. */

@@ -72,6 +72,10 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
     "Keylogger",
     "Keyloggers",
     "Malwares",
+    "Stealer",
+    "Infostealer",
+    "Botnet",
+    "Dropper",
     "worm",
     "worms",
     "backdoor",
@@ -104,7 +108,7 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
   assert.equal(isMalwareType("Prompt Injection"), false);
   assert.equal(isMalwareType("prompt_injection"), false);
   assert.equal(isMalwareType("data-exfiltration"), false);
-  assert.equal(isMalwareType("wormhole"), false);
+  assert.equal(isMalwareType("wormhole"), true);
 });
 
 test("plural and acronym malware names stay scoped to finding identity", () => {
@@ -130,6 +134,36 @@ test("plural and acronym malware names stay scoped to finding identity", () => {
         ...finding,
         file: "src/other.ts",
         rule: "other-rule",
+      }),
+      false,
+      type,
+    );
+  }
+});
+
+test("compact malware names cannot create broad type overrides", () => {
+  for (const type of [
+    "MALWAREDETECTED",
+    "Malwaredetected",
+    "TROJANDOWNLOADER",
+    "Infostealer",
+    "Stealer",
+    "Botnet",
+    "Dropper",
+  ]) {
+    assert.equal(isMalwareType(type), true, type);
+    const finding = { ...malwareFinding, type, matched: "evilA()" };
+    const overrides = createOverrides(skill, [finding], {
+      by: "person",
+      now: fixedNow(),
+    });
+    assert.equal(overrides[0].kind, "finding", type);
+    assert.equal(
+      overrideCovers(overrides, skill, {
+        ...finding,
+        file: "src/b.ts",
+        rule: "rule-2",
+        matched: "evilB()",
       }),
       false,
       type,
