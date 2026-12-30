@@ -491,3 +491,72 @@ test("a memory-only caller revokes disk storage of an in-flight result", async (
   assert.deepEqual((await second).results, ["private"]);
   assert.equal((await file.read()).includes("private"), false);
 });
+
+test("failed disk revocation rejects and retries for hits, refreshes, and expired entries", async () => {
+  for (const keepMs of [1000, 50, 0]) {
+    let now = 0;
+    let fail = false;
+    const storage = memoryFile();
+    const file = {
+      read: storage.read,
+      replace: async (text) => {
+        if (fail) throw new Error("disk full");
+        await storage.replace(text);
+      },
+    };
+    const cache = createSearchCache({ file, now: () => now });
+    await cache.search(
+      "s",
+      input,
+      { ...diskPolicy, keepMs: keepMs === 0 ? 50 : 1000 },
+      async () => answer("secret"),
+    );
+    now = 100;
+    fail = true;
+    let asks = 0;
+    const ask = async () => {
+      asks++;
+      return answer("fresh");
+    };
+    const policy = { ...memoryPolicy, keepMs: keepMs || 1000 };
+    await assert.rejects(cache.search("s", input, policy, ask), /disk full/);
+    await assert.rejects(cache.search("s", input, policy, ask), /disk full/);
+    assert.equal(asks, 0);
+    assert.match(await storage.read(), /secret/);
+    fail = false;
+    await cache.search("s", input, policy, ask);
+    assert.doesNotMatch(await storage.read(), /secret/);
+    const restarted = createSearchCache({ file, now: () => now });
+    assert.deepEqual(
+      (
+        await restarted.search("s", input, memoryPolicy, async () =>
+          answer("after restart"),
+        )
+      ).results,
+      ["after restart"],
+    );
+  }
+});
+
+test("a failed clear leaves disk revocation retryable by a memory-only search", async () => {
+  const storage = memoryFile();
+  let fail = false;
+  const file = {
+    read: storage.read,
+    replace: async (text) => {
+      if (fail) throw new Error("disk full");
+      await storage.replace(text);
+    },
+  };
+  const cache = createSearchCache({ file, now: () => 100 });
+  await cache.search("s", input, diskPolicy, async () => answer("secret"));
+  fail = true;
+  await cache.clear();
+  await assert.rejects(
+    cache.search("s", input, memoryPolicy, async () => answer("new")),
+    /disk full/,
+  );
+  fail = false;
+  await cache.search("s", input, memoryPolicy, async () => answer("new"));
+  assert.doesNotMatch(await storage.read(), /secret/);
+});

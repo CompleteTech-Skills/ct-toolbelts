@@ -159,7 +159,7 @@ export function createSearchCache(options: {
     await loadPromise;
   }
 
-  function persist(): Promise<void> {
+  function persist(required = false): Promise<void> {
     const diskResults: State["results"] = {};
     for (const [key, value] of memory) {
       if (diskKeys.has(key)) diskResults[key] = value;
@@ -170,14 +170,20 @@ export function createSearchCache(options: {
       results: diskResults,
       blocks: { ...state.blocks },
     };
-    writes = writes
+    const write = writes
       .catch(() => undefined)
-      .then(() => options.file.replace(JSON.stringify(snapshot)))
-      .catch(() => undefined);
-    return writes;
+      .then(() => options.file.replace(JSON.stringify(snapshot)));
+    writes = write.catch(() => undefined);
+    return required ? write : writes;
   }
 
   const diskKeys = new Set<string>();
+  const revocations = new Map<string, number>();
+  let revocationVersion = 0;
+
+  function revoke(key: string): void {
+    if (diskKeys.delete(key)) revocations.set(key, ++revocationVersion);
+  }
 
   return {
     async search<A extends SavedAnswer>(
@@ -192,7 +198,7 @@ export function createSearchCache(options: {
       for (const [key, result] of memory) {
         if (result.fetchedAt + result.keepMs <= now) {
           memory.delete(key);
-          diskKeys.delete(key);
+          revoke(key);
           delete state.results[key];
           expired = true;
         }
@@ -202,7 +208,12 @@ export function createSearchCache(options: {
       if (!policy.saveToDisk) {
         const pending = inFlight.get(key);
         if (pending) pending.diskAllowed = false;
-        if (diskKeys.delete(key)) await persist();
+        revoke(key);
+        const version = revocations.get(key);
+        if (version !== undefined) {
+          await persist(true);
+          if (revocations.get(key) === version) revocations.delete(key);
+        }
       }
       const saved = memory.get(key);
       if (saved && now - saved.fetchedAt < policy.keepMs) {
@@ -290,7 +301,7 @@ export function createSearchCache(options: {
       generation++;
       inFlight.clear();
       memory.clear();
-      diskKeys.clear();
+      for (const key of diskKeys) revoke(key);
       state.results = {};
       await persist();
     },
