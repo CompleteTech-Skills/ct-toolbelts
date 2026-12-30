@@ -61,7 +61,23 @@ function collectUnique(values: readonly (string | undefined)[]): string[] {
     const clean = nonEmpty(value);
     if (clean !== undefined) unique.add(clean);
   }
-  return [...unique].sort(compare).slice(0, MAX_LIST);
+  if (unique.size > MAX_LIST) {
+    throw new TypeError(`lists may contain at most ${MAX_LIST} labels`);
+  }
+  return [...unique].sort(compare);
+}
+
+function listingIdentity(merged: MergedListing<SourceListing>): string {
+  const repo = nonEmpty(merged.origin?.repo);
+  const path = nonEmpty(merged.origin?.path);
+  return repo !== undefined && path !== undefined
+    ? JSON.stringify(["repo", repo, path])
+    : JSON.stringify([
+        "url",
+        merged.listings
+          .map((item) => nonEmpty(item.listingUrl))
+          .find((url) => url !== undefined),
+      ]);
 }
 
 /**
@@ -170,7 +186,18 @@ export function entriesFromSearchResults(
   ) {
     throw new TypeError("combined search results must have a results array");
   }
-  return combined.results.map((merged) =>
+  const grouped = new Map<string, MergedListing<SourceListing>>();
+  for (const merged of combined.results) {
+    const identity = listingIdentity(merged);
+    const first = grouped.get(identity);
+    if (first === undefined) {
+      grouped.set(identity, { ...merged, listings: [...merged.listings] });
+    } else {
+      first.listings.push(...merged.listings);
+      first.foundOn = [...new Set([...first.foundOn, ...merged.foundOn])];
+    }
+  }
+  return [...grouped.values()].map((merged) =>
     entryFromListing(mergedSkillToListing(merged), {
       mayBeSaved: checked.mayBeSaved,
       private: checked.private,

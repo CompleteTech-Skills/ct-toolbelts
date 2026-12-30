@@ -399,29 +399,90 @@ test("requires explicit boolean permissions and leaves index untouched on refusa
   assert.equal(index.all().length, 1);
 });
 
-test("caps merged provenance, tags, and categories at the index entry limit", () => {
-  const many = Array.from({ length: 25 }, (_, i) =>
-    listing(`s-${String(i).padStart(2, "0")}`, `https://s-${i}.example/x`, {
-      repo: "github.com/team/many",
-      path: "skills/many",
-      tags: [`tag-${String(i).padStart(2, "0")}`],
-      categories: [`cat-${String(i).padStart(2, "0")}`],
-    }),
-  );
-
+test("coalesces repo-less results with the same URL and omits conflicting versions", () => {
   const combined = combineSearchResults({
-    found: [{ source: "batch", more: false, results: many }],
+    found: [
+      {
+        source: "alpha",
+        more: false,
+        results: [
+          listing("alpha", "https://reg.example/skill/x", {
+            sourceVersion: "1.0.0",
+            description: "from alpha",
+          }),
+        ],
+      },
+      {
+        source: "beta",
+        more: false,
+        results: [
+          listing("beta", "https://reg.example/skill/x", {
+            sourceVersion: "2.0.0",
+            description: "from beta",
+          }),
+        ],
+      },
+    ],
     skipped: [],
   });
 
-  const [entry] = entriesFromSearchResults(combined, {
-    mayBeSaved: false,
+  const entries = entriesFromSearchResults(combined, {
+    mayBeSaved: true,
     private: false,
   });
 
-  assert.equal(entry.sources.value.length, 20);
-  assert.equal(entry.sourceTags?.length, 20);
-  assert.equal(entry.sourceCategories?.length, 20);
-  assert.equal(entry.mayBeSaved, false);
-  assert.equal(entry.private, false);
+  assert.equal(entries.length, 1);
+  assert.deepEqual(entries[0].sources.value, ["alpha", "beta"]);
+  assert.equal(entries[0].version, undefined);
+  assert.equal(entries[0].description, "from alpha");
+});
+
+test("rejects more than 20 distinct sources, tags, or categories", () => {
+  const manySources = Array.from({ length: 21 }, (_, i) =>
+    listing(`s-${String(i).padStart(2, "0")}`, `https://s-${i}.example/x`, {
+      repo: "github.com/team/many",
+      path: "skills/many",
+    }),
+  );
+  const combinedSources = combineSearchResults({
+    found: manySources.map((item) => ({
+      source: item.source,
+      more: false,
+      results: [item],
+    })),
+    skipped: [],
+  });
+  assert.throws(
+    () =>
+      entriesFromSearchResults(combinedSources, {
+        mayBeSaved: false,
+        private: false,
+      }),
+    TypeError,
+  );
+
+  for (const field of ["tags", "categories"]) {
+    const values = Array.from({ length: 21 }, (_, i) => `${field}-${i}`);
+    const combined = combineSearchResults({
+      found: [
+        {
+          source: "one",
+          more: false,
+          results: [
+            listing("one", "https://one.example/x", { [field]: values }),
+          ],
+        },
+      ],
+      skipped: [],
+    });
+    assert.throws(
+      () =>
+        entriesFromSearchResults(combined, {
+          mayBeSaved: false,
+          private: false,
+        }),
+      TypeError,
+      `${field} should be rejected when over limit`,
+    );
+  }
 });
