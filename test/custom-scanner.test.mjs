@@ -239,6 +239,78 @@ test("uses result.rule.id and does not score passing SARIF results", () => {
   );
 });
 
+test("scores SARIF rules from tool extensions and resolves their overrides", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "custom-scanner-extension-rule-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "SKILL.md"), "skill text\n");
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const document = JSON.parse(sarif());
+  document.runs[0].tool.extensions = [
+    {
+      name: "extension-scanner",
+      rules: [
+        {
+          id: "E1",
+          defaultConfiguration: { level: "warning" },
+          properties: { "security-severity": "9.5" },
+        },
+      ],
+    },
+  ];
+  document.runs[0].results = [
+    {
+      ruleId: "E1",
+      rule: { toolComponent: { name: "extension-scanner" }, index: 0 },
+      kind: "fail",
+      message: { text: "extension finding" },
+    },
+  ];
+  let report = await runScanners(
+    { path: root, files: ["SKILL.md"] },
+    [scanner],
+    async ({ args }) => ({
+      exitCode: 0,
+      stdout: args[0] === "--version" ? "1.2.3\n" : JSON.stringify(document),
+      stderr: "",
+      timedOut: false,
+      networkBlocked: true,
+    }),
+  );
+  assert.equal(report.evidence, "failed");
+  assert.equal(report.findings[0].severity, "critical");
+
+  document.runs[0].tool.extensions[0].rules[0].properties = {};
+  document.runs[0].invocations = [
+    {
+      ruleConfigurationOverrides: [
+        {
+          descriptor: {
+            toolComponent: { index: 0 },
+            index: 0,
+          },
+          configuration: { level: "error" },
+        },
+      ],
+    },
+  ];
+  report = await runScanners(
+    { path: root, files: ["SKILL.md"] },
+    [scanner],
+    async ({ args }) => ({
+      exitCode: 0,
+      stdout: args[0] === "--version" ? "1.2.3\n" : JSON.stringify(document),
+      stderr: "",
+      timedOut: false,
+      networkBlocked: true,
+    }),
+  );
+  assert.equal(report.evidence, "failed");
+  assert.equal(report.findings[0].severity, "high");
+});
+
 test("fails runScanners when SARIF invocation reports an error notification", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "custom-scanner-notification-"));
   t.after(() => rm(root, { recursive: true, force: true }));

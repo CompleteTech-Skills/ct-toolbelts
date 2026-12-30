@@ -237,11 +237,74 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
     const rules = driver.rules === undefined ? [] : driver.rules;
     if (!Array.isArray(rules))
       throw new TypeError("SARIF driver.rules must be an array");
-    const ruleMap = new Map<string, Record<string, unknown>>();
-    for (const [ruleIndex, rawRule] of rules.entries()) {
-      const item = record(rawRule, `rules[${ruleIndex}]`);
-      if (typeof item.id === "string") ruleMap.set(item.id, item);
-    }
+    const extensions = tool.extensions === undefined ? [] : tool.extensions;
+    if (!Array.isArray(extensions))
+      throw new TypeError("SARIF tool.extensions must be an array");
+    const components = [
+      driver,
+      ...extensions.map((extension, index) =>
+        record(extension, `tool.extensions[${index}]`),
+      ),
+    ];
+    const componentRules = components.map((component, index) => {
+      const componentRulesValue =
+        index === 0
+          ? rules
+          : component.rules === undefined
+            ? []
+            : component.rules;
+      if (!Array.isArray(componentRulesValue))
+        throw new TypeError("SARIF component.rules must be an array");
+      return componentRulesValue.map((rawRule, ruleIndex) =>
+        record(rawRule, `component.rules[${ruleIndex}]`),
+      );
+    });
+    const componentIndexFor = (
+      reference: unknown,
+      defaultComponent: number,
+    ): number => {
+      if (reference === undefined) return defaultComponent;
+      const descriptor = record(reference, "rule descriptor");
+      let componentIndex = defaultComponent;
+      if (descriptor.toolComponent !== undefined) {
+        const componentRef = record(
+          descriptor.toolComponent,
+          "rule toolComponent",
+        );
+        if (
+          typeof componentRef.index === "number" &&
+          Number.isInteger(componentRef.index)
+        )
+          componentIndex = componentRef.index + 1;
+        else if (typeof componentRef.name === "string")
+          componentIndex = components.findIndex(
+            (component) => component.name === componentRef.name,
+          );
+        else componentIndex = -1;
+      }
+      return componentIndex;
+    };
+    const ruleFor = (
+      reference: unknown,
+      defaultComponent: number,
+      referencedId?: string,
+    ): Record<string, unknown> | undefined => {
+      if (reference === undefined) return undefined;
+      const descriptor = record(reference, "rule descriptor");
+      const componentIndex = componentIndexFor(reference, defaultComponent);
+      const availableRules = componentRules[componentIndex];
+      if (!availableRules) return undefined;
+      if (
+        typeof descriptor.index === "number" &&
+        Number.isInteger(descriptor.index)
+      )
+        return availableRules[descriptor.index];
+      const id =
+        typeof descriptor.id === "string" ? descriptor.id : referencedId;
+      if (id !== undefined)
+        return availableRules.find((item) => item.id === id);
+      return undefined;
+    };
     const configuredLevels = new Map<string, unknown>();
     if (run.invocations !== undefined) {
       if (!Array.isArray(run.invocations))
@@ -261,27 +324,28 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
               override.descriptor === undefined
                 ? undefined
                 : record(override.descriptor, "override descriptor");
-            const descriptorId =
-              typeof descriptor?.id === "string" ? descriptor.id : undefined;
-            const descriptorIndex =
-              typeof descriptor?.index === "number" &&
-              Number.isInteger(descriptor.index) &&
-              descriptor.index >= 0
-                ? descriptor.index
-                : undefined;
+            const overrideRule = descriptor
+              ? ruleFor(
+                  descriptor,
+                  0,
+                  typeof descriptor.id === "string" ? descriptor.id : undefined,
+                )
+              : undefined;
             const ruleId =
-              descriptorId ??
-              (descriptorIndex === undefined
-                ? undefined
-                : (record(rules[descriptorIndex], "override rule").id as
-                    string | undefined));
+              typeof overrideRule?.id === "string"
+                ? overrideRule.id
+                : undefined;
             if (ruleId === undefined) continue;
+            const componentIndex = componentIndexFor(descriptor, 0);
             const configuration =
               override.configuration === undefined
                 ? undefined
                 : record(override.configuration, "override configuration");
             if (configuration && Object.hasOwn(configuration, "level"))
-              configuredLevels.set(ruleId, configuration.level);
+              configuredLevels.set(
+                `${componentIndex}:${ruleId}`,
+                configuration.level,
+              );
           }
         }
         for (const property of [
@@ -306,18 +370,25 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
     }
     for (const [resultIndex, rawResult] of run.results.entries()) {
       const result = record(rawResult, `results[${resultIndex}]`);
+      const resultRule =
+        result.rule === undefined
+          ? undefined
+          : record(result.rule, "SARIF result.rule");
       const rule = requiredText(
-        result.ruleId ?? record(result.rule, "SARIF result.rule").id,
+        result.ruleId ?? resultRule?.id ?? ruleFor(resultRule, 0)?.id,
         "SARIF result.ruleId or rule.id",
       );
-      const ruleEntry = ruleMap.get(rule);
+      const componentIndex = componentIndexFor(resultRule, 0);
+      const ruleEntry = resultRule
+        ? ruleFor(resultRule, 0, rule)
+        : componentRules[0]?.find((item) => item.id === rule);
       const defaultConfiguration =
         ruleEntry?.defaultConfiguration === undefined
           ? undefined
           : record(ruleEntry.defaultConfiguration, "rule.defaultConfiguration");
       const level =
         result.level ??
-        configuredLevels.get(rule) ??
+        configuredLevels.get(`${componentIndex}:${rule}`) ??
         defaultConfiguration?.level ??
         "warning";
       let severity: ScanSeverity;
