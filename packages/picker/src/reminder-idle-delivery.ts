@@ -106,6 +106,7 @@ export function startReminderIdleDelivery(
   let agentWorking = false;
   let generation = 0;
   let activeMessage: ReminderMessage | null = null;
+  let activeSequence = 0;
   let disposePromise: Promise<void> | null = null;
   const shownIds = new Set<string>();
 
@@ -168,20 +169,25 @@ export function startReminderIdleDelivery(
 
       const view = starReminderView(message);
       shownIds.add(message.id);
+      const messageSequence = activeSequence + 1;
+      activeSequence = messageSequence;
       activeMessage = message;
 
       try {
         const result = show(view, message);
         if (result && typeof result.then === "function") {
           void Promise.resolve(result).catch((error: unknown) => {
-            if (activeMessage === message) {
+            if (
+              activeMessage === message &&
+              activeSequence === messageSequence
+            ) {
               activeMessage = null;
             }
             reportError(error);
           });
         }
       } catch (error) {
-        if (activeMessage === message) {
+        if (activeMessage === message && activeSequence === messageSequence) {
           activeMessage = null;
         }
         reportError(error);
@@ -225,11 +231,23 @@ export function startReminderIdleDelivery(
     const message = activeMessage;
     const answer = readReminderAnswer(values, message);
     if (!answer) return null;
+    const expectedSequence = activeSequence;
     activeMessage = null;
-    if (answer === "not-now") {
-      await onNotNow(message);
-    } else {
-      await onNever(message);
+    try {
+      if (answer === "not-now") {
+        await onNotNow(message);
+      } else {
+        await onNever(message);
+      }
+    } catch (error) {
+      if (
+        !disposed &&
+        activeMessage === null &&
+        activeSequence === expectedSequence
+      ) {
+        activeMessage = message;
+      }
+      throw error;
     }
     return answer;
   };
