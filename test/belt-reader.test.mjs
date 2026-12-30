@@ -266,6 +266,33 @@ test("handles quotes, comments and indicator characters as text", () => {
   }
 });
 
+test("scans spaced flow quotes and doubled apostrophes without treating text as syntax", () => {
+  for (const tasks of [
+    '[a, "b [c"]',
+    '[ "a [b" ]',
+    '[a, "[[[[[[[[[[[[[[["]',
+    "['it''s [a']",
+    "['it''s ]a',\n  b]",
+    '[a, "b]c",\n  d]',
+  ]) {
+    const text = mixed.replace("items:", `tasks: ${tasks}\nitems:`);
+    const result = readBelt(text, "local");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.belt, parseYaml(text));
+  }
+  const quotedKey = mixed.replace("items:", "'it''s: x': bad\nitems:");
+  const result = readBelt(quotedKey, "local");
+  assert.equal(result.ok, false);
+  assert.ok(
+    result.problems.some((problem) => /Unknown field/.test(problem.message)),
+  );
+  assert.ok(
+    result.problems.every(
+      (problem) => !/Malformed quoted scalar/.test(problem.message),
+    ),
+  );
+});
+
 test("rejects inconsistent list mapping indentation", () => {
   const text = mixed.replace(
     "    name: example-skill",

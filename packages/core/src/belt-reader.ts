@@ -611,80 +611,72 @@ function checkJsonKeys(source: string): void {
   if (i !== source.length) throw new Error("invalid JSON");
 }
 
-function flowBalance(s: string): number {
-  let q = "";
-  let esc = false;
-  let n = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!;
-    if (q === '"') {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === '"') q = "";
-    } else if (q === "'") {
-      if (c === "'") q = "";
-    } else if (
-      (c === '"' || c === "'") &&
-      (i === 0 || /[\[\]{},:]/.test(s[i - 1]!))
-    )
-      q = c;
-    else if (c === "[" || c === "{") n++;
-    else if (c === "]" || c === "}") n--;
-  }
-  return n;
-}
-function maxFlowDepth(s: string): number {
+function forEachFlowSyntaxChar(
+  s: string,
+  visit: (c: string, index: number) => void,
+): void {
   let quote = "";
   let escaped = false;
-  let depth = 0;
-  let maximum = 0;
+  let previous = "";
   for (let i = 0; i < s.length; i++) {
     const c = s[i]!;
     if (quote === '"') {
       if (escaped) escaped = false;
       else if (c === "\\") escaped = true;
       else if (c === '"') quote = "";
-    } else if (quote === "'") {
-      if (c === "'") quote = "";
-    } else if (
+      continue;
+    }
+    if (quote === "'") {
+      if (c === "'" && s[i + 1] === "'") i++;
+      else if (c === "'") quote = "";
+      continue;
+    }
+    if (
       (c === '"' || c === "'") &&
-      (i === 0 || /[\[\]{},:]/.test(s[i - 1]!))
-    )
+      (!previous || /[\[\]{},:]/.test(previous))
+    ) {
       quote = c;
-    else if (c === "[" || c === "{") {
+      continue;
+    }
+    if (!/[ \t]/.test(c)) previous = c;
+    visit(c, i);
+  }
+}
+
+function flowBalance(s: string): number {
+  let n = 0;
+  forEachFlowSyntaxChar(s, (c) => {
+    if (c === "[" || c === "{") n++;
+    else if (c === "]" || c === "}") n--;
+  });
+  return n;
+}
+function maxFlowDepth(s: string): number {
+  let depth = 0;
+  let maximum = 0;
+  forEachFlowSyntaxChar(s, (c) => {
+    if (c === "[" || c === "{") {
       depth++;
       maximum = Math.max(maximum, depth);
     } else if (c === "]" || c === "}") depth--;
-  }
+  });
   return maximum;
 }
 function findColon(s: string): number {
-  let q = "";
-  let esc = false;
   let d = 0;
-  for (let i = 0; i < s.length; i++) {
-    const c = s[i]!;
-    if (q === '"') {
-      if (esc) esc = false;
-      else if (c === "\\") esc = true;
-      else if (c === '"') q = "";
-    } else if (q === "'") {
-      if (c === "'") q = "";
-    } else if (
-      (c === '"' || c === "'") &&
-      (i === 0 || /[\[\]{},:]/.test(s[i - 1]!))
-    )
-      q = c;
-    else if (c === "[" || c === "{") d++;
+  let found = -1;
+  forEachFlowSyntaxChar(s, (c, i) => {
+    if (found !== -1) return;
+    if (c === "[" || c === "{") d++;
     else if (c === "]" || c === "}") d--;
     else if (
       c === ":" &&
       d === 0 &&
       (i + 1 === s.length || /\s/.test(s[i + 1]!))
     )
-      return i;
-  }
-  return -1;
+      found = i;
+  });
+  return found;
 }
 function keyName(s: string, line: number, field: string): string {
   const v = scalar(trimYaml(s), line, field).value;
