@@ -173,6 +173,106 @@ test("rejects failed SARIF invocations", () => {
   );
 });
 
+test("inherits SARIF rule levels, including run rule configuration", () => {
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const inherited = JSON.parse(sarif());
+  delete inherited.runs[0].tool.driver.rules[0].properties;
+  inherited.runs[0].tool.driver.rules[0].defaultConfiguration = {
+    level: "error",
+  };
+  assert.equal(
+    scanner.parse({ stdout: JSON.stringify(inherited) })[0].severity,
+    "high",
+  );
+
+  inherited.runs[0].toolConfiguration = {
+    rules: [{ id: "R1", configuration: { level: "note" } }],
+  };
+  assert.equal(
+    scanner.parse({ stdout: JSON.stringify(inherited) })[0].severity,
+    "low",
+  );
+  inherited.runs[0].results[0].level = "warning";
+  assert.equal(
+    scanner.parse({ stdout: JSON.stringify(inherited) })[0].severity,
+    "medium",
+  );
+});
+
+test("uses result.rule.id and does not score passing SARIF results", () => {
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  const document = JSON.parse(sarif());
+  document.runs[0].tool.driver.rules = [{ id: "R2" }];
+  document.runs[0].results = [
+    { rule: { id: "R2", index: 0 }, level: "note", message: { text: "note" } },
+    { ruleId: "R1", kind: "pass", level: "none", message: { text: "passed" } },
+  ];
+  assert.deepEqual(
+    scanner
+      .parse({ stdout: JSON.stringify(document) })
+      .map(({ rule, severity }) => ({ rule, severity })),
+    [
+      { rule: "R2", severity: "low" },
+      { rule: "R1", severity: "info" },
+    ],
+  );
+});
+
+test("fails runScanners when SARIF invocation reports an error notification", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "custom-scanner-notification-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "SKILL.md"), "skill text\n");
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  for (const property of [
+    "toolExecutionNotifications",
+    "toolConfigurationNotifications",
+  ]) {
+    const report = await runScanners(
+      { path: root, files: ["SKILL.md"] },
+      [scanner],
+      async ({ args }) => ({
+        exitCode: 0,
+        stdout:
+          args[0] === "--version"
+            ? "1.2.3\n"
+            : JSON.stringify({
+                version: "2.1.0",
+                runs: [
+                  {
+                    tool: { driver: { rules: [] } },
+                    invocations: [
+                      {
+                        executionSuccessful: true,
+                        [property]: [
+                          {
+                            level: "error",
+                            message: { text: "analysis failed" },
+                          },
+                        ],
+                      },
+                    ],
+                    results: [],
+                  },
+                ],
+              }),
+        stderr: "",
+        timedOut: false,
+        networkBlocked: true,
+      }),
+    );
+    assert.equal(report.evidence, "failed");
+  }
+});
+
 test("runs a custom scanner through runScanners with a fake process runner", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "custom-scanner-"));
   t.after(() => rm(root, { recursive: true, force: true }));

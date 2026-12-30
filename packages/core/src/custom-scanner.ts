@@ -242,6 +242,25 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
       const item = record(rawRule, `rules[${ruleIndex}]`);
       if (typeof item.id === "string") ruleMap.set(item.id, item);
     }
+    const toolConfiguration =
+      run.toolConfiguration === undefined
+        ? undefined
+        : record(run.toolConfiguration, "toolConfiguration");
+    const configuredRules = toolConfiguration?.rules;
+    if (configuredRules !== undefined && !Array.isArray(configuredRules))
+      throw new TypeError("SARIF toolConfiguration.rules must be an array");
+    const configuredLevels = new Map<string, unknown>();
+    for (const rawConfiguration of configuredRules ?? []) {
+      const configuration = record(rawConfiguration, "toolConfiguration rule");
+      if (typeof configuration.id === "string") {
+        const settings =
+          configuration.configuration === undefined
+            ? undefined
+            : record(configuration.configuration, "rule configuration");
+        if (settings && Object.hasOwn(settings, "level"))
+          configuredLevels.set(configuration.id, settings.level);
+      }
+    }
     if (run.invocations !== undefined) {
       if (!Array.isArray(run.invocations))
         throw new TypeError("SARIF invocations must be an array");
@@ -249,14 +268,44 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
         const item = record(invocation, "invocation");
         if (item.executionSuccessful === false)
           throw new TypeError("SARIF invocation failed");
+        for (const property of [
+          "toolExecutionNotifications",
+          "toolConfigurationNotifications",
+        ]) {
+          const notifications = item[property];
+          if (notifications === undefined) continue;
+          if (!Array.isArray(notifications))
+            throw new TypeError(
+              `SARIF invocation.${property} must be an array`,
+            );
+          if (
+            notifications.some((rawNotification) => {
+              const notification = record(rawNotification, "notification");
+              return notification.level === "error";
+            })
+          )
+            throw new TypeError("SARIF invocation reported an error");
+        }
       }
     }
     for (const [resultIndex, rawResult] of run.results.entries()) {
       const result = record(rawResult, `results[${resultIndex}]`);
-      const rule = requiredText(result.ruleId, "SARIF result.ruleId");
-      const level = result.level;
-      let severity: ScanSeverity;
+      const rule = requiredText(
+        result.ruleId ?? record(result.rule, "SARIF result.rule").id,
+        "SARIF result.ruleId or rule.id",
+      );
       const ruleEntry = ruleMap.get(rule);
+      const defaultConfiguration =
+        ruleEntry?.defaultConfiguration === undefined
+          ? undefined
+          : record(ruleEntry.defaultConfiguration, "rule.defaultConfiguration");
+      const level =
+        result.level ??
+        configuredLevels.get(rule) ??
+        defaultConfiguration?.level ??
+        "warning";
+      let severity: ScanSeverity;
+      const kind = result.kind;
       const properties = ruleEntry?.properties;
       const securitySeverity =
         properties && typeof properties === "object"
@@ -268,7 +317,8 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
           : typeof securitySeverity === "string" && securitySeverity.trim()
             ? Number(securitySeverity)
             : NaN;
-      if (Number.isFinite(score) && score > 0)
+      if (kind !== undefined && kind !== "fail") severity = "info";
+      else if (Number.isFinite(score) && score > 0)
         severity =
           score >= 9
             ? "critical"
