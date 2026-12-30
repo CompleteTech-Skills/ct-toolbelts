@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The picker test discarded its rounds listener, making the completed-round assertion vacuous.",
-      "done": "The fake now stores the listener and emits a round-end when the link-shown picker resolves. The test verifies receipt of that event and separately checks the picker outcome has no round or context fields."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0, in repo/: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/adapter-context-during-picker.test.mjs passed (1 test). An intermediate targeted run failed while the fake emitted an event but the old empty-array expectation remained; the assertion was updated to match the event. The full suite was not run because RULES.md limits test runs to changed-file tests. ./check is the final pya gate.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
