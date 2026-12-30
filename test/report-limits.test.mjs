@@ -40,56 +40,33 @@ test("the four allowed actions call exactly their matching tool once", async () 
   ];
   for (const [index, action] of actions.entries()) {
     const { calls, tools } = toolSpies();
-    const actionOptions =
-      action.type === "hold-belt"
-        ? {
-            ...options,
-            holdEvidence: {
-              type: "scanner-finding",
-              belt: action.belt,
-              version: action.version,
-            },
-          }
-        : options;
-    const result = await runReportAction(action, tools, actionOptions);
+    const result = await runReportAction(action, tools, options);
+    if (action.type === "hold-belt") {
+      assert.deepEqual(result, {
+        allowed: false,
+        reason: "no-evidence",
+        needsPerson: true,
+      });
+      assert.deepEqual(calls, []);
+      continue;
+    }
     assert.deepEqual(result, { allowed: true, action });
     assert.deepEqual(calls, [expected[index]]);
   }
 });
 
-test("holds require evidence tied to the exact belt and version", async () => {
+test("holds refuse caller supplied evidence until a trusted source is wired in", async () => {
   const hold = { type: "hold-belt", belt: "sample-belt", version: "1.0.0" };
-  const evidenceTypes = ["scanner-finding", "repo-gone", "owner-changed"];
-
-  for (const type of evidenceTypes) {
-    const { calls, tools } = toolSpies();
-    const evidence = { type, belt: hold.belt, version: hold.version };
-    assert.deepEqual(
-      await runReportAction(hold, tools, {
-        ...options,
-        holdEvidence: evidence,
-      }),
-      { allowed: true, action: hold },
-    );
-    assert.deepEqual(calls, [["holdBelt", hold.belt, hold.version]]);
-  }
-
   for (const holdEvidence of [
     undefined,
-    { type: "scanner-finding", belt: "other-belt", version: hold.version },
-    { type: "scanner-finding", belt: hold.belt, version: "2.0.0" },
-    { type: "user-report", belt: hold.belt, version: hold.version },
-    {
-      type: "scanner-finding",
-      belt: hold.belt,
-      version: hold.version,
-      report: "bad",
-    },
+    { type: "scanner-finding", belt: hold.belt, version: hold.version },
+    { type: "repo-gone", belt: hold.belt, version: hold.version },
+    { type: "owner-changed", belt: hold.belt, version: hold.version },
   ]) {
     const { calls, tools } = toolSpies();
     const result = await runReportAction(hold, tools, {
       ...options,
-      holdEvidence,
+      ...(holdEvidence === undefined ? {} : { holdEvidence }),
     });
     assert.deepEqual(result, {
       allowed: false,
@@ -198,23 +175,24 @@ test("scan and hold require belt names and SemVer values from the belt schema", 
     assert.deepEqual(calls, []);
   }
 
-  for (const action of [
-    { type: "hold-belt", belt: "a".repeat(64), version: "1.0.0-rc.1+build.5" },
-    { type: "scan-version", belt: "sample.belt_2", version: "0.1.0" },
-  ]) {
-    const actionOptions =
-      action.type === "hold-belt"
-        ? {
-            ...options,
-            holdEvidence: {
-              type: "scanner-finding",
-              belt: action.belt,
-              version: action.version,
-            },
-          }
-        : options;
-    assert.equal(checkReportAction(action, actionOptions).allowed, true);
-  }
+  assert.equal(
+    checkReportAction(
+      { type: "scan-version", belt: "sample.belt_2", version: "0.1.0" },
+      options,
+    ).allowed,
+    true,
+  );
+  assert.equal(
+    checkReportAction(
+      {
+        type: "hold-belt",
+        belt: "a".repeat(64),
+        version: "1.0.0-rc.1+build.5",
+      },
+      options,
+    ).reason,
+    "no-evidence",
+  );
 });
 
 test("the hold limit counts undone, malformed and future dated holds", () => {
@@ -229,7 +207,7 @@ test("the hold limit counts undone, malformed and future dated holds", () => {
         { type: "hold-belt", belt: "b", version: "1.0.0" },
         { ...options, holds, maxHoldsPerDay: 2 },
       ).reason,
-      "daily-hold-limit",
+      "no-evidence",
     );
   }
   assert.equal(
@@ -238,105 +216,20 @@ test("the hold limit counts undone, malformed and future dated holds", () => {
       {
         ...options,
         holds: [hold("2026-12-29T11:59:59.999Z")],
-        holdEvidence: {
-          type: "scanner-finding",
-          belt: "b",
-          version: "1.0.0",
-        },
       },
-    ).allowed,
-    true,
+    ).reason,
+    "no-evidence",
   );
 });
 
-test("concurrent holds reserve the last daily slot before dispatch", async () => {
-  const holdCapacity = new HoldCapacity();
-  let finishFirst;
-  const firstToolCall = new Promise((resolve) => {
-    finishFirst = resolve;
-  });
-  const calls = [];
-  const tools = {
-    confirmReceipt: async () => {},
-    scanVersion: async () => {},
-    holdBelt: async (...args) => {
-      calls.push(args);
-      await firstToolCall;
-    },
-    draftReply: async () => {},
-  };
-  const actionOptions = {
-    ...options,
-    maxHoldsPerDay: 1,
-    holdCapacity,
-    holdEvidence: {
-      type: "scanner-finding",
-      belt: "sample-belt",
-      version: "1.0.0",
-    },
-  };
-  const first = runReportAction(
-    { type: "hold-belt", belt: "sample-belt", version: "1.0.0" },
-    tools,
-    actionOptions,
-  );
-  const second = await runReportAction(
-    { type: "hold-belt", belt: "other-belt", version: "1.0.0" },
-    tools,
-    {
-      ...actionOptions,
-      now: new Date(now.getTime() + 1_000),
-      holdEvidence: {
-        type: "scanner-finding",
-        belt: "other-belt",
-        version: "1.0.0",
-      },
-    },
-  );
-
-  assert.deepEqual(second, {
-    allowed: false,
-    reason: "daily-hold-limit",
-    needsPerson: true,
-  });
-  assert.deepEqual(calls, [["sample-belt", "1.0.0"]]);
-  finishFirst();
-  assert.equal((await first).allowed, true);
-});
-
-test("a failed hold releases its reserved daily slot", async () => {
-  const holdCapacity = new HoldCapacity();
+test("hold requests never dispatch even at the daily limit", async () => {
   const action = { type: "hold-belt", belt: "sample-belt", version: "1.0.0" };
-  const actionOptions = {
-    ...options,
-    maxHoldsPerDay: 1,
-    holdCapacity,
-    holdEvidence: {
-      type: "scanner-finding",
-      belt: action.belt,
-      version: action.version,
-    },
-  };
-  const failure = new Error("hold failed");
-  await assert.rejects(
-    runReportAction(
-      action,
-      {
-        ...toolSpies().tools,
-        holdBelt: async () => {
-          throw failure;
-        },
-      },
-      actionOptions,
-    ),
-    (error) => error === failure,
-  );
   const { calls, tools } = toolSpies();
-  assert.equal(
-    (await runReportAction(action, tools, actionOptions)).allowed,
-    true,
+  assert.deepEqual(
+    await runReportAction(action, tools, { ...options, maxHoldsPerDay: 0 }),
+    { allowed: false, reason: "no-evidence", needsPerson: true },
   );
-  assert.deepEqual(calls, [["holdBelt", action.belt, action.version]]);
+  assert.deepEqual(calls, []);
 });
 
 test("refused actions make no tool calls and tool errors pass through", async () => {
@@ -346,7 +239,7 @@ test("refused actions make no tool calls and tool errors pass through", async ()
     tools,
     { ...options, maxHoldsPerDay: 0 },
   );
-  assert.equal(refused.reason, "daily-hold-limit");
+  assert.equal(refused.reason, "no-evidence");
   assert.deepEqual(calls, []);
 
   const failure = new Error("tool failed");

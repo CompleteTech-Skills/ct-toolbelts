@@ -6,11 +6,6 @@ export type ReportAction =
 
 export type PastHold = { belt: string; version: string; at: string };
 
-export type HoldEvidence =
-  | { type: "scanner-finding"; belt: string; version: string }
-  | { type: "repo-gone"; belt: string; version: string }
-  | { type: "owner-changed"; belt: string; version: string };
-
 export type ActionCheck =
   | { allowed: true; action: ReportAction }
   | {
@@ -31,7 +26,6 @@ type CheckOptions = {
   maxHoldsPerDay: number;
   now: Date;
   holdCapacity: HoldCapacity;
-  holdEvidence?: HoldEvidence;
 };
 
 /**
@@ -128,27 +122,6 @@ function hasExactKeys(
   );
 }
 
-function supportsHold(
-  evidence: unknown,
-  belt: string,
-  version: string,
-): boolean {
-  if (!isRecord(evidence)) return false;
-  const fields = safeOwnValues(evidence);
-  if (
-    fields === null ||
-    !hasExactKeys(fields, ["type", "belt", "version"]) ||
-    fields.belt !== belt ||
-    fields.version !== version
-  ) {
-    return false;
-  }
-  return (
-    typeof fields.type === "string" &&
-    ["scanner-finding", "repo-gone", "owner-changed"].includes(fields.type)
-  );
-}
-
 function holdsInWindow(holds: readonly PastHold[], now: number): number {
   const start = now - 24 * 60 * 60 * 1000;
   return holds.reduce((count, hold) => {
@@ -227,18 +200,9 @@ export function checkReportAction(
   ) {
     return refused("invalid");
   }
-  if (
-    action.type === "hold-belt" &&
-    holdsInWindow(o.holds, o.now.getTime()) >= o.maxHoldsPerDay
-  ) {
-    return refused("daily-hold-limit");
-  }
-  if (
-    action.type === "hold-belt" &&
-    !supportsHold(o.holdEvidence, action.belt, action.version)
-  ) {
-    return refused("no-evidence");
-  }
+  // No trusted scan or repository lookup is available to this checker yet.
+  // Caller supplied evidence is not authoritative, so holds stay disabled.
+  if (action.type === "hold-belt") return refused("no-evidence");
   return { allowed: true, action };
 }
 
