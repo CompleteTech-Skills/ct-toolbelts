@@ -39,6 +39,25 @@ const choices = {
   ],
 } as const satisfies Record<string, readonly (readonly [string, Answer])[]>;
 
+/**
+ * Claude Code (2.1.358) folds a question after about three lines, but shows the
+ * description of its answer field in full. The person has to see everything.
+ */
+function forClaudeCode(text: string): {
+  message: string;
+  description?: string;
+} {
+  if (text.length <= 200 && !text.includes("\n")) return { message: text };
+  const end = text.search(/\n|[.?] /) + 1;
+  const first = text.slice(0, end).trim();
+  return end > 0 && first.length <= 200
+    ? { message: first, description: text.slice(end).trim() }
+    : {
+        message: "Tool Belts needs your answer. Read this first:",
+        description: text,
+      };
+}
+
 type Pending = {
   kind: keyof typeof choices;
   settle(answer: Answer): void;
@@ -59,6 +78,7 @@ export function createPersonQuestions(o: {
 } {
   const pending = new Map<string, Pending>();
   let supported = false;
+  let foldsQuestions = false;
   let ended = false;
   let nextId = 0;
   const send = (message: object) =>
@@ -77,6 +97,8 @@ export function createPersonQuestions(o: {
       const params = record(message.params) ? message.params : {};
       const offered = record(params.capabilities) ? params.capabilities : {};
       const form = offered.elicitation;
+      const client = record(params.clientInfo) ? params.clientInfo : {};
+      foldsQuestions = client.name === "claude-code";
       // An empty object means the form style, which is the older meaning.
       supported =
         record(form) && (Object.keys(form).length === 0 || record(form.form));
@@ -119,17 +141,23 @@ export function createPersonQuestions(o: {
           resolve(answer);
         };
         pending.set(id, { kind, settle });
+        const shown: { message: string; description?: string } = foldsQuestions
+          ? forClaudeCode(message)
+          : { message };
         send({
           id,
           method: "elicitation/create",
           params: {
-            message,
+            message: shown.message,
             requestedSchema: {
               type: "object",
               properties: {
                 answer: {
                   type: "string",
                   title: "Your answer",
+                  ...(shown.description === undefined
+                    ? {}
+                    : { description: shown.description }),
                   enum: choices[kind].map(([label]) => label),
                 },
               },

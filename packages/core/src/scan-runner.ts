@@ -156,11 +156,13 @@ export async function runScanners(
         `${version.stdout}${version.stderr}`.trim() !== scanner.version
       ) {
         const missing =
-          version.exitCode === null && /ENOENT|not found/i.test(version.stderr);
+          // A program that starts others, such as unshare, reports 127.
+          (version.exitCode === null || version.exitCode === 127) &&
+          /ENOENT|not found|no such file/i.test(version.stderr);
         failures.push({
           scanner: scanner.id,
           reason: missing
-            ? "Scanner program is missing."
+            ? "Scanner program is missing. Install it, or add its folder to the PATH that the agent uses"
             : version.exitCode === null
               ? "Scanner version check crashed."
               : "Scanner version did not match the pinned exact version.",

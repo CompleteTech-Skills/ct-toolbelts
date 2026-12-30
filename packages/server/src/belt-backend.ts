@@ -148,7 +148,7 @@ export function createBeltBackend(deps: BeltBackendDeps) {
         tool.fingerprint === fingerprint
           ? ""
           : ", which differs from the one in the belt";
-      const says = tool.readOnlyLabel ? " The server says it only reads." : "";
+      const says = tool.readOnlyLabel ? " The server says it only reads" : "";
       return {
         ...row,
         line: `${line}${changed}: "${tool.about}"${says}`,
@@ -167,8 +167,10 @@ export function createBeltBackend(deps: BeltBackendDeps) {
       some.length
         ? [
             title,
+            // Some agents show it all on one line, so it has to read well there.
             ...some.map(
-              (row) => `- ${row.line}${why ? `: ${row.blocked}` : ""}`,
+              (row, index) =>
+                `(${index + 1}) ${row.line}${why ? `: ${row.blocked}` : ""}${index + 1 === some.length ? "." : ";"}`,
             ),
           ]
         : [];
@@ -189,7 +191,7 @@ export function createBeltBackend(deps: BeltBackendDeps) {
         rows.tools.filter((row) => row.ask),
       ),
       ...(known.length
-        ? [`Already allowed: ${known.map((row) => row.label).join(", ")}`]
+        ? [`Already allowed: ${known.map((row) => row.label).join(", ")}.`]
         : []),
       ...list(
         "Left out:",

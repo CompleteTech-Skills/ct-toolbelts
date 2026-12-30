@@ -26,13 +26,19 @@ export class ToolServerRestartedError extends Error {
 }
 
 export function serversFromConfig(
-  agent: "claude-code" | "codex" | "antigravity" | "pi",
+  agent: "claude-code" | "codex" | "antigravity" | "pi" | "openclaw" | "hermes",
   parsed: unknown,
 ): ServerRef[] {
   if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed))
     return [];
-  const root = parsed as Record<string, unknown>;
-  const field = agent === "codex" ? "mcp_servers" : "mcpServers";
+  let root = parsed as Record<string, unknown>;
+  let field =
+    agent === "codex" || agent === "hermes" ? "mcp_servers" : "mcpServers";
+  if (agent === "openclaw") {
+    if (root.mcp === null || typeof root.mcp !== "object") return [];
+    root = root.mcp as Record<string, unknown>;
+    field = "servers";
+  }
   const servers = root[field];
   if (servers === null || typeof servers !== "object" || Array.isArray(servers))
     return [];

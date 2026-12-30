@@ -1,4 +1,5 @@
-export type AgentId = "claude-code" | "codex" | "antigravity" | "pi";
+export type AgentId =
+  "claude-code" | "codex" | "antigravity" | "pi" | "openclaw" | "hermes";
 
 export type Support<T> =
   { supported: true; use: T } | { supported: false; reason: string };

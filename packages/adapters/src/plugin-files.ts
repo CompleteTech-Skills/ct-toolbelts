@@ -1,3 +1,4 @@
+import { fixedTools } from "../../server/src/mcp-server.ts";
 import type { AgentId } from "./adapter-contract.ts";
 
 export type PluginFile = { path: string; text: string };
@@ -21,7 +22,9 @@ function pluginManifest(version: string): Record<string, string> {
   };
 }
 
-function serverConfig(agent: Exclude<AgentId, "pi">): Record<string, unknown> {
+function serverConfig(
+  agent: Exclude<AgentId, "pi" | "hermes">,
+): Record<string, unknown> {
   const args = ["./dist/command.js", "serve", "--agent", agent];
   if (agent === "claude-code") {
     args[0] = "${CLAUDE_PLUGIN_ROOT}/dist/command.js";
@@ -69,6 +72,29 @@ export function pluginFiles(
           keywords: ["pi-package"],
           pi: { extensions: ["./dist/extension.js"] },
           engines: { node: ">=22.19.0" },
+        }),
+      ];
+    case "openclaw":
+      return [
+        jsonFile("openclaw.plugin.json", {
+          id: "ct-toolbelts",
+          ...pluginManifest(o.version),
+          configSchema: { type: "object", additionalProperties: false },
+          ...serverConfig(agent),
+          // Otherwise OpenClaw hides them behind its own tool search.
+          toolMetadata: Object.fromEntries(
+            fixedTools(false).map(({ name }) => [name, { loading: "always" }]),
+          ),
+        }),
+      ];
+    case "hermes":
+      // JSON is also valid YAML. The code is in hermes/plugin.
+      return [
+        jsonFile("plugin.yaml", {
+          ...pluginManifest(o.version),
+          provides_tools: fixedTools(false).map(
+            ({ name }) => `toolbelts_${name}`,
+          ),
         }),
       ];
   }

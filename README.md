@@ -47,7 +47,7 @@ An agent that needs one tool searches for a skill. An agent that needs several s
 
 ## Install
 
-There is nothing to install yet. The first release is planned for four agents:
+There is nothing to install yet. The first release is planned for six agents:
 
 | Agent | Where the picker opens |
 |---|---|
@@ -55,6 +55,10 @@ There is nothing to install yet. The first release is planned for four agents:
 | Codex | A local web page |
 | Antigravity | A panel in the app, or a local web page from the terminal |
 | Pi | A full keyboard screen in the terminal |
+| OpenClaw | Not decided yet |
+| Hermes | Not decided yet |
+
+[Tool Belts in each agent](docs/agents.md) shows what works today and how to try it from this repo.
 
 Whether each agent can add and remove skills in the middle of a session is [being tested first](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/13), and the result may change this table.
 
@@ -195,7 +199,7 @@ The work is one [program](https://github.com/CompleteTech-Skills/ct-toolbelts/is
 |---|---|
 | [0. Prove the design](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/1) | The mid-session test and the open decisions |
 | [1. Core engine](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/2) | Belt files, search, loading, scoring, approvals and scans |
-| [2. Agents, picker and public belts](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/3) | The picker, four agent adapters and the public belt repo |
+| [2. Agents, picker and public belts](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/3) | The picker, six agent adapters and the public belt repo |
 | [3. First release](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/4) | Packaging, docs and [fifteen release checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) in all four agents |
 
 The planned build is one shared core with a thin adapter for each agent. The core runs on your machine and delivers belts through a local MCP server. It will be written in TypeScript and need Node.js 22.19 or later.

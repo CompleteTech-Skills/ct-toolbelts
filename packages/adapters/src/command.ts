@@ -3,24 +3,37 @@ import { supportsNode } from "../../core/src/runtime.ts";
 import { serve } from "../../server/src/mcp-server.ts";
 
 export type Command =
-  | { command: "serve"; agent: AgentId; session: string | null }
+  | {
+      command: "serve";
+      agent: AgentId;
+      session: string | null;
+      contextWindow?: number;
+    }
   | { command: "import"; from: string; mine: boolean; replace: boolean }
   | { command: "help" }
   | { command: "version" }
   | { command: "error"; message: string };
 
-export const HELP = `Usage: ct-toolbelts serve --agent <agent> [--session <id>]
+export const HELP = `Usage: ct-toolbelts serve --agent <agent> [--session <id>] [--context-window <tokens>]
        ct-toolbelts import <file or https link> [--mine] [--replace]
        ct-toolbelts --help
        ct-toolbelts --version
 
-Agents: claude-code, codex, antigravity, pi
-Pi requires --session. Claude Code creates a session when one is not given.
+Agents: claude-code, codex, antigravity, pi, openclaw, hermes
+Pi and Hermes require --session. Claude Code and OpenClaw create a session when
+one is not given. The load score needs --context-window.
 import adds a belt to your library. It loads nothing. Use --mine for a belt you
 wrote yourself, which may name servers that only you have.
 `;
 
-const agents = new Set<AgentId>(["claude-code", "codex", "antigravity", "pi"]);
+const agents = new Set<AgentId>([
+  "claude-code",
+  "codex",
+  "antigravity",
+  "pi",
+  "openclaw",
+  "hermes",
+]);
 const failure = (message: string): Command => ({ command: "error", message });
 
 export function parseCommand(args: readonly string[]): Command {
@@ -49,13 +62,24 @@ export function parseCommand(args: readonly string[]): Command {
   let agent: AgentId | undefined;
   let session: string | null = null;
   let hasSession = false;
+  let contextWindow: number | null = null;
   for (let i = 1; i < args.length; i += 1) {
     const option = args[i];
-    if (option !== "--agent" && option !== "--session") {
+    if (
+      option !== "--agent" &&
+      option !== "--session" &&
+      option !== "--context-window"
+    ) {
       return failure(`Unknown argument: ${option}`);
     }
     const isAgent = option === "--agent";
-    if ((isAgent && agent !== undefined) || (!isAgent && hasSession)) {
+    if (
+      isAgent
+        ? agent !== undefined
+        : option === "--session"
+          ? hasSession
+          : contextWindow !== null
+    ) {
       return failure(`Repeated option: ${option}`);
     }
     const value = args[i + 1];
@@ -67,6 +91,10 @@ export function parseCommand(args: readonly string[]): Command {
       if (!agents.has(value as AgentId))
         return failure(`Unknown agent: ${value}`);
       agent = value as AgentId;
+    } else if (option === "--context-window") {
+      contextWindow = Number(value);
+      if (!/^\d{1,9}$/.test(value) || contextWindow === 0)
+        return failure("The context window must be a number of tokens.");
     } else {
       hasSession = true;
       if (
@@ -84,7 +112,14 @@ export function parseCommand(args: readonly string[]): Command {
 
   if (agent === undefined) return failure("Missing required option: --agent.");
   if (agent === "pi" && !hasSession) return failure("Pi requires --session.");
-  return { command: "serve", agent, session };
+  if (agent === "hermes" && !hasSession)
+    return failure("Hermes requires --session. Use the Tool Belts plugin.");
+  return {
+    command: "serve",
+    agent,
+    session,
+    ...(contextWindow === null ? {} : { contextWindow }),
+  };
 }
 
 export async function runCommand(
@@ -104,6 +139,7 @@ export async function runCommand(
     createHandler(o: {
       agent: AgentId;
       session: string | null;
+      contextWindow?: number;
     }): Promise<{ handle(message: unknown): Promise<object | null> }>;
   },
 ): Promise<number> {
@@ -142,12 +178,18 @@ export async function runCommand(
   }
 
   const session =
-    command.agent === "claude-code"
+    command.agent === "claude-code" || command.agent === "openclaw"
       ? (command.session ?? deps.newSessionId())
       : command.session;
   let handler: { handle(message: unknown): Promise<object | null> };
   try {
-    handler = await deps.createHandler({ agent: command.agent, session });
+    handler = await deps.createHandler({
+      agent: command.agent,
+      session,
+      ...(command.contextWindow === undefined
+        ? {}
+        : { contextWindow: command.contextWindow }),
+    });
   } catch (error) {
     return fail(error);
   }

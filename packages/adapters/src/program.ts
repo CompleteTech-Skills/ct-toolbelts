@@ -535,9 +535,11 @@ export async function runProgramCommand(
   const createHandler = async ({
     agent,
     session,
+    contextWindow = null,
   }: {
     agent: AgentId;
     session: string | null;
+    contextWindow?: number | null;
   }): Promise<MessageHandler> => {
     const root = dirname(libraryRoot(o.platform, o.env, o.home));
     const connectors: Connector[] = [
@@ -635,7 +637,7 @@ export async function runProgramCommand(
         grants,
         origins: openOrigins(join(root, "origins", `${file}.json`)),
         overrides: openOverrides(join(root, "overrides.json")),
-        contextWindow: async () => null,
+        contextWindow: async () => contextWindow,
       });
       const tools = createToolBackend({
         servers,
@@ -658,7 +660,7 @@ export async function runProgramCommand(
             tools: tools.parts,
             ask: questions.ask,
             grants,
-            contextWindow: async () => null,
+            contextWindow: async () => contextWindow,
           }),
           skills.parts,
         ),
