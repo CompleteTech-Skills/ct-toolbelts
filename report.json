@@ -1,6 +1,0 @@
-{
-  "title": "Test unload order score and identity refreshes",
-  "summary": "I added a self-contained test for unloading the same differently sized items in opposite orders through the actual unload form values. It checks descending loaded rows, actionable IDs, retained text for the item that remains in context, and scores against an independently assembled inventory after each response. The intermediate warnings differ, the final score displays agree, and the untouched item's reordered control still targets its identity.",
-  "tests": "Node 24.24.0: npm run format:check (pending final ./check); npm run typecheck (passed); node --experimental-strip-types --test test/unload-order-score-paths.test.mjs (passed, 1 test). The required final ./check is pending.",
-  "limits": ["The test uses local synthetic observations; behavior in live agents remains unverified."]
-}
