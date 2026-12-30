@@ -113,7 +113,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
     skipped: initial.skipped.map((entry) => ({ ...entry })),
   };
   let round = 1;
-  let inFlight: Promise<SearchPageSnapshot<R>> | undefined;
+  let inFlight: Promise<void> | undefined;
 
   return {
     snapshot(): SearchPageSnapshot<R> {
@@ -131,7 +131,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
       }
 
       if (inFlight !== undefined) {
-        return inFlight;
+        return inFlight.then(() => buildSnapshot(current, round));
       }
 
       if (!hasContinuingSources(current)) {
@@ -163,7 +163,6 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
           };
           round += 1;
           inFlight = undefined;
-          return buildSnapshot(current, round);
         },
         (error) => {
           inFlight = undefined;
@@ -172,7 +171,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
       );
 
       inFlight = run;
-      return run;
+      return run.then(() => buildSnapshot(current, round));
     },
   };
 }
