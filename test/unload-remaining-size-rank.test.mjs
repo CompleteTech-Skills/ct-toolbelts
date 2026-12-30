@@ -79,6 +79,17 @@ test("successful unload announces the refreshed largest row, ties, and retained 
   assert.match(view.announcement, /Still counting: Guide\./);
 });
 
+test("still-loaded target is reported as remaining in context", () => {
+  const before = snapshot([row("target", "Guide", 900)]);
+  const refreshed = snapshot([row("target", "Guide", 900)]);
+
+  const rank = unloadRemainingSizeRank(before, refreshed, "target");
+
+  assert.match(rank, /Guide remains in context/i);
+  assert.match(rank, /Guide is still loaded after refresh/i);
+  assert.doesNotMatch(rank, /Guide does not remain in context/i);
+});
+
 test("distinguishes no loaded rows with retained context from an empty context", async () => {
   const removed = row("removed", "Last", 900);
   const retained = await unloadWith(

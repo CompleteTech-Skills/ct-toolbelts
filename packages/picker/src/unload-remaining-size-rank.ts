@@ -17,7 +17,8 @@ export function unloadRemainingSizeRank(
     refreshed.staying.map((row) => [row.id, row]),
   );
   const removedName = removed?.name ?? "The item";
-  const remainsInContext = refreshedStayingById.has(removedId);
+  const remainsInContext =
+    refreshedLoadedById.has(removedId) || refreshedStayingById.has(removedId);
   const contextStatus = remainsInContext
     ? `${removedName} remains in context.`
     : `${removedName} does not remain in context.`;
