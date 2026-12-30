@@ -145,3 +145,12 @@ test("listing token estimates must be finite and non-negative", () => {
     );
   }
 });
+
+test("no-item listing scores use exact half-up rounding", () => {
+  const result = compareCodeMode({
+    items: [],
+    context: { totalContext: 1000 },
+    listingTokens: 173,
+  });
+  assert.equal(result.codeMode.display, "43.3");
+});

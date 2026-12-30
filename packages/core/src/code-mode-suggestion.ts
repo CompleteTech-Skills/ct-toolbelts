@@ -44,46 +44,24 @@ export function compareCodeMode(o: {
       !(item.kind === "tool" && item.definitionInContext === false),
   );
   if (listingItem) listingItem.tokens += o.listingTokens;
-  const calculated = calculateLoadScore({
-    ...o.context,
-    items: listingItem
-      ? codeItems
-      : [
-          ...codeItems,
-          {
-            kind: "skill",
-            tokens: o.listingTokens,
-            loaded: false,
-            inContext: true,
-          },
-        ],
-  });
-  let codeMode = calculated;
-  if (!listingItem) {
-    const rawScore =
-      calculated.rawScore === null ? null : calculated.rawScore - 0.5;
-    const rounded = rawScore === null ? null : Math.floor(rawScore * 10 + 0.5);
-    const level =
-      rounded === null
-        ? null
-        : rounded >= 750
-          ? "strong-warning"
-          : rounded >= 500
-            ? "slow-down"
-            : rounded >= 250
-              ? "warning"
-              : "good";
-    codeMode = {
-      ...calculated,
-      itemCount: Math.max(0, calculated.itemCount - 1),
-      rawScore,
-      display:
-        rounded === null
-          ? "unknown"
-          : (rounded / 10).toFixed(1).replace(/\.0$/, ""),
-      level,
-    };
-  }
+  const calculated = calculateLoadScore(
+    {
+      ...o.context,
+      items: listingItem
+        ? codeItems
+        : [
+            ...codeItems,
+            {
+              kind: "skill",
+              tokens: o.listingTokens,
+              loaded: false,
+              inContext: true,
+            },
+          ],
+    },
+    listingItem ? 0 : -1,
+  );
+  const codeMode = calculated;
   const rank = (level: LoadScore["level"]): number =>
     level === null ? -1 : levels.indexOf(level);
   return {
