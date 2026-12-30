@@ -126,6 +126,13 @@ test("tool list stays fixed, code mode adds only its two tools, and instructions
   assert.ok(ownToolTokens(true) > ownToolTokens(false));
 });
 
+test("normal mode rejects look_up_tool even when the backend supports it", async (t) => {
+  const { request } = await setup(t);
+  const response = await request("look_up_tool", { name: "alpha/format_doc" });
+  assert.equal(response.result.isError, true);
+  assert.match(response.result.content[0].text, /Unknown tool/);
+});
+
 test("refuses un-loaded calls and unknown or incorrectly typed arguments before backend calls", async (t) => {
   const { text, b } = await setup(t);
   assert.match(
@@ -250,17 +257,17 @@ test("only loaded results update session state; shared items remain loaded", asy
   );
 });
 
-test("unloading an item inside a belt reports the containing load", async (t) => {
+test("unloading an item inside a belt keeps the other items loaded", async (t) => {
   const { text, result } = await setup(t);
   await text("load", { name: "pack" });
-  assert.match(
-    await text("unload", { name: "plain-style" }),
-    /inside load pack/,
+  const unloaded = JSON.parse(await text("unload", { name: "plain-style" }));
+  assert.deepEqual(unloaded.stillLoaded, ["alpha/format_doc"]);
+  assert.deepEqual(
+    unloaded.staysInContext.map((item) => item.name),
+    ["plain-style"],
   );
-  assert.match(
-    await text("read_skill", { name: "plain-style" }),
-    /Full skill instructions/,
-  );
+  assert.deepEqual(unloaded.loads, { pack: [itemTool] });
+  assert.match(await text("read_skill", { name: "plain-style" }), /not loaded/);
   assert.match((await result("status")).content[0].text, /Loaded: pack/);
 });
 
