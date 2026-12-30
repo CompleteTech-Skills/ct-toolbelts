@@ -1,11 +1,8 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Test recovery from joined cached search failures",
+  "summary": "Added deterministic coverage for synchronous throws and asynchronous rejections from a shared cached search. The tests confirm all joined callers settle, failed answers are not cached, retries issue a new request when quota allows, and identical text on another source remains isolated. They also verify that a failed final-slot request consumes quota after reopening the cache.",
+  "tests": "Node 24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/cache-rejection-join-recovery.test.mjs (3 passed); npm run typecheck passed. ./check is the final required gate.",
+  "limits": [
+    "The tests use synthetic callbacks and a recording in-memory CacheFile; no live source was exercised."
+  ]
 }
