@@ -497,6 +497,52 @@ test("deferred definitions enter the score only when their text becomes resident
   assert.deepEqual(first.items, [deferred]);
 });
 
+test("expanding a deferred definition uses its resident size for later measurements", () => {
+  const start = startContext(
+    measured({ totalWindow: 10_000, freeSpace: null }),
+  );
+  const deferred = { ...tool("deferred", 1_000), definitionInContext: false };
+  const loaded = changeContext(
+    start,
+    { type: "load", items: [deferred] },
+    {
+      phase: "start",
+      report: { totalWindow: 10_000, freeSpace: null },
+      userSetting: null,
+    },
+  );
+  const expanded = changeContext(
+    loaded,
+    { type: "expand", items: [tool("deferred", 100)] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 9_900 },
+      userSetting: null,
+    },
+  );
+
+  assert.deepEqual(expanded.items, [tool("deferred", 100)]);
+  assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).display, "3");
+  assert.equal(calculateLoadScore(toLoadScoreInput(expanded)).tokensUsed, 100);
+  assert.deepEqual(toLoadScoreInput(expanded).residentTokens, []);
+
+  const measuredAgain = changeContext(
+    expanded,
+    { type: "load", items: [] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 9_700 },
+      userSetting: null,
+    },
+  );
+  assert.deepEqual(toLoadScoreInput(measuredAgain).residentTokens, [100]);
+  assert.equal(measuredAgain.available.tokens, 9_800);
+  assert.equal(
+    calculateLoadScore(toLoadScoreInput(measuredAgain)).tokensUsed,
+    100,
+  );
+});
+
 test("rejects null and other invalid item sizes for loads and expansions", () => {
   const start = startContext(
     measured({ totalWindow: 10_000, freeSpace: null }),

@@ -145,7 +145,9 @@ export function changeContext(
         ) {
           items[index] = {
             ...incoming,
-            tokens: Math.max(previous.tokens, incoming.tokens),
+            tokens: isResident(previous)
+              ? Math.max(previous.tokens, incoming.tokens)
+              : incoming.tokens,
             ...(isResident(previous) && !isResident(incoming)
               ? { definitionInContext: true }
               : {}),
