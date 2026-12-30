@@ -307,6 +307,32 @@ test("follows up to 3 redirects and rechecks each target", async () => {
   assert.equal(cancelled, 3);
 });
 
+test("follows a relative redirect whose path contains an at sign", async () => {
+  const seen = [];
+  const result = await previewImport(
+    { kind: "link", url: "https://belts.example.com/start" },
+    {
+      openFile: noOpenFile,
+      fetch: async (input) => {
+        seen.push(String(input));
+        if (seen.length === 1) {
+          return streamResponse([], {
+            status: 302,
+            headers: { location: "/belts/@team/release.json" },
+          });
+        }
+        return streamResponse([enc.encode(sampleJson)]);
+      },
+    },
+  );
+
+  assert.equal(result.status, "preview");
+  assert.deepEqual(seen, [
+    "https://belts.example.com/start",
+    "https://belts.example.com/belts/@team/release.json",
+  ]);
+});
+
 test("rejects redirect to http, redirect with userinfo, missing location, and fourth redirect", async () => {
   const secret = "leak-me-not";
 
@@ -613,6 +639,47 @@ test("cancellation aborts before or during fetch and cancels the body", async ()
     assert.equal(result.reason, "cancelled");
     assert.equal(cancelled, true);
   }
+});
+
+test("cancels a file iterator when openFile resolves after cancellation", async () => {
+  let resolveOpen;
+  let returned = false;
+  const controller = new AbortController();
+  const opening = new Promise((resolve) => {
+    resolveOpen = resolve;
+  });
+  const resultPromise = previewImport(
+    { kind: "file", path: "/virtual/slow.json" },
+    {
+      openFile: () => opening,
+      fetch: noOpenFile,
+    },
+    { signal: controller.signal, timeoutMs: 5000 },
+  );
+
+  controller.abort();
+  const result = await resultPromise;
+  assert.equal(result.status, "failed");
+  assert.equal(result.reason, "cancelled");
+
+  resolveOpen({
+    isFile: true,
+    chunks: {
+      [Symbol.asyncIterator]() {
+        return {
+          async next() {
+            return { done: true, value: undefined };
+          },
+          async return() {
+            returned = true;
+            return { done: true, value: undefined };
+          },
+        };
+      },
+    },
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(returned, true);
 });
 
 test("rejects bad UTF-8 for both file and link", async () => {

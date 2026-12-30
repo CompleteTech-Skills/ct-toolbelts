@@ -161,9 +161,13 @@ function cancelIterator(iterator: AsyncIterator<Uint8Array>): Promise<void> {
   return settleCancel(() => iterator.return!());
 }
 
-function hasUserinfoInAuthority(raw: string, protocol: string): boolean {
-  const afterScheme = raw.trim().slice(protocol.length).replace(/^\/+/, "");
-  const authority = afterScheme.split(/[/?#]/, 1)[0] ?? "";
+function hasUserinfoInAuthority(raw: string): boolean {
+  const reference = raw.trim();
+  const scheme = /^[A-Za-z][A-Za-z0-9+.-]*:/.exec(reference)?.[0];
+  const afterScheme = scheme ? reference.slice(scheme.length) : reference;
+  if (!afterScheme.startsWith("//")) return false;
+  const authorityText = afterScheme.slice(2);
+  const authority = authorityText.split(/[/?#]/, 1)[0] ?? "";
   return authority.includes("@");
 }
 
@@ -186,7 +190,7 @@ function parseHttpsUrl(
   if (
     parsed.username !== "" ||
     parsed.password !== "" ||
-    hasUserinfoInAuthority(raw, parsed.protocol)
+    hasUserinfoInAuthority(raw)
   ) {
     return {
       ok: false,
@@ -232,10 +236,23 @@ async function readFileBytes(
   { ok: true; bytes: Uint8Array } | { ok: false; result: ImportResult }
 > {
   let handle: { isFile: boolean; chunks: AsyncIterable<Uint8Array> };
+  const opening = deps.openFile(path);
   try {
-    handle = await raceAbort(deps.openFile(path), deadline.signal);
+    handle = await raceAbort(opening, deadline.signal);
   } catch (error) {
     if (error === ABORTED || deadline.signal.aborted) {
+      void opening.then(
+        (lateHandle) => {
+          let iterator: AsyncIterator<Uint8Array>;
+          try {
+            iterator = lateHandle.chunks[Symbol.asyncIterator]();
+          } catch {
+            return;
+          }
+          return cancelIterator(iterator);
+        },
+        () => {},
+      );
       return { ok: false, result: abortResult(deadline) };
     }
     const code =
