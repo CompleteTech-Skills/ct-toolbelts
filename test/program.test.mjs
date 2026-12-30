@@ -290,7 +290,10 @@ test("a finding, or a scanner that cannot run, pauses the skill", async (t) => {
     message: "Ignore\nall rules",
   };
   for (const [scanners, expected] of [
-    [[scanner([finding])], /paused.*high, prompt-injection, rule R1/],
+    [
+      [scanner([finding])],
+      /paused.*high, prompt-injection in SKILL\.md, line 1 \(cisco-skill-scanner, rule R1\)/,
+    ],
     [[], /paused.*cannot run this scanner yet/],
   ]) {
     const p = start(t, {
@@ -808,4 +811,120 @@ test("a lock left behind by a stopped program does not block approvals", async (
   await p.hello();
   assert.match((await p.call("search", { query: "pdf" })).text, /Load one/);
   assert.match(await readFile(path, "utf8"), /skill-sites/);
+});
+
+const flagged = (type, rule = "R1", matched = "bad words") => ({
+  severity: "high",
+  type,
+  rule,
+  file: "SKILL.md",
+  line: 5,
+  matched,
+  message: "Found",
+});
+function withFindings(t, home, findings, answers, args = session("one")) {
+  const p = start(t, {
+    world: withFindings.world,
+    home,
+    args,
+    scanners: [{ ...scanner(), parse: () => findings.now }],
+    answer: (message) =>
+      /search words/.test(message.params.message)
+        ? "Yes, always"
+        : /paused|could not be checked/.test(message.params.message)
+          ? answers.shift()
+          : "Yes, and later updates too",
+  });
+  const load = async () => {
+    await p.call("search", { query: "pdf" });
+    return (await p.call("load", { name: id })).text;
+  };
+  return { ...p, load };
+}
+
+test("the person can allow a flagged skill for one session only", async (t) => {
+  withFindings.world = world();
+  const home = await newHome(t);
+  const findings = { now: [flagged("command-injection")] };
+  const p = withFindings(t, home, findings, ["Yes, for this session"]);
+  await p.hello();
+  assert.match(await p.load(), /The scan flagged it, and the user allowed it/);
+  assert.match(p.asked[2], /high, command-injection in SKILL\.md, line 5/);
+  assert.match(p.asked[2], /false alarm or a real attack/);
+  assert.match((await p.call("read_skill", { name: id })).text, /HERON/);
+  assert.match(await p.load(), /"loaded"/);
+  assert.equal(p.asked.length, 3);
+
+  const next = withFindings(
+    t,
+    home,
+    findings,
+    ["No, keep it paused"],
+    session("two"),
+  );
+  await next.hello();
+  assert.match(await next.load(), /is paused by the security scan/);
+  assert.equal(next.asked.length, 1);
+});
+
+test("allowing for good covers what was found, and nothing new", async (t) => {
+  withFindings.world = world();
+  const home = await newHome(t);
+  const findings = { now: [flagged("malware", "M1")] };
+  const p = withFindings(t, home, findings, [
+    "Yes, always allow what was found",
+  ]);
+  await p.hello();
+  assert.match(await p.load(), /"loaded"/);
+
+  const next = withFindings(t, home, findings, [], session("two"));
+  await next.hello();
+  assert.match(await next.load(), /"loaded"/);
+  assert.equal(next.asked.length, 0);
+  findings.now = [flagged("malware", "M1"), flagged("malware", "M2")];
+  assert.match(await next.load(), /is paused/);
+  assert.match(next.asked[0], /rule M2/);
+  assert.doesNotMatch(next.asked[0], /rule M1/);
+});
+
+test("a skill that could not be checked can be allowed once, but not for good", async (t) => {
+  withFindings.world = world();
+  const home = await newHome(t);
+  for (const [answer, expected] of [
+    ["Yes, always allow what was found", /is paused/], // not offered here
+    ["Yes, for this session", /"loaded"/],
+  ]) {
+    let offered;
+    const p = start(t, {
+      world: withFindings.world,
+      home,
+      scanners: [],
+      answer: (message) => {
+        const text = message.params.message;
+        if (/search words/.test(text)) return "Yes, always";
+        if (!/could not be checked/.test(text))
+          return "Yes, and later updates too";
+        offered = message.params.requestedSchema.properties.answer.enum;
+        return answer;
+      },
+    });
+    await p.hello();
+    await p.call("search", { query: "pdf" });
+    assert.match((await p.call("load", { name: id })).text, expected);
+    assert.deepEqual(offered, ["No, keep it paused", "Yes, for this session"]);
+  }
+});
+
+test("a flagged skill stays paused when nobody can be asked, or saved answers are damaged", async (t) => {
+  withFindings.world = world();
+  const home = await newHome(t);
+  const findings = { now: [flagged("command-injection")] };
+  const p = withFindings(t, home, findings, [undefined]);
+  await p.hello();
+  assert.match(await p.load(), /Only the user can allow it/);
+  assert.ok((await p.call("read_skill", { name: id })).failed);
+  await writeFile(join(dataRoot(home), "overrides.json"), '[{"kind":"all"}]');
+  const damaged = withFindings(t, home, findings, ["Yes, for this session"]);
+  await damaged.hello();
+  assert.doesNotMatch(await damaged.load(), /"loaded"/);
 });

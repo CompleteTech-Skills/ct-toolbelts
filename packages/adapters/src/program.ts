@@ -34,6 +34,11 @@ import {
   type ScannerChoice,
 } from "../../core/src/scanner-choice.ts";
 import { runProgram } from "../../core/src/scanner-process.ts";
+import {
+  addOverrides,
+  checkOverrides,
+  type ScanOverride,
+} from "../../core/src/scan-overrides.ts";
 import { skillSpector } from "../../core/src/scanners.ts";
 import { ciscoSkillScanner } from "../../core/src/scanners/cisco-skill-scanner.ts";
 import { razin } from "../../core/src/scanners/razin.ts";
@@ -234,6 +239,20 @@ function openOrigins(path: string): OriginStore {
   };
 }
 
+function openOverrides(path: string) {
+  const list = async () => {
+    const value = await readJson(path);
+    return value === undefined ? [] : checkOverrides(value);
+  };
+  return {
+    list,
+    add: (added: readonly ScanOverride[]) =>
+      withGrantFileLock(path, async () =>
+        writeJson(path, addOverrides(await list(), added)),
+      ),
+  };
+}
+
 function openFingerprints(path: string) {
   const read = async () => {
     const value = await readJson(path);
@@ -419,6 +438,7 @@ export async function runProgramCommand(
         ask: questions.ask,
         grants,
         origins: openOrigins(join(root, "origins", `${file}.json`)),
+        overrides: openOverrides(join(root, "overrides.json")),
         contextWindow: async () => null,
       });
       const tools = createToolBackend({
