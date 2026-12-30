@@ -124,7 +124,10 @@ export function recheckRecipientChoice(
       items: [],
       message,
       review: freshReview,
-      view: recipientChoiceView(freshReview, { notice: message }),
+      view: recipientChoiceView(freshReview, {
+        notice: message,
+        announcement: message,
+      }),
     };
   }
 

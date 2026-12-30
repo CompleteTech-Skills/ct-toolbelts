@@ -35,6 +35,8 @@ export type RecipientChoiceScreenOptions = {
   reviewId?: string;
   /** Optional notice shown above the screen body. */
   notice?: string | null;
+  /** Optional announcement override for a refreshed review. */
+  announcement?: string | null;
 };
 
 export type RecipientChoiceActionResult<T extends LoadableItem = BeltItem> =
@@ -374,7 +376,11 @@ export function recipientChoiceView<T extends LoadableItem>(
   return {
     title: "Check item availability",
     body,
-    announcement: buildAnnouncement(review.beltName, availability),
+    announcement:
+      typeof options?.announcement === "string" &&
+      options.announcement.trim().length > 0
+        ? cleanText(options.announcement.trim())
+        : buildAnnouncement(review.beltName, availability),
   };
 }
 
