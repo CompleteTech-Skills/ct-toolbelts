@@ -163,6 +163,25 @@ test("a saved copy without completeness counts is refreshed", async () => {
   assert.equal(result.from, "download");
 });
 
+test("a saved copy with invalid counts is refreshed", async () => {
+  const file = memoryFile(
+    JSON.stringify({
+      format: 2,
+      url,
+      fetchedAt: "2026-12-30T11:00:00.000Z",
+      text: JSON.stringify([valid]),
+      leftOut: -1,
+      skipped: 0,
+    }),
+  );
+  const fixture = make({ file });
+
+  const result = await fixture.index.get();
+
+  assert.equal(fixture.calls, 1);
+  assert.equal(result.from, "download");
+});
+
 test("offline without a saved copy rejects clearly", async () => {
   const fixture = make({
     fetch: async () => {
