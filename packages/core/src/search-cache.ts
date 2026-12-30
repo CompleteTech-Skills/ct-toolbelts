@@ -1,4 +1,8 @@
-import { openLockFile, type LockFileOptions } from "./lock-file.ts";
+import {
+  openLockFile,
+  retryWindowsFileOperation,
+  type LockFileOptions,
+} from "./lock-file.ts";
 
 /** A successful source response or a source failure. */
 export type SavedAnswer =
@@ -382,8 +386,11 @@ export function nodeCacheFile(
     | "delayMs"
     | "maxAttempts"
     | "maxTransientAttempts"
-  >,
+  > & { rename?: typeof rename },
 ): CacheFile {
+  const renameFile = lockOptions?.rename ?? rename;
+  const retry = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, lockOptions);
   return {
     async withLock(operation) {
       await mkdir(dirname(path), { recursive: true });
@@ -394,12 +401,12 @@ export function nodeCacheFile(
         await handle.close();
         return await operation();
       } finally {
-        await rm(lock, { force: true });
+        await retry(() => rm(lock, { force: true }));
       }
     },
     async read() {
       try {
-        return await readFile(path, "utf8");
+        return await retry(() => readFile(path, "utf8"));
       } catch (error) {
         if ((error as { code?: string }).code === "ENOENT") return undefined;
         throw error;
@@ -416,10 +423,12 @@ export function nodeCacheFile(
         await handle.sync();
         await handle.close();
         handle = undefined;
-        await rename(temporary, path);
+        await retry(() => renameFile(temporary, path));
       } catch (error) {
         if (handle) await handle.close().catch(() => undefined);
-        await rm(temporary, { force: true }).catch(() => undefined);
+        await retry(() => rm(temporary, { force: true })).catch(
+          () => undefined,
+        );
         throw error;
       }
     },
