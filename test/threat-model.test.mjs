@@ -35,7 +35,7 @@ const rows = model
   .filter((line) => !/^\|\s*[-| ]+\s*\|$/.test(line))
   .filter((line) => line.split("|")[1]?.trim() !== "Threat");
 
-test("all twenty threats have five filled cells and only one lacks an owner issue", () => {
+test("all twenty threats have five filled cells and disclose the one unowned risk", () => {
   assert.equal(rows.length, 20);
   assert.deepEqual(
     rows.map(
@@ -62,7 +62,7 @@ test("all twenty threats have five filled cells and only one lacks an owner issu
     if (cells[0] === "Server changes behaviour behind the same definition") {
       assert.equal(
         owner,
-        "Accepted, see [Tools in a Belt](decisions.md#tools-in-a-belt).",
+        "No owner issue or written maintainer acceptance is recorded; maintainer decision needed before merge.",
       );
       continue;
     }
@@ -92,7 +92,7 @@ test("scope and maintenance rule are stated", () => {
   );
   assert.match(
     introduction,
-    /Nineteen threats have linked owner issues, and one risk is accepted in \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
+    /Nineteen threats have linked owner issues; the remaining risk has no owner issue or written maintainer acceptance and remains unresolved/,
   );
   assert.match(
     model,
@@ -104,11 +104,11 @@ test("scope and maintenance rule are stated", () => {
   );
   assert.match(
     model,
-    /One risk is accepted: a server that changes its behaviour behind an unchanged definition/,
+    /The risk that a server changes its behaviour behind an unchanged definition is unresolved/,
   );
 });
 
-test("unchanged-definition server behaviour is disclosed, and accepted with a reason", async () => {
+test("unchanged-definition server behaviour is disclosed as unresolved", async () => {
   const row = rows.find((line) =>
     line.startsWith("| Server changes behaviour behind the same definition |"),
   );
@@ -123,35 +123,23 @@ test("unchanged-definition server behaviour is disclosed, and accepted with a re
   );
   assert.match(
     row,
-    /Accepted, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
+    /No owner issue or written maintainer acceptance is recorded; maintainer decision needed before merge/,
   );
   const decisions = await readFile(
     resolve(dirname(file), "decisions.md"),
     "utf8",
   );
   const section = decisions.split("## Tools in a Belt")[1].split("\n## ")[0];
-  assert.match(
-    section,
-    /\*\*Accepted risk, decided on [A-Z][a-z]+ \d+, \d{4}:\*\*/,
-  );
-  assert.match(section, /The approval setting is the only limit/);
-  assert.match(section, /“One time” asks again when a definition changes/);
-  assert.match(section, /“One time plus updates” warns and loads it/);
-  assert.match(
-    section,
-    /“Never ask” loads it without a question, including new belt items/,
-  );
-  assert.match(
-    section,
-    /With all scanners off, each new version still needs approval/,
-  );
+  assert.match(section, /\*\*Unresolved risk:\*/);
+  assert.match(section, /no owner issue or recorded maintainer acceptance/);
+  assert.match(section, /remains open for a maintainer decision before merge/);
   assert.doesNotMatch(
     section,
-    /each belt tool is approved by name|a changed definition asks again/,
+    /Accepted risk|The approval setting is the only limit/,
   );
 });
 
-test("only the one accepted risk has no owner issue", () => {
+test("only the unresolved risk has no owner issue or acceptance", () => {
   const unowned = rows.filter((row) => {
     const owner = row.split("|").slice(1, -1)[4].trim();
     return !owner
@@ -170,7 +158,7 @@ test("only the one accepted risk has no owner issue", () => {
   );
   assert.match(
     unowned[0],
-    /Accepted, see \[Tools in a Belt\]\(decisions\.md#tools-in-a-belt\)/,
+    /No owner issue or written maintainer acceptance is recorded; maintainer decision needed before merge/,
   );
 });
 
