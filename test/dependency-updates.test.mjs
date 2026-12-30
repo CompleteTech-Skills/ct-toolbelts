@@ -13,6 +13,9 @@ test("Dependabot updates the root, Actions, and finished experiment", async () =
 
   assert.equal(config.version, 2);
   assert.equal(config.updates.length, 3);
+  for (const update of config.updates) {
+    assert.ok(update["open-pull-requests-limit"] > 0);
+  }
 
   const updates = new Map(
     config.updates.map((update) => [
@@ -49,7 +52,7 @@ test("Dependabot updates the root, Actions, and finished experiment", async () =
 
   assert.equal(experiment["package-ecosystem"], "npm");
   assert.deepEqual(experiment.schedule, { interval: "weekly", day: "monday" });
-  assert.deepEqual(experiment["open-pull-requests-limit"], 0);
+  assert.equal(experiment["open-pull-requests-limit"], 3);
 
   await access(join(root, "package.json"));
   await access(join(root, ".github", "workflows"));
