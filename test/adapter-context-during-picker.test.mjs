@@ -40,6 +40,7 @@ test("context reads keep their observations while the picker is opening", async 
   const reports = [firstReport, secondReport, failedReport, recoveryReport];
   const completedRounds = [];
   const pickerCalls = [];
+  let onRoundEnd;
 
   const adapter = makeAdapter({
     agent: "claude-code",
@@ -49,14 +50,23 @@ test("context reads keep their observations while the picker is opening", async 
     },
     openPicker: {
       supported: true,
-      use: (url) => {
+      use: async (url) => {
         pickerCalls.push(url);
-        return pickerResult.promise;
+        const result = await pickerResult.promise;
+        if (result === "link-shown") {
+          onRoundEnd({ sessionId: "s1" });
+        }
+        return result;
       },
     },
     rounds: {
       supported: true,
-      use: () => () => {},
+      use: (listener) => {
+        onRoundEnd = listener;
+        return () => {
+          onRoundEnd = undefined;
+        };
+      },
     },
   });
 
@@ -80,7 +90,7 @@ test("context reads keep their observations while the picker is opening", async 
     url: "http://127.0.0.1:4301/picker",
   });
   assert.equal(Object.hasOwn(outcome, "context"), false);
-  assert.deepEqual(completedRounds, []);
+  assert.deepEqual(completedRounds, [{ sessionId: "s1" }]);
 
   const firstObservation = { totalWindow: 120_000, freeSpace: 90_000 };
   firstReport.resolve(firstObservation);
