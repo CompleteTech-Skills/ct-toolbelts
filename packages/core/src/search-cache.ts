@@ -236,16 +236,25 @@ export function createSearchCache(options: {
       }
     }
     const pending = inFlight.get(key);
+    const memoryEntry = memory.get(key);
+    const storedEntry = state.results[key];
+    const saved =
+      memoryEntry && storedEntry
+        ? storedEntry.fetchedAt > memoryEntry.fetchedAt
+          ? storedEntry
+          : memoryEntry
+        : (memoryEntry ?? storedEntry);
     if (!policy.saveToDisk) {
       if (pending) pending.diskAllowed = false;
-      if (state.results[key]) {
-        if (!memory.has(key)) memory.set(key, state.results[key]);
+      if (storedEntry) {
+        if (saved === storedEntry) memory.set(key, storedEntry);
         delete state.results[key];
         removed = true;
       }
+    } else if (memoryEntry && storedEntry && saved === storedEntry) {
+      memory.delete(key);
     }
     if (removed) await persist(state, true);
-    const saved = memory.get(key) ?? state.results[key];
     if (saved && now - saved.fetchedAt < policy.keepMs)
       return { ...saved.answer, fetchedAt: saved.fetchedAt, fromCache: true };
     if (pending) return undefined;
