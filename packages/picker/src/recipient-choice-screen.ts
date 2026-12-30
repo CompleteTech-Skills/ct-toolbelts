@@ -191,6 +191,16 @@ function renderUnavailableEntry<T extends LoadableItem>(
     el("dt", {}, "Explanation"),
     el("dd", {}, cleanText(entry.message)),
   ];
+  if (entry.item.kind === "skill") {
+    details.push(
+      el("dt", {}, "Repository"),
+      el("dd", {}, cleanText(entry.item.repo)),
+      el("dt", {}, "Path"),
+      el("dd", {}, cleanText(entry.item.path)),
+      el("dt", {}, "Commit"),
+      el("dd", {}, cleanText(entry.item.commit)),
+    );
+  }
   if (entry.tools.length > 0) {
     details.push(
       el("dt", {}, "Affected tools"),
