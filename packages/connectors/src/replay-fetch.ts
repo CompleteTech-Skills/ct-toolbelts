@@ -53,7 +53,22 @@ function matchesRequestHeaders(
   });
 }
 
-export function createReplayFetch(saved: unknown): FetchLike {
+export type ReplayFetchOptions = {
+  mode?: "reuse" | "sequential";
+};
+
+export function createReplayFetch(
+  saved: unknown,
+  options?: ReplayFetchOptions,
+): FetchLike {
+  if (
+    options?.mode !== undefined &&
+    options.mode !== "reuse" &&
+    options.mode !== "sequential"
+  ) {
+    throw new RangeError("Unknown replay mode.");
+  }
+  const sequential = options?.mode === "sequential";
   const exchanges =
     typeof saved === "object" &&
     saved !== null &&
@@ -61,6 +76,7 @@ export function createReplayFetch(saved: unknown): FetchLike {
     Array.isArray(saved.exchanges)
       ? saved.exchanges
       : [];
+  const consumed = new Set<number>();
   return async (url, init) => {
     if (init.method !== "GET")
       throw new UnexpectedRequestError("Replay only accepts GET requests.");
@@ -70,7 +86,8 @@ export function createReplayFetch(saved: unknown): FetchLike {
     } catch {
       throw new UnexpectedRequestError("Replay request URL is invalid.");
     }
-    const exchange = exchanges.find((candidate) => {
+    const matchIndex = exchanges.findIndex((candidate, index) => {
+      if (sequential && consumed.has(index)) return false;
       if (
         typeof candidate !== "object" ||
         candidate === null ||
@@ -96,6 +113,7 @@ export function createReplayFetch(saved: unknown): FetchLike {
         return false;
       }
     });
+    const exchange = matchIndex === -1 ? undefined : exchanges[matchIndex];
     if (
       !exchange ||
       typeof exchange !== "object" ||
@@ -115,6 +133,7 @@ export function createReplayFetch(saved: unknown): FetchLike {
         "Saved exchange has an invalid response.",
       );
     }
+    if (sequential) consumed.add(matchIndex);
     const headers =
       typeof response.headers === "object" && response.headers !== null
         ? response.headers
