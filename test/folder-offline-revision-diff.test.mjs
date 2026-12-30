@@ -1,14 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import {
-  mkdir,
-  mkdtemp,
-  readFile,
-  rm,
-  writeFile,
-  chmod,
-} from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compareCachedSkillFolderRevisions } from "../packages/core/src/folder-offline-revision-diff.ts";
@@ -83,11 +76,10 @@ test("compares verified cached pins offline and leaves both reusable", async (t)
   git(repositoryPath, "config", "user.name", "Fixture");
   git(repositoryPath, "config", "user.email", "fixture@example.invalid");
   const folder = "skills/demo";
-  const write = async (path, bytes, executable = false) => {
+  const write = async (path, bytes) => {
     const target = join(repositoryPath, folder, ...path.split("/"));
     await mkdir(join(target, ".."), { recursive: true });
     await writeFile(target, bytes);
-    await chmod(target, executable ? 0o755 : 0o644);
   };
   await write("SKILL.md", "base\n");
   await write("same-mode.md", "same\n");
@@ -96,6 +88,10 @@ test("compares verified cached pins offline and leaves both reusable", async (t)
   await write("binary", Buffer.from([0, 255, 1]));
   await write("replace", "file\n");
   git(repositoryPath, "add", folder);
+  // Set Git's executable bit in the index so this fixture has the same tree
+  // on filesystems that do not preserve POSIX file modes (including Windows).
+  git(repositoryPath, "update-index", "--chmod=-x", `${folder}/mode-only`);
+  git(repositoryPath, "update-index", "--chmod=-x", `${folder}/both`);
   git(repositoryPath, "commit", "--quiet", "-m", "first");
   const first = git(repositoryPath, "rev-parse", "HEAD").toString().trim();
   git(
@@ -111,13 +107,15 @@ test("compares verified cached pins offline and leaves both reusable", async (t)
 
   await write("SKILL.md", "base\n");
   await write("same-mode.md", "changed\n");
-  await write("mode-only", "mode\n", true);
-  await write("both", "new\n", true);
+  await write("mode-only", "mode\n");
+  await write("both", "new\n");
   await write("binary", Buffer.from([0, 254, 1]));
   await rm(join(repositoryPath, folder, "replace"));
   await write("replace/child", "now a directory\n");
   await write("added", "new file\n");
   git(repositoryPath, "add", "-A", folder);
+  git(repositoryPath, "update-index", "--chmod=+x", `${folder}/mode-only`);
+  git(repositoryPath, "update-index", "--chmod=+x", `${folder}/both`);
   git(repositoryPath, "commit", "--quiet", "-m", "second");
   const second = git(repositoryPath, "rev-parse", "HEAD").toString().trim();
   const repository = "example-org/synthetic";
