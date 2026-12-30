@@ -161,11 +161,12 @@ const codeTools = [
     },
   },
 ];
-export const fixedTools = (codeMode: boolean) => [
-  ...baseTools,
-  ...(codeMode ? [codeTools[0]!] : []),
-  ...(codeMode ? [codeTools[1]!] : []),
-];
+export const fixedTools = (codeMode: boolean) =>
+  structuredClone([
+    ...baseTools,
+    ...(codeMode ? [codeTools[0]!] : []),
+    ...(codeMode ? [codeTools[1]!] : []),
+  ]);
 export function ownToolTokens(codeMode: boolean): number {
   return estimateItemSize(
     JSON.stringify({
@@ -517,7 +518,11 @@ export async function createServer({
         };
       if (message.method === "ping") return { jsonrpc: "2.0", id, result: {} };
       if (message.method === "tools/list")
-        return { jsonrpc: "2.0", id, result: { tools } };
+        return {
+          jsonrpc: "2.0",
+          id,
+          result: { tools: structuredClone(tools) },
+        };
       if (message.method === "tools/call") {
         const p = validate(message.params, ["name"], ["arguments", "_meta"]);
         const name = str(p, "name")!;
@@ -581,7 +586,13 @@ export async function createServer({
   let queue: Promise<void> = Promise.resolve();
   return {
     handle(message: unknown) {
-      const result = queue.then(() => handleMessage(message));
+      let submitted: unknown;
+      try {
+        submitted = structuredClone(message);
+      } catch {
+        submitted = message;
+      }
+      const result = queue.then(() => handleMessage(submitted));
       queue = result.then(
         () => undefined,
         () => undefined,
@@ -591,31 +602,98 @@ export async function createServer({
   };
 }
 
+type ServeOutput = {
+  write(data: string): unknown;
+  once?(event: "drain" | "close" | "finish", listener: () => void): unknown;
+  once?(event: "error", listener: (error: unknown) => void): unknown;
+  off?(event: "drain" | "close" | "finish", listener: () => void): unknown;
+  off?(event: "error", listener: (error: unknown) => void): unknown;
+  removeListener?(
+    event: "drain" | "close" | "finish",
+    listener: () => void,
+  ): unknown;
+  removeListener?(event: "error", listener: (error: unknown) => void): unknown;
+  destroyed?: boolean;
+  writableEnded?: boolean;
+};
+
+function isOutputClosed(output: ServeOutput): boolean {
+  return output.destroyed === true || output.writableEnded === true;
+}
+
+function waitForDrain(output: ServeOutput): Promise<boolean> {
+  if (typeof output.once !== "function") return Promise.resolve(true);
+  if (isOutputClosed(output)) return Promise.resolve(false);
+  const once = output.once.bind(output);
+  const remove =
+    typeof output.off === "function"
+      ? output.off.bind(output)
+      : typeof output.removeListener === "function"
+        ? output.removeListener.bind(output)
+        : undefined;
+  return new Promise<boolean>((resolve, reject) => {
+    let settled = false;
+    const cleanup = () => {
+      if (!remove) return;
+      remove("drain", onDrain);
+      remove("close", onClose);
+      remove("finish", onClose);
+      remove("error", onError);
+    };
+    const settle = (action: () => void) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      action();
+    };
+    const onDrain = () => settle(() => resolve(true));
+    const onClose = () => settle(() => resolve(false));
+    const onError = (error: unknown) =>
+      settle(() => reject(error ?? new Error("Output stream error")));
+    once("drain", onDrain);
+    if (!settled) once("close", onClose);
+    if (!settled) once("finish", onClose);
+    if (!settled) once("error", onError);
+  });
+}
+
+async function writeLine(
+  output: ServeOutput,
+  payload: unknown,
+): Promise<boolean> {
+  if (isOutputClosed(output)) return false;
+  const line = `${JSON.stringify(payload)}\n`;
+  if (output.write(line) === false) return waitForDrain(output);
+  return true;
+}
+
 export async function serve(
   server: { handle(message: unknown): Promise<object | null> },
   input: AsyncIterable<string>,
-  output: { write(data: string): unknown },
+  output: ServeOutput,
 ): Promise<void> {
-  const processLine = async (line: string) => {
-    if (!line.trim()) return;
+  const processLine = async (line: string): Promise<boolean> => {
+    if (!line.trim()) return true;
     let message: unknown;
     try {
       message = JSON.parse(line);
     } catch {
-      output.write(
-        `${JSON.stringify({ jsonrpc: "2.0", id: null, error: { code: -32700, message: "Parse error" } })}\n`,
-      );
-      return;
+      return writeLine(output, {
+        jsonrpc: "2.0",
+        id: null,
+        error: { code: -32700, message: "Parse error" },
+      });
     }
     const response = await server.handle(message);
-    if (response) output.write(`${JSON.stringify(response)}\n`);
+    if (!response) return true;
+    return writeLine(output, response);
   };
   let pending = "";
   for await (const chunk of input) {
     pending += chunk;
     let boundary: number;
     while ((boundary = pending.indexOf("\n")) !== -1) {
-      await processLine(pending.slice(0, boundary));
+      if (!(await processLine(pending.slice(0, boundary)))) return;
       pending = pending.slice(boundary + 1);
     }
   }

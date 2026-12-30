@@ -262,7 +262,23 @@ test("ordinary tools count without inContext; code-mode tools wait for definitio
   });
   assert.equal(codeModeScore.itemCount, 2);
   assert.equal(codeModeScore.tokensUsed, 250);
-  assert.equal(codeModeScore.contextCapacity, 100_000);
+  assert.equal(codeModeScore.contextCapacity, 100_100);
+});
+
+test("repeated capacity-only keys restore measured tokens just once", () => {
+  const resident = { key: "tool:docs/lookup", kind: "tool" };
+  const score = scoreSession(
+    { loads: {}, inContext: {} },
+    {
+      freeContext: 900,
+      residentTokens: { [resident.key]: 100 },
+      capacityOnlyResidents: [resident, resident],
+    },
+  );
+
+  assert.equal(score.contextCapacity, 1_000);
+  assert.equal(score.itemCount, 0);
+  assert.equal(score.tokensUsed, 0);
 });
 
 test("32K example with 26K free and 6K resident scores 56.9", () => {

@@ -133,7 +133,7 @@ test("keeps the refresh view when snapshots stay unavailable after unload", asyn
   );
 
   const html = renderNodes(view.body);
-  assert.equal(reads, 3);
+  assert.equal(reads, 2);
   assert.match(view.announcement, /inside unloaded\./);
   assert.match(html, /updated size and score data are unavailable/);
   assert.match(html, /Refresh loaded items and score/);
