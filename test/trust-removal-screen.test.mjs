@@ -281,6 +281,30 @@ test("handles missing row by refreshing without writing to the store file", asyn
   }
 });
 
+test("shows scope IDs for same-label grants with otherwise identical details", async () => {
+  const initial = {
+    grants: [
+      saved(approval({ scopeId: "skill:one" }), "Helper"),
+      saved(approval({ scopeId: "skill:two" }), "Helper"),
+    ],
+    organizations: [],
+  };
+
+  await withTempStore(initial, async ({ store }) => {
+    const html = await createTrustRemovalScreen(store).page();
+    assert.match(html, /scope: skill \(skill:one\)/);
+    assert.match(html, /scope: skill \(skill:two\)/);
+    assert.match(
+      html,
+      /aria-label="Remove Helper — scope: skill \(skill:one\)/,
+    );
+    assert.match(
+      html,
+      /aria-label="Remove Helper — scope: skill \(skill:two\)/,
+    );
+  });
+});
+
 test("rechecks against current state so a concurrent unrelated change is preserved", async () => {
   const first = saved(approval({ scopeId: "skill:one" }), "One");
   const second = saved(approval({ scopeId: "skill:two" }), "Two");
@@ -307,7 +331,8 @@ test("rechecks against current state so a concurrent unrelated change is preserv
     assert.match(result.announcement ?? "", /Removed/);
     assert.match(result.main, /Two/);
     assert.doesNotMatch(result.main, /aria-label="Remove One /);
-    assert.doesNotMatch(result.main, /skill:one/);
+    assert.match(result.main, /<span>Two — scope: skill \(skill:two\)/);
+    assert.doesNotMatch(result.main, /<span>Two — scope: skill \(skill:one\)/);
 
     const reopened = await open().read();
     assert.deepEqual(

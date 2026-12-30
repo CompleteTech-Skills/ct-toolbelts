@@ -171,7 +171,9 @@ function rowSummary(row: TrustRow): string {
     );
   } else {
     if (details.scope !== null)
-      parts.push(`scope: ${cleanText(details.scope)}`);
+      parts.push(
+        `scope: ${cleanText(details.scope)} (${cleanText(row.scopeId)})`,
+      );
     if (row.setting !== null) parts.push(`setting: ${cleanText(row.setting)}`);
     if (row.version !== null) parts.push(`version: ${cleanText(row.version)}`);
     if (details.operations.length > 0) {
