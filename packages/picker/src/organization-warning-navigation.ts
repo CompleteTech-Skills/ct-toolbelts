@@ -94,6 +94,7 @@ function buildView(
           "button",
           {
             type: "submit",
+            id: "mode-all",
             ...(filter === "all" ? { "aria-current": "true" } : {}),
           },
           `All (${organizations.length})`,
@@ -106,6 +107,7 @@ function buildView(
           "button",
           {
             type: "submit",
+            id: "mode-unchecked",
             ...(filter === "unchecked" ? { "aria-current": "true" } : {}),
           },
           `Unchecked (${uncheckedCount})`,
@@ -148,6 +150,7 @@ function buildView(
                 "button",
                 {
                   type: "submit",
+                  id: `select-${login}`,
                   ...(selected ? { "aria-current": "true" } : {}),
                 },
                 selected

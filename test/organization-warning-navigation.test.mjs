@@ -46,6 +46,11 @@ test("empty installation announces both counts and keeps the full list available
 
 test("switches between all and unchecked and describes confirmation with existing wording", () => {
   const initial = startOrganizationWarningNavigation(organizations);
+  assert.match(text(initial), /id="mode-all"/);
+  assert.match(text(initial), /id="mode-unchecked"/);
+  assert.match(text(initial), /id="select-acme"/);
+  assert.match(text(initial), /id="select-acme-tools"/);
+  assert.match(text(initial), /id="select-other-lab"/);
   assert.match(
     initial.view.announcement,
     /3 organizations total; 2 unchecked organizations/i,
