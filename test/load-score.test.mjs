@@ -168,6 +168,28 @@ test("unlisted resident inputs must be paired and valid", () => {
   }
 });
 
+test("positive resident tokens require at least one resident item", () => {
+  assert.throws(
+    () =>
+      calculateLoadScore({
+        items: [],
+        freeContext: 10_000,
+        residentTokens: 10_000,
+        residentCount: 0,
+      }),
+    /residentTokens must be zero when residentCount is zero/,
+  );
+
+  const zeroTokenItems = calculateLoadScore({
+    items: [],
+    totalContext: 10_000,
+    residentTokens: 0,
+    residentCount: 2,
+  });
+  assert.equal(zeroTokenItems.itemCount, 2);
+  assert.equal(zeroTokenItems.tokensUsed, 0);
+});
+
 test("ordinary tools count without a marker; code-mode tools count when present", () => {
   const result = calculateLoadScore({
     items: [

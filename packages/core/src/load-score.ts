@@ -109,6 +109,11 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
   if (!Number.isInteger(unlistedResidentCount)) {
     throw new RangeError("residentCount must be an integer");
   }
+  if (unlistedResidentCount === 0 && unlistedResidentTokens > 0) {
+    throw new RangeError(
+      "residentTokens must be zero when residentCount is zero",
+    );
+  }
   let itemCount = 0;
   let itemTokens = unlistedResidentTokens;
   let residentTokenCount = 0;
