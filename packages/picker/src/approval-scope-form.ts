@@ -137,7 +137,10 @@ function matchesBinding(
 function settingLabel(scope: ApprovalScope, setting: ApprovalSetting): string {
   return (
     approvalChoices(scope).find((choice) => choice.setting === setting)
-      ?.label ?? setting
+      ?.label ??
+    approvalChoices("belt").find((choice) => choice.setting === setting)
+      ?.label ??
+    setting
   );
 }
 
@@ -176,7 +179,14 @@ export function approvalScopeFormView(
   }
 
   const binding = bindingFields(target);
+  const preferenceStatus =
+    target.current === null
+      ? `No saved preference. ${settingLabel(target.scope, "one-time")} is selected as a starting point; submit to propose it.`
+      : target.scope === "skill" && target.current === "never-ask"
+        ? `Saved preference: ${settingLabel(target.scope, target.current)}. This choice is unavailable for a single skill; choose an available setting to propose a change.`
+        : `Saved preference: ${settingLabel(target.scope, target.current)}.`;
   body.push(
+    el("p", {}, preferenceStatus),
     actionForm(
       APPROVAL_SCOPE_SUBMIT_ACTION,
       binding,
