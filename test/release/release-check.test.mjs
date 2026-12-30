@@ -224,6 +224,66 @@ test("regex quotes and template strings do not hide later imports", () => {
   }
 });
 
+test("imports in template expressions are checked without scanning template text", () => {
+  const cases = [
+    [
+      'const text = `${await import("missing-template-dynamic")}`;',
+      "missing-template-dynamic",
+    ],
+    [
+      'const text = `${`{`}`;\nimport "missing-after-nested-template";',
+      "missing-after-nested-template",
+    ],
+    [
+      'const text = `${/{/.test(value) ? 1 : 0}`;\nimport "missing-after-template-regex";',
+      "missing-after-template-regex",
+    ],
+  ];
+
+  for (const [source, missingPackage] of cases) {
+    assert.ok(runtimeImports(source).includes(missingPackage));
+    const problems = checkRelease(
+      cleanInput({
+        manifest: { ...cleanInput().manifest, dependencies: {} },
+        files: [{ path: "dist/template.js", bytes: bytes(source) }],
+      }),
+    );
+    assert.ok(problems.some((problem) => problem.includes(missingPackage)));
+  }
+  assert.deepEqual(
+    runtimeImports('const text = `${"import(\\"ignored\\")"}`;'),
+    [],
+  );
+});
+
+test("CommonJS literal requires are checked and built-ins are ignored", () => {
+  const source = [
+    'const yaml = require("missing-require/subpath");',
+    'const fs = require("node:fs");',
+    'const nested = require("@scope/missing/deep");',
+    'const text = "require(\\"ignored\\")";',
+  ].join("\n");
+  assert.deepEqual(runtimeImports(source), [
+    "@scope/missing",
+    "missing-require",
+  ]);
+  const problems = checkRelease(
+    cleanInput({
+      manifest: { ...cleanInput().manifest, dependencies: {} },
+      files: [{ path: "dist/index.cjs", bytes: bytes(source) }],
+    }),
+  );
+  assert.ok(problems.some((problem) => problem.includes("missing-require")));
+  assert.ok(problems.some((problem) => problem.includes("@scope/missing")));
+});
+
+test("regex after control headers cannot hide following imports", () => {
+  for (const header of ["if (ready)", "while (ready)", "for (; ready; )"]) {
+    const source = `${header} /'/.test(name);\nimport "missing-after-control-regex";`;
+    assert.ok(runtimeImports(source).includes("missing-after-control-regex"));
+  }
+});
+
 test("TypeScript and secret files are refused", () => {
   const secretContent = "DO_NOT_LEAK_ENV_VALUE";
   const input = cleanInput({

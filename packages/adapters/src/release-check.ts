@@ -106,6 +106,25 @@ function tokenizeJs(source: string): Token[] {
   const regexMayStart = (): boolean => {
     const prev = tokens[tokens.length - 1];
     if (!prev) return true;
+    if (prev.kind === "punct" && prev.value === ")") {
+      let depth = 0;
+      for (let index = tokens.length - 1; index >= 0; index -= 1) {
+        const token = tokens[index];
+        if (token.kind !== "punct") continue;
+        if (token.value === ")") depth += 1;
+        else if (token.value === "(" && --depth === 0) {
+          const before = tokens[index - 1];
+          if (
+            before?.kind === "ident" &&
+            ["if", "while", "for", "with", "switch", "catch"].includes(
+              before.value,
+            )
+          )
+            return true;
+          break;
+        }
+      }
+    }
     if (prev.kind === "punct") return "({[,=:+-*%!&|?;}>".includes(prev.value);
     return (
       prev.kind === "ident" &&
@@ -126,14 +145,37 @@ function tokenizeJs(source: string): Token[] {
     );
   };
 
-  const skipTemplateExpression = (start: number): number => {
+  const skipTemplateExpression = (
+    start: number,
+  ): { end: number; body: string } => {
     let cursor = start;
     let depth = 1;
+    let previous = "";
     while (cursor < len && depth > 0) {
       const current = source[cursor];
       const next = cursor + 1 < len ? source[cursor + 1] : "";
       if (current === "'" || current === '"') {
-        cursor = skipQuotedString(cursor, current);
+        const end = skipQuotedString(cursor, current);
+        cursor = end;
+        previous = "value";
+      } else if (current === "`") {
+        cursor += 1;
+        while (cursor < len && source[cursor] !== "`") {
+          if (source[cursor] === "\\") cursor += 2;
+          else if (source[cursor] === "$" && source[cursor + 1] === "{") {
+            cursor = skipTemplateExpression(cursor + 2).end;
+          } else cursor += 1;
+        }
+        cursor += 1;
+        previous = "value";
+      } else if (
+        current === "/" &&
+        next !== "/" &&
+        next !== "*" &&
+        (previous === "" || "([{,=:+-*%!&|?;>".includes(previous))
+      ) {
+        cursor = skipRegex(cursor);
+        previous = "value";
       } else if (current === "/" && next === "/") {
         cursor += 2;
         while (
@@ -153,13 +195,20 @@ function tokenizeJs(source: string): Token[] {
       } else if (current === "{") {
         depth += 1;
         cursor += 1;
+        previous = "{";
       } else if (current === "}") {
         depth -= 1;
         cursor += 1;
-      } else if (current === "\\") cursor += 2;
-      else cursor += 1;
+        previous = "}";
+      } else {
+        if (!/\s/.test(current)) previous = current;
+        cursor += 1;
+      }
     }
-    return cursor;
+    return {
+      end: cursor,
+      body: source.slice(start, Math.max(start, cursor - 1)),
+    };
   };
 
   while (i < len) {
@@ -195,6 +244,7 @@ function tokenizeJs(source: string): Token[] {
       i += 1;
       let value = "";
       while (i < len && source[i] !== quote) {
+        if (source[i] === "\n" || source[i] === "\r") break;
         if (source[i] === "\\" && i + 1 < len) {
           value += source[i + 1];
           i += 2;
@@ -226,7 +276,9 @@ function tokenizeJs(source: string): Token[] {
           i += 2;
         } else if (source[i] === "$" && source[i + 1] === "{") {
           interpolated = true;
-          i = skipTemplateExpression(i + 2);
+          const expression = skipTemplateExpression(i + 2);
+          tokens.push(...tokenizeJs(expression.body));
+          i = expression.end;
         } else {
           value += source[i];
           i += 1;
@@ -363,6 +415,21 @@ export function runtimeImports(source: string): string[] {
           break;
         }
       }
+    }
+
+    if (tok.value === "require") {
+      const open = tokens[i + 1];
+      const specifier = tokens[i + 2];
+      const close = tokens[i + 3];
+      if (
+        (!prev || prev.kind !== "punct" || prev.value !== ".") &&
+        open?.kind === "punct" &&
+        open.value === "(" &&
+        specifier?.kind === "string" &&
+        close?.kind === "punct" &&
+        close.value === ")"
+      )
+        record(specifier.value);
     }
   }
 
