@@ -747,6 +747,25 @@ test("a changed tool asks again, and a hostile description is paused", async (t)
   assert.equal(p.asked.length, 2);
 });
 
+test("with every scanner off, tool versions are marked and approved separately", async (t) => {
+  const { home, wording } = await withServer(t);
+  await writeFile(
+    join(dataRoot(home), "scanners.json"),
+    JSON.stringify({ enabled: [], allOffConfirmedAt: "2026-12-30T00:00:00Z" }),
+  );
+  const p = start(t, { world: world(), home, answer: asItIs });
+  await p.hello();
+  const first = await p.call("load", { name: "sums/add_numbers" });
+  assert.match(first.text, /Not scanned/);
+  assert.equal(p.asked.length, 1);
+
+  await writeFile(wording, "Add two numbers and round them");
+  const changed = await p.call("load", { name: "sums/add_numbers" });
+  assert.match(changed.text, /Not scanned/);
+  assert.equal(p.asked.length, 2);
+  assert.match(p.asked[1], /changed since you approved it/);
+});
+
 test("a restarted server reviews changed tools before the next call", async (t) => {
   const { home, seen, wording } = await withServer(t);
   const p = start(t, { world: world(), home, answer: asItIs });

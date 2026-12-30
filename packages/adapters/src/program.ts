@@ -452,6 +452,7 @@ export async function runProgramCommand(
         grants,
         fingerprints: openFingerprints(join(root, "tools", `${file}.json`)),
         timeoutMs: o.serverTimeoutMs ?? 60_000,
+        scannersEnabled: choice.enabled.length > 0,
       });
       closers.push(tools.close);
       return createServer({

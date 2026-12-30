@@ -35,6 +35,8 @@ export type ToolBackendDeps = {
     set(name: string, fingerprint: string): Promise<void>;
   };
   timeoutMs: number;
+  /** Whether the user selected any scanners for tool definitions. */
+  scannersEnabled: boolean;
 };
 
 const MAX_TOOLS = 10;
@@ -141,6 +143,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
 } {
   const connections = new Map<string, McpConnection>();
   const outcome = new Map<string, { waiting: boolean; message: string }>();
+  const notScanned = new Set<string>();
   const ready = new Map<string, string>();
 
   const connect = (server: string): McpConnection => {
@@ -180,6 +183,12 @@ export function createToolBackend(deps: ToolBackendDeps): {
     const id = `tool:${name}`;
     const fingerprint = await toolFingerprint(tool);
     const check = checkToolDefinition(tool);
+    const scan =
+      check.evidence === "failed"
+        ? "failed"
+        : deps.scannersEnabled
+          ? check.evidence
+          : "disabled";
     const decide = (evidence: ApprovalEvidence | undefined) =>
       decideApproval({
         operation: "load",
@@ -189,7 +198,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
         currentVersion: fingerprint,
         isNewItem: evidence === undefined,
         setting: evidence?.setting ?? "one-time",
-        scan: check.evidence,
+        scan,
         ...(evidence ? { evidence } : {}),
       });
     const saved = await deps.grants.find("skill", id);
@@ -235,8 +244,16 @@ export function createToolBackend(deps: ToolBackendDeps): {
       if (decision.outcome === "allowed")
         await deps.grants.save(grant, `Tool ${name}`);
     }
-    if (decision.outcome === "allowed") return "load";
-    if (decision.outcome === "soft-warning") return "warn";
+    if (decision.outcome === "allowed") {
+      if (scan === "disabled") notScanned.add(name);
+      else notScanned.delete(name);
+      return "load";
+    }
+    if (decision.outcome === "soft-warning") {
+      if (scan === "disabled") notScanned.add(name);
+      else notScanned.delete(name);
+      return "warn";
+    }
     outcome.set(name, {
       waiting: false,
       message: `${name} was not loaded. ${decision.reason}`,
@@ -345,7 +362,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
             kind: "tool",
             server,
             name: tool,
-            shown: plainLine(item.shown, 1200),
+            shown: `${plainLine(item.shown, 1200)}${notScanned.has(name) ? " (Not scanned.)" : ""}`,
           },
         ],
       };
