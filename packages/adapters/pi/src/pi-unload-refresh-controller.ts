@@ -23,6 +23,7 @@ export function createPiUnloadRefreshController(
   let latestSnapshot: LoadedSnapshot | null = null;
   let successfulReads = 0;
   let unloadCalls = 0;
+  let unloadConfirmed = false;
   let recoveryOnly = false;
 
   async function run(intent: LoadedItemsScreenIntent): Promise<void> {
@@ -31,6 +32,7 @@ export function createPiUnloadRefreshController(
     latestSnapshot = null;
     successfulReads = 0;
     unloadCalls = 0;
+    unloadConfirmed = false;
     const observedDeps: UnloadDeps = {
       ...deps,
       async read() {
@@ -41,7 +43,9 @@ export function createPiUnloadRefreshController(
       },
       async unload(id) {
         unloadCalls += 1;
-        return await deps.unload(id);
+        const result = await deps.unload(id);
+        unloadConfirmed = result.ok;
+        return result;
       },
     };
 
@@ -59,11 +63,15 @@ export function createPiUnloadRefreshController(
         screen.refresh(latestSnapshot, result.announcement ?? undefined);
       } else if (
         intent.type === "unload" &&
-        unloadCalls === 0 &&
+        (!unloadConfirmed || unloadCalls === 0) &&
         latestSnapshot !== null
       ) {
         screen.refresh(latestSnapshot, result.announcement ?? undefined);
-      } else if (intent.type === "unload" && successfulReads >= 1) {
+      } else if (
+        intent.type === "unload" &&
+        unloadConfirmed &&
+        successfulReads >= 1
+      ) {
         recoveryOnly = true;
         const previous = screen.snapshot();
         screen.refresh(
@@ -73,7 +81,7 @@ export function createPiUnloadRefreshController(
         );
       }
     } catch {
-      if (intent.type === "unload" && successfulReads >= 1) {
+      if (intent.type === "unload" && unloadConfirmed && successfulReads >= 1) {
         recoveryOnly = true;
         const previous = screen.snapshot();
         screen.refresh(

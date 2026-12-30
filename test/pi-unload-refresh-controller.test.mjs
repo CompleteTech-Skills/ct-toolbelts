@@ -165,6 +165,51 @@ test("failed post-unload read exposes refresh recovery without unloading twice",
   assert.match(controller.render(100).join("\n"), /Unload \(not available\)/);
 });
 
+test("refused or thrown unload with a failed follow-up read keeps the item listed", async (t) => {
+  for (const mode of ["refused", "thrown"]) {
+    await t.test(mode, async () => {
+      let reads = 0;
+      const deps = {
+        async read() {
+          reads += 1;
+          if (reads > 1) throw new Error("synthetic refresh failure");
+          return {
+            loaded: [row("skill:only", "skill", "only", 300)],
+            staying: [],
+            warning: warning("44"),
+          };
+        },
+        async unload() {
+          if (mode === "thrown") throw new Error("synthetic unload failure");
+          return { ok: false, message: "Host refused the unload." };
+        },
+      };
+      const controller = createPiUnloadRefreshController(
+        {
+          loaded: [row("skill:only", "skill", "only", 300)],
+          staying: [],
+          warning: warning("44"),
+        },
+        deps,
+      );
+
+      await unloadFocusedFirstRow(controller);
+
+      assert.deepEqual(
+        controller.snapshot().loaded.map((item) => item.id),
+        ["skill:only"],
+      );
+      const view = controller.render(100).join("\n");
+      assert.doesNotMatch(view, /\(no items\)/);
+      assert.doesNotMatch(view, /Unload \(not available\)/);
+      assert.match(
+        view,
+        mode === "refused" ? /was not unloaded/ : /request failed/,
+      );
+    });
+  }
+});
+
 test("external snapshot refresh exits recovery-only mode and allows unload", async () => {
   const backend = makeBackend({
     loaded: [
