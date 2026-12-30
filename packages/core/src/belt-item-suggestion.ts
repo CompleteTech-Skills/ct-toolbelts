@@ -1,0 +1,147 @@
+import { calculateLoadScore } from "./load-score.ts";
+import type { LoadScore, LoadScoreInput } from "./load-score.ts";
+
+export type SuggestItem = {
+  id: string;
+  name: string;
+  description: string;
+  kind: "skill" | "tool";
+  tokens: number;
+  private: boolean;
+};
+
+export type AskNeeded = (o: {
+  job: string;
+  item: { name: string; description: string };
+}) => Promise<{ needed: boolean; confidence: number }>;
+
+export type ItemSuggestion = {
+  keep: SuggestItem[];
+  leaveOut: SuggestItem[];
+  suggestedScore: LoadScore;
+  fullScore: LoadScore;
+  choices: ["suggested", "full", "cancel"] | ["full", "cancel"];
+};
+
+const fullBelts = new WeakMap<ItemSuggestion, SuggestItem[]>();
+
+function score(
+  items: readonly SuggestItem[],
+  context: Omit<LoadScoreInput, "items">,
+): LoadScore {
+  return calculateLoadScore({
+    ...context,
+    items: items.map(({ kind, tokens }) => ({ kind, tokens, loaded: true })),
+  });
+}
+
+export async function suggestItems(o: {
+  job: string;
+  items: readonly SuggestItem[];
+  ask: AskNeeded | null;
+  mayAsk: boolean;
+  mayAskPrivate: boolean;
+  minConfidence: number;
+  context: Omit<LoadScoreInput, "items">;
+}): Promise<ItemSuggestion> {
+  if (
+    !Number.isFinite(o.minConfidence) ||
+    o.minConfidence < 0 ||
+    o.minConfidence > 1
+  ) {
+    throw new RangeError("minConfidence must be between 0 and 1");
+  }
+
+  const keep: SuggestItem[] = [];
+  const leaveOut: SuggestItem[] = [];
+  for (const item of o.items) {
+    if (
+      o.ask === null ||
+      o.mayAsk !== true ||
+      (item.private && o.mayAskPrivate !== true)
+    ) {
+      keep.push(item);
+      continue;
+    }
+
+    try {
+      const answer: unknown = await o.ask({
+        job: o.job,
+        item: { name: item.name, description: item.description },
+      });
+      if (
+        typeof answer === "object" &&
+        answer !== null &&
+        "needed" in answer &&
+        "confidence" in answer &&
+        typeof answer.needed === "boolean" &&
+        typeof answer.confidence === "number" &&
+        Number.isFinite(answer.confidence) &&
+        answer.confidence >= 0 &&
+        answer.confidence <= 1 &&
+        !(answer.needed === false && answer.confidence >= o.minConfidence)
+      ) {
+        keep.push(item);
+      } else if (
+        typeof answer === "object" &&
+        answer !== null &&
+        "needed" in answer &&
+        "confidence" in answer &&
+        answer.needed === false &&
+        typeof answer.confidence === "number" &&
+        Number.isFinite(answer.confidence) &&
+        answer.confidence >= o.minConfidence &&
+        answer.confidence <= 1
+      ) {
+        leaveOut.push(item);
+      } else {
+        keep.push(item);
+      }
+    } catch {
+      keep.push(item);
+    }
+  }
+
+  if (keep.length === 0 || leaveOut.length === 0) {
+    keep.splice(0, keep.length, ...o.items);
+    leaveOut.length = 0;
+  }
+
+  const result: ItemSuggestion = {
+    keep,
+    leaveOut,
+    suggestedScore: score(keep, o.context),
+    fullScore: score(o.items, o.context),
+    choices: leaveOut.length
+      ? ["suggested", "full", "cancel"]
+      : ["full", "cancel"],
+  };
+  fullBelts.set(result, [...o.items]);
+  return result;
+}
+
+export function chooseSuggestion(
+  s: ItemSuggestion,
+  answer: unknown,
+):
+  | { status: "load"; items: SuggestItem[]; canLoadLater: SuggestItem[] }
+  | { status: "cancelled" }
+  | { status: "needs-choice" } {
+  if (!s.choices.includes(answer as never)) return { status: "needs-choice" };
+  if (answer === "cancel") return { status: "cancelled" };
+  if (answer === "full") {
+    return {
+      status: "load",
+      items: [...(fullBelts.get(s) ?? [...s.keep, ...s.leaveOut])],
+      canLoadLater: [],
+    };
+  }
+  if (answer === "suggested" && s.choices[0] === "suggested") {
+    return {
+      status: "load",
+      items: [...s.keep],
+      canLoadLater: [...s.leaveOut],
+    };
+  }
+  return { status: "needs-choice" };
+}
