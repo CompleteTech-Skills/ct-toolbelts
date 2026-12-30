@@ -4,15 +4,19 @@ import {
   chmod,
   mkdtemp,
   open,
+  readdir,
   readFile,
+  readlink,
   rm,
   stat,
+  symlink,
+  unlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { spawn, spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import {
   nodeEventFiles,
   openSessionEvents,
@@ -244,18 +248,6 @@ test("parallel records append and appear in call order", async () => {
 });
 
 test("node file adapter creates private directories and files; relative roots are refused", async () => {
-  if (process.platform === "win32") {
-    await assert.rejects(
-      openSessionEvents({
-        root: join(tmpdir(), "events"),
-        sessionId: "x",
-        files: nodeEventFiles(),
-        now: () => new Date(),
-      }),
-      /privacy cannot be verified/,
-    );
-    return;
-  }
   const root = await mkdtemp(join(tmpdir(), "session-events-"));
   try {
     await assert.rejects(
@@ -265,13 +257,20 @@ test("node file adapter creates private directories and files; relative roots ar
         files: nodeEventFiles(),
         now: () => new Date(),
       }),
+      /root must be absolute/,
     );
-    const events = await openSessionEvents({
+    const opening = openSessionEvents({
       root: join(root, "events"),
       sessionId: "x",
       files: nodeEventFiles(),
       now: () => new Date(),
     });
+    if (process.platform === "win32") {
+      await assert.rejects(opening, /privacy cannot be verified/);
+      assert.deepEqual(await readdir(root), []);
+      return;
+    }
+    const events = await opening;
     await events.record({ type: "round-end" });
     const directory = await stat(join(root, "events"));
     const path = join(
@@ -397,7 +396,7 @@ test("node adapter locks across instances and restricts an existing file before 
     const b = nodeEventFiles();
     const path = join(root, "events.jsonl");
     await writeFile(path, "old", { mode: 0o644 });
-    await chmod(path, 0o644);
+    if (process.platform !== "win32") await chmod(path, 0o644);
     const modulePath = new URL(
       "../packages/core/src/session-events.ts",
       import.meta.url,
@@ -417,20 +416,29 @@ test("node adapter locks across instances and restricts an existing file before 
     `,
         path,
       ],
-      { stdio: ["ignore", "pipe", "pipe"] },
+      { stdio: ["ignore", "pipe", "inherit"] },
     );
-    await new Promise((resolve, reject) => {
-      child.once("error", reject);
-      child.stdout.once("data", resolve);
-    });
     let acquired = false;
-    const waiting = b.withLock(path, async () => {
-      acquired = true;
-    });
-    await new Promise((resolve) => setTimeout(resolve, 30));
-    assert.equal(acquired, false);
-    child.kill("SIGKILL");
-    await new Promise((resolve) => child.once("exit", resolve));
+    let waiting;
+    try {
+      await new Promise((resolve, reject) => {
+        child.once("error", reject);
+        child.once("exit", (code) =>
+          reject(
+            new Error(`lock holder exited ${code} before acquiring the lock`),
+          ),
+        );
+        child.stdout.once("data", resolve);
+      });
+      waiting = b.withLock(path, async () => {
+        acquired = true;
+      });
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      assert.equal(acquired, false);
+    } finally {
+      if (child.kill("SIGKILL"))
+        await new Promise((resolve) => child.once("exit", resolve));
+    }
     await waiting;
     assert.equal(acquired, true);
     await b.withLock(path, async () => {});
@@ -439,6 +447,52 @@ test("node adapter locks across instances and restricts an existing file before 
     if (process.platform !== "win32")
       assert.equal((await stat(path)).mode & 0o777, 0o600);
     assert.equal(await readFile(path, "utf8"), "oldnew");
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("Windows locks publish complete owner records without privileged symlinks", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-win-lock-"));
+  try {
+    const path = join(root, "session");
+    const files = nodeEventFiles(open, "win32");
+    const lock = `${path}.lock`;
+    const checkOwner = async () => {
+      assert.ok((await stat(lock)).isFile());
+      const [pid, token] = (await readFile(lock, "utf8")).split(":");
+      assert.equal(pid, String(process.pid));
+      assert.ok(token);
+    };
+    await files.withLock(path, checkOwner);
+    await writeFile(lock, "999999999:stale");
+    await files.withLock(path, checkOwner);
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("a failed Windows owner write leaves no partial lock or temporary file", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-win-write-"));
+  try {
+    const files = nodeEventFiles(async (...args) => {
+      const handle = await open(...args);
+      return {
+        async writeFile() {
+          await handle.writeFile("partial");
+          throw new Error("owner write failed");
+        },
+        close: () => handle.close(),
+      };
+    }, "win32");
+    await assert.rejects(
+      files.withLock(join(root, "session"), async () => {
+        assert.fail("entered without a complete owner");
+      }),
+      /owner write failed/,
+    );
+    assert.deepEqual(await readdir(root), []);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -453,10 +507,10 @@ test("Windows roots fail closed when private ACLs cannot be verified", async () 
 });
 
 test("existing shared roots are rejected without changing their permissions", async () => {
-  if (process.platform === "win32") return;
   const root = await mkdtemp(join(tmpdir(), "events-shared-"));
   try {
-    await chmod(root, 0o755);
+    if (process.platform !== "win32") await chmod(root, 0o755);
+    const mode = (await stat(root)).mode;
     await writeFile(join(root, "unrelated"), "data");
     await assert.rejects(
       openSessionEvents({
@@ -465,9 +519,11 @@ test("existing shared roots are rejected without changing their permissions", as
         files: nodeEventFiles(),
         now: () => new Date(),
       }),
-      /root must be private/,
+      process.platform === "win32"
+        ? /privacy cannot be verified/
+        : /root must be private/,
     );
-    assert.equal((await stat(root)).mode & 0o777, 0o755);
+    assert.equal((await stat(root)).mode, mode);
     assert.equal(await readFile(join(root, "unrelated"), "utf8"), "data");
   } finally {
     await rm(root, { recursive: true, force: true });
@@ -504,78 +560,81 @@ test("node adapters queue overlapping operations within one process", async () =
   }
 });
 
-test("stale lock recovery serializes competing child processes", async () => {
-  const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
-  try {
-    const path = join(root, "session");
-    await import("node:fs/promises").then(({ symlink }) =>
-      symlink("999999999:stale", `${path}.lock`),
-    );
-    const modulePath = new URL(
-      "../packages/core/src/session-events.ts",
-      import.meta.url,
-    ).href;
-    const script = `
-      import { appendFile } from "node:fs/promises";
+async function seedLock(path, owner, platform = process.platform) {
+  if (platform === "win32") await writeFile(path, owner, { flag: "wx" });
+  else await symlink(owner, path);
+}
+
+for (const platform of new Set([process.platform, "win32"])) {
+  test(`stale lock recovery serializes competing child processes (${platform})`, async () => {
+    const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
+    try {
+      const path = join(root, "session");
+      await seedLock(`${path}.lock`, "999999999:stale", platform);
+      const modulePath = new URL(
+        "../packages/core/src/session-events.ts",
+        import.meta.url,
+      ).href;
+      const script = `
+      import { appendFile, unlink, writeFile } from "node:fs/promises";
       import { nodeEventFiles } from ${JSON.stringify(modulePath)};
-      await nodeEventFiles().withLock(process.argv[1], async () => {
+      await nodeEventFiles(undefined, process.argv[3]).withLock(process.argv[1], async () => {
+        const active = process.argv[2] + ".active";
+        await writeFile(active, "busy", { flag: "wx" });
         await appendFile(process.argv[2], "x");
         await new Promise((resolve) => setTimeout(resolve, 20));
+        await unlink(active);
       });
     `;
-    const marker = join(root, "marker");
-    const run = () =>
-      new Promise((resolve, reject) => {
-        const child = spawn(
-          process.execPath,
-          [
-            "--experimental-strip-types",
-            "--input-type=module",
-            "-e",
-            script,
-            path,
-            marker,
-          ],
-          { stdio: "ignore" },
-        );
-        child.once("error", reject);
-        child.once("exit", (code) =>
-          code === 0 ? resolve() : reject(new Error(`child exited ${code}`)),
-        );
-      });
-    await Promise.all([run(), run()]);
-    assert.equal(await readFile(marker, "utf8"), "xx");
-    await nodeEventFiles().withLock(path, async () => {});
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
+      const marker = join(root, "marker");
+      const run = () =>
+        new Promise((resolve, reject) => {
+          const child = spawn(
+            process.execPath,
+            [
+              "--experimental-strip-types",
+              "--input-type=module",
+              "-e",
+              script,
+              path,
+              marker,
+              platform,
+            ],
+            { stdio: ["ignore", "ignore", "inherit"] },
+          );
+          child.once("error", reject);
+          child.once("exit", (code) =>
+            code === 0 ? resolve() : reject(new Error(`child exited ${code}`)),
+          );
+        });
+      await Promise.all([run(), run()]);
+      assert.equal(await readFile(marker, "utf8"), "xx");
+      await nodeEventFiles(open, platform).withLock(path, async () => {});
+      assert.deepEqual(await readdir(root), ["marker"]);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}
 
 test("lock release tolerates a missing lock and preserves a replacement", async () => {
   const root = await mkdtemp(join(tmpdir(), "events-release-lock-"));
   try {
     const path = join(root, "session");
     const files = nodeEventFiles();
-    await files.withLock(path, async () => {
-      await import("node:fs/promises").then(({ unlink }) =>
-        unlink(`${path}.lock`),
-      );
-    });
+    const lock = `${path}.lock`;
+    await files.withLock(path, () => unlink(lock));
     await files.withLock(path, async () => {});
-    let replace;
+    const replacement = `${process.pid}:replacement`;
     await files.withLock(path, async () => {
-      await import("node:fs/promises").then(async ({ unlink, symlink }) => {
-        await unlink(`${path}.lock`);
-        replace = `${process.pid}:replacement`;
-        await symlink(replace, `${path}.lock`);
-      });
+      await unlink(lock);
+      await seedLock(lock, replacement);
     });
-    assert.equal(
-      await import("node:fs/promises").then(({ readlink }) =>
-        readlink(`${path}.lock`),
-      ),
-      replace,
-    );
+    const owner =
+      process.platform === "win32"
+        ? await readFile(lock, "utf8")
+        : await readlink(lock);
+    assert.equal(owner, replacement);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

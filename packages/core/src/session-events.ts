@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import {
+  link,
   lstat,
   mkdir,
   open,
@@ -8,7 +9,7 @@ import {
   symlink,
   unlink,
 } from "node:fs/promises";
-import { isAbsolute, join, resolve } from "node:path";
+import { dirname, isAbsolute, join, resolve } from "node:path";
 
 export type ItemRef = { kind: "skill" | "tool" | "belt"; id: string };
 export type LoadCause = "user" | "automatic";
@@ -271,6 +272,42 @@ export function nodeEventFiles(
   openFile: typeof open = open,
   platform = process.platform,
 ): EventFiles {
+  // Publish the owner atomically. Windows symlinks can require elevated
+  // privileges, so link a fully written file on the same volume there.
+  async function createLock(owner: string, path: string) {
+    if (platform !== "win32") return symlink(owner, path);
+    const pending = join(dirname(path), `${randomUUID()}.tmp`);
+    const handle = await openFile(pending, "wx", 0o600);
+    try {
+      try {
+        await handle.writeFile(owner);
+      } finally {
+        await handle.close();
+      }
+      await link(pending, path);
+    } catch (error) {
+      await unlink(pending);
+      throw error;
+    }
+    try {
+      await unlink(pending);
+    } catch (error) {
+      // A failed acquisition must not leave a live owner blocking retries.
+      await releaseLock(path, owner);
+      throw error;
+    }
+  }
+  const readOwner = (path: string) =>
+    platform === "win32" ? readFile(path, "utf8") : readlink(path);
+
+  async function releaseLock(path: string, owner: string) {
+    try {
+      if ((await readOwner(path)) === owner) await unlink(path);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  }
+
   return {
     async mkdir(path) {
       if (platform === "win32")
@@ -310,7 +347,6 @@ export function nodeEventFiles(
         await handle.close();
       }
     },
-    // The symlink target atomically records the owning PID at acquisition.
     // Contenders wait for live owners and remove locks after the owner exits.
     async withLock(path, action) {
       const previous = localLocks.get(path) ?? Promise.resolve();
@@ -336,13 +372,13 @@ export function nodeEventFiles(
         };
         for (;;) {
           try {
-            await symlink(owner, lock);
+            await createLock(owner, lock);
             break;
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
             let owner: string;
             try {
-              owner = await readlink(lock);
+              owner = await readOwner(lock);
             } catch (readError) {
               if ((readError as NodeJS.ErrnoException).code === "ENOENT")
                 continue;
@@ -353,7 +389,7 @@ export function nodeEventFiles(
               for (;;) {
                 recoveryOwner = `${process.pid}:${randomUUID()}`;
                 try {
-                  await symlink(recoveryOwner, recovery);
+                  await createLock(recoveryOwner, recovery);
                   break;
                 } catch (recoveryError) {
                   if (
@@ -362,7 +398,7 @@ export function nodeEventFiles(
                     throw recoveryError;
                   let currentRecovery: string;
                   try {
-                    currentRecovery = await readlink(recovery);
+                    currentRecovery = await readOwner(recovery);
                   } catch (readError) {
                     if ((readError as NodeJS.ErrnoException).code === "ENOENT")
                       continue;
@@ -383,20 +419,14 @@ export function nodeEventFiles(
                 }
               }
               try {
-                const currentOwner = await readlink(lock);
+                const currentOwner = await readOwner(lock);
                 if (currentOwner === owner || !pidIsAlive(currentOwner))
                   await unlink(lock);
               } catch (removeError) {
                 if ((removeError as NodeJS.ErrnoException).code !== "ENOENT")
                   throw removeError;
               } finally {
-                try {
-                  if ((await readlink(recovery)) === recoveryOwner)
-                    await unlink(recovery);
-                } catch (releaseError) {
-                  if ((releaseError as NodeJS.ErrnoException).code !== "ENOENT")
-                    throw releaseError;
-                }
+                await releaseLock(recovery, recoveryOwner);
               }
               continue;
             }
@@ -406,11 +436,7 @@ export function nodeEventFiles(
         try {
           return await action();
         } finally {
-          try {
-            if ((await readlink(lock)) === owner) await unlink(lock);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          }
+          await releaseLock(lock, owner);
         }
       } finally {
         if (localLocks.get(path) === current) localLocks.delete(path);
