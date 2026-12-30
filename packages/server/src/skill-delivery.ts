@@ -1,5 +1,6 @@
 import { lstat, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
+import { parse } from "yaml";
 import type { CachedSkillFolder } from "../../core/src/skill-folder-cache.ts";
 
 export type DeliveredSkill = {
@@ -18,69 +19,22 @@ function descriptionFrom(contents: string): string | undefined {
     (line, index) => index > 0 && /^(?:---|\.\.\.)\s*$/.test(line),
   );
   if (end < 0) return undefined;
-  for (let index = 1; index < end; index++) {
-    const match = /^description\s*:\s*(.*)$/.exec(lines[index]!);
-    if (!match) continue;
-    let value = match[1]!.trim();
-    // Comments start outside quoted scalars and only after whitespace.
-    if (!value.startsWith("'") && !value.startsWith('"')) {
-      value = value.replace(/\s+#.*$/, "").trim();
-    }
-    if (/^[|>](?:[1-9][+-]?|[+-][1-9]?)?$/.test(value)) {
-      const block: string[] = [];
-      for (let cursor = index + 1; cursor < end; cursor++) {
-        const line = lines[cursor]!;
-        if (line.trim() && !/^\s/.test(line)) break;
-        block.push(line.trim());
-      }
-      const text = block.filter(Boolean).join(" ");
-      return text.trim() || undefined;
-    }
-    if (value.startsWith("'") || value.startsWith('"')) {
-      const quote = value[0]!;
-      let cursor = 1;
-      let closed = false;
-      while (true) {
-        while (cursor < value.length) {
-          if (quote === '"' && value[cursor] === "\\") {
-            cursor += 2;
-          } else if (value[cursor] === quote) {
-            if (quote === "'" && value[cursor + 1] === "'") {
-              cursor += 2;
-              continue;
-            }
-            const rest = value.slice(cursor + 1);
-            if (/^(?:\s+#.*)?\s*$/.test(rest))
-              value = value.slice(0, cursor + 1);
-            closed = true;
-            break;
-          } else {
-            cursor++;
-          }
-        }
-        if (closed || ++index >= end) break;
-        value += ` ${lines[index]!.trim()}`;
-      }
-    }
-    let text = value;
-    if (value.startsWith("'") && value.endsWith("'") && value.length >= 2) {
-      text = value.slice(1, -1).replace(/''/g, "'");
-    } else if (
-      value.startsWith('"') &&
-      value.endsWith('"') &&
-      value.length >= 2
-    ) {
-      try {
-        text = JSON.parse(value) as string;
-      } catch {
-        text = value.slice(1, -1);
-      }
-    } else {
-      text = value.replace(/\s+#.*$/, "").trim();
-    }
-    return text.trim() || undefined;
+  try {
+    const frontMatter: unknown = parse(lines.slice(1, end).join("\n"));
+    if (
+      frontMatter === null ||
+      typeof frontMatter !== "object" ||
+      Array.isArray(frontMatter) ||
+      !Object.hasOwn(frontMatter, "description")
+    )
+      return undefined;
+    const description = (frontMatter as Record<string, unknown>).description;
+    return typeof description === "string"
+      ? description.trim() || undefined
+      : undefined;
+  } catch {
+    return undefined;
   }
-  return undefined;
 }
 
 async function checkRegularPath(root: string, file: string): Promise<string> {
@@ -150,6 +104,8 @@ export async function describeSkill(
     .replace(/[\p{Cc}\p{Zl}\p{Zp}]/gu, " ")
     .replace(/\s+/g, " ")
     .trim();
+  if (!shownDescription)
+    throw new Error(`Skill ${name} has no front matter description`);
   return {
     kind: "skill",
     name,

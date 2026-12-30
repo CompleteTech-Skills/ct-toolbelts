@@ -96,6 +96,36 @@ test("parses comments after block and quoted description scalars", async (t) => 
   }
 });
 
+test("parses complete YAML descriptions and rejects invalid values", async (t) => {
+  for (const [frontMatter, expected] of [
+    ["description:\n  A useful skill", "A useful skill"],
+    [
+      "description: A useful skill\n  for writing tests",
+      "A useful skill for writing tests",
+    ],
+    ['description: "\\x41 \\u0042 \\N skill"', "A B skill"],
+    ["description: >\n  first\n\n  second", "first second"],
+  ]) {
+    const folder = await fixture(t, `---\n${frontMatter}\n---\n`);
+    assert.equal(
+      (await describeSkill("demo", folder)).shown,
+      `skill demo: ${expected}`,
+    );
+  }
+  for (const frontMatter of [
+    "description: # no description",
+    "description: null",
+    "description: 42",
+    "description: [one, two]",
+    'description: "unterminated',
+    'description: "\\n\\t"',
+    "description: one\ndescription: two",
+  ]) {
+    const folder = await fixture(t, `---\n${frontMatter}\n---\n`);
+    await assert.rejects(describeSkill("demo", folder), /description/);
+  }
+});
+
 test("refuses unlisted paths, parent paths, and symlinks", async (t) => {
   const folder = await fixture(t);
   const reader = createSkillReader(() => true);
