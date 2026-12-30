@@ -545,6 +545,26 @@ test("keeps generated fallback labels unique from supplied provider names", () =
         decision: decision("approval-required"),
       },
       {
+        id: "generated-unknown-name",
+        kind: "skill",
+        name: "generated-unknown-name",
+        version: "v1",
+        provider: `${UNKNOWN_PROVIDER_LABEL} (unknown publisher)`,
+        trust: "Synthetic",
+        flags: [],
+        decision: decision("approval-required"),
+      },
+      {
+        id: "generated-unknown-name-two",
+        kind: "skill",
+        name: "generated-unknown-name-two",
+        version: "v1",
+        provider: `${UNKNOWN_PROVIDER_LABEL} (unknown publisher) 2`,
+        trust: "Synthetic",
+        flags: [],
+        decision: decision("approval-required"),
+      },
+      {
         id: "unknown-provider",
         kind: "skill",
         name: "unknown-provider",
@@ -561,12 +581,15 @@ test("keeps generated fallback labels unique from supplied provider names", () =
   const labels = progress.providers.map(({ label }) => label);
   assert.equal(new Set(labels).size, labels.length);
   assert.ok(labels.includes(`${namedLabel} 3`));
-  assert.ok(labels.includes(`${UNKNOWN_PROVIDER_LABEL} (unknown publisher)`));
+  assert.ok(labels.includes(`${UNKNOWN_PROVIDER_LABEL} (unknown publisher) 3`));
 
   const html = renderNodes(beltApprovalView(request, []).body);
   const headings = askHeadings(html);
   assert.equal(new Set(headings).size, headings.length);
   assert.ok(headings.includes(`${namedLabel} 3`));
+  assert.ok(
+    headings.includes(`${UNKNOWN_PROVIDER_LABEL} (unknown publisher) 3`),
+  );
   assert.deepEqual(labels, headings);
 });
 

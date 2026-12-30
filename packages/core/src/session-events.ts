@@ -129,14 +129,15 @@ export async function openSessionEvents(o: {
     root,
     `${createHash("sha256").update(o.sessionId).digest("hex")}.jsonl`,
   );
-  await o.files.mkdir(root);
+  const { files, now } = o;
+  await files.mkdir(root);
   let events: SessionEvent[] = [];
   let loaded = new Set<string>();
   let used = new Set<string>();
   let round = 1;
 
   async function replay() {
-    let fileText = await o.files.read(path);
+    let fileText = await files.read(path);
     const restored: SessionEvent[] = [];
     if (fileText !== null && fileText.length > 0) {
       const lines = fileText.split("\n");
@@ -185,10 +186,7 @@ export async function openSessionEvents(o: {
 
       if (truncatedPrefix !== null) {
         // Remove only the incomplete final fragment before any later append.
-        await o.files.truncate(
-          path,
-          Buffer.byteLength(truncatedPrefix, "utf8"),
-        );
+        await files.truncate(path, Buffer.byteLength(truncatedPrefix, "utf8"));
         fileText = truncatedPrefix;
       }
 
@@ -209,7 +207,7 @@ export async function openSessionEvents(o: {
       round: 1,
     };
   }
-  const initial = await o.files.withLock(path, replay);
+  const initial = await files.withLock(path, replay);
   events = initial.events;
   loaded = initial.loaded;
   used = initial.used;
@@ -220,7 +218,7 @@ export async function openSessionEvents(o: {
     async record(input) {
       const event = copyNewEvent(input);
       const pending = queue.then(() =>
-        o.files.withLock(path, async () => {
+        files.withLock(path, async () => {
           const state = await replay();
           const fileText = state.fileText;
           let nextLoaded = state.loaded;
@@ -237,7 +235,7 @@ export async function openSessionEvents(o: {
               return null;
             }
           }
-          const date = o.now();
+          const date = now();
           if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
             invalid();
           const timestamp = date.toISOString();
@@ -265,7 +263,7 @@ export async function openSessionEvents(o: {
             !fileText.endsWith("\n");
           Object.freeze(stored);
           const serialized = `${needsSeparator ? "\n" : ""}${JSON.stringify(stored)}\n`;
-          await o.files.append(path, serialized);
+          await files.append(path, serialized);
           nextLoaded = new Set(state.loaded);
           nextUsed = new Set(state.used);
           if (event.type === "load") nextLoaded.add(key);
