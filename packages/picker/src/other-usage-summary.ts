@@ -74,6 +74,7 @@ export async function handleUnloadWithOtherView(
     shared = {
       wrapped: {
         async read() {
+          shared!.latest = undefined;
           const snapshot = await deps.read();
           shared!.latest = snapshot;
           return snapshot;
