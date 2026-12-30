@@ -92,6 +92,11 @@ function nonblank(value: unknown): value is string {
 }
 
 /** Evaluate supplied immutable facts without changing or persisting them. */
+export function decideApproval(facts: ApprovalFacts): ApprovalDecision;
+/** @deprecated The legacy disclosure field is ignored; omit it in new callers. */
+export function decideApproval(
+  facts: ApprovalFacts & { readonly tableRowDisclosed: boolean },
+): ApprovalDecision;
 export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
   const versioned =
     facts.operation === "download" || facts.operation === "load";
