@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test needs to prove its preserved listing comparison uses stable code-unit ordering.",
-      "done": "Added z and \u00e4 listing keys and an explicit code-unit ordering assertion in test/merge-after-cache-replay.test.mjs; the targeted test passes on Node 24.24.0."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "In repo/: node_modules/.bin/prettier --write test/merge-after-cache-replay.test.mjs (passed, unchanged); node_modules/.bin/tsc --project tsconfig.json --noEmit (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). An earlier test run failed because the fixture count was still 6 after adding two listings; updated it to 8 and reran successfully. Node 24.24.0 was used. ./check is the final required gate.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
