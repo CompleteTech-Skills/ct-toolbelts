@@ -140,13 +140,15 @@ export async function withSession<T>(
   for (;;) {
     try {
       await mkdir(lock);
+      const temporary = join(lock, `owner.${randomUUID()}.tmp`);
       try {
-        await writeFile(join(lock, "owner.json"), JSON.stringify(owner), {
-          flag: "wx",
-        });
+        await writeFile(temporary, JSON.stringify(owner), { flag: "wx" });
+        await rename(temporary, join(lock, "owner.json"));
       } catch (error) {
         await rm(lock, { recursive: true, force: true });
         throw error;
+      } finally {
+        await rm(temporary, { force: true });
       }
       break;
     } catch (error) {

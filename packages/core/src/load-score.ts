@@ -92,7 +92,10 @@ function displayScore(
   };
 }
 
-export function calculateLoadScore(input: LoadScoreInput): LoadScore {
+export function calculateLoadScore(
+  input: LoadScoreInput,
+  itemCountAdjustment: -1 | 0 = 0,
+): LoadScore {
   const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
   if (
     (input.residentTokens === undefined) !==
@@ -174,10 +177,16 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
     contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
     capacityFraction = decimalFraction(contextCapacity);
   }
+  const scoredItemCount = itemCount + itemCountAdjustment;
+  if (scoredItemCount < 0) {
+    throw new RangeError(
+      "item count adjustment cannot make the count negative",
+    );
+  }
   const tokensUsed = itemTokens;
   if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
     return {
-      itemCount,
+      itemCount: scoredItemCount,
       tokensUsed,
       contextCapacity,
       percentUsed: null,
@@ -188,9 +197,9 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
   }
 
   const percentUsed = (tokensUsed / contextCapacity) * 100;
-  const rawScore = (itemCount + multiplier * percentUsed) / 2;
+  const rawScore = (scoredItemCount + multiplier * percentUsed) / 2;
   const { display, tenths } = displayScore(
-    itemCount,
+    scoredItemCount,
     exactTokens,
     capacityFraction,
     multiplier,
@@ -205,7 +214,7 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
           : "good";
 
   return {
-    itemCount,
+    itemCount: scoredItemCount,
     tokensUsed,
     contextCapacity,
     percentUsed,
