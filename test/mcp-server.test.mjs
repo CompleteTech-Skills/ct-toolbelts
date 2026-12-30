@@ -506,8 +506,10 @@ test("same-session instances see current loads and authorization", async (t) => 
         params: { name, arguments: args },
       })
     ).result;
-  await text("load", { name: "pack" });
-  await call(other, "load", { name: "other" });
+  await Promise.all([
+    text("load", { name: "pack" }),
+    call(other, "load", { name: "other" }),
+  ]);
   assert.match((await call(server, "status")).content[0].text, /pack/);
   assert.match((await call(server, "status")).content[0].text, /other/);
   await call(other, "unload", { name: "pack" });
