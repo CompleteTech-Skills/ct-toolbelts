@@ -124,12 +124,15 @@ export function calculateLoadScore(
   if (!Number.isInteger(unlistedResidentCount)) {
     throw new RangeError("residentCount must be an integer");
   }
+  if (!Number.isSafeInteger(unlistedResidentCount)) {
+    throw new RangeError("residentCount must be a safe integer");
+  }
   if (unlistedResidentCount === 0 && unlistedResidentTokens > 0) {
     throw new RangeError(
       "residentTokens must be zero when residentCount is zero",
     );
   }
-  let itemCount = unlistedResidentCount;
+  let itemCount = BigInt(unlistedResidentCount);
   let exactTokens: Fraction = decimalFraction(unlistedResidentTokens);
   let residentTokens: Fraction = exactTokens;
 
@@ -141,7 +144,7 @@ export function calculateLoadScore(
         (item.loaded || item.resident || item.inContext) &&
         !(item.kind === "tool" && item.definitionInContext === false);
       if (present) {
-        itemCount += 1;
+        itemCount += 1n;
         exactTokens = add(exactTokens, decimalFraction(tokens));
       }
       if (item.resident && (present || item.residentTokens !== undefined)) {
@@ -158,7 +161,7 @@ export function calculateLoadScore(
       (item.kind === "tool" && item.definitionInContext === false)
     )
       continue;
-    itemCount += 1;
+    itemCount += 1n;
     exactTokens = add(exactTokens, decimalFraction(tokens));
     if (item.resident) {
       residentTokens = add(residentTokens, decimalFraction(tokens));
@@ -175,12 +178,16 @@ export function calculateLoadScore(
     contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
     capacityFraction = decimalFraction(contextCapacity);
   }
-  const scoredItemCount = itemCount + itemCountAdjustment;
-  if (scoredItemCount < 0) {
+  const exactItemCount = itemCount + BigInt(itemCountAdjustment);
+  if (exactItemCount < 0n) {
     throw new RangeError(
       "item count adjustment cannot make the count negative",
     );
   }
+  if (exactItemCount > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError("item count must be a safe integer");
+  }
+  const scoredItemCount = Number(exactItemCount);
   const tokensUsed = fractionToNumber(exactTokens);
   if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
     return {
