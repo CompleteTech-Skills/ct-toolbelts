@@ -76,6 +76,11 @@ test("renders keyboard group controls and announces group counts", () => {
   assert.match(html, /name="selected" value="2" checked/);
   assert.match(html, /name="selected" value="1"/);
   assert.match(html, /name="selected" value="3"/);
+  const firstSubmit = html.match(/<button\b[^>]*type="submit"[^>]*>/)?.[0];
+  assert.equal(
+    firstSubmit,
+    '<button type="submit" name="choice" value="save">',
+  );
 
   const result = groupChange(q, "server:alpha", "select", {
     selected: [q.items[1].ref, q.items[4].ref],
@@ -93,6 +98,35 @@ test("renders keyboard group controls and announces group counts", () => {
     q.items[2].ref,
     q.items[3].ref,
   ]);
+});
+
+test("applies group changes to submitted checkbox and name values", () => {
+  const q = question();
+  const result = applySaveSelectionKeyboardGroup(q, {
+    [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:select"],
+    selected: ["1", "4", "invalid", "99"],
+    name: ["my-name"],
+  });
+  assert.ok(result);
+  assert.deepEqual(result.state.selected, [
+    q.items[1].ref,
+    q.items[4].ref,
+    q.items[2].ref,
+    q.items[3].ref,
+  ]);
+  assert.equal(result.state.name, "my-name");
+
+  const omitted = applySaveSelectionKeyboardGroup(
+    q,
+    {
+      [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:select"],
+      name: ["renamed"],
+    },
+    { selected: [q.items[0].ref, q.items[4].ref], name: "old-name" },
+  );
+  assert.ok(omitted);
+  assert.deepEqual(omitted.state.selected, [q.items[2].ref, q.items[3].ref]);
+  assert.equal(omitted.state.name, "renamed");
 });
 
 test("clears and restores one server without changing manual choices on other groups", () => {

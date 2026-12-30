@@ -73,6 +73,17 @@ function addControls(node: ViewNode, controls: readonly ViewNode[]): ViewNode {
   if (typeof node === "string") return node;
   if (node.tag === "form") {
     const children = [...node.children];
+    let lastChoice = -1;
+    children.forEach((child, index) => {
+      if (
+        typeof child !== "string" &&
+        child.tag === "button" &&
+        child.attrs.type === "submit" &&
+        child.attrs.name === "choice"
+      ) {
+        lastChoice = index;
+      }
+    });
     const firstSubmit = children.findIndex(
       (child) =>
         typeof child !== "string" &&
@@ -80,7 +91,11 @@ function addControls(node: ViewNode, controls: readonly ViewNode[]): ViewNode {
         child.attrs.type === "submit",
     );
     children.splice(
-      firstSubmit < 0 ? children.length : firstSubmit,
+      lastChoice >= 0
+        ? lastChoice + 1
+        : firstSubmit < 0
+          ? children.length
+          : firstSubmit,
       0,
       ...controls,
     );
@@ -146,7 +161,17 @@ export function applySaveSelectionKeyboardGroup(
   );
   if (!group) return null;
 
-  const before = new Set(selectedRefs(question, state).map(refKey));
+  const hasSubmittedForm =
+    Object.hasOwn(values, "selected") || Object.hasOwn(values, "name");
+  const submittedSelected = values.selected ?? [];
+  const selectedBefore = hasSubmittedForm
+    ? submittedSelected.flatMap((entry) => {
+        if (!/^(0|[1-9]\d*)$/.test(entry)) return [];
+        const item = question.items[Number(entry)];
+        return item === undefined ? [] : [item.ref];
+      })
+    : selectedRefs(question, state);
+  const before = new Set(selectedBefore.map(refKey));
   for (const ref of group.refs) {
     if (mode === "select") before.add(refKey(ref));
     else before.delete(refKey(ref));
@@ -162,8 +187,16 @@ export function applySaveSelectionKeyboardGroup(
     before.has(refKey(ref)),
   ).length;
   const announcement = `${group.label}: ${selectedCount} of ${group.refs.length} selected. ${selected.length} of ${question.items.length} items selected overall.`;
+  const name = Object.hasOwn(values, "name")
+    ? (values.name?.[0] ?? "")
+    : state.name;
   return {
-    state: { ...state, selected, message: announcement },
+    state: {
+      ...state,
+      ...(name === undefined ? {} : { name }),
+      selected,
+      message: announcement,
+    },
     group,
     selectedCount,
     totalCount: group.refs.length,
