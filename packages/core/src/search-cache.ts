@@ -98,6 +98,10 @@ function isRecord(value: unknown): boolean {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function copySuccessful<A extends SavedAnswer>(answer: A): A {
+  return answer.ok ? structuredClone(answer) : answer;
+}
+
 function parseState(text: string | undefined): State {
   if (text === undefined) return emptyState();
   try {
@@ -281,7 +285,11 @@ export function createSearchCache(options: {
     // without rewriting a stale snapshot.
     if (answer.ok) {
       if (inFlight.get(key) !== pending) return;
-      const result: StoredResult = { fetchedAt, keepMs, answer };
+      const result: StoredResult = {
+        fetchedAt,
+        keepMs,
+        answer: copySuccessful(answer),
+      };
       memory.set(key, result);
       if (!pending.diskAllowed) return;
       await withState(async (state) => {
@@ -336,7 +344,7 @@ export function createSearchCache(options: {
           return answer.ok ? { ...answer, fetchedAt } : answer;
         }
       });
-      return (await promise) as CachedAnswer<A>;
+      return copySuccessful((await promise) as CachedAnswer<A>);
     },
     async clear() {
       await serialized(file, () =>

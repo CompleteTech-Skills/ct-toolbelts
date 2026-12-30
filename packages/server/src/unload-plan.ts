@@ -6,6 +6,7 @@ export type UnloadPlan = {
   stillLoaded: string[];
   sharedKept: string[];
   staysInContext: { name: string; kind: "skill" | "tool"; tokens: number }[];
+  earlierInContext: { name: string; kind: "skill" | "tool"; tokens: number }[];
   message: string;
 };
 
@@ -157,6 +158,13 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
       });
     }
   }
+  const earlierInContext = Object.entries(state.inContext)
+    .filter(([key]) => !allUnique.has(key))
+    .map(([, entry]) => ({
+      name: entry.name,
+      kind: entry.kind,
+      tokens: entry.tokens,
+    }));
 
   const parts: string[] = [];
   if (name === undefined && loadEntries.length === 0) {
@@ -183,6 +191,20 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
       `Stays in the conversation and keeps counting in the load score until a new session: ${list}. Start a new session to clear it.`,
     );
   }
+  if (earlierInContext.length > 0) {
+    const list = earlierInContext
+      .map(
+        (entry) =>
+          `${entry.name} (${entry.tokens} ${entry.tokens === 1 ? "token" : "tokens"})`,
+      )
+      .join(", ");
+    parts.push(`Earlier items still in the conversation: ${list}.`);
+    if (staysInContext.length === 0) {
+      parts.push(
+        "They keep counting in the load score until a new session. Start a new session to clear it.",
+      );
+    }
+  }
 
   return {
     loads: nextLoads,
@@ -190,6 +212,7 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
     stillLoaded,
     sharedKept,
     staysInContext,
+    earlierInContext,
     message: parts.join(" "),
   };
 }
