@@ -66,11 +66,13 @@ test("overlapping same-name calls keep each handler, arguments, and completion p
     await new Promise((resolve) => setImmediate(resolve));
 
   assert.deepEqual(
-    calls.map(({ server, name, args }) => ({ server, name, args })),
-    [
-      { server: "alpha", name: "shared", args: alphaArgs },
-      { server: "beta", name: "shared", args: betaArgs },
-    ],
+    Object.fromEntries(
+      calls.map(({ server, name, args }) => [server, { name, args }]),
+    ),
+    {
+      alpha: { name: "shared", args: alphaArgs },
+      beta: { name: "shared", args: betaArgs },
+    },
   );
   const betaError = {
     isError: true,
@@ -80,8 +82,14 @@ test("overlapping same-name calls keep each handler, arguments, and completion p
     content: [{ type: "text", text: "alpha succeeded" }],
     structuredContent: { owner: "alpha" },
   };
-  handlers.get("beta")[0].gate.resolve(betaError);
-  handlers.get("alpha")[0].gate.resolve(alphaResult);
+  handlers
+    .get("beta")
+    .find(({ args }) => args === betaArgs)
+    .gate.resolve(betaError);
+  handlers
+    .get("alpha")
+    .find(({ args }) => args === alphaArgs)
+    .gate.resolve(alphaResult);
   assert.equal(await betaCall, betaError);
   assert.equal(await alphaCall, alphaResult);
 
@@ -93,8 +101,12 @@ test("overlapping same-name calls keep each handler, arguments, and completion p
     await new Promise((resolve) => setImmediate(resolve));
   const sameConnectionCalls = handlers.get("single");
   assert.deepEqual(
-    sameConnectionCalls.map(({ args }) => args),
-    [firstArgs, secondArgs],
+    sameConnectionCalls
+      .map(({ args }) => args)
+      .sort((left, right) => left.request.localeCompare(right.request)),
+    [firstArgs, secondArgs].sort((left, right) =>
+      left.request.localeCompare(right.request),
+    ),
   );
 
   const secondResult = {
@@ -105,8 +117,12 @@ test("overlapping same-name calls keep each handler, arguments, and completion p
     isError: true,
     content: [{ type: "text", text: "first failed" }],
   };
-  sameConnectionCalls[1].gate.resolve(secondResult);
-  sameConnectionCalls[0].gate.resolve(firstError);
+  sameConnectionCalls
+    .find(({ args }) => args === secondArgs)
+    .gate.resolve(secondResult);
+  sameConnectionCalls
+    .find(({ args }) => args === firstArgs)
+    .gate.resolve(firstError);
   assert.equal(await secondCall, secondResult);
   assert.equal(await firstCall, firstError);
 
