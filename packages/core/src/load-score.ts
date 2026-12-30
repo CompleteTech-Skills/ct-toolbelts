@@ -9,6 +9,11 @@ export type LoadItem = {
 };
 
 export type LoadScoreInput = {
+  /**
+   * List every Tool Belts item in context, including resident ones, or put
+   * the unlisted resident items in residentTokens and residentCount. Never
+   * count an item in both places.
+   */
   items: readonly LoadItem[];
   /** Total context capacity, used when scoring at the start of a session. */
   totalContext?: number;
@@ -17,6 +22,10 @@ export type LoadScoreInput = {
    * The score uses this space plus the tokens of resident items.
    */
   freeContext?: number;
+  /** Token total for resident Tool Belts items omitted from items. */
+  residentTokens?: number;
+  /** Number of resident Tool Belts items omitted from items. */
+  residentCount?: number;
   multiplier?: number;
 };
 
@@ -81,16 +90,44 @@ function displayScore(
 
 export function calculateLoadScore(input: LoadScoreInput): LoadScore {
   const multiplier = nonNegativeFinite("multiplier", input.multiplier ?? 5);
+  if (
+    (input.residentTokens === undefined) !==
+    (input.residentCount === undefined)
+  ) {
+    throw new RangeError(
+      "residentTokens and residentCount must be given together",
+    );
+  }
+  const unlistedResidentTokens =
+    input.residentTokens === undefined
+      ? 0
+      : nonNegativeFinite("residentTokens", input.residentTokens);
+  const unlistedResidentCount =
+    input.residentCount === undefined
+      ? 0
+      : nonNegativeFinite("residentCount", input.residentCount);
+  if (!Number.isInteger(unlistedResidentCount)) {
+    throw new RangeError("residentCount must be an integer");
+  }
+  if (unlistedResidentCount === 0 && unlistedResidentTokens > 0) {
+    throw new RangeError(
+      "residentTokens must be zero when residentCount is zero",
+    );
+  }
   let itemCount = 0;
-  let itemTokens = 0;
+  let itemTokens = unlistedResidentTokens;
   let residentTokenCount = 0;
-  let exactTokens: Fraction = { num: 0n, den: 1n };
+  let exactTokens: Fraction = decimalFraction(unlistedResidentTokens);
   let residentTokens: Fraction = { num: 0n, den: 1n };
+
+  itemCount += unlistedResidentCount;
+  residentTokenCount += unlistedResidentTokens;
+  residentTokens = decimalFraction(unlistedResidentTokens);
 
   for (const item of input.items) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
     if (
-      !item.loaded ||
+      (!item.loaded && !item.resident) ||
       (item.kind === "tool" && item.definitionInContext === false)
     )
       continue;
