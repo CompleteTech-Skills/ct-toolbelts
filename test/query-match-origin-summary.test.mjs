@@ -70,7 +70,10 @@ test("labels missing detail as unmarked and separates filter-only from inferred 
   assert.equal(result.hidden.total, 1);
   assert.equal(summary.counts.displayed, 1);
   assert.equal(summary.results[0].id, "name-match");
-  assert.equal(summary.results[0].unmarked.length, 2);
+  assert.equal(summary.results[0].unmarked.length, 1);
+  assert.deepEqual(summary.results[0].stated, [
+    { field: "kind", word: "skill" },
+  ]);
   assert.equal(
     summary.results.some((reference) => reference.id === "hidden"),
     false,
@@ -95,6 +98,71 @@ test("labels missing detail as unmarked and separates filter-only from inferred 
     { field: "task", word: "audit" },
     { field: "task", word: "records" },
   ]);
+});
+
+test("uses kind origin and leaves source category labels unmarked", () => {
+  const snapshot = [
+    entry("stated-kind", {
+      name: "Plain tool",
+      kind: marked("skill", "stated"),
+      category: marked("security", "stated"),
+      sourceCategories: ["audit"],
+    }),
+    entry("worked-out-kind", {
+      name: "Plain tool",
+      kind: marked("skill", "worked-out"),
+    }),
+  ];
+  const kindQuery = { filters: { kind: "skill" } };
+  const kindResult = searchIndex(snapshot, kindQuery);
+  const kindSummary = summarizeQueryMatchOrigins(
+    snapshot,
+    kindResult,
+    kindQuery,
+  );
+
+  assert.deepEqual(kindSummary.counts, {
+    displayed: 2,
+    statedEvidence: 1,
+    workedOutOnly: 1,
+    unmarkedEvidence: 0,
+    filterOnly: 2,
+  });
+  assert.deepEqual(kindSummary.results[0].stated, [
+    { field: "kind", word: "skill" },
+  ]);
+  assert.deepEqual(kindSummary.results[1].workedOut, [
+    { field: "kind", word: "skill" },
+  ]);
+
+  const categoryQuery = { text: "audit" };
+  const categoryResult = searchIndex(snapshot.slice(0, 1), categoryQuery);
+  const categorySummary = summarizeQueryMatchOrigins(
+    snapshot.slice(0, 1),
+    categoryResult,
+    categoryQuery,
+  );
+  assert.deepEqual(categorySummary.counts, {
+    displayed: 1,
+    statedEvidence: 0,
+    workedOutOnly: 0,
+    unmarkedEvidence: 1,
+    filterOnly: 0,
+  });
+  assert.deepEqual(categorySummary.results[0].unmarked, [
+    { field: "category", word: "audit" },
+  ]);
+});
+
+test("uses NFKC when deciding whether a result is filter-only", () => {
+  const snapshot = [entry("compatibility", { name: "株式会社" })];
+  const query = { text: "㍿" };
+  const result = searchIndex(snapshot, query);
+  const summary = summarizeQueryMatchOrigins(snapshot, result, query);
+
+  assert.equal(result.hits.length, 1);
+  assert.equal(summary.results[0].filterOnly, false);
+  assert.equal(summary.counts.filterOnly, 0);
 });
 
 test("summarizes only each displayed page and rejects a mismatched snapshot", () => {

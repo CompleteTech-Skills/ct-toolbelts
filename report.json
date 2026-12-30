@@ -2,10 +2,20 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Kind filter matches lost the origin carried by the kind field.",
+      "done": "fieldOrigin now uses entry.kind.origin; the regression test covers stated and worked-out kind matches and the updated mixed filter assertion."
+    },
+    {
+      "i": 1,
+      "point": "Category matches from sourceCategories were attributed to the primary category.",
+      "done": "Primary category origin is used only when the matched query word also matches the primary category under index search token rules; source-only matches are unmarked. The regression test covers this case."
+    },
+    {
+      "i": 2,
+      "point": "Compatibility characters could make text matches appear filter-only.",
+      "done": "Text-query detection now normalizes with NFKC, and a compatibility-character search test verifies the result is not filter-only."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/query-match-origin-summary.test.mjs passed (5 tests). ./check is the final gate.",
   "left": []
 }

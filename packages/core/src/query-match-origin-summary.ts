@@ -4,6 +4,7 @@ import type {
   IndexQuery,
   IndexSearchResult,
 } from "./index-search.ts";
+import { indexFieldValueMatchesWord } from "./index-search.ts";
 
 export type QueryMatchOriginReference = {
   id: string;
@@ -26,20 +27,28 @@ export type QueryMatchOriginSummary = {
 };
 
 function hasTextQuery(text: string | undefined): boolean {
-  return typeof text === "string" && /[\p{L}\p{M}\p{N}]/u.test(text);
+  return (
+    typeof text === "string" &&
+    /[\p{L}\p{M}\p{N}]/u.test(text.normalize("NFKC"))
+  );
 }
 
 function fieldOrigin(
   entry: IndexEntry,
-  field: FieldMatch["field"],
+  match: FieldMatch,
 ): "stated" | "worked-out" | "unmarked" {
-  switch (field) {
+  switch (match.field) {
+    case "kind":
+      return entry.kind.origin;
     case "task":
       return entry.tasks?.origin ?? "unmarked";
     case "useCase":
       return entry.useCases?.origin ?? "unmarked";
     case "category":
-      return entry.category?.origin ?? "unmarked";
+      return entry.category !== undefined &&
+        indexFieldValueMatchesWord(entry.category.value, match.word)
+        ? entry.category.origin
+        : "unmarked";
     default:
       return "unmarked";
   }
@@ -68,7 +77,7 @@ export function summarizeQueryMatchOrigins(
       unmarked: [],
     };
     for (const match of hit.matched) {
-      const origin = fieldOrigin(entry, match.field);
+      const origin = fieldOrigin(entry, match);
       if (origin === "stated") reference.stated.push({ ...match });
       else if (origin === "worked-out") reference.workedOut.push({ ...match });
       else reference.unmarked.push({ ...match });
