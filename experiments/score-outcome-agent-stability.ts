@@ -102,6 +102,8 @@ function scenario(
   if (baselineTrend !== undefined) {
     if (baselineTrend !== "decreasing" && baselineTrend !== "increasing") {
       effect = "not-assessable";
+    } else if (trend === "insufficient") {
+      effect = "not-assessable";
     } else if (trend === baselineTrend) {
       effect = "persists";
     } else if (trend === "decreasing" || trend === "increasing") {

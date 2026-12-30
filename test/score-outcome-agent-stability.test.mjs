@@ -89,6 +89,7 @@ test("incomplete subsets retain one-agent, one-score and unknown-context coverag
   assert.equal(withoutB.analysis.coverage.agentCount, 1);
   assert.equal(withoutB.analysis.coverage.sufficient, false);
   assert.equal(withoutB.trend, "insufficient");
+  assert.equal(withoutB.effect, "not-assessable");
   assert.ok(
     withoutB.analysis.coverage.reasons.some((reason) =>
       reason.includes("fewer than 2 agent versions"),
