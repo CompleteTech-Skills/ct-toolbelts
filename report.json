@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "Disabled scanning made disagreeing observed history hide the exact explicit approval that allowed the operation.",
-      "done": "The history agreement check now applies only when scanning is enabled; the focused test confirms the decision is allowed and the explicit current version is shown."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "In repo/ on Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/approval-version-coverage.test.mjs passed all 9 tests. Prettier 3.10.3, TypeScript 5.9.3, @types/node 22.20.8, yaml 2.9.1, and ajv 8.21.0 match the package-lock.json pins. The focused test was the only test run; ./check remains the final gate.",
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
   "left": []
 }
