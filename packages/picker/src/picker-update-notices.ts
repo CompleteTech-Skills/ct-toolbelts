@@ -18,6 +18,24 @@ function versionPair(previous: string, current: string): [string, string] {
   return [previous, current];
 }
 
+function comparisonRepository(changesUrl: string): string | null {
+  try {
+    const url = new URL(changesUrl);
+    const [owner, repository, action] = url.pathname.split("/").slice(1);
+    if (
+      url.hostname !== "github.com" ||
+      !owner ||
+      !repository ||
+      action !== "compare"
+    ) {
+      return null;
+    }
+    return `${owner}/${repository}`;
+  } catch {
+    return null;
+  }
+}
+
 function comparisonLabel(notice: UpdateNotice, identity: string): string {
   const [previous, current] = versionPair(
     notice.previousVersion,
@@ -27,10 +45,16 @@ function comparisonLabel(notice: UpdateNotice, identity: string): string {
 }
 
 function noticeRow(notice: UpdateNotice): ViewElement {
-  const identity =
+  const baseIdentity =
     notice.kind === "tool" && notice.server !== null
       ? `${notice.name} on server ${notice.server}`
       : notice.name;
+  const repository =
+    notice.kind === "skill" && notice.changesUrl !== null
+      ? comparisonRepository(notice.changesUrl)
+      : null;
+  const identity =
+    repository === null ? baseIdentity : `${baseIdentity} (${repository})`;
   const details: ViewNode[] = [
     el("h3", {}, `${notice.kind}: ${identity}`),
     el(
