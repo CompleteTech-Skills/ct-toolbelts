@@ -124,7 +124,7 @@ test("rejects a non-absolute project context", () => {
 });
 
 test("removing one scope preserves the identical belt pin in the other scope", async () => {
-  const project = resolve("/project/a");
+  const project = resolve(`/project/a${String.raw`\nested\path`}`);
   const store = memoryStore([
     { belt: "same-belt", agent: "codex", project },
     { belt: "same-belt", agent: "codex", project: null },
@@ -137,7 +137,7 @@ test("removing one scope preserves the identical belt pin in the other scope", a
   const page = await screen.page();
   assert.ok(
     page.includes(
-      `name="pin" value="[&quot;same-belt&quot;,&quot;codex&quot;,&quot;${project}&quot;]"`,
+      `name="pin" value="[&quot;same-belt&quot;,&quot;codex&quot;,&quot;${JSON.stringify(project).slice(1, -1)}&quot;]"`,
     ),
   );
   await screen.actions["pin-remove"]({
