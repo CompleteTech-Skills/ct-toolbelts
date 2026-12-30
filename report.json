@@ -1,11 +1,6 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Test retained identity across search filters and belt preview",
+  "summary": "I added an offline picker test using composed search selection data and a retained skill that shares its name with a tool and a belt. It checks kind-aware badge matching, preserved unrelated selection controls, the supported new-session offer, rendered announcements, and return from a belt preview. It repeats the same result rendering after the skill leaves context and confirms its badge and offer clear.",
+  "tests": "npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/retained-search-kind-resolution.test.mjs passed (1 test). ./check is the final gate.",
+  "limits": ["The test uses synthetic offline data; live agent session behavior is not exercised."]
 }
