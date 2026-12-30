@@ -105,21 +105,47 @@ test("no-access gives a cautious explanation without guessing the cause", () => 
   assert.match(result.unavailable[0].message, /private, deleted or renamed/);
 });
 
-test("addressless local server is available only when exactly present", () => {
+test("addressless servers distinguish confirmed absence from unknown presence", () => {
   const item = toolServer();
   assert.deepEqual(checkAvailability([item], facts()).available, [item]);
 
+  const absent = checkAvailability(
+    [item],
+    facts({ serverPresent: () => false }),
+  );
+  assert.deepEqual(absent.available, []);
+  assert.equal(absent.unavailable[0].reason, "server-without-address");
+  assert.match(absent.unavailable[0].message, /not present/);
+  assert.deepEqual(absent.choices, ["cancel"]);
+
   for (const serverPresent of [
-    () => false,
     () => "true",
+    () => undefined,
     () => {
       throw new Error("offline");
     },
   ]) {
     const result = checkAvailability([item], facts({ serverPresent }));
     assert.deepEqual(result.available, []);
-    assert.equal(result.unavailable[0].reason, "server-without-address");
+    assert.equal(result.unavailable[0].reason, "server-presence-not-checked");
+    assert.match(
+      result.unavailable[0].message,
+      /presence.*could not be checked/i,
+    );
+    assert.deepEqual(result.choices, ["cancel"]);
+    assert.equal(result.unavailable[0].item, item);
   }
+
+  const mixed = checkAvailability(
+    [skill(), item],
+    facts({
+      serverPresent: () => {
+        throw new Error("offline");
+      },
+    }),
+  );
+  assert.deepEqual(mixed.choices, ["load-rest", "cancel"]);
+  assert.deepEqual(chooseItems(mixed, "load-rest").items, [mixed.available[0]]);
 });
 
 test("an absent addressed server remains available for the separate add step", () => {

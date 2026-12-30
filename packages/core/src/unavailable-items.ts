@@ -23,7 +23,10 @@ export type RecipientFacts = {
 };
 
 export type UnavailableReason =
-  "repo-no-access" | "repo-not-checked" | "server-without-address";
+  | "repo-no-access"
+  | "repo-not-checked"
+  | "server-without-address"
+  | "server-presence-not-checked";
 
 export type UnavailableItem<T> = {
   item: T;
@@ -93,21 +96,27 @@ export function checkAvailability<T extends LoadableItem>(
       continue;
     }
 
-    let present = false;
+    let present: unknown;
     try {
-      present = facts.serverPresent(item.server) === true;
+      present = facts.serverPresent(item.server);
     } catch {
       // An unavailable local check cannot establish that the server exists.
     }
-    if (present) {
+    if (present === true) {
       available.push(item);
     } else {
       unavailable.push({
         item,
         label: item.server,
         tools: item.tools.map((tool) => tool.name),
-        reason: "server-without-address",
-        message: `The local server “${item.server}” is not present and has no package or URL address.`,
+        reason:
+          present === false
+            ? "server-without-address"
+            : "server-presence-not-checked",
+        message:
+          present === false
+            ? `The local server “${item.server}” is not present and has no package or URL address.`
+            : `The presence of local server “${item.server}” could not be checked and it has no package or URL address.`,
       });
     }
   }
