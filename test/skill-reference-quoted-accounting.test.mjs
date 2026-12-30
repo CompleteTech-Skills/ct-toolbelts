@@ -11,8 +11,8 @@ import {
 } from "../packages/server/src/skill-delivery.ts";
 
 const NAME = "quoted-reference-fixture";
-const FIRST_FILE = 'references/field notes, "draft".md';
-const SECOND_FILE = 'references/another, "copy".md';
+const FIRST_FILE = "references/field notes, draft.md";
+const SECOND_FILE = "references/another, copy.md";
 const DESCRIPTION = "Quoted reference accounting fixture";
 const INSTRUCTIONS = `---\nname: ${NAME}\ndescription: ${DESCRIPTION}\n---\nFixture instructions.\n`;
 const REFERENCE_TEXT = "12345";
