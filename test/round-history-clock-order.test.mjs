@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -32,9 +32,21 @@ function opener(root, sessionId, times) {
   return openSessionEvents({
     root,
     sessionId,
-    files: nodeEventFiles(),
+    files: eventFilesForPlatform(),
     now: controlledClock(times),
   });
+}
+
+function eventFilesForPlatform() {
+  const base = nodeEventFiles();
+  if (process.platform !== "win32") return base;
+  // POSIX mode bits cannot verify private directories on Windows.
+  return {
+    ...base,
+    async mkdir(dir) {
+      await mkdir(dir, { recursive: true });
+    },
+  };
 }
 
 test("rounds and first use follow append order through clock changes and reopen", async (t) => {
