@@ -21,7 +21,7 @@ export type ScoreChangeAttribution = {
   after: LoadScore;
   /** Components are applied in this order: count, tokens, capacity, multiplier. */
   components: ScoreChangeComponent[];
-  /** Threshold levels crossed between the displayed endpoint scores. */
+  /** Threshold levels crossed in order from the before display to the after display. */
   crossedLevels: LoadScoreLevel[];
 };
 
@@ -45,16 +45,22 @@ function dimensions(input: LoadScoreInput, score: LoadScore): Dimensions {
 }
 
 function scoreDimensions(value: Dimensions): LoadScore {
-  const items = Array.from({ length: value.itemCount }, (_, index) => ({
+  const countAdjustment =
+    value.itemCount === 0 && value.tokensUsed > 0 ? -1 : 0;
+  const itemCount = countAdjustment === -1 ? 1 : value.itemCount;
+  const items = Array.from({ length: itemCount }, (_, index) => ({
     kind: "skill" as const,
     tokens: index === 0 ? value.tokensUsed : 0,
     loaded: true,
   }));
-  return calculateLoadScore({
-    items,
-    totalContext: value.capacity,
-    multiplier: value.multiplier,
-  });
+  return calculateLoadScore(
+    {
+      items,
+      totalContext: value.capacity,
+      multiplier: value.multiplier,
+    },
+    countAdjustment,
+  );
 }
 
 function crossedLevels(before: LoadScore, after: LoadScore): LoadScoreLevel[] {
@@ -67,7 +73,10 @@ function crossedLevels(before: LoadScore, after: LoadScore): LoadScoreLevel[] {
   ];
   const start = levels.indexOf(before.level);
   const end = levels.indexOf(after.level);
-  return start < end ? levels.slice(start + 1, end + 1) : [];
+  if (start === end) return [];
+  return start < end
+    ? levels.slice(start + 1, end + 1)
+    : levels.slice(end, start).reverse();
 }
 
 /** Explain a score change using endpoint dimensions in a fixed documented order. */

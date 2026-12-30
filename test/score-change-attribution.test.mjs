@@ -123,6 +123,23 @@ test("counts retained text after unload but excludes a hidden tool definition", 
   );
 });
 
+test("keeps occupied tokens in the count stage when the last item is removed", () => {
+  const result = explainLoadScoreChange(
+    { items: tools(1, 100), totalContext: 1_000 },
+    {
+      items: tools(1, 100).map((item) => ({ ...item, loaded: false })),
+      totalContext: 1_000,
+    },
+  );
+
+  assert.equal(result.before.itemCount, 1);
+  assert.equal(result.after.itemCount, 0);
+  assert.deepEqual(
+    result.components.map((part) => part.delta),
+    [-0.5, -25, 0, 0],
+  );
+});
+
 test("returns unavailable attribution components when either capacity is unknown", () => {
   const result = explainLoadScoreChange(
     { items: tools(1, 100), totalContext: 1_000 },
@@ -137,10 +154,21 @@ test("returns unavailable attribution components when either capacity is unknown
 
 test("reports level crossings from endpoint displays only", () => {
   const result = explainLoadScoreChange(
-    { items: tools(2, 100), totalContext: 1_000 },
+    { items: tools(1, 100), totalContext: 1_000 },
     { items: tools(2, 900), totalContext: 100 },
   );
-  assert.equal(result.before.display, "51");
+  assert.equal(result.before.display, "25.5");
   assert.equal(result.after.display, "4501");
-  assert.deepEqual(result.crossedLevels, ["strong-warning"]);
+  assert.deepEqual(result.crossedLevels, ["slow-down", "strong-warning"]);
+});
+
+test("reports threshold levels crossed while the displayed score decreases", () => {
+  const result = explainLoadScoreChange(
+    { items: tools(1, 100), totalContext: 1_000 },
+    { items: [], totalContext: 1_000 },
+  );
+
+  assert.equal(result.before.display, "25.5");
+  assert.equal(result.after.display, "0");
+  assert.deepEqual(result.crossedLevels, ["good"]);
 });
