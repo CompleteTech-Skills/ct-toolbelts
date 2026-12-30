@@ -213,3 +213,35 @@ test("rejects listings that mix a skill's repository, path, revision, or source 
     /same repository, path, and revision/,
   );
 });
+
+test("rejects non-ASCII repository and commit identities before comparing listings", () => {
+  assert.throws(
+    () =>
+      trustTargetFromPublisher(
+        input([
+          listing("skills.sh", facts(), {
+            repo: "github.com/ünï/skills",
+          }),
+          listing("skillsmp", facts(), {
+            repo: "github.com/ałpha/other",
+          }),
+        ]),
+      ),
+    /same repository, path, and revision/,
+  );
+
+  assert.throws(
+    () =>
+      trustTargetFromPublisher(
+        input([
+          listing("skills.sh", facts(), {
+            commit: `${"a".repeat(39)}é`,
+          }),
+          listing("skillsmp", facts(), {
+            commit: `${"a".repeat(39)}ø`,
+          }),
+        ]),
+      ),
+    /same repository, path, and revision/,
+  );
+});

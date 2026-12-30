@@ -44,6 +44,14 @@ function assertListing(listing: TrustTargetListing): void {
   assertText(listing.path, "path");
   assertText(listing.commit, "commit");
   if (
+    /[^\x00-\x7f]/.test(listing.repo) ||
+    /[^\x00-\x7f]/.test(listing.commit)
+  ) {
+    throw new TypeError(
+      "Trust target listings must identify the same repository, path, and revision",
+    );
+  }
+  if (
     listing.facts === null ||
     typeof listing.facts !== "object" ||
     Array.isArray(listing.facts)
