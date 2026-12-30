@@ -18,6 +18,10 @@ export type SessionScoreContext = {
    * Ignored when scoring against totalContext.
    */
   residentTokens?: Readonly<Record<string, number>>;
+  /** Keys of loaded tools whose definitions have not entered context. */
+  definitionAbsentKeys?: readonly string[];
+  /** Measured residents whose cleared entries may be absent from SessionState. */
+  capacityOnlyResidentKeys?: readonly string[];
   /**
    * When true, loaded tools absent from state.inContext are treated as
    * code-mode tools whose definitions have not entered context yet.
@@ -51,6 +55,7 @@ export function toSessionScoreInput(
   context: SessionScoreContext = {},
 ): LoadScoreInput {
   const codeMode = context.codeMode === true;
+  const definitionAbsentKeys = new Set(context.definitionAbsentKeys ?? []);
   const hasFreeContext =
     context.freeContext !== undefined && context.freeContext !== null;
   const hasTotalContext =
@@ -102,7 +107,9 @@ export function toSessionScoreInput(
       : loaded.tokens;
 
     const definitionAbsent =
-      loaded.item.kind === "tool" && codeMode && inContextEntry === undefined;
+      loaded.item.kind === "tool" &&
+      (definitionAbsentKeys.has(key) ||
+        (codeMode && inContextEntry === undefined));
 
     const scoreItem: LoadItem = {
       kind: loaded.item.kind,
@@ -147,8 +154,34 @@ export function toSessionScoreInput(
     scoreItems.push(scoreItem);
   }
 
+  // Measured residents can outlive their session entries after an unload.
+  // Keep those items in capacity without counting their cleared text as use.
+  const knownKeys = new Set([
+    ...loadedByKey.keys(),
+    ...Object.keys(state.inContext),
+  ]);
+  let unlistedResidentTokens = 0;
+  let unlistedResidentCount = 0;
+  if (hasFreeContext && context.residentTokens) {
+    const capacityOnlyKeys = new Set(context.capacityOnlyResidentKeys ?? []);
+    for (const [key, tokens] of Object.entries(context.residentTokens)) {
+      if (knownKeys.has(key) || !capacityOnlyKeys.has(key)) continue;
+      unlistedResidentTokens += readResidentTokens(
+        context.residentTokens,
+        key,
+      )!;
+      unlistedResidentCount += 1;
+    }
+  }
+
   return {
     items: scoreItems,
+    ...(unlistedResidentCount > 0
+      ? {
+          residentTokens: unlistedResidentTokens,
+          residentCount: unlistedResidentCount,
+        }
+      : {}),
     ...(freeContext !== undefined
       ? { freeContext }
       : totalContext !== undefined

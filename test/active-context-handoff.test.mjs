@@ -7,6 +7,8 @@ import {
 } from "../packages/core/src/usage-context-bridge.ts";
 import { handoffUsageContext } from "../packages/server/src/active-context-handoff.ts";
 import { itemKey } from "../packages/server/src/unload-plan.ts";
+import { scoreSession } from "../packages/server/src/session-score-input.ts";
+import { projectSessionLoad } from "../packages/server/src/project-session-load.ts";
 
 const skillItem = (tokens, options = {}) => ({
   kind: "skill",
@@ -125,4 +127,104 @@ test("zero free space is retained and unknown capacity stays unknown", () => {
   });
   assert.deepEqual(handoffUsageContext(start).context, {});
   assert.equal(handoffUsageContext(start).estimates.estimate, true);
+});
+
+test("preserves each tool definition state for projected scoring", () => {
+  const initial = startUsageContext({
+    report: { totalWindow: 10_000, freeSpace: null },
+    userSetting: null,
+  });
+  const usage = applyUsageContext(
+    initial,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "tool",
+          serverId: "belt",
+          name: "hidden",
+          tokens: 100,
+          loaded: true,
+          resident: false,
+          definitionInContext: false,
+        },
+        {
+          kind: "tool",
+          serverId: "belt",
+          name: "shown",
+          tokens: 100,
+          loaded: true,
+          resident: false,
+          definitionInContext: true,
+        },
+      ],
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 9_800 },
+      userSetting: null,
+    },
+  );
+  const context = handoffUsageContext(usage).context;
+  const state = {
+    loads: {
+      belt: [
+        {
+          kind: "tool",
+          server: "belt",
+          name: "hidden",
+          shown: "x".repeat(400),
+        },
+        { kind: "tool", server: "belt", name: "shown", shown: "x".repeat(400) },
+      ],
+    },
+    inContext: {},
+  };
+
+  assert.deepEqual(context.definitionAbsentKeys, ["tool:belt/hidden"]);
+  assert.equal(scoreSession(state, context).itemCount, 1);
+  assert.equal(scoreSession(state, context).tokensUsed, 100);
+});
+
+test("keeps cleared residents in projected capacity when absent from session", () => {
+  const initial = startUsageContext({
+    report: { totalWindow: 20_000, freeSpace: null },
+    userSetting: null,
+  });
+  const usage = applyUsageContext(
+    initial,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "old",
+          tokens: 100,
+          loaded: false,
+          resident: true,
+          residentTokens: 100,
+          inContext: false,
+        },
+      ],
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 900 },
+      userSetting: null,
+    },
+  );
+  const context = handoffUsageContext(usage).context;
+  const empty = { loads: {}, inContext: {} };
+  const score = scoreSession(empty, context);
+  const projected = projectSessionLoad(
+    empty,
+    [loadedSkill("x".repeat(400))],
+    context,
+  );
+
+  assert.deepEqual(context.capacityOnlyResidentKeys, ["skill:old"]);
+  assert.equal(score.contextCapacity, 1_000);
+  assert.equal(score.itemCount, 1);
+  assert.equal(score.tokensUsed, 100);
+  assert.equal(projected.after.contextCapacity, 1_000);
 });

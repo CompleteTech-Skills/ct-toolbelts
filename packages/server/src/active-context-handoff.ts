@@ -48,6 +48,8 @@ export function handoffUsageContext(
       state.items.map((item) => [item.id, sessionItemKey(item)]),
     );
     const residentTokens: Record<string, number> = {};
+    const definitionAbsentKeys: string[] = [];
+    const capacityOnlyResidentKeys: string[] = [];
     for (const resident of state.context.measurement.residentItems) {
       const key = itemKeys.get(resident.id);
       if (key === undefined) {
@@ -57,10 +59,26 @@ export function handoffUsageContext(
         throw new Error(`Duplicate measured session item: ${key}`);
       }
       residentTokens[key] = resident.tokens;
+      const item = state.items.find(
+        (candidate) => candidate.id === resident.id,
+      );
+      if (item && !item.loaded && !item.inContext) {
+        capacityOnlyResidentKeys.push(key);
+      }
+    }
+    for (const item of state.items) {
+      if (item.kind === "tool" && item.definitionInContext === false) {
+        const key = sessionItemKey(item);
+        if (!definitionAbsentKeys.includes(key)) definitionAbsentKeys.push(key);
+      }
     }
     context = {
       freeContext: state.context.measurement.freeSpace,
       residentTokens,
+      ...(capacityOnlyResidentKeys.length > 0
+        ? { capacityOnlyResidentKeys }
+        : {}),
+      ...(definitionAbsentKeys.length > 0 ? { definitionAbsentKeys } : {}),
     };
   } else if (state.context.available.tokens !== null) {
     context = { totalContext: state.context.available.tokens };

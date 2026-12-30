@@ -42,17 +42,13 @@ function buildAfterContext(
 ): SessionScoreContext {
   const hasFreeContext =
     context.freeContext !== undefined && context.freeContext !== null;
-  if (!hasFreeContext || !context.residentTokens) {
-    return context;
-  }
+  if (!hasFreeContext || !context.residentTokens) return context;
 
+  const capacityOnly = new Set(context.capacityOnlyResidentKeys ?? []);
   const residentEntries = Object.entries(context.residentTokens).filter(
-    ([key]) => preExistingKeys.has(key),
+    ([key]) => preExistingKeys.has(key) || capacityOnly.has(key),
   );
-  return {
-    ...context,
-    residentTokens: Object.fromEntries(residentEntries),
-  };
+  return { ...context, residentTokens: Object.fromEntries(residentEntries) };
 }
 
 /**
@@ -60,8 +56,8 @@ function buildAfterContext(
  * the session, the proposed items, or the context measurement.
  *
  * Overlapping items are merged by itemKey while keeping the largest shown text.
- * Only items already present in the current session contribute residentTokens
- * to freeContext, keeping contextCapacity identical on both sides.
+ * Measured residents contribute to capacity on both sides, including residents
+ * whose session text was cleared after unload.
  */
 export function projectSessionLoad(
   state: SessionState,
@@ -79,9 +75,7 @@ export function projectSessionLoad(
       mergeLoadedItem(merged, item);
     }
   }
-  for (const key of Object.keys(state.inContext)) {
-    preExistingKeys.add(key);
-  }
+  for (const key of Object.keys(state.inContext)) preExistingKeys.add(key);
   for (const item of proposed) {
     mergeLoadedItem(merged, item);
   }
@@ -98,8 +92,10 @@ export function projectSessionLoad(
     ),
   };
 
-  const afterContext = buildAfterContext(context, preExistingKeys);
-  const after = scoreSession(afterState, afterContext);
+  const after = scoreSession(
+    afterState,
+    buildAfterContext(context, preExistingKeys),
+  );
 
   const delta: ProjectedLoadDelta = {
     itemCount: after.itemCount - before.itemCount,
