@@ -1,5 +1,3 @@
-import { estimateItemSize } from "./item-size.ts";
-
 export type SeenEvent = (
   { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
 ) & {
@@ -48,10 +46,36 @@ const eventNames = new Set([
 type EstimatedItem = {
   item: UsageItem;
   texts: string[];
+  codePoints: number;
+  lastCodeUnit?: number;
   represented: Set<string>;
   parts: Map<string, Set<string>>;
   codeMode: boolean;
 };
+
+function countCodePoints(text: string): number {
+  let count = 0;
+  for (const _ of text) count += 1;
+  return count;
+}
+
+function appendText(estimate: EstimatedItem, text: string): void {
+  estimate.texts.push(text);
+  estimate.codePoints += countCodePoints(text);
+  if (text.length === 0) return;
+
+  const first = text.charCodeAt(0);
+  if (
+    estimate.lastCodeUnit !== undefined &&
+    estimate.lastCodeUnit >= 0xd800 &&
+    estimate.lastCodeUnit <= 0xdbff &&
+    first >= 0xdc00 &&
+    first <= 0xdfff
+  ) {
+    estimate.codePoints -= 1;
+  }
+  estimate.lastCodeUnit = text.charCodeAt(text.length - 1);
+}
 
 /** Report agent usage when available; otherwise estimate it from observed events. */
 export function contextUsage(input: {
@@ -115,6 +139,7 @@ export function contextUsage(input: {
           ...(event.kind === "tool" ? { definitionInContext: false } : {}),
         },
         texts: [],
+        codePoints: 0,
         represented: new Set(),
         parts: new Map(),
         codeMode: event.codeMode ?? false,
@@ -149,6 +174,9 @@ export function contextUsage(input: {
       const text = event.text;
       if (event.textMode === "current") {
         estimate.texts = [text];
+        estimate.codePoints = countCodePoints(text);
+        estimate.lastCodeUnit =
+          text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
         estimate.represented = new Set(
           [...estimate.represented].filter((fragment) =>
             text.includes(fragment),
@@ -173,15 +201,15 @@ export function contextUsage(input: {
           estimate.parts.set(event.part, fragments);
         }
         if (!fragments.has(text)) {
-          estimate.texts.push(text);
+          appendText(estimate, text);
           fragments.add(text);
           estimate.represented.add(text);
         }
       } else if (!estimate.represented.has(text)) {
-        estimate.texts.push(text);
+        appendText(estimate, text);
         estimate.represented.add(text);
       }
-      estimate.item.tokens = estimateItemSize(estimate.texts.join(""));
+      estimate.item.tokens = Math.ceil(estimate.codePoints / 4);
     }
     if (event.resident === true) {
       estimate.item.residentTokens = estimate.item.tokens;
