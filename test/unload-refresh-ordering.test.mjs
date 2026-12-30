@@ -92,6 +92,89 @@ test("newer refresh and unload results win when reads resolve out of order", asy
   assert.equal(unloads, 1);
 });
 
+test("a refresh waits for an in-flight unload before reading", async () => {
+  const unloadResult = deferred();
+  const published = [];
+  let loaded = true;
+  let reads = 0;
+  let unloadStarted;
+  const started = new Promise((resolve) => {
+    unloadStarted = resolve;
+  });
+  const coordinator = createUnloadRefreshCoordinator(
+    {
+      async read() {
+        reads += 1;
+        return snapshot(
+          loaded ? [row("target", "Target", 500)] : [],
+          [],
+          loaded ? "30" : "18",
+        );
+      },
+      async unload() {
+        unloadStarted();
+        await unloadResult.promise;
+        loaded = false;
+        return { ok: true };
+      },
+    },
+    initial,
+    (view) => published.push(view),
+  );
+
+  const unload = coordinator.handle({ item: ["target"] });
+  await started;
+  const refreshPending = coordinator.handle(refresh);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(reads, 1);
+
+  unloadResult.resolve();
+  const [unloadView, refreshedView] = await Promise.all([
+    unload,
+    refreshPending,
+  ]);
+  assert.equal(unloadView, initial);
+  assert.match(refreshedView.announcement, /Loaded items and score refreshed/);
+  assert.match(renderNodes(refreshedView.body), /No loaded items\./);
+  assert.doesNotMatch(renderNodes(refreshedView.body), /Unload Target/);
+  assert.equal(reads, 3);
+  assert.equal(published.length, 1);
+  assert.equal(published[0], refreshedView);
+});
+
+test("overlapping unloads run in order so neither committed result is lost", async () => {
+  const firstUnloadResult = deferred();
+  const unloadCalls = [];
+  let loaded = [row("alpha", "Alpha", 400), row("beta", "Beta", 300)];
+  const coordinator = createUnloadRefreshCoordinator(
+    {
+      async read() {
+        return snapshot(loaded, [], loaded.length === 0 ? "18" : "30");
+      },
+      async unload(id) {
+        unloadCalls.push(id);
+        if (id === "alpha") await firstUnloadResult.promise;
+        loaded = loaded.filter((item) => item.id !== id);
+        return { ok: true };
+      },
+    },
+    initial,
+  );
+
+  const alpha = coordinator.handle({ item: ["alpha"] });
+  await new Promise((resolve) => setImmediate(resolve));
+  const beta = coordinator.handle({ item: ["beta"] });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(unloadCalls, ["alpha"]);
+
+  firstUnloadResult.resolve();
+  const [alphaView, betaView] = await Promise.all([alpha, beta]);
+  assert.deepEqual(unloadCalls, ["alpha", "beta"]);
+  assert.equal(alphaView, initial);
+  assert.match(betaView.announcement, /Beta unloaded\./);
+  assert.match(renderNodes(betaView.body), /No loaded items\./);
+});
+
 test("a rejected post-unload read keeps recovery available and refresh never unloads", async () => {
   const recovered = deferred();
   let reads = 0;
