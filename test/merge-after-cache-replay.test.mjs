@@ -13,6 +13,9 @@ import {
 
 const input = { text: "fixture query", limit: 20, page: 1 };
 
+const compareCodeUnit = (left, right) =>
+  left < right ? -1 : left > right ? 1 : 0;
+
 const fixtures = {
   alpha: [
     {
@@ -176,12 +179,14 @@ test("duplicate resolution is stable after reopening a mixed search cache", asyn
   assert.equal(preserved.length, originals.length);
   assert.deepEqual(
     [...preserved].sort((a, b) =>
-      `${a.source}/${a.listingUrl}`.localeCompare(
+      compareCodeUnit(
+        `${a.source}/${a.listingUrl}`,
         `${b.source}/${b.listingUrl}`,
       ),
     ),
     [...originals].sort((a, b) =>
-      `${a.source}/${a.listingUrl}`.localeCompare(
+      compareCodeUnit(
+        `${a.source}/${a.listingUrl}`,
         `${b.source}/${b.listingUrl}`,
       ),
     ),
