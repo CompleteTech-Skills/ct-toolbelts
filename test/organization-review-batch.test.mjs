@@ -94,15 +94,21 @@ test("a resumed step refreshes removed entries and changed facts", () => {
       { login: "kept-team", membership: "unchecked" },
       { login: "later-team", membership: "unchecked" },
     ],
-    [{ login: "kept-team", membership: "member" }, unavailable("later-team")],
+    [unavailable("kept-team"), unavailable("later-team")],
+    first.nextCursor,
   );
-  assert.equal(resumed.organization, "later-team");
-  assert.equal(resumed.nextCursor, 2);
+  assert.equal(resumed.organization, "kept-team");
+  assert.equal(resumed.nextCursor, "kept-team");
   assert.doesNotMatch(rendered(resumed), /removed-team/);
-  assert.match(
-    rendered(resumed),
-    /kept-team<\/strong> — GitHub membership confirmed/i,
+  const next = organizationReviewBatchStep(
+    [
+      { login: "kept-team", membership: "unchecked" },
+      { login: "later-team", membership: "unchecked" },
+    ],
+    [unavailable("kept-team"), unavailable("later-team")],
+    resumed.nextCursor,
   );
+  assert.equal(next.organization, "later-team");
 });
 
 test("cursor preserves place across an interrupted review", () => {
@@ -120,7 +126,7 @@ test("cursor preserves place across an interrupted review", () => {
   );
   assert.equal(first.organization, "one-team");
   assert.equal(resumed.organization, "two-team");
-  assert.equal(resumed.nextCursor, 2);
+  assert.equal(resumed.nextCursor, "two-team");
 });
 
 test("review offers a validated return action that preserves its cursor", () => {
@@ -135,14 +141,14 @@ test("review offers a validated return action that preserves its cursor", () => 
   assert.deepEqual(
     readOrganizationReviewBatchReturn({
       action: [ORGANIZATION_REVIEW_BATCH_RETURN_ACTION],
-      cursor: [String(step.nextCursor)],
+      after: [step.nextCursor],
     }),
-    { status: "return-to-list", cursor: 1 },
+    { status: "return-to-list", cursor: "team-one" },
   );
   assert.deepEqual(
     readOrganizationReviewBatchReturn({
       action: [ORGANIZATION_REVIEW_BATCH_RETURN_ACTION],
-      cursor: ["01"],
+      after: ["invalid/login"],
     }),
     { status: "invalid" },
   );

@@ -27,13 +27,13 @@ export const ORGANIZATION_REVIEW_BATCH_RETURN_ACTION =
   "organization-review-batch-return";
 
 export type OrganizationReviewBatchReturn =
-  | { readonly status: "return-to-list"; readonly cursor: number }
+  | { readonly status: "return-to-list"; readonly cursor: string | null }
   | { readonly status: "invalid" };
 
 export type OrganizationReviewBatchStep = {
   readonly complete: boolean;
-  /** Index to pass into the next call to resume after this step. */
-  readonly nextCursor: number;
+  /** Organization login to pass into the next call to resume after this step. */
+  readonly nextCursor: string | null;
   readonly organization: string | null;
   readonly listView: PickerView;
   readonly review: OrganizationWarningReview | null;
@@ -59,13 +59,13 @@ export function readOrganizationReviewBatchReturn(
   ) {
     return { status: "invalid" };
   }
-  const rawCursor = singleValue(values, "cursor");
-  if (rawCursor === null || !/^(0|[1-9][0-9]*)$/.test(rawCursor)) {
+  const rawCursor = singleValue(values, "after");
+  if (rawCursor === null) {
     return { status: "invalid" };
   }
-  const cursor = Number(rawCursor);
-  return Number.isSafeInteger(cursor)
-    ? { status: "return-to-list", cursor }
+  if (rawCursor === "") return { status: "return-to-list", cursor: null };
+  return /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(rawCursor)
+    ? { status: "return-to-list", cursor: rawCursor.toLowerCase() }
     : { status: "invalid" };
 }
 
@@ -110,18 +110,24 @@ function refreshedListView(
 }
 
 /**
- * Return the next unavailable organization at or after `cursor`, along with a
- * freshly rendered list. The cursor counts list entries, not display labels,
- * so organizations with similar or repeated labels remain distinct.
+ * Return the next unavailable organization after `cursor`, along with a
+ * freshly rendered list. The cursor is a login, so list removals cannot shift
+ * the resume position and repeated display labels remain distinct.
  */
 export function organizationReviewBatchStep(
   organizations: readonly OwnOrganization[],
   facts: readonly OrganizationMembershipFact[],
-  cursor = 0,
+  cursor: string | null = null,
 ): OrganizationReviewBatchStep {
-  const start = Number.isSafeInteger(cursor)
-    ? Math.max(0, Math.min(cursor, organizations.length))
-    : 0;
+  const anchor = typeof cursor === "string" ? cursor.toLowerCase() : null;
+  const anchorIndex = anchor
+    ? organizations.findIndex(
+        (organization) => organization.login.toLowerCase() === anchor,
+      )
+    : -1;
+  // If the anchor was removed, restart from the current list so no pending
+  // organization is skipped. A previously reviewed entry may be shown again.
+  const start = anchorIndex < 0 ? 0 : anchorIndex + 1;
   const listView = refreshedListView(organizations, facts);
 
   for (let index = start; index < organizations.length; index += 1) {
@@ -148,14 +154,14 @@ export function organizationReviewBatchStep(
           ...result.review.view.body,
           actionForm(
             ORGANIZATION_REVIEW_BATCH_RETURN_ACTION,
-            { cursor: String(index + 1) },
+            { after: organization.login.toLowerCase() },
             el("button", { type: "submit" }, "Return to organization list"),
           ),
         ],
       };
       return Object.freeze({
         complete: false,
-        nextCursor: index + 1,
+        nextCursor: organization.login.toLowerCase(),
         organization: organization.login,
         listView,
         review: { ...result.review, view: reviewView },
@@ -166,7 +172,7 @@ export function organizationReviewBatchStep(
 
   return Object.freeze({
     complete: true,
-    nextCursor: organizations.length,
+    nextCursor: cursor,
     organization: null,
     listView,
     review: null,
