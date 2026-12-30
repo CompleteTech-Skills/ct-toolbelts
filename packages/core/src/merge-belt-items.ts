@@ -77,13 +77,8 @@ function addSummary(
   }
 }
 
-function formatSkillLabel(
-  skill: SkillItem,
-  nameCounts: ReadonlyMap<string, number>,
-): string {
-  return (nameCounts.get(skill.name) ?? 0) > 1
-    ? `${skill.name} (${skill.repo}/${skill.path})`
-    : skill.name;
+export function qualifiedSkillLabel(skill: SkillItem): string {
+  return `${skill.name} (${skill.repo}/${skill.path})`;
 }
 
 export function mergeBeltItems(
@@ -95,6 +90,7 @@ export function mergeBeltItems(
   const conflictEntries: SummaryEntry[] = [];
   const gainedSet = new Set<string>();
   const conflictSet = new Set<string>();
+  const gainedSkillNames = new Set<string>();
   const skillByKey = new Map<string, SkillItem>();
   const serverByName = new Map<string, ToolServerItem>();
 
@@ -108,6 +104,7 @@ export function mergeBeltItems(
         skillByKey.set(key, copy);
         items.push(copy);
         if (trackGained) {
+          gainedSkillNames.add(copy.name);
           addSummary(gainedEntries, gainedSet, id, {
             kind: "skill",
             skill: copy,
@@ -223,15 +220,23 @@ export function mergeBeltItems(
   for (const item of existing) apply(item, false);
   for (const item of added) apply(item, true);
 
+  // Gains must stand apart from all retained skills. For names already
+  // shared in the saved belt, qualify only distinct conflicts with each
+  // other so a lone plain conflict still gets the picker's ambiguity warning.
   const skillNameCounts = new Map<string, number>();
   for (const skill of skillByKey.values()) {
+    if (!gainedSkillNames.has(skill.name) && !conflictSet.has(skillId(skill))) {
+      continue;
+    }
     skillNameCounts.set(skill.name, (skillNameCounts.get(skill.name) ?? 0) + 1);
   }
 
-  const formatEntry = (entry: SummaryEntry): string =>
-    entry.kind === "skill"
-      ? formatSkillLabel(entry.skill, skillNameCounts)
-      : entry.label;
+  const formatEntry = (entry: SummaryEntry): string => {
+    if (entry.kind === "label") return entry.label;
+    return (skillNameCounts.get(entry.skill.name) ?? 0) > 1
+      ? qualifiedSkillLabel(entry.skill)
+      : entry.skill.name;
+  };
 
   return {
     items,

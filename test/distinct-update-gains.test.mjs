@@ -168,6 +168,67 @@ test("mergeBeltItems tracks tool server and skill identities independently", () 
   assert.equal(result.items.length, 3);
 });
 
+test("a lone conflict among saved namesakes stays plain and explicitly ambiguous", async (t) => {
+  const { library } = await sandbox(t);
+  const first = skill("audit", REPO_A, "skills/audit", COMMIT_A);
+  const second = skill("audit", REPO_B, "skills/audit", COMMIT_B);
+  const belt = baseBelt([first, second]);
+  const stored = await library.put(JSON.stringify(belt), "imported");
+  assert.equal(stored.status, "stored");
+  const change = { ...second, commit: COMMIT_C };
+  const offer = offerBeltUpdate(stored.entry, belt, [
+    change,
+    change,
+    skill("meta", REPO_B, "skills/meta", COMMIT_D),
+  ]);
+
+  assert.ok(offer);
+  assert.deepEqual(offer.conflicts, ["audit"]);
+  const html = renderPage(updateBeltView(offer));
+  assert.match(
+    html,
+    /audit.*ambiguous conflict label.*2 matching retained items/s,
+  );
+  for (const commit of [COMMIT_A, COMMIT_B, COMMIT_C]) {
+    assert.ok(!html.includes(commit));
+  }
+});
+
+test("plain and qualified conflicts resolve independently without changing the offer", async (t) => {
+  const { library } = await sandbox(t);
+  const first = skill("audit", REPO_A, "skills/audit", COMMIT_A);
+  const second = skill("audit", REPO_B, "skills/audit", COMMIT_B);
+  const unique = skill("meta", REPO_A, "skills/meta", COMMIT_C);
+  const belt = baseBelt([first, second, unique]);
+  const stored = await library.put(JSON.stringify(belt), "imported");
+  assert.equal(stored.status, "stored");
+  const offer = offerBeltUpdate(stored.entry, belt, [
+    ...[second, unique, first, second].map((item) => ({
+      ...item,
+      commit: COMMIT_D,
+    })),
+    skill("extra", REPO_B, "skills/extra", COMMIT_D),
+  ]);
+
+  assert.ok(offer);
+  const labels = [
+    `audit (${REPO_B}/skills/audit)`,
+    "meta",
+    `audit (${REPO_A}/skills/audit)`,
+  ];
+  assert.deepEqual(offer.conflicts, labels);
+  const before = structuredClone(offer);
+  const html = renderPage(updateBeltView(offer));
+  const rows = [...html.matchAll(/<li>(.*?)<\/li>/gs)].map((match) => match[1]);
+  for (const [index, item] of [second, unique, first].entries()) {
+    const row = rows.find((row) => row.startsWith(labels[index]));
+    assert.ok(row?.includes("retained skill:"));
+    assert.ok(row.includes(item.commit));
+  }
+  assert.ok(!html.includes(COMMIT_D));
+  assert.deepEqual(offer, before);
+});
+
 test("update offer and screen list every distinct colliding gain and conflict while preserving original commit on update and save-as-new", async (t) => {
   const { library } = await sandbox(t);
   const existingSkill = skill("audit", REPO_A, "skills/audit-core", COMMIT_A);

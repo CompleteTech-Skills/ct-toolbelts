@@ -7,6 +7,7 @@ import {
   type BeltUpdateOffer,
   type BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
+import { qualifiedSkillLabel } from "../../core/src/merge-belt-items.ts";
 import {
   actionForm,
   el,
@@ -75,6 +76,42 @@ function messageFor(result: BeltUpdateResult): string {
   return "Nothing was saved.";
 }
 
+// Keep plain names available for ambiguity checks. Add exact qualified
+// aliases only for display so they never enter the belt saved on submit.
+function conflictLookupItems(offer: BeltUpdateOffer): BeltItem[] {
+  if (offer.conflicts.length === 0) return offer.items;
+  const labels = new Set(offer.conflicts);
+  const items = [...offer.items];
+  for (const item of offer.items) {
+    if (item.kind !== "skill") continue;
+    const name = qualifiedSkillLabel(item);
+    if (labels.has(name)) items.push({ ...item, name });
+  }
+  return items;
+}
+
+/** Translate picker form values into the core answerBeltUpdate contract. */
+export function updateBeltAnswer(
+  offer: BeltUpdateOffer,
+  values: ActionValues,
+): unknown {
+  if (one(values, "action") !== UPDATE_BELT_ACTION) {
+    return { choice: "invalid-action" };
+  }
+
+  const choice = one(values, "choice");
+  if (choice === "update" && offer.choices.includes("update")) {
+    return { choice: "update" };
+  }
+  if (choice === "not-now" && offer.choices.includes("not-now")) {
+    return { choice: "not-now" };
+  }
+  if (choice === "save-as-new" && offer.choices.includes("save-as-new")) {
+    return { choice: "save-as-new", name: one(values, "name") ?? "" };
+  }
+  return { choice: "invalid-action" };
+}
+
 type ConflictMatch =
   | { kind: "skill"; repo: string; path: string; commit: string }
   | { kind: "tool"; server: string; fingerprint: string }
@@ -87,10 +124,7 @@ function findConflictMatches(
   const matches: ConflictMatch[] = [];
   for (const item of items) {
     if (item.kind === "skill") {
-      if (
-        item.name === label ||
-        `${item.name} (${item.repo}/${item.path})` === label
-      ) {
+      if (item.name === label) {
         matches.push({
           kind: "skill",
           repo: item.repo,
@@ -161,33 +195,12 @@ function conflictNodes(label: string, items: readonly BeltItem[]): ViewNode[] {
   ];
 }
 
-/** Translate picker form values into the core answerBeltUpdate contract. */
-export function updateBeltAnswer(
-  offer: BeltUpdateOffer,
-  values: ActionValues,
-): unknown {
-  if (one(values, "action") !== UPDATE_BELT_ACTION) {
-    return { choice: "invalid-action" };
-  }
-
-  const choice = one(values, "choice");
-  if (choice === "update" && offer.choices.includes("update")) {
-    return { choice: "update" };
-  }
-  if (choice === "not-now" && offer.choices.includes("not-now")) {
-    return { choice: "not-now" };
-  }
-  if (choice === "save-as-new" && offer.choices.includes("save-as-new")) {
-    return { choice: "save-as-new", name: one(values, "name") ?? "" };
-  }
-  return { choice: "invalid-action" };
-}
-
 /** Render the update offer with original name, versions, gains, conflicts, and actions. */
 export function updateBeltView(
-  offer: BeltUpdateOffer,
+  proposal: BeltUpdateOffer,
   state: UpdateBeltViewState = {},
 ): PickerView {
+  const offer = { ...proposal, items: conflictLookupItems(proposal) };
   const name = state.name ?? "";
   const requiresFreshOffer = state.requiresFreshOffer === true;
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
