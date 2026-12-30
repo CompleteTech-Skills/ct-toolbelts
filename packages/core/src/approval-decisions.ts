@@ -188,6 +188,38 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     return decision("unverified", "The current version is missing or blank.");
   }
 
+  let observedVersion: string | undefined;
+  if (scopeGrant && evidence.observedVersions !== undefined) {
+    if (!Array.isArray(evidence.observedVersions)) {
+      return decision("unverified", "Observed item versions are invalid.");
+    }
+    let matches = 0;
+    for (let index = 0; index < evidence.observedVersions.length; index += 1) {
+      const entry = evidence.observedVersions[index];
+      if (
+        !entry ||
+        typeof entry !== "object" ||
+        !nonblank(entry.itemId) ||
+        !nonblank(entry.version)
+      ) {
+        return decision("unverified", "Observed item versions are invalid.");
+      }
+      if (entry.itemId === facts.itemId) {
+        matches += 1;
+        observedVersion = entry.version;
+      }
+    }
+    if (matches > 1) {
+      return decision("unverified", "Observed item versions are ambiguous.");
+    }
+    if (facts.isNewItem && observedVersion !== undefined) {
+      return decision(
+        "unverified",
+        "The item cannot be new because it is already present in observed versions.",
+      );
+    }
+  }
+
   // A disabled scanner requires explicit approval of this exact item/version.
   if (facts.scan === "disabled") {
     if (
@@ -233,22 +265,7 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
 
   let approvedVersion =
     evidence.itemId === facts.itemId ? evidence.approvedVersion : undefined;
-  if (scopeGrant && evidence.observedVersions !== undefined) {
-    if (
-      !Array.isArray(evidence.observedVersions) ||
-      !evidence.observedVersions.every(
-        (entry) => entry && nonblank(entry.itemId) && nonblank(entry.version),
-      )
-    ) {
-      return decision("unverified", "Observed item versions are invalid.");
-    }
-    const matches = evidence.observedVersions.filter(
-      (entry) => entry.itemId === facts.itemId,
-    );
-    if (matches.length > 1)
-      return decision("unverified", "Observed item versions are ambiguous.");
-    if (matches.length === 1) approvedVersion = matches[0].version;
-  }
+  if (observedVersion !== undefined) approvedVersion = observedVersion;
   if (!nonblank(approvedVersion)) {
     return decision(
       "unverified",
