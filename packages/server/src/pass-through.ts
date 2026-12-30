@@ -277,6 +277,7 @@ export function createPassThrough(deps: {
                 : "Tool is not loaded",
           );
         const connection = await connectionFor(current.server);
+        await connection.listTools();
         if (
           loaded.get(name) !== current ||
           dirty.has(current.server) ||
