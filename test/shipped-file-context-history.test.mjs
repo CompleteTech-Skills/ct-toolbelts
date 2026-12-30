@@ -32,9 +32,7 @@ async function call(server, id, name, args = {}) {
 }
 
 test("shipped skill file reads persist delivered context and score after reopen", async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "shipped-file-context-history-")),
-  );
+  const root = await realpath(await mkdtemp(join(tmpdir(), "ct-history-")));
   t.after(() => rm(root, { recursive: true, force: true }));
 
   const folderPath = join(root, "fixture-skill");

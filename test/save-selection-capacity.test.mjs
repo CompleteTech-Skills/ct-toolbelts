@@ -43,7 +43,7 @@ function question(items) {
 }
 
 async function withLibrary(fn) {
-  const raw = await mkdtemp(join(tmpdir(), "ct-save-selection-capacity-"));
+  const raw = await mkdtemp(join(tmpdir(), "ct-save-"));
   const root = await realpath(raw);
   try {
     const library = openBeltLibrary({
