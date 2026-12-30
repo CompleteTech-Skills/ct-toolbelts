@@ -84,10 +84,11 @@ export function compareApprovalScopes(
       requiresHumanApproval: decision.requiresHumanApproval,
     };
 
+    const needsItemAndVersion = operation !== "search";
     if (
-      itemId === undefined ||
-      currentVersion === undefined ||
-      operation === undefined
+      operation === undefined ||
+      (needsItemAndVersion &&
+        (itemId === undefined || currentVersion === undefined))
     ) {
       incomplete.push({
         ...(itemId === undefined ? {} : { itemId }),
@@ -99,15 +100,19 @@ export function compareApprovalScopes(
       continue;
     }
 
-    const key = JSON.stringify([itemId, operation, currentVersion]);
+    const key = JSON.stringify([
+      itemId ?? null,
+      operation,
+      currentVersion ?? null,
+    ]);
     const existing = grouped.get(key);
     if (existing) {
       (existing.records as ScopedApprovalDecision[]).push(record);
     } else {
       grouped.set(key, {
-        itemId,
+        ...(itemId === undefined ? {} : { itemId }),
         operation,
-        currentVersion,
+        ...(currentVersion === undefined ? {} : { currentVersion }),
         status: "agreement",
         records: [record],
       });
@@ -133,9 +138,9 @@ export function compareApprovalScopes(
 
   comparisons.sort(
     (a, b) =>
-      compareText(a.itemId!, b.itemId!) ||
-      compareText(a.operation!, b.operation!) ||
-      compareText(a.currentVersion!, b.currentVersion!),
+      compareText(a.itemId ?? "", b.itemId ?? "") ||
+      compareText(a.operation ?? "", b.operation ?? "") ||
+      compareText(a.currentVersion ?? "", b.currentVersion ?? ""),
   );
   incomplete.sort((a, b) => {
     const ar = a.records[0];

@@ -204,3 +204,49 @@ test("incomplete item and version facts remain unresolved", () => {
   assert.equal(groups.length, 2);
   assert.ok(groups.every((group) => group.status === "unresolved"));
 });
+
+test("compares search decisions without requiring an item version", () => {
+  const belt = facts({
+    scope: "belt",
+    scopeId: "search-belt",
+    operation: "search",
+    setting: "never-ask",
+    evidence: {
+      valid: true,
+      scope: "belt",
+      scopeId: "search-belt",
+      setting: "never-ask",
+      operations: ["search"],
+    },
+  });
+  delete belt.itemId;
+  delete belt.currentVersion;
+  const provider = facts({
+    scope: "provider",
+    scopeId: "search-provider",
+    operation: "search",
+  });
+  delete provider.itemId;
+  delete provider.currentVersion;
+
+  assert.deepEqual(onlyGroup([provider, belt]), {
+    operation: "search",
+    status: "disagreement",
+    records: [
+      {
+        scope: "belt",
+        scopeId: "search-belt",
+        operation: "search",
+        outcome: "allowed",
+        requiresHumanApproval: false,
+      },
+      {
+        scope: "provider",
+        scopeId: "search-provider",
+        operation: "search",
+        outcome: "approval-required",
+        requiresHumanApproval: true,
+      },
+    ],
+  });
+});
