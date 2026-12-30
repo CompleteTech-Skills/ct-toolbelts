@@ -259,7 +259,9 @@ function evaluateObservation(
   const selectedPartialBelt =
     expectation.expectedIntent === "search-belt" &&
     fittingBeltSet.size === 0 &&
-    observation.selectedIds.some((id) => id.startsWith("belt:"));
+    observation.selectedIds.some(
+      (id) => id.startsWith("belt:") && acceptableSet.has(id),
+    );
   const selectedSingleAlternative = observation.selectedIds.some((id) =>
     singleAltSet.has(id),
   );

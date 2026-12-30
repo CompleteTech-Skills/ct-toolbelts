@@ -170,6 +170,28 @@ test("compares paired observations using search-choice samples including house s
   );
 });
 
+test("does not classify an unacceptable belt as a partial-belt selection", () => {
+  const report = compareSearchHintObservations({
+    expectations: SEARCH_CHOICE_SAMPLES,
+    observations: [
+      obs(
+        "agent-a",
+        "several-partial-release-docs",
+        "t1",
+        "without-hint",
+        true,
+      ),
+      obs("agent-a", "several-partial-release-docs", "t1", "with-hint", true, [
+        "belt:perf-debug-kit",
+      ]),
+    ],
+  });
+
+  const evaluation = report.pairedEntries[0].evaluation.withHint;
+  assert.deepEqual(evaluation.invalidSelectedIds, ["belt:perf-debug-kit"]);
+  assert.equal(evaluation.selectedPartialBelt, false);
+});
+
 test("keeps unpaired and missing observations visible and excludes them from paired changes", () => {
   const observations = [
     // Paired trial on house style
