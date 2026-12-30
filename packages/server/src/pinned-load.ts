@@ -187,7 +187,7 @@ export function pinnedInstructions(
     skipped: string[],
     more = 0,
   ) =>
-    `${loaded.length ? ` Already loaded: ${loaded.join(", ")}.` : ""}${tools.length ? ` Load for tool definitions: ${tools.join(", ")}.` : ""}${result.notLoaded.length ? ` Not loaded${skipped.length ? `: ${skipped.join(", ")}.` : "."}` : ""}${more ? ` and ${more} more.` : ""}`;
+    `${loaded.length ? ` Already loaded: ${loaded.join(", ")}.` : ""}${tools.length ? ` Search and load for tool definitions: ${tools.join(", ")}.` : ""}${result.notLoaded.length ? ` Not loaded${skipped.length ? `: ${skipped.join(", ")}.` : "."}` : ""}${more ? ` and ${more} more.` : ""}`;
   const limit = Number.isFinite(max) ? Math.max(0, max) : 250;
   let loaded: string[] = [];
   let tools: string[] = [];

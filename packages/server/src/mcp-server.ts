@@ -437,7 +437,7 @@ export async function createServer({
       validate(raw, []);
       return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode)} tokens`;
     }
-    if (name === "look_up_tool" && backend.lookUpTool) {
+    if (name === "look_up_tool" && codeMode && backend.lookUpTool) {
       const a = validate(raw, ["name"]);
       const itemName = str(a, "name")!;
       const item = resolveTool(state, itemName);

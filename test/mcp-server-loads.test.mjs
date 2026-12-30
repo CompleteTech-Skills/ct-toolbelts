@@ -277,7 +277,7 @@ test("pinned tool names never cut the server guidance", async (t) => {
   assert.ok(init.result.instructions.length <= 250);
 });
 
-test("normal mode keeps six fixed tools and guides pinned tools to load", async (t) => {
+test("normal mode keeps six fixed tools and guides pinned tools through search and load", async (t) => {
   const { handle } = await setup(t, "pinned-definitions", {
     pinned: { belts: ["pack"] },
     backend: {
@@ -304,9 +304,43 @@ test("normal mode keeps six fixed tools and guides pinned tools to load", async 
   });
   assert.match(
     init.result.instructions,
-    /Load for tool definitions: alpha\/format_doc/,
+    /Search and load for tool definitions: alpha\/format_doc/,
   );
   assert.ok(init.result.instructions.length <= 250);
+});
+
+test("pinned definitions remain reachable when manual loads require a search result", async (t) => {
+  const searched = new Set();
+  const loadAttempts = [];
+  const { callJson, callText } = await setup(t, "pinned-search-gate", {
+    pinned: { belts: ["pack"] },
+    backend: {
+      async search(args) {
+        searched.add(args.query);
+        return "found alpha/format_doc";
+      },
+      async load(name, options) {
+        loadAttempts.push([name, options]);
+        if (options?.cause === "automatic") {
+          return { status: "loaded", items: [toolA] };
+        }
+        if (!searched.has(name)) {
+          return { status: "refused", message: "Search before loading." };
+        }
+        return { status: "loaded", items: [toolA] };
+      },
+    },
+  });
+
+  const guidance = await callText("search", { query: "alpha/format_doc" });
+  assert.match(guidance, /alpha\/format_doc/);
+  const loaded = await callJson("load", { name: "alpha/format_doc" });
+  assert.equal(loaded.status, "loaded");
+  assert.equal(loaded.items[0].shown, toolA.shown);
+  assert.deepEqual(
+    loadAttempts.map(([name]) => name),
+    ["pack", "alpha/format_doc"],
+  );
 });
 
 test("failed pin never breaks createServer and is named in instructions", async (t) => {

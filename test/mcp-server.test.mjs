@@ -126,6 +126,13 @@ test("tool list stays fixed, code mode adds only its two tools, and instructions
   assert.ok(ownToolTokens(true) > ownToolTokens(false));
 });
 
+test("normal mode rejects look_up_tool even when the backend supports it", async (t) => {
+  const { request } = await setup(t);
+  const response = await request("look_up_tool", { name: "alpha/format_doc" });
+  assert.equal(response.result.isError, true);
+  assert.match(response.result.content[0].text, /Unknown tool/);
+});
+
 test("refuses un-loaded calls and unknown or incorrectly typed arguments before backend calls", async (t) => {
   const { text, b } = await setup(t);
   assert.match(
