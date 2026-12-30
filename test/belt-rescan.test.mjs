@@ -113,6 +113,48 @@ test("known findings do not cause a hold", async () => {
   assert.equal(result.results[0].status, "no-new-findings");
 });
 
+test("missing known keys hold deduplicated serious findings and report unknown count", async () => {
+  const serious = finding("scanner-a", "critical");
+  const held = [];
+  const result = await rescanBelts(
+    options({
+      belts: [{ belt: belt(), knownFindingKeys: null }],
+      scanSkill: async () => report({ findings: [serious, serious] }),
+      putOnHold: async (_belt, evidence) => held.push(...evidence),
+    }),
+  );
+  assert.equal(held.length, 1);
+  assert.equal(held[0].severity, "critical");
+  assert.equal(result.results[0].status, "sent-to-hold");
+  assert.equal(result.results[0].newFindings, null);
+  assert.match(rescanText(result.results), /new count unknown/);
+  assert.equal(result.ok, false);
+});
+
+test("unidentifiable serious findings use deduplicated fallback hold evidence", async () => {
+  const unidentifiable = finding("scanner-a", "critical", {
+    matched: String.fromCharCode(0xd800),
+  });
+  const held = [];
+  const result = await rescanBelts(
+    options({
+      scanSkill: async () =>
+        report({ findings: [unidentifiable, unidentifiable] }),
+      putOnHold: async (_belt, evidence) => held.push(...evidence),
+    }),
+  );
+  assert.equal(held.length, 1);
+  assert.match(held[0].key, /^\["fallback"/);
+  assert.equal(held[0].severity, "critical");
+  assert.equal(result.results[0].status, "sent-to-hold");
+  assert.equal(result.results[0].newFindings, null);
+  assert.equal(
+    result.results[0].failures[0].reason,
+    "Finding identity could not be built.",
+  );
+  assert.equal(result.ok, false);
+});
+
 test("crashed scanner is named and cannot cause a hold", async () => {
   let holds = 0;
   const result = await rescanBelts(

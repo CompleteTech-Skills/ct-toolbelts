@@ -21,7 +21,7 @@ export type RescanResult = {
   version: string;
   status: "no-skills" | "no-new-findings" | "sent-to-hold" | "failed";
   totalFindings: number;
-  newFindings: number;
+  newFindings: number | null;
   failures: { skill: string; scanner: string; reason: string }[];
 };
 
@@ -38,6 +38,7 @@ export async function rescanBelts(o: {
     const failures: RescanResult["failures"] = [];
     const evidence: RescanEvidence[] = [];
     let totalFindings = 0;
+    let newFindingsUnknown = false;
     const seen = new Set<string>();
     const skills = belt.items.filter(
       (item): item is SkillItem => item.kind === "skill",
@@ -85,21 +86,24 @@ export async function rescanBelts(o: {
       }
       if (report.failures.some((failure) => failure.scanner === "folder"))
         continue;
-      if (entry.knownFindingKeys === null) {
+      const known =
+        entry.knownFindingKeys === null
+          ? null
+          : new Set(entry.knownFindingKeys);
+      if (known === null) {
         failures.push({
           skill: item.name,
           scanner: "known findings",
           reason: "Known finding keys are unavailable.",
         });
-        continue;
       }
 
-      const known = new Set(entry.knownFindingKeys);
       for (const finding of report.findings) {
         if (finding.severity !== "high" && finding.severity !== "critical")
           continue;
+        let key: string;
         try {
-          const key = findingKey(
+          key = findingKey(
             identifyFinding(
               {
                 repository: item.repo,
@@ -109,25 +113,38 @@ export async function rescanBelts(o: {
               finding,
             ),
           );
-          if (known.has(key) || seen.has(key)) continue;
-          seen.add(key);
-          evidence.push({
-            kind: "finding",
-            repo: item.repo,
-            path: item.path,
-            commit: item.commit,
-            scanner: finding.scanner,
-            severity: finding.severity,
-            key,
-            observedAt: o.now().toISOString(),
-          });
         } catch {
+          newFindingsUnknown = true;
           failures.push({
             skill: item.name,
             scanner: finding.scanner || "scan",
             reason: "Finding identity could not be built.",
           });
+          key = JSON.stringify([
+            "fallback",
+            item.repo,
+            item.path,
+            item.commit,
+            report.skillSha256,
+            finding.scanner,
+            finding.rule,
+            finding.file,
+            finding.matched,
+          ]);
         }
+        if (known?.has(key) || seen.has(key)) continue;
+        if (known === null) newFindingsUnknown = true;
+        seen.add(key);
+        evidence.push({
+          kind: "finding",
+          repo: item.repo,
+          path: item.path,
+          commit: item.commit,
+          scanner: finding.scanner,
+          severity: finding.severity,
+          key,
+          observedAt: o.now().toISOString(),
+        });
       }
     }
 
@@ -153,7 +170,7 @@ export async function rescanBelts(o: {
       version: belt.version,
       status,
       totalFindings,
-      newFindings: evidence.length,
+      newFindings: newFindingsUnknown ? null : evidence.length,
       failures,
     });
   }
@@ -176,7 +193,11 @@ export function rescanText(results: readonly RescanResult[]): string {
           ? "no skills to scan"
           : result.totalFindings === 0 && result.failures.length === 0
             ? "no known patterns found"
-            : `${result.totalFindings} finding(s) found; ${result.newFindings} new${
+            : `${result.totalFindings} finding(s) found; ${
+                result.newFindings === null
+                  ? "new count unknown"
+                  : `${result.newFindings} new`
+              }${
                 result.status === "sent-to-hold"
                   ? " sent to hold"
                   : holdFailed
