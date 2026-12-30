@@ -1,0 +1,68 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { planUnload } from "../packages/server/src/unload-plan.ts";
+import { presentUnloadReport } from "../packages/server/src/unload-report-labels.ts";
+
+const skill = (name) => ({ kind: "skill", name, shown: `skill ${name}` });
+const tool = (server, name) => ({
+  kind: "tool",
+  server,
+  name,
+  shown: `tool ${server}/${name}`,
+});
+
+test("labels a removed belt, shared member, unrelated namesake, and retained context distinctly", () => {
+  const state = {
+    loads: {
+      alpha: [skill("shared"), tool("docs", "read")],
+      beta: [skill("shared"), skill("alpha"), tool("git", "status")],
+    },
+    inContext: {
+      "skill:shared": { kind: "skill", name: "shared", tokens: 8 },
+      "tool:docs/read": { kind: "tool", name: "docs/read", tokens: 3 },
+    },
+  };
+  const before = structuredClone(state);
+  const plan = planUnload(state, "alpha");
+  const report = presentUnloadReport(plan, state.loads, "alpha");
+
+  assert.equal(
+    report,
+    [
+      "Removed belt: alpha.",
+      "Removed items: tool docs/read.",
+      "Still loaded: skill alpha (belt beta), skill shared (belt beta), tool git/status (belt beta).",
+      "Shared items kept loaded: skill shared.",
+      "Still in context: tool docs/read (3 tokens).",
+      "Start a new session to clear items that remain in context.",
+    ].join(" "),
+  );
+  assert.deepEqual(state, before);
+});
+
+test("unload-all follow-up reports kinds and offers a new session for retained items", () => {
+  const state = {
+    loads: {
+      alpha: [skill("alpha"), tool("alpha", "status")],
+      beta: [skill("notes")],
+    },
+    inContext: {
+      "skill:alpha": { kind: "skill", name: "alpha", tokens: 12 },
+      "tool:alpha/status": { kind: "tool", name: "alpha/status", tokens: 4 },
+    },
+  };
+  const before = structuredClone(state);
+  const plan = planUnload(state);
+  const report = presentUnloadReport(plan, state.loads);
+
+  assert.equal(
+    report,
+    [
+      "Removed belts: alpha, beta.",
+      "Removed items: skill alpha, skill notes, tool alpha/status.",
+      "Still in context: skill alpha (12 tokens), tool alpha/status (4 tokens).",
+      "Start a new session to clear items that remain in context.",
+    ].join(" "),
+  );
+  assert.deepEqual(state, before);
+});
