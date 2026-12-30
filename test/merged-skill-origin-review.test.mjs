@@ -34,14 +34,15 @@ test("resolves a three-site group to its original repository and folder", () => 
     listing("gamma", { repo: "github.com/OWNER/REPO", path: "skills/shared" }),
   ];
   const group = merged(input, "beta");
+  const origin = resolveMergedSkillOrigin(group);
 
-  assert.deepEqual(resolveMergedSkillOrigin(group), {
+  assert.deepEqual(origin, {
     status: "resolved",
     repo: "github.com/owner/repo",
     path: "skills/shared",
     foundOn: ["alpha", "beta", "gamma"],
   });
-  assert.match(resolveMergedSkillOrigin(group).repo, repoPattern);
+  assert.match(origin.repo, repoPattern);
 });
 
 test("does not take a folder from repo-less content matched by hash", () => {
