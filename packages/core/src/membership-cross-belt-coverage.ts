@@ -524,12 +524,13 @@ export function explainCrossBeltCoverage(
 
     const beltsStillIncompleteIfReviewed: string[] = [];
     const beltsResolvedIfReviewed: string[] = [];
+    const reviewCanResolve = meta.classification === "unknown";
     for (const beltId of affectedBeltIds) {
       const beltUnresolved = unresolvedKeysByBelt.get(beltId);
       const hasOther =
         beltUnresolved !== undefined &&
         Array.from(beltUnresolved).some((otherKey) => otherKey !== key);
-      if (hasOther) {
+      if (hasOther || !reviewCanResolve) {
         beltsStillIncompleteIfReviewed.push(beltId);
       } else {
         beltsResolvedIfReviewed.push(beltId);
@@ -589,7 +590,9 @@ export function explainCrossBeltCoverage(
     const unresolvedKeys =
       unresolvedKeysByBelt.get(beltId) ?? new Set<string>();
     const remainingKeys = Array.from(unresolvedKeys).filter(
-      (key) => key !== reviewedKey,
+      (key) =>
+        key !== reviewedKey ||
+        unresolvedMeta.get(key)?.classification !== "unknown",
     );
     const contradictoryKeys = Array.from(unresolvedKeys).filter(
       (key) => unresolvedMeta.get(key)?.contradictory === true,

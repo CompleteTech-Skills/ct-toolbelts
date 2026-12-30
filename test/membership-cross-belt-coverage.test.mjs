@@ -227,7 +227,10 @@ test("identical commit text in distinct repositories stays in separate groups", 
   assert.equal(report.unknownGroups.length, 1);
   assert.equal(report.notMemberGroups[0].repository, "org-a/skills");
   assert.equal(report.unknownGroups[0].repository, "org-b/skills");
-  assert.deepEqual(report.beltsStillIncompleteAfterReview, ["belt-two"]);
+  assert.deepEqual(report.beltsStillIncompleteAfterReview, [
+    "belt-one",
+    "belt-two",
+  ]);
 });
 
 test("conflicting snapshots across belts are surfaced without selecting a favorable one", () => {
@@ -362,6 +365,95 @@ test("tools-only belt is reported as no-skills and never incomplete", () => {
   });
   assert.deepEqual(report.incompleteBeltIds, []);
   assert.deepEqual(report.beltsStillIncompleteAfterReview, []);
+});
+
+test("reviewing a confirmed non-member revision does not resolve its belt", () => {
+  const report = explainCrossBeltCoverage(
+    {
+      "belt-negative": makeEvidence([
+        skillEntry(
+          0,
+          "negative",
+          "example-org/skills",
+          "skills/negative",
+          COMMIT_A,
+          {
+            status: "not-member",
+            branch: "main",
+            tip: TIP_1,
+          },
+        ),
+      ]),
+    },
+    {
+      reviewedRevision: { repository: "example-org/skills", commit: COMMIT_A },
+    },
+  );
+
+  const belt = report.belts[0];
+  const group = report.notMemberGroups[0];
+  assert.equal(group.reviewed, true);
+  assert.deepEqual(group.beltsStillIncompleteIfReviewed, ["belt-negative"]);
+  assert.deepEqual(group.beltsResolvedIfReviewed, []);
+  assert.equal(belt.wouldRemainIncomplete, true);
+  assert.deepEqual(belt.remainingUnresolvedRevisions, [
+    { repository: "example-org/skills", commit: COMMIT_A },
+  ]);
+  assert.deepEqual(report.beltsStillIncompleteAfterReview, ["belt-negative"]);
+});
+
+test("reviewing a contradictory revision does not resolve affected belts", () => {
+  const report = explainCrossBeltCoverage(
+    {
+      "belt-member": makeEvidence([
+        skillEntry(
+          0,
+          "member",
+          "example-org/skills",
+          "skills/member",
+          COMMIT_A,
+          {
+            status: "member",
+            branch: "main",
+            tip: TIP_1,
+          },
+        ),
+      ]),
+      "belt-negative": makeEvidence([
+        skillEntry(
+          0,
+          "negative",
+          "example-org/skills",
+          "skills/negative",
+          COMMIT_A,
+          {
+            status: "not-member",
+            branch: "main",
+            tip: TIP_1,
+          },
+        ),
+      ]),
+    },
+    {
+      reviewedRevision: { repository: "example-org/skills", commit: COMMIT_A },
+    },
+  );
+
+  const group = report.contradictoryGroups[0];
+  assert.equal(group.reviewed, true);
+  assert.deepEqual(group.beltsStillIncompleteIfReviewed, [
+    "belt-member",
+    "belt-negative",
+  ]);
+  assert.deepEqual(group.beltsResolvedIfReviewed, []);
+  assert.deepEqual(
+    report.belts.map((belt) => belt.wouldRemainIncomplete),
+    [true, true],
+  );
+  assert.deepEqual(report.beltsStillIncompleteAfterReview, [
+    "belt-member",
+    "belt-negative",
+  ]);
 });
 
 test("contradiction between skill and group entries inside one belt is caught", () => {
