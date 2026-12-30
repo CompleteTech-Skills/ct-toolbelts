@@ -344,14 +344,45 @@ const versionTokenPattern = /^v\d+$/iu;
 
 function inferTasksFromName(name: string): Task[] | undefined {
   const trimmed = name.trim();
-  const match = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
-  if (!match) return undefined;
-  const word = (match[1] ?? "").toLowerCase();
+  const separated = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
+  const camelWords = separated
+    ? undefined
+    : trimmed
+        .replace(/([\p{Ll}\p{N}])([\p{Lu}])/gu, "$1 $2")
+        .replace(/([\p{Lu}])([\p{Lu}][\p{Ll}])/gu, "$1 $2")
+        .split(/\s+/u);
+  if (!separated && (!camelWords || camelWords.length < 2)) return undefined;
+  const word = (
+    separated ? separated[1] : (camelWords?.[0] ?? "")
+  ).toLowerCase();
   const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
   if (!verb) return undefined;
-  const rawObject = (match[2] ?? "").replace(/[\s_-]+$/u, "").trim();
+  if (
+    !separated &&
+    (camelWords ?? [])
+      .slice(1)
+      .some((token) => /\d/u.test(token) && !versionTokenPattern.test(token))
+  )
+    return undefined;
+  const rawObject = separated
+    ? (separated[2] ?? "").replace(/[\s_-]+$/u, "").trim()
+    : (camelWords ?? []).slice(1).join(" ");
   if (!rawObject || /[:/\\@?=#]/u.test(rawObject)) return undefined;
-  const object = rawObject.replace(/[\s_-]+/gu, " ");
+  if (
+    !separated &&
+    opaqueTokenPattern.test((camelWords ?? []).slice(1).join(""))
+  )
+    return undefined;
+  const object = separated
+    ? rawObject.replace(/[\s_-]+/gu, " ")
+    : (camelWords ?? [])
+        .slice(1)
+        .map((token) =>
+          /^[\p{Lu}\d]+$/u.test(token) || /\p{Lu}.+\p{Lu}/u.test(token)
+            ? token
+            : token.toLowerCase(),
+        )
+        .join(" ");
   const objectWords = words(object);
   if (objectWords.length < 1 || objectWords.length > 8 || object.length > 120)
     return undefined;
