@@ -222,10 +222,11 @@ export function createSearchCache(options: {
     const now = options.now();
     let removed = false;
     for (const [id, result] of memory) {
-      if (result.fetchedAt + result.keepMs <= now) memory.delete(id);
+      if (result.fetchedAt > now || result.fetchedAt + result.keepMs <= now)
+        memory.delete(id);
     }
     for (const [id, result] of Object.entries(state.results)) {
-      if (result.fetchedAt + result.keepMs <= now) {
+      if (result.fetchedAt > now || result.fetchedAt + result.keepMs <= now) {
         delete state.results[id];
         removed = true;
       }
