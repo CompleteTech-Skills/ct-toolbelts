@@ -1,11 +1,6 @@
 {
-  "points": [
-    {
-      "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
-    }
-  ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "title": "Test unload order score and identity refreshes",
+  "summary": "I added a self-contained test for unloading the same differently sized items in opposite orders through the actual unload form values. It checks descending loaded rows, actionable IDs, retained text for the item that remains in context, and scores against an independently assembled inventory after each response. The intermediate warnings differ, the final score displays agree, and the untouched item's reordered control still targets its identity.",
+  "tests": "Node 24.24.0: npm run format:check (pending final ./check); npm run typecheck (passed); node --experimental-strip-types --test test/unload-order-score-paths.test.mjs (passed, 1 test). The required final ./check is pending.",
+  "limits": ["The test uses local synthetic observations; behavior in live agents remains unverified."]
 }
