@@ -6,6 +6,6 @@
       "done": "Item context now uses the YAML parser for JSON and YAML, so duplicate keys reject all extracted identities. The duplicate-server regression test confirms the reader reports the duplicate and the duplicate-key problem has no display label."
     }
   ],
-  "tests": "In repo/, Node v24.24.0: node_modules/.bin/prettier --write packages/core/src/belt-problem-item-context.ts test/belt-problem-item-context.test.mjs report.json completed; node_modules/.bin/tsc --project tsconfig.json --noEmit passed; node --experimental-strip-types --test --test-concurrency=1 test/belt-problem-item-context.test.mjs passed (14 tests). The first targeted run failed because the regression expected a nested fingerprint problem; the reader reports only the duplicate-key problem, so the assertion now checks that problem. Installed yaml 2.8.1, @types/node 22.19.0 and ajv 8.20.0 differ from pinned versions 2.9.1, 22.20.8 and 8.21.0. The required final ./check remains to run.",
+  "tests": "In repo/, Node v24.24.0: Prettier write completed on the changed TypeScript, test and report files; npm run typecheck passed; node --experimental-strip-types --test test/belt-problem-item-context.test.mjs passed (14 tests). The first targeted test run failed because the regression expected a nested fingerprint problem; the reader reports only the duplicate-key problem, so the assertion now checks that problem. Installed yaml 2.8.1, @types/node 22.19.0 and ajv 8.20.0 differ from pinned versions 2.9.1, 22.20.8 and 8.21.0. ./check is the final gate.",
   "left": []
 }
