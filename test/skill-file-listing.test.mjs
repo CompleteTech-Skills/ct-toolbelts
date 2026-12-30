@@ -17,7 +17,7 @@ test("lists shipped paths individually and each displayed path can be read", asy
     "notes.md",
     "references/guide.md",
     "folder with spaces/read me.md",
-    'punctuation/a, "quoted" file!.md',
+    "punctuation/a, quoted file!.md",
     "Unicode/naïve 東京.md",
   ];
   await writeFile(
@@ -74,6 +74,33 @@ test("lists shipped paths individually and each displayed path can be read", asy
     reader.read("listing", files[0]),
     /listing is not loaded/,
   );
+});
+
+test("lists a path containing double quotes with reversible JSON quoting", async (t) => {
+  const temporary = await mkdtemp(join(tmpdir(), "skill-file-listing-quote-"));
+  const path = await realpath(temporary);
+  t.after(() => rm(path, { recursive: true, force: true }));
+  await writeFile(
+    join(path, "SKILL.md"),
+    "---\ndescription: Quote\n---\nInstructions\n",
+  );
+  const quoted = 'punctuation/a"quoted"file.md';
+  const reader = createSkillReader(() => true);
+  reader.add(
+    await describeSkill("quote", {
+      path,
+      files: ["SKILL.md", quoted],
+      identity: {
+        repository: "example/skills",
+        folder: "quote",
+        commit: "abc",
+      },
+    }),
+  );
+  const response = await reader.read("quote");
+  const listing = response.split("\n").find((line) => line.startsWith("- "));
+  assert.equal(listing, `- ${JSON.stringify(quoted)}`);
+  assert.equal(JSON.parse(listing.slice(2)), quoted);
 });
 
 test("an empty folder gives readable guidance without inventing a file", async (t) => {
