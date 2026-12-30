@@ -358,6 +358,7 @@ test("a check waiting for the cache lock samples the clock after the wait", asyn
   const result = await pending;
 
   assert.equal(calls, 1);
+  assert.equal(result.refreshed, false);
   assert.equal(result.source, "cache");
   assert.equal(result.noticeCheck.status, "unknown");
   assert.equal(result.noticeCheck.stale, true);
