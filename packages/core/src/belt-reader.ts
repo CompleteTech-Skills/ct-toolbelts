@@ -696,7 +696,7 @@ function forEachFlowSyntaxChar(
       quote = c;
       continue;
     }
-    if (!/\s/.test(c)) previous = c;
+    if (!/[ \t\r\n]/.test(c)) previous = c;
     visit(c, i);
   }
 }

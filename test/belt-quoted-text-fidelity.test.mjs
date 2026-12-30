@@ -258,6 +258,23 @@ test("multiline flow collections ignore literal brackets inside quoted strings w
   }
 });
 
+test("flow scanning treats only YAML whitespace as spacing before quotes", () => {
+  const noBreakSpace = "\u00a0";
+  const text = [
+    "format_version: 1",
+    "name: whitespace-check",
+    "version: 1.0.0",
+    "description: whitespace check",
+    `tasks: [a,${noBreakSpace}"x]`,
+    "items: [{kind: skill, name: site-check, repo: github.com/example-org/sample-skills, path: skills/site-check, commit: 0123456789abcdef0123456789abcdef01234567}]",
+    "",
+  ].join("\n");
+
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.belt.tasks, ["a", `${noBreakSpace}"x`]);
+});
+
 test("unfinished quotes report line, field and fix without returning a partial belt", () => {
   const cases = [
     {
