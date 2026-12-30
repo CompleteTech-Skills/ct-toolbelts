@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -101,8 +101,8 @@ async function combined(sourcesToSearch) {
 }
 
 test("duplicate resolution is stable after reopening a mixed search cache", async (t) => {
-  const temporary = await mkdtemp(join(tmpdir(), "merge-after-cache-replay-"));
-  const cachePath = join(await realpath(temporary), "search-cache.json");
+  const temporary = await mkdtemp(join(tmpdir(), "m-"));
+  const cachePath = join(temporary, "c.json");
   t.after(() => rm(temporary, { recursive: true, force: true }));
 
   let now = 1_000;
