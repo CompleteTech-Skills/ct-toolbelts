@@ -23,6 +23,18 @@ function normalizedField(field: string): string {
   return field.replace(/\[\d+\]/g, "[]");
 }
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([key, entry]) => [key, canonicalize(entry)]),
+    );
+  }
+  return value;
+}
+
 function deleteFieldContext(
   item: unknown,
   segments: (string | number)[],
@@ -81,7 +93,7 @@ function contexts(result: ReadBeltResult, text: string): DiagnosticContext[] {
         normalizedField(problem.field),
         problem.message,
         problem.fix,
-        context,
+        canonicalize(context),
       ]),
     };
   });

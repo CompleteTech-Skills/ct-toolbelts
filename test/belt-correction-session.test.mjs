@@ -70,6 +70,35 @@ test("tracks a remaining problem through comments and inserted rows while preser
   assert.equal(result.resolved.length, 0);
 });
 
+test("keeps a diagnostic when mapping keys are reordered", () => {
+  const previousText = belt([...skill("broken", badCommit)]);
+  const currentText = [
+    "format_version: 1",
+    'name: "correction-session"',
+    'version: "1.0.0"',
+    'description: "A belt for correction tests."',
+    "items:",
+    "  - kind: skill",
+    "    repo: github.com/example-org/sample-skills",
+    "    path: skills/broken",
+    "    name: broken",
+    `    commit: ${badCommit}`,
+    "",
+  ].join("\n");
+  const result = compareBeltCorrectionSession(
+    read(previousText),
+    previousText,
+    read(currentText),
+    currentText,
+  );
+  assert.deepEqual(
+    result.remaining.map((problem) => problem.field),
+    ["items[0].commit"],
+  );
+  assert.deepEqual(result.resolved, []);
+  assert.deepEqual(result.newlyReported, []);
+});
+
 test("reports resolved and newly introduced problems in the same edit", () => {
   const previousText = belt([
     ...skill("repair-me", badCommit),
