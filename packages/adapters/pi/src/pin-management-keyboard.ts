@@ -41,6 +41,7 @@ export async function createPinManagementKeyboardScreen(
   context: PinManagementContext,
   pins: readonly SavedPin[],
   emit: (intent: PinManagementKeyboardIntent) => void,
+  onClose: () => void = () => {},
 ): Promise<PinManagementKeyboard> {
   if (
     typeof context?.belt !== "string" ||
@@ -81,6 +82,7 @@ export async function createPinManagementKeyboardScreen(
     boundContext.project === null ? "every-session" : "project";
   const selectedAgents = new Set<PinAgent>([boundContext.madeIn]);
   let selectedPinId: string | null = null;
+  let closed = false;
 
   function makeView(): ScreenView {
     const rows: ScreenRow[] = [
@@ -100,7 +102,7 @@ export async function createPinManagementKeyboardScreen(
       },
       ...AGENTS.map((agent) => ({
         id: `agent:${agent}`,
-        text: `Allow ${agent}${agent === boundContext.madeIn ? " (current agent)" : ""}`,
+        text: `Allow ${agent}${agent === boundContext.madeIn ? " (current agent, always included)" : ""}`,
         selected: selectedAgents.has(agent),
       })),
       ...records.map((pin) => ({
@@ -138,7 +140,7 @@ export async function createPinManagementKeyboardScreen(
         scope = "every-session";
       } else if (event.rowId.startsWith("agent:")) {
         const agent = event.rowId.slice("agent:".length) as PinAgent;
-        if (AGENTS.includes(agent)) {
+        if (AGENTS.includes(agent) && agent !== boundContext.madeIn) {
           if (selectedAgents.has(agent)) selectedAgents.delete(agent);
           else selectedAgents.add(agent);
         }
@@ -147,6 +149,11 @@ export async function createPinManagementKeyboardScreen(
         selectedPinId = selectedPinId === id ? null : id;
       }
       screen.update(makeView());
+      return;
+    }
+    if (event.type === "close") {
+      closed = true;
+      onClose();
       return;
     }
     if (event.type !== "action") return;
@@ -172,6 +179,8 @@ export async function createPinManagementKeyboardScreen(
 
   return {
     render: (width) => screen.render(width),
-    handleInput: (data) => screen.handleInput(data),
+    handleInput: (data) => {
+      if (!closed) screen.handleInput(data);
+    },
   };
 }

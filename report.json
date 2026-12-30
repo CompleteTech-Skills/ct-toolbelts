@@ -2,10 +2,25 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "The originating agent can be toggled off, so saving may omit the required pin for that agent.",
+      "done": "The current agent row now says it is always included, and toggling it leaves it selected; the keyboard regression test verifies the emitted pin."
+    },
+    {
+      "i": 1,
+      "point": "Escape was discarded, leaving the keyboard screen active and able to save after cancellation.",
+      "done": "Added an optional close callback and closed state; Escape calls it once and later input is ignored, as tested by the Escape regression case."
+    },
+    {
+      "i": 2,
+      "point": "The review thread repeats the defect where Escape is discarded and later input can still save.",
+      "done": "Fixed together with point 1; the Escape regression case verifies the callback and absence of later pin intents."
+    },
+    {
+      "i": 3,
+      "point": "The review thread repeats the defect where toggling off the originating agent omits its pin.",
+      "done": "Fixed together with point 0; the originating-agent regression case verifies that saving still emits its pin after an attempted toggle."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "tests": "In repo/, Node 24.24.0: npm run typecheck passed (tsc --project tsconfig.json --noEmit); node --experimental-strip-types --test test/pin-management-keyboard.test.mjs passed (6 tests). node_modules/.bin/prettier --write packages/adapters/pi/src/pin-management-keyboard.ts test/pin-management-keyboard.test.mjs completed. Two intermediate runs of the targeted test failed while correcting test key sequences; the final targeted run passed. The full repository test suite was not run because RULES.md requires targeted tests only.",
   "left": []
 }

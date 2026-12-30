@@ -113,3 +113,39 @@ test("without a project, project targeting is absent and every-session remains a
     { type: "pin", belt: "global", agent: "pi", project: null },
   ]);
 });
+
+test("the originating agent stays selected when its row is toggled", async () => {
+  const intents = [];
+  const screen = await createPinManagementKeyboardScreen(
+    { belt: "origin", madeIn: "pi", project: null },
+    [],
+    (intent) => intents.push(intent),
+  );
+
+  const lines = screen.render(120);
+  assert.ok(
+    lines.some((line) => line.includes("current agent, always included")),
+  );
+  press(screen, "\t", "\x1b[B", "\x1b[B", "\x1b[B", "\x1b[B", " ");
+  press(screen, "\x1b[Z", "\x1b[Z", "\r");
+
+  assert.deepEqual(intents, [
+    { type: "pin", belt: "origin", agent: "pi", project: null },
+  ]);
+});
+
+test("Escape closes once and ignores later input", async () => {
+  const intents = [];
+  let closeCount = 0;
+  const screen = await createPinManagementKeyboardScreen(
+    { belt: "closed", madeIn: "pi", project: null },
+    [],
+    (intent) => intents.push(intent),
+    () => closeCount++,
+  );
+
+  press(screen, "\x1b", "\x1b[Z", "\r", "\x1b");
+
+  assert.equal(closeCount, 1);
+  assert.deepEqual(intents, []);
+});
