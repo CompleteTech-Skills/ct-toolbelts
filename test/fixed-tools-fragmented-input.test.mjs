@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { PassThrough, Writable } from "node:stream";
+import { StringDecoder } from "node:string_decoder";
+import { Writable } from "node:stream";
 import test from "node:test";
 import {
   createServer,
@@ -183,14 +184,25 @@ function createMemoryOutput() {
   };
 }
 
-function createUtf8ChunkStream(chunks) {
-  const input = new PassThrough();
-  input.setEncoding("utf8");
-  for (const chunk of chunks) {
-    input.write(chunk);
-  }
-  input.end();
-  return input;
+function createUtf8ChunkInput(chunks) {
+  let observedChunks = 0;
+  const input = (async function* () {
+    const decoder = new StringDecoder("utf8");
+    for (const chunk of chunks) {
+      observedChunks++;
+      yield Buffer.isBuffer(chunk) ? decoder.write(chunk) : chunk;
+    }
+    const remainder = decoder.end();
+    if (remainder.length > 0) {
+      observedChunks++;
+      yield remainder;
+    }
+  })();
+  return {
+    input,
+    expectedChunks: chunks.length,
+    observedChunks: () => observedChunks,
+  };
 }
 
 /**
@@ -295,9 +307,14 @@ async function replayConversation(t, label, makeInput, requests) {
     codeMode: false,
   });
 
-  const input = makeInput();
+  const { input, expectedChunks, observedChunks } = makeInput();
   const output = createMemoryOutput();
   await serve(server, input, output.stream);
+  assert.equal(
+    observedChunks(),
+    expectedChunks,
+    "serve must consume every input chunk separately",
+  );
   output.stream.end();
 
   const rawOutput = output.raw();
@@ -331,33 +348,29 @@ test("six ordinary tools return identical replies across bundled and multibyte-s
     {
       name: "one-line-per-chunk",
       makeInput: () =>
-        createUtf8ChunkStream(
+        createUtf8ChunkInput(
           serialized.map((line) => Buffer.from(`${line}\n`, "utf8")),
         ),
     },
     {
       name: "bundled-lines-and-mid-multibyte",
       makeInput: () =>
-        createUtf8ChunkStream(buildBundledChunks(serialized, "\n")),
+        createUtf8ChunkInput(buildBundledChunks(serialized, "\n")),
     },
     {
       name: "per-line-multibyte-splits",
       makeInput: () =>
-        createUtf8ChunkStream(buildPerLineMultibyteChunks(serialized, "\n")),
+        createUtf8ChunkInput(buildPerLineMultibyteChunks(serialized, "\n")),
     },
     {
       name: "crlf-bundled-and-multibyte-splits",
       makeInput: () =>
-        createUtf8ChunkStream(buildBundledChunks(serialized, "\r\n")),
+        createUtf8ChunkInput(buildBundledChunks(serialized, "\r\n")),
     },
     {
       name: "utf16-surrogate-split",
       makeInput: () =>
-        (async function* () {
-          for (const piece of buildSurrogatePairChunks(serialized, "\n")) {
-            yield piece;
-          }
-        })(),
+        createUtf8ChunkInput(buildSurrogatePairChunks(serialized, "\n")),
     },
   ];
 
