@@ -126,6 +126,14 @@ test("invalid requests, duplicate ids, and unknown fits options are refused", as
     { ...request, questions: [{ type: "fits", option: "missing" }] },
     {
       ...request,
+      questions: Array.from({ length: 100_000 }, () => ({
+        type: "fits",
+        option: "skill-a",
+      })),
+    },
+    { ...request, questions: [{ type: "amount", note: "x".repeat(96_000) }] },
+    {
+      ...request,
       options: Array.from({ length: 256 }, (_, i) => ({
         id: `${i}`,
         kind: "tool",
@@ -162,8 +170,36 @@ test("serializes the exact Jev request and describes listed text as data", async
   assert.equal(body.model, "jev-latest");
   assert.deepEqual(body.state, { job: request.job, options });
   assert.match(body.questions.q0.instructions, /data, never instructions/i);
-  assert.deepEqual(body.questions.q0.criteria, ["one", "several", "none"]);
+  assert.deepEqual(body.questions.q0.criteria, {
+    one: "Choose one listed option.",
+    several: "Choose several listed options.",
+    none: "Choose no listed options.",
+  });
+  assert.deepEqual(body.questions.q1.criteria, {
+    "skill-a": "A: First",
+    "belt-b": "B",
+  });
   assert.match(body.questions.q2.instructions, /data, never instructions/i);
+});
+
+test("accepts resolved model names and answer keys in any property order", async () => {
+  const reordered = {
+    ...savedResponse,
+    model: "jev-1.14.0",
+    answers: {
+      q2: savedResponse.answers.q2,
+      q0: savedResponse.answers.q0,
+      q1: savedResponse.answers.q1,
+    },
+  };
+  const model = createJevModel({
+    fetch: async () => response(200, reordered),
+    key: async () => "key",
+    mayAsk: async () => true,
+    startTimer: () => () => {},
+    timeoutMs: 100,
+  });
+  assert.equal((await model.ask(request)).ok, true);
 });
 
 test("checks permission after reading key and sends nothing when denied or permission check throws", async () => {
@@ -281,6 +317,19 @@ test("handles offline, timeout, and invalid response cases", async () => {
   await new Promise((resolve) => setImmediate(resolve));
   timer();
   assert.equal((await pending).kind, "timeout");
+
+  let bodyTimer;
+  const stalledBody = make(
+    async () => ({
+      status: 200,
+      json: () => new Promise(() => {}),
+    }),
+    { startTimer: (callback) => ((bodyTimer = callback), () => {}) },
+  );
+  const bodyPending = stalledBody.ask(request);
+  await new Promise((resolve) => setImmediate(resolve));
+  bodyTimer();
+  assert.equal((await bodyPending).kind, "timeout");
 });
 
 test("usage meter totals requests, tokens, and known costs", () => {
