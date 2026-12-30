@@ -90,6 +90,7 @@ test("context reads keep their observations while the picker is opening", async 
     url: "http://127.0.0.1:4301/picker",
   });
   assert.equal(Object.hasOwn(outcome, "context"), false);
+  assert.equal(Object.hasOwn(outcome, "round"), false);
   assert.deepEqual(completedRounds, [{ sessionId: "s1" }]);
 
   const firstObservation = { totalWindow: 120_000, freeSpace: 90_000 };
