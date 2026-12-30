@@ -278,3 +278,55 @@ test("keeps the item's own dash-line name separate from same-indent tools", () =
     "item-name",
   );
 });
+
+test("labels same-indent YAML tool lists without shifting tool identities", () => {
+  const text = [
+    "format_version: 1",
+    "name: context-test",
+    'version: "1.0.0"',
+    "items:",
+    "  - kind: tool",
+    "    server: same-server",
+    '    package: "npm:@example-org/tools@1.2.3"',
+    "    tools:",
+    '    - fingerprint: "sha256:bad"',
+    '      name: "first-tool"',
+    '    - name: "second-tool"',
+    '      fingerprint: "sha256:bad"',
+    "",
+  ].join("\n");
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  const enriched = addBeltProblemItemContext(text, result.problems);
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    "same-server / first-tool",
+  );
+  assert.equal(
+    enriched.find(
+      (problem) => problem.field === "items[0].tools[1].fingerprint",
+    ).displayLabel,
+    "same-server / second-tool",
+  );
+});
+
+test("labels tool problems in flow-style YAML items", () => {
+  const text = [
+    "format_version: 1",
+    "name: context-test",
+    'version: "1.0.0"',
+    'items: [{kind: tool, server: flow-server, package: "npm:@example-org/tools@1.2.3",',
+    '  tools: [{name: flow-tool, fingerprint: "sha256:bad"}]}]',
+    "",
+  ].join("\n");
+  const result = readBelt(text, "local");
+  assert.equal(result.ok, false);
+  assert.equal(
+    addBeltProblemItemContext(text, result.problems).find(
+      (problem) => problem.field === "items[0].tools[0].fingerprint",
+    ).displayLabel,
+    "flow-server / flow-tool",
+  );
+});
