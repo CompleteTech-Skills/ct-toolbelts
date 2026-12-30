@@ -1,6 +1,10 @@
 import type { Belt } from "../../core/src/belt-reader.ts";
 import type { ApprovalDecision } from "../../core/src/approval-decisions.ts";
-import type { ApprovalItem, ApprovalRequest } from "./belt-approval.ts";
+import type {
+  ApprovalItem,
+  ApprovalOrigin,
+  ApprovalRequest,
+} from "./belt-approval.ts";
 
 export type BeltReviewIdentity =
   | { kind: "skill"; repo: string; path: string }
@@ -27,6 +31,7 @@ type Row = {
   kind: ApprovalItem["kind"];
   name: string;
   version: string;
+  origin: ApprovalOrigin;
 };
 
 function beltRows(belt: Belt): Row[] {
@@ -44,6 +49,7 @@ function beltRows(belt: Belt): Row[] {
         kind: "skill",
         name: item.name,
         version: item.commit,
+        origin: { kind: "skill", repo: item.repo, path: item.path },
       });
     } else {
       for (const tool of item.tools) {
@@ -58,6 +64,7 @@ function beltRows(belt: Belt): Row[] {
           kind: "tool",
           name: tool.name,
           version: tool.fingerprint,
+          origin: { kind: "tool", server: item.server },
         });
       }
     }

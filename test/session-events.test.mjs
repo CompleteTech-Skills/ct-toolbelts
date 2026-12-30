@@ -2,11 +2,13 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   chmod,
+  link,
   mkdtemp,
   open,
   readdir,
   readFile,
   readlink,
+  rename,
   rm,
   stat,
   symlink,
@@ -16,7 +18,8 @@ import {
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { createHash } from "node:crypto";
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
+import { promisify } from "node:util";
 import {
   nodeEventFiles,
   openSessionEvents,
@@ -557,6 +560,99 @@ for (const platform of new Set([process.platform, "win32"])) {
   });
 }
 
+test("a recovery owner that has already released its gate is not a stale gate", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "events-gate-"));
+  t.after(() => removeTempRoot(root));
+  const path = join(root, "session");
+  const gate = `${path}.lock.recovery`;
+  await seedLock(gate, "999999999:departed", "win32");
+  let released = false;
+  const files = nodeEventFiles(open, "win32", rename, {
+    async readFile(file, encoding) {
+      const value = await readFile(file, encoding);
+      if (file === gate && !released) {
+        // The other process releases and exits between our read and PID check.
+        await unlink(gate);
+        released = true;
+      }
+      return value;
+    },
+  });
+  assert.equal(await files.withLock(path, async () => "entered"), "entered");
+  assert.equal(released, true);
+  assert.deepEqual(await readdir(root), []);
+});
+
+test("Windows sharing errors during stale recovery retry only the affected file operation", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "events-retry-"));
+  t.after(() => removeTempRoot(root));
+  const path = join(root, "session");
+  const lock = `${path}.lock`;
+  const gate = `${lock}.recovery`;
+  await seedLock(lock, "999999999:dead", "win32");
+  const failed = new Set();
+  function interrupt(operation, code) {
+    if (failed.has(operation)) return;
+    failed.add(operation);
+    throw Object.assign(new Error(operation), { code });
+  }
+  const files = nodeEventFiles(
+    open,
+    "win32",
+    async (from, to) => {
+      assert.equal(from, lock);
+      assert.ok(await readFile(gate, "utf8"));
+      interrupt("move stale lock", "EPERM");
+      await rename(from, to);
+    },
+    {
+      async link(from, to) {
+        if (to === gate) interrupt("publish gate", "EACCES");
+        await link(from, to);
+      },
+      async readFile(file, encoding) {
+        if (file === lock) interrupt("read owner", "EBUSY");
+        return readFile(file, encoding);
+      },
+      async unlink(file) {
+        if (file === gate) interrupt("release gate", "EPERM");
+        if (file === lock) interrupt("release lock", "EACCES");
+        await unlink(file);
+      },
+    },
+  );
+  let calls = 0;
+  await files.withLock(path, async () => {
+    calls++;
+    assert.match(await readFile(lock, "utf8"), new RegExp(`^${process.pid}:`));
+  });
+  assert.equal(calls, 1);
+  assert.equal(failed.size, 5);
+  assert.deepEqual(await readdir(root), []);
+});
+
+test("a Windows release retry leaves a replacement owner alone", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "events-release-"));
+  t.after(() => removeTempRoot(root));
+  const path = join(root, "session");
+  const lock = `${path}.lock`;
+  const replacement = `${process.pid}:replacement`;
+  let attempts = 0;
+  const files = nodeEventFiles(open, "win32", rename, {
+    async unlink(file) {
+      if (file === lock && ++attempts === 1) {
+        await unlink(lock);
+        await seedLock(lock, replacement, "win32");
+        throw Object.assign(new Error("file in use"), { code: "EBUSY" });
+      }
+      await unlink(file);
+    },
+  });
+  await files.withLock(path, async () => {});
+  assert.equal(attempts, 1);
+  assert.equal(await readFile(lock, "utf8"), replacement);
+});
+
 test("Windows locks publish complete owner records without privileged symlinks", async () => {
   const root = await mkdtemp(join(tmpdir(), "events-win-lock-"));
   try {
@@ -670,17 +766,18 @@ async function seedLock(path, owner, platform = process.platform) {
   else await symlink(owner, path);
 }
 
-for (const platform of new Set([process.platform, "win32"])) {
-  test(`stale lock recovery serializes competing child processes (${platform})`, async () => {
-    const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
-    try {
-      const path = join(root, "session");
-      await seedLock(`${path}.lock`, "999999999:stale", platform);
-      const modulePath = new URL(
-        "../packages/core/src/session-events.ts",
-        import.meta.url,
-      ).href;
-      const script = `
+test("stale lock recovery serializes competing child processes", async (t) => {
+  for (const platform of new Set([process.platform, "win32"])) {
+    await t.test(`serializes competing processes (${platform})`, async () => {
+      const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
+      try {
+        const path = join(root, "session");
+        await seedLock(`${path}.lock`, "999999999:stale", platform);
+        const modulePath = new URL(
+          "../packages/core/src/session-events.ts",
+          import.meta.url,
+        ).href;
+        const script = `
       import { appendFile, unlink, writeFile } from "node:fs/promises";
       import { nodeEventFiles } from ${JSON.stringify(modulePath)};
       await nodeEventFiles(undefined, process.argv[3]).withLock(process.argv[1], async () => {
@@ -691,36 +788,31 @@ for (const platform of new Set([process.platform, "win32"])) {
         await unlink(active);
       });
     `;
-      const marker = join(root, "marker");
-      const run = () =>
-        new Promise((resolve, reject) => {
-          const child = spawn(
-            process.execPath,
-            [
-              "--experimental-strip-types",
-              "--input-type=module",
-              "-e",
-              script,
-              path,
-              marker,
-              platform,
-            ],
-            { stdio: ["ignore", "ignore", "inherit"] },
-          );
-          child.once("error", reject);
-          child.once("exit", (code) =>
-            code === 0 ? resolve() : reject(new Error(`child exited ${code}`)),
-          );
-        });
-      await Promise.all([run(), run(), run(), run()]);
-      assert.equal(await readFile(marker, "utf8"), "xxxx");
-      await nodeEventFiles(open, platform).withLock(path, async () => {});
-      assert.deepEqual(await readdir(root), ["marker"]);
-    } finally {
-      await removeTempRoot(root);
-    }
-  });
-}
+        const marker = join(root, "marker");
+        const run = () =>
+          promisify(execFile)(process.execPath, [
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            script,
+            path,
+            marker,
+            platform,
+          ]);
+        // Keep child stderr and let all writers finish before removing the root.
+        const results = await Promise.allSettled([run(), run(), run(), run()]);
+        for (const result of results) {
+          if (result.status === "rejected") throw result.reason;
+        }
+        assert.equal(await readFile(marker, "utf8"), "xxxx");
+        await nodeEventFiles(open, platform).withLock(path, async () => {});
+        assert.deepEqual(await readdir(root), ["marker"]);
+      } finally {
+        await removeTempRoot(root);
+      }
+    });
+  }
+});
 
 test("lock release tolerates a missing lock and preserves a replacement", async () => {
   const root = await mkdtemp(join(tmpdir(), "events-release-lock-"));

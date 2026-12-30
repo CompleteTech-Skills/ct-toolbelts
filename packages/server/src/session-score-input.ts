@@ -5,6 +5,10 @@ import {
   type LoadScore,
   type LoadScoreInput,
 } from "../../core/src/load-score.ts";
+import {
+  scoreWithSettings,
+  type ScoreSettings,
+} from "../../core/src/score-settings.ts";
 import type { LoadedItem, SessionState } from "./session-state.ts";
 import { itemKey } from "./unload-plan.ts";
 
@@ -32,6 +36,8 @@ export type SessionScoreContext = {
   codeMode?: boolean;
   /** Optional score multiplier passed through to calculateLoadScore. */
   multiplier?: number;
+  /** Complete validated score preferences, including their multiplier. */
+  settings?: ScoreSettings;
 };
 
 function nonNegativeFinite(name: string, value: number): number {
@@ -61,6 +67,9 @@ export function toSessionScoreInput(
   state: SessionState,
   context: SessionScoreContext = {},
 ): LoadScoreInput {
+  if (context.settings !== undefined && context.multiplier !== undefined) {
+    throw new RangeError("Provide either settings or multiplier, not both.");
+  }
   const codeMode = context.codeMode === true;
   const definitionAbsentKeys = new Set(context.definitionAbsentKeys ?? []);
   const hasFreeContext =
@@ -76,7 +85,7 @@ export function toSessionScoreInput(
       ? nonNegativeFinite("totalContext", context.totalContext!)
       : undefined;
   const multiplier =
-    context.multiplier === undefined
+    context.settings !== undefined || context.multiplier === undefined
       ? undefined
       : nonNegativeFinite("multiplier", context.multiplier);
 
@@ -201,5 +210,9 @@ export function scoreSession(
   state: SessionState,
   context: SessionScoreContext = {},
 ): LoadScore {
-  return calculateLoadScore(toSessionScoreInput(state, context));
+  const input = toSessionScoreInput(state, context);
+  if (context.settings === undefined) return calculateLoadScore(input);
+
+  const { multiplier: _multiplier, ...settingsInput } = input;
+  return scoreWithSettings(settingsInput, context.settings);
 }

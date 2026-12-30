@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -12,6 +12,9 @@ import {
 } from "../packages/core/src/search-cache.ts";
 
 const input = { text: "fixture query", limit: 20, page: 1 };
+
+const compareCodeUnit = (left, right) =>
+  left < right ? -1 : left > right ? 1 : 0;
 
 const fixtures = {
   alpha: [
@@ -101,8 +104,8 @@ async function combined(sourcesToSearch) {
 }
 
 test("duplicate resolution is stable after reopening a mixed search cache", async (t) => {
-  const temporary = await mkdtemp(join(tmpdir(), "merge-after-cache-replay-"));
-  const cachePath = join(await realpath(temporary), "search-cache.json");
+  const temporary = await mkdtemp(join(tmpdir(), "m-"));
+  const cachePath = join(temporary, "c.json");
   t.after(() => rm(temporary, { recursive: true, force: true }));
 
   let now = 1_000;
@@ -176,12 +179,14 @@ test("duplicate resolution is stable after reopening a mixed search cache", asyn
   assert.equal(preserved.length, originals.length);
   assert.deepEqual(
     [...preserved].sort((a, b) =>
-      `${a.source}/${a.listingUrl}`.localeCompare(
+      compareCodeUnit(
+        `${a.source}/${a.listingUrl}`,
         `${b.source}/${b.listingUrl}`,
       ),
     ),
     [...originals].sort((a, b) =>
-      `${a.source}/${a.listingUrl}`.localeCompare(
+      compareCodeUnit(
+        `${a.source}/${a.listingUrl}`,
         `${b.source}/${b.listingUrl}`,
       ),
     ),
