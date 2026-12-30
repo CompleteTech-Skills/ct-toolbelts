@@ -196,3 +196,28 @@ test("scopes content match evidence to each merged listing group", () => {
   assert.ok(unmatched);
   assert.deepEqual(unmatched.evidence.contentMatchSites, []);
 });
+
+test("keeps a repo-less matching row when its site also has a repository row", () => {
+  const explanation = bySource(
+    explainMergedSkillOrigins([
+      listing("origin", {
+        repo: sharedRepo,
+        path: folder,
+        contentHash: "same-content",
+      }),
+      listing("catalog", { contentHash: "same-content" }),
+      listing("catalog", {
+        repo: sharedRepo,
+        contentHash: "different-content",
+      }),
+    ]),
+    "catalog",
+  );
+
+  assert.deepEqual(explanation.foundOn, ["catalog", "origin"]);
+  assert.deepEqual(explanation.evidence.chosenOriginSites, ["origin"]);
+  assert.deepEqual(explanation.evidence.contentMatchSites, ["catalog"]);
+  assert.deepEqual(explanation.evidence.explicitOrigins, [
+    { repo: sharedRepo, path: folder, sites: ["origin"] },
+  ]);
+});

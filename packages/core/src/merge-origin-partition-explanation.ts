@@ -46,17 +46,11 @@ export function explainMergedSkillOrigins<L extends MergeableListing>(
       .map((listing) => listing.contentHash!),
   );
   return mergeListings(listings).map((merged) => {
-    const sitesWithRepository = new Set(
-      merged.listings
-        .filter((listing) => listing.repo !== undefined)
-        .map((listing) => listing.source),
-    );
     const contentMatchSites = new Set(
       merged.listings
         .filter(
           (listing) =>
             listing.repo === undefined &&
-            !sitesWithRepository.has(listing.source) &&
             listing.contentHash !== undefined &&
             listing.contentHash !== "" &&
             hashesWithRepository.has(listing.contentHash),
