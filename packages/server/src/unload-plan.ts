@@ -1,0 +1,195 @@
+import type { LoadedItem, SessionState } from "./session-state.ts";
+
+export type UnloadPlan = {
+  loads: Record<string, LoadedItem[]>;
+  removed: LoadedItem[];
+  stillLoaded: string[];
+  sharedKept: string[];
+  staysInContext: { name: string; kind: "skill" | "tool"; tokens: number }[];
+  message: string;
+};
+
+const displayName = (item: LoadedItem): string =>
+  item.kind === "tool" ? `${item.server}/${item.name}` : item.name;
+
+export function itemKey(item: LoadedItem): string {
+  return item.kind === "tool"
+    ? `tool:${item.server}/${item.name}`
+    : `skill:${item.name}`;
+}
+
+const comparePlain = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
+
+const uniqueSorted = (names: Iterable<string>): string[] =>
+  [...new Set(names)].sort(comparePlain);
+
+const cloneItem = (item: LoadedItem): LoadedItem => ({ ...item });
+
+const copyLoadEntries = (
+  entries: [string, LoadedItem[]][],
+): Record<string, LoadedItem[]> => Object.fromEntries(entries);
+
+function resolveTargetItem(
+  uniqueItems: Map<string, LoadedItem>,
+  loadNames: string[],
+  name: string,
+): LoadedItem {
+  const byKey = uniqueItems.get(name);
+  if (byKey) return byKey;
+
+  const items = [...uniqueItems.values()];
+
+  const exactTools = items.filter(
+    (item) => item.kind === "tool" && displayName(item) === name,
+  );
+  if (exactTools.length === 1) return exactTools[0]!;
+
+  const skillMatches = items.filter(
+    (item) => item.kind === "skill" && item.name === name,
+  );
+  const toolPlainMatches = items.filter(
+    (item) => item.kind === "tool" && item.name === name,
+  );
+  const plainMatches = [...skillMatches, ...toolPlainMatches];
+
+  if (plainMatches.length === 1) return plainMatches[0]!;
+  if (plainMatches.length > 1) {
+    const candidates = plainMatches.map(itemKey).sort(comparePlain);
+    throw new Error(
+      `${name} is ambiguous; matches: ${candidates.join(", ")}. Use an exact name.`,
+    );
+  }
+
+  const loaded = uniqueSorted([...loadNames, ...items.map(displayName)]);
+  throw new Error(
+    `${name} is not loaded; currently loaded: ${loaded.join(", ") || "none"}`,
+  );
+}
+
+export function planUnload(state: SessionState, name?: string): UnloadPlan {
+  const loadEntries = Object.entries(state.loads);
+  const allUnique = new Map<string, LoadedItem>();
+  for (const [, items] of loadEntries) {
+    for (const item of items) {
+      const key = itemKey(item);
+      if (!allUnique.has(key)) allUnique.set(key, item);
+    }
+  }
+
+  let nextLoads: Record<string, LoadedItem[]>;
+  let candidateItems: LoadedItem[];
+  let unloadedLabel: string;
+
+  if (name === undefined) {
+    nextLoads = {};
+    candidateItems = [...allUnique.values()];
+    unloadedLabel =
+      candidateItems.length > 0
+        ? `all loads (${uniqueSorted(candidateItems.map(displayName)).join(", ")})`
+        : "all loads";
+  } else if (Object.hasOwn(state.loads, name)) {
+    nextLoads = copyLoadEntries(
+      loadEntries
+        .filter(([loadKey]) => loadKey !== name)
+        .map(([loadKey, items]) => [loadKey, items.map(cloneItem)]),
+    );
+    candidateItems = state.loads[name]!;
+    unloadedLabel = name;
+  } else {
+    const target = resolveTargetItem(
+      allUnique,
+      loadEntries.map(([loadKey]) => loadKey),
+      name,
+    );
+    const targetKey = itemKey(target);
+    nextLoads = copyLoadEntries(
+      loadEntries
+        .map(([loadKey, items]): [string, LoadedItem[]] => [
+          loadKey,
+          items.filter((item) => itemKey(item) !== targetKey).map(cloneItem),
+        ])
+        .filter(([, items]) => items.length > 0),
+    );
+    candidateItems = [target];
+    unloadedLabel = displayName(target);
+  }
+
+  const remainingKeys = new Set<string>();
+  const remainingDisplayNames: string[] = [];
+  for (const items of Object.values(nextLoads)) {
+    for (const item of items) {
+      remainingKeys.add(itemKey(item));
+      remainingDisplayNames.push(displayName(item));
+    }
+  }
+
+  const seenCandidates = new Set<string>();
+  const removed: LoadedItem[] = [];
+  const sharedNames: string[] = [];
+  for (const item of candidateItems) {
+    const key = itemKey(item);
+    if (seenCandidates.has(key)) continue;
+    seenCandidates.add(key);
+    if (remainingKeys.has(key)) {
+      sharedNames.push(displayName(item));
+    } else {
+      removed.push(cloneItem(item));
+    }
+  }
+
+  const sharedKept = uniqueSorted(sharedNames);
+  const stillLoaded = uniqueSorted(remainingDisplayNames);
+
+  const staysInContext: {
+    name: string;
+    kind: "skill" | "tool";
+    tokens: number;
+  }[] = [];
+  for (const item of removed) {
+    const key = itemKey(item);
+    if (Object.hasOwn(state.inContext, key)) {
+      const entry = state.inContext[key]!;
+      staysInContext.push({
+        name: entry.name,
+        kind: entry.kind,
+        tokens: entry.tokens,
+      });
+    }
+  }
+
+  const parts: string[] = [];
+  if (name === undefined && loadEntries.length === 0) {
+    parts.push("Nothing was loaded.");
+  } else {
+    parts.push(`Unloaded ${unloadedLabel}.`);
+  }
+  if (sharedKept.length > 0) {
+    parts.push(
+      `Kept shared items still used by another load: ${sharedKept.join(", ")}.`,
+    );
+  }
+  if (stillLoaded.length > 0) {
+    parts.push(`Still loaded: ${stillLoaded.join(", ")}.`);
+  }
+  if (staysInContext.length > 0) {
+    const list = staysInContext
+      .map(
+        (entry) =>
+          `${entry.name} (${entry.tokens} ${entry.tokens === 1 ? "token" : "tokens"})`,
+      )
+      .join(", ");
+    parts.push(
+      `Stays in the conversation and keeps counting in the load score until a new session: ${list}. Start a new session to clear it.`,
+    );
+  }
+
+  return {
+    loads: nextLoads,
+    removed,
+    stillLoaded,
+    sharedKept,
+    staysInContext,
+    message: parts.join(" "),
+  };
+}
