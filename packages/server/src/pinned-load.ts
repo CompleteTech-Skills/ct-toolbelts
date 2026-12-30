@@ -162,22 +162,26 @@ export function pinnedInstructions(
 ): string {
   if (result.loaded.length === 0 && result.notLoaded.length === 0) return base;
 
-  const loadedNames = result.loaded.flatMap(({ items }) =>
-    items
-      .filter((item) => item.kind === "skill" || canLookUpTool)
-      .map((item) =>
-        safeName(
-          item.kind === "skill" ? item.name : `${item.server}/${item.name}`,
-        ),
-      ),
-  );
-  const toolNames = canLookUpTool
-    ? []
-    : result.loaded.flatMap(({ items }) =>
-        items
-          .filter((item) => item.kind === "tool")
-          .map((item) => safeName(`${item.server}/${item.name}`)),
-      );
+  const seenNames = new Set<string>();
+  const loadedNames: string[] = [];
+  const toolNames: string[] = [];
+  for (const { items } of result.loaded) {
+    for (const item of items) {
+      if (item.kind === "skill") {
+        const identity = `skill:${item.name}`;
+        if (seenNames.has(identity)) continue;
+        seenNames.add(identity);
+        loadedNames.push(safeName(item.name));
+      } else {
+        const identity = `tool:${item.server}/${item.name}`;
+        if (seenNames.has(identity)) continue;
+        seenNames.add(identity);
+        const name = safeName(`${item.server}/${item.name}`);
+        if (canLookUpTool) loadedNames.push(name);
+        else toolNames.push(name);
+      }
+    }
+  }
   const skippedNames = result.notLoaded.map(
     ({ belt, status }) => `${safeName(belt)} (${status})`,
   );
