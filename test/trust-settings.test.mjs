@@ -259,6 +259,10 @@ test("checkTrustState rejects malformed fields and freezes a valid copy", () => 
       ...valid,
       organizations: [{ login: "invalid/login", membership: "unchecked" }],
     },
+    {
+      ...valid,
+      organizations: [{ login: "acme\n", membership: "unchecked" }],
+    },
   ];
   for (const value of bad)
     assert.throws(() => checkTrustState(value), TypeError);

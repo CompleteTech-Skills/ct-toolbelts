@@ -61,7 +61,7 @@ function validOrganizationLogin(login: string): boolean {
   return (
     login.length >= 1 &&
     login.length <= 39 &&
-    /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(login)
+    /^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*(?![\s\S])/.test(login)
   );
 }
 
