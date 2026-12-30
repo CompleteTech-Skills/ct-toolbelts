@@ -128,6 +128,11 @@ test("batch retry preserves successes and binds each selected failure to its ori
   assert.equal(calls.length, 4);
   requests[1].folder = "skills/changed";
   requests[1].commit = "e".repeat(40);
+  Object.assign(batch.outcomes[2].identity, {
+    repository: "changed-org/changed-repo",
+    folder: "skills/changed",
+    commit: "f".repeat(40),
+  });
 
   alphaTwoAvailable = true;
   await batch.retry([1, 2, 0]);
@@ -138,14 +143,15 @@ test("batch retry preserves successes and binds each selected failure to its ori
   assert.deepEqual(
     calls
       .slice(4)
-      .map(({ folder, commit }) => [folder, commit])
-      .sort(([left], [right]) => left.localeCompare(right)),
+      .map(({ repository: repo, folder, commit }) => [repo, folder, commit])
+      .sort((left, right) => left[1].localeCompare(right[1])),
     [
-      ["skills/alpha", snapshots[1].commit],
-      ["skills/beta", snapshots[2].commit],
+      [repository, "skills/alpha", snapshots[1].commit],
+      [repository, "skills/beta", snapshots[2].commit],
     ],
   );
   assert.equal(batch.outcomes[1].identity.commit, snapshots[1].commit);
+  assert.deepEqual(batch.outcomes[2].identity, requests[2]);
   assert.match(
     String(batch.outcomes[2].error),
     /beta revision remains missing/,

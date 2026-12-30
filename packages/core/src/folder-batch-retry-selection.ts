@@ -37,7 +37,7 @@ export async function cacheSkillFolderBatch(
   }));
   const outcomes: FolderBatchOutcome[] = identities.map((identity) => ({
     status: "failed",
-    identity,
+    identity: { ...identity },
     error: new Error("Folder has not been cached yet"),
   }));
 
@@ -45,9 +45,17 @@ export async function cacheSkillFolderBatch(
     const identity = identities[position]!;
     try {
       const value = await cacheSkillFolder({ ...identity, ...options });
-      outcomes[position] = { status: "cached", identity, value };
+      outcomes[position] = {
+        status: "cached",
+        identity: { ...identity },
+        value,
+      };
     } catch (error) {
-      outcomes[position] = { status: "failed", identity, error };
+      outcomes[position] = {
+        status: "failed",
+        identity: { ...identity },
+        error,
+      };
     }
   }
 
