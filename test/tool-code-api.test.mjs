@@ -46,6 +46,36 @@ test("resolves sanitization collisions deterministically in any input order", as
   assert.equal(new Set(await make(entries)).size, 2);
 });
 
+test("prefixes leading Unicode continuation characters into valid identifiers", async () => {
+  const api = createToolCodeApi();
+  await api.update([
+    { server: "srv", tool: tool("٣read") },
+    { server: "srv", tool: tool("́read") },
+  ]);
+  for (const name of ["٣read", "́read"]) {
+    const { call, declaration } = api.lookUp(`srv/${name}`);
+    assert.doesNotThrow(() => new Function(`return ${call}`));
+    assert.match(declaration, /function _/u);
+  }
+});
+
+test("keeps suffix collisions unique and stable across input order", async () => {
+  const entries = ["a b", "a-b", "a_b_d44362"].map((name) => ({
+    server: "srv",
+    tool: tool(name),
+  }));
+  const make = async (values) => {
+    const api = createToolCodeApi();
+    await api.update(values);
+    return values
+      .map(({ tool: item }) => api.lookUp(`srv/${item.name}`).call)
+      .sort();
+  };
+  const calls = await make(entries);
+  assert.equal(new Set(calls).size, 3);
+  assert.deepEqual(calls, await make([...entries].reverse()));
+});
+
 test("list includes short summaries and never exposes schemas", async () => {
   const api = createToolCodeApi();
   await api.update([

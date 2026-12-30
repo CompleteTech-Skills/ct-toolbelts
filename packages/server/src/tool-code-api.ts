@@ -22,7 +22,8 @@ function safeIdentifier(value: string): string {
     return valid ? character : "_";
   }).join("");
   if (!result) result = "_";
-  if (/^\d/u.test(result) || reserved.has(result)) result = `_${result}`;
+  if (!/^[$_\p{ID_Start}]/u.test(result) || reserved.has(result))
+    result = `_${result}`;
   return result;
 }
 
@@ -44,6 +45,27 @@ function assignIdentifiers(values: readonly string[]): Map<string, string> {
           : `_${createHash("sha256").update(value).digest("hex").slice(0, 6)}`;
       result.set(value, `${base}${suffix}`);
     });
+  }
+  const assigned = new Map<string, string[]>();
+  for (const [value, name] of result) {
+    const group = assigned.get(name) ?? [];
+    group.push(value);
+    assigned.set(name, group);
+  }
+  const claimed = new Set(result.values());
+  for (const [name, group] of [...assigned].sort(([left], [right]) =>
+    left < right ? -1 : left > right ? 1 : 0,
+  )) {
+    if (group.length < 2) continue;
+    group.sort();
+    for (const value of group.slice(1)) {
+      const hash = createHash("sha256").update(value).digest("hex").slice(0, 6);
+      let candidate = `${name}_${hash}`;
+      let suffix = 2;
+      while (claimed.has(candidate)) candidate = `${name}_${hash}_${suffix++}`;
+      result.set(value, candidate);
+      claimed.add(candidate);
+    }
   }
   return result;
 }
