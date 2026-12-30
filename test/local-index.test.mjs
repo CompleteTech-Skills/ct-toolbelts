@@ -241,6 +241,54 @@ test("same-scope duplicates merge metadata across adds and within a batch", asyn
   assert.equal(index.get("x").description, "kept");
 });
 
+for (const update of ["add", "refresh"]) {
+  test(`${update} merges duplicates of a replacement version`, async () => {
+    for (const mayBeSaved of [true, false]) {
+      const stored = memoryFile();
+      const index = await openLocalIndex(stored.file);
+      await index.add("s", [
+        entry("x", {
+          version: "1",
+          sources: ["old"],
+          private: true,
+          mayBeSaved,
+        }),
+      ]);
+      const options = { version: "2", mayBeSaved };
+      await index[update]("s", [
+        entry("x", { ...options, sources: ["first"], description: "kept" }),
+        entry("x", { ...options, sources: ["second"] }),
+      ]);
+
+      const expected = entry("x", {
+        ...options,
+        sources: ["first", "second"],
+        description: "kept",
+        private: true,
+      });
+      assert.deepEqual(index.get("x"), expected);
+      assert.deepEqual(index.shareable(), []);
+      const reopened = await openLocalIndex(stored.file);
+      assert.deepEqual(reopened.get("x"), mayBeSaved ? expected : undefined);
+    }
+  });
+}
+
+test("a different search version cannot erase matching saved copies", async () => {
+  const stored = memoryFile();
+  const index = await openLocalIndex(stored.file);
+  await index.add("one", [
+    entry("x", { version: "1", sources: ["a"], description: "kept" }),
+  ]);
+  await index.add("two", [entry("x", { version: "1", sources: ["b"] })]);
+  await index.add("search", [entry("x", { version: "2", mayBeSaved: false })]);
+  await index.add("one", [entry("x", { version: "1", sources: ["c"] })]);
+
+  const reopened = await openLocalIndex(stored.file);
+  assert.deepEqual(reopened.get("x").sources.value, ["a", "c", "b"]);
+  assert.equal(reopened.get("x").description, "kept");
+});
+
 test("same-scope search-only duplicates merge metadata across adds and within a batch", async () => {
   for (const mode of ["adds", "batch"]) {
     const stored = memoryFile();
@@ -268,6 +316,67 @@ test("same-scope search-only duplicates merge metadata across adds and within a 
     assert.equal(index.get("x").description, "kept", mode);
     assert.deepEqual(JSON.parse(stored.getText()).records, [], mode);
   }
+});
+
+for (const mode of ["add", "refresh", "separate adds"]) {
+  test(`search duplicates merge in memory alongside a saved scope with ${mode}`, async () => {
+    const stored = memoryFile();
+    const index = await openLocalIndex(stored.file);
+    const saved = entry("x", { version: "1", sources: ["saved"] });
+    await index.add("saved", [saved]);
+    const search = { version: "1", mayBeSaved: false };
+    const first = entry("x", {
+      ...search,
+      sources: ["first"],
+      description: "temporary",
+    });
+    const second = entry("x", { ...search, sources: ["second"] });
+    if (mode === "separate adds") {
+      await index.add("search", [first]);
+      await index.add("search", [second]);
+    } else {
+      await index[mode]("search", [first, second]);
+    }
+
+    const expected = entry("x", {
+      version: "1",
+      sources: ["first", "second", "saved"],
+      description: "temporary",
+    });
+    assert.deepEqual(index.get("x"), expected);
+    assert.deepEqual(index.all(), [expected]);
+    assert.deepEqual(index.shareable(), [expected]);
+    assert.deepEqual(JSON.parse(stored.getText()).records, [
+      { scope: "saved", entry: saved },
+    ]);
+    assert.deepEqual((await openLocalIndex(stored.file)).all(), [saved]);
+  });
+}
+
+test("replacing search duplicates retains privacy after the saved scope is removed", async () => {
+  const stored = memoryFile();
+  const index = await openLocalIndex(stored.file);
+  await index.add("saved", [entry("x", { version: "1", private: true })]);
+  await index.add("search", [
+    entry("x", { version: "1", mayBeSaved: false, description: "old" }),
+  ]);
+  const options = { version: "2", mayBeSaved: false };
+  await index.add("search", [
+    entry("x", { ...options, sources: ["first"] }),
+    entry("x", { ...options, sources: ["second"] }),
+  ]);
+  assert.equal(index.get("x").version, "1");
+  await index.refresh("saved", []);
+  assert.deepEqual(
+    index.get("x"),
+    entry("x", {
+      ...options,
+      sources: ["first", "second"],
+      private: true,
+    }),
+  );
+  assert.deepEqual(index.shareable(), []);
+  assert.deepEqual(JSON.parse(stored.getText()).records, []);
 });
 
 test("same-scope search-only text stays out of saved records", async () => {

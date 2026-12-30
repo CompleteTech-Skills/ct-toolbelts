@@ -145,62 +145,46 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       const next = new Map(
         [...scopes].map(([name, values]) => [name, new Map(values)]),
       );
-      const previous = new Map(next.get(scope));
-      const current = replace
-        ? new Map<string, IndexEntry>()
-        : new Map(previous);
+      const previous = scopes.get(scope);
+      const current = next.get(scope) ?? new Map<string, IndexEntry>();
+      if (replace) current.clear();
       next.set(scope, current);
       for (const entry of checked) {
-        const sameId = [...next.values()]
-          .map((values) => values.get(entry.id))
-          .filter((existing): existing is IndexEntry => existing !== undefined);
-        const priorInScope = previous.get(entry.id);
-        if (priorInScope && !sameId.includes(priorInScope))
-          sameId.push(priorInScope);
-        const hasSavedCopy = sameId.some((existing) => existing.mayBeSaved);
-        if (!entry.mayBeSaved && hasSavedCopy) {
-          // Search-only results can enrich other scopes, but cannot replace a saved copy.
-          const priorSaved = previous.get(entry.id);
-          if (current.get(entry.id)?.mayBeSaved) {
-            // Keep a saved entry already written earlier in this batch.
-          } else if (priorSaved?.mayBeSaved) current.set(entry.id, priorSaved);
-          else if (!current.has(entry.id)) current.set(entry.id, entry);
-          if (entry.private) {
-            for (const values of next.values()) {
-              const existing = values.get(entry.id);
-              if (existing)
-                values.set(entry.id, { ...existing, private: true });
-            }
-          }
-          continue;
+        const existing = current.get(entry.id);
+        // On refresh, the old scope can protect privacy and saved copies,
+        // but only entries in the new batch can contribute metadata.
+        const prior = existing ?? previous?.get(entry.id);
+        let nextEntry = entry;
+        if (!entry.mayBeSaved && prior?.mayBeSaved) {
+          nextEntry = prior;
+        } else if (
+          existing &&
+          existing.version === entry.version &&
+          existing.mayBeSaved === entry.mayBeSaved
+        ) {
+          nextEntry = mergeEntries([existing, entry]);
         }
-        const replacesVersion = sameId.some(
-          (existing) => existing.version !== entry.version,
-        );
-        const nextEntry = copy(entry);
-        if (replacesVersion) {
-          for (const values of next.values()) values.delete(entry.id);
-        }
-        if (nextEntry.private) {
-          for (const values of next.values()) {
-            const existing = values.get(entry.id);
-            if (existing) values.set(entry.id, { ...existing, private: true });
+
+        const protectSaved =
+          !entry.mayBeSaved &&
+          (prior?.mayBeSaved ||
+            [...next.values()].some(
+              (values) => values.get(entry.id)?.mayBeSaved,
+            ));
+        let isPrivate = entry.private || prior?.private === true;
+        for (const values of next.values()) {
+          const other = values.get(entry.id);
+          if (!other) continue;
+          isPrivate ||= other.private;
+          if (!protectSaved && other.version !== entry.version) {
+            values.delete(entry.id);
+          } else if (entry.private && !other.private) {
+            values.set(entry.id, { ...other, private: true });
           }
         }
-        nextEntry.private ||= sameId.some((existing) => existing.private);
-        const sameScopeEntry =
-          current.get(entry.id) ?? (!replace ? priorInScope : undefined);
-        current.set(
-          entry.id,
-          sameScopeEntry &&
-            sameScopeEntry.version === entry.version &&
-            sameScopeEntry.mayBeSaved === nextEntry.mayBeSaved
-            ? mergeEntries([sameScopeEntry, nextEntry])
-            : nextEntry,
-        );
+        current.set(entry.id, { ...nextEntry, private: isPrivate });
       }
-      if (current.size > 0) next.set(scope, current);
-      else next.delete(scope);
+      if (current.size === 0) next.delete(scope);
       const records: StoredFile["records"] = [...next].flatMap(
         ([name, values]) =>
           [...values.values()]
