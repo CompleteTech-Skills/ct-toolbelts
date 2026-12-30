@@ -458,7 +458,7 @@ test("re-evaluates tag-limit rejection as ambiguity splits and re-merges listing
       ?.sourceTags,
     [...alphaTags].sort(),
   );
-  // The next stage reuses this page, so checking the fixture catches mutation.
+  // Later stages reuse this page and its nested tags array.
   assert.deepEqual(
     alphaPage.results[0].tags,
     Array.from({ length: 12 }, (_, i) => `alpha-tag-${i}`),
