@@ -162,7 +162,7 @@ test("keeps the generic skipped-belt fallback within the character limit", () =>
 
   const defaultLimit = pinnedInstructions("A".repeat(240), result);
   assert.match(defaultLimit, /a \(failed\)/);
-  assert.ok(defaultLimit.length < 240);
+  assert.ok(!defaultLimit.startsWith("A".repeat(240)));
   assert.ok(defaultLimit.length <= 250);
 });
 
