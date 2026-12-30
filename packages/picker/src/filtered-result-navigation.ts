@@ -661,7 +661,14 @@ function buildState(
   const queryText = text.trim();
   const hasSearchableText = /[\p{L}\p{M}\p{N}]/u.test(queryText);
   const effectiveText = hasSearchableText ? queryText : "";
-  const hasQuery = hasSearchableText || hasAnyFilter(filters);
+  const effectiveFilters = cloneFilters(filters);
+  if (
+    effectiveFilters.task !== undefined &&
+    !/[\p{L}\p{M}\p{N}]/u.test(effectiveFilters.task)
+  ) {
+    delete effectiveFilters.task;
+  }
+  const hasQuery = hasSearchableText || hasAnyFilter(effectiveFilters);
 
   if (!hasQuery) {
     const view = renderViewForState(allEntries, "", {}, limit, 0, null, null);
@@ -679,7 +686,9 @@ function buildState(
 
   const query: IndexQuery = {
     ...(effectiveText === "" ? {} : { text: effectiveText }),
-    ...(hasAnyFilter(filters) ? { filters: cloneFilters(filters) } : {}),
+    ...(hasAnyFilter(effectiveFilters)
+      ? { filters: cloneFilters(effectiveFilters) }
+      : {}),
     limit,
     offset,
   };
@@ -695,7 +704,7 @@ function buildState(
   const view = renderViewForState(
     allEntries,
     effectiveText,
-    cloneFilters(filters),
+    cloneFilters(effectiveFilters),
     limit,
     offset,
     session,
@@ -703,7 +712,7 @@ function buildState(
   );
   return {
     text: effectiveText,
-    filters: cloneFilters(filters),
+    filters: cloneFilters(effectiveFilters),
     limit,
     offset,
     session,

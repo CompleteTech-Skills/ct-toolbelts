@@ -416,6 +416,33 @@ test("does not throw for punctuation-only searches", async () => {
   assert.deepEqual(accessibilityProblems(submitted.view), []);
 });
 
+test("drops task filters with no searchable tokens", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("saved", [
+    makeEntry({ id: "item:one", name: "PDF guide", kind: marked("skill") }),
+  ]);
+
+  const taskOnly = startFilteredNavigation(index, { filters: { task: "!!!" } });
+  assert.equal(taskOnly.session, null);
+  assert.deepEqual(taskOnly.filters, {});
+
+  const withText = startFilteredNavigation(index, {
+    text: "PDF",
+    filters: { task: "!!!" },
+  });
+  assert.equal(withText.result?.total, 1);
+  assert.deepEqual(withText.filters, {});
+
+  const submitted = handleFilteredNavigation(index, {
+    action: ["filter-index"],
+    text: ["PDF"],
+    task: ["!!!"],
+  });
+  assert.equal(submitted.ok, true);
+  assert.equal(submitted.state.result?.total, 1);
+  assert.deepEqual(submitted.state.filters, {});
+});
+
 test("category counts include the active search text", async () => {
   const index = await openLocalIndex(memoryFile());
   await index.add("saved", [
