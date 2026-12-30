@@ -250,6 +250,65 @@ test("process runner enforces output limit and reports timeout", async () => {
   assert.equal(timeout.exitCode, null);
 });
 
+test(
+  "timeout finishes with a descendant holding stdout and runs the next scanner",
+  { timeout: 12000 },
+  async (t) => {
+    const folder = await fixture(t);
+    let helperPid;
+    let remainingRan = false;
+    const started = Date.now();
+    try {
+      const report = await runScanners(
+        folder,
+        [
+          scanner({ id: "timeout", offline: false }),
+          scanner({ id: "remaining", offline: false }),
+        ],
+        async ({ args }) => {
+          if (args[0] === "--version") return result({ stdout: "1.2.3" });
+          if (remainingRan) throw new Error("unexpected scan");
+          if (helperPid) {
+            remainingRan = true;
+            return result();
+          }
+          const outcome = await runProgram({
+            program: process.execPath,
+            args: [
+              "-e",
+              `
+            const { spawn } = require('node:child_process');
+              const helper = spawn(process.execPath, ['-e', 'console.log(process.pid); setTimeout(() => {}, 5000)'], { detached: true, stdio: ['ignore', 'inherit', 'inherit'] });
+            helper.on('spawn', () => setTimeout(() => process.exit(0), 100));
+          `,
+            ],
+            timeoutMs: 800,
+            blockNetwork: false,
+          });
+          helperPid = Number(outcome.stdout.trim());
+          assert.ok(helperPid > 0, "helper must have inherited stdout");
+          return outcome;
+        },
+      );
+      assert.equal(report.evidence, "failed");
+      assert.match(report.failures[0].reason, /timed out/);
+      assert.equal(remainingRan, true);
+      assert.ok(
+        Date.now() - started < 4000,
+        "completion must not wait for the helper to exit",
+      );
+    } finally {
+      if (helperPid) {
+        try {
+          process.kill(helperPid);
+        } catch (error) {
+          if (error.code !== "ESRCH") throw error;
+        }
+      }
+    }
+  },
+);
+
 async function assertInventoryChange(folder, change) {
   const report = await runScanners(
     folder,

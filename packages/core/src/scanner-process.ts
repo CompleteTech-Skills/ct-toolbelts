@@ -59,6 +59,9 @@ function execute(
       if (chunk.length > available && !outputLimited) {
         outputLimited = true;
         killGroup();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(null);
       }
     };
     child.stdout.on("data", (chunk: Buffer) => append("stdout", chunk));
@@ -67,6 +70,9 @@ function execute(
       () => {
         timedOut = true;
         killGroup();
+        child.stdout.destroy();
+        child.stderr.destroy();
+        finish(null);
       },
       Math.max(1, timeoutMs),
     );
