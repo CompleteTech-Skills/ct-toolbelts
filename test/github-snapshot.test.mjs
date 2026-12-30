@@ -11,6 +11,7 @@ function fixture({
   mode = "100644",
   bytes = Buffer.from("skill\n"),
   truncated = false,
+  nested = false,
 } = {}) {
   const trees = new Map();
   const object = (type, body) =>
@@ -23,7 +24,21 @@ function fixture({
     Buffer.from(`${mode} SKILL.md\0`),
     Buffer.from(blob, "hex"),
   ]);
-  const folder = object("tree", leaf);
+  const nestedBytes = Buffer.from("guide\n");
+  const nestedBlob = object("blob", nestedBytes);
+  const nestedBody = Buffer.concat([
+    Buffer.from("100644 guide.md\0"),
+    Buffer.from(nestedBlob, "hex"),
+  ]);
+  const nestedTree = object("tree", nestedBody);
+  const folderBody = nested
+    ? Buffer.concat([
+        leaf,
+        Buffer.from("40000 references\0"),
+        Buffer.from(nestedTree, "hex"),
+      ])
+    : leaf;
+  const folder = object("tree", folderBody);
   trees.set(folder, [
     {
       path: "SKILL.md",
@@ -33,6 +48,23 @@ function fixture({
       size: bytes.length,
     },
   ]);
+  if (nested) {
+    trees.get(folder).push({
+      path: "references",
+      mode: "040000",
+      type: "tree",
+      sha: nestedTree,
+    });
+    trees.set(nestedTree, [
+      {
+        path: "guide.md",
+        mode: "100644",
+        type: "blob",
+        sha: nestedBlob,
+        size: nestedBytes.length,
+      },
+    ]);
+  }
   const rootBody = Buffer.concat([
     Buffer.from(`40000 skill\0`),
     Buffer.from(folder, "hex"),
@@ -59,6 +91,12 @@ function fixture({
       json: async () => {
         throw Error("not json");
       },
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(data);
+          controller.close();
+        },
+      }),
       arrayBuffer: async () =>
         data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength),
     });
@@ -69,7 +107,16 @@ function fixture({
       const list = trees.get(id);
       if (!list) return raw(Buffer.alloc(0), 404);
       const recursive = new URL(url).searchParams.has("recursive");
-      const entries = recursive && id === folder ? [...list] : list;
+      const entries =
+        recursive && id === folder && nested
+          ? [
+              ...list,
+              ...trees.get(nestedTree).map((entry) => ({
+                ...entry,
+                path: `references/${entry.path}`,
+              })),
+            ]
+          : list;
       return {
         ok: true,
         status: 200,
@@ -78,6 +125,7 @@ function fixture({
       };
     }
     if (path.endsWith(`/git/blobs/${blob}`)) return raw(bytes);
+    if (path.endsWith(`/git/blobs/${nestedBlob}`)) return raw(nestedBytes);
     return raw(Buffer.alloc(0), 404);
   };
   return { commit, fetch, addresses, trees };
@@ -131,7 +179,7 @@ test("walks a selected top level folder and encodes every path part", async () =
   assert.ok(data.addresses.some((address) => address.includes("/git/trees/")));
 });
 
-test("reads the repository root as the selected folder", async () => {
+test("caches the repository root and reuses it offline", async (t) => {
   const rootBodyEntries = [
     {
       path: "SKILL.md",
@@ -174,6 +222,12 @@ test("reads the repository root as the selected folder", async () => {
         ok: true,
         status: 200,
         headers: { get: () => null },
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(bytes);
+            controller.close();
+          },
+        }),
         arrayBuffer: async () =>
           bytes.buffer.slice(
             bytes.byteOffset,
@@ -192,12 +246,23 @@ test("reads the repository root as the selected folder", async () => {
       }),
     };
   };
-  const snapshot = await createGitHubSnapshotReader({ fetch })({
-    repository: "owner/repo",
-    folder: "",
-    commit,
+  const cacheRoot = await mkdtemp(join(tmpdir(), "github-root-"));
+  t.after(() => rm(cacheRoot, { recursive: true, force: true }));
+  const args = { repository: "owner/repo", folder: "", commit, cacheRoot };
+  const stored = await cacheSkillFolder({
+    ...args,
+    readSnapshot: createGitHubSnapshotReader({ fetch }),
   });
-  assert.equal(snapshot.entries[0].path, "SKILL.md");
+  assert.deepEqual(stored.files, ["SKILL.md"]);
+  assert.deepEqual(
+    await cacheSkillFolder({
+      ...args,
+      readSnapshot: async () => {
+        throw Error("offline");
+      },
+    }),
+    stored,
+  );
 });
 
 test("limits blob concurrency and aborts pending reads after a failure", async () => {
@@ -310,5 +375,131 @@ test("rejects truncated trees and mismatched tree ids before returning files", a
   await assert.rejects(
     createGitHubSnapshotReader({ fetch: mismatched })(identity(other.commit)),
     (error) => error.kind === "bad-response",
+  );
+});
+
+test("caches nested directories with verified immediate tree names", async (t) => {
+  const data = fixture({ nested: true });
+  const cacheRoot = await mkdtemp(join(tmpdir(), "github-nested-"));
+  t.after(() => rm(cacheRoot, { recursive: true, force: true }));
+  const stored = await cacheSkillFolder({
+    ...identity(data.commit),
+    cacheRoot,
+    readSnapshot: createGitHubSnapshotReader({ fetch: data.fetch }),
+  });
+  assert.deepEqual(stored.files, ["SKILL.md", "references/guide.md"]);
+  assert.deepEqual(
+    await cacheSkillFolder({
+      ...identity(data.commit),
+      cacheRoot,
+      readSnapshot: async () => {
+        throw Error("offline");
+      },
+    }),
+    stored,
+  );
+});
+
+test("enforces actual streamed bytes and detects inaccurate listed sizes", async () => {
+  const data = fixture({ bytes: Buffer.alloc(100) });
+  let cancelled = false;
+  const fetch = async (url, init) => {
+    const response = await data.fetch(url, init);
+    if (url.includes("?recursive=1"))
+      return {
+        ...response,
+        json: async () => {
+          const listing = await response.json();
+          listing.tree[0].size = 1;
+          return listing;
+        },
+      };
+    if (url.includes("/git/blobs/"))
+      return {
+        ...response,
+        body: new ReadableStream({
+          pull(c) {
+            c.enqueue(Buffer.alloc(50));
+          },
+          cancel() {
+            cancelled = true;
+          },
+        }),
+      };
+    return response;
+  };
+  await assert.rejects(
+    createGitHubSnapshotReader({ fetch, maxBytes: 1 })(identity(data.commit)),
+    (e) => e.kind === "too-large",
+  );
+  assert.equal(cancelled, true);
+  await assert.rejects(
+    createGitHubSnapshotReader({ fetch, maxBytes: 200 })(identity(data.commit)),
+    (e) => e.kind === "bad-response",
+  );
+});
+
+test("classifies a stalled tree body as offline", async () => {
+  const data = fixture();
+  const fetch = async (url, init) => {
+    const response = await data.fetch(url, init);
+    if (!url.includes("/git/trees/")) return response;
+    return {
+      ...response,
+      json: () =>
+        new Promise((_, reject) =>
+          init.signal.addEventListener(
+            "abort",
+            () => reject(Error("aborted")),
+            { once: true },
+          ),
+        ),
+    };
+  };
+  await assert.rejects(
+    createGitHubSnapshotReader({ fetch, timeoutMs: 20 })(identity(data.commit)),
+    (e) => e.kind === "offline",
+  );
+});
+
+test("documented JSON commit responses do not supply raw commit evidence", async () => {
+  const data = fixture();
+  const fetch = async (url, init) => {
+    if (!url.includes("/git/commits/")) return data.fetch(url, init);
+    const json = Buffer.from(
+      JSON.stringify({ sha: data.commit, tree: { sha: "0".repeat(40) } }),
+    );
+    return {
+      ok: true,
+      status: 200,
+      headers: { get: () => "application/json" },
+      arrayBuffer: async () =>
+        json.buffer.slice(json.byteOffset, json.byteOffset + json.byteLength),
+    };
+  };
+  await assert.rejects(
+    createGitHubSnapshotReader({ fetch })(identity(data.commit)),
+    (e) => e.kind === "bad-response",
+  );
+});
+
+test("rejects a stream shorter than its listed blob size", async () => {
+  const data = fixture();
+  const fetch = async (url, init) => {
+    const response = await data.fetch(url, init);
+    if (!url.includes("/git/blobs/")) return response;
+    return {
+      ...response,
+      body: new ReadableStream({
+        start(controller) {
+          controller.enqueue(Buffer.from("x"));
+          controller.close();
+        },
+      }),
+    };
+  };
+  await assert.rejects(
+    createGitHubSnapshotReader({ fetch })(identity(data.commit)),
+    (e) => e.kind === "bad-response",
   );
 });

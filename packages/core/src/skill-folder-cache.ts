@@ -137,14 +137,14 @@ function canonicalRepository(repository: string): string {
 
 function validIdentity(identity: SkillFolderIdentity): void {
   if (
-    !identity.folder ||
+    typeof identity.folder !== "string" ||
     identity.folder.startsWith("/") ||
     identity.folder.includes("\\") ||
     identity.folder.includes("\0")
   ) {
     throw new Error("Invalid folder identity");
   }
-  const segments = identity.folder.split("/");
+  const segments = identity.folder === "" ? [] : identity.folder.split("/");
   if (
     segments.some((segment) => !segment || segment === "." || segment === "..")
   ) {
@@ -248,7 +248,7 @@ function verifyGitFolder(
   }
 
   let id = header.slice(5, -1);
-  for (const segment of folder.split("/")) {
+  for (const segment of folder === "" ? [] : folder.split("/")) {
     const child = tree(id, segment).get(segment);
     if (child?.mode !== "40000")
       throw new Error("Folder missing from pinned Git commit");

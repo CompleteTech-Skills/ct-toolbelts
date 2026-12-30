@@ -10,6 +10,12 @@ export type FetchResponseLike = {
   headers: { get(name: string): string | null };
   json(): Promise<unknown>;
   arrayBuffer(): Promise<ArrayBuffer>;
+  body?: {
+    getReader(): {
+      read(): Promise<{ done: boolean; value?: Uint8Array }>;
+      cancel(): Promise<void>;
+    };
+  } | null;
 };
 
 export type FetchLike = (
@@ -138,7 +144,10 @@ export function createGitHubSnapshotReader(options: {
       try {
         value = await response.json();
       } catch {
-        return fail("bad-response", "Invalid GitHub tree response");
+        return fail(
+          controller.signal.aborted ? "offline" : "bad-response",
+          "Invalid GitHub tree response",
+        );
       }
       if (!value || typeof value !== "object")
         return fail("bad-response", "Invalid GitHub tree response");
@@ -249,43 +258,62 @@ export function createGitHubSnapshotReader(options: {
         fail("too-large", "GitHub folder exceeds configured limits");
       for (const entry of directories) {
         const body = treeBytes(
-          listing.tree.filter(
-            (item) =>
-              item.path.startsWith(`${entry.path}/`) &&
-              !item.path.slice(entry.path.length + 1).includes("/"),
-          ),
+          listing.tree
+            .filter(
+              (item) =>
+                item.path.startsWith(`${entry.path}/`) &&
+                !item.path.slice(entry.path.length + 1).includes("/"),
+            )
+            .map((item) => ({
+              ...item,
+              path: item.path.slice(entry.path.length + 1),
+            })),
         );
         if (objectId("tree", body) !== entry.sha)
           fail("bad-response", "GitHub tree does not match requested id");
         trees[entry.sha] = b64(body);
       }
       const entries: SkillFolderEntry[] = [];
-      let next = 0;
-      const worker = async () => {
-        while (next < files.length) {
-          const item = files[next++]!;
-          const response = await request(
-            `${base}/git/blobs/${encodeURIComponent(item.sha)}`,
-            "application/vnd.github.raw",
-          );
-          const bytes = new Uint8Array(await response.arrayBuffer());
-          if (objectId("blob", bytes) !== item.sha)
-            fail("bad-response", "GitHub blob does not match listed object");
-          entries.push({
-            path: item.path,
-            kind: "file",
-            bytes,
-            executable: item.mode === "100755",
-          });
-        }
-      };
-      try {
-        await Promise.all(
-          Array.from({ length: Math.min(6, files.length) }, worker),
+      let downloaded = 0;
+      for (const item of files) {
+        const response = await request(
+          `${base}/git/blobs/${encodeURIComponent(item.sha)}`,
+          "application/vnd.github.raw",
         );
-      } catch (error) {
-        controller.abort();
-        throw error;
+        if (!response.body)
+          fail("bad-response", "GitHub blob has no readable body");
+        const reader = response.body!.getReader();
+        const chunks: Uint8Array[] = [];
+        let length = 0;
+        try {
+          while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            if (!(chunk.value instanceof Uint8Array))
+              fail("bad-response", "Invalid GitHub blob body");
+            length += chunk.value!.length;
+            if (length > maxBytes - downloaded)
+              fail("too-large", "GitHub folder exceeds configured limits");
+            if (length > item.size!)
+              fail("bad-response", "GitHub blob size does not match listing");
+            chunks.push(chunk.value!);
+          }
+        } catch (error) {
+          await reader.cancel().catch(() => {});
+          throw error;
+        }
+        if (length !== item.size)
+          fail("bad-response", "GitHub blob size does not match listing");
+        downloaded += length;
+        const bytes = Buffer.concat(chunks, length);
+        if (objectId("blob", bytes) !== item.sha)
+          fail("bad-response", "GitHub blob does not match listed object");
+        entries.push({
+          path: item.path,
+          kind: "file",
+          bytes,
+          executable: item.mode === "100755",
+        });
       }
       return {
         ...identity,
