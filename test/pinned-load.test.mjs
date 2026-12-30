@@ -150,6 +150,21 @@ test("instruction names are sanitized, bounded, and report omitted belts", () =>
   assert.match(text, /and \d+ more/);
 });
 
+test("keeps the generic skipped-belt fallback within the character limit", () => {
+  const result = {
+    loaded: [],
+    notLoaded: [{ belt: "a", status: "failed", reason: "hidden" }],
+  };
+
+  const short = pinnedInstructions("Base.", result, 20);
+  assert.equal(short, "Base.");
+  assert.ok(short.length <= 20);
+
+  const defaultLimit = pinnedInstructions("A".repeat(240), result);
+  assert.equal(defaultLimit, "A".repeat(240));
+  assert.ok(defaultLimit.length <= 250);
+});
+
 test("returns the base unchanged when nothing is pinned", () => {
   assert.equal(
     pinnedInstructions("Base", { loaded: [], notLoaded: [] }),

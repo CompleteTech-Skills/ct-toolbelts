@@ -176,7 +176,12 @@ export function pinnedInstructions(
   const limit = Number.isFinite(max) ? Math.max(0, max) : 250;
   let loaded: string[] = [];
   let skipped: string[] = [];
-  let text = render(loaded, skipped);
+  // The generic skipped-belt fallback can be longer than a small remaining
+  // budget. Start with a bounded base and only replace it with rendered text
+  // after that text has passed the same limit check as named entries.
+  let text = base.slice(0, limit);
+  const fallback = render(loaded, skipped);
+  if (fallback.length <= limit) text = fallback;
 
   const candidates = [
     ...skippedNames.map((name) => ({ group: "skipped" as const, name })),
