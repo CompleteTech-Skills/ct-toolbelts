@@ -92,6 +92,33 @@ test("unknown window becomes known by user entry and keeps labelled estimate", a
   assert.equal(file.writes.length, 1);
 });
 
+test("an unasked prompt does not clear an existing user setting", async () => {
+  const file = memoryFile(undefined);
+  const flow = createContextPromptFlow(openContextSizes(file));
+  const key = { agent: "codex", model: "model-unasked" };
+  const report = { totalWindow: null, freeSpace: null };
+  const state = startUsageContext({ report, userSetting: 150_000 });
+
+  const prompt = await flow.open({
+    key,
+    report,
+    personPresent: false,
+  });
+  assert.deepEqual(prompt.saved, { state: "unasked" });
+  assert.equal(prompt.view, null);
+
+  const result = applyContextPromptEdit({ key, prompt, state });
+
+  assert.equal(result.applied, false);
+  assert.equal(result.problem, null);
+  assert.equal(result.state, state);
+  assert.equal(result.state.contextBasis, "user-setting");
+  assert.equal(result.state.context.available.tokens, 150_000);
+  assert.equal(result.scoreInput.totalContext, 150_000);
+  assert.equal(result.freeSpaceLabel, "Free space: 150000 tokens (estimate)");
+  assert.equal(file.writes.length, 0);
+});
+
 test("editing later preserves existing item observations and expanded instructions", async () => {
   const file = memoryFile(
     JSON.stringify({ [JSON.stringify(["claude", "sonnet"])]: 100_000 }),

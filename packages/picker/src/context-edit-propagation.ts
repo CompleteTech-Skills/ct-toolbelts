@@ -159,6 +159,10 @@ export function applyContextPromptEdit(
     return buildResult(prompt, state, false, null);
   }
 
+  if (prompt.saved.state === "unasked") {
+    return buildResult(prompt, state, false, null);
+  }
+
   const desiredUserSetting =
     prompt.saved.state === "set" ? prompt.saved.tokens : null;
 
