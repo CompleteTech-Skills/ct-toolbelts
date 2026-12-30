@@ -102,22 +102,33 @@ function itemDetails(item: ApprovalItem, showOrigin = false): ViewNode[] {
   ];
 }
 
-function readOnlyItem(item: ApprovalItem, ...extra: ViewNode[]): ViewNode {
-  return el(
-    "section",
-    {},
-    el("p", {}, "Provider: ", providerLabel(item)),
-    ...itemDetails(item),
-    ...extra,
-  );
-}
-
-function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
+function labelCounts(items: readonly ApprovalItem[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const item of items) {
     const key = ambiguityKey(item);
     counts.set(key, (counts.get(key) ?? 0) + 1);
   }
+  return counts;
+}
+
+function readOnlyItem(
+  item: ApprovalItem,
+  showOrigin: boolean,
+  ...extra: ViewNode[]
+): ViewNode {
+  return el(
+    "section",
+    {},
+    el("p", {}, "Provider: ", providerLabel(item)),
+    ...itemDetails(item, showOrigin),
+    ...extra,
+  );
+}
+
+function askGroups(
+  items: readonly ApprovalItem[],
+  counts: ReadonlyMap<string, number>,
+): ViewNode[] {
   const groups: ViewNode[] = [];
   let activeProvider: string | null = null;
   for (const item of items) {
@@ -142,6 +153,9 @@ export function beltApprovalView(
       ? details
       : bindNoticeReviewChanges(request.items, details as NoticeReviewBinding);
   const { ask, covered, blocked } = sortForApproval(request.items);
+  const counts = labelCounts(request.items);
+  const showOrigin = (item: ApprovalItem) =>
+    (counts.get(ambiguityKey(item)) ?? 0) > 1;
   const body: ViewNode[] = [
     el("p", {}, `Review new items in ${request.belt}.`),
   ];
@@ -178,7 +192,7 @@ export function beltApprovalView(
           ),
         );
       }
-      body.push(readOnlyItem(item, ...extra));
+      body.push(readOnlyItem(item, showOrigin(item), ...extra));
     }
   }
 
@@ -188,6 +202,7 @@ export function beltApprovalView(
       body.push(
         readOnlyItem(
           item,
+          showOrigin(item),
           el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
         ),
       );
@@ -207,7 +222,7 @@ export function beltApprovalView(
             value: JSON.stringify([item.id, item.version]),
           }),
         ]),
-        ...askGroups(ask),
+        ...askGroups(ask, counts),
         ...choices,
         el("button", { type: "submit" }, `Approve these ${ask.length} items`),
       ),
