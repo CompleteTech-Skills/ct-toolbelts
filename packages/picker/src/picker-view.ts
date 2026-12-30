@@ -16,6 +16,9 @@ export type PickerUpdate = {
 };
 export type ActionValues = Readonly<Record<string, readonly string[]>>;
 
+export const PICKER_MAIN_ID = "main";
+export const PICKER_ANNOUNCEMENT_ID = "announcement";
+
 export function el(
   tag: string,
   attrs: Readonly<Record<string, string | true>>,
@@ -187,7 +190,7 @@ export function renderPage(view: PickerView): string {
   const title = escapeHtml(view.title);
   const announcement =
     view.announcement === null ? "" : escapeHtml(view.announcement);
-  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/picker.css"></head><body><h1 tabindex="-1">${title}</h1><main id="main">${renderNodes(view.body)}</main><div id="announcement" aria-live="polite" aria-atomic="true">${announcement}</div><noscript>JavaScript is required to use the picker. Reopen it from the agent.</noscript><script src="/picker.js" defer></script></body></html>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>${title}</title><link rel="stylesheet" href="/picker.css"></head><body><h1 tabindex="-1">${title}</h1><main id="${PICKER_MAIN_ID}">${renderNodes(view.body)}</main><div id="${PICKER_ANNOUNCEMENT_ID}" aria-live="polite" aria-atomic="true">${announcement}</div><noscript>JavaScript is required to use the picker. Reopen it from the agent.</noscript><script src="/picker.js" defer></script></body></html>`;
 }
 
 export const PICKER_COLOURS = [

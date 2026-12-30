@@ -46,6 +46,15 @@ test("checks labels for inputs and selects while allowing hidden inputs", () => 
     ),
     [],
   );
+  assert.deepEqual(
+    rules(
+      view(
+        el("input", { id: "first", "aria-label": "First" }),
+        el("label", { for: "first" }, "First", el("input", { id: "second" })),
+      ),
+    ),
+    ["label"],
+  );
 });
 
 test("checks keyboard order and native roles", () => {
@@ -68,6 +77,9 @@ test("checks keyboard order and native roles", () => {
     ),
     [],
   );
+  assert.deepEqual(rules(view(el("a", { role: "link" }, "Continue"))), [
+    "keyboard",
+  ]);
 });
 
 test("checks heading order", () => {
@@ -103,6 +115,10 @@ test("checks duplicate ids", () => {
   assert.deepEqual(
     rules(view(el("p", { id: "same" }), el("span", { id: "same" }))),
     ["duplicate-id"],
+  );
+  assert.deepEqual(
+    rules(view(el("p", { id: "main" }), el("p", { id: "announcement" }))),
+    ["duplicate-id", "duplicate-id"],
   );
 });
 
@@ -140,6 +156,19 @@ test("checks named radio groups have a fieldset legend", () => {
     ),
     [],
   );
+  const radioForm = (label) =>
+    el(
+      "form",
+      {},
+      el(
+        "fieldset",
+        {},
+        el("legend", {}, label),
+        el("label", {}, "Yes", el("input", { type: "radio", name: "choice" })),
+        el("label", {}, "No", el("input", { type: "radio", name: "choice" })),
+      ),
+    );
+  assert.deepEqual(rules(view(radioForm("First"), radioForm("Second"))), []);
 });
 
 test("checks for, aria-describedby, and aria-labelledby references", () => {
@@ -207,6 +236,13 @@ test("announces meaningful score changes and stays silent when unchanged", () =>
   assert.equal(
     announceScoreChange(null, warning),
     "Load score 25 Warning Results may suffer with this much loaded.",
+  );
+  assert.match(
+    announceScoreChange(warning, {
+      ...warning,
+      note: "Estimate: the agent did not report its context size.",
+    }),
+    /Estimate: the agent did not report its context size\./,
   );
   assert.match(
     announceScoreChange(warning, { ...warning, score: "50" }),

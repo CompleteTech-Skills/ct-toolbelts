@@ -1,4 +1,9 @@
-import type { PickerView, ViewNode } from "./picker-view.ts";
+import {
+  PICKER_ANNOUNCEMENT_ID,
+  PICKER_MAIN_ID,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
 import type { ScoreWarning } from "./score-warning.ts";
 import { scoreWarningText } from "./score-warning.ts";
 
@@ -74,19 +79,25 @@ export function accessibilityProblems(
       return id === undefined ? [] : [id];
     }),
   );
-  const seenIds = new Set<string>();
-  const radios = new Map<string, ElementNode[]>();
+  const seenIds = new Set([PICKER_MAIN_ID, PICKER_ANNOUNCEMENT_ID]);
+  const radios = new Map<ElementNode | undefined, Map<string, ElementNode[]>>();
   for (const node of elements) {
     if (
       node.tag.toLowerCase() === "input" &&
       (attribute(node, "type") ?? "").toLowerCase() === "radio"
     ) {
       const name = attribute(node, "name");
-      if (name !== undefined)
-        radios.set(name, [...(radios.get(name) ?? []), node]);
+      if (name !== undefined) {
+        const form = (paths.get(node) ?? []).find(
+          (ancestor) => ancestor.tag.toLowerCase() === "form",
+        );
+        const groups = radios.get(form) ?? new Map<string, ElementNode[]>();
+        groups.set(name, [...(groups.get(name) ?? []), node]);
+        radios.set(form, groups);
+      }
     }
   }
-  const checkedRadioGroups = new Set<string>();
+  const checkedRadioGroups = new Map<ElementNode | undefined, Set<string>>();
   let firstHeadingSeen = false;
   let previousHeading = 2;
 
@@ -108,11 +119,15 @@ export function accessibilityProblems(
       const hidden =
         tag === "input" &&
         (attribute(node, "type") ?? "").toLowerCase() === "hidden";
-      const wrappingLabel = ancestors.some(
-        (ancestor) =>
-          ancestor.tag.toLowerCase() === "label" &&
-          textOf(ancestor.children) !== "",
-      );
+      const wrappingLabel = ancestors.some((ancestor) => {
+        if (
+          ancestor.tag.toLowerCase() !== "label" ||
+          textOf(ancestor.children) === ""
+        )
+          return false;
+        const target = attribute(ancestor, "for");
+        return target === undefined || (id !== undefined && target === id);
+      });
       const matchingLabel =
         id !== undefined &&
         elements.some(
@@ -134,7 +149,8 @@ export function accessibilityProblems(
     if (
       (tabindex !== undefined && Number(tabindex) > 0) ||
       (role === "button" && tag !== "button") ||
-      (role === "link" && tag !== "a")
+      (role === "link" &&
+        (tag !== "a" || attribute(node, "href") === undefined))
     ) {
       problems.push({
         rule: "keyboard",
@@ -194,9 +210,14 @@ export function accessibilityProblems(
       (attribute(node, "type") ?? "").toLowerCase() === "radio"
     ) {
       const name = attribute(node, "name");
-      if (name !== undefined && !checkedRadioGroups.has(name)) {
-        checkedRadioGroups.add(name);
-        const group = radios.get(name) ?? [];
+      const form = ancestors.find(
+        (ancestor) => ancestor.tag.toLowerCase() === "form",
+      );
+      const checkedNames = checkedRadioGroups.get(form) ?? new Set<string>();
+      if (name !== undefined && !checkedNames.has(name)) {
+        checkedNames.add(name);
+        checkedRadioGroups.set(form, checkedNames);
+        const group = radios.get(form)?.get(name) ?? [];
         const fieldset = fieldsetWithLegend(ancestors);
         if (
           !fieldset ||
@@ -248,12 +269,7 @@ export function announceScoreChange(
   before: ScoreWarning | null,
   after: ScoreWarning,
 ): string | null {
-  if (
-    before !== null &&
-    before.score === after.score &&
-    before.level === after.level &&
-    before.message === after.message
-  ) {
+  if (before !== null && scoreWarningText(before) === scoreWarningText(after)) {
     return null;
   }
   return `Load score ${scoreWarningText(after)}`;
