@@ -2,10 +2,12 @@
   "points": [
     {
       "i": 0,
-      "point": "The cache quota regression test can time out on Windows while reopening and querying the file-backed cache.",
-      "done": "Raised both parallel search deadlines in test/cache-page-clear-quota.test.mjs from one to ten seconds; the targeted quota test passed on Node 24.24.0."
+      "point": "The current work branch conflicts with main.",
+      "done": "Confirmed by git merge-tree --write-tree main work: report.json is modified on work and deleted on main. RULES.md says to leave main conflicts open and never merge, so resolving it would violate the repair rules."
     }
   ],
-  "tests": "In repo/: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/cache-page-clear-quota.test.mjs passed (1 test); node --experimental-strip-types --test --test-concurrency=1 test/approval-scope-disagreement.test.mjs passed (5 tests). The Windows GitHub runner is not available here.",
-  "left": []
+  "tests": "No source or test files were changed, so no targeted code tests were run. git merge-tree --write-tree main work returned 1 with a report.json modify/delete conflict. ./check is expected to fail its required clean-merge-tree gate for that conflict.",
+  "left": [
+    "The report.json conflict with main remains open. An owner must decide how this PR report should be handled; merging or resolving it here is prohibited by RULES.md."
+  ]
 }
