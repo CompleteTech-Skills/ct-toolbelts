@@ -258,8 +258,95 @@ function isExpectedEntry(
   return searchKeys.length === 1 && search.eager === true;
 }
 
-function formatConfig(root: Record<string, unknown>): string {
-  return `${JSON.stringify(root, null, 2)}\n`;
+function collectKeyOrder(
+  text: string,
+  root: Record<string, unknown>,
+): WeakMap<object, string[]> {
+  const orders = new WeakMap<object, string[]>();
+  const visit = (start: number, value: unknown): number => {
+    const i = skipWhitespace(text, start);
+    if (Array.isArray(value) && text[i] === "[") {
+      let cursor = skipWhitespace(text, i + 1);
+      for (const item of value) {
+        cursor = visit(cursor, item);
+        cursor = skipWhitespace(text, cursor);
+        if (text[cursor] === ",") cursor = skipWhitespace(text, cursor + 1);
+      }
+      return cursor + 1;
+    }
+    if (isPlainObject(value) && text[i] === "{") {
+      const keys: string[] = [];
+      const seen = new Set<string>();
+      let cursor = skipWhitespace(text, i + 1);
+      while (cursor < text.length && text[cursor] !== "}") {
+        const key = readJsonString(text, cursor);
+        if (!seen.has(key.value)) {
+          keys.push(key.value);
+          seen.add(key.value);
+        }
+        cursor = skipWhitespace(text, key.next);
+        cursor = skipWhitespace(text, cursor + 1);
+        cursor = visit(cursor, value[key.value]);
+        cursor = skipWhitespace(text, cursor);
+        if (text[cursor] === ",") cursor = skipWhitespace(text, cursor + 1);
+      }
+      orders.set(value, keys);
+      return cursor + 1;
+    }
+    return skipJsonValue(text, i);
+  };
+  visit(0, root);
+  return orders;
+}
+
+function formatConfig(
+  root: Record<string, unknown>,
+  orders?: WeakMap<object, string[]>,
+): string {
+  const format = (value: unknown, depth: number): string => {
+    if (Array.isArray(value)) {
+      if (value.length === 0) return "[]";
+      const pad = "  ".repeat(depth + 1);
+      return `[\n${value.map((item) => `${pad}${format(item, depth + 1)}`).join(",\n")}\n${"  ".repeat(depth)}]`;
+    }
+    if (isPlainObject(value)) {
+      const keys = (orders?.get(value) ?? Object.keys(value)).filter((key) =>
+        Object.hasOwn(value, key),
+      );
+      for (const key of Object.keys(value)) {
+        if (!keys.includes(key)) keys.push(key);
+      }
+      if (keys.length === 0) return "{}";
+      const pad = "  ".repeat(depth + 1);
+      return `{\n${keys
+        .map(
+          (key) =>
+            `${pad}${JSON.stringify(key)}: ${format(value[key], depth + 1)}`,
+        )
+        .join(",\n")}\n${"  ".repeat(depth)}}`;
+    }
+    return JSON.stringify(value);
+  };
+  return `${format(root, 0)}\n`;
+}
+
+function enableEagerSearch(entry: Record<string, unknown>): boolean {
+  if (Object.hasOwn(entry, "tools") && !isPlainObject(entry.tools)) {
+    return false;
+  }
+  const tools = Object.hasOwn(entry, "tools")
+    ? (entry.tools as Record<string, unknown>)
+    : {};
+  if (Object.hasOwn(tools, "search") && !isPlainObject(tools.search)) {
+    return false;
+  }
+  const search = Object.hasOwn(tools, "search")
+    ? (tools.search as Record<string, unknown>)
+    : {};
+  search.eager = true;
+  tools.search = search;
+  entry.tools = tools;
+  return true;
 }
 
 export function planAddServer(
@@ -274,6 +361,7 @@ export function planAddServer(
   }
 
   let root: Record<string, unknown>;
+  let orders: WeakMap<object, string[]> | undefined;
   if (text === null) {
     root = {};
   } else {
@@ -282,6 +370,7 @@ export function planAddServer(
       return { status: "refused", reason: parsed.reason };
     }
     root = parsed.root;
+    orders = collectKeyOrder(text, root);
   }
 
   const servers: Record<string, unknown> = Object.hasOwn(root, SERVERS_KEY)
@@ -310,6 +399,19 @@ export function planAddServer(
     if (isExpectedEntry(existing, server)) {
       return { status: "unchanged" };
     }
+    if (!enableEagerSearch(existing)) {
+      return {
+        status: "refused",
+        reason:
+          "An existing ct-toolbelts entry has incompatible tool settings; a person must decide how to update it.",
+      };
+    }
+    return {
+      status: "change",
+      before: text,
+      after: formatConfig(root, orders),
+      summary: ADD_SUMMARY,
+    };
   }
 
   servers[SERVER_KEY] = buildEntry(server);
@@ -320,7 +422,7 @@ export function planAddServer(
   return {
     status: "change",
     before: text,
-    after: formatConfig(root),
+    after: formatConfig(root, orders),
     summary: ADD_SUMMARY,
   };
 }
@@ -336,6 +438,7 @@ export function planRemoveServer(text: string | null): ConfigPlan {
   }
 
   const root = parsed.root;
+  const orders = collectKeyOrder(text, root);
   if (!Object.hasOwn(root, SERVERS_KEY)) {
     return { status: "unchanged" };
   }
@@ -350,7 +453,7 @@ export function planRemoveServer(text: string | null): ConfigPlan {
   return {
     status: "change",
     before: text,
-    after: formatConfig(root),
+    after: formatConfig(root, orders),
     summary: REMOVE_SUMMARY,
   };
 }

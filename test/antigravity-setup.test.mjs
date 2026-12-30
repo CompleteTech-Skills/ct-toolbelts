@@ -269,6 +269,45 @@ test("updates existing ct-toolbelts with matching command and args to mark searc
   });
 });
 
+test("keeps extra server and tool settings when enabling eager search", () => {
+  const before = JSON.stringify({
+    mcpServers: {
+      "ct-toolbelts": {
+        command: "node",
+        args: ["server.js", "--stdio"],
+        env: { CT_TOKEN: "kept" },
+        tools: {
+          search: { eager: false, timeout: 12 },
+          other: { on: true },
+        },
+      },
+    },
+  });
+  const plan = planAddServer(before, SERVER);
+  assert.equal(plan.status, "change");
+  assert.deepEqual(JSON.parse(plan.after).mcpServers["ct-toolbelts"], {
+    command: "node",
+    args: ["server.js", "--stdio"],
+    env: { CT_TOKEN: "kept" },
+    tools: {
+      search: { eager: true, timeout: 12 },
+      other: { on: true },
+    },
+  });
+});
+
+test("preserves textual order of integer-like root and server keys", () => {
+  const before =
+    '{"zeta":1,"0":2,"alpha":3,"mcpServers":{"beta":{},"2":{},"1":{}}}';
+  const plan = planAddServer(before, SERVER);
+  assert.equal(plan.status, "change");
+  assert.ok(plan.after.indexOf('"zeta"') < plan.after.indexOf('"0"'));
+  assert.ok(plan.after.indexOf('"0"') < plan.after.indexOf('"alpha"'));
+  assert.ok(plan.after.indexOf('"beta"') < plan.after.indexOf('"2"'));
+  assert.ok(plan.after.indexOf('"2"') < plan.after.indexOf('"1"'));
+  assert.ok(plan.after.indexOf('"1"') < plan.after.indexOf('"ct-toolbelts"'));
+});
+
 test("accepts CRLF input and outputs two-space LF JSON with trailing newline", () => {
   const crlf =
     '{\r\n  "mcpServers": {\r\n    "other": {\r\n      "command": "x",\r\n      "args": []\r\n    }\r\n  }\r\n}\r\n';
