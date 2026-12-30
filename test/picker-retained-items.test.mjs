@@ -29,6 +29,23 @@ test("finds only unloaded items that remain in context", () => {
   );
 });
 
+test("excludes code-mode tools without a definition in context", () => {
+  assert.deepEqual(
+    findRetained([
+      item("missing-definition", 20, {
+        kind: "tool",
+        definitionInContext: false,
+      }),
+      item("shown-definition", 30, {
+        kind: "tool",
+        definitionInContext: true,
+      }),
+      item("skill", 10, { kind: "skill" }),
+    ]).map(({ id }) => id),
+    ["shown-definition", "skill"],
+  );
+});
+
 test("sorts by descending tokens, then code unit name and id without changing input", () => {
   const items = [
     item("z", 10, { name: "same" }),

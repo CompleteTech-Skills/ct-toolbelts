@@ -11,6 +11,7 @@ export type RetainedItem = {
 export type ItemInSession = RetainedItem & {
   loaded: boolean;
   inContext: boolean;
+  definitionInContext?: boolean;
 };
 
 export type NewSessionSupport =
@@ -38,7 +39,12 @@ function sortedChecked<T extends RetainedItem>(items: readonly T[]): T[] {
 export function findRetained(items: readonly ItemInSession[]): RetainedItem[] {
   const checked = sortedChecked(items);
   return checked
-    .filter((item) => !item.loaded && item.inContext)
+    .filter(
+      (item) =>
+        !item.loaded &&
+        item.inContext &&
+        !(item.kind === "tool" && item.definitionInContext === false),
+    )
     .map(({ id, kind, name, tokens }) => ({ id, kind, name, tokens }));
 }
 
