@@ -18,6 +18,13 @@ export type Approve = (
   args: Record<string, unknown>,
 ) => Promise<boolean>;
 
+export class ToolServerRestartedError extends Error {
+  constructor() {
+    super("Tool server restarted; review its tools before calling again.");
+    this.name = "ToolServerRestartedError";
+  }
+}
+
 export function serversFromConfig(
   agent: "claude-code" | "codex" | "antigravity" | "pi",
   parsed: unknown,
@@ -324,7 +331,12 @@ export function createPassThrough(deps: {
           refreshes.has(current.server)
         )
           continue;
-        return connection.callTool(current.tool.name as string, args);
+        try {
+          return await connection.callTool(current.tool.name as string, args);
+        } catch (error) {
+          if (error instanceof ToolServerRestartedError) continue;
+          throw error;
+        }
       }
     },
   };

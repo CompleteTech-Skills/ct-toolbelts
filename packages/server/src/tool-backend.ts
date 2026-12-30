@@ -9,7 +9,7 @@ import {
 } from "../../core/src/tool-fingerprint.ts";
 import { connectMcp, type McpConnection } from "./mcp-client.ts";
 import type { Backend } from "./mcp-server.ts";
-import { createPassThrough } from "./pass-through.ts";
+import { createPassThrough, ToolServerRestartedError } from "./pass-through.ts";
 import {
   plainLine,
   waiting,
@@ -110,7 +110,12 @@ function lastingConnection(
   };
   return {
     listTools: async () => (await live()).listTools(),
-    callTool: async (name, args) => (await live()).callTool(name, args),
+    callTool: async (name, args) => {
+      const restarting = startedBefore && current === undefined;
+      const connection = await live();
+      if (restarting) throw new ToolServerRestartedError();
+      return connection.callTool(name, args);
+    },
     onToolsChanged: (callback) => void listeners.add(callback),
     async close() {
       finished = true;
