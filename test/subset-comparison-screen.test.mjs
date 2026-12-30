@@ -78,6 +78,30 @@ test("full choice preserves original order and suggested choice keeps later item
   });
 });
 
+test("strong scores require confirmation for each load choice", async () => {
+  const { result } = await makeSuggestion({ context: { totalContext: 500 } });
+  assert.equal(result.suggestedScore.level, "strong-warning");
+  assert.equal(result.fullScore.level, "strong-warning");
+
+  const html = renderNodes(subsetComparisonScreen(result).body);
+  assert.equal((html.match(/Load anyway/g) ?? []).length, 2);
+
+  for (const choice of ["suggested", "full"]) {
+    assert.deepEqual(readSuggestionChoice({ choice: [choice] }, result), {
+      status: "needs-choice",
+    });
+    assert.equal(
+      readSuggestionChoice({ choice: [choice], confirmed: ["yes"] }, result)
+        .status,
+      "load",
+    );
+    assert.deepEqual(
+      readSuggestionChoice({ choice: [choice], confirmed: ["no"] }, result),
+      { status: "needs-choice" },
+    );
+  }
+});
+
 test("cancellation is returned and unavailable or malformed choices are refused", async () => {
   const { result } = await makeSuggestion();
   assert.deepEqual(readSuggestionChoice({ choice: ["cancel"] }, result), {

@@ -4,6 +4,7 @@ import {
   type SuggestItem,
 } from "../../core/src/belt-item-suggestion.ts";
 import type { LoadScore } from "../../core/src/load-score.ts";
+import { mayLoad } from "./score-warning.ts";
 import {
   actionForm,
   el,
@@ -24,6 +25,26 @@ function scoreText(label: string, score: LoadScore): ViewNode[] {
   if (warning.note !== null) parts.push(el("p", {}, warning.note));
   if (warning.message !== null) parts.push(el("p", {}, warning.message));
   return parts;
+}
+
+function confirmation(score: LoadScore): ViewNode[] {
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  if (warning.confirm !== "click") return [];
+  return [
+    el(
+      "label",
+      {},
+      el("input", {
+        type: "checkbox",
+        name: "confirmed",
+        value: "yes",
+      }),
+      " Load anyway",
+    ),
+  ];
 }
 
 function itemList(title: string, items: readonly SuggestItem[]): ViewNode {
@@ -62,6 +83,7 @@ export function subsetComparisonScreen(suggestion: ItemSuggestion): PickerView {
       actionForm(
         "choose-suggestion",
         { choice: "suggested" },
+        ...confirmation(suggestion.suggestedScore),
         el("button", { type: "submit" }, "Load suggested items"),
       ),
     );
@@ -70,6 +92,7 @@ export function subsetComparisonScreen(suggestion: ItemSuggestion): PickerView {
     actionForm(
       "choose-suggestion",
       { choice: "full" },
+      ...confirmation(suggestion.fullScore),
       el("button", { type: "submit" }, "Load full belt"),
     ),
     actionForm(
@@ -98,5 +121,22 @@ export function readSuggestionChoice(
   ) {
     return { status: "needs-choice" };
   }
-  return chooseSuggestion(suggestion, choices[0]);
+  const result = chooseSuggestion(suggestion, choices[0]);
+  if (result.status !== "load") return result;
+
+  const confirmedValues = Object.hasOwn(values, "confirmed")
+    ? values.confirmed
+    : undefined;
+  const confirmed =
+    Array.isArray(confirmedValues) &&
+    confirmedValues.length === 1 &&
+    confirmedValues[0] === "yes";
+  const score =
+    choices[0] === "full" ? suggestion.fullScore : suggestion.suggestedScore;
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  if (!mayLoad(warning, confirmed)) return { status: "needs-choice" };
+  return result;
 }
