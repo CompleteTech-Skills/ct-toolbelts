@@ -581,7 +581,13 @@ export async function createServer({
   let queue: Promise<void> = Promise.resolve();
   return {
     handle(message: unknown) {
-      const result = queue.then(() => handleMessage(message));
+      let submitted: unknown;
+      try {
+        submitted = structuredClone(message);
+      } catch {
+        submitted = message;
+      }
+      const result = queue.then(() => handleMessage(submitted));
       queue = result.then(
         () => undefined,
         () => undefined,
