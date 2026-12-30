@@ -72,8 +72,13 @@ test("retained aliases stay deduplicated across result page navigation", () => {
   const unrelatedPage = compose([unrelated]);
   const unrelatedHtml = renderNodes(unrelatedPage.view.body);
   assert.deepEqual(unrelatedPage.matched, []);
-  assert.equal(unrelatedPage.retainedItems.length, 0);
+  assert.equal(unrelatedPage.retainedItems.length, 1);
   assert.match(unrelatedHtml, /listing-unrelated/);
+  assert.doesNotMatch(unrelatedHtml, /result-retained-/);
+  assert.equal(
+    countOccurrences(unrelatedHtml, "about 720 tokens (estimate)"),
+    1,
+  );
   assert.equal(countOccurrences(unrelatedHtml, 'value="new-session"'), 1);
   assert.match(unrelatedHtml, /Still in the conversation/);
 

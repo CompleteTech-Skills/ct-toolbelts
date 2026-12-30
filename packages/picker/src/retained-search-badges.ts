@@ -173,24 +173,15 @@ export function composeRetainedSearchView(
     options.resultToUsageIds,
   );
 
-  if (matched.length === 0) {
-    return {
-      view: baseView,
-      matched: [],
-      retainedItems: [],
-    };
-  }
-
   const badgesByIndex = new Map<number, RetainedSearchBadge>();
-  const uniqueRetained = new Map<string, RetainedItem>();
   for (const badge of matched) {
     badgesByIndex.set(badge.index, badge);
-    if (!uniqueRetained.has(badge.usageId)) {
-      uniqueRetained.set(badge.usageId, badge.item);
-    }
   }
 
-  const retainedItems = [...uniqueRetained.values()];
+  // The snapshot describes context retained across result-page navigation.
+  // Keep its section and new-session offer visible even when this page has no
+  // listing mapped to a retained item; inline badges still follow page matches.
+  const retainedItems = [...retainedById.values()];
   const body = baseView.body.map((node) =>
     decorateSearchResultsList(node, badgesByIndex),
   );
