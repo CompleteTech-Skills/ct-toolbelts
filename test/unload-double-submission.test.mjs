@@ -1,6 +1,5 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { createUnloadDoubleSubmissionController } from "../packages/picker/src/unload-double-submission.ts";
 import { handleUnload } from "../packages/picker/src/loaded-items.ts";
 
 const warning = (score) => ({
@@ -48,10 +47,8 @@ test("identical overlapping clicks share one request and render the latest snaps
       return removal.promise;
     },
   };
-  const handle = createUnloadDoubleSubmissionController(deps);
-
-  const first = handle(click("selected"));
-  const overlapping = handle(click("selected"));
+  const first = handleUnload(click("selected"), deps);
+  const overlapping = handleUnload(click("selected"), deps);
   assert.strictEqual(overlapping, first);
   await Promise.resolve();
   assert.equal(unloads, 1);
@@ -109,19 +106,17 @@ test("a refusal settles the pending action so the user can retry", async () => {
         : { ok: true };
     },
   };
-  const handle = createUnloadDoubleSubmissionController(deps);
-
-  const refused = await handle(click("retry"));
+  const refused = await handleUnload(click("retry"), deps);
   assert.match(refused.announcement, /Still busy\./);
-  const retried = await handle(click("retry"));
+  const retried = await handleUnload(click("retry"), deps);
   assert.match(retried.announcement, /retry unloaded\./);
-  const loadedAgain = await handle(click("retry"));
+  const loadedAgain = await handleUnload(click("retry"), deps);
   assert.match(loadedAgain.announcement, /retry unloaded\./);
   assert.equal(attempts, 3);
   assert.equal(reads, 6);
 });
 
-test("controllers for independent picker screens do not share pending requests", async () => {
+test("independent dependency instances do not share pending requests", async () => {
   const firstRemoval = deferred();
   const secondRemoval = deferred();
   const calls = [];
@@ -134,15 +129,11 @@ test("controllers for independent picker screens do not share pending requests",
       return removal.promise;
     },
   });
-  const firstScreen = createUnloadDoubleSubmissionController(
-    makeDeps(firstRemoval, "first"),
-  );
-  const secondScreen = createUnloadDoubleSubmissionController(
-    makeDeps(secondRemoval, "second"),
-  );
+  const firstDeps = makeDeps(firstRemoval, "first");
+  const secondDeps = makeDeps(secondRemoval, "second");
 
-  const first = firstScreen(click("same"));
-  const second = secondScreen(click("same"));
+  const first = handleUnload(click("same"), firstDeps);
+  const second = handleUnload(click("same"), secondDeps);
   await Promise.resolve();
   assert.deepEqual(calls, [
     ["first", "same"],
