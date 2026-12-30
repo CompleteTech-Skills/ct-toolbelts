@@ -31,7 +31,10 @@ export function compareCodeMode(o: {
   const normal = calculateLoadScore({ ...o.context, items: o.items });
   const codeItems = o.items.map((item) => ({
     ...item,
-    ...(item.kind === "tool" && !item.resident
+    ...(item.kind === "tool" &&
+    !item.resident &&
+    !item.inContext &&
+    !item.definitionInContext
       ? { definitionInContext: false }
       : {}),
   }));
@@ -43,7 +46,12 @@ export function compareCodeMode(o: {
       (item.loaded || item.resident || item.inContext) &&
       !(item.kind === "tool" && item.definitionInContext === false),
   );
-  if (listingItem) listingItem.tokens += o.listingTokens;
+  if (listingItem) {
+    if (listingItem.resident && listingItem.residentTokens === undefined) {
+      listingItem.residentTokens = listingItem.tokens;
+    }
+    listingItem.tokens += o.listingTokens;
+  }
   const calculated = calculateLoadScore(
     {
       ...o.context,

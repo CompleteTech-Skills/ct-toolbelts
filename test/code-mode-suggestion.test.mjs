@@ -177,3 +177,48 @@ test("ordinary and mixed resident loads count each item's tokens once", () => {
   assert.equal(mixed.normal.tokensUsed, 300);
   assert.equal(mixed.codeMode.tokensUsed, 350);
 });
+
+test("keeps observed unloaded tool definitions in code mode", () => {
+  const result = compareCodeMode({
+    items: [
+      {
+        kind: "tool",
+        tokens: 1000,
+        loaded: false,
+        inContext: true,
+        definitionInContext: true,
+      },
+    ],
+    context: { totalContext: 10_000 },
+    listingTokens: 100,
+  });
+  assert.equal(result.normal.display, "25.5");
+  assert.equal(result.codeMode.display, "28");
+  assert.equal(result.codeMode.level, "warning");
+  assert.equal(result.lowersLevel, false);
+});
+
+test("listing tokens do not increase measured resident capacity", () => {
+  const residentSkill = compareCodeMode({
+    items: [{ kind: "skill", tokens: 1000, loaded: true, resident: true }],
+    context: { freeContext: 9000 },
+    listingTokens: 1000,
+  });
+  assert.equal(residentSkill.codeMode.contextCapacity, 10_000);
+  assert.equal(residentSkill.codeMode.display, "50.5");
+  assert.equal(residentSkill.codeMode.level, "slow-down");
+
+  const mixed = compareCodeMode({
+    items: [
+      { kind: "skill", tokens: 500, loaded: true, resident: true },
+      { kind: "tool", tokens: 250, loaded: true },
+    ],
+    context: { freeContext: 1500 },
+    listingTokens: 100,
+  });
+  assert.equal(mixed.normal.display, "94.8");
+  assert.equal(mixed.codeMode.contextCapacity, 2000);
+  assert.equal(mixed.codeMode.display, "75.5");
+  assert.equal(mixed.codeMode.level, "strong-warning");
+  assert.equal(mixed.lowersLevel, false);
+});
