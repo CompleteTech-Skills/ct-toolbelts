@@ -328,6 +328,36 @@ test("cancellation preserves all pending entries and returns to overview", () =>
   assert.deepEqual(snapshot, original);
 });
 
+test("cancel requires the current revision", () => {
+  let snapshot = mixedPendingSnapshot();
+  const inbox = createSourceReviewInbox({ readSnapshot: () => snapshot });
+  const opened = inbox.open();
+  const reviewing = inbox.submit(
+    formsOf(opened.view).find(
+      (form) => form.fields.action?.[0] === NEXT_SOURCE_REVIEW_ACTION,
+    ).fields,
+  );
+  const cancel = formsOf(reviewing.view).find(
+    (form) => form.fields.action?.[0] === CANCEL_SOURCE_REVIEW_ACTION,
+  );
+  assert.ok(cancel);
+
+  snapshot = {
+    ...snapshot,
+    state: { ...snapshot.state, list: { ...snapshot.state.list, revision: 3 } },
+  };
+  const stale = inbox.submit(cancel.fields);
+  assert.equal(stale.status, "superseded");
+  assert.deepEqual(inbox.intentions(), []);
+
+  const missingRevision = inbox.submit({
+    action: [CANCEL_SOURCE_REVIEW_ACTION],
+  });
+  assert.equal(missingRevision.status, "rejected");
+  assert.equal(missingRevision.reason, "invalid-selection");
+  assert.deepEqual(inbox.intentions(), []);
+});
+
 test("redisplays the current revision when a newer list supersedes the one on screen", async (t) => {
   let current = mixedPendingSnapshot();
   const inbox = createSourceReviewInbox({
@@ -441,6 +471,73 @@ test("same-revision entry replacement or removal is rejected without side effect
   assert.equal(rejectedRemoval.reason, "source-removed");
   assert.equal(rejectedRemoval.intention, null);
   assert.deepEqual(inbox.intentions(), []);
+});
+
+test("same-revision replacement after review is outstanding again", () => {
+  const mixed = mixedPendingSnapshot();
+  let current = {
+    ...mixed,
+    state: {
+      ...mixed.state,
+      waiting: mixed.state.waiting.filter((entry) => entry.id === "catalog"),
+    },
+  };
+  const inbox = createSourceReviewInbox({ readSnapshot: () => current });
+  const opened = inbox.open();
+  const acceptCatalog = formsOf(opened.view).find(
+    (form) =>
+      form.fields.action?.[0] === ACCEPT_SOURCE_ACTION &&
+      form.fields.sourceId?.[0] === "catalog",
+  );
+  assert.ok(acceptCatalog);
+  const accepted = inbox.submit(acceptCatalog.fields);
+  assert.equal(accepted.intention?.kind, "accept-source");
+
+  current = {
+    ...current,
+    state: {
+      ...current.state,
+      waiting: current.state.waiting.map((entry) =>
+        entry.id === "catalog"
+          ? { ...entry, baseUrl: "https://replacement.example" }
+          : entry,
+      ),
+    },
+  };
+  const next = inbox.submit({
+    action: [NEXT_SOURCE_REVIEW_ACTION],
+    revision: ["2"],
+  });
+  assert.equal(next.status, "reviewing");
+  assert.equal(next.focusedSourceId, "catalog");
+  assert.match(renderNodes(next.view.body), /replacement\.example/);
+});
+
+test("mutating a returned acceptance does not change the recorded intention", () => {
+  const snapshot = mixedPendingSnapshot();
+  const inbox = createSourceReviewInbox({ readSnapshot: () => snapshot });
+  const acceptCatalog = formsOf(inbox.open().view).find(
+    (form) =>
+      form.fields.action?.[0] === ACCEPT_SOURCE_ACTION &&
+      form.fields.sourceId?.[0] === "catalog",
+  );
+  assert.ok(acceptCatalog);
+  const result = inbox.submit(acceptCatalog.fields);
+  assert.equal(result.intention?.kind, "accept-source");
+  const recorded = inbox.intentions()[0];
+  assert.equal(recorded.kind, "accept-source");
+  if (result.intention?.kind === "accept-source") {
+    result.intention.proposedState.list.sources[0].baseUrl =
+      "https://caller-mutated.example";
+  }
+  const afterMutation = inbox.intentions()[0];
+  assert.equal(afterMutation.kind, "accept-source");
+  if (afterMutation.kind === "accept-source") {
+    assert.notEqual(
+      afterMutation.proposedState.list.sources[0].baseUrl,
+      "https://caller-mutated.example",
+    );
+  }
 });
 
 test("failed refresh displays update failure while keeping active copy and pending entries separate", () => {

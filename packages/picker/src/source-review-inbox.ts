@@ -333,11 +333,17 @@ function buildFocusedView(
 function copyIntentions(
   items: readonly SourceReviewIntention[],
 ): readonly SourceReviewIntention[] {
-  return items.map((item) =>
-    item.kind === "accept-source"
-      ? { ...item, proposedState: structuredClone(item.proposedState) }
-      : { ...item },
-  );
+  return items.map(copyIntention);
+}
+
+function copyIntention(item: SourceReviewIntention): SourceReviewIntention {
+  return item.kind === "accept-source"
+    ? { ...item, proposedState: structuredClone(item.proposedState) }
+    : { ...item };
+}
+
+function entryContent(entry: SourceEntry): string {
+  return JSON.stringify(entry);
 }
 
 /**
@@ -347,8 +353,8 @@ export function createSourceReviewInbox(
   options: SourceReviewInboxOptions,
 ): SourceReviewInbox {
   let trackedRevision: number | null = null;
-  const recordedAcceptIds = new Set<string>();
-  const deferredIds = new Set<string>();
+  const recordedAcceptIds = new Map<string, string>();
+  const deferredIds = new Map<string, string>();
   const recordedIntentions: SourceReviewIntention[] = [];
 
   function syncRevision(currentRevision: number): void {
@@ -359,11 +365,25 @@ export function createSourceReviewInbox(
     trackedRevision = currentRevision;
   }
 
+  function syncEntries(waiting: readonly SourceEntry[]): void {
+    const currentEntries = new Map(
+      waiting.map((entry) => [entry.id, entryContent(entry)]),
+    );
+    for (const [id, content] of recordedAcceptIds) {
+      if (currentEntries.get(id) !== content) recordedAcceptIds.delete(id);
+    }
+    for (const [id, content] of deferredIds) {
+      if (currentEntries.get(id) !== content) deferredIds.delete(id);
+    }
+  }
+
   function nextOutstandingEntry(
     waiting: readonly SourceEntry[],
   ): SourceEntry | undefined {
     return waiting.find(
-      (entry) => !recordedAcceptIds.has(entry.id) && !deferredIds.has(entry.id),
+      (entry) =>
+        recordedAcceptIds.get(entry.id) !== entryContent(entry) &&
+        deferredIds.get(entry.id) !== entryContent(entry),
     );
   }
 
@@ -381,8 +401,8 @@ export function createSourceReviewInbox(
       intentions: copyIntentions(recordedIntentions),
       view: buildOverviewView(
         snapshot,
-        recordedAcceptIds,
-        deferredIds,
+        new Set(recordedAcceptIds.keys()),
+        new Set(deferredIds.keys()),
         noticeMessage,
       ),
     };
@@ -427,8 +447,8 @@ export function createSourceReviewInbox(
       message,
       view: buildOverviewView(
         snapshot,
-        recordedAcceptIds,
-        deferredIds,
+        new Set(recordedAcceptIds.keys()),
+        new Set(deferredIds.keys()),
         message,
       ),
     };
@@ -450,8 +470,8 @@ export function createSourceReviewInbox(
       message,
       view: buildOverviewView(
         snapshot,
-        recordedAcceptIds,
-        deferredIds,
+        new Set(recordedAcceptIds.keys()),
+        new Set(deferredIds.keys()),
         message,
       ),
     };
@@ -460,12 +480,15 @@ export function createSourceReviewInbox(
   function open(): SourceReviewInboxStepResult {
     const snapshot = cloneSnapshot(options.readSnapshot());
     syncRevision(snapshot.state.list.revision);
+    syncEntries(snapshot.state.waiting);
     return overviewResult(snapshot, null, null);
   }
 
   function submit(values: ActionValues): SourceReviewInboxStepResult {
     const snapshot = cloneSnapshot(options.readSnapshot());
     const currentRevision = snapshot.state.list.revision;
+    syncRevision(currentRevision);
+    syncEntries(snapshot.state.waiting);
     const action = singleValue(values, "action");
 
     if (
@@ -519,6 +542,23 @@ export function createSourceReviewInbox(
       );
     }
 
+    const submittedRevision = parseRevision(
+      singleValue(values, "revision") ?? "",
+    );
+    if (submittedRevision === undefined) {
+      return rejectedResult(
+        snapshot,
+        "invalid-selection",
+        "The submitted review request is missing a valid revision.",
+      );
+    }
+    if (submittedRevision !== currentRevision) {
+      return supersededResult(
+        snapshot,
+        `A newer source list (revision ${currentRevision}) superseded revision ${submittedRevision}. Review the updated list below.`,
+      );
+    }
+
     const result = resolveSourceReviewAction(
       values,
       snapshot.state,
@@ -551,19 +591,23 @@ export function createSourceReviewInbox(
         revision: currentRevision,
         outstandingCount: snapshot.state.waiting.length,
         focusedSourceId: null,
-        intention,
+        intention: copyIntention(intention),
         intentions: copyIntentions(recordedIntentions),
         view: buildOverviewView(
           snapshot,
-          recordedAcceptIds,
-          deferredIds,
+          new Set(recordedAcceptIds.keys()),
+          new Set(deferredIds.keys()),
           result.message,
         ),
       };
     }
 
     if (result.status === "left-pending") {
-      deferredIds.add(result.sourceId);
+      const entry = snapshot.state.waiting.find(
+        (item) => item.id === result.sourceId,
+      );
+      if (entry !== undefined)
+        deferredIds.set(result.sourceId, entryContent(entry));
       const intention: SourceReviewIntention = {
         kind: "leave-pending",
         sourceId: result.sourceId,
@@ -572,10 +616,15 @@ export function createSourceReviewInbox(
         message: result.message,
       };
       recordedIntentions.push(intention);
-      return overviewResult(snapshot, intention, result.message);
+      return overviewResult(snapshot, copyIntention(intention), result.message);
     }
 
-    recordedAcceptIds.add(result.sourceId);
+    const acceptedEntry = snapshot.state.waiting.find(
+      (item) => item.id === result.sourceId,
+    );
+    if (acceptedEntry !== undefined) {
+      recordedAcceptIds.set(result.sourceId, entryContent(acceptedEntry));
+    }
     deferredIds.delete(result.sourceId);
     const intention: SourceReviewIntention = {
       kind: "accept-source",
@@ -589,9 +638,14 @@ export function createSourceReviewInbox(
 
     const next = nextOutstandingEntry(snapshot.state.waiting);
     if (next !== undefined) {
-      return focusedResult(snapshot, next, intention, result.message);
+      return focusedResult(
+        snapshot,
+        next,
+        copyIntention(intention),
+        result.message,
+      );
     }
-    return overviewResult(snapshot, intention, result.message);
+    return overviewResult(snapshot, copyIntention(intention), result.message);
   }
 
   return {
