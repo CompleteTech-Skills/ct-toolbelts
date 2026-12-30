@@ -161,6 +161,16 @@ test("allows unknown context to go ahead, but waits when contextCapacity is 0", 
   assert.equal(zeroPlan.limit, 75);
   assert.equal(zeroPlan.score.level, null);
   assert.equal(zeroPlan.score.contextCapacity, 0);
+  assert.equal(
+    zeroPlan.agentMessage,
+    [
+      "Load score is unknown (limit 75).",
+      "The full load still waits for the user. Do not confirm it for the user.",
+      "The context size is unknown, so no smaller choice goes ahead.",
+      "Items by size:",
+      "- Tool A (50000 tokens)",
+    ].join("\n"),
+  );
 });
 
 test("formats whatWasLeftOut text for returning user and returns empty string when empty", () => {

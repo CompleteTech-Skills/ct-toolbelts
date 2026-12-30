@@ -83,10 +83,14 @@ function buildAgentMessage(
   score: LoadScore,
   bySize: readonly RequestedItem[],
 ): string {
+  const smallerChoiceMessage =
+    score.contextCapacity === 0
+      ? "The context size is unknown, so no smaller choice goes ahead."
+      : `A smaller choice under ${UNATTENDED_LOAD_LIMIT} goes ahead.`;
   const lines = [
     `Load score is ${score.display} (limit ${UNATTENDED_LOAD_LIMIT}).`,
     "The full load still waits for the user. Do not confirm it for the user.",
-    `A smaller choice under ${UNATTENDED_LOAD_LIMIT} goes ahead.`,
+    smallerChoiceMessage,
     "Items by size:",
     ...bySize.map(
       (item) => `- ${stripUnsafe(item.name)} (${item.tokens} tokens)`,
