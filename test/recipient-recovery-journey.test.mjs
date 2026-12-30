@@ -210,7 +210,7 @@ test("recovered skill and local server refresh the choice screen and require an 
   assert.ok(refreshedHtml.includes("write_local"));
   assert.match(
     refreshedUpdate.announcement ?? "",
-    /All 4 items are available for recovery-belt\./,
+    /Item availability changed.*review.*choose again/i,
   );
 
   // 4. Old partial choice is refused against the refreshed review by both
