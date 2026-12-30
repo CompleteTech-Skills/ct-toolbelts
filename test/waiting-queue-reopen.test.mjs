@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { resolve } from "node:path";
 import { createWaitingQueueReopen } from "../packages/core/src/waiting-queue-reopen.ts";
 
 function memoryFiles(initial = new Map()) {
@@ -44,7 +45,7 @@ function makeQueue(files, options = {}) {
   const handle = ++handleNumber;
   let nextId = 0;
   return createWaitingQueueReopen({
-    path: "/settings/waiting.json",
+    path: resolve("settings", "waiting.json"),
     files,
     now: options.now ?? (() => new Date("2026-12-30T10:00:00.000Z")),
     newId: options.newId ?? (() => `handle-${handle}-request-${++nextId}`),
@@ -110,12 +111,13 @@ test("reopening after a long delay keeps requests waiting and returns the latest
 
 test("damaged snapshots reject reads and additions without replacing the file", async () => {
   const raw = '{"format":1,"value":{"format":1,"requests":[{"bad":true}]}}\n';
-  const storage = memoryFiles(new Map([["/settings/waiting.json", raw]]));
+  const path = resolve("settings", "waiting.json");
+  const storage = memoryFiles(new Map([[path, raw]]));
   const queue = makeQueue(storage.api);
 
   await assert.rejects(queue.list(), /Invalid settings file/);
   await assert.rejects(queue.add(request), /Invalid settings file/);
-  assert.equal(storage.values.get("/settings/waiting.json"), raw);
+  assert.equal(storage.values.get(path), raw);
 });
 
 test("failed writes reject and do not report a request as recorded", async () => {
