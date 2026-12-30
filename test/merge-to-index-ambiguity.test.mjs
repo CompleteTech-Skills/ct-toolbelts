@@ -456,7 +456,11 @@ test("re-evaluates tag-limit rejection as ambiguity splits and re-merges listing
   assert.deepEqual(
     stage2.entries.find((e) => e.id === urlId("https://alpha.example/tagged"))
       ?.sourceTags,
-    alphaTags.sort(),
+    [...alphaTags].sort(),
+  );
+  assert.deepEqual(
+    alphaPage.results[0].tags,
+    Array.from({ length: 12 }, (_, i) => `alpha-tag-${i}`),
   );
 
   // Stage 3: gamma replaces its page -> alpha and beta re-merge -> rejected again.
