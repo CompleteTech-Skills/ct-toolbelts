@@ -193,7 +193,7 @@ const labelledExamples = samples.map(({ entry, expected }) => ({
 test("synthetic hand-labelled evaluation reproduces the research note counts", () => {
   assert.deepEqual(measureInference(labelledExamples), {
     category: { correct: 12, wrong: 5, leftEmpty: 0, unlabelled: 1 },
-    tasks: { correct: 7, wrong: 1, leftEmpty: 3, unlabelled: 7 },
+    tasks: { correct: 8, wrong: 0, leftEmpty: 3, unlabelled: 7 },
     useCases: { correct: 8, wrong: 0, leftEmpty: 2, unlabelled: 8 },
   });
 });

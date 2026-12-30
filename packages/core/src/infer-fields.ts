@@ -313,28 +313,60 @@ function inferCategory(entry: IndexEntry): Category | undefined {
   return winner.category;
 }
 
+const clauseBoundaryVerbs: ReadonlySet<string> = new Set([
+  "flag",
+  "flags",
+  "flagged",
+  "flagging",
+]);
+
+function splitCoordinatedClauses(text: string): string[] {
+  const clauses: string[] = [];
+  let start = 0;
+  for (const match of text.matchAll(/\s+and\s+([\p{L}]+)\b/giu)) {
+    const nextWord = (match[1] ?? "").toLowerCase();
+    if (
+      !Object.hasOwn(verbForms, nextWord) &&
+      !clauseBoundaryVerbs.has(nextWord)
+    )
+      continue;
+    clauses.push(text.slice(start, match.index));
+    start = match.index + match[0].length - (match[1] ?? "").length;
+  }
+  clauses.push(text.slice(start));
+  return clauses;
+}
+
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
   for (const sentence of description.split(/[.!?]+/u)) {
-    const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
-    if (!match) continue;
-    const word = (match[1] ?? "").toLowerCase();
-    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
-    const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
-    if (!verb || !object) continue;
-    const count = words(object).length;
-    if (count < 1 || count > 8 || object.length > 120) continue;
-    const task = { verb, object };
-    if (
-      !tasks.some(
-        (item) =>
-          item.verb === verb &&
-          item.object.toLowerCase() === object.toLowerCase(),
+    const leadingMatch = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
+    if (!leadingMatch) continue;
+    const leadingWord = (leadingMatch[1] ?? "").toLowerCase();
+    if (!Object.hasOwn(verbForms, leadingWord)) continue;
+    const beforeClauseBreak = sentence.split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
+    if (!beforeClauseBreak) continue;
+    for (const clause of splitCoordinatedClauses(beforeClauseBreak)) {
+      const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(clause);
+      if (!match) continue;
+      const word = (match[1] ?? "").toLowerCase();
+      const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+      const object = (match[2] ?? "").trim();
+      if (!verb || !object) continue;
+      const count = words(object).length;
+      if (count < 1 || count > 8 || object.length > 120) continue;
+      const task = { verb, object };
+      if (
+        !tasks.some(
+          (item) =>
+            item.verb === verb &&
+            item.object.toLowerCase() === object.toLowerCase(),
+        )
       )
-    )
-      tasks.push(task);
-    if (tasks.length === 5) break;
+        tasks.push(task);
+      if (tasks.length === 5) return tasks;
+    }
   }
   return tasks.length ? tasks : undefined;
 }
