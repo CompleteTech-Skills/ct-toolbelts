@@ -107,7 +107,10 @@ export function rankBelts(
   belts: readonly BeltCandidate[],
 ): BeltMatch[] {
   const activeNeeds: { raw: string; words: string[] }[] = [];
+  const seenNeeds = new Set<string>();
   for (const need of needs) {
+    if (seenNeeds.has(need)) continue;
+    seenNeeds.add(need);
     const words = normalizeWords(need);
     if (words.length > 0) {
       activeNeeds.push({ raw: need, words });
