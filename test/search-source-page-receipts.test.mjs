@@ -37,6 +37,7 @@ function createManualClock() {
 test("records each newly observed page once and preserves partial results on timeout", async () => {
   const clock = createManualClock();
   const timedPage = deferred();
+  let timedPageStarted = false;
   const sources = [
     {
       source: "deep",
@@ -84,6 +85,7 @@ test("records each newly observed page once and preserves partial results on tim
             more: true,
           });
         }
+        timedPageStarted = true;
         return timedPage.promise;
       },
     },
@@ -99,7 +101,8 @@ test("records each newly observed page once and preserves partial results on tim
   // The second page completes early and remains in the result while page 3 waits.
   snapshots.push(await lifecycle.next());
   const pending = lifecycle.next();
-  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(timedPageStarted, true);
+  await Promise.resolve();
   clock.fireActive();
   snapshots.push(await pending);
   const repeated = buildSearchSourcePageReceipts([
