@@ -166,7 +166,9 @@ export function createMembershipCheck({
       throw new TypeError("Commit must be a full 40 or 64 character SHA");
     const commit = commitInput.toLowerCase();
     let remembered = tips.get(repository);
-    if (!remembered || now() - remembered.savedAt > tipMaxAgeMs) {
+    const age = remembered ? now() - remembered.savedAt : Number.NaN;
+    if (!remembered || !Number.isFinite(age) || age < 0 || age > tipMaxAgeMs) {
+      tips.delete(repository);
       const loaded = await readTip(repository);
       if ("status" in loaded) return loaded;
       remembered = loaded;
