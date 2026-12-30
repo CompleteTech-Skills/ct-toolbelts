@@ -64,9 +64,14 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
     "trojan",
     "Trojans",
     "ransomware",
+    "Ransomwares",
     "spyware",
+    "Spywares",
     "Rootkit",
+    "Rootkits",
     "Keylogger",
+    "Keyloggers",
+    "Malwares",
     "worm",
     "worms",
     "backdoor",
@@ -82,6 +87,9 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
   for (const type of [
     "MalwareDetected",
     "malwareDetected",
+    "MALWAREDetected",
+    "TROJANDownloader",
+    "IOCMalware",
     "Rootkit",
     "Keylogger",
     "Trojans",
@@ -97,6 +105,35 @@ test("isMalwareType detects all malware keywords and treats blank as malware", (
   assert.equal(isMalwareType("prompt_injection"), false);
   assert.equal(isMalwareType("data-exfiltration"), false);
   assert.equal(isMalwareType("wormhole"), false);
+});
+
+test("plural and acronym malware names stay scoped to finding identity", () => {
+  for (const type of [
+    "Rootkits",
+    "Keyloggers",
+    "Spywares",
+    "Ransomwares",
+    "Malwares",
+    "MALWAREDetected",
+    "TROJANDownloader",
+    "IOCMalware",
+  ]) {
+    const finding = { ...malwareFinding, type };
+    const overrides = createOverrides(skill, [finding], {
+      by: "person",
+      now: fixedNow(),
+    });
+    assert.equal(overrides[0].kind, "finding", type);
+    assert.equal(
+      overrideCovers(overrides, skill, {
+        ...finding,
+        file: "src/other.ts",
+        rule: "other-rule",
+      }),
+      false,
+      type,
+    );
+  }
 });
 
 test("createOverrides refuses agent and empty findings without calling now", () => {
