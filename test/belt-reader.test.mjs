@@ -331,3 +331,127 @@ test("reports later multiline flow entries on their original source lines", () =
     JSON.stringify(result),
   );
 });
+
+test("rejects YAML pairs disguised as plain strings and unseparated flow keys", () => {
+  for (const text of [
+    mixed.replace("items:", "tasks: [build: site]\nitems:"),
+    mixed.replace("Build, test and deploy a marketing site", "Plan: launch"),
+    mixed.replace(
+      /items:[\s\S]*/,
+      `items: [{kind:skill, name:x, repo:github.com/o/r, path:., commit:${"a".repeat(40)}}]\n`,
+    ),
+  ])
+    assert.equal(readBelt(text, "local").ok, false);
+  const jsonKeys = mixed.replace(
+    "items:",
+    'tasks: [{"label":"value"}]\nitems:',
+  );
+  assert.ok(
+    readBelt(jsonKeys, "local").problems.some(
+      (p) => p.field === "tasks[0]" && /Expected text/.test(p.message),
+    ),
+  );
+});
+
+test("honors comments in plain scalars and validates single quote closure", () => {
+  const description = "description: Build, test and deploy a marketing site";
+  for (const value of ['Use "draft # internal"', "'It''s ready'"]) {
+    const text = mixed.replace(description, `description: ${value}`);
+    const result = readBelt(text, "portable");
+    assert.equal(result.ok, true, JSON.stringify(result));
+    assert.deepEqual(result.belt, parseYaml(text));
+  }
+  assert.equal(
+    readBelt(mixed.replace(description, "description: 'It's ready'"), "local")
+      .ok,
+    false,
+  );
+});
+
+test("rejects multiline flow scalars instead of changing their values", () => {
+  for (const tasks of ["[a\n\n  b]", "['one\n  two']", '["one\n  two"]']) {
+    const result = readBelt(
+      mixed.replace("items:", `tasks: ${tasks}\nitems:`),
+      "local",
+    );
+    assert.equal(result.ok, false);
+    assert.match(result.problems[0].message, /Multiline scalars/);
+  }
+});
+
+test("accepts same-indent sequences in later item fields and resumes mappings", () => {
+  const text = mixed
+    .replace(
+      "    found_on: [skills.sh, skillsmp]",
+      "    found_on:\n    - skills.sh\n    - skillsmp",
+    )
+    .replaceAll("      - name:", "    - name:")
+    .replaceAll("        fingerprint:", "      fingerprint:");
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, true, JSON.stringify(result));
+  assert.deepEqual(result.belt, parseYaml(text));
+  const reordered = text
+    .replace("    path: skills/example-skill\n", "")
+    .replace(
+      "    - skillsmp\n",
+      "    - skillsmp\n    path: skills/example-skill\n",
+    );
+  const resumed = readBelt(reordered, "portable");
+  assert.equal(resumed.ok, true, JSON.stringify(resumed));
+  assert.deepEqual(resumed.belt, parseYaml(reordered));
+});
+
+test("locates invalid and missing kind discriminators", () => {
+  const text = mixed.replace(
+    "  - kind: skill\n    name: example-skill",
+    "  - name: example-skill\n    kind: other",
+  );
+  const result = readBelt(text, "local");
+  assert.ok(
+    result.problems.some(
+      (p) =>
+        p.field === "items[0].kind" &&
+        p.line ===
+          text.split("\n").findIndex((x) => x.includes("kind: other")) + 1,
+    ),
+  );
+  const absent = text.replace("    kind: other\n", "");
+  assert.ok(
+    readBelt(absent, "local").problems.some(
+      (p) => p.field === "items[0]" && p.message.includes("kind"),
+    ),
+  );
+});
+
+test("locates invalid quoted flow elements", () => {
+  const text = mixed.replace("items:", 'tasks: [a,\n  "bad\\q"]\nitems:');
+  const result = readBelt(text, "local");
+  assert.ok(
+    result.problems.some(
+      (p) =>
+        p.field === "tasks[1]" &&
+        p.line === text.split("\n").findIndex((x) => x.includes('"bad')) + 1,
+    ),
+    JSON.stringify(result),
+  );
+});
+
+test("skips malformed tools while checking later identities", () => {
+  const data = structuredClone(example);
+  const tool = data.items[1].tools[0];
+  data.items[1].tools = [null, tool, { ...tool }];
+  const result = readBelt(JSON.stringify(data), "local");
+  assert.ok(
+    result.problems.some(
+      (p) => p.field === "items[1].tools[0]" && /mapping/.test(p.message),
+    ),
+  );
+  assert.ok(
+    result.problems.some(
+      (p) => p.field === "items[1].tools[2].name" && /repeated/.test(p.message),
+    ),
+  );
+  assert.ok(
+    !result.problems.some((p) => /could not be parsed/.test(p.message)),
+  );
+});

@@ -57,6 +57,7 @@ function fail(
 function stripComment(text: string): string {
   let quote = "";
   let escaped = false;
+  let scalarStarted = false;
   for (let i = 0; i < text.length; i++) {
     const c = text[i]!;
     if (quote === '"') {
@@ -70,13 +71,19 @@ function stripComment(text: string): string {
       else if (c === "'") quote = "";
       continue;
     }
-    if (
-      (c === '"' || c === "'") &&
-      (i === 0 || /[\s\[\]{},:]/.test(text[i - 1]!))
-    )
-      quote = c;
-    else if (c === "#" && (i === 0 || /\s/.test(text[i - 1]!)))
+    if (c === "#" && (i === 0 || /\s/.test(text[i - 1]!)))
       return text.slice(0, i).trimEnd();
+    if (!scalarStarted && (c === '"' || c === "'")) {
+      quote = c;
+      scalarStarted = true;
+    } else if (
+      /[\[\]{},]/.test(c) ||
+      (c === ":" &&
+        (i + 1 === text.length || /[\s\[\]{},]/.test(text[i + 1]!))) ||
+      (c === "-" && !scalarStarted && /\s/.test(text[i + 1] ?? ""))
+    ) {
+      scalarStarted = false;
+    } else if (!/\s/.test(c)) scalarStarted = true;
   }
   return text.trimEnd();
 }
@@ -104,8 +111,16 @@ function scalar(raw: string, line: number, field: string): Located {
   if (s.startsWith("'") || s.startsWith('"')) {
     try {
       if (s[0] === '"') return { value: JSON.parse(s), line };
-      if (!s.endsWith("'")) throw new Error();
-      return { value: s.slice(1, -1).replaceAll("''", "'"), line };
+      for (let i = 1; i < s.length; i++) {
+        if (s[i] !== "'") continue;
+        if (s[i + 1] === "'") {
+          i++;
+          continue;
+        }
+        if (i !== s.length - 1) throw new Error();
+        return { value: s.slice(1, -1).replaceAll("''", "'"), line };
+      }
+      throw new Error();
     } catch {
       fail(
         line,
@@ -122,7 +137,7 @@ function scalar(raw: string, line: number, field: string): Located {
       "Unsupported YAML feature.",
       "Use plain JSON-compatible YAML without anchors, aliases, or tags.",
     );
-  if (/[\[\]{}]/.test(s) || /(^|\s)[?:](?:\s|$)/.test(s))
+  if (/[\[\]{}]/.test(s) || /(?:^|\s)\?(?:\s|$)|:(?:\s|$)/.test(s))
     fail(
       line,
       field,
@@ -165,11 +180,14 @@ function flow(raw: string, line: number, field: string): Located {
         else {
           const start = i;
           let key: unknown;
-          if (raw[i] === '"' || raw[i] === "'") key = quoted();
+          if (raw[i] === '"' || raw[i] === "'") key = quoted(path);
           else {
             while (
               i < raw.length &&
-              raw[i] !== ":" &&
+              !(
+                raw[i] === ":" &&
+                (i + 1 === raw.length || /[\s,\]}]/.test(raw[i + 1]!))
+              ) &&
               !/[,{}\[\]]/.test(raw[i]!)
             )
               i++;
@@ -202,14 +220,22 @@ function flow(raw: string, line: number, field: string): Located {
       i++;
       return array ? list : obj;
     }
-    if (c === '"' || c === "'") return quoted();
+    if (c === '"' || c === "'") return quoted(path);
     const start = i;
     while (i < raw.length && !/[,\]}]/.test(raw[i]!)) i++;
     const plain = raw.slice(start, i).trim();
     if (!plain) throw 0;
-    return scalar(plain.replace(/\s*\n\s*/g, " "), currentLine(), path).value;
+    if (plain.includes("\n"))
+      fail(
+        locations.get(path) ?? line,
+        path,
+        "Multiline scalars are not supported.",
+        "Use a single-line scalar.",
+      );
+    return scalar(plain, locations.get(path) ?? line, path).value;
   };
-  const quoted = (): string => {
+  const quoted = (path: string): string => {
+    const startLine = currentLine();
     const start = i;
     const quote = raw[i++];
     let closed = false;
@@ -228,8 +254,22 @@ function flow(raw: string, line: number, field: string): Located {
         break;
       }
     }
-    if (!closed) throw 0;
-    return scalar(raw.slice(start, i), line, field).value as string;
+    if (!closed)
+      fail(
+        startLine,
+        path,
+        "Malformed quoted scalar.",
+        "Close the quote and use valid YAML or JSON escapes.",
+      );
+    const text = raw.slice(start, i);
+    if (text.includes("\n"))
+      fail(
+        startLine,
+        path,
+        "Multiline scalars are not supported.",
+        "Use a single-line scalar.",
+      );
+    return scalar(text, startLine, path).value as string;
   };
   try {
     const result = value(field);
@@ -239,7 +279,7 @@ function flow(raw: string, line: number, field: string): Located {
   } catch (e) {
     if (typeof e === "object" && e && "line" in e) throw e;
     fail(
-      line,
+      currentLine(),
       field,
       "Malformed flow collection.",
       "Close every collection and separate entries with commas.",
@@ -388,7 +428,11 @@ function parse(text: string): Located {
             cv = gatherFlow(cv, child.n);
             obj[ck] = cv
               ? scalar(cv, child.n, `${field}[${out.length}].${ck}`).value
-              : pos < lines.length && lines[pos]!.indent > childIndent
+              : pos < lines.length &&
+                  (lines[pos]!.indent > childIndent ||
+                    (lines[pos]!.indent === childIndent &&
+                      (lines[pos]!.text === "-" ||
+                        lines[pos]!.text.startsWith("- "))))
                 ? parseBlock(
                     lines[pos]!.indent,
                     `${field}[${out.length}].${ck}`,
@@ -809,8 +853,8 @@ function validate(
     if (branch) validate(value, branch, field, line, mode, problems);
     else
       problems.push({
-        line,
-        field,
+        line: kind !== undefined ? location(`${field}.kind`, line) : line,
+        field: kind !== undefined ? `${field}.kind` : field,
         message: "Item kind is unknown or invalid.",
         fix: "Use a valid skill or tool server item.",
       });
@@ -863,6 +907,13 @@ export function readBelt(
           const names = new Set<string>();
           if (Array.isArray(item.tools))
             item.tools.forEach((tool: any, j: number) => {
+              if (
+                !tool ||
+                typeof tool !== "object" ||
+                Array.isArray(tool) ||
+                typeof tool.name !== "string"
+              )
+                return;
               if (names.has(tool.name))
                 problems.push({
                   line: location(`items[${i}].tools[${j}].name`, result.line),
