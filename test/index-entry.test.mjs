@@ -169,7 +169,7 @@ test("shortens listing text and lists before validation", () => {
   const entry = entryFromListing(
     {
       name: "n".repeat(250),
-      listingUrl: "https://x.test/" + "a".repeat(600),
+      listingUrl: "https://x.test/item",
       description: "d".repeat(2200),
       version: "v".repeat(150),
       provider: "p".repeat(150),
@@ -215,4 +215,65 @@ test("documents every fixed category and its sorting boundary", () => {
   );
   for (const category of CATEGORIES)
     assert.ok(docs.includes(`\`${category}\``), category);
+});
+
+test("rejects listing identities that exceed the ID limit without truncating", () => {
+  const base = {
+    name: "item",
+    listingUrl: "https://example.test/",
+    sources: ["catalog"],
+  };
+  const prefix = "https://example.test/" + "a".repeat(500);
+  for (const suffix of ["x", "y"]) {
+    assert.throws(
+      () =>
+        entryFromListing(
+          { ...base, listingUrl: prefix + suffix },
+          { mayBeSaved: true },
+        ),
+      /id/,
+    );
+    assert.throws(
+      () =>
+        entryFromListing(
+          { ...base, repo: "r".repeat(500), path: suffix },
+          { mayBeSaved: true },
+        ),
+      /id/,
+    );
+  }
+  const exact = "u".repeat(494);
+  assert.equal(
+    entryFromListing({ ...base, listingUrl: exact }, { mayBeSaved: true }).id,
+    `skill:${exact}`,
+  );
+});
+
+test("rejects holes in every list field", () => {
+  const sparse = ["valid", , "valid"];
+  const tasks = [
+    { verb: "read", object: "text" },
+    ,
+    { verb: "write", object: "text" },
+  ];
+  for (const [field, value] of [
+    ["sources", marked(sparse)],
+    ["useCases", marked(sparse)],
+    ["sourceTags", sparse],
+    ["sourceCategories", sparse],
+    ["tasks", marked(tasks)],
+  ]) {
+    assert.throws(
+      () => checkIndexEntry({ ...minimal, [field]: value }),
+      new RegExp(field),
+    );
+  }
+  assert.throws(
+    () => checkIndexEntry({ ...minimal, sources: marked(Array(1)) }),
+    /sources/,
+  );
+  assert.throws(
+    () => checkIndexEntry({ ...minimal, tasks: marked(Array(1)) }),
+    /tasks/,
+  );
 });

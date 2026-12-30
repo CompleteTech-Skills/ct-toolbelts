@@ -105,6 +105,13 @@ function stringValue(value: unknown, field: string, max: number): string {
   return value;
 }
 
+function requireDense(value: unknown[], field: string): void {
+  for (let index = 0; index < value.length; index++) {
+    if (!Object.hasOwn(value, index))
+      throw new TypeError(`${field}[${index}] is missing`);
+  }
+}
+
 function stringList(
   value: unknown,
   field: string,
@@ -120,6 +127,7 @@ function stringList(
       `${field} must be a ${allowEmpty ? "list" : "non-empty list"} of at most ${MAX_LIST} values`,
     );
   }
+  requireDense(value, field);
   return value.map((item, index) =>
     stringValue(item, `${field}[${index}]`, max),
   );
@@ -147,6 +155,7 @@ function parseTasks(value: unknown, field: string): Task[] {
   if (!Array.isArray(value) || value.length === 0 || value.length > MAX_LIST) {
     throw new TypeError(`${field} must contain 1 to ${MAX_LIST} tasks`);
   }
+  requireDense(value, field);
   return value.map((item, index) => {
     const taskField = `${field}[${index}]`;
     const task = object(item, taskField);
@@ -253,12 +262,10 @@ export function entryFromListing(
       ? (listing.categories[0] as Category)
       : undefined;
   const entry: IndexEntry = {
-    id: shorten(
+    id:
       listing.repo && listing.path
         ? `skill:${listing.repo}#${listing.path}`
         : `skill:${listing.listingUrl}`,
-      500,
-    )!,
     name: shorten(listing.name, 200)!,
     kind: { value: "skill", origin: "stated" },
     sources: { value: shortenList(listing.sources) ?? [], origin: "stated" },
