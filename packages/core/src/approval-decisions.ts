@@ -91,6 +91,18 @@ function nonblank(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+function validOperations(
+  value: unknown,
+): value is readonly ApprovalOperation[] {
+  if (!Array.isArray(value)) return false;
+  for (let index = 0; index < value.length; index += 1) {
+    if (!Object.hasOwn(value, index) || !operations.includes(value[index])) {
+      return false;
+    }
+  }
+  return true;
+}
+
 /** Evaluate supplied immutable facts without changing or persisting them. */
 export function decideApproval(facts: ApprovalFacts): ApprovalDecision;
 /** @deprecated The legacy disclosure field is ignored; omit it in new callers. */
@@ -160,8 +172,7 @@ export function decideApproval(facts: ApprovalFacts): ApprovalDecision {
     evidence.scope === facts.scope &&
     evidence.scopeId === facts.scopeId &&
     evidence.setting === facts.setting &&
-    Array.isArray(evidence.operations) &&
-    evidence.operations.every((operation) => operations.includes(operation)) &&
+    validOperations(evidence.operations) &&
     (evidence.operations.includes(facts.operation) ||
       (scopeGrant &&
         facts.operation === "download" &&
