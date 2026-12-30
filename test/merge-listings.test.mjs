@@ -149,3 +149,73 @@ test("shuffled input produces identical output and does not mutate inputs", () =
   assert.deepEqual(forward, reverse);
   assert.deepEqual(input, before);
 });
+
+test("keeps multiple pathless listings separate when their name is ambiguous", () => {
+  const repo = "github.com/a/skills";
+  const input = [
+    listing("first", { repo, path: "one" }),
+    listing("second", { repo, path: "two" }),
+    listing("unknown-a", { repo }),
+    listing("unknown-b", { repo }),
+  ];
+  assert.equal(mergeListings(input).length, 4);
+  assert.deepEqual(mergeListings(input), mergeListings([...input].reverse()));
+  assert.equal(mergeListings(input.slice(2)).length, 1);
+});
+
+test("orders absent and empty optional fields consistently with IDs", () => {
+  for (const field of ["contentHash", "refAndPath"]) {
+    const input = [
+      listing("site", { repo: "github.com/a/skills", path: "folder" }),
+      listing("site", {
+        repo: "github.com/a/skills",
+        path: "folder",
+        [field]: "",
+      }),
+    ];
+    assert.deepEqual(mergeListings(input), mergeListings([...input].reverse()));
+  }
+});
+
+test("orders preserved extra listing data deterministically", () => {
+  const input = [
+    listing("site", {
+      repo: "github.com/a/skills",
+      path: "folder",
+      extra: { z: 1, a: 2 },
+    }),
+    listing("site", {
+      repo: "github.com/a/skills",
+      path: "folder",
+      extra: { a: 3 },
+    }),
+  ];
+  assert.deepEqual(mergeListings(input), mergeListings([...input].reverse()));
+});
+
+test("keeps multiple repo-less listings separate when their hash is ambiguous", () => {
+  const input = [
+    listing("known-a", {
+      repo: "github.com/a/skills",
+      path: "a",
+      contentHash: "same",
+    }),
+    listing("known-b", {
+      repo: "github.com/b/skills",
+      path: "b",
+      contentHash: "same",
+    }),
+    listing("hidden-a", { contentHash: "same" }),
+    listing("hidden-b", { contentHash: "same" }),
+  ];
+  assert.equal(mergeListings(input).length, 4);
+  assert.deepEqual(mergeListings(input), mergeListings([...input].reverse()));
+});
+
+test("assigns duplicate signature IDs consistently with preserved data", () => {
+  const input = [
+    listing("site", { extra: "one" }),
+    listing("site", { extra: "two" }),
+  ];
+  assert.deepEqual(mergeListings(input), mergeListings([...input].reverse()));
+});
