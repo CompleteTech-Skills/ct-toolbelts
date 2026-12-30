@@ -3,6 +3,10 @@ import type { PickerView, ViewNode, ActionValues } from "./picker-view.ts";
 import type { ApprovalDecision } from "../../core/src/approval-decisions.ts";
 import { createUpdateNotice } from "../../core/src/update-notice.ts";
 import type { ChangedItem } from "../../core/src/update-notice.ts";
+import {
+  bindNoticeReviewChanges,
+  type NoticeReviewBinding,
+} from "./notice-review-binding.ts";
 
 export type ApprovalItem = {
   id: string;
@@ -92,8 +96,12 @@ function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
 export function beltApprovalView(
   request: ApprovalRequest,
   choices: readonly ViewNode[],
-  changes: ReadonlyMap<string, ChangedItem> = new Map(),
+  details: ReadonlyMap<string, ChangedItem> | NoticeReviewBinding = new Map(),
 ): PickerView {
+  const changes =
+    details instanceof Map
+      ? details
+      : bindNoticeReviewChanges(request.items, details as NoticeReviewBinding);
   const { ask, covered, blocked } = sortForApproval(request.items);
   const body: ViewNode[] = [
     el("p", {}, `Review new items in ${request.belt}.`),

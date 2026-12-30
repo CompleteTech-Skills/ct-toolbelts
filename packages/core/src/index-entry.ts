@@ -243,12 +243,14 @@ function booleanValue(value: unknown, field: string): boolean {
 
 function shorten(value: string | undefined, max: number): string | undefined {
   if (value === undefined || value.trim().length === 0) return undefined;
-  let result = "";
-  for (const character of value) {
-    if (result.length + character.length > max) break;
-    result += character;
-  }
-  return result;
+  if (value.length <= max) return value;
+  const last = value.charCodeAt(max - 1);
+  const next = value.charCodeAt(max);
+  const end =
+    last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
+      ? max - 1
+      : max;
+  return value.slice(0, end);
 }
 
 export function entryFromListing(
