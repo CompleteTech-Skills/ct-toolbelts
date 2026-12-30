@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Matched pages listed every retained identity, including identities of another kind that were not represented by the matching rows.",
+      "done": "Matched pages now list each matched usage identity once; the new retained-badges-across-result-pages test proves an unmatched retained tool is omitted while an unmatched page still shows the full snapshot."
+    }
+  ],
+  "tests": "In repo/, on Node 24.24.0, node --experimental-strip-types --test --test-concurrency=1 test/retained-badges-across-result-pages.test.mjs passed 2 tests and node --experimental-strip-types --test --test-concurrency=1 test/retained-search-badges.test.mjs passed 7 tests. npm run typecheck passed. Prettier formatted both changed files. ./check is the final gate.",
+  "left": []
+}

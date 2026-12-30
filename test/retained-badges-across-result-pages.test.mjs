@@ -102,3 +102,37 @@ test("retained aliases stay deduplicated across result page navigation", () => {
   assert.equal(countOccurrences(clearedHtml, 'value="new-session"'), 0);
   assert.doesNotMatch(clearedHtml, /Still in the conversation/);
 });
+
+test("matched pages describe only the retained identities that matched", () => {
+  const skill = row("listing-skill", "Shared name");
+  const retainedSkill = {
+    id: '["skill","Shared name"]',
+    kind: "skill",
+    name: "Shared name",
+    tokens: 720,
+  };
+  const retainedTool = {
+    id: '["tool","shared-server","Shared name"]',
+    kind: "tool",
+    name: "Shared name",
+    tokens: 240,
+  };
+  const composed = composeRetainedSearchView({
+    searchState: {
+      state: "results",
+      text: "shared",
+      rows: [skill],
+      skipped: [],
+    },
+    retainedSnapshot: { staying: [retainedSkill, retainedTool] },
+    resultToUsageIds: new Map([[skill.id, retainedSkill.id]]),
+    newSession: { supported: true },
+  });
+
+  assert.deepEqual(composed.retainedItems, [retainedSkill]);
+  assert.match(composed.view.announcement ?? "", /skill Shared name/);
+  assert.doesNotMatch(composed.view.announcement ?? "", /tool Shared name/);
+  const html = renderNodes(composed.view.body);
+  assert.match(html, /about 720 tokens/);
+  assert.doesNotMatch(html, /about 240 tokens/);
+});

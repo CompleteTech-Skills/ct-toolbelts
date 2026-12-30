@@ -178,10 +178,18 @@ export function composeRetainedSearchView(
     badgesByIndex.set(badge.index, badge);
   }
 
-  // The snapshot describes context retained across result-page navigation.
-  // Keep its section and new-session offer visible even when this page has no
-  // listing mapped to a retained item; inline badges still follow page matches.
-  const retainedItems = [...retainedById.values()];
+  // Keep the full retained snapshot visible on pages without a match. When a
+  // page has matches, describe only the identities represented by those rows.
+  const uniqueRetained = new Map<string, RetainedItem>();
+  for (const badge of matched) {
+    if (!uniqueRetained.has(badge.usageId)) {
+      uniqueRetained.set(badge.usageId, badge.item);
+    }
+  }
+  const retainedItems =
+    matched.length === 0
+      ? [...retainedById.values()]
+      : [...uniqueRetained.values()];
   const body = baseView.body.map((node) =>
     decorateSearchResultsList(node, badgesByIndex),
   );
