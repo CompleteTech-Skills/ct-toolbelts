@@ -1,3 +1,4 @@
+import { inflateSync } from "node:zlib";
 import type {
   SkillFolderEntry,
   SkillFolderIdentity,
@@ -20,7 +21,12 @@ export type FetchResponseLike = {
 
 export type FetchLike = (
   input: string,
-  init: { method: "GET"; headers: Record<string, string>; signal: AbortSignal },
+  init: {
+    method: "GET" | "POST";
+    headers: Record<string, string>;
+    signal: AbortSignal;
+    body?: Uint8Array;
+  },
 ) => Promise<FetchResponseLike>;
 
 export type GitHubSnapshotErrorKind =
@@ -100,13 +106,21 @@ export function createGitHubSnapshotReader(options: {
     const request = async (
       url: string,
       accept = "application/vnd.github+json",
+      body?: Uint8Array,
     ) => {
       let response: FetchResponseLike;
       try {
         response = await options.fetch(url, {
-          method: "GET",
-          headers: { accept, "x-github-api-version": "2022-11-28" },
+          method: body ? "POST" : "GET",
+          headers: {
+            accept,
+            "x-github-api-version": "2022-11-28",
+            ...(body
+              ? { "content-type": "application/x-git-upload-pack-request" }
+              : {}),
+          },
           signal: controller.signal,
+          ...(body ? { body } : {}),
         });
       } catch {
         fail(
@@ -174,15 +188,140 @@ export function createGitHubSnapshotReader(options: {
     try {
       const commitResponse = await request(
         `${base}/git/commits/${encodeURIComponent(identity.commit)}`,
-        "application/vnd.github.raw",
       );
-      const commitBytes = new Uint8Array(await commitResponse.arrayBuffer());
+      let commitJson: unknown;
+      try {
+        commitJson = await commitResponse.json();
+      } catch {
+        return fail(
+          controller.signal.aborted ? "offline" : "bad-response",
+          "Invalid GitHub commit response",
+        );
+      }
+      if (
+        !commitJson ||
+        typeof commitJson !== "object" ||
+        !("sha" in commitJson) ||
+        commitJson.sha !== identity.commit.toLowerCase() ||
+        !("tree" in commitJson) ||
+        !commitJson.tree ||
+        typeof commitJson.tree !== "object" ||
+        !("sha" in commitJson.tree) ||
+        typeof commitJson.tree.sha !== "string"
+      )
+        return fail("bad-response", "Invalid GitHub commit response");
+      // Smart HTTP can request only the pinned commit, without its trees or blobs.
+      const gitBase = `https://github.com/${encodeURIComponent(owner!)}/${encodeURIComponent(repository!)}.git`;
+      const boundedBody = async (
+        response: FetchResponseLike,
+        limit: number,
+      ) => {
+        if (!response.body)
+          return fail("bad-response", "Git transport has no body");
+        const reader = response.body.getReader();
+        const chunks: Uint8Array[] = [];
+        let size = 0;
+        try {
+          while (true) {
+            const chunk = await reader.read();
+            if (chunk.done) break;
+            if (!(chunk.value instanceof Uint8Array))
+              return fail("bad-response", "Invalid Git transport body");
+            size += chunk.value.length;
+            if (size > limit)
+              return fail("too-large", "Git commit transport exceeds limit");
+            chunks.push(chunk.value);
+          }
+        } catch (error) {
+          await reader.cancel().catch(() => {});
+          throw error;
+        }
+        return Buffer.concat(chunks, size);
+      };
+      const advertisement = await request(
+        `${gitBase}/info/refs?service=git-upload-pack`,
+        "application/x-git-upload-pack-advertisement",
+      );
+      const advertised = await boundedBody(advertisement, 8 * 1024 * 1024);
+      if (!advertised.includes(Buffer.from("filter")))
+        return fail(
+          "unsupported",
+          "Git server does not support object filtering",
+        );
+      const packet = (line: string) =>
+        Buffer.from(
+          (Buffer.byteLength(line) + 4).toString(16).padStart(4, "0") + line,
+        );
+      const body = Buffer.concat([
+        packet(`want ${identity.commit.toLowerCase()} shallow filter\n`),
+        packet("deepen 1\n"),
+        packet("filter tree:0\n"),
+        Buffer.from("0000"),
+        packet("done\n"),
+      ]);
+      const packResponse = await request(
+        `${gitBase}/git-upload-pack`,
+        "application/x-git-upload-pack-result",
+        body,
+      );
+      const responseBytes = await boundedBody(packResponse, 2 * 1024 * 1024);
+      let offset = 0;
+      while (
+        offset + 4 <= responseBytes.length &&
+        responseBytes.toString("ascii", offset, offset + 4) !== "PACK"
+      ) {
+        const prefix = responseBytes.toString("ascii", offset, offset + 4);
+        if (!/^[0-9a-f]{4}$/i.test(prefix))
+          return fail("bad-response", "Invalid Git transport packet");
+        const length = parseInt(prefix, 16);
+        if (length === 0) {
+          offset += 4;
+          continue;
+        }
+        if (length < 4 || offset + length > responseBytes.length)
+          return fail("bad-response", "Invalid Git transport packet");
+        offset += length;
+      }
+      if (
+        responseBytes.toString("ascii", offset, offset + 4) !== "PACK" ||
+        offset + 13 > responseBytes.length ||
+        ![2, 3].includes(responseBytes.readUInt32BE(offset + 4)) ||
+        responseBytes.readUInt32BE(offset + 8) !== 1
+      )
+        return fail("bad-response", "Invalid Git commit pack");
+      offset += 12;
+      let byte = responseBytes[offset++]!;
+      if (((byte >> 4) & 7) !== 1)
+        return fail("bad-response", "Git pack does not contain a commit");
+      let size = byte & 15;
+      let shift = 4;
+      while (byte & 128) {
+        if (offset >= responseBytes.length || shift > 25)
+          return fail("bad-response", "Invalid Git pack object size");
+        byte = responseBytes[offset++]!;
+        size += (byte & 127) * 2 ** shift;
+        shift += 7;
+      }
+      if (size > 1024 * 1024)
+        return fail("too-large", "Git commit object exceeds limit");
+      let commitBytes: Uint8Array;
+      try {
+        commitBytes = inflateSync(responseBytes.subarray(offset), {
+          maxOutputLength: 1024 * 1024,
+        });
+      } catch {
+        return fail("bad-response", "Invalid compressed Git commit");
+      }
+      if (commitBytes.length !== size)
+        return fail("bad-response", "Git commit size does not match pack");
       const commitHeader = new TextDecoder()
         .decode(commitBytes.subarray(0, 80))
         .match(/^tree ([a-f\d]+)\n/i);
       if (!commitHeader || commitHeader[1]!.length !== identity.commit.length)
         return fail("bad-response", "Invalid GitHub commit object");
       const rootId = commitHeader[1]!.toLowerCase();
+      if (commitJson.tree.sha !== rootId)
+        fail("bad-response", "GitHub commit tree does not match commit object");
       const hash = await import("node:crypto");
       const algorithm = identity.commit.length === 40 ? "sha1" : "sha256";
       const objectId = (type: string, bytes: Uint8Array) =>
