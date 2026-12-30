@@ -229,6 +229,32 @@ test("focus follows the row id", () => {
   assert.deepEqual(events.at(-1), { type: "toggle", rowId: "r3" });
 });
 
+test("an update preserves typed query text until the host query changes", () => {
+  const events = [];
+  const screen = createScreen(makeView(), (event) => events.push(event));
+
+  screen.handleInput("a");
+  screen.handleInput("l");
+  screen.handleInput("p");
+  screen.handleInput("\t");
+  screen.handleInput(" ");
+  screen.update(
+    makeView({ rows: [{ id: "r1", text: "Alpha", selected: true }] }),
+  );
+
+  screen.handleInput("\t");
+  screen.handleInput("\t");
+  screen.handleInput("\r");
+  assert.deepEqual(events, [
+    { type: "toggle", rowId: "r1" },
+    { type: "query", text: "alp" },
+  ]);
+
+  screen.update(makeView({ query: "host query" }));
+  screen.handleInput("\r");
+  assert.deepEqual(events.at(-1), { type: "query", text: "host query" });
+});
+
 test("hostile names cannot draw on the terminal", () => {
   const hostile = "evil\x1b[2J\x1b]0;title\x07\x07\r\n\u202e\u2066name";
   const screen = createScreen(

@@ -480,8 +480,11 @@ export function createScreen(
   }
 
   function update(nextView: ScreenView): void {
+    const previousHostQuery = currentView.query;
     currentView = copyView(nextView);
-    queryText = currentView.query;
+    if (currentView.query !== previousHostQuery) {
+      queryText = currentView.query;
+    }
     pendingConfirmActionId = null;
 
     if (focusedRowId !== null && findRowIndex(focusedRowId) === -1) {
