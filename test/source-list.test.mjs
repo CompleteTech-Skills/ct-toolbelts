@@ -307,3 +307,50 @@ test("merged saved state larger than the remote limit reloads offline", async ()
   });
   assert.deepEqual(restored.state, first.state);
 });
+
+test("fresh offline LobeHub consent works until a remote disable", async () => {
+  const optIns = new Set(["lobehub"]);
+  let saved;
+  const options = {
+    readSaved: async () => saved,
+    save: async (text) => {
+      saved = text;
+    },
+  };
+  const withoutConsent = await loadSources(options);
+  assert.equal(
+    withoutConsent.state.list.sources.find((s) => s.id === "lobehub").enabled,
+    false,
+  );
+  const offline = await loadSources({ ...options, lobehubOptIns: optIns });
+  assert.equal(
+    offline.state.list.sources.find((s) => s.id === "lobehub").enabled,
+    true,
+  );
+  const older = await loadSources({
+    readSaved: async () => JSON.stringify(state([], 0)),
+    save: async () => {},
+    lobehubOptIns: optIns,
+  });
+  assert.equal(
+    acceptSource(older.state, "lobehub", optIns).list.sources.find(
+      (s) => s.id === "lobehub",
+    ).enabled,
+    true,
+  );
+  const remote = list(BUILT_IN_SOURCES.sources, 2);
+  const disabled = await loadSources({
+    ...options,
+    lobehubOptIns: optIns,
+    fetchText: async () => JSON.stringify(remote),
+  });
+  assert.equal(
+    disabled.state.list.sources.find((s) => s.id === "lobehub").enabled,
+    false,
+  );
+  const restored = await loadSources({ ...options, lobehubOptIns: optIns });
+  assert.equal(
+    restored.state.list.sources.find((s) => s.id === "lobehub").enabled,
+    false,
+  );
+});

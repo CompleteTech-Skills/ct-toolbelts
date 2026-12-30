@@ -377,6 +377,22 @@ export async function loadSources(options: {
   lobehubOptIns?: ReadonlySet<string>;
 }): Promise<{ state: SourceState; notices: SourceNotice[] }> {
   const builtIn = parseSourceList(JSON.stringify(BUILT_IN_SOURCES));
+  // The built-in disabled flag is a local default, not a remote disable.
+  const builtInUpdate: SourceList = {
+    ...builtIn,
+    sources: builtIn.sources.map((source) =>
+      source.connector === "lobehub" ? { ...source, enabled: true } : source,
+    ),
+  };
+  const freshState = (): SourceState => ({
+    list: structuredClone(builtIn),
+    waiting: [],
+    lobehubAvailability: Object.fromEntries(
+      builtIn.sources
+        .filter((source) => source.connector === "lobehub")
+        .map((source) => [source.id, true]),
+    ),
+  });
   let state: SourceState;
   let damagedSavedState = false;
   let readFailed = false;
@@ -393,18 +409,15 @@ export async function loadSources(options: {
     });
   }
   try {
-    state =
-      saved === undefined
-        ? { list: structuredClone(builtIn), waiting: [] }
-        : parseSavedState(saved);
+    state = saved === undefined ? freshState() : parseSavedState(saved);
   } catch {
     damagedSavedState = true;
-    state = { list: structuredClone(builtIn), waiting: [] };
+    state = freshState();
   }
   const optIns = options.lobehubOptIns ?? new Set<string>();
   state = withOptIns(state, optIns);
   const beforeUpdates = structuredClone(state);
-  const builtInResult = applySourceUpdate(state, builtIn, optIns);
+  const builtInResult = applySourceUpdate(state, builtInUpdate, optIns);
   state = builtInResult.state;
   notices.push(...builtInResult.notices);
   if (options.fetchText) {
