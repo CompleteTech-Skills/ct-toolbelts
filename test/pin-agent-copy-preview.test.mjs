@@ -153,3 +153,47 @@ test("repeated targets remain exact and a later store refresh reflects another c
     [{ belt: "starter", agent: "codex", project }],
   );
 });
+
+test("normalizes absolute target projects before project and every-session comparisons", async () => {
+  const memory = memoryStore([
+    { belt: "starter", agent: "codex", project },
+    { belt: "starter", agent: "codex", project: otherProject },
+  ]);
+  const targetProjects = [`${project}/`, `${project}/child/..`];
+
+  for (const targetProject of targetProjects) {
+    const projectView = await pinAgentCopyPreview(memory.store, {
+      belt: "starter",
+      madeIn: "claude-code",
+      project: targetProject,
+      scope: "project",
+    });
+    assert.equal(projectView.agents.codex.exactPinSaved, true);
+    assert.equal(projectView.agents.codex.effectivelyAvailable, true);
+    assert.equal(projectView.agents.codex.via, "project");
+    assert.match(renderNodes(projectView.body), new RegExp(project));
+
+    const everySessionView = await pinAgentCopyPreview(memory.store, {
+      belt: "starter",
+      madeIn: "claude-code",
+      project: targetProject,
+      scope: "every-session",
+    });
+    assert.deepEqual(everySessionView.agents.codex.affectedProjects, [
+      otherProject,
+    ]);
+  }
+});
+
+test("rejects non-absolute target project paths", async () => {
+  const memory = memoryStore();
+  await assert.rejects(
+    pinAgentCopyPreview(memory.store, {
+      belt: "starter",
+      madeIn: "codex",
+      project: "workspace/current",
+      scope: "project",
+    }),
+    { name: "TypeError", message: "Pin agent copy preview target is invalid" },
+  );
+});

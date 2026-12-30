@@ -1,3 +1,4 @@
+import { isAbsolute, resolve } from "node:path";
 import {
   openPinStore,
   type PinAgent,
@@ -78,14 +79,20 @@ export async function pinAgentCopyPreview(
     typeof target !== "object" ||
     typeof target.belt !== "string" ||
     !agents.includes(target.madeIn) ||
-    (target.project !== null && typeof target.project !== "string") ||
+    (target.project !== null &&
+      (typeof target.project !== "string" ||
+        target.project.includes("\0") ||
+        !isAbsolute(target.project))) ||
     (target.scope !== "project" && target.scope !== "every-session")
   ) {
     throw new TypeError("Pin agent copy preview target is invalid");
   }
+  const targetProject =
+    target.project === null ? null : resolve(target.project);
+  const normalizedTarget = { ...target, project: targetProject };
   const pins = await store.list();
   const snapshot = memoryStore(pins);
-  const selectedProject = target.scope === "project" ? target.project : null;
+  const selectedProject = target.scope === "project" ? targetProject : null;
   const reviews = {} as Record<PinAgent, PinAgentCopyAgentReview>;
 
   for (const agent of agents) {
@@ -97,10 +104,7 @@ export async function pinAgentCopyPreview(
           pin.agent === agent &&
           sameProject(pin.project, selectedProject),
       );
-    const available = await snapshot.forSession(
-      agent,
-      target.scope === "project" ? target.project : null,
-    );
+    const available = await snapshot.forSession(agent, selectedProject);
     const effectivelyAvailable = available.includes(target.belt);
     const via: PinAgentCopyAgentReview["via"] = !effectivelyAvailable
       ? null
@@ -115,7 +119,7 @@ export async function pinAgentCopyPreview(
                 .filter((pin) => pin.agent === agent && pin.project !== null)
                 .map((pin) => pin.project!),
             ),
-          ].filter((project) => !sameProject(project, target.project))
+          ].filter((project) => !sameProject(project, targetProject))
         : [];
     reviews[agent] = {
       agent,
@@ -130,7 +134,7 @@ export async function pinAgentCopyPreview(
     el(
       "p",
       {},
-      `Review pin for ${target.belt} — ${scopeDescription(target)}. No pin has been saved.`,
+      `Review pin for ${target.belt} — ${scopeDescription(normalizedTarget)}. No pin has been saved.`,
     ),
     el("h2", {}, "Current availability by agent"),
   ];
