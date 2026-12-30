@@ -65,6 +65,51 @@ test("keeps the selected text on resize and bounds line and page movement", () =
   assert.match(inspection.render(50).join("\n"), /Page \d+\/\d+/);
 });
 
+test("moves by lines and by the rendered page size at narrow and wide widths", () => {
+  for (const [width, pageSize] of [
+    [30, 5],
+    [60, 8],
+  ]) {
+    const lineCount = pageSize * 6;
+    const contentLength = (lineCount - 1) * (width - 2) + 1;
+    const inspection = createLongRowInspection(
+      view([row("r", "x".repeat(contentLength))]),
+      "r",
+    );
+    const status = () => inspection.render(width).join(" ");
+
+    assert.match(status(), new RegExp(`lines 1-${pageSize} of ${lineCount}`));
+    inspection.handleInput("\x1b[B");
+    assert.match(
+      status(),
+      new RegExp(`lines 2-${pageSize + 1} of ${lineCount}`),
+    );
+    inspection.handleInput("\x1b[6~");
+    assert.match(
+      status(),
+      new RegExp(`lines ${pageSize + 2}-${pageSize * 2 + 1} of ${lineCount}`),
+    );
+  }
+});
+
+test("wraps emoji-presentation symbols within their actual terminal width", () => {
+  const inspection = createLongRowInspection(
+    view([row("r", "⌚".repeat(8))]),
+    "r",
+  );
+  const rendered = inspection.render(10);
+  const detailLines = rendered.filter((line) => line.includes("⌚"));
+
+  assert.deepEqual(detailLines, ["  ⌚⌚⌚⌚", "  ⌚⌚⌚⌚"]);
+  for (const line of rendered) {
+    const columns = [...line].reduce(
+      (total, character) => total + (character === "⌚" ? 2 : 1),
+      0,
+    );
+    assert.ok(columns <= 10, `${line} occupies ${columns} columns`);
+  }
+});
+
 test("explains removal on refresh and never dispatches selection or parent actions", () => {
   const events = [];
   const inspection = createLongRowInspection(
