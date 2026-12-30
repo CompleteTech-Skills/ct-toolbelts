@@ -193,11 +193,14 @@ export function pinnedInstructions(
   let tools: string[] = [];
   let skipped: string[] = [];
   const fit = (notice: string) => {
-    if (notice.length > limit) return undefined;
-    return `${base.slice(0, limit - notice.length)}${notice}`;
+    if (base.length + notice.length > limit) return undefined;
+    return `${base}${notice}`;
   };
-  // Keep a short fallback notice even when the base leaves no room for names.
-  let text = fit(result.notLoaded.length ? " Not loaded." : "") ?? "";
+  const fallback = result.notLoaded.length
+    ? " Skipped."
+    : " Pinned items loaded.";
+  // Preserve the full base even when no pin notice fits within the limit.
+  let text = fit(fallback) ?? base;
 
   const candidates = [
     ...skippedNames.map((name) => ({ group: "skipped" as const, name })),

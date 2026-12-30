@@ -251,6 +251,32 @@ test("pinned belt is ready before the first request and uses automatic cause", a
   assert.ok(state.inContext["skill:plain-style"]);
 });
 
+test("pinned tool names never cut the server guidance", async (t) => {
+  const longTools = Array.from({ length: 3 }, (_, index) => ({
+    kind: "tool",
+    server: "docs-kit",
+    name: `export_section_${index}_as_markdown`,
+    shown: `tool export_section_${index}_as_markdown: exports a section`,
+  }));
+  const { handle } = await setup(t, "pinned-long-tools", {
+    pinned: { belts: ["docs-kit"] },
+    backend: {
+      async load() {
+        return { status: "loaded", items: longTools };
+      },
+    },
+  });
+
+  const init = await handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "initialize",
+    params: {},
+  });
+  assert.ok(init.result.instructions.startsWith(serverInstructions));
+  assert.ok(init.result.instructions.length <= 250);
+});
+
 test("normal mode keeps six tools and tells clients to load pinned tools for definitions", async (t) => {
   const definition = {
     name: "format_doc",
