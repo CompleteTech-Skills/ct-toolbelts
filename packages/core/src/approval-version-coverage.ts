@@ -33,7 +33,8 @@ export function explainApprovalVersionCoverage(
   const operationCovered =
     Array.isArray(evidence?.operations) &&
     (evidence.operations.includes(facts.operation) ||
-      (facts.setting === "never-ask" &&
+      (facts.scan !== "disabled" &&
+        facts.setting === "never-ask" &&
         facts.operation === "download" &&
         evidence.operations.includes("load")));
   const explicitApprovalVersion =

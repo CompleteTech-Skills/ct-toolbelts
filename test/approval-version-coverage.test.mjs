@@ -135,3 +135,23 @@ test("marks download as indirectly covered when only load is listed", () => {
   assert.equal(result.explicitApprovalVersion, HISTORY);
   assert.deepEqual(result.matchingHistoryVersions, [HISTORY]);
 });
+
+test("requires download to be listed when its scanner is disabled", () => {
+  const input = facts({
+    operation: "download",
+    scan: "disabled",
+    evidence: {
+      valid: true,
+      scope: "belt",
+      scopeId: "belt:example",
+      setting: "never-ask",
+      operations: ["load"],
+      itemId: ITEM,
+      approvedVersion: CURRENT,
+    },
+  });
+  const result = explainApprovalVersionCoverage(input);
+  assert.equal(result.decision.outcome, "approval-required");
+  assert.equal(result.operationExplicitlyListed, false);
+  assert.equal(result.explicitApprovalVersion, null);
+});
