@@ -367,6 +367,153 @@ test("keeps prior value when storage replace fails", async () => {
   assert.equal(file.content, contentBefore);
 });
 
+test("recovers from failed first answers and edits across reopen", async () => {
+  const file = memoryFile(undefined);
+  const key = { agent: "codex", model: "shared-model" };
+  const otherAgentKey = { agent: "claude", model: "shared-model" };
+  const report = { totalWindow: null, freeSpace: null };
+  const flow = createContextPromptFlow(openContextSizes(file));
+
+  const firstPrompt = await flow.open({
+    key,
+    report,
+    personPresent: true,
+  });
+  assert.equal(firstPrompt.shouldPrompt, true);
+  file.failReplace = true;
+  const failedFirstAnswer = await flow.handle({
+    action: ["save-context-size"],
+    agent: ["codex"],
+    model: ["shared-model"],
+    tokens: ["32000"],
+  });
+  assert.match(failedFirstAnswer.problem ?? "", /could not save/i);
+  assert.deepEqual(failedFirstAnswer.saved, { state: "unasked" });
+  assert.equal(failedFirstAnswer.userSetting, null);
+  assert.equal(failedFirstAnswer.chosen, null);
+  assert.equal(failedFirstAnswer.estimate, true);
+  assert.equal(failedFirstAnswer.freeSpaceLabel, "Free space not known");
+  assert.equal(file.content, undefined);
+
+  file.failReplace = false;
+  const reopenedAfterFirstFailure = await createContextPromptFlow(
+    openContextSizes(file),
+  ).open({ key, report, personPresent: true });
+  assert.equal(reopenedAfterFirstFailure.shouldPrompt, true);
+  assert.deepEqual(reopenedAfterFirstFailure.saved, { state: "unasked" });
+  assert.equal(reopenedAfterFirstFailure.userSetting, null);
+  assert.equal(
+    reopenedAfterFirstFailure.freeSpaceLabel,
+    "Free space not known",
+  );
+
+  const retry = await createContextPromptFlow(openContextSizes(file));
+  await retry.open({ key, report, personPresent: true });
+  const savedFirstAnswer = await retry.handle({
+    action: ["save-context-size"],
+    agent: ["codex"],
+    model: ["shared-model"],
+    tokens: ["32000"],
+  });
+  assert.deepEqual(savedFirstAnswer.saved, { state: "set", tokens: 32_000 });
+  assert.equal(
+    savedFirstAnswer.freeSpaceLabel,
+    "Free space: 32000 tokens (estimate)",
+  );
+
+  const reopenedAfterRetry = await createContextPromptFlow(
+    openContextSizes(file),
+  ).open({ key, report, personPresent: true });
+  assert.equal(reopenedAfterRetry.shouldPrompt, false);
+  assert.equal(reopenedAfterRetry.view, null);
+  assert.deepEqual(reopenedAfterRetry.saved, { state: "set", tokens: 32_000 });
+  assert.equal(
+    reopenedAfterRetry.freeSpaceLabel,
+    "Free space: 32000 tokens (estimate)",
+  );
+
+  const otherAgentFlow = createContextPromptFlow(openContextSizes(file));
+  const otherAgentPrompt = await otherAgentFlow.open({
+    key: otherAgentKey,
+    report,
+    personPresent: true,
+  });
+  assert.equal(otherAgentPrompt.shouldPrompt, true);
+  assert.deepEqual(otherAgentPrompt.saved, { state: "unasked" });
+  const otherAgentSaved = await otherAgentFlow.handle({
+    action: ["save-context-size"],
+    agent: ["claude"],
+    model: ["shared-model"],
+    tokens: ["64000"],
+  });
+  assert.deepEqual(otherAgentSaved.saved, { state: "set", tokens: 64_000 });
+
+  const editFlow = createContextPromptFlow(openContextSizes(file));
+  await editFlow.open({ key, report, personPresent: true });
+  await editFlow.edit();
+  file.failReplace = true;
+  const failedEdit = await editFlow.handle({
+    action: ["save-context-size"],
+    agent: ["codex"],
+    model: ["shared-model"],
+    tokens: ["48000"],
+  });
+  assert.match(failedEdit.problem ?? "", /could not save/i);
+  assert.deepEqual(failedEdit.saved, { state: "set", tokens: 32_000 });
+  assert.equal(failedEdit.userSetting, 32_000);
+  assert.equal(
+    failedEdit.freeSpaceLabel,
+    "Free space: 32000 tokens (estimate)",
+  );
+
+  file.failReplace = false;
+  const reopenedAfterEditFailure = await createContextPromptFlow(
+    openContextSizes(file),
+  ).open({ key, report, personPresent: true });
+  assert.equal(reopenedAfterEditFailure.shouldPrompt, false);
+  assert.deepEqual(reopenedAfterEditFailure.saved, {
+    state: "set",
+    tokens: 32_000,
+  });
+  assert.equal(
+    reopenedAfterEditFailure.freeSpaceLabel,
+    "Free space: 32000 tokens (estimate)",
+  );
+
+  const editRetry = createContextPromptFlow(openContextSizes(file));
+  await editRetry.open({ key, report, personPresent: true });
+  await editRetry.edit();
+  const updated = await editRetry.handle({
+    action: ["save-context-size"],
+    agent: ["codex"],
+    model: ["shared-model"],
+    tokens: ["48000"],
+  });
+  assert.deepEqual(updated.saved, { state: "set", tokens: 48_000 });
+  const reopenedAfterEditRetry = await createContextPromptFlow(
+    openContextSizes(file),
+  ).open({ key, report, personPresent: true });
+  assert.equal(reopenedAfterEditRetry.shouldPrompt, false);
+  assert.deepEqual(reopenedAfterEditRetry.saved, {
+    state: "set",
+    tokens: 48_000,
+  });
+  assert.equal(
+    reopenedAfterEditRetry.freeSpaceLabel,
+    "Free space: 48000 tokens (estimate)",
+  );
+
+  const otherAgentReopened = await createContextPromptFlow(
+    openContextSizes(file),
+  ).open({ key: otherAgentKey, report, personPresent: true });
+  assert.equal(otherAgentReopened.shouldPrompt, false);
+  assert.deepEqual(otherAgentReopened.saved, { state: "set", tokens: 64_000 });
+  assert.equal(
+    otherAgentReopened.freeSpaceLabel,
+    "Free space: 64000 tokens (estimate)",
+  );
+});
+
 test("recovers when real reporting resumes and preserves mid-session estimate labels", async () => {
   const file = memoryFile(undefined);
   const store = openContextSizes(file);
