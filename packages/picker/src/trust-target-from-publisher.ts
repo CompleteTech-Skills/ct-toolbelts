@@ -24,6 +24,13 @@ function assertText(value: unknown, field: string): asserts value is string {
   }
 }
 
+function normalizeIdentity(value: string): string | null {
+  for (let i = 0; i < value.length; i += 1) {
+    if (value.charCodeAt(i) > 0x7f) return null;
+  }
+  return value.toLowerCase();
+}
+
 function assertListing(listing: TrustTargetListing): void {
   if (
     listing === null ||
@@ -61,6 +68,8 @@ export function trustTargetFromPublisher(
 
   const first = input.listings[0]!;
   assertListing(first);
+  const firstRepository = normalizeIdentity(first.repo);
+  const firstCommit = normalizeIdentity(first.commit);
   const sources: string[] = [];
   let provider: TrustScopeReviewTarget["provider"] = { status: "unknown" };
   let providerAgrees = true;
@@ -68,9 +77,9 @@ export function trustTargetFromPublisher(
   for (const listing of input.listings) {
     assertListing(listing);
     if (
-      listing.repo !== first.repo ||
+      normalizeIdentity(listing.repo) !== firstRepository ||
       listing.path !== first.path ||
-      listing.commit !== first.commit
+      normalizeIdentity(listing.commit) !== firstCommit
     ) {
       throw new TypeError(
         "Trust target listings must identify the same repository, path, and revision",
@@ -82,16 +91,20 @@ export function trustTargetFromPublisher(
     sources.push(listing.source);
 
     const facts = listing.facts;
+    const listingRepository = normalizeIdentity(listing.repo);
+    const listingCommit = normalizeIdentity(listing.commit);
     if (
-      facts.repository !== listing.repo ||
-      facts.commit !== listing.commit ||
+      normalizeIdentity(facts.repository ?? "") !== listingRepository ||
+      normalizeIdentity(facts.commit ?? "") !== listingCommit ||
       facts.movedFrom !== null ||
       facts.identity.status !== "official" ||
-      facts.identity.repository !== listing.repo ||
+      normalizeIdentity(facts.identity.repository ?? "") !==
+        listingRepository ||
       facts.identity.movedFrom !== null ||
       facts.membership.status !== "verified" ||
-      facts.membership.repository !== listing.repo ||
-      facts.membership.commit !== listing.commit
+      normalizeIdentity(facts.membership.repository ?? "") !==
+        listingRepository ||
+      normalizeIdentity(facts.membership.commit ?? "") !== listingCommit
     ) {
       providerAgrees = false;
       continue;
@@ -111,7 +124,7 @@ export function trustTargetFromPublisher(
     reviewId: input.reviewId,
     skillId: input.skillId,
     skillName: input.skillName,
-    repo: first.repo,
+    repo: firstRepository ?? first.repo,
     path: first.path,
     provider:
       providerAgrees && provider.status === "verified"

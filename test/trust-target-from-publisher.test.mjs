@@ -86,6 +86,39 @@ test("builds verified provider from matching publisher and branch evidence, then
   );
 });
 
+test("normalizes repository and SHA casing across listings and publisher facts", () => {
+  const uppercaseCommit = COMMIT.toUpperCase();
+  const mixedCaseFacts = facts({
+    identity: {
+      ...facts().identity,
+      repository: "github.com/Anthropics/Skills",
+    },
+    membership: {
+      ...facts().membership,
+      repository: "github.com/ANTHROPICS/skills",
+      commit: uppercaseCommit,
+    },
+    repository: "github.com/Anthropics/Skills",
+    commit: uppercaseCommit,
+  });
+  const target = trustTargetFromPublisher(
+    input([
+      listing("skills.sh", mixedCaseFacts),
+      listing("skillsmp", facts(), {
+        repo: "github.com/ANTHROPICS/skills",
+        commit: uppercaseCommit,
+      }),
+    ]),
+  );
+
+  assert.deepEqual(target.provider, {
+    status: "verified",
+    id: "anthropic",
+    name: "Anthropic",
+  });
+  assert.equal(target.repo, REPO);
+});
+
 test("unknown membership does not invent or expose a verified provider", () => {
   const unknownFacts = facts({
     membership: {
