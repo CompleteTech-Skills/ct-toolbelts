@@ -387,11 +387,28 @@ export function applyUsageContext(
 
   let baseContext = state.context;
   if (residentSeeds.length > 0) {
+    const priorMeasurement = baseContext.measurement;
     baseContext = changeContext(
       baseContext,
       { type: "load", items: residentSeeds },
       seedMeasured,
     );
+    if (priorMeasurement) {
+      baseContext = {
+        ...baseContext,
+        measurement: {
+          freeSpace: priorMeasurement.freeSpace,
+          residentItems: [
+            ...priorMeasurement.residentItems,
+            ...residentSeeds.map(({ id, kind, tokens }) => ({
+              id,
+              kind,
+              tokens,
+            })),
+          ],
+        },
+      };
+    }
   }
 
   const changes: ContextChange[] = [];
@@ -409,6 +426,15 @@ export function applyUsageContext(
     });
   }
 
+  const residentSnapshot = state.context.measurement
+    ? [
+        ...state.context.measurement.residentItems
+          .filter(({ id }) => !toRemoveIds.includes(id))
+          .map(({ id, kind, tokens }) => ({ id, kind, tokens })),
+        ...residentSeeds,
+      ]
+    : undefined;
+
   let nextContext = baseContext;
   if (changes.length > 0) {
     // Capture available and measurement from the pre-observation items so
@@ -417,7 +443,12 @@ export function applyUsageContext(
     let firstAvailable: AvailableContext | undefined;
     let firstMeasurement: ContextState["measurement"] | undefined;
     for (let i = 0; i < changes.length; i++) {
-      nextContext = changeContext(nextContext, changes[i], transitionMeasured);
+      nextContext = changeContext(
+        nextContext,
+        changes[i],
+        transitionMeasured,
+        residentSnapshot,
+      );
       if (i === 0) {
         firstAvailable = nextContext.available;
         firstMeasurement = nextContext.measurement;
@@ -433,6 +464,7 @@ export function applyUsageContext(
       nextContext,
       { type: "load", items: [] },
       transitionMeasured,
+      residentSnapshot,
     );
   }
 

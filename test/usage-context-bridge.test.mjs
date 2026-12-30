@@ -339,6 +339,62 @@ test("fresh measurements retain the original resident tokens after expansion", (
   assert.equal(calculateLoadScore(replaced.scoreInput).level, "good");
 });
 
+test("a resident seed after measurement preserves only measured residents", () => {
+  const start = startUsageContext(totalWindow(1_000));
+  const first = applyUsageContext(
+    start,
+    {
+      basis: "reported",
+      items: [
+        { kind: "skill", name: "a", tokens: 100, loaded: true, resident: true },
+      ],
+    },
+    midSession(900, 1_000),
+  );
+  const second = applyUsageContext(
+    first,
+    {
+      basis: "reported",
+      items: [
+        { kind: "skill", name: "a", tokens: 100, loaded: true, resident: true },
+        {
+          kind: "skill",
+          name: "b",
+          tokens: 100,
+          loaded: true,
+          resident: false,
+        },
+      ],
+    },
+    midSession(900, 1_000),
+  );
+  const third = applyUsageContext(
+    second,
+    {
+      basis: "reported",
+      items: [
+        { kind: "skill", name: "a", tokens: 100, loaded: true, resident: true },
+        {
+          kind: "skill",
+          name: "b",
+          tokens: 100,
+          loaded: true,
+          resident: false,
+        },
+        { kind: "skill", name: "d", tokens: 50, loaded: true, resident: true },
+      ],
+    },
+    midSession(900, 1_000),
+  );
+
+  assert.equal(third.context.available.tokens, 1_050);
+  assert.deepEqual(
+    third.context.measurement.residentItems.map(({ tokens }) => tokens),
+    [100, 50],
+  );
+  assert.equal(calculateLoadScore(third.scoreInput).contextCapacity, 1_050);
+});
+
 test("retained estimated items keep the estimate label through reported updates", () => {
   const start = startUsageContext(totalWindow(10_000));
   const estimated = applyUsageContext(

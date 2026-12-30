@@ -107,6 +107,7 @@ export function changeContext(
   s: ContextState,
   c: ContextChange,
   m: Measured,
+  residentSnapshot?: readonly ContextItem[],
 ): ContextState {
   validateMeasurement(m);
   const ids = c.type === "unload" ? c.ids : c.items.map((item) => item.id);
@@ -164,26 +165,15 @@ export function changeContext(
     }
   }
 
-  const measuredResidentItems =
-    s.measurement?.residentItems.map(({ id, kind, tokens }) => ({
-      id,
-      kind,
-      tokens,
-    })) ?? s.items;
-
+  const measuredItems = residentSnapshot ?? s.items;
   return {
-    available: availableFor(
-      m.phase,
-      m.report,
-      m.userSetting,
-      measuredResidentItems,
-    ),
+    available: availableFor(m.phase, m.report, m.userSetting, measuredItems),
     items,
     ...(m.phase === "mid-session" && m.report.freeSpace !== null
       ? {
           measurement: {
             freeSpace: m.report.freeSpace,
-            residentItems: measuredResidentItems
+            residentItems: measuredItems
               .filter(isResident)
               .map(({ id, kind, tokens }) => ({ id, kind, tokens })),
           },
