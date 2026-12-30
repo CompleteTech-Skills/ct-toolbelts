@@ -745,3 +745,21 @@ test("protocol metadata is separate from tool arguments", async (t) => {
   });
   assert.equal(response.result.isError, undefined);
 });
+
+test("session lock is released after an operation throws", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const { withSession } =
+    await import("../packages/server/src/session-state.ts");
+  await assert.rejects(
+    () =>
+      withSession(root, "shared", async () => {
+        throw new Error("failed operation");
+      }),
+    /failed operation/,
+  );
+  assert.equal(
+    await withSession(root, "shared", async () => "available"),
+    "available",
+  );
+});

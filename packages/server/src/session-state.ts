@@ -85,7 +85,9 @@ export async function openSession(
   };
 }
 
-// Directory creation is atomic across processes. A timeout fails closed if a holder crashes.
+// Directory creation is atomic across processes, but a crash leaves the lock behind.
+// The timeout also rejects a healthy holder that runs longer than ten seconds.
+// Crash recovery needs a reliable cross-process ownership primitive.
 export async function withSession<T>(
   root: string,
   sessionId: string,
