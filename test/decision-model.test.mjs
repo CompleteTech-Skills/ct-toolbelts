@@ -168,6 +168,44 @@ test("limited options fit Jev requests with amount, best, and fits questions", a
   }
 });
 
+test("JSON-sized option limits keep large lists within the Jev budget", async () => {
+  const many = Array.from({ length: 255 }, (_, index) => ({
+    id: `skill-${String(index).padStart(3, "0")}`,
+    kind: "skill",
+    name: `Skill ${index}`,
+    description: `${"A".repeat(72)}\"${"B".repeat(72)}\n`,
+  }));
+  const limited = limitOptions("Find a skill", many);
+  assert.ok(limited.length < many.length);
+
+  const model = createJevModel({
+    fetch: async (_url, init) => {
+      assert.ok(estimateItemSize(init.body) <= 24_000);
+      return response(200, {
+        ...savedResponse,
+        answers: {
+          q0: {
+            type: "choice",
+            choice: limited[0].id,
+            confidence: 0.9,
+            probabilities: {},
+          },
+        },
+      });
+    },
+    key: async () => "key",
+    mayAsk: async () => true,
+    startTimer: () => () => {},
+    timeoutMs: 100,
+  });
+  const result = await model.ask({
+    job: "Find a skill",
+    options: limited,
+    questions: [{ type: "best" }],
+  });
+  assert.equal(result.ok, true);
+});
+
 test("invalid requests, duplicate ids, and unknown fits options are refused", async () => {
   const model = createJevModel({
     fetch: async () => assert.fail("fetch must not run"),

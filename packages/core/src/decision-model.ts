@@ -43,15 +43,30 @@ export interface DecisionModel {
 const MAX_OPTIONS = 255;
 const MAX_ESTIMATED_TOKENS = 24_000;
 // The Jev request adds JSON keys and repeats each option's name and
-// description in a best-question criteria map.
+// description in a best-question criteria map. Reserve room for the request
+// envelope and the possible fits question for every listed option.
 const REQUEST_OVERHEAD_TOKENS = 512;
+const FITS_QUESTION_RESERVE_TOKENS = 32;
 
 function optionSize(option: ModelOption): number {
-  const optionText = `${option.id}${option.kind}${option.name}${option.description ?? ""}`;
-  const bestCriteria = option.description
-    ? `${option.name}: ${option.description}`
-    : option.name;
-  return estimateItemSize(optionText) + estimateItemSize(bestCriteria);
+  const serializedOption = JSON.stringify({
+    id: option.id,
+    kind: option.kind,
+    name: option.name,
+    ...(option.description === undefined
+      ? {}
+      : { description: option.description }),
+  });
+  const serializedCriteria = JSON.stringify({
+    [option.id]: option.description
+      ? `${option.name}: ${option.description}`
+      : option.name,
+  });
+  return (
+    estimateItemSize(serializedOption) +
+    estimateItemSize(serializedCriteria) +
+    FITS_QUESTION_RESERVE_TOKENS
+  );
 }
 
 export function limitOptions(
