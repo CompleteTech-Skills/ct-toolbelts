@@ -336,7 +336,7 @@ test("preserves estimated usage separately from estimated capacity", async () =>
   });
 });
 
-test("text remaining after unload stays counted until cleared", async () => {
+test("cleared resident item leaves active items but remains in measured capacity", async () => {
   const { adapter, getCalls } = fakeAdapter([
     { totalWindow: 100_000, freeSpace: null },
     { totalWindow: 100_000, freeSpace: 60_000 },
@@ -409,8 +409,18 @@ test("text remaining after unload stays counted until cleared", async () => {
 
   assert.equal(getCalls(), 4);
   assert.equal(cleared.state.context.items.length, 0);
-  assert.equal(cleared.state.context.available.tokens, 58_000);
-  assert.deepEqual(cleared.score.input.items, []);
+  assert.equal(cleared.state.context.available.tokens, 60_000);
+  assert.equal(cleared.score.input.freeContext, 58_000);
+  assert.deepEqual(cleared.score.input.items, [
+    {
+      kind: "skill",
+      tokens: 2_000,
+      loaded: false,
+      inContext: false,
+      resident: true,
+      residentTokens: 2_000,
+    },
+  ]);
 });
 
 test("zero freeSpace report is preserved as a real measurement", async () => {
