@@ -78,6 +78,43 @@ test("only exact belt commits and valid evidence are considered", () => {
     );
 });
 
+test("only real ISO timestamps with an explicit timezone count as evidence", () => {
+  for (const observedAt of [
+    "2026-02-31T00:00:00Z",
+    "2026-12-30T11:00:00",
+    "1",
+  ]) {
+    assert.deepEqual(
+      decideHold(
+        input({ evidence: [finding({ observedAt })], maxHoldsPerDay: 0 }),
+      ),
+      {
+        status: "ask-maintainer",
+        reason: "No checked evidence supports a hold.",
+      },
+    );
+  }
+  assert.deepEqual(decideHold(input({ maxHoldsPerDay: 0 })), {
+    status: "ask-maintainer",
+    reason: "daily-hold-limit",
+  });
+  assert.deepEqual(
+    decideHold(
+      input({
+        maxHoldsPerDay: 1,
+        holds: [
+          {
+            belt: "another-belt",
+            version: "1.0.0",
+            at: now.toISOString(),
+          },
+        ],
+      }),
+    ),
+    { status: "ask-maintainer", reason: "daily-hold-limit" },
+  );
+});
+
 test("a gone repository is checked but report action refusal asks the maintainer", () => {
   const result = decideHold(
     input({
@@ -93,9 +130,12 @@ test("a gone repository is checked but report action refusal asks the maintainer
   assert.deepEqual(result, { status: "ask-maintainer", reason: "no-evidence" });
 });
 
-test("the report action daily limit refusal asks the maintainer", () => {
+test("the hold daily limit refusal asks the maintainer", () => {
   const result = decideHold(input({ maxHoldsPerDay: 0 }));
-  assert.deepEqual(result, { status: "ask-maintainer", reason: "no-evidence" });
+  assert.deepEqual(result, {
+    status: "ask-maintainer",
+    reason: "daily-hold-limit",
+  });
 });
 
 test("release records the maintainer and time without deleting the hold", async () => {
