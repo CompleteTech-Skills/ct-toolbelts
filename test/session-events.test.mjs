@@ -503,3 +503,80 @@ test("node adapters queue overlapping operations within one process", async () =
     await rm(root, { recursive: true, force: true });
   }
 });
+
+test("stale lock recovery serializes competing child processes", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
+  try {
+    const path = join(root, "session");
+    await import("node:fs/promises").then(({ symlink }) =>
+      symlink("999999999:stale", `${path}.lock`),
+    );
+    const modulePath = new URL(
+      "../packages/core/src/session-events.ts",
+      import.meta.url,
+    ).href;
+    const script = `
+      import { appendFile } from "node:fs/promises";
+      import { nodeEventFiles } from ${JSON.stringify(modulePath)};
+      await nodeEventFiles().withLock(process.argv[1], async () => {
+        await appendFile(process.argv[2], "x");
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      });
+    `;
+    const marker = join(root, "marker");
+    const run = () =>
+      new Promise((resolve, reject) => {
+        const child = spawn(
+          process.execPath,
+          [
+            "--experimental-strip-types",
+            "--input-type=module",
+            "-e",
+            script,
+            path,
+            marker,
+          ],
+          { stdio: "ignore" },
+        );
+        child.once("error", reject);
+        child.once("exit", (code) =>
+          code === 0 ? resolve() : reject(new Error(`child exited ${code}`)),
+        );
+      });
+    await Promise.all([run(), run()]);
+    assert.equal(await readFile(marker, "utf8"), "xx");
+    await nodeEventFiles().withLock(path, async () => {});
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
+test("lock release tolerates a missing lock and preserves a replacement", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-release-lock-"));
+  try {
+    const path = join(root, "session");
+    const files = nodeEventFiles();
+    await files.withLock(path, async () => {
+      await import("node:fs/promises").then(({ unlink }) =>
+        unlink(`${path}.lock`),
+      );
+    });
+    await files.withLock(path, async () => {});
+    let replace;
+    await files.withLock(path, async () => {
+      await import("node:fs/promises").then(async ({ unlink, symlink }) => {
+        await unlink(`${path}.lock`);
+        replace = `${process.pid}:replacement`;
+        await symlink(replace, `${path}.lock`);
+      });
+    });
+    assert.equal(
+      await import("node:fs/promises").then(({ readlink }) =>
+        readlink(`${path}.lock`),
+      ),
+      replace,
+    );
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});

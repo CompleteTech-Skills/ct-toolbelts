@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import {
   lstat,
   mkdir,
@@ -322,9 +322,21 @@ export function nodeEventFiles(
       await previous;
       try {
         const lock = `${path}.lock`;
+        const recovery = `${lock}.recovery`;
+        const owner = `${process.pid}:${randomUUID()}`;
+        const pidIsAlive = (value: string) => {
+          const pid = Number(value.split(":", 1)[0]);
+          if (!Number.isSafeInteger(pid) || pid < 1) return false;
+          try {
+            process.kill(pid, 0);
+            return true;
+          } catch (error) {
+            return (error as NodeJS.ErrnoException).code !== "ESRCH";
+          }
+        };
         for (;;) {
           try {
-            await symlink(String(process.pid), lock);
+            await symlink(owner, lock);
             break;
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
@@ -336,21 +348,55 @@ export function nodeEventFiles(
                 continue;
               throw readError;
             }
-            const pid = Number(owner);
-            let alive = Number.isSafeInteger(pid) && pid > 0;
-            if (alive) {
-              try {
-                process.kill(pid, 0);
-              } catch (probeError) {
-                alive = (probeError as NodeJS.ErrnoException).code !== "ESRCH";
+            if (!pidIsAlive(owner)) {
+              let recoveryOwner: string;
+              for (;;) {
+                recoveryOwner = `${process.pid}:${randomUUID()}`;
+                try {
+                  await symlink(recoveryOwner, recovery);
+                  break;
+                } catch (recoveryError) {
+                  if (
+                    (recoveryError as NodeJS.ErrnoException).code !== "EEXIST"
+                  )
+                    throw recoveryError;
+                  let currentRecovery: string;
+                  try {
+                    currentRecovery = await readlink(recovery);
+                  } catch (readError) {
+                    if ((readError as NodeJS.ErrnoException).code === "ENOENT")
+                      continue;
+                    throw readError;
+                  }
+                  if (!pidIsAlive(currentRecovery)) {
+                    try {
+                      await unlink(recovery);
+                    } catch (removeError) {
+                      if (
+                        (removeError as NodeJS.ErrnoException).code !== "ENOENT"
+                      )
+                        throw removeError;
+                    }
+                  } else {
+                    await new Promise((resolve) => setTimeout(resolve, 10));
+                  }
+                }
               }
-            }
-            if (!alive) {
               try {
-                await unlink(lock);
+                const currentOwner = await readlink(lock);
+                if (currentOwner === owner || !pidIsAlive(currentOwner))
+                  await unlink(lock);
               } catch (removeError) {
                 if ((removeError as NodeJS.ErrnoException).code !== "ENOENT")
                   throw removeError;
+              } finally {
+                try {
+                  if ((await readlink(recovery)) === recoveryOwner)
+                    await unlink(recovery);
+                } catch (releaseError) {
+                  if ((releaseError as NodeJS.ErrnoException).code !== "ENOENT")
+                    throw releaseError;
+                }
               }
               continue;
             }
@@ -360,7 +406,11 @@ export function nodeEventFiles(
         try {
           return await action();
         } finally {
-          await unlink(lock);
+          try {
+            if ((await readlink(lock)) === owner) await unlink(lock);
+          } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+          }
         }
       } finally {
         if (localLocks.get(path) === current) localLocks.delete(path);
