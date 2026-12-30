@@ -126,6 +126,8 @@ export function openBeltLibrary(o: {
         record.format !== 1 ||
         !validOrigin(record.origin) ||
         typeof record.storedAt !== "string" ||
+        !Number.isFinite(Date.parse(record.storedAt)) ||
+        new Date(record.storedAt).toISOString() !== record.storedAt ||
         typeof record.text !== "string"
       )
         return undefined;

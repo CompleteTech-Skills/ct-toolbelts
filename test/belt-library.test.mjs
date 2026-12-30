@@ -242,6 +242,40 @@ test("failed rename leaves the old entry available", async (t) => {
   assert.deepEqual(await readdir(root), [`${old.entry.id}.json`]);
 });
 
+test("rejects damaged timestamps while accepting canonical ISO timestamps", async (t) => {
+  const root = await sandbox(t);
+  const lib = openBeltLibrary(options(root));
+  const stored = await lib.put(belt("timestamp"), "saved");
+  const path = join(root, `${stored.entry.id}.json`);
+  const record = JSON.parse(await readFile(path, "utf8"));
+
+  for (const timestamp of [
+    "2026-01-02T03:04:05.000Z",
+    "+010000-01-01T00:00:00.000Z",
+  ]) {
+    record.storedAt = timestamp;
+    await writeFile(path, JSON.stringify(record));
+    assert.equal((await lib.get(stored.entry.id))?.storedAt, timestamp);
+    assert.equal((await lib.list()).entries.length, 1);
+  }
+  for (const timestamp of [
+    "not-a-date",
+    "2026-02-30T03:04:05.000Z",
+    "2026-01-02T03:04:05Z",
+    "2026-01-02T04:04:05.000+01:00",
+    "",
+    null,
+  ]) {
+    record.storedAt = timestamp;
+    await writeFile(path, JSON.stringify(record));
+    assert.equal(await lib.get(stored.entry.id), undefined);
+    assert.deepEqual(await lib.list(), {
+      entries: [],
+      unreadable: [`${stored.entry.id}.json`],
+    });
+  }
+});
+
 test("list reports damaged, mismatched, and non regular files and sorts safely", async (t) => {
   const root = await sandbox(t);
   const lib = openBeltLibrary(options(root));
@@ -263,7 +297,7 @@ test("list reports damaged, mismatched, and non regular files and sorts safely",
     JSON.stringify({
       format: 1,
       origin: "saved",
-      storedAt: "x",
+      storedAt: "2026-01-02T03:04:05.000Z",
       text: belt("other"),
     }),
   );
