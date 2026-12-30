@@ -415,6 +415,33 @@ test("accepts each SARIF 2.1.0 result kind", () => {
   }
 });
 
+test("fails runScanners for unresolved high severity SARIF kinds", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "custom-scanner-unresolved-kind-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "SKILL.md"), "skill text\n");
+  const scanner = createCustomScanner(
+    definition({ output: { format: "sarif" } }),
+    "user",
+  );
+  for (const kind of ["review", "open"]) {
+    const document = JSON.parse(sarif());
+    document.runs[0].results[0].kind = kind;
+    const report = await runScanners(
+      { path: root, files: ["SKILL.md"] },
+      [scanner],
+      async ({ args }) => ({
+        exitCode: 0,
+        stdout: args[0] === "--version" ? "1.2.3\n" : JSON.stringify(document),
+        stderr: "",
+        timedOut: false,
+        networkBlocked: true,
+      }),
+    );
+    assert.equal(report.evidence, "failed", `kind ${kind}`);
+    assert.equal(report.findings[0].severity, "critical", `kind ${kind}`);
+  }
+});
+
 test("runs a custom scanner through runScanners with a fake process runner", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "custom-scanner-"));
   t.after(() => rm(root, { recursive: true, force: true }));

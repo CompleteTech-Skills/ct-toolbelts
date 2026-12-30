@@ -416,7 +416,12 @@ function sarifFindings(text: string): Omit<ScanFinding, "scanner">[] {
           : typeof securitySeverity === "string" && securitySeverity.trim()
             ? Number(securitySeverity)
             : NaN;
-      if (kind !== undefined && kind !== "fail") severity = "info";
+      if (
+        kind === "pass" ||
+        kind === "notApplicable" ||
+        kind === "informational"
+      )
+        severity = "info";
       else if (Number.isFinite(score) && score > 0)
         severity =
           score >= 9
