@@ -194,16 +194,25 @@ export function createSearchCache(options: {
     ): Promise<CachedAnswer<A>> {
       await load();
       const now = options.now();
-      let expired = false;
+      const expiredRevocations = new Map<string, number>();
       for (const [key, result] of memory) {
         if (result.fetchedAt + result.keepMs <= now) {
           memory.delete(key);
+          const wasOnDisk = diskKeys.has(key);
           revoke(key);
+          if (wasOnDisk) {
+            const version = revocations.get(key);
+            if (version !== undefined) expiredRevocations.set(key, version);
+          }
           delete state.results[key];
-          expired = true;
         }
       }
-      if (expired) await persist(true);
+      if (expiredRevocations.size > 0) {
+        await persist(true);
+        for (const [key, version] of expiredRevocations) {
+          if (revocations.get(key) === version) revocations.delete(key);
+        }
+      }
       const key = searchKey(source, input);
       if (!policy.saveToDisk) {
         const pending = inFlight.get(key);

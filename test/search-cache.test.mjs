@@ -607,3 +607,44 @@ test("expired disk results reject when their removal cannot be persisted", async
   assert.equal(asks, 0);
   assert.match(await storage.read(), /expired/);
 });
+
+test("memory-only expiry does not require disk writes or leave stale revocations", async () => {
+  let now = 0;
+  let fail = true;
+  const storage = memoryFile();
+  const file = {
+    read: storage.read,
+    replace: async (text) => {
+      if (fail) throw new Error("disk full");
+      await storage.replace(text);
+    },
+  };
+  const cache = createSearchCache({ file, now: () => now });
+  let asks = 0;
+  const ask = async () => answer(`memory ${++asks}`);
+  const shortMemoryPolicy = { ...memoryPolicy, keepMs: 10 };
+  await cache.search("memory", input, shortMemoryPolicy, ask);
+  now = 10;
+  assert.deepEqual(
+    (await cache.search("memory", input, shortMemoryPolicy, ask)).results,
+    ["memory 2"],
+  );
+
+  fail = false;
+  await cache.search("disk", input, { ...diskPolicy, keepMs: 10 }, async () =>
+    answer("expired disk"),
+  );
+  now = 20;
+  await assert.rejects(
+    cache.search("disk", input, diskPolicy, async () => {
+      throw new Error("offline");
+    }),
+    /offline/,
+  );
+  fail = true;
+  now = 30;
+  assert.deepEqual(
+    (await cache.search("disk", input, memoryPolicy, ask)).results,
+    ["memory 3"],
+  );
+});
