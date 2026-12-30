@@ -154,10 +154,16 @@ export function createSkillReader(isLoaded: (name: string) => boolean): {
       const otherFiles = skill.folder.files.filter(
         (item) => item !== "SKILL.md",
       );
+      const folder = `\n\nFolder: ${resolve(skill.folder.path)}\n`;
+      if (
+        otherFiles.length &&
+        otherFiles.every((item) => !/[\s,"]/u.test(item))
+      )
+        return `${instructions}${folder}Other shipped files: ${otherFiles.join(", ")}. Pass the file path as file to read one.`;
       const listing = otherFiles.length
         ? otherFiles.map((item) => `- ${displayFilePath(item)}`).join("\n")
         : "none";
-      return `${instructions}\n\nFolder: ${resolve(skill.folder.path)}\nOther shipped files (pass one listed path as file to read it; quoted paths are JSON strings):\n${listing}`;
+      return `${instructions}${folder}Other shipped files (pass one listed path as file to read it; quoted paths are JSON strings):\n${listing}`;
     },
   };
 }

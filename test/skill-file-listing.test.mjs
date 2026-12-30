@@ -104,6 +104,37 @@ test("accepts a displayed JSON path with a double quote", async (t) => {
   await assert.rejects(reader.read("quote", listing.slice(2)), /ENOENT/);
 });
 
+test("keeps the established listing for unambiguous paths", async (t) => {
+  const temporary = await mkdtemp(join(tmpdir(), "skill-file-listing-plain-"));
+  const path = await realpath(temporary);
+  t.after(() => rm(path, { recursive: true, force: true }));
+  const files = ["references/nested/first.txt", "references/nested/second.txt"];
+  const instructions = "---\ndescription: Plain paths\n---\nInstructions\n";
+  await writeFile(join(path, "SKILL.md"), instructions);
+  for (const file of files) {
+    const target = join(path, ...file.split("/"));
+    await mkdir(join(target, ".."), { recursive: true });
+    await writeFile(target, file);
+  }
+  const reader = createSkillReader(() => true);
+  reader.add(
+    await describeSkill("plain", {
+      path,
+      files: ["SKILL.md", ...files],
+      identity: {
+        repository: "example/skills",
+        folder: "plain",
+        commit: "abc",
+      },
+    }),
+  );
+
+  assert.equal(
+    await reader.read("plain"),
+    `${instructions}\n\nFolder: ${path}\nOther shipped files: ${files.join(", ")}. Pass the file path as file to read one.`,
+  );
+});
+
 test("an empty folder gives readable guidance without inventing a file", async (t) => {
   const temporary = await mkdtemp(join(tmpdir(), "skill-file-listing-empty-"));
   const path = await realpath(temporary);
