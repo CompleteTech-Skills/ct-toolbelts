@@ -33,25 +33,37 @@ function hasTextQuery(text: string | undefined): boolean {
   );
 }
 
-function fieldOrigin(
+function fieldOrigins(
   entry: IndexEntry,
   match: FieldMatch,
-): "stated" | "worked-out" | "unmarked" {
+): ("stated" | "worked-out" | "unmarked")[] {
   switch (match.field) {
     case "kind":
-      return entry.kind.origin;
+      return [entry.kind.origin];
     case "task":
-      return entry.tasks?.origin ?? "unmarked";
+      return [entry.tasks?.origin ?? "unmarked"];
     case "useCase":
-      return entry.useCases?.origin ?? "unmarked";
-    case "category":
-      return entry.category !== undefined &&
+      return [entry.useCases?.origin ?? "unmarked"];
+    case "category": {
+      const origins: ("stated" | "worked-out" | "unmarked")[] = [];
+      if (
+        entry.category !== undefined &&
         (entry.category.value === match.word ||
           indexFieldValueMatchesWord(entry.category.value, match.word))
-        ? entry.category.origin
-        : "unmarked";
+      ) {
+        origins.push(entry.category.origin);
+      }
+      if (
+        entry.sourceCategories?.some((value) =>
+          indexFieldValueMatchesWord(value, match.word),
+        )
+      ) {
+        origins.push("unmarked");
+      }
+      return origins.length > 0 ? origins : ["unmarked"];
+    }
     default:
-      return "unmarked";
+      return ["unmarked"];
   }
 }
 
@@ -78,10 +90,12 @@ export function summarizeQueryMatchOrigins(
       unmarked: [],
     };
     for (const match of hit.matched) {
-      const origin = fieldOrigin(entry, match);
-      if (origin === "stated") reference.stated.push({ ...match });
-      else if (origin === "worked-out") reference.workedOut.push({ ...match });
-      else reference.unmarked.push({ ...match });
+      for (const origin of fieldOrigins(entry, match)) {
+        if (origin === "stated") reference.stated.push({ ...match });
+        else if (origin === "worked-out")
+          reference.workedOut.push({ ...match });
+        else reference.unmarked.push({ ...match });
+      }
     }
     return reference;
   });

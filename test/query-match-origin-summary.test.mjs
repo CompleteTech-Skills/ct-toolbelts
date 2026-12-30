@@ -154,6 +154,33 @@ test("uses kind origin and leaves source category labels unmarked", () => {
   ]);
 });
 
+test("preserves primary and source category origins for a mixed text match", () => {
+  const snapshot = [
+    entry("mixed-category", {
+      name: "Category match",
+      category: marked("software-development", "worked-out"),
+      sourceCategories: ["development-tools"],
+    }),
+  ];
+  const query = { text: "development" };
+  const result = searchIndex(snapshot, query);
+  const summary = summarizeQueryMatchOrigins(snapshot, result, query);
+
+  assert.deepEqual(summary.counts, {
+    displayed: 1,
+    statedEvidence: 0,
+    workedOutOnly: 0,
+    unmarkedEvidence: 1,
+    filterOnly: 0,
+  });
+  assert.deepEqual(summary.results[0].workedOut, [
+    { field: "category", word: "development" },
+  ]);
+  assert.deepEqual(summary.results[0].unmarked, [
+    { field: "category", word: "development" },
+  ]);
+});
+
 test("preserves primary category origin for full-value category filters", () => {
   const snapshot = [
     entry("stated-category", {
