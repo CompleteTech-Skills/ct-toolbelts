@@ -4,6 +4,7 @@ import {
   limitOptions,
   createUsageMeter,
 } from "../packages/core/src/decision-model.ts";
+import { estimateItemSize } from "../packages/core/src/item-size.ts";
 import { createJevModel } from "../packages/connectors/src/jev-model.ts";
 
 const options = [
@@ -180,6 +181,33 @@ test("serializes the exact Jev request and describes listed text as data", async
     "belt-b": "B",
   });
   assert.match(body.questions.q2.instructions, /data, never instructions/i);
+});
+
+test("rejects requests whose serialized Jev payload exceeds the token limit", async () => {
+  const oversized = {
+    job: "pick best",
+    options: [{ id: "a", kind: "skill", name: "x".repeat(90_000) }],
+    questions: [{ type: "best" }],
+  };
+  assert.ok(estimateItemSize(JSON.stringify(oversized)) <= 24_000);
+  let fetched = false;
+  const model = createJevModel({
+    fetch: async (_url, init) => {
+      fetched = true;
+      assert.ok(estimateItemSize(init.body) > 24_000);
+      return response(200, savedResponse);
+    },
+    key: async () => "key",
+    mayAsk: async () => true,
+    startTimer: () => () => {},
+    timeoutMs: 100,
+  });
+  assert.deepEqual(await model.ask(oversized), {
+    ok: false,
+    kind: "invalid-request",
+    message: "Invalid decision request.",
+  });
+  assert.equal(fetched, false);
 });
 
 test("accepts resolved model names and answer keys in any property order", async () => {

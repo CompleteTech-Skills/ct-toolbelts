@@ -51,11 +51,7 @@ function validRequest(value: DecisionRequest): boolean {
     !Array.isArray(value.questions)
   )
     return false;
-  if (
-    estimateItemSize(JSON.stringify(value)) > 24_000 ||
-    value.options.length > 255
-  )
-    return false;
+  if (value.options.length > 255) return false;
   const ids = new Set<string>();
   for (const option of value.options) {
     if (
@@ -79,14 +75,15 @@ function validRequest(value: DecisionRequest): boolean {
   for (const question of value.questions) {
     if (!record(question)) return false;
     if (question.type === "amount") {
-      if (hasAmount) return false;
+      if (hasAmount || Object.keys(question).length !== 1) return false;
       hasAmount = true;
     } else if (question.type === "best") {
-      if (hasBest) return false;
+      if (hasBest || Object.keys(question).length !== 1) return false;
       hasBest = true;
     } else {
       if (
         question.type !== "fits" ||
+        Object.keys(question).length !== 2 ||
         typeof question.option !== "string" ||
         !ids.has(question.option) ||
         fitsOptions.has(question.option)
@@ -221,6 +218,17 @@ export function createJevModel(options: JevOptions): DecisionModel {
     id: "jev",
     async ask(request, signal) {
       if (!validRequest(request)) return failure("invalid-request");
+      const payload = JSON.stringify({
+        model: "jev-latest",
+        state: { job: request.job, options: request.options },
+        questions: Object.fromEntries(
+          request.questions.map((question, index) => [
+            `q${index}`,
+            questionPayload(question, request.options),
+          ]),
+        ),
+      });
+      if (estimateItemSize(payload) > 24_000) return failure("invalid-request");
       let key: string | null;
       try {
         key = await options.key();
@@ -258,16 +266,7 @@ export function createJevModel(options: JevOptions): DecisionModel {
             },
             redirect: "error",
             signal: controller.signal,
-            body: JSON.stringify({
-              model: "jev-latest",
-              state: { job: request.job, options: request.options },
-              questions: Object.fromEntries(
-                request.questions.map((question, index) => [
-                  `q${index}`,
-                  questionPayload(question, request.options),
-                ]),
-              ),
-            }),
+            body: payload,
           }),
           timedOutPromise,
         ]);
