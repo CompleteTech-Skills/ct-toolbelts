@@ -13,6 +13,27 @@ import type { ActionValues, PickerView } from "./picker-view.ts";
 
 export type { OtherItem, OtherItemsReport } from "./other-items.ts";
 
+export type LoadedSnapshotWithOther = {
+  snapshot: LoadedSnapshot;
+  otherReport?: OtherItemsReport;
+};
+
+export type UnloadWithOtherDeps = {
+  read(): Promise<LoadedSnapshotWithOther>;
+  unload(id: string): Promise<{ ok: true } | { ok: false; message: string }>;
+  newSession?: UnloadDeps["newSession"];
+};
+
+function isPairedSnapshot(
+  value: LoadedSnapshot | LoadedSnapshotWithOther,
+): value is LoadedSnapshotWithOther {
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.hasOwn(value, "snapshot")
+  );
+}
+
 function attributedToToolBelts(
   snapshot: LoadedSnapshot,
 ): Array<{ kind: "skill" | "tool"; name: string }> {
@@ -55,20 +76,33 @@ export function loadedItemsWithOtherView(
 
 export async function handleUnloadWithOtherView(
   values: ActionValues,
+  deps: UnloadWithOtherDeps,
+): Promise<PickerView>;
+export async function handleUnloadWithOtherView(
+  values: ActionValues,
   deps: UnloadDeps,
   otherReport?: OtherItemsReport,
+): Promise<PickerView>;
+export async function handleUnloadWithOtherView(
+  values: ActionValues,
+  deps: UnloadDeps | UnloadWithOtherDeps,
+  otherReport?: OtherItemsReport,
 ): Promise<PickerView> {
-  if (otherReport === undefined) {
-    return handleUnload(values, deps);
-  }
-
   let latest: LoadedSnapshot | undefined;
+  let latestOtherReport: OtherItemsReport | undefined;
   const wrappedDeps: UnloadDeps = {
     async read() {
       latest = undefined;
-      const snapshot = await deps.read();
-      latest = snapshot;
-      return snapshot;
+      latestOtherReport = undefined;
+      const result = await deps.read();
+      if (isPairedSnapshot(result)) {
+        latest = result.snapshot;
+        latestOtherReport = result.otherReport;
+        return result.snapshot;
+      }
+      latest = result;
+      latestOtherReport = otherReport;
+      return result;
     },
     unload(id) {
       return deps.unload(id);
@@ -77,11 +111,13 @@ export async function handleUnloadWithOtherView(
   };
 
   const view = await handleUnload(values, wrappedDeps);
-  if (latest === undefined) {
+  if (latest === undefined || latestOtherReport === undefined) {
     return view;
   }
 
-  const section = otherItemsSection(filterOtherItems(otherReport, latest));
+  const section = otherItemsSection(
+    filterOtherItems(latestOtherReport, latest),
+  );
   return {
     title: view.title,
     body: [...view.body, section],
