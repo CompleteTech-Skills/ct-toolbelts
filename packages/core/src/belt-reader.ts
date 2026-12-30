@@ -394,7 +394,7 @@ function parse(text: string): Located {
           else out.push(null);
           continue;
         }
-        if (/^-\s/.test(rest))
+        if (/^-(?:\s|$)/.test(rest))
           fail(
             row.n,
             `${field}[${out.length}]`,

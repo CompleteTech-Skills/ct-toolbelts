@@ -400,6 +400,10 @@ test("preserves plain flow labels, rejects nested block sequences and respects Y
   const rejected = readBelt(nested, "local");
   assert.equal(rejected.ok, false);
   assert.match(rejected.problems[0].message, /Nested sequence/);
+  const bareNested = mixed.replace("items:", "tasks:\n  - -\nitems:");
+  const bareRejected = readBelt(bareNested, "local");
+  assert.equal(bareRejected.ok, false);
+  assert.match(bareRejected.problems[0].message, /Nested sequence/);
   const quotedDash = mixed.replace("items:", 'tasks: ["- build"]\nitems:');
   assert.equal(readBelt(quotedDash, "local").ok, true);
   const nbspName = mixed.replace(
