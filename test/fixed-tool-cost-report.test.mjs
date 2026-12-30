@@ -10,10 +10,10 @@ import { serverInstructions } from "../packages/server/src/search-guidance.ts";
 
 const expectedTools = [
   ["search", 782, 196],
-  ["load", 298, 75],
-  ["unload", 268, 67],
-  ["run_tool", 363, 91],
-  ["read_skill", 336, 84],
+  ["load", 328, 82],
+  ["unload", 298, 75],
+  ["run_tool", 393, 99],
+  ["read_skill", 366, 92],
   ["status", 181, 46],
 ];
 const noteRows = (note) =>
@@ -64,15 +64,15 @@ test("fixed tool cost note matches the exported default definitions", async () =
   );
 
   const envelope = JSON.stringify({ tools, instructions: serverInstructions });
-  assert.equal([...envelope].length, 2403);
-  assert.equal(estimateItemSize(envelope), 601);
-  assert.equal(ownToolTokens(false), 601);
+  assert.equal([...envelope].length, 2523);
+  assert.equal(estimateItemSize(envelope), 631);
+  assert.equal(ownToolTokens(false), 631);
   assert.ok(
     rows.some(
       (row) =>
         row[0] === "Combined serialized envelope" &&
-        row[1] === "2403" &&
-        row[2] === "601",
+        row[1] === "2523" &&
+        row[2] === "631",
     ),
   );
 });

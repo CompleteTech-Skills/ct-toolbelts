@@ -50,6 +50,12 @@ export type Backend = {
 
 const instructions = serverInstructions;
 const stringField = (description: string) => ({ type: "string", description });
+const itemNameField = (description: string) => ({
+  type: "string",
+  minLength: 1,
+  pattern: "\\S",
+  description,
+});
 const baseTools = [
   {
     name: "search",
@@ -73,7 +79,7 @@ const baseTools = [
     description: loadDescription,
     inputSchema: {
       type: "object",
-      properties: { name: stringField("Name from search") },
+      properties: { name: itemNameField("Name from search") },
       required: ["name"],
       additionalProperties: false,
     },
@@ -84,7 +90,7 @@ const baseTools = [
     description: "Unload a named load, or everything when name is omitted.",
     inputSchema: {
       type: "object",
-      properties: { name: stringField("Optional loaded name") },
+      properties: { name: itemNameField("Optional loaded name") },
       additionalProperties: false,
     },
     annotations: { destructiveHint: false },
@@ -96,7 +102,7 @@ const baseTools = [
     inputSchema: {
       type: "object",
       properties: {
-        name: stringField("Loaded tool name"),
+        name: itemNameField("Loaded tool name"),
         arguments: {
           type: "object",
           description: "Tool inputs",
@@ -113,7 +119,7 @@ const baseTools = [
     inputSchema: {
       type: "object",
       properties: {
-        name: stringField("Loaded skill name"),
+        name: itemNameField("Loaded skill name"),
         file: stringField("Optional file within the skill"),
       },
       required: ["name"],
@@ -198,6 +204,17 @@ function str(
   const value = args[key];
   if (value === undefined && optional) return undefined;
   if (typeof value !== "string") throw new Error(`${key} must be a string`);
+  return value;
+}
+function nonBlankStr(
+  args: Record<string, unknown>,
+  key: string,
+  optional = false,
+): string | undefined {
+  const value = str(args, key, optional);
+  if (value === undefined) return undefined;
+  if (!/\S/.test(value))
+    throw new Error(`${key} must not be empty or whitespace`);
   return value;
 }
 const toolName = (item: Extract<LoadedItem, { kind: "tool" }>) =>
@@ -363,7 +380,7 @@ export async function createServer({
     }
     if (name === "load") {
       const a = validate(raw, ["name"]);
-      const itemName = str(a, "name")!;
+      const itemName = nonBlankStr(a, "name")!;
       const result = await backend.load(itemName);
       if (result.status === "loaded") {
         recordLoad(state, itemName, result.items);
@@ -380,7 +397,7 @@ export async function createServer({
     }
     if (name === "unload") {
       const a = validate(raw, [], ["name"]);
-      const itemName = str(a, "name", true);
+      const itemName = nonBlankStr(a, "name", true);
       const plan = planUnload(state, itemName);
       state.loads = plan.loads;
       await session.save();
@@ -404,7 +421,7 @@ export async function createServer({
     }
     if (name === "run_tool") {
       const a = validate(raw, ["name", "arguments"]);
-      const itemName = str(a, "name")!;
+      const itemName = nonBlankStr(a, "name")!;
       if (!isRecord(a.arguments))
         throw new Error("arguments must be an object");
       const item = resolveTool(state, itemName);
@@ -412,7 +429,7 @@ export async function createServer({
     }
     if (name === "read_skill") {
       const a = validate(raw, ["name"], ["file"]);
-      const itemName = str(a, "name")!;
+      const itemName = nonBlankStr(a, "name")!;
       const file = str(a, "file", true);
       if (!loaded(state, "skill", itemName))
         throw new Error(`${itemName} is not loaded`);
