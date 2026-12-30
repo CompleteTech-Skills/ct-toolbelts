@@ -1,0 +1,432 @@
+import type { Category, IndexEntry, Task } from "./index-entry.ts";
+
+type LabelledEntry = {
+  entry: IndexEntry;
+  category?: Category;
+  tasks?: Task[];
+  useCases?: string[];
+};
+type FieldAccuracy = {
+  correct: number;
+  wrong: number;
+  leftEmpty: number;
+  unlabelled: number;
+};
+
+const categoryWords: Readonly<
+  Record<Exclude<Category, "other">, readonly string[]>
+> = {
+  "software-development": [
+    "code",
+    "coding",
+    "program",
+    "programming",
+    "software",
+    "develop",
+    "development",
+    "web",
+    "app",
+    "application",
+    "api",
+    "database",
+    "frontend",
+    "backend",
+    "javascript",
+    "typescript",
+    "python",
+    "refactor",
+    "scaffold",
+    "debug",
+  ],
+  "testing-and-quality": [
+    "test",
+    "testing",
+    "quality",
+    "validate",
+    "validation",
+    "lint",
+    "benchmark",
+    "coverage",
+    "assert",
+    "verify",
+    "verification",
+    "regression",
+  ],
+  security: [
+    "security",
+    "secure",
+    "vulnerability",
+    "vulnerabilities",
+    "threat",
+    "malware",
+    "audit",
+    "attack",
+    "credential",
+    "secret",
+    "permission",
+    "encryption",
+  ],
+  infrastructure: [
+    "infrastructure",
+    "server",
+    "servers",
+    "cloud",
+    "network",
+    "deploy",
+    "deployment",
+    "provision",
+    "container",
+    "kubernetes",
+    "terraform",
+    "monitor",
+    "hosting",
+    "compute",
+  ],
+  "data-and-analysis": [
+    "data",
+    "dataset",
+    "datasets",
+    "csv",
+    "analytics",
+    "analyze",
+    "analysis",
+    "statistics",
+    "statistical",
+    "reporting",
+    "visualization",
+    "query",
+    "metrics",
+  ],
+  "documents-and-files": [
+    "document",
+    "documents",
+    "file",
+    "files",
+    "pdf",
+    "spreadsheet",
+    "folder",
+    "folders",
+    "archive",
+    "text",
+    "markdown",
+    "convert",
+    "extract",
+    "organize",
+  ],
+  "design-and-media": [
+    "design",
+    "image",
+    "images",
+    "photo",
+    "video",
+    "audio",
+    "music",
+    "graphic",
+    "graphics",
+    "illustration",
+    "animation",
+    "resize",
+    "render",
+    "edit",
+  ],
+  "writing-and-content": [
+    "write",
+    "writing",
+    "content",
+    "copy",
+    "prose",
+    "文章",
+    "blog",
+    "article",
+    "announcement",
+    "edit",
+    "draft",
+    "story",
+    "documentation",
+  ],
+  "research-and-search": [
+    "research",
+    "search",
+    "find",
+    "discover",
+    "gather",
+    "papers",
+    "sources",
+    "browse",
+    "lookup",
+    "literature",
+    "investigate",
+  ],
+  communication: [
+    "email",
+    "message",
+    "messages",
+    "chat",
+    "reply",
+    "customer",
+    "meeting",
+    "conversation",
+    "communicate",
+    "translate",
+    "schedule",
+    "calendar",
+  ],
+  "business-and-finance": [
+    "business",
+    "finance",
+    "financial",
+    "expense",
+    "invoice",
+    "budget",
+    "accounting",
+    "sales",
+    "revenue",
+    "market",
+    "crm",
+    "payroll",
+    "forecast",
+  ],
+};
+
+const verbForms: Readonly<Record<string, string>> = {
+  analyze: "analyze",
+  analyzes: "analyze",
+  analyzed: "analyze",
+  analyzing: "analyze",
+  audit: "audit",
+  audits: "audit",
+  audited: "audit",
+  auditing: "audit",
+  build: "build",
+  builds: "build",
+  built: "build",
+  building: "build",
+  calculate: "calculate",
+  calculates: "calculate",
+  calculated: "calculate",
+  calculating: "calculate",
+  check: "check",
+  checks: "check",
+  checked: "check",
+  checking: "check",
+  compare: "compare",
+  compares: "compare",
+  compared: "compare",
+  comparing: "compare",
+  convert: "convert",
+  converts: "convert",
+  converted: "convert",
+  converting: "convert",
+  create: "create",
+  creates: "create",
+  created: "create",
+  creating: "create",
+  draft: "draft",
+  drafts: "draft",
+  drafted: "draft",
+  drafting: "draft",
+  edit: "edit",
+  edits: "edit",
+  edited: "edit",
+  editing: "edit",
+  extract: "extract",
+  extracts: "extract",
+  extracted: "extract",
+  extracting: "extract",
+  find: "find",
+  finds: "find",
+  found: "find",
+  finding: "find",
+  generate: "generate",
+  generates: "generate",
+  generated: "generate",
+  generating: "generate",
+  manage: "manage",
+  manages: "manage",
+  managed: "manage",
+  managing: "manage",
+  monitor: "monitor",
+  monitors: "monitor",
+  monitored: "monitor",
+  monitoring: "monitor",
+  organize: "organize",
+  organizes: "organize",
+  organized: "organize",
+  organizing: "organize",
+  plan: "plan",
+  plans: "plan",
+  planned: "plan",
+  planning: "plan",
+  search: "search",
+  searches: "search",
+  searched: "search",
+  searching: "search",
+  scan: "scan",
+  scans: "scan",
+  scanned: "scan",
+  scanning: "scan",
+  summarize: "summarize",
+  summarizes: "summarize",
+  summarized: "summarize",
+  summarizing: "summarize",
+  write: "write",
+  writes: "write",
+  wrote: "write",
+  writing: "write",
+};
+
+const genericWords = new Set(["skill", "agent", "tool", "helper", "ai"]);
+const words = (text: string): string[] =>
+  text.toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];
+
+function inferCategory(entry: IndexEntry): Category | undefined {
+  const nameWords = new Set(
+    words(entry.name).filter((word) => !genericWords.has(word)),
+  );
+  const labelWords = new Set(
+    [...(entry.sourceTags ?? []), ...(entry.sourceCategories ?? [])]
+      .flatMap(words)
+      .filter((word) => !genericWords.has(word)),
+  );
+  const descriptionWords = new Set(
+    words(entry.description ?? "").filter((word) => !genericWords.has(word)),
+  );
+  const scores = Object.entries(categoryWords)
+    .map(([category, terms]) => {
+      const score = unique(terms).reduce(
+        (sum, term) =>
+          sum +
+          (nameWords.has(term) || labelWords.has(term)
+            ? 2
+            : descriptionWords.has(term)
+              ? 1
+              : 0),
+        0,
+      );
+      return { category: category as Exclude<Category, "other">, score };
+    })
+    .sort((a, b) => b.score - a.score);
+  const winner = scores[0];
+  if (!winner || winner.score < 2 || winner.score - (scores[1]?.score ?? 0) < 2)
+    return "other";
+  return winner.category;
+}
+
+function inferTasks(description: string | undefined): Task[] | undefined {
+  if (!description) return undefined;
+  const tasks: Task[] = [];
+  for (const sentence of description.split(/[.!?]+/u)) {
+    const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
+    if (!match) continue;
+    const word = (match[1] ?? "").toLowerCase();
+    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+    const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
+    if (!verb || !object) continue;
+    const count = words(object).length;
+    if (count < 1 || count > 8 || object.length > 120) continue;
+    const task = { verb, object };
+    if (
+      !tasks.some(
+        (item) =>
+          item.verb === verb &&
+          item.object.toLowerCase() === object.toLowerCase(),
+      )
+    )
+      tasks.push(task);
+    if (tasks.length === 5) break;
+  }
+  return tasks.length ? tasks : undefined;
+}
+
+function inferUseCases(description: string | undefined): string[] | undefined {
+  if (!description) return undefined;
+  const result: string[] = [];
+  const pattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
+  for (const match of description.matchAll(pattern)) {
+    const before = description.slice(0, match.index).trimEnd();
+    if (
+      /\b(?:(?:do|does|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall)n['’]t|shan['’]t|won['’]t|cannot|can’t|can't|don’t|don't|doesn’t|doesn't|never)\s*$/iu.test(
+        before,
+      )
+    )
+      continue;
+    const value = (match[1] ?? "").trim().slice(0, 120);
+    if (value && !result.includes(value)) result.push(value);
+    if (result.length === 5) break;
+  }
+  return result.length ? result : undefined;
+}
+
+export function inferFields(entry: IndexEntry): IndexEntry {
+  const result: IndexEntry = { ...entry };
+  if (entry.tasks?.origin !== "stated") delete result.tasks;
+  if (entry.category?.origin !== "stated") delete result.category;
+  if (entry.useCases?.origin !== "stated") delete result.useCases;
+  if (!result.category) {
+    const value = inferCategory(entry);
+    if (value) result.category = { value, origin: "worked-out" };
+  }
+  if (!result.tasks) {
+    const value = inferTasks(entry.description);
+    if (value) result.tasks = { value, origin: "worked-out" };
+  }
+  if (!result.useCases) {
+    const value = inferUseCases(entry.description);
+    if (value) result.useCases = { value, origin: "worked-out" };
+  }
+  return result;
+}
+
+function sameValue(actual: unknown, expected: unknown): boolean {
+  if (Array.isArray(actual) && Array.isArray(expected)) {
+    if (actual.length !== expected.length) return false;
+    const canonical = (value: unknown): string => {
+      if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
+      if (typeof value === "object" && value !== null)
+        return `{${Object.entries(value)
+          .sort(([a], [b]) => a.localeCompare(b))
+          .map(([key, item]) => `${JSON.stringify(key)}:${canonical(item)}`)
+          .join(",")}}`;
+      return JSON.stringify(value) ?? "undefined";
+    };
+    return actual
+      .map(canonical)
+      .sort()
+      .every((value, index) => value === expected.map(canonical).sort()[index]);
+  }
+  return actual === expected;
+}
+
+export function measureInference(examples: readonly LabelledEntry[]): {
+  category: FieldAccuracy;
+  tasks: FieldAccuracy;
+  useCases: FieldAccuracy;
+} {
+  // No hand-sorted listings exist yet, so these counts measure supplied examples only and do not claim accuracy.
+  const result = {
+    category: { correct: 0, wrong: 0, leftEmpty: 0, unlabelled: 0 },
+    tasks: { correct: 0, wrong: 0, leftEmpty: 0, unlabelled: 0 },
+    useCases: { correct: 0, wrong: 0, leftEmpty: 0, unlabelled: 0 },
+  };
+  for (const example of examples) {
+    const input: IndexEntry = { ...example.entry };
+    delete input.category;
+    delete input.tasks;
+    delete input.useCases;
+    const inferred = inferFields(input);
+    for (const field of ["category", "tasks", "useCases"] as const) {
+      const expected = example[field];
+      const actual =
+        field === "category"
+          ? inferred.category?.value
+          : inferred[field]?.value;
+      const count = result[field];
+      if (expected === undefined) count.unlabelled++;
+      else if (actual === undefined) count.leftEmpty++;
+      else if (sameValue(actual, expected)) count.correct++;
+      else count.wrong++;
+    }
+  }
+  return result;
+}
