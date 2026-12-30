@@ -7,6 +7,29 @@ import {
   trustScopeReviewView,
 } from "../packages/picker/src/trust-scope-review.ts";
 
+function findNode(nodes, predicate) {
+  for (const node of nodes) {
+    if (typeof node === "string") continue;
+    if (predicate(node)) return node;
+    const nested = findNode(node.children, predicate);
+    if (nested) return nested;
+  }
+  return null;
+}
+
+function formControls(form) {
+  const controls = [];
+  function visit(nodes) {
+    for (const node of nodes) {
+      if (typeof node === "string") continue;
+      if (node.tag === "input") controls.push(node);
+      visit(node.children);
+    }
+  }
+  visit(form.children);
+  return controls;
+}
+
 const target = {
   reviewId: "review-1",
   skillId: "github.com/acme/tools:skills/lint/SKILL.md",
@@ -73,6 +96,21 @@ test("requires one source for a skill listed on multiple sites and proposes only
   const multi = { ...target, sources: ["skills.sh", "skillsmp"] };
   const view = trustScopeReviewView(multi);
   const html = renderNodes(view.body);
+  const form = findNode(view.body, (node) => node.tag === "form");
+  assert.ok(form);
+  const controls = formControls(form);
+  assert.deepEqual(
+    controls
+      .filter((control) => control.attrs.name === "scope")
+      .map((control) => control.attrs.value),
+    ["skill", "provider", "source"],
+  );
+  assert.deepEqual(
+    controls
+      .filter((control) => control.attrs.name === "source")
+      .map((control) => control.attrs.value),
+    ["skills.sh", "skillsmp"],
+  );
   assert.match(html, /Choose the particular listing source/);
   assert.match(html, /name="source" value="skills\.sh"/);
   assert.match(html, /name="source" value="skillsmp"/);
@@ -87,23 +125,26 @@ test("requires one source for a skill listed on multiple sites and proposes only
     ).status,
     "invalid",
   );
-  assert.deepEqual(
-    readTrustScopeSelection(
-      {
-        reviewId: ["review-1"],
-        scope: ["source"],
-        source: ["skillsmp"],
-      },
-      multi,
-    ),
-    {
-      status: "proposed",
-      proposal: {
-        reviewId: "review-1",
-        scope: "source",
-        subjectId: "skillsmp",
-        subjectName: "skillsmp",
-      },
-    },
+  const submitted = Object.fromEntries(
+    controls
+      .filter(
+        (control) =>
+          control.attrs.type === "hidden" ||
+          (control.attrs.type === "radio" &&
+            ((control.attrs.name === "scope" &&
+              control.attrs.value === "source") ||
+              (control.attrs.name === "source" &&
+                control.attrs.value === "skillsmp"))),
+      )
+      .map((control) => [control.attrs.name, [control.attrs.value]]),
   );
+  assert.deepEqual(readTrustScopeSelection(submitted, multi), {
+    status: "proposed",
+    proposal: {
+      reviewId: "review-1",
+      scope: "source",
+      subjectId: "skillsmp",
+      subjectName: "skillsmp",
+    },
+  });
 });

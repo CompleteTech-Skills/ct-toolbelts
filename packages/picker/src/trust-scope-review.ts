@@ -158,56 +158,56 @@ export function trustScopeReviewView(
       cleanText(target.skillId),
       ")",
     ),
-    el(
-      "fieldset",
-      {},
-      el("legend", {}, "Choose one trust scope"),
-      scopeChoice("skill", "Trust this one skill"),
-      target.provider.status === "verified"
-        ? el(
-            "div",
-            {},
-            scopeChoice(
-              "provider",
-              `Trust verified provider ${cleanText(target.provider.name)}`,
-            ),
-            el(
-              "p",
-              {},
-              "Verified provider identity: ",
-              cleanText(target.provider.id),
-            ),
-            warningNode("provider", cleanText(target.provider.name)),
-          )
-        : el(
-            "div",
-            {},
-            scopeChoice("provider", "Trust provider (unavailable)", true),
-            el(
-              "p",
-              { class: "error" },
-              el("strong", {}, "Provider attribution is missing."),
-              " An unknown provider cannot be selected as verified.",
-            ),
-          ),
-      scopeChoice("source", "Trust one listing source"),
-    ),
-    el(
-      "fieldset",
-      {},
-      el(
-        "legend",
-        {},
-        target.sources.length > 1
-          ? "Choose the particular listing source"
-          : "Listing source",
-      ),
-      ...sourceChoices,
-      ...sources.map((source) => warningNode("source", source)),
-    ),
     actionForm(
       TRUST_SCOPE_REVIEW_ACTION,
       { reviewId: target.reviewId },
+      el(
+        "fieldset",
+        {},
+        el("legend", {}, "Choose one trust scope"),
+        scopeChoice("skill", "Trust this one skill"),
+        target.provider.status === "verified"
+          ? el(
+              "div",
+              {},
+              scopeChoice(
+                "provider",
+                `Trust verified provider ${cleanText(target.provider.name)}`,
+              ),
+              el(
+                "p",
+                {},
+                "Verified provider identity: ",
+                cleanText(target.provider.id),
+              ),
+              warningNode("provider", cleanText(target.provider.name)),
+            )
+          : el(
+              "div",
+              {},
+              scopeChoice("provider", "Trust provider (unavailable)", true),
+              el(
+                "p",
+                { class: "error" },
+                el("strong", {}, "Provider attribution is missing."),
+                " An unknown provider cannot be selected as verified.",
+              ),
+            ),
+        scopeChoice("source", "Trust one listing source"),
+      ),
+      el(
+        "fieldset",
+        {},
+        el(
+          "legend",
+          {},
+          target.sources.length > 1
+            ? "Choose the particular listing source"
+            : "Listing source",
+        ),
+        ...sourceChoices,
+        ...sources.map((source) => warningNode("source", source)),
+      ),
       el("button", { type: "submit" }, "Propose trust selection"),
     ),
   ];
