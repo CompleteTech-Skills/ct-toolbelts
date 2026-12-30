@@ -211,6 +211,36 @@ test("preserves primary category origin for full-value category filters", () => 
   ]);
 });
 
+test("does not attribute filter-only category hits to source categories", () => {
+  const snapshot = [
+    entry("worked-out-security", {
+      name: "Security item",
+      category: marked("security", "worked-out"),
+      sourceCategories: ["security"],
+    }),
+    entry("stated-infrastructure", {
+      name: "Infrastructure item",
+      category: marked("infrastructure", "stated"),
+      sourceCategories: ["infrastructure"],
+    }),
+  ];
+  const query = { filters: { category: "security" } };
+  const result = searchIndex(snapshot, query);
+  const summary = summarizeQueryMatchOrigins(snapshot, result, query);
+
+  assert.deepEqual(summary.counts, {
+    displayed: 1,
+    statedEvidence: 0,
+    workedOutOnly: 1,
+    unmarkedEvidence: 0,
+    filterOnly: 1,
+  });
+  assert.deepEqual(summary.results[0].workedOut, [
+    { field: "category", word: "security" },
+  ]);
+  assert.deepEqual(summary.results[0].unmarked, []);
+});
+
 test("uses NFKC when deciding whether a result is filter-only", () => {
   const snapshot = [entry("compatibility", { name: "株式会社" })];
   const query = { text: "㍿" };

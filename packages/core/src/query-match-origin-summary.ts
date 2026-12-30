@@ -36,6 +36,7 @@ function hasTextQuery(text: string | undefined): boolean {
 function fieldOrigins(
   entry: IndexEntry,
   match: FieldMatch,
+  queryText: string | undefined,
 ): ("stated" | "worked-out" | "unmarked")[] {
   switch (match.field) {
     case "kind":
@@ -54,6 +55,8 @@ function fieldOrigins(
         origins.push(entry.category.origin);
       }
       if (
+        queryText !== undefined &&
+        indexFieldValueMatchesWord(queryText, match.word) &&
         entry.sourceCategories?.some((value) =>
           indexFieldValueMatchesWord(value, match.word),
         )
@@ -90,7 +93,7 @@ export function summarizeQueryMatchOrigins(
       unmarked: [],
     };
     for (const match of hit.matched) {
-      for (const origin of fieldOrigins(entry, match)) {
+      for (const origin of fieldOrigins(entry, match, query.text)) {
         if (origin === "stated") reference.stated.push({ ...match });
         else if (origin === "worked-out")
           reference.workedOut.push({ ...match });
