@@ -28,6 +28,21 @@ export type LibraryEntry = {
   version: string;
   text: string;
 };
+export type LibraryReadProblem = {
+  field?: string;
+  line?: number;
+  message?: string;
+  fix?: string;
+};
+export type DetailedLibraryListing = {
+  entries: Omit<LibraryEntry, "text">[];
+  unreadable: { file: string; origin?: BeltOrigin }[];
+  rejected: {
+    file: string;
+    origin: BeltOrigin;
+    problems: LibraryReadProblem[];
+  }[];
+};
 export type PutResult =
   | { status: "stored"; entry: LibraryEntry }
   | { status: "exists"; entry: LibraryEntry }
@@ -310,5 +325,113 @@ export function openBeltLibrary(o: {
     return { entries, unreadable };
   }
 
-  return { put, list, get: readEntry, replaceIfUnchanged };
+  async function listDetailed(): Promise<DetailedLibraryListing> {
+    let names: string[];
+    try {
+      names = await fs.readdir(o.root);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return { entries: [], unreadable: [], rejected: [] };
+      throw error;
+    }
+    const entries: DetailedLibraryListing["entries"] = [];
+    const unreadable: DetailedLibraryListing["unreadable"] = [];
+    const rejected: DetailedLibraryListing["rejected"] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const id = name.slice(0, -5);
+      if (!validId.test(id)) {
+        unreadable.push({ file: name });
+        continue;
+      }
+      let record: Record<string, unknown>;
+      try {
+        const path = filePath(id);
+        const info = await fs.lstat(path);
+        if (!info.isFile() || info.isSymbolicLink()) {
+          unreadable.push({ file: name });
+          continue;
+        }
+        const raw: unknown = JSON.parse(await fs.readFile(path, "utf8"));
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          unreadable.push({ file: name });
+          continue;
+        }
+        record = raw as Record<string, unknown>;
+      } catch {
+        unreadable.push({ file: name });
+        continue;
+      }
+
+      const origin = validOrigin(record.origin) ? record.origin : undefined;
+      if (
+        record.format !== 1 ||
+        !origin ||
+        typeof record.storedAt !== "string" ||
+        !Number.isFinite(Date.parse(record.storedAt)) ||
+        new Date(record.storedAt).toISOString() !== record.storedAt ||
+        typeof record.text !== "string"
+      ) {
+        unreadable.push({ file: name, ...(origin ? { origin } : {}) });
+        continue;
+      }
+
+      let parsed: ReturnType<ReadLibraryBelt>;
+      try {
+        parsed = o.read(record.text, origin);
+      } catch {
+        unreadable.push({ file: name, origin });
+        continue;
+      }
+      if (!parsed.ok) {
+        const problems = parsed.problems.map((problem): LibraryReadProblem => {
+          if (!problem || typeof problem !== "object") return {};
+          const value = problem as Record<string, unknown>;
+          return {
+            ...(typeof value.field === "string" ? { field: value.field } : {}),
+            ...(typeof value.line === "number" && Number.isFinite(value.line)
+              ? { line: value.line }
+              : {}),
+            ...(typeof value.message === "string"
+              ? { message: value.message }
+              : {}),
+            ...(typeof value.fix === "string" ? { fix: value.fix } : {}),
+          };
+        });
+        rejected.push({ file: name, origin, problems });
+        continue;
+      }
+      if (
+        typeof parsed.belt.name !== "string" ||
+        typeof parsed.belt.version !== "string" ||
+        beltId(origin, parsed.belt.name) !== id
+      ) {
+        unreadable.push({ file: name, origin });
+        continue;
+      }
+      entries.push({
+        id,
+        origin,
+        storedAt: record.storedAt,
+        name: parsed.belt.name,
+        version: parsed.belt.version,
+      });
+    }
+    entries.sort((a, b) =>
+      a.name < b.name
+        ? -1
+        : a.name > b.name
+          ? 1
+          : a.id < b.id
+            ? -1
+            : a.id > b.id
+              ? 1
+              : 0,
+    );
+    unreadable.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    rejected.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    return { entries, unreadable, rejected };
+  }
+
+  return { put, list, listDetailed, get: readEntry, replaceIfUnchanged };
 }
