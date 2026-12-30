@@ -1,0 +1,167 @@
+import { estimateItemSize } from "./item-size.ts";
+
+export type SeenEvent = (
+  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+) & {
+  name: string;
+  event:
+    "loaded" | "instructions-read" | "definition-shown" | "called" | "unloaded";
+  text?: string;
+  /** "current" replaces prior context; otherwise distinct fragments accumulate. */
+  textMode?: "current" | "additional";
+  /** Mark this event's resulting context as the measurement-time resident snapshot. */
+  resident?: boolean;
+  /** Code-mode tools have no definition in context until shown. */
+  codeMode?: boolean;
+};
+
+export type UsageItem = (
+  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+) & {
+  name: string;
+  tokens: number;
+  loaded: boolean;
+  resident: boolean;
+  /** Estimated tokens at the marked measurement, before later changes. */
+  residentTokens?: number;
+  /** Observed context can remain after an item is unloaded. */
+  inContext?: boolean;
+  definitionInContext?: boolean;
+};
+
+export type Usage = {
+  basis: "reported" | "estimated";
+  items: UsageItem[];
+};
+
+const kinds = new Set(["skill", "tool"]);
+const eventNames = new Set([
+  "loaded",
+  "instructions-read",
+  "definition-shown",
+  "called",
+  "unloaded",
+]);
+
+type EstimatedItem = {
+  item: UsageItem;
+  texts: string[];
+  represented: Set<string>;
+  codeMode: boolean;
+};
+
+/** Report agent usage when available; otherwise estimate it from observed events. */
+export function contextUsage(input: {
+  reported?: readonly UsageItem[];
+  events: readonly SeenEvent[];
+}): Usage {
+  for (const event of input.events) {
+    if (
+      !kinds.has(event.kind) ||
+      !eventNames.has(event.event) ||
+      (event.kind === "tool" &&
+        (typeof event.serverId !== "string" || event.serverId.length === 0)) ||
+      (event.textMode !== undefined &&
+        event.textMode !== "current" &&
+        event.textMode !== "additional")
+    ) {
+      throw new TypeError("Unknown usage event kind or event name");
+    }
+  }
+
+  if (input.reported !== undefined) {
+    return { basis: "reported", items: input.reported as UsageItem[] };
+  }
+
+  const byKind = new Map<
+    SeenEvent["kind"],
+    Map<string, Map<string, EstimatedItem>>
+  >();
+  const items: EstimatedItem[] = [];
+
+  for (const event of input.events) {
+    let byName = byKind.get(event.kind);
+    if (byName === undefined) {
+      byName = new Map();
+      byKind.set(event.kind, byName);
+    }
+
+    const serverId = event.kind === "tool" ? event.serverId : "";
+    let byServer = byName.get(serverId);
+    if (byServer === undefined) {
+      byServer = new Map();
+      byName.set(serverId, byServer);
+    }
+    let estimate = byServer.get(event.name);
+    if (estimate === undefined) {
+      estimate = {
+        item: {
+          ...(event.kind === "tool"
+            ? { kind: "tool" as const, serverId: event.serverId }
+            : { kind: "skill" as const }),
+          name: event.name,
+          tokens: 0,
+          loaded: false,
+          resident: event.resident ?? false,
+          inContext: false,
+          ...(event.kind === "tool" ? { definitionInContext: false } : {}),
+        },
+        texts: [],
+        represented: new Set(),
+        codeMode: event.codeMode ?? false,
+      };
+      byServer.set(event.name, estimate);
+      items.push(estimate);
+    }
+
+    if (event.codeMode !== undefined) estimate.codeMode = event.codeMode;
+    if (event.resident !== undefined) estimate.item.resident = event.resident;
+    if (event.event === "loaded") {
+      estimate.item.loaded = true;
+      estimate.item.inContext = true;
+    }
+    if (event.kind === "tool") {
+      if (
+        event.event === "definition-shown" ||
+        (event.event === "loaded" &&
+          (!estimate.codeMode || event.text !== undefined))
+      ) {
+        estimate.item.definitionInContext = true;
+      }
+    }
+    if (
+      event.event === "instructions-read" ||
+      event.event === "definition-shown"
+    )
+      estimate.item.inContext = true;
+    if (event.event === "unloaded") estimate.item.loaded = false;
+
+    if (event.text !== undefined) {
+      const text = event.text;
+      if (event.textMode === "current") {
+        estimate.texts = [text];
+        estimate.represented = new Set(
+          [...estimate.represented].filter((fragment) =>
+            text.includes(fragment),
+          ),
+        );
+        estimate.represented.add(text);
+        estimate.item.inContext = text.length > 0;
+        if (event.kind === "tool" && text.length === 0) {
+          estimate.item.definitionInContext = false;
+        }
+      } else if (!estimate.represented.has(text)) {
+        estimate.texts.push(text);
+        estimate.represented.add(text);
+      }
+      estimate.item.tokens = estimateItemSize(estimate.texts.join(""));
+    }
+    if (event.resident === true) {
+      estimate.item.residentTokens = estimate.item.tokens;
+    } else if (event.resident === false) {
+      delete estimate.item.residentTokens;
+    }
+  }
+
+  return { basis: "estimated", items: items.map(({ item }) => item) };
+}

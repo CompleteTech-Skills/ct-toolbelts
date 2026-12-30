@@ -4,8 +4,12 @@ export type LoadItem = {
   loaded: boolean;
   /** Set false for a code-mode tool whose definition is not yet in context. */
   definitionInContext?: boolean;
-  /** This item was already in context when freeContext was measured. */
+  /** Context observed after measurement can remain even when unloaded. */
+  inContext?: boolean;
+  /** This item was present when freeContext was measured. */
   resident?: boolean;
+  /** Tokens present at measurement; omitted means the current total was measured. */
+  residentTokens?: number;
 };
 
 export type LoadScoreInput = {
@@ -126,6 +130,26 @@ export function calculateLoadScore(input: LoadScoreInput): LoadScore {
 
   for (const item of input.items) {
     const tokens = nonNegativeFinite("item tokens", item.tokens);
+    if (item.inContext !== undefined || item.residentTokens !== undefined) {
+      const present =
+        item.inContext !== false &&
+        (item.loaded || item.resident || item.inContext) &&
+        !(item.kind === "tool" && item.definitionInContext === false);
+      if (present) {
+        itemCount += 1;
+        itemTokens += tokens;
+        exactTokens = add(exactTokens, decimalFraction(tokens));
+      }
+      if (item.resident && (present || item.residentTokens !== undefined)) {
+        const measured = nonNegativeFinite(
+          "resident tokens",
+          item.residentTokens ?? tokens,
+        );
+        residentTokenCount += measured;
+        residentTokens = add(residentTokens, decimalFraction(measured));
+      }
+      continue;
+    }
     if (
       (!item.loaded && !item.resident) ||
       (item.kind === "tool" && item.definitionInContext === false)
