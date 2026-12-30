@@ -334,6 +334,47 @@ test("regex starts after default, operators, and for-await headers", () => {
   }
 });
 
+test("keyword-like property names followed by division keep imports visible", () => {
+  const cases = [
+    [
+      'const half = stats.default / 2; import "missing-default-property";',
+      "missing-default-property",
+    ],
+    [
+      'const half = stats.in / 2; import "missing-in-property";',
+      "missing-in-property",
+    ],
+    [
+      'const half = stats.of / 2; import "missing-of-property";',
+      "missing-of-property",
+    ],
+    [
+      'const half = stats.return / 2; import "missing-return-property";',
+      "missing-return-property",
+    ],
+    [
+      "var a=o.default/2,b=import('missing-minified-property');",
+      "missing-minified-property",
+    ],
+  ];
+
+  for (const [source, missingPackage] of cases) {
+    assert.ok(runtimeImports(source).includes(missingPackage));
+    const problems = checkRelease(
+      cleanInput({
+        manifest: { ...cleanInput().manifest, dependencies: {} },
+        files: [{ path: "dist/property-division.js", bytes: bytes(source) }],
+      }),
+    );
+    assert.ok(
+      problems.some((problem) =>
+        problem.includes("imports an undeclared dependency"),
+      ),
+      `expected undeclared ${missingPackage} to be reported`,
+    );
+  }
+});
+
 test("regex-start operators inside template expressions retain imports", () => {
   const cases = [
     [

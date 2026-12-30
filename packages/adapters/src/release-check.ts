@@ -143,6 +143,7 @@ function tokenizeJs(source: string): Token[] {
     }
     return (
       prev.kind === "ident" &&
+      !(beforePrev?.kind === "punct" && beforePrev.value === ".") &&
       [
         "return",
         "case",
