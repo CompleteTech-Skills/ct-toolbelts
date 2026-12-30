@@ -135,6 +135,33 @@ test("unchanged-definition server behaviour remains disclosed and unresolved", (
   );
 });
 
+test("an unowned threat cannot be presented as ready to merge", () => {
+  const unowned = rows.filter((row) => {
+    const owner = row.split("|").slice(1, -1)[4].trim();
+    return !owner
+      .split(", ")
+      .every((link) =>
+        /^\[#(\d+)\]\(https:\/\/github\.com\/CompleteTech-Skills\/ct-toolbelts\/issues\/\1\)$/.test(
+          link,
+        ),
+      );
+  });
+
+  assert.equal(unowned.length, 1);
+  assert.match(
+    unowned[0],
+    /Server changes behaviour behind the same definition/,
+  );
+  assert.match(
+    unowned[0],
+    /No owner issue is identified; maintainer assignment or written acceptance is needed/,
+  );
+  assert.match(
+    model,
+    /Before merge, the maintainer must identify an owner issue for this risk or record a written reason for accepting it/,
+  );
+});
+
 test("changed definitions follow update approval rules", () => {
   const row = rows.find((line) =>
     /^\| Tool definition changed after approval\s+\|/.test(line),
