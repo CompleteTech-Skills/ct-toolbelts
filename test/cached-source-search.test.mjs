@@ -205,6 +205,98 @@ test("one cancelled caller does not cancel a shared source search", async () => 
   assert.equal(calls, 1);
 });
 
+test("a caller after the last cancellation waits for a fresh request", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
+  let calls = 0;
+  let firstSignal;
+  let finishAborted;
+  const connector = {
+    source: "retry-after-abort",
+    search(_input, signal) {
+      calls++;
+      if (calls === 1) {
+        firstSignal = signal;
+        return new Promise((resolve) => {
+          finishAborted = () =>
+            resolve({
+              ok: false,
+              kind: "offline",
+              message: "aborted request finished",
+            });
+        });
+      }
+      return Promise.resolve({
+        ok: true,
+        results: [listing("retry-after-abort", "fresh")],
+        more: true,
+        dropped: 0,
+      });
+    },
+  };
+  const firstSource = createCachedSourceSearch(connector, cache, {
+    saveToDisk: false,
+    keepMs: 10,
+  });
+  const secondSource = createCachedSourceSearch(connector, cache, {
+    saveToDisk: false,
+    keepMs: 10,
+  });
+  const controller = new AbortController();
+  const first = firstSource.search({ text: "same" }, controller.signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  controller.abort(new Error("first caller cancelled"));
+  await assert.rejects(first, /first caller cancelled/);
+  assert.equal(firstSignal.aborted, true);
+
+  const second = secondSource.search({ text: "same" });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls, 1);
+  finishAborted();
+  assert.deepEqual(await second, {
+    ok: true,
+    results: [listing("retry-after-abort", "fresh")],
+    more: true,
+  });
+  assert.equal(calls, 2);
+});
+
+test("cached pagination survives adapter and disk cache recreation", async () => {
+  const file = memoryFile();
+  const policy = { saveToDisk: true, keepMs: 100 };
+  let calls = 0;
+  const connector = {
+    source: "pagination-cache",
+    async search() {
+      calls++;
+      return {
+        ok: true,
+        results: [listing("pagination-cache", "page")],
+        more: true,
+        dropped: 0,
+      };
+    },
+  };
+  const firstCache = createSearchCache({ file, now: () => 1000 });
+  const firstAdapter = createCachedSourceSearch(connector, firstCache, policy);
+  assert.equal((await firstAdapter.search({ text: "query" })).more, true);
+
+  const recreatedAdapter = createCachedSourceSearch(
+    connector,
+    firstCache,
+    policy,
+  );
+  assert.equal((await recreatedAdapter.search({ text: "query" })).more, true);
+
+  const reloadedCache = createSearchCache({ file, now: () => 1000 });
+  const reloadedAdapter = createCachedSourceSearch(
+    connector,
+    reloadedCache,
+    policy,
+  );
+  assert.equal((await reloadedAdapter.search({ text: "query" })).more, true);
+  assert.equal(calls, 1);
+});
+
 test("a failed connector query is retried and can recover", async () => {
   const cache = createSearchCache({ file: memoryFile(), now: () => 42 });
   let calls = 0;

@@ -25,7 +25,6 @@ export function createCachedSourceSearch(
   cache: SearchCache,
   policy: SourcePolicy,
 ): SearchSource<SearchInput, SourceListing> {
-  const pagination = new Map<string, { fetchedAt: number; more: boolean }>();
   let inFlight = sharedRequests.get(cache);
   if (!inFlight) {
     inFlight = new Map();
@@ -43,6 +42,33 @@ export function createCachedSourceSearch(
         input.page,
       ]);
       let shared = inFlight.get(key);
+      while (shared?.controller.signal.aborted) {
+        const aborted = shared;
+        if (signal) {
+          await new Promise<void>((resolve, reject) => {
+            const onAbort = () => {
+              signal.removeEventListener("abort", onAbort);
+              reject(signal.reason);
+            };
+            signal.addEventListener("abort", onAbort, { once: true });
+            aborted.promise.then(
+              () => {
+                signal.removeEventListener("abort", onAbort);
+                resolve();
+              },
+              () => {
+                signal.removeEventListener("abort", onAbort);
+                resolve();
+              },
+            );
+            if (signal.aborted) onAbort();
+          });
+        } else {
+          await aborted.promise.catch(() => undefined);
+        }
+        if (signal?.aborted) throw signal.reason;
+        shared = inFlight.get(key);
+      }
       if (!shared) {
         const controller = new AbortController();
         let pending: SharedRequest;
@@ -103,20 +129,13 @@ export function createCachedSourceSearch(
           ...(answer.retryAt === undefined ? {} : { retryAt: answer.retryAt }),
         };
       }
-      let more =
-        "more" in answer && typeof answer.more === "boolean"
-          ? answer.more
-          : false;
-      if (answer.fromCache && answer.fetchedAt !== undefined) {
-        const saved = pagination.get(key);
-        if (saved?.fetchedAt === answer.fetchedAt) more = saved.more;
-      } else if (answer.fetchedAt !== undefined) {
-        pagination.set(key, { fetchedAt: answer.fetchedAt, more });
-      }
       return {
         ok: true,
         results: [...answer.results] as SourceListing[],
-        more,
+        more:
+          "more" in answer && typeof answer.more === "boolean"
+            ? answer.more
+            : false,
       };
     },
   };
