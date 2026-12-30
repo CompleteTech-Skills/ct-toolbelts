@@ -345,7 +345,7 @@ const leadingArticles = new Set(["a", "an", "the"]);
 const taskNegation =
   "(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\\s+not|(?:should|must|would|could|shall|do|does|did)n['’]t|shan['’]t|won['’]t|cannot|can['’]t|never)";
 const taskNegationPattern = new RegExp(
-  `\\b${taskNegation}\\s+([\\p{L}]+)\\s+([^.,;!?\\n]*?)(?=\\s+\\b${taskNegation}\\s+[\\p{L}]+\\s+|[.,;!?\\n]|$)`,
+  `\\b${taskNegation}\\s+([\\p{L}]+)\\s+([^.,;!?\\n]*?)(?=\\s+(?:(?:and|or|but|nor)\\s+)?\\b${taskNegation}\\s+[\\p{L}]+\\s+|[.,;!?\\n]|$)`,
   "giu",
 );
 
@@ -366,9 +366,7 @@ function isTaskNegatedInDescription(
     const word = (match[1] ?? "").toLowerCase();
     const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
     if (verb !== task.verb) continue;
-    const objectText = (match[2] ?? "")
-      .split(/\b(?:and|or|but|nor|when)\b/iu, 1)[0]
-      ?.trim();
+    const objectText = (match[2] ?? "").split(/\bwhen\b/iu, 1)[0]?.trim();
     const objectWords = stripLeadingArticles(words(objectText ?? ""));
     if (
       objectWords.length === targetWords.length &&

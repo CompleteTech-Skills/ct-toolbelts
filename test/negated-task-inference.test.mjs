@@ -143,6 +143,29 @@ test("keeps the name task when the negated object extends it", () => {
   assert.doesNotThrow(() => checkIndexEntry(result));
 });
 
+test("matches conjunctions inside the full object without suppressing a shorter object", () => {
+  const fullObject = inferFields(
+    entry({
+      name: "scan-files-and-folders",
+      description: "This skill does not scan files and folders.",
+    }),
+  );
+  assert.equal(fullObject.tasks, undefined);
+  assert.doesNotThrow(() => checkIndexEntry(fullObject));
+
+  const shorterObject = inferFields(
+    entry({
+      name: "scan-files",
+      description: "This skill does not scan files and folders.",
+    }),
+  );
+  assert.deepEqual(
+    shorterObject.tasks,
+    marked([{ verb: "scan", object: "files" }], "worked-out"),
+  );
+  assert.doesNotThrow(() => checkIndexEntry(shorterObject));
+});
+
 test("checks a later negation after an earlier different task in the sentence", () => {
   const result = inferFields(
     entry({
