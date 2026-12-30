@@ -1,0 +1,210 @@
+import {
+  calculateLoadScore,
+  type LoadItem,
+  type LoadScore,
+  type LoadScoreInput,
+} from "./load-score.ts";
+
+export type RequestedItem = {
+  id: string;
+  name: string;
+  kind: "skill" | "tool";
+  tokens: number;
+};
+
+export type LoadContext = Omit<LoadScoreInput, "items"> & {
+  alreadyLoaded: readonly LoadItem[];
+};
+
+export type LeftOut = {
+  id: string;
+  name: string;
+  tokens: number;
+  reason: string;
+};
+
+export type LoadPlan =
+  | {
+      status: "go-ahead";
+      score: LoadScore;
+      items: RequestedItem[];
+      leftOut: LeftOut[];
+    }
+  | {
+      status: "waiting";
+      score: LoadScore;
+      limit: 75;
+      bySize: RequestedItem[];
+      agentMessage: string;
+    }
+  | { status: "refused"; reason: string };
+
+const UNATTENDED_LOAD_LIMIT = 75;
+
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function stripUnsafe(value: string): string {
+  return value.replace(unsafeTextPattern, "");
+}
+
+function compareBySize(a: RequestedItem, b: RequestedItem): number {
+  if (b.tokens !== a.tokens) {
+    return b.tokens - a.tokens;
+  }
+  return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
+}
+
+function sortBySize(items: readonly RequestedItem[]): RequestedItem[] {
+  return items.map((item) => ({ ...item })).sort(compareBySize);
+}
+
+function scoreItems(
+  items: readonly RequestedItem[],
+  context: LoadContext,
+): LoadScore {
+  const { alreadyLoaded, ...scoreInput } = context;
+  const loadedItems: LoadItem[] = [
+    ...alreadyLoaded,
+    ...items.map((item) => ({
+      kind: item.kind,
+      tokens: item.tokens,
+      loaded: true,
+    })),
+  ];
+  return calculateLoadScore({ ...scoreInput, items: loadedItems });
+}
+
+function mustWait(score: LoadScore): boolean {
+  return score.level === "strong-warning" || score.contextCapacity === 0;
+}
+
+function buildAgentMessage(
+  score: LoadScore,
+  bySize: readonly RequestedItem[],
+): string {
+  const smallerChoiceMessage =
+    score.contextCapacity === 0
+      ? "The context size is unknown, so no smaller choice goes ahead."
+      : `A smaller choice under ${UNATTENDED_LOAD_LIMIT} goes ahead.`;
+  const lines = [
+    `Load score is ${score.display} (limit ${UNATTENDED_LOAD_LIMIT}).`,
+    "The full load still waits for the user. Do not confirm it for the user.",
+    smallerChoiceMessage,
+    "Items by size:",
+    ...bySize.map(
+      (item) => `- ${stripUnsafe(item.name)} (${item.tokens} tokens)`,
+    ),
+  ];
+  return lines.join("\n");
+}
+
+/**
+ * Plan a load when no user is present to confirm a strong warning.
+ *
+ * There is no confirmation parameter and this function never returns
+ * `go-ahead` at `strong-warning` (or when `contextCapacity` is `0`).
+ *
+ * The caller keeps the original request waiting so the user can still
+ * answer it later.
+ */
+export function planUnattendedLoad(
+  requested: readonly RequestedItem[],
+  context: LoadContext,
+  chosenIds?: readonly string[],
+): LoadPlan {
+  if (requested.length === 0) {
+    return { status: "refused", reason: "No items were requested." };
+  }
+
+  const byId = new Map<string, RequestedItem>();
+  for (const item of requested) {
+    if (byId.has(item.id)) {
+      return {
+        status: "refused",
+        reason: `Duplicate requested item id: ${stripUnsafe(item.id)}`,
+      };
+    }
+    byId.set(item.id, item);
+  }
+
+  let chosen: RequestedItem[];
+  let chosenSet: Set<string> | null = null;
+  if (chosenIds === undefined) {
+    chosen = requested.map((item) => ({ ...item }));
+  } else {
+    if (chosenIds.length === 0) {
+      return { status: "refused", reason: "No items were chosen." };
+    }
+    chosenSet = new Set<string>();
+    chosen = [];
+    for (const id of chosenIds) {
+      if (chosenSet.has(id)) {
+        return {
+          status: "refused",
+          reason: `Duplicate chosen item id: ${stripUnsafe(id)}`,
+        };
+      }
+      const item = byId.get(id);
+      if (item === undefined) {
+        return {
+          status: "refused",
+          reason: `Chosen item id was not requested: ${stripUnsafe(id)}`,
+        };
+      }
+      chosenSet.add(id);
+      chosen.push({ ...item });
+    }
+  }
+
+  const score = scoreItems(chosen, context);
+  if (mustWait(score)) {
+    const bySize = sortBySize(chosen);
+    return {
+      status: "waiting",
+      score,
+      limit: UNATTENDED_LOAD_LIMIT,
+      bySize,
+      agentMessage: buildAgentMessage(score, bySize),
+    };
+  }
+
+  if (chosenSet === null || chosenSet.size === requested.length) {
+    return { status: "go-ahead", score, items: chosen, leftOut: [] };
+  }
+
+  const fullScore = scoreItems(requested, context);
+  const leftOutItems = sortBySize(
+    requested.filter((item) => !chosenSet.has(item.id)),
+  );
+  const leftOut: LeftOut[] = leftOutItems.map((item) => ({
+    id: item.id,
+    name: item.name,
+    tokens: item.tokens,
+    reason: `Left out because the full load scored ${fullScore.display} (limit ${UNATTENDED_LOAD_LIMIT}).`,
+  }));
+
+  return { status: "go-ahead", score, items: chosen, leftOut };
+}
+
+/**
+ * Format the returning-user summary of items left out of an unattended load.
+ * Returns an empty string when nothing was left out.
+ */
+export function whatWasLeftOut(
+  score: LoadScore,
+  leftOut: readonly LeftOut[],
+): string {
+  if (leftOut.length === 0) {
+    return "";
+  }
+  const lines = [
+    `Items left out so the load could go ahead (score ${score.display}, limit ${UNATTENDED_LOAD_LIMIT}):`,
+    ...leftOut.map(
+      (item) =>
+        `- ${stripUnsafe(item.name)} (${item.tokens} tokens): ${stripUnsafe(item.reason)}`,
+    ),
+    "You can still load them.",
+  ];
+  return lines.join("\n");
+}
