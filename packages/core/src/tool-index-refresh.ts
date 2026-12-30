@@ -141,9 +141,10 @@ export async function refreshServerToolIndex(
   if (
     input.index === null ||
     typeof input.index !== "object" ||
-    typeof (input.index as { refresh?: unknown }).refresh !== "function"
+    typeof (input.index as { replaceScope?: unknown }).replaceScope !==
+      "function"
   ) {
-    throw new TypeError("index must provide a refresh method");
+    throw new TypeError("index must provide a replaceScope method");
   }
   const index = input.index as LocalIndex;
 
@@ -186,6 +187,6 @@ export async function refreshServerToolIndex(
     entries.push(entry);
   }
 
-  await index.refresh(scope, entries);
+  await index.replaceScope(scope, entries);
   return { status: "refreshed", scope, entries };
 }

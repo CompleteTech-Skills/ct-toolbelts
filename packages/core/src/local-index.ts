@@ -11,6 +11,8 @@ export interface LocalIndex {
   add(scope: string, entries: readonly IndexEntry[]): Promise<void>;
   /** Replace the complete contents of a successfully read source scope. */
   refresh(scope: string, entries: readonly IndexEntry[]): Promise<void>;
+  /** Replace a complete scope without retaining its previous saved entries. */
+  replaceScope(scope: string, entries: readonly IndexEntry[]): Promise<void>;
   get(id: string): IndexEntry | undefined;
   getOutsideScope(scope: string, id: string): IndexEntry | undefined;
   all(): IndexEntry[];
@@ -138,6 +140,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     scope: string,
     entries: readonly IndexEntry[],
     replace: boolean,
+    discardPrevious = false,
   ): Promise<void> => {
     if (typeof scope !== "string" || scope.trim().length === 0)
       throw new TypeError("scope must be a non-empty string");
@@ -154,7 +157,8 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
         const existing = current.get(entry.id);
         // On refresh, the old scope can protect privacy and saved copies,
         // but only entries in the new batch can contribute metadata.
-        const prior = existing ?? previous?.get(entry.id);
+        const prior =
+          existing ?? (discardPrevious ? undefined : previous?.get(entry.id));
         let nextEntry = entry;
         if (!entry.mayBeSaved && prior?.mayBeSaved) {
           nextEntry = prior;
@@ -216,6 +220,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
   return {
     add: (scope, entries) => change(scope, entries, false),
     refresh: (scope, entries) => change(scope, entries, true),
+    replaceScope: (scope, entries) => change(scope, entries, true, true),
     get: (id) => {
       const entries = [...scopes.values()]
         .map((values) => values.get(id))

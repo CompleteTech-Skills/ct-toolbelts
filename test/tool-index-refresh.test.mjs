@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -307,6 +307,50 @@ test("requires explicit mayBeSaved and keeps false entries out of persisted stor
   });
 });
 
+test("a complete non-saveable refresh replaces an earlier saved tool", async () => {
+  await withIndexFile(async (filename, file) => {
+    const index = await openLocalIndex(file);
+    const id = toolEntryId("alpha", "ping");
+
+    await refreshServerToolIndex({
+      index,
+      server: "alpha",
+      mayBeSaved: true,
+      inventory: {
+        status: "complete",
+        tools: [{ name: "ping", description: "OLD saved text" }],
+      },
+    });
+    await refreshServerToolIndex({
+      index,
+      server: "alpha",
+      mayBeSaved: false,
+      inventory: {
+        status: "complete",
+        tools: [{ name: "ping", description: "NEW text, saving not allowed" }],
+      },
+    });
+
+    assert.deepEqual(index.get(id), {
+      id,
+      name: "ping",
+      kind: { value: "tool", origin: "stated" },
+      sources: { value: ["alpha"], origin: "stated" },
+      description: "NEW text, saving not allowed",
+      private: true,
+      mayBeSaved: false,
+    });
+    const stored = JSON.parse(await readFile(filename, "utf8"));
+    assert.equal(
+      stored.records.some(({ entry }) => entry.id === id),
+      false,
+    );
+
+    const reopened = await openLocalIndex(file);
+    assert.equal(reopened.get(id), undefined);
+  });
+});
+
 test("rejects invalid inputs and duplicate tool names without modifying existing entries", async () => {
   await withIndexFile(async (_filename, file) => {
     const index = await openLocalIndex(file);
@@ -394,10 +438,10 @@ test("escapes server and tool names so delimiter characters cannot collide", asy
   assert.notEqual(toolIndexScope("a:b"), toolIndexScope("a"));
   assert.notEqual(toolEntryId("a/b", "c"), toolEntryId("a", "b/c"));
 
-  let refreshCalls = 0;
+  let replaceCalls = 0;
   const fakeIndex = {
-    async refresh() {
-      refreshCalls += 1;
+    async replaceScope() {
+      replaceCalls += 1;
     },
   };
   await refreshServerToolIndex({
@@ -406,5 +450,5 @@ test("escapes server and tool names so delimiter characters cannot collide", asy
     mayBeSaved: true,
     inventory: { status: "unavailable" },
   });
-  assert.equal(refreshCalls, 0);
+  assert.equal(replaceCalls, 0);
 });
