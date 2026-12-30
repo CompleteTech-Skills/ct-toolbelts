@@ -23,18 +23,17 @@ export function resolveMergedSkillOrigin<L extends MergeableListing>(
   selected: MergedListing<L>,
 ): MergedSkillOrigin<L> {
   const foundOn = [...selected.foundOn];
-  const repositorySpellings = new Map<string, string>();
+  const repositories = new Set<string>();
   const folders = new Set<string>();
   let hasUnresolvedBranchPath = false;
 
   for (const listing of selected.listings) {
     if (listing.repo !== undefined) {
       const key = listing.repo.toLowerCase();
-      if (!repositorySpellings.has(key))
-        repositorySpellings.set(key, listing.repo);
+      repositories.add(key);
+      if (listing.path !== undefined) folders.add(listing.path);
     }
-    if (listing.path !== undefined) folders.add(listing.path);
-    else if (listing.repo !== undefined && listing.refAndPath !== undefined) {
+    if (listing.repo !== undefined && listing.refAndPath !== undefined) {
       hasUnresolvedBranchPath = true;
     }
   }
@@ -43,16 +42,16 @@ export function resolveMergedSkillOrigin<L extends MergeableListing>(
     reason: Extract<MergedSkillOrigin<L>, { status: "unresolved" }>["reason"],
   ): MergedSkillOrigin<L> => ({ status: "unresolved", reason, foundOn });
 
-  if (repositorySpellings.size === 0)
-    return unresolved("no-original-repository");
-  if (repositorySpellings.size > 1) return unresolved("multiple-repositories");
-  if (hasUnresolvedBranchPath) return unresolved("unresolved-branch-path");
+  if (repositories.size === 0) return unresolved("no-original-repository");
+  if (repositories.size > 1) return unresolved("multiple-repositories");
+  if (hasUnresolvedBranchPath && selected.origin?.path === undefined)
+    return unresolved("unresolved-branch-path");
   if (folders.size === 0) return unresolved("no-explicit-folder");
   if (folders.size > 1) return unresolved("multiple-folders");
 
   return {
     status: "resolved",
-    repo: repositorySpellings.values().next().value as string,
+    repo: repositories.values().next().value as string,
     path: folders.values().next().value as string,
     foundOn,
   };

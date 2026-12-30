@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { mergeListings } from "../packages/core/src/merge-listings.ts";
 import { resolveMergedSkillOrigin } from "../packages/core/src/merged-skill-origin.ts";
 
@@ -9,6 +10,14 @@ const listing = (source, overrides = {}) => ({
   listingUrl: `https://${source}.example/skills/shared-skill`,
   ...overrides,
 });
+
+const beltSchema = JSON.parse(
+  readFileSync(
+    new URL("../packages/core/src/belt.schema.json", import.meta.url),
+    "utf8",
+  ),
+);
+const repoPattern = new RegExp(beltSchema.$defs.skill.properties.repo.pattern);
 
 function merged(input, source) {
   const group = mergeListings(input).find((item) =>
@@ -28,9 +37,31 @@ test("resolves a three-site group to its original repository and folder", () => 
 
   assert.deepEqual(resolveMergedSkillOrigin(group), {
     status: "resolved",
-    repo: "github.com/Owner/Repo",
+    repo: "github.com/owner/repo",
     path: "skills/shared",
     foundOn: ["alpha", "beta", "gamma"],
+  });
+  assert.match(resolveMergedSkillOrigin(group).repo, repoPattern);
+});
+
+test("does not take a folder from repo-less content matched by hash", () => {
+  const group = merged(
+    [
+      listing("known", {
+        repo: "github.com/o/r",
+        contentHash: "same-content",
+      }),
+      listing("repo-less", {
+        path: "other/s",
+        contentHash: "same-content",
+      }),
+    ],
+    "known",
+  );
+  assert.deepEqual(resolveMergedSkillOrigin(group), {
+    status: "unresolved",
+    reason: "no-explicit-folder",
+    foundOn: ["known", "repo-less"],
   });
 });
 
@@ -134,4 +165,26 @@ test("does not infer a folder from an unresolved branch path", () => {
     resolveMergedSkillOrigin(group).reason,
     "unresolved-branch-path",
   );
+});
+
+test("uses an explicit folder that mergeListings matched to a branch path", () => {
+  const group = merged(
+    [
+      listing("explicit", {
+        repo: "github.com/example/skills",
+        path: "skills/shared",
+      }),
+      listing("branch", {
+        repo: "github.com/example/skills",
+        refAndPath: "feature/release/skills/shared",
+      }),
+    ],
+    "branch",
+  );
+  assert.deepEqual(resolveMergedSkillOrigin(group), {
+    status: "resolved",
+    repo: "github.com/example/skills",
+    path: "skills/shared",
+    foundOn: ["branch", "explicit"],
+  });
 });
