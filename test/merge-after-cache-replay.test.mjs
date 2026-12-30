@@ -96,7 +96,7 @@ function sources(cache, calls) {
 
 async function combined(sourcesToSearch) {
   return combineSearchResults(
-    await searchAllSources(sourcesToSearch, input, { timeLimitMs: 1_000 }),
+    await searchAllSources(sourcesToSearch, input, { timeLimitMs: 30_000 }),
   );
 }
 
