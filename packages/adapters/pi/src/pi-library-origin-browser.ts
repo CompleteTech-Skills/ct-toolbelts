@@ -82,7 +82,9 @@ function toView(state: BrowserState): ScreenView {
     {
       id: INSPECT_LIBRARY_ENTRY_ACTION,
       label: "Inspect selected entry",
-      enabled: state.selectedId !== null,
+      enabled:
+        state.selectedId !== null &&
+        entries.some((entry) => entry.id === state.selectedId),
       confirm: false,
     },
     {
@@ -115,7 +117,13 @@ export function createPiLibraryOriginBrowser(
     notice: "",
   };
   let refreshing = false;
+  let inspectionRequest = 0;
+  let open = true;
   let pending: Promise<void> = Promise.resolve();
+
+  const invalidateInspection = () => {
+    inspectionRequest += 1;
+  };
 
   const update = () => screen.update(toView(state));
   const refresh = async () => {
@@ -132,6 +140,7 @@ export function createPiLibraryOriginBrowser(
       state.entries = snapshot.entries.map((entry) => ({ ...entry }));
       state.unreadableCount = snapshot.unreadable.length;
       if (previous && (!current || current.version !== state.selectedVersion)) {
+        invalidateInspection();
         state.selectedId = null;
         state.selectedVersion = null;
         state.notice = current
@@ -141,6 +150,9 @@ export function createPiLibraryOriginBrowser(
         state.notice = "Library refreshed.";
       }
       update();
+    } catch {
+      state.notice = "The library could not be read. Refresh again.";
+      update();
     } finally {
       refreshing = false;
     }
@@ -148,11 +160,21 @@ export function createPiLibraryOriginBrowser(
 
   const screen = createScreen(toView(state), (event: ScreenEvent) => {
     if (event.type === "close") {
+      open = false;
+      invalidateInspection();
       emit({ type: "close" });
       return;
     }
     if (event.type === "query") {
       state.query = event.text;
+      if (
+        state.selectedId !== null &&
+        !visibleEntries(state).some((entry) => entry.id === state.selectedId)
+      ) {
+        invalidateInspection();
+        state.selectedId = null;
+        state.selectedVersion = null;
+      }
       update();
       return;
     }
@@ -162,9 +184,11 @@ export function createPiLibraryOriginBrowser(
       );
       if (!entry) return;
       if (state.selectedId === entry.id) {
+        invalidateInspection();
         state.selectedId = null;
         state.selectedVersion = null;
       } else {
+        invalidateInspection();
         state.selectedId = entry.id;
         state.selectedVersion = entry.version;
       }
@@ -181,10 +205,20 @@ export function createPiLibraryOriginBrowser(
       return;
     const id = state.selectedId;
     const version = state.selectedVersion;
+    const request = ++inspectionRequest;
     pending = library
       .get(id)
       .then((entry) => {
+        if (
+          !open ||
+          request !== inspectionRequest ||
+          state.selectedId !== id ||
+          state.selectedVersion !== version
+        ) {
+          return;
+        }
         if (!entry || entry.version !== version) {
+          invalidateInspection();
           state.selectedId = null;
           state.selectedVersion = null;
           state.notice = entry

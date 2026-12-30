@@ -171,3 +171,82 @@ test("inspection rechecks the selected version and never returns belt text", asy
   assert.equal(browser.selectedId(), null);
   assert.match(browser.render(120).join("\n"), /changed\. Select it again/);
 });
+
+test("a rejected keyboard refresh shows a notice and later input still works", async () => {
+  let calls = 0;
+  const browser = createPiLibraryOriginBrowser(
+    {
+      list: async () => {
+        calls += 1;
+        if (calls === 1) throw new Error("unreadable directory");
+        return { entries: [], unreadable: [] };
+      },
+      get: async () => undefined,
+    },
+    () => {},
+  );
+
+  await browser.handleInput("\t");
+  await browser.handleInput("\t");
+  await browser.handleInput("\x1b[B");
+  await browser.handleInput("\r");
+  assert.match(browser.render(120).join("\n"), /library could not be read/i);
+  await assert.doesNotReject(browser.handleInput("x"));
+  await assert.doesNotReject(browser.handleInput("\x1b"));
+});
+
+test("closing while inspection is pending invalidates its intent", async (t) => {
+  const root = await temporaryDirectory(t);
+  const library = openBeltLibrary(options(root));
+  const added = await library.put(beltText("pending-belt", "1.0.0"), "saved");
+  assert.equal(added.status, "stored");
+  let finishGet;
+  library.get = () =>
+    new Promise((resolve) => {
+      finishGet = resolve;
+    });
+  const intents = [];
+  const browser = createPiLibraryOriginBrowser(
+    library,
+    (intent) => intents.push(intent),
+    await library.list(),
+  );
+  await browser.handleInput("\t");
+  await browser.handleInput(" ");
+  await browser.handleInput("\t");
+  const inspecting = browser.handleInput("\r");
+  const closing = browser.handleInput("\x1b");
+  finishGet(added.entry);
+  await Promise.all([inspecting, closing]);
+
+  assert.deepEqual(intents, [{ type: "close" }]);
+});
+
+test("submitting a filter that hides the selected entry clears inspection", async (t) => {
+  const root = await temporaryDirectory(t);
+  const library = openBeltLibrary(options(root));
+  const saved = await library.put(beltText("saved-choice", "1.0.0"), "saved");
+  const intents = [];
+  const browser = createPiLibraryOriginBrowser(
+    library,
+    (intent) => intents.push(intent),
+    await library.list(),
+  );
+
+  await browser.handleInput("\t");
+  await browser.handleInput(" ");
+  assert.equal(browser.selectedId(), saved.entry.id);
+  await library.put(beltText("imported-choice", "1.0.0"), "imported");
+  await browser.refresh();
+  await browser.handleInput("\x1b[Z");
+  await browser.handleInput("origin:imported");
+  await browser.handleInput("\r");
+  assert.equal(browser.selectedId(), null);
+  assert.match(
+    browser.render(120).join("\n"),
+    /Inspect selected entry \(not available\)/,
+  );
+  await browser.handleInput("\x1b[Z");
+  await browser.handleInput("\r");
+  assert.deepEqual(intents, []);
+});
