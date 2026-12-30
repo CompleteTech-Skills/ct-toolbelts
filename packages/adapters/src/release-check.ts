@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { isBuiltin } from "node:module";
 
 export type ReleaseFile = { path: string; bytes: Uint8Array };
 
@@ -31,6 +32,7 @@ const TS_EXT = /\.(?:ts|mts|cts|tsx)$/i;
 const TEST_FILE = /\.(?:test|spec)\.(?:js|mjs|cjs|ts|mts|cts|tsx)$/i;
 const TEST_DIR = new Set(["test", "tests", "__tests__"]);
 const WINDOWS_ABS = /^[a-zA-Z]:/;
+const SAFE_PACKAGE_NAME = /^(?=.{1,214}$)(?:@[a-z0-9._-]+\/)?[a-z0-9._-]+$/;
 
 type Token =
   | { kind: "ident"; value: string }
@@ -49,7 +51,7 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 function packageNameFromSpecifier(specifier: string): string | null {
   if (
     specifier.length === 0 ||
-    specifier.startsWith("node:") ||
+    isBuiltin(specifier) ||
     specifier.startsWith(".") ||
     specifier.startsWith("/") ||
     specifier.startsWith("#")
@@ -595,9 +597,10 @@ export function checkRelease(input: ReleaseInput): string[] {
       const source = decoder.decode(file.bytes);
       for (const pkg of runtimeImports(source)) {
         if (!declaredDependencies.has(pkg)) {
-          problems.push(
-            `file "${filePath}" imports undeclared dependency "${pkg}"`,
-          );
+          const detail = SAFE_PACKAGE_NAME.test(pkg)
+            ? ` imports undeclared dependency "${pkg}"`
+            : " imports an undeclared dependency";
+          problems.push(`file "${filePath}"${detail}`);
         }
       }
     }

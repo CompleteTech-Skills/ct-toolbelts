@@ -166,6 +166,8 @@ test("an undeclared import is named", () => {
               'import "missing-static";',
               'export * from "@missing/scoped/deep";',
               'const load = () => import("missing-dynamic");',
+              'const hidden = require("TOP_SECRET_MODULE_TOKEN_98765");',
+              'import "TOP_SECRET_STATIC_TOKEN_98765";',
               "",
             ].join("\n"),
           ),
@@ -188,8 +190,31 @@ test("an undeclared import is named", () => {
       (p) => p.includes("dist/index.mjs") && p.includes("missing-dynamic"),
     ),
   );
+  assert.ok(
+    problems.some(
+      (p) =>
+        p.includes("dist/index.mjs") &&
+        p.includes("imports an undeclared dependency"),
+    ),
+  );
+  assert.ok(
+    runtimeImports('require("TOP_SECRET_MODULE_TOKEN_98765")').includes(
+      "TOP_SECRET_MODULE_TOKEN_98765",
+    ),
+  );
+  assert.ok(
+    runtimeImports('import "TOP_SECRET_STATIC_TOKEN_98765"').includes(
+      "TOP_SECRET_STATIC_TOKEN_98765",
+    ),
+  );
   for (const problem of problems) {
-    assert.equal(problem.includes(secretToken), false);
+    for (const content of [
+      secretToken,
+      "TOP_SECRET_MODULE_TOKEN_98765",
+      "TOP_SECRET_STATIC_TOKEN_98765",
+    ]) {
+      assert.equal(problem.includes(content), false);
+    }
   }
 });
 
@@ -260,6 +285,12 @@ test("CommonJS literal requires are checked and built-ins are ignored", () => {
   const source = [
     'const yaml = require("missing-require/subpath");',
     'const fs = require("node:fs");',
+    'import fs from "fs";',
+    'import path from "path";',
+    'const bareFs = require("fs");',
+    'const promises = require("fs/promises");',
+    'const barePath = import("path");',
+    'const posix = import("path/posix");',
     'const nested = require("@scope/missing/deep");',
     'const text = "require(\\"ignored\\")";',
   ].join("\n");
