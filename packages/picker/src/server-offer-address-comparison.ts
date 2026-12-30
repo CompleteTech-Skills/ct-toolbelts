@@ -5,17 +5,25 @@ import type {
   OfferServer,
   ServerPlan,
 } from "../../core/src/missing-server-offer.ts";
+import beltSchema from "../../core/src/belt.schema.json" with { type: "json" };
 import type { ServerOfferChoice } from "./server-offer-details.ts";
 import { el, type ViewNode } from "./picker-view.ts";
 
 type Address =
   | {
       readonly kind: "package";
+      readonly ecosystem: "npm" | "oci";
       readonly name: string;
       readonly version: string;
     }
-  | { readonly kind: "url"; readonly origin: string }
+  | { readonly kind: "url"; readonly href: string; readonly display: string }
+  | { readonly kind: "invalid" }
   | { readonly kind: "none" };
+
+const packageField = beltSchema.$defs.toolServer.properties.package;
+const urlField = beltSchema.$defs.toolServer.properties.url;
+const packagePattern = new RegExp(packageField.pattern);
+const urlPattern = new RegExp(urlField.pattern);
 
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
@@ -29,30 +37,51 @@ function address(server: {
   readonly url?: string;
 }): Address {
   if (server.package !== undefined && server.url === undefined) {
+    if (
+      server.package.length > packageField.maxLength ||
+      !packagePattern.test(server.package)
+    )
+      return { kind: "invalid" };
     const colon = server.package.indexOf(":");
     const at = server.package.lastIndexOf("@");
     if (colon > 0 && at > colon + 1 && at < server.package.length - 1) {
       return {
         kind: "package",
+        ecosystem: server.package.slice(0, colon) as "npm" | "oci",
         name: server.package.slice(colon + 1, at),
         version: server.package.slice(at + 1),
       };
     }
+    return { kind: "invalid" };
   }
   if (server.url !== undefined && server.package === undefined) {
+    if (
+      server.url.length > urlField.maxLength ||
+      !urlPattern.test(server.url)
+    ) {
+      return { kind: "invalid" };
+    }
     try {
       const parsed = new URL(server.url);
       if (
         parsed.protocol === "https:" &&
         parsed.username === "" &&
-        parsed.password === ""
+        parsed.password === "" &&
+        parsed.host !== ""
       ) {
-        return { kind: "url", origin: parsed.origin };
+        return {
+          kind: "url",
+          href: parsed.href,
+          display: `${parsed.origin}${parsed.pathname}`,
+        };
       }
     } catch {
-      // Invalid addresses are already classified by planServerOffers.
+      return { kind: "invalid" };
     }
+    return { kind: "invalid" };
   }
+  if (server.package !== undefined || server.url !== undefined)
+    return { kind: "invalid" };
   return { kind: "none" };
 }
 
@@ -60,15 +89,21 @@ function addressNodes(label: string, value: Address): ViewNode[] {
   if (value.kind === "package") {
     return [
       el("dt", {}, `${label} package`),
-      el("dd", {}, el("code", {}, clean(value.name))),
+      el("dd", {}, el("code", {}, clean(`${value.ecosystem}:${value.name}`))),
       el("dt", {}, `${label} version`),
       el("dd", {}, el("code", {}, clean(value.version))),
     ];
   }
   if (value.kind === "url") {
     return [
-      el("dt", {}, `${label} HTTPS origin`),
-      el("dd", {}, el("code", {}, clean(value.origin))),
+      el("dt", {}, `${label} HTTPS address`),
+      el("dd", {}, el("code", {}, clean(value.display))),
+    ];
+  }
+  if (value.kind === "invalid") {
+    return [
+      el("dt", {}, `${label} address`),
+      el("dd", {}, "Invalid package or HTTPS address."),
     ];
   }
   return [
@@ -86,7 +121,17 @@ function statusFor(
     return "No known server with this name; this server is offered separately.";
   }
   if (plan.blocked.some((entry) => entry.server === requested.server)) {
-    return "Blocked by the existing server offer decision.";
+    const blocked = plan.blocked.find(
+      (entry) => entry.server === requested.server,
+    );
+    switch (blocked?.reason) {
+      case "bad-address":
+        return "Blocked: the supplied package or HTTPS address is invalid.";
+      case "no-address":
+        return "Blocked: no package or HTTPS address was supplied.";
+      case "name-in-use":
+        return "Blocked: a server with this name is already present at a different address.";
+    }
   }
   const localNamed = local.filter((entry) => entry.server === requested.server);
   if (localNamed.length === 0) return "No known server with this name.";
@@ -97,12 +142,16 @@ function statusFor(
       const known = address(entry);
       if (known.kind !== wanted.kind) return false;
       if (known.kind === "package" && wanted.kind === "package") {
-        return known.name === wanted.name && known.version === wanted.version;
+        return (
+          known.ecosystem === wanted.ecosystem &&
+          known.name === wanted.name &&
+          known.version === wanted.version
+        );
       }
       return (
         known.kind === "url" &&
         wanted.kind === "url" &&
-        known.origin === wanted.origin
+        known.href === wanted.href
       );
     })
   ) {
@@ -128,7 +177,10 @@ export function serverOfferAddressComparison(
       (offer) => offer.server === entry.server,
     );
     const selected = choices.find(
-      (choice) => choice.index === offerIndex && choice.server === entry.server,
+      (choice) =>
+        choice.index === offerIndex &&
+        choice.server === entry.server &&
+        choice.kind === plan.offers[offerIndex]?.kind,
     );
     const children: ViewNode[] = [
       el("h3", {}, clean(entry.server)),

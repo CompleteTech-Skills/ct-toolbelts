@@ -38,8 +38,8 @@ test("compares changed package versions and keeps package and URL origins distin
   assert.match(result, /@sample\/server/);
   assert.match(result, /1\.0\.0/);
   assert.match(result, /2\.0\.0/);
-  assert.match(result, /Known HTTPS origin/);
-  assert.match(result, /Requested HTTPS origin/);
+  assert.match(result, /Known HTTPS address/);
+  assert.match(result, /Requested HTTPS address/);
   assert.match(result, /old\.example\.test/);
   assert.match(result, /new\.example\.test/);
   assert.match(result, /new_tool/);
@@ -117,4 +117,79 @@ test("a refusal leaves the other planned offer visible and available", () => {
   assert.match(result, /available_tool/);
   assert.match(result, /Unanswered/);
   assert.match(result, /https:\/\/available\.example\.test/);
+});
+
+test("shows invalid addresses and the planner's specific rejection reason", () => {
+  const requested = [
+    { server: "http", url: "http://example.test/mcp", tools: [] },
+    { server: "scheme", package: "git:tool@1.0.0", tools: [] },
+    {
+      server: "both",
+      package: "npm:tool@1.0.0",
+      url: "https://example.test",
+      tools: [],
+    },
+    { server: "none", tools: [] },
+  ];
+  const result = html(requested, []);
+
+  assert.equal(
+    (result.match(/Invalid package or HTTPS address\./g) ?? []).length,
+    3,
+  );
+  assert.equal(
+    (
+      result.match(
+        /Blocked: the supplied package or HTTPS address is invalid\./g,
+      ) ?? []
+    ).length,
+    3,
+  );
+  assert.match(result, /Blocked: no package or HTTPS address was supplied\./);
+  assert.equal((result.match(/Addressless local server/g) ?? []).length, 1);
+});
+
+test("preserves package ecosystems and HTTPS paths in blocked comparisons", () => {
+  const result = html(
+    [
+      { server: "pkg", package: "oci:tool@1.2.3", tools: [] },
+      {
+        server: "url",
+        url: "https://a.example.test/v2/mcp?token=secret",
+        tools: [],
+      },
+    ],
+    [
+      { server: "pkg", package: "npm:tool@1.2.3" },
+      { server: "url", url: "https://a.example.test/mcp" },
+    ],
+  );
+
+  assert.match(result, /npm:tool/);
+  assert.match(result, /oci:tool/);
+  assert.match(result, /https:\/\/a\.example\.test\/mcp/);
+  assert.match(result, /https:\/\/a\.example\.test\/v2\/mcp/);
+  assert.doesNotMatch(result, /token=secret/);
+  assert.equal(
+    (
+      result.match(
+        /Blocked: a server with this name is already present at a different address\./g,
+      ) ?? []
+    ).length,
+    2,
+  );
+});
+
+test("ignores a previous choice whose kind does not match the current offer", () => {
+  const requested = [
+    { server: "x", url: "https://x.example.test/mcp", tools: [] },
+  ];
+  const result = html(
+    requested,
+    [],
+    [{ index: 0, server: "x", kind: "runs-program", decision: "add" }],
+  );
+
+  assert.match(result, /Current proposed choice: Unanswered\./);
+  assert.doesNotMatch(result, /Propose adding/);
 });

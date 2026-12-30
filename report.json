@@ -2,10 +2,37 @@
   "points": [
     {
       "i": 0,
-      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
-      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
+      "point": "Invalid and unsupported addresses were shown as addressless or valid.",
+      "done": "The comparison now validates package and HTTPS fields with the belt schema and labels malformed or unsupported values invalid. The targeted regression test checks HTTP, unsupported package prefix, and both fields together, plus the planner's rejection reason."
+    },
+    {
+      "i": 1,
+      "point": "The comparison hid package ecosystems and URL paths that distinguish blocked addresses.",
+      "done": "Package rows retain npm or oci, and HTTPS rows show origin and path without query strings. The regression test checks both ecosystem differences and distinct paths while verifying that a query token is not rendered."
+    },
+    {
+      "i": 2,
+      "point": "A previous choice could apply to an offer of a different kind.",
+      "done": "Choice lookup now also checks the current offer kind. The regression test supplies a stale package choice for an HTTPS offer and expects Unanswered."
+    },
+    {
+      "i": 3,
+      "point": "The comparison dropped the npm or oci package ecosystem.",
+      "done": "Covered by point 1; the regression test proves npm:tool and oci:tool remain distinct."
+    },
+    {
+      "i": 4,
+      "point": "Invalid addresses were presented as addressless or valid and lacked the planner's rejection reason.",
+      "done": "Covered by point 0; the regression test checks invalid address labels and the bad-address explanation."
+    },
+    {
+      "i": 5,
+      "point": "A previous choice was matched without checking its offer kind.",
+      "done": "Covered by point 2; the regression test checks that the mismatched choice is unanswered."
     }
   ],
-  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
-  "left": []
+  "tests": "Node 24.24.0: npm run typecheck passed. node --experimental-strip-types --test test/server-offer-address-comparison.test.mjs passed (6 tests). npm run format:check is the portable formatting command; Prettier was run on packages/picker/src/server-offer-address-comparison.ts and test/server-offer-address-comparison.test.mjs. An initial version of the targeted test failed because its assertion also rejected the intentionally addressless row; the assertion was corrected and the targeted test passed on rerun. The ./check final gate is pending.",
+  "left": [
+    "The PR description says this work is on hold pending issues #68 and #103. Their text and status were not available locally, so that dependency or owner decision remains unverified."
+  ]
 }
