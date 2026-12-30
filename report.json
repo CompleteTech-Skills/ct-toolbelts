@@ -1,6 +1,0 @@
-{
-  "title": "Test retained identity across search filters and belt preview",
-  "summary": "I added an offline picker test using composed search selection data and a retained skill that shares its name with a tool and a belt. It checks kind-aware badge matching, preserved unrelated selection controls, the supported new-session offer, rendered announcements, and return from a belt preview. It repeats the same result rendering after the skill leaves context and confirms its badge and offer clear.",
-  "tests": "npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/retained-search-kind-resolution.test.mjs passed (1 test). ./check is the final gate.",
-  "limits": ["The test uses synthetic offline data; live agent session behavior is not exercised."]
-}
