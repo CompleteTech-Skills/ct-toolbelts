@@ -67,7 +67,12 @@ export function unloadContextReturnRanges(
             ...candidate,
             loaded: false,
             inContext: false,
-            ...(candidate.resident && candidate.residentTokens === undefined
+            ...(candidate.resident &&
+            candidate.residentTokens === undefined &&
+            !(
+              candidate.kind === "tool" &&
+              candidate.definitionInContext === false
+            )
               ? { residentTokens: candidate.tokens }
               : {}),
           }

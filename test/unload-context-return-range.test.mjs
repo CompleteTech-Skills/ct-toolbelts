@@ -56,6 +56,32 @@ test("keeps implicit measured resident credit when the item is released", () => 
   assert.equal(range.ifFullyReleased.level, "warning");
 });
 
+test("does not credit an absent code-mode tool when it is released", () => {
+  const [range] = unloadContextReturnRanges(
+    [{ id: "tool:code-mode", tokens: 40 }],
+    {
+      freeContext: 100,
+      items: [
+        {
+          kind: "tool",
+          tokens: 40,
+          loaded: true,
+          inContext: true,
+          resident: true,
+          definitionInContext: false,
+        },
+        { kind: "skill", tokens: 20, loaded: true, inContext: true },
+      ],
+    },
+    new Map([["tool:code-mode", 0]]),
+  );
+
+  assert.equal(range.ifTextStays.contextCapacity, 100);
+  assert.equal(range.ifFullyReleased.contextCapacity, 100);
+  assert.equal(range.ifTextStays.display, "50.5");
+  assert.equal(range.ifFullyReleased.display, "50.5");
+});
+
 test("counts a visible tool while retaining unrelated background text", () => {
   const [range] = unloadContextReturnRanges(
     [{ id: "tool:docs/read", tokens: 30 }],
