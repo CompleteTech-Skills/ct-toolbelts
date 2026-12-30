@@ -79,7 +79,15 @@ test("returns to interrupted pair questions with drafts and rechecks current ans
 
   const returnedAnswered = await flow.returnTo(codex.key);
   assert.equal(returnedAnswered.shouldPrompt, false);
-  assert.equal(returnedAnswered.view, null);
+  assert.notEqual(returnedAnswered.view, null);
+  assert.match(
+    renderNodes(returnedAnswered.view.body),
+    /Current: codex \/ shared-model/,
+  );
+  assert.match(
+    renderNodes(returnedAnswered.view.body),
+    /Return to claude-code \/ shared-model/,
+  );
   assert.deepEqual(returnedAnswered.saved, { state: "set", tokens: 32_000 });
   assert.equal(
     returnedAnswered.freeSpaceLabel,
@@ -101,7 +109,15 @@ test("returns to interrupted pair questions with drafts and rechecks current ans
     }),
   );
   assert.equal(reportArrives.shouldPrompt, false);
-  assert.equal(reportArrives.view, null);
+  assert.notEqual(reportArrives.view, null);
+  assert.match(
+    renderNodes(reportArrives.view.body),
+    /Current: claude-code \/ shared-model/,
+  );
+  assert.match(
+    renderNodes(reportArrives.view.body),
+    /Return to pi \/ another-model/,
+  );
   assert.equal(reportArrives.freeSpaceLabel, "Free space: 200000 tokens");
   assert.equal(reportArrives.interrupted.length, 1);
   assert.deepEqual(reportArrives.interrupted[0].key, refreshed.currentPair);

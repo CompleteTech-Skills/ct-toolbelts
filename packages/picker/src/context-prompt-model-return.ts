@@ -103,6 +103,25 @@ export function createContextPromptModelReturn(
           ...view.body,
         ],
       };
+    } else if (interrupted.length > 0) {
+      view = {
+        title: "Context questions",
+        announcement: null,
+        body: [
+          el("p", {}, `Current: ${currentPair.agent} / ${currentPair.model}`),
+          ...interrupted.map(({ key }) =>
+            actionForm(
+              "return-context-question",
+              { agent: key.agent, model: key.model },
+              el(
+                "button",
+                { type: "submit" },
+                `Return to ${key.agent} / ${key.model}`,
+              ),
+            ),
+          ),
+        ],
+      };
     }
     return {
       ...state,
