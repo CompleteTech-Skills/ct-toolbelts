@@ -60,6 +60,7 @@ export function createScorePreferencesFlow(
     settings: ScoreSettings,
     problems: readonly string[] = [],
     submittedValues?: ActionValues,
+    completedAction?: "saved" | "restored",
   ): ScorePreferencesState => {
     const score = scoreWithSettings(input.loadInput, settings);
     const warning = describeScore(score, {
@@ -67,7 +68,16 @@ export function createScorePreferencesFlow(
       personPresent: input.personPresent,
     });
     const problemList = [...problems];
-    const view = scoreSettingsView(settings, problemList, submittedValues);
+    const successMessage =
+      completedAction === undefined
+        ? undefined
+        : `Score settings ${completedAction}. Score ${warning.score}. Level: ${warning.label}.${warning.note === null ? "" : ` ${warning.note}`}`;
+    const view = scoreSettingsView(
+      settings,
+      problemList,
+      submittedValues,
+      successMessage,
+    );
     return {
       settings: { ...settings },
       score,
@@ -124,7 +134,7 @@ export function createScorePreferencesFlow(
           }
 
           current = { ...saved.settings };
-          return buildState(current);
+          return buildState(current, [], undefined, "saved");
         }
 
         if (action === "reset-levels") {
@@ -138,7 +148,7 @@ export function createScorePreferencesFlow(
           }
 
           current = { ...defaults };
-          return buildState(current);
+          return buildState(current, [], undefined, "restored");
         }
 
         return buildState(current, ["Unknown score settings action."]);
