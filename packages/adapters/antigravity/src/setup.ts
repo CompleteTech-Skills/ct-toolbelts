@@ -1,0 +1,356 @@
+export type ServerCommand = { command: string; args: readonly string[] };
+
+export type ConfigPlan =
+  | { status: "change"; before: string | null; after: string; summary: string }
+  | { status: "unchanged" }
+  | { status: "refused"; reason: string };
+
+const SERVER_KEY = "ct-toolbelts";
+const SERVERS_KEY = "mcpServers";
+
+const ADD_SUMMARY =
+  "Add ct-toolbelts to mcp_config.json. The search tool becomes always visible and costs about 280 tokens.";
+const REMOVE_SUMMARY =
+  "Remove ct-toolbelts from mcp_config.json. The search tool is no longer always visible, saving about 280 tokens.";
+
+type ParsedConfig =
+  { ok: true; root: Record<string, unknown> } | { ok: false; reason: string };
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function skipWhitespace(text: string, index: number): number {
+  let i = index;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      i += 1;
+    } else {
+      break;
+    }
+  }
+  return i;
+}
+
+function scanStringEnd(text: string, start: number): number {
+  let i = start + 1;
+  while (i < text.length) {
+    const ch = text[i];
+    if (ch === "\\") {
+      i += 2;
+      continue;
+    }
+    if (ch === '"') {
+      return i + 1;
+    }
+    i += 1;
+  }
+  return text.length;
+}
+
+function readJsonString(
+  text: string,
+  start: number,
+): { value: string; next: number } {
+  const end = scanStringEnd(text, start);
+  const value: unknown = JSON.parse(text.slice(start, end));
+  return { value: String(value), next: end };
+}
+
+function skipJsonValue(text: string, start: number): number {
+  const ch = text[start];
+  if (ch === '"') {
+    return scanStringEnd(text, start);
+  }
+  if (ch === "{" || ch === "[") {
+    let depth = 0;
+    let i = start;
+    while (i < text.length) {
+      const current = text[i];
+      if (current === '"') {
+        i = scanStringEnd(text, i);
+        continue;
+      }
+      if (current === "{" || current === "[") {
+        depth += 1;
+      } else if (current === "}" || current === "]") {
+        depth -= 1;
+        if (depth === 0) {
+          return i + 1;
+        }
+      }
+      i += 1;
+    }
+    return text.length;
+  }
+  let i = start;
+  while (i < text.length) {
+    const current = text[i];
+    if (
+      current === " " ||
+      current === "\t" ||
+      current === "\n" ||
+      current === "\r" ||
+      current === "," ||
+      current === "}" ||
+      current === "]"
+    ) {
+      break;
+    }
+    i += 1;
+  }
+  return i;
+}
+
+function checkObjectDuplicateKeys(
+  text: string,
+  start: number,
+): { hasDuplicate: boolean; next: number } {
+  const seen = new Set<string>();
+  let hasDuplicate = false;
+  let i = skipWhitespace(text, start + 1);
+  while (i < text.length && text[i] !== "}") {
+    const keyResult = readJsonString(text, i);
+    if (seen.has(keyResult.value)) {
+      hasDuplicate = true;
+    } else {
+      seen.add(keyResult.value);
+    }
+    i = skipWhitespace(text, keyResult.next);
+    if (text[i] === ":") {
+      i = skipWhitespace(text, i + 1);
+    }
+    i = skipJsonValue(text, i);
+    i = skipWhitespace(text, i);
+    if (text[i] === ",") {
+      i = skipWhitespace(text, i + 1);
+    }
+  }
+  return { hasDuplicate, next: i + 1 };
+}
+
+function findDuplicateLocation(text: string): "root" | "mcpServers" | null {
+  const start = skipWhitespace(text, 0);
+  if (text[start] !== "{") {
+    return null;
+  }
+  const seenRoot = new Set<string>();
+  let i = skipWhitespace(text, start + 1);
+  while (i < text.length && text[i] !== "}") {
+    const keyResult = readJsonString(text, i);
+    if (seenRoot.has(keyResult.value)) {
+      return "root";
+    }
+    seenRoot.add(keyResult.value);
+    i = skipWhitespace(text, keyResult.next);
+    if (text[i] === ":") {
+      i = skipWhitespace(text, i + 1);
+    }
+    if (keyResult.value === SERVERS_KEY && text[i] === "{") {
+      const nested = checkObjectDuplicateKeys(text, i);
+      if (nested.hasDuplicate) {
+        return "mcpServers";
+      }
+      i = nested.next;
+    } else {
+      i = skipJsonValue(text, i);
+    }
+    i = skipWhitespace(text, i);
+    if (text[i] === ",") {
+      i = skipWhitespace(text, i + 1);
+    }
+  }
+  return null;
+}
+
+function parseConfig(text: string): ParsedConfig {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return { ok: false, reason: "Invalid JSON in mcp_config.json." };
+  }
+  if (!isPlainObject(parsed)) {
+    return { ok: false, reason: "Root of mcp_config.json must be an object." };
+  }
+  const duplicate = findDuplicateLocation(text);
+  if (duplicate === "root") {
+    return {
+      ok: false,
+      reason: "Duplicate key at the root of mcp_config.json.",
+    };
+  }
+  if (duplicate === "mcpServers") {
+    return {
+      ok: false,
+      reason: "Duplicate key in mcpServers of mcp_config.json.",
+    };
+  }
+  if (
+    Object.hasOwn(parsed, SERVERS_KEY) &&
+    !isPlainObject(parsed[SERVERS_KEY])
+  ) {
+    return {
+      ok: false,
+      reason: "mcpServers in mcp_config.json must be an object.",
+    };
+  }
+  return { ok: true, root: parsed };
+}
+
+function isValidServerCommand(server: ServerCommand): boolean {
+  return (
+    isPlainObject(server) &&
+    typeof server.command === "string" &&
+    Array.isArray(server.args) &&
+    server.args.every((arg) => typeof arg === "string")
+  );
+}
+
+function sameArgs(left: unknown, right: readonly string[]): boolean {
+  if (!Array.isArray(left) || left.length !== right.length) {
+    return false;
+  }
+  return left.every((item, index) => item === right[index]);
+}
+
+function buildEntry(server: ServerCommand): Record<string, unknown> {
+  return {
+    command: server.command,
+    args: [...server.args],
+    tools: {
+      search: {
+        eager: true,
+      },
+    },
+  };
+}
+
+function isExpectedEntry(
+  entry: Record<string, unknown>,
+  server: ServerCommand,
+): boolean {
+  const entryKeys = Object.keys(entry);
+  if (
+    entryKeys.length !== 3 ||
+    !Object.hasOwn(entry, "command") ||
+    !Object.hasOwn(entry, "args") ||
+    !Object.hasOwn(entry, "tools")
+  ) {
+    return false;
+  }
+  if (entry.command !== server.command || !sameArgs(entry.args, server.args)) {
+    return false;
+  }
+  if (!isPlainObject(entry.tools)) {
+    return false;
+  }
+  const toolKeys = Object.keys(entry.tools);
+  if (toolKeys.length !== 1 || !Object.hasOwn(entry.tools, "search")) {
+    return false;
+  }
+  const search = entry.tools.search;
+  if (!isPlainObject(search)) {
+    return false;
+  }
+  const searchKeys = Object.keys(search);
+  return searchKeys.length === 1 && search.eager === true;
+}
+
+function formatConfig(root: Record<string, unknown>): string {
+  return `${JSON.stringify(root, null, 2)}\n`;
+}
+
+export function planAddServer(
+  text: string | null,
+  server: ServerCommand,
+): ConfigPlan {
+  if (!isValidServerCommand(server)) {
+    return {
+      status: "refused",
+      reason: "Server command must have a string command and string args.",
+    };
+  }
+
+  let root: Record<string, unknown>;
+  if (text === null) {
+    root = {};
+  } else {
+    const parsed = parseConfig(text);
+    if (!parsed.ok) {
+      return { status: "refused", reason: parsed.reason };
+    }
+    root = parsed.root;
+  }
+
+  const servers: Record<string, unknown> = Object.hasOwn(root, SERVERS_KEY)
+    ? (root[SERVERS_KEY] as Record<string, unknown>)
+    : {};
+
+  if (Object.hasOwn(servers, SERVER_KEY)) {
+    const existing = servers[SERVER_KEY];
+    if (!isPlainObject(existing)) {
+      return {
+        status: "refused",
+        reason:
+          "An existing ct-toolbelts entry is not an object; a person must decide how to update it.",
+      };
+    }
+    if (
+      existing.command !== server.command ||
+      !sameArgs(existing.args, server.args)
+    ) {
+      return {
+        status: "refused",
+        reason:
+          "An existing ct-toolbelts entry has a different command or args; a person must decide how to update it.",
+      };
+    }
+    if (isExpectedEntry(existing, server)) {
+      return { status: "unchanged" };
+    }
+  }
+
+  servers[SERVER_KEY] = buildEntry(server);
+  if (!Object.hasOwn(root, SERVERS_KEY)) {
+    root[SERVERS_KEY] = servers;
+  }
+
+  return {
+    status: "change",
+    before: text,
+    after: formatConfig(root),
+    summary: ADD_SUMMARY,
+  };
+}
+
+export function planRemoveServer(text: string | null): ConfigPlan {
+  if (text === null) {
+    return { status: "unchanged" };
+  }
+
+  const parsed = parseConfig(text);
+  if (!parsed.ok) {
+    return { status: "refused", reason: parsed.reason };
+  }
+
+  const root = parsed.root;
+  if (!Object.hasOwn(root, SERVERS_KEY)) {
+    return { status: "unchanged" };
+  }
+
+  const servers = root[SERVERS_KEY] as Record<string, unknown>;
+  if (!Object.hasOwn(servers, SERVER_KEY)) {
+    return { status: "unchanged" };
+  }
+
+  delete servers[SERVER_KEY];
+
+  return {
+    status: "change",
+    before: text,
+    after: formatConfig(root),
+    summary: REMOVE_SUMMARY,
+  };
+}
