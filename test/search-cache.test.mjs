@@ -579,6 +579,29 @@ test("a failed clear rejects, and its disk revocation is retryable by a memory-o
   );
 });
 
+test("a successful clear removes its revocation after the disk write", async () => {
+  const storage = memoryFile();
+  let fail = false;
+  const file = {
+    read: storage.read,
+    replace: async (text) => {
+      if (fail) throw new Error("disk full");
+      await storage.replace(text);
+    },
+  };
+  const cache = createSearchCache({ file, now: () => 100 });
+  await cache.search("s", input, diskPolicy, async () => answer("old"));
+  await cache.clear();
+  fail = true;
+  let asks = 0;
+  const result = await cache.search("s", input, memoryPolicy, async () => {
+    asks++;
+    return answer("fresh");
+  });
+  assert.equal(asks, 1);
+  assert.deepEqual(result.results, ["fresh"]);
+});
+
 test("expired disk results reject when their removal cannot be persisted", async () => {
   let now = 0;
   let fail = false;

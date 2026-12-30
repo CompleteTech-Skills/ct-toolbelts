@@ -310,9 +310,17 @@ export function createSearchCache(options: {
       generation++;
       inFlight.clear();
       memory.clear();
-      for (const key of diskKeys) revoke(key);
+      const clearedRevocations = new Map<string, number>();
+      for (const key of diskKeys) {
+        revoke(key);
+        const version = revocations.get(key);
+        if (version !== undefined) clearedRevocations.set(key, version);
+      }
       state.results = {};
       await persist(true);
+      for (const [key, version] of clearedRevocations) {
+        if (revocations.get(key) === version) revocations.delete(key);
+      }
     },
   };
 }
