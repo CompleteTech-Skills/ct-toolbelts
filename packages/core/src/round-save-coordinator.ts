@@ -1,0 +1,169 @@
+import { buildSaveQuestion } from "./save-question.ts";
+import type { SaveCandidate, SaveQuestion } from "./save-question.ts";
+import type { SaveMemory, SaveReason } from "./save-question-timing.ts";
+import type {
+  ItemRef,
+  NewSessionEvent,
+  SessionEvent,
+} from "./session-events.ts";
+
+export type SessionEventStore = {
+  record(event: NewSessionEvent): Promise<SessionEvent | null>;
+  list(): readonly SessionEvent[];
+};
+
+export type SaveQuestionPresenter = (
+  question: SaveQuestion,
+  eligibleItems: readonly ItemRef[],
+) => unknown | Promise<unknown>;
+
+export type SaveAnswerHandler = (
+  question: SaveQuestion,
+  answer: unknown,
+) => void | Promise<void>;
+
+export type RoundSaveOutcome =
+  | { status: "skipped"; reason: SaveReason }
+  | { status: "presented"; items: ItemRef[]; optedOut: boolean };
+
+export type RoundSaveCoordinatorOptions = {
+  project: string;
+  events: SessionEventStore;
+  memory: SaveMemory;
+  beltItems: () => readonly ItemRef[] | Promise<readonly ItemRef[]>;
+  candidates: () =>
+    readonly SaveCandidate[] | Promise<readonly SaveCandidate[]>;
+  takenNames?: () => readonly string[] | Promise<readonly string[]>;
+  job?: () => string | undefined | Promise<string | undefined>;
+  afterRounds?: number;
+  present: SaveQuestionPresenter;
+  onAnswer?: SaveAnswerHandler;
+};
+
+export type RoundSaveCoordinator = SessionEventStore & {
+  check(): Promise<RoundSaveOutcome>;
+};
+
+function refKey(ref: ItemRef): string {
+  return `${ref.kind}\0${ref.id}`;
+}
+
+function isExplicitOptOut(answer: unknown): boolean {
+  if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
+    return false;
+  }
+  return (answer as Record<string, unknown>).choice === "never-in-project";
+}
+
+function matchCandidates(
+  eligible: readonly ItemRef[],
+  available: readonly SaveCandidate[],
+): SaveCandidate[] {
+  const byKey = new Map<string, SaveCandidate>();
+  for (const candidate of available) {
+    const key = refKey(candidate.ref);
+    if (!byKey.has(key)) {
+      byKey.set(key, candidate);
+    }
+  }
+  const matched: SaveCandidate[] = [];
+  const seen = new Set<string>();
+  for (const ref of eligible) {
+    const key = refKey(ref);
+    if (seen.has(key)) continue;
+    const candidate = byKey.get(key);
+    if (!candidate) continue;
+    seen.add(key);
+    matched.push(candidate);
+  }
+  return matched;
+}
+
+/**
+ * Coordinate completed round records with SaveMemory and an injectable
+ * question presenter. Belt writes are left to the caller's onAnswer handler.
+ */
+export function createRoundSaveCoordinator(
+  options: RoundSaveCoordinatorOptions,
+): RoundSaveCoordinator {
+  if (typeof options.project !== "string" || options.project.trim() === "") {
+    throw new TypeError("Project must be a non-empty string");
+  }
+
+  let checkQueue: Promise<void> = Promise.resolve();
+
+  async function evaluate(): Promise<RoundSaveOutcome> {
+    const events = options.events.list();
+    const beltItems = await options.beltItems();
+    const decision = await options.memory.shouldAsk({
+      project: options.project,
+      events,
+      beltItems,
+      ...(options.afterRounds !== undefined
+        ? { afterRounds: options.afterRounds }
+        : {}),
+    });
+
+    if (!decision.ask) {
+      return { status: "skipped", reason: decision.reason };
+    }
+
+    const available = await options.candidates();
+    const matched = matchCandidates(decision.items, available);
+    if (matched.length < 2) {
+      return { status: "skipped", reason: "too-few" };
+    }
+
+    const takenNames = options.takenNames ? await options.takenNames() : [];
+    const job = options.job ? await options.job() : undefined;
+    const question = buildSaveQuestion({
+      candidates: matched,
+      events,
+      takenNames,
+      ...(job !== undefined ? { job } : {}),
+    });
+
+    const eligibleItems = decision.items.map((item) => ({
+      kind: item.kind,
+      id: item.id,
+    }));
+
+    // Record the set as asked before awaiting the user response so a
+    // dismissed, interrupted, or concurrent round does not re-prompt it.
+    await options.memory.markAsked(options.project, eligibleItems);
+
+    const answer = await options.present(question, eligibleItems);
+    const optedOut = isExplicitOptOut(answer);
+    if (optedOut) {
+      await options.memory.optOut(options.project);
+    }
+    if (options.onAnswer) {
+      await options.onAnswer(question, answer);
+    }
+
+    return { status: "presented", items: eligibleItems, optedOut };
+  }
+
+  function check(): Promise<RoundSaveOutcome> {
+    const task = checkQueue.then(() => evaluate());
+    checkQueue = task.then(
+      () => undefined,
+      () => undefined,
+    );
+    return task;
+  }
+
+  return {
+    async record(event: NewSessionEvent): Promise<SessionEvent | null> {
+      const recorded = await options.events.record(event);
+      if (recorded !== null && recorded.type === "round-end") {
+        await check();
+      }
+      return recorded;
+    },
+    list(): readonly SessionEvent[] {
+      return options.events.list();
+    },
+    check,
+  };
+}
