@@ -93,6 +93,21 @@ function createEstimatedSession(initialEvents, userSetting = 100_000) {
   };
 }
 
+function expectedSnapshotEstimateNote(report) {
+  if (report.usageEstimate === true && report.contextBasis === "user-setting") {
+    return "Estimate: item sizes are estimated and context size uses your setting.";
+  }
+  return report.estimate
+    ? "Estimate: the agent did not report its context size."
+    : null;
+}
+
+function assertWarningsMatchExceptEstimateNote(snapshotWarning, flowWarning) {
+  const { note: _snapshotNote, ...snapshotCore } = snapshotWarning;
+  const { note: _flowNote, ...flowCore } = flowWarning;
+  assert.deepEqual(snapshotCore, flowCore);
+}
+
 test("preferences flow and loaded snapshot share warnings across a rounded boundary, retained unload, and default restore", async () => {
   const skillId = usageItemId({ kind: "skill", name: "guide" });
   // 2 items totaling 9,584 tokens in 100,000 estimated context:
@@ -118,6 +133,7 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
 
   const report = getScoreInput(session.state);
   assert.equal(report.estimate, true);
+  const snapshotEstimateNote = expectedSnapshotEstimateNote(report);
   const { multiplier: _unused, ...loadInput } = report.input;
 
   const file = memoryFile(undefined);
@@ -147,8 +163,16 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     personPresent: false,
     settings: initial.settings,
   });
-  assert.deepEqual(defaultSnapshot.warning, initial.warning);
-  assert.deepEqual(settingsSnapshot.warning, initial.warning);
+  assert.equal(defaultSnapshot.warning.note, snapshotEstimateNote);
+  assert.equal(settingsSnapshot.warning.note, snapshotEstimateNote);
+  assertWarningsMatchExceptEstimateNote(
+    defaultSnapshot.warning,
+    initial.warning,
+  );
+  assertWarningsMatchExceptEstimateNote(
+    settingsSnapshot.warning,
+    initial.warning,
+  );
 
   // Move warning just above the displayed score "25" -> good.
   const toGood = await flow.handle({
@@ -159,13 +183,12 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     multiplier: ["5"],
   });
   assert.equal(toGood.warning.level, "good");
-  assert.deepEqual(
-    buildLoadedSnapshot(session.state, {
-      personPresent: false,
-      settings: toGood.settings,
-    }).warning,
-    toGood.warning,
-  );
+  const goodSnapshot = buildLoadedSnapshot(session.state, {
+    personPresent: false,
+    settings: toGood.settings,
+  });
+  assert.equal(goodSnapshot.warning.note, snapshotEstimateNote);
+  assertWarningsMatchExceptEstimateNote(goodSnapshot.warning, toGood.warning);
 
   // Move slowDown to "25" -> slow-down.
   const toSlow = await flow.handle({
@@ -176,13 +199,12 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     multiplier: ["5"],
   });
   assert.equal(toSlow.warning.level, "slow-down");
-  assert.deepEqual(
-    buildLoadedSnapshot(session.state, {
-      personPresent: false,
-      settings: toSlow.settings,
-    }).warning,
-    toSlow.warning,
-  );
+  const slowSnapshot = buildLoadedSnapshot(session.state, {
+    personPresent: false,
+    settings: toSlow.settings,
+  });
+  assert.equal(slowSnapshot.warning.note, snapshotEstimateNote);
+  assertWarningsMatchExceptEstimateNote(slowSnapshot.warning, toSlow.warning);
 
   // Move strongWarning to "25" with personPresent: false -> strong-warning + waiting.
   const toStrong = await flow.handle({
@@ -198,11 +220,13 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     toStrong.warning.note,
     "Estimate: the agent did not report its context size.",
   );
-  assert.deepEqual(
-    buildLoadedSnapshot(session.state, {
-      personPresent: false,
-      settings: toStrong.settings,
-    }).warning,
+  const strongSnapshot = buildLoadedSnapshot(session.state, {
+    personPresent: false,
+    settings: toStrong.settings,
+  });
+  assert.equal(strongSnapshot.warning.note, snapshotEstimateNote);
+  assertWarningsMatchExceptEstimateNote(
+    strongSnapshot.warning,
     toStrong.warning,
   );
 
@@ -229,7 +253,7 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     personPresent: false,
     settings: toStrong.settings,
   });
-  assert.deepEqual(afterUnload.warning, toStrong.warning);
+  assertWarningsMatchExceptEstimateNote(afterUnload.warning, toStrong.warning);
   assert.equal(afterUnload.warning.level, "strong-warning");
   assert.equal(afterUnload.warning.confirm, "waiting");
   assert.equal(
@@ -246,9 +270,8 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     textContent(findSectionByHeading(view, "Unloaded, but still counting")),
     /guide/,
   );
-  assert.match(
-    view.body.map(textContent).join(" "),
-    /Estimate: the agent did not report its context size\./,
+  assert.ok(
+    view.body.map(textContent).join(" ").includes(snapshotEstimateNote),
   );
 
   // Change multiplier and verify preferences flow and snapshot still match.
@@ -260,11 +283,13 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     multiplier: ["10"],
   });
   assert.equal(higherMultiplier.settings.multiplier, 10);
-  assert.deepEqual(
-    buildLoadedSnapshot(session.state, {
-      personPresent: false,
-      settings: higherMultiplier.settings,
-    }).warning,
+  const higherMultiplierSnapshot = buildLoadedSnapshot(session.state, {
+    personPresent: false,
+    settings: higherMultiplier.settings,
+  });
+  assert.equal(higherMultiplierSnapshot.warning.note, snapshotEstimateNote);
+  assertWarningsMatchExceptEstimateNote(
+    higherMultiplierSnapshot.warning,
     higherMultiplier.warning,
   );
 
@@ -278,15 +303,21 @@ test("preferences flow and loaded snapshot share warnings across a rounded bound
     restored.warning.note,
     "Estimate: the agent did not report its context size.",
   );
-  assert.deepEqual(
-    buildLoadedSnapshot(session.state, {
-      personPresent: false,
-      settings: restored.settings,
-    }).warning,
+  const restoredSettingsSnapshot = buildLoadedSnapshot(session.state, {
+    personPresent: false,
+    settings: restored.settings,
+  });
+  assert.equal(restoredSettingsSnapshot.warning.note, snapshotEstimateNote);
+  assertWarningsMatchExceptEstimateNote(
+    restoredSettingsSnapshot.warning,
     restored.warning,
   );
-  assert.deepEqual(
-    buildLoadedSnapshot(session.state, { personPresent: false }).warning,
+  const restoredDefaultSnapshot = buildLoadedSnapshot(session.state, {
+    personPresent: false,
+  });
+  assert.equal(restoredDefaultSnapshot.warning.note, snapshotEstimateNote);
+  assertWarningsMatchExceptEstimateNote(
+    restoredDefaultSnapshot.warning,
     restored.warning,
   );
 });
