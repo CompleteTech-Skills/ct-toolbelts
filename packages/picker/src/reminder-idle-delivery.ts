@@ -144,8 +144,15 @@ export function startReminderIdleDelivery(
     try {
       if (!canProceed(roundGeneration)) return;
 
-      const message = await getMessage();
-      if (!canProceed(roundGeneration) || !message) return;
+      const suppliedMessage = await getMessage();
+      if (!canProceed(roundGeneration) || !suppliedMessage) return;
+      // Suppliers may reuse one mutable object for later rounds. Capture the
+      // message for this round before any further asynchronous checks.
+      const message: ReminderMessage = {
+        id: suppliedMessage.id,
+        text: suppliedMessage.text,
+        repo: suppliedMessage.repo,
+      };
       if (shownIds.has(message.id)) return;
 
       const initiallyTurnedOff = await readOptOut();
@@ -171,7 +178,7 @@ export function startReminderIdleDelivery(
       activeMessage = message;
 
       try {
-        const result = show(view, message);
+        const result = show(view, { ...message });
         if (result && typeof result.then === "function") {
           void Promise.resolve(result).catch((error: unknown) => {
             if (activeMessage === message) {

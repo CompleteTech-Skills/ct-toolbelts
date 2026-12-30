@@ -71,8 +71,13 @@ export function scoreSettingsView(
   settings: ScoreSettings,
   problems: readonly string[] = [],
   submittedValues?: ActionValues,
+  successMessage?: string,
 ): PickerView {
   const body: ViewNode[] = [];
+
+  if (successMessage !== undefined) {
+    body.push(el("p", { class: "status" }, successMessage));
+  }
 
   if (problems.length > 0) {
     body.push(
@@ -130,6 +135,7 @@ export function scoreSettingsView(
   return {
     title: "Load score settings",
     body,
-    announcement: problems.length > 0 ? problems.join(" ") : null,
+    announcement:
+      problems.length > 0 ? problems.join(" ") : (successMessage ?? null),
   };
 }
