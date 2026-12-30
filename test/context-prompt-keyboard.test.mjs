@@ -340,3 +340,26 @@ test("close stays effective while open or edit is waiting for settings", async (
   assert.equal(edited.visible, false);
   assert.equal(edited.view, null);
 });
+
+test("close dismisses a first open or edit while settings are loading", async () => {
+  for (const action of ["open", "edit"]) {
+    const file = gatedReadFile();
+    const keyboard = createPiContextPromptKeyboard(
+      createContextPromptFlow(openContextSizes(file)),
+    );
+    const gate = file.pauseNextRead();
+    const pending = keyboard[action]({
+      key: keyA,
+      report: unreported,
+      personPresent: true,
+    });
+    await gate.started;
+
+    assert.equal(keyboard.close(), null);
+    gate.release();
+    const dismissed = await pending;
+    assert.equal(dismissed.prompt.key.model, "model-a");
+    assert.equal(dismissed.visible, false);
+    assert.equal(dismissed.view, null);
+  }
+});

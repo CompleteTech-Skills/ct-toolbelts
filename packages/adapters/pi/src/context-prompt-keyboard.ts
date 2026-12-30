@@ -139,8 +139,8 @@ export function createPiContextPromptKeyboard(
       });
     },
     close() {
-      if (prompt === undefined) return null;
       generation += 1;
+      if (prompt === undefined) return null;
       visible = false;
       return current();
     },
