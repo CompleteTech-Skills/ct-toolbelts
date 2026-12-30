@@ -152,11 +152,18 @@ test("canonicalizes operation and observed-version order for exact duplicates", 
   );
 });
 
-test("removing marked organization removes case-insensitive organization grants too", () => {
-  const orgGrant = approval({
+test("marked organization grants retain their own evidence and removable rows", () => {
+  const first = approval({
     scope: "organization",
     scopeId: "Acme",
-    setting: "never-ask",
+    setting: "one-time",
+  });
+  const second = approval({
+    scope: "organization",
+    scopeId: "acme",
+    itemId: "skill:beta",
+    approvedVersion: "v2",
+    setting: "one-time-plus-updates",
   });
   const unrelated = approval({
     scope: "organization",
@@ -165,22 +172,50 @@ test("removing marked organization removes case-insensitive organization grants 
   });
   const state = {
     grants: [
-      saved(orgGrant),
-      saved({ ...orgGrant, scopeId: "ACME" }),
+      saved(first, "First grant"),
+      saved({ ...first, scopeId: "ACME" }),
+      saved(second, "Second grant"),
       saved(unrelated),
     ],
     organizations: [{ login: "acme", membership: "confirmed" }],
   };
-  const row = listTrust(state).find(
-    (item) => item.group === "organization" && item.scopeId === "acme",
+  const rows = listTrust(state).filter(
+    (item) =>
+      item.group === "organization" && item.scopeId.toLowerCase() === "acme",
   );
-  assert.equal(row.setting, "never-ask");
-  assert.equal(removeTrust(state, row.key, "user").state.grants.length, 1);
-  const result = removeTrust(state, row.key, "user");
+  assert.equal(rows.length, 3);
+  const firstRow = rows.find((row) => row.label === "First grant");
+  const secondRow = rows.find((row) => row.label === "Second grant");
+  const membershipRow = rows.find((row) => row.membership === "confirmed");
+  assert.equal(firstRow.setting, "one-time");
+  assert.equal(firstRow.version, "v1");
+  assert.equal(secondRow.setting, "one-time-plus-updates");
+  assert.equal(secondRow.version, "v2");
+  assert.equal(membershipRow.setting, null);
+  assert.equal(membershipRow.version, null);
+  assert.equal(removeTrust(state, firstRow.key, "user").state.grants.length, 2);
+  const result = removeTrust(state, membershipRow.key, "user");
   assert.deepEqual(result.state.organizations, []);
   assert.deepEqual(
     result.state.grants.map(({ grant }) => grant.scopeId),
     ["other"],
+  );
+});
+
+test("exact duplicate grants under a marked organization share one row", () => {
+  const grant = approval({ scope: "organization", scopeId: "acme" });
+  const state = {
+    grants: [saved(grant), saved({ ...grant })],
+    organizations: [{ login: "Acme", membership: "unchecked" }],
+  };
+  const rows = listTrust(state).filter((row) => row.label === "acme");
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].setting, "one-time");
+  assert.equal(rows[0].membership, null);
+  assert.equal(removeTrust(state, rows[0].key, "user").state.grants.length, 0);
+  assert.equal(
+    removeTrust(state, rows[0].key, "user").state.organizations.length,
+    1,
   );
 });
 

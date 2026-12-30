@@ -22,7 +22,7 @@ export type TrustRow = {
   group: "approval" | "provider" | "source" | "organization";
   label: string;
   scopeId: string;
-  setting: ApprovalEvidence["setting"];
+  setting: ApprovalEvidence["setting"] | null;
   version: string | null;
   savedAt: string | null;
   membership: "confirmed" | "unchecked" | null;
@@ -173,7 +173,9 @@ export function checkTrustState(value: unknown): TrustState {
 function grantKey(grant: ApprovalEvidence): string {
   return JSON.stringify([
     grant.scope,
-    grant.scopeId,
+    grant.scope === "organization"
+      ? grant.scopeId.toLowerCase()
+      : grant.scopeId,
     grant.itemId ?? null,
     grant.setting,
     grant.valid,
@@ -208,11 +210,6 @@ export function listTrust(state: TrustState): TrustRow[] {
   );
   for (const saved of state.grants) {
     const grant = saved.grant;
-    if (
-      grant.scope === "organization" &&
-      marked.has(grant.scopeId.toLowerCase())
-    )
-      continue;
     const key = grantKey(grant);
     if (!rows.has(key)) {
       rows.set(key, {
@@ -228,19 +225,15 @@ export function listTrust(state: TrustState): TrustRow[] {
     }
   }
   for (const [login, organization] of marked) {
-    const matching = state.grants.find(
-      ({ grant }) =>
-        grant.scope === "organization" && grant.scopeId.toLowerCase() === login,
-    );
-    const key = JSON.stringify(["organization", login]);
+    const key = JSON.stringify(["organization", login, "membership"]);
     rows.set(key, {
       key,
       group: "organization",
       label: organization.login,
       scopeId: login,
-      setting: "never-ask",
-      version: matching?.grant.approvedVersion ?? null,
-      savedAt: matching?.savedAt ?? null,
+      setting: null,
+      version: null,
+      savedAt: null,
       membership: organization.membership,
     });
   }
@@ -270,7 +263,12 @@ export function removeTrust(
   let organizations = state.organizations;
   if (
     row.group === "organization" &&
-    row.key === JSON.stringify(["organization", row.scopeId.toLowerCase()]) &&
+    row.key ===
+      JSON.stringify([
+        "organization",
+        row.scopeId.toLowerCase(),
+        "membership",
+      ]) &&
     state.organizations.some(
       (organization) =>
         organization.login.toLowerCase() === row.scopeId.toLowerCase(),
