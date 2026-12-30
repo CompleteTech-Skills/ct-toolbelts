@@ -205,6 +205,54 @@ test("one cancelled caller does not cancel a shared source search", async () => 
   assert.equal(calls, 1);
 });
 
+test("a cache clear gives the replacement request independent cancellation", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1000 });
+  const calls = [];
+  const connector = {
+    source: "cleared-shared",
+    search(_input, signal) {
+      return new Promise((resolve) => {
+        calls.push({
+          signal,
+          finish: () =>
+            resolve({
+              ok: true,
+              results: [listing("cleared-shared", `request-${calls.length}`)],
+              more: false,
+              dropped: 0,
+            }),
+        });
+      });
+    },
+  };
+  const source = createCachedSourceSearch(connector, cache, {
+    saveToDisk: false,
+    keepMs: 10,
+  });
+  const input = { text: "same after clear" };
+  const firstController = new AbortController();
+  const first = source.search(input, firstController.signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 1);
+
+  await cache.clear();
+  const secondController = new AbortController();
+  const second = source.search(input, secondController.signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  calls[0].finish();
+  assert.equal((await first).ok, true);
+
+  const third = source.search(input, new AbortController().signal);
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(calls.length, 2);
+  secondController.abort(new Error("second caller cancelled"));
+  await assert.rejects(second, /second caller cancelled/);
+  assert.equal(calls[1].signal.aborted, false);
+  calls[1].finish();
+  assert.equal((await third).ok, true);
+});
+
 test("a private joiner prevents a shared result from being saved to disk", async () => {
   let stored;
   const file = {

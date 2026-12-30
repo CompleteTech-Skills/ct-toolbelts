@@ -70,6 +70,7 @@ export function createCachedSourceSearch(
         shared = inFlight.get(key);
       }
       let answerPromise: Promise<CachedAnswer<SavedAnswer>>;
+      let active = true;
       if (!shared) {
         const controller = new AbortController();
         let pending: SharedRequest;
@@ -88,12 +89,29 @@ export function createCachedSourceSearch(
         // Let the cache apply each adapter's policy even when this adapter
         // joins an upstream request already reserved by another one. The cache
         // shares the pending answer and runs reserve() for every caller.
-        answerPromise = cache.search(connector.source, input, policy, () =>
-          connector.search(input, shared!.controller.signal),
-        );
+        answerPromise = cache.search(connector.source, input, policy, () => {
+          // cache.clear() drops its pending request map without knowing
+          // about this adapter's map. If this callback runs, the cache has
+          // started a distinct upstream request, so give it its own
+          // controller and caller count instead of reusing the old one.
+          const previous = shared!;
+          if (active) previous.callers--;
+          const request: SharedRequest = {
+            controller: new AbortController(),
+            callers: active ? 1 : 0,
+            promise: answerPromise,
+          };
+          if (!active) request.controller.abort();
+          shared = request;
+          inFlight.set(key, request);
+          return connector
+            .search(input, request.controller.signal)
+            .finally(() => {
+              if (inFlight.get(key) === request) inFlight.delete(key);
+            });
+        });
       }
       shared.callers++;
-      let active = true;
       const leave = () => {
         if (!active) return;
         active = false;
