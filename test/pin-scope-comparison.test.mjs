@@ -1,9 +1,10 @@
 import test from "node:test";
+import { resolve } from "node:path";
 import assert from "node:assert/strict";
 import { comparePinnedBeltScopes } from "../packages/core/src/pin-scope-comparison.ts";
 
-const projectA = "/work/project-a";
-const projectB = "/work/project-b";
+const projectA = resolve("/work/project-a");
+const projectB = resolve("/work/project-b");
 
 test("compares effective scopes and preserves overlapping reasons once per belt", () => {
   const pins = [
@@ -14,7 +15,11 @@ test("compares effective scopes and preserves overlapping reasons once per belt"
     { belt: "both-global", agent: "codex", project: projectB },
     { belt: "only-a", agent: "codex", project: projectA },
     { belt: "only-other-agent", agent: "claude-code", project: projectA },
-    { belt: "only-other-project", agent: "codex", project: "/work/elsewhere" },
+    {
+      belt: "only-other-project",
+      agent: "codex",
+      project: resolve("/work/elsewhere"),
+    },
   ];
 
   assert.deepEqual(comparePinnedBeltScopes(pins, "codex", projectA, projectB), {
@@ -38,7 +43,13 @@ test("compares effective scopes and preserves overlapping reasons once per belt"
 test("returns empty selections for projects with no pins", () => {
   assert.deepEqual(
     comparePinnedBeltScopes(
-      [{ belt: "elsewhere", agent: "codex", project: "/work/elsewhere" }],
+      [
+        {
+          belt: "elsewhere",
+          agent: "codex",
+          project: resolve("/work/elsewhere"),
+        },
+      ],
       "codex",
       projectA,
       projectB,
