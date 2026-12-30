@@ -1,4 +1,6 @@
 import test from "node:test";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
 import assert from "node:assert/strict";
 import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -670,4 +672,209 @@ test("memory-only expiry does not require disk writes or leave stale revocations
     (await cache.search("disk", input, memoryPolicy, ask)).results,
     ["memory 3"],
   );
+});
+
+test("live caches reserve the same daily budget on one path", async (t) => {
+  const path = join(await sandbox(t), "shared", "cache.json");
+  let now = Date.UTC(2026, 0, 1, 12);
+  const create = () =>
+    createSearchCache({ file: nodeCacheFile(path), now: () => now });
+  const a = create();
+  const b = create();
+  await a.clear();
+  await b.clear();
+  let asks = 0;
+  const search = (cache, text) =>
+    cache.search("s", { text }, { ...memoryPolicy, dailyLimit: 2 }, async () =>
+      answer(++asks),
+    );
+
+  for (const [i, cache] of [a, b, a, b].entries()) {
+    const response = await search(cache, String(i));
+    assert.equal(response.ok, i < 2);
+  }
+  assert.equal(asks, 2);
+  now = Date.UTC(2026, 0, 2);
+  const responses = await Promise.all(
+    [a, b, a, b, a, b].map((cache, i) => search(cache, String(i))),
+  );
+  assert.equal(responses.filter((response) => response.ok).length, 2);
+  assert.equal(asks, 4);
+  assert.equal((await search(create(), "restart")).kind, "limit-reached");
+});
+
+test("a late result preserves another process's reservations, results and retry block", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const create = () =>
+    createSearchCache({ file: nodeCacheFile(path), now: () => 100 });
+  const cache = create();
+  const policy = { ...diskPolicy, dailyLimit: 2 };
+  const moduleUrl = new URL(
+    "../packages/core/src/search-cache.ts",
+    import.meta.url,
+  );
+  await cache.search("s", input, policy, async () => {
+    const script = `
+      import { createSearchCache, nodeCacheFile } from ${JSON.stringify(moduleUrl.href)};
+      const cache = createSearchCache({ file: nodeCacheFile(process.argv[1]), now: () => 100 });
+      const policy = ${JSON.stringify(policy)};
+      const result = await cache.search("s", {text: "peer"}, policy, async () => ({ok: true, results: ["peer"]}));
+      if (!result.ok) throw new Error("second reservation failed");
+      await cache.search("other", {text: "slow"}, policy, async () => ({
+        ok: false, kind: "wait", message: "wait", retryAt: 500,
+      }));
+    `;
+    await promisify(execFile)(
+      process.execPath,
+      [
+        "--experimental-strip-types",
+        "--input-type=module",
+        "--eval",
+        script,
+        path,
+      ],
+      { timeout: 15_000 },
+    );
+    return answer("late");
+  });
+  const unexpected = async () => assert.fail("unexpected upstream request");
+  for (const instance of [cache, create()]) {
+    const blocked = await instance.search(
+      "s",
+      { text: "third" },
+      policy,
+      unexpected,
+    );
+    assert.equal(blocked.kind, "limit-reached");
+    assert.deepEqual(
+      (await instance.search("s", { text: "peer" }, policy, unexpected))
+        .results,
+      ["peer"],
+    );
+    assert.equal(
+      (await instance.search("other", input, policy, unexpected)).retryAt,
+      500,
+    );
+  }
+});
+
+test("a peer clear preserves counts and prevents pending results from returning to disk", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const create = () =>
+    createSearchCache({ file: nodeCacheFile(path), now: () => 42 });
+  const a = create();
+  const b = create();
+  await b.clear();
+  await a.search("s", input, diskPolicy, async () => {
+    await b.clear();
+    return answer("before clear");
+  });
+  assert.doesNotMatch(await readFile(path, "utf8"), /before clear/);
+  for (const cache of [a, b, create()]) {
+    const result = await cache.search(
+      "s",
+      input,
+      { ...diskPolicy, dailyLimit: 1 },
+      async () => answer("wrong"),
+    );
+    assert.equal(result.kind, "limit-reached");
+  }
+});
+
+test("unrelated writes cannot restore a result revoked by a peer", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const create = () =>
+    createSearchCache({ file: nodeCacheFile(path), now: () => 42 });
+  const a = create();
+  const b = create();
+  await a.search("s", input, diskPolicy, async () => answer("secret"));
+  await b.search("s", input, memoryPolicy, async () => answer("wrong"));
+  await a.search("other", input, diskPolicy, async () => answer("another"));
+  assert.doesNotMatch(await readFile(path, "utf8"), /secret/);
+});
+
+test("failed shared reservations do not spend an unrecorded request or strand the lock", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const file = nodeCacheFile(path);
+  const cache = createSearchCache({
+    file: {
+      ...file,
+      replace: async () => {
+        throw new Error("disk full");
+      },
+    },
+    now: () => 42,
+  });
+  let asks = 0;
+  const ask = async () => answer(++asks);
+  await assert.rejects(
+    cache.search("s", input, memoryPolicy, ask),
+    /disk full/,
+  );
+  assert.equal(asks, 0);
+  const peer = createSearchCache({ file: nodeCacheFile(path), now: () => 42 });
+  assert.equal((await peer.search("s", input, memoryPolicy, ask)).ok, true);
+  assert.equal(asks, 1);
+});
+
+test("damaged count containers cannot silently drop shared reservations", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  await nodeCacheFile(path).replace(
+    JSON.stringify({ version: 1, counts: [], results: {}, blocks: {} }),
+  );
+  const create = () =>
+    createSearchCache({ file: nodeCacheFile(path), now: () => 42 });
+  const policy = { ...memoryPolicy, dailyLimit: 1 };
+  await create().search("s", input, policy, async () => answer("first"));
+  const second = await create().search("s", input, policy, async () =>
+    answer("wrong"),
+  );
+  assert.equal(second.kind, "limit-reached");
+});
+
+test("overlapping failures share one reservation and release it for later searches", async (t) => {
+  const path = join(await sandbox(t), "cache.json");
+  const cache = createSearchCache({ file: nodeCacheFile(path), now: () => 42 });
+  const policy = { ...memoryPolicy, dailyLimit: 2 };
+  let asks = 0;
+  const ask = () => {
+    asks++;
+    throw new Error("source unavailable");
+  };
+  const failures = await Promise.allSettled([
+    cache.search("s", input, policy, ask),
+    cache.search("s", input, policy, ask),
+  ]);
+  for (const failure of failures) {
+    assert.equal(failure.status, "rejected");
+    assert.match(failure.reason.message, /source unavailable/);
+  }
+  assert.equal(asks, 1);
+  const result = await cache.search("s", input, policy, async () =>
+    answer("fresh"),
+  );
+  assert.equal(result.ok, true);
+});
+
+test("a transient read failure cannot reset the shared daily count", async () => {
+  const storage = memoryFile();
+  let unavailable = false;
+  const file = {
+    ...storage,
+    async read() {
+      if (unavailable) throw new Error("read failed");
+      return storage.read();
+    },
+  };
+  const create = () => createSearchCache({ file, now: () => 100 });
+  const policy = { ...memoryPolicy, dailyLimit: 1 };
+  let asks = 0;
+  const ask = async () => answer(++asks);
+  await create().search("s", input, policy, ask);
+  unavailable = true;
+  await assert.rejects(create().search("s", input, policy, ask), /read failed/);
+  unavailable = false;
+  const response = await create().search("s", input, policy, ask);
+  assert.equal(response.kind, "limit-reached");
+  assert.equal(asks, 1);
 });

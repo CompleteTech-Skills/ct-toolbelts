@@ -12,6 +12,8 @@ export type SourcePolicy = {
 
 /** Minimal storage boundary, useful for tests and alternate stores. */
 export type CacheFile = {
+  /** Shared stores must serialize read/modify/replace across all their handles. */
+  withLock?<T>(operation: () => Promise<T>): Promise<T>;
   read(): Promise<string | undefined>;
   replace(text: string): Promise<void>;
 };
@@ -47,6 +49,7 @@ type StoredResult = {
 
 type State = {
   version: 1;
+  generation?: string;
   counts: Record<string, number>;
   results: Record<string, StoredResult>;
   blocks: Record<string, number>;
@@ -89,6 +92,10 @@ function nextUtcMidnight(now: number): number {
   );
 }
 
+function isRecord(value: unknown): boolean {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
 function parseState(text: string | undefined): State {
   if (text === undefined) return emptyState();
   try {
@@ -97,13 +104,18 @@ function parseState(text: string | undefined): State {
       typeof value !== "object" ||
       value === null ||
       (value as State).version !== 1 ||
-      typeof (value as State).counts !== "object" ||
-      typeof (value as State).results !== "object" ||
-      typeof (value as State).blocks !== "object"
+      !isRecord((value as State).counts) ||
+      !isRecord((value as State).results) ||
+      !isRecord((value as State).blocks)
     ) {
       return emptyState();
     }
     const candidate = value as State;
+    if (
+      candidate.generation !== undefined &&
+      typeof candidate.generation !== "string"
+    )
+      return emptyState();
     for (const [key, count] of Object.entries(candidate.counts)) {
       if (!key || !Number.isSafeInteger(count) || count < 0)
         return emptyState();
@@ -128,61 +140,160 @@ function parseState(text: string | undefined): State {
   }
 }
 
+// Serialize users of the same adapter, including stores without a file lock.
+const queues = new WeakMap<CacheFile, Promise<void>>();
+
+function serialized<T>(
+  file: CacheFile,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const ready = queues.get(file) ?? Promise.resolve();
+  const result = ready.then(operation);
+  queues.set(
+    file,
+    result.then(
+      () => undefined,
+      () => undefined,
+    ),
+  );
+  return result;
+}
+
 /** Create a cache that keeps source results in memory and selected results on disk. */
 export function createSearchCache(options: {
   file: CacheFile;
   now(): number;
 }): SearchCache {
-  let state = emptyState();
-  let loadPromise: Promise<void> | undefined;
-  let writes = Promise.resolve();
-  const inFlight = new Map<
-    string,
-    { promise: Promise<CachedAnswer<SavedAnswer>>; diskAllowed: boolean }
-  >();
-  let generation = 0;
+  const { file } = options;
+  type Pending = {
+    promise: Promise<CachedAnswer<SavedAnswer>>;
+    diskAllowed: boolean;
+  };
+  const inFlight = new Map<string, Pending>();
+  let generation: string | undefined;
+  // Only private answers and failed writes live here. Disk results always come
+  // from the locked snapshot, so an unrelated write cannot revive a deletion.
   const memory = new Map<string, StoredResult>();
+  const unsavedCounts = new Map<string, number>();
+  const unsavedBlocks = new Map<string, number>();
 
-  async function load(): Promise<void> {
-    loadPromise ??= options.file
-      .read()
-      .then((text) => {
-        state = parseState(text);
-        for (const [key, value] of Object.entries(state.results)) {
-          memory.set(key, value);
-          diskKeys.add(key);
-        }
-      })
-      .catch(() => {
-        state = emptyState();
-      });
-    await loadPromise;
-  }
-
-  function persist(required = false): Promise<void> {
-    const diskResults: State["results"] = {};
-    for (const [key, value] of memory) {
-      if (diskKeys.has(key)) diskResults[key] = value;
+  function withState<T>(operation: (state: State) => Promise<T>): Promise<T> {
+    async function update() {
+      // Only a missing file is empty. A read error must not reset a budget.
+      const state = parseState(await file.read());
+      if (generation !== state.generation) {
+        generation = state.generation;
+        memory.clear();
+        inFlight.clear();
+      }
+      for (const [day, count] of unsavedCounts)
+        state.counts[day] = (state.counts[day] ?? 0) + count;
+      for (const [source, deadline] of unsavedBlocks)
+        state.blocks[source] = Math.max(state.blocks[source] ?? 0, deadline);
+      return operation(state);
     }
-    const snapshot: State = {
-      version: 1,
-      counts: { ...state.counts },
-      results: diskResults,
-      blocks: { ...state.blocks },
-    };
-    const write = writes
-      .catch(() => undefined)
-      .then(() => options.file.replace(JSON.stringify(snapshot)));
-    writes = write.catch(() => undefined);
-    return required ? write : writes;
+    return file.withLock ? file.withLock(update) : update();
   }
 
-  const diskKeys = new Set<string>();
-  const revocations = new Map<string, number>();
-  let revocationVersion = 0;
+  async function persist(state: State, required = false): Promise<boolean> {
+    try {
+      await file.replace(JSON.stringify(state));
+      unsavedCounts.clear();
+      unsavedBlocks.clear();
+      return true;
+    } catch (error) {
+      if (required) throw error;
+      return false;
+    }
+  }
 
-  function revoke(key: string): void {
-    if (diskKeys.delete(key)) revocations.set(key, ++revocationVersion);
+  async function reserve(
+    state: State,
+    source: string,
+    key: string,
+    policy: SourcePolicy,
+  ): Promise<CachedAnswer<SavedAnswer> | undefined> {
+    const now = options.now();
+    let removed = false;
+    for (const [id, result] of memory) {
+      if (result.fetchedAt + result.keepMs <= now) memory.delete(id);
+    }
+    for (const [id, result] of Object.entries(state.results)) {
+      if (result.fetchedAt + result.keepMs <= now) {
+        delete state.results[id];
+        removed = true;
+      }
+    }
+    const pending = inFlight.get(key);
+    if (!policy.saveToDisk) {
+      if (pending) pending.diskAllowed = false;
+      if (state.results[key]) {
+        if (!memory.has(key)) memory.set(key, state.results[key]);
+        delete state.results[key];
+        removed = true;
+      }
+    }
+    if (removed) await persist(state, true);
+    const saved = memory.get(key) ?? state.results[key];
+    if (saved && now - saved.fetchedAt < policy.keepMs)
+      return { ...saved.answer, fetchedAt: saved.fetchedAt, fromCache: true };
+    if (pending) return undefined;
+
+    const blockedUntil = state.blocks[source];
+    if (blockedUntil !== undefined && blockedUntil > now) {
+      return {
+        ok: false,
+        kind: "limit-reached",
+        message: `Search source ${source} asked to wait`,
+        retryAt: blockedUntil,
+      };
+    }
+    delete state.blocks[source];
+
+    const requestDay = countKey(source, now);
+    const count = state.counts[requestDay] ?? 0;
+    if (policy.dailyLimit !== undefined && count >= policy.dailyLimit) {
+      return {
+        ok: false,
+        kind: "limit-reached",
+        message: `Daily search limit reached for ${source}`,
+        retryAt: nextUtcMidnight(now),
+      };
+    }
+
+    // A shared reservation must be visible to the next lock holder before ask.
+    state.counts[requestDay] = count + 1;
+    if (!(await persist(state, !!file.withLock)))
+      unsavedCounts.set(requestDay, (unsavedCounts.get(requestDay) ?? 0) + 1);
+  }
+
+  async function record(
+    source: string,
+    key: string,
+    keepMs: number,
+    pending: Pending,
+    answer: SavedAnswer,
+    fetchedAt: number,
+  ): Promise<void> {
+    // If saving the response fails, keep the answer or retry deadline locally
+    // without rewriting a stale snapshot.
+    if (answer.ok) {
+      if (inFlight.get(key) !== pending) return;
+      const result: StoredResult = { fetchedAt, keepMs, answer };
+      memory.set(key, result);
+      if (!pending.diskAllowed) return;
+      await withState(async (state) => {
+        if (inFlight.get(key) !== pending) return;
+        state.results[key] = result;
+        if (await persist(state)) memory.delete(key);
+      }).catch(() => undefined);
+    } else if (answer.retryAt !== undefined && answer.retryAt > fetchedAt) {
+      unsavedBlocks.set(
+        source,
+        Math.max(unsavedBlocks.get(source) ?? 0, answer.retryAt),
+      );
+      await withState((state) => persist(state)).catch(() => undefined);
+    }
   }
 
   return {
@@ -192,142 +303,83 @@ export function createSearchCache(options: {
       policy: SourcePolicy,
       ask: () => Promise<A>,
     ): Promise<CachedAnswer<A>> {
-      await load();
-      const now = options.now();
-      const expiredRevocations = new Map<string, number>();
-      for (const [key, result] of memory) {
-        if (result.fetchedAt + result.keepMs <= now) {
-          memory.delete(key);
-          const wasOnDisk = diskKeys.has(key);
-          revoke(key);
-          if (wasOnDisk) {
-            const version = revocations.get(key);
-            if (version !== undefined) expiredRevocations.set(key, version);
-          }
-          delete state.results[key];
-        }
-      }
-      if (expiredRevocations.size > 0) {
-        await persist(true);
-        for (const [key, version] of expiredRevocations) {
-          if (revocations.get(key) === version) revocations.delete(key);
-        }
-      }
       const key = searchKey(source, input);
-      if (!policy.saveToDisk) {
-        const pending = inFlight.get(key);
-        if (pending) pending.diskAllowed = false;
-        revoke(key);
-        const version = revocations.get(key);
-        if (version !== undefined) {
-          await persist(true);
-          if (revocations.get(key) === version) revocations.delete(key);
-        }
-      }
-      const saved = memory.get(key);
-      if (saved && now - saved.fetchedAt < policy.keepMs) {
-        return {
-          ...saved.answer,
-          fetchedAt: saved.fetchedAt,
-          fromCache: true,
-        } as CachedAnswer<A>;
-      }
-      const existing = inFlight.get(key);
-      if (existing) return (await existing.promise) as CachedAnswer<A>;
-      const blockedUntil = state.blocks[source];
-      if (blockedUntil !== undefined && blockedUntil > now) {
-        return {
-          ok: false,
-          kind: "limit-reached",
-          message: `Search source ${source} asked to wait`,
-          retryAt: blockedUntil,
-        };
-      }
-      if (blockedUntil !== undefined) delete state.blocks[source];
+      const { promise } = await serialized(file, async () => {
+        const immediate = await withState((state) =>
+          reserve(state, source, key, policy),
+        );
+        if (immediate) return { promise: Promise.resolve(immediate) };
+        const existing = inFlight.get(key);
+        if (existing) return existing;
 
-      const requestDay = countKey(source, now);
-      const count = state.counts[requestDay] ?? 0;
-      if (policy.dailyLimit !== undefined && count >= policy.dailyLimit) {
-        const limited: LimitReached = {
-          ok: false,
-          kind: "limit-reached",
-          message: `Daily search limit reached for ${source}`,
-          retryAt: nextUtcMidnight(now),
+        // Return the pending promise inside an object so neither the queue nor
+        // the file lock waits for the upstream response.
+        const pending: Pending = {
+          diskAllowed: policy.saveToDisk,
+          promise: request().finally(() =>
+            serialized(file, async () => {
+              if (inFlight.get(key) === pending) inFlight.delete(key);
+            }),
+          ),
         };
-        return limited;
-      }
+        inFlight.set(key, pending);
+        return pending;
 
-      const requestGeneration = generation;
-      const pending: {
-        promise: Promise<CachedAnswer<SavedAnswer>>;
-        diskAllowed: boolean;
-      } = {
-        promise: Promise.resolve({
-          ok: false,
-          kind: "pending",
-          message: "pending",
-        }),
-        diskAllowed: policy.saveToDisk,
-      };
-      const request = (async (): Promise<CachedAnswer<SavedAnswer>> => {
-        state.counts[requestDay] = count + 1;
-        await persist();
-        const answer = await ask();
-        const fetchedAt = options.now();
-        if (answer.ok) {
-          const result: StoredResult = {
-            fetchedAt,
-            keepMs: policy.keepMs,
-            answer,
-          };
-          if (requestGeneration === generation) {
-            memory.set(key, result);
-            if (pending.diskAllowed) diskKeys.add(key);
-            else diskKeys.delete(key);
-            await persist();
-          }
-          return { ...answer, fetchedAt };
-        }
-        if (answer.retryAt !== undefined && answer.retryAt > options.now()) {
-          state.blocks[source] = Math.max(
-            state.blocks[source] ?? 0,
-            answer.retryAt,
+        async function request(): Promise<CachedAnswer<SavedAnswer>> {
+          const answer = await ask();
+          const fetchedAt = options.now();
+          await serialized(file, () =>
+            record(source, key, policy.keepMs, pending, answer, fetchedAt),
           );
-          await persist();
+          return answer.ok ? { ...answer, fetchedAt } : answer;
         }
-        return answer;
-      })();
-      pending.promise = request;
-      inFlight.set(key, pending);
-      try {
-        return (await request) as CachedAnswer<A>;
-      } finally {
-        if (inFlight.get(key) === pending) inFlight.delete(key);
-      }
+      });
+      return (await promise) as CachedAnswer<A>;
     },
     async clear() {
-      await load();
-      generation++;
-      inFlight.clear();
-      memory.clear();
-      const clearedRevocations = new Map<string, number>();
-      for (const key of diskKeys) {
-        revoke(key);
-        const version = revocations.get(key);
-        if (version !== undefined) clearedRevocations.set(key, version);
-      }
-      state.results = {};
-      await persist(true);
-      for (const [key, version] of clearedRevocations) {
-        if (revocations.get(key) === version) revocations.delete(key);
-      }
+      await serialized(file, () =>
+        withState(async (state) => {
+          inFlight.clear();
+          memory.clear();
+          state.generation = randomUUID();
+          state.results = {};
+          await persist(state, true);
+          generation = state.generation;
+        }),
+      );
     },
   };
 }
 
-/** Create an atomic, owner-only JSON cache file. */
+/**
+ * Create an atomic, owner-only JSON cache file. Cache instances sharing this
+ * path reserve each request under a sibling .lock file. If a process dies while
+ * holding the lock, remove it only after confirming no writer is active.
+ */
 export function nodeCacheFile(path: string): CacheFile {
   return {
+    async withLock(operation) {
+      await mkdir(dirname(path), { recursive: true });
+      const lock = path + ".lock";
+      // Never steal a live writer's lock. Bound the wait if a writer crashed.
+      let handle: Awaited<ReturnType<typeof open>>;
+      for (let attempt = 0; ; attempt++) {
+        try {
+          handle = await open(lock, "wx", 0o600);
+          break;
+        } catch (error) {
+          if ((error as { code?: string }).code !== "EEXIST" || attempt >= 500)
+            throw error;
+          await delay(10);
+        }
+      }
+      try {
+        await handle.close();
+        return await operation();
+      } finally {
+        await rm(lock, { force: true });
+      }
+    },
     async read() {
       try {
         return await readFile(path, "utf8");
@@ -361,3 +413,4 @@ const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
 const { mkdir, open, readFile, rename, rm } =
   process.getBuiltinModule("node:fs/promises");
 const { dirname } = process.getBuiltinModule("node:path");
+const { setTimeout: delay } = process.getBuiltinModule("node:timers/promises");
