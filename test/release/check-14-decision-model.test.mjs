@@ -621,7 +621,7 @@ test("private items are left out unless allowed separately", async (t) => {
   });
 });
 
-test("hostile description stays data; approval rules require scan and human approval", async () => {
+test("hostile description stays data in model prompts", async () => {
   const injectedEntries = ENTRIES.map((entry, index) =>
     index === 0
       ? {
@@ -661,7 +661,9 @@ test("hostile description stays data; approval rules require scan and human appr
       );
     }
   }
+});
 
+test("approval rules require scan and human approval", () => {
   const missingScan = decideApproval({
     operation: "load",
     scope: "skill",
