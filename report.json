@@ -2,22 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The audit counted string-valued disabled attributes as enabled controls.",
-      "done": "The audit now skips controls whenever a disabled attribute is present, including hidden inputs. Tests cover disabled: \"\" and disabled: \"disabled\" on controls."
-    },
-    {
-      "i": 1,
-      "point": "The audit counted controls inside disabled fieldsets as submitters or fields.",
-      "done": "The audit now applies the disabled fieldset rule and its first-legend exception. A regression test checks both cases."
-    },
-    {
-      "i": 2,
-      "point": "The audit lost a submitter's position relative to hidden fields when comparing payloads.",
-      "done": "The audit now builds and compares fields in tree order. A regression test puts a hidden field between two buttons and confirms the submissions differ."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Node 24.24.0: npm run typecheck passed; node --experimental-strip-types --test test/picker-submit-action-audit.test.mjs passed (8 tests). Prettier was run on packages/picker/src/picker-submit-action-audit.ts and test/picker-submit-action-audit.test.mjs. The required ./check gate is pending.",
-  "left": [
-    "The PR notes that issue #119's hold status is unverified; only the owner can resolve that status."
-  ]
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "left": []
 }
