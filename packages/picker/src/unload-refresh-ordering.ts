@@ -22,6 +22,7 @@ export function createUnloadRefreshCoordinator(
   let mutations = Promise.resolve();
   let pendingMutations = 0;
   let mutationAnnouncement: string | null = null;
+  let committedMutationView: PickerView | null = null;
   let latestRequestSettled = Promise.resolve();
   let settledGeneration = 0;
 
@@ -68,6 +69,7 @@ export function createUnloadRefreshCoordinator(
                 : `${mutationAnnouncement} ${nextView.announcement}`;
           }
           nextView = { ...nextView, announcement: mutationAnnouncement };
+          committedMutationView = nextView;
         }
         if (request === generation) {
           if (isRefresh && mutationAnnouncement !== null) {
@@ -84,12 +86,19 @@ export function createUnloadRefreshCoordinator(
             // The unload view already carries this announcement. Keep it only
             // when a newer request superseded that view and needs the message.
             mutationAnnouncement = null;
+            committedMutationView = null;
           }
           currentView = nextView;
           publish?.(nextView);
         }
       } catch (error) {
         if (request === generation) {
+          if (mutationAnnouncement !== null && committedMutationView !== null) {
+            currentView = committedMutationView;
+            publish?.(currentView);
+            mutationAnnouncement = null;
+            committedMutationView = null;
+          }
           throw error;
         }
       } finally {

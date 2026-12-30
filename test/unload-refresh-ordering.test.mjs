@@ -249,6 +249,45 @@ test("overlapping unloads run in order so neither committed result is lost", asy
   assert.match(renderNodes(betaView.body), /No loaded items\./);
 });
 
+test("a failed queued unload preserves and publishes an earlier committed unload", async () => {
+  const firstUnloadResult = deferred();
+  const published = [];
+  const unloadCalls = [];
+  let loaded = [row("alpha", "Alpha", 400), row("beta", "Beta", 300)];
+  let reads = 0;
+  const coordinator = createUnloadRefreshCoordinator(
+    {
+      async read() {
+        reads += 1;
+        if (reads === 3) throw new Error("temporary read failure");
+        return snapshot(loaded, [], "18");
+      },
+      async unload(id) {
+        unloadCalls.push(id);
+        if (id === "alpha") await firstUnloadResult.promise;
+        loaded = loaded.filter((item) => item.id !== id);
+        return { ok: true };
+      },
+    },
+    initial,
+    (view) => published.push(view),
+  );
+
+  const alpha = coordinator.handle({ item: ["alpha"] });
+  await new Promise((resolve) => setImmediate(resolve));
+  const beta = coordinator.handle({ item: ["beta"] });
+  await new Promise((resolve) => setImmediate(resolve));
+  firstUnloadResult.resolve();
+
+  await assert.rejects(beta, /temporary read failure/);
+  const alphaView = await alpha;
+  assert.deepEqual(unloadCalls, ["alpha"]);
+  assert.match(alphaView.announcement, /Alpha unloaded\./);
+  assert.doesNotMatch(renderNodes(alphaView.body), /skill: Alpha|Unload Alpha/);
+  assert.equal(published.length, 1);
+  assert.equal(published[0], alphaView);
+});
+
 test("a rejected post-unload read keeps recovery available and refresh never unloads", async () => {
   const recovered = deferred();
   let reads = 0;
