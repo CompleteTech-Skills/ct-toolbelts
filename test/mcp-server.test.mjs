@@ -584,14 +584,14 @@ test("session lock coordinates separate processes", async (t) => {
   const source = `import { withSession } from ${JSON.stringify(moduleUrl)};
     await withSession(process.argv[1], "shared", async (s) => {
       process.stdout.write("locked\\n");
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await new Promise(resolve => process.stdin.once("data", resolve));
       s.state.loads.first = [{ kind: "tool", server: "alpha", name: "first", shown: "first" }];
       await s.save();
     });`;
   const child = spawn(
     process.execPath,
     ["--experimental-strip-types", "--input-type=module", "-e", source, root],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["pipe", "pipe", "pipe"] },
   );
   const ended = new Promise((resolve, reject) => {
     let errors = "";
@@ -616,12 +616,14 @@ test("session lock coordinates separate processes", async (t) => {
     sessionId: "shared",
     backend: b.value,
   });
-  await server.handle({
+  const operation = server.handle({
     jsonrpc: "2.0",
     id: 1,
     method: "tools/call",
     params: { name: "load", arguments: { name: "other" } },
   });
+  child.stdin.end("release\n");
+  await operation;
   await ended;
   const { openSession } =
     await import("../packages/server/src/session-state.ts");
