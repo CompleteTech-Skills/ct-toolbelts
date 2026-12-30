@@ -24,7 +24,11 @@ export type AgentAdapter = {
   openPicker: Support<(url: string) => Promise<"opened" | "link-shown">>;
   contextSize: Support<() => Promise<ContextReport>>;
   rounds: Support<(onEnd: (event: RoundEnd) => void) => () => void>;
-  pinning: Support<(pin: Pin) => Promise<PinDelivery>>;
+  pinning: Support<{
+    // Selection is side-effect-free; only deliver may write the pin.
+    select: (pin: Pin) => Promise<PinDelivery>;
+    deliver: (pin: Pin, destination: PinDelivery) => Promise<void>;
+  }>;
   reload: Support<() => Promise<"reloaded" | "new-session-needed">>;
   presence: Support<() => Promise<"present" | "absent" | "unknown">>;
 };
@@ -67,12 +71,18 @@ export async function pinBelt(
   if (!adapter.pinning.supported) {
     return { by: "unavailable", reason: adapter.pinning.reason };
   }
-  const delivery = await adapter.pinning.use(pin);
+  // Selection must not write. No folder is established as exclusive by this
+  // contract yet, so every folder destination is rejected before delivery.
+  const delivery: unknown = await adapter.pinning.use.select(pin);
   if (
-    delivery.by === "agent-folder" &&
-    /(?:^|[\\/])\.agents[\\/]skills(?:[\\/]|$)/.test(delivery.folder)
+    typeof delivery !== "object" ||
+    delivery === null ||
+    !("by" in delivery) ||
+    delivery.by !== "server"
   ) {
-    return { by: "unavailable", reason: "shared-agent-folder" };
+    return { by: "unavailable", reason: "unverified-destination" };
   }
-  return delivery;
+  const destination: PinDelivery = { by: "server" };
+  await adapter.pinning.use.deliver(pin, destination);
+  return destination;
 }

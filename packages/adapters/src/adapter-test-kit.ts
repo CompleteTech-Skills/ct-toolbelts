@@ -1,8 +1,8 @@
+import { pinBelt } from "./adapter-contract.ts";
 import type {
   AgentAdapter,
   ContextReport,
   Pin,
-  PinDelivery,
   RoundEnd,
 } from "./adapter-contract.ts";
 
@@ -20,8 +20,7 @@ const parts = [
 function isSupport(
   value: unknown,
 ): value is
-  | { supported: true; use: (...args: never[]) => unknown }
-  | { supported: false; reason: string } {
+  { supported: true; use: unknown } | { supported: false; reason: string } {
   if (typeof value !== "object" || value === null || !("supported" in value)) {
     return false;
   }
@@ -31,7 +30,7 @@ function isSupport(
     reason?: unknown;
   };
   return support.supported === true
-    ? typeof support.use === "function"
+    ? support.use !== undefined
     : support.supported === false && typeof support.reason === "string";
 }
 
@@ -41,17 +40,6 @@ function isContextReport(value: unknown): value is ContextReport {
   return [report.totalWindow, report.freeSpace].every(
     (n) =>
       n === null || (typeof n === "number" && Number.isFinite(n) && n >= 0),
-  );
-}
-
-function isPinDelivery(value: unknown): value is PinDelivery {
-  if (typeof value !== "object" || value === null || !("by" in value)) {
-    return false;
-  }
-  const delivery = value as { by?: unknown; folder?: unknown };
-  return (
-    delivery.by === "server" ||
-    (delivery.by === "agent-folder" && typeof delivery.folder === "string")
   );
 }
 
@@ -68,6 +56,12 @@ export async function checkAdapter(
   for (const part of parts) {
     const support: unknown = adapter[part];
     if (!isSupport(support)) {
+      problems.push(`${part} is missing or malformed`);
+    } else if (
+      support.supported &&
+      part !== "pinning" &&
+      typeof support.use !== "function"
+    ) {
       problems.push(`${part} is missing or malformed`);
     } else if (!support.supported && support.reason.trim().length === 0) {
       problems.push(`${part} has an empty unsupported reason`);
@@ -104,8 +98,18 @@ export async function checkAdapter(
     } else {
       let calls = 0;
       let unsubscribe: (() => void) | undefined;
+      let cleaned = false;
       try {
-        unsubscribe = rounds.use((_event: RoundEnd) => calls++);
+        unsubscribe = rounds.use((event: RoundEnd) => {
+          calls++;
+          if (
+            !event ||
+            typeof event.sessionId !== "string" ||
+            !event.sessionId.trim()
+          ) {
+            problems.push("round listener received an invalid event");
+          }
+        });
         if (typeof unsubscribe !== "function") {
           problems.push("rounds did not return an unsubscribe function");
         } else {
@@ -113,6 +117,7 @@ export async function checkAdapter(
           if (calls !== 1)
             problems.push("round listener was not called exactly once");
           unsubscribe();
+          cleaned = true;
           const afterUnsubscribe = calls;
           options.endRound();
           if (calls !== afterUnsubscribe) {
@@ -123,7 +128,7 @@ export async function checkAdapter(
         problems.push("rounds threw an error");
       } finally {
         try {
-          unsubscribe?.();
+          if (!cleaned && typeof unsubscribe === "function") unsubscribe();
         } catch {
           problems.push("round unsubscribe threw an error");
         }
@@ -138,12 +143,64 @@ export async function checkAdapter(
       agent: adapter.agent,
       project: "/adapter-test-project",
     };
-    try {
-      if (!isPinDelivery(await pinning.use(pin))) {
-        problems.push("pinning returned an invalid delivery");
+    const methods = pinning.use;
+    if (
+      !methods ||
+      typeof methods.select !== "function" ||
+      typeof methods.deliver !== "function"
+    ) {
+      problems.push("pinning is missing or malformed");
+    } else {
+      try {
+        let selected: unknown;
+        let delivered = 0;
+        const checkedAdapter: AgentAdapter = {
+          ...adapter,
+          pinning: {
+            supported: true,
+            use: {
+              select: async (received) => {
+                if (
+                  received.belt !== pin.belt ||
+                  received.agent !== pin.agent ||
+                  received.project !== pin.project
+                ) {
+                  problems.push("pinning selection received an invalid pin");
+                }
+                selected = await methods.select(received);
+                return selected as Awaited<ReturnType<typeof methods.select>>;
+              },
+              deliver: async (received, destination) => {
+                delivered++;
+                if (
+                  received.belt !== pin.belt ||
+                  received.agent !== pin.agent ||
+                  received.project !== pin.project ||
+                  destination.by !== "server"
+                ) {
+                  problems.push("pinning delivery received invalid arguments");
+                }
+                await methods.deliver(received, destination);
+              },
+            },
+          },
+        };
+        const result = await pinBelt(checkedAdapter, pin);
+        if (
+          !selected ||
+          typeof selected !== "object" ||
+          !("by" in selected) ||
+          selected.by !== "server" ||
+          result.by !== "server" ||
+          delivered !== 1
+        ) {
+          problems.push(
+            "pinning selected an invalid or unverified destination",
+          );
+        }
+      } catch {
+        problems.push("pinning threw an error");
       }
-    } catch {
-      problems.push("pinning threw an error");
     }
   }
 

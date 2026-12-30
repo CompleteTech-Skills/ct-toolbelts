@@ -25,7 +25,10 @@ function makeAdapter(overrides = {}) {
         return () => roundListeners.delete(onEnd);
       },
     },
-    pinning: { supported: true, use: async () => ({ by: "server" }) },
+    pinning: {
+      supported: true,
+      use: { select: async () => ({ by: "server" }), deliver: async () => {} },
+    },
     reload: { supported: true, use: async () => "reloaded" },
     presence: { supported: true, use: async () => "present" },
     ...overrides,
@@ -109,10 +112,15 @@ test("pinning refuses the shared Codex and Antigravity folder", async () => {
   const { adapter } = makeAdapter({
     pinning: {
       supported: true,
-      use: async () => ({
-        by: "agent-folder",
-        folder: "C:\\work\\.agents\\skills",
-      }),
+      use: {
+        select: async () => ({
+          by: "agent-folder",
+          folder: "C:\\work\\.agents\\skills",
+        }),
+        deliver: async () => {
+          throw new Error("must not deliver");
+        },
+      },
     },
   });
   const result = await pinBelt(adapter, {
@@ -122,7 +130,7 @@ test("pinning refuses the shared Codex and Antigravity folder", async () => {
   });
   assert.deepEqual(result, {
     by: "unavailable",
-    reason: "shared-agent-folder",
+    reason: "unverified-destination",
   });
 });
 
@@ -143,9 +151,11 @@ test("pinning forwards the selected agent and project", async () => {
   const { adapter } = makeAdapter({
     pinning: {
       supported: true,
-      use: async (pin) => {
-        received = pin;
-        return { by: "server" };
+      use: {
+        select: async () => ({ by: "server" }),
+        deliver: async (pin, destination) => {
+          received = { pin, destination };
+        },
       },
     },
   });
@@ -155,7 +165,7 @@ test("pinning forwards the selected agent and project", async () => {
     project: "/made-up/project",
   };
   assert.deepEqual(await pinBelt(adapter, pin), { by: "server" });
-  assert.deepEqual(received, pin);
+  assert.deepEqual(received, { pin, destination: { by: "server" } });
 });
 
 test("context rejects negative and non-finite values", async () => {
@@ -168,4 +178,97 @@ test("context rejects negative and non-finite values", async () => {
     });
     await assert.rejects(readContext(adapter));
   }
+});
+
+test("unverified folders never reach delivery", async () => {
+  for (const folder of ["/work/.agents/skills", "/work/other-shared", ""]) {
+    let deliveries = 0;
+    const { adapter } = makeAdapter({
+      pinning: {
+        supported: true,
+        use: {
+          select: async () => ({ by: "agent-folder", folder }),
+          deliver: async () => {
+            deliveries++;
+          },
+        },
+      },
+    });
+    const pin = {
+      belt: "synthetic",
+      agent: "claude-code",
+      project: "/project",
+    };
+    assert.equal((await pinBelt(adapter, pin)).by, "unavailable");
+    assert.equal(deliveries, 0);
+  }
+});
+
+test("kit rejects a shared destination without delivering", async () => {
+  let deliveries = 0;
+  const { adapter, roundListeners } = makeAdapter({
+    pinning: {
+      supported: true,
+      use: {
+        select: async () => ({
+          by: "agent-folder",
+          folder: "/work/.agents/skills",
+        }),
+        deliver: async () => {
+          deliveries++;
+        },
+      },
+    },
+  });
+  const problems = await checkAdapter(adapter, {
+    endRound() {
+      for (const listener of roundListeners) listener({ sessionId: "session" });
+    },
+  });
+  assert.ok(problems.some((p) => p.includes("destination")));
+  assert.equal(deliveries, 0);
+});
+
+test("kit rejects invalid round events and actual listener leaks", async () => {
+  let listener;
+  const { adapter } = makeAdapter({
+    rounds: {
+      supported: true,
+      use: (fn) => {
+        listener = fn;
+        return () => {};
+      },
+    },
+  });
+  const problems = await checkAdapter(adapter, {
+    endRound() {
+      listener(undefined);
+    },
+  });
+  assert.ok(problems.some((p) => p.includes("invalid event")));
+  assert.ok(problems.some((p) => p.includes("after unsubscribing")));
+});
+
+test("kit accepts one-shot unsubscribe", async () => {
+  let listener;
+  let calls = 0;
+  const { adapter } = makeAdapter({
+    rounds: {
+      supported: true,
+      use: (fn) => {
+        listener = fn;
+        return () => {
+          if (++calls > 1) throw Error("twice");
+          listener = undefined;
+        };
+      },
+    },
+  });
+  const problems = await checkAdapter(adapter, {
+    endRound() {
+      listener?.({ sessionId: "session" });
+    },
+  });
+  assert.deepEqual(problems, []);
+  assert.equal(calls, 1);
 });
