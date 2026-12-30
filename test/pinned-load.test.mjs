@@ -125,9 +125,25 @@ test("instructions name loaded and skipped belts without exposing reasons", () =
   const text = pinnedInstructions("Base.", result);
   assert.equal(
     text,
-    "Base. Already loaded: skill/a, srv/tool. Not loaded: two (waiting).",
+    "Base. Already loaded: skill/a. Load for tool definitions: srv/tool. Not loaded: two (waiting).",
   );
   assert.doesNotMatch(text, /secret reason/);
+});
+
+test("tool lookup mode reports pinned tools as ready", () => {
+  const result = {
+    loaded: [
+      {
+        belt: "one",
+        items: [{ kind: "tool", server: "srv", name: "tool", shown: "x" }],
+      },
+    ],
+    notLoaded: [],
+  };
+  assert.equal(
+    pinnedInstructions("Base.", result, 250, true),
+    "Base. Already loaded: srv/tool.",
+  );
 });
 
 test("instruction names are sanitized, bounded, and report omitted belts", () => {
@@ -137,6 +153,7 @@ test("instruction names are sanitized, bounded, and report omitted belts", () =>
         belt: "belt",
         items: [
           item("bad name"),
+          { kind: "tool", server: "srv", name: "format", shown: "x" },
           ...Array.from({ length: 30 }, (_, i) => item(`skill-${i}`)),
         ],
       },
@@ -146,6 +163,7 @@ test("instruction names are sanitized, bounded, and report omitted belts", () =>
   const text = pinnedInstructions("Base", result);
   assert.ok(text.length <= 250, text);
   assert.match(text, /an item/);
+  assert.match(text, /Load for tool definitions:/);
   assert.match(text, /Not loaded: pending \(failed\)/);
   assert.match(text, /and \d+ more/);
 });

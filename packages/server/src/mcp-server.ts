@@ -155,18 +155,15 @@ const codeTools = [
     },
   },
 ];
-export const fixedTools = (codeMode: boolean, canLookUpTool = codeMode) => [
+export const fixedTools = (codeMode: boolean) => [
   ...baseTools,
-  ...(canLookUpTool ? [codeTools[0]!] : []),
+  ...(codeMode ? [codeTools[0]!] : []),
   ...(codeMode ? [codeTools[1]!] : []),
 ];
-export function ownToolTokens(
-  codeMode: boolean,
-  canLookUpTool = codeMode,
-): number {
+export function ownToolTokens(codeMode: boolean): number {
   return estimateItemSize(
     JSON.stringify({
-      tools: fixedTools(codeMode, canLookUpTool),
+      tools: fixedTools(codeMode),
       instructions,
     }),
   );
@@ -327,11 +324,15 @@ export async function createServer({
       if (changed) await session.save();
       return { loaded, notLoaded };
     });
-    initInstructions = pinnedInstructions(instructions, pinnedResult);
+    initInstructions = pinnedInstructions(
+      instructions,
+      pinnedResult,
+      250,
+      codeMode && !!backend.lookUpTool && !!backend.runScript,
+    );
   }
   codeMode = codeMode && !!backend.lookUpTool && !!backend.runScript;
-  const canLookUpTool = !!backend.lookUpTool;
-  const tools = fixedTools(codeMode, canLookUpTool);
+  const tools = fixedTools(codeMode);
   const call = async (
     name: string,
     raw: unknown,
@@ -433,9 +434,9 @@ export async function createServer({
     }
     if (name === "status") {
       validate(raw, []);
-      return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode, canLookUpTool)} tokens`;
+      return `${await backend.status(state)}\nOwn tools: ${ownToolTokens(codeMode)} tokens`;
     }
-    if (name === "look_up_tool" && backend.lookUpTool) {
+    if (name === "look_up_tool" && codeMode && backend.lookUpTool) {
       const a = validate(raw, ["name"]);
       const itemName = str(a, "name")!;
       const item = resolveTool(state, itemName);

@@ -251,13 +251,13 @@ test("pinned belt is ready before the first request and uses automatic cause", a
   assert.ok(state.inContext["skill:plain-style"]);
 });
 
-test("normal mode exposes definitions for pinned tools", async (t) => {
+test("normal mode keeps six tools and tells clients to load pinned tools for definitions", async (t) => {
   const definition = {
     name: "format_doc",
     description: "Formats a document",
     inputSchema: { type: "object", properties: { text: { type: "string" } } },
   };
-  const { handle, callJson } = await setup(t, "pinned-definitions", {
+  const { handle, callTool } = await setup(t, "pinned-definitions", {
     pinned: { belts: ["pack"] },
     backend: {
       async lookUpTool() {
@@ -271,10 +271,30 @@ test("normal mode exposes definitions for pinned tools", async (t) => {
     id: 1,
     method: "tools/list",
   });
-  assert.ok(listed.result.tools.some((tool) => tool.name === "look_up_tool"));
-
-  const found = await callJson("look_up_tool", { name: "alpha/format_doc" });
-  assert.deepEqual(found, definition);
+  assert.deepEqual(
+    listed.result.tools.map((tool) => tool.name),
+    ["search", "load", "unload", "run_tool", "read_skill", "status"],
+  );
+  const unavailable = await callTool("look_up_tool", {
+    name: "alpha/format_doc",
+  });
+  assert.equal(unavailable.isError, true);
+  assert.match(unavailable.content[0].text, /Unknown tool: look_up_tool/);
+  const init = await handle({
+    jsonrpc: "2.0",
+    id: 2,
+    method: "initialize",
+    params: {},
+  });
+  assert.match(
+    init.result.instructions,
+    /Load for tool definitions: alpha\/format_doc/,
+  );
+  assert.doesNotMatch(
+    init.result.instructions,
+    /Already loaded: alpha\/format_doc/,
+  );
+  assert.ok(init.result.instructions.length <= 250);
 });
 
 test("failed pin never breaks createServer and is named in instructions", async (t) => {
