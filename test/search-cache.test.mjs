@@ -2,7 +2,7 @@ import test from "node:test";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readdir, readFile, rename, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -791,6 +791,78 @@ test("unrelated writes cannot restore a result revoked by a peer", async (t) => 
   await b.search("s", input, memoryPolicy, async () => answer("wrong"));
   await a.search("other", input, diskPolicy, async () => answer("another"));
   assert.doesNotMatch(await readFile(path, "utf8"), /secret/);
+});
+
+test("mixed cache replay keeps a fresh answer after a Windows sharing error", async (t) => {
+  const root = await sandbox(t);
+  const path = join(root, "cache.json");
+  let interrupted = false;
+  const file = nodeCacheFile(path, {
+    platform: "win32",
+    async rename(from, to) {
+      if (
+        !interrupted &&
+        (await readFile(from, "utf8")).includes("saved listing")
+      ) {
+        interrupted = true;
+        throw Object.assign(new Error("file in use"), { code: "EPERM" });
+      }
+      return rename(from, to);
+    },
+  });
+  const cache = createSearchCache({ file, now: () => 1000 });
+  const calls = [];
+  const search = (instance, source, keepMs) =>
+    instance.search(source, input, { ...diskPolicy, keepMs }, async () => {
+      calls.push(source);
+      return answer(
+        source === "fresh" ? "saved listing" : "short-lived listing",
+      );
+    });
+  const mixed = (instance) =>
+    Promise.all([
+      search(instance, "expired", 10),
+      search(instance, "fresh", 10_000),
+    ]);
+  const first = await mixed(cache);
+  const replay = await mixed(
+    createSearchCache({ file: nodeCacheFile(path), now: () => 2000 }),
+  );
+  assert.deepEqual(calls, ["expired", "fresh", "expired"]);
+  assert.deepEqual(
+    replay.map((a) => a.results),
+    first.map((a) => a.results),
+  );
+  assert.equal(replay[1].fromCache, true);
+  assert.equal(interrupted, true);
+  assert.deepEqual(await readdir(root), ["cache.json"]);
+});
+
+test("cache replacement bounds Windows retries and preserves the old file on failure", async (t) => {
+  const root = await sandbox(t);
+  const path = join(root, "cache.json");
+  await nodeCacheFile(path).replace("old");
+  for (const [platform, code, expected] of [
+    ["win32", "EACCES", 3],
+    ["win32", "EIO", 1],
+    ["linux", "EBUSY", 1],
+  ]) {
+    const error = Object.assign(new Error("replacement failed"), { code });
+    let attempts = 0;
+    const file = nodeCacheFile(path, {
+      platform,
+      maxTransientAttempts: 2,
+      delay: async () => {},
+      async rename() {
+        attempts++;
+        throw error;
+      },
+    });
+    await assert.rejects(file.replace("new"), (caught) => caught === error);
+    assert.equal(attempts, expected);
+    assert.equal(await readFile(path, "utf8"), "old");
+    assert.deepEqual(await readdir(root), ["cache.json"]);
+  }
 });
 
 test("failed shared reservations do not spend an unrecorded request or strand the lock", async (t) => {
