@@ -83,10 +83,43 @@ test("accepts only safe direct lowercase YAML file names", () => {
 test("checks an optional public belt index against files in its folder", () => {
   const beltFiles = new Set(["example.yaml"]);
   assert.equal(checkPublicBeltIndex(undefined, beltFiles), true);
-  assert.equal(checkPublicBeltIndex('["example.yaml"]', beltFiles), true);
-  assert.equal(checkPublicBeltIndex('["missing.yaml"]', beltFiles), false);
+  assert.equal(
+    checkPublicBeltIndex(
+      '{"list_version":1,"belts":[{"file":"belts/example.yaml","sha256":"abc","belt":{}}]}',
+      beltFiles,
+    ),
+    true,
+  );
+  assert.equal(
+    checkPublicBeltIndex(
+      '{"list_version":1,"belts":[{"file":"belts/missing.yaml"}]}',
+      beltFiles,
+    ),
+    false,
+  );
+  assert.equal(
+    checkPublicBeltIndex(
+      '{"list_version":2,"belts":[{"file":"belts/example.yaml"}]}',
+      beltFiles,
+    ),
+    false,
+  );
+  assert.equal(
+    checkPublicBeltIndex(
+      '{"list_version":1,"belts":["example.yaml"]}',
+      beltFiles,
+    ),
+    false,
+  );
+  assert.equal(checkPublicBeltIndex('["example.yaml"]', beltFiles), false);
   assert.equal(checkPublicBeltIndex("{not json}", beltFiles), false);
-  assert.equal(checkPublicBeltIndex('["../example.yaml"]', beltFiles), false);
+  assert.equal(
+    checkPublicBeltIndex(
+      '{"list_version":1,"belts":[{"file":"belts/../example.yaml"}]}',
+      beltFiles,
+    ),
+    false,
+  );
 });
 
 test("allows only the generated index and documented belt folder files", () => {

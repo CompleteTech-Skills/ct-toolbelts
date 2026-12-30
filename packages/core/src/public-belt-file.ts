@@ -23,15 +23,18 @@ export function checkPublicBeltIndex(
   } catch {
     return false;
   }
-  return (
-    Array.isArray(entries) &&
-    entries.every(
-      (entry) =>
-        typeof entry === "string" &&
-        isPublicBeltFileName(entry) &&
-        beltFiles.has(entry),
-    )
-  );
+  if (typeof entries !== "object" || entries === null || Array.isArray(entries))
+    return false;
+  const index = entries as { list_version?: unknown; belts?: unknown };
+  if (index.list_version !== 1 || !Array.isArray(index.belts)) return false;
+  return index.belts.every((entry) => {
+    if (typeof entry !== "object" || entry === null || Array.isArray(entry))
+      return false;
+    const file = (entry as { file?: unknown }).file;
+    if (typeof file !== "string" || !file.startsWith("belts/")) return false;
+    const name = file.slice("belts/".length);
+    return isPublicBeltFileName(name) && beltFiles.has(name);
+  });
 }
 
 export function isPublicBeltDirectoryEntry(name: string): boolean {
