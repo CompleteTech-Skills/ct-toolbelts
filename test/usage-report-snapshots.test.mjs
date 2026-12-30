@@ -34,6 +34,10 @@ test("reported usage snapshots item records and the observation list", () => {
   const reported = [retainedSkill, firstTool, secondTool];
 
   const oldSnapshot = contextUsage({ reported, events: [] });
+  assert.notStrictEqual(oldSnapshot.items, reported);
+  assert.notStrictEqual(oldSnapshot.items[0], retainedSkill);
+  assert.notStrictEqual(oldSnapshot.items[1], firstTool);
+  assert.notStrictEqual(oldSnapshot.items[2], secondTool);
   const oldScore = calculateLoadScore({
     items: oldSnapshot.items,
     totalContext: 1_000,
