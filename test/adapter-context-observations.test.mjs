@@ -99,7 +99,6 @@ test("unsupported adapter uses supplied userSetting and labels capacity as estim
     state: started.state,
     adapter,
     phase: "mid-session",
-    userSetting: 128_000,
     observation: {
       basis: "reported",
       items: [
@@ -410,7 +409,8 @@ test("text remaining after unload stays counted until cleared", async () => {
 
   assert.equal(getCalls(), 4);
   assert.equal(cleared.state.context.items.length, 0);
-  assert.equal(cleared.state.context.available.tokens, 60_000);
+  assert.equal(cleared.state.context.available.tokens, 58_000);
+  assert.deepEqual(cleared.score.input.items, []);
 });
 
 test("zero freeSpace report is preserved as a real measurement", async () => {

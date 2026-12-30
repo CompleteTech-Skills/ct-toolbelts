@@ -223,7 +223,12 @@ export async function observeAdapterUsageContext(
   options: ObserveAdapterUsageContextOptions,
 ): Promise<AdapterContextObservation> {
   const phase = validatePhase(options.phase);
-  const userSetting = normalizeUserSetting(options.userSetting);
+  const userSetting = normalizeUserSetting(
+    options.userSetting === undefined &&
+      options.state.context.available.basis === "user-setting"
+      ? options.state.context.available.tokens
+      : options.userSetting,
+  );
   const usage = resolveUsage(options.observation);
 
   if (!hasContextDelta(options.state, usage)) {
