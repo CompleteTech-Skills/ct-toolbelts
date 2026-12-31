@@ -67,15 +67,30 @@ function factsFor(
     .sort();
 }
 
+function latestMembership(
+  facts: readonly OrganizationMembershipFact[],
+  login: string,
+): Membership {
+  let sawMember = false;
+  let sawUnavailable = false;
+  for (const fact of facts) {
+    if (normalizedLogin(fact.login) !== login) continue;
+    if (fact.membership === "not-member") return "not-member";
+    if (fact.membership === "member") sawMember = true;
+    else sawUnavailable = true;
+  }
+  return sawMember && !sawUnavailable ? "member" : "unavailable";
+}
+
 function pageView(
-  snapshot: OrganizationCheckSnapshot,
+  previous: OrganizationCheckSnapshot,
   current: OrganizationCheckSnapshot,
   reviewing: string | null,
   refresh: OrganizationReviewRefreshResult | null,
 ): PickerView {
   const overview = organizationMembershipOverview(
-    snapshot.organizations,
-    snapshot.facts,
+    current.organizations,
+    current.facts,
   );
   const body: ViewNode[] = [
     el(
@@ -86,7 +101,7 @@ function pageView(
     ...overview.body,
   ];
   const previousByLogin = new Map(
-    snapshot.organizations.map((entry) => [
+    previous.organizations.map((entry) => [
       normalizedLogin(entry.login),
       entry,
     ]),
@@ -94,8 +109,11 @@ function pageView(
   const currentByLogin = new Map(
     current.organizations.map((entry) => [normalizedLogin(entry.login), entry]),
   );
-  const unchecked = snapshot.organizations.filter(
-    (entry) => entry.membership === "unchecked",
+  const unchecked = current.organizations.filter(
+    (entry) =>
+      entry.membership === "unchecked" &&
+      latestMembership(current.facts, normalizedLogin(entry.login) ?? "") !==
+        "member",
   );
 
   if (unchecked.length > 0) {
@@ -165,7 +183,7 @@ function pageView(
     const before = previousByLogin.get(reviewing);
     const after = currentByLogin.get(reviewing);
     const changed =
-      JSON.stringify(factsFor(snapshot.facts, reviewing)) !==
+      JSON.stringify(factsFor(previous.facts, reviewing)) !==
       JSON.stringify(factsFor(current.facts, reviewing));
     const presentMessage =
       after === undefined
@@ -191,7 +209,7 @@ function pageView(
     body,
     announcement:
       reviewing === null
-        ? `Showing ${snapshot.organizations.length} supplied marked organizations; ${unchecked.length} still need membership evidence.`
+        ? `Showing ${current.organizations.length} supplied marked organizations; ${unchecked.length} still need membership evidence.`
         : `Refreshed review for ${reviewing}.`,
   };
 }
