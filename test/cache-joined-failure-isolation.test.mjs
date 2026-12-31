@@ -95,30 +95,131 @@ test("joined callers keep independent failure details alongside an enumerable me
   assert.deepEqual(Object.values(JSON.parse(file.contents).counts), [1]);
 });
 
-test("unreadable metadata leaves the parallel search reason and retry deadline intact", async () => {
+async function assertJoinedLimit(failure) {
+  let now = 1;
+  let calls = 0;
   const file = memoryFile();
-  const cache = createSearchCache({ file, now: () => 1 });
+  const cache = createSearchCache({ file, now: () => now });
   const source = createCachedSourceSearch(
     {
       source: "alpha",
-      search: async () => ({
-        ok: false,
-        kind: "limit-reached",
-        message: "Wait",
-        retryAt: 50,
-        get diagnostics() {
-          throw new Error("Unavailable diagnostics");
-        },
-      }),
+      async search() {
+        calls++;
+        return failure;
+      },
     },
     cache,
     policy,
   );
-  const { skipped } = await searchAllSources([source], input, {
-    timeLimitMs: 1000,
-  });
+  const search = () => searchAllSources([source], input, { timeLimitMs: 1000 });
+  const joined = await Promise.all([search(), search()]);
+  assert.equal(calls, 1);
+  for (const { skipped } of joined) {
+    assert.equal(skipped[0].reason, "limit-reached");
+    assert.equal(skipped[0].retryAt, 50);
+  }
+  assert.equal(JSON.parse(file.contents).blocks.alpha, 50);
+  now = 49;
+  const { skipped } = await search();
+  assert.equal(calls, 1);
   assert.equal(skipped[0].reason, "limit-reached");
   assert.equal(skipped[0].retryAt, 50);
+  assert.deepEqual(Object.values(JSON.parse(file.contents).counts), [1]);
+}
+
+const limit = { ok: false, kind: "limit-reached", message: "Wait" };
+
+test("unreadable metadata leaves the parallel search reason and retry deadline intact", async () => {
+  await assertJoinedLimit({
+    ...limit,
+    retryAt: 50,
+    get diagnostics() {
+      throw new Error("Unavailable diagnostics");
+    },
+  });
+});
+
+test("joined searches keep the source limit when listing extra fields throws", async () => {
+  const failure = new Proxy(
+    { ...limit, retryAt: 50 },
+    {
+      ownKeys() {
+        throw new Error("Cannot list fields");
+      },
+    },
+  );
+  await assertJoinedLimit(failure);
+});
+
+test("joined searches read a computed deadline once even without a retryAt key", async () => {
+  let reads = 0;
+  const failure = new Proxy(
+    { ...limit },
+    {
+      get(target, key, receiver) {
+        if (key !== "retryAt") return Reflect.get(target, key, receiver);
+        reads++;
+        return 50;
+      },
+    },
+  );
+  await assertJoinedLimit(failure);
+  assert.equal(reads, 1);
+});
+
+for (const deadline of ["undefined", "unreadable"]) {
+  test(`an ${deadline} deadline is omitted without rereading it as metadata`, async () => {
+    let reads = 0;
+    const cache = createSearchCache({ file: memoryFile(), now: () => 1 });
+    const answer = await cache.search("alpha", input, policy, async () => ({
+      ...limit,
+      get retryAt() {
+        reads++;
+        if (deadline === "unreadable") throw new Error("No deadline");
+        return undefined;
+      },
+    }));
+    assert.equal(reads, 1);
+    assert.deepEqual(answer, limit);
+  });
+}
+
+test("joined failures omit shared memory and keep independent private bytes", async () => {
+  const file = memoryFile();
+  const cache = createSearchCache({ file, now: () => 1 });
+  const shared = new SharedArrayBuffer(1);
+  const failure = {
+    ...limit,
+    retryAt: 50,
+    details: { bytes: new Uint8Array(shared) },
+    diagnostics: {
+      get bytes() {
+        return new Uint8Array(shared.slice(0));
+      },
+    },
+    raw: shared,
+    nested: new Map([["views", new Set([new DataView(shared)])]]),
+    cause: new Error("Limit", { cause: shared }),
+    safe: { bytes: new Uint8Array([3]) },
+  };
+  let calls = 0;
+  const search = () =>
+    cache.search("alpha", input, policy, async () => {
+      calls++;
+      return failure;
+    });
+  const [first, second] = await Promise.all([search(), search()]);
+  assert.equal(calls, 1);
+  const expected = {
+    ...limit,
+    retryAt: 50,
+    safe: { bytes: new Uint8Array([3]) },
+  };
+  assert.deepEqual(first, expected);
+  first.safe.bytes[0] = 7;
+  assert.deepEqual(second, expected);
+  assert.equal(failure.safe.bytes[0], 3);
+  assert.equal(failure.details.bytes[0], 0);
   assert.equal(JSON.parse(file.contents).blocks.alpha, 50);
 });
 

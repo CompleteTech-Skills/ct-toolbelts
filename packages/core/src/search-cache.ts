@@ -109,6 +109,16 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function copyFailureDetail(value: unknown): unknown {
+  const copy = structuredClone(value);
+  if (typeof copy === "object" && copy !== null) {
+    // structuredClone retains shared bytes. V8's base serializer rejects shared
+    // buffers even behind nested views. Check the copy to avoid rereading getters.
+    new Serializer().writeValue(copy);
+  }
+  return copy;
+}
+
 function normalizeAnswer(answer: SavedAnswer): SavedAnswer {
   const { ok } = answer;
   if (ok) return answer;
@@ -117,15 +127,27 @@ function normalizeAnswer(answer: SavedAnswer): SavedAnswer {
     ok,
     kind: answer.kind,
     message: answer.message,
-    ...("retryAt" in answer ? { retryAt: answer.retryAt } : {}),
   };
+  try {
+    const retryAt = answer.retryAt;
+    if (retryAt !== undefined) failure.retryAt = retryAt;
+  } catch {
+    // An unreadable optional deadline still leaves a usable failure.
+  }
+
   const fields: Record<string, unknown> = answer;
-  for (const key of Object.keys(fields)) {
-    if (Object.hasOwn(failure, key)) continue;
+  let keys: string[];
+  try {
+    keys = Object.keys(fields);
+  } catch {
+    return failure;
+  }
+  for (const key of keys) {
+    if (key === "retryAt" || Object.hasOwn(failure, key)) continue;
     try {
       Object.defineProperty(failure, key, {
         enumerable: true,
-        value: structuredClone(fields[key]),
+        value: copyFailureDetail(fields[key]),
       });
     } catch {
       // A throwing getter or uncloneable detail must not hide the source failure.
@@ -479,3 +501,4 @@ const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
 const { mkdir, open, readFile, rename, rm } =
   process.getBuiltinModule("node:fs/promises");
 const { dirname } = process.getBuiltinModule("node:path");
+const { Serializer } = process.getBuiltinModule("node:v8");
