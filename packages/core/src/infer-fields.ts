@@ -377,23 +377,41 @@ function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
   for (const sentence of splitTaskSentences(description)) {
-    const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
-    if (!match) continue;
-    const word = (match[1] ?? "").toLowerCase();
-    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
-    const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
-    if (!verb || !object) continue;
-    const count = words(object).length;
-    if (count < 1 || count > 8 || object.length > 120) continue;
-    const task = { verb, object };
-    if (
-      !tasks.some(
-        (item) =>
-          item.verb === verb &&
-          item.object.toLowerCase() === object.toLowerCase(),
+    const clauses = sentence.split(/\b(?:while|whereas|but)\b/iu);
+    const listingClauses = clauses.filter((clause) =>
+      /\b(?:(?:this|the)\s+(?:tool|listing)|it)\b/iu.test(clause),
+    );
+    const candidates = listingClauses.length
+      ? listingClauses.map((clause) =>
+          clause.replace(
+            /^.*?\b(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu,
+            "",
+          ),
+        )
+      : clauses.slice(0, 1);
+    for (const candidate of candidates) {
+      const safeCandidate = candidate
+        .replace(/\bUnlike\s+[^,;]+,\s*/iu, "")
+        .trim();
+      const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(safeCandidate);
+      if (!match) continue;
+      const word = (match[1] ?? "").toLowerCase();
+      const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+      const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
+      if (!verb || !object) continue;
+      const count = words(object).length;
+      if (count < 1 || count > 8 || object.length > 120) continue;
+      const task = { verb, object };
+      if (
+        !tasks.some(
+          (item) =>
+            item.verb === verb &&
+            item.object.toLowerCase() === object.toLowerCase(),
+        )
       )
-    )
-      tasks.push(task);
+        tasks.push(task);
+      if (tasks.length === 5) break;
+    }
     if (tasks.length === 5) break;
   }
   return tasks.length ? tasks : undefined;
