@@ -160,7 +160,7 @@ test("recovered skill and local server refresh the choice screen and require an 
   assert.ok(!initialHtml.includes("Load all items"));
   assert.match(
     initialUpdate.announcement ?? "",
-    /2 unavailable items and 2 remaining items for recovery-belt\./,
+    /Unavailable: 1 skill and 2 tools in 1 server group; remaining: 1 skill and 1 tool in 1 server group for recovery-belt\./,
   );
 
   // 2. Both items recover in a new in-memory availability snapshot.
@@ -210,7 +210,7 @@ test("recovered skill and local server refresh the choice screen and require an 
   assert.ok(refreshedHtml.includes("write_local"));
   assert.match(
     refreshedUpdate.announcement ?? "",
-    /All 4 items are available for recovery-belt\./,
+    /All items are available for recovery-belt: 2 skills and 3 tools in 2 server groups\./,
   );
 
   // 4. Old partial choice is refused against the refreshed review by both
