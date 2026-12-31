@@ -68,13 +68,20 @@ function fallback(notice: UpdateNotice): ViewElement {
   );
 }
 
+function quoteProperty(name: string): string {
+  // HTML collapses runs of spaces even inside quotes.
+  return JSON.stringify(name).replace(/ {2,}/g, (spaces) =>
+    "\\u0020".repeat(spaces.length),
+  );
+}
+
 function propertyRow(label: string, names: string[], group = names): string[] {
   if (names.length === 0) return [];
   const quote = group.some(
     (name) =>
-      name === "" || name.trim() !== name || /[,"'\\\p{Cc}]/u.test(name),
+      name === "" || name.trim() !== name || /[,"'\\\p{Cc}]| {2,}/u.test(name),
   );
-  const displayed = quote ? names.map((name) => JSON.stringify(name)) : names;
+  const displayed = quote ? names.map(quoteProperty) : names;
   return [`${label}: ${displayed.join(", ")}.`];
 }
 

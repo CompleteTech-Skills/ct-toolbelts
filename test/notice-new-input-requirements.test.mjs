@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { toolFingerprint } from "../packages/core/src/tool-fingerprint.ts";
 import { toolSchemaComparisonSection } from "../packages/picker/src/notice-tool-schema-comparison.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
 
 function makeNotice(
   previousVersion,
@@ -24,6 +25,13 @@ function listItems(node) {
   if (typeof node === "string") return [];
   if (node.tag === "li") return [node.children.join(" ")];
   return node.children.flatMap(listItems);
+}
+
+function renderedRows(section) {
+  return Array.from(
+    renderNodes([section]).matchAll(/<li>([^<]*)<\/li>/g),
+    ([, text]) => text.replaceAll("&quot;", '"').replace(/[ \t\n\f\r]+/g, " "),
+  );
 }
 
 function plainText(node) {
@@ -87,6 +95,59 @@ test("distinguishes one required key containing a comma from two required keys",
   const added = 'Added: "city", "city, state", "state".';
   assert.deepEqual(single, [added, 'Added required: "city, state".']);
   assert.deepEqual(pair, [added, 'Added required: "city", "state".']);
+});
+
+test("distinguishes required keys after HTML collapses repeated spaces", async () => {
+  const before = { name: "lookup", inputSchema: { type: "object" } };
+  const properties = { "user id": {}, "user  id": {} };
+  async function rows(required) {
+    return renderedRows(
+      await compare(before, {
+        name: "lookup",
+        inputSchema: { type: "object", properties, required },
+      }),
+    );
+  }
+
+  const added = 'Added: "user\\u0020\\u0020id", "user id".';
+  assert.deepEqual(
+    [await rows(["user id"]), await rows(["user  id"])],
+    [
+      [added, 'Added required: "user id".'],
+      [added, 'Added required: "user\\u0020\\u0020id".'],
+    ],
+  );
+});
+
+test("keeps space runs distinct from literal escapes in other output change rows", async () => {
+  const before = {
+    name: "lookup",
+    outputSchema: {
+      type: "object",
+      properties: {
+        "  ": {},
+        "\\u0020\\u0020": {},
+        "a   b  c": {},
+        "old  id": {},
+      },
+      required: ["old  id"],
+    },
+  };
+  const after = {
+    name: "lookup",
+    outputSchema: {
+      type: "object",
+      properties: { "a   b  c": { type: "string" }, "old  id": {} },
+      required: ["a   b  c"],
+    },
+  };
+  const section = await compare(before, after, ["outputSchema"]);
+  assert.deepEqual(renderedRows(section), [
+    'Removed: "\\u0020\\u0020", "\\\\u0020\\\\u0020".',
+    'Now required: "a\\u0020\\u0020\\u0020b\\u0020\\u0020c".',
+    'Now optional: "old\\u0020\\u0020id".',
+    'Changed definition: "a\\u0020\\u0020\\u0020b\\u0020\\u0020c".',
+  ]);
 });
 
 test("escapes quotes in added output keys even without a comma", async () => {
