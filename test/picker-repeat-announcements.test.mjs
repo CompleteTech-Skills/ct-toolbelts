@@ -6,7 +6,7 @@ import {
   renderUpdate,
 } from "../packages/picker/src/picker-view.ts";
 
-function pickerDom() {
+function pickerDom(initialAnnouncement = "") {
   const mutations = [];
   class Element {}
   const heading = Object.assign(new Element(), {
@@ -26,7 +26,7 @@ function pickerDom() {
   const main = { innerHTML: "" };
   const announcement = {
     id: "announcement",
-    _textContent: "",
+    _textContent: initialAnnouncement,
     get textContent() {
       return this._textContent;
     },
@@ -203,4 +203,39 @@ test("an older response cannot overwrite a newer announcement or keyboard target
   assert.equal(dom.mutations.length, 1);
   assert.equal(dom.keyboardTarget.focusCount, 1);
   assert.equal(dom.document.activeElement, dom.keyboardTarget);
+});
+
+test("late responses leave the repeated count and focus intact across the timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const count = "1 result, 0 skipped sources.";
+  const dom = pickerDom(count);
+  const staleSearch = dom.submit();
+  const staleFailure = dom.submit();
+  const latest = dom.submit();
+  const oak = update("Search for Oak", "Oak", count);
+  answer(dom.pending, 2, oak);
+  await latest;
+
+  function checkPage(messages) {
+    assert.equal(dom.document.title, oak.title);
+    assert.equal(dom.heading.textContent, oak.title);
+    assert.equal(dom.main.innerHTML, oak.main);
+    assert.equal(dom.document.activeElement, dom.keyboardTarget);
+    assert.equal(dom.keyboardTarget.focusCount, 1);
+    assert.equal(dom.announcement.textContent, messages.at(-1));
+    assert.deepEqual(
+      dom.mutations.map(({ value }) => value),
+      messages,
+    );
+  }
+
+  checkPage([""]);
+  answer(dom.pending, 0, update("Earlier search", "Elm and ash", "2 results."));
+  await staleSearch;
+  checkPage([""]);
+  t.mock.timers.runAll();
+  checkPage(["", count]);
+  dom.pending[1]({ ok: false, status: 500 });
+  await staleFailure;
+  checkPage(["", count]);
 });
