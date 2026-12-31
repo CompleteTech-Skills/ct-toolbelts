@@ -114,6 +114,12 @@ export function compareItemEstimates(
     const signedError = normalizeZero(estimatedTokens - normalizedMeasured);
     const absoluteError = Math.abs(signedError);
 
+    if (absoluteError > Number.MAX_SAFE_INTEGER - totalAbsoluteError) {
+      throw new RangeError(
+        "Total absolute error exceeds the safe integer range",
+      );
+    }
+
     sampleCount += 1;
     totalAbsoluteError += absoluteError;
     items.push({
