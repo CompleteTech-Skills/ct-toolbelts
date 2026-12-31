@@ -67,6 +67,50 @@ function binding(t) {
   };
 }
 
+function submitRenderedForm(view, action, selectedSetting, selectedScenario) {
+  const forms = collectElements(
+    { tag: "root", attrs: {}, children: view.body },
+    (node) => node.tag === "form",
+  );
+  const form = forms.find(
+    (candidate) =>
+      collectElements(
+        candidate,
+        (node) =>
+          node.tag === "input" &&
+          node.attrs.name === "action" &&
+          node.attrs.value === action,
+      ).length > 0,
+  );
+  assert.ok(form, `rendered form for ${action} exists`);
+  const values = {};
+  for (const input of collectElements(form, (node) => node.tag === "input")) {
+    if (input.attrs.type === "radio") {
+      if (
+        selectedSetting !== undefined &&
+        input.attrs.value === selectedSetting
+      ) {
+        (values[input.attrs.name] ??= []).push(input.attrs.value);
+      } else if (
+        selectedSetting === undefined &&
+        input.attrs.checked === true
+      ) {
+        (values[input.attrs.name] ??= []).push(input.attrs.value);
+      }
+    } else if (input.attrs.name) {
+      (values[input.attrs.name] ??= []).push(input.attrs.value);
+    }
+  }
+  for (const select of collectElements(form, (node) => node.tag === "select")) {
+    const options = collectElements(select, (node) => node.tag === "option");
+    const selected =
+      options.find((option) => option.attrs.value === selectedScenario) ??
+      options.find((option) => option.attrs.selected === true);
+    if (selected) (values[select.attrs.name] ??= []).push(selected.attrs.value);
+  }
+  return values;
+}
+
 test("supports all approval scopes with plain download consequences and accessibility", async (t) => {
   const scopes = [
     ["skill", "skill:lint", "Lint helper"],
@@ -88,7 +132,7 @@ test("supports all approval scopes with plain download consequences and accessib
       assertNeverAskUnselected(result.view);
 
       const radios = radioInputs(result.view);
-      const offered = radios.map((input) => input.attrs.value);
+      const offered = [...new Set(radios.map((input) => input.attrs.value))];
       const html = renderPage(result.view);
 
       if (scope === "skill") {
@@ -130,13 +174,17 @@ test("supports all approval scopes with plain download consequences and accessib
 test("keeps an unsent draft when inspecting scenarios and returning to the form", () => {
   const belt = target("belt", "belt:check", "Check belt", null);
   const initial = createChoiceExplanationState(belt);
+  const initialPage = renderChoiceExplanationPage(initial);
 
-  const opened = handleChoiceExplanationAction(initial, {
-    action: [CHOICE_EXPLANATION_OPEN_ACTION],
-    ...binding(belt),
-    setting: ["one-time-plus-updates"],
-    scenario: ["new-sibling"],
-  });
+  const openValues = submitRenderedForm(
+    initialPage.view,
+    CHOICE_EXPLANATION_OPEN_ACTION,
+    "one-time-plus-updates",
+    "new-sibling",
+  );
+  assert.deepEqual(openValues.setting, ["one-time-plus-updates"]);
+  assert.deepEqual(openValues.reviewId, [belt.reviewId]);
+  const opened = handleChoiceExplanationAction(initial, openValues);
   assertNoPermissionWrites(opened);
   assert.equal(opened.status, "viewing-examples");
   assert.equal(opened.state.mode, "examples");
@@ -170,9 +218,9 @@ test("keeps an unsent draft when inspecting scenarios and returning to the form"
   const checked = radioInputs(returned.view).filter(
     (input) => input.attrs.checked === true,
   );
-  assert.deepEqual(
-    checked.map((input) => input.attrs.value),
-    ["one-time-plus-updates"],
+  assert.ok(checked.length >= 1);
+  assert.ok(
+    checked.every((input) => input.attrs.value === "one-time-plus-updates"),
   );
 });
 
@@ -261,7 +309,9 @@ test("switching from a provider to a single skill removes Never ask, falls back 
   assert.deepEqual(accessibilityProblems(switched.view), []);
   assertNeverAskUnselected(switched.view);
 
-  const offered = radioInputs(switched.view).map((input) => input.attrs.value);
+  const offered = [
+    ...new Set(radioInputs(switched.view).map((input) => input.attrs.value)),
+  ];
   assert.deepEqual(offered, ["one-time", "one-time-plus-updates"]);
   assert.match(
     switched.downloadConsequencesForNewMembers,

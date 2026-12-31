@@ -8,7 +8,7 @@ import {
   buildApprovalChoiceExamples,
   type ApprovalChoiceExampleTarget,
 } from "./approval-choice-examples.ts";
-import { approvalChoices } from "./approval-choices.ts";
+import { approvalChoiceFields, approvalChoices } from "./approval-choices.ts";
 import {
   approvalChoiceScopeSwitchView,
   describeApprovalScopeSwitch,
@@ -359,12 +359,7 @@ function buildDraftStatusText(state: ChoiceExplanationPageState): string {
 
 function buildOpenExamplesForm(state: ChoiceExplanationPageState): ViewElement {
   const target = state.activeTarget;
-  const hidden: Record<string, string> = {
-    ...bindingFields(target),
-  };
-  if (state.draft !== null) {
-    hidden.setting = state.draft.setting;
-  }
+  const hidden = bindingFields(target);
   const availableScenarios = buildApprovalChoiceExamples({
     scope: target.scope,
     subjectId: target.subjectId,
@@ -378,6 +373,10 @@ function buildOpenExamplesForm(state: ChoiceExplanationPageState): ViewElement {
   return actionForm(
     CHOICE_EXPLANATION_OPEN_ACTION,
     hidden,
+    approvalChoiceFields(target.scope, state.draft?.setting ?? target.current, {
+      idPrefix: "choice-explanation-open",
+      subjectName: `${cleanText(target.subjectName)} (${cleanText(target.subjectId)})`,
+    }),
     el(
       "div",
       {},
