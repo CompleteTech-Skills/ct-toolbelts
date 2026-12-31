@@ -674,6 +674,44 @@ test("Windows locks publish complete owner records without privileged symlinks",
   }
 });
 
+test("macOS locks publish complete owner records as regular files", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-macos-lock-"));
+  try {
+    const path = join(root, "session");
+    const files = nodeEventFiles(open, "darwin");
+    const lock = `${path}.lock`;
+    await files.withLock(path, async () => {
+      assert.ok((await stat(lock)).isFile());
+      const [pid, token] = (await readFile(lock, "utf8")).split(":");
+      assert.equal(pid, String(process.pid));
+      assert.ok(token);
+    });
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    await removeTempRoot(root);
+  }
+});
+
+test("macOS lock recovery reads and removes a stale legacy symlink", async () => {
+  const root = await mkdtemp(join(tmpdir(), "events-macos-legacy-lock-"));
+  try {
+    const path = join(root, "session");
+    const lock = `${path}.lock`;
+    await symlink("0:old-owner", lock);
+    const files = nodeEventFiles(open, "darwin");
+    await files.withLock(path, async () => {
+      assert.ok((await stat(lock)).isFile());
+      assert.equal(
+        (await readFile(lock, "utf8")).split(":")[0],
+        String(process.pid),
+      );
+    });
+    assert.deepEqual(await readdir(root), []);
+  } finally {
+    await removeTempRoot(root);
+  }
+});
+
 test("a failed Windows owner write leaves no partial lock or temporary file", async () => {
   const root = await mkdtemp(join(tmpdir(), "events-win-write-"));
   try {
