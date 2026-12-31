@@ -56,20 +56,50 @@ export function calculateMinimumReleaseCount(
     })
     .sort((a, b) => input.items[b].tokens - input.items[a].tokens || a - b);
 
-  const removed = new Set<number>();
-  let projectedScore = baseline.display;
-  for (const index of eligible) {
-    removed.add(index);
-    projectedScore = calculateLoadScore({
+  const scoreAtPrefix = (count: number): string => {
+    const removed = new Set(eligible.slice(0, count));
+    return calculateLoadScore({
       ...input,
       items: input.items.map((item, itemIndex) =>
         removed.has(itemIndex) ? { ...item, loaded: false } : item,
       ),
     }).display;
+  };
+
+  if (eligible.length === 0) {
+    return {
+      status: "impossible",
+      count: null,
+      projectedScore: baseline.display,
+    };
+  }
+
+  let low = 1;
+  let high = eligible.length;
+  let firstBelow: number | null = null;
+  let fullProjectedScore: string | null = null;
+  while (low <= high) {
+    const middle = Math.floor((low + high) / 2);
+    const projectedScore = scoreAtPrefix(middle);
     if (Number(projectedScore) < displayedBoundary) {
-      return { status: "possible", count: removed.size, projectedScore };
+      firstBelow = middle;
+      high = middle - 1;
+    } else {
+      low = middle + 1;
+      if (middle === eligible.length) fullProjectedScore = projectedScore;
     }
   }
 
-  return { status: "impossible", count: null, projectedScore };
+  if (firstBelow === null) {
+    return {
+      status: "impossible",
+      count: null,
+      projectedScore: fullProjectedScore ?? scoreAtPrefix(eligible.length),
+    };
+  }
+  return {
+    status: "possible",
+    count: firstBelow,
+    projectedScore: scoreAtPrefix(firstBelow),
+  };
 }
