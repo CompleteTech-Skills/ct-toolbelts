@@ -484,3 +484,33 @@ test("unreadable saved state with a successful unchanged built-in refresh is rep
   );
   assert.doesNotMatch(view.announcement, /Update failed/);
 });
+
+test("unreadable saved state with a successful newer refresh does not claim the built-in list was confirmed", async () => {
+  const current = await loadSources({
+    readSaved: async () => {
+      throw new Error("disk unreadable");
+    },
+    save: async () => {},
+    fetchText: async () => JSON.stringify(revision2List),
+  });
+
+  const summary = summarizeSourceFallback({ current });
+  assert.equal(summary.origin, "updated");
+  assert.equal(summary.revision, 2);
+  assert.equal(summary.refreshTransition.kind, "initial");
+  assert.equal(
+    summary.refreshTransition.summary,
+    "No later refresh was compared. Revision 2 is active.",
+  );
+
+  const view = sourceFallbackReviewView({ current });
+  const html = renderNodes(view.body);
+  assert.match(html, /Active source list updated \(revision 2\)/);
+  assert.match(html, /No later refresh was compared\. Revision 2 is active\./);
+  assert.doesNotMatch(html, /confirmed the built-in list/);
+  assert.match(
+    view.announcement,
+    /Active source list: source list \(revision 2\)/,
+  );
+  assert.doesNotMatch(view.announcement, /Update failed/);
+});

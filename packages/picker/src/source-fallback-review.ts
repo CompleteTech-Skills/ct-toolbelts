@@ -302,7 +302,7 @@ export function summarizeSourceFallback(
     hasFetchFailure,
   );
   const refreshTransition =
-    readFailed && !hasFetchFailure && previousRevision === null
+    readFailed && !hasFetchFailure && previousRevision === null && builtIn
       ? {
           ...computedTransition,
           summary: `The refresh succeeded and confirmed the built-in list (revision ${revision}).`,
