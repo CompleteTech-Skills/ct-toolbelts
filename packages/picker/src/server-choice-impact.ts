@@ -123,10 +123,43 @@ function addressForItem(item: ToolServerItem): {
   return { address: null, addressKind: "missing" };
 }
 
-function formatAddress(entry: ToolCoverageEntry): string {
-  if (entry.address !== null) return entry.address;
-  if (entry.addressKind === "ambiguous") return "ambiguous address";
-  return "no address";
+function buildAddressLabels(entries: readonly ToolCoverageEntry[]) {
+  const labels = new Map<number, string>();
+  // Group by visible URL, then by full normalized URL, in belt order.
+  const groups = new Map<string, Map<string, number[]>>();
+  for (const { itemIndex, address, addressKind, excludedReason } of entries) {
+    if (labels.has(itemIndex)) continue;
+    if (address === null) {
+      labels.set(
+        itemIndex,
+        addressKind === "ambiguous" ? "ambiguous address" : "no address",
+      );
+    } else if (excludedReason === "bad-address") {
+      labels.set(itemIndex, "invalid address");
+    } else if (addressKind === "package") {
+      labels.set(itemIndex, address);
+    } else {
+      const url = new URL(address);
+      const display = `${url.origin}${url.pathname}`;
+      // Keep the supplied spelling when it needs no redaction.
+      labels.set(itemIndex, /[?#]/.test(address) ? display : address);
+      const variants = groups.get(display) ?? new Map<string, number[]>();
+      const indices = variants.get(url.href) ?? [];
+      indices.push(itemIndex);
+      variants.set(url.href, indices);
+      groups.set(display, variants);
+    }
+  }
+
+  for (const [display, variants] of groups) {
+    if (variants.size < 2) continue;
+    let number = 1;
+    for (const indices of variants.values()) {
+      const label = `${display} [address ${number++}]`;
+      for (const index of indices) labels.set(index, label);
+    }
+  }
+  return labels;
 }
 
 function uniqueValues<T>(values: readonly T[]): T[] {
@@ -197,7 +230,7 @@ function buildEntryStatusMap(remainderResult: ServerRefusalRemainder): Map<
   return statusByItem;
 }
 
-function describeEntry(entry: ToolCoverageEntry): string {
+function describeEntry(entry: ToolCoverageEntry, addressLabel: string): string {
   const statusText =
     entry.status === "present"
       ? "present"
@@ -208,7 +241,7 @@ function describeEntry(entry: ToolCoverageEntry): string {
           : entry.status === "pending"
             ? "unanswered"
             : "awaiting separate setup (not installed)";
-  return `${entry.server} (${formatAddress(entry)}, ${entry.fingerprint}, ${statusText})`;
+  return `${entry.server} (${addressLabel}, ${entry.fingerprint}, ${statusText})`;
 }
 
 function buildToolExplanation(
@@ -371,7 +404,10 @@ function countLabel(n: number, singular: string, plural = `${singular}s`) {
   return `${n} ${n === 1 ? singular : plural}`;
 }
 
-function renderCoverageItem(coverage: ToolNameCoverage): ViewNode {
+function renderCoverageItem(
+  coverage: ToolNameCoverage,
+  labels: ReadonlyMap<number, string>,
+): ViewNode {
   return el(
     "li",
     {},
@@ -381,13 +417,18 @@ function renderCoverageItem(coverage: ToolNameCoverage): ViewNode {
       "ul",
       {},
       ...coverage.originalEntries.map((entry) =>
-        el("li", {}, cleanText(describeEntry(entry))),
+        el(
+          "li",
+          {},
+          cleanText(describeEntry(entry, labels.get(entry.itemIndex)!)),
+        ),
       ),
     ),
   );
 }
 
 function renderCoverageSection(
+  labels: ReadonlyMap<number, string>,
   heading: string,
   description: string,
   items: readonly ToolNameCoverage[],
@@ -400,7 +441,7 @@ function renderCoverageSection(
     el("p", {}, description),
     items.length === 0
       ? el("p", {}, emptyText)
-      : el("ul", {}, ...items.map(renderCoverageItem)),
+      : el("ul", {}, ...items.map((item) => renderCoverageItem(item, labels))),
   );
 }
 
@@ -424,6 +465,7 @@ function renderServerSection(
 }
 
 function buildView(impact: Omit<ServerChoiceImpact, "view">): PickerView {
+  const labels = buildAddressLabels(impact.originalInventory);
   const body: ViewNode[] = [
     el(
       "p",
@@ -444,24 +486,28 @@ function buildView(impact: Omit<ServerChoiceImpact, "view">): PickerView {
 
   body.push(
     renderCoverageSection(
+      labels,
       "Tool names that disappear entirely",
       "No server entry with these tool names remains present in the remainder because of explicit refusal or blocking rules.",
       impact.disappearedTools,
       "No tool names disappear entirely from explicit refusal or blocking.",
     ),
     renderCoverageSection(
+      labels,
       "Tool names still present on a different server",
       "At least one entry with these tool names remains present while another entry is excluded or unresolved. Server, address, and fingerprint distinctions are preserved; namesakes are not treated as interchangeable.",
       impact.stillPresentTools,
       "No tool names have a split between remaining and excluded or unresolved servers.",
     ),
     renderCoverageSection(
+      labels,
       "Unresolved tool choices (not explicit refusals)",
       "These tool names are not present in the remainder yet, and still have unanswered offers or offers marked to add that need separate setup.",
       impact.unresolvedTools,
       "No tool names are waiting solely on unresolved choices.",
     ),
     renderCoverageSection(
+      labels,
       "Unaffected tools",
       "All original entries for these tool names remain present.",
       impact.unaffectedTools,

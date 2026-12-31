@@ -171,6 +171,62 @@ test("matching definitions at separate addresses remain distinct entries when on
   assert.match(html, /distinct/i);
 });
 
+test("a blocked URL shows the requested path without its query or fragment", () => {
+  const path = "https://a.example.test/v2/mcp";
+  const fingerprint = hash("a");
+  for (const suffix of ["?token=fixture-query", "#fixture-fragment"]) {
+    const url = path + suffix;
+    const impact = explainServerChoiceImpact({
+      belt: makeBelt([
+        urlServer("url", url, [{ name: "lookup", fingerprint }]),
+      ]),
+      known: [{ server: "url", url: "https://a.example.test/mcp" }],
+    });
+
+    const [lookup] = impact.disappearedTools;
+    assert.equal(lookup.blockedEntries[0].excludedReason, "name-in-use");
+    assert.deepEqual(lookup.distinctAddresses, [url]);
+    const html = renderPage(impact.view);
+    assert.doesNotMatch(html, /token=|fixture-query|fixture-fragment/);
+    assert.ok(
+      html.includes(`url (${path}, ${fingerprint}, blocked (name-in-use))`),
+    );
+  }
+});
+
+test("redacted URL labels distinguish full addresses consistently across tools and choices", () => {
+  const path = "https://example.test/mcp";
+  const first = `${path}?key=fixture-one`;
+  const second = `${path}?key=fixture-two`;
+  const third = `${second}#fixture-three`;
+  const lookup = { name: "lookup", fingerprint: hash("a") };
+  const list = { name: "list", fingerprint: hash("b") };
+  const impact = explainServerChoiceImpact({
+    belt: makeBelt([
+      urlServer("present", first, [lookup, list]),
+      urlServer("declined", second, [lookup]),
+      urlServer("waiting", third, [lookup]),
+      urlServer("setup", "https://EXAMPLE.test:443/mcp?key=fixture-one", [
+        list,
+      ]),
+      urlServer("plain", path, [{ name: "other", fingerprint: hash("c") }]),
+    ]),
+    known: [{ server: "present", url: first }],
+    answers: { declined: "refuse", setup: "add" },
+  });
+
+  const [coverage] = impact.stillPresentTools;
+  assert.deepEqual(coverage.distinctAddresses, [first, second, third]);
+  assert.equal(coverage.matchingFingerprintOnSeparateAddresses, true);
+  const html = renderPage(impact.view);
+  assert.doesNotMatch(html, /key=|fixture-one|fixture-two|fixture-three/);
+  assert.equal(html.split(`present (${path} [address 1],`).length - 1, 2);
+  assert.ok(html.includes(`declined (${path} [address 2],`));
+  assert.ok(html.includes(`waiting (${path} [address 3],`));
+  assert.ok(html.includes(`setup (${path} [address 1],`));
+  assert.ok(html.includes(`plain (${path} [address 4],`));
+});
+
 test("a local server with no address stays visible without adding a location", () => {
   const url = "https://example.test/mcp";
   const tools = [{ name: "lookup", fingerprint: hash("a") }];
@@ -269,6 +325,15 @@ test("invalid and ambiguous addresses do not count, but a valid conflicting URL 
   assert.equal(lookup.hasSeparateAddresses, false);
   assert.equal(lookup.matchingFingerprintOnSeparateAddresses, false);
   assert.deepEqual(lookup.distinctAddresses, [url]);
+
+  const html = renderPage(impact.view);
+  assert.doesNotMatch(html, /not a URL|npm:lookup@latest|npm:lookup@1\.0\.0/);
+  assert.match(html, /invalid \(invalid address, .*blocked \(bad-address\)/);
+  assert.match(html, /unpinned \(invalid address, .*blocked \(bad-address\)/);
+  assert.match(
+    html,
+    /ambiguous \(ambiguous address, .*blocked \(bad-address\)/,
+  );
 
   const conflict = explainServerChoiceImpact({
     belt: makeBelt([...items, urlServer("conflict", other, tools)]),
