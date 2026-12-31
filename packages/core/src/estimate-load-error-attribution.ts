@@ -137,6 +137,21 @@ export function attributeLoadEstimateErrors(
   measured.sort(compareMeasured);
   unmeasured.sort(compareUnmeasured);
 
+  let exactTotalAbsoluteError = 0n;
+  for (const item of measured) {
+    if (!Number.isSafeInteger(item.absoluteError)) {
+      throw new RangeError(
+        "Aggregate absolute error exceeds safe integer precision",
+      );
+    }
+    exactTotalAbsoluteError += BigInt(item.absoluteError);
+  }
+  if (exactTotalAbsoluteError > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError(
+      "Aggregate absolute error exceeds safe integer precision",
+    );
+  }
+
   const totalAbsoluteError = normalizeZero(comparison.totalAbsoluteError);
   let runningAbsoluteError = 0;
 

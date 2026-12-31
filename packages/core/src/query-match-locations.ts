@@ -50,7 +50,9 @@ function stemPluralS(word: string): string {
 }
 
 function toQueryWord(rawWord: string): QueryWord {
-  const raw = normalizeText(rawWord);
+  // FieldMatch words are emitted by toQueryWords, so they are already
+  // normalized. Re-normalizing can compose characters that search kept apart.
+  const raw = rawWord;
   const substring = CJK_OR_THAI_RE.test(raw);
   const key = substring ? raw : stemPluralS(raw);
   return { raw, key, substring };

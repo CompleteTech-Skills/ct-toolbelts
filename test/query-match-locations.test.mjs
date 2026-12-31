@@ -259,6 +259,26 @@ test("handles partial Unicode matches (CJK, Thai combining marks, NFKC, plural s
   );
 });
 
+test("keeps decomposed lowercase Unicode lookup keys for name and tag matches", () => {
+  const decomposed = "J\u030C";
+  const entry = makeEntry({
+    id: "skill:unicode-key",
+    name: decomposed,
+    sourceTags: [decomposed, "\u01F0"],
+  });
+  const result = searchIndex([entry], { text: decomposed });
+  const located = locateQueryMatches(result.hits[0], entry);
+
+  assert.deepEqual(
+    located.matches.find((match) => match.field === "name")?.locations,
+    [{ index: 0, value: decomposed }],
+  );
+  assert.deepEqual(
+    located.matches.find((match) => match.field === "tag")?.locations,
+    [{ index: 0, value: decomposed }],
+  );
+});
+
 test("resolves filter matches including hyphenated category slugs", () => {
   const entry = makeEntry({
     id: "belt:docs/archive",

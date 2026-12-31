@@ -418,3 +418,23 @@ test("never returns supplied context text and rejects invalid inputs without ech
     },
   );
 });
+
+test("rejects aggregate absolute errors beyond safe integer precision in either order", () => {
+  const observations = [2, 4, Number.MAX_SAFE_INTEGER].map(
+    (measuredTokens, index) => ({
+      id: `synthetic-overflow-${index}`,
+      context: "",
+      measuredTokens,
+      source: "synthetic:overflow",
+    }),
+  );
+
+  assert.throws(
+    () => attributeLoadEstimateErrors(observations),
+    /Aggregate absolute error exceeds safe integer precision/,
+  );
+  assert.throws(
+    () => attributeLoadEstimateErrors([...observations].reverse()),
+    /Aggregate absolute error exceeds safe integer precision/,
+  );
+});
