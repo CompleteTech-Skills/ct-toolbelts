@@ -68,51 +68,7 @@ function fallback(notice: UpdateNotice): ViewElement {
   );
 }
 
-function validNotice(notice: unknown): notice is UpdateNotice {
-  if (notice === null || typeof notice !== "object") return false;
-  const value = notice as Partial<UpdateNotice>;
-  return (
-    value.kind === "tool" &&
-    typeof value.name === "string" &&
-    value.name.trim().length > 0 &&
-    typeof value.previousVersion === "string" &&
-    fingerprintPattern.test(value.previousVersion) &&
-    typeof value.currentVersion === "string" &&
-    fingerprintPattern.test(value.currentVersion) &&
-    value.previousVersion !== value.currentVersion &&
-    Array.isArray(value.changedFields)
-  );
-}
-
-/**
- * Show an input-schema detail only when both supplied definitions match the
- * fingerprints in the existing tool notice and use the supported object shape.
- * Otherwise, retain the notice's original changed-field summary.
- */
-export async function toolSchemaComparisonSection(
-  notice: UpdateNotice,
-  before: ToolDefinition,
-  after: ToolDefinition,
-): Promise<ViewElement | null> {
-  if (!validNotice(notice)) return null;
-  if (!notice.changedFields.includes("inputSchema")) return fallback(notice);
-  try {
-    if (
-      before.name !== notice.name ||
-      after.name !== notice.name ||
-      (await toolFingerprint(before)) !== notice.previousVersion ||
-      (await toolFingerprint(after)) !== notice.currentVersion
-    ) {
-      return fallback(notice);
-    }
-  } catch {
-    return fallback(notice);
-  }
-
-  const prior = objectSchema(before.inputSchema);
-  const current = objectSchema(after.inputSchema);
-  if (prior === null || current === null) return fallback(notice);
-
+function schemaRows(prior: ObjectSchema, current: ObjectSchema): string[] {
   const priorNames = Object.keys(prior.properties).sort();
   const currentNames = Object.keys(current.properties).sort();
   const added = currentNames.filter(
@@ -135,7 +91,7 @@ export async function toolSchemaComparisonSection(
       canonical(prior.properties[name]) !== canonical(current.properties[name]),
   );
 
-  const rows = [
+  return [
     ...(added.length ? [`Added: ${added.join(", ")}.`] : []),
     ...(removed.length ? [`Removed: ${removed.join(", ")}.`] : []),
     ...(becameRequired.length
@@ -146,11 +102,107 @@ export async function toolSchemaComparisonSection(
       : []),
     ...(changed.length ? [`Changed definition: ${changed.join(", ")}.`] : []),
   ];
-  if (rows.length === 0) return fallback(notice);
-  return el(
-    "div",
-    {},
-    el("h4", {}, "Input changes"),
-    el("ul", {}, ...rows.map((row) => el("li", {}, row))),
+}
+
+function validNotice(notice: unknown): notice is UpdateNotice {
+  if (notice === null || typeof notice !== "object") return false;
+  const value = notice as Partial<UpdateNotice>;
+  return (
+    value.kind === "tool" &&
+    typeof value.name === "string" &&
+    value.name.trim().length > 0 &&
+    typeof value.previousVersion === "string" &&
+    fingerprintPattern.test(value.previousVersion) &&
+    typeof value.currentVersion === "string" &&
+    fingerprintPattern.test(value.currentVersion) &&
+    value.previousVersion !== value.currentVersion &&
+    Array.isArray(value.changedFields)
   );
+}
+
+/**
+ * Show input and output schema details only when both supplied definitions
+ * match the fingerprints in the existing tool notice and use the supported
+ * object shape. Otherwise, retain the notice's original changed-field summary.
+ */
+export async function toolSchemaComparisonSection(
+  notice: UpdateNotice,
+  before: ToolDefinition,
+  after: ToolDefinition,
+): Promise<ViewElement | null> {
+  if (!validNotice(notice)) return null;
+  const inputChanged = notice.changedFields.includes("inputSchema");
+  const outputChanged = notice.changedFields.includes("outputSchema");
+  if (!inputChanged && !outputChanged) return fallback(notice);
+  try {
+    if (
+      before.name !== notice.name ||
+      after.name !== notice.name ||
+      (await toolFingerprint(before)) !== notice.previousVersion ||
+      (await toolFingerprint(after)) !== notice.currentVersion
+    ) {
+      return fallback(notice);
+    }
+  } catch {
+    return fallback(notice);
+  }
+
+  const sections: ViewElement[] = [];
+  if (inputChanged) {
+    const prior = objectSchema(before.inputSchema);
+    const current = objectSchema(after.inputSchema);
+    if (prior === null || current === null) return fallback(notice);
+    const rows = schemaRows(prior, current);
+    if (rows.length === 0) return fallback(notice);
+    sections.push(
+      el(
+        "section",
+        {},
+        el("h4", {}, "Input changes"),
+        el("ul", {}, ...rows.map((row) => el("li", {}, row))),
+      ),
+    );
+  }
+
+  if (outputChanged) {
+    const beforeOutput = before.outputSchema;
+    const afterOutput = after.outputSchema;
+    if (beforeOutput === undefined && afterOutput === undefined)
+      return fallback(notice);
+    if (beforeOutput === undefined) {
+      sections.push(
+        el(
+          "section",
+          {},
+          el("h4", {}, "Output changes"),
+          el("ul", {}, el("li", {}, "Output schema added.")),
+        ),
+      );
+    } else if (afterOutput === undefined) {
+      sections.push(
+        el(
+          "section",
+          {},
+          el("h4", {}, "Output changes"),
+          el("ul", {}, el("li", {}, "Output schema removed.")),
+        ),
+      );
+    } else {
+      const prior = objectSchema(beforeOutput);
+      const current = objectSchema(afterOutput);
+      if (prior === null || current === null) return fallback(notice);
+      const rows = schemaRows(prior, current);
+      if (rows.length === 0) return fallback(notice);
+      sections.push(
+        el(
+          "section",
+          {},
+          el("h4", {}, "Output changes"),
+          el("ul", {}, ...rows.map((row) => el("li", {}, row))),
+        ),
+      );
+    }
+  }
+
+  return el("div", {}, ...sections);
 }
