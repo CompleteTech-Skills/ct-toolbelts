@@ -55,12 +55,15 @@ test("unavailable and stale observations do not claim clearance", () => {
 test("fresh observation reports partial clearance, active-again items and current retained text", () => {
   const result = reconcileRetainedSessionClearance({
     ...base,
-    previousItems: [item("skill:gone", "gone"), item("skill:active", "active")],
+    previousItems: [
+      item("skill:gone", "gone"),
+      item("skill:active", "active", { tokens: 120 }),
+    ],
     request: "requested",
     observation: {
       sessionId: "session-2",
       items: [
-        item("skill:active", "active", { loaded: true }),
+        item("skill:active", "active", { loaded: true, tokens: 180 }),
         item("skill:still", "still"),
       ],
     },
@@ -70,6 +73,8 @@ test("fresh observation reports partial clearance, active-again items and curren
     result.active.map((entry) => entry.id),
     ["skill:active"],
   );
+  assert.equal(result.active[0].tokens, 120);
+  assert.equal(result.activeObserved[0].tokens, 180);
   assert.deepEqual(
     result.remaining.map((entry) => entry.id),
     ["skill:still"],
