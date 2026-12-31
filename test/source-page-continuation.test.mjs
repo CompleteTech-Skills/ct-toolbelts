@@ -130,8 +130,8 @@ test("keeps earlier successes and reports timeout/failure; ignores late replies"
   assert.equal(controllers.get("slow").aborted, true);
   assert.equal(controllers.get("broken").aborted, true);
   assert.deepEqual(result.found, [
-    { source: "slow", results: ["s1", "s2"], more: true },
-    { source: "broken", results: ["b1"], more: true },
+    { source: "slow", results: ["s1", "s2"], more: false },
+    { source: "broken", results: ["b1"], more: false },
   ]);
   assert.deepEqual(result.skipped, [
     { source: "old", reason: "offline", message: "Source is offline." },
@@ -145,8 +145,8 @@ test("keeps earlier successes and reports timeout/failure; ignores late replies"
   assert.deepEqual(
     result.progress.map(({ source, page, more }) => [source, page, more]),
     [
-      ["slow", 2, true],
-      ["broken", 4, true],
+      ["slow", 2, false],
+      ["broken", 4, false],
     ],
   );
   late.resolve({ ok: true, results: ["too late"], more: true });
@@ -221,7 +221,7 @@ test("a later page failure preserves successes and the source failure reason", a
   );
   assert.deepEqual(result.found, [
     { source: "keeps-going", results: ["first", "second"], more: false },
-    { source: "goes-offline", results: ["prior"], more: true },
+    { source: "goes-offline", results: ["prior"], more: false },
   ]);
   assert.deepEqual(result.skipped, [
     {

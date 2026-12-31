@@ -11,6 +11,8 @@ export type SourcePageProgress<R> = {
   page: number;
   results: readonly R[];
   more: boolean;
+  /** Last successful page's pagination advertisement, retained after a failure. */
+  lastSuccessfulMore?: boolean;
 };
 
 export type SourcePageState<R> = {
@@ -44,6 +46,8 @@ export async function continueSourcePages<I extends { page?: number }, R>(
       !Number.isSafeInteger(progress.page) ||
       progress.page < 1 ||
       typeof progress.more !== "boolean" ||
+      (progress.lastSuccessfulMore !== undefined &&
+        typeof progress.lastSuccessfulMore !== "boolean") ||
       !Array.isArray(progress.results)
     ) {
       throw new RangeError("Invalid source page progress.");
@@ -81,9 +85,16 @@ export async function continueSourcePages<I extends { page?: number }, R>(
         page: previous.page + 1,
         results: [...previous.results, ...answer.results],
         more: answer.more,
+        lastSuccessfulMore: answer.more,
       };
     }
-    if (skippedByName.has(previous.source)) return { ...previous };
+    if (skippedByName.has(previous.source)) {
+      return {
+        ...previous,
+        more: false,
+        lastSuccessfulMore: previous.lastSuccessfulMore ?? previous.more,
+      };
+    }
     return { ...previous, results: [...previous.results] };
   });
   const skipped = [
