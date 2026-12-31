@@ -53,13 +53,22 @@ function compareBySize(a: RequestedItem, b: RequestedItem): number {
   return a.id < b.id ? -1 : a.id > b.id ? 1 : 0;
 }
 
+function escapeLabelDelimiters(value: string): string {
+  return value.replace(/[\\[\]]/gu, "\\$&");
+}
+
 function formatItemLabel(
   item: Pick<SingleItemFeasibility, "id" | "name" | "ambiguousName">,
 ): string {
-  const safeName = stripUnsafe(item.name);
-  return item.ambiguousName
-    ? `${safeName} [${stripUnsafe(item.id)}]`
-    : safeName;
+  const safeName = escapeLabelDelimiters(stripUnsafe(item.name));
+  if (!item.ambiguousName) return safeName;
+
+  // Escape backslashes first to distinguish a literal \u202e from U+202E.
+  const displayId = escapeLabelDelimiters(item.id).replace(
+    unsafeTextPattern,
+    (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+  return `${safeName} [${displayId}]`;
 }
 
 function classifySingleItem(
@@ -194,6 +203,7 @@ function buildMessage(
  * the same context, reporting which single choices fall below the limit, which
  * still wait, and when a missing measurement prevents an answer.
  *
+ * Labels escape IDs for display. Use the original item IDs for selection.
  * Returns information only. Never confirms, modifies a waiting request, or
  * triggers loading.
  */

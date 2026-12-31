@@ -210,7 +210,58 @@ test("keeps original size ordering and distinct IDs for namesakes", () => {
   assert.match(result.message, /Shared Tool \[dup-small\]/);
 });
 
-test("strips control characters and bidi marks from formatted text", () => {
+test("distinguishes escaped namesake IDs across groups and keeps the raw IDs for retries", () => {
+  const requested = [
+    item("a", "Shared", 30_000),
+    item("a\u202e", "Shared", 5_000),
+    item("a\\u202e", "Shared", 6_000),
+  ];
+
+  const result = evaluateSmallerLoadFeasibility(requested, baseContext);
+
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.message.split("\n").slice(-5), [
+    "Below limit alone (by size):",
+    "- Shared [a\\\\u202e] (6000 tokens): score 15.5",
+    "- Shared [a\\u202e] (5000 tokens): score 13",
+    "Still waiting alone (by size):",
+    "- Shared [a] (30000 tokens): score 75.5",
+  ]);
+  assert.deepEqual(
+    result.belowLimit.map((entry) => entry.id),
+    ["a\\u202e", "a\u202e"],
+  );
+  assert.deepEqual(
+    result.stillWaiting.map((entry) => entry.id),
+    ["a"],
+  );
+  for (const entry of result.items) {
+    const retry = planUnattendedLoad(requested, baseContext, [entry.id]);
+    assert.equal(retry.status, entry.planStatus);
+    assert.equal(retry.score.display, entry.score.display);
+  }
+});
+
+test("keeps literal brackets in names and IDs distinct from the ID suffix", () => {
+  const requested = [
+    item("a", "Shared", 300),
+    item("b]\n[", "Shared\u0007", 200),
+    item("c", "Shared [a]", 100),
+  ];
+
+  const result = evaluateSmallerLoadFeasibility(requested, {
+    alreadyLoaded: [],
+  });
+
+  assert.equal(result.status, "ok");
+  assert.deepEqual(result.message.split("\n").slice(-3), [
+    "- Shared [a] (300 tokens): unknown",
+    "- Shared [b\\]\\u000a\\[] (200 tokens): unknown",
+    "- Shared \\[a\\] (100 tokens): unknown",
+  ]);
+});
+
+test("strips controls and bidi marks from names and escapes them in IDs", () => {
   const requested = [
     item("id\u202E1", "Evil\u202E\u0007Name", 30_000),
     item("id2", "Evil\u202E\u0007Name", 5_000),
@@ -219,7 +270,7 @@ test("strips control characters and bidi marks from formatted text", () => {
   const result = evaluateSmallerLoadFeasibility(requested, baseContext);
 
   assert.equal(result.status, "ok");
-  assert.match(result.message, /EvilName \[id1\]/);
+  assert.match(result.message, /EvilName \[id\\u202e1\]/);
   assert.match(result.message, /EvilName \[id2\]/);
   for (const line of result.message.split("\n")) {
     assert.doesNotMatch(
