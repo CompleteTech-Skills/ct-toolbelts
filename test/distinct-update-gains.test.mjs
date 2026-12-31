@@ -5,10 +5,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
-import {
-  answerBeltUpdate,
-  offerBeltUpdate,
-} from "../packages/core/src/belt-update-offer.ts";
+import { answerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
+import { offerDistinctBeltUpdate as offerBeltUpdate } from "../packages/core/src/distinct-belt-update-offer.ts";
 import { mergeBeltItems } from "../packages/core/src/merge-belt-items.ts";
 import { summarizeDistinctBeltItemChanges } from "../packages/core/src/distinct-belt-item-summary.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";

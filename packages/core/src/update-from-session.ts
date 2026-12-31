@@ -2,7 +2,7 @@ import type {
   BeltUpdateLibrary,
   BeltUpdateOffer,
 } from "./belt-update-offer.ts";
-import { offerBeltUpdate } from "./belt-update-offer.ts";
+import { offerDistinctBeltUpdate } from "./distinct-belt-update-offer.ts";
 import type { LibraryEntry } from "./belt-library.ts";
 import { readBelt } from "./belt-reader.ts";
 import { addedItems } from "./save-question-timing.ts";
@@ -76,7 +76,7 @@ export async function offerUpdateFromSession(o: {
   });
   if (missing.length > 0) return { status: "missing-metadata", refs: missing };
 
-  const offer = offerBeltUpdate(
+  const offer = offerDistinctBeltUpdate(
     entry,
     belt,
     additions.map((ref) => byRef.get(refKey(ref))!),

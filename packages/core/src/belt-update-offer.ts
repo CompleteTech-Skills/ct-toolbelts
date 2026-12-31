@@ -6,7 +6,6 @@ import type {
 } from "./belt-library.ts";
 import type { Belt, BeltItem } from "./belt-reader.ts";
 import { mergeBeltItems } from "./merge-belt-items.ts";
-import { summarizeDistinctBeltItemChanges } from "./distinct-belt-item-summary.ts";
 
 export type BeltUpdateOffer = {
   entry: LibraryEntry;
@@ -54,6 +53,9 @@ function bumpMinor(version: string): string {
   return `${major}.${minor}.0`;
 }
 
+const MAX_BELT_BYTES = 256 * 1024;
+const textEncoder = new TextEncoder();
+
 function buildBeltText(
   belt: Belt,
   name: string,
@@ -72,7 +74,11 @@ function buildBeltText(
     ...(belt.category !== undefined ? { category: belt.category } : {}),
     items: [...items],
   };
-  return JSON.stringify(doc, null, 2);
+  const pretty = JSON.stringify(doc, null, 2);
+  if (textEncoder.encode(pretty).length <= MAX_BELT_BYTES) {
+    return pretty;
+  }
+  return JSON.stringify(doc);
 }
 
 export function offerBeltUpdate(
@@ -81,18 +87,13 @@ export function offerBeltUpdate(
   added: readonly BeltItem[],
 ): BeltUpdateOffer | null {
   const merged = mergeBeltItems(belt.items, added);
-  const summary = summarizeDistinctBeltItemChanges(
-    belt.items,
-    added,
-    merged.items,
-  );
-  if (summary.gained.length === 0) return null;
+  if (merged.gained.length === 0) return null;
 
   return {
     entry: { ...entry },
-    gained: summary.gained,
+    gained: merged.gained,
     gainedItems: merged.gainedItems,
-    conflicts: summary.conflicts,
+    conflicts: merged.conflicts,
     nextVersion: bumpMinor(belt.version),
     items: merged.items,
     choices: ["update", "save-as-new", "not-now"],
