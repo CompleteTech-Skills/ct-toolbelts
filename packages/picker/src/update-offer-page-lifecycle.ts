@@ -189,7 +189,6 @@ export function createUpdateOfferPageLifecycle(
   const presentUpdate = (): Promise<GainedItemsOutcome> => {
     const presentation = presentationQueue.then(async () => {
       if (state === "closed") return { status: "not-saved" } as const;
-      state = "offer";
       try {
         const outcome = await bridge.presentUpdate();
         if (state === "offer") {

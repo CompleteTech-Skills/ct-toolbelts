@@ -198,6 +198,46 @@ test("updating raises the version, keeps the name, shows stored details, and ret
   });
 });
 
+test("a pending save question stays answerable while an update waits", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const promptShown = deferred();
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      async savePrompt() {
+        promptShown.resolve();
+        return new Promise(() => {});
+      },
+    });
+
+    const saveView = saveQuestionView(ordinaryQuestion);
+    const queuedSave = lifecycle.prompt(
+      saveView,
+      ordinaryQuestion,
+      ordinaryEligibleItems,
+    );
+    await promptShown.promise;
+
+    const updatePromise = lifecycle.presentUpdate();
+    const answer = {
+      action: ["save-question-answer"],
+      choice: ["not-now"],
+    };
+    const saveResponse =
+      await lifecycle.actions["save-question-answer"](answer);
+    assert.equal(typeof saveResponse.main, "string");
+    assert.deepEqual(await queuedSave, answer);
+
+    await waitForOffer(lifecycle);
+    const updateResponse = await lifecycle.actions[UPDATE_BELT_ACTION](
+      action("not-now"),
+    );
+    assert.match(updateResponse.main, /Nothing was saved/);
+    assert.deepEqual(await updatePromise, { status: "not-saved" });
+  });
+});
+
 test("serializes repeated update presentations and keeps the next offer answerable", async () => {
   await withTempLibrary(async ({ library, offer }) => {
     const lifecycle = createUpdateOfferPageLifecycle({
