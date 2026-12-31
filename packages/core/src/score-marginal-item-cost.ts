@@ -25,6 +25,13 @@ export type MarginalItemScoreBreakdown = {
   rows: MarginalItemScoreRow[];
 };
 
+function contextShare(tokens: number, capacity: number, multiplier: number) {
+  const scaledTokens = multiplier * 50 * tokens;
+  return Number.isFinite(scaledTokens)
+    ? scaledTokens / capacity
+    : (tokens / capacity) * multiplier * 50;
+}
+
 /** Explain the measured score as per-item contributions without simulating loads. */
 export function breakdownLoadScore(
   input: LoadScoreInput,
@@ -43,7 +50,7 @@ export function breakdownLoadScore(
     const contextContribution =
       score.contextCapacity === null || score.contextCapacity === 0
         ? null
-        : (item.tokens / score.contextCapacity) * multiplier * 50;
+        : contextShare(item.tokens, score.contextCapacity, multiplier);
     rows.push({
       position,
       tokens: item.tokens,
@@ -61,7 +68,7 @@ export function breakdownLoadScore(
     const contextContribution =
       score.contextCapacity === null || score.contextCapacity === 0
         ? null
-        : (tokens / score.contextCapacity) * multiplier * 50;
+        : contextShare(tokens, score.contextCapacity, multiplier);
     rows.push({
       position: null,
       tokens,

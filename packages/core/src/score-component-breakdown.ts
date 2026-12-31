@@ -15,6 +15,13 @@ export type LoadScoreExplanation = {
   percentUsed: number | null;
 };
 
+function contextShare(percentUsed: number, multiplier: number) {
+  const scaledPercent = multiplier * percentUsed;
+  return Number.isFinite(scaledPercent)
+    ? scaledPercent / 2
+    : (multiplier / 2) * percentUsed;
+}
+
 /** Explain the two score terms without recalculating its display or warning level. */
 export function explainLoadScore(input: LoadScoreInput): LoadScoreExplanation {
   const score = calculateLoadScore(input);
@@ -24,7 +31,7 @@ export function explainLoadScore(input: LoadScoreInput): LoadScoreExplanation {
     contextContribution:
       score.percentUsed === null
         ? null
-        : (input.multiplier ?? 5) * (score.percentUsed / 2),
+        : contextShare(score.percentUsed, input.multiplier ?? 5),
     tokensUsed: score.tokensUsed,
     contextCapacity: score.contextCapacity,
     percentUsed: score.percentUsed,
