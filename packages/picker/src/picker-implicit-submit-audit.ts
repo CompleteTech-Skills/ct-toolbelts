@@ -64,7 +64,7 @@ function attribute(node: ViewElement, name: string): string | true | undefined {
 }
 
 function isTrue(node: ViewElement, name: string): boolean {
-  return attribute(node, name) === true;
+  return hasAttribute(node, name);
 }
 
 function hasAttribute(node: ViewElement, name: string): boolean {

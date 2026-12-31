@@ -96,7 +96,7 @@ test("derives a single-value dead end while keeping other filters and words fixe
   assert.equal(categoryHint.totalMatches, 3);
 });
 
-test("keeps task filters exact while searching the remaining words", () => {
+test("uses live word matching for kept task filters and drops punctuation-only filters", () => {
   const entries = [
     makeEntry("a", "Exact task", {
       kind: { value: "skill", origin: "stated" },
@@ -115,10 +115,16 @@ test("keeps task filters exact while searching the remaining words", () => {
     task: "find secrets",
   });
   const kindHint = hintFor(result, "kind");
-  assert.equal(kindHint.status, "single-value");
-  assert.equal(kindHint.isDeadEnd, true);
-  assert.equal(kindHint.singleValue, "skill");
-  assert.equal(kindHint.totalMatches, 1);
+  assert.equal(kindHint.status, "multiple-values");
+  assert.equal(kindHint.isDeadEnd, false);
+  assert.equal(kindHint.totalMatches, 2);
+
+  const punctuationOnly = buildFilterSingleValueDeadEnds(entries, {
+    task: "-",
+  });
+  const punctuationKindHint = hintFor(punctuationOnly, "kind");
+  assert.equal(punctuationKindHint.status, "multiple-values");
+  assert.equal(punctuationKindHint.totalMatches, 2);
 });
 
 test("distinguishes single value, no labelled values, and mixture of labelled and unlabelled", () => {

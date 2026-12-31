@@ -7,11 +7,7 @@ import {
   hasEffectiveQueryText,
   searchIndex,
 } from "../../core/src/index-search.ts";
-import {
-  applyIndexFilters,
-  type FilterName,
-  type IndexFilters,
-} from "./index-filters.ts";
+import { type FilterName, type IndexFilters } from "./index-filters.ts";
 import { el, type ViewElement } from "./picker-view.ts";
 
 export type SingleValueDeadEndStatus =
@@ -63,7 +59,7 @@ export type SingleValueDeadEndsOptions = {
 };
 
 const FILTER_NAMES: readonly FilterName[] = ["task", "kind", "category"];
-const SEARCH_PAGE_LIMIT = 50;
+const SEARCH_CHUNK_SIZE = 50;
 
 function copyFilters(filters: IndexFilters): IndexFilters {
   const copy: IndexFilters = {};
@@ -106,34 +102,39 @@ function collectFullLocalMatches(
   text: string,
 ): IndexEntry[] {
   const hasText = hasEffectiveQueryText(text);
-  if (!hasText) return applyIndexFilters(snapshot, fixedFilters);
+  const effectiveFilters = copyFilters(fixedFilters);
+  if (
+    effectiveFilters.task !== undefined &&
+    !hasEffectiveQueryText(effectiveFilters.task)
+  ) {
+    delete effectiveFilters.task;
+  }
+  if (!hasText && Object.keys(effectiveFilters).length === 0) {
+    return [...snapshot];
+  }
 
   const byId = new Map(snapshot.map((entry) => [entry.id, entry]));
   const matchedIds = new Set<string>();
   const matched: IndexEntry[] = [];
-  let offset = 0;
-
-  while (true) {
-    const page = searchIndex(snapshot, {
-      text,
-      limit: SEARCH_PAGE_LIMIT,
-      offset,
+  for (let start = 0; start < snapshot.length; start += SEARCH_CHUNK_SIZE) {
+    const chunk = snapshot.slice(start, start + SEARCH_CHUNK_SIZE);
+    const result = searchIndex(chunk, {
+      ...(hasText ? { text } : {}),
+      ...(Object.keys(effectiveFilters).length > 0
+        ? { filters: effectiveFilters }
+        : {}),
+      limit: SEARCH_CHUNK_SIZE,
     });
-    for (const hit of page.hits) {
-      if (matchedIds.has(hit.id)) continue;
-      matchedIds.add(hit.id);
-      const entry = byId.get(hit.id);
-      if (entry !== undefined) {
-        matched.push(entry);
+    for (const hit of result.hits) {
+      if (!matchedIds.has(hit.id)) {
+        matchedIds.add(hit.id);
+        const entry = byId.get(hit.id);
+        if (entry !== undefined) matched.push(entry);
       }
     }
-    if (page.nextOffset === undefined || page.nextOffset <= offset) {
-      break;
-    }
-    offset = page.nextOffset;
   }
 
-  return applyIndexFilters(matched, fixedFilters);
+  return matched;
 }
 
 function fieldOriginOf(

@@ -182,6 +182,64 @@ test("includes an associated external default and reports a disabled default wit
   });
 });
 
+test("treats present boolean attributes as set regardless of their string value", () => {
+  const view = {
+    title: "Fixture",
+    announcement: null,
+    body: [
+      el(
+        "form",
+        {},
+        el("input", { type: "text", name: "one" }),
+        el("button", { type: "submit", disabled: "" }, "Empty disabled"),
+      ),
+      el(
+        "form",
+        {},
+        el("input", { type: "text", name: "two" }),
+        el("button", { type: "submit", disabled: "disabled" }, "Disabled"),
+      ),
+      el(
+        "form",
+        {},
+        el("input", { type: "text", name: "required", required: true }),
+        el("button", { type: "submit", formnovalidate: "" }, "Skip validation"),
+      ),
+      el(
+        "form",
+        {},
+        el("input", {
+          type: "checkbox",
+          name: "choice",
+          required: true,
+          checked: "",
+        }),
+        el("button", { type: "submit" }, "Save checkbox"),
+      ),
+      el(
+        "form",
+        {},
+        el(
+          "select",
+          { name: "choice", required: true },
+          el("option", { value: "yes", selected: "" }, "Yes"),
+        ),
+        el("button", { type: "submit" }, "Save select"),
+      ),
+    ],
+  };
+  const [emptyDisabled, disabled, noValidate, checked, selected] =
+    auditPickerImplicitSubmit(view);
+  assert.equal(emptyDisabled.defaultDisabled, true);
+  assert.equal(emptyDisabled.enter.reason, "disabled-default");
+  assert.equal(disabled.defaultDisabled, true);
+  assert.equal(disabled.enter.reason, "disabled-default");
+  assert.equal(noValidate.enter.submits, true);
+  assert.equal(noValidate.explicitActions[0].bypassesValidation, true);
+  assert.equal(checked.enter.submits, true);
+  assert.equal(selected.enter.submits, true);
+});
+
 test("a default action permits Enter regardless of blocking field count", () => {
   const view = {
     title: "Fixture",
