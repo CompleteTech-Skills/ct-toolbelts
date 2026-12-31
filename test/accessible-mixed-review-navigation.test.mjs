@@ -239,7 +239,7 @@ test("keyboard review navigation keeps mixed previews and returning partial resu
   const returned = assertReviewView(
     partial.view,
     {
-      heading: "Partial results",
+      heading: "All sources failed",
       actions: [
         "Review skill",
         "Review tool",
@@ -248,7 +248,7 @@ test("keyboard review navigation keeps mixed previews and returning partial resu
       ],
       announcement: partial.view.announcement,
     },
-    "return to partial results",
+    "return to all-sources-failed results",
   );
   assert.match(returned.announcement ?? "", /2 results/);
   assert.match(unavailable.view.announcement ?? "", /unknown Unknown/i);

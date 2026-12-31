@@ -167,6 +167,25 @@ test("two same-named tools from different servers stay distinct and preserve ord
   );
 });
 
+test("preserves all-sources-failed state when adding no local tool hits", () => {
+  const base = makeSkillSnapshot({
+    respondingSources: 0,
+    skipped: [
+      {
+        source: "tools.example",
+        reason: "timeout",
+        message: "Source search timed out.",
+      },
+    ],
+  });
+  assert.equal(base.state.allSourcesFailed, true);
+
+  const snapshot = buildLocalToolSelection({ snapshot: base, tools: [] });
+  assert.equal(snapshot.state.allSourcesFailed, true);
+  assert.match(renderPage(snapshot.view), /All sources failed/);
+  assert.match(snapshot.view.announcement, /^All sources failed\./);
+});
+
 test("mixed skill and tool selection resolves and requires fresh preview for exact selection", async () => {
   const base = makeSkillSnapshot();
   const skillId = base.rows[0].id;
