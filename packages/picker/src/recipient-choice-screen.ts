@@ -268,12 +268,7 @@ function renderAvailableItem(item: LoadableItem): ViewNode {
     );
   }
 
-  const address =
-    item.package !== undefined
-      ? cleanText(item.package)
-      : item.url !== undefined
-        ? cleanText(item.url)
-        : "Local server";
+  const address = item.package ?? item.url;
 
   return el(
     "li",
@@ -285,7 +280,15 @@ function renderAvailableItem(item: LoadableItem): ViewNode {
       el("dt", {}, "Kind"),
       el("dd", {}, "tool"),
       el("dt", {}, "Source"),
-      el("dd", {}, address),
+      el("dd", {}, address === undefined ? "Local server" : cleanText(address)),
+      el("dt", {}, "Server status"),
+      el(
+        "dd",
+        {},
+        address === undefined
+          ? "Already present locally."
+          : "These tools may still require separate setup. Continuing does not add this server.",
+      ),
       el("dt", {}, "Tools"),
       el(
         "dd",
