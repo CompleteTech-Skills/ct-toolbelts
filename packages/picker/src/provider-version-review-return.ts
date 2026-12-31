@@ -42,7 +42,7 @@ export type ProviderVersionReturnToken = {
   readonly key: string;
   readonly requestId: string;
   readonly providerKey: string;
-  readonly providerTargetId: string;
+  readonly providerTargetId: string | null;
   readonly itemId: string;
   readonly version: string;
   readonly versionKey: string;
@@ -80,7 +80,7 @@ export type ProviderVersionReviewReturnResult =
   | {
       readonly status: "returned";
       readonly providerKey: string;
-      readonly providerTargetId: string;
+      readonly providerTargetId: string | null;
       readonly providerLabel: string | null;
       readonly itemId: string;
       readonly questionIds: readonly string[];
@@ -141,7 +141,7 @@ function cloneRequest(request: ApprovalRequest): ApprovalRequest {
 function buildReturnTokenKey(
   requestId: string,
   providerKey: string,
-  providerTargetId: string,
+  providerTargetId: string | null,
   itemId: string,
   version: string,
   versionKey: string,
@@ -382,8 +382,7 @@ export function createProviderVersionReviewReturn(
 
     const providerKey = providerGroupKey(result.item.provider);
     const group = findGroupByKey(providerKey);
-    const providerTargetId =
-      group?.targetId ?? providerNav.state().focusedTargetId ?? "";
+    const providerTargetId = group?.targetId ?? null;
 
     // Focus the owning provider group when the item is in an active group.
     if (group !== undefined) {
@@ -452,13 +451,16 @@ export function createProviderVersionReviewReturn(
     }
 
     const targetGroup = findGroupByKey(returnToken.providerKey);
+    if (returnToken.providerTargetId !== (targetGroup?.targetId ?? null)) {
+      lastStatus = "stale";
+      return { status: "stale", view: view() };
+    }
     const providerKey = returnToken.providerKey;
     const itemId = returnToken.itemId;
-    let providerTargetId = returnToken.providerTargetId;
+    const providerTargetId = targetGroup?.targetId ?? null;
     let providerLabel: string | null = labels.get(providerKey) ?? null;
 
     if (targetGroup !== undefined) {
-      providerTargetId = targetGroup.targetId;
       providerLabel = targetGroup.label;
       providerNav.handle({
         action: [BELT_REVIEW_PROVIDER_FOCUS_ACTION],

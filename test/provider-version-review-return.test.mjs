@@ -570,6 +570,48 @@ test("returning does not duplicate a question for an already covered item", () =
   assert.equal(controller.state().totalOutstanding, 1);
 });
 
+test("covered-only providers return with no other provider target", () => {
+  const request = {
+    requestId: "req-covered-provider",
+    belt: "covered-provider-belt",
+    items: [
+      item({
+        id: "pending-acme",
+        provider: "Acme",
+        decision: decision("approval-required"),
+      }),
+      item({
+        id: "covered-solo",
+        provider: "Solo",
+        decision: decision("allowed"),
+      }),
+    ],
+  };
+
+  const controller = createProviderVersionReviewReturn(request);
+  const acmeTargetId = controller.state().focusedProviderTargetId;
+  assert.ok(acmeTargetId);
+  const soloEntry = controller
+    .state()
+    .versionNavigation.entries.find(
+      (entry) => entry.targetId === "covered-solo",
+    );
+  assert.ok(soloEntry);
+  assert.equal(soloEntry.pending, false);
+
+  const opened = controller.openVersion(soloEntry.key);
+  assert.equal(opened.status, "opened");
+  assert.equal(opened.returnToken.providerKey, "p:Solo");
+  assert.equal(opened.returnToken.providerTargetId, null);
+  assert.notEqual(opened.returnToken.providerTargetId, acmeTargetId);
+
+  const returned = controller.returnToGroup(opened.returnToken.key);
+  assert.equal(returned.status, "returned");
+  assert.equal(returned.providerKey, "p:Solo");
+  assert.equal(returned.providerTargetId, null);
+  assert.equal(controller.state().focusedProviderTargetId, acmeTargetId);
+});
+
 test("ignores stale requests, invalid actions, and external mutations without side effects", () => {
   const sourceFlags = ["original-flag"];
   const sourceRequest = {
