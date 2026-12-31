@@ -377,41 +377,80 @@ function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
   for (const sentence of splitTaskSentences(description)) {
-    const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
-    if (!match) continue;
-    const word = (match[1] ?? "").toLowerCase();
-    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
-    const rawObject = match[2] ?? "";
-    const groupedQuantities = [
-      ...rawObject.matchAll(/\b\d{1,3}(?:,\d{3})+\b/gu),
-    ].map(
-      (quantity) =>
-        [quantity.index, quantity.index + quantity[0].length] as const,
+    const clauses = sentence.split(/\b(?:while|whereas|but)\b/iu);
+    const listingSubject =
+      /(?:^\s*|,\s*)(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu;
+    const listingClauses = clauses
+      .map((clause) => ({ clause, subject: listingSubject.exec(clause) }))
+      .filter(({ subject }) => subject !== null);
+    const hasComparisonMarker =
+      /\b(?:unlike|whereas|compared\s+(?:with|to))\b/iu.test(sentence) ||
+      (clauses.length > 1 &&
+        /\bwhile\s+(?:(?:this|the)\s+(?:tool|listing))\b/iu.test(sentence));
+    const comparisonCandidates = listingClauses.map(({ clause, subject }) =>
+      clause.slice((subject?.index ?? 0) + (subject?.[0].length ?? 0)),
     );
-    let objectEnd = rawObject.length;
-    for (const separator of rawObject.matchAll(/[,;]|\bwhen\b/giu)) {
-      const index = separator.index;
-      const isGroupedComma =
-        separator[0] === "," &&
-        groupedQuantities.some(([start, end]) => index >= start && index < end);
-      if (!isGroupedComma) {
-        objectEnd = index;
-        break;
+    const candidates =
+      hasComparisonMarker && listingClauses.length
+        ? comparisonCandidates
+        : clauses.slice(0, 1);
+    let foundComparisonTask = false;
+    const addCandidate = (candidate: string): boolean => {
+      const safeCandidate = candidate
+        .replace(/\bUnlike\s+[^,;]+,\s*/iu, "")
+        .trim();
+      const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(safeCandidate);
+      if (!match) return false;
+      const word = (match[1] ?? "").toLowerCase();
+      const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+      const rawObject = match[2] ?? "";
+      const groupedQuantities = [
+        ...rawObject.matchAll(/\b\d{1,3}(?:,\d{3})+\b/gu),
+      ].map(
+        (quantity) =>
+          [quantity.index, quantity.index + quantity[0].length] as const,
+      );
+      let objectEnd = rawObject.length;
+      for (const separator of rawObject.matchAll(/[,;]|\bwhen\b/giu)) {
+        const index = separator.index;
+        const isGroupedComma =
+          separator[0] === "," &&
+          groupedQuantities.some(
+            ([start, end]) => index >= start && index < end,
+          );
+        if (!isGroupedComma) {
+          objectEnd = index;
+          break;
+        }
       }
-    }
-    const object = rawObject.slice(0, objectEnd).trim();
-    if (!verb || !object) continue;
-    const count = words(object).length;
-    if (count < 1 || count > 8 || object.length > 120) continue;
-    const task = { verb, object };
-    if (
-      !tasks.some(
-        (item) =>
-          item.verb === verb &&
-          item.object.toLowerCase() === object.toLowerCase(),
+      const object = rawObject.slice(0, objectEnd).trim();
+      if (!verb || !object) return false;
+      const count = words(object).length;
+      if (count < 1 || count > 8 || object.length > 120) return false;
+      const task = { verb, object };
+      if (
+        !tasks.some(
+          (item) =>
+            item.verb === verb &&
+            item.object.toLowerCase() === object.toLowerCase(),
+        )
       )
+        tasks.push(task);
+      return true;
+    };
+    for (const candidate of candidates) {
+      const foundTask = addCandidate(candidate);
+      if (comparisonCandidates.includes(candidate) && foundTask)
+        foundComparisonTask = true;
+      if (tasks.length === 5) break;
+    }
+    if (
+      hasComparisonMarker &&
+      listingClauses.length &&
+      !foundComparisonTask &&
+      tasks.length < 5
     )
-      tasks.push(task);
+      addCandidate(clauses[0] ?? "");
     if (tasks.length === 5) break;
   }
   return tasks.length ? tasks : undefined;

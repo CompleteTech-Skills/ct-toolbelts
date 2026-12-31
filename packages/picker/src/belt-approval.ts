@@ -47,13 +47,13 @@ export function providerGroupKey(provider: string | null): string {
 }
 
 export function hasFallbackLabelCollision(
-  items: readonly ApprovalItem[],
+  items: readonly Pick<ApprovalItem, "provider">[],
 ): boolean {
   return items.some((item) => item.provider === FALLBACK_PROVIDER_LABEL);
 }
 
 export function providerDisplayLabels(
-  items: readonly ApprovalItem[],
+  items: readonly Pick<ApprovalItem, "provider">[],
 ): ReadonlyMap<string, string> {
   const hasCollision = hasFallbackLabelCollision(items);
   const supplied = new Set(
