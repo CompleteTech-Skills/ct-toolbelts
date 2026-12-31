@@ -136,6 +136,11 @@ function toQueryWords(text: string | undefined): QueryWord[] {
   return result;
 }
 
+/** Whether text produces any words under the same normalization as search. */
+export function hasEffectiveQueryText(text: string | undefined): boolean {
+  return toQueryWords(text).length > 0;
+}
+
 function toFieldTokens(text: string): {
   normalized: string;
   stems: Set<string>;
@@ -156,6 +161,20 @@ function valueMatchesWord(
   return word.substring
     ? value.normalized.includes(word.key)
     : value.stems.has(word.key);
+}
+
+/** Returns whether a query match word also occurs in one field value. */
+export function indexFieldValueMatchesWord(
+  value: string,
+  rawWord: string,
+): boolean {
+  const substring = CJK_OR_THAI_RE.test(rawWord);
+  const word: QueryWord = {
+    raw: rawWord,
+    key: substring ? rawWord : stemPluralS(rawWord),
+    substring,
+  };
+  return valueMatchesWord(toFieldTokens(value), word);
 }
 
 function listMatchesWord(
