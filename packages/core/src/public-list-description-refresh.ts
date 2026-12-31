@@ -55,15 +55,33 @@ function listing({ version, description }: Belt): Listing {
   return description === undefined ? { version } : { version, description };
 }
 
-function words(description?: string): Set<string> {
-  const key = searchTermKey(description ?? "");
-  return new Set(key ? key.split(" ") : []);
+const CJK_OR_THAI_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
+function descriptionWords(description = "") {
+  const normalized = description.normalize("NFKC").toLowerCase();
+  const words = normalized.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
+  const keys = new Set<string>();
+  for (const word of words) {
+    // Each word can be queried alone, including stop words. Index search
+    // matches CJK and Thai terms literally, even inside a longer word.
+    keys.add(CJK_OR_THAI_RE.test(word) ? word : searchTermKey(word));
+  }
+  return {
+    keys: [...keys].sort(),
+    matches(key: string) {
+      return CJK_OR_THAI_RE.test(key)
+        ? normalized.includes(key)
+        : keys.has(key);
+    },
+  };
 }
 
 /**
  * Compare serialized public lists by file. Freshness covers the whole list,
  * while changes include only file additions, removals and exact description
- * edits. Word differences use the sorted, distinct keys from index search.
+ * edits. Report distinct word keys from either description that no longer
+ * match or now match, in sorted order.
  */
 export function comparePublicListDescriptionRefresh(
   previousText: string,
@@ -79,12 +97,12 @@ export function comparePublicListDescriptionRefresh(
     const after = rebuilt.get(file);
     if (before && after && before.description === after.description) continue;
 
-    const oldWords = words(before?.description);
-    const newWords = words(after?.description);
+    const oldWords = descriptionWords(before?.description);
+    const newWords = descriptionWords(after?.description);
     const delta = {
       file,
-      addedWords: [...newWords].filter((word) => !oldWords.has(word)),
-      removedWords: [...oldWords].filter((word) => !newWords.has(word)),
+      addedWords: newWords.keys.filter((word) => !oldWords.matches(word)),
+      removedWords: oldWords.keys.filter((word) => !newWords.matches(word)),
     };
     if (!before && after) {
       changes.push({

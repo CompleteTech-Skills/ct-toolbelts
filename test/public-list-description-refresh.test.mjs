@@ -58,7 +58,7 @@ test("rebuilding updates searchable text even at the same belt version", () => {
         versionChanged: false,
         otherMetadataChanged: false,
         addedWords: ["chart", "table"],
-        removedWords: ["old", "report"],
+        removedWords: ["and", "old", "report"],
       },
     ],
   });
@@ -80,6 +80,46 @@ test("rebuilding updates searchable text even at the same belt version", () => {
       changes: [],
     },
   );
+});
+
+test("stop words remain searchable beside other description words", () => {
+  const both = build(file("docs", "To print"));
+  const print = build(file("docs", "Print"));
+  const to = build(file("docs", "To"));
+  for (const [list, expected] of [
+    [both, 1],
+    [print, 0],
+    [to, 1],
+  ]) {
+    assert.equal(
+      searchIndex(parsePublicBeltList(list), { text: "to" }).total,
+      expected,
+    );
+  }
+  const [removed] = comparePublicListDescriptionRefresh(both, print).changes;
+  assert.deepEqual(removed.removedWords, ["to"]);
+  const [kept] = comparePublicListDescriptionRefresh(both, to).changes;
+  assert.deepEqual(kept.addedWords, []);
+  assert.deepEqual(kept.removedWords, ["print"]);
+});
+
+test("literal substring terms change only when the description gains or loses a match", () => {
+  const longer = build(file("docs", "東京ＰＤＦs 東京PDFs"));
+  const shorter = build(file("docs", "東京PDF"));
+  for (const [list, expected] of [
+    [longer, 1],
+    [shorter, 0],
+  ]) {
+    const entries = parsePublicBeltList(list);
+    assert.equal(searchIndex(entries, { text: "東京PDFs" }).total, expected);
+    assert.equal(searchIndex(entries, { text: "東京PDF" }).total, 1);
+  }
+  const [loss] = comparePublicListDescriptionRefresh(longer, shorter).changes;
+  assert.deepEqual(loss.removedWords, ["東京pdfs"]);
+  assert.deepEqual(loss.addedWords, []);
+  const [gain] = comparePublicListDescriptionRefresh(shorter, longer).changes;
+  assert.deepEqual(gain.addedWords, ["東京pdfs"]);
+  assert.deepEqual(gain.removedWords, []);
 });
 
 test("editorial changes survive identical search keys and unchanged digests", () => {
