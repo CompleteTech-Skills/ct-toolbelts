@@ -162,6 +162,77 @@ test("opens with supplied active and proposed snapshots, renders cleanly, and ne
   assert.deepEqual(proposed, proposedBefore);
 });
 
+test("falls back when active or waiting proposal entries violate source-list rules", () => {
+  const active = makeSnapshot(1, [makeEntry()]);
+  const validProposed = makeSnapshot(2, active.state.list.sources);
+  const invalidEntries = [
+    makeEntry({ connector: "not-a-connector" }),
+    makeEntry({ baseUrl: "http://plain.example" }),
+    makeEntry({ dailyLimit: -1 }),
+  ];
+
+  for (const entry of invalidEntries) {
+    for (const location of ["active", "waiting"]) {
+      const page = createSourceUpdateReviewPage({
+        activeSnapshot: active,
+        proposedSnapshot: validProposed,
+      });
+      page.open();
+      const next =
+        location === "active"
+          ? makeSnapshot(3, [entry])
+          : makeSnapshot(3, validProposed.state.list.sources, [entry]);
+      const step = page.proposeSnapshot(next);
+
+      assert.equal(step.status, "fallback", `${location}: ${entry.connector}`);
+      assert.equal(step.fallbackActive, true);
+      assert.equal(step.revision, 2);
+      assert.equal(step.outstandingCount, 0);
+    }
+  }
+});
+
+test("refreshes notices and opt-ins when proposal content is unchanged", () => {
+  const active = makeSnapshot(1, [makeEntry()]);
+  const lobehub = makeEntry({
+    id: "lobehub",
+    name: "LobeHub",
+    connector: "lobehub",
+    baseUrl: "https://market.lobehub.com",
+    enabled: true,
+    saveResults: false,
+    dailyLimit: undefined,
+  });
+  const initial = makeSnapshot(2, active.state.list.sources, [lobehub], {
+    optIns: ["lobehub"],
+  });
+  const page = createSourceUpdateReviewPage({
+    activeSnapshot: active,
+    proposedSnapshot: initial,
+  });
+
+  page.open();
+  const refreshed = page.proposeSnapshot(
+    makeSnapshot(2, active.state.list.sources, [lobehub], {
+      notices: [{ kind: "update-failed", message: "New failure notice" }],
+      optIns: [],
+    }),
+  );
+
+  assert.equal(refreshed.proposalChangedDuringReview, false);
+  assert.deepEqual(refreshed.preservedNotices, [
+    { kind: "update-failed", message: "New failure notice" },
+  ]);
+  const focused = page.submit(
+    findForm(refreshed.view, NEXT_SOURCE_REVIEW_ACTION).fields,
+  );
+  assert.match(renderNodes(focused.view.body), /Disabled by default/);
+  assert.doesNotMatch(
+    renderNodes(focused.view.body),
+    /Enabled while the opt-in remains on/,
+  );
+});
+
 test("records new source acceptance intention in memory only without activating or persisting", () => {
   const active = makeSnapshot(1, [makeEntry()]);
   const newSource = makeEntry({

@@ -13,6 +13,7 @@ import type {
   SourceNotice,
   SourceState,
 } from "../../connectors/src/source-list.ts";
+import { validateSource } from "../../connectors/src/source-list.ts";
 import {
   actionForm,
   el,
@@ -119,20 +120,12 @@ function cloneSnapshot(snapshot: SourceReviewSnapshot): SourceReviewSnapshot {
 }
 
 function isValidEntry(value: unknown): value is SourceEntry {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
-  const entry = value as Record<string, unknown>;
-  return (
-    typeof entry.id === "string" &&
-    entry.id.length > 0 &&
-    typeof entry.name === "string" &&
-    entry.name.length > 0 &&
-    typeof entry.connector === "string" &&
-    entry.connector.length > 0 &&
-    typeof entry.baseUrl === "string" &&
-    entry.baseUrl.length > 0 &&
-    typeof entry.enabled === "boolean" &&
-    typeof entry.saveResults === "boolean"
-  );
+  try {
+    validateSource(value);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 function isValidNotice(value: unknown): value is SourceNotice {
@@ -446,6 +439,7 @@ export function createSourceUpdateReviewPage(
     const nextFingerprint = snapshotFingerprint(candidate);
     fallbackNotice = null;
     if (nextFingerprint === lastGoodFingerprint) {
+      lastGoodSnapshot = candidate;
       return false;
     }
     previousGoodSnapshot = cloneSnapshot(lastGoodSnapshot);
