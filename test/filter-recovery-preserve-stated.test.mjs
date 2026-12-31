@@ -581,7 +581,23 @@ for (const { field, text, filters } of [
       [field]: ["㎏"],
       kind: ["skill"],
     });
-    const outcome = handleFilteredNavigation({ all: () => entries }, submitted);
+    const index = { all: () => entries };
+    const empty = handleFilteredNavigation(index, {
+      ...submitted,
+      category: ["security"],
+    });
+    assert.equal(empty.ok, true);
+    const buttonId = text ? "clear-hidden-category" : "remove-filter-category";
+    const navigationForms = findElements(
+      empty.view.body,
+      (node) =>
+        node.tag === "form" &&
+        node.children.some((child) => child.attrs?.id === buttonId),
+    );
+    assert.equal(navigationForms.length, 1);
+    assert.deepEqual(formValues(navigationForms[0]), submitted);
+
+    const outcome = handleFilteredNavigation(index, submitted);
     assert.equal(outcome.ok, true);
     assert.equal(outcome.kind, "results");
     assert.equal(outcome.state.text, text);

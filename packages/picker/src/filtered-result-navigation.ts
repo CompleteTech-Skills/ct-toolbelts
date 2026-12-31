@@ -4,15 +4,13 @@ import {
   type FieldOrigin,
   type IndexEntry,
 } from "../../core/src/index-entry.ts";
-import type {
-  IndexHit,
-  IndexQuery,
-  IndexSearchResult,
-} from "../../core/src/index-search.ts";
 import {
   hasEffectiveQueryText,
-  searchIndex,
+  type IndexHit,
+  type IndexQuery,
+  type IndexSearchResult,
 } from "../../core/src/index-search.ts";
+import { searchIndex } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
 import type { LocalIndex } from "../../core/src/local-index.ts";
 import {
