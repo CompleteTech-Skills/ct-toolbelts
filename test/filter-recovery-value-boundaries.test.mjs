@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { openLocalIndex } from "../packages/core/src/local-index.ts";
+import { explainQueryPhraseFieldBoundaries } from "../packages/core/src/query-phrase-field-boundaries.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
   buildFilterRecoveryValueBoundaries,
@@ -230,6 +231,133 @@ const splitQuery = {
   text: "review",
   filters: { task: "review documentation" },
 };
+
+for (const [object, split] of [
+  ["J\u030c", true],
+  ["\u01f0", false],
+]) {
+  test(`split-task recovery agrees with core evidence for “write ${object}”`, async () => {
+    const skill = entry("skill:caron", {
+      tasks: stated([
+        { verb: "review", object: "code" },
+        { verb: "write", object },
+      ]),
+    });
+    const index = await makeIndex([skill]);
+    const text = "code";
+    const filters = { task: "review J\u030c" };
+    const state = startFilteredNavigation(index, { text, filters });
+    assert.equal(state.result.hidden.total, 1);
+    const detail = explainQueryPhraseFieldBoundaries(index.all(), skill.id, {
+      text: filters.task,
+    });
+    assert.equal(detail.status, "available");
+    const boundary = detail.fields.find(({ field }) => field === "task");
+    assert.equal(Boolean(boundary), split);
+
+    const recovery = buildFilterRecoveryValueBoundaries(
+      index.all(),
+      text,
+      filters,
+    );
+    const view = filterRecoveryValueBoundariesView(state, index);
+    assert.deepEqual(
+      recovery?.candidates[0].matchedTasks.map(({ words }) => words),
+      boundary?.values.map(({ matchedWords }) => matchedWords),
+    );
+    assert.deepEqual(recoverySection(view), recovery?.section);
+  });
+}
+
+test("symbol-only search text cannot create hidden text matches through normalization", async () => {
+  const index = await makeIndex([
+    entry("skill:tm", { name: "TM Helper" }),
+    entry("skill:plain", { name: "Helper" }),
+  ]);
+  const text = " ™ ";
+  const filters = { ...splitQuery.filters, kind: "skill" };
+  const state = startFilteredNavigation(index, { text, filters });
+  assert.equal(state.text, "");
+  assert.equal(state.result.hidden.total, 0);
+  assert.equal(
+    buildFilterRecoveryValueBoundaries(index.all(), text, filters),
+    null,
+  );
+});
+
+test("a symbol-only task is inactive even when its normalized words span two tasks", async () => {
+  const index = await makeIndex([
+    entry("skill:symbols", {
+      tasks: stated([
+        { verb: "review", object: "tm" },
+        { verb: "write", object: "sm" },
+      ]),
+    }),
+  ]);
+  const text = "review";
+  const filters = { task: "™ ℠", kind: "skill" };
+  const state = startFilteredNavigation(index, { text, filters });
+  assert.deepEqual(state.filters, { kind: "skill" });
+  assert.equal(state.result.total, 1);
+  assert.equal(
+    buildFilterRecoveryValueBoundaries(index.all(), text, filters),
+    null,
+  );
+});
+
+test("recovery skips search text too long to submit", async () => {
+  const index = await makeIndex([entry("skill:split")]);
+  const text = "review".padEnd(201, ".");
+  assert.equal(handleFilteredNavigation(index, { text: [text] }).ok, false);
+  assert.equal(
+    buildFilterRecoveryValueBoundaries(index.all(), text, splitQuery.filters),
+    null,
+  );
+});
+
+test("a core useCase filter cannot hide a visible exact task match in the picker", async () => {
+  const index = await makeIndex([
+    entry("skill:split"),
+    entry("skill:exact", {
+      tasks: stated([{ verb: "review", object: "documentation" }]),
+    }),
+  ]);
+  const filters = { ...splitQuery.filters, kind: "skill", useCase: "calendar" };
+  const state = startFilteredNavigation(index, {
+    text: splitQuery.text,
+    filters,
+  });
+  assert.deepEqual(
+    state.result.hits.map(({ id }) => id),
+    ["skill:exact"],
+  );
+  assert.equal(
+    buildFilterRecoveryValueBoundaries(index.all(), splitQuery.text, filters),
+    null,
+  );
+});
+
+test("a 200-character trimmed search previews and submits only the remaining picker filters", async () => {
+  const index = await makeIndex([entry("skill:split")]);
+  const text = "  " + "review".padEnd(200, ".") + "  ";
+  const kept = { category: "software-development", kind: "skill" };
+  const filters = { ...splitQuery.filters, ...kept, useCase: "calendar" };
+  const state = startFilteredNavigation(index, { text, filters });
+  const recovery = buildFilterRecoveryValueBoundaries(
+    index.all(),
+    text,
+    filters,
+  );
+  assert.ok(recovery);
+  assert.deepEqual(recovery.preservedFilters, kept);
+  const values = formValues({ body: [recovery.section] }, "remove-task-filter");
+  assert.deepEqual(values.text, [state.text]);
+  const next = handleFilteredNavigation(index, values, { previous: state });
+  assert.equal(next.ok, true);
+  assert.deepEqual(next.state.filters, kept);
+  assert.equal(next.state.result.total, 1);
+  assert.equal(recovery.restoredCount, next.state.result.total);
+});
 
 test("standalone recovery infers the category before ranking and previews the submitted result", async () => {
   const skill = entry("skill:security", {

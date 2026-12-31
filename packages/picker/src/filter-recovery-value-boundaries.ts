@@ -7,10 +7,9 @@ import {
 } from "../../core/src/index-entry.ts";
 import {
   cleanOneLine,
-  hasEffectiveQueryText,
+  indexFieldValueMatchesWord,
   rankIndexEntries,
   searchIndex,
-  searchValueMatchesQueryWord,
   type ScoredEntry,
 } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
@@ -25,6 +24,9 @@ import {
   type ViewElement,
 } from "./picker-view.ts";
 
+// Filtered navigation checks the original characters before search applies NFKC.
+const MAX_TEXT_LENGTH = 200;
+const SEARCHABLE_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const STOP_WORDS = new Set([
   "a",
@@ -114,21 +116,6 @@ function copyFiltersWithoutTask(filters: IndexFilters): IndexFilters {
   return copy;
 }
 
-function hiddenFieldsWithoutTask(
-  text: string,
-  preservedFilters: IndexFilters,
-): Record<string, string> {
-  const hidden: Record<string, string> = {};
-  if (text !== "") hidden.text = text;
-  if (preservedFilters.category !== undefined) {
-    hidden.category = preservedFilters.category;
-  }
-  if (preservedFilters.kind !== undefined) {
-    hidden.kind = preservedFilters.kind;
-  }
-  return hidden;
-}
-
 function effectiveTaskWords(taskFilter: string): string[] {
   const normalized = taskFilter.normalize("NFKC").toLowerCase();
   const raw = normalized.match(WORD_RE) ?? [];
@@ -167,7 +154,7 @@ function inspectSplitTaskEntry(
   for (const task of taskField.value) {
     const text = taskText(task);
     const words = taskWords.filter((word) =>
-      searchValueMatchesQueryWord(text, word),
+      indexFieldValueMatchesWord(text, word),
     );
     if (words.length === 0) continue;
     // A single task matching every word should not be treated as split.
@@ -263,7 +250,7 @@ function buildSection(
 
   const control = actionForm(
     "filter-index",
-    hiddenFieldsWithoutTask(text, preservedFilters),
+    { text, ...preservedFilters },
     el("button", { type: "submit", id: "remove-task-filter" }, label),
   );
 
@@ -288,21 +275,27 @@ function prepareEntries(entries: readonly IndexEntry[]): IndexEntry[] {
 
 function buildFromEvidence(
   entries: readonly IndexEntry[],
-  text: string,
-  filters: IndexFilters,
+  inputText: string,
+  inputFilters: IndexFilters,
   session?: LocalQuerySession,
 ): FilterRecoveryValueBoundaries | null {
+  const text = inputText.trim();
+  const { task } = inputFilters;
   if (
-    filters.task === undefined ||
-    !hasEffectiveQueryText(filters.task) ||
-    !hasEffectiveQueryText(text)
+    text.length > MAX_TEXT_LENGTH ||
+    !SEARCHABLE_CHARACTER.test(text) ||
+    task === undefined ||
+    !SEARCHABLE_CHARACTER.test(task)
   ) {
     return null;
   }
 
-  const taskWords = effectiveTaskWords(filters.task);
+  const taskWords = effectiveTaskWords(task);
   if (taskWords.length < 2) return null;
 
+  // Use only picker filters for both rankings and the submitted form.
+  const preservedFilters = copyFiltersWithoutTask(inputFilters);
+  const filters = { ...preservedFilters, task };
   const ranked = rankIndexEntries(entries, { text, filters });
   if (ranked.visible.length > 0) return null;
 
@@ -311,7 +304,6 @@ function buildFromEvidence(
     .filter((item): item is SplitTaskCandidate => item !== null);
   if (candidates.length === 0) return null;
 
-  const preservedFilters = copyFiltersWithoutTask(filters);
   const restoredCount = searchIndex(entries, {
     text,
     filters: preservedFilters,
