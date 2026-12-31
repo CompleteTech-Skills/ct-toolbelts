@@ -39,6 +39,12 @@ export type IndexSearchResult = {
   hidden: { total: number; best: HiddenHit[] };
 };
 
+export type QueryTermCoverage = {
+  term: string;
+  status: "visible" | "filtered" | "unmatched";
+  matched: FieldMatch[];
+};
+
 type QueryWord = {
   raw: string;
   key: string;
@@ -134,6 +140,60 @@ function toQueryWords(text: string | undefined): QueryWord[] {
     result.push({ raw, key, substring });
   }
   return result;
+}
+
+function toDisplayedQueryWords(text: string | undefined): string[] {
+  if (typeof text !== "string") return [];
+  const original = text.match(WORD_RE) ?? [];
+  const normalized = original.map(normalizeText);
+  const effective = normalized.filter((word) => !STOP_WORDS.has(word));
+  const chosen = effective.length > 0 ? effective : normalized;
+  const selectedOriginal =
+    effective.length > 0
+      ? original.filter((word) => !STOP_WORDS.has(normalizeText(word)))
+      : original;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (let index = 0; index < chosen.length; index++) {
+    const word = normalizeText(chosen[index]);
+    const substring = CJK_OR_THAI_RE.test(word);
+    const key = substring ? word : stemPluralS(word);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push(selectedOriginal[index]);
+  }
+  return result;
+}
+
+/** Explain which distinct query terms have lexical evidence in the shortlist. */
+export function queryTermCoverage(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): QueryTermCoverage[] {
+  const terms = toDisplayedQueryWords(query.text);
+  return terms.map((term) => {
+    const allMatches = searchIndex(entries, { text: term, limit: 1 });
+    const filteredMatches = searchIndex(entries, {
+      text: term,
+      filters: query.filters,
+      limit: 1,
+    });
+    if (filteredMatches.total > 0) {
+      return {
+        term,
+        status: "visible",
+        matched: filteredMatches.hits[0].matched,
+      };
+    }
+    if (allMatches.total > 0 || allMatches.hidden.total > 0) {
+      return {
+        term,
+        status: "filtered",
+        matched: allMatches.hits[0]?.matched ?? [],
+      };
+    }
+    return { term, status: "unmatched", matched: [] };
+  });
 }
 
 /** Whether text produces any words under the same normalization as search. */
