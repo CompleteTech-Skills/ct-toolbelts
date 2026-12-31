@@ -494,7 +494,7 @@ test("unreadable saved state without a fetch says no refresh was attempted", asy
     save: async () => {},
   });
 
-  const summary = summarizeSourceFallback({ current });
+  const summary = summarizeSourceFallback({ current, refreshAttempted: false });
   assert.equal(summary.refreshAttempted, false);
   assert.match(
     summary.refreshTransition.summary,
@@ -502,7 +502,7 @@ test("unreadable saved state without a fetch says no refresh was attempted", asy
   );
   assert.doesNotMatch(summary.refreshTransition.summary, /succeeded/);
 
-  const view = sourceFallbackReviewView({ current });
+  const view = sourceFallbackReviewView({ current, refreshAttempted: false });
   assert.match(
     view.announcement,
     /Saved source list could not be read; No refresh was attempted\./,
@@ -610,4 +610,42 @@ test("unreadable saved state with a successful newer refresh does not claim the 
     /Active source list: source list \(revision 2\)/,
   );
   assert.doesNotMatch(view.announcement, /Update failed/);
+});
+
+test("omitted refresh status after unreadable saved state stays unknown", async () => {
+  for (const [list, label] of [
+    [BUILT_IN_SOURCES, "built-in list"],
+    [revision2List, "source list"],
+  ]) {
+    const current = await loadSources({
+      readSaved: async () => {
+        throw new Error("disk unreadable");
+      },
+      save: async () => {},
+      fetchText: async () => JSON.stringify(list),
+    });
+
+    const summary = summarizeSourceFallback({ current });
+    assert.equal(summary.refreshAttempted, null);
+    assert.equal(summary.refreshTransition.kind, "unknown");
+    assert.match(
+      summary.refreshTransition.summary,
+      /Refresh status is unknown/,
+    );
+    assert.match(
+      summary.refreshTransition.summary,
+      new RegExp(`Revision ${list.revision}`),
+    );
+
+    const view = sourceFallbackReviewView({ current });
+    assert.match(
+      view.announcement,
+      /Saved source list could not be read; Refresh status is unknown/,
+    );
+    assert.match(
+      view.announcement,
+      new RegExp(`${label} \\(revision ${list.revision}\\)`),
+    );
+    assert.match(renderNodes(view.body), /Refresh status is unknown/);
+  }
 });
