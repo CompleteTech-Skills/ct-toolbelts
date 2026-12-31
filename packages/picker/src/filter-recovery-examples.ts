@@ -115,6 +115,10 @@ function normalizeName(name: string): string {
     .normalize("NFC");
 }
 
+function escapeCodeUnit(ch: string): string {
+  return `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`;
+}
+
 // Escape text that HTML would collapse or replace, and literal backslashes
 // so written escapes stay distinct. Keep single word spaces readable.
 function displayValue(value: string): string {
@@ -123,10 +127,7 @@ function displayValue(value: string): string {
     (part: string, offset: number) => {
       if (part === "\\") return "\\\\";
       if (part === " " && offset > 0 && offset + 1 < value.length) return part;
-      return Array.from(
-        part,
-        (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
-      ).join("");
+      return Array.from(part, escapeCodeUnit).join("");
     },
   );
 }
@@ -159,7 +160,10 @@ function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
 
 function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
   // Keep the final ID field unambiguous even if a name or ID contains "[id: ".
+  // Use printable ASCII for IDs so invisible or canonically equivalent text
+  // stays distinct. Match UTF-16 units so each half of a pair gets an escape.
   const id = displayValue(example.id)
+    .replace(/[^\x20-\x7e]/g, escapeCodeUnit)
     .replaceAll("[", "\\[")
     .replaceAll("]", "\\]");
   const parts: ViewNode[] = [

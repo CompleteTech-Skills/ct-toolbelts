@@ -452,6 +452,52 @@ test("duplicate names stay distinct when IDs contain whitespace or literal escap
   assert.equal(new Set(labels).size, ids.length);
 });
 
+test("duplicate names keep visibly distinct IDs after NFC and zero-width space removal", () => {
+  const ids = ["audit", "au\u200bdit", "caf\u00e9", "cafe\u0301"];
+  const entries = ids.map((id) => checkIndexEntry(makeEntry(id, "Audit")));
+  const filters = { kind: "belt" };
+  const options = { sampleSize: ids.length };
+  const { suggestions } = buildFilterRecoveryExamples(
+    entries,
+    filters,
+    options,
+  );
+  assert.deepEqual(
+    suggestions[0].examples.map(({ id }) => id),
+    ids,
+  );
+
+  const section = filterRecoveryExamplesSection(entries, filters, options);
+  const labels = findElements([section], (node) => node.tag === "code").map(
+    (node) => visibleText(node).normalize("NFC").replaceAll("\u200b", ""),
+  );
+  assert.deepEqual(labels, [
+    "[id: audit]",
+    "[id: au\\u200bdit]",
+    "[id: caf\\u00e9]",
+    "[id: cafe\\u0301]",
+  ]);
+});
+
+test("ID escapes preserve controls, both halves of supplementary characters and literal escapes", () => {
+  const ids = ["a\u0001\u007fb", "a📄b", "a📅b", "a\\ud83d\\udcc4b"];
+  const entries = ids.map((id) => checkIndexEntry(makeEntry(id, "Audit")));
+  const section = filterRecoveryExamplesSection(
+    entries,
+    { kind: "belt" },
+    { sampleSize: ids.length },
+  );
+  assert.deepEqual(
+    findElements([section], (node) => node.tag === "code").map(visibleText),
+    [
+      "[id: a\\u0001\\u007fb]",
+      "[id: a\\ud83d\\udcc4b]",
+      "[id: a\\ud83d\\udcc5b]",
+      "[id: a\\\\ud83d\\\\udcc4b]",
+    ],
+  );
+});
+
 test("shows nulls and unpaired surrogates in recovered task text without losing them", () => {
   const objects = ["a\0b", "a\udc00b", "a\uFFFDb", "a\\u0000b"];
   const entry = checkIndexEntry(
