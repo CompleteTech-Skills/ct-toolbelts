@@ -210,6 +210,33 @@ test("treats a mode-only change as changed, not unchanged", () => {
   assert.match(row.summary, /1 mode-only changed/);
 });
 
+test("counts a byte-and-mode changed file once in totals and summaries", () => {
+  const notice = makeGroupedNotice({
+    folders: [{ name: "script-skill", folder: "skills/script" }],
+  });
+  // compareCachedSkillFolderRevisions reports this path in both lists when
+  // the file bytes and executable bit both change.
+  const comparisons = [
+    makeComplete(REPO, "skills/script", COMMIT_A, COMMIT_B, {
+      byteChanged: ["scripts/run.sh"],
+      executableChanged: ["scripts/run.sh"],
+    }),
+  ];
+
+  const [joined] = joinGroupedNoticesWithComparisons([notice], comparisons);
+  const [row] = joined.folders;
+  assert.equal(joined.status, "changed");
+  assert.deepEqual(row.counts, {
+    added: 0,
+    removed: 0,
+    byteChanged: 1,
+    executableOnly: 0,
+    executableChanged: 1,
+    total: 1,
+  });
+  assert.equal(row.summary, "1 byte-and-mode changed");
+});
+
 test("does not match an unrelated repository with identical commits and folder", () => {
   const notice = makeGroupedNotice({
     folders: [{ name: "alpha-skill", folder: "skills/alpha" }],

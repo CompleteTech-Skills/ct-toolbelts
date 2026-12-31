@@ -215,13 +215,20 @@ function buildCounts(changes: FolderFileChanges): JoinedFolderChangeCounts {
   const byteChanged = changes.byteChanged.length;
   const executableOnly = changes.executableOnly.length;
   const executableChanged = changes.executableChanged.length;
+  const total = new Set([
+    ...changes.added,
+    ...changes.removed,
+    ...changes.byteChanged,
+    ...changes.executableOnly,
+    ...changes.executableChanged,
+  ]).size;
   return Object.freeze({
     added,
     removed,
     byteChanged,
     executableOnly,
     executableChanged,
-    total: added + removed + byteChanged + executableOnly + executableChanged,
+    total,
   });
 }
 
@@ -229,6 +236,7 @@ function formatSummary(
   status: JoinedFolderComparisonStatus,
   reason: JoinedFolderComparisonReason,
   counts: JoinedFolderChangeCounts | null,
+  changes: FolderFileChanges | null,
 ): string {
   if (status === "missing") {
     switch (reason) {
@@ -248,7 +256,12 @@ function formatSummary(
   const parts: string[] = [];
   if (counts.added > 0) parts.push(`${counts.added} added`);
   if (counts.removed > 0) parts.push(`${counts.removed} removed`);
-  if (counts.byteChanged > 0) parts.push(`${counts.byteChanged} byte-changed`);
+  const byteOnlyChanged =
+    counts.byteChanged -
+    (changes?.byteChanged.filter((path) =>
+      changes.executableChanged.includes(path),
+    ).length ?? 0);
+  if (byteOnlyChanged > 0) parts.push(`${byteOnlyChanged} byte-changed`);
   if (counts.executableOnly > 0) {
     parts.push(`${counts.executableOnly} mode-only changed`);
   }
@@ -501,7 +514,7 @@ export function joinGroupedNoticesWithComparisons(
           comparisonReason,
           counts,
           changes,
-          summary: formatSummary(status, comparisonReason, counts),
+          summary: formatSummary(status, comparisonReason, counts, changes),
         }),
       );
     }
