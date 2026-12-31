@@ -49,7 +49,10 @@ test("reports both the licence and name when both are wrong", () => {
       result.problems.map((problem) => problem.field),
       ["license", "name"],
     );
-    assert.ok(result.problems.every((problem) => problem.line === 1));
+    assert.deepEqual(
+      result.problems.map((problem) => problem.line),
+      [1, 2],
+    );
     assert.ok(result.problems.every((problem) => problem.fix.length > 0));
   }
 });

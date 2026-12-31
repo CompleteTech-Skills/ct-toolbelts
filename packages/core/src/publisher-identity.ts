@@ -120,6 +120,27 @@ function matchesProviderClaim(
   );
 }
 
+function sameProvider(a: KnownProvider, b: KnownProvider): boolean {
+  return (
+    a.id === b.id &&
+    a.name === b.name &&
+    a.organization === b.organization &&
+    a.organizationId === b.organizationId
+  );
+}
+
+function distinctProviders(
+  providers: readonly KnownProvider[],
+): KnownProvider[] {
+  const distinct: KnownProvider[] = [];
+  for (const provider of providers) {
+    if (!distinct.some((existing) => sameProvider(existing, provider))) {
+      distinct.push(provider);
+    }
+  }
+  return distinct;
+}
+
 function toCanonicalRepo(fullName: string): string {
   return fullName.startsWith("github.com/")
     ? fullName
@@ -199,17 +220,36 @@ export async function resolvePublisher(
       ? listing.provider
       : null;
 
-  if (ownerResult.ownerKind === "organization") {
-    const matched = providers.find(
-      (provider) =>
-        asciiEqualsIgnoreCase(ownerResult.owner, provider.organization) &&
-        ownerResult.ownerId === provider.organizationId,
-    );
+  const organizationMatches =
+    ownerResult.ownerKind === "organization"
+      ? distinctProviders(
+          providers.filter((provider) =>
+            asciiEqualsIgnoreCase(ownerResult.owner, provider.organization),
+          ),
+        )
+      : [];
+  const ownershipMatches = organizationMatches.filter(
+    (provider) => provider.organizationId === ownerResult.ownerId,
+  );
+  const claimMatches =
+    claimedProvider === null
+      ? []
+      : distinctProviders(
+          providers.filter((provider) =>
+            matchesProviderClaim(claimedProvider, provider),
+          ),
+        );
+  const ownerIsAmbiguous =
+    organizationMatches.length > 1 || ownershipMatches.length > 1;
+  const claimIsAmbiguous = claimMatches.length > 1;
 
-    if (matched !== undefined) {
+  if (ownerResult.ownerKind === "organization") {
+    const matched = ownershipMatches[0];
+
+    if (matched !== undefined && !ownerIsAmbiguous && !claimIsAmbiguous) {
       if (
         claimedProvider !== null &&
-        !matchesProviderClaim(claimedProvider, matched)
+        !claimMatches.some((provider) => sameProvider(provider, matched))
       ) {
         return {
           status: "unofficial",
@@ -236,20 +276,24 @@ export async function resolvePublisher(
   const organization =
     ownerResult.ownerKind === "organization" ? ownerResult.owner : null;
   const nameMatch =
-    ownerResult.ownerKind === "organization"
-      ? providers.find((provider) =>
-          asciiEqualsIgnoreCase(ownerResult.owner, provider.organization),
-        )
-      : undefined;
-  const previousKnown =
+    organizationMatches.length === 1 ? organizationMatches[0] : undefined;
+  const previousMatches =
     movedFrom !== null
-      ? providers.find((provider) =>
-          asciiEqualsIgnoreCase(parsed.owner, provider.organization),
+      ? distinctProviders(
+          providers.filter((provider) =>
+            asciiEqualsIgnoreCase(parsed.owner, provider.organization),
+          ),
         )
-      : undefined;
+      : [];
+  const previousKnown =
+    previousMatches.length === 1 ? previousMatches[0] : undefined;
 
   let reason: string;
-  if (previousKnown !== undefined) {
+  if (ownerIsAmbiguous) {
+    reason = `Repository owner "${ownerResult.owner}" matches conflicting known provider directory entries.`;
+  } else if (claimIsAmbiguous) {
+    reason = `Listing provider "${claimedProvider}" matches conflicting known provider directory entries.`;
+  } else if (previousKnown !== undefined) {
     reason = `Repository moved out of known provider organization "${previousKnown.organization}" (${movedFrom}) to "${ownerResult.owner}".`;
   } else if (ownerResult.ownerKind === "user") {
     reason = `Repository is owned by GitHub user "${ownerResult.owner}", not a known provider organization.`;

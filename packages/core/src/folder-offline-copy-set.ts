@@ -61,8 +61,16 @@ function validateRelativeFile(path: string): void {
 export async function copyOfflineSkillFolderFiles(
   options: CopyOfflineSkillFilesOptions,
 ): Promise<OfflineSkillFolderCopySet> {
+  const cacheRoot = options.cacheRoot;
+  const readSnapshotOnMiss = options.readSnapshotOnMiss;
+  const requests = options.requests.map((request) => ({
+    repository: request.repository,
+    folder: request.folder,
+    commit: request.commit,
+    files: [...request.files],
+  }));
   const results: OfflineFolderFileResult[] = [];
-  for (const [requestIndex, request] of options.requests.entries()) {
+  for (const [requestIndex, request] of requests.entries()) {
     for (const path of request.files) validateRelativeFile(path);
     if (request.files.length === 0) continue;
 
@@ -74,11 +82,11 @@ export async function copyOfflineSkillFolderFiles(
         repository: request.repository,
         folder: request.folder,
         commit: request.commit,
-        cacheRoot: options.cacheRoot,
+        cacheRoot,
         readSnapshot: async (identity) => {
           callbackCalled = true;
           try {
-            return await options.readSnapshotOnMiss(identity);
+            return await readSnapshotOnMiss(identity);
           } catch (error) {
             callbackError = error;
             throw error;

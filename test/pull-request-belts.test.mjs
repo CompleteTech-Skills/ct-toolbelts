@@ -154,6 +154,34 @@ test("runs only safe read-only git commands and accepts valid belts and docs", a
   ]);
 });
 
+test("refuses an unsupported category on a public belt submission", async () => {
+  const beltBytes = enc.encode(
+    validBelt.replace(
+      "license: CC-BY-4.0",
+      "license: CC-BY-4.0\ncategory: web-development",
+    ),
+  );
+  const tree = concatBytes([
+    treeRecord(
+      "100644",
+      "blob",
+      OID_2,
+      beltBytes.byteLength,
+      "belts/sample.yaml",
+    ),
+  ]);
+  const { git } = makeFakeGit({ tree, blobs: { [OID_2]: beltBytes } });
+
+  const result = await checkPullRequestBelts({
+    number: "42",
+    headSha: HEAD_SHA,
+    git,
+  });
+
+  assert.equal(result.ok, false);
+  assert.ok(result.lines.some((entry) => entry.includes('"category"')));
+});
+
 test("refuses invalid UTF-8 in README.md and LICENSING.md", async () => {
   const invalidUtf8 = new Uint8Array([0xff, 0xfe, 0x80]);
   for (const name of ["README.md", "LICENSING.md"]) {

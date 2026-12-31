@@ -136,6 +136,25 @@ function buckets(
   return result;
 }
 
+function validateStageItems(
+  items: readonly ApprovalStageItem[],
+  operation: "download" | "load",
+): void {
+  for (const item of items) {
+    if (item.facts.operation !== operation) {
+      throw new TypeError(
+        `${operation} stage facts must use the ${operation} operation`,
+      );
+    }
+    if (item.facts.itemId !== item.itemId) {
+      throw new TypeError("facts item ID must match the stage item ID");
+    }
+    if (item.facts.currentVersion !== item.version) {
+      throw new TypeError("facts current version must match the stage version");
+    }
+  }
+}
+
 /**
  * Compare two independent decision lists using only their supplied facts.
  * Matching requires the same item kind, identity, and version. No evidence is
@@ -144,6 +163,8 @@ function buckets(
 export function compareApprovalDownloadLoadStages(
   lists: ApprovalStageLists,
 ): readonly ApprovalStageComparisonRow[] {
+  validateStageItems(lists.download, "download");
+  validateStageItems(lists.load, "load");
   const downloads = buckets(lists.download);
   const loads = buckets(lists.load);
   const orderedKeys = [

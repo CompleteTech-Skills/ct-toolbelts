@@ -90,6 +90,26 @@ const refMetadataKeys = new Set([
   "writeOnly",
 ]);
 
+const allowedObjectCompositionKeys = new Set([
+  "allOf",
+  "type",
+  "properties",
+  "required",
+  "additionalProperties",
+  "$id",
+  "$defs",
+  "definitions",
+  "$schema",
+  "title",
+  "description",
+  "$comment",
+  "default",
+  "examples",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+]);
+
 type SchemaState = {
   root: unknown;
   ancestors: Set<object>;
@@ -259,6 +279,300 @@ function resolveLocalRef(
   return { found: true, target: current };
 }
 
+function hasTopLevelUnion(type: string): boolean {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let index = 0; index < type.length; index += 1) {
+    const ch = type[index];
+    if (inString) {
+      if (escaped) {
+        escaped = false;
+      } else if (ch === "\\") {
+        escaped = true;
+      } else if (ch === '"') {
+        inString = false;
+      }
+      continue;
+    }
+    if (ch === '"') {
+      inString = true;
+      continue;
+    }
+    if (ch === "(" || ch === "{" || ch === "[" || ch === "<") {
+      depth += 1;
+      continue;
+    }
+    if (ch === ")" || ch === "}" || ch === "]" || ch === ">") {
+      if (depth > 0) depth -= 1;
+      continue;
+    }
+    if (depth === 0 && ch === "|") return true;
+  }
+  return false;
+}
+
+function intersectFieldTypes(types: readonly string[]): string {
+  const unique = [...new Set(types)];
+  if (unique.length === 1) return unique[0] as string;
+  return unique
+    .map((member) => (hasTopLevelUnion(member) ? `(${member})` : member))
+    .join(" & ");
+}
+
+function hasClosedObjectConstraint(
+  schema: unknown,
+  root: unknown,
+  insideNestedResource = false,
+  depth = 0,
+  visited = new Set<object>(),
+  remainingNodes = { value: maxSchemaNodes },
+): boolean {
+  if (schema === null || typeof schema !== "object") return false;
+  if (Array.isArray(schema)) {
+    if (depth > maxSchemaDepth) return true;
+    if (visited.has(schema)) return false;
+    if (remainingNodes.value <= 0) return true;
+    remainingNodes.value -= 1;
+    visited.add(schema);
+    return schema.some((item) =>
+      hasClosedObjectConstraint(
+        item,
+        root,
+        insideNestedResource,
+        depth + 1,
+        visited,
+        remainingNodes,
+      ),
+    );
+  }
+  if (depth > maxSchemaDepth) return true;
+  if (visited.has(schema)) return false;
+  if (remainingNodes.value <= 0) return true;
+  remainingNodes.value -= 1;
+  visited.add(schema);
+  const value = schema as Record<string, unknown>;
+  const hasNestedResource =
+    insideNestedResource || (schema !== root && Object.hasOwn(value, "$id"));
+  if (value.additionalProperties === false) return true;
+  let hasClosedChild = false;
+  if (Object.hasOwn(value, "$ref")) {
+    if (!hasNestedResource) {
+      const resolved = resolveLocalRef(value.$ref, root);
+      hasClosedChild =
+        resolved.found &&
+        hasClosedObjectConstraint(
+          resolved.target,
+          root,
+          false,
+          depth + 1,
+          visited,
+          remainingNodes,
+        );
+    }
+  }
+  const children = [
+    ...(value.properties !== null && typeof value.properties === "object"
+      ? Object.values(value.properties)
+      : []),
+    ...(Object.hasOwn(value, "items") ? [value.items] : []),
+    ...(Array.isArray(value.prefixItems) ? value.prefixItems : []),
+    ...(Array.isArray(value.allOf) ? value.allOf : []),
+    ...(Array.isArray(value.anyOf) ? value.anyOf : []),
+    ...(Array.isArray(value.oneOf) ? value.oneOf : []),
+  ];
+  return (
+    hasClosedChild ||
+    children.some((child) =>
+      hasClosedObjectConstraint(
+        child,
+        root,
+        hasNestedResource,
+        depth + 1,
+        visited,
+        remainingNodes,
+      ),
+    )
+  );
+}
+
+function collectOpenObjectBranchFields(
+  value: Record<string, unknown>,
+  depth: number,
+  state: SchemaState,
+  hasNestedResource: boolean,
+  fields: Map<string, string[]>,
+  closedFields: Set<string>,
+  required: Set<string>,
+  objectTypeEvidence: { found: boolean },
+): boolean {
+  if (Object.keys(value).some((key) => !allowedObjectCompositionKeys.has(key)))
+    return false;
+  if (value.type !== undefined && value.type !== "object") return false;
+  if (value.type === "object") objectTypeEvidence.found = true;
+  if (
+    value.additionalProperties !== undefined &&
+    value.additionalProperties !== true
+  )
+    return false;
+  if (value.properties !== undefined) {
+    if (
+      value.properties === null ||
+      typeof value.properties !== "object" ||
+      Array.isArray(value.properties)
+    )
+      return false;
+    for (const [name, child] of Object.entries(value.properties)) {
+      if (!fields.has(name) && fields.size >= maxSchemaNodes) return false;
+      const list = fields.get(name) ?? [];
+      if (!fields.has(name)) fields.set(name, list);
+      list.push(schemaType(child, depth + 1, state, true, hasNestedResource));
+      if (hasClosedObjectConstraint(child, state.root, hasNestedResource))
+        closedFields.add(name);
+    }
+  }
+  if (value.required !== undefined) {
+    if (
+      !Array.isArray(value.required) ||
+      value.required.length > maxSchemaNodes
+    )
+      return false;
+    for (const item of value.required) {
+      if (typeof item !== "string") return false;
+      required.add(item);
+    }
+  }
+  if (Object.hasOwn(value, "allOf")) {
+    const branches = value.allOf;
+    if (
+      !Array.isArray(branches) ||
+      branches.length === 0 ||
+      branches.length > maxSchemaNodes
+    )
+      return false;
+    for (const branch of branches) {
+      if (
+        !collectOpenObjectBranch(
+          branch,
+          depth + 1,
+          state,
+          hasNestedResource,
+          fields,
+          closedFields,
+          required,
+          objectTypeEvidence,
+        )
+      )
+        return false;
+    }
+  }
+  return true;
+}
+
+function collectOpenObjectBranch(
+  schema: unknown,
+  depth: number,
+  state: SchemaState,
+  insideNestedResource: boolean,
+  fields: Map<string, string[]>,
+  closedFields: Set<string>,
+  required: Set<string>,
+  objectTypeEvidence: { found: boolean },
+): boolean {
+  if (
+    depth > maxSchemaDepth ||
+    state.remainingNodes <= 0 ||
+    schema === null ||
+    typeof schema !== "object" ||
+    Array.isArray(schema)
+  )
+    return false;
+  if (state.ancestors.has(schema)) return false;
+  state.remainingNodes -= 1;
+  state.ancestors.add(schema);
+  try {
+    const value = schema as Record<string, unknown>;
+    const hasNestedResource =
+      insideNestedResource ||
+      (schema !== state.root && Object.hasOwn(value, "$id"));
+    if (Object.hasOwn(value, "$ref")) {
+      if (hasNestedResource) return false;
+      if (state.remainingRefExpansions <= 0) return false;
+      if (Object.keys(value).some((key) => !refMetadataKeys.has(key)))
+        return false;
+      const resolved = resolveLocalRef(value.$ref, state.root);
+      if (!resolved.found) return false;
+      state.remainingRefExpansions -= 1;
+      return collectOpenObjectBranch(
+        resolved.target,
+        depth + 1,
+        state,
+        false,
+        fields,
+        closedFields,
+        required,
+        objectTypeEvidence,
+      );
+    }
+    return collectOpenObjectBranchFields(
+      value,
+      depth,
+      state,
+      hasNestedResource,
+      fields,
+      closedFields,
+      required,
+      objectTypeEvidence,
+    );
+  } catch {
+    return false;
+  } finally {
+    state.ancestors.delete(schema);
+  }
+}
+
+function allOfObjectSchemaType(
+  value: Record<string, unknown>,
+  depth: number,
+  state: SchemaState,
+  hasNestedResource: boolean,
+): string {
+  const fields = new Map<string, string[]>();
+  const closedFields = new Set<string>();
+  const required = new Set<string>();
+  const objectTypeEvidence = { found: false };
+  const ok = collectOpenObjectBranchFields(
+    value,
+    depth,
+    state,
+    hasNestedResource,
+    fields,
+    closedFields,
+    required,
+    objectTypeEvidence,
+  );
+  if (!ok || !objectTypeEvidence.found) return unknown();
+  for (const name of required) {
+    if (!fields.has(name)) {
+      if (fields.size >= maxSchemaNodes) return unknown();
+      fields.set(name, [unknown()]);
+    }
+  }
+  const rendered: string[] = [];
+  for (const [name, types] of fields) {
+    const key = identifier.test(name) ? name : JSON.stringify(name);
+    rendered.push(
+      `${key}${required.has(name) ? "" : "?"}: ${
+        types.length > 1 && closedFields.has(name)
+          ? unknown()
+          : intersectFieldTypes(types)
+      }`,
+    );
+  }
+  rendered.push("[key: string]: unknown");
+  return `{ ${rendered.join("; ")} }`;
+}
+
 function schemaType(
   schema: unknown,
   depth: number,
@@ -292,6 +606,8 @@ function schemaType(
       state.remainingRefExpansions -= 1;
       return schemaType(resolved.target, depth + 1, state, true);
     }
+    if (Object.hasOwn(value, "allOf"))
+      return allOfObjectSchemaType(value, depth, state, hasNestedResource);
     if (Object.hasOwn(value, "const"))
       return JSON.stringify(value.const) ?? unknown();
     if (Array.isArray(value.enum)) {

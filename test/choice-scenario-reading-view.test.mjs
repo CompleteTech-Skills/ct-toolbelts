@@ -50,6 +50,7 @@ test("switching organization to skill while new-item is open falls back, then be
   assert.deepEqual(skillAction, {
     ok: true,
     subjectId: "skill:review",
+    scope: "skill",
     scenario: "same-version",
   });
   const skillView = choiceScenarioReadingView(
@@ -68,6 +69,7 @@ test("switching organization to skill while new-item is open falls back, then be
   assert.deepEqual(beltAction, {
     ok: true,
     subjectId: "belt:build",
+    scope: "belt",
     scenario: "update",
   });
   const beltHtml = renderNodes(

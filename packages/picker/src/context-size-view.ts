@@ -29,7 +29,15 @@ export function contextSizeView(
           ),
         ]
       : []),
-    ...(problem === undefined ? [] : [el("p", { class: "error" }, problem)]),
+    ...(problem === undefined
+      ? []
+      : [
+          el(
+            "p",
+            { id: "context-size-error", class: "error", role: "alert" },
+            problem,
+          ),
+        ]),
     actionForm(
       "save-context-size",
       { agent: key.agent, model: key.model },
@@ -44,6 +52,12 @@ export function contextSizeView(
         inputmode: "numeric",
         value: initial,
         required: true,
+        ...(problem === undefined
+          ? {}
+          : {
+              "aria-invalid": "true",
+              "aria-describedby": "context-size-error",
+            }),
       }),
       el("button", { type: "submit" }, "Save"),
     ),

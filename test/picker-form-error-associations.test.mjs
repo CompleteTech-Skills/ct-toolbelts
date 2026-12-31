@@ -33,25 +33,42 @@ test("flags actual context-size correction view and clears on corrected submissi
   const inferred = auditPickerFormErrors(errorView);
   assert.equal(inferred.formsInspected, 2);
   assert.equal(inferred.invalidFieldsInspected, 1);
-  assert.equal(inferred.problems.length, 1);
-  assert.equal(inferred.problems[0].kind, "missing-error-association");
-  assert.equal(inferred.problems[0].field.id, "context-size");
-  assert.equal(inferred.problems[0].field.name, "tokens");
-  assert.equal(inferred.problems[0].association, "none");
+  assert.deepEqual(inferred.problems, []);
+
+  const unassociatedView = view(
+    el(
+      "form",
+      { id: "unassociated-context-size" },
+      el("label", { for: "context-size" }, "Context size in tokens"),
+      el("input", {
+        id: "context-size",
+        name: "tokens",
+        type: "number",
+        "aria-invalid": "true",
+      }),
+      el("p", { class: "error" }, "Enter a whole number using digits only."),
+    ),
+  );
+  const unassociated = auditPickerFormErrors(unassociatedView);
+  assert.equal(unassociated.problems.length, 1);
+  assert.equal(unassociated.problems[0].kind, "missing-error-association");
+  assert.equal(unassociated.problems[0].field.id, "context-size");
+  assert.equal(unassociated.problems[0].field.name, "tokens");
+  assert.equal(unassociated.problems[0].association, "none");
 
   const serialized = JSON.stringify(inferred);
   assert.doesNotMatch(serialized, /999999/);
-  assert.equal("value" in inferred.problems[0].field, false);
+  assert.equal("value" in unassociated.problems[0].field, false);
 
   const explicit = findFormErrorProblems(errorView, {
     invalidFieldIds: ["context-size"],
   });
-  assert.deepEqual(explicit, inferred.problems);
+  assert.deepEqual(explicit, []);
 
   const skippedInference = auditPickerFormErrors(errorView, {
     inferInvalidFieldsFromView: false,
   });
-  assert.equal(skippedInference.invalidFieldsInspected, 0);
+  assert.equal(skippedInference.invalidFieldsInspected, 1);
   assert.deepEqual(skippedInference.problems, []);
 
   const correctedView = contextSizeView(key, { state: "set", tokens: 128000 });

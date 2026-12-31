@@ -4,6 +4,7 @@ export type RoundDisposalContractOptions = {
   adapter: Pick<AgentAdapter, "rounds">;
   endRound?: () => void;
   expectedSessionId?: string;
+  detailedDiagnostics?: boolean;
 };
 
 export type RoundDisposalContractResult =
@@ -19,9 +20,41 @@ export type RoundDisposalContractResult =
 
 type Phase = "subscribing" | "round-1" | "round-2" | "after-cleanup";
 type ConsumerName = "retiring" | "continuing" | "replacement";
+type Operation = "subscribe" | "end-round" | "cleanup";
 
 const controlCharacters = /[\u0000-\u001f\u007f-\u009f]/u;
+const controlCharactersGlobal = /[\u0000-\u001f\u007f-\u009f]/gu;
 const maxSessionIdLength = 300;
+const maxErrorDetailLength = 120;
+
+function formatErrorDetail(error: unknown): string | null {
+  let raw: string | null = null;
+  if (error instanceof Error && typeof error.message === "string") {
+    raw = error.message;
+  } else if (typeof error === "string") {
+    raw = error;
+  }
+  if (raw === null) return null;
+  const cleaned = raw
+    .replace(controlCharactersGlobal, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+  if (cleaned.length === 0) return null;
+  return cleaned.length > maxErrorDetailLength
+    ? `${cleaned.slice(0, maxErrorDetailLength - 3)}...`
+    : cleaned;
+}
+
+function formatThrownProblem(
+  detailedDiagnostics: boolean,
+  defaultMessage: string,
+  detailedMessage: string,
+  error: unknown,
+): string {
+  if (!detailedDiagnostics) return defaultMessage;
+  const detail = formatErrorDetail(error);
+  return detail === null ? detailedMessage : `${detailedMessage}: ${detail}`;
+}
 
 function isValidSessionId(value: unknown): value is string {
   return (
@@ -78,7 +111,12 @@ function recordSessionProblem(
 export function checkRoundDisposalContract(
   options: RoundDisposalContractOptions,
 ): RoundDisposalContractResult {
-  const { adapter, endRound, expectedSessionId } = options ?? {};
+  const {
+    adapter,
+    endRound,
+    expectedSessionId,
+    detailedDiagnostics = false,
+  } = options ?? {};
   if (!adapter || typeof adapter !== "object") {
     return {
       supported: false,
@@ -154,6 +192,8 @@ export function checkRoundDisposalContract(
   };
 
   let phase: Phase = "subscribing";
+  let operation: Operation = "subscribe";
+  let activeConsumer: ConsumerName | null = null;
   let unsubscribeRetiring: unknown;
   let unsubscribeContinuing: unknown;
   let unsubscribeReplacement: unknown;
@@ -172,13 +212,23 @@ export function checkRoundDisposalContract(
     if (typeof unsubscribe !== "function") return false;
     try {
       unsubscribe();
-    } catch {
-      problems.push(`${name} unsubscribe threw an error`);
+    } catch (error) {
+      problems.push(
+        formatThrownProblem(
+          detailedDiagnostics,
+          `${name} unsubscribe threw an error`,
+          `${name} unsubscribe threw an error during ${phase}`,
+          error,
+        ),
+      );
     }
     return true;
   };
 
   try {
+    phase = "subscribing";
+    operation = "subscribe";
+    activeConsumer = "retiring";
     unsubscribeRetiring = (
       rounds.use as (onEnd: (event: RoundEnd) => void) => unknown
     )((event: RoundEnd) => {
@@ -199,8 +249,15 @@ export function checkRoundDisposalContract(
           retiringCleaned = true;
           try {
             unsubscribeRetiring();
-          } catch {
-            problems.push("retiring unsubscribe threw an error");
+          } catch (error) {
+            problems.push(
+              formatThrownProblem(
+                detailedDiagnostics,
+                "retiring unsubscribe threw an error",
+                `retiring unsubscribe threw an error during ${phase}`,
+                error,
+              ),
+            );
           }
         }
       }
@@ -211,6 +268,9 @@ export function checkRoundDisposalContract(
       );
     }
 
+    phase = "subscribing";
+    operation = "subscribe";
+    activeConsumer = "continuing";
     unsubscribeContinuing = (
       rounds.use as (onEnd: (event: RoundEnd) => void) => unknown
     )((event: RoundEnd) => {
@@ -233,6 +293,8 @@ export function checkRoundDisposalContract(
     }
 
     phase = "round-1";
+    operation = "end-round";
+    activeConsumer = null;
     endRound();
     if (calls.retiring["round-1"] !== 1) {
       problems.push(
@@ -246,6 +308,8 @@ export function checkRoundDisposalContract(
     }
 
     phase = "subscribing";
+    operation = "subscribe";
+    activeConsumer = "replacement";
     unsubscribeReplacement = (
       rounds.use as (onEnd: (event: RoundEnd) => void) => unknown
     )((event: RoundEnd) => {
@@ -268,6 +332,8 @@ export function checkRoundDisposalContract(
     }
 
     phase = "round-2";
+    operation = "end-round";
+    activeConsumer = null;
     endRound();
     if (calls.retiring["round-2"] !== 0) {
       problems.push(
@@ -284,11 +350,24 @@ export function checkRoundDisposalContract(
         `replacement listener was not called exactly once on round-2 (got ${calls.replacement["round-2"]})`,
       );
     }
-  } catch {
+  } catch (error) {
     threw = true;
-    problems.push("rounds threw an error");
+    const detailedMessage =
+      operation === "subscribe" && activeConsumer !== null
+        ? `${activeConsumer} subscription threw an error during ${phase}`
+        : `endRound threw an error during ${phase}`;
+    problems.push(
+      formatThrownProblem(
+        detailedDiagnostics,
+        "rounds threw an error",
+        detailedMessage,
+        error,
+      ),
+    );
   } finally {
     phase = "after-cleanup";
+    operation = "cleanup";
+    activeConsumer = null;
     retiringCleaned = cleanupConsumer(
       "retiring",
       unsubscribeRetiring,
@@ -309,8 +388,15 @@ export function checkRoundDisposalContract(
   if (!threw) {
     try {
       endRound();
-    } catch {
-      problems.push("rounds threw an error during cleanup verification");
+    } catch (error) {
+      problems.push(
+        formatThrownProblem(
+          detailedDiagnostics,
+          "rounds threw an error during cleanup verification",
+          `endRound threw an error during ${phase}`,
+          error,
+        ),
+      );
     }
     for (const consumer of ["retiring", "continuing", "replacement"] as const) {
       if (calls[consumer]["after-cleanup"] !== 0) {

@@ -30,6 +30,7 @@ export async function cacheSkillFolderBatch(
   requests: readonly FolderBatchRequest[],
   options: FolderBatchOptions,
 ): Promise<FolderBatch> {
+  const { cacheRoot, readSnapshot } = options;
   const identities = requests.map((request) => ({
     repository: request.repository,
     folder: request.folder,
@@ -40,23 +41,38 @@ export async function cacheSkillFolderBatch(
     identity: { ...identity },
     error: new Error("Folder has not been cached yet"),
   }));
+  const pending = new Map<number, Promise<void>>();
 
-  async function load(position: number): Promise<void> {
+  function load(position: number): Promise<void> {
+    const existing = pending.get(position);
+    if (existing) return existing;
     const identity = identities[position]!;
-    try {
-      const value = await cacheSkillFolder({ ...identity, ...options });
-      outcomes[position] = {
-        status: "cached",
-        identity: { ...identity },
-        value,
-      };
-    } catch (error) {
-      outcomes[position] = {
-        status: "failed",
-        identity: { ...identity },
-        error,
-      };
-    }
+    const attempt = (async () => {
+      try {
+        const value = await cacheSkillFolder({
+          repository: identity.repository,
+          folder: identity.folder,
+          commit: identity.commit,
+          cacheRoot,
+          readSnapshot,
+        });
+        outcomes[position] = {
+          status: "cached",
+          identity: { ...identity },
+          value,
+        };
+      } catch (error) {
+        outcomes[position] = {
+          status: "failed",
+          identity: { ...identity },
+          error,
+        };
+      } finally {
+        pending.delete(position);
+      }
+    })();
+    pending.set(position, attempt);
+    return attempt;
   }
 
   await Promise.all(identities.map((_, position) => load(position)));
@@ -76,7 +92,10 @@ export async function cacheSkillFolderBatch(
       }
       await Promise.all(
         [...selected]
-          .filter((position) => outcomes[position]!.status === "failed")
+          .filter(
+            (position) =>
+              pending.has(position) || outcomes[position]!.status === "failed",
+          )
           .map(load),
       );
       return outcomes;

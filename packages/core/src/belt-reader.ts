@@ -696,7 +696,7 @@ function forEachFlowSyntaxChar(
       quote = c;
       continue;
     }
-    if (!/[ \t]/.test(c)) previous = c;
+    if (!/[ \t\r\n]/.test(c)) previous = c;
     visit(c, i);
   }
 }
@@ -1078,6 +1078,19 @@ function assertDataDepth(
         depth + 1,
         line,
       );
+}
+
+/** Run the reader's parse, size, and nesting stages without schema validation. */
+export function ensureBeltSourceParseable(text: string): void {
+  if (new TextEncoder().encode(text).length > 256 * 1024)
+    fail(
+      1,
+      "$",
+      "Belt exceeds the maximum size.",
+      "Keep the file at or below 256 KiB.",
+    );
+  const result = parseBeltSource(text);
+  assertDataDepth(result.value, "$", 1, result.line);
 }
 
 function canonical(value: unknown): string {

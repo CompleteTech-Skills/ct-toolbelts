@@ -391,6 +391,7 @@ export function createOwnOrganizationConnector(o: {
           .split(/\s+/)
           .filter((word) => word.length > 0);
         let scannedRepos = 0;
+        const seenRepositories = new Set<string>();
 
         for (const login of targetLogins) {
           if (scannedRepos >= maxRepositories) {
@@ -443,6 +444,9 @@ export function createOwnOrganizationConnector(o: {
               dropped += 1;
               continue;
             }
+            const repositoryKey = `${parsedRepo.owner.toLowerCase()}/${parsedRepo.repoName.toLowerCase()}`;
+            if (seenRepositories.has(repositoryKey)) continue;
+            seenRepositories.add(repositoryKey);
             scannedRepos += 1;
 
             const treeUrl = new URL(

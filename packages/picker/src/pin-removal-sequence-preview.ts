@@ -104,16 +104,23 @@ export async function previewPinRemovalSequence(
     throw new TypeError("Every selected pin must match the preview belt");
   }
 
-  const original = await input.store.list();
+  const store = input.store;
+  const belt = input.belt;
+  const agents = [...input.agents];
+  const projects = input.projects.map((path) => resolve(path));
+  const removals = input.removals.map((pin) => ({
+    belt: pin.belt,
+    agent: pin.agent,
+    project: pin.project,
+  }));
+
+  const original = await store.list();
   const simulated = memoryStore(original);
   const sessions: PinRemovalSession[] = [];
-  for (const agent of input.agents) {
-    for (const project of [
-      null,
-      ...new Set(input.projects.map((path) => resolve(path))),
-    ]) {
+  for (const agent of agents) {
+    for (const project of [null, ...new Set(projects)]) {
       const belts = await simulated.forSession(agent, project);
-      const available = belts.includes(input.belt);
+      const available = belts.includes(belt);
       sessions.push({
         agent,
         project,
@@ -126,7 +133,7 @@ export async function previewPinRemovalSequence(
             suppliedBy: original
               .filter(
                 (pin) =>
-                  pin.belt === input.belt &&
+                  pin.belt === belt &&
                   pin.agent === agent &&
                   (pin.project === null || sameProject(pin.project, project)),
               )
@@ -138,11 +145,11 @@ export async function previewPinRemovalSequence(
   }
 
   const steps: PinRemovalSequenceStep[] = [];
-  for (const [index, selection] of input.removals.entries()) {
+  for (const [index, selection] of removals.entries()) {
     const before = await Promise.all(
       sessions.map(async (session) =>
         (await simulated.forSession(session.agent, session.project)).includes(
-          input.belt,
+          belt,
         ),
       ),
     );
@@ -151,7 +158,7 @@ export async function previewPinRemovalSequence(
     const lostSessions: PinRemovalSequenceStep["lostSessions"] = [];
     for (const [sessionIndex, session] of sessions.entries()) {
       const belts = await simulated.forSession(session.agent, session.project);
-      const available = belts.includes(input.belt);
+      const available = belts.includes(belt);
       if (before[sessionIndex] && !available) {
         lostSessions.push({ agent: session.agent, project: session.project });
         session.firstMissingStep ??= index + 1;
@@ -162,7 +169,7 @@ export async function previewPinRemovalSequence(
         suppliedBy: remaining
           .filter(
             (pin) =>
-              pin.belt === input.belt &&
+              pin.belt === belt &&
               pin.agent === session.agent &&
               (pin.project === null ||
                 sameProject(pin.project, session.project)),

@@ -21,6 +21,18 @@ export type UsageTokenMismatch = {
   reportedTokens: number;
 };
 
+export type UsageResidentTokenMismatch = {
+  identity: UsageIdentity;
+  estimatedTokens: number;
+  reportedTokens: number;
+};
+
+export type UsageResidentTokenEvidenceGap = {
+  identity: UsageIdentity;
+  estimatedReported: boolean;
+  reportedReported: boolean;
+};
+
 export type UsagePresenceField =
   "loaded" | "resident" | "inContext" | "definitionInContext";
 
@@ -39,6 +51,9 @@ export type UsageEstimateSnapshot = {
   estimatedOnly: UsageIdentity[];
   reportedOnly: UsageIdentity[];
   tokenMismatches: UsageTokenMismatch[];
+  residentTokenStatus: "unknown" | "match" | "diverged";
+  residentTokenMismatches: UsageResidentTokenMismatch[];
+  residentTokenEvidenceGaps: UsageResidentTokenEvidenceGap[];
   presenceStatus: "unknown" | "match" | "diverged";
   presenceMismatches: UsagePresenceMismatch[];
 };
@@ -141,10 +156,14 @@ export function replayUsageEstimate(input: {
     const estimatedOnly: UsageIdentity[] = [];
     const reportedOnly: UsageIdentity[] = [];
     const tokenMismatches: UsageTokenMismatch[] = [];
+    const residentTokenMismatches: UsageResidentTokenMismatch[] = [];
+    const residentTokenEvidenceGaps: UsageResidentTokenEvidenceGap[] = [];
     const presenceMismatches: UsagePresenceMismatch[] = [];
     let status: UsageEstimateSnapshot["status"] = "unknown";
     let reportedItems: number | null = null;
     let presenceStatus: UsageEstimateSnapshot["presenceStatus"] = "unknown";
+    let residentTokenStatus: UsageEstimateSnapshot["residentTokenStatus"] =
+      "unknown";
 
     if (reported !== undefined && reported !== null) {
       if (!Array.isArray(reported)) {
@@ -158,12 +177,33 @@ export function replayUsageEstimate(input: {
         const observed = reportedById.get(key);
         if (observed === undefined) {
           estimatedOnly.push(identityOf(estimate));
+          residentTokenEvidenceGaps.push({
+            identity: identityOf(estimate),
+            estimatedReported: estimate.residentTokens !== undefined,
+            reportedReported: false,
+          });
         } else {
           if (estimate.tokens !== observed.tokens) {
             tokenMismatches.push({
               identity: identityOf(estimate),
               estimatedTokens: estimate.tokens,
               reportedTokens: observed.tokens,
+            });
+          }
+          if (
+            estimate.residentTokens === undefined ||
+            observed.residentTokens === undefined
+          ) {
+            residentTokenEvidenceGaps.push({
+              identity: identityOf(estimate),
+              estimatedReported: estimate.residentTokens !== undefined,
+              reportedReported: observed.residentTokens !== undefined,
+            });
+          } else if (estimate.residentTokens !== observed.residentTokens) {
+            residentTokenMismatches.push({
+              identity: identityOf(estimate),
+              estimatedTokens: estimate.residentTokens,
+              reportedTokens: observed.residentTokens,
             });
           }
           const fields: UsagePresenceField[] = ["loaded", "resident"];
@@ -190,10 +230,23 @@ export function replayUsageEstimate(input: {
         }
       }
       for (const [key, observed] of reportedById) {
-        if (!estimatedById.has(key)) reportedOnly.push(identityOf(observed));
+        if (!estimatedById.has(key)) {
+          reportedOnly.push(identityOf(observed));
+          residentTokenEvidenceGaps.push({
+            identity: identityOf(observed),
+            estimatedReported: false,
+            reportedReported: observed.residentTokens !== undefined,
+          });
+        }
       }
       reportedItems = reported.length;
       presenceStatus = presenceMismatches.length === 0 ? "match" : "diverged";
+      residentTokenStatus =
+        residentTokenMismatches.length > 0
+          ? "diverged"
+          : residentTokenEvidenceGaps.length > 0
+            ? "unknown"
+            : "match";
       status =
         estimatedOnly.length === 0 &&
         reportedOnly.length === 0 &&
@@ -210,6 +263,9 @@ export function replayUsageEstimate(input: {
       estimatedOnly,
       reportedOnly,
       tokenMismatches,
+      residentTokenStatus,
+      residentTokenMismatches,
+      residentTokenEvidenceGaps,
       presenceStatus,
       presenceMismatches,
     };

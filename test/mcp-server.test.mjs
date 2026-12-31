@@ -656,6 +656,36 @@ test("session lock coordinates separate processes", async (t) => {
   );
 });
 
+test("session lock owner writes retry transient permission errors", async (t) => {
+  const { mkdir, readFile, rename } = await import("node:fs/promises");
+  const { writeLockOwner } =
+    await import("../packages/server/src/session-state.ts");
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = join(root, "shared.lock");
+  await mkdir(lock);
+  const owner = {
+    pid: process.pid,
+    startedAt: new Date().toISOString(),
+    heartbeatAt: Date.now(),
+  };
+  let attempts = 0;
+  await writeLockOwner(lock, owner, async (source, destination) => {
+    attempts += 1;
+    if (attempts === 1) {
+      const error = new Error("temporary permission error");
+      error.code = "EPERM";
+      throw error;
+    }
+    await rename(source, destination);
+  });
+  assert.equal(attempts, 2);
+  assert.deepEqual(
+    JSON.parse(await readFile(join(lock, "owner.json"), "utf8")),
+    owner,
+  );
+});
+
 test("session lock child is released when server setup fails", async (t) => {
   const { createHash } = await import("node:crypto");
   const { spawn } = await import("node:child_process");
@@ -737,7 +767,7 @@ test("a session with a dead lock owner fails promptly with the stale lock identi
 
 test("a session with an expired lock heartbeat reports the owner instead of waiting", async (t) => {
   const { createHash } = await import("node:crypto");
-  const { mkdir, writeFile } = await import("node:fs/promises");
+  const { mkdir, utimes, writeFile } = await import("node:fs/promises");
   const { withSession } =
     await import("../packages/server/src/session-state.ts");
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
@@ -747,14 +777,17 @@ test("a session with an expired lock heartbeat reports the owner instead of wait
     `${createHash("sha256").update("expired").digest("hex")}.lock`,
   );
   await mkdir(lock);
+  const ownerPath = join(lock, "owner.json");
   await writeFile(
-    join(lock, "owner.json"),
+    ownerPath,
     JSON.stringify({
       pid: process.pid,
       startedAt: "2026-12-30T00:00:00.000Z",
       heartbeatAt: Date.now() - 31_000,
     }),
   );
+  const expiredAt = new Date(Date.now() - 31_000);
+  await utimes(ownerPath, expiredAt, expiredAt);
   await assert.rejects(
     () => withSession(root, "expired", async () => "unreachable"),
     /stale session lock .* heartbeat expired/,
@@ -996,6 +1029,8 @@ test("session owner reads retry transient Windows access errors", async () => {
 });
 
 test("a long session operation does not time out another instance", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { readFile } = await import("node:fs/promises");
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { withSession } =
@@ -1012,16 +1047,34 @@ test("a long session operation does not time out another instance", async (t) =>
     });
   });
   await ready;
+  const ownerPath = join(
+    root,
+    `${createHash("sha256").update("shared").digest("hex")}.lock`,
+    "owner.json",
+  );
+  const initialHeartbeat = JSON.parse(
+    await readFile(ownerPath, "utf8"),
+  ).heartbeatAt;
   let settled = false;
   const waiting = withSession(root, "shared", async () => "available").finally(
     () => {
       settled = true;
     },
   );
-  await new Promise((resolve) => setTimeout(resolve, 10500));
-  assert.equal(settled, false);
-  release();
-  await held;
+  try {
+    const deadline = Date.now() + 15_000;
+    let heartbeatAt = initialHeartbeat;
+    while (heartbeatAt <= initialHeartbeat && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      heartbeatAt = JSON.parse(await readFile(ownerPath, "utf8")).heartbeatAt;
+    }
+    assert.ok(heartbeatAt > initialHeartbeat, "session heartbeat advanced");
+    assert.equal(settled, false);
+  } finally {
+    release();
+    await held;
+    await waiting;
+  }
   assert.equal(await waiting, "available");
 });
 
