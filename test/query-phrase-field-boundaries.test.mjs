@@ -131,6 +131,66 @@ test("does not count use-case filter words as text query words", () => {
   });
 });
 
+test("does not count stop-word task filters as text query words", () => {
+  const entries = [
+    entry("stop-filter", {
+      tasks: marked([
+        { verb: "audit", object: "the files" },
+        { verb: "review", object: "beta records" },
+      ]),
+    }),
+  ];
+  const detail = explainQueryPhraseFieldBoundaries(entries, "stop-filter", {
+    text: "the records",
+    filters: { task: "the" },
+  });
+
+  assert.deepEqual(detail, {
+    status: "available",
+    id: "stop-filter",
+    fields: [],
+  });
+});
+
+test("does not count stem-equivalent task filters as extra text words", () => {
+  const entries = [
+    entry("stem-filter", {
+      tasks: marked([
+        { verb: "audit", object: "record" },
+        { verb: "review", object: "records" },
+      ]),
+    }),
+  ];
+  const detail = explainQueryPhraseFieldBoundaries(entries, "stem-filter", {
+    text: "record",
+    filters: { task: "records" },
+  });
+
+  assert.deepEqual(detail, {
+    status: "available",
+    id: "stem-filter",
+    fields: [],
+  });
+});
+
+test("does not count CJK substring filters as extra text words", () => {
+  const entries = [
+    entry("cjk-filter", {
+      useCases: marked(["東京の記録", "東京の地図"]),
+    }),
+  ];
+  const detail = explainQueryPhraseFieldBoundaries(entries, "cjk-filter", {
+    text: "東京の記録",
+    filters: { useCase: "東京" },
+  });
+
+  assert.deepEqual(detail, {
+    status: "available",
+    id: "cjk-filter",
+    fields: [],
+  });
+});
+
 test("handles mixed-script terms and omits fields when words match only the description", () => {
   const mixed = entry("mixed", {
     useCases: marked(["東京の記録", "資料を整理"], "worked-out"),

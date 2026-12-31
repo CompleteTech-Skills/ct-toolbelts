@@ -85,14 +85,19 @@ export function explainQueryPhraseFieldBoundaries(
   if (hit === undefined)
     return { status: "unavailable", reason: "not-matched", id };
 
+  const textHit =
+    typeof query.text === "string"
+      ? searchIndex([entry], {
+          text: query.text,
+          limit: 1,
+          offset: 0,
+        }).hits.find((candidate) => candidate.id === id)
+      : undefined;
+
   const fields: QueryPhraseFieldBoundary[] = [];
   for (const field of ["task", "useCase"] as const) {
     const words = uniqueWords(
-      hit.matched.filter(
-        (match) =>
-          match.field === field &&
-          indexFieldValueMatchesWord(query.text ?? "", match.word),
-      ),
+      textHit?.matched.filter((match) => match.field === field) ?? [],
     );
     if (words.length < 2) continue;
     const boundary = fieldBoundary(entry, field, words);
