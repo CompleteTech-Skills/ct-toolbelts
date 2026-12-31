@@ -21,6 +21,7 @@ export type ItemSuggestion = {
   suggestedScore: LoadScore;
   fullScore: LoadScore;
   choices: ["suggested", "full", "cancel"] | ["full", "cancel"];
+  originalOrder?: string[];
 };
 
 const fullBelts = new WeakMap<ItemSuggestion, SuggestItem[]>();
@@ -44,6 +45,37 @@ function score(
     ...context,
     items: items.map(({ kind, tokens }) => ({ kind, tokens, loaded: true })),
   });
+}
+
+function reconstructOriginalOrder(s: ItemSuggestion): SuggestItem[] | null {
+  const order: unknown = s.originalOrder;
+  const combined = [...s.keep, ...s.leaveOut];
+  if (!Array.isArray(order) || order.length !== combined.length) return null;
+
+  const byId = new Map<string, SuggestItem>();
+  for (const item of combined) {
+    if (
+      typeof item !== "object" ||
+      item === null ||
+      typeof item.id !== "string" ||
+      byId.has(item.id)
+    ) {
+      return null;
+    }
+    byId.set(item.id, item);
+  }
+
+  const ordered: SuggestItem[] = [];
+  const seen = new Set<string>();
+  for (const id of order) {
+    if (typeof id !== "string" || seen.has(id)) return null;
+    const item = byId.get(id);
+    if (item === undefined) return null;
+    seen.add(id);
+    ordered.push(cloneItem(item));
+  }
+
+  return ordered.length === byId.size ? ordered : null;
 }
 
 export async function suggestItems(o: {
@@ -134,6 +166,7 @@ export async function suggestItems(o: {
     choices: leaveOut.length
       ? ["suggested", "full", "cancel"]
       : ["full", "cancel"],
+    originalOrder: snapshot.map((item) => item.id),
   };
   fullBelts.set(result, snapshot.map(cloneItem));
   return result;
@@ -149,10 +182,26 @@ export function chooseSuggestion(
   if (!s.choices.includes(answer as never)) return { status: "needs-choice" };
   if (answer === "cancel") return { status: "cancelled" };
   if (answer === "full") {
-    const full = fullBelts.get(s) ?? [...s.keep, ...s.leaveOut];
+    const cached = fullBelts.get(s);
+    if (cached !== undefined) {
+      return {
+        status: "load",
+        items: cached.map(cloneItem),
+        canLoadLater: [],
+      };
+    }
+    if (Object.hasOwn(s, "originalOrder")) {
+      const ordered = reconstructOriginalOrder(s);
+      if (ordered === null) return { status: "needs-choice" };
+      return {
+        status: "load",
+        items: ordered,
+        canLoadLater: [],
+      };
+    }
     return {
       status: "load",
-      items: full.map(cloneItem),
+      items: [...s.keep, ...s.leaveOut].map(cloneItem),
       canLoadLater: [],
     };
   }

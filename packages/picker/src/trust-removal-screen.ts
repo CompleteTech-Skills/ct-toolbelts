@@ -28,6 +28,8 @@ export const TRUST_REMOVE_ACTION = "trust-remove";
 export const TRUST_REFRESH_ACTION = "trust-refresh";
 export const TRUST_CANCEL_ACTION = "trust-cancel";
 
+const REFRESH_SUCCESS = "List refreshed.";
+
 const GROUP_ORDER: readonly {
   readonly group: TrustRow["group"];
   readonly heading: string;
@@ -272,17 +274,23 @@ export function trustRemovalView(
   ];
 
   if (message !== null) {
-    body.push(el("p", isError ? { class: "error" } : {}, message));
+    const pageMessage =
+      message === REFRESH_SUCCESS && rows?.length === 0
+        ? `${message} No saved entries.`
+        : message;
+    body.push(el("p", isError ? { class: "error" } : {}, pageMessage));
   }
 
   if (rows === null) {
-    body.push(
-      el(
-        "p",
-        { class: "error" },
-        "Current settings could not be read. Refresh to try again.",
-      ),
-    );
+    if (message === null) {
+      body.push(
+        el(
+          "p",
+          { class: "error" },
+          "Current settings could not be read. Refresh to try again.",
+        ),
+      );
+    }
   } else {
     for (const section of GROUP_ORDER) {
       const groupRows = rows.filter((row) => row.group === section.group);
@@ -323,7 +331,11 @@ export function trustRemovalView(
   };
 }
 
-/** Build a user-only settings screen over listTrust and removeTrust. */
+/**
+ * Build a user-only settings screen over listTrust and removeTrust.
+ * The live region announces "List refreshed." on every successful refresh.
+ * When all groups are empty, only the page paragraph adds "No saved entries."
+ */
 export function createTrustRemovalScreen(
   store: TrustSettingsStore,
 ): PickerHandlers {
@@ -344,9 +356,21 @@ export function createTrustRemovalScreen(
     }
   }
 
-  async function renderCurrent(message: string | null = null, isError = false) {
+  async function renderCurrent(
+    message: string | null = null,
+    isError = false,
+    readFailureMessage?: string,
+  ) {
+    const rows = await safeReadRows();
+    const visibleMessage =
+      rows === null
+        ? (readFailureMessage ??
+          (message === null
+            ? "Current settings could not be read. Refresh to try again."
+            : `${message}\n\nCurrent settings could not be read. Refresh to try again.`))
+        : message;
     return renderUpdate(
-      trustRemovalView(await safeReadRows(), message, isError),
+      trustRemovalView(rows, visibleMessage, rows === null || isError),
     );
   }
 
@@ -388,6 +412,7 @@ export function createTrustRemovalScreen(
             return renderCurrent(
               "That entry is no longer present. The list has been refreshed.",
               true,
+              "That entry is no longer present, but current settings could not be read. Refresh to try again.",
             );
           }
           if (error instanceof RefusedTrustRemovalError) {
@@ -402,7 +427,12 @@ export function createTrustRemovalScreen(
           );
         }
       },
-      [TRUST_REFRESH_ACTION]: async () => renderCurrent("List refreshed."),
+      [TRUST_REFRESH_ACTION]: async () =>
+        renderCurrent(
+          REFRESH_SUCCESS,
+          false,
+          "The list could not be refreshed because current settings could not be read. Refresh to try again.",
+        ),
       [TRUST_CANCEL_ACTION]: async () => ({
         title: "Review approvals and trust",
         main: "No changes made.",
