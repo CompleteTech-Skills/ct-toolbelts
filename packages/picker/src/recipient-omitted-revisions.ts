@@ -3,7 +3,6 @@ import {
   recipientChoiceView,
   type RecipientChoiceScreenOptions,
 } from "./recipient-choice-screen.ts";
-import { groupRecipientUnavailableReasons } from "./recipient-grouped-reasons.ts";
 import type {
   RecipientImportRowStatusReview,
   RecipientImportSkillRow,
@@ -26,42 +25,37 @@ export type RecipientOmittedRevisionGroup = {
 };
 
 /**
- * Keep the existing reason and repository order. Only the import rows retain
- * the original belt indices after availability separates out the remainder.
+ * Use the import rows for both grouping and display. They carry cleaned
+ * repository names and the original belt indices in belt order.
  */
 export function groupRecipientOmittedRevisions(
   review: RecipientImportRowStatusReview,
 ): RecipientOmittedRevisionGroup[] {
-  const groups = groupRecipientUnavailableReasons(
-    review.choiceReview.availability,
-  );
-  const omitted = review.rows.filter(
-    (row): row is RecipientImportSkillRow =>
-      row.kind === "skill" && row.status === "unavailable",
-  );
   const result: RecipientOmittedRevisionGroup[] = [];
-  for (const group of groups.unavailable) {
-    if (group.kind !== "repository") continue;
-    const { reason } = group;
-    if (reason !== "repo-no-access" && reason !== "repo-not-checked") continue;
-
-    const repositories = group.repositories.map(({ repo }) => {
-      const pins = new Map<string, Folder[]>();
-      for (const row of omitted) {
-        if (row.repo !== repo || row.reason !== reason) continue;
-        const { commit, itemIndex, name, path } = row;
-        const folders = pins.get(commit) ?? [];
-        folders.push({ itemIndex, name, path });
-        pins.set(commit, folders);
+  for (const reason of ["repo-no-access", "repo-not-checked"] as const) {
+    const byRepo = new Map<string, Map<string, Folder[]>>();
+    for (const row of review.rows) {
+      if (
+        row.kind !== "skill" ||
+        row.status !== "unavailable" ||
+        row.reason !== reason
+      ) {
+        continue;
       }
-      return {
-        repo,
-        revisions: Array.from(pins, ([commit, folders]) => ({
-          commit,
-          folders,
-        })),
-      };
-    });
+
+      const { repo, commit, itemIndex, name, path } = row;
+      const pins = byRepo.get(repo) ?? new Map<string, Folder[]>();
+      const folders = pins.get(commit) ?? [];
+      folders.push({ itemIndex, name, path });
+      pins.set(commit, folders);
+      byRepo.set(repo, pins);
+    }
+    if (byRepo.size === 0) continue;
+
+    const repositories = Array.from(byRepo, ([repo, pins]) => ({
+      repo,
+      revisions: Array.from(pins, ([commit, folders]) => ({ commit, folders })),
+    }));
     result.push({ reason, repositories });
   }
   return result;

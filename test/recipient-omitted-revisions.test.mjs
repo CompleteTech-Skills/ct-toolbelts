@@ -160,6 +160,43 @@ test("full pins group folders within each access reason and repository in belt o
   assert.equal(calls, 7);
 });
 
+test("cleaned repository headings keep every omitted folder under its full commit", () => {
+  const review = buildRecipientImportRowStatus(
+    preview([
+      skill("pending", "docs/pending", second, other + "\t"),
+      skill("guide", "docs/guide", first, shared + "\u200e"),
+      skill("check", "tools/check", first, shared),
+    ]),
+    {
+      repoAccess: (repo) => (repo.startsWith(other) ? "unknown" : "no-access"),
+      serverPresent: () => false,
+    },
+  );
+
+  const groups = groupRecipientOmittedRevisions(review);
+  assert.deepEqual(
+    groups.map(({ reason, repositories }) => [
+      reason,
+      repositories.map(({ repo }) => repo),
+    ]),
+    [
+      ["repo-no-access", [shared]],
+      ["repo-not-checked", [other]],
+    ],
+  );
+  const html = renderNodes(recipientOmittedRevisionsView(review).body);
+  assert.doesNotMatch(html, /[\u200e\t]/);
+  assert.ok(html.includes("<h4>" + shared + "</h4>"));
+  assert.ok(html.includes("<h4>" + other + "</h4>"));
+  const text = html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ");
+  assert.ok(
+    text.includes(
+      `Commit ${first} Item 2 — guide in docs/guide Item 3 — check in tools/check`,
+    ),
+  );
+  assert.ok(text.includes(`Commit ${second} Item 1 — pending in docs/pending`));
+});
+
 test("a successful access recheck leaves only the missing server and requires a current choice", () => {
   const ready = skill("ready", ".", second, other);
   const alpha = skill("alpha", "alpha", first);
