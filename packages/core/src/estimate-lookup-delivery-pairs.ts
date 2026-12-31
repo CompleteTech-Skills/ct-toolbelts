@@ -193,7 +193,7 @@ export function compareLookupDeliveryPairs(
       ? normalizeZero(lookupMeasuredTokens - fullMeasuredTokens)
       : null;
     const signsDisagree = hasBothMeasurements
-      ? Math.sign(estimatedDifference!) !== Math.sign(measuredDifference!)
+      ? estimatedDifference! * measuredDifference! < 0
       : null;
     if (ambiguous) ambiguousCount += 1;
     else if (paired) pairCount += 1;

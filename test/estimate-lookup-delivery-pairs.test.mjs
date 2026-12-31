@@ -93,7 +93,7 @@ test("separates same tool names by server and definition revision", () => {
   );
 });
 
-test("keeps measured zero and reports sign disagreement including rounding ties", () => {
+test("reports disagreement only for opposite nonzero signs", () => {
   const result = compareLookupDeliveryPairs([
     full({ context: "xxxx", measuredTokens: 2 }),
     lookup({ context: "xxxxx", measuredTokens: 0 }),
@@ -105,6 +105,34 @@ test("keeps measured zero and reports sign disagreement including rounding ties"
   assert.equal(pair.measuredDifference, -2);
   assert.equal(pair.signsDisagree, true);
   assert.equal(result.signDisagreementCount, 1);
+});
+
+test("does not report disagreement when the estimated difference is zero", () => {
+  const result = compareLookupDeliveryPairs([
+    full({ context: "xxxx", measuredTokens: 2 }),
+    lookup({ context: "xxxx", measuredTokens: 3 }),
+  ]);
+  const pair = result.pairs[0];
+  assert.equal(pair.estimatedDifference, 0);
+  assert.equal(pair.measuredDifference, 1);
+  assert.equal(pair.signsDisagree, false);
+  assert.equal(result.signComparedCount, 1);
+  assert.equal(result.signDisagreementCount, 0);
+  assert.equal(result.signDisagreementRate, 0);
+});
+
+test("does not report disagreement when the measured difference is zero", () => {
+  const result = compareLookupDeliveryPairs([
+    full({ context: "xxxx", measuredTokens: 2 }),
+    lookup({ context: "xxxxx", measuredTokens: 2 }),
+  ]);
+  const pair = result.pairs[0];
+  assert.equal(pair.estimatedDifference, 1);
+  assert.equal(pair.measuredDifference, 0);
+  assert.equal(pair.signsDisagree, false);
+  assert.equal(result.signComparedCount, 1);
+  assert.equal(result.signDisagreementCount, 0);
+  assert.equal(result.signDisagreementRate, 0);
 });
 
 test("does not claim measured error when one or both supplied counts are absent", () => {
