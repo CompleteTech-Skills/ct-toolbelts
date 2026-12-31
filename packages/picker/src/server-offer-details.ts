@@ -20,12 +20,15 @@ export type ServerOfferChoice = {
   readonly index: number;
   readonly server: string;
   readonly kind: ServerOffer["kind"];
+  readonly source: string;
   readonly decision: ServerOfferDecision;
 };
 
 export type ServerOfferDetailsOptions = {
   /** Previous proposed choices to reflect on re-render without locking out other offers. */
   readonly choices?: readonly ServerOfferChoice[];
+  /** Preview binding included in the form when used by a review loop. */
+  readonly previewId?: string;
   /** Optional notice shown above the sections. */
   readonly notice?: string | null;
 };
@@ -60,6 +63,19 @@ function cleanText(value: string): string {
 /** Return the form field name for the offer at the given index. */
 export function serverOfferFieldName(index: number): string {
   return `offer-${index}`;
+}
+
+/** Stable identity for the complete offered source, including command and tools. */
+export function serverOfferSourceIdentity(offer: ServerOffer): string {
+  return offer.kind === "runs-program"
+    ? JSON.stringify([
+        "package",
+        offer.package,
+        offer.version,
+        offer.command,
+        [...offer.tools].sort(),
+      ])
+    : JSON.stringify(["url", offer.url, [...offer.tools].sort()]);
 }
 
 function decisionLabel(decision: ServerOfferDecision): string {
@@ -173,7 +189,8 @@ function choiceForIndex(
     (entry) =>
       entry.index === index &&
       entry.server === offer.server &&
-      entry.kind === offer.kind,
+      entry.kind === offer.kind &&
+      entry.source === serverOfferSourceIdentity(offer),
   );
   return match === undefined ? "unanswered" : match.decision;
 }
@@ -311,6 +328,13 @@ export function serverOfferDetailsView(
         {},
         el("h2", {}, "Missing servers"),
         el("p", {}, "No missing servers to offer."),
+        actionForm(
+          SERVER_OFFER_REVIEW_ACTION,
+          options?.previewId === undefined
+            ? {}
+            : { previewId: options.previewId },
+          el("button", { type: "submit" }, "Continue with remainder"),
+        ),
       ),
     );
   } else {
@@ -326,7 +350,9 @@ export function serverOfferDetailsView(
         ),
         actionForm(
           SERVER_OFFER_REVIEW_ACTION,
-          {},
+          options?.previewId === undefined
+            ? {}
+            : { previewId: options.previewId },
           ...plan.offers.map((offer, index) =>
             renderOfferFieldset(
               offer,
@@ -367,6 +393,7 @@ export function readServerOfferChoices(
     index,
     server: offer.server,
     kind: offer.kind,
+    source: serverOfferSourceIdentity(offer),
     decision: "unanswered",
   }));
 
@@ -415,6 +442,7 @@ export function readServerOfferChoices(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       });
       continue;
@@ -425,6 +453,7 @@ export function readServerOfferChoices(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       });
       continue;
@@ -435,6 +464,7 @@ export function readServerOfferChoices(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: raw.value,
       });
       continue;
@@ -445,6 +475,7 @@ export function readServerOfferChoices(
       index,
       server: offer.server,
       kind: offer.kind,
+      source: serverOfferSourceIdentity(offer),
       decision: "unanswered",
     });
   }

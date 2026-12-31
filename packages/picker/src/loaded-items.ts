@@ -32,6 +32,11 @@ export type UnloadDeps = {
   newSession?: NewSessionSupport;
 };
 
+const pendingUnloads = new WeakMap<
+  UnloadDeps,
+  Map<string, Promise<PickerView>>
+>();
+
 export const REFRESH_LOADED_ITEMS_ACTION = "refresh-loaded-items";
 
 function compareCodeUnits(a: string, b: string): number {
@@ -162,7 +167,7 @@ export function loadedItemsView(
   };
 }
 
-export async function handleUnload(
+async function handleUnloadRequest(
   values: ActionValues,
   deps: UnloadDeps,
 ): Promise<PickerView> {
@@ -263,6 +268,45 @@ export async function handleUnload(
     }
   }
   return loadedItemsView(after, parts.join(" "), deps.newSession);
+}
+
+export function handleUnload(
+  values: ActionValues,
+  deps: UnloadDeps,
+): Promise<PickerView> {
+  const rawActions = Object.hasOwn(values, "action")
+    ? values.action
+    : undefined;
+  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
+  if (
+    (rawActions !== undefined &&
+      (!Array.isArray(rawActions) ||
+        rawActions.length !== 1 ||
+        rawActions[0] !== "unload")) ||
+    !Array.isArray(rawItems) ||
+    rawItems.length !== 1 ||
+    typeof rawItems[0] !== "string" ||
+    rawItems[0] === ""
+  ) {
+    return handleUnloadRequest(values, deps);
+  }
+
+  let pending = pendingUnloads.get(deps);
+  if (pending === undefined) {
+    pending = new Map();
+    pendingUnloads.set(deps, pending);
+  }
+  const id = rawItems[0];
+  const existing = pending.get(id);
+  if (existing !== undefined) return existing;
+
+  const request = handleUnloadRequest(values, deps);
+  pending.set(id, request);
+  const clear = () => {
+    if (pending?.get(id) === request) pending.delete(id);
+  };
+  void request.then(clear, clear);
+  return request;
 }
 
 function unavailableSnapshotView(outcome: string): PickerView {

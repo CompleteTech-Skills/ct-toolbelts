@@ -160,6 +160,13 @@ export function createReplayFetch(
       );
     }
     const responseRecord = response as Record<string, unknown>;
+    const hasBody = Object.hasOwn(responseRecord, "body");
+    const hasRawText = Object.hasOwn(responseRecord, "rawText");
+    if (hasRawText && (hasBody || typeof responseRecord.rawText !== "string")) {
+      throw new UnexpectedRequestError(
+        "Saved exchange has an invalid response text representation.",
+      );
+    }
     if (sequential) consumed.add(matchIndex);
     const headers =
       typeof responseRecord.headers === "object" &&
@@ -177,7 +184,11 @@ export function createReplayFetch(
         },
       },
       text: async () =>
-        "body" in responseRecord ? JSON.stringify(responseRecord.body) : "",
+        hasRawText
+          ? (responseRecord.rawText as string)
+          : hasBody
+            ? JSON.stringify(responseRecord.body)
+            : "",
     };
   };
   if (sequential && options?.trackCompletion === true) {
