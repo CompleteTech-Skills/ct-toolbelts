@@ -139,14 +139,25 @@ export function compareDuplicateOtherItemSizes(
     }
 
     const matchedRows = Math.min(beforeValues.length, afterValues.length);
-    const unchangedUnknown = Math.min(
-      previousUnknownSizes,
-      currentUnknownSizes,
-    );
-    const possibleUnknownMatches =
-      unchangedUnknown +
-      Math.min(previousUnknownSizes - unchangedUnknown, remainingAfterKnown) +
-      Math.min(currentUnknownSizes - unchangedUnknown, remainingBeforeKnown);
+    let possibleUnknownMatches = 0;
+    for (
+      let unknownToUnknown = 0;
+      unknownToUnknown <= Math.min(previousUnknownSizes, currentUnknownSizes);
+      unknownToUnknown += 1
+    ) {
+      possibleUnknownMatches = Math.max(
+        possibleUnknownMatches,
+        unknownToUnknown +
+          Math.min(
+            previousUnknownSizes - unknownToUnknown,
+            remainingAfterKnown,
+          ) +
+          Math.min(
+            currentUnknownSizes - unknownToUnknown,
+            remainingBeforeKnown,
+          ),
+      );
+    }
     const minimumChangedKnownReadings = Math.max(
       0,
       matchedRows - unchangedKnownReadings - possibleUnknownMatches,
@@ -241,8 +252,15 @@ export function duplicateOtherItemSizeRangeSection(
     );
   }
 
-  const totalLine =
-    result.previousKnownTokens === result.currentKnownTokens
+  const hasUnknownSizes =
+    result.previousUnknownSizes > 0 || result.currentUnknownSizes > 0;
+  const totalLine = hasUnknownSizes
+    ? result.previousKnownTokens === 0 && result.currentKnownTokens === 0
+      ? `No known item sizes are available; unknown item sizes: ${result.previousUnknownSizes} before, ${result.currentUnknownSizes} now.`
+      : result.previousKnownTokens === result.currentKnownTokens
+        ? `The known-size subtotal is unchanged at about ${result.currentKnownTokens} tokens; unknown item sizes: ${result.previousUnknownSizes} before, ${result.currentUnknownSizes} now.`
+        : `The known-size subtotal changed from about ${result.previousKnownTokens} to about ${result.currentKnownTokens} tokens; unknown item sizes: ${result.previousUnknownSizes} before, ${result.currentUnknownSizes} now.`
+    : result.previousKnownTokens === result.currentKnownTokens
       ? `The existing separate estimated total is unchanged at about ${result.currentKnownTokens} tokens.`
       : `The existing separate estimated total changed from about ${result.previousKnownTokens} to about ${result.currentKnownTokens} tokens.`;
   return el(

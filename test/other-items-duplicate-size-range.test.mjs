@@ -134,6 +134,37 @@ test("keeps an unknown becoming zero explicitly uncertain", () => {
   assert.doesNotMatch(html(result), /at least 1 known size reading changed/);
 });
 
+test("maximizes unknown-involving matches before counting forced changes", () => {
+  const result = compareDuplicateOtherItemSizes(
+    report([item("tool", "dupe", null), item("tool", "dupe", 3)]),
+    report([item("tool", "dupe", null), item("tool", "dupe", 4)]),
+  );
+  assert.equal(result.groups[0].minimumChangedKnownReadings, 0);
+  assert.equal(result.groups[0].uncertainKnownReadings, 2);
+  assert.doesNotMatch(html(result), /at least 1 known size reading changed/);
+});
+
+test("qualifies known subtotals and reports unknown sizes across all items", () => {
+  const mixed = compareDuplicateOtherItemSizes(
+    report([item("tool", "single", null), item("tool", "known", 5)]),
+    report([item("tool", "single", null), item("tool", "known", 5)]),
+  );
+  assert.match(
+    html(mixed),
+    /known-size subtotal is unchanged at about 5 tokens; unknown item sizes: 1 before, 1 now/,
+  );
+
+  const unknownOnly = compareDuplicateOtherItemSizes(
+    report([item("tool", "single", null)]),
+    report([item("tool", "single", null)]),
+  );
+  assert.match(
+    html(unknownOnly),
+    /No known item sizes are available; unknown item sizes: 1 before, 1 now/,
+  );
+  assert.doesNotMatch(html(unknownOnly), /total .*0 tokens/);
+});
+
 test("groups by kind and name and distinguishes unsupported reporting", () => {
   const result = compareDuplicateOtherItemSizes(
     report([

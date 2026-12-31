@@ -1,0 +1,19 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Unknown-to-unknown matches can be chosen in a way that misses the maximum number of unknown-involving matches and overstates the minimum forced known-size changes.",
+      "done": "The comparison now maximizes unknown-involving matches over every possible count of unknown-to-unknown pairs. The regression test 'maximizes unknown-involving matches before counting forced changes' checks [null, 3] against [null, 4] and gets zero forced changes."
+    },
+    {
+      "i": 1,
+      "point": "The total summary presents a known-token subtotal as the complete estimated total when any item sizes are unknown.",
+      "done": "When sizes are unknown, the summary labels known tokens as a subtotal and reports unknown counts across all items. When all sizes are unknown, it says no known item sizes are available. The test 'qualifies known subtotals and reports unknown sizes across all items' covers mixed and all-unknown reports."
+    }
+  ],
+  "tests": "Passed: node --experimental-strip-types --test --test-concurrency=1 test/other-items-duplicate-size-range.test.mjs (8 tests); node_modules/.bin/tsc --project tsconfig.json --noEmit; node_modules/.bin/prettier --write packages/picker/src/other-items-duplicate-size-range.ts test/other-items-duplicate-size-range.test.mjs; git diff --check. The first targeted test invocation without the required Node PATH failed with 'node: command not found'; rerunning with Node 24.24.0 on PATH passed. The required ./check result will be added after it runs.",
+  "left": [
+    "PR dependencies #99 and #122 remain open for their owners, as noted in the PR description.",
+    "No live agent reporting integration was exercised; comparisons use synthetic reports and picker snapshots."
+  ]
+}
