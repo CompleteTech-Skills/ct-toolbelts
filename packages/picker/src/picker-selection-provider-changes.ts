@@ -24,7 +24,7 @@ export type SelectionProviderChangeItem = {
   readonly previousSources: readonly string[];
   readonly currentSources: readonly string[];
   readonly status: SelectionProviderChangeStatus;
-  readonly selectedInCurrent: boolean;
+  readonly selectedInCurrent: boolean | null;
   readonly missingFromCurrent: boolean;
   /** Always false: absence from partial or offline results never confirms deletion. */
   readonly deletionConfirmed: false;
@@ -169,7 +169,7 @@ export function compareSelectionProviderChanges(
       previousName: row.name,
       previousProvider: row.provider,
       previousSources: [...row.sources],
-      selectedInCurrent: currentSelectedSet.has(row.id),
+      selectedInCurrent: hasCurrentRows ? currentSelectedSet.has(row.id) : null,
       deletionConfirmed: false as const,
       sourcesUsedAsIdentity: false as const,
     };
@@ -264,9 +264,11 @@ function renderItemContext(item: SelectionProviderChangeItem): ViewNode[] {
     el(
       "dd",
       {},
-      item.selectedInCurrent
-        ? "Still selected in current results"
-        : "No longer selected in current results",
+      item.selectedInCurrent === null
+        ? "Selection status unknown (no refreshed results)"
+        : item.selectedInCurrent
+          ? "Still selected in current results"
+          : "No longer selected in current results",
     ),
   );
 

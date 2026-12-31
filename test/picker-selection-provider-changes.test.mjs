@@ -408,6 +408,7 @@ test("marks items unavailable when refreshed state has no results (loading, erro
     assert.equal(result.summary.disappeared.length, 0);
     assert.equal(result.summary.unavailable[0].currentProvider, null);
     assert.equal(result.summary.unavailable[0].status, "unavailable");
+    assert.equal(result.summary.unavailable[0].selectedInCurrent, null);
     assert.equal(
       result.summary.unavailable[0].providerTransition,
       "unavailable",
@@ -415,6 +416,8 @@ test("marks items unavailable when refreshed state has no results (loading, erro
     const html = renderNodes(result.view.body);
     assert.match(html, /id="provider-changes-unavailable"/);
     assert.match(html, /org-a/);
+    assert.match(html, /Selection status unknown \(no refreshed results\)/);
+    assert.doesNotMatch(html, /No longer selected/);
   }
 });
 
