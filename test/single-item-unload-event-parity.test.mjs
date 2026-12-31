@@ -1,12 +1,17 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import {
+  appendFile,
+  mkdir,
+  mkdtemp,
+  open,
+  readFile,
+  realpath,
+  rm,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import {
-  nodeEventFiles,
-  openSessionEvents,
-} from "../packages/core/src/session-events.ts";
+import { openSessionEvents } from "../packages/core/src/session-events.ts";
 import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { createCommandEventDelivery } from "../packages/server/src/command-event-delivery.ts";
@@ -18,6 +23,47 @@ const firstName = "overlap-first";
 const secondName = "overlap-second";
 const selectedTool = { kind: "tool", server: "alpha", name: "lookup" };
 const selectedSkill = { kind: "skill", name: "shared-guide" };
+
+function isolatedEventFiles() {
+  const locks = new Map();
+  return {
+    async mkdir(path) {
+      await mkdir(path, { recursive: true });
+    },
+    async read(path) {
+      try {
+        return await readFile(path, "utf8");
+      } catch (error) {
+        if (error?.code === "ENOENT") return null;
+        throw error;
+      }
+    },
+    async append(path, text) {
+      await appendFile(path, text, "utf8");
+    },
+    async truncate(path, length) {
+      const handle = await open(path, "r+");
+      try {
+        await handle.truncate(length);
+      } finally {
+        await handle.close();
+      }
+    },
+    async withLock(path, action) {
+      const previous = locks.get(path) ?? Promise.resolve();
+      let release;
+      const current = new Promise((resolve) => (release = resolve));
+      locks.set(path, current);
+      await previous;
+      try {
+        return await action();
+      } finally {
+        if (locks.get(path) === current) locks.delete(path);
+        release();
+      }
+    },
+  };
+}
 
 const fixtures = [
   {
@@ -185,6 +231,7 @@ test("single item unload delivery matches replay across overlapping belts", asyn
   );
 
   const backend = makeBackend(library);
+  const eventFiles = isolatedEventFiles();
   const server = await createServer({
     backend: backend.value,
     root: sessionRoot,
@@ -193,7 +240,7 @@ test("single item unload delivery matches replay across overlapping belts", asyn
   const events = await openSessionEvents({
     root: eventRoot,
     sessionId: "overlap-event-session",
-    files: nodeEventFiles(),
+    files: eventFiles,
     now: () => new Date("2026-12-30T12:00:00.000Z"),
   });
   const delivery = createCommandEventDelivery(events);
@@ -261,7 +308,7 @@ test("single item unload delivery matches replay across overlapping belts", asyn
   const reopened = await openSessionEvents({
     root: eventRoot,
     sessionId: "overlap-event-session",
-    files: nodeEventFiles(),
+    files: eventFiles,
     now: () => new Date("2026-12-30T12:00:01.000Z"),
   });
   const replayed = reopened.list();
