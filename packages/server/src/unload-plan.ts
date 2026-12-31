@@ -25,7 +25,20 @@ const comparePlain = (a: string, b: string): number =>
 const uniqueSorted = (names: Iterable<string>): string[] =>
   [...new Set(names)].sort(comparePlain);
 
-const cloneItem = (item: LoadedItem): LoadedItem => ({ ...item });
+// Preserve extra enumerable fields and capture the required fields even
+// when they are inherited or non-enumerable. Read each getter only once.
+export function cloneItem(item: LoadedItem): LoadedItem {
+  const { kind, name, shown, ...rest } = item;
+  return kind === "tool"
+    ? {
+        ...rest,
+        kind,
+        name,
+        shown,
+        server: "server" in rest ? rest.server : item.server,
+      }
+    : { ...rest, kind, name, shown };
+}
 
 const copyLoadEntries = (
   entries: [string, LoadedItem[]][],
@@ -174,7 +187,7 @@ export function planUnload(state: SessionState, name?: string): UnloadPlan {
     }
   }
   const earlierInContext = Object.entries(state.inContext)
-    .filter(([key]) => !allUnique.has(key))
+    .filter(([key]) => !allUnique.has(key) && !seenCandidates.has(key))
     .map(([, entry]) => ({
       name: entry.name,
       kind: entry.kind,

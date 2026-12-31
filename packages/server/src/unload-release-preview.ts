@@ -10,7 +10,12 @@ import {
   type SessionScoreContext,
 } from "./session-score-input.ts";
 import type { LoadedItem, SessionState } from "./session-state.ts";
-import { itemKey, planUnload, type UnloadPlan } from "./unload-plan.ts";
+import {
+  cloneItem,
+  itemKey,
+  planUnload,
+  type UnloadPlan,
+} from "./unload-plan.ts";
 
 export type PreviewMember = {
   key: string;
@@ -83,17 +88,7 @@ function snapshotSession({ loads, inContext }: SessionState): SessionState {
   function copyItem(item: LoadedItem): LoadedItem {
     const existing = copies.get(item);
     if (existing) return existing;
-    const { kind, name, shown, ...rest } = item;
-    const copy: LoadedItem =
-      kind === "tool"
-        ? {
-            ...rest,
-            kind,
-            name,
-            shown,
-            server: "server" in rest ? rest.server : item.server,
-          }
-        : { ...rest, kind, name, shown };
+    const copy = cloneItem(item);
     copies.set(item, copy);
     return copy;
   }
@@ -292,12 +287,6 @@ export function previewUnloadRelease(
     }
   }
 
-  const context = snapshotMeasurement(
-    measurement,
-    beforeLoadedKeys,
-    state.inContext,
-  );
-
   const remainingOwnersByKey = new Map<string, string[]>();
   for (const [loadName, items] of Object.entries(plan.loads)) {
     for (const item of items) {
@@ -336,12 +325,24 @@ export function previewUnloadRelease(
     }
   }
 
+  // A directly named load may be absent from ordinary enumeration. Expose
+  // its context rows to both scores without counting its unseen shown text.
+  // Rows found via loaded keys must also survive the loss of their last owner.
+  const lookupKeys = new Set([...beforeLoadedKeys, ...candidateByKey.keys()]);
+  const inContext = { ...state.inContext };
+  for (const key of lookupKeys) {
+    if (Object.hasOwn(state.inContext, key)) {
+      inContext[key] = state.inContext[key]!;
+    }
+  }
+  const context = snapshotMeasurement(measurement, beforeLoadedKeys, inContext);
+
   // Keep the original rows for planning and measured capacity, even when
   // a tool definition no longer counts as current text.
   const definitionAbsentKeys = new Set(context.definitionAbsentKeys);
   function currentEntry(key: string) {
-    if (!Object.hasOwn(state.inContext, key)) return;
-    const entry = state.inContext[key]!;
+    if (!Object.hasOwn(inContext, key)) return;
+    const entry = inContext[key]!;
     if (entry.kind === "tool" && definitionAbsentKeys.has(key)) return;
     return entry;
   }
@@ -381,17 +382,8 @@ export function previewUnloadRelease(
     }
   }
 
-  // A directly named non-enumerable load can supply candidates that were
-  // absent from the scorer's enumeration of loaded keys.
-  const previouslyRetained: PreviewRetainedMember[] = Object.entries(
-    state.inContext,
-  )
-    .filter(
-      ([key]) =>
-        !beforeLoadedKeys.has(key) &&
-        !candidateByKey.has(key) &&
-        currentEntry(key),
-    )
+  const previouslyRetained: PreviewRetainedMember[] = Object.entries(inContext)
+    .filter(([key]) => !lookupKeys.has(key) && currentEntry(key))
     .sort(([a], [b]) => comparePlain(a, b))
     .map(([key, entry]) => ({
       key,
@@ -400,22 +392,14 @@ export function previewUnloadRelease(
       tokens: entry.tokens,
     }));
 
-  const before = scoreSession(state, context);
-
-  // Once a key loses its last owner, the scorer finds its retained text
-  // only by enumeration. Carry forward every row it counted by direct lookup.
-  const inContext = { ...state.inContext };
-  for (const key of beforeLoadedKeys) {
-    if (Object.hasOwn(state.inContext, key)) {
-      inContext[key] = state.inContext[key]!;
-    }
-  }
+  const beforeState = { loads: state.loads, inContext };
   const afterState = { loads: plan.loads, inContext };
-  const afterContext = buildAfterContext(state, plan.removed, context);
+  const afterContext = buildAfterContext(beforeState, plan.removed, context);
+  const before = scoreSession(beforeState, context);
   const after = scoreSession(afterState, afterContext);
 
   // Even finite totals can round to the same number before subtraction.
-  const beforeInput = toSessionScoreInput(state, context);
+  const beforeInput = toSessionScoreInput(beforeState, context);
   const afterInput = toSessionScoreInput(afterState, afterContext);
 
   function scoreDelta(field: "percentUsed" | "rawScore"): number | null {

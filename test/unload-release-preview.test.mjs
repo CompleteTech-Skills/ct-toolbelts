@@ -1045,17 +1045,116 @@ test("direct lookups read shared load and context getters once and skip unrelate
 test("a non-enumerable load's retained text appears only once in the preview", () => {
   const entry = { kind: "skill", name: "one", tokens: 12 };
   const loads = Object.defineProperty({}, "alpha", { value: [skill("one")] });
+  const context = { totalContext: 100 };
+  const expected = scoreSession(
+    { loads: {}, inContext: { "skill:one": entry } },
+    context,
+  );
+  assert.equal(expected.itemCount, 1);
+  assert.equal(expected.tokensUsed, 12);
+  assert.equal(expected.rawScore, 30.5);
   for (const enumerable of [false, true]) {
     const inContext = Object.defineProperty({}, "skill:one", {
       value: entry,
       enumerable,
     });
     const state = { loads, inContext };
-    const preview = previewUnloadRelease(state, "alpha");
+    const preview = previewUnloadRelease(state, "alpha", context);
     assert.deepEqual(preview.plan, planUnload(state, "alpha"));
     assert.deepEqual(preview.retainedInContext, [
       { key: "skill:one", ...entry },
     ]);
     assert.deepEqual(preview.previouslyRetained, []);
+    assertUnchanged(preview, expected);
+  }
+});
+
+test("the plan lists a directly selected load's retained item only as newly retained", () => {
+  const entry = { kind: "skill", name: "one", tokens: 12 };
+  const state = {
+    loads: Object.defineProperty({}, "alpha", { value: [skill("one")] }),
+    inContext: { "skill:one": entry },
+  };
+  const { plan } = previewUnloadRelease(state, "alpha");
+  assert.deepEqual(plan.staysInContext, [entry]);
+  assert.deepEqual(plan.earlierInContext, []);
+});
+
+test("directly selected hidden text restores measured capacity once per key", () => {
+  const state = {
+    loads: Object.defineProperty({}, "alpha", {
+      value: [hidden, hidden, skill("unseen")],
+    }),
+    inContext: Object.defineProperty({}, hiddenKey, { value: hiddenEntry }),
+  };
+  for (const absent of [false, true]) {
+    let reads = 0;
+    const preview = previewUnloadRelease(state, "alpha", {
+      freeContext: 90,
+      definitionAbsentKeys: absent ? [hiddenKey] : [],
+      residentTokens: Object.defineProperties(
+        {},
+        {
+          [hiddenKey]: { get: () => 10 * ++reads },
+          "skill:unseen": { get: () => assert.fail("unscored load was read") },
+        },
+      ),
+    });
+    assert.equal(reads, 1);
+    assert.equal(preview.before.contextCapacity, 100);
+    assert.equal(preview.before.itemCount, absent ? 0 : 1);
+    assert.equal(preview.before.tokensUsed, absent ? 0 : hiddenEntry.tokens);
+    assert.equal(preview.retainedInContext.length, absent ? 0 : 1);
+    assertUnchanged(preview, preview.before);
+  }
+});
+
+test("a shared skill with a non-enumerable name stays shared in both plans", () => {
+  const one = skill("one", "abcd");
+  const other = Object.defineProperty(
+    { kind: "skill", shown: "abcd" },
+    "name",
+    { value: "one" },
+  );
+  const state = deepFreeze({
+    loads: { alpha: [one], beta: [other] },
+    inContext: {},
+  });
+  const context = { totalContext: 100 };
+  const preview = previewUnloadRelease(state, "alpha", context);
+  const plan = planUnload(state, "alpha");
+  assert.deepEqual(preview.plan, plan);
+  assert.deepEqual(plan.removed, []);
+  assert.deepEqual(plan.sharedKept, ["one"]);
+  assert.deepEqual(plan.loads.beta, [one]);
+  assertUnchanged(preview, scoreSession(state, context));
+});
+
+test("tool identity and shown text survive copies for every unload selector", () => {
+  const item = tool("srv", "one", "abcd");
+  const other = Object.create(
+    { kind: item.kind, name: item.name },
+    {
+      server: { value: item.server },
+      shown: { value: item.shown },
+    },
+  );
+  const state = deepFreeze({
+    loads: { alpha: [other], beta: [skill("two")] },
+    inContext: {
+      [itemKey(item)]: { kind: "tool", name: "srv/one", tokens: 12 },
+    },
+  });
+  const plain = { ...state, loads: { ...state.loads, alpha: [item] } };
+  for (const target of [
+    "beta",
+    "skill:two",
+    "alpha",
+    itemKey(item),
+    undefined,
+  ]) {
+    const plan = planUnload(state, target);
+    assert.deepEqual(plan, planUnload(plain, target));
+    assert.deepEqual(previewUnloadRelease(state, target).plan, plan);
   }
 });
