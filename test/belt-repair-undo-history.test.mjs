@@ -142,7 +142,7 @@ test("tracks a deleted and restored tool after rearranging servers", () => {
   assert.match(restored[0].fix, /sha256:/i);
 });
 
-test("reports a renamed skill identity as resolved and newly reported", () => {
+test("keeps a renamed skill diagnostic active", () => {
   const rev0 = makeBelt([...skill("site-check", BAD_COMMIT)]);
   const rev1 = makeBelt([...skill("site-checker", BAD_COMMIT)]);
 
@@ -150,10 +150,9 @@ test("reports a renamed skill identity as resolved and newly reported", () => {
   const current = history.revisions[1];
 
   assert.equal(current.diagnostics.length, 1);
-  assert.equal(current.diagnostics[0].status, "first-report");
-  assert.equal(current.diagnostics[0].earlierRevision, undefined);
-  assert.equal(current.resolved.length, 1);
-  assert.equal(current.resolved[0].field, "items[0].commit");
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
 });
 
 test("separates a fixed skill diagnostic from the same error on a new skill", () => {
@@ -270,21 +269,20 @@ test("keeps a skill commit diagnostic active when its repository changes", () =>
   assert.equal(current.resolved.length, 0);
 });
 
-test("reports renamed tool identity as resolved and newly reported", () => {
+test("keeps a renamed tool diagnostic active", () => {
   const rev0 = makeBelt([
     ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),
   ]);
   const rev1 = makeBelt([
-    ...server("beta", [{ name: "check_link", fingerprint: BAD_FINGERPRINT }]),
+    ...server("alpha", [{ name: "check_link", fingerprint: BAD_FINGERPRINT }]),
   ]);
 
   const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
 
   assert.equal(current.diagnostics.length, 1);
-  assert.equal(current.diagnostics[0].status, "first-report");
-  assert.equal(current.diagnostics[0].earlierRevision, undefined);
-  assert.equal(current.resolved.length, 1);
-  assert.equal(current.resolved[0].field, "items[0].tools[0].fingerprint");
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
 });
 
 test("keeps a tool diagnostic active when its package is pinned", () => {

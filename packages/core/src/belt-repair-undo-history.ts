@@ -49,6 +49,8 @@ export type BeltRepairUndoHistory = {
 };
 
 type KeyHistory = {
+  recoveryKey: string;
+  recoverable: boolean;
   active: boolean;
   lastActiveRevision: number;
   lastResolvedRevision?: number;
@@ -221,8 +223,57 @@ function countKeys(entries: readonly { key: string }[]): Map<string, number> {
   return counts;
 }
 
+function recoveryKey(key: string): string {
+  // Skill and tool names can be corrected while their other invalid field
+  // remains. Keep only stable surrounding item identity for rename recovery.
+  try {
+    const [field, message, context] = JSON.parse(
+      key.slice("field:".length),
+    ) as [string, string, unknown[]];
+    if (Array.isArray(context) && context[0] === "skill") {
+      return `field:${JSON.stringify([field, message, ["skill"]])}`;
+    }
+    if (Array.isArray(context) && context[0] === "tool") {
+      return `field:${JSON.stringify([field, message, context.slice(0, 2)])}`;
+    }
+  } catch {
+    // Fallback keys already have no reliable item identity.
+  }
+  return key;
+}
+
+function canRecoverRename(
+  problem: BeltProblem,
+  parsed: { ok: true; root: unknown } | { ok: false },
+): boolean {
+  if (!parsed.ok) return false;
+  const segments = fieldSegments(problem.field);
+  const items = (parsed.root as Record<string, unknown> | null)?.items;
+  const itemIndex = segments?.[1];
+  if (!segments || !Array.isArray(items) || typeof itemIndex !== "number")
+    return false;
+  const item = items[itemIndex] as Record<string, unknown> | undefined;
+  if (!item) return false;
+  if (item.kind === "skill") {
+    return (
+      items.filter(
+        (candidate) =>
+          (candidate as Record<string, unknown> | null)?.kind === "skill",
+      ).length === 1
+    );
+  }
+  if (item.kind === "tool" && Array.isArray(item.tools)) {
+    return item.tools.length === 1;
+  }
+  return false;
+}
+
 function classifyAndRecord(
-  entries: readonly { key: string; problem: BeltProblem }[],
+  entries: readonly {
+    key: string;
+    problem: BeltProblem;
+    recoverable: boolean;
+  }[],
   historyMap: Map<string, KeyHistory>,
   revision: number,
   options: { preserveUnseenActive: boolean },
@@ -231,6 +282,37 @@ function classifyAndRecord(
   resolved: BeltProblem[];
   deferred: BeltProblem[];
 } {
+  const oldByRecovery = new Map<string, string[]>();
+  const newByRecovery = new Map<string, string[]>();
+  for (const [key, state] of historyMap) {
+    if (
+      state.active &&
+      state.recoverable &&
+      !entries.some((entry) => entry.key === key)
+    ) {
+      const list = oldByRecovery.get(state.recoveryKey) ?? [];
+      list.push(key);
+      oldByRecovery.set(state.recoveryKey, list);
+    }
+  }
+  for (const { key, recoverable } of entries) {
+    if (recoverable && !historyMap.has(key)) {
+      const candidate = recoveryKey(key);
+      const list = newByRecovery.get(candidate) ?? [];
+      list.push(key);
+      newByRecovery.set(candidate, list);
+    }
+  }
+  for (const [candidate, oldKeys] of oldByRecovery) {
+    const newKeys = newByRecovery.get(candidate) ?? [];
+    if (oldKeys.length !== 1 || newKeys.length !== 1) continue;
+    const oldKey = oldKeys[0]!;
+    const newKey = newKeys[0]!;
+    const state = historyMap.get(oldKey);
+    if (!state || historyMap.has(newKey)) continue;
+    historyMap.delete(oldKey);
+    historyMap.set(newKey, state);
+  }
   const counts = countKeys(entries);
   const presentKeys = new Set(counts.keys());
   const resolved: BeltProblem[] = [];
@@ -332,6 +414,8 @@ function classifyAndRecord(
     const state = historyMap.get(key);
     if (!state) {
       historyMap.set(key, {
+        recoveryKey: recoveryKey(key),
+        recoverable: entries.find((entry) => entry.key === key)!.recoverable,
         active: true,
         lastActiveRevision: revision,
         revisions: [revision],
@@ -401,6 +485,7 @@ export function buildBeltRepairUndoHistory(
         : result.problems.map((problem) => ({
             key: problemKey(problem, parsed, "syntax:"),
             problem,
+            recoverable: false,
           }));
       const syntaxUpdate = classifyAndRecord(
         syntaxEntries,
@@ -453,6 +538,7 @@ export function buildBeltRepairUndoHistory(
       : result.problems.map((problem) => ({
           key: problemKey(problem, parsed, "field:"),
           problem,
+          recoverable: canRecoverRename(problem, parsed),
         }));
     const fieldUpdate = classifyAndRecord(
       fieldEntries,
