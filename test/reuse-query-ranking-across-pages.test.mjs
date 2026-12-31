@@ -4,7 +4,9 @@ import { inferFields } from "../packages/core/src/infer-fields.ts";
 import {
   materializeIndexSearchPage,
   prepareIndexSearch,
+  searchAllIndexHits,
   searchIndex,
+  searchIndexWithEvidence,
 } from "../packages/core/src/index-search.ts";
 import { openLocalIndex } from "../packages/core/src/local-index.ts";
 import { startLocalQuery } from "../packages/core/src/local-query-pages.ts";
@@ -180,6 +182,96 @@ function createCounters() {
     descriptionReadsById: new Map(),
   };
 }
+
+for (const search of [searchIndex, searchIndexWithEvidence]) {
+  for (const changed of [
+    { limit: 2, offset: 0 },
+    { limit: 0, offset: 1 },
+    { limit: 1, offset: -1 },
+  ]) {
+    test(`${search.name} keeps the original page when scoring changes pagination to ${JSON.stringify(changed)}`, () => {
+      let pagination = { limit: 1, offset: 1 };
+      const reads = [];
+      const query = {
+        get text() {
+          reads.push("text");
+          return "pdf";
+        },
+        get limit() {
+          reads.push("limit");
+          return pagination.limit;
+        },
+        get offset() {
+          reads.push("offset");
+          return pagination.offset;
+        },
+      };
+      const entries = ["c", "b", "a"].map((id) => ({
+        ...makeEntry({ id }),
+        get name() {
+          pagination = changed;
+          return "PDF";
+        },
+      }));
+
+      const response = search(entries, query);
+      const result = response.result ?? response;
+      assert.deepEqual(
+        result.hits.map((hit) => hit.id),
+        ["b"],
+      );
+      assert.equal(result.nextOffset, 2);
+      assert.deepEqual(reads, ["text", "limit", "offset"]);
+      if (search === searchIndexWithEvidence) {
+        assert.deepEqual(
+          response.evidence.map((hit) => hit.id),
+          ["a", "b", "c"],
+        );
+      }
+    });
+  }
+}
+
+test("a local session snapshots pagination getters once for the first and later pages", () => {
+  const entries = ["a", "b", "c"].map((id) => makeEntry({ id, name: "PDF" }));
+  let limitReads = 0;
+  let offsetReads = 0;
+  const session = startLocalQuery(
+    { all: () => entries },
+    {
+      text: "pdf",
+      get limit() {
+        return ++limitReads;
+      },
+      get offset() {
+        return ++offsetReads;
+      },
+    },
+  );
+  assert.deepEqual(
+    session.result.hits.map((hit) => hit.id),
+    ["b"],
+  );
+  assert.deepEqual(
+    session.nextPage().hits.map((hit) => hit.id),
+    ["c"],
+  );
+  assert.equal(limitReads, 1);
+  assert.equal(offsetReads, 1);
+});
+
+test("all hits exceed the page cap while ordinary searches stay bounded", () => {
+  const entries = Array.from({ length: 51 }, (_, i) =>
+    makeEntry({ id: String(i), name: "PDF" }),
+  );
+  const all = searchAllIndexHits(entries, "pdf", {});
+  assert.equal(all.hits.length, 51);
+  assert.equal(all.nextOffset, undefined);
+  assert.throws(
+    () => searchIndex(entries, { text: "pdf", limit: 51 }),
+    RangeError,
+  );
+});
 
 test("first, next, and arbitrary pages match one-shot searchIndex for text, filters, ties, and hidden matches", async () => {
   const entries = buildDataset();

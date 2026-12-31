@@ -30,8 +30,9 @@ function cloneQuery(query: IndexQuery): IndexQuery {
   }
   const cloned: IndexQuery = {};
   if (query.text !== undefined) cloned.text = query.text;
-  if (query.limit !== undefined) cloned.limit = query.limit;
-  if (query.offset !== undefined) cloned.offset = query.offset;
+  const { limit, offset } = query;
+  if (limit !== undefined) cloned.limit = limit;
+  if (offset !== undefined) cloned.offset = offset;
   if (query.filters !== undefined) {
     if (
       query.filters === null ||

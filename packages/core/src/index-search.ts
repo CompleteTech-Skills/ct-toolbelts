@@ -133,9 +133,6 @@ const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 50;
 const MAX_HIDDEN_BEST = 3;
 
-// Keep unpaged searches internal so ordinary IndexQuery objects stay bounded.
-const ALL_HITS = Symbol("allHits");
-
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const CJK_OR_THAI_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
@@ -853,10 +850,12 @@ function scoreIndexEntries(
   };
 }
 
+type IndexPagination = { limit: number; offset: number };
+
 export function validateIndexPagination(
   query: Pick<IndexQuery, "limit" | "offset">,
-): { limit: number; offset: number } {
-  const limit = query.limit === undefined ? DEFAULT_LIMIT : query.limit;
+): IndexPagination {
+  const { limit = DEFAULT_LIMIT } = query;
   if (
     typeof limit !== "number" ||
     !Number.isInteger(limit) ||
@@ -866,7 +865,7 @@ export function validateIndexPagination(
     throw new RangeError(`limit must be an integer from 1 to ${MAX_LIMIT}`);
   }
 
-  const offset = query.offset === undefined ? 0 : query.offset;
+  const { offset = 0 } = query;
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
     throw new RangeError("offset must be a non-negative integer");
   }
@@ -953,11 +952,20 @@ export function prepareIndexSearch(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): PreparedIndexSearch {
-  const parsed = parseQuery(query);
-  if (!Object.hasOwn(query, ALL_HITS)) {
-    validateIndexPagination(query);
-  }
+  return preparePagedSearch(entries, query).prepared;
+}
 
+function preparePagedSearch(entries: readonly IndexEntry[], query: IndexQuery) {
+  const parsed = parseQuery(query);
+  const pagination = validateIndexPagination(query);
+  const prepared = prepareParsedSearch(entries, parsed);
+  return { prepared, pagination };
+}
+
+function prepareParsedSearch(
+  entries: readonly IndexEntry[],
+  parsed: ParsedQuery,
+): PreparedIndexSearch {
   const { visible, hiddenTotal, hiddenBest } = scoreIndexEntries(
     entries,
     parsed,
@@ -982,10 +990,14 @@ export function prepareIndexSearch(
 
 function buildIndexSearchResult(
   prepared: PreparedIndexSearch,
-  page: readonly ScoredEntry[],
-  offset: number,
-  total: number,
+  pagination?: IndexPagination,
 ): IndexSearchResult {
+  const total = prepared.visible.length;
+  const offset = pagination?.offset ?? 0;
+  const page =
+    pagination === undefined
+      ? prepared.visible
+      : prepared.visible.slice(offset, offset + pagination.limit);
   const hits: IndexHit[] = page.map((item) => ({
     id: item.entry.id,
     line: formatLine(item.entry),
@@ -1016,10 +1028,7 @@ export function materializeIndexSearchPage(
   prepared: PreparedIndexSearch,
   pagination: Pick<IndexQuery, "limit" | "offset"> = {},
 ): IndexSearchResult {
-  const { limit, offset } = validateIndexPagination(pagination);
-  const total = prepared.visible.length;
-  const page = prepared.visible.slice(offset, offset + limit);
-  return buildIndexSearchResult(prepared, page, offset, total);
+  return buildIndexSearchResult(prepared, validateIndexPagination(pagination));
 }
 
 export function searchIndex(
@@ -1048,17 +1057,8 @@ function runIndexSearch(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): { result: IndexSearchResult; visible: readonly ScoredEntry[] } {
-  const allHits = Object.hasOwn(query, ALL_HITS);
-  const prepared = prepareIndexSearch(entries, query);
-  const total = prepared.visible.length;
-  const { limit, offset } = allHits
-    ? { limit: total, offset: 0 }
-    : validateIndexPagination(query);
-  const page = allHits
-    ? prepared.visible
-    : prepared.visible.slice(offset, offset + limit);
-  const result = buildIndexSearchResult(prepared, page, offset, total);
-
+  const { prepared, pagination } = preparePagedSearch(entries, query);
+  const result = buildIndexSearchResult(prepared, pagination);
   return { result, visible: prepared.visible };
 }
 
@@ -1068,8 +1068,8 @@ export function searchAllIndexHits(
   text: string,
   filters: IndexFilters,
 ): IndexSearchResult {
-  const query = { text, filters, [ALL_HITS]: true };
-  return searchIndex(entries, query);
+  const prepared = prepareParsedSearch(entries, parseQuery({ text, filters }));
+  return buildIndexSearchResult(prepared);
 }
 
 export function entryDetails(
