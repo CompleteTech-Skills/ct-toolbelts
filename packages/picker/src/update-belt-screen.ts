@@ -40,6 +40,8 @@ export type UpdateBeltSubmission = {
 
 const CHANGED_MESSAGE =
   "The original belt changed during review. Request a fresh update offer before retrying.";
+const WRITE_OUTCOME_UNKNOWN_MESSAGE =
+  "The write outcome is unknown because the library request failed. The action was not retried. Check the library and request a fresh update offer before retrying.";
 
 function one(values: ActionValues, key: string): string | null {
   if (!Object.hasOwn(values, key)) return null;
@@ -420,7 +422,23 @@ export async function submitUpdateBelt(
     };
   }
 
-  const result = await answerBeltUpdate({ offer, belt, answer, library });
+  let result: BeltUpdateResult;
+  try {
+    result = await answerBeltUpdate({ offer, belt, answer, library });
+  } catch {
+    return {
+      result: {
+        status: "invalid",
+        problems: [WRITE_OUTCOME_UNKNOWN_MESSAGE],
+      },
+      requiresFreshOffer: true,
+      view: updateBeltView(offer, {
+        name: enteredName,
+        message: WRITE_OUTCOME_UNKNOWN_MESSAGE,
+        requiresFreshOffer: true,
+      }),
+    };
+  }
   const requiresFreshOffer =
     options.requiresFreshOffer === true || result.status === "changed";
   const shouldKeepName =
