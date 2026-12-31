@@ -43,12 +43,7 @@ function rangesDisagree(
   left: MeasuredTokenRange,
   right: MeasuredTokenRange,
 ): boolean {
-  return (
-    left.min !== right.min ||
-    left.min !== right.max ||
-    left.max !== right.min ||
-    left.max !== right.max
-  );
+  return left.min !== right.min || left.max !== right.max;
 }
 
 /**

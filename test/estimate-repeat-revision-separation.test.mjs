@@ -114,6 +114,39 @@ test("does not compare identical IDs across different sources", () => {
   assert.equal(result.groups[1].acrossRevisionDisagreement, false);
 });
 
+test("identical non-zero ranges across revisions are within-text only", () => {
+  const result = reportEstimateRepeatRevisionSeparation([
+    {
+      id: "same-range",
+      source: "synthetic:ranges",
+      context: "abcd",
+      measuredTokens: 2,
+    },
+    {
+      id: "same-range",
+      source: "synthetic:ranges",
+      context: "abcd",
+      measuredTokens: 5,
+    },
+    {
+      id: "same-range",
+      source: "synthetic:ranges",
+      context: "wxyz",
+      measuredTokens: 2,
+    },
+    {
+      id: "same-range",
+      source: "synthetic:ranges",
+      context: "wxyz",
+      measuredTokens: 5,
+    },
+  ]);
+
+  assert.equal(result.groups[0].withinTextDisagreement, true);
+  assert.equal(result.groups[0].acrossRevisionDisagreement, false);
+  assert.equal(result.groups[0].disagreement, "within-text");
+});
+
 test("reports within-text-only and across-revision-only disagreement", () => {
   const result = reportEstimateRepeatRevisionSeparation([
     {
