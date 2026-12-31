@@ -65,11 +65,11 @@ function baseSkillDisplayLabel(label: string, context: string): string {
 function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
   const ref = freezeRef(entry.ref);
   if (entry.item.kind === "skill") {
-    const { name, repo, path, commit } = entry.item;
+    const { name, repo, path } = entry.item;
     const context = skillContext(entry.item);
     return [
       {
-        key: JSON.stringify([refKey(ref), "skill", name, repo, path, commit]),
+        key: JSON.stringify([refKey(ref), "skill", name, repo, path]),
         ref,
         kind: "skill",
         label: entry.label,
@@ -110,7 +110,7 @@ function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
   return toolItem.tools.map((tool) => {
     const context = `${toolItem.server}/${tool.name}`;
     return {
-      key: JSON.stringify([...serverKey, tool.name, tool.fingerprint]),
+      key: JSON.stringify([...serverKey, tool.name]),
       ref,
       kind: "tool",
       label: context,
@@ -218,9 +218,10 @@ function buildSummaryText(
 
 /**
  * Compare the live `selected` references against `question`'s initial checked
- * used items. Matches strictly by typed `ItemRef` (`kind` and `id`), keeps
- * each named tool once per reference, produces deterministic order independent of
- * candidate ordering, and never mutates inputs or writes to storage.
+ * used items. For each typed reference, count each named skill per folder
+ * and each named tool per server origin once. The save path checks revisions
+ * for conflicts. Results are independent of candidate order. This comparison
+ * never mutates inputs or writes to storage.
  */
 export function compareSaveQuestionUsedSelection(
   question: SaveQuestion,

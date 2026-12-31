@@ -410,6 +410,103 @@ test("omitting overlapping tool rows counts each name once within its reference"
   assert.equal(saveQuestionUsedSelectionDeltaView(question, [ref]), null);
 });
 
+test("omitting two revisions of a used tool reports one omission in either candidate order", async () => {
+  const read = { kind: "tool", id: "a" };
+  const write = { kind: "tool", id: "b" };
+  const local = { package: undefined };
+  const candidates = [
+    { ref: read, item: makeTool("alpha", "read", FP_A, local) },
+    { ref: read, item: makeTool("alpha", "read", FP_B, local) },
+    { ref: write, item: makeTool("alpha", "write", FP_C, local) },
+  ];
+  for (const order of [candidates, candidates.toReversed()]) {
+    const question = buildSaveQuestion({
+      candidates: order,
+      events: [
+        { type: "use", item: read },
+        { type: "use", item: write },
+      ],
+      takenNames: [],
+    });
+    const delta = compareSaveQuestionUsedSelection(question, [write]);
+    assert.equal(delta.initialCheckedCount, 2);
+    assert.equal(delta.currentSelectedCount, 1);
+    assert.deepEqual(
+      delta.leftOutUsed.map((item) => item.displayLabel),
+      ["alpha/read"],
+    );
+    assert.equal(
+      delta.summaryText,
+      "Changes from used items: left out 1 used item (alpha/read).",
+    );
+
+    const library = createRecordingLibrary();
+    const save = (selected) =>
+      answerSaveQuestion(
+        question,
+        { choice: "save", name: question.suggestedName, selected },
+        library.put,
+      );
+    assert.equal((await save([read, write])).status, "invalid");
+    assert.equal(library.writes.length, 0);
+    assert.equal((await save([write])).status, "saved");
+    assert.deepEqual(JSON.parse(library.writes[0].text).items, [
+      {
+        kind: "tool",
+        server: "alpha",
+        tools: [{ name: "write", fingerprint: FP_C }],
+      },
+    ]);
+  }
+});
+
+test("adding tool revisions counts each name once per server origin", () => {
+  const ref = { kind: "tool", id: "a" };
+  const item = makeTool("alpha", "read");
+  item.tools.push({ name: "read", fingerprint: FP_B });
+  const question = buildSaveQuestion({
+    candidates: [
+      { ref, item },
+      { ref, item: makeTool("alpha", "read", FP_C, { package: undefined }) },
+    ],
+    events: [],
+    takenNames: [],
+  });
+  const delta = compareSaveQuestionUsedSelection(question, [ref]);
+  assert.equal(delta.currentSelectedCount, 2);
+  assert.deepEqual(
+    delta.addedUnused.map((tool) => tool.displayLabel),
+    ["alpha/read", "alpha/read (npm:@example/alpha@1.0.0)"],
+  );
+});
+
+test("two commits of the same skill in one folder count as one selection", () => {
+  const ref = { kind: "skill", id: "lint" };
+  const question = buildSaveQuestion({
+    candidates: [COMMIT_1, COMMIT_2].map((commit) => ({
+      ref,
+      item: makeSkill(
+        "lint",
+        "github.com/example/skills",
+        "skills/lint",
+        commit,
+      ),
+    })),
+    events: [{ type: "use", item: ref }],
+    takenNames: [],
+  });
+  const delta = compareSaveQuestionUsedSelection(question, []);
+  assert.equal(delta.initialCheckedCount, 1);
+  assert.deepEqual(
+    delta.leftOutUsed.map((skill) => skill.displayLabel),
+    ["lint — github.com/example/skills/skills/lint"],
+  );
+  assert.deepEqual(
+    compareSaveQuestionUsedSelection(reverseQuestion(question), []),
+    delta,
+  );
+});
+
 test("repeated skills collapse while identical tools with different references stay separate", () => {
   const skill = {
     ref: { kind: "skill", id: "a" },
