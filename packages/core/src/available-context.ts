@@ -178,18 +178,16 @@ export function changeContext(
         items.push({ ...incoming });
       } else {
         const previous = items[index];
+        if (isResident(previous) && !isResident(incoming)) {
+          continue;
+        }
         if (
           incoming.tokens > previous.tokens ||
           (!isResident(previous) && isResident(incoming))
         ) {
           items[index] = {
             ...incoming,
-            tokens: isResident(previous)
-              ? Math.max(previous.tokens, incoming.tokens)
-              : incoming.tokens,
-            ...(isResident(previous) && !isResident(incoming)
-              ? { definitionInContext: true }
-              : {}),
+            tokens: incoming.tokens,
           };
         }
       }

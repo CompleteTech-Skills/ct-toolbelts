@@ -43,20 +43,11 @@ function applyLedgerChange(ledger, change) {
       next.push({ ...incoming });
     } else {
       const previous = next[index];
-      if (
-        incoming.tokens > previous.tokens ||
-        (!isResident(previous) && isResident(incoming))
-      ) {
-        next[index] = {
-          ...incoming,
-          tokens: isResident(previous)
-            ? Math.max(previous.tokens, incoming.tokens)
-            : incoming.tokens,
-          ...(isResident(previous) && !isResident(incoming)
-            ? { definitionInContext: true }
-            : {}),
-        };
-      }
+      const useIncoming =
+        isResident(previous) === isResident(incoming)
+          ? incoming.tokens > previous.tokens
+          : isResident(incoming);
+      if (useIncoming) next[index] = { ...incoming };
     }
   }
   return next;
@@ -82,6 +73,7 @@ const HISTORY = [
       type: "load",
       items: [
         tool("code_exec", 2_400, { definitionInContext: false }),
+        tool("search", 1_500, { definitionInContext: false }),
         tool("notes", 600),
       ],
     },
