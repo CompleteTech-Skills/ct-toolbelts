@@ -38,6 +38,8 @@ type Parent = {
   toolIndex?: number;
 };
 
+type ToolIdentity = { server: string; name: string };
+
 const TOOL_FIELD = /^items\[(0|[1-9]\d*)\]\.tools\[(0|[1-9]\d*)\](?:$|\.|\[)/;
 const ITEM_FIELD = /^items\[(0|[1-9]\d*)\](?:$|\.|\[)/;
 const SKILL_FIELDS = new Set(["name", "repo", "path", "commit", "found_on"]);
@@ -104,6 +106,7 @@ export function groupBeltProblemsByParent(
     { parent: Parent; problems: BeltDiagnosticParentProblem[] }
   >();
   let declaredItemKinds: unknown[] = [];
+  let declaredToolIdentities: (ToolIdentity | undefined)[][] = [];
   try {
     const document: unknown = parse(source);
     if (
@@ -118,6 +121,24 @@ export function groupBeltProblemsByParent(
             ? (item as { kind?: unknown }).kind
             : undefined,
         );
+        declaredToolIdentities = items.map((item) => {
+          if (typeof item !== "object" || item === null || !("tools" in item)) {
+            return [];
+          }
+          const server = "server" in item ? item.server : undefined;
+          const tools = item.tools;
+          if (typeof server !== "string" || !Array.isArray(tools)) {
+            return [];
+          }
+          return tools.map((tool): ToolIdentity | undefined =>
+            typeof tool === "object" &&
+            tool !== null &&
+            "name" in tool &&
+            typeof tool.name === "string"
+              ? { server, name: tool.name }
+              : undefined,
+          );
+        });
       }
     }
   } catch {
@@ -150,7 +171,23 @@ export function groupBeltProblemsByParent(
       group.itemIndex === undefined ? [] : [group.itemIndex],
     ),
   ).size;
-  const distinctTools = groups.filter((group) => group.kind === "tool").length;
+  const toolGroups = groups.filter((group) => group.kind === "tool");
+  const distinctToolIdentities = new Set<string>();
+  let unidentifiableTools = 0;
+  for (const group of toolGroups) {
+    const identity =
+      group.itemIndex === undefined || group.toolIndex === undefined
+        ? undefined
+        : declaredToolIdentities[group.itemIndex]?.[group.toolIndex];
+    if (identity) {
+      distinctToolIdentities.add(
+        JSON.stringify([identity.server, identity.name]),
+      );
+    } else {
+      unidentifiableTools += 1;
+    }
+  }
+  const distinctTools = distinctToolIdentities.size + unidentifiableTools;
 
   return {
     ok: false,

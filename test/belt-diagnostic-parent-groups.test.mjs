@@ -102,8 +102,36 @@ test("keeps same-named tools on different servers distinct and counts tools once
   assert.deepEqual(
     grouped.groups
       .filter((group) => group.kind === "tool")
-      .map((group) => group.id),
+      .map((group) => group.id)
+      .sort(),
     ["items[0].tools[0]", "items[1].tools[0]"],
+  );
+});
+
+test("counts repeated tool names on one server once", () => {
+  const text = [
+    ...header,
+    "items:",
+    "  - kind: tool",
+    "    server: alpha",
+    "    package: npm:@example/alpha@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+  ].join("\n");
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, false);
+  const grouped = groupBeltProblemsByParent(result, text);
+  assert.equal(grouped.ok, false);
+  assert.equal(grouped.distinctTools, 1);
+  assert.deepEqual(
+    grouped.groups
+      .filter((group) => group.kind === "tool")
+      .map((group) => group.id)
+      .sort(),
+    ["items[0].tools[0]", "items[0].tools[1]"],
   );
 });
 
