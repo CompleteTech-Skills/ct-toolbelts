@@ -182,29 +182,40 @@ function normalizeWithOffsets(text: string): {
   origStarts: number[];
   origEnds: number[];
 } {
+  const segmenter = new Intl.Segmenter(undefined, { granularity: "grapheme" });
   const normalizedParts: string[] = [];
+  const nfkcStarts: number[] = [];
+  const nfkcEnds: number[] = [];
+
+  for (const segment of segmenter.segment(text)) {
+    const start = segment.index;
+    const end = start + segment.segment.length;
+    const normalized = segment.segment.normalize("NFKC");
+    normalizedParts.push(normalized);
+    for (let index = 0; index < normalized.length; index += 1) {
+      nfkcStarts.push(start);
+      nfkcEnds.push(end);
+    }
+  }
+
+  const nfkcText = normalizedParts.join("");
   const origStarts: number[] = [];
   const origEnds: number[] = [];
   let index = 0;
-  while (index < text.length) {
-    const cp = text.codePointAt(index)!;
-    const start = index;
-    let end = index + (cp > 0xffff ? 2 : 1);
-    while (end < text.length) {
-      const nextCp = text.codePointAt(end)!;
-      const nextLen = nextCp > 0xffff ? 2 : 1;
-      if (!COMBINING_MARK_RE.test(text.slice(end, end + nextLen))) break;
-      end += nextLen;
-    }
-    const norm = normalizeText(text.slice(start, end));
-    for (let k = 0; k < norm.length; k += 1) {
+  while (index < nfkcText.length) {
+    const cp = nfkcText.codePointAt(index)!;
+    const width = cp > 0xffff ? 2 : 1;
+    const lowered = String.fromCodePoint(cp).toLowerCase();
+    const start = nfkcStarts[index]!;
+    const end = nfkcEnds[index + width - 1]!;
+    for (let offset = 0; offset < lowered.length; offset += 1) {
       origStarts.push(start);
       origEnds.push(end);
     }
-    normalizedParts.push(norm);
-    index = end;
+    index += width;
   }
-  return { text: normalizedParts.join(""), origStarts, origEnds };
+
+  return { text: nfkcText.toLowerCase(), origStarts, origEnds };
 }
 
 function findWordSpans(text: string, rawWord: string): ExcerptWindow[] {

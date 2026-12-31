@@ -116,6 +116,30 @@ test("locates compatibility characters after whole-field NFKC normalization", ()
   assert.equal(detail.unlocatedDescriptionWords, undefined);
 });
 
+test("maps decomposed Hangul after whole-field NFKC normalization", () => {
+  const prefix = "routine background details ".repeat(10);
+  const description = `${prefix}The syllable 가 appears here in a clipped description.`;
+  const entries = [makeEntry("decomposed-hangul", { description })];
+  const result = searchIndex(entries, { text: "가" });
+  const detail = explainHitWordContext(result.hits[0], entries[0]);
+
+  assert.equal(detail.status, "excerpt");
+  assert.match(detail.excerpt ?? "", /가/);
+  assert.equal(detail.unlocatedDescriptionWords, undefined);
+});
+
+test("maps final sigma using whole-field lowercase normalization", () => {
+  const prefix = "routine background details ".repeat(10);
+  const description = `${prefix}ΟΔΟΣ is the word here in a clipped description.`;
+  const entries = [makeEntry("final-sigma", { description })];
+  const result = searchIndex(entries, { text: "οδος" });
+  const detail = explainHitWordContext(result.hits[0], entries[0]);
+
+  assert.equal(detail.status, "excerpt");
+  assert.match(detail.excerpt ?? "", /ΟΔΟΣ/);
+  assert.equal(detail.unlocatedDescriptionWords, undefined);
+});
+
 test("respects maxWindows for repeated words spread far apart", () => {
   const gap = "filler text between sections ".repeat(10);
   const description = `${gap}beacon one ${gap}beacon two ${gap}beacon three ${gap}beacon four`;

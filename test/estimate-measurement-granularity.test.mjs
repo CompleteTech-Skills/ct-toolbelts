@@ -109,6 +109,38 @@ test("synthetic repeated delivery IDs from different sources remain independent"
   );
 });
 
+test("synthetic repeated item IDs use the last context and reading once", () => {
+  const summary = compareEstimateMeasurementGranularity([
+    {
+      source: "synthetic:expanded-item",
+      deliveryId: "expansion",
+      measuredTokens: 10,
+      items: [
+        { id: "skill", context: "abcd", measuredTokens: 1 },
+        {
+          id: "skill",
+          context: "a".repeat(42),
+          measuredTokens: 10,
+        },
+      ],
+    },
+  ]);
+
+  assert.deepEqual(summary.deliveries[0].items, [
+    {
+      id: "skill",
+      estimatedTokens: 11,
+      measuredTokens: 10,
+      signedError: 1,
+      absoluteError: 1,
+    },
+  ]);
+  assert.equal(summary.deliveries[0].estimatedTokens, 11);
+  assert.equal(summary.deliveries[0].signedError, 1);
+  assert.equal(summary.deliveries[0].unexplainedDifference, 0);
+  assert.equal(summary.itemSampleCount, 1);
+});
+
 test("synthetic conflicting aggregate and complete item totals do not allocate residuals", () => {
   const summary = compareEstimateMeasurementGranularity([
     {

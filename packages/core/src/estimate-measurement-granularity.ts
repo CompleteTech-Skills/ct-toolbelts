@@ -99,17 +99,22 @@ export function compareEstimateMeasurementGranularity(
       delivery.measuredTokens,
       "Delivery measuredTokens",
     );
-    let estimatedTokens = 0;
-    let measuredItemTotal = 0;
-    let completeItems = true;
-
-    const items = delivery.items.map((item: GranularityItemObservation) => {
+    const currentItems = new Map<string, GranularityItemObservation>();
+    for (const item of delivery.items) {
       if (typeof item !== "object" || item === null) {
         throw new TypeError("Each delivery item must be an object");
       }
       const id = validateName(item.id, "Item id");
       if (typeof item.context !== "string")
         throw new TypeError("Item context must be a string");
+      currentItems.set(id, item);
+    }
+
+    let estimatedTokens = 0;
+    let measuredItemTotal = 0;
+    let completeItems = true;
+
+    const items = [...currentItems].map(([id, item]) => {
       const itemEstimate = estimateItemSize(item.context);
       const itemMeasured = validateCount(
         item.measuredTokens,
