@@ -1,0 +1,13 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Renaming a tool or its server while its fingerprint stays invalid made the same problem look resolved and newly reported.",
+      "done": "Diagnostic context no longer depends on mutable item, server, tool, or sibling-position details. The regression in test/belt-repair-undo-history.test.mjs renames both the tool and server and confirms the fingerprint remains continuing with no resolved problem."
+    }
+  ],
+  "tests": "In pya/repo on Node 24.24.0, Prettier check on the changed TypeScript and test files passed; npm run typecheck passed; node --experimental-strip-types --test test/belt-repair-undo-history.test.mjs passed (10/10). npm ls --depth=0 reported that installed yaml 2.8.1, @types/node 22.19.0, and ajv 8.20.0 do not match the pinned yaml 2.9.1, @types/node 22.20.8, and ajv 8.21.0; no dependencies were installed. ./check is pending.",
+  "left": [
+    "Exact pinned yaml, @types/node, and ajv dependencies are unavailable locally; checks ran with the installed versions."
+  ]
+}

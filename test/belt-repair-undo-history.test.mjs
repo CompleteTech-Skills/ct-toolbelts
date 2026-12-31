@@ -178,6 +178,22 @@ test("keeps a tool diagnostic active when a sibling tool is renamed", () => {
   assert.equal(current.resolved.length, 0);
 });
 
+test("keeps a tool diagnostic active when its tool and server are renamed", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("beta", [{ name: "check_link", fingerprint: BAD_FINGERPRINT }]),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
 test("keeps a tool diagnostic active when its package is pinned", () => {
   const rev0 = makeBelt([
     ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),

@@ -121,24 +121,15 @@ function canonicalize(value: unknown): unknown {
 
 function diagnosticContext(
   item: unknown,
-  segments: (string | number)[],
+  _segments: (string | number)[],
 ): unknown {
   if (item === null || typeof item !== "object") return item;
   const record = item as Record<string, unknown>;
-  if (segments[2] !== "tools" || typeof segments[3] !== "number") {
-    // The item position separates otherwise identical siblings. Mutable skill
-    // metadata is deliberately excluded so edits do not change field identity.
-    return [record.kind];
-  }
-  // Package pins and sibling positions can change while a fingerprint
-  // diagnostic persists. Match the tool by its server and name instead.
-  const tools = record.tools;
-  const tool = Array.isArray(tools) ? tools[segments[3]] : undefined;
-  const toolName =
-    tool !== null && typeof tool === "object"
-      ? (tool as Record<string, unknown>).name
-      : undefined;
-  return [record.kind, record.server, toolName];
+  // Item metadata, server names, tool names, and sibling positions can all
+  // change while a diagnostic remains. The normalized field and problem text
+  // identify the diagnostic; indistinguishable siblings are reported as
+  // ambiguous by classifyAndRecord rather than guessed apart.
+  return [record.kind];
 }
 
 function fallbackKey(problem: BeltProblem): string {
