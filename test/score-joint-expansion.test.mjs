@@ -77,6 +77,22 @@ test("preserves decimal token sums at a half-up crossing boundary", () => {
   });
 });
 
+test("keeps fractional totals exact across ordered item expansions", () => {
+  const input = {
+    items: [
+      { kind: "skill", tokens: 0.1, loaded: true },
+      { kind: "tool", tokens: 0.2, loaded: true },
+    ],
+  };
+  const result = calculateScoreJointExpansion(input, [
+    { itemIndex: 0, additionalTokens: 0.2 },
+    { itemIndex: 1, additionalTokens: 0.1 },
+  ]);
+
+  assert.equal(result.steps[0].score.tokensUsed, 0.5);
+  assert.equal(result.finalScore.tokensUsed, 0.6);
+});
+
 test("keeps measured capacity fixed and counts retained residents once", () => {
   const input = {
     items: [
