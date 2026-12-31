@@ -2,6 +2,10 @@ import type { IndexEntry } from "./index-entry.ts";
 import type { IndexQuery, IndexSearchResult } from "./index-search.ts";
 import type { LocalIndex } from "./local-index.ts";
 import {
+  createQueryDetailNeighborNavigation,
+  type QueryDetailNeighborNavigation,
+} from "./query-detail-neighbor-navigation.ts";
+import {
   startLocalQuery,
   type LocalQueryPageOptions,
   type LocalQuerySession,
@@ -13,6 +17,7 @@ export type QueryHistoryEntry = {
   readonly query: IndexQuery;
   readonly offset: number;
   readonly result: IndexSearchResult;
+  readonly detailNeighbors: QueryDetailNeighborNavigation;
   details(id: string): IndexEntry | undefined;
 };
 
@@ -90,6 +95,7 @@ function toView(record: HistoryRecord): QueryHistoryEntry {
     query: cloneQuery(record.query),
     offset: record.offset,
     result: structuredClone(record.result),
+    detailNeighbors: createQueryDetailNeighborNavigation(record.session),
     details(id: string): IndexEntry | undefined {
       return record.session.details(id);
     },
