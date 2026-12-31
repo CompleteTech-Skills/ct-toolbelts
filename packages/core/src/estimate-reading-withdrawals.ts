@@ -162,7 +162,7 @@ export function analyzeEstimateReadingWithdrawals(
     if (before.status !== "paired" && after.status === "paired") {
       becameMeasurable.push({
         ...copyKey(after),
-        previousStatus: "conflict",
+        previousStatus: before.status,
         nextStatus: "paired",
         estimatedTokens: after.estimatedTokens,
         measuredTokens: after.measuredTokens,

@@ -33,6 +33,8 @@ test("compares complete snapshots and reconciles lost and recovered evidence", (
     delivery("synthetic:b", "same-id", "r1", "o4"),
     delivery("synthetic:b", "same-id", "r2", "o4"),
     delivery("synthetic:b", "absent", "r1", "o5"),
+    delivery("synthetic:b", "missing", "r1", "o6"),
+    delivery("synthetic:b", "unmatched", "r1", "o7"),
   ];
   const previousReadings = [
     reading("synthetic:a", "lost", "r1", "o1", 3),
@@ -40,12 +42,15 @@ test("compares complete snapshots and reconciles lost and recovered evidence", (
     reading("synthetic:b", "resolved", "r1", "o3", 2),
     reading("synthetic:b", "resolved", "r1", "o3", 5),
     reading("synthetic:b", "same-id", "r1", "o4", 1),
+    reading("synthetic:b", "missing", "r1", "o6", null),
   ];
   const nextReadings = [
     reading("synthetic:a", "lost", "r1", "o1", null),
     reading("synthetic:a", "zero", "r1", "o2", 0),
     reading("synthetic:b", "resolved", "r1", "o3", 2),
     reading("synthetic:b", "same-id", "r2", "o4", 4),
+    reading("synthetic:b", "missing", "r1", "o6", 2),
+    reading("synthetic:b", "unmatched", "r1", "o7", 3),
   ];
 
   const report = analyzeEstimateReadingWithdrawals(
@@ -88,26 +93,53 @@ test("compares complete snapshots and reconciles lost and recovered evidence", (
   );
   assert.deepEqual(
     report.becameMeasurable.map(
-      ({ id, revision, measuredTokens, absoluteError }) => ({
+      ({ id, revision, previousStatus, measuredTokens, absoluteError }) => ({
         id,
         revision,
+        previousStatus,
         measuredTokens,
         absoluteError,
       }),
     ),
     [
-      { id: "resolved", revision: "r1", measuredTokens: 2, absoluteError: 0 },
-      { id: "same-id", revision: "r2", measuredTokens: 4, absoluteError: 2 },
+      {
+        id: "resolved",
+        revision: "r1",
+        previousStatus: "conflict",
+        measuredTokens: 2,
+        absoluteError: 0,
+      },
+      {
+        id: "same-id",
+        revision: "r2",
+        previousStatus: "unmatched-delivery",
+        measuredTokens: 4,
+        absoluteError: 2,
+      },
+      {
+        id: "missing",
+        revision: "r1",
+        previousStatus: "missing-measurement",
+        measuredTokens: 2,
+        absoluteError: 0,
+      },
+      {
+        id: "unmatched",
+        revision: "r1",
+        previousStatus: "unmatched-delivery",
+        measuredTokens: 3,
+        absoluteError: 1,
+      },
     ],
   );
   assert.equal(report.previous.items[1].measuredTokens, 0);
   assert.equal(report.next.items[1].measuredTokens, 0);
   assert.equal(report.reconciliation.sampleCountBefore, 3);
-  assert.equal(report.reconciliation.sampleCountDelta, 0);
-  assert.equal(report.reconciliation.sampleCountAfter, 3);
+  assert.equal(report.reconciliation.sampleCountDelta, 2);
+  assert.equal(report.reconciliation.sampleCountAfter, 5);
   assert.equal(report.reconciliation.totalAbsoluteErrorBefore, 4);
-  assert.equal(report.reconciliation.totalAbsoluteErrorDelta, 0);
-  assert.equal(report.reconciliation.totalAbsoluteErrorAfter, 4);
+  assert.equal(report.reconciliation.totalAbsoluteErrorDelta, 1);
+  assert.equal(report.reconciliation.totalAbsoluteErrorAfter, 5);
   assert.equal(report.reconciliation.reconciled, true);
   assert.deepEqual(report.bySource, [
     {
@@ -122,11 +154,11 @@ test("compares complete snapshots and reconciles lost and recovered evidence", (
     {
       source: "synthetic:b",
       sampleCountBefore: 1,
-      sampleCountDelta: 1,
-      sampleCountAfter: 2,
+      sampleCountDelta: 3,
+      sampleCountAfter: 4,
       totalAbsoluteErrorBefore: 1,
-      totalAbsoluteErrorDelta: 1,
-      totalAbsoluteErrorAfter: 2,
+      totalAbsoluteErrorDelta: 2,
+      totalAbsoluteErrorAfter: 3,
     },
   ]);
 
