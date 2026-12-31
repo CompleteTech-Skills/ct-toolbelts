@@ -111,6 +111,7 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
     node.attrs.id?.startsWith("result-retained-"),
   );
   assert.equal(badges.length, retainedIds.length);
+  const retainedMessage = "Unloaded, still in context";
   for (const [index, { id }] of rows.entries()) {
     const row = list.children[index];
     assert.equal(row.tag, "li");
@@ -120,8 +121,14 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
     assert.equal(attrs.value, id);
     assert.equal(Object.hasOwn(attrs, "checked"), id === selectedId);
 
+    const retained = retainedIds.includes(id);
+    assert.equal(
+      countOccurrences(visibleText(row), retainedMessage),
+      retained ? 1 : 0,
+      `unexpected visible retained message count for ${id}`,
+    );
     const description = attrs["aria-describedby"];
-    if (!retainedIds.includes(id)) {
+    if (!retained) {
       assert.equal(description, undefined);
       continue;
     }
@@ -132,9 +139,8 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
       `${description} belongs in the row for ${id}`,
     );
     assert.ok(!badge.ancestors.some(isHidden), `hidden row for ${id}`);
-    assert.match(
-      visibleText(badge.node),
-      /Unloaded, still in context/,
+    assert.ok(
+      visibleText(badge.node).includes(retainedMessage),
       `missing visible retained message for ${id}`,
     );
   }
