@@ -127,6 +127,7 @@ export function createLoadedItemsUnloadHistory(deps: UnloadDeps): {
     current: undefined,
     lastReadFailed: false,
   };
+  let recoveringInitialRead = false;
   const trackedDeps: UnloadDeps = {
     ...deps,
     async read() {
@@ -137,6 +138,7 @@ export function createLoadedItemsUnloadHistory(deps: UnloadDeps): {
         history.lastReadFailed = true;
         throw error;
       }
+      recoveringInitialRead = false;
       history.lastReadFailed = false;
       history.current = current;
       for (const row of current.loaded) history.knownRows.set(row.id, row);
@@ -161,6 +163,12 @@ export function createLoadedItemsUnloadHistory(deps: UnloadDeps): {
   return {
     async handle(values) {
       const view = await handleUnload(values, trackedDeps);
+      if (view.initialReadFailed) {
+        // A concurrent read may already have supplied a fresh snapshot.
+        recoveringInitialRead = history.lastReadFailed;
+        return view;
+      }
+      if (recoveringInitialRead) return view;
       const section = historySection(history);
       if (section === undefined) return view;
       return {
