@@ -28,9 +28,11 @@ async function setup(
 ) {
   const requests = [];
   const queries = [];
+  const delays = new Map();
   const search = createSearchPickerActionLoop({
-    search(text) {
+    async search(text) {
       queries.push(text);
+      if (delays.has(text)) await delays.get(text);
       const rows = [
         {
           id: "result",
@@ -77,7 +79,7 @@ async function setup(
   });
   const submit = (values) => picker.actions[values.action[0]](values);
   const open = () => submit(form(picker, "new-session"));
-  return { picker, search, requests, queries, results, submit, open };
+  return { picker, search, requests, queries, results, submit, open, delays };
 }
 
 // Submit the fields produced by the picker, including the original section's confirmation.
@@ -107,8 +109,8 @@ function form(picker, action) {
 
 // FormData includes controls linked to a form by ID, even outside the form.
 // Reproduce its formdata event so the picker script sees the live checkbox edits.
-function editedOffer(picker, edits) {
-  const fields = form(picker, "new-session");
+function pickerBrowser(picker, edits = {}) {
+  const pickFields = form(picker, "pick-items");
   const nodes = picker.currentView().body;
   const picks = nodes.find((node) => node.attrs?.id === "pick-items-form");
   assert.ok(picks);
@@ -126,16 +128,28 @@ function editedOffer(picker, edits) {
   }
 
   const listeners = {};
+  const main = { innerHTML: renderUpdate(picker.currentView()).main };
+  const announcement = { textContent: "" };
+  class Form {
+    constructor(fields) {
+      this.fields = fields;
+    }
+  }
   const document = {
     addEventListener(type, listener) {
       listeners[type] = listener;
     },
-    getElementById: (id) => (id === picks.attrs.id ? picks : null),
+    getElementById(id) {
+      if (id === "main") return main;
+      if (id === "announcement") return announcement;
+      return id === picks.attrs.id ? picks : null;
+    },
+    querySelector: () => null,
   };
   class PickerFormData extends FormData {
     constructor(target) {
       super();
-      const values = target === picks ? form(picker, "pick-items") : fields;
+      const values = target === picks ? pickFields : target.fields;
       for (const [name, entries] of Object.entries(values)) {
         for (const entry of entries) this.append(name, entry);
       }
@@ -147,11 +161,31 @@ function editedOffer(picker, edits) {
       listeners.formdata?.({ formData: this, target });
     }
   }
-  new Function("document", "FormData", picker.script)(document, PickerFormData);
-  const data = new PickerFormData(fields);
-  return Object.fromEntries(
-    [...data.keys()].map((key) => [key, data.getAll(key)]),
-  );
+  const values = (data) =>
+    Object.fromEntries([...data.keys()].map((key) => [key, data.getAll(key)]));
+  const fetch = async (_, { body }) => {
+    const update = await picker.actions[body.get("action")](values(body));
+    return { ok: true, json: async () => update };
+  };
+  new Function(
+    "document",
+    "HTMLFormElement",
+    "HTMLElement",
+    "FormData",
+    "fetch",
+    picker.script,
+  )(document, Form, class {}, PickerFormData, fetch);
+  return {
+    main,
+    announcement,
+    submit: (fields) =>
+      listeners.submit({ target: new Form(fields), preventDefault() {} }),
+    serialize: (fields) => values(new PickerFormData(new Form(fields))),
+  };
+}
+
+function editedOffer(picker, edits) {
+  return pickerBrowser(picker, edits).serialize(form(picker, "new-session"));
 }
 
 test("a partial unload opens a read-only review of only the retained items", async () => {
@@ -248,6 +282,64 @@ test("a review opened during another search cannot restore the old results over 
   const back = await submit(form(picker, "cancel-new-session"));
   assert.match(back.main, /value="another"/);
   assert.doesNotMatch(back.main, /value="other"[^>]* checked/);
+});
+
+test("Back before a search finishes delivers its results through the latest browser submission", async () => {
+  const { picker, delays, requests } = await setup();
+  const browser = pickerBrowser(picker, { other: true });
+  const offer = form(picker, "new-session");
+  const slow = Promise.withResolvers();
+  delays.set("slow", slow.promise);
+  const searching = browser.submit({ action: ["search"], text: ["slow"] });
+  await browser.submit(offer);
+  assert.match(browser.main.innerHTML, /Back to search/);
+  const back = browser.submit(form(picker, "cancel-new-session"));
+  slow.resolve();
+  await Promise.all([searching, back]);
+
+  assert.match(browser.main.innerHTML, /value="slow".*Check pages/);
+  assert.doesNotMatch(browser.main.innerHTML, /value="other"[^>]* checked/);
+  assert.match(browser.announcement.textContent, /Offline\. 2 results/);
+  assert.deepEqual(requests, []);
+});
+
+test("an older search finishing cannot make repeated Back miss the current search error", async () => {
+  const { picker, delays } = await setup();
+  const browser = pickerBrowser(picker);
+  const offer = form(picker, "new-session");
+  const first = Promise.withResolvers();
+  const last = Promise.withResolvers();
+  delays.set("first", first.promise);
+  delays.set("last", last.promise);
+  const older = browser.submit({ action: ["search"], text: ["first"] });
+  const newer = browser.submit({ action: ["search"], text: ["last"] });
+  await browser.submit(offer);
+  first.resolve();
+  await older;
+  const back = form(picker, "cancel-new-session");
+  const once = browser.submit(back);
+  const twice = browser.submit(back);
+  last.reject(new Error("Source unavailable"));
+  await Promise.all([newer, once, twice]);
+  assert.match(browser.main.innerHTML, /Search failed: Source unavailable/);
+  assert.match(browser.announcement.textContent, /Source unavailable/);
+});
+
+test("confirmation returns the completed search with its delivery notice", async () => {
+  const { picker, delays, requests } = await setup();
+  const browser = pickerBrowser(picker);
+  const offer = form(picker, "new-session");
+  const slow = Promise.withResolvers();
+  delays.set("slow", slow.promise);
+  const searching = browser.submit({ action: ["search"], text: ["slow"] });
+  await browser.submit(offer);
+  const confirming = browser.submit(form(picker, "request-new-session"));
+  await new Promise(setImmediate);
+  assert.equal(requests.length, 1);
+  slow.resolve();
+  await Promise.all([searching, confirming]);
+  assert.match(browser.main.innerHTML, /value="slow".*Check pages/);
+  assert.match(browser.announcement.textContent, /New session requested/);
 });
 
 test("an old offer cannot change a completed search with overlapping result IDs", async () => {

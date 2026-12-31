@@ -144,6 +144,7 @@ export function createRetainedSessionRequestReview(
   let support = { ...options.initial.newSession };
   let review: Review | null = null;
   const pending = new Map<string, Promise<PickerUpdate>>();
+  let pendingSearchAction: Promise<PickerUpdate> | undefined;
   let selection: { state: SearchState; nodes: ViewNode[] } | null = null;
   let offeredState: SearchState | undefined;
   let searchGeneration = 0;
@@ -217,7 +218,12 @@ export function createRetainedSessionRequestReview(
     };
   }
 
-  const update = () => renderUpdate(currentView());
+  // The browser discards the earlier search response after a review action.
+  // When that action returns to search, it must carry the finished view itself.
+  async function update(): Promise<PickerUpdate> {
+    if (!review && pendingSearchAction) await pendingSearchAction;
+    return renderUpdate(currentView());
+  }
 
   function applySnapshot(snapshot: RetainedSessionSnapshot) {
     retained = findRetained(snapshot.items);
@@ -284,8 +290,14 @@ export function createRetainedSessionRequestReview(
       revision++;
       notice = null;
       selection = null;
-      await handle(values);
-      return update();
+      const result = handle(values);
+      pendingSearchAction = result;
+      try {
+        await result;
+      } finally {
+        if (pendingSearchAction === result) pendingSearchAction = undefined;
+      }
+      return renderUpdate(currentView());
     };
   }
   actions[OPEN] = async (values) => {
@@ -322,12 +334,12 @@ export function createRetainedSessionRequestReview(
   actions[REQUEST] = (values) => {
     const id = values.review?.[0];
     if (!confirmed(values, REQUEST) || !id || !matches(values, "review", id)) {
-      return Promise.resolve(update());
+      return update();
     }
     // Delivery consumes the review, but repeat clicks still need its outcome.
     const existing = pending.get(id);
     if (existing) return existing;
-    if (review?.id !== id) return Promise.resolve(update());
+    if (review?.id !== id) return update();
     const result = request(review).finally(() => pending.delete(id));
     pending.set(id, result);
     return result;
@@ -345,7 +357,7 @@ export function createRetainedSessionRequestReview(
       if (previous) pending.delete(previous.id);
       revision++;
       if (review) review = { id: String(revision) };
-      return update();
+      return renderUpdate(currentView());
     },
   };
 }
