@@ -134,18 +134,21 @@ function labelResults(rows: readonly ResultRow[]): LabeledRow[] {
     return label.replace(/\s+/g, " ").trim();
   });
 
+  // Compare canonical spellings without rewriting the displayed text or IDs.
+  const keys = labels.map((label) => label.normalize("NFC"));
+  const repeated = duplicates(keys);
+  function numbered(label: string, index: number): string {
+    return `${label} (result ${index + 1})`;
+  }
   // Reserve every numbered form so a literal result name cannot match a fallback.
-  const repeated = duplicates(labels);
-  const numbered = labels.map(
-    (label, index) => `${label} (result ${index + 1})`,
-  );
-  const reserved = new Set(numbered);
+  const reserved = new Set(keys.map(numbered));
   return rows.map((row, index) => {
     const label = labels[index];
+    const key = keys[index];
     return {
       ...row,
       label:
-        repeated.has(label) || reserved.has(label) ? numbered[index] : label,
+        repeated.has(key) || reserved.has(key) ? numbered(label, index) : label,
     };
   });
 }

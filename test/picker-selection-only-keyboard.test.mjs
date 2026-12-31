@@ -432,6 +432,65 @@ test("belt buttons distinguish a provider that matches another provider plus ID"
   );
 });
 
+function checkboxLabels(view) {
+  return checkKeyboardReadingOrder(view)
+    .keyboardOrder.filter(({ id }) => id?.startsWith("result-item-"))
+    .map(({ label }) => label);
+}
+
+test("canonically equivalent providers keep distinct checkbox labels and original IDs in review", () => {
+  const tool = { ...toolFormatter, name: "lint" };
+  const rows = [
+    { ...tool, id: "east", provider: "Café" },
+    { ...tool, id: "west-Cafe\u0301", provider: "Cafe\u0301" },
+  ];
+  const state = createSelectionReviewState({
+    state: "results",
+    text: "lint",
+    rows,
+    skipped: [],
+  });
+  const labels = checkboxLabels(selectionOnlyKeyboardView(state));
+  assert.deepEqual(
+    labels.map((label) => label.normalize("NFC")),
+    ["Select lint (Café) (result 1)", "Select lint (Café) (result 2)"],
+  );
+
+  for (const selection of [[0, 1], [0], [1]]) {
+    const ids = selection.map((index) => rows[index].id);
+    const review = applySelectionReviewAction(state, {
+      action: [REVIEW_SELECTED_ACTION],
+      item: ids,
+    });
+    assert.equal(review.state.mode, "selected");
+    const view = selectionOnlyKeyboardView(review.state);
+    assert.deepEqual(
+      checkboxLabels(view),
+      selection.map((index) => labels[index]),
+    );
+    const pick = applySelectionReviewAction(review.state, {
+      action: [PICK_ITEMS_ACTION],
+      item: findCheckboxes(view).map((box) => box.attrs.value),
+    });
+    assert.deepEqual(pick.ids, ids);
+  }
+});
+
+test("offline literal names cannot reuse canonically equivalent numbered labels", () => {
+  const state = createSelectionReviewState({
+    state: "offline",
+    text: "café",
+    rows: [
+      { ...skillAlpha, id: "a", name: "Cafe\u0301" },
+      { ...skillAlpha, id: "b", name: "Cafe\u0301 " },
+      { ...skillAlpha, id: "c", name: "Café (result 1)" },
+    ],
+    skipped: [],
+  });
+  const labels = checkboxLabels(selectionOnlyKeyboardView(state));
+  assert.equal(new Set(labels.map((label) => label.normalize("NFC"))).size, 3);
+});
+
 test("checkbox labels keep original result numbers after whitespace collapses and review filters rows", () => {
   const tool = { ...toolFormatter, name: "Lint" };
   const search = {
@@ -446,11 +505,6 @@ test("checkbox labels keep original result numbers after whitespace collapses an
     skipped: [],
     selectedIds: ["b"],
   };
-  function checkboxLabels(view) {
-    return checkKeyboardReadingOrder(view)
-      .keyboardOrder.filter(({ id }) => id?.startsWith("result-item-"))
-      .map(({ label }) => label);
-  }
   const all = selectionOnlyKeyboardView(createSelectionReviewState(search));
   const labels = checkboxLabels(all);
   assert.equal(new Set(labels).size, 3);
