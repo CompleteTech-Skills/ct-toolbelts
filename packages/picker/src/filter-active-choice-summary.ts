@@ -1,10 +1,6 @@
 import type { FieldOrigin, IndexEntry } from "../../core/src/index-entry.ts";
-import { taskText } from "../../core/src/index-entry.ts";
-import {
-  applyIndexFilters,
-  type FilterName,
-  type IndexFilters,
-} from "./index-filters.ts";
+import { searchIndex } from "../../core/src/index-search.ts";
+import { type FilterName, type IndexFilters } from "./index-filters.ts";
 import { actionForm, el, type ViewNode } from "./picker-view.ts";
 
 const filterNames: readonly FilterName[] = ["task", "category", "kind"];
@@ -23,21 +19,25 @@ function originDescription(origins: ReadonlySet<FieldOrigin>): string {
 function originsFor(
   entries: readonly IndexEntry[],
   name: FilterName,
-  value: string,
+  text: string,
+  filters: IndexFilters,
 ): Set<FieldOrigin> {
   const origins = new Set<FieldOrigin>();
   for (const entry of entries) {
+    if (
+      searchIndex([entry], {
+        ...(text === "" ? {} : { text }),
+        filters,
+        limit: 1,
+      }).total === 0
+    ) {
+      continue;
+    }
     if (name === "task") {
-      if (
-        entry.tasks?.value.some(
-          (task) => taskText(task).toLowerCase() === value.toLowerCase(),
-        )
-      ) {
-        if (entry.tasks !== undefined) origins.add(entry.tasks.origin);
-      }
+      if (entry.tasks !== undefined) origins.add(entry.tasks.origin);
     } else if (name === "category") {
-      if (entry.category?.value === value) origins.add(entry.category.origin);
-    } else if (entry.kind.value === value) {
+      if (entry.category !== undefined) origins.add(entry.category.origin);
+    } else {
       origins.add(entry.kind.origin);
     }
   }
@@ -48,9 +48,11 @@ function labelFor(
   name: FilterName,
   value: string,
   entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
 ): string {
   const label = name === "kind" ? "type" : name;
-  return `${label}: ${value} (${originDescription(originsFor(entries, name, value))})`;
+  return `${label}: ${value} (${originDescription(originsFor(entries, name, text, filters))})`;
 }
 
 /** Render removable active choices for a nonempty filtered result set. */
@@ -60,8 +62,12 @@ export function filterActiveChoiceSummary(
   text = "",
 ): ViewNode | null {
   if (!hasFilters(filters)) return null;
-  const matching = applyIndexFilters(entries, filters);
-  if (matching.length === 0) return null;
+  const matching = searchIndex(entries, {
+    ...(text === "" ? {} : { text }),
+    filters,
+    limit: 1,
+  });
+  if (matching.total === 0) return null;
 
   const controls = filterNames.flatMap((name) => {
     const value = filters[name];
@@ -80,7 +86,7 @@ export function filterActiveChoiceSummary(
         el(
           "button",
           { type: "submit", id: `remove-active-${name}` },
-          `Remove ${labelFor(name, value, matching)}`,
+          `Remove ${labelFor(name, value, entries, text, filters)}`,
         ),
       ),
     ];
@@ -93,7 +99,7 @@ export function filterActiveChoiceSummary(
     el(
       "p",
       {},
-      `Review or remove a filter. ${matching.length} matching ${matching.length === 1 ? "result" : "results"}.`,
+      `Review or remove a filter. ${matching.total} matching ${matching.total === 1 ? "result" : "results"}.`,
     ),
     ...controls,
   );

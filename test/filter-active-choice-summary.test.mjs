@@ -187,3 +187,46 @@ test("does not render a summary for an unfiltered or empty result", () => {
   assert.equal(filterActiveChoiceSummary(rows, {}), null);
   assert.equal(filterActiveChoiceSummary(rows, { category: "security" }), null);
 });
+
+test("summary count and origin use the query and navigation filter semantics", () => {
+  const rows = [
+    entry("a", "Alpha", { categoryOrigin: "stated" }),
+    entry("b", "Beta", {
+      taskOrigin: "worked-out",
+      categoryOrigin: "worked-out",
+    }),
+  ];
+  const categorySummary = filterActiveChoiceSummary(
+    rows,
+    { category: "testing-and-quality" },
+    "Alpha",
+  );
+  assert.ok(categorySummary && typeof categorySummary !== "string");
+  assert.match(
+    find([categorySummary], (node) => node.tag === "p")[0].children.join(""),
+    /1 matching result/,
+  );
+  assert.match(
+    find([categorySummary], (node) => node.tag === "button")[0].children.join(
+      "",
+    ),
+    /stated by the source/,
+  );
+  assert.doesNotMatch(
+    find([categorySummary], (node) => node.tag === "button")[0].children.join(
+      "",
+    ),
+    /mixed stated and worked out/,
+  );
+
+  const taskSummary = filterActiveChoiceSummary(rows, { task: "write" });
+  assert.ok(taskSummary && typeof taskSummary !== "string");
+  assert.match(
+    find([taskSummary], (node) => node.tag === "p")[0].children.join(""),
+    /2 matching results/,
+  );
+  assert.match(
+    find([taskSummary], (node) => node.tag === "button")[0].children.join(""),
+    /mixed stated and worked out/,
+  );
+});

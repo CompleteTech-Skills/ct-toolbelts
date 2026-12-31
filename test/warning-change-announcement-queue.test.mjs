@@ -44,6 +44,20 @@ test("delayed rendering delivers only the latest warning and skips identical upd
   assert.equal(delivered.length, 1);
 });
 
+test("a render before the first score delivers the first warning", () => {
+  const delivered = [];
+  const queue = createWarningChangeAnnouncementQueue((viewId, text) => {
+    delivered.push({ viewId, text });
+  });
+
+  queue.markRendered("picker");
+  queue.update("picker", scoreAt(25), options);
+
+  assert.equal(delivered.length, 1);
+  assert.equal(delivered[0].viewId, "picker");
+  assert.match(delivered[0].text, /^25 Warning /);
+});
+
 test("a presence change at 75 announces the confirmation transition at the same score", () => {
   const delivered = [];
   const queue = createWarningChangeAnnouncementQueue((_viewId, text) => {

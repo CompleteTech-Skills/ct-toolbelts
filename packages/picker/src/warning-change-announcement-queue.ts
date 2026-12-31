@@ -64,8 +64,12 @@ export function createWarningChangeAnnouncementQueue(
     },
 
     markRendered(viewId) {
-      const view = views.get(viewId);
-      if (view === undefined) return;
+      let view = views.get(viewId);
+      if (view === undefined) {
+        view = { rendered: true, pending: null, lastDeliveredKey: null };
+        views.set(viewId, view);
+        return;
+      }
       view.rendered = true;
       deliverIfChanged(viewId, view);
     },
