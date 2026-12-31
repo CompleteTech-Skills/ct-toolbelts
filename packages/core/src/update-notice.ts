@@ -37,6 +37,19 @@ function safeText(value: string): string {
   return value.replace(unsafeTextPattern, " ");
 }
 
+const nameLimit = 200;
+const ellipsis = "…";
+const graphemes = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function visibleName(value: string): string {
+  const text = safeText(value);
+  if (text.length <= nameLimit) return text;
+
+  // Drop the whole grapheme occupying the space reserved for the ellipsis.
+  const cut = graphemes.segment(text).containing(nameLimit - ellipsis.length);
+  return text.slice(0, cut?.index ?? 0) + ellipsis;
+}
+
 function shortVersion(value: string, hex: string): string {
   const shortened = hex.slice(0, 12);
   return shortened === hex
@@ -73,9 +86,8 @@ export function createUpdateNotice(
 ): UpdateNotice | null {
   if (decision.outcome !== "soft-warning") return null;
 
-  const name = safeText(item.name).slice(0, 200);
-  const server =
-    item.kind === "tool" ? safeText(item.server).slice(0, 200) : null;
+  const name = visibleName(item.name);
+  const server = item.kind === "tool" ? visibleName(item.server) : null;
   let previousVersion: string;
   let currentVersion: string;
   let previousHex: string;
