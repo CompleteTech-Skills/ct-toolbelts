@@ -33,7 +33,11 @@ export const SERVER_OFFER_RETURN_ACTION = "return-to-server-offer-choice";
 export const SERVER_OFFER_CHOICE_FORM_ID = "server-offer-choice-form";
 
 export type OfferReviewReason =
-  "new-offer" | "version-changed" | "destination-changed" | "tools-changed";
+  | "new-offer"
+  | "version-changed"
+  | "destination-changed"
+  | "tools-changed"
+  | "definition-changed";
 
 export type OfferProposalSnapshot = {
   readonly server: string;
@@ -44,6 +48,7 @@ export type OfferProposalSnapshot = {
   readonly url?: string;
   readonly host?: string;
   readonly tools: readonly string[];
+  readonly toolFingerprints: readonly string[];
   readonly decision: ServerOfferDecision;
 };
 
@@ -195,15 +200,29 @@ function snapshotDestinationKey(snapshot: OfferProposalSnapshot): string {
   ]);
 }
 
-function toolsKey(tools: readonly string[]): string {
-  return JSON.stringify(tools);
+function fingerprintsForOffer(belt: Belt, offer: ServerOffer): string[] {
+  const source = belt.items.find(
+    (item) =>
+      item.kind === "tool" &&
+      item.server === offer.server &&
+      (offer.kind === "runs-program"
+        ? item.package ===
+          `${offer.command[0] === "docker" ? "oci" : "npm"}:${offer.package}@${offer.version}`
+        : item.url === offer.url),
+  );
+  if (source?.kind !== "tool") return offer.tools.map(() => "");
+  return offer.tools.map(
+    (name) =>
+      source.tools.find((tool) => tool.name === name)?.fingerprint ?? "",
+  );
 }
 
-function offerIdentityKey(offer: ServerOffer): string {
+function offerIdentityKey(offer: ServerOffer, belt: Belt): string {
+  const fingerprints = fingerprintsForOffer(belt, offer);
   return JSON.stringify([
     offer.server,
     offerDestinationKey(offer),
-    toolsKey(offer.tools),
+    offer.tools.map((name, index) => [name, fingerprints[index]]),
   ]);
 }
 
@@ -211,13 +230,17 @@ function snapshotIdentityKey(snapshot: OfferProposalSnapshot): string {
   return JSON.stringify([
     snapshot.server,
     snapshotDestinationKey(snapshot),
-    toolsKey(snapshot.tools),
+    snapshot.tools.map((name, index) => [
+      name,
+      snapshot.toolFingerprints[index] ?? "",
+    ]),
   ]);
 }
 
 function snapshotFromOffer(
   offer: ServerOffer,
   decision: ServerOfferDecision,
+  toolFingerprints: readonly string[],
 ): OfferProposalSnapshot {
   if (offer.kind === "runs-program") {
     return {
@@ -227,6 +250,7 @@ function snapshotFromOffer(
       version: offer.version,
       command: [...offer.command],
       tools: [...offer.tools],
+      toolFingerprints: [...toolFingerprints],
       decision,
     };
   }
@@ -236,6 +260,7 @@ function snapshotFromOffer(
     url: offer.url,
     host: offer.host,
     tools: [...offer.tools],
+    toolFingerprints: [...toolFingerprints],
     decision,
   };
 }
@@ -261,6 +286,7 @@ function normalizeDecision(value: unknown): ServerOfferDecision {
 function classifyMismatch(
   previous: OfferProposalSnapshot,
   current: ServerOffer,
+  belt: Belt,
 ): OfferReviewReason {
   if (
     previous.kind === "runs-program" &&
@@ -269,6 +295,14 @@ function classifyMismatch(
     previous.version !== current.version
   ) {
     return "version-changed";
+  }
+  if (
+    snapshotDestinationKey(previous) === offerDestinationKey(current) &&
+    JSON.stringify(previous.tools) === JSON.stringify(current.tools) &&
+    JSON.stringify(previous.toolFingerprints) !==
+      JSON.stringify(fingerprintsForOffer(belt, current))
+  ) {
+    return "definition-changed";
   }
   if (snapshotDestinationKey(previous) !== offerDestinationKey(current)) {
     return "destination-changed";
@@ -286,6 +320,8 @@ function reasonLabel(reason: OfferReviewReason): string {
       return "Package, command, or address changed; previous proposal cleared and needs another look.";
     case "tools-changed":
       return "Affected tools changed; previous proposal cleared and needs another look.";
+    case "definition-changed":
+      return "Tool definition changed; previous proposal cleared and needs another look.";
   }
 }
 
@@ -303,6 +339,7 @@ function buildReturnLabel(
 
 function reconcileSnapshots(
   plan: ServerPlan,
+  belt: Belt,
   state: ServerOfferReturnState | undefined,
 ): {
   choices: ServerOfferChoice[];
@@ -334,7 +371,7 @@ function reconcileSnapshots(
   // Pass 1: match unchanged offers by exact server, destination, and tools.
   for (let index = 0; index < plan.offers.length; index += 1) {
     const offer = plan.offers[index]!;
-    const pool = exactPools.get(offerIdentityKey(offer));
+    const pool = exactPools.get(offerIdentityKey(offer, belt));
     const matchIndex = pool?.find((candidate) => unused.has(candidate));
     if (matchIndex !== undefined) {
       unused.delete(matchIndex);
@@ -373,7 +410,7 @@ function reconcileSnapshots(
         needsReview.push({
           index,
           server: offer.server,
-          reason: classifyMismatch(previous, offer),
+          reason: classifyMismatch(previous, offer, belt),
           previousDecision: normalizeDecision(previous.decision),
           previousDestination: snapshotDestinationLabel(previous),
           currentDestination: offerDestinationLabel(offer),
@@ -537,6 +574,7 @@ function renderNotice(
 export function captureServerOfferReturnState(
   plan: ServerPlan,
   choices: readonly ServerOfferChoice[],
+  belt: Belt,
   inspectedOfferIndex: number | null = null,
 ): ServerOfferReturnState {
   const snapshots: OfferProposalSnapshot[] = plan.offers.map((offer, index) => {
@@ -549,6 +587,7 @@ export function captureServerOfferReturnState(
     return snapshotFromOffer(
       offer,
       match === undefined ? "unanswered" : normalizeDecision(match.decision),
+      fingerprintsForOffer(belt, offer),
     );
   });
 
@@ -575,6 +614,7 @@ export function openServerOfferChoiceScreen(
   const plan = planForBelt(options.belt, options.known);
   const { choices, carriedCount, needsReview, removed } = reconcileSnapshots(
     plan,
+    options.belt,
     options.state,
   );
   const hasChoices = options.state !== undefined;
@@ -613,6 +653,7 @@ export function openServerOfferChoiceScreen(
   const nextState = captureServerOfferReturnState(
     plan,
     choices,
+    options.belt,
     returnTarget?.index ?? null,
   );
 
@@ -714,7 +755,7 @@ export function inspectServerOfferTools(
 
   if (!normalizedAction.ok) {
     const message = "The submitted action is not valid.";
-    const reconciled = reconcileSnapshots(plan, currentState);
+    const reconciled = reconcileSnapshots(plan, options.belt, currentState);
     return {
       screen: "inspect-tools",
       status: "invalid",
@@ -735,7 +776,7 @@ export function inspectServerOfferTools(
     options.offerIndex >= plan.offers.length
   ) {
     const message = "The selected server offer does not exist in this plan.";
-    const reconciled = reconcileSnapshots(plan, currentState);
+    const reconciled = reconcileSnapshots(plan, options.belt, currentState);
     return {
       screen: "inspect-tools",
       status: "invalid",
@@ -750,7 +791,11 @@ export function inspectServerOfferTools(
     };
   }
 
-  const reconciledChoices = reconcileSnapshots(plan, currentState);
+  const reconciledChoices = reconcileSnapshots(
+    plan,
+    options.belt,
+    currentState,
+  );
   const submittedChoices = Object.keys(normalizedAction.normalized).some(
     (key) => key.startsWith("offer-"),
   )
@@ -774,6 +819,7 @@ export function inspectServerOfferTools(
     const nextState = captureServerOfferReturnState(
       plan,
       choiceResult.choices,
+      options.belt,
       options.offerIndex,
     );
     return {
@@ -812,6 +858,7 @@ export function inspectServerOfferTools(
     const nextState = captureServerOfferReturnState(
       plan,
       previewResult.choices,
+      options.belt,
       options.offerIndex,
     );
     return {
@@ -835,6 +882,7 @@ export function inspectServerOfferTools(
   const nextState = captureServerOfferReturnState(
     plan,
     choiceResult.choices,
+    options.belt,
     options.offerIndex,
   );
 

@@ -450,6 +450,37 @@ test("clears carried choice when tools change for the same server and destinatio
   assert.match(renderPage(returned.view), /Affected tools changed/);
 });
 
+test("clears carried choice when a tool definition fingerprint changes", () => {
+  const original = makeBelt([
+    urlServer("api", "https://api.example.test/mcp", ["list_items"]),
+  ]);
+  const updated = makeBelt([
+    {
+      ...urlServer("api", "https://api.example.test/mcp", ["list_items"]),
+      tools: [{ name: "list_items", fingerprint: `sha256:${"c".repeat(64)}` }],
+    },
+  ]);
+
+  const inspected = inspectServerOfferTools({
+    belt: original,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "add"]]),
+    offerIndex: 0,
+  });
+  assert.equal(inspected.status, "proposed");
+
+  const returned = returnToServerOfferChoices({
+    belt: updated,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.carriedCount, 0);
+  assert.equal(returned.choices[0].decision, "unanswered");
+  assert.equal(returned.needsReview.length, 1);
+  assert.equal(returned.needsReview[0].reason, "definition-changed");
+  assert.match(renderPage(returned.view), /Tool definition changed/);
+});
+
 test("rejects wrong action, out-of-range offer index, and invalid choice without granting consent", () => {
   const belt = makeBelt([
     packageServer("alpha", "npm:@example-org/alpha@1.0.0", ["tool_a"]),
