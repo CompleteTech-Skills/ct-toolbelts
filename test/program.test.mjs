@@ -1215,6 +1215,7 @@ function beltWorld(o = {}) {
   return w;
 }
 const theseVersions = "Yes, these versions only";
+const andNewSkills = "Yes, and later updates and new skills too";
 const beltSkill = `${repo}/skills/example-skill-1`;
 const beltSkill2 = `${repo}/skills/example-skill-2`;
 
@@ -1439,10 +1440,159 @@ test("trouble after the yes asks whether to keep the rest, and a no undoes every
   );
 });
 
+test("answers given while a belt is prepared are only kept if it loads", async (t) => {
+  const w = beltWorld();
+  const { home, wording } = await withServer(t);
+  await importBelt(
+    home,
+    beltText("reports", [
+      toolItem("sums", ["add_numbers"]),
+      skillItem(w.current.commit),
+      skillItem(w.second.commit, "example-skill-2"),
+    ]),
+  );
+  const file = (name) => readFile(join(dataRoot(home), name), "utf8");
+  let version = 0;
+  const attempt = async (p, about, keepRest) => {
+    const before = p.asked.length;
+    p.reply = (message) => {
+      if (/^Load the belt/.test(message)) {
+        // The server changes its tool while the person reads the question.
+        writeFileSync(wording, `Add two numbers, version ${++version}`);
+        return theseVersions;
+      }
+      if (/^This tool changed/.test(message))
+        return "Yes, this tool as it is now";
+      if (/can't be loaded/.test(message)) return keepRest;
+      return message.includes(beltSkill2) ? "No, keep it paused" : about;
+    };
+    const { text } = await p.call("load", { name: "reports" });
+    return { text, asked: p.asked.slice(before) };
+  };
+  const open = async () => {
+    const p = start(t, {
+      world: w,
+      home,
+      scanners: [scanner([flagged("command-injection")])],
+      answer: ({ params }) => p.reply(params.message),
+    });
+    await p.hello();
+    return p;
+  };
+
+  const always = "Yes, always allow what was found";
+  const once = "Yes, for this session";
+  const p = await open();
+  for (const about of [always, once, once]) {
+    const { text, asked } = await attempt(p, about, "No");
+    assert.match(text, /"refused"/);
+    // The belt, the changed tool, both skills, and whether to keep the rest.
+    // An answer that was still in force would leave a question out.
+    assert.equal(asked.length, 5, asked.join("\n"));
+    await assert.rejects(file("trust.json"), /ENOENT/);
+    await assert.rejects(file("overrides.json"), /ENOENT/);
+  }
+
+  const kept = await attempt(p, always, "Yes");
+  assert.match(kept.text, /Loaded 2 items/);
+  const overrides = JSON.parse(await file("overrides.json"));
+  assert.ok(overrides.length > 0);
+  assert.doesNotMatch(JSON.stringify(overrides), /example-skill-2/);
+  // The changed tool was saved as it is now, so only the paused skill asks.
+  const next = await open();
+  next.reply = (message) => {
+    assert.doesNotMatch(message, /This tool changed|add_numbers:/);
+    return /^Load the belt/.test(message)
+      ? theseVersions
+      : /can't be loaded/.test(message)
+        ? "Yes"
+        : "No, keep it paused";
+  };
+  const again = await next.call("load", { name: "reports" });
+  assert.match(again.text, /Loaded 2 items/);
+  assert.equal(next.asked.length, 3);
+  assert.match(
+    next.asked[0],
+    new RegExp(`Already allowed: ${beltSkill}, sums/add_numbers`),
+  );
+});
+
+test("a skill has one name, in search and in a belt", async (t) => {
+  for (const beltFirst of [false, true]) {
+    const w = beltWorld();
+    const home = await newHome(t);
+    await importBelt(home, beltText("reports", [skillItem(w.current.commit)]));
+    const o = { world: w, home, args: session("one") };
+    const p = start(t, {
+      ...o,
+      answer: ({ params }) =>
+        /^Load the belt/.test(params.message)
+          ? theseVersions
+          : /search words/.test(params.message)
+            ? "Yes, always"
+            : "Yes, this version only",
+    });
+    await p.hello();
+    await p.call("search", { query: "pdf" });
+    const names = beltFirst ? ["reports", id] : [id, "reports"];
+    for (const name of names) {
+      const { items } = JSON.parse((await p.call("load", { name })).text);
+      assert.deepEqual(
+        items.map((item) => item.name),
+        [beltSkill],
+      );
+    }
+    assert.equal(p.asked.length, 2); // the search, and the skill one time
+    assert.match((await p.call("status")).text, /Items in context: 1,/);
+    for (const name of [id, beltSkill])
+      assert.match((await p.call("read_skill", { name })).text, /HERON/);
+
+    await p.call("unload", { name: "reports" });
+    assert.match((await p.call("read_skill", { name: id })).text, /HERON/);
+    await p.call("unload", { name: id });
+    for (const name of [id, beltSkill])
+      assert.match((await p.call("read_skill", { name })).text, /not loaded/);
+    await p.stop();
+    // The name from the search still works after a restart.
+    const later = start(t, o);
+    await later.hello();
+    assert.match((await later.call("load", { name: id })).text, /"loaded"/);
+    assert.equal(later.asked.length, 0);
+  }
+});
+
+test("a belt that replaces an imported one takes over no answer", async (t) => {
+  const w = beltWorld();
+  const home = await newHome(t);
+  await importBelt(home, beltText("grows", [skillItem(w.current.commit)]), []);
+  const choices = [];
+  let answer = andNewSkills;
+  const p = start(t, {
+    world: w,
+    home,
+    answer: ({ params }) => {
+      choices.push(params.requestedSchema.properties.answer.enum);
+      return answer;
+    },
+  });
+  await p.hello();
+  const load = async () =>
+    (await p.call("load", { name: "grows@imported" })).text;
+  assert.match(await load(), /"waiting"/); // it was not one of the choices
+  assert.ok(!choices[0].includes(andNewSkills));
+  answer = "Yes, and later updates too";
+  assert.match(await load(), /"loaded"/);
+  const other = skillItem(w.second.commit, "example-skill-2");
+  await importBelt(home, beltText("grows", [other]), ["--replace"]);
+  assert.match(await load(), /"loaded"/);
+  assert.equal(p.asked.length, 3);
+  assert.match(p.asked[2], /download from GitHub.*example-skill-2/s);
+});
+
 test("updates and new items follow the answer for the belt", async (t) => {
   for (const [answer, asksForNew] of [
     ["Yes, and later updates too", true],
-    ["Yes, and what the belt adds later", false],
+    [andNewSkills, false],
   ]) {
     const w = beltWorld();
     const home = await newHome(t);
@@ -1490,6 +1640,7 @@ test("updates and new items follow the answer for the belt", async (t) => {
     const before = p.asked.length;
     await p.call("load", { name: "grows@imported" });
     assert.equal(p.asked.length, before + 1);
+    assert.match(p.asked.at(-1), /Load the belt grows/);
     assert.match(p.asked.at(-1), /imported from a file or link/);
   }
 });
@@ -1580,6 +1731,12 @@ test("import refuses what is not a belt, and never replaces one unasked", async 
       new Response(beltText("linked", [skillItem("b".repeat(40))])),
   });
   assert.match(link.out, /Added the belt linked 1\.0\.0/);
+  // A link can hold anybody's belt, so it never counts as the person's own.
+  const claimed = await importBelt(home, "", ["--mine"], {
+    from: "https://belts.example.org/reports.yaml",
+  });
+  assert.equal(claimed.code, 2);
+  assert.match(claimed.out, /--mine is for a file/);
 });
 
 test("OpenClaw gets a session of its own, and Hermes has to name one", () => {

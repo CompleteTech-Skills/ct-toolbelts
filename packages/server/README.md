@@ -31,8 +31,12 @@ Importing loads nothing. The agent then loads the belt by its name, or by
 - **One question:** it lists every new skill with its commit, every new tool with
   its description, and what is left out and why. Items that were allowed before
   are not asked about again.
-- **Answers:** these versions only, later updates too, or also what the belt adds
-  later. A tool always asks again when its definition changes.
+- **Answers:** these versions only, later updates too, or also skills that the
+  belt adds later. The last one isn't offered for an imported belt, because
+  another file can take its name. A new tool always asks, and so does a tool
+  whose definition changed.
+- **One name for a skill:** its repository and folder. A skill that was allowed
+  through search isn't asked about again in a belt with the same commit.
 - **Commits:** GitHub serves commits of forks under the name of the original
   repository. A new skill is left out unless its commit is in the history of the
   repository's default branch.

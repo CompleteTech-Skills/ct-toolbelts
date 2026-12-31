@@ -486,11 +486,10 @@ async function importBelt(
 ): Promise<number> {
   const root = dirname(libraryRoot(o.platform, o.env, o.home));
   const { library, readLink } = openBelts(root, o, now);
-  const isLink = /^https?:\/\//i.test(command.from);
   let text: string;
-  if (command.mine && !isLink) text = await readFile(command.from, "utf8");
+  if (command.mine) text = await readFile(command.from, "utf8");
   else {
-    const found = isLink
+    const found = /^https?:\/\//i.test(command.from)
       ? await readLink(command.from)
       : await previewImport(
           { kind: "file", path: command.from },

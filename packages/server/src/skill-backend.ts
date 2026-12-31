@@ -28,7 +28,7 @@ import { calculateLoadScore } from "../../core/src/load-score.ts";
 import type { SourceListing } from "../../connectors/src/connector-contract.ts";
 import type { Backend } from "./mcp-server.ts";
 import type { SessionState } from "./session-state.ts";
-import { prepareSkill, type Prepared } from "./belt-item-prepare.ts";
+import { prepareSkill, type PreparedForBelt } from "./belt-item-prepare.ts";
 import { createSkillReader, describeSkill } from "./skill-delivery.ts";
 
 /** Only a person can produce these. "unavailable" means nobody could be asked. */
@@ -37,7 +37,14 @@ export type Answer =
 export type AskPerson = (question: {
   message: string;
   kind:
-    "search" | "skill" | "tool" | "flagged" | "flagged-once" | "belt" | "go-on";
+    | "search"
+    | "skill"
+    | "tool"
+    | "flagged"
+    | "flagged-once"
+    | "belt"
+    | "belt-as-is"
+    | "go-on";
 }) => Promise<Answer>;
 
 export type SkillSearch = (text: string) => Promise<{
@@ -97,10 +104,16 @@ export type SkillParts = {
     id: string,
     identity: SkillFolderIdentity,
     grant: ApprovalEvidence | undefined,
-  ): Promise<Prepared>;
-  /** Records a prepared skill as loaded. */
-  keep(id: string, identity: SkillFolderIdentity): Promise<void>;
+  ): Promise<PreparedForBelt>;
 };
+
+/**
+ * The one name of a skill, wherever it was found. A search result may have the
+ * branch in its name, so that name only finds the folder.
+ */
+export const skillId = (
+  identity: Pick<SkillFolderIdentity, "repository" | "folder">,
+) => `${identity.repository}/${identity.folder}`;
 
 const SEARCH_SCOPE = "skill-sites";
 const MAX_RESULTS = 10;
@@ -272,10 +285,13 @@ export function createSkillBackend(
     return grant;
   }
 
-  /** Lets the person decide about a flagged skill. Null means it stays paused. */
+  /**
+   * Lets the person decide about a flagged skill. Null means it stays paused.
+   * A yes comes back as a function that remembers it, for when the skill loads.
+   */
   async function askAboutFlags(
     screen: PauseScreen,
-  ): Promise<"once" | "for-good" | null> {
+  ): Promise<(() => Promise<void>) | null> {
     if (!screen.choices.includes("allow-once")) return null;
     const reasons = flagReasons(screen);
     // Nobody can allow something for good that the question does not show.
@@ -301,24 +317,23 @@ export function createSkillBackend(
       } Only say yes if you trust github.com/${screen.item.repository}.${always}`,
     });
     if (answer === "this-version") {
-      const done = resolvePause(screen, "allow-once", "person", allowances);
-      return done.status === "allowed-once" ? "once" : null;
+      return async () => {
+        resolvePause(screen, "allow-once", "person", allowances);
+      };
     }
     if (answer === "with-updates" && forGood) {
       const done = resolvePause(screen, "override", "person", allowances);
       if (done.status !== "override") return null;
-      await deps.overrides.add(
-        createOverrides(
-          {
-            repository: screen.item.repository,
-            path: screen.item.path,
-            skillSha256: screen.skillSha256,
-          },
-          done.covers,
-          { by: "person", now: () => new Date() },
-        ),
+      const added = createOverrides(
+        {
+          repository: screen.item.repository,
+          path: screen.item.path,
+          skillSha256: screen.skillSha256,
+        },
+        done.covers,
+        { by: "person", now: () => new Date() },
       );
-      return "for-good";
+      return () => deps.overrides.add(added);
     }
     return null;
   }
@@ -331,6 +346,8 @@ export function createSkillBackend(
     report: ScanReport;
     evidence: ScanEvidence;
     refused?: string;
+    /** Saves the person's answer about the findings. Call it on loading. */
+    remember?: () => Promise<void>;
   }> {
     const report = await deps.scan(folder);
     const item: FlaggedItem = {
@@ -353,8 +370,8 @@ export function createSkillBackend(
     const evidence = effectiveScan(item, report, covered, allowances);
     const screen = pauseScreen(item, report, covered, allowances);
     if (!screen) return { report, evidence };
-    if ((await askAboutFlags(screen)) !== null)
-      return { report, evidence: "passed" };
+    const remember = await askAboutFlags(screen);
+    if (remember) return { report, evidence: "passed", remember };
     return {
       report,
       evidence,
@@ -382,6 +399,7 @@ export function createSkillBackend(
     async prepare(id, identity, grant) {
       let note = "";
       let refused: string | undefined;
+      let remember: (() => Promise<void>) | undefined;
       const result = await prepareSkill(
         {
           kind: "skill",
@@ -397,6 +415,7 @@ export function createSkillBackend(
           async scan(folder) {
             const checked = await check(id, folder);
             refused = checked.refused;
+            remember = checked.remember;
             note = scanNote(checked.report);
             return { ...checked.report, evidence: checked.evidence };
           },
@@ -413,12 +432,13 @@ export function createSkillBackend(
         failed: result.failed.map((failure) =>
           refused === undefined ? failure : { ...failure, reason: refused },
         ),
+        async keep() {
+          await remember?.();
+          await deps.origins.set(id, identity);
+          loadedIdentity.set(id, identity);
+          inMemory.add(id);
+        },
       };
-    },
-    async keep(id, identity) {
-      await deps.origins.set(id, identity);
-      loadedIdentity.set(id, identity);
-      inMemory.add(id);
     },
   };
 
@@ -461,17 +481,18 @@ export function createSkillBackend(
       ].join("\n");
     },
 
-    async load(name) {
-      const known = listed.get(name);
-      const before = known ? undefined : await deps.origins.get(name);
+    async load(wanted) {
+      const known = listed.get(wanted);
+      const before = known ? undefined : await deps.origins.get(wanted);
       if (!known && !before)
         return {
           status: "refused",
-          message: `${plainLine(name, 200)} is not a search result from this session. Search first, then load a name from the results.`,
+          message: `${plainLine(wanted, 200)} is not a search result from this session. Search first, then load a name from the results.`,
         };
       const identity = await deps.locate(
         known ?? { repo: before!.repository, path: before!.folder },
       );
+      const name = skillId(identity);
 
       const saved = await deps.grants.find("skill", name);
       let grant = saved;
@@ -501,7 +522,7 @@ export function createSkillBackend(
         };
 
       const folder = await deps.download(identity);
-      const { report, evidence, refused } = await check(name, folder);
+      const { report, evidence, refused, remember } = await check(name, folder);
       if (refused !== undefined)
         return { status: "refused", message: `${name} ${refused}` };
       let decision = decide("load", name, identity.commit, evidence, grant);
@@ -529,7 +550,10 @@ export function createSkillBackend(
         };
 
       const skill = await deliver(name, folder);
+      await remember?.();
       await deps.origins.set(name, identity);
+      // The search name keeps working in a later process of this session.
+      if (wanted !== name) await deps.origins.set(wanted, identity);
       loadedIdentity.set(name, identity);
       if (saveGrant && grant) await deps.grants.save(grant, name);
       const updated =

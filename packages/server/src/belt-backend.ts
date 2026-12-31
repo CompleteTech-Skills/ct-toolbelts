@@ -12,6 +12,7 @@ import type {
 import type { CommitMembership } from "../../core/src/commit-membership.ts";
 import type { SkillFolderIdentity } from "../../core/src/skill-folder-cache.ts";
 import { describeScore } from "../../picker/src/score-warning.ts";
+import type { PreparedForBelt } from "./belt-item-prepare.ts";
 import type { PreparedItem } from "./belt-load.ts";
 import { loadBelt } from "./belt-load.ts";
 import type { Backend } from "./mcp-server.ts";
@@ -19,6 +20,7 @@ import { projectSessionLoad } from "./project-session-load.ts";
 import type { SessionState } from "./session-state.ts";
 import {
   plainLine,
+  skillId,
   waiting,
   type AskPerson,
   type GrantStore,
@@ -89,8 +91,8 @@ export function createBeltBackend(deps: BeltBackendDeps) {
     belongs: BeltBackendDeps["belongs"],
   ): Promise<SkillRow> {
     const repository = item.repo.replace(/^github\.com\//, "");
-    const label = `${repository}/${item.path}`;
     const identity = { repository, folder: item.path, commit: item.commit };
+    const label = skillId(identity);
     const line = `skill ${label}, commit ${item.commit.slice(0, 12)}`;
     const own = await deps.grants.find("skill", label);
     const grant = own ?? beltGrant;
@@ -225,7 +227,12 @@ export function createBeltBackend(deps: BeltBackendDeps) {
       };
 
     const scopeId = `${source}:${belt.name}`;
-    const beltGrant = await deps.grants.find("belt", scopeId);
+    // An imported belt only changes when another file takes its name, and an
+    // answer about one file says nothing about the next.
+    const mayGrow = source !== "imported";
+    const beltGrant = mayGrow
+      ? await deps.grants.find("belt", scopeId)
+      : undefined;
     const checks = new Map<string, Promise<CommitMembership>>();
     const belongs = (repository: string, commit: string) => {
       const key = `${repository}@${commit}`;
@@ -262,7 +269,7 @@ export function createBeltBackend(deps: BeltBackendDeps) {
     let newItemsToo = false;
     if (asking.length) {
       const answer = await deps.ask({
-        kind: "belt",
+        kind: mayGrow ? "belt" : "belt-as-is",
         message: question(belt, source, { skills: skillRows, tools: toolRows }),
       });
       if (answer === "no")
@@ -289,6 +296,7 @@ export function createBeltBackend(deps: BeltBackendDeps) {
         .map((row) => [`tool:${row.label}`, row.grant!]),
     );
     const window = await deps.contextWindow();
+    const keep = new Map<string, PreparedForBelt["keep"]>();
     const result = await loadBelt(belt.items, {
       async prepare(item): Promise<PreparedItem> {
         const nothing = async () => {};
@@ -307,7 +315,13 @@ export function createBeltBackend(deps: BeltBackendDeps) {
               ],
               release: nothing,
             };
-          return deps.skills.prepare(row.label, row.identity, row.grant);
+          const prepared = await deps.skills.prepare(
+            row.label,
+            row.identity,
+            row.grant,
+          );
+          keep.set(row.label, prepared.keep);
+          return prepared;
         }
         const usable = item.tools.filter(
           (tool) =>
@@ -335,6 +349,8 @@ export function createBeltBackend(deps: BeltBackendDeps) {
           },
           given,
         );
+        for (const tool of usable)
+          keep.set(`${item.server}/${tool.name}`, prepared.keep);
         return { ...prepared, failed: [...failed, ...prepared.failed] };
       },
       score: async (items) =>
@@ -361,10 +377,10 @@ export function createBeltBackend(deps: BeltBackendDeps) {
       const label =
         item.kind === "tool" ? `${item.server}/${item.name}` : item.name;
       const row = byLabel.get(label)!;
-      if (item.kind === "skill")
-        await deps.skills.keep(label, (row as SkillRow).identity);
-      else await deps.tools.keep(label);
-      if (row.ask && row.grant) await deps.grants.save(row.grant, label);
+      await keep.get(label)!(label);
+      // A tool saves its own, because its definition may have changed since.
+      if (item.kind === "skill" && row.ask && row.grant)
+        await deps.grants.save(row.grant, label);
     }
     if (newItemsToo)
       await deps.grants.save(
