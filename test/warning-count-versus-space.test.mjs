@@ -651,6 +651,84 @@ function explainWithInput(input, score = calculateLoadScore(input)) {
   });
 }
 
+test("distinguishes just below the confirmation threshold from an exact half-up score", () => {
+  for (const [tokens, multiplier, contribution, headline, confirm] of [
+    [36_000, 4.136111111111111, "just under 74.45", "Slow down: 74.9", "none"],
+    [29_780, 5, "74.45", "Strong warning: 75", "click"],
+  ]) {
+    const input = {
+      items: [{ kind: "tool", loaded: true, tokens }],
+      totalContext: 100_000,
+      multiplier,
+    };
+    // The two exact terms are 74.449999999999998 and 74.45.
+    for (const result of [explainWithInput(input), expandedLoad(input)]) {
+      assertContribution(result, 74.45, contribution, "occupied space");
+      assert.equal(result.warning.confirm, confirm);
+      assert.equal(mayLoad(result.warning, false), confirm === "none");
+      assert.equal(mayLoad(result.warning, true), true);
+      for (const output of renderings(result)) {
+        assert.ok(output.includes(headline));
+        assert.ok(output.includes(SLOW_DOWN_MESSAGE));
+        assert.ok(output.includes("Item count: 1 (contribution: 0.5)"));
+        assert.equal(
+          output.includes("Confirm before loading."),
+          confirm === "click",
+        );
+      }
+    }
+  }
+});
+
+test("keeps extra digits when shortening a mixed load's contribution would imply slow-down", () => {
+  const result = explainWithInput({
+    items: [
+      { kind: "skill", tokens: 2_000, resident: true, loaded: false },
+      { kind: "tool", tokens: 17_580, loaded: true },
+    ],
+    freeContext: 98_000,
+    multiplier: 4.99999999,
+  });
+  assert.equal(result.itemCountContribution, 1);
+  assertContribution(result, 48.9499999021, "48.9499999021", "occupied space");
+  for (const output of renderings(result)) {
+    assert.match(output, /! Warning: 49\.9/);
+    assert.match(output, /Occupied tokens: 19,580/);
+    assert.match(output, /Available capacity: 100,000 tokens/);
+    assert.match(output, /19\.58% of capacity/);
+  }
+});
+
+test("qualifies usage when the percentage and contribution both round up to the confirmation boundary", () => {
+  const result = explainWithInput({
+    items: [
+      { kind: "skill", tokens: 29_579, resident: true, loaded: false },
+      { kind: "tool", tokens: 0.9999999999999999, loaded: true },
+    ],
+    freeContext: 70_421,
+  });
+  assert.equal(result.headline, "> Slow down: 74.9");
+  assert.equal(result.warning.confirm, "none");
+  assertContribution(result, 73.95, "just under 73.95", "occupied space");
+  for (const output of renderings(result)) {
+    assert.match(output, /about 29\.58% of capacity/);
+  }
+});
+
+test("shows a half point lost when a large space contribution becomes a number", () => {
+  const result = explainWithInput({
+    items: [
+      { kind: "tool", tokens: 1e16, loaded: true },
+      { kind: "tool", tokens: 1, loaded: true },
+    ],
+    totalContext: 100,
+    multiplier: 1,
+  });
+  assert.equal(result.headline, "!! Strong warning: 5000000000000001.5");
+  assert.equal(result.itemCountContribution, 1);
+  assertContribution(result, 5e15, "5,000,000,000,000,000.5", "occupied space");
+});
+
 const largeResidentLoad = {
   residentCount: 1_999_999_999_999_999,
   residentTokens: 1e16,

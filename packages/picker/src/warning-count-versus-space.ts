@@ -73,15 +73,59 @@ function formatNumber(value: number): string {
   return decimal.includes("e") ? decimal : numberFormat.format(value);
 }
 
-function formatCalculated(value: number, compareWith?: number): string {
+type Fraction = { numerator: bigint; denominator: bigint };
+
+function formatPercentage(value: number, exact: Fraction): string {
+  if (value > 0 && value < 2 ** -1022) return `about ${formatNumber(value)}`;
+  const rounded = Number(value.toPrecision(8));
+  const printed = decimalFraction(rounded);
+  const approximate =
+    printed.numerator * exact.denominator !==
+    exact.numerator * printed.denominator;
+  return approximate ? `about ${formatNumber(rounded)}` : formatNumber(rounded);
+}
+
+// Count contributes an integral number of tenths, so rounding the space
+// term half up must give the same tenths before and after formatting.
+function roundedTenths({ numerator, denominator }: Fraction): bigint {
+  return (20n * numerator + denominator) / (2n * denominator);
+}
+
+// Every half-tenth boundary is a whole hundredth. If even the full Number
+// changes the score, show the exact hundredths or a strict upper bound.
+function formatHundredths({ numerator, denominator }: Fraction): string {
+  const scaled = 100n * numerator;
+  const hundredths = (scaled + denominator - 1n) / denominator;
+  const whole = (hundredths / 100n).toLocaleString("en-US");
+  const digits = String(hundredths % 100n)
+    .padStart(2, "0")
+    .replace(/0+$/, "");
+  const bound = digits ? `${whole}.${digits}` : whole;
+  return hundredths * denominator === scaled ? bound : `just under ${bound}`;
+}
+
+function formatContribution(
+  { spaceContribution: value, exact, leader }: SpaceBreakdown,
+  countContribution: number,
+): string {
+  if (value === null || !exact) return "unavailable";
+
+  const tenths = roundedTenths(exact.contribution);
+  if (roundedTenths(decimalFraction(value)) !== tenths) {
+    return formatHundredths(exact.contribution);
+  }
+  if (value === countContribution && leader !== "tie") {
+    const direction = leader === "occupied space" ? "over" : "under";
+    return `just ${direction} ${formatNumber(value)}`;
+  }
   // Subnormal results may have lost significant digits before formatting.
   if (value > 0 && value < 2 ** -1022) return `about ${formatNumber(value)}`;
   const rounded = Number(value.toPrecision(8));
-  // Never round a difference away or make equal contributions look different.
   if (
     rounded === value ||
-    (compareWith !== undefined &&
-      Math.sign(rounded - compareWith) !== Math.sign(value - compareWith))
+    Math.sign(rounded - countContribution) !==
+      Math.sign(value - countContribution) ||
+    roundedTenths(decimalFraction(rounded)) !== tenths
   ) {
     return formatNumber(value);
   }
@@ -110,6 +154,7 @@ type SpaceBreakdown = Pick<
   "percentUsed" | "spaceContribution"
 > & {
   leader: "item count" | "occupied space" | "tie" | null;
+  exact?: { percent: Fraction; contribution: Fraction };
   estimated?: boolean;
   roundedTotals?: boolean;
   comparison?: "rounded" | "inconsistent" | "precision";
@@ -145,7 +190,7 @@ function roundRatio(numerator: bigint, denominator: bigint): number | null {
 }
 
 // Match the scorer's decimal interpretation, including scientific notation.
-function decimalFraction(value: number) {
+function decimalFraction(value: number): Fraction {
   const [mantissa, exponent = "0"] = String(value).split("e");
   const [whole, fraction = ""] = mantissa.split(".");
   const power = Number(exponent) - fraction.length;
@@ -269,6 +314,10 @@ function computeSpaceBreakdown(
   return {
     percentUsed: roundRatio(percentNumerator, raw.denominator),
     spaceContribution,
+    exact: {
+      percent: { numerator: percentNumerator, denominator: raw.denominator },
+      contribution: { numerator, denominator },
+    },
     leader,
     // Even identical score fields can hide different sums of item tokens.
     estimated: !input && tokensUsed > 0,
@@ -293,16 +342,11 @@ function buildExplanationLines(
   score: LoadScore,
   multiplier: number,
   itemCountContribution: number,
-  {
-    percentUsed,
-    spaceContribution,
-    leader,
-    comparison,
-    estimated,
-    roundedTotals,
-  }: SpaceBreakdown,
+  space: SpaceBreakdown,
   estimateLabel: string | null,
 ): string[] {
+  const { percentUsed, exact, leader, comparison, estimated, roundedTotals } =
+    space;
   const lines: string[] = [
     `Item count: ${formatNumber(score.itemCount)} (contribution: ${formatNumber(itemCountContribution)}).`,
     `Occupied tokens: ${formatNumber(score.tokensUsed)}.`,
@@ -328,17 +372,10 @@ function buildExplanationLines(
     const usage =
       percentUsed === null
         ? "percentage unavailable"
-        : comparison === "inconsistent" || comparison === "precision"
+        : !exact
           ? `about ${formatNumber(percentUsed)}% of capacity`
-          : `${formatCalculated(percentUsed)}% of capacity`;
-    let contribution = "unavailable";
-    if (spaceContribution !== null) {
-      contribution = formatCalculated(spaceContribution, itemCountContribution);
-      if (spaceContribution === itemCountContribution && leader !== "tie") {
-        const direction = leader === "occupied space" ? "over" : "under";
-        contribution = `just ${direction} ${contribution}`;
-      }
-    }
+          : `${formatPercentage(percentUsed, exact.percent)}% of capacity`;
+    const contribution = formatContribution(space, itemCountContribution);
     const label = estimated
       ? "Occupied space (estimate from rounded totals)"
       : "Occupied space";
