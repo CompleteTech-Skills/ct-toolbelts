@@ -14,16 +14,47 @@ export type UsagePartRoundingAttribution = {
   }[];
 };
 
-const codePointLength = (text: string): number => Array.from(text).length;
+const ALL_REMAINDERS = 0b1111;
+
+const codePointLength = (text: string): number => {
+  let count = 0;
+  for (let i = 0; i < text.length; i += 1) {
+    const code = text.charCodeAt(i);
+    if (
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      i + 1 < text.length &&
+      (text.charCodeAt(i + 1) & 0xfc00) === 0xdc00
+    ) {
+      i += 1;
+    }
+    count += 1;
+  }
+  return count;
+};
+
 const estimatedTokens = (characters: number): number =>
   Math.ceil(characters / 4);
 
-const addRemainder = (reachable: ReadonlySet<number>, remainder: number) => {
-  const result = new Set<number>();
-  for (const current of reachable) {
-    result.add((current + remainder) % 4);
+const rotateLeft4 = (mask: number, shift: number): number =>
+  shift === 0
+    ? mask
+    : ((mask << shift) | (mask >>> (4 - shift))) & ALL_REMAINDERS;
+
+const addRemainder = (mask: number, remainder: number): number =>
+  remainder === 0 ? mask : mask | rotateLeft4(mask, remainder);
+
+const combineRemainders = (left: number, right: number): number => {
+  if (left === ALL_REMAINDERS || right === ALL_REMAINDERS) {
+    return ALL_REMAINDERS;
   }
-  return result;
+  let combined = 0;
+  for (let shift = 0; shift < 4; shift += 1) {
+    if ((right & (1 << shift)) !== 0) {
+      combined |= rotateLeft4(left, shift);
+    }
+  }
+  return combined;
 };
 
 /**
@@ -63,52 +94,51 @@ export function usagePartRoundingAttribution(input: {
   }
 
   const summaryCharacters = codePointLength(input.summary);
-  const partCharacters = uniqueParts.map((part) => codePointLength(part.text));
-  const prefixRemainders: Set<number>[] = [new Set([0])];
-  for (const characters of partCharacters) {
-    prefixRemainders.push(
-      new Set([
-        ...prefixRemainders[prefixRemainders.length - 1]!,
-        ...addRemainder(
-          prefixRemainders[prefixRemainders.length - 1]!,
-          characters % 4,
-        ),
-      ]),
-    );
-  }
-  const suffixRemainders: Set<number>[] = Array.from(
-    { length: partCharacters.length + 1 },
-    () => new Set<number>(),
-  );
-  suffixRemainders[partCharacters.length] = new Set([0]);
-  for (let index = partCharacters.length - 1; index >= 0; index -= 1) {
-    suffixRemainders[index] = new Set([
-      ...suffixRemainders[index + 1]!,
-      ...addRemainder(suffixRemainders[index + 1]!, partCharacters[index]! % 4),
-    ]);
+  const count = uniqueParts.length;
+  const partCharacters = new Array<number>(count);
+  const partRemainders = new Uint8Array(count);
+  const prefix = new Uint8Array(count);
+
+  let prefixMask = 1 << (summaryCharacters % 4);
+  for (let index = 0; index < count; index += 1) {
+    prefix[index] = prefixMask;
+    const length = codePointLength(uniqueParts[index].text);
+    const remainder = length % 4;
+    partCharacters[index] = length;
+    partRemainders[index] = remainder;
+    prefixMask = addRemainder(prefixMask, remainder);
   }
 
-  const result = uniqueParts.map((part, index) => {
-    const reachable = new Set<number>();
-    for (const before of prefixRemainders[index]!) {
-      for (const after of suffixRemainders[index + 1]!) {
-        reachable.add((summaryCharacters + before + after) % 4);
-      }
-    }
+  const result = new Array<{
+    name: string;
+    minimumMarginalEstimatedTokens: number;
+    maximumMarginalEstimatedTokens: number;
+  }>(count);
 
-    const ownRemainder = partCharacters[index] % 4;
-    const increases = [...reachable].map(
-      (remainder) =>
+  let suffixMask = 1;
+  for (let index = count - 1; index >= 0; index -= 1) {
+    const reachable = combineRemainders(prefix[index], suffixMask);
+    const ownLength = partCharacters[index];
+    const ownRemainder = partRemainders[index];
+    const fullTokens = Math.floor(ownLength / 4);
+    let minIncrease = Infinity;
+    let maxIncrease = -Infinity;
+    for (let remainder = 0; remainder < 4; remainder += 1) {
+      if ((reachable & (1 << remainder)) === 0) continue;
+      const increase =
         Math.ceil((remainder + ownRemainder) / 4) -
         Math.ceil(remainder / 4) +
-        Math.floor(partCharacters[index] / 4),
-    );
-    return {
-      name: part.name,
-      minimumMarginalEstimatedTokens: Math.min(...increases),
-      maximumMarginalEstimatedTokens: Math.max(...increases),
+        fullTokens;
+      if (increase < minIncrease) minIncrease = increase;
+      if (increase > maxIncrease) maxIncrease = increase;
+    }
+    result[index] = {
+      name: uniqueParts[index].name,
+      minimumMarginalEstimatedTokens: minIncrease,
+      maximumMarginalEstimatedTokens: maxIncrease,
     };
-  });
+    suffixMask = addRemainder(suffixMask, ownRemainder);
+  }
 
   return {
     summaryEstimatedTokens: estimatedTokens(summaryCharacters),
