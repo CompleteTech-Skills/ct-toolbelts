@@ -177,7 +177,11 @@ export function searchAllSources<I, R>(
     const clearResources = () => {
       const cleanup = clearTimer;
       clearTimer = undefined;
-      cleanup?.();
+      try {
+        cleanup?.();
+      } catch {
+        // Isolate timer disposal errors so listener removal and settlement still run.
+      }
       removeAbortListener();
     };
     const finish = () => {
@@ -267,8 +271,15 @@ export function searchAllSources<I, R>(
       });
     try {
       const disposeTimer = startTimer(onTimeout, options.timeLimitMs);
-      if (finished) disposeTimer();
-      else clearTimer = disposeTimer;
+      if (finished) {
+        try {
+          disposeTimer();
+        } catch {
+          // Leave the already settled outcome intact if timer disposal throws.
+        }
+      } else {
+        clearTimer = disposeTimer;
+      }
     } catch (error) {
       if (!finished) {
         finished = true;
