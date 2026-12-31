@@ -92,6 +92,27 @@ function runWorker(config) {
   });
 }
 
+function stopWorkerIfRunning(child) {
+  if (child.exitCode === null && child.signalCode === null) child.kill();
+}
+
+test("stops a held worker during cleanup", async () => {
+  const child = spawn(
+    process.execPath,
+    ["--input-type=module", "--eval", "process.stdin.resume()"],
+    { stdio: ["pipe", "ignore", "ignore"] },
+  );
+  const closed = new Promise((resolve) =>
+    child.once("close", (code, signal) => resolve([code, signal])),
+  );
+
+  stopWorkerIfRunning(child);
+
+  const [code, signal] = await closed;
+  assert.equal(code, null);
+  assert.equal(signal, "SIGTERM");
+});
+
 test("fresh processes share reservations, cached answers, and the daily reset", async (t) => {
   const raw = await mkdtemp(join(tmpdir(), "quota-fresh-process-"));
   const root = await realpath(raw);
@@ -108,6 +129,7 @@ test("fresh processes share reservations, cached answers, and the daily reset", 
     answer: "published answer",
     hold: true,
   });
+  t.after(() => stopWorkerIfRunning(first.child));
   const started = await first.next();
   assert.deepEqual(started, { started: true });
 
