@@ -318,6 +318,27 @@ test("rendered group form submits answer controls with inspect and summary actio
   });
   assert.equal(page.state().mode, "evidence");
   assert.equal(page.state().draftAnswers[0]?.answer, "approve");
+
+  page.handle({
+    request: ["req-rendered-form"],
+    action: [BELT_REVIEW_RETURN_ACTION],
+    group: [group.targetId],
+  });
+  page.handle({
+    request: ["req-rendered-form"],
+    action: [BELT_REVIEW_SUMMARIZE_ACTION],
+    "page-action": [BELT_REVIEW_SUMMARIZE_ACTION],
+    [field]: ["approve"],
+  });
+  assert.equal(page.state().mode, "summary");
+  assert.equal(page.state().lastSummary?.answeredCount, 1);
+  assert.equal(
+    page
+      .state()
+      .lastSummary?.proposedAnswers.find((entry) => entry.itemId === helperId)
+      ?.proposedAnswer,
+    "approve",
+  );
 });
 
 test("submitting Not answered removes a saved draft from the summary", () => {
