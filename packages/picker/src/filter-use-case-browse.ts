@@ -97,14 +97,14 @@ function addBit(set: BitSet, id: number) {
 }
 
 type Phrase = { words: string[]; positions: number[]; example: string };
-type TermBucket = { positions: BitSet; fullRows: number };
+type TermBucket = { id: number; positions: BitSet; fullRows: number };
+type Query = { terms: TermBucket[]; counts: OriginCounts };
 type Label = {
   value: string;
   labelKey: string;
   displayKey: string;
   example: string;
-  queryKey: string;
-  candidates: TermBucket[];
+  query: Query;
 };
 
 const SUBSTRING_WORD =
@@ -138,8 +138,9 @@ function useCaseKeys(value: string, words = fieldWords(value)) {
   // Zero-width spaces and other invisible characters can separate query
   // terms. Ignore them only when deciding which choices need a cue.
   const visible = wording.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
-  const displayKey =
-    visible === wording ? lower : cleanOneLine(visible).toLowerCase();
+  const displayKey = (
+    visible === wording ? lower : cleanOneLine(visible).toLowerCase()
+  ).normalize("NFC");
   return { labelKey, displayKey, queryKey };
 }
 
@@ -148,7 +149,8 @@ function indexPhrases(scope: readonly IndexEntry[]) {
   // block boundaries so an intersection already gives us an entry mask.
   const blocks = Math.ceil(scope.length / 32);
   const phrases = new Map<string, Phrase>();
-  const statedMask: BitSet = new Map();
+  const statedMask = new Int32Array(blocks);
+  let phraseCount = 0;
   let labelled = 0;
   let stated = 0;
   for (const entry of scope) {
@@ -156,9 +158,10 @@ function indexPhrases(scope: readonly IndexEntry[]) {
     if (!uses?.value.length) continue;
     const id = labelled++;
     if (uses.origin === "stated") {
-      addBit(statedMask, id);
+      statedMask[id >>> 5] |= 1 << (id % 32);
       stated++;
     }
+    phraseCount += uses.value.length;
     for (const [row, value] of uses.value.entries()) {
       let phrase = phrases.get(value);
       if (!phrase) {
@@ -173,7 +176,7 @@ function indexPhrases(scope: readonly IndexEntry[]) {
     }
   }
   const totals = { stated, workedOut: labelled - stated };
-  return { phrases, statedMask, labelled, blocks, totals };
+  return { phrases, phraseCount, statedMask, labelled, blocks, totals };
 }
 
 function indexTerm(bucket: TermBucket | undefined, positions: number[]) {
@@ -275,21 +278,28 @@ function substringMatcher(byTerm: Map<string, TermBucket>) {
 }
 
 function indexUseCases(scope: readonly IndexEntry[]) {
-  const { phrases, statedMask, labelled, blocks, totals } = indexPhrases(scope);
+  const { phrases, phraseCount, statedMask, labelled, blocks, totals } =
+    indexPhrases(scope);
   const labels = new Map<string, Label>();
+  const queries = new Map<string, Query>();
   const byTerm = new Map<string, TermBucket>();
   for (const [value, { words, example }] of phrases) {
-    const keys = useCaseKeys(value, words);
-    if (!keys.queryKey || labels.has(keys.labelKey)) continue;
-    const candidates = keys.queryKey.split(" ").map((term) => {
-      let bucket = byTerm.get(term);
-      if (!bucket) {
-        bucket = { positions: new Map(), fullRows: 0 };
-        byTerm.set(term, bucket);
-      }
-      return bucket;
-    });
-    labels.set(keys.labelKey, { ...keys, value, example, candidates });
+    const { labelKey, displayKey, queryKey } = useCaseKeys(value, words);
+    if (!queryKey || labels.has(labelKey)) continue;
+    let query = queries.get(queryKey);
+    if (!query) {
+      const terms = queryKey.split(" ").map((term) => {
+        let bucket = byTerm.get(term);
+        if (!bucket) {
+          bucket = { id: byTerm.size, positions: new Map(), fullRows: 0 };
+          byTerm.set(term, bucket);
+        }
+        return bucket;
+      });
+      query = { terms, counts: { stated: 0, workedOut: 0 } };
+      queries.set(queryKey, query);
+    }
+    labels.set(labelKey, { labelKey, displayKey, value, example, query });
   }
 
   // Keep stop words in fields for queries made only of stop words. Match
@@ -309,16 +319,37 @@ function indexUseCases(scope: readonly IndexEntry[]) {
 
   // Up to 20 phrases per checked entry fit in one row mask. A term can
   // cover a whole row even if every phrase has a different suffix.
+  const universal = new Set<TermBucket>();
   for (const bucket of byTerm.values()) {
     if (bucket.positions.size * 32 < labelled) continue;
     const counts: number[] = [];
+    let hits = 0;
     for (const [position, bits] of bucket.positions) {
       const row = Math.floor(position / blocks);
-      counts[row] = (counts[row] ?? 0) + bitCount(bits);
+      const count = bitCount(bits);
+      hits += count;
+      counts[row] = (counts[row] ?? 0) + count;
       if (counts[row] === labelled && row < 32) bucket.fullRows |= 1 << row;
     }
+    if (hits === phraseCount) universal.add(bucket);
   }
-  return { labels, statedMask, labelled, blocks, totals };
+
+  const pending: Query[] = [];
+  for (const query of queries.values()) {
+    let fullRows = -1;
+    for (const bucket of query.terms) fullRows &= bucket.fullRows;
+    if (fullRows) {
+      query.counts = totals;
+      continue;
+    }
+    // A term present in every phrase cannot narrow any intersection.
+    query.terms = query.terms
+      .filter((bucket) => !universal.has(bucket))
+      .sort(compareTerms);
+    pending.push(query);
+  }
+  countMatches(pending, statedMask);
+  return labels;
 }
 
 // Count a 32-bit block in four lookups regardless of its density.
@@ -336,37 +367,66 @@ function bitCount(bits: number) {
   );
 }
 
-function matchingCounts(
-  { candidates }: Label,
-  { statedMask, labelled, blocks, totals }: ReturnType<typeof indexUseCases>,
-): OriginCounts {
-  let fullRows = -1;
-  let smallest = candidates[0].positions;
-  for (const bucket of candidates) {
-    fullRows &= bucket.fullRows;
-    if (bucket.positions.size < smallest.size) smallest = bucket.positions;
+function compareTerms(a: TermBucket, b: TermBucket) {
+  return a.positions.size - b.positions.size || a.id - b.id;
+}
+
+function compareQueries(a: Query, b: Query) {
+  const length = Math.min(a.terms.length, b.terms.length);
+  for (let i = 0; i < length; i++) {
+    const order = compareTerms(a.terms[i], b.terms[i]);
+    if (order) return order;
   }
-  if (fullRows) return totals;
-  const matches: BitSet = new Map();
-  let stated = 0;
-  let workedOut = 0;
-  for (const [position, bits] of smallest) {
-    // Intersect within one phrase before folding rows onto the same entries.
-    const block = position % blocks;
-    const seen = matches.get(block) ?? 0;
-    let added = bits & ~seen;
-    for (const bucket of candidates) {
-      if (!added) break;
-      added &= bucket.positions.get(position) ?? 0;
+  return a.terms.length - b.terms.length;
+}
+
+// Store alternating block numbers and masks. Each depth reuses its buffer
+// when the next query takes a different branch.
+function intersect(previous: number[], positions: BitSet, result: number[]) {
+  result.length = 0;
+  for (let i = 0; i < previous.length; i += 2) {
+    const block = previous[i];
+    const bits = previous[i + 1] & (positions.get(block) ?? 0);
+    if (bits) result.push(block, bits);
+  }
+}
+
+function countMatches(queries: Query[], statedMask: Int32Array) {
+  // Visit the implicit tree of rarest-first queries in prefix order. Only
+  // the path to the previous query needs to stay in memory.
+  const path: number[][] = [];
+  let previous: TermBucket[] = [];
+  const seen = new Int32Array(statedMask.length);
+  const touched: number[] = [];
+  for (const { terms, counts } of queries.sort(compareQueries)) {
+    let depth = 0;
+    while (depth < terms.length && terms[depth] === previous[depth]) depth++;
+    for (; depth < terms.length; depth++) {
+      const result = (path[depth] ??= []);
+      const { positions } = terms[depth];
+      if (depth === 0) {
+        result.length = 0;
+        for (const [block, bits] of positions) result.push(block, bits);
+      } else {
+        intersect(path[depth - 1], positions, result);
+      }
     }
-    if (!added) continue;
-    matches.set(block, seen | added);
-    const mask = statedMask.get(block) ?? 0;
-    stated += bitCount(added & mask);
-    workedOut += bitCount(added & ~mask);
-    if (stated + workedOut === labelled) break;
+    previous = terms;
+
+    // Fold rows onto entries only after all terms matched in one phrase.
+    const matches = path[depth - 1];
+    for (let i = 0; i < matches.length; i += 2) {
+      const block = matches[i] % seen.length;
+      if (!seen[block]) touched.push(block);
+      seen[block] |= matches[i + 1];
+    }
+    for (const block of touched) {
+      counts.stated += bitCount(seen[block] & statedMask[block]);
+      counts.workedOut += bitCount(seen[block] & ~statedMask[block]);
+      seen[block] = 0;
+    }
+    touched.length = 0;
   }
-  return { stated, workedOut };
 }
 
 function useCaseField(
@@ -374,8 +434,7 @@ function useCaseField(
   active: string | undefined,
   matches: readonly IndexEntry[],
 ) {
-  const index = indexUseCases(scope);
-  const { labels } = index;
+  const labels = indexUseCases(scope);
   const options = [
     el("option", { value: "" }, `Any use case (${countLabel(scope.length)})`),
   ];
@@ -392,7 +451,6 @@ function useCaseField(
     }
     options.push(useCaseOption(active, originCounts(matches), true, note));
   }
-  const counts = new Map<string, OriginCounts>();
   // Group visible matches even when other labels sort between the raw
   // spellings. Break ties by label key so entry order cannot renumber them.
   const ordered = [...labels.values()].sort((a, b) => {
@@ -413,12 +471,7 @@ function useCaseField(
       options.push(useCaseOption(active, originCounts(matches), true, note));
       continue;
     }
-    let count = counts.get(label.queryKey);
-    if (!count) {
-      count = matchingCounts(label, index);
-      counts.set(label.queryKey, count);
-    }
-    options.push(useCaseOption(label.value, count, false, cue));
+    options.push(useCaseOption(label.value, label.query.counts, false, cue));
   }
   return {
     note,

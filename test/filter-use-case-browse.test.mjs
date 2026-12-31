@@ -261,6 +261,31 @@ test("zero-width spaces leave distinct use case variants identifiable when selec
   }
 });
 
+test("canonically equivalent visible use cases retain their own cues and searches", () => {
+  for (const decomposed of ["Ca\u200Bfe\u0301", "Cafe\u200B\u0301"]) {
+    const values = ["Café", decomposed];
+    const entries = values.map((value, i) =>
+      checkIndexEntry(entry(String(i), [value], { name: `Guide ${i}` })),
+    );
+    const initial = useCaseBrowseView(entries);
+    const options = choices(initial).slice(1);
+    assert.equal(options.length, 2);
+    for (const [i, useCase] of values.entries()) {
+      const option = options.find((node) => node.attrs.value === useCase);
+      const cue = `variant ${options.indexOf(option) + 1}, includes Guide ${i}`;
+      assert.ok(text(option).includes(cue), text(option));
+      const selected = submit(initial, /^Show results$/, {
+        useCase: [option.attrs.value],
+      });
+      const view = useCaseBrowseView(entries.toReversed(), selected.filters);
+      assert.deepEqual(choices(view).map(text), choices(initial).map(text));
+      assert.equal(submit(view, /^Show results$/).filters.useCase, useCase);
+      assert.deepEqual(elements(view.body, "h3").map(text), [entries[i].name]);
+      assert.ok(renderUpdate(view).announcement.includes(cue));
+    }
+  }
+});
+
 function limitedUseCaseReads(entries) {
   let reads = 0;
   return entries.map((item) => {
@@ -294,11 +319,47 @@ test("10,000 distinct options do not rescan the entries for each label", () => {
 });
 
 const formats =
-  "pdf doc docx xls xlsx csv txt xml html jpg png svg gif zip".split(" ");
+  "pdf doc docx xls xlsx csv txt xml html jpg png svg gif zip tsv".split(" ");
 
 function exportLabel(mask) {
   return ["Export", ...formats.filter((_, bit) => mask & (1 << bit))].join(" ");
 }
+
+test("overlapping format queries share block intersections and agree with the index", () => {
+  const entries = Array.from({ length: 1024 }, (_, i) =>
+    checkIndexEntry(
+      entry(String(i), undefined, {
+        kind: stated("tool"),
+        useCases: {
+          value: Array.from({ length: 20 }, (_, j) =>
+            exportLabel(20 * i + j + 1),
+          ),
+          origin: i % 5 === 0 ? "worked-out" : "stated",
+        },
+      }),
+    ),
+  );
+  // Each numeric lookup probes a bitmap block. Scanning even the smallest
+  // term per query visits over 5.4 million blocks on this fixture.
+  const get = Map.prototype.get;
+  let probes = 0;
+  let options;
+  try {
+    Map.prototype.get = function (key) {
+      if (typeof key === "number") probes++;
+      return get.call(this, key);
+    };
+    options = choices(useCaseBrowseView(entries));
+  } finally {
+    Map.prototype.get = get;
+  }
+  assert.ok(probes < 5_000_000, `${probes} block probes`);
+  assert.equal(options.length, entries.length * 20 + 1);
+  const sample = new Set([1, 32, 63, 513, 8191, 16384, 20480].map(exportLabel));
+  const selected = options.filter((option) => sample.has(option.attrs.value));
+  assert.equal(selected.length, sample.size);
+  assertOptionCounts(entries, selected);
+});
 
 test("10,000 distinct queries sharing a match reuse the full origin counts", () => {
   const shared = exportLabel((1 << formats.length) - 1);
