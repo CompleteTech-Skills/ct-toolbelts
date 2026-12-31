@@ -35,6 +35,10 @@ export type ExportWarningItemLocations =
       readonly message: string;
     };
 
+function hasNonBlankText(value: unknown): value is string {
+  return typeof value === "string" && value.trim().length > 0;
+}
+
 /**
  * Bind each warning to its belt item and one-based tool positions. A revision
  * mismatch or cancellation returns no locations, so old positions cannot leak.
@@ -84,15 +88,18 @@ export function locateExportWarningsInSelectedBelt(
       continue;
     }
 
+    const hasPackage = hasNonBlankText(item.package);
+    const hasUrl = hasNonBlankText(item.url);
+    const originKind =
+      hasPackage && hasUrl
+        ? "conflicting"
+        : hasPackage || hasUrl
+          ? null
+          : "missing";
     if (
       warning.code === "non_portable_server_origin" &&
       warning.server === item.server &&
-      warning.originKind ===
-        (item.package && item.url
-          ? "conflicting"
-          : item.package || item.url
-            ? null
-            : "missing")
+      warning.originKind === originKind
     ) {
       const affectedToolPositions = warning.affectedTools.flatMap(
         (name, warningToolIndex) => {

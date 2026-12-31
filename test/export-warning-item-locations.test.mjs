@@ -128,6 +128,43 @@ test("keeps unknown visibility distinct from private visibility", () => {
   );
 });
 
+test("matches missing origins when package or url contains only whitespace", () => {
+  const selected = entry([
+    {
+      kind: "tool",
+      server: "blank-package",
+      package: "   ",
+      tools: [{ name: "one", fingerprint: FP }],
+    },
+    {
+      kind: "tool",
+      server: "blank-url",
+      url: "\t ",
+      tools: [{ name: "two", fingerprint: FP }],
+    },
+    {
+      kind: "tool",
+      server: "portable-after-blanks",
+      package: "npm:portable@1.0.0",
+      tools: [{ name: "three", fingerprint: FP }],
+    },
+  ]);
+  const result = locateExportWarningsInSelectedBelt(review(selected), selected);
+
+  assert.equal(result.status, "matched");
+  assert.deepEqual(
+    result.locations.map((location) => [
+      location.itemPosition,
+      location.warning.server,
+      location.warning.originKind,
+    ]),
+    [
+      [1, "blank-package", "missing"],
+      [2, "blank-url", "missing"],
+    ],
+  );
+});
+
 test("changed belt order makes the review stale and returns no previous positions", () => {
   const original = entry(items);
   const priorReview = review(original);
