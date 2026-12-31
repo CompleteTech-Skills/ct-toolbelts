@@ -2,15 +2,15 @@ import type { IndexEntry } from "./index-entry.ts";
 import {
   hasEffectiveQueryText,
   indexFieldValueMatchesWord,
+  rankIndexEntries,
   searchIndex,
   type FieldMatch,
   type IndexFilters,
   type IndexHit,
   type IndexQuery,
   type IndexSearchResult,
+  type ScoredEntry,
 } from "./index-search.ts";
-
-const MAX_SEARCH_LIMIT = 50;
 
 export type MatchEvidenceOrigin = "stated" | "worked-out" | "unmarked";
 
@@ -79,11 +79,6 @@ export type QueryResultMatchChanges = {
   };
   items: QueryResultMatchChange[];
   addedIds: string[];
-};
-
-type RankedHit = {
-  hit: IndexHit;
-  rank: number;
 };
 
 const ORIGIN_ORDER: Record<MatchEvidenceOrigin, number> = {
@@ -187,33 +182,62 @@ function validateSnapshot(
   return { entriesById, hitsById };
 }
 
-function collectAllVisible(
-  entries: readonly IndexEntry[],
-  baseQuery: IndexQuery,
-): Map<string, RankedHit> {
-  const byId = new Map<string, RankedHit>();
-  let offset = 0;
+function visibleById(rows: readonly ScoredEntry[]) {
+  return new Map(
+    rows.map(({ entry, matched }, index) => [
+      entry.id,
+      { matched, rank: index + 1 },
+    ]),
+  );
+}
 
-  while (true) {
-    const page = searchIndex(entries, {
-      ...baseQuery,
-      limit: MAX_SEARCH_LIMIT,
-      offset,
-    });
-    for (const hit of page.hits) {
-      byId.set(hit.id, { hit, rank: byId.size + 1 });
+// Without text the ranking omits rejected entries. Evaluate each active
+// filter on its own to recover both failures and surviving evidence.
+function filterOnlyEvidence(
+  entry: IndexEntry,
+  filters: IndexFilters = {},
+): Pick<ScoredEntry, "matched" | "hiddenBy"> {
+  const matched: FieldMatch[] = [];
+  const hiddenBy: (keyof IndexFilters)[] = [];
+  for (const key of ["kind", "category", "task", "useCase"] as const) {
+    const value = filters[key];
+    if (value === undefined) continue;
+    if (
+      (key === "task" || key === "useCase") &&
+      !hasEffectiveQueryText(value)
+    ) {
+      continue;
     }
-    if (page.nextOffset === undefined) break;
-    offset = page.nextOffset;
+    const [hit] = rankIndexEntries([entry], {
+      filters: { [key]: value },
+    }).visible;
+    if (hit === undefined) hiddenBy.push(key);
+    else matched.push(...hit.matched);
   }
+  return { matched, hiddenBy };
+}
 
-  return byId;
+function categoryMatchedByText(
+  entry: IndexEntry,
+  word: string,
+  query: IndexQuery,
+): boolean {
+  // Only the exact filter word can occur without a text match. Stemming
+  // can make a different query word match the same category value.
+  if (word !== query.filters?.category) return true;
+  if (!hasEffectiveQueryText(query.text)) return false;
+  const [hit] = rankIndexEntries([entry], { text: query.text }).visible;
+  return (
+    hit?.matched.some(
+      (match) => match.field === "category" && match.word === word,
+    ) ?? false
+  );
 }
 
 function fieldOrigins(
   entry: IndexEntry,
   match: FieldMatch,
-  queryText: string | undefined,
+  query: IndexQuery,
 ): MatchEvidenceOrigin[] {
   switch (match.field) {
     case "kind":
@@ -232,9 +256,9 @@ function fieldOrigins(
         origins.add(entry.category.origin);
       }
       if (
-        queryText !== undefined &&
-        indexFieldValueMatchesWord(queryText, match.word) &&
-        entry.sourceCategories?.some((value) =>
+        entry.sourceCategories !== undefined &&
+        categoryMatchedByText(entry, match.word, query) &&
+        entry.sourceCategories.some((value) =>
           indexFieldValueMatchesWord(value, match.word),
         )
       ) {
@@ -251,12 +275,12 @@ function fieldOrigins(
 function buildEvidenceMap(
   entry: IndexEntry,
   matches: readonly FieldMatch[],
-  queryText: string | undefined,
+  query: IndexQuery,
 ): Map<string, MatchEvidence> {
   const map = new Map<string, MatchEvidence>();
   for (const match of matches) {
     const key = matchKey(match.field, match.word);
-    const origins = fieldOrigins(entry, match, queryText);
+    const origins = fieldOrigins(entry, match, query);
     const existing = map.get(key);
     if (existing !== undefined) {
       const merged = new Set<MatchEvidenceOrigin>([
@@ -284,9 +308,10 @@ function cloneEvidence(evidence: MatchEvidence): MatchEvidence {
 }
 
 /**
- * Compare two searchIndex results for the same query and complete entry sets,
- * explaining word, field, and origin changes for every previously returned hit
- * in the existing search order without including unrelated listing text.
+ * Compare first pages for the same searchIndex query and complete entry sets.
+ * Page sizes may differ, but both pages must start at offset zero.
+ * Explain word, field, and origin changes in the previous page's search order
+ * without including unrelated listing text.
  */
 export function compareQueryResultMatchChanges(
   before: QueryResultSnapshot,
@@ -300,13 +325,20 @@ export function compareQueryResultMatchChanges(
   // Delegate query shape and pagination validation to searchIndex.
   searchIndex([], query);
 
-  const baseQuery: IndexQuery = {};
-  if (query.text !== undefined) baseQuery.text = query.text;
-  if (query.filters !== undefined) baseQuery.filters = { ...query.filters };
-  const hasText = hasEffectiveQueryText(baseQuery.text);
+  if ((query.offset ?? 0) !== 0) {
+    throw new TypeError(
+      "query result match comparison does not support offset",
+    );
+  }
 
-  const beforeVisible = collectAllVisible(before.entries, baseQuery);
-  const afterVisible = collectAllVisible(after.entries, baseQuery);
+  const beforeVisible = visibleById(
+    rankIndexEntries(before.entries, query).visible,
+  );
+  const afterRanking = rankIndexEntries(after.entries, query);
+  const afterVisible = visibleById(afterRanking.visible);
+  const afterHidden = new Map(
+    afterRanking.hidden.map((row) => [row.entry.id, row]),
+  );
 
   const counts = {
     retained: 0,
@@ -341,28 +373,19 @@ export function compareQueryResultMatchChanges(
     } else if (afterRanked !== undefined) {
       status = "moved-beyond-short-list";
       counts.movedBeyondShortList += 1;
-      afterMatches = afterRanked.hit.matched;
+      afterMatches = afterRanked.matched;
     } else if (afterEntry === undefined) {
       status = "removed";
       counts.removed += 1;
     } else {
-      const hiddenCheck = searchIndex([afterEntry], {
-        ...baseQuery,
-        limit: 1,
-        offset: 0,
-      });
-      if (hiddenCheck.hidden.total > 0 && hiddenCheck.hidden.best.length > 0) {
+      const hidden = afterRanking.hasText
+        ? afterHidden.get(id)
+        : filterOnlyEvidence(afterEntry, query.filters);
+      if (hidden !== undefined && hidden.hiddenBy.length > 0) {
         status = "hidden-by-filter";
         counts.hiddenByFilter += 1;
-        hiddenBy = [...hiddenCheck.hidden.best[0].hiddenBy];
-        if (hasText && baseQuery.text !== undefined) {
-          const textOnly = searchIndex([afterEntry], {
-            text: baseQuery.text,
-            limit: 1,
-            offset: 0,
-          });
-          afterMatches = textOnly.hits[0]?.matched ?? [];
-        }
+        hiddenBy = [...hidden.hiddenBy];
+        afterMatches = hidden.matched;
       } else {
         status = "no-longer-matches";
         counts.noLongerMatches += 1;
@@ -372,11 +395,11 @@ export function compareQueryResultMatchChanges(
     const beforeEvidence = buildEvidenceMap(
       beforeEntry,
       beforeHit.matched,
-      baseQuery.text,
+      query,
     );
     const afterEvidence =
       afterEntry !== undefined
-        ? buildEvidenceMap(afterEntry, afterMatches, baseQuery.text)
+        ? buildEvidenceMap(afterEntry, afterMatches, query)
         : new Map<string, MatchEvidence>();
 
     const gained: MatchEvidence[] = [];

@@ -428,3 +428,140 @@ test("rejects invalid inputs without mutating caller data", () => {
   assert.equal(ok.items[0].status, "retained");
   assert.equal(ok.items[0].fieldsChanged, false);
 });
+
+function compareEntries(before, after, query) {
+  return compareQueryResultMatchChanges(
+    { entries: before, result: searchIndex(before, query) },
+    { entries: after, result: searchIndex(after, query) },
+    query,
+  );
+}
+
+test("filter-only departures keep evidence from passing filters", () => {
+  const report = compareEntries(
+    [entry("x", { category: marked("security") })],
+    [entry("x", { category: marked("other") })],
+    { filters: { kind: "skill", category: "security" } },
+  );
+
+  assert.equal(report.counts.hiddenByFilter, 1);
+  assert.equal(report.counts.noLongerMatches, 0);
+  const [item] = report.items;
+  assert.equal(item.status, "hidden-by-filter");
+  assert.deepEqual(item.hiddenBy, ["category"]);
+  assert.deepEqual(item.retained, [
+    { field: "kind", word: "skill", origins: ["stated"] },
+  ]);
+  assert.deepEqual(item.lost, [
+    { field: "category", word: "security", origins: ["stated"] },
+  ]);
+});
+
+test("ignores ineffective text and lists only the failed active filters", () => {
+  const before = entry("x", {
+    tasks: marked([{ verb: "audit", object: "logs" }]),
+    useCases: marked(["review reports"]),
+  });
+  const after = entry("x", {
+    kind: marked("tool"),
+    tasks: marked([{ verb: "audit", object: "logs" }], "worked-out"),
+  });
+  const report = compareEntries([before], [after], {
+    text: " ... ",
+    filters: { useCase: "review", task: "audit logs", kind: "skill" },
+  });
+
+  const [item] = report.items;
+  assert.deepEqual(item.hiddenBy, ["kind", "useCase"]);
+  assert.deepEqual(item.retained, [
+    { field: "task", word: "audit", origins: ["worked-out"] },
+    { field: "task", word: "logs", origins: ["worked-out"] },
+  ]);
+  assert.equal(report.counts.originChanged, 1);
+
+  const inactive = compareEntries([before], [after], {
+    filters: { kind: "skill", task: "...", useCase: " " },
+  });
+  assert.deepEqual(inactive.items[0].hiddenBy, ["kind"]);
+});
+
+test("hidden text hits retain passing filter matches and origin changes", () => {
+  const before = entry("x", { name: "Audit", category: marked("security") });
+  const after = {
+    ...before,
+    kind: marked("skill", "worked-out"),
+    category: marked("other"),
+  };
+  const report = compareEntries([before], [after], {
+    text: "audit",
+    filters: { kind: "skill", category: "security" },
+  });
+
+  const [item] = report.items;
+  assert.deepEqual(item.hiddenBy, ["category"]);
+  assert.deepEqual(item.lost, [
+    { field: "category", word: "security", origins: ["stated"] },
+  ]);
+  assert.deepEqual(item.retained, [
+    { field: "name", word: "audit", origins: ["unmarked"] },
+    { field: "kind", word: "skill", origins: ["worked-out"] },
+  ]);
+  assert.deepEqual(item.originChanges, [
+    {
+      field: "kind",
+      word: "skill",
+      beforeOrigins: ["stated"],
+      afterOrigins: ["worked-out"],
+    },
+  ]);
+});
+
+test("rejects offset pages where a hit can move ahead of the page", () => {
+  const audit = (id) => entry(id, { name: "Audit" });
+  const before = [audit("a"), audit("b")];
+  const after = [audit("b"), audit("c")];
+  const query = { text: "audit", offset: 1, limit: 1 };
+
+  assert.throws(() => compareEntries(before, after, query), /offset/);
+});
+
+test("credits source categories only for the exact word matched by text", () => {
+  const before = entry("x", { category: marked("communication") });
+  const after = { ...before, sourceCategories: ["communications"] };
+  const report = compareEntries([before], [after], {
+    text: "communications communication",
+    filters: { category: "communication" },
+  });
+
+  const [item] = report.items;
+  assert.deepEqual(item.retained, [
+    { field: "category", word: "communication", origins: ["stated"] },
+    {
+      field: "category",
+      word: "communications",
+      origins: ["stated", "unmarked"],
+    },
+  ]);
+  assert.deepEqual(item.originChanges, [
+    {
+      field: "category",
+      word: "communications",
+      beforeOrigins: ["stated"],
+      afterOrigins: ["stated", "unmarked"],
+    },
+  ]);
+
+  // Search keeps the first raw spelling for each stem. When the singular
+  // comes first, text and filter legitimately share the same evidence pair.
+  const shared = compareEntries([before], [after], {
+    text: "communication communications",
+    filters: { category: "communication" },
+  });
+  assert.deepEqual(shared.items[0].retained, [
+    {
+      field: "category",
+      word: "communication",
+      origins: ["stated", "unmarked"],
+    },
+  ]);
+});
