@@ -10,17 +10,17 @@ const filterNames: readonly FilterName[] = ["task", "category", "kind"];
 // Filtered navigation drops punctuation-only text and tasks before searching.
 const searchable = /[\p{L}\p{M}\p{N}]/u;
 
+function pickerText(text = ""): string {
+  const trimmed = text.trim();
+  return searchable.test(trimmed) ? trimmed : "";
+}
+
 // Core search accepts extra filters that the picker cannot display or clear.
-function pickerFilters(
-  { task, category, kind }: IndexFilters,
-  omit?: FilterName,
-): IndexFilters {
+function pickerFilters({ task, category, kind }: IndexFilters): IndexFilters {
   const active: IndexFilters = {};
-  if (omit !== "task" && task !== undefined && searchable.test(task)) {
-    active.task = task;
-  }
-  if (omit !== "category" && category !== undefined) active.category = category;
-  if (omit !== "kind" && kind !== undefined) active.kind = kind;
+  if (task !== undefined && searchable.test(task)) active.task = task;
+  if (category !== undefined) active.category = category;
+  if (kind !== undefined) active.kind = kind;
   return active;
 }
 
@@ -61,13 +61,12 @@ export function applyFiltersWithFocus(
     readonly pageSize: number;
   },
 ): FilterRecoveryPage {
-  const text = options.text?.trim() ?? "";
   return currentPage(
     entries,
     {
       rememberedId: options.focusedId,
       selectedIds: [...options.selectedIds],
-      text: searchable.test(text) ? text : "",
+      text: pickerText(options.text),
       filters: pickerFilters(filters),
       pageSize: options.pageSize,
     },
@@ -82,16 +81,18 @@ export function removeFilterAndRecover(
   filter: FilterName,
   pageSize = previous.pageSize,
 ): FilterRecoveryPage {
-  if (!filterNames.includes(filter) || previous.filters[filter] === undefined) {
+  const filters = pickerFilters(previous.filters);
+  if (!filterNames.includes(filter) || filters[filter] === undefined) {
     throw new RangeError("Choose an active filter to remove");
   }
+  delete filters[filter];
   return currentPage(
     entries,
     {
       rememberedId: previous.rememberedId,
       selectedIds: [...previous.selectedIds],
-      text: previous.text,
-      filters: pickerFilters(previous.filters, filter),
+      text: pickerText(previous.text),
+      filters,
       pageSize,
     },
     true,
@@ -122,7 +123,8 @@ function suggestRemoval(
   let most = 0;
   for (const name of filterNames) {
     if (filters[name] === undefined) continue;
-    const remaining = pickerFilters(filters, name);
+    const remaining = { ...filters };
+    delete remaining[name];
     const count = hasQuery(text, remaining)
       ? searchIndex(entries, { text, filters: remaining, limit: 1 }).total
       : entries.length;

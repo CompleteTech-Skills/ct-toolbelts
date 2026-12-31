@@ -305,9 +305,31 @@ for (const [index, { id }] of converters.entries()) {
   });
 }
 
+test("an ineffective saved task cannot trigger a jump to the remembered result", () => {
+  const previous = {
+    rememberedId: "skill:b",
+    selectedIds: [],
+    text: "PDF",
+    pageSize: 1,
+    offset: 0,
+  };
+  for (const task of [undefined, "...", "", "  "]) {
+    const filters =
+      task === undefined ? { kind: "skill" } : { kind: "skill", task };
+    const saved = { ...previous, filters };
+    const { state } = nativePage(converters, saved);
+    assert.deepEqual(state.filters, { kind: "skill" });
+    assert.throws(() => removeFilterAndRecover(converters, saved, "task"), {
+      name: "RangeError",
+      message: "Choose an active filter to remove",
+    });
+  }
+});
+
 test("clearing the last filter without searchable text focuses the browse input", () => {
   for (const [text, filters] of [
     [undefined, { kind: "tool" }],
+    ["?!", { kind: "tool" }],
     ["  ", { kind: "tool" }],
     ["?!", { kind: "tool", task: "..." }],
   ]) {
@@ -318,9 +340,13 @@ test("clearing the last filter without searchable text focuses the browse input"
       text,
     });
     const page = removeFilterAndRecover(converters, applied, "kind");
+    const saved = { ...applied, text: text ?? "", filters };
+    assert.deepEqual(removeFilterAndRecover(converters, saved, "kind"), page);
     const { kind, state, html } = nativePage(converters, page);
     assert.equal(kind, "browse");
     assert.equal(page.status, "browsing");
+    assert.equal(page.text, "");
+    assert.equal(page.offset, 0);
     assert.equal(page.offset, state.offset);
     assert.equal(page.total, 0);
     assert.deepEqual(page.entries, []);
@@ -343,6 +369,8 @@ test("remaining search text determines which rows count after the last removal",
     { ...focus, focusedId: "skill:b", pageSize: 1, text: " PDF " },
   );
   const page = removeFilterAndRecover(entries, applied, "kind");
+  const saved = { ...applied, text: " PDF " };
+  assert.deepEqual(removeFilterAndRecover(entries, saved, "kind"), page);
   assert.equal(page.text, "PDF");
   assert.equal(page.offset, 1);
   assertNativeResult(entries, page, "skill:b");
