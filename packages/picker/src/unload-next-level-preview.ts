@@ -169,7 +169,7 @@ function previewSummaryLine(
   if (lowering.length === 0) {
     const hasUnknown = items.some((item) => item.effect === "unknown");
     return hasUnknown
-      ? "No single removal is known to lower the warning level. Some items have unknown retention."
+      ? "No single removal is known to lower the warning level. Some projected warning level changes are unknown."
       : `No single removal is projected to lower the warning from ${currentWarning.label}.`;
   }
   const names = lowering.map((item) => item.row.name).join(", ");

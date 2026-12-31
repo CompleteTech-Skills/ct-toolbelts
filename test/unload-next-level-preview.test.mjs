@@ -1,7 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { unloadControlId } from "../packages/picker/src/loaded-items.ts";
-import { renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 import { previewUnloadNextLevel } from "../packages/picker/src/unload-next-level-preview.ts";
 
 const makeWarning = (score, level, label, symbol = "!") => ({
@@ -185,6 +188,33 @@ test("unknown capacity produces unknown effects without promising a level drop",
   assert.match(preview.items[0].summary, /expected to stay in context/i);
   assert.match(preview.items[1].summary, /capacity is unknown/i);
   assert.doesNotMatch(preview.view.announcement ?? "", /Could lower warning/i);
+});
+
+test("unknown projected capacity leaves known retention intact in the summary and announcement", () => {
+  const skill = makeRow("skill:a", "skill", "alpha", 1180);
+  const preview = previewUnloadNextLevel(
+    {
+      loaded: [skill],
+      staying: [],
+      warning: makeWarning("30", "warning", "Warning"),
+    },
+    {
+      [skill.id]: {
+        status: "known",
+        warning: makeWarning("unknown", null, "Unknown", "?"),
+        staysInContext: true,
+      },
+    },
+  );
+
+  assert.deepEqual(preview.unknownItemIds, [skill.id]);
+  assert.deepEqual(preview.stayingItemIds, [skill.id]);
+  const { main, announcement } = renderUpdate(preview.view);
+  assert.match(main, /Expected to stay in context\./);
+  for (const text of [main, announcement]) {
+    assert.match(text, /Some projected warning level changes are unknown\./);
+    assert.doesNotMatch(text, /unknown retention|retention is uncertain/i);
+  }
 });
 
 test("missing and explicit unknown projections avoid promising savings", () => {
