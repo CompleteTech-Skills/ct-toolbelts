@@ -144,6 +144,10 @@ function transition(
   full: unknown,
   abbreviated: unknown,
 ): TruncationTransition {
+  if (field === "category") {
+    if (full === "other") full = undefined;
+    if (abbreviated === "other") abbreviated = undefined;
+  }
   const hasFull = full !== undefined;
   const hasAbbreviated = abbreviated !== undefined;
   if (!hasFull && !hasAbbreviated) return "unchanged-abstention";

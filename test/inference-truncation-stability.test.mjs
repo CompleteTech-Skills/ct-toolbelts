@@ -63,6 +63,42 @@ test("reports gained, lost, changed and unchanged abstaining fields separately",
   assert.equal(report.realAccuracyClaimed, false);
 });
 
+test("treats inferred other categories as abstentions in transitions", () => {
+  const report = measureInferenceTruncationStability([
+    {
+      id: "category-lost",
+      full: entry("category-lost", "Converts a PDF to text.", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+      abbreviated: entry("category-lost", "A useful", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+    },
+    {
+      id: "category-abstention",
+      full: entry("category-abstention", "A useful helper.", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+      abbreviated: entry("category-abstention", "A useful", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+    },
+  ]);
+
+  assert.deepEqual(report.fields.category.lost.ids, ["category-lost"]);
+  assert.deepEqual(report.fields.category.unchangedAbstentions.ids, [
+    "category-abstention",
+  ]);
+  assert.deepEqual(
+    report.pairDetails.map(({ fields }) => fields.category.transition),
+    ["lost", "unchanged-abstention"],
+  );
+});
+
 test("hand labels count correct answers lost and mistakes corrected, excluding unlabelled pairs", () => {
   const report = measureInferenceTruncationStability([
     {
