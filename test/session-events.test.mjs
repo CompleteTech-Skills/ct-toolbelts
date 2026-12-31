@@ -767,7 +767,12 @@ async function seedLock(path, owner, platform = process.platform) {
 }
 
 test("stale lock recovery serializes competing child processes", async (t) => {
-  for (const platform of new Set([process.platform, "darwin", "win32"])) {
+  // Windows cannot reliably create the symlink used by the POSIX simulation.
+  const platforms =
+    process.platform === "win32"
+      ? ["win32"]
+      : new Set([process.platform, "darwin", "win32"]);
+  for (const platform of platforms) {
     // Await each platform case so Node 22 keeps failures under this parent.
     await t.test(`serializes competing processes (${platform})`, async () => {
       const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
