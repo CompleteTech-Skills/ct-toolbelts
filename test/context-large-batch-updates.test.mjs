@@ -29,10 +29,9 @@ function referenceItems(before, change) {
     if (!next) return old;
     if (old.definitionInContext === false && next.definitionInContext !== false)
       return next;
-    if (next.tokens <= old.tokens) return old;
     if (old.definitionInContext !== false && next.definitionInContext === false)
-      return { ...next, definitionInContext: true };
-    return next;
+      return old;
+    return next.tokens > old.tokens ? next : old;
   });
   return updated.concat(
     change.items.filter(({ id }) => !before.some((item) => item.id === id)),

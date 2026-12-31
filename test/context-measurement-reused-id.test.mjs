@@ -465,13 +465,22 @@ test("reused tool id handles deferred definition becoming visible after removal 
     midFreeSpace(60_000, { totalWindow: 90_000 }),
     staleSnapshot,
   );
-  assert.equal(retainedReloaded.items[0].definitionInContext, true);
+  assert.deepEqual(retainedReloaded.items, [tool("search", 1_500, true)]);
   assertStep(retainedReloaded, {
     available: { tokens: 61_500, basis: "free-space", estimate: false },
     measuredResident: 1_500,
-    currentCounted: 2_400,
+    currentCounted: 1_500,
     itemCount: 1,
   });
+
+  // Only the visible definition adds the extra 900 tokens.
+  const retainedVisible = changeContext(
+    retainedReloaded,
+    { type: "expand", items: [tool("search", 2_400, true)] },
+    midFreeSpace(60_000, { totalWindow: 90_000 }),
+    staleSnapshot,
+  );
+  assertFreshEquivalent(retainedVisible, visible);
 
   // Fresh free-space measurement converges both paths to a freshly built state.
   const fresh = changeContext(
@@ -491,10 +500,10 @@ test("reused tool id handles deferred definition becoming visible after removal 
     visible.items,
   );
   const retainedFinal = changeContext(
-    retainedReloaded,
+    retainedVisible,
     { type: "load", items: [] },
     midFreeSpace(59_100, { totalWindow: 90_000 }),
-    retainedReloaded.items,
+    retainedVisible.items,
   );
   assertFreshEquivalent(clearedFinal, fresh);
   assertFreshEquivalent(retainedFinal, fresh);
