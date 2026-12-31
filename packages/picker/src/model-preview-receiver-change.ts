@@ -7,7 +7,8 @@ export type ModelOptionVisibility = "public" | "private";
 export type ModelPreviewSnapshotOptions = {
   /**
    * Optional visibility aligned by index with `current.example.options`.
-   * Required to filter individual private options out when `current.allowPrivate` is false.
+   * When omitted and `current.allowPrivate` is false, example options are hidden
+   * because their privacy cannot be verified.
    */
   currentOptionVisibility?: readonly ModelOptionVisibility[];
 };
@@ -47,6 +48,7 @@ function privateOmissionText(count: number): string {
 function privateExplanation(
   current: ModelScreen,
   omittedCount: number | null,
+  visibilityKnown: boolean,
 ): string[] {
   const lines: string[] = [];
   if (current.allowPrivate) {
@@ -56,7 +58,11 @@ function privateExplanation(
         : "Private skills and belts would be included if the decision model is turned on.",
     );
   } else {
-    lines.push("Private skills and belts are excluded from this preview.");
+    lines.push(
+      visibilityKnown
+        ? "Private skills and belts are excluded from this preview."
+        : "Option privacy is unknown; example options are not shown.",
+    );
     if (omittedCount !== null) {
       lines.push(privateOmissionText(omittedCount));
     }
@@ -75,8 +81,8 @@ export function compareModelPreviewReceivers(
   const hostChanged = previous.receiver.host !== current.receiver.host;
   const hostedChanged = previous.hosted !== current.hosted;
   const onChanged = previous.on !== current.on;
-  const receiverChanged =
-    idChanged || nameChanged || hostChanged || hostedChanged;
+  const destinationChanged = idChanged || hostChanged || hostedChanged;
+  const receiverChanged = destinationChanged || nameChanged;
 
   return {
     receiverChanged,
@@ -85,7 +91,7 @@ export function compareModelPreviewReceivers(
     hostChanged,
     hostedChanged,
     onChanged,
-    sameNameDifferentDestination: receiverChanged && !nameChanged,
+    sameNameDifferentDestination: destinationChanged && !nameChanged,
     previousStatus: hostingLabel(previous.hosted),
     currentStatus: hostingLabel(current.hosted),
     previousState: powerLabel(previous.on),
@@ -99,6 +105,13 @@ function changeHeadline(comparison: ReceiverComparison): string {
   }
   if (comparison.sameNameDifferentDestination) {
     return "Recipient changed: the previous preview described a different destination even though the display name is unchanged.";
+  }
+  if (
+    !comparison.idChanged &&
+    !comparison.hostChanged &&
+    !comparison.hostedChanged
+  ) {
+    return "Recipient display name changed; the destination is unchanged.";
   }
   return "Recipient changed: the previous preview described a different destination.";
 }
@@ -158,7 +171,8 @@ export function modelPreviewReceiverChangeView(
 
   let omittedCount: number | null = null;
   const visibleOptions = current.example.options.filter((_option, index) => {
-    if (current.allowPrivate || visibility === undefined) return true;
+    if (current.allowPrivate) return true;
+    if (visibility === undefined) return false;
     return visibility[index] === "public";
   });
 
@@ -206,8 +220,8 @@ export function modelPreviewReceiverChangeView(
     el("h2", {}, "Current example and private data"),
     el("p", {}, current.example.job),
     ...optionNodes,
-    ...privateExplanation(current, omittedCount).map((line) =>
-      el("p", {}, line),
+    ...privateExplanation(current, omittedCount, visibility !== undefined).map(
+      (line) => el("p", {}, line),
     ),
   );
 
@@ -215,7 +229,11 @@ export function modelPreviewReceiverChangeView(
     comparison.receiverChanged
       ? comparison.sameNameDifferentDestination
         ? `Recipient changed to ${recipientSummary(current)}; previous preview described a different destination even though the display name is unchanged`
-        : `Recipient changed from ${recipientSummary(previous)} to ${recipientSummary(current)}`
+        : !comparison.idChanged &&
+            !comparison.hostChanged &&
+            !comparison.hostedChanged
+          ? `Recipient display name changed to ${current.receiver.name}; destination is unchanged`
+          : `Recipient changed from ${recipientSummary(previous)} to ${recipientSummary(current)}`
       : `Recipient unchanged: ${recipientSummary(current)}`,
     comparison.onChanged && comparison.currentState === "off"
       ? "Decision model returned to off"
@@ -223,7 +241,7 @@ export function modelPreviewReceiverChangeView(
     current.allowPrivate
       ? "Private skills and belts included"
       : omittedCount === null
-        ? "Private skills and belts excluded"
+        ? "Option privacy is unknown; example options are not shown"
         : `Private skills and belts excluded; ${privateOmissionText(omittedCount)}`,
   ];
 

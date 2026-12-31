@@ -195,6 +195,62 @@ test("view is strictly read-only with no forms, inputs, buttons or external link
   assert.doesNotMatch(html, /<(form|input|button|select|a)\b/i);
 });
 
+test("unknown option visibility hides options and says privacy is unknown", () => {
+  const previous = makeSnapshot();
+  const current = makeSnapshot({ allowPrivate: false });
+  const view = modelPreviewReceiverChangeView(previous, current);
+  const html = renderNodes(view.body);
+
+  assert.match(html, /No options shown in this example\./);
+  assert.match(
+    html,
+    /Option privacy is unknown; example options are not shown\./,
+  );
+  assert.doesNotMatch(
+    html,
+    /public-runner|private-audit|Internal release checklist/,
+  );
+  assert.match(
+    view.announcement ?? "",
+    /Option privacy is unknown; example options are not shown/,
+  );
+  assert.doesNotMatch(
+    view.announcement ?? "",
+    /Private skills and belts excluded/,
+  );
+});
+
+test("display-name-only edit does not claim the destination changed", () => {
+  const previous = makeSnapshot({
+    receiver: { id: "rec-a", name: "Helper", host: "alpha.example" },
+  });
+  const current = makeSnapshot({
+    receiver: { id: "rec-a", name: "Assistant", host: "alpha.example" },
+  });
+  const comparison = compareModelPreviewReceivers(previous, current);
+  assert.equal(comparison.receiverChanged, true);
+  assert.equal(comparison.nameChanged, true);
+  assert.equal(comparison.sameNameDifferentDestination, false);
+
+  const view = modelPreviewReceiverChangeView(previous, current, {
+    currentOptionVisibility: ["public", "private"],
+  });
+  const html = renderNodes(view.body);
+  assert.match(
+    html,
+    /Recipient display name changed; the destination is unchanged\./,
+  );
+  assert.doesNotMatch(
+    html,
+    /previous preview described a different destination/i,
+  );
+  assert.match(
+    view.announcement ?? "",
+    /display name changed to Assistant; destination is unchanged/,
+  );
+  assert.doesNotMatch(view.announcement ?? "", /different destination/i);
+});
+
 test("mismatched visibility metadata length throws RangeError", () => {
   const previous = makeSnapshot();
   const current = makeSnapshot();
