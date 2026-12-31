@@ -1,0 +1,259 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { setImmediate as tick } from "node:timers/promises";
+import { startPiIdleReminderActions } from "../packages/adapters/pi/src/pi-idle-reminder-actions.ts";
+
+const reminder = {
+  id: "reminder-1",
+  text: "If this helped, consider starring the repository.",
+  repo: "Example-Team/sample.tools",
+};
+const down = "\x1b[B";
+const enter = "\r";
+const escape = "\x1b";
+
+function keys(screen, ...data) {
+  for (const key of data) screen.handleInput(key);
+}
+
+function setup(t, overrides = {}) {
+  const listeners = new Set();
+  const screens = [];
+  const actions = [];
+  const errors = [];
+  const state = {
+    message: { ...reminder },
+    presence: "present",
+    busy: false,
+    off: false,
+  };
+  const controller = startPiIdleReminderActions({
+    adapter: {
+      agent: "pi",
+      rounds: {
+        supported: true,
+        use(listener) {
+          listeners.add(listener);
+          return () => listeners.delete(listener);
+        },
+      },
+      presence: { supported: true, use: async () => state.presence },
+      openPicker: { supported: true, use: () => actions.push("picker") },
+      contextSize: { supported: true, use: () => actions.push("context") },
+    },
+    sessionId: "session",
+    getMessage: () => state.message,
+    isAgentWorking: () => state.busy,
+    isTurnedOff: () => state.off,
+    onScreenChange(screen) {
+      screens.push(screen);
+    },
+    openDestination(url) {
+      actions.push(["open", url]);
+    },
+    onNotNow(message) {
+      actions.push(["not-now", message]);
+    },
+    onNever(message) {
+      actions.push(["never", message]);
+    },
+    onError(error) {
+      errors.push(error);
+    },
+    ...overrides,
+  });
+  t.after(() => controller.dispose());
+  function round(sessionId = "session") {
+    for (const listener of listeners) listener({ sessionId });
+    return tick();
+  }
+  return { state, controller, round, listeners, screens, actions, errors };
+}
+
+test("only the next idle round with a person present delivers, once", async (t) => {
+  const { state, controller, round, screens, actions, errors } = setup(t);
+  assert.equal(controller.subscribed, true);
+  await round("another-session");
+  state.busy = true;
+  controller.markWorkStarted();
+  await round();
+  state.busy = false;
+  state.presence = "absent";
+  await round();
+  state.presence = "unknown";
+  await round();
+  state.presence = "present";
+  state.off = true;
+  await round();
+  state.off = false;
+  state.message.repo = "invalid";
+  await round();
+  state.message = { ...reminder };
+  assert.deepEqual(screens, []);
+
+  await Promise.all([round(), round()]);
+  await round();
+  assert.equal(screens.length, 1);
+  assert.deepEqual(actions, []);
+  assert.deepEqual(errors, []);
+});
+
+test("Star uses the full displayed destination, even after wrapping and source changes", async (t) => {
+  const { state, round, screens, actions } = setup(t);
+  const repo = `Team-${"a".repeat(30)}/Tools-${"b".repeat(75)}`;
+  state.message.repo = repo;
+  await round();
+  const [screen] = screens;
+  state.message.repo = "other/tools";
+  const lines = screen.render(14);
+  assert.ok(lines.every((line) => line.length <= 14));
+  const text = lines.join("");
+  assert.ok(text.includes(repo));
+  assert.ok(text.includes(reminder.text));
+  assert.ok(!text.includes(reminder.id));
+  for (const label of ["Star on GitHub", "Not now", "Don't ask again"]) {
+    assert.ok(screen.render(160).some((line) => line.trim() === label));
+  }
+  keys(screen, "other/tools", enter, "\t", " ", "\t", "paste\r");
+  assert.deepEqual(actions, []);
+  keys(screen, enter);
+  await tick();
+  assert.deepEqual(actions, [["open", `https://github.com/${repo}`]]);
+});
+
+for (const [answer, arrows] of [
+  ["not-now", [down]],
+  ["never", [down, down]],
+]) {
+  test(`${answer} answers only the displayed message once`, async (t) => {
+    const { state, round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    state.message.id = "different";
+    keys(screen, "\t", "\t", ...arrows, enter, enter, escape);
+    await tick();
+    assert.deepEqual(actions, [[answer, reminder]]);
+    assert.deepEqual(screens, [screen, null]);
+    assert.deepEqual(screen.render(80), []);
+  });
+}
+
+test("Escape dismisses without an answer or a repeat delivery", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  keys(screen, "\t", "\t", down, down, escape, enter);
+  await round();
+  assert.deepEqual(screens, [screen, null]);
+  assert.deepEqual(actions, []);
+});
+
+test("resuming work cancels pending presence and retires a visible screen", async (t) => {
+  const { controller, state, round, screens, actions } = setup(t);
+  const presence = Promise.withResolvers();
+  state.presence = presence.promise;
+  await round();
+  controller.markWorkStarted();
+  presence.resolve("present");
+  await tick();
+  assert.deepEqual(screens, []);
+  await round();
+  const [first] = screens;
+  controller.markWorkStarted();
+  assert.deepEqual(screens, [first, null]);
+  state.message = { ...reminder, id: "next", repo: "second/tools" };
+  await round();
+  keys(first, "\t", "\t", enter, down, enter, escape);
+  keys(screens.at(-1), "\t", "\t", down, enter);
+  await tick();
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
+test("disposal detaches, invalidates retained input and stops pending delivery", async (t) => {
+  const { controller, state, round, screens, listeners, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  const presence = Promise.withResolvers();
+  state.message = { ...reminder, id: "next" };
+  state.presence = presence.promise;
+  await round();
+  const disposed = controller.dispose();
+  keys(screen, "\t", "\t", enter, down, enter, down, enter, escape);
+  presence.resolve("present");
+  await disposed;
+  await controller.dispose();
+  await round();
+  assert.equal(listeners.size, 0);
+  assert.deepEqual(screen.render(80), []);
+  assert.deepEqual(screens, [screen, null]);
+  assert.deepEqual(actions, []);
+});
+
+test("a failed link does not answer or block dismissal", async (t) => {
+  const failure = new Error("destination unavailable");
+  const { round, screens, actions, errors } = setup(t, {
+    async openDestination() {
+      throw failure;
+    },
+  });
+  await round();
+  keys(screens[0], "\t", "\t", enter, enter);
+  await tick();
+  assert.deepEqual(errors, [failure]);
+  assert.deepEqual(actions, []);
+  keys(screens[0], down, enter);
+  await tick();
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
+test("a late answer failure cannot dismiss a replacement reminder", async (t) => {
+  const pending = Promise.withResolvers();
+  const { state, round, screens, actions, errors } = setup(t, {
+    onNotNow: () => pending.promise,
+  });
+  await round();
+  keys(screens[0], "\t", "\t", down, enter);
+  state.message = { ...reminder, id: "next" };
+  await round();
+  const second = screens.at(-1);
+  const failure = new Error("answer failed");
+  pending.reject(failure);
+  await tick();
+  assert.deepEqual(errors, [failure]);
+  assert.equal(screens.at(-1), second);
+  keys(second, "\t", "\t", down, down, enter);
+  await tick();
+  assert.deepEqual(actions, [["never", state.message]]);
+});
+
+test("the host can dispose on dismissal without losing the selected answer", async (t) => {
+  let shown;
+  const { controller, round, actions } = setup(t, {
+    onScreenChange(screen) {
+      if (screen) shown = screen;
+      else return controller.dispose();
+    },
+  });
+  await round();
+  keys(shown, "\t", "\t", down, enter);
+  await tick();
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
+test("a screen that failed to mount cannot act", async (t) => {
+  const failure = new Error("screen unavailable");
+  let failed;
+  const { round, actions, errors } = setup(t, {
+    onScreenChange(screen) {
+      if (screen) {
+        failed = screen;
+        throw failure;
+      }
+    },
+  });
+  await round();
+  keys(failed, "\t", "\t", enter, down, enter);
+  assert.deepEqual(failed.render(80), []);
+  assert.deepEqual(errors, [failure]);
+  assert.deepEqual(actions, []);
+});
