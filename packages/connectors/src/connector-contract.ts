@@ -252,9 +252,12 @@ export async function requestJson(
     };
   }
   let raw = "";
+  let bodyReadFailed = false;
   try {
     raw = await response.text();
-  } catch {}
+  } catch {
+    bodyReadFailed = true;
+  }
   const oversized = new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024;
   let body: unknown;
   if (!oversized) {
@@ -298,6 +301,12 @@ export async function requestJson(
       message: "The source requires sign-in.",
     };
   if (response.status >= 500)
+    return {
+      ok: false,
+      kind: "offline",
+      message: "The source could not be reached.",
+    };
+  if (bodyReadFailed)
     return {
       ok: false,
       kind: "offline",

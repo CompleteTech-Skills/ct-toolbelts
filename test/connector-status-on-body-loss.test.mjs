@@ -69,11 +69,11 @@ test("unreadable server failure remains offline", async () => {
   });
 });
 
-test("interrupted successful JSON is a bad response", async () => {
+test("an interrupted successful response body is offline", async () => {
   assert.deepEqual(await run(200, { unreadable: true }), {
     ok: false,
-    kind: "bad-response",
-    message: "The source returned an invalid response.",
+    kind: "offline",
+    message: "The source could not be reached.",
   });
 });
 
