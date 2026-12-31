@@ -28,7 +28,7 @@ export type PublicListProviderDiscovery = {
     file: string;
     beltName: string;
     owner: string;
-    paths: string[];
+    folders: { repo: string; path: string }[];
   }[];
   withoutSkillPins: { file: string; beltName: string }[];
 };
@@ -96,7 +96,7 @@ export function analyzePublicListProviderDiscovery(
   const decoded = JSON.parse(publicListText) as { belts: SerializedBelt[] };
   const providersByPin = new Map<
     string,
-    Map<string, "stated" | "worked-out">
+    Map<string, Set<"stated" | "worked-out">>
   >();
 
   for (const entry of searchEntries) {
@@ -104,8 +104,11 @@ export function analyzePublicListProviderDiscovery(
     if (pin === undefined || entry.provider === undefined) continue;
     const key = pinKey(pin.repo, pin.path);
     const providers =
-      providersByPin.get(key) ?? new Map<string, "stated" | "worked-out">();
-    providers.set(entry.provider.value, entry.provider.origin);
+      providersByPin.get(key) ??
+      new Map<string, Set<"stated" | "worked-out">>();
+    const origins = providers.get(entry.provider.value) ?? new Set();
+    origins.add(entry.provider.origin);
+    providers.set(entry.provider.value, origins);
     providersByPin.set(key, providers);
   }
 
@@ -121,16 +124,24 @@ export function analyzePublicListProviderDiscovery(
       continue;
     }
 
-    const pathsByOwner = new Map<string, Set<string>>();
+    const foldersByOwner = new Map<
+      string,
+      Map<string, { repo: string; path: string }>
+    >();
     const skills = pins.map((pin) => {
       const owner = ownerFromRepo(pin.repo);
-      const paths = pathsByOwner.get(owner) ?? new Set<string>();
-      paths.add(pin.path);
-      pathsByOwner.set(owner, paths);
+      const folders = foldersByOwner.get(owner) ?? new Map();
+      folders.set(pinKey(pin.repo, pin.path), {
+        repo: pin.repo,
+        path: pin.path,
+      });
+      foldersByOwner.set(owner, folders);
       const providers = [
         ...(providersByPin.get(pinKey(pin.repo, pin.path)) ?? new Map()),
       ]
-        .map(([value, origin]) => ({ value, origin }))
+        .flatMap(([value, origins]) =>
+          [...origins].map((origin) => ({ value, origin })),
+        )
         .sort(
           (a, b) =>
             compareStrings(a.value, b.value) ||
@@ -151,7 +162,7 @@ export function analyzePublicListProviderDiscovery(
       (a, b) =>
         compareStrings(a.repo, b.repo) || compareStrings(a.path, b.path),
     );
-    const owners = [...pathsByOwner.keys()].sort(compareStrings);
+    const owners = [...foldersByOwner.keys()].sort(compareStrings);
     const evidence = {
       file: row.file,
       beltName: row.belt.name,
@@ -164,13 +175,16 @@ export function analyzePublicListProviderDiscovery(
       spanningOwners.push({ file: row.file, beltName: row.belt.name, owners });
     }
     for (const owner of owners) {
-      const paths = [...pathsByOwner.get(owner)!].sort(compareStrings);
-      if (paths.length > 1) {
+      const folders = [...foldersByOwner.get(owner)!.values()].sort(
+        (a, b) =>
+          compareStrings(a.repo, b.repo) || compareStrings(a.path, b.path),
+      );
+      if (folders.length > 1) {
         repeatedFolders.push({
           file: row.file,
           beltName: row.belt.name,
           owner,
-          paths,
+          folders,
         });
       }
     }

@@ -129,7 +129,10 @@ test("compares pinned owners with public providers and keeps other labels separa
       file: "belts/mixed.yaml",
       beltName: "mixed",
       owner: "owner-a",
-      paths: ["skills/alpha", "skills/other"],
+      folders: [
+        { repo: "github.com/owner-a/shared", path: "skills/alpha" },
+        { repo: "github.com/owner-a/shared", path: "skills/other" },
+      ],
     },
   ]);
   assert.deepEqual(report.withoutSkillPins, [
@@ -238,6 +241,55 @@ test("uses full repository identity when repositories share a name", () => {
       { owner: "two", providerMatchesOwner: true },
     ],
   );
+});
+
+test("reports same-path folders from distinct repositories owned by one owner", () => {
+  const list = built([
+    {
+      name: "same-path.yaml",
+      text: belt("same-path", [
+        ...skill("first", "github.com/owner-a/first", ".", []),
+        ...skill("second", "github.com/owner-a/second", ".", []),
+      ]),
+    },
+  ]);
+  const report = analyzePublicListProviderDiscovery(list.text, []);
+  assert.deepEqual(report.repeatedFolders, [
+    {
+      file: "belts/same-path.yaml",
+      beltName: "same-path",
+      owner: "owner-a",
+      folders: [
+        { repo: "github.com/owner-a/first", path: "." },
+        { repo: "github.com/owner-a/second", path: "." },
+      ],
+    },
+  ]);
+});
+
+test("preserves each origin for matching provider values independent of entry order", () => {
+  const list = built([
+    {
+      name: "origin.yaml",
+      text: belt("origin", skill("same", "github.com/owner-a/repo", ".", [])),
+    },
+  ]);
+  const stated = publicSkill("same", "github.com/owner-a/repo", ".", "owner-a");
+  const workedOut = structuredClone(stated);
+  workedOut.provider.origin = "worked-out";
+  const expected = [
+    { value: "owner-a", origin: "stated" },
+    { value: "owner-a", origin: "worked-out" },
+  ];
+
+  for (const entries of [
+    [stated, workedOut],
+    [workedOut, stated],
+  ]) {
+    const report = analyzePublicListProviderDiscovery(list.text, entries);
+    assert.deepEqual(report.belts[0].skills[0].providers, expected);
+    assert.equal(report.belts[0].skills[0].providerMatchesOwner, true);
+  }
 });
 
 test("shuffled rebuilds keep provider associations stable after serialization", () => {
