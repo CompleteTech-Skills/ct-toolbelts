@@ -48,16 +48,11 @@ function uniqueExampleTargets(
   next: ApprovalScopeTarget,
   examples: ApprovalChoiceExampleOverrides | undefined,
 ): readonly ApprovalChoiceExampleTarget[] {
-  const candidates = [previous, next].map((target) => ({
-    ...exampleTarget(target),
-    ...examples,
-  }));
-  return candidates.filter(
-    (candidate, index) =>
-      candidates.findIndex(
-        (entry) => entry.subjectId === candidate.subjectId,
-      ) === index,
-  );
+  // Example overrides describe the active form only; applying them to the
+  // previous target can make a valid skill target invalid (for example itemId).
+  const active = { ...exampleTarget(next), ...examples };
+  if (previous.subjectId === next.subjectId) return [active];
+  return [exampleTarget(previous), active];
 }
 
 function focusId(target: ApprovalScopeTarget): string {

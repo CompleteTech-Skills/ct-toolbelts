@@ -149,3 +149,38 @@ test("returning to organization describes new downloads and never preselects Nev
   assert.equal(returned.focusId, "approval-organization-one-time");
   assert.deepEqual(accessibilityProblems(returned.view), []);
 });
+
+test("active target wins shared IDs and receives example overrides", () => {
+  const belt = target("belt", "shared", "Shared Belt");
+  const skill = target("skill", "shared", "Shared Skill");
+  const collision = choiceScopeExampleReturnView(belt, skill, "new-sibling");
+  const collisionHtml = renderNodes(collision.view.body);
+  assert.match(collisionHtml, /These examples use Shared Skill/);
+  const scenarioSection = elements(
+    { tag: "root", attrs: {}, children: collision.view.body },
+    (node) => node.tag === "section",
+  )[0];
+  assert.doesNotMatch(
+    renderNodes([scenarioSection]),
+    /Never ask|new item from this belt/i,
+  );
+
+  const previousSkill = target("skill", "skill:shared", "Previous Skill");
+  const activeBelt = target("belt", "belt:shared", "Active Belt");
+  const overridden = choiceScopeExampleReturnView(
+    previousSkill,
+    activeBelt,
+    "same-version",
+    {
+      examples: {
+        itemId: "item-1",
+        approvedVersion: "2.0.0",
+        nextVersion: "2.1.0",
+      },
+    },
+  );
+  const overriddenHtml = renderNodes(overridden.view.body);
+  assert.match(overriddenHtml, /These examples use Active Belt/);
+  assert.match(overriddenHtml, /version 2\.0\.0 and an update to 2\.1\.0/);
+  assert.match(overriddenHtml, /Previous Skill/);
+});

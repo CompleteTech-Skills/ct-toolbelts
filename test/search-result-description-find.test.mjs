@@ -179,6 +179,26 @@ test("finds multiple matches inside one description and steps next and previous"
   assert.deepEqual(back.state.selectedIds, ["skill-2"]);
 });
 
+test("matches context-sensitive Unicode casing and preserves original offsets", () => {
+  const description = "Code ΟΣ works";
+  const state = findInResultDescriptions(
+    {
+      state: "results",
+      text: "sigma",
+      rows: [makeRow({ id: "greek", description })],
+      skipped: [],
+      selectedIds: [],
+    },
+    "ΟΣ",
+  );
+  assert.equal(state.matches.length, 1);
+  assert.equal(state.matches[0].match, "ΟΣ");
+  assert.equal(
+    description.slice(state.matches[0].startOffset, state.matches[0].endOffset),
+    "ΟΣ",
+  );
+});
+
 test("distinguishes repeated result names using result ID and provider", () => {
   const searchState = {
     state: "results",
@@ -481,6 +501,36 @@ test("return refreshes match counts against current results", () => {
     /Match 1 of 1 \(result 1 of 1\)/,
   );
   assert.match(returned.view.announcement, /Match 1 of 1 in Second/);
+});
+
+test("return reports a dropped active phrase when its result description changed", () => {
+  const before = {
+    state: "results",
+    text: "lint",
+    rows: [makeRow({ id: "r1", name: "First", description: "Run lint." })],
+    skipped: [],
+    selectedIds: [],
+  };
+  const state = findInResultDescriptions(before, "lint");
+  const after = {
+    ...before,
+    rows: [makeRow({ id: "r1", name: "First", description: "Run tests." })],
+  };
+
+  const returned = readDescriptionFindAction(
+    {
+      action: [DESCRIPTION_FIND_RETURN_ACTION],
+      resultId: ["r1"],
+    },
+    state,
+    after,
+  );
+
+  assert.equal(returned.status, "dropped");
+  assert.equal(returned.state.droppedMatch, true);
+  assert.equal(returned.state.matches.length, 0);
+  assert.match(returned.state.notice, /no longer in the returned results/i);
+  assert.doesNotMatch(renderUpdate(returned.view).main, /Run lint/);
 });
 
 test("renders adversarial markup fragments as plain picker text nodes", () => {

@@ -108,17 +108,20 @@ function segmentGraphemes(text: string): {
   lowered: string;
 } {
   const entries: GraphemeEntry[] = [];
-  let lowered = "";
+  const lowered = text.toLocaleLowerCase();
+  let lowerOffset = 0;
   for (const part of GRAPHEME_SEGMENTER.segment(text)) {
-    const lowerSeg = part.segment.toLocaleLowerCase();
-    const lowerStart = lowered.length;
-    lowered += lowerSeg;
+    const lowerStart = lowerOffset;
+    // Context can change a lowercase code point without changing its length.
+    // The complete lowered string above is used for matching; per-grapheme
+    // lowercase lengths only map its positions back to original graphemes.
+    lowerOffset += part.segment.toLocaleLowerCase().length;
     entries.push({
       segment: part.segment,
       origStart: part.index,
       origEnd: part.index + part.segment.length,
       lowerStart,
-      lowerEnd: lowered.length,
+      lowerEnd: lowerOffset,
     });
   }
   return { entries, lowered };
@@ -683,6 +686,13 @@ export function readDescriptionFindAction(
       };
     }
     const synced = refreshDescriptionFind(state, searchState, options);
+    if (synced.droppedMatch) {
+      return {
+        status: "dropped",
+        state: synced,
+        view: searchResultDescriptionFindView(searchState, synced),
+      };
+    }
     return {
       status: "returned",
       targetResultId: resultId,
