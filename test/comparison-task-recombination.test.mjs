@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inferFields } from "../packages/core/src/infer-fields.ts";
 import {
   buildTaskRecombinationDistractor,
   loadDefaultTaskRecombinationInputs,
@@ -326,9 +327,69 @@ const target = makeEntry({
   tasks: [{ verb: "run", object: "tests" }],
 });
 
-function sampleJob(id, query, ...absentIds) {
-  return { id, query, rightIds: [target.id, ...absentIds], wording: "same" };
+function sampleJob(id, query, ...otherIds) {
+  return { id, query, rightIds: [target.id, ...otherIds], wording: "same" };
 }
+
+test("stale worked-out tasks cannot cause a false loss at rank five", async () => {
+  const jobs = [sampleJob("stale", "check invoices")];
+  const leaders = ["a", "b", "c", "d"].map((id) =>
+    makeEntry({ id, name: "Check invoices" }),
+  );
+  const stale = makeEntry({
+    id: target.id,
+    name: "Check paperwork",
+    description: "Check records.",
+    tasks: [{ verb: "check", object: "invoices" }],
+  });
+  stale.tasks.origin = "worked-out";
+
+  const report = await runTaskRecombinationExperiment({
+    jobs,
+    entries: [...leaders, stale],
+  });
+  const refreshed = await runTaskRecombinationExperiment({
+    jobs,
+    entries: [...leaders, inferFields(stale)],
+  });
+
+  const [item] = report.cases;
+  assert.equal(item.index.before.firstAcceptableRank, 5);
+  assert.equal(item.index.after.firstAcceptableRank, 5);
+  assert.deepEqual(item.distractor.sourceTask, {
+    verb: "check",
+    object: "records",
+  });
+  assert.deepEqual(item.distractor.recombinedTasks, [
+    { verb: "check", object: "parcels" },
+    { verb: "archive", object: "records" },
+  ]);
+  assert.deepEqual(item.distractorTaskEvidence, [
+    { field: "task", word: "check" },
+  ]);
+  assert.deepEqual(report.falloutCases, []);
+  assert.deepEqual(report, refreshed);
+});
+
+test("source selection considers tasks inferred from a name without stored tasks", () => {
+  const entry = makeEntry({ id: "inferred", name: "Check invoices" });
+  const job = sampleJob("inferred", "check invoices", entry.id);
+  const built = buildTaskRecombinationDistractor(job, [target, entry], 1);
+  assert.equal(built.ok, true);
+  assert.equal(built.spec.sourceEntryId, entry.id);
+  assert.deepEqual(built.spec.sourceTask, {
+    verb: "check",
+    object: "invoices",
+  });
+});
+
+test("a worked-out task that can no longer be inferred is ineligible", () => {
+  const stale = { ...target, tasks: { ...target.tasks, origin: "worked-out" } };
+  const job = sampleJob("obsolete", "run tests");
+  const built = buildTaskRecombinationDistractor(job, [stale], 1);
+  assert.equal(built.ok, false);
+  assert.match(built.reason, /no task metadata/);
+});
 
 test("filler avoids normalized query terms even when both defaults match", async () => {
   const jobs = [

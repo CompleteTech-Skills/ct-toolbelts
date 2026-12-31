@@ -10,6 +10,7 @@ import {
   searchTermKey,
   type FieldMatch,
 } from "../packages/core/src/index-search.ts";
+import { inferFields } from "../packages/core/src/infer-fields.ts";
 import { startLocalQuery } from "../packages/core/src/local-query-pages.ts";
 import {
   compareSearches,
@@ -218,7 +219,8 @@ function selectSourceTask(
   let sawAnyTask = false;
 
   for (const entry of matchingEntries) {
-    const tasks = entry.tasks?.value ?? [];
+    // Match the tasks startLocalQuery indexes, even when stored inferences are stale.
+    const tasks = inferFields(entry).tasks?.value ?? [];
     for (const task of tasks) {
       sawAnyTask = true;
       if (!/^[a-z]+$/.test(task.verb) || !task.object.trim()) continue;
