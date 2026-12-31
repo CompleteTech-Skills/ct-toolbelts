@@ -222,7 +222,13 @@ function quantile(sortedValues: readonly number[], p: number): number {
   const upper = sortedValues[Math.ceil(index)]!;
   if (lower === upper) return lower;
   const weight = index - low;
-  return lower * (1 - weight) + upper * weight;
+  // Across zero both terms increase with weight, and subtracting the
+  // endpoints could overflow. Otherwise interpolate a single nonnegative
+  // difference so separate rounding cannot reverse nearby percentiles.
+  if (lower <= 0 && upper >= 0) {
+    return lower * (1 - weight) + upper * weight;
+  }
+  return lower + (upper - lower) * weight;
 }
 
 function sampleStatusFor(
@@ -444,7 +450,8 @@ export function computePairedUncertainty(
 
 function formatNumber(value: number | null): string {
   if (value === null) return "—";
-  return Number(value.toFixed(4)).toString();
+  // Use the shortest round-trip decimal so a nonzero difference stays visible.
+  return value.toString();
 }
 
 function formatId(id: string): string {

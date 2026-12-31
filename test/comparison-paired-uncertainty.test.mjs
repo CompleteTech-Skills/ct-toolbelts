@@ -459,6 +459,77 @@ test("the warning threshold is one expected draw per tail at the requested confi
   }
 });
 
+function originalHitsReport(pairCount, hits, indexWins, idWidth = 1) {
+  const jobs = Array.from({ length: pairCount }, (_, i) => {
+    const pairId = String(i).padStart(idWidth, "0");
+    return ["original", "paraphrase"].map((wording) => ({
+      id: `${pairId}-${wording}`,
+      pairId,
+      wording,
+      query: i < hits && wording === "original" ? "target" : "miss",
+      acceptableIds: ["target"],
+    }));
+  }).flat();
+  const search = async (query) => ({ ids: [query], text: "text" });
+  const miss = async () => ({ ids: [], text: "text" });
+  return indexWins
+    ? comparePairedSearches(jobs, search, miss)
+    : comparePairedSearches(jobs, miss, search);
+}
+
+test("Markdown preserves hit-rate intervals just above and below zero", async () => {
+  for (const indexWins of [true, false]) {
+    const report = await originalHitsReport(100, 5, indexWins, 4);
+    const result = computePairedUncertainty(report, {
+      resamples: 202,
+      confidenceLevel: 0.99,
+    });
+    assert.deepEqual(result.warnings, []);
+    const { lower, upper } = result.hitRateDiff.interval;
+    const nearZero = indexWins ? lower : -upper;
+    assert.ok(Math.abs(nearZero - 0.000025) < 1e-15);
+    const row = pairedUncertaintyMarkdown(result)
+      .split("\n")
+      .find((line) => line.startsWith("| Hit rate |"));
+    assert.ok(row.endsWith(`| [${lower}, ${upper}] | ok |`), row);
+  }
+});
+
+test("Markdown preserves small nonzero token means, ranges and bounds", () => {
+  for (const delta of [0.000025, -0.000025]) {
+    const wording = {
+      indexHit: true,
+      plainHit: true,
+      indexTokens: Math.max(delta, 0),
+      plainTokens: Math.max(-delta, 0),
+    };
+    const pair = makePair("a", { original: wording, paraphrase: wording });
+    const result = computePairedUncertainty(makeReport([pair]));
+    const range = `[${delta}, ${delta}]`;
+    assert.ok(
+      pairedUncertaintyMarkdown(result).includes(
+        `| Estimated tokens per wording | ${delta} | ${range} | ${range} | single-pair |`,
+      ),
+    );
+  }
+});
+
+test("nearby percentiles stay ordered between distinct bootstrap means", async () => {
+  for (const indexWins of [false, true]) {
+    const report = await originalHitsReport(10, 2, indexWins);
+    const result = computePairedUncertainty(report, {
+      resamples: 2,
+      confidenceLevel: 1e-16,
+    });
+    const { lower, upper } = result.hitRateDiff.interval;
+    // The two draws have one and two hits across twenty wordings.
+    const midpoint = indexWins ? 0.075 : -0.075;
+    assert.ok(Math.abs(lower - midpoint) < 1e-15);
+    assert.ok(Math.abs(upper - midpoint) < 1e-15);
+    assert.ok(lower <= upper, `${lower} > ${upper}`);
+  }
+});
+
 test("tied bootstrap means preserve exact token bounds at 90% confidence", () => {
   const wording = (indexTokens) => ({
     indexHit: true,
