@@ -36,6 +36,17 @@ export interface ApprovalOperationGaps {
   readonly steps: readonly ApprovalJourneyStep[];
 }
 
+const validOperations: readonly ApprovalOperation[] = [
+  "search",
+  "download",
+  "load",
+  "unload",
+];
+
+function isApprovalOperation(value: unknown): value is ApprovalOperation {
+  return validOperations.some((operation) => operation === value);
+}
+
 function unresolved(reason: string): ApprovalDecision {
   return Object.freeze({
     outcome: "unverified",
@@ -63,11 +74,28 @@ export function explainApprovalOperationGaps(
   }
 
   let firstUnresolvedStep: number | null = null;
-  const steps = input.steps.map((step, index): ApprovalJourneyStep => {
+  const steps: ApprovalJourneyStep[] = [];
+  for (let index = 0; index < input.steps.length; index += 1) {
+    if (!Object.hasOwn(input.steps, index)) {
+      throw new TypeError(`Journey step ${index} is missing.`);
+    }
+    const step = input.steps[index];
+    if (
+      step === null ||
+      typeof step !== "object" ||
+      !isApprovalOperation(step.operation)
+    ) {
+      throw new TypeError(
+        `Journey step ${index} is missing a recognized operation.`,
+      );
+    }
+
     let result: ApprovalDecision;
-    if (step === null || typeof step !== "object") {
-      result = unresolved("Requested operation facts are missing or invalid.");
-    } else if (step.facts === undefined) {
+    if (
+      step.facts === undefined ||
+      step.facts === null ||
+      typeof step.facts !== "object"
+    ) {
       result = unresolved(
         `Facts for the requested ${step.operation} operation are missing.`,
       );
@@ -100,13 +128,15 @@ export function explainApprovalOperationGaps(
         : unresolvedHere
           ? "unresolved"
           : "completed";
-    return Object.freeze({
-      index,
-      operation: step.operation,
-      ...result,
-      status,
-    });
-  });
+    steps.push(
+      Object.freeze({
+        index,
+        operation: step.operation,
+        ...result,
+        status,
+      }),
+    );
+  }
 
   return Object.freeze({
     itemId: input.itemId,
