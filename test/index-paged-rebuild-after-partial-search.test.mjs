@@ -439,11 +439,10 @@ test("paged rebuild after an interrupted search matches reference checkpoints", 
 test("unsaved and rejected listings do not leak into rebuilt state", async () => {
   await withTempDir("index-paged-unsaved-", async (folder) => {
     const personal = personalFixtures();
-    const file = nodeIndexFile(path.join(folder, "index.json"));
-    const filename = path.join(folder, "index.json");
-
-    let index = await openLocalIndex(file);
-    await seedPersonalEntries(index, personal);
+    const repo = "github.com/example/skills";
+    const validKey = skillId(repo, "skills/valid");
+    const rejectedKey = skillId(repo, "skills/missing-url");
+    const unsavedKey = skillId(repo, "skills/unsaved");
 
     const savedPage = combinedPage({
       found: [
@@ -453,13 +452,13 @@ test("unsaved and rejected listings do not leak into rebuilt state", async () =>
           results: [
             listing("alpha", "https://alpha.example/valid", {
               name: "Valid skill",
-              repo: "github.com/example/skills",
+              repo,
               path: "skills/valid",
               sourceVersion: "1.0.0",
             }),
             listing("alpha", "   ", {
               name: "Missing url skill",
-              repo: "github.com/example/skills",
+              repo,
               path: "skills/missing-url",
             }),
           ],
@@ -476,7 +475,7 @@ test("unsaved and rejected listings do not leak into rebuilt state", async () =>
           results: [
             listing("temp", "https://temp.example/unsaved", {
               name: "Unsaved skill",
-              repo: "github.com/example/skills",
+              repo,
               path: "skills/unsaved",
               sourceVersion: "1.0.0",
             }),
@@ -486,42 +485,64 @@ test("unsaved and rejected listings do not leak into rebuilt state", async () =>
       skipped: [],
     });
 
-    const savedResult = await ingestSearchBatch(
-      index,
-      PUBLIC_SCOPE,
-      savedPage,
-      PUBLIC_PERMISSIONS,
-    );
-    assert.equal(savedResult.entries.length, 1);
-    assert.equal(savedResult.rejected.length, 1);
-    assert.equal(savedResult.rejected[0].skill, "Missing url skill");
+    async function assertStoredEntries(file) {
+      const { records } = JSON.parse(await file.read());
+      const ids = records.map(({ entry }) => entry.id);
+      assert.ok(ids.includes(validKey));
+      assert.ok(!ids.includes(rejectedKey));
+      assert.ok(!ids.includes(unsavedKey));
+    }
 
-    await ingestSearchBatch(
-      index,
-      EPHEMERAL_SCOPE,
-      ephemeralPage,
-      EPHEMERAL_PERMISSIONS,
-    );
+    async function ingestAndReopen(filename, includeEphemeral) {
+      const file = nodeIndexFile(path.join(folder, filename));
+      const index = await openLocalIndex(file);
+      assert.deepEqual(index.all(), []);
+      await seedPersonalEntries(index, personal);
 
-    const unsavedKey = skillId("github.com/example/skills", "skills/unsaved");
-    assert.ok(index.get(unsavedKey));
+      const savedResult = await ingestSearchBatch(
+        index,
+        PUBLIC_SCOPE,
+        savedPage,
+        PUBLIC_PERMISSIONS,
+      );
+      assert.deepEqual(
+        savedResult.entries.map((entry) => entry.id),
+        [validKey],
+      );
+      assert.equal(savedResult.rejected.length, 1);
+      assert.equal(savedResult.rejected[0].skill, "Missing url skill");
+      assert.equal(index.get(rejectedKey), undefined);
+      await assertStoredEntries(file);
 
-    const stored = JSON.parse(await readFile(filename, "utf8"));
-    assert.ok(stored.records.every((record) => record.entry.id !== unsavedKey));
+      if (includeEphemeral) {
+        await ingestSearchBatch(
+          index,
+          EPHEMERAL_SCOPE,
+          ephemeralPage,
+          EPHEMERAL_PERMISSIONS,
+        );
+        assert.ok(index.get(unsavedKey));
+        assert.equal(index.get(rejectedKey), undefined);
+        await assertStoredEntries(file);
+      }
 
-    index = await openLocalIndex(file);
-    assert.equal(index.get(unsavedKey), undefined);
-    assert.ok(index.get(skillId("github.com/example/skills", "skills/valid")));
-    assert.deepEqual(index.get(personal.belt.id), personal.belt);
-    assert.deepEqual(index.get(personal.tool.id), personal.tool);
+      const reopened = await openLocalIndex(file);
+      assert.equal(reopened.get(rejectedKey), undefined);
+      assert.equal(reopened.get(unsavedKey), undefined);
+      assert.ok(reopened.get(validKey));
+      assert.deepEqual(reopened.get(personal.belt.id), personal.belt);
+      assert.deepEqual(reopened.get(personal.tool.id), personal.tool);
+      return snapshot(reopened);
+    }
+
+    const original = await ingestAndReopen("original.json", true);
+    const rebuilt = await ingestAndReopen("rebuilt.json", false);
+    assertCheckpointsEqual(rebuilt, original, "saved page replay");
   });
 });
 
 test("repeated skill in a different scope keeps existing saved version on replay", async () => {
   await withTempDir("index-paged-cross-scope-", async (folder) => {
-    const file = nodeIndexFile(path.join(folder, "index.json"));
-    const index = await openLocalIndex(file);
-
     const repo = "github.com/example/skills";
     const repoPath = "skills/shared-skill";
 
@@ -559,20 +580,42 @@ test("repeated skill in a different scope keeps existing saved version on replay
       ],
     });
 
-    await ingestSearchBatch(
-      index,
-      PUBLIC_SCOPE,
-      firstScopeBatch,
-      PUBLIC_PERMISSIONS,
-    );
-    await ingestSearchBatch(
-      index,
-      SECONDARY_SCOPE,
-      secondScopeBatch,
-      PUBLIC_PERMISSIONS,
-    );
+    const id = skillId(repo, repoPath);
+    async function ingestAndReopen(filename, reopenBetweenBatches) {
+      const file = nodeIndexFile(path.join(folder, filename));
+      let index = await openLocalIndex(file);
+      assert.deepEqual(index.all(), []);
+      await ingestSearchBatch(
+        index,
+        PUBLIC_SCOPE,
+        firstScopeBatch,
+        PUBLIC_PERMISSIONS,
+      );
+      if (reopenBetweenBatches) index = await openLocalIndex(file);
+      assert.equal(index.get(id)?.version, "1.0.0");
+      await ingestSearchBatch(
+        index,
+        SECONDARY_SCOPE,
+        secondScopeBatch,
+        PUBLIC_PERMISSIONS,
+      );
 
-    const reopened = await openLocalIndex(file);
-    assert.equal(reopened.get(skillId(repo, repoPath))?.version, "1.0.0");
+      const reopened = await openLocalIndex(file);
+      const beta = reopened.getOutsideScope(PUBLIC_SCOPE, id);
+      assert.equal(beta?.version, "1.0.0");
+      assert.deepEqual(beta.sources.value, ["beta"]);
+      const alpha = reopened.getOutsideScope(SECONDARY_SCOPE, id);
+      assert.equal(alpha?.version, "1.0.0");
+      assert.deepEqual(alpha.sources.value, ["alpha"]);
+
+      const merged = reopened.get(id);
+      assert.equal(merged?.version, "1.0.0");
+      assert.deepEqual(merged.sources.value, ["alpha", "beta"]);
+      return snapshot(reopened);
+    }
+
+    const original = await ingestAndReopen("original.json", false);
+    const rebuilt = await ingestAndReopen("rebuilt.json", true);
+    assertCheckpointsEqual(rebuilt, original, "cross-scope replay");
   });
 });
