@@ -73,6 +73,23 @@ test("returns no terms for filters-only searches", () => {
   );
 });
 
+test("visible term evidence excludes category and kind filter evidence", () => {
+  const entries = [entry("skill:ledger", "Ledger")];
+  for (const filters of [{ category: "security" }, { kind: "skill" }]) {
+    assert.deepEqual(
+      queryTermCoverage(entries, { text: "ledger", filters }),
+      [
+        {
+          term: "ledger",
+          status: "visible",
+          matched: [{ field: "name", word: "ledger" }],
+        },
+      ],
+      `term evidence with ${Object.keys(filters)[0]} filter`,
+    );
+  }
+});
+
 test("uses normalized search tokens when NFKC changes word boundaries", () => {
   const entries = [
     entry("skill:tm", "tm"),

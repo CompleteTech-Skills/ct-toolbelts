@@ -226,10 +226,15 @@ export function queryTermCoverage(
       limit: 1,
     });
     if (filteredMatches.total > 0) {
+      const visibleId = filteredMatches.hits[0].id;
+      const textMatch = scoreIndexEntries(
+        entries,
+        parseQuery({ text: term }),
+      ).visible.find((item) => item.entry.id === visibleId);
       return {
         term,
         status: "visible",
-        matched: filteredMatches.hits[0].matched,
+        matched: textMatch?.matched ?? [],
       };
     }
     if (allMatches.total > 0 || allMatches.hidden.total > 0) {
