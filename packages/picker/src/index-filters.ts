@@ -209,8 +209,14 @@ export function indexFilterView(
     ),
   );
 
-  const resultNodes = matches.map((entry) =>
-    el(
+  const resultNodes = matches.map((entry) => {
+    const taskOrigin = entry.tasks?.origin;
+    const taskItems = entry.tasks?.value.length
+      ? entry.tasks.value.map((task) =>
+          el("li", {}, `${taskText(task)} (${originText(taskOrigin!)})`),
+        )
+      : [el("li", {}, "None listed")];
+    return el(
       "section",
       {},
       el("h3", {}, entry.name),
@@ -222,16 +228,10 @@ export function indexFilterView(
         ` (${originText(entry.kind.origin)})`,
       ),
       el("p", {}, "Category: ", categoryText(entry.category)),
-      el(
-        "p",
-        {},
-        "Tasks: ",
-        ...(entry.tasks?.value.flatMap((task) => [
-          `${taskText(task)} (${originText(entry.tasks!.origin)})`,
-        ]) ?? ["None listed"]),
-      ),
-    ),
-  );
+      el("p", {}, "Tasks:"),
+      el("ul", {}, ...taskItems),
+    );
+  });
 
   const suggestions = suggestRemoval(entries, filters);
   const first = suggestions[0];
