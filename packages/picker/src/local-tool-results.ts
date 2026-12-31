@@ -216,7 +216,17 @@ export function buildLocalToolSelection(
   } else if (snapshot.state.state === "offline") {
     state = { state: "offline", text: snapshot.text, rows, skipped };
   } else {
-    state = { state: "results", text: snapshot.text, rows, skipped };
+    state = {
+      state: "results",
+      text: snapshot.text,
+      rows,
+      skipped,
+      allSourcesFailed:
+        snapshot.state.state === "results" &&
+        snapshot.state.allSourcesFailed === true
+          ? true
+          : undefined,
+    };
   }
 
   const view = searchView(state);
