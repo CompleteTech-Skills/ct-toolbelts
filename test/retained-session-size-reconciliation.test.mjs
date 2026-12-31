@@ -270,6 +270,54 @@ test("kind-changed item active in context is observed as active again", () => {
   assert.doesNotMatch(html, /Confirmed absent: skill helper/);
 });
 
+test("kind-changed item hidden or outside context remains confirmed absent", () => {
+  const cases = [
+    {
+      name: "hidden tool",
+      overrides: { kind: "tool", definitionInContext: false },
+      reason: "kind-changed",
+    },
+    {
+      name: "outside context",
+      overrides: { inContext: false },
+      reason: "kind-changed",
+    },
+  ];
+
+  for (const scenario of cases) {
+    const result = reconcileRetainedSessionSizes({
+      previousSessionId: "session-1",
+      previousItems: [item("item:x", "helper", { tokens: 100 })],
+      request: "requested",
+      observation: {
+        sessionId: "session-2",
+        items: [
+          item("item:x", "helper", {
+            kind: "tool",
+            tokens: 300,
+            ...scenario.overrides,
+          }),
+        ],
+      },
+      newSession: supported,
+    });
+
+    assert.equal(result.absent.length, 1, scenario.name);
+    assert.equal(result.absent[0].previousTokens, 100, scenario.name);
+    assert.equal(result.absent[0].absentReason, scenario.reason, scenario.name);
+    assert.equal(
+      result.totals.confirmedAbsentPreviousTokens,
+      100,
+      scenario.name,
+    );
+    assert.equal(
+      result.totals.observedRetainedAndActiveTokens,
+      0,
+      scenario.name,
+    );
+  }
+});
+
 test("declined, unavailable, and stale observations never claim anything was cleared", () => {
   const cases = [
     {
