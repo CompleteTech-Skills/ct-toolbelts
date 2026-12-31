@@ -14,12 +14,21 @@ function categoryExplanation({ category }: IndexEntry): string {
   if (!category) return "No category is recorded for this match.";
   return category.origin === "stated"
     ? `The source stated the category “${category.value}”.`
-    : `Tool Belts worked out the category “${category.value}”. The source did not supply it.`;
+    : `Tool Belts chose “${category.value}” as the primary category.`;
+}
+
+function displayName(name: string): string {
+  return cleanOneLine(name).normalize("NFC");
 }
 
 function displayId(id: string): string {
-  // HTML collapses whitespace. Escape % too so a literal %20 stays distinct.
-  return id.replace(/[%\s]/gu, encodeURIComponent);
+  // Keep NFC paths readable. Escape non-ASCII characters in other spellings
+  // so rendering cannot collapse distinct IDs. URI encoding rejects lone surrogates.
+  const escape =
+    id === id.normalize("NFC")
+      ? /[%\s]/gu
+      : /[%\s]|[^\p{ASCII}\p{Surrogate}]/gu;
+  return id.replace(escape, encodeURIComponent);
 }
 
 function recoveryText(
@@ -60,11 +69,11 @@ export function buildFilterInferredOnlyRecovery(
   // Index IDs can contain a full listing URL. Only read them for namesakes.
   const names = new Map<string, number>();
   for (const { entry } of matches) {
-    const name = cleanOneLine(entry.name);
+    const name = displayName(entry.name);
     names.set(name, (names.get(name) ?? 0) + 1);
   }
   const rows = matches.map(({ entry, hiddenBy }) => {
-    const name = cleanOneLine(entry.name);
+    const name = displayName(entry.name);
     const identity = names.get(name) === 1 ? "" : ` (${displayId(entry.id)})`;
     return el(
       "li",

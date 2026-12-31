@@ -96,7 +96,7 @@ test("a guessed belt category hides a namesake beside a correctly labelled skill
   const html = renderNodes(view.body);
   assert.match(
     html,
-    /Workbook Converter.*documents-and-files \(stated by the source\).*Why the category filter hides matches.*Workbook Converter.*belt.*Tool Belts worked out.*security.*Clear the category filter/,
+    /Workbook Converter.*documents-and-files \(stated by the source\).*Why the category filter hides matches.*Workbook Converter.*belt.*Tool Belts chose.*security.*Clear the category filter/,
   );
   const section = explanation(view);
   assert.equal(nodes(section.children, "li").length, 1);
@@ -163,29 +163,77 @@ test("hidden matches show IDs only for names that look alike after spacing colla
   );
 });
 
-test("namesake skill paths stay distinct after HTML collapses whitespace in headings", () => {
-  const entries = ["skills/Book A", "skills/Book  A", "skills/Book%20A"].map(
-    (path) =>
-      entryFromListing(
-        {
-          name: "Workbook Converter",
-          description: "Review security vulnerabilities.",
-          repo: "github.com/example/tools",
-          path,
-          listingUrl: "https://example.org/tools",
-          sources: ["Example"],
-        },
-        { mayBeSaved: true },
-      ),
+function skillListing(name, path, categories) {
+  return entryFromListing(
+    {
+      name,
+      repo: "github.com/example/tools",
+      path,
+      listingUrl: "https://example.org/tools",
+      sources: ["Example"],
+      categories,
+    },
+    { mayBeSaved: true },
   );
+}
+
+test("Tool Belts can choose a primary category from labels the source supplied", () => {
+  const categories = ["security", "infrastructure"];
+  const skill = skillListing("Workbook audit", "skills/audit", categories);
+  const entries = [skill];
+  const state = startFilteredNavigation(
+    { all: () => entries },
+    { text: "Workbook", filters: { category } },
+  );
+  const match = state.session.details(skill.id);
+  assert.deepEqual(match.sourceCategories, categories);
+  assert.deepEqual(match.category, inferred("security"));
+
+  const section = explanation(filterInferredOnlyRecoveryView(state, entries));
+  const html = renderNodes([section]);
+  assert.match(html, /Tool Belts chose “security” as the primary category/);
+  assert.doesNotMatch(html, /source did not supply/i);
+});
+
+function hiddenHeadings(entries) {
+  const original = structuredClone(entries);
   const state = startFilteredNavigation(
     { all: () => entries },
     { text: "Workbook", filters: { category } },
   );
   const view = filterInferredOnlyRecoveryView(state, entries);
-  const headings = nodes(explanation(view).children, "h3").map((heading) =>
-    renderNodes(heading.children).replace(/[ \t\n\f\r]+/g, " "),
+  assert.deepEqual(entries, original);
+  return nodes(explanation(view).children, "h3").map((heading) =>
+    renderNodes(heading.children)
+      .replace(/[ \t\n\f\r]+/g, " ")
+      .normalize("NFC"),
   );
+}
+
+test("canonically equivalent skill names show both distinct paths", () => {
+  const headings = hiddenHeadings([
+    skillListing("Workbook Café", "skills/one"),
+    skillListing("Workbook Cafe\u0301", "skills/two"),
+  ]);
+  assert.equal(new Set(headings).size, 2);
+  for (const path of ["skills/one", "skills/two"]) {
+    assert.ok(headings.some((heading) => heading.includes(path)));
+  }
+});
+
+test("canonically equivalent skill paths remain distinct in rendered headings", () => {
+  const headings = hiddenHeadings([
+    skillListing("Workbook", "skills/Café"),
+    skillListing("Workbook", "skills/Cafe\u0301"),
+  ]);
+  assert.equal(new Set(headings).size, 2);
+});
+
+test("namesake skill paths stay distinct after HTML collapses whitespace in headings", () => {
+  const entries = ["skills/Book A", "skills/Book  A", "skills/Book%20A"].map(
+    (path) => skillListing("Workbook Converter", path),
+  );
+  const headings = hiddenHeadings(entries);
   assert.equal(new Set(headings).size, entries.length);
   for (const path of [
     "skills/Book%20A",
@@ -236,7 +284,7 @@ test("all category exclusions follow search rank, with missing, stated and infer
   assert.match(rows[2], /source stated.*other/);
   assert.match(rows[3], /No category/);
   assert.doesNotMatch(rows[3], /worked out|other/);
-  assert.match(rows[4], /Workbook &amp; Notes.*Tool Belts worked out.*other/);
+  assert.match(rows[4], /Workbook &amp; Notes.*Tool Belts chose.*other/);
   assert.doesNotMatch(rows[4], /\(e\)/);
   assert.deepEqual(entries, original);
 });
@@ -337,7 +385,7 @@ test("a source can confirm the same category without changing hidden totals or t
   const section = renderNodes([explanation(view)]);
   assert.match(
     section,
-    /last.*security.*source did not supply it.*still.*type “skill”/,
+    /last.*Tool Belts chose “security” as the primary category.*still.*type “skill”/,
   );
   assert.doesNotMatch(section, /would show this match/);
 
