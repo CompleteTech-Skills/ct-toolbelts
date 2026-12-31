@@ -155,6 +155,65 @@ test("split bracketed pastes cannot open a link or answer the reminder", async (
   assert.deepEqual(screens, [screen, null]);
 });
 
+for (const [split, before, after] of [
+  ["inside text", "\x1b[200~text", ""],
+  ["inside the start marker", "\x1b[20", "0~text"],
+  ["after Escape", "\x1b", "[200~text"],
+]) {
+  test(`a replacement discards a paste split ${split}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { state, round, screens, actions } = setup(t);
+    await round();
+    keys(screens[0], before);
+    state.message = { ...reminder, id: "next", repo: "Other/Project" };
+    await round();
+    const second = screens[1];
+    keys(second, after, "\t", "\t", enter, down, down, enter, "\x1b[20");
+    assert.deepEqual(actions, []);
+    assert.equal(screens.length, 2);
+    keys(second, "1~\t", "\t", enter);
+    assert.deepEqual(actions, [["open", "https://github.com/Other/Project"]]);
+  });
+}
+
+test("a split paste end survives a second replacement", async (t) => {
+  const { state, round, screens, actions } = setup(t);
+  await round();
+  keys(screens[0], "\x1b[200~text");
+  state.message = { ...reminder, id: "second" };
+  await round();
+  keys(screens[1], "\t", "\t", enter, "\x1b[201");
+  state.message = { ...reminder, id: "third" };
+  await round();
+  keys(screens[2], "~\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
+for (const [kind, prefix, key] of [
+  ["typing", "typed", enter],
+  ["a paste", "\x1b[200~text\x1b[201~", enter],
+  ["a paste followed by a non-marker", "\x1b[200~text\x1b[201~", "[text"],
+]) {
+  test(`Escape after ${kind} dismisses before the next key`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, "\t", "\t", down, down, prefix + escape, key);
+    t.mock.timers.tick(50);
+    keys(screen, enter);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(screens, [screen, null]);
+  });
+}
+
+test("a split navigation key after a paste still moves the selection", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  keys(screens[0], "\t", "\t", "\x1b[200~text\x1b[201~\x1b", "[B", enter);
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
 test("a delayed Escape from a replaced screen cannot close the new one", async (t) => {
   t.mock.timers.enable({ apis: ["setTimeout"] });
   const { state, round, screens, actions } = setup(t);
@@ -329,6 +388,97 @@ test("a queued reminder checks opt-out again after waiting for presence", async 
   await tick();
   assert.deepEqual(screens, [screens[0], null]);
 });
+
+for (const first of ["old", "new"]) {
+  test(`a newer absent round cancels queued presence when the ${first} check finishes first`, async (t) => {
+    const { state, screens, clear, round, actions } = await queueBehindClear(t);
+    const queued = state.message;
+    const old = Promise.withResolvers();
+    const latest = Promise.withResolvers();
+    state.presence = old.promise;
+    clear.resolve();
+    await tick();
+    state.message = { ...reminder, id: "latest" };
+    state.presence = latest.promise;
+    await round();
+    if (first === "old") old.resolve("present");
+    else latest.resolve("absent");
+    await tick();
+    assert.deepEqual(screens, [screens[0], null]);
+    old.resolve("present");
+    latest.resolve("absent");
+    await tick();
+    assert.deepEqual(screens, [screens[0], null]);
+
+    state.message = queued;
+    state.presence = "present";
+    await round();
+    await round();
+    assert.equal(screens.length, 3);
+    keys(screens[2], "\t", "\t", down, enter);
+    assert.deepEqual(actions, [["not-now", queued]]);
+  });
+}
+
+test("a duplicate round refreshes pending presence and keeps the original snapshot", async (t) => {
+  const { state, screens, clear, round, actions } = await queueBehindClear(t);
+  const queued = state.message;
+  const old = Promise.withResolvers();
+  state.presence = old.promise;
+  clear.resolve();
+  await tick();
+  state.message = { ...queued, repo: "duplicate/tools" };
+  state.presence = "present";
+  await Promise.all([round(), round()]);
+  assert.equal(screens.length, 3);
+  old.resolve("absent");
+  await tick();
+  assert.equal(screens.length, 3);
+  keys(screens[2], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", queued]]);
+});
+
+test("an absent duplicate releases the queued snapshot for a later retry", async (t) => {
+  const { state, screens, clear, round, actions } = await queueBehindClear(t);
+  const old = Promise.withResolvers();
+  state.presence = old.promise;
+  clear.resolve();
+  await tick();
+  state.presence = "absent";
+  await round();
+  old.resolve("present");
+  await tick();
+  assert.equal(screens.length, 2);
+  state.message = { ...state.message, repo: "fresh/tools" };
+  state.presence = "present";
+  await round();
+  keys(screens[2], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
+for (const queued of [false, true]) {
+  test(`${queued ? "queued" : "immediate"} delivery refreshes presence after a delayed final opt-out read`, async (t) => {
+    const { state, round, screens, clear } = queued
+      ? await queueBehindClear(t)
+      : setup(t);
+    const presence = Promise.withResolvers();
+    const off = Promise.withResolvers();
+    state.presence = presence.promise;
+    if (queued) clear.resolve();
+    else await round();
+    await tick();
+    state.off = off.promise;
+    presence.resolve("present");
+    await tick();
+    state.presence = "absent";
+    off.resolve(false);
+    await tick();
+    assert.equal(screens.length, queued ? 2 : 0);
+    state.presence = "present";
+    await round();
+    assert.equal(screens.length, queued ? 3 : 1);
+  });
+}
 
 test("a replacement survives a stale presence check after a clear", async (t) => {
   const { state, screens, clear, round, actions } = await queueBehindClear(t);

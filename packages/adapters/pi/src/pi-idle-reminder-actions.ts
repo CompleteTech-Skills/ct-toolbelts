@@ -1,4 +1,3 @@
-import { personIsPresent } from "../../src/adapter-contract.ts";
 import type { ActionValues } from "../../../picker/src/picker-view.ts";
 import {
   startReminderIdleDelivery,
@@ -8,17 +7,16 @@ import {
   repoPage,
   type ReminderMessage,
 } from "../../../picker/src/star-reminder-view.ts";
-import {
-  createPiBracketedPasteScreen,
-  type PiScreen,
-} from "./pi-bracketed-paste.ts";
-import type { ScreenView } from "./screen.ts";
+import { createScreen, type ScreenView } from "./screen.ts";
 
-export type PiIdleReminderScreen = Pick<PiScreen, "render" | "handleInput">;
+export type PiIdleReminderScreen = Pick<
+  ReturnType<typeof createScreen>,
+  "render" | "handleInput"
+>;
 
 export type PiIdleReminderOptions = Omit<
   ReminderIdleDeliveryOptions,
-  "show"
+  "show" | "cancelQueuedDisplay"
 > & {
   /** Mount in the Pi terminal only. A null screen dismisses the reminder. */
   onScreenChange(screen: PiIdleReminderScreen | null): void | Promise<void>;
@@ -51,6 +49,62 @@ function reminderView(title: string, message: ReminderMessage): ScreenView {
   };
 }
 
+// Framing belongs to the terminal stream. Only a partial delimiter needs to
+// survive a screen change, never the pasted text or the previous selection.
+function createReminderInput() {
+  const start = "\x1b[200~";
+  const end = "\x1b[201~";
+  const escape = "\x1b";
+  // A split control sequence such as Down or Shift+Tab is also a single key.
+  const controlKey = /^\[[0-?]*[ -/]*[@-~]$/u;
+  let marker = start;
+  let prefix = "";
+  let owner: PiIdleReminderScreen | undefined;
+  let escapeTimer: ReturnType<typeof setTimeout> | undefined;
+
+  return (keyboard: PiIdleReminderScreen, data: string) => {
+    if (!data) return;
+    clearTimeout(escapeTimer);
+    let remaining = prefix + data;
+    if (owner && !start.startsWith(remaining) && !remaining.startsWith(start)) {
+      // Only paste framing can cross screens. Settle a standalone Escape
+      // before a separate key has a chance to run the selected action.
+      if (owner !== keyboard) remaining = data;
+      else if (prefix === escape && !controlKey.test(data)) {
+        keyboard.handleInput(escape);
+        remaining = data;
+      }
+    }
+    prefix = "";
+    owner = undefined;
+
+    // Skip paste bodies, including complete pastes between ordinary keys.
+    let index;
+    while ((index = remaining.indexOf(marker)) >= 0) {
+      if (marker === start && index > 0)
+        keyboard.handleInput(remaining.slice(0, index));
+      remaining = remaining.slice(index + marker.length);
+      marker = marker === start ? end : start;
+    }
+
+    const lastEscape = remaining.lastIndexOf(escape);
+    if (lastEscape >= 0 && marker.startsWith(remaining.slice(lastEscape))) {
+      prefix = remaining.slice(lastEscape);
+      remaining = remaining.slice(0, lastEscape);
+    }
+    if (marker === end) return;
+    if (prefix) owner = keyboard;
+    if (prefix === escape) {
+      escapeTimer = setTimeout(() => {
+        prefix = "";
+        owner = undefined;
+        keyboard.handleInput(escape);
+      }, 30);
+    }
+    if (remaining) keyboard.handleInput(remaining);
+  };
+}
+
 /** The host signals work resumption with markWorkStarted and disposes on exit. */
 export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   const {
@@ -58,12 +112,11 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     openDestination,
     getMessage,
     onError,
-    adapter,
     isAgentWorking,
-    isTurnedOff,
   } = options;
+  const handleInput = createReminderInput();
   let active: PiIdleReminderScreen | null = null;
-  let cancelPendingMount: (() => void) | undefined;
+  let pending: { message: ReminderMessage; cancel(): void } | undefined;
 
   function report(error: unknown): void {
     try {
@@ -79,38 +132,31 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   const waiting: (() => void)[] = [];
   const settled: (() => void)[] = [];
 
-  // The picker's checks preceded the wait for the previous host update.
-  async function recheck(screen: PiIdleReminderScreen): Promise<boolean> {
-    const idle = () =>
-      active === screen && (!isAgentWorking || isAgentWorking() === false);
-    if (!idle() || (await isTurnedOff()) !== false) return false;
-    if (!idle() || !(await personIsPresent(adapter))) return false;
-    return idle() && (await isTurnedOff()) === false;
-  }
-
   async function changeScreen(
-    mount: { screen: PiIdleReminderScreen; cancelled: Promise<void> } | null,
+    mount: {
+      screen: PiIdleReminderScreen;
+      cancelled: Promise<void>;
+      recheck: () => Promise<boolean>;
+    } | null,
   ): Promise<void> {
     const next = mount?.screen ?? null;
     const queued = changing;
     if (queued) await new Promise<void>((resume) => waiting.push(resume));
     changing = true;
     try {
-      if (next === hostScreen || (next && next !== active)) return;
+      // A replacement can supersede a queued clear as well as a mount.
+      if (next === hostScreen || next !== active) return;
       if (queued && mount) {
         // Only eligibility is interruptible. The host still owns the terminal
         // until its actual mount or clear callback settles.
-        const eligible = await Promise.race([
-          recheck(mount.screen),
-          mount.cancelled,
-        ]);
+        const eligible = await Promise.race([mount.recheck(), mount.cancelled]);
         if (next !== active) return;
         if (!eligible || (isAgentWorking && isAgentWorking() !== false)) {
           dismiss();
           return;
         }
       }
-      if (next) cancelPendingMount = undefined;
+      if (next) pending = undefined;
       hostScreen = next;
       await onScreenChange(next);
     } finally {
@@ -125,8 +171,8 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
 
   function retire(): void {
     active = null;
-    cancelPendingMount?.();
-    cancelPendingMount = undefined;
+    pending?.cancel();
+    pending = undefined;
   }
 
   function dismiss(values?: ActionValues): void {
@@ -139,12 +185,17 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
 
   const delivery = startReminderIdleDelivery({
     ...options,
+    cancelQueuedDisplay() {
+      const queued = pending?.message;
+      if (queued) dismiss();
+      return queued;
+    },
     async getMessage() {
       // Keep the destination and both answers bound to the same snapshot.
       const message = await getMessage();
       return message && { ...message };
     },
-    async show(view, message, cancelBeforeDisplay) {
+    async show(view, message, cancelBeforeDisplay, recheck) {
       const destination = repoPage(message.repo);
       let opening = false;
       async function open(): Promise<void> {
@@ -159,7 +210,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
         }
       }
 
-      const keyboard = createPiBracketedPasteScreen(
+      const keyboard = createScreen(
         reminderView(view.title, message),
         (event) => {
           // Escape may arrive after the paste handler's timeout.
@@ -177,30 +228,25 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       );
 
       // A host may retain an old screen across dismissal or replacement.
-      let pendingEscape = false;
       const screen: PiIdleReminderScreen = {
         render: (width) => (active === screen ? keyboard.render(width) : []),
         handleInput(data) {
-          if (active !== screen || !data) return;
-          // A separate key after Escape cannot continue a paste marker.
-          if (pendingEscape && !data.startsWith("[")) {
-            dismiss();
-            return;
-          }
-          pendingEscape = data === "\x1b" && !keyboard.hasPendingPaste();
-          keyboard.handleInput(data);
+          if (active === screen) handleInput(keyboard, data);
         },
       };
       retire();
       active = screen;
       const cancelled = new Promise<void>((resolve) => {
-        cancelPendingMount = () => {
-          cancelBeforeDisplay();
-          resolve();
+        pending = {
+          message,
+          cancel() {
+            cancelBeforeDisplay();
+            resolve();
+          },
         };
       });
       try {
-        await changeScreen({ screen, cancelled });
+        await changeScreen({ screen, cancelled, recheck });
       } catch (error) {
         if (active === screen) dismiss();
         throw error;
