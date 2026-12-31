@@ -61,7 +61,7 @@ function memoryFile(initial) {
 function inputValue(html, key) {
   const match = html.match(
     new RegExp(
-      `<input id="score-setting-${key}" name="${key}" type="text" inputmode="decimal" value="([^"]*)">`,
+      `<input id="score-setting-${key}"[^>]* name="${key}" type="text" inputmode="decimal" value="([^"]*)">`,
     ),
   );
   return match ? match[1] : undefined;
