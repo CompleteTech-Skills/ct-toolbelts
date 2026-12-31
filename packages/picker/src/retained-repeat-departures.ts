@@ -71,14 +71,20 @@ function departureFor(
   return "unknown";
 }
 
-function itemText(item: RetainedItem): string {
-  return `${item.kind} ${item.name}`;
+function itemText(
+  item: RetainedItem,
+  disambiguate: ReadonlySet<string>,
+): string {
+  return `${item.kind} ${item.name}${disambiguate.has(`${item.kind}\0${item.name}`) ? ` (${item.id})` : ""}`;
 }
 
-function stayText(stay: RetainedStay): string {
+function stayText(
+  stay: RetainedStay,
+  disambiguate: ReadonlySet<string>,
+): string {
   const start = `began at check ${stay.beganAt + 1}`;
   if (stay.endedAt === null)
-    return `${itemText(stay.item)} ${start}; still retained.`;
+    return `${itemText(stay.item, disambiguate)} ${start}; still retained.`;
   const end = `ended at check ${stay.endedAt + 1}`;
   const reason =
     stay.departure === "released"
@@ -88,13 +94,14 @@ function stayText(stay: RetainedStay): string {
         : stay.departure === "reloaded"
           ? "reloaded"
           : "departure unknown";
-  return `${itemText(stay.item)} ${start}; ${end} through ${reason}.`;
+  return `${itemText(stay.item, disambiguate)} ${start}; ${end} through ${reason}.`;
 }
 
 function currentSection(
   current: readonly RetainedItem[],
   active: readonly RetainedStay[],
   newSession: NewSessionSupport,
+  disambiguate: ReadonlySet<string>,
 ): ViewElement | null {
   if (current.length === 0) return null;
   const startById = new Map(active.map((stay) => [stay.item.id, stay.beganAt]));
@@ -127,7 +134,7 @@ function currentSection(
         el(
           "li",
           {},
-          `${itemText(item)}; this stay began at check ${(startById.get(item.id) ?? 0) + 1}.`,
+          `${itemText(item, disambiguate)}; this stay began at check ${(startById.get(item.id) ?? 0) + 1}.`,
         ),
       ),
     ),
@@ -183,6 +190,16 @@ export function composeRetainedRepeatDepartures(
       left.item.id.localeCompare(right.item.id),
   );
   const activeStays = [...active.values()];
+  const nameIds = new Map<string, Set<string>>();
+  for (const stay of history) {
+    const key = `${stay.item.kind}\0${stay.item.name}`;
+    const ids = nameIds.get(key) ?? new Set<string>();
+    ids.add(stay.item.id);
+    nameIds.set(key, ids);
+  }
+  const disambiguate = new Set(
+    [...nameIds].filter(([, ids]) => ids.size > 1).map(([key]) => key),
+  );
   const currentSorted = [...current].sort(
     (left, right) =>
       right.tokens - left.tokens ||
@@ -193,6 +210,7 @@ export function composeRetainedRepeatDepartures(
     currentSorted,
     activeStays,
     options.newSession,
+    disambiguate,
   );
   const body: ViewElement[] = [];
   if (options.restart === "failed")
@@ -210,7 +228,9 @@ export function composeRetainedRepeatDepartures(
         "section",
         {},
         el("h2", {}, "Retained history"),
-        ...endedHistory.map((stay) => el("p", {}, stayText(stay))),
+        ...endedHistory.map((stay) =>
+          el("p", {}, stayText(stay, disambiguate)),
+        ),
       ),
     );
   }
@@ -218,7 +238,7 @@ export function composeRetainedRepeatDepartures(
   const announcement =
     currentSorted.length === 0
       ? null
-      : `Currently retained: ${currentSorted.map(itemText).join(", ")}.`;
+      : `Currently retained: ${currentSorted.map((item) => itemText(item, disambiguate)).join(", ")}.`;
 
   return { history, current: currentSorted, retained, body, announcement };
 }

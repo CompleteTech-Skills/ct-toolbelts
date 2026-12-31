@@ -174,3 +174,30 @@ test("keeps independent dialog controllers independent", async () => {
   assert.equal((await firstAttempt.completion).result.status, "saved");
   assert.equal((await secondAttempt.completion).result.status, "saved");
 });
+
+test("does not lock the dialog after malformed submissions", async () => {
+  let calls = 0;
+  const controller = createSaveQuestionDoubleSubmitController(
+    question(),
+    async () => {
+      calls++;
+      return stored();
+    },
+  );
+  const malformed = [
+    { action: [SAVE_QUESTION_ACTION], name: ["site-check"], selected: ["0"] },
+    { ...values("site-check", ["0"]), choice: ["later"] },
+    { ...values("site-check", ["0"]), action: ["other-action"] },
+  ];
+  for (const submission of malformed) {
+    const attempt = controller.submit(submission);
+    assert.equal(attempt.accepted, true);
+    assert.equal((await attempt.completion).result.status, "not-saved");
+  }
+  assert.equal(calls, 0);
+
+  const valid = controller.submit(values("site-check", ["0"]));
+  assert.equal(valid.accepted, true);
+  assert.equal((await valid.completion).result.status, "saved");
+  assert.equal(calls, 1);
+});

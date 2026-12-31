@@ -157,3 +157,26 @@ test("keeps unsupported restart offer text without submitting a restart form", (
   );
   assert.match(result.announcement ?? "", /Currently retained: skill current/);
 });
+
+test("qualifies same-kind, same-name items in history, current list, and announcement", () => {
+  const left = retained("server-a/search", "search", "tool");
+  const right = retained("server-b/search", "search", "tool");
+  const result = composeRetainedRepeatDepartures({
+    observations: [
+      { items: [left, right] },
+      {
+        items: [right],
+        snapshot: [sessionItem(left, { loaded: true }), sessionItem(right)],
+      },
+    ],
+    newSession: supported,
+  });
+  const html = renderNodes(result.body);
+  assert.match(html, /tool search \(server-a\/search\).*reloaded/);
+  assert.match(
+    html,
+    /tool search \(server-b\/search\); this stay began at check 1/,
+  );
+  assert.match(result.announcement ?? "", /tool search \(server-b\/search\)/);
+  assert.doesNotMatch(result.announcement ?? "", /tool search\./);
+});

@@ -24,6 +24,7 @@ import {
 } from "./picker-view.ts";
 import {
   readServerOfferChoices,
+  serverOfferSourceIdentity,
   serverOfferDetailsView,
   type ServerOfferChoice,
 } from "./server-offer-details.ts";
@@ -328,7 +329,13 @@ export function reconsiderRefusedServer(
       plan,
       "offer-revised",
       "The offer changed since your earlier review. Start a fresh review before comparing changes.",
-      previousChoices,
+      plan.offers.map((offer, index) => ({
+        index,
+        server: offer.server,
+        kind: offer.kind,
+        decision: "unanswered" as const,
+        source: serverOfferSourceIdentity(offer),
+      })),
     );
   }
 

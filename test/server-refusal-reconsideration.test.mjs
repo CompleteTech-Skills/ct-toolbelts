@@ -335,7 +335,7 @@ test("invalidates comparison when a revised offer changes version, address, or t
   const versionResult = reconsiderRefusedServer({
     belt: versionRevisedBelt,
     known: [],
-    values: offerValues(["refuse"]),
+    values: offerValues(["add"]),
     offerIndex: 0,
     expectedPlan,
   });
@@ -343,6 +343,11 @@ test("invalidates comparison when a revised offer changes version, address, or t
   assert.equal(versionResult.reason, "offer-revised");
   assert.equal(versionResult.proposedOnly, true);
   assert.match(renderPage(versionResult.view), /changed|revised|fresh review/i);
+  assert.equal(versionResult.previousChoices[0].decision, "unanswered");
+  assert.doesNotMatch(
+    renderPage(versionResult.view),
+    /name="offer-0" value="add" checked/,
+  );
 
   const toolsRevisedBelt = {
     ...originalBelt,

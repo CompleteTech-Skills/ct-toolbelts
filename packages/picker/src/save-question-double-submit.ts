@@ -84,20 +84,18 @@ export function createSaveQuestionDoubleSubmitController(
       const captured = snapshot(values);
       const action = captured.action?.length === 1 ? captured.action[0] : null;
       const choice = captured.choice?.length === 1 ? captured.choice[0] : null;
-      if (action !== SAVE_QUESTION_ACTION || choice === null) {
+      if (
+        action !== SAVE_QUESTION_ACTION ||
+        (choice !== "save" &&
+          choice !== "not-now" &&
+          choice !== "never-in-project")
+      ) {
         const completion = submitSaveQuestion(question, captured, put);
-        const attempt = {
+        return {
           accepted: true,
-          view: pendingView(question, captured),
+          view: saveQuestionView(question, submittedState(question, captured)),
           completion,
         };
-        inFlight = attempt;
-        void completion.then((result) => {
-          inFlight = null;
-          if (result.result.status !== "invalid")
-            terminal = { ...attempt, view: result.view, completion };
-        });
-        return attempt;
       }
 
       const completion = submitSaveQuestion(question, captured, put);
