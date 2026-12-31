@@ -37,6 +37,7 @@ export type LostSourcePagesReport = {
 export function compareLostSourcePages<R>(
   previous: SourcePageState<R>,
   next: SourcePageContinuationResult<R>,
+  lastSuccessfulMoreBySource?: Readonly<Record<string, boolean>>,
 ): LostSourcePagesReport {
   const previousBySource = new Map<string, SourcePageProgress<R>>();
   for (const progress of previous.progress) {
@@ -63,6 +64,7 @@ export function compareLostSourcePages<R>(
       lastSuccessfulPage: prior?.page ?? null,
       availableRows: prior?.results.length ?? 0,
       moreAdvertised:
+        lastSuccessfulMoreBySource?.[failure.source] ??
         previous.lastSuccessfulMoreBySource?.[failure.source] ??
         prior?.more ??
         false,

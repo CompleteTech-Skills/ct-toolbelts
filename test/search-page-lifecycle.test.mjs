@@ -326,7 +326,11 @@ test("retains the last successful pagination advertisement across lifecycle roun
   const third = await lifecycle.next();
 
   assert.equal(
-    compareLostSourcePages(second, third).skipped[0].moreAdvertised,
+    compareLostSourcePages(
+      second,
+      third,
+      lifecycle.lastSuccessfulMoreBySource(),
+    ).skipped[0].moreAdvertised,
     true,
   );
   assert.deepEqual(second.progress[0], {
@@ -335,9 +339,20 @@ test("retains the last successful pagination advertisement across lifecycle roun
     results: ["f1"],
     more: false,
   });
-  assert.equal(second.lastSuccessfulMoreBySource.failed, true);
+  assert.deepEqual(Object.keys(second).sort(), [
+    "found",
+    "hasMore",
+    "progress",
+    "round",
+    "skipped",
+  ]);
+  assert.equal(lifecycle.lastSuccessfulMoreBySource().failed, true);
   assert.equal(
-    compareLostSourcePages(first, second).skipped[0].moreAdvertised,
+    compareLostSourcePages(
+      first,
+      second,
+      lifecycle.lastSuccessfulMoreBySource(),
+    ).skipped[0].moreAdvertised,
     true,
   );
 });
