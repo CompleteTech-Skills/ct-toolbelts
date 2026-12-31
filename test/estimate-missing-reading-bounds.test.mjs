@@ -132,3 +132,50 @@ test("rejects unsafe measured aggregates and unsafe additional-token counts", ()
     RangeError,
   );
 });
+
+test("rejects duplicate ids that would inflate an incomplete lower bound", () => {
+  assert.throws(
+    () =>
+      summarizeMissingReadingBounds([
+        group("duplicate-incomplete", 3, [
+          {
+            id: "a",
+            context: "abcd",
+            measuredTokens: 2,
+            source: "run-1",
+          },
+          {
+            id: "a",
+            context: "abcd",
+            measuredTokens: 2,
+            source: "run-1",
+          },
+          { id: "b", context: "abcd", source: "run-1" },
+        ]),
+      ]),
+    { name: "RangeError", message: "Duplicate observation id: a" },
+  );
+});
+
+test("rejects duplicate ids that would inflate a complete measured total", () => {
+  assert.throws(
+    () =>
+      summarizeMissingReadingBounds([
+        group("duplicate-complete", 1, [
+          {
+            id: "a",
+            context: "abcd",
+            measuredTokens: 1,
+            source: "run-1",
+          },
+          {
+            id: "a",
+            context: "abcd",
+            measuredTokens: 1,
+            source: "run-1",
+          },
+        ]),
+      ]),
+    { name: "RangeError", message: "Duplicate observation id: a" },
+  );
+});

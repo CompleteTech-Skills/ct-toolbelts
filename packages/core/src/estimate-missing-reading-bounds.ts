@@ -102,7 +102,13 @@ export function summarizeMissingReadingBounds(
     let estimatedTokens = 0;
     let measuredLowerBound = 0;
     let fixture = false;
+    const seenIds = new Set<string>();
     for (const item of comparison.items) {
+      if (seenIds.has(item.id)) {
+        throw new RangeError(`Duplicate observation id: ${item.id}`);
+      }
+      seenIds.add(item.id);
+
       estimatedTokens = addSafe(
         estimatedTokens,
         item.estimatedTokens,
