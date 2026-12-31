@@ -212,17 +212,18 @@ test("shared rejection reaches both roots and one root can retry successfully", 
     const second = cacheSkillFolder(
       options(roots[1], "github.com/Example-Org/Sample-Skills"),
     );
-    await bothEntered.promise;
-    assert.equal(reads, 1);
-    gate.reject(failure);
-    await assert.rejects(
+    const firstRejection = assert.rejects(
       first,
       (error) => error instanceof Error && error.message === failure.message,
     );
-    await assert.rejects(
+    const secondRejection = assert.rejects(
       second,
       (error) => error instanceof Error && error.message === failure.message,
     );
+    await bothEntered.promise;
+    assert.equal(reads, 1);
+    gate.reject(failure);
+    await Promise.all([firstRejection, secondRejection]);
     assert.equal(reads, 1);
 
     const retried = await cacheSkillFolder(
