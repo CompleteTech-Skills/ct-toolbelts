@@ -1,5 +1,12 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import {
+  lstat,
+  mkdtemp,
+  readFile,
+  realpath,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -263,6 +270,138 @@ test("reports both a real saved collision and a same-name imported entry when bo
     assert.equal(preview.saveAsNew.sameNameOtherOrigin.length, 1);
     assert.equal(preview.saveAsNew.sameNameOtherOrigin[0].origin, "imported");
     assert.equal(preview.saveAsNew.sameNameOtherOrigin[0].version, "5.0.0");
+  });
+});
+
+for (const origin of ["saved", "imported"]) {
+  test(`refresh keeps both origins when the name matches the ${origin} original`, async () => {
+    await withTempLibrary(async ({ library }) => {
+      const belt = makeBelt({ version: "1.0.0" });
+      const original = await library.put(JSON.stringify(belt), origin);
+      const other = await library.put(
+        JSON.stringify({ ...belt, version: "4.2.0" }),
+        origin === "saved" ? "imported" : "saved",
+      );
+      const offer = offerBeltUpdate(original.entry, belt, [
+        skill("guide", "skills/guide"),
+      ]);
+      const listing = await library.list();
+      const initial = buildUpdateWritePreview(offer, listing, belt.name);
+      const reads = [];
+      const refreshed = await submitUpdateWithPreview(
+        offer,
+        belt,
+        {
+          action: [UPDATE_BELT_ACTION],
+          choice: [PREVIEW_DESTINATION_CHOICE],
+          name: [belt.name],
+        },
+        listing,
+        {
+          ...spyNoWriteLibrary(library),
+          readOrThrow(id) {
+            reads.push(id);
+            return library.readOrThrow(id);
+          },
+        },
+      );
+      assert.deepEqual(refreshed.preview, initial);
+      assert.deepEqual(
+        reads.sort(),
+        [original.entry.id, other.entry.id].sort(),
+      );
+      const save = initial.saveAsNew;
+      assert.equal(save.status, "same-as-original");
+      assert.equal(save.canSubmit, false);
+      assert.equal(
+        save.collision.version,
+        origin === "saved" ? "1.0.0" : "4.2.0",
+      );
+      assert.equal(save.sameNameOtherOrigin.length, 1);
+      assert.equal(
+        save.sameNameOtherOrigin[0].version,
+        origin === "saved" ? "4.2.0" : "1.0.0",
+      );
+      for (const view of [
+        updateWritePreviewView(offer, listing, { name: belt.name }),
+        refreshed.view,
+      ]) {
+        const html = renderPage(view);
+        assert.match(html, /must differ from the original/);
+        if (origin === "imported") {
+          assert.match(
+            html,
+            /Collision:.*saved belt named .*sample-belt.*version 4\.2\.0/,
+          );
+        } else {
+          assert.match(html, /imported belt .*sample-belt.*version 4\.2\.0/);
+          assert.doesNotMatch(html, /Collision:/);
+        }
+      }
+    });
+  });
+}
+
+test("initial and refreshed forms show each added item and retained conflict despite duplicate labels", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const server = {
+      kind: "tool",
+      server: "site-tools",
+      package: "npm:@example-org/site-tools@1.2.3",
+      tools: [{ name: "check", fingerprint: "sha256:" + "1".repeat(64) }],
+    };
+    const belt = makeBelt({
+      items: [skill("example-skill", "skills/example-skill"), server],
+    });
+    const stored = await library.put(JSON.stringify(belt), "imported");
+    assert.equal(stored.status, "stored");
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("guide", "skills/one", COMMIT_B),
+      skill("guide", "skills/two", COMMIT_B),
+      skill("example-skill", "skills/example-skill", COMMIT_B),
+      {
+        ...server,
+        tools: [
+          { name: "check", fingerprint: "sha256:" + "2".repeat(64) },
+          { name: "publish", fingerprint: "sha256:" + "3".repeat(64) },
+        ],
+      },
+    ]);
+    assert.deepEqual(offer.gained, ["guide", "site-tools/publish"]);
+    const listing = await library.list();
+    const refreshed = await submitUpdateWithPreview(
+      offer,
+      belt,
+      {
+        action: [UPDATE_BELT_ACTION],
+        choice: [PREVIEW_DESTINATION_CHOICE],
+        name: ["copy"],
+      },
+      listing,
+      spyNoWriteLibrary(library),
+    );
+    assert.equal(refreshed.preview.saveAsNew.canSubmit, true);
+    for (const view of [
+      updateWritePreviewView(offer, listing),
+      refreshed.view,
+    ]) {
+      const html = renderPage(view);
+      assert.match(html, /Added items/);
+      assert.equal(html.match(/<strong>guide<\/strong>/g)?.length, 2);
+      assert.match(html, /skills\/one<\/code>, commit <code>b{40}/);
+      assert.match(html, /skills\/two<\/code>, commit <code>b{40}/);
+      assert.match(html, /publish<\/code>, fingerprint <code>sha256:3{64}/);
+      assert.match(html, /Conflicts.*Keeping the original item versions/);
+      assert.match(
+        html,
+        /example-skill — retained skill: .*skills\/example-skill<\/code>, commit <code>a{40}/,
+      );
+      assert.match(
+        html,
+        /site-tools\/check — retained tool: .*fingerprint <code>sha256:1{64}/,
+      );
+      assert.doesNotMatch(html, /sha256:2{64}/);
+    }
   });
 });
 
@@ -630,6 +769,90 @@ test("Save as new returns a blocked comparison for a late unreadable saved claim
   });
 });
 
+for (const stage of ["lstat", "readFile"]) {
+  test(`Save as new keeps a retry form when ${stage} fails on a late claim`, async () => {
+    await withTempLibrary(async ({ root, library }) => {
+      const submit = await reviewBelt(library);
+      const name = "copy";
+      const initial = await submit(PREVIEW_DESTINATION_CHOICE, name);
+      assert.equal(initial.preview.saveAsNew.canSubmit, true);
+      const writer = openBeltLibrary({
+        root,
+        read: libraryReader,
+        now: () => NOW,
+      });
+      const claim = await writer.put(
+        JSON.stringify(makeBelt({ name })),
+        "saved",
+      );
+      const file = join(root, claim.entry.id + ".json");
+      const before = await writer.list();
+      let failed = false;
+      const flaky = openBeltLibrary({
+        root,
+        read: libraryReader,
+        now: () => NOW,
+        fs: {
+          async [stage](path, encoding) {
+            if (path === file && !failed) {
+              failed = true;
+              throw Object.assign(new Error("claim read failed"), {
+                code: "EIO",
+              });
+            }
+            return stage === "lstat" ? lstat(path) : readFile(path, encoding);
+          },
+        },
+      });
+      const response = await submit("save-as-new", name, undefined, flaky);
+      assert.equal(failed, true);
+      assert.equal(response.result.status, "invalid");
+      assert.match(response.refreshWarning, /saved destination/i);
+      assert.match(response.view.announcement, /saved destination/i);
+      assert.equal(response.preview.saveAsNew.status, "unavailable");
+      assert.equal(response.preview.saveAsNew.canSubmit, false);
+      const html = renderPage(response.view);
+      assert.match(html, /name="name"[^>]*value="copy"/);
+      assert.match(html, /value="save-as-new"[^>]*disabled/);
+      assert.doesNotMatch(
+        html,
+        /claim read failed|no saved belt currently uses/i,
+      );
+      assert.deepEqual(await writer.list(), before);
+      const retry = await submit(
+        PREVIEW_DESTINATION_CHOICE,
+        name,
+        undefined,
+        flaky,
+      );
+      assert.equal(retry.preview.saveAsNew.collision.id, claim.entry.id);
+    });
+  });
+}
+
+test("Save as new propagates a link failure even with the same I/O code as a failed read", async () => {
+  await withTempLibrary(async ({ root, library }) => {
+    const submit = await reviewBelt(library);
+    const before = await library.list();
+    const error = Object.assign(new Error("link failed"), { code: "EIO" });
+    const failing = openBeltLibrary({
+      root,
+      read: libraryReader,
+      now: () => NOW,
+      fs: {
+        async link() {
+          throw error;
+        },
+      },
+    });
+    await assert.rejects(
+      submit("save-as-new", "copy", undefined, failing),
+      (caught) => caught === error,
+    );
+    assert.deepEqual(await library.list(), before);
+  });
+});
+
 test("an unreadable claim that disappears after put stays blocked until refresh", async () => {
   await withTempLibrary(async ({ root, library }) => {
     const submit = await reviewBelt(library);
@@ -659,7 +882,9 @@ test("an unreadable claim that disappears after put stays blocked until refresh"
 test("Save as new propagates unrelated put failures unchanged", async () => {
   await withTempLibrary(async ({ library }) => {
     const submit = await reviewBelt(library);
+    class UnreadableLibraryEntryError extends Error {}
     for (const error of [
+      new UnreadableLibraryEntryError("Existing library entry is unreadable"),
       new Error("write failed"),
       new Error("Existing library entry is unreadable"),
     ]) {

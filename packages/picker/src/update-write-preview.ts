@@ -1,10 +1,11 @@
 /** Read-only destination preview for answering a BeltUpdateOffer. */
 
 import { createHash } from "node:crypto";
-import type {
-  BeltOrigin,
-  DetailedLibraryListing,
-  LibraryEntry,
+import {
+  LibraryClaimReadError,
+  type BeltOrigin,
+  type DetailedLibraryListing,
+  type LibraryEntry,
 } from "../../core/src/belt-library.ts";
 import { readBelt, type Belt } from "../../core/src/belt-reader.ts";
 import type { LibraryIndividualReader } from "../../core/src/library-individual-read-reconciliation.ts";
@@ -23,6 +24,7 @@ import {
 import {
   UPDATE_BELT_ACTION,
   submitUpdateBelt,
+  updateBeltItemSections,
   type UpdateBeltSubmitOptions,
 } from "./update-belt-screen.ts";
 
@@ -433,7 +435,15 @@ function saveAsNewDestinationText(save: SaveAsNewDestination): ViewNode[] {
   ];
 }
 
-function saveAsNewStatusText(save: SaveAsNewDestination): ViewNode[] {
+function collisionText(entry: LibraryEntrySummary): ViewNode[] {
+  return [
+    el("strong", {}, "Collision: "),
+    `a ${entry.origin} belt named "${entry.name}" (version ${entry.version}) already occupies this destination.`,
+  ];
+}
+
+function saveAsNewStatusText(preview: UpdateWritePreview): ViewNode[] {
+  const save = preview.saveAsNew;
   if (save.status === "empty") {
     return ["Enter a new name to check for destination collisions."];
   }
@@ -447,6 +457,9 @@ function saveAsNewStatusText(save: SaveAsNewDestination): ViewNode[] {
     return [
       el("strong", {}, "Invalid name: "),
       save.problem ?? "New belt name must differ from the original.",
+      ...(save.collision && save.collision.id !== preview.original.id
+        ? [" ", ...collisionText(save.collision)]
+        : []),
     ];
   }
   if (save.status === "unavailable") {
@@ -459,10 +472,7 @@ function saveAsNewStatusText(save: SaveAsNewDestination): ViewNode[] {
         save.problem ?? "Entry details unavailable.",
       ];
     }
-    return [
-      el("strong", {}, "Collision: "),
-      `a ${save.collision.origin} belt named "${save.collision.name}" (version ${save.collision.version}) already occupies this destination.`,
-    ];
+    return collisionText(save.collision);
   }
   return [
     el("strong", {}, "Available: "),
@@ -526,7 +536,7 @@ export function updateWritePreviewNodes(
       el(
         "td",
         {},
-        ...saveAsNewStatusText(saveAsNew),
+        ...saveAsNewStatusText(preview),
         " Leaves original unchanged.",
       ),
     ),
@@ -622,6 +632,7 @@ function renderPreview(
 
   children.push(
     ...updateWritePreviewNodes(preview),
+    ...updateBeltItemSections(offer),
     el(
       "label",
       {},
@@ -728,13 +739,9 @@ export async function submitUpdateWithPreview(
         { requiresFreshOffer },
       ));
     } catch (error) {
-      // The library's error class is private. Match only its unreadable
-      // existing-entry failure from a save-as-new put.
       if (
         choice !== "save-as-new" ||
-        !(error instanceof Error) ||
-        error.constructor.name !== "UnreadableLibraryEntryError" ||
-        error.message !== "Existing library entry is unreadable"
+        !(error instanceof LibraryClaimReadError)
       ) {
         throw error;
       }
@@ -824,16 +831,20 @@ export async function submitUpdateWithPreview(
   }
   await refreshEntry(offer.entry.id, "original library entry");
 
-  if (VALID_NAME.test(name) && name !== offer.entry.name) {
+  if (VALID_NAME.test(name)) {
     const savedId = beltId(SAVE_AS_NEW_ORIGIN, name);
     // Keep put's failure even if the claimant disappears before refresh.
     if (
+      savedId !== offer.entry.id &&
       state.nameIssue !== "unavailable" &&
       !(await refreshEntry(savedId, "saved destination"))
     ) {
       state.nameIssue ??= "unavailable";
     }
-    await refreshEntry(beltId("imported", name), "same-name imported entry");
+    const importedId = beltId("imported", name);
+    if (importedId !== offer.entry.id) {
+      await refreshEntry(importedId, "same-name imported entry");
+    }
   }
 
   const preview = buildUpdateWritePreview(

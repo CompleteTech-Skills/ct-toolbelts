@@ -287,13 +287,41 @@ function addedItemNodes(offer: BeltUpdateOffer): ViewNode[] {
     : [el("li", {}, "No added item details are available.")];
 }
 
+/** Show the items that will be added and the original versions that will be kept. */
+export function updateBeltItemSections(offer: BeltUpdateOffer): ViewNode[] {
+  const conflictItems = conflictLookupItems(offer);
+  return [
+    el(
+      "section",
+      {},
+      el("h3", {}, "Added items"),
+      el("ul", {}, ...addedItemNodes(offer)),
+    ),
+    el(
+      "section",
+      {},
+      el("h3", {}, "Conflicts"),
+      ...(offer.conflicts.length > 0
+        ? [
+            el("p", {}, "Keeping the original item versions for:"),
+            el(
+              "ul",
+              {},
+              ...offer.conflicts.map((item) =>
+                el("li", {}, ...conflictNodes(item, conflictItems)),
+              ),
+            ),
+          ]
+        : [el("p", {}, "None.")]),
+    ),
+  ];
+}
+
 /** Render the update offer with original name, versions, gains, conflicts, and actions. */
 export function updateBeltView(
-  proposal: BeltUpdateOffer,
+  offer: BeltUpdateOffer,
   state: UpdateBeltViewState = {},
 ): PickerView {
-  const offer = proposal;
-  const conflictItems = conflictLookupItems(proposal);
   const name = state.name ?? "";
   const requiresFreshOffer = state.requiresFreshOffer === true;
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
@@ -320,29 +348,7 @@ export function updateBeltView(
           ]
         : [el("dt", {}, "Proposed version"), el("dd", {}, offer.nextVersion)]),
     ),
-    el(
-      "section",
-      {},
-      el("h3", {}, "Added items"),
-      el("ul", {}, ...addedItemNodes(offer)),
-    ),
-    el(
-      "section",
-      {},
-      el("h3", {}, "Conflicts"),
-      ...(offer.conflicts.length > 0
-        ? [
-            el("p", {}, "Keeping the original item versions for:"),
-            el(
-              "ul",
-              {},
-              ...offer.conflicts.map((item) =>
-                el("li", {}, ...conflictNodes(item, conflictItems)),
-              ),
-            ),
-          ]
-        : [el("p", {}, "None.")]),
-    ),
+    ...updateBeltItemSections(offer),
     el(
       "label",
       {},
