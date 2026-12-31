@@ -42,6 +42,24 @@ function inputValue(html, name) {
   return match[1];
 }
 
+function submitRenderedForm(html, action, edits = {}) {
+  const forms = [...html.matchAll(/<form\b[^>]*>([\s\S]*?)<\/form>/g)];
+  const form = forms.find((match) =>
+    match[1].includes(`name="action" value="${action}"`),
+  );
+  assert.ok(form, `Expected a form with submitter ${action}`);
+
+  const values = {};
+  for (const match of form[1].matchAll(
+    /<input\b[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/g,
+  )) {
+    values[match[1]] ??= [];
+    values[match[1]].push(edits[match[1]] ?? match[2]);
+  }
+  values.action = [action];
+  return values;
+}
+
 test("restore default levels keeps custom multiplier in draft with no store write", async () => {
   const custom = {
     warning: 15,
@@ -112,10 +130,13 @@ test("restore default multiplier keeps custom levels in draft with no store writ
   const store = createMemoryStore(custom);
   const editor = createPartialDefaultsEditor(store.file);
 
-  await editor.open();
-  const reset = await editor.handle({
-    action: ["restore-default-multiplier"],
-  });
+  const opened = await editor.open();
+  const formHtml = renderNodes(opened.view.body);
+  const reset = await editor.handle(
+    submitRenderedForm(formHtml, "restore-default-multiplier", {
+      warning: "17",
+    }),
+  );
 
   assert.equal(store.writes, 0);
   assert.deepEqual(store.parsed(), custom);
@@ -124,14 +145,14 @@ test("restore default multiplier keeps custom levels in draft with no store writ
   assert.deepEqual(reset.restoredFields, ["multiplier"]);
   assert.deepEqual(reset.problems, []);
   assert.deepEqual(reset.draft, {
-    warning: ["10"],
+    warning: ["17"],
     slowDown: ["20"],
     strongWarning: ["30"],
     multiplier: [String(DEFAULT_SCORE_SETTINGS.multiplier)],
   });
 
   const html = renderNodes(reset.view.body);
-  assert.equal(inputValue(html, "warning"), "10");
+  assert.equal(inputValue(html, "warning"), "17");
   assert.equal(inputValue(html, "slowDown"), "20");
   assert.equal(inputValue(html, "strongWarning"), "30");
   assert.equal(inputValue(html, "multiplier"), "5");
@@ -140,10 +161,37 @@ test("restore default multiplier keeps custom levels in draft with no store writ
   await editor.handle({ action: ["save-levels"] });
   assert.equal(store.writes, 1);
   assert.deepEqual(store.parsed(), {
-    warning: 10,
+    warning: 17,
     slowDown: 20,
     strongWarning: 30,
     multiplier: 5,
+  });
+});
+
+test("restore default levels submits pending multiplier edit from the rendered form", async () => {
+  const custom = {
+    warning: 15,
+    slowDown: 35,
+    strongWarning: 65,
+    multiplier: 8,
+  };
+  const store = createMemoryStore(custom);
+  const editor = createPartialDefaultsEditor(store.file);
+  const opened = await editor.open();
+  const html = renderNodes(opened.view.body);
+
+  const reset = await editor.handle(
+    submitRenderedForm(html, "restore-default-levels", {
+      multiplier: "9",
+    }),
+  );
+
+  assert.equal(store.writes, 0);
+  assert.deepEqual(reset.draft, {
+    warning: [String(DEFAULT_SCORE_SETTINGS.warning)],
+    slowDown: [String(DEFAULT_SCORE_SETTINGS.slowDown)],
+    strongWarning: [String(DEFAULT_SCORE_SETTINGS.strongWarning)],
+    multiplier: ["9"],
   });
 });
 

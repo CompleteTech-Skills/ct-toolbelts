@@ -178,7 +178,13 @@ function buildView(
   problems: readonly string[],
   statusMessage: string | null,
 ): PickerView {
-  const baseView = scoreSettingsView(saved, problems, draft);
+  const baseView = scoreSettingsView(saved, problems, draft, [
+    { value: "restore-default-levels", label: "Restore default levels" },
+    {
+      value: "restore-default-multiplier",
+      label: "Restore default multiplier",
+    },
+  ]);
   const extra: ViewNode[] = [];
 
   if (statusMessage !== null) {
@@ -186,16 +192,6 @@ function buildView(
   }
 
   extra.push(
-    actionForm(
-      "restore-default-levels",
-      {},
-      el("button", { type: "submit" }, "Restore default levels"),
-    ),
-    actionForm(
-      "restore-default-multiplier",
-      {},
-      el("button", { type: "submit" }, "Restore default multiplier"),
-    ),
     actionForm("cancel-edit", {}, el("button", { type: "submit" }, "Cancel")),
   );
 
