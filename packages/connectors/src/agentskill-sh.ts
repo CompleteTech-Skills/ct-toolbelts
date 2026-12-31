@@ -78,7 +78,7 @@ export function createAgentskillShConnector(options: {
           candidate.repo =
             `github.com/${item.githubOwner}/${item.githubRepo}`.toLowerCase();
           if (typeof item.githubPath === "string") {
-            const path = item.githubPath.replace(/\/?SKILL\.md$/i, "");
+            const path = item.githubPath.replace(/(?:^|\/)SKILL\.md$/i, "");
             candidate.path = path || ".";
           }
         }
