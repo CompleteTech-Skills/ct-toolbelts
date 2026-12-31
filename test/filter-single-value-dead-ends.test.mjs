@@ -96,6 +96,31 @@ test("derives a single-value dead end while keeping other filters and words fixe
   assert.equal(categoryHint.totalMatches, 3);
 });
 
+test("keeps task filters exact while searching the remaining words", () => {
+  const entries = [
+    makeEntry("a", "Exact task", {
+      kind: { value: "skill", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    makeEntry("b", "Longer task", {
+      kind: { value: "tool", origin: "stated" },
+      tasks: {
+        value: [{ verb: "find", object: "secrets in logs" }],
+        origin: "stated",
+      },
+    }),
+  ];
+
+  const result = buildFilterSingleValueDeadEnds(entries, {
+    task: "find secrets",
+  });
+  const kindHint = hintFor(result, "kind");
+  assert.equal(kindHint.status, "single-value");
+  assert.equal(kindHint.isDeadEnd, true);
+  assert.equal(kindHint.singleValue, "skill");
+  assert.equal(kindHint.totalMatches, 1);
+});
+
 test("distinguishes single value, no labelled values, and mixture of labelled and unlabelled", () => {
   const entries = [
     makeEntry("u1", "Unlabelled alpha", {

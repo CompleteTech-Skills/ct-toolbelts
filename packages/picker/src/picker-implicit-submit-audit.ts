@@ -199,7 +199,7 @@ export function auditPickerImplicitSubmit(
     const bypassesValidation = first ? isTrue(first, "formnovalidate") : false;
 
     let enter: PickerEnterAudit;
-    if (multipleTextFields) {
+    if (!first && multipleTextFields) {
       enter = {
         submits: false,
         action: defaultAction,

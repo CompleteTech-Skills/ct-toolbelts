@@ -7,7 +7,11 @@ import {
   hasEffectiveQueryText,
   searchIndex,
 } from "../../core/src/index-search.ts";
-import type { FilterName, IndexFilters } from "./index-filters.ts";
+import {
+  applyIndexFilters,
+  type FilterName,
+  type IndexFilters,
+} from "./index-filters.ts";
 import { el, type ViewElement } from "./picker-view.ts";
 
 export type SingleValueDeadEndStatus =
@@ -102,10 +106,7 @@ function collectFullLocalMatches(
   text: string,
 ): IndexEntry[] {
   const hasText = hasEffectiveQueryText(text);
-  const hasFilters = activeFilterNames(fixedFilters).length > 0;
-  if (!hasText && !hasFilters) {
-    return snapshot.slice();
-  }
+  if (!hasText) return applyIndexFilters(snapshot, fixedFilters);
 
   const byId = new Map(snapshot.map((entry) => [entry.id, entry]));
   const matchedIds = new Set<string>();
@@ -114,8 +115,7 @@ function collectFullLocalMatches(
 
   while (true) {
     const page = searchIndex(snapshot, {
-      ...(hasText ? { text } : {}),
-      ...(hasFilters ? { filters: fixedFilters } : {}),
+      text,
       limit: SEARCH_PAGE_LIMIT,
       offset,
     });
@@ -133,7 +133,7 @@ function collectFullLocalMatches(
     offset = page.nextOffset;
   }
 
-  return matched;
+  return applyIndexFilters(matched, fixedFilters);
 }
 
 function fieldOriginOf(

@@ -182,7 +182,7 @@ test("includes an associated external default and reports a disabled default wit
   });
 });
 
-test("single action permits Enter, while multiple blocking fields suppress implicit submission", () => {
+test("a default action permits Enter regardless of blocking field count", () => {
   const view = {
     title: "Fixture",
     announcement: null,
@@ -209,8 +209,8 @@ test("single action permits Enter, while multiple blocking fields suppress impli
     reason: "default-action",
   });
   assert.deepEqual(multiple.enter, {
-    submits: false,
+    submits: true,
     action: "Blocked",
-    reason: "multiple-text-fields",
+    reason: "default-action",
   });
 });
