@@ -76,7 +76,7 @@ type QueryWord = {
   substring: boolean;
 };
 
-type ScoredEntry = {
+export type ScoredEntry = {
   entry: IndexEntry;
   distinctWords: number;
   weightSum: number;
@@ -84,6 +84,12 @@ type ScoredEntry = {
   filterMatches: FieldMatch[];
   matched: FieldMatch[];
   hiddenBy: (keyof IndexFilters)[];
+};
+
+export type RankedIndexEntries = {
+  hasText: boolean;
+  visible: ScoredEntry[];
+  hidden: ScoredEntry[];
 };
 
 type ParsedQuery = {
@@ -103,6 +109,9 @@ const MAX_LINE_LENGTH = 160;
 const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 50;
 const MAX_HIDDEN_BEST = 3;
+
+// Keep unpaged searches internal so ordinary IndexQuery objects stay bounded.
+const ALL_HITS = Symbol("allHits");
 
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const CJK_OR_THAI_RE =
@@ -649,6 +658,36 @@ function scoreIndexEntries(
   return { visible, hidden };
 }
 
+export function validateIndexPagination(
+  query: Pick<IndexQuery, "limit" | "offset">,
+): { limit: number; offset: number } {
+  const limit = query.limit === undefined ? DEFAULT_LIMIT : query.limit;
+  if (
+    typeof limit !== "number" ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_LIMIT
+  ) {
+    throw new RangeError(`limit must be an integer from 1 to ${MAX_LIMIT}`);
+  }
+
+  const offset = query.offset === undefined ? 0 : query.offset;
+  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
+    throw new RangeError("offset must be a non-negative integer");
+  }
+
+  return { limit, offset };
+}
+
+export function rankIndexEntries(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): RankedIndexEntries {
+  const parsed = parseQuery(query);
+  const { visible, hidden } = scoreIndexEntries(entries, parsed);
+  return { hasText: parsed.hasText, visible, hidden };
+}
+
 function toRankingEntryExplanation(
   scored: ScoredEntry,
 ): RankingEntryExplanation {
@@ -719,27 +758,42 @@ export function searchIndex(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): IndexSearchResult {
+  return runIndexSearch(entries, query).result;
+}
+
+export type RankedEvidence = Pick<IndexHit, "id" | "matched">;
+
+/** Keep the visible evidence from the same ranking that produced the first page. */
+export function searchIndexWithEvidence(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): { result: IndexSearchResult; evidence: RankedEvidence[] } {
+  const { result, visible } = runIndexSearch(entries, query);
+  // The caller can edit the returned page independently of the session.
+  for (const hit of result.hits) {
+    hit.matched = hit.matched.map((match) => ({ ...match }));
+  }
+  const evidence = visible.map(({ entry, matched }) => ({
+    id: entry.id,
+    matched,
+  }));
+  return { result, evidence };
+}
+
+function runIndexSearch(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): { result: IndexSearchResult; visible: ScoredEntry[] } {
   const parsed = parseQuery(query);
 
-  const limit = query.limit === undefined ? DEFAULT_LIMIT : query.limit;
-  if (
-    typeof limit !== "number" ||
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > MAX_LIMIT
-  ) {
-    throw new RangeError(`limit must be an integer from 1 to ${MAX_LIMIT}`);
-  }
-
-  const offset = query.offset === undefined ? 0 : query.offset;
-  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
-    throw new RangeError("offset must be a non-negative integer");
-  }
+  const { limit, offset } = validateIndexPagination(query);
 
   const { visible, hidden } = scoreIndexEntries(entries, parsed);
 
   const total = visible.length;
-  const page = visible.slice(offset, offset + limit);
+  const page = Object.hasOwn(query, ALL_HITS)
+    ? visible
+    : visible.slice(offset, offset + limit);
   const hits: IndexHit[] = page.map((item) => ({
     id: item.entry.id,
     line: formatLine(item.entry),
@@ -765,7 +819,17 @@ export function searchIndex(
     result.nextOffset = offset + hits.length;
   }
 
-  return result;
+  return { result, visible };
+}
+
+/** @internal Collect every ranked hit in one pass for filter comparisons. */
+export function searchAllIndexHits(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): IndexSearchResult {
+  const query = { text, filters, [ALL_HITS]: true };
+  return searchIndex(entries, query);
 }
 
 export function entryDetails(

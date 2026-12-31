@@ -10,7 +10,19 @@ export type OfflineFolderPinResult =
   | { status: "missing" }
   | { status: "error"; error: unknown };
 
+export type OfflineFolderPinReader = (
+  pin: SkillFolderIdentity,
+  cacheRoot: string,
+) => Promise<OfflineFolderPinResult>;
+
+/** Default maximum number of distinct offline cache reads in flight at once. */
+export const DEFAULT_OFFLINE_PIN_READ_CONCURRENCY = 4;
+
 export type OfflineFolderPinInventoryOptions = {
+  /** Maximum distinct cache reads in flight at once. Defaults to 4. */
+  maxConcurrency?: number;
+  /** Optional offline reader override for testing or controlled reads. */
+  readCachedFolder?: OfflineFolderPinReader;
   cacheRoot: string;
   pins: readonly SkillFolderIdentity[];
   /** Optional read-only observer called once per underlying cache open attempt. */
@@ -57,10 +69,21 @@ function cloneResult(result: OfflineFolderPinResult): OfflineFolderPinResult {
   return { status: "error", error: result.error };
 }
 
-/** Reopen exact pins from the local cache without reading or fetching snapshots. */
+/**
+ * Reopen exact pins from the local cache without reading or fetching snapshots.
+ * Unique repository, folder, and commit tuples are snapshotted before awaiting
+ * reads and processed with a bounded concurrency limit (default 4). Requested
+ * order and repeated result positions are preserved.
+ */
 export async function inventoryOfflineFolderPins(
   options: OfflineFolderPinInventoryOptions,
 ): Promise<OfflineFolderPinResult[]> {
+  const { maxConcurrency = DEFAULT_OFFLINE_PIN_READ_CONCURRENCY } = options;
+  if (!Number.isInteger(maxConcurrency) || maxConcurrency < 1) {
+    throw new RangeError("maxConcurrency must be a positive integer");
+  }
+
+  const readCachedFolder = options.readCachedFolder;
   const cacheRoot = options.cacheRoot;
   const pins = options.pins.map((pin): SkillFolderIdentity => ({
     repository: pin.repository,
@@ -69,12 +92,30 @@ export async function inventoryOfflineFolderPins(
   }));
   const onCacheOpen = options.onCacheOpen;
   const missing = new Error("No offline snapshot reader is available");
-  const work = new Map<string, Promise<OfflineFolderPinResult>>();
 
-  return Promise.all(
+  const work = new Map<string, number>();
+  const queue: SkillFolderIdentity[] = [];
+  return readQueuedPins(
     pins.map((pin) => {
       const key = workKey(pin);
       let shared = work.get(key);
+      if (shared === undefined) {
+        shared = queue.length;
+        work.set(key, shared);
+        queue.push(pin);
+      }
+      return shared;
+    }),
+    queue,
+    maxConcurrency,
+    readPin,
+  );
+
+  async function readPin(
+    pin: SkillFolderIdentity,
+  ): Promise<OfflineFolderPinResult> {
+    try {
+      let shared = readCachedFolder?.({ ...pin }, cacheRoot);
       if (!shared) {
         onCacheOpen?.({ ...pin });
         shared = cacheSkillFolder({
@@ -83,16 +124,32 @@ export async function inventoryOfflineFolderPins(
           readSnapshot: async () => {
             throw missing;
           },
-        }).then(
-          (folder): OfflineFolderPinResult => ({ status: "available", folder }),
-          (error): OfflineFolderPinResult =>
-            error === missing
-              ? { status: "missing" }
-              : { status: "error", error },
-        );
-        work.set(key, shared);
+        }).then((folder) => ({ status: "available" as const, folder }));
       }
-      return shared.then(cloneResult);
-    }),
-  );
+      return await shared;
+    } catch (error) {
+      return error === missing
+        ? { status: "missing" }
+        : { status: "error", error };
+    }
+  }
+}
+
+async function readQueuedPins(
+  positions: readonly number[],
+  queue: readonly SkillFolderIdentity[],
+  maxConcurrency: number,
+  readPin: (pin: SkillFolderIdentity) => Promise<OfflineFolderPinResult>,
+): Promise<OfflineFolderPinResult[]> {
+  const results = new Array<OfflineFolderPinResult>(queue.length);
+  let nextIndex = 0;
+  const runWorker = async (): Promise<void> => {
+    while (nextIndex < queue.length) {
+      const current = nextIndex++;
+      results[current] = await readPin(queue[current]!);
+    }
+  };
+  const workerCount = Math.min(maxConcurrency, queue.length);
+  await Promise.all(Array.from({ length: workerCount }, runWorker));
+  return positions.map((index) => cloneResult(results[index]!));
 }
