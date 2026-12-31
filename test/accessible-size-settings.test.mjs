@@ -291,7 +291,10 @@ test("score settings view supports initial entry, error correction, saved values
     errorView.body,
     (node) => node.tag === "fieldset",
   )[0];
-  assert.equal(fieldset.attrs["aria-describedby"], alertList.attrs.id);
+  assert.equal(
+    fieldset.attrs["aria-describedby"],
+    `${alertList.attrs.id} score-setting-rules`,
+  );
   const errorValues = visibleFieldValues(formFor(errorView, "save-levels"));
   assert.deepEqual(errorValues, submitted);
 
