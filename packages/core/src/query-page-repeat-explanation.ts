@@ -1,17 +1,18 @@
 import type { Category, IndexEntry } from "./index-entry.ts";
 import {
   hasEffectiveQueryText,
-  searchIndex,
+  rankIndexEntries,
   searchTermKey,
   validateIndexPagination,
   type FieldMatch,
   type IndexFilters,
-  type IndexHit,
   type IndexQuery,
   type IndexSearchResult,
 } from "./index-search.ts";
 
-const MAX_SEARCH_LIMIT = 50;
+const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
+const CJK_OR_THAI_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 
 export type QueryPageRepeatSnapshot = {
   readonly query: IndexQuery;
@@ -76,13 +77,20 @@ export type QueryPageRepeatExplanation = {
 
 type SnapshotState = {
   readonly entriesById: Map<string, IndexEntry>;
-  readonly visibleById: Map<string, { hit: IndexHit; index: number }>;
+  readonly rankedById: Map<
+    string,
+    {
+      index?: number;
+      matched: FieldMatch[];
+      hiddenBy: (keyof IndexFilters)[];
+    }
+  >;
   readonly requestedPageIds: string[];
   readonly visibleTotal: number;
   readonly hiddenTotal: number;
   readonly limit: number;
   readonly offset: number;
-  readonly baseQuery: IndexQuery;
+  readonly filters: IndexFilters;
   readonly hasText: boolean;
   readonly activeFilters: (keyof IndexFilters)[];
 };
@@ -91,24 +99,28 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
+// searchTermKey applies plural stemming even to literal substring terms.
+// Keep its stop-word handling, but take substring keys from the original tokens.
+function queryWordKeys(text = ""): string {
+  const key = searchTermKey(text);
+  if (!CJK_OR_THAI_RE.test(key)) return key;
+  const words = text.normalize("NFKC").toLowerCase().match(WORD_RE) ?? [];
+  const literals = new Set(words.filter((word) => CJK_OR_THAI_RE.test(word)));
+  const stems = key.split(" ").filter((word) => !CJK_OR_THAI_RE.test(word));
+  return [...stems, ...literals].sort().join(" ");
+}
+
 function normalizedQueryKey(query: IndexQuery): string {
   const filters = query.filters;
   if (filters !== undefined && !isPlainRecord(filters)) {
     throw new TypeError("query.filters must be an object");
   }
-  const textKey = searchTermKey(query.text ?? "");
-  const kind = filters?.kind;
-  const category = filters?.category;
-  const taskKey =
-    filters?.task === undefined ? "" : searchTermKey(filters.task);
-  const useCaseKey =
-    filters?.useCase === undefined ? "" : searchTermKey(filters.useCase);
   return JSON.stringify({
-    textKey,
-    kind: kind ?? null,
-    category: category ?? null,
-    taskKey,
-    useCaseKey,
+    textKey: queryWordKeys(query.text ?? ""),
+    kind: filters?.kind ?? null,
+    category: filters?.category ?? null,
+    taskKey: queryWordKeys(filters?.task),
+    useCaseKey: queryWordKeys(filters?.useCase),
   });
 }
 
@@ -151,90 +163,41 @@ function activeFilterKeys(
   return keys;
 }
 
-function validateSnapshot(
+function evaluateSnapshot(
   snapshot: QueryPageRepeatSnapshot,
   label: string,
-): {
-  entriesById: Map<string, IndexEntry>;
-  limit: number;
-  offset: number;
-  baseQuery: IndexQuery;
-  hasText: boolean;
-  activeFilters: (keyof IndexFilters)[];
-} {
+): SnapshotState {
   if (!isPlainRecord(snapshot)) {
     throw new TypeError(`${label} must be an object`);
   }
   if (snapshot.result !== undefined && !isPlainRecord(snapshot.result)) {
     throw new TypeError(`${label}.result must be an object`);
   }
-  const entriesById = indexEntriesById(snapshot.entries, label);
-  // Delegate query validation (shape, text/filters, limit, offset) to searchIndex.
-  searchIndex([], snapshot.query);
-  const { limit, offset } = validateIndexPagination(snapshot.query);
-  const baseQuery: IndexQuery = {};
-  if (snapshot.query.text !== undefined) baseQuery.text = snapshot.query.text;
-  if (snapshot.query.filters !== undefined) {
-    baseQuery.filters = { ...snapshot.query.filters };
+  const { query, entries } = snapshot;
+  const entriesById = indexEntriesById(entries, label);
+  const { hasText, visible, hidden } = rankIndexEntries(entries, query);
+  const { limit, offset } = validateIndexPagination(query);
+  const rankedById: SnapshotState["rankedById"] = new Map();
+  visible.forEach(({ entry, matched, hiddenBy }, index) => {
+    rankedById.set(entry.id, { index, matched, hiddenBy });
+  });
+  for (const { entry, matched, hiddenBy } of hidden) {
+    rankedById.set(entry.id, { matched, hiddenBy });
   }
+
   return {
     entriesById,
+    rankedById,
+    requestedPageIds: visible
+      .slice(offset, offset + limit)
+      .map((hit) => hit.entry.id),
+    visibleTotal: visible.length,
+    hiddenTotal: hasText ? hidden.length : entries.length - visible.length,
     limit,
     offset,
-    baseQuery,
-    hasText: hasEffectiveQueryText(baseQuery.text),
-    activeFilters: activeFilterKeys(baseQuery.filters),
-  };
-}
-
-function evaluateSnapshot(
-  snapshot: QueryPageRepeatSnapshot,
-  label: string,
-): SnapshotState {
-  const validated = validateSnapshot(snapshot, label);
-  const visibleById = new Map<string, { hit: IndexHit; index: number }>();
-  const orderedIds: string[] = [];
-  let searchOffset = 0;
-  let hiddenTotal = 0;
-
-  while (true) {
-    const page = searchIndex(snapshot.entries, {
-      ...validated.baseQuery,
-      limit: MAX_SEARCH_LIMIT,
-      offset: searchOffset,
-    });
-    if (searchOffset === 0) {
-      hiddenTotal = page.hidden.total;
-    }
-    for (const hit of page.hits) {
-      const index = orderedIds.length;
-      orderedIds.push(hit.id);
-      visibleById.set(hit.id, { hit, index });
-    }
-    if (page.nextOffset === undefined) break;
-    searchOffset = page.nextOffset;
-  }
-
-  if (!validated.hasText && validated.activeFilters.length > 0) {
-    hiddenTotal = snapshot.entries.length - orderedIds.length;
-  }
-
-  const requestedPageIds = orderedIds.slice(
-    validated.offset,
-    validated.offset + validated.limit,
-  );
-
-  return {
-    entriesById: validated.entriesById,
-    visibleById,
-    requestedPageIds,
-    visibleTotal: orderedIds.length,
-    hiddenTotal,
-    limit: validated.limit,
-    offset: validated.offset,
-    baseQuery: validated.baseQuery,
-    hasText: validated.hasText,
-    activeFilters: validated.activeFilters,
+    filters: query.filters ?? {},
+    hasText,
+    activeFilters: hasText ? [] : activeFilterKeys(query.filters),
   };
 }
 
@@ -254,42 +217,70 @@ function positionFor(
   };
 }
 
-function classifyNonVisibleEntry(
+function explainEntry(
   state: SnapshotState,
-  entry: IndexEntry,
-): { entryState: QueryPageEntryState; hiddenBy: (keyof IndexFilters)[] } {
-  if (state.hasText) {
-    const single = searchIndex([entry], {
-      ...state.baseQuery,
-      limit: 1,
-      offset: 0,
-    });
-    if (single.hidden.total > 0 && single.hidden.best.length > 0) {
-      return {
-        entryState: "filter-excluded",
-        hiddenBy: [...single.hidden.best[0].hiddenBy],
-      };
-    }
-    return { entryState: "no-word-matches", hiddenBy: [] };
+  id: string,
+): {
+  entry: IndexEntry | undefined;
+  entryState: QueryPageEntryState;
+  position: QueryPagePosition | null;
+  hiddenBy: (keyof IndexFilters)[];
+  matched: FieldMatch[];
+} {
+  const entry = state.entriesById.get(id);
+  const ranked = state.rankedById.get(id);
+  if (ranked !== undefined) {
+    const { index, matched, hiddenBy } = ranked;
+    return {
+      entry,
+      entryState: index === undefined ? "filter-excluded" : "visible",
+      position:
+        index === undefined
+          ? null
+          : positionFor(index, state.limit, state.offset),
+      hiddenBy,
+      matched,
+    };
+  }
+  if (entry === undefined || state.hasText) {
+    return {
+      entry,
+      entryState: entry === undefined ? "absent" : "no-word-matches",
+      position: null,
+      hiddenBy: [],
+      matched: [],
+    };
   }
 
-  const filters = state.baseQuery.filters ?? {};
-  const hiddenBy = state.activeFilters.filter((key) => {
-    const singleFilter: IndexFilters = { [key]: filters[key] };
-    return searchIndex([entry], { filters: singleFilter }).hits.length === 0;
-  });
-  if (hiddenBy.length > 0) {
-    return { entryState: "filter-excluded", hiddenBy };
+  // Filter-only ranking omits excluded entries. Check each filter separately
+  // to retain both the reasons for exclusion and the filters that still match.
+  const hiddenBy: (keyof IndexFilters)[] = [];
+  const matched: FieldMatch[] = [];
+  for (const key of state.activeFilters) {
+    const filters = { [key]: state.filters[key] };
+    const [hit] = rankIndexEntries([entry], { filters }).visible;
+    if (hit === undefined) hiddenBy.push(key);
+    else matched.push(...hit.matched);
   }
-  return { entryState: "no-word-matches", hiddenBy: [] };
+  return {
+    entry,
+    entryState: "filter-excluded",
+    position: null,
+    hiddenBy,
+    matched,
+  };
 }
 
-function cloneMatches(matches: readonly FieldMatch[]): FieldMatch[] {
-  return matches.map((match) => ({ field: match.field, word: match.word }));
-}
-
-function matchKey(match: FieldMatch): string {
-  return `${match.field}\0${match.word}`;
+function matchKey({ field, word }: FieldMatch): string {
+  // FieldMatch words are already normalized by search. Only stem whole words.
+  const key =
+    !CJK_OR_THAI_RE.test(word) &&
+    word.length > 2 &&
+    word.endsWith("s") &&
+    !word.endsWith("ss")
+      ? word.slice(0, -1)
+      : word;
+  return `${field}\0${key}`;
 }
 
 function diffMatches(
@@ -297,9 +288,14 @@ function diffMatches(
   against: readonly FieldMatch[],
 ): FieldMatch[] {
   const seen = new Set(against.map(matchKey));
-  return source
-    .filter((match) => !seen.has(matchKey(match)))
-    .map((match) => ({ field: match.field, word: match.word }));
+  const changes: FieldMatch[] = [];
+  for (const match of source) {
+    const key = matchKey(match);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    changes.push({ ...match });
+  }
+  return changes;
 }
 
 function formatPosition(position: QueryPagePosition): string {
@@ -360,8 +356,8 @@ function normalizeRequestedIds(
 /**
  * Explain why results from a previous query snapshot moved, disappeared, or
  * became excluded in a later query snapshot with identical search terms and
- * filters. Full snapshot inventories are evaluated via searchIndex so page
- * boundaries and capped hidden examples are never treated as proof of absence.
+ * filters. Use the full ranking behind searchIndex so page boundaries and
+ * capped hidden examples are never treated as proof of absence.
  */
 export function explainQueryPageRepeat(
   previous: QueryPageRepeatSnapshot,
@@ -383,40 +379,19 @@ export function explainQueryPageRepeat(
   const explanations: QueryPageRepeatEntryExplanation[] = [];
 
   for (const id of requestedIds) {
-    const prevEntry = prevState.entriesById.get(id);
-    const currEntry = currState.entriesById.get(id);
-    const prevVisible = prevState.visibleById.get(id);
-    const currVisible = currState.visibleById.get(id);
-
-    const previousPosition =
-      prevVisible === undefined
-        ? null
-        : positionFor(prevVisible.index, prevState.limit, prevState.offset);
-    const currentPosition =
-      currVisible === undefined
-        ? null
-        : positionFor(currVisible.index, currState.limit, currState.offset);
-
-    let previousState: QueryPageEntryState;
-    if (prevVisible !== undefined) {
-      previousState = "visible";
-    } else if (prevEntry === undefined) {
-      previousState = "absent";
-    } else {
-      previousState = classifyNonVisibleEntry(prevState, prevEntry).entryState;
-    }
-
-    let currentState: QueryPageEntryState;
-    let hiddenBy: (keyof IndexFilters)[] = [];
-    if (currVisible !== undefined) {
-      currentState = "visible";
-    } else if (currEntry === undefined) {
-      currentState = "absent";
-    } else {
-      const classified = classifyNonVisibleEntry(currState, currEntry);
-      currentState = classified.entryState;
-      hiddenBy = classified.hiddenBy;
-    }
+    const {
+      entry: prevEntry,
+      entryState: previousState,
+      position: previousPosition,
+      matched: matchedBefore,
+    } = explainEntry(prevState, id);
+    const {
+      entry: currEntry,
+      entryState: currentState,
+      position: currentPosition,
+      matched: matchedAfter,
+      hiddenBy,
+    } = explainEntry(currState, id);
 
     let status: QueryPageRepeatStatus;
     if (currentState === "absent") {
@@ -436,11 +411,6 @@ export function explainQueryPageRepeat(
     } else {
       status = "not-previously-visible";
     }
-
-    const matchedBefore =
-      prevVisible === undefined ? [] : cloneMatches(prevVisible.hit.matched);
-    const matchedAfter =
-      currVisible === undefined ? [] : cloneMatches(currVisible.hit.matched);
 
     const evidence: QueryPageFieldEvidence = {
       matchedBefore,

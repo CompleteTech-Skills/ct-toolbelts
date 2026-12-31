@@ -162,6 +162,12 @@ test("explains corrected categories as filter exclusions even beyond capped hidd
   assert.equal(report.currentTotal, 0);
   assert.equal(report.currentHiddenTotal, 5);
 
+  const nameMatch = { field: "name", word: "scanner" };
+  const categoryMatch = { field: "category", word: "security" };
+  assert.deepEqual(
+    report.explanations.map((item) => item.id),
+    ids,
+  );
   for (const item of report.explanations) {
     assert.equal(item.status, "filter-excluded");
     assert.equal(item.previousState, "visible");
@@ -170,7 +176,20 @@ test("explains corrected categories as filter exclusions even beyond capped hidd
     assert.equal(item.evidence.categoryBefore, "security");
     assert.equal(item.evidence.categoryAfter, "testing-and-quality");
     assert.equal(item.currentPosition, null);
+    assert.deepEqual(item.evidence.matchedAfter, [nameMatch]);
+    assert.deepEqual(item.evidence.matchedRemoved, [categoryMatch]);
+    assert.deepEqual(item.evidence.matchedAdded, []);
   }
+
+  const [restored] = explainQueryPageRepeat(
+    { query, entries: after },
+    { query, entries: before },
+    ["s5"],
+  ).explanations;
+  assert.equal(restored.previousState, "filter-excluded");
+  assert.deepEqual(restored.evidence.matchedBefore, [nameMatch]);
+  assert.deepEqual(restored.evidence.matchedAdded, [categoryMatch]);
+  assert.deepEqual(restored.evidence.matchedRemoved, []);
 });
 
 test("distinguishes loss of word matches and removals from filter exclusions", () => {
@@ -289,6 +308,136 @@ test("handles filter-only queries and identifies filter exclusions", () => {
   assert.equal(byId.get("a").status, "unchanged");
   assert.equal(byId.get("b").status, "filter-excluded");
   assert.deepEqual(byId.get("b").hiddenBy, ["kind", "category"]);
+});
+
+test("keeps evidence for passing filters when another filter excludes an entry without text", () => {
+  const query = { filters: { kind: "skill", category: "security" } };
+  const visible = {
+    query,
+    entries: [makeEntry("a", { category: "security" })],
+  };
+  const excluded = { query, entries: [makeEntry("a")] };
+  const [item] = explainQueryPageRepeat(visible, excluded).explanations;
+  assert.deepEqual(item.hiddenBy, ["category"]);
+  assert.deepEqual(item.evidence.matchedAfter, [
+    { field: "kind", word: "skill" },
+  ]);
+  assert.deepEqual(item.evidence.matchedRemoved, [
+    { field: "category", word: "security" },
+  ]);
+});
+
+test("uses the completed page and totals for inherited filter getters", () => {
+  class ToolFilters {
+    get kind() {
+      return "tool";
+    }
+  }
+  const query = { text: "scanner", filters: new ToolFilters() };
+  const entries = [makeEntry("scanner")];
+  const result = searchIndex(entries, query);
+  const snapshot = { query, entries, result };
+  const report = explainQueryPageRepeat(snapshot, snapshot);
+  assert.equal(result.hidden.total, 1);
+  assert.equal(report.previousTotal, result.total);
+  assert.equal(report.currentTotal, result.total);
+  assert.equal(report.previousHiddenTotal, result.hidden.total);
+  assert.equal(report.currentHiddenTotal, result.hidden.total);
+  assert.deepEqual(report.explanations, []);
+});
+
+test("keeps the spelling on each side without counting equivalent plurals as changes", () => {
+  const entries = [
+    makeEntry("a", {
+      name: "Report",
+      tasks: [{ verb: "build", object: "chart" }],
+      useCases: ["audit"],
+    }),
+  ];
+  const before = {
+    text: "report",
+    filters: { task: "build chart", useCase: "audit" },
+  };
+  const after = {
+    text: "reports",
+    filters: { task: "charts build", useCase: "audits" },
+  };
+  const [item] = explainQueryPageRepeat(
+    { query: before, entries },
+    { query: after, entries },
+  ).explanations;
+  assert.equal(item.status, "unchanged");
+  assert.deepEqual(
+    item.evidence.matchedBefore,
+    searchIndex(entries, before).hits[0].matched,
+  );
+  assert.deepEqual(
+    item.evidence.matchedAfter,
+    searchIndex(entries, after).hits[0].matched,
+  );
+  assert.deepEqual(item.evidence.matchedRemoved, []);
+  assert.deepEqual(item.evidence.matchedAdded, []);
+});
+
+test("counts a change once when text and a filter match the same field with equivalent words", () => {
+  const query = { text: "report", filters: { task: "reports" } };
+  const before = {
+    query,
+    entries: [
+      makeEntry("a", {
+        name: "Report",
+        tasks: [{ verb: "build", object: "report" }],
+      }),
+    ],
+  };
+  const after = { query, entries: [makeEntry("a", { name: "Report" })] };
+  const [item] = explainQueryPageRepeat(before, after).explanations;
+  const [restored] = explainQueryPageRepeat(after, before, ["a"]).explanations;
+  const task = [{ field: "task", word: "reports" }];
+  assert.deepEqual(item.evidence.matchedRemoved, task);
+  assert.deepEqual(restored.evidence.matchedAdded, task);
+});
+
+for (const field of ["text", "task", "useCase"]) {
+  test(`rejects changed literal substring terms in ${field}`, () => {
+    const entries = [
+      makeEntry("a", {
+        name: "東京map",
+        tasks: [{ verb: "read", object: "東京map" }],
+        useCases: ["東京map"],
+      }),
+    ];
+    const snapshot = (word) => {
+      const query =
+        field === "text" ? { text: word } : { filters: { [field]: word } };
+      return { query, entries, result: searchIndex(entries, query) };
+    };
+    const before = snapshot("東京map");
+    const after = snapshot("東京maps");
+    assert.equal(before.result.total, 1);
+    assert.equal(after.result.total, 0);
+    assert.throws(
+      () => explainQueryPageRepeat(before, after),
+      /identical search terms and filters/,
+    );
+  });
+}
+
+test("distinguishes two literal matches sharing a prefix in equivalent queries", () => {
+  const [item] = explainQueryPageRepeat(
+    {
+      query: { text: "東京maps 東京map" },
+      entries: [makeEntry("a", { name: "東京maps" })],
+    },
+    {
+      query: { text: "the 東京map 東京maps 東京map" },
+      entries: [makeEntry("a", { name: "東京map" })],
+    },
+  ).explanations;
+  assert.deepEqual(item.evidence.matchedRemoved, [
+    { field: "name", word: "東京maps" },
+  ]);
+  assert.deepEqual(item.evidence.matchedAdded, []);
 });
 
 test("reports previously non-visible entries accurately and deduplicates requested ids", () => {
