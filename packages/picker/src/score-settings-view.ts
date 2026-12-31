@@ -20,7 +20,7 @@ const FIELDS = [
 
 const PLAIN_DECIMAL = /^\d+(?:\.\d+)?$/;
 
-function plainDecimal(value: number): string {
+export function plainDecimal(value: number): string {
   const text = String(value);
   const exponentIndex = text.search(/[eE]/);
   if (exponentIndex === -1) return text;
