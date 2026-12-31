@@ -3,6 +3,7 @@ import test from "node:test";
 import { combineSearchResults } from "../packages/core/src/combined-search-results.ts";
 import { offerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
 import { searchBelts } from "../packages/core/src/belt-search.ts";
+import { readLibrarySearchSnapshot } from "../packages/core/src/library-search-snapshot.ts";
 import { startPartialBeltCompletion } from "../packages/core/src/partial-belt-completion.ts";
 
 const skill = (name, repo, path, commit = "a".repeat(40)) => ({
@@ -29,34 +30,33 @@ test("partial belt additions produce an update offer from loaded draft items", a
     name: "web-check",
     version: "1.2.0",
     description: "Check a website.",
+    tasks: ["check links"],
     items: [
       skill("check-links", "github.com/example/web", "skills/check-links"),
       skill("review-forms", "github.com/example/web", "skills/review-forms"),
     ],
   };
+  const entry = {
+    id: "a".repeat(64),
+    origin: "saved",
+    storedAt: "2026-01-01T00:00:00.000Z",
+    name: belt.name,
+    version: belt.version,
+    text: JSON.stringify(belt, null, 2).replaceAll("\n", "\r\n"),
+  };
+  const original = structuredClone(entry);
+  const snapshot = await readLibrarySearchSnapshot({
+    list: async () => ({ entries: [entry], unreadable: [] }),
+  });
+  assert.deepEqual(snapshot.unreadable, []);
   const discovery = await searchBelts({
     needs,
-    local: async () => [
-      {
-        source: "saved",
-        entry: {
-          id: "saved:web-check",
-          kind: { value: "belt", basis: "manifest" },
-          name: "web-check",
-          description: "Check links and forms.",
-          useCases: { value: ["check links"], basis: "manifest" },
-          origin: {
-            repo: "github.com/example/belts",
-            path: "belts/web-check.yaml",
-          },
-          sources: [],
-        },
-      },
-    ],
+    local: async () => snapshot.candidates,
     publicBelts: async () => [],
   });
   assert.equal(discovery.next, "offer-partial");
-  assert.equal(discovery.matches[0].candidate.entry.id, "saved:web-check");
+  assert.equal(discovery.matches[0].candidate.entry.id, entry.id);
+  assert.deepEqual(discovery.matches[0].matched, ["check links"]);
 
   const combined = combineSearchResults({
     found: [
@@ -83,10 +83,16 @@ test("partial belt additions produce an update offer from loaded draft items", a
   const completion = startPartialBeltCompletion({
     needs,
     discovery,
-    localBelts: [{ id: "saved:web-check", belt }],
+    localBelts: [{ id: entry.id, belt }],
     searchResults: combined,
   });
-  assert.equal(completion.startBeltId, "saved:web-check");
+  assert.equal(completion.startBeltId, entry.id);
+  const currentOffer = () =>
+    offerBeltUpdate(
+      entry,
+      belt,
+      completion.added().map(({ item }) => item),
+    );
 
   const hit = (name) => combined.results.find((result) => result.name === name);
   const selected = (name, itemName, repo, path) => {
@@ -137,22 +143,7 @@ test("partial belt additions produce an update offer from loaded draft items", a
     }),
     { status: "waiting", message: "waiting" },
   );
-  const entry = {
-    id: "saved-web-check",
-    origin: "saved",
-    storedAt: "2026-01-01T00:00:00.000Z",
-    name: belt.name,
-    version: belt.version,
-    text: JSON.stringify(belt),
-  };
-  assert.deepEqual(
-    offerBeltUpdate(
-      entry,
-      belt,
-      completion.added().map(({ item }) => item),
-    )?.gained,
-    ["a11y-audit"],
-  );
+  assert.deepEqual(currentOffer()?.gained, ["a11y-audit"]);
   assert.deepEqual(completion.missing(), ["check mobile layout"]);
 
   assert.equal(completion.remove(first.draftItem.ref), true);
@@ -160,6 +151,8 @@ test("partial belt additions produce an update offer from loaded draft items", a
     "audit accessibility",
     "check mobile layout",
   ]);
+  assert.equal(currentOffer(), null);
+
   const replacement = selected(
     "mobile-review",
     "accessibility-and-mobile",
@@ -189,21 +182,16 @@ test("partial belt additions produce an update offer from loaded draft items", a
     { status: "added" },
   );
 
-  const offer = offerBeltUpdate(
-    entry,
-    belt,
-    completion.added().map(({ item }) => item),
-  );
+  assert.deepEqual(completion.missing(), []);
+  const offer = currentOffer();
   assert.ok(offer);
+  assert.equal(offer.entry.id, completion.startBeltId);
+  assert.deepEqual(offer.entry, original);
   assert.deepEqual(offer.gained, ["accessibility-and-mobile", "mobile-first"]);
-  assert.deepEqual(
-    offer.items.map((item) => item.name),
-    ["check-links", "review-forms", "accessibility-and-mobile", "mobile-first"],
-  );
-  assert.equal(
-    new Set(offer.items.map((item) => `${item.repo}/${item.path}`)).size,
-    4,
-  );
-  assert.equal(offerBeltUpdate(entry, belt, []), null);
+  assert.deepEqual(offer.items, [
+    ...JSON.parse(original.text).items,
+    replacement.draftItem.item,
+    mobile.draftItem.item,
+  ]);
   assert.deepEqual(calls, ["added", "waiting", "added", "added"]);
 });
