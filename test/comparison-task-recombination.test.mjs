@@ -163,6 +163,7 @@ test("records fallout and matching task evidence with multiple right answers", a
     item.distractorTaskEvidence,
   );
 
+  assert.deepEqual(report.falloutCases[0].distractorOtherEvidence, []);
   const markdown = taskRecombinationMarkdown(report);
   assert.match(markdown, /multi-right-fallout/);
   assert.match(markdown, /entry:target-b/);
@@ -215,8 +216,8 @@ test("marks ineligible fixtures clearly and excludes them from summaries", async
     makeEntry({
       id: "entry:filler-only",
       name: "Filler Only Task",
-      description: "Task matches only the synthetic filler.",
-      tasks: [{ verb: "archive", object: "catalog notes" }],
+      description: "The query uses every available filler verb.",
+      tasks: [{ verb: "run", object: "tests" }],
     }),
   ];
   const jobs = [
@@ -234,7 +235,7 @@ test("marks ineligible fixtures clearly and excludes them from summaries", async
     },
     {
       id: "unrecombinable-task",
-      query: "archive catalog notes",
+      query: "archive sort weigh",
       rightIds: ["entry:filler-only"],
       wording: "same",
     },
@@ -246,7 +247,7 @@ test("marks ineligible fixtures clearly and excludes them from summaries", async
   assert.equal(report.ineligible.length, 3);
   assert.match(report.ineligible[0].reason, /no rightId matches/);
   assert.match(report.ineligible[1].reason, /no task metadata/);
-  assert.match(report.ineligible[2].reason, /distinct verb\/object/);
+  assert.match(report.ineligible[2].reason, /filler verb and object/);
 
   const built = buildTaskRecombinationDistractor(jobs[1], entries, 1);
   assert.equal(built.ok, false);
@@ -255,4 +256,136 @@ test("marks ineligible fixtures clearly and excludes them from summaries", async
   assert.match(markdown, /missing-right-id/);
   assert.match(markdown, /missing-task-metadata/);
   assert.match(markdown, /unrecombinable-task/);
+});
+
+test("release queries only credit run and tests when those are split", async () => {
+  const report = await runTaskRecombinationExperiment();
+  for (const id of [
+    "several-release-literal",
+    "several-partial-release-docs",
+  ]) {
+    const item = report.cases.find((item) => item.id === id);
+    assert.deepEqual(item.distractor.sourceTask, {
+      verb: "run",
+      object: "tests",
+    });
+    assert.deepEqual(item.distractorTaskEvidence, [
+      { field: "task", word: "run" },
+      { field: "task", word: "tests" },
+    ]);
+  }
+  const partial = report.cases.find(
+    (item) => item.id === "several-partial-release-docs",
+  );
+  assert.equal(partial.index.after.distractorRank, null);
+  assert.equal(partial.index.after.topFiveIds[4], "tool:link-checker");
+  assert.deepEqual(report.falloutCases, []);
+  assert.equal(report.summaries.all.indexDistractorTopFive, 18);
+  assert.equal(report.summaries.all.indexTokensAfter, 3084);
+  assert.ok(
+    report.cases.every((item) => item.distractorOtherEvidence.length === 0),
+  );
+});
+
+const target = makeEntry({
+  id: "target",
+  name: "Alpha",
+  description: "Beta",
+  tasks: [{ verb: "run", object: "tests" }],
+});
+
+function sampleJob(id, query, ...absentIds) {
+  return { id, query, rightIds: [target.id, ...absentIds], wording: "same" };
+}
+
+test("filler avoids normalized query terms even when both defaults match", async () => {
+  const jobs = [
+    sampleJob("normalized", "run ＡＲＣＨＩＶＥＳ catalog NOTE record"),
+  ];
+  const {
+    cases: [item],
+  } = await runTaskRecombinationExperiment({ entries: [target], jobs });
+  assert.deepEqual(item.distractorTaskEvidence, [
+    { field: "task", word: "run" },
+  ]);
+});
+
+test("filler also avoids the source task when the query omits its terms", () => {
+  const entry = makeEntry({
+    id: target.id,
+    name: "Alpha",
+    tasks: [{ verb: "archive", object: "record" }],
+  });
+  const built = buildTaskRecombinationDistractor(
+    sampleJob("source", "alpha"),
+    [entry],
+    1,
+  );
+  assert.equal(built.ok, true);
+  const [first, second] = built.spec.recombinedTasks;
+  assert.notEqual(first.object, "records");
+  assert.notEqual(second.verb, "archive");
+});
+
+test("matches on synthetic labels are reported separately from task evidence", async () => {
+  const jobs = [sampleJob("labels", "run synthetic carefully")];
+  const report = await runTaskRecombinationExperiment({
+    entries: [target],
+    jobs,
+  });
+  const item = report.cases[0];
+  assert.deepEqual(item.distractorTaskEvidence, [
+    { field: "task", word: "run" },
+  ]);
+  assert.deepEqual(item.distractorOtherEvidence, [
+    { field: "name", word: "synthetic" },
+    { field: "tag", word: "synthetic" },
+    { field: "description", word: "synthetic" },
+    { field: "description", word: "carefully" },
+  ]);
+  assert.match(
+    taskRecombinationMarkdown(report),
+    /labels.*name:synthetic.*description:carefully/,
+  );
+});
+
+test("the distractor alone cannot score a hit through absent acceptable IDs", async () => {
+  const base = "synthetic:task-recombination:x";
+  const entries = [target, makeEntry({ id: base + ":1", name: "Gamma" })];
+  const jobs = [sampleJob("x", "synthetic", base, base + ":2")];
+  const {
+    cases: [item],
+  } = await runTaskRecombinationExperiment({ entries, jobs });
+  assert.equal(item.distractor.id, base + ":3");
+  assert.deepEqual(item.rightIds, jobs[0].rightIds);
+  for (const method of [item.index, item.plain]) {
+    assert.equal(method.before.hit, false);
+    assert.deepEqual(method.after.topFiveIds, [item.distractor.id]);
+    assert.equal(method.after.hit, false);
+    assert.equal(method.after.firstAcceptableRank, null);
+  }
+});
+
+test("long job IDs survive the report and leave room for ID collisions", async () => {
+  const { jobs, entries } = loadDefaultTaskRecombinationInputs();
+  jobs.at(-1).id = "x".repeat(500);
+  const report = await runTaskRecombinationExperiment({ jobs, entries });
+  assert.equal(report.cases.length, jobs.length);
+  const last = report.cases.at(-1);
+  assert.equal(last.id, jobs.at(-1).id);
+  assert.ok(last.distractor.id.length <= 500);
+  assert.ok(taskRecombinationMarkdown(report).includes(last.id));
+
+  for (const id of ["x".repeat(471), last.id, "🧪".repeat(250)]) {
+    const job = sampleJob(id, "run tests");
+    const first = buildTaskRecombinationDistractor(job, [target], 1);
+    const next = buildTaskRecombinationDistractor(
+      job,
+      [target, first.spec.entry],
+      1,
+    );
+    assert.notEqual(next.spec.entry.id, first.spec.entry.id);
+    assert.ok(next.spec.entry.id.length <= 500);
+    assert.ok(next.spec.entry.id.isWellFormed());
+  }
 });

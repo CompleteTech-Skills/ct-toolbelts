@@ -2,10 +2,14 @@ import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import {
   checkIndexEntry,
+  taskText,
   type IndexEntry,
   type Task,
 } from "../packages/core/src/index-entry.ts";
-import type { FieldMatch } from "../packages/core/src/index-search.ts";
+import {
+  searchTermKey,
+  type FieldMatch,
+} from "../packages/core/src/index-search.ts";
 import { startLocalQuery } from "../packages/core/src/local-query-pages.ts";
 import {
   compareSearches,
@@ -16,31 +20,9 @@ import {
 } from "./index-comparison.ts";
 
 const TOP_K = 5;
-const FILLER_VERB = "archive";
-const FILLER_OBJECT = "catalog notes";
-
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "and",
-  "are",
-  "as",
-  "at",
-  "be",
-  "by",
-  "for",
-  "from",
-  "in",
-  "is",
-  "it",
-  "of",
-  "on",
-  "or",
-  "that",
-  "the",
-  "to",
-  "with",
-]);
+const FILLER_VERBS = ["archive", "sort", "weigh"];
+const FILLER_OBJECTS = ["records", "parcels", "labels"];
+const MAX_INDEX_ID_LENGTH = 500;
 
 type SearchSample = {
   id: string;
@@ -103,6 +85,7 @@ export type TaskRecombinationCaseResult = {
   index: MethodComparison;
   plain: MethodComparison;
   distractorTaskEvidence: FieldMatch[];
+  distractorOtherEvidence: FieldMatch[];
 };
 
 export type IneligibleCase = {
@@ -148,6 +131,7 @@ export type TaskRecombinationReport = {
     distractorRankIndex: number | null;
     distractorRankPlain: number | null;
     distractorTaskEvidence: FieldMatch[];
+    distractorOtherEvidence: FieldMatch[];
   }[];
   alreadyMissedIds: {
     index: string[];
@@ -165,11 +149,8 @@ export type TaskRecombinationInput = {
   entries?: readonly IndexEntry[];
 };
 
-function tokenize(text: string): string[] {
-  return text
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u)
-    .filter((word) => word.length > 0 && !STOP_WORDS.has(word));
+function termKeys(text: string): Set<string> {
+  return new Set(searchTermKey(text).split(" ").filter(Boolean));
 }
 
 function queryGroupFor(wording: SampleJob["wording"]): QueryGroup {
@@ -193,29 +174,29 @@ function exactRank(ids: readonly string[], targetId: string): number | null {
   return index < 0 ? null : index + 1;
 }
 
-function isRecombinableTask(task: Task): boolean {
-  return (
-    /^[a-z]+$/.test(task.verb) &&
-    task.object.trim().length > 0 &&
-    task.verb !== FILLER_VERB &&
-    task.object.trim().toLowerCase() !== FILLER_OBJECT
-  );
-}
+type SourceSelection = {
+  sourceEntryId: string;
+  sourceTask: Task;
+  filler: Task;
+};
 
-function taskQueryOverlap(task: Task, queryWords: ReadonlySet<string>): number {
-  let overlap = 0;
-  for (const word of new Set(tokenize(`${task.verb} ${task.object}`))) {
-    if (queryWords.has(word)) overlap += 1;
-  }
-  return overlap;
+function selectFiller(
+  queryWords: ReadonlySet<string>,
+  taskWords: ReadonlySet<string>,
+): Task | undefined {
+  const unused = (text: string) =>
+    searchTermKey(text)
+      .split(" ")
+      .every((key) => !queryWords.has(key) && !taskWords.has(key));
+  const verb = FILLER_VERBS.find(unused);
+  const object = FILLER_OBJECTS.find(unused);
+  return verb && object ? { verb, object } : undefined;
 }
 
 function selectSourceTask(
   job: SampleJob,
   entriesById: ReadonlyMap<string, IndexEntry>,
-):
-  | { ok: true; sourceEntryId: string; sourceTask: Task }
-  | { ok: false; reason: string } {
+): ({ ok: true } & SourceSelection) | { ok: false; reason: string } {
   const matchingEntries: IndexEntry[] = [];
   for (const rightId of job.rightIds) {
     const entry = entriesById.get(rightId);
@@ -228,21 +209,29 @@ function selectSourceTask(
     };
   }
 
-  const queryWords = new Set(tokenize(job.query));
-  let best:
-    { sourceEntryId: string; sourceTask: Task; overlap: number } | undefined;
+  const queryWords = termKeys(job.query);
+  let best: (SourceSelection & { overlap: number }) | undefined;
   let sawAnyTask = false;
 
   for (const entry of matchingEntries) {
     const tasks = entry.tasks?.value ?? [];
     for (const task of tasks) {
       sawAnyTask = true;
-      if (!isRecombinableTask(task)) continue;
-      const overlap = taskQueryOverlap(task, queryWords);
+      if (!/^[a-z]+$/.test(task.verb) || !task.object.trim()) continue;
+
+      const taskWords = termKeys(taskText(task));
+      const filler = selectFiller(queryWords, taskWords);
+      if (!filler) continue;
+
+      let overlap = 0;
+      for (const word of taskWords) {
+        if (queryWords.has(word)) overlap += 1;
+      }
       if (best === undefined || overlap > best.overlap) {
         best = {
           sourceEntryId: entry.id,
           sourceTask: { verb: task.verb, object: task.object },
+          filler,
           overlap,
         };
       }
@@ -258,25 +247,35 @@ function selectSourceTask(
   if (!best) {
     return {
       ok: false,
-      reason: "no task with distinct verb/object vocabulary to recombine",
+      reason:
+        "no task allows a filler verb and object distinct from the query and source task",
     };
   }
   return {
     ok: true,
     sourceEntryId: best.sourceEntryId,
     sourceTask: best.sourceTask,
+    filler: best.filler,
   };
 }
 
 function makeDistractorId(
-  jobId: string,
-  existingIds: ReadonlySet<string>,
+  job: SampleJob,
+  corpusIds: Iterable<string>,
+  sequenceNumber: number,
 ): string {
-  const base = `synthetic:task-recombination:${jobId}`;
-  if (!existingIds.has(base)) return base;
-  let suffix = 1;
-  while (existingIds.has(`${base}:${suffix}`)) suffix += 1;
-  return `${base}:${suffix}`;
+  const reserved = new Set([...corpusIds, ...job.rightIds]);
+  const prefix = "synthetic:task-recombination:";
+  for (let attempt = 0; ; attempt += 1) {
+    const suffix = attempt === 0 ? "" : `:${attempt}`;
+    // Use the case number when the job ID and suffix would exceed the index limit.
+    const key =
+      prefix.length + job.id.length + suffix.length <= MAX_INDEX_ID_LENGTH
+        ? job.id
+        : `case-${sequenceNumber}`;
+    const id = `${prefix}${key}${suffix}`;
+    if (!reserved.has(id)) return id;
+  }
 }
 
 export function buildTaskRecombinationDistractor(
@@ -291,12 +290,12 @@ export function buildTaskRecombinationDistractor(
   const selected = selectSourceTask(job, entriesById);
   if (!selected.ok) return selected;
 
-  const { sourceEntryId, sourceTask } = selected;
+  const { sourceEntryId, sourceTask, filler } = selected;
   const recombinedTasks: [Task, Task] = [
-    { verb: sourceTask.verb, object: FILLER_OBJECT },
-    { verb: FILLER_VERB, object: sourceTask.object },
+    { verb: sourceTask.verb, object: filler.object },
+    { verb: filler.verb, object: sourceTask.object },
   ];
-  const id = makeDistractorId(job.id, new Set(entriesById.keys()));
+  const id = makeDistractorId(job, entriesById.keys(), sequenceNumber);
   const entry = checkIndexEntry({
     id,
     name: `Synthetic recombination distractor ${sequenceNumber}`,
@@ -512,7 +511,7 @@ export async function runTaskRecombinationExperiment(
 
     let indexAfterAnswer: SearchAnswer = { ids: [], text: "" };
     let plainAfterAnswer: SearchAnswer = { ids: [], text: "" };
-    let distractorTaskEvidence: FieldMatch[] = [];
+    let distractorEvidence: FieldMatch[] = [];
     const plainAfterRunner = plainTextSearch(afterCorpus);
     const afterComparison = await compareSearches(
       [job],
@@ -524,9 +523,7 @@ export async function runTaskRecombinationExperiment(
         const evidence = session
           .rankedEvidence()
           .find((item) => item.id === distractorEntry.id);
-        distractorTaskEvidence = (evidence?.matched ?? []).filter(
-          (match) => match.field === "task",
-        );
+        distractorEvidence = evidence?.matched ?? [];
         indexAfterAnswer = {
           ids: session.result.hits.map((hit) => hit.id),
           text: session.result.hits.map((hit) => hit.line).join("\n"),
@@ -581,7 +578,12 @@ export async function runTaskRecombinationExperiment(
       afterComparison,
       index,
       plain,
-      distractorTaskEvidence,
+      distractorTaskEvidence: distractorEvidence.filter(
+        (match) => match.field === "task",
+      ),
+      distractorOtherEvidence: distractorEvidence.filter(
+        (match) => match.field !== "task",
+      ),
     });
   }
 
@@ -601,6 +603,7 @@ export async function runTaskRecombinationExperiment(
       distractorRankIndex: item.index.after.distractorRank,
       distractorRankPlain: item.plain.after.distractorRank,
       distractorTaskEvidence: [...item.distractorTaskEvidence],
+      distractorOtherEvidence: [...item.distractorOtherEvidence],
     }));
 
   return {
@@ -629,7 +632,7 @@ export async function runTaskRecombinationExperiment(
   };
 }
 
-function formatTaskEvidence(evidence: readonly FieldMatch[]): string {
+function formatEvidence(evidence: readonly FieldMatch[]): string {
   if (evidence.length === 0) return "none";
   return evidence.map((match) => `${match.field}:${match.word}`).join(", ");
 }
@@ -677,13 +680,25 @@ export function taskRecombinationMarkdown(
     }
   }
 
+  const incidental = report.cases.filter(
+    (item) => item.distractorOtherEvidence.length > 0,
+  );
+  if (incidental.length > 0) {
+    lines.push("", "## Distractor matches outside task fields", "");
+    for (const item of incidental) {
+      lines.push(
+        `- ${escapeCell(item.id)} — ${formatEvidence(item.distractorOtherEvidence)}`,
+      );
+    }
+  }
+
   lines.push("", "## Acceptable results that fell out", "");
   if (report.falloutCases.length === 0) {
     lines.push("None");
   } else {
     for (const item of report.falloutCases) {
       lines.push(
-        `- ${escapeCell(item.id)} (${item.queryGroup}): index dropped [${item.indexDroppedIds.join(", ") || "none"}] (hit lost: ${item.indexHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankIndex ?? "—"}); plain dropped [${item.plainDroppedIds.join(", ") || "none"}] (hit lost: ${item.plainHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankPlain ?? "—"}); distractor task evidence: ${formatTaskEvidence(item.distractorTaskEvidence)}.`,
+        `- ${escapeCell(item.id)} (${item.queryGroup}): index dropped [${item.indexDroppedIds.join(", ") || "none"}] (hit lost: ${item.indexHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankIndex ?? "—"}); plain dropped [${item.plainDroppedIds.join(", ") || "none"}] (hit lost: ${item.plainHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankPlain ?? "—"}); distractor task evidence: ${formatEvidence(item.distractorTaskEvidence)}.`,
       );
     }
   }
