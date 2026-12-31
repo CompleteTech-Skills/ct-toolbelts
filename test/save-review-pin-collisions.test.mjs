@@ -165,8 +165,14 @@ test("groups same-name skills across folders with exact pins and references", ()
 
   const html = renderPage(saveReviewPinCollisionsView(q));
   assert.match(html, /Ambiguous save candidates/);
-  assert.match(html, /review-docs<small> \(skill: skill:team-a\)<\/small>/);
-  assert.match(html, /review-docs<small> \(skill: skill:team-b\)<\/small>/);
+  assert.match(
+    html,
+    /review-docs — github\.com\/example\/skills<small> \(skill: skill:team-a\)<\/small>/,
+  );
+  assert.match(
+    html,
+    /review-docs — github\.com\/example\/other<small> \(skill: skill:team-b\)<\/small>/,
+  );
   assert.match(html, /github\.com\/example\/skills/);
   assert.match(html, /skills\/team-a\/review-docs/);
   assert.match(html, /github\.com\/example\/other/);

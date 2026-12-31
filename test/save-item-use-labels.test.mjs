@@ -150,8 +150,14 @@ test("initial view links each checkbox to its original used or unused status", (
   );
 
   // Distinct accessible labels even when candidate labels match.
-  assert.equal(controls[0].labelText, "shared-helper (skill: skill:used)");
-  assert.equal(controls[1].labelText, "shared-helper (skill: skill:unused)");
+  assert.equal(
+    controls[0].labelText,
+    "shared-helper — github.com/example/skills/skills/shared-used (skill: skill:used)",
+  );
+  assert.equal(
+    controls[1].labelText,
+    "shared-helper — github.com/example/skills/skills/shared-unused (skill: skill:unused)",
+  );
   assert.equal(
     controls[2].labelText,
     "docs-server/search_docs (tool: tool:docs)",
