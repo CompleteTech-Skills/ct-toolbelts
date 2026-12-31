@@ -314,8 +314,8 @@ test("full recovery after partial search clears skipped source warnings while ke
   fullRecoveryState.selectedIds = ["skill:lint-two"];
 
   const view = composeSearchWithCoverage(fullRecoveryState);
-  // searchView omits an h2 before the h3 result names when skipped is empty;
-  // assert the exact existing heading problem and that the coverage section adds no others.
+  // Result h3s still precede the summary h2; assert the existing heading
+  // problem remains and the coverage section adds no others.
   assert.deepEqual(accessibilityProblems(view), [
     {
       rule: "heading",
