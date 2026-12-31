@@ -28,15 +28,21 @@ export function calculateScoreRoundingHeadroom(
     return { status: "unknown" };
   }
 
+  const measuredItems =
+    input.freeContext === undefined
+      ? input.items
+      : input.items.map((item) =>
+          item.resident
+            ? { ...item, residentTokens: item.residentTokens ?? item.tokens }
+            : item,
+        );
   const at = (tokens: number): string => {
-    const items = input.items.map((item, index) =>
+    const items = measuredItems.map((item, index) =>
       index === currentTextItemIndex ? { ...item, tokens } : item,
     );
     return calculateLoadScore({
       ...input,
       items,
-      totalContext: current.contextCapacity ?? undefined,
-      freeContext: undefined,
     }).display;
   };
 
