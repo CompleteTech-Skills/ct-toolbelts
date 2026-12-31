@@ -177,6 +177,30 @@ test("detects a whitespace-only change and displays visible markers", async () =
   );
 });
 
+test("compares original descriptions and visibly escapes unsafe display characters", async () => {
+  const { notice, before, after } = await makeFixture({
+    beforeDef: { name: "lookup", description: "First\u2028Second" },
+    afterDef: { name: "lookup", description: "First Second" },
+    changedFields: ["description"],
+  });
+
+  const result = await compareToolDescriptionDetail({
+    decision: softWarningDecision,
+    notice,
+    before,
+    after,
+    open: true,
+    fullText: true,
+  });
+
+  assert.equal(result.status, "whitespace-only");
+  assert.equal(result.previousDescription, "First\\u2028Second");
+  assert.equal(result.currentDescription, "First Second");
+  assert.match(result.plainText, /First\\u2028Second/);
+  assert.doesNotMatch(result.plainText, /\u2028/);
+  assert.ok(result.view);
+});
+
 test("distinguishes a removed description from missing historical evidence", async () => {
   const removedFixture = await makeFixture({
     beforeDef: { name: "lookup", description: "Searches indexed notes." },

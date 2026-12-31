@@ -142,6 +142,7 @@ function snapshotBeltItem(item: BeltItem): BeltItem {
       repo: item.repo,
       path: item.path,
       commit: item.commit,
+      ...(item.found_on === undefined ? {} : { found_on: [...item.found_on] }),
     };
   }
   return {

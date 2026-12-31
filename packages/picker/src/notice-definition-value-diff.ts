@@ -77,7 +77,10 @@ function safeLabel(value: string): string {
 }
 
 function safeBody(value: string): string {
-  return value.replace(unsafeBodyPattern, " ");
+  return value.replace(unsafeBodyPattern, (character) => {
+    const codePoint = character.codePointAt(0)!;
+    return `\\u${codePoint.toString(16).padStart(4, "0")}`;
+  });
 }
 
 function normalizedChangedFields(fields: unknown): readonly string[] {
@@ -123,9 +126,9 @@ function extractDescription(
   if (!Object.hasOwn(definition, "description")) return { present: false };
   const raw = definition.description;
   if (raw === undefined || raw === null) return { present: false };
-  if (typeof raw === "string") return { present: true, text: safeBody(raw) };
+  if (typeof raw === "string") return { present: true, text: raw };
   try {
-    return { present: true, text: safeBody(JSON.stringify(raw)) };
+    return { present: true, text: JSON.stringify(raw) };
   } catch {
     return { present: true, text: safeLabel(String(raw)) };
   }
@@ -510,10 +513,10 @@ export async function compareToolDescriptionDetail(
   let lines: readonly DescriptionDiffLine[] = Object.freeze([]);
   let truncated = false;
   let previousDescription: string | null = prevDesc.present
-    ? prevDesc.text
+    ? safeBody(prevDesc.text)
     : null;
   let currentDescription: string | null = currDesc.present
-    ? currDesc.text
+    ? safeBody(currDesc.text)
     : null;
   let diffBodyLines: string[] = [];
 
@@ -526,7 +529,7 @@ export async function compareToolDescriptionDetail(
   } else if (prevDesc.present && !currDesc.present) {
     status = "removed";
     summary = "Description was removed in the current definition.";
-    const prevPreview = previewText(prevDesc.text, fullText, limit);
+    const prevPreview = previewText(safeBody(prevDesc.text), fullText, limit);
     truncated = prevPreview.truncated;
     lines = Object.freeze(
       splitLines(prevPreview.text).map((text) =>
@@ -539,13 +542,13 @@ export async function compareToolDescriptionDetail(
     ];
     if (truncated) {
       diffBodyLines.push(
-        `[Preview truncated; request full text to view all ${prevDesc.text.length} characters.]`,
+        `[Preview truncated; request full text to view all ${safeBody(prevDesc.text).length} display characters.]`,
       );
     }
   } else if (!prevDesc.present && currDesc.present) {
     status = "added";
     summary = "Description was added in the current definition.";
-    const currPreview = previewText(currDesc.text, fullText, limit);
+    const currPreview = previewText(safeBody(currDesc.text), fullText, limit);
     truncated = currPreview.truncated;
     lines = Object.freeze(
       splitLines(currPreview.text).map((text) =>
@@ -558,7 +561,7 @@ export async function compareToolDescriptionDetail(
     ];
     if (truncated) {
       diffBodyLines.push(
-        `[Preview truncated; request full text to view all ${currDesc.text.length} characters.]`,
+        `[Preview truncated; request full text to view all ${safeBody(currDesc.text).length} display characters.]`,
       );
     }
   } else if (prevDesc.present && currDesc.present) {
@@ -571,8 +574,10 @@ export async function compareToolDescriptionDetail(
     } else if (isWhitespaceOnlyChange(prevDesc.text, currDesc.text)) {
       status = "whitespace-only";
       summary = "Whitespace-only change detected in tool description.";
-      const prevPreview = previewText(prevDesc.text, fullText, limit);
-      const currPreview = previewText(currDesc.text, fullText, limit);
+      const prevDisplay = safeBody(prevDesc.text);
+      const currDisplay = safeBody(currDesc.text);
+      const prevPreview = previewText(prevDisplay, fullText, limit);
+      const currPreview = previewText(currDisplay, fullText, limit);
       truncated = prevPreview.truncated || currPreview.truncated;
       lines = formatToolDescriptionDiff(prevPreview.text, currPreview.text);
       diffBodyLines = [
@@ -590,8 +595,10 @@ export async function compareToolDescriptionDetail(
     } else {
       status = "changed";
       summary = "Tool description changed.";
-      const prevPreview = previewText(prevDesc.text, fullText, limit);
-      const currPreview = previewText(currDesc.text, fullText, limit);
+      const prevDisplay = safeBody(prevDesc.text);
+      const currDisplay = safeBody(currDesc.text);
+      const prevPreview = previewText(prevDisplay, fullText, limit);
+      const currPreview = previewText(currDisplay, fullText, limit);
       truncated = prevPreview.truncated || currPreview.truncated;
       lines = formatToolDescriptionDiff(prevPreview.text, currPreview.text);
       diffBodyLines = prefixDiffLines(lines);

@@ -25,6 +25,7 @@ function makeBelt() {
         repo: "github.com/example/guide",
         path: "skills/guide",
         commit: COMMIT_A,
+        found_on: ["alpha", "beta"],
       },
       {
         kind: "tool",
@@ -65,6 +66,7 @@ test("review owns its belt item snapshot through render and load-rest", () => {
 
   belt.items[0].path = "skills/changed-folder";
   belt.items[0].commit = COMMIT_B;
+  belt.items[0].found_on.push("gamma");
   belt.items[1].tools[0].name = "changed_tool_name";
   belt.items[1].tools[0].fingerprint = FP_B;
   belt.items.reverse();
@@ -81,6 +83,7 @@ test("review owns its belt item snapshot through render and load-rest", () => {
       repo: "github.com/example/guide",
       path: "skills/guide",
       commit: COMMIT_A,
+      found_on: ["alpha", "beta"],
     },
     {
       kind: "tool",
@@ -113,6 +116,14 @@ test("recipient review snapshot is independent while core availability retains r
 
   const review = reviewRecipientAvailability(belt, facts);
   assert.notEqual(review.availability.available[0], belt.items[0]);
+  assert.notEqual(
+    review.availability.available[0].found_on,
+    belt.items[0].found_on,
+  );
+  assert.deepEqual(review.availability.available[0].found_on, [
+    "alpha",
+    "beta",
+  ]);
   assert.notEqual(review.availability.unavailable[0].item, belt.items[1]);
   assert.notEqual(
     review.availability.unavailable[0].item.tools,
