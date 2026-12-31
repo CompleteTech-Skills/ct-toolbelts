@@ -441,7 +441,7 @@ export function compareInvalidatedChoiceRecaps(
 function subjectLabel(item: InvalidatedChoiceItem): string {
   const subject = `${item.subjectName} (${escapeForDisplay(item.subjectId)})`;
   return item.reviewId === null
-    ? subject
+    ? `${subject}, no review ID`
     : `${subject}, review ID ${escapeForDisplay(item.reviewId)}`;
 }
 

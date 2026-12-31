@@ -109,7 +109,7 @@ test("removed answers and notes identify the scope even with a shared custom lab
     ["Source", "One time plus updates."],
     ["Provider", "No choice yet. This entry is unanswered."],
   ]) {
-    const label = `${scope} (Publisher): Acme (acme)`;
+    const label = `${scope} (Publisher): Acme (acme), no review ID`;
     assert.ok(removed.includes(`<strong>${label}</strong><p>${answer}`), label);
     assert.ok(
       removed.includes(
@@ -373,6 +373,38 @@ test("enforces read-only contract and matches optional reviewId explicitly", () 
     assert.ok(group.includes(`<strong>${label}</strong>`));
     assert.ok(group.includes(`<li>${label} — `));
     assert.ok(!group.includes(otherId));
+  }
+});
+
+test("a belt name cannot stand in for a missing review ID in rows or notes", () => {
+  const belts = [
+    {
+      scope: "belt",
+      subjectName: "Launch",
+      subjectId: "launch",
+      reviewId: "(r1)",
+      setting: "never-ask",
+    },
+    {
+      scope: "belt",
+      subjectName: "Launch (launch), review ID",
+      subjectId: "r1",
+      setting: "one-time",
+    },
+  ];
+  const unchanged = sectionHtml(
+    renderNodes(invalidatedChoicesRecapView(belts, belts).body),
+    "Unchanged proposals",
+  );
+  for (const [label, answer] of [
+    ["Belt: Launch (launch), review ID (r1)", "Never ask"],
+    ["Belt: Launch (launch), review ID (r1), no review ID", "One time"],
+  ]) {
+    assert.ok(
+      unchanged.includes(`<strong>${label}</strong><p>${answer}.`),
+      label,
+    );
+    assert.ok(unchanged.includes(`<li>${label} — `), label);
   }
 });
 
