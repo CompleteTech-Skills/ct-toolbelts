@@ -8,6 +8,7 @@ import {
   type Task,
 } from "../packages/core/src/index-entry.ts";
 import {
+  searchIndex,
   searchTermKey,
   type FieldMatch,
 } from "../packages/core/src/index-search.ts";
@@ -187,16 +188,30 @@ type SourceSelection = {
   filler: Task;
 };
 
+function taskPairKey(verb: string, object: string): string {
+  // Normalize each part separately so the verb and object keep their roles.
+  return `${searchTermKey(verb)}:${searchTermKey(object)}`;
+}
+
 function selectFiller(
   queryWords: ReadonlySet<string>,
-  taskWords: ReadonlySet<string>,
+  source: Task,
+  acceptablePairs: ReadonlySet<string>,
 ): Task | undefined {
+  const taskWords = termKeys(taskText(source));
   const unused = (text: string) =>
     searchTermKey(text)
       .split(" ")
       .every((key) => !queryWords.has(key) && !taskWords.has(key));
-  const verb = FILLER_VERBS.find(unused);
-  const object = FILLER_OBJECTS.find(unused);
+  // Each filler affects only one task, so we can choose them independently.
+  const verb = FILLER_VERBS.find(
+    (verb) =>
+      unused(verb) && !acceptablePairs.has(taskPairKey(verb, source.object)),
+  );
+  const object = FILLER_OBJECTS.find(
+    (object) =>
+      unused(object) && !acceptablePairs.has(taskPairKey(source.verb, object)),
+  );
   return verb && object ? { verb, object } : undefined;
 }
 
@@ -205,9 +220,16 @@ function selectSourceTask(
   entriesById: ReadonlyMap<string, IndexEntry>,
 ): ({ ok: true } & SourceSelection) | { ok: false; reason: string } {
   const matchingEntries: IndexEntry[] = [];
+  const acceptablePairs = new Set<string>();
   for (const rightId of job.rightIds) {
     const entry = entriesById.get(rightId);
-    if (entry) matchingEntries.push(entry);
+    if (!entry) continue;
+    // Use the same refreshed tasks as startLocalQuery for all acceptable entries.
+    const refreshed = inferFields(entry);
+    matchingEntries.push(refreshed);
+    for (const { verb, object } of refreshed.tasks?.value ?? []) {
+      acceptablePairs.add(taskPairKey(verb, object));
+    }
   }
   if (matchingEntries.length === 0) {
     return {
@@ -220,25 +242,30 @@ function selectSourceTask(
   if (queryWords.size === 0) {
     return { ok: false, reason: "query has no searchable terms" };
   }
+  if (acceptablePairs.size === 0) {
+    return {
+      ok: false,
+      reason: "matching right entries have no task metadata",
+    };
+  }
 
   let best: (SourceSelection & { overlap: number }) | undefined;
-  let sawAnyTask = false;
 
   for (const entry of matchingEntries) {
-    // Match the tasks startLocalQuery indexes, even when stored inferences are stale.
-    const tasks = inferFields(entry).tasks?.value ?? [];
-    for (const task of tasks) {
-      sawAnyTask = true;
+    if (!entry.tasks) continue;
+    for (const task of entry.tasks.value) {
       if (!/^[a-z]+$/.test(task.verb) || !task.object.trim()) continue;
 
-      const taskWords = termKeys(taskText(task));
-      const filler = selectFiller(queryWords, taskWords);
+      const filler = selectFiller(queryWords, task, acceptablePairs);
       if (!filler) continue;
 
-      let overlap = 0;
-      for (const word of taskWords) {
-        if (queryWords.has(word)) overlap += 1;
-      }
+      // Let the index count this task's matches, including CJK and Thai substrings.
+      const [hit] = searchIndex(
+        [{ ...entry, tasks: { ...entry.tasks, value: [task] } }],
+        { text: job.query },
+      ).hits;
+      const overlap =
+        hit?.matched.filter((match) => match.field === "task").length ?? 0;
       if (best === undefined || overlap > best.overlap) {
         best = {
           sourceEntryId: entry.id,
@@ -250,17 +277,11 @@ function selectSourceTask(
     }
   }
 
-  if (!sawAnyTask) {
-    return {
-      ok: false,
-      reason: "matching right entries have no task metadata",
-    };
-  }
   if (!best) {
     return {
       ok: false,
       reason:
-        "no task allows a filler verb and object distinct from the query and source task",
+        "every filler verb and object combination reuses a query or source term or repeats an acceptable task",
     };
   }
   return {

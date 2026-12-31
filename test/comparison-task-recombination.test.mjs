@@ -496,6 +496,126 @@ test("a worked-out task that can no longer be inferred is ineligible", () => {
   assert.match(built.reason, /no task metadata/);
 });
 
+test("the distractor at rank five avoids both tasks of another acceptable entry", async () => {
+  const job = {
+    id: "storage",
+    query: "store invoices",
+    rightIds: ["z", target.id],
+    wording: "same",
+  };
+  const entries = [
+    ...["a", "b", "c", "d"].map((id) => makeEntry({ id, name: job.query })),
+    makeEntry({
+      id: "z",
+      name: "Beta",
+      tasks: [{ verb: "store", object: "invoices" }],
+    }),
+    makeEntry({
+      id: target.id,
+      name: "Alpha",
+      tasks: [
+        { verb: "store", object: "records" },
+        { verb: "archive", object: "invoices" },
+      ],
+    }),
+  ];
+
+  const report = await runTaskRecombinationExperiment({ jobs: [job], entries });
+  const [item] = report.cases;
+  assert.equal(item.index.before.topFiveIds[4], target.id);
+  assert.equal(item.distractor.sourceEntryId, "z");
+  assert.deepEqual(item.distractor.recombinedTasks, [
+    { verb: "store", object: "parcels" },
+    { verb: "sort", object: "invoices" },
+  ]);
+  // The distinct tasks still match both query terms and win the tie by ID.
+  assert.equal(item.index.after.distractorRank, 5);
+  assert.equal(item.index.hitLost, true);
+  assert.deepEqual(report.falloutCases[0].indexDroppedIds, [target.id]);
+});
+
+test("filler checks normalized pairs after refreshing every acceptable entry", () => {
+  const source = makeEntry({
+    id: target.id,
+    name: "Alpha",
+    tasks: [{ verb: "check", object: "invoices" }],
+  });
+  const other = makeEntry({
+    id: "other",
+    name: "Check ＲＥＣＯＲＤ",
+    tasks: [{ verb: "check", object: "parcels" }],
+  });
+  other.tasks.origin = "worked-out";
+  const job = sampleJob("refresh", "check invoices", other.id);
+  const built = buildTaskRecombinationDistractor(job, [source, other], 1);
+  assert.equal(built.ok, true);
+  assert.deepEqual(built.spec.recombinedTasks, [
+    { verb: "check", object: "parcels" },
+    { verb: "archive", object: "invoices" },
+  ]);
+});
+
+test("a job is ineligible when every recombination copies acceptable tasks", async () => {
+  const entry = makeEntry({
+    id: target.id,
+    name: "Alpha",
+    tasks: [
+      { verb: "store", object: "invoices" },
+      ...["records", "parcels", "labels"].map((object) => ({
+        verb: "store",
+        object,
+      })),
+      ...["archive", "sort", "weigh"].map((verb) => ({
+        verb,
+        object: "invoices",
+      })),
+    ],
+  });
+  const job = sampleJob("exhausted", "store invoices");
+  const report = await runTaskRecombinationExperiment({
+    jobs: [job],
+    entries: [entry],
+  });
+  assert.equal(report.summaries.all.cases, 0);
+  assert.equal(report.ineligible[0].id, job.id);
+  assert.match(report.ineligible[0].reason, /acceptable task/);
+});
+
+for (const [word, object] of [
+  ["東京", "東京の記録"],
+  ["ไทย", "ภาษาไทย"],
+]) {
+  test(`task evidence for ${word} reveals the same loss in either task order`, async () => {
+    const job = sampleJob("substring", `check ${word}`);
+    const leaders = ["a", "b", "c", "d"].map((id) =>
+      makeEntry({ id, name: job.query }),
+    );
+    const partial = { verb: "check", object: "invoices" };
+    const full = { verb: "check", object };
+    const run = (tasks) =>
+      runTaskRecombinationExperiment({
+        jobs: [job],
+        entries: [
+          ...leaders,
+          makeEntry({ id: target.id, name: "Alpha", tasks }),
+        ],
+      });
+
+    const report = await run([partial, full]);
+    const reversed = await run([full, partial]);
+    const [item] = report.cases;
+    assert.equal(item.index.before.topFiveIds[4], target.id);
+    assert.deepEqual(item.distractor.sourceTask, full);
+    assert.deepEqual(item.distractorTaskEvidence, [
+      { field: "task", word: "check" },
+      { field: "task", word },
+    ]);
+    assert.equal(item.index.hitLost, true);
+    assert.deepEqual(report.falloutCases[0].indexDroppedIds, [target.id]);
+    assert.deepEqual(report, reversed);
+  });
+}
+
 test("filler avoids normalized query terms even when both defaults match", async () => {
   const jobs = [
     sampleJob("normalized", "run ＡＲＣＨＩＶＥＳ catalog NOTE record"),
