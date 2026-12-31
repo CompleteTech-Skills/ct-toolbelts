@@ -94,6 +94,41 @@ test("keeps same display names from different origins distinct", () => {
   assert.equal(diff.addedSkills[0].location, "new-repository");
 });
 
+test("classifies same-name tool servers with different origins as new servers", () => {
+  const original = parsed(
+    belt([
+      server("docs", [tool("search", "1")], "npm:@org-a/docs@1.0.0"),
+      {
+        kind: "tool",
+        server: "remote",
+        url: "https://one.example/mcp",
+        tools: [tool("read", "3")],
+      },
+    ]),
+  );
+  const diff = beltUpdateMemberDiff(original, [
+    server("docs", [tool("fetch", "2")], "npm:@org-b/docs@1.0.0"),
+    {
+      kind: "tool",
+      server: "remote",
+      url: "https://two.example/mcp",
+      tools: [tool("write", "4")],
+    },
+  ]);
+
+  assert.deepEqual(
+    diff.addedTools.map(({ server: item, location, tools }) => [
+      item.server,
+      location,
+      tools.map(({ name }) => name),
+    ]),
+    [
+      ["docs", "new-server", ["fetch"]],
+      ["remote", "new-server", ["write"]],
+    ],
+  );
+});
+
 test("surfaces existing conflicts without resolving them", () => {
   const original = parsed(
     belt([

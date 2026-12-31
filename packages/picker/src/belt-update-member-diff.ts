@@ -76,9 +76,6 @@ export function beltUpdateMemberDiff(
   const originalServerByKey = new Map(
     originalServers.map((item) => [serverKey(item), item]),
   );
-  const originalServerByName = new Map(
-    originalServers.map((item) => [item.server, item]),
-  );
   const addedTools: BeltUpdateToolGroup[] = [];
   let unchangedTools = 0;
   for (const server of offeredServers) {
@@ -97,9 +94,7 @@ export function beltUpdateMemberDiff(
     if (tools.length > 0) {
       addedTools.push({
         server,
-        location: originalServerByName.has(server.server)
-          ? "existing-server"
-          : "new-server",
+        location: originalServer ? "existing-server" : "new-server",
         tools,
       });
     }
