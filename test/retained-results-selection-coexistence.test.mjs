@@ -8,7 +8,7 @@ import {
   startSearchPreviewReturn,
   updateSearchPreviewReturn,
 } from "../packages/picker/src/search-preview-return.ts";
-import { readPicks } from "../packages/picker/src/search-view.ts";
+import { readPicks, searchView } from "../packages/picker/src/search-view.ts";
 
 function* elements(nodes, ancestors = []) {
   for (const node of nodes) {
@@ -110,7 +110,13 @@ function assertPickForm(page, rows, selectedId) {
   return enabledItems;
 }
 
-function assertRestoredResults(body, rows, selectedId, retainedIds) {
+function descriptionIds(node) {
+  return node.attrs["aria-describedby"]?.trim().split(/\s+/) ?? [];
+}
+
+function assertRestoredResults(body, searchState, selectedId, retainedIds) {
+  const { rows } = searchState;
+  const plainPage = [...elements(searchView(searchState).body)];
   const page = [...elements(body)];
   const items = assertPickForm(page, rows, selectedId);
   const { node: list } = byId(page, "search-results");
@@ -140,16 +146,27 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
       retained ? 1 : 0,
       `unexpected visible retained message count for ${id}`,
     );
-    const description = attrs["aria-describedby"];
-    if (!retained) {
-      assert.equal(description, undefined);
-      continue;
+    // Retention appends one reference to the checkbox's existing descriptions.
+    const plain = byId(plainPage, `result-item-${index}`);
+    const existing = descriptionIds(plain.node);
+    const badgeId = `result-retained-${index}`;
+    assert.deepEqual(
+      descriptionIds(checkbox.node),
+      retained ? [...existing, badgeId] : existing,
+      `unexpected description references for ${id}`,
+    );
+    for (const reference of existing) {
+      const target = byId(page, reference);
+      assert.ok(
+        target.ancestors.includes(row),
+        `${reference} belongs in the row for ${id}`,
+      );
     }
-    assert.equal(description, `result-retained-${index}`);
-    const badge = byId(page, description);
+    if (!retained) continue;
+    const badge = byId(page, badgeId);
     assert.ok(
       badge.ancestors.includes(row),
-      `${description} belongs in the row for ${id}`,
+      `${badgeId} belongs in the row for ${id}`,
     );
     assert.ok(isVisible(badge), `hidden retained badge for ${id}`);
     assert.ok(
@@ -229,7 +246,6 @@ function makeFixture() {
     toolRow,
     skillUsage,
     toolUsage,
-    rows,
     resultToUsageIds,
     returnedState,
   };
@@ -241,7 +257,6 @@ test("retained badges and restored preview selections coexist across retention c
     toolRow,
     skillUsage,
     toolUsage,
-    rows,
     resultToUsageIds,
     returnedState,
   } = makeFixture();
@@ -261,7 +276,7 @@ test("retained badges and restored preview selections coexist across retention c
     newSession,
   });
   const htmlSkill = renderNodes(viewWithSkill.view.body);
-  assertRestoredResults(viewWithSkill.view.body, rows, skillRow.id, [
+  assertRestoredResults(viewWithSkill.view.body, returnedState, skillRow.id, [
     skillRow.id,
   ]);
 
@@ -292,7 +307,7 @@ test("retained badges and restored preview selections coexist across retention c
     newSession,
   });
   const htmlTool = renderNodes(viewWithTool.view.body);
-  assertRestoredResults(viewWithTool.view.body, rows, skillRow.id, [
+  assertRestoredResults(viewWithTool.view.body, returnedState, skillRow.id, [
     toolRow.id,
   ]);
 
@@ -323,7 +338,7 @@ test("retained badges and restored preview selections coexist across retention c
     newSession,
   });
   const htmlBoth = renderNodes(viewWithBoth.view.body);
-  assertRestoredResults(viewWithBoth.view.body, rows, skillRow.id, [
+  assertRestoredResults(viewWithBoth.view.body, returnedState, skillRow.id, [
     skillRow.id,
     toolRow.id,
   ]);
@@ -350,7 +365,7 @@ test("retained badges and restored preview selections coexist across retention c
     newSession,
   });
   const htmlCleared = renderNodes(viewCleared.view.body);
-  assertRestoredResults(viewCleared.view.body, rows, skillRow.id, []);
+  assertRestoredResults(viewCleared.view.body, returnedState, skillRow.id, []);
 
   assert.deepEqual(viewCleared.matched, []);
   assert.deepEqual(viewCleared.retainedItems, []);
@@ -363,14 +378,8 @@ test("retained badges and restored preview selections coexist across retention c
 });
 
 test("unsupported new-session guidance clears while restored selection remains", () => {
-  const {
-    skillRow,
-    toolRow,
-    toolUsage,
-    rows,
-    resultToUsageIds,
-    returnedState,
-  } = makeFixture();
+  const { skillRow, toolRow, toolUsage, resultToUsageIds, returnedState } =
+    makeFixture();
   const newSession = {
     supported: false,
     reason: "This agent cannot start a new session from the picker.",
@@ -386,7 +395,7 @@ test("unsupported new-session guidance clears while restored selection remains",
     newSession,
   });
   const htmlWith = renderNodes(withRetained.view.body);
-  assertRestoredResults(withRetained.view.body, rows, skillRow.id, [
+  assertRestoredResults(withRetained.view.body, returnedState, skillRow.id, [
     toolRow.id,
   ]);
 
@@ -404,7 +413,7 @@ test("unsupported new-session guidance clears while restored selection remains",
     newSession,
   });
   const htmlCleared = renderNodes(cleared.view.body);
-  assertRestoredResults(cleared.view.body, rows, skillRow.id, []);
+  assertRestoredResults(cleared.view.body, returnedState, skillRow.id, []);
 
   assert.doesNotMatch(htmlCleared, /result-retained-/);
   assert.doesNotMatch(htmlCleared, /Start a new session in your agent\./);
@@ -446,7 +455,34 @@ test("same-name unrelated row and mismatched kind do not badge or alter selectio
     resultToUsageIds,
     newSession: { supported: true },
   });
-  assertRestoredResults(composed.view.body, searchState.rows, skillRow.id, [
+  assertRestoredResults(composed.view.body, searchState, skillRow.id, [
     toolRow.id,
   ]);
+});
+
+test("restored choices keep their row descriptions as a badge appears and clears after reordering", () => {
+  const { skillRow, toolRow, skillUsage, resultToUsageIds, returnedState } =
+    makeFixture();
+  const searchState = {
+    ...returnedState,
+    rows: [
+      { ...toolRow, description: "Format a JSON document." },
+      { ...skillRow, description: "Check a file for lint errors." },
+    ],
+  };
+  const retained = findRetained([
+    { ...skillUsage, loaded: false, inContext: true },
+  ]);
+  for (const [staying, expectedIds] of [
+    [retained, [skillRow.id]],
+    [[], []],
+  ]) {
+    const { view } = composeRetainedSearchView({
+      searchState,
+      retainedSnapshot: { staying },
+      resultToUsageIds,
+      newSession: { supported: true },
+    });
+    assertRestoredResults(view.body, searchState, skillRow.id, expectedIds);
+  }
 });
