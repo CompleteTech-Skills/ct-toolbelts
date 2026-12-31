@@ -169,3 +169,23 @@ test("shows missing optional fields and follows a replacement preview", async ()
   assert.equal(missingEntry.tasks, undefined);
   assert.equal(missingEntry.category, undefined);
 });
+
+test("cleans unsafe characters from displayed labels, categories, and derived tasks only", async () => {
+  const label = "Check sites\u0007";
+  const bidiLabel = "Review\u202e";
+  const category = "writing\u202e-and-content\u0007";
+  const result = await preview({ tasks: [label, bidiLabel], category });
+  const html = renderPage(importReviewView(result));
+  const entry = await actualLibraryEntry(result);
+
+  assert.match(html, /Check sites/);
+  assert.match(html, /searchable task: check sites/);
+  assert.match(html, /Review/);
+  assert.match(html, /writing-and-content/);
+  assert.doesNotMatch(html, /\u202e|\u0007/);
+  assert.deepEqual(result.belt.tasks, [label, bidiLabel]);
+  assert.equal(result.belt.category, category);
+  assert.deepEqual(entry.tasks.value, [
+    { verb: "check", object: "sites\u0007" },
+  ]);
+});

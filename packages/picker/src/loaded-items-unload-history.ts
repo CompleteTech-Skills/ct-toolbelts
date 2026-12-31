@@ -16,6 +16,7 @@ type SessionUnloadHistory = {
   awaitingRefresh: Map<string, LoadedRow>;
   knownRows: Map<string, LoadedRow>;
   current: LoadedSnapshot | undefined;
+  lastReadFailed: boolean;
 };
 
 function rowDescription(row: LoadedRow): string {
@@ -68,12 +69,18 @@ function historySection(history: SessionUnloadHistory): ViewNode | undefined {
       el(
         "p",
         {},
-        `Displayed score${awaitingIds.size > 0 ? " (before pending unload)" : ""}: ${history.current.warning.score}`,
+        `${history.lastReadFailed ? "Last known score" : "Displayed score"}${awaitingIds.size > 0 ? " (before pending unload)" : ""}: ${history.current.warning.score}`,
       ),
     );
     if (staying.length > 0) {
       children.push(
-        el("h3", {}, "Text still counts in context"),
+        el(
+          "h3",
+          {},
+          history.lastReadFailed
+            ? "Last known text still counts in context"
+            : "Text still counts in context",
+        ),
         el(
           "ul",
           {},
@@ -81,11 +88,25 @@ function historySection(history: SessionUnloadHistory): ViewNode | undefined {
         ),
       );
     } else if (loaded.length === 0 && history.awaitingRefresh.size === 0) {
-      children.push(el("p", {}, "No loaded items remain."));
+      children.push(
+        el(
+          "p",
+          {},
+          history.lastReadFailed
+            ? "Last known snapshot had no loaded items."
+            : "No loaded items remain.",
+        ),
+      );
     }
     if (loaded.length > 0) {
       children.push(
-        el("h3", {}, "Currently loaded"),
+        el(
+          "h3",
+          {},
+          history.lastReadFailed
+            ? "Last known loaded items"
+            : "Currently loaded",
+        ),
         el("ul", {}, ...loaded.map((row) => el("li", {}, rowDescription(row)))),
       );
     }
@@ -104,11 +125,19 @@ export function createLoadedItemsUnloadHistory(deps: UnloadDeps): {
     awaitingRefresh: new Map(),
     knownRows: new Map(),
     current: undefined,
+    lastReadFailed: false,
   };
   const trackedDeps: UnloadDeps = {
     ...deps,
     async read() {
-      const current = await deps.read();
+      let current: LoadedSnapshot;
+      try {
+        current = await deps.read();
+      } catch (error) {
+        history.lastReadFailed = true;
+        throw error;
+      }
+      history.lastReadFailed = false;
       history.current = current;
       for (const row of current.loaded) history.knownRows.set(row.id, row);
       for (const [id, row] of history.awaitingRefresh) {

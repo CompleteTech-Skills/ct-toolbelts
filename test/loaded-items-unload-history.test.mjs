@@ -169,11 +169,12 @@ test("failed refresh omits pending unloads from stale loaded and retained rows",
   assert.ok(summary);
   const children = summary.children;
   const loadedHeading = children.findIndex(
-    (child) => child?.tag === "h3" && text(child) === "Currently loaded",
+    (child) => child?.tag === "h3" && text(child) === "Last known loaded items",
   );
   const retainedHeading = children.findIndex(
     (child) =>
-      child?.tag === "h3" && text(child) === "Text still counts in context",
+      child?.tag === "h3" &&
+      text(child) === "Last known text still counts in context",
   );
   assert.ok(loadedHeading > -1);
   assert.ok(retainedHeading > -1);
@@ -181,8 +182,43 @@ test("failed refresh omits pending unloads from stale loaded and retained rows",
   assert.doesNotMatch(text(children[loadedHeading + 1]), /alpha/);
   assert.match(text(children[retainedHeading + 1]), /skill: retained/);
   assert.doesNotMatch(text(children[retainedHeading + 1]), /alpha/);
-  assert.match(text(summary), /Displayed score \(before pending unload\): 18/);
+  assert.match(text(summary), /Last known score \(before pending unload\): 18/);
   assert.deepEqual(state.commands, [item.id]);
+});
+
+test("failed refresh without pending unload labels the cached snapshot as last known", async () => {
+  const alpha = row("skill:alpha", "alpha", 100);
+  const beta = row("skill:beta", "beta", 50);
+  const gamma = row("skill:gamma", "gamma", 300);
+  const state = mutableDeps(snapshot([alpha, beta], [], "23"));
+  const history = createLoadedItemsUnloadHistory({
+    ...state.deps,
+    async unload(id) {
+      state.commands.push(id);
+      state.set(snapshot([beta], [], "19"));
+      return { ok: true };
+    },
+  });
+
+  await history.handle({ item: [alpha.id] });
+  state.set(snapshot([beta, gamma], [], "40"));
+  state.failNextRead();
+  const failed = await history.handle({ action: ["refresh-loaded-items"] });
+  const staleSummary = text(findHistory(failed));
+
+  assert.match(
+    failed.announcement,
+    /updated size and score data are unavailable/,
+  );
+  assert.match(staleSummary, /Last known score: 19/);
+  assert.match(staleSummary, /Last known loaded items/);
+  assert.match(staleSummary, /skill: beta/);
+  assert.doesNotMatch(staleSummary, /Currently loaded|Displayed score|gamma/);
+
+  const recovered = await history.handle({ action: ["refresh-loaded-items"] });
+  assert.match(text(findHistory(recovered)), /Displayed score: 40/);
+  assert.match(text(findHistory(recovered)), /Currently loaded/);
+  assert.match(text(findHistory(recovered)), /gamma/);
 });
 
 test("reconciles concurrent size changes from the refreshed snapshot and handles an empty list", async () => {

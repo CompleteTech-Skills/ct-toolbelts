@@ -9,6 +9,12 @@ import type { ImportPreviewResult } from "./import-review-screen.ts";
 import { el, type ViewNode } from "./picker-view.ts";
 
 const categorySet: ReadonlySet<string> = new Set(CATEGORIES);
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function cleanText(value: string): string {
+  return value.replace(unsafeTextPattern, "");
+}
 
 function structuredTask(label: string): Task | undefined {
   const match = /^([A-Za-z]+)\s+(.+)$/.exec(label.trim());
@@ -60,7 +66,7 @@ export function importDiscoveryReview(preview: ImportPreviewResult): ViewNode {
             el(
               "li",
               {},
-              text(label),
+              text(cleanText(label)),
               structuredTask(label) === undefined
                 ? el(
                     "span",
@@ -70,7 +76,7 @@ export function importDiscoveryReview(preview: ImportPreviewResult): ViewNode {
                 : el(
                     "span",
                     {},
-                    ` — searchable task: ${structured[indexOfStructured(labels, index)]}`,
+                    ` — searchable task: ${cleanText(structured[indexOfStructured(labels, index)]!)}`,
                   ),
             ),
           ),
@@ -82,10 +88,15 @@ export function importDiscoveryReview(preview: ImportPreviewResult): ViewNode {
         ? el(
             "p",
             {},
-            text(category),
+            text(cleanText(category)),
             " — kept as belt text; not a structured category filter",
           )
-        : el("p", {}, text(category), " — searchable category filter"),
+        : el(
+            "p",
+            {},
+            text(cleanText(category)),
+            " — searchable category filter",
+          ),
     unstructured.length > 0
       ? el(
           "p",
