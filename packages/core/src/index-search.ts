@@ -92,6 +92,15 @@ export type RankedIndexEntries = {
   hidden: ScoredEntry[];
 };
 
+export type PreparedIndexSearch = {
+  readonly hasText: boolean;
+  readonly visible: readonly ScoredEntry[];
+  readonly hidden: {
+    readonly total: number;
+    readonly best: readonly HiddenHit[];
+  };
+};
+
 type HiddenCandidate = {
   entry: IndexEntry;
   distinctWords: number;
@@ -940,6 +949,79 @@ export function explainRankingOrder(
   };
 }
 
+export function prepareIndexSearch(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): PreparedIndexSearch {
+  const parsed = parseQuery(query);
+  if (!Object.hasOwn(query, ALL_HITS)) {
+    validateIndexPagination(query);
+  }
+
+  const { visible, hiddenTotal, hiddenBest } = scoreIndexEntries(
+    entries,
+    parsed,
+    true,
+  );
+
+  return {
+    hasText: parsed.hasText,
+    visible,
+    hidden: parsed.hasText
+      ? {
+          total: hiddenTotal,
+          best: hiddenBest.map((item) => ({
+            id: item.entry.id,
+            line: formatLine(item.entry),
+            hiddenBy: [...item.hiddenBy],
+          })),
+        }
+      : { total: 0, best: [] },
+  };
+}
+
+function buildIndexSearchResult(
+  prepared: PreparedIndexSearch,
+  page: readonly ScoredEntry[],
+  offset: number,
+  total: number,
+): IndexSearchResult {
+  const hits: IndexHit[] = page.map((item) => ({
+    id: item.entry.id,
+    line: formatLine(item.entry),
+    matched: item.matched.map((match) => ({ ...match })),
+  }));
+
+  const result: IndexSearchResult = {
+    hits,
+    total,
+    hidden: {
+      total: prepared.hidden.total,
+      best: prepared.hidden.best.map((item) => ({
+        id: item.id,
+        line: item.line,
+        hiddenBy: [...item.hiddenBy],
+      })),
+    },
+  };
+
+  if (offset + hits.length < total) {
+    result.nextOffset = offset + hits.length;
+  }
+
+  return result;
+}
+
+export function materializeIndexSearchPage(
+  prepared: PreparedIndexSearch,
+  pagination: Pick<IndexQuery, "limit" | "offset"> = {},
+): IndexSearchResult {
+  const { limit, offset } = validateIndexPagination(pagination);
+  const total = prepared.visible.length;
+  const page = prepared.visible.slice(offset, offset + limit);
+  return buildIndexSearchResult(prepared, page, offset, total);
+}
+
 export function searchIndex(
   entries: readonly IndexEntry[],
   query: IndexQuery,
@@ -955,10 +1037,6 @@ export function searchIndexWithEvidence(
   query: IndexQuery,
 ): { result: IndexSearchResult; evidence: RankedEvidence[] } {
   const { result, visible } = runIndexSearch(entries, query);
-  // The caller can edit the returned page independently of the session.
-  for (const hit of result.hits) {
-    hit.matched = hit.matched.map((match) => ({ ...match }));
-  }
   const evidence = visible.map(({ entry, matched }) => ({
     id: entry.id,
     matched,
@@ -969,47 +1047,19 @@ export function searchIndexWithEvidence(
 function runIndexSearch(
   entries: readonly IndexEntry[],
   query: IndexQuery,
-): { result: IndexSearchResult; visible: ScoredEntry[] } {
-  const parsed = parseQuery(query);
+): { result: IndexSearchResult; visible: readonly ScoredEntry[] } {
+  const allHits = Object.hasOwn(query, ALL_HITS);
+  const prepared = prepareIndexSearch(entries, query);
+  const total = prepared.visible.length;
+  const { limit, offset } = allHits
+    ? { limit: total, offset: 0 }
+    : validateIndexPagination(query);
+  const page = allHits
+    ? prepared.visible
+    : prepared.visible.slice(offset, offset + limit);
+  const result = buildIndexSearchResult(prepared, page, offset, total);
 
-  const { limit, offset } = validateIndexPagination(query);
-
-  const { visible, hiddenTotal, hiddenBest } = scoreIndexEntries(
-    entries,
-    parsed,
-    true,
-  );
-
-  const total = visible.length;
-  const page = Object.hasOwn(query, ALL_HITS)
-    ? visible
-    : visible.slice(offset, offset + limit);
-  const hits: IndexHit[] = page.map((item) => ({
-    id: item.entry.id,
-    line: formatLine(item.entry),
-    matched: item.matched,
-  }));
-
-  const result: IndexSearchResult = {
-    hits,
-    total,
-    hidden: parsed.hasText
-      ? {
-          total: hiddenTotal,
-          best: hiddenBest.map((item) => ({
-            id: item.entry.id,
-            line: formatLine(item.entry),
-            hiddenBy: item.hiddenBy,
-          })),
-        }
-      : { total: 0, best: [] },
-  };
-
-  if (offset + hits.length < total) {
-    result.nextOffset = offset + hits.length;
-  }
-
-  return { result, visible };
+  return { result, visible: prepared.visible };
 }
 
 /** @internal Collect every ranked hit in one pass for filter comparisons. */
