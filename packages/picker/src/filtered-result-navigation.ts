@@ -849,13 +849,12 @@ function buildState(
     limit,
     offset,
   };
-  let session = startLocalQuery(index, query);
+  const session = startLocalQuery({ all: () => allEntries }, query);
   let result = session.result;
   if (offset > 0 && offset >= result.total) {
     const safeOffset =
       result.total === 0 ? 0 : Math.floor((result.total - 1) / limit) * limit;
-    session = startLocalQuery(index, { ...query, offset: safeOffset });
-    result = session.result;
+    result = session.page({ offset: safeOffset });
     offset = safeOffset;
   }
   const view = renderViewForState(
