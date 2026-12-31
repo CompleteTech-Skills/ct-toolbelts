@@ -246,6 +246,74 @@ test("tracks overlooked belt resolved transition and non-single choices alongsid
   assert.equal(report.counts.byOutcome["available-belt-other-choice"], 1);
 });
 
+test("switching from several items to a fitting belt does not resolve an omission", () => {
+  const docs = sample("several-docs-publish-literal");
+  const search = {
+    sampleId: docs.id,
+    searched: true,
+    returnedCandidateIds: docs.acceptableResultIds,
+  };
+  const report = evaluatePairedBeltOmissions({
+    samples: [docs],
+    observations: [
+      obs({
+        ...search,
+        hintCondition: "without-hint",
+        finalChoiceIds: docs.singleAlternativeIds,
+      }),
+      obs({
+        ...search,
+        hintCondition: "with-hint",
+        finalChoiceIds: docs.fittingBeltIds,
+      }),
+    ],
+  });
+
+  assert.equal(report.counts.byOutcome["overlooked-available-belt"], 0);
+  assert.deepEqual(report.sampleIds.overlookedAvailableBelt, []);
+  assert.equal(
+    report.paired[0].withoutHintOutcome,
+    "available-belt-other-choice",
+  );
+  assert.equal(report.paired[0].withHintOutcome, "selected-fitting-belt");
+  assert.equal(report.paired[0].overlookedBeltTransition, "not-applicable");
+  assert.equal(report.counts.overlookedBeltTransitions.resolved, 0);
+});
+
+test("counts distinct choices when the fitting belt is absent", () => {
+  const docs = sample("several-docs-publish-literal");
+  const [first] = docs.singleAlternativeIds;
+  const search = {
+    sampleId: docs.id,
+    searched: true,
+    returnedCandidateIds: docs.singleAlternativeIds,
+  };
+  const report = evaluatePairedBeltOmissions({
+    samples: [docs],
+    observations: [
+      obs({
+        ...search,
+        hintCondition: "without-hint",
+        finalChoiceIds: docs.singleAlternativeIds,
+      }),
+      obs({
+        ...search,
+        hintCondition: "with-hint",
+        finalChoiceIds: [first, first],
+      }),
+    ],
+  });
+
+  assert.equal(
+    report.paired[0].withoutHintOutcome,
+    "fitting-belt-absent-other-choice",
+  );
+  assert.equal(
+    report.paired[0].withHintOutcome,
+    "fitting-belt-absent-single-selected",
+  );
+});
+
 test("lists incomplete and ambiguous pairs without inferring missing outcomes", () => {
   const release = sample("several-release-literal");
   const docs = sample("several-docs-publish-literal");
@@ -353,6 +421,33 @@ test("lists incomplete and ambiguous pairs without inferring missing outcomes", 
     observationCount: 3,
   });
 });
+
+for (const [present, missing] of [
+  ["without-hint", "with-hint"],
+  ["with-hint", "without-hint"],
+]) {
+  test(`duplicate ${present} records still report the missing ${missing} condition`, () => {
+    const docs = sample("several-docs-publish-literal");
+    const record = obs({
+      sampleId: docs.id,
+      hintCondition: present,
+      searched: false,
+    });
+    const report = evaluatePairedBeltOmissions({
+      samples: [docs],
+      observations: [record, { ...record }],
+    });
+
+    assert.equal(report.counts.ambiguousDuplicatePairs, 1);
+    assert.equal(report.counts.missingPartnerPairs, 0);
+    assert.deepEqual(report.paired, []);
+    const [pair] = report.incompletePairs;
+    assert.equal(pair.reason, "ambiguous-duplicate-condition");
+    assert.equal(pair.observationCount, 2);
+    assert.deepEqual(pair.presentConditions, [present]);
+    assert.equal(pair.missingCondition, missing);
+  });
+}
 
 test("returns deterministic counts-only output for empty input and rejects invalid observations without mutating inputs", () => {
   const emptyReport = evaluatePairedBeltOmissions({

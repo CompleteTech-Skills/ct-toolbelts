@@ -339,9 +339,9 @@ function classifyNormalizedObservation(
     const chosenFittingBelt = sample.fittingBeltIds.some((id) =>
       chosen.has(id),
     );
-    const chosenSingleAlternative = sample.singleAlternativeIds.some((id) =>
-      chosen.has(id),
-    );
+    const chosenSingleAlternative =
+      chosen.size === 1 &&
+      sample.singleAlternativeIds.some((id) => chosen.has(id));
 
     if (chosenFittingBelt) {
       return "selected-fitting-belt";
@@ -513,34 +513,28 @@ export function evaluatePairedBeltOmissions({
 
     incompleteSampleIds.add(group.sampleId);
     const presentConditions: HintCondition[] = [];
+    let missingCondition: HintCondition | null = null;
     if (withoutCount > 0) presentConditions.push("without-hint");
+    else missingCondition = "without-hint";
     if (withCount > 0) presentConditions.push("with-hint");
+    else missingCondition = "with-hint";
 
-    if (withoutCount > 1 || withCount > 1) {
-      ambiguousDuplicatePairs += 1;
-      incompletePairs.push({
-        sampleId: group.sampleId,
-        agent: group.agent,
-        agentVersion: group.agentVersion,
-        trialId: group.trialId,
-        reason: "ambiguous-duplicate-condition",
-        presentConditions,
-        missingCondition: null,
-        observationCount: withoutCount + withCount,
-      });
-    } else {
-      missingPartnerPairs += 1;
-      incompletePairs.push({
-        sampleId: group.sampleId,
-        agent: group.agent,
-        agentVersion: group.agentVersion,
-        trialId: group.trialId,
-        reason: "missing-partner",
-        presentConditions,
-        missingCondition: withoutCount === 0 ? "without-hint" : "with-hint",
-        observationCount: withoutCount + withCount,
-      });
-    }
+    const hasDuplicates = withoutCount > 1 || withCount > 1;
+    if (hasDuplicates) ambiguousDuplicatePairs += 1;
+    else missingPartnerPairs += 1;
+
+    incompletePairs.push({
+      sampleId: group.sampleId,
+      agent: group.agent,
+      agentVersion: group.agentVersion,
+      trialId: group.trialId,
+      reason: hasDuplicates
+        ? "ambiguous-duplicate-condition"
+        : "missing-partner",
+      presentConditions,
+      missingCondition,
+      observationCount: withoutCount + withCount,
+    });
   }
 
   paired.sort(
