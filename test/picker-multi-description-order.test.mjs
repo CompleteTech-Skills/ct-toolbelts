@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { approvalChoiceFields } from "../packages/picker/src/approval-choices.ts";
-import { el } from "../packages/picker/src/picker-view.ts";
+import { pickerResultControlContext } from "../packages/picker/src/picker-result-control-context.ts";
+import { el, renderPage } from "../packages/picker/src/picker-view.ts";
 import { saveQuestionView } from "../packages/picker/src/save-belt-screen.ts";
 
 function elements(node, found = []) {
@@ -16,147 +17,114 @@ function textOf(node) {
   return node.children.map(textOf).join(" ").replace(/\s+/g, " ").trim();
 }
 
-function referencedText(root, control, attribute) {
-  const byId = new Map();
-  for (const node of elements(root)) {
-    if (typeof node.attrs.id !== "string") continue;
-    byId.set(node.attrs.id, [...(byId.get(node.attrs.id) ?? []), node]);
-  }
-  const ids = String(control.attrs[attribute] ?? "")
-    .trim()
-    .split(/\s+/)
-    .filter(Boolean);
-  const targets = ids.map((id) => {
-    const matches = byId.get(id) ?? [];
-    assert.equal(
-      matches.length,
-      1,
-      `${attribute} reference ${id} resolves once`,
-    );
-    return { id, text: textOf(matches[0]) };
-  });
-  return { ids, text: targets.map((target) => target.text).join(" "), targets };
-}
-
-function accessibleName(root, control) {
-  const id = control.attrs.id;
-  const labels = elements(root).filter(
-    (node) =>
-      typeof id === "string" && node.tag === "label" && node.attrs.for === id,
-  );
-  const nestedLabels = elements(root).filter(
-    (node) =>
-      node.tag === "label" && elements(node).some((child) => child === control),
-  );
-  const label = labels[0] ?? nestedLabels[0];
-  assert.ok(label, `control ${id ?? control.attrs.name} has a label`);
-  return textOf({
-    ...label,
-    children: label.children.filter((child) => child !== control),
-  });
-}
-
-function namedControl(root, predicate) {
-  const control = elements(root).find(predicate);
-  assert.ok(control, "expected control is present");
+function result(kind, id, name, sources) {
   return {
-    control,
-    name: accessibleName(root, control),
-    description: referencedText(root, control, "aria-describedby"),
+    id,
+    kind,
+    name,
+    provider: "Example provider",
+    sources,
+    trust: "unknown",
+    scores: [],
   };
 }
 
-test("resolves shared and individual descriptions in reference order without changing names", () => {
-  const makeRow = (id, errorId, error) =>
-    el(
-      "div",
-      {},
-      el("label", { for: id }, `Choose ${id}`),
-      el("input", {
-        id,
-        type: "checkbox",
-        "aria-describedby": `shared-hint ${errorId}`,
-      }),
-      ...(error ? [el("p", { id: errorId, class: "error" }, error)] : []),
-    );
-  const root = el(
-    "section",
-    {},
-    el("p", { id: "shared-hint" }, "Select the row you want to keep."),
-    makeRow("first", "first-error", "First row needs a choice."),
-    makeRow("second", "second-error", "Second row needs a choice."),
-  );
-  const first = namedControl(root, (node) => node.attrs.id === "first");
-  const second = namedControl(root, (node) => node.attrs.id === "second");
+function pickerView(rows) {
+  return pickerResultControlContext({
+    state: "results",
+    text: "example",
+    rows,
+    skipped: [],
+  });
+}
 
-  assert.equal(first.name, "Choose first");
-  assert.equal(
-    first.description.text,
-    "Select the row you want to keep. First row needs a choice.",
+function describedControls(view, predicate) {
+  const nodes = elements(el("main", {}, ...view.body));
+  const byId = new Map(
+    nodes
+      .filter((node) => typeof node.attrs.id === "string")
+      .map((node) => [node.attrs.id, node]),
   );
-  assert.deepEqual(first.description.ids, ["shared-hint", "first-error"]);
-  assert.equal(second.name, "Choose second");
-  assert.equal(
-    second.description.text,
-    "Select the row you want to keep. Second row needs a choice.",
+  return nodes.filter(predicate).map((control) => {
+    const ids = String(control.attrs["aria-describedby"] ?? "")
+      .trim()
+      .split(/\s+/)
+      .filter(Boolean);
+    const descriptions = ids.map((id) => {
+      const target = byId.get(id);
+      assert.ok(target, `description ${id} is present in the picker view`);
+      return textOf(target);
+    });
+    return { control, ids, descriptions };
+  });
+}
+
+test("real duplicate item controls reference their own rendered details in order", () => {
+  const view = pickerView([
+    result("skill", "skill-a", "shared-name", ["catalog-a"]),
+    result("skill", "skill-b", "shared-name", ["catalog-b"]),
+  ]);
+  const controls = describedControls(
+    view,
+    (node) => node.tag === "input" && node.attrs.type === "checkbox",
   );
-  assert.deepEqual(second.description.ids, ["shared-hint", "second-error"]);
+
+  assert.deepEqual(
+    controls.map(({ ids }) => ids),
+    [["result-0-details"], ["result-1-details"]],
+  );
+  assert.match(controls[0].descriptions[0], /catalog-a/);
+  assert.match(controls[1].descriptions[0], /catalog-b/);
+  assert.match(renderPage(view), /aria-describedby="result-0-details"/);
+  assert.match(renderPage(view), /aria-describedby="result-1-details"/);
 });
 
-test("keeps repeated aria-describedby references in their declared order", () => {
-  const root = el(
-    "div",
-    {},
-    el("label", { for: "repeat" }, "Repeated reference"),
-    el("input", {
-      id: "repeat",
-      "aria-describedby": "hint detail hint",
-    }),
-    el("p", { id: "hint" }, "Shared hint."),
-    el("p", { id: "detail" }, "Row detail."),
+test("real identical duplicate item controls include their result positions", () => {
+  const view = pickerView([
+    result("tool", "tool-a", "same-tool", ["same-source"]),
+    result("tool", "tool-b", "same-tool", ["same-source"]),
+  ]);
+  const controls = describedControls(
+    view,
+    (node) => node.tag === "input" && node.attrs.type === "checkbox",
   );
-  const result = namedControl(root, (node) => node.attrs.id === "repeat");
 
-  assert.equal(result.name, "Repeated reference");
-  assert.deepEqual(result.description.ids, ["hint", "detail", "hint"]);
-  assert.equal(
-    result.description.text,
-    "Shared hint. Row detail. Shared hint.",
+  assert.deepEqual(
+    controls.map(({ ids }) => ids),
+    [["result-0-details"], ["result-1-details"]],
   );
+  assert.match(controls[0].descriptions[0], /Result 1 of 2/);
+  assert.match(controls[1].descriptions[0], /Result 2 of 2/);
+  assert.match(renderPage(view), /Result 1 of 2/);
+  assert.match(renderPage(view), /Result 2 of 2/);
 });
 
-test("clearing an individual error on redisplay preserves the shared hint", () => {
-  const render = (error) =>
-    el(
-      "section",
-      {},
-      el("p", { id: "shared" }, "Use a distinct name for each belt."),
-      el("label", { for: "belt-name" }, "Belt name"),
-      el("input", {
-        id: "belt-name",
-        "aria-describedby": error ? "shared name-error" : "shared",
-      }),
-      ...(error ? [el("p", { id: "name-error" }, error)] : []),
-    );
-  const invalid = namedControl(
-    render("That name is already taken."),
-    (node) => node.attrs.id === "belt-name",
-  );
-  const corrected = namedControl(
-    render(null),
-    (node) => node.attrs.id === "belt-name",
+test("unique search results stay undescribed while duplicate belt buttons get details", () => {
+  const view = pickerView([
+    result("skill", "unique", "unique-skill", ["one"]),
+    result("belt", "belt-a", "shared-belt", ["belt-source-a"]),
+    result("belt", "belt-b", "shared-belt", ["belt-source-b"]),
+  ]);
+  const controls = describedControls(
+    view,
+    (node) =>
+      (node.tag === "input" && node.attrs.type === "checkbox") ||
+      (node.tag === "button" &&
+        node.attrs.type === "submit" &&
+        typeof node.attrs.id === "string" &&
+        node.attrs.id.startsWith("view-belt-")),
   );
 
-  assert.equal(invalid.name, corrected.name);
-  assert.equal(
-    invalid.description.text,
-    "Use a distinct name for each belt. That name is already taken.",
+  assert.equal(controls[0].control.attrs.id, "result-item-0");
+  assert.deepEqual(controls[0].ids, []);
+  assert.deepEqual(
+    controls.slice(1).map(({ ids }) => ids),
+    [["result-1-details"], ["result-2-details"]],
   );
-  assert.deepEqual(corrected.description.ids, ["shared"]);
-  assert.equal(
-    corrected.description.text,
-    "Use a distinct name for each belt.",
-  );
+  assert.match(controls[1].descriptions[0], /belt-source-a/);
+  assert.match(controls[2].descriptions[0], /belt-source-b/);
+  assert.match(renderPage(view), /aria-describedby="result-1-details"/);
+  assert.match(renderPage(view), /aria-describedby="result-2-details"/);
 });
 
 test("reads descriptions separately from names on real save and approval choice views", () => {
@@ -179,18 +147,19 @@ test("reads descriptions separately from names on real save and approval choice 
     choices: ["save", "not-now", "never-in-project"],
   });
   const saveRoot = el("main", {}, ...saveView.body);
-  const saveItem = namedControl(
-    saveRoot,
+  const saveItem = describedControls(
+    { ...saveView, body: [saveRoot] },
     (node) => node.tag === "input" && node.attrs.type === "checkbox",
-  );
-  assert.match(saveItem.name, /sample-skill/);
-  assert.equal(saveItem.description.text, "Used in this session");
+  )[0];
+  assert.match(textOf(saveRoot), /sample-skill/);
+  assert.deepEqual(saveItem.descriptions, ["Used in this session"]);
 
   const approvalRoot = approvalChoiceFields("belt", null);
-  const approval = namedControl(
-    approvalRoot,
+  const approvalNode = el("main", {}, approvalRoot);
+  const approval = describedControls(
+    { title: "", body: [approvalNode], announcement: null },
     (node) => node.tag === "input" && node.attrs.type === "radio",
-  );
-  assert.equal(approval.name, "One time");
-  assert.match(approval.description.text, /asks again when this belt/);
+  )[0];
+  assert.match(textOf(approvalNode), /One time/);
+  assert.match(approval.descriptions.join(" "), /asks again when this belt/);
 });
