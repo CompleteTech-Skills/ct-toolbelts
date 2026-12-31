@@ -43,7 +43,12 @@ function hasAttribute(node: ViewElement, name: string): boolean {
 }
 
 function isHidden(node: ViewElement): boolean {
-  if (hasAttribute(node, "hidden")) {
+  if (
+    hasAttribute(node, "hidden") ||
+    hasAttribute(node, "inert") ||
+    (node.tag.toLowerCase() === "input" &&
+      attribute(node, "type")?.toLowerCase() === "hidden")
+  ) {
     return true;
   }
   if ((attribute(node, "aria-hidden") ?? "").trim().toLowerCase() === "true") {
@@ -62,15 +67,76 @@ function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
-function visibleText(nodes: readonly ViewNode[]): string {
+// Picker elements whose default layout separates adjacent text, including
+// table cells and explicit breaks. Inline markup can split a single word.
+const textBoundaries = new Set([
+  "br",
+  "hr",
+  "div",
+  "section",
+  "p",
+  "pre",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "ul",
+  "ol",
+  "li",
+  "dl",
+  "dt",
+  "dd",
+  "table",
+  "thead",
+  "tbody",
+  "tr",
+  "th",
+  "td",
+  "form",
+  "fieldset",
+  "legend",
+]);
+
+// Include joined pictograms without treating ordinary digits as emoji.
+const iconOnly =
+  /^[\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d\s]+$/u;
+
+function isImage(node: ViewElement): boolean {
+  return attribute(node, "role")?.trim().toLowerCase() === "img";
+}
+
+function textAlternative(node: ViewElement): string | null {
+  const label = normalizedAriaLabel(node);
+  if (label !== "") return label;
+  // Image descendants are presentational, so their glyphs cannot name it.
+  if (isImage(node)) return null;
+  return contentText(node.children, "name");
+}
+
+function contentText(
+  nodes: readonly ViewNode[],
+  mode: "visible" | "name",
+): string | null {
   let text = "";
   for (const node of nodes) {
     if (typeof node === "string") {
       text += node;
-    } else if (!isHidden(node)) {
-      text +=
-        node.tag.toLowerCase() === "br" ? " " : visibleText(node.children);
+      continue;
     }
+    if (isHidden(node)) continue;
+
+    let part: string | null;
+    if (mode === "visible") {
+      part = isImage(node) ? "" : contentText(node.children, mode);
+    } else {
+      // Only direct references are supported. Do not guess a partial name.
+      if (hasAttribute(node, "aria-labelledby")) return null;
+      part = textAlternative(node);
+    }
+    if (part === null) return null;
+    text += textBoundaries.has(node.tag.toLowerCase()) ? ` ${part} ` : part;
   }
   return text;
 }
@@ -111,7 +177,6 @@ function normalizedAriaLabel(node: ViewElement): string {
 
 function resolveAccessibleName(
   node: ViewElement,
-  visibleLabel: string,
   byId: ReadonlyMap<string, readonly LocatedElement[]>,
 ): { name: string; source: PickerLabelInNameSource } | null {
   const labelledBy = attribute(node, "aria-labelledby");
@@ -131,9 +196,7 @@ function resolveAccessibleName(
         return null;
       }
       // A reference can point to the control itself. Do not follow aria-labelledby again.
-      const part =
-        normalizedAriaLabel(target.node) ||
-        normalizeText(visibleText(target.node.children));
+      const part = normalizeText(textAlternative(target.node) ?? "");
       if (part === "") {
         return null;
       }
@@ -147,7 +210,8 @@ function resolveAccessibleName(
     return { name: ariaLabel, source: "aria-label" };
   }
 
-  return { name: visibleLabel, source: "text" };
+  const name = normalizeText(contentText(node.children, "name") ?? "");
+  return name === "" ? null : { name, source: "text" };
 }
 
 /**
@@ -176,10 +240,12 @@ export function pickerLabelInNameAudit(
     if (tag === "a" && attribute(element.node, "href") === undefined) continue;
     if (element.hiddenByAncestor || isHidden(element.node)) continue;
 
-    const visibleLabel = normalizeText(visibleText(element.node.children));
-    if (visibleLabel === "") continue;
+    const visibleLabel = normalizeText(
+      contentText(element.node.children, "visible") ?? "",
+    );
+    if (visibleLabel === "" || iconOnly.test(visibleLabel)) continue;
 
-    const resolved = resolveAccessibleName(element.node, visibleLabel, byId);
+    const resolved = resolveAccessibleName(element.node, byId);
     if (resolved === null) continue;
 
     const location = controlLocation(

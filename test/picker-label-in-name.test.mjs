@@ -365,3 +365,197 @@ test("only anchors with a string href are audited as links", () => {
     ["Docs"],
   );
 });
+
+test("referenced content uses named descendants instead of their displayed words", () => {
+  const audit = pickerLabelInNameAudit([
+    el("div", { id: "label" }, el("h2", { "aria-label": "Delete" }, "Save")),
+    el("button", { "aria-labelledby": "label" }, "Save"),
+    el(
+      "div",
+      { id: "details" },
+      el("section", {}, el("h3", { "aria-label": "  Open  file " }, "Close")),
+      el("p", { "aria-label": " " }, "details"),
+    ),
+    el("button", { "aria-labelledby": "details" }, "Open file details"),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Delete", "Open file details"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [["Save", "Delete"]],
+  );
+});
+
+test("names from control content also distinguish displayed and spoken text", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "a",
+      { href: "https://example.com" },
+      el("h2", { "aria-label": "Delete" }, "Save"),
+    ),
+  ]);
+
+  assert.deepEqual(
+    audit.problems.map(({ visibleText, accessibleName, source }) => [
+      visibleText,
+      accessibleName,
+      source,
+    ]),
+    [["Save", "Delete", "text"]],
+  );
+});
+
+test("a partial name is not used when a descendant's contribution is unknown", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "div",
+      { id: "label" },
+      "File ",
+      el("h2", { "aria-labelledby": "missing" }, "Save"),
+    ),
+    el("button", { "aria-labelledby": "label" }, "Save"),
+    el("button", {}, "Open ", el("span", { role: "img" }, "icon")),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("block boundaries separate words but inline fragments stay joined", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "a",
+      { href: "https://example.com", "aria-label": "View details" },
+      el("div", {}, "View"),
+      el("DIV", {}, "details"),
+    ),
+    el("div", { id: "label" }, "View", el("p", {}, "file"), "details"),
+    el("button", { "aria-labelledby": "label" }, "View file details"),
+    el("span", { id: "inline" }, el("em", {}, "Un"), el("strong", {}, "do")),
+    el(
+      "button",
+      { "aria-labelledby": "inline" },
+      el("span", {}, "Un"),
+      el("div", { hidden: true }, "skip"),
+      el("b", {}, "do"),
+    ),
+  ]);
+
+  assert.deepEqual(audit.problems, []);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [
+      ["View details", "View details"],
+      ["View file details", "View file details"],
+      ["Undo", "Undo"],
+    ],
+  );
+});
+
+test("standalone pictograms and image roles do not supply visible labels", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "Search" }, "🔍"),
+    el(
+      "button",
+      { "aria-label": "Close" },
+      el("span", { role: "img", "aria-label": "Close" }, "✖"),
+    ),
+    el(
+      "a",
+      { href: "https://example.com", "aria-label": "Developer" },
+      el("span", {}, "👩🏽‍💻"),
+    ),
+    el(
+      "button",
+      { "aria-label": "Close" },
+      el("span", { role: "IMG", "aria-label": "Close" }, "X"),
+    ),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("image roles leave real text and numeric labels auditable", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      {},
+      el("span", { role: "img", "aria-label": "Star" }, "icon"),
+      " Save",
+    ),
+    el(
+      "a",
+      { href: "https://example.com", "aria-label": "View details" },
+      "View",
+      el("div", { role: "img", "aria-label": "Preview" }, "X"),
+      "details",
+    ),
+    el("button", { "aria-label": "Page 3" }, "2"),
+    el("a", { href: "https://example.com", "aria-label": "Other" }, "検索"),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [
+      ["Save", "Star Save"],
+      ["View details", "View details"],
+      ["2", "Page 3"],
+      ["検索", "Other"],
+    ],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["2", "検索"],
+  );
+});
+
+test("inert controls and controls named by inert or hidden input targets are skipped", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { inert: true, "aria-label": "Delete" }, "Save"),
+    el(
+      "div",
+      { inert: "" },
+      el("button", { "aria-label": "Delete" }, "Save"),
+      el("span", { id: "inside" }, "Delete"),
+    ),
+    el("span", { id: "inert", inert: true, "aria-label": "Delete" }, "Save"),
+    el("INPUT", { id: "hidden", type: "Hidden", "aria-label": "Delete" }),
+    el("button", { "aria-labelledby": "inside" }, "Save"),
+    el("button", { "aria-labelledby": "inert" }, "Save"),
+    el("button", { "aria-labelledby": "hidden" }, "Save"),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("inert content is ignored inside visible controls and labels", () => {
+  const audit = pickerLabelInNameAudit([
+    el("div", { id: "label" }, "Save", el("span", { inert: true }, " changes")),
+    el(
+      "button",
+      { "aria-labelledby": "label" },
+      "Save",
+      el("span", { inert: true }, " draft"),
+    ),
+  ]);
+
+  assert.deepEqual(audit.problems, []);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [["Save", "Save"]],
+  );
+});
