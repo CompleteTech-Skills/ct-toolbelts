@@ -1,6 +1,9 @@
 import { readBelt, type Belt, type BeltProblem } from "./belt-reader.ts";
+import { CATEGORIES } from "./index-entry.ts";
 
 export const PUBLIC_BELT_LICENSE = "CC-BY-4.0";
+
+const PUBLIC_BELT_CATEGORIES: ReadonlySet<string> = new Set(CATEGORIES);
 
 export type PublicBeltResult =
   { ok: true; belt: Belt } | { ok: false; problems: BeltProblem[] };
@@ -70,6 +73,16 @@ export function checkPublicBelt(
       field: "name",
       message: "Belt name must match its file name.",
       fix: "Set name to the file name without the .yaml extension.",
+    });
+  if (
+    result.belt.category !== undefined &&
+    !PUBLIC_BELT_CATEGORIES.has(result.belt.category)
+  )
+    problems.push({
+      line: 1,
+      field: "category",
+      message: "Public belts must use a supported category.",
+      fix: `Set category to one of: ${CATEGORIES.join(", ")}.`,
     });
 
   return problems.length ? { ok: false, problems } : result;
