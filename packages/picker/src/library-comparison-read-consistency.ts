@@ -52,14 +52,16 @@ export async function readConsistentLibraryComparison(
   for (let attempt = 0; attempt < 2; attempt += 1) {
     let saved: LibraryEntry | undefined;
     let imported: LibraryEntry | undefined;
-    try {
-      [saved, imported] = await Promise.all([
-        library.get(savedId),
-        library.get(importedId),
-      ]);
-    } catch {
+    const firstReads = await Promise.allSettled([
+      library.get(savedId),
+      library.get(importedId),
+    ]);
+    if (firstReads[0].status === "rejected")
       return { status: "refresh", reason: "unreadable", side: "saved" };
-    }
+    if (firstReads[1].status === "rejected")
+      return { status: "refresh", reason: "unreadable", side: "imported" };
+    saved = firstReads[0].value;
+    imported = firstReads[1].value;
     if (!saved)
       return { status: "refresh", reason: "disappeared", side: "saved" };
     if (!imported)
@@ -71,14 +73,16 @@ export async function readConsistentLibraryComparison(
 
     let savedAgain: LibraryEntry | undefined;
     let importedAgain: LibraryEntry | undefined;
-    try {
-      [savedAgain, importedAgain] = await Promise.all([
-        library.get(savedId),
-        library.get(importedId),
-      ]);
-    } catch {
+    const followUpReads = await Promise.allSettled([
+      library.get(savedId),
+      library.get(importedId),
+    ]);
+    if (followUpReads[0].status === "rejected")
       return { status: "refresh", reason: "unreadable", side: "saved" };
-    }
+    if (followUpReads[1].status === "rejected")
+      return { status: "refresh", reason: "unreadable", side: "imported" };
+    savedAgain = followUpReads[0].value;
+    importedAgain = followUpReads[1].value;
     if (!savedAgain)
       return { status: "refresh", reason: "disappeared", side: "saved" };
     if (!importedAgain)

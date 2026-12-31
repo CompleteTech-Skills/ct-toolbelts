@@ -119,7 +119,8 @@ export function inspectMissingScoreResult(
   if (!completed(state)) {
     return { ok: false, message: "Search results changed. Search again." };
   }
-  if (readOne(values, "action") !== INSPECT_ACTION) {
+  const action = readOne(values, "action");
+  if (action !== INSPECT_ACTION && action !== RETURN_ACTION) {
     return { ok: false, message: "Unsupported score inspection action." };
   }
   const ids = state.selectedIds ?? [];
@@ -133,6 +134,24 @@ export function inspectMissingScoreResult(
     return {
       ok: false,
       message: "Query or checked results changed. Compare again.",
+    };
+  }
+  try {
+    selectedRows(state);
+  } catch (error) {
+    return {
+      ok: false,
+      message:
+        error instanceof Error
+          ? error.message
+          : "Selected results are no longer available.",
+    };
+  }
+  if (action === RETURN_ACTION) {
+    return {
+      ok: true,
+      state: { ...state, selectedIds: [...ids] },
+      view: searchMissingScoreInspectionView(state),
     };
   }
   const id = readOne(values, "result");

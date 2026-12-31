@@ -145,3 +145,33 @@ test("reports repeated replacement after the bounded retry", async () => {
     side: "saved",
   });
 });
+
+test("attributes rejected reads to the correct record in both passes", async () => {
+  for (const failingId of ["saved-id", "imported-id"]) {
+    for (const failureRead of [1, 2]) {
+      const reads = new Map();
+      const library = {
+        async get(id) {
+          const count = (reads.get(id) ?? 0) + 1;
+          reads.set(id, count);
+          if (id === failingId && count === failureRead) {
+            throw new Error("synthetic I/O failure");
+          }
+          return serialized(id === "saved-id" ? "saved" : "imported");
+        },
+      };
+
+      const result = await readConsistentLibraryComparison(
+        library,
+        "saved-id",
+        "imported-id",
+      );
+
+      assert.deepEqual(result, {
+        status: "refresh",
+        reason: "unreadable",
+        side: failingId === "saved-id" ? "saved" : "imported",
+      });
+    }
+  }
+});

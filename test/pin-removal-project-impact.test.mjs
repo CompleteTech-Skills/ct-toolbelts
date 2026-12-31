@@ -140,3 +140,34 @@ test("reversing a proposed removal restores coverage in the preview only", async
   assert.equal(source.writes(), 0);
   assert.deepEqual(await source.store.list(), [projectPin, everySessionPin]);
 });
+
+test("snapshots the request before the store read and retains it for navigation", async () => {
+  const projectPin = pin("codex", first);
+  const input = {
+    belt: "shared",
+    agents: ["codex"],
+    projects: [{ name: "First project", path: first }],
+    removals: [projectPin],
+  };
+  const source = fixture([projectPin]);
+  const delayedStore = {
+    async list() {
+      input.agents.splice(0);
+      input.projects[0].name = "Changed during read";
+      input.removals.splice(0);
+      return source.store.list();
+    },
+  };
+  const impact = await previewPinRemovalProjectImpact({
+    store: delayedStore,
+    ...input,
+  });
+
+  input.projects[0].name = "Changed after preview";
+  input.removals.splice(0);
+  assert.equal(impact.inspectProject("First project").project.path, first);
+  const reversed = await impact.reverseRemoval(projectPin);
+  assert.equal(reversed.removalPreview.steps.length, 0);
+  assert.equal(impact.removalPreview.steps.length, 1);
+  assert.equal(source.writes(), 0);
+});

@@ -154,18 +154,30 @@ export async function previewPinRemovalProjectImpact(
     throw new TypeError("Pin removal project impact input is invalid");
   }
 
-  const originalPins = await input.store.list();
+  const request = {
+    store: input.store,
+    belt: input.belt,
+    agents: [...input.agents],
+    projects: input.projects.map(({ name, path }) => ({ name, path })),
+    removals: input.removals.map(({ belt, agent, project }) => ({
+      belt,
+      agent,
+      project,
+    })),
+  };
+
+  const originalPins = await request.store.list();
   const remainingPins = originalPins.map((pin) => ({ ...pin }));
   const afterStore = storeFrom(remainingPins);
-  for (const removal of input.removals) await afterStore.unpin(removal);
+  for (const removal of request.removals) await afterStore.unpin(removal);
   const afterPins = await afterStore.list();
 
   const beforeStore = storeFrom(originalPins);
   const previewInput = {
-    belt: input.belt,
-    agents: input.agents,
-    projects: input.projects.map(({ path }) => path),
-    removals: input.removals,
+    belt: request.belt,
+    agents: request.agents,
+    projects: request.projects.map(({ path }) => path),
+    removals: request.removals,
   };
   const removalPreview = await previewPinRemovalSequence({
     store: beforeStore,
@@ -174,13 +186,13 @@ export async function previewPinRemovalProjectImpact(
 
   const beforeByAgent = new Map();
   const afterByAgent = new Map();
-  for (const agent of input.agents) {
+  for (const agent of request.agents) {
     beforeByAgent.set(
       agent,
       await comparePinCoverageAcrossProjects({
         store: beforeStore,
         agent,
-        projects: input.projects,
+        projects: request.projects,
       }),
     );
     afterByAgent.set(
@@ -188,17 +200,17 @@ export async function previewPinRemovalProjectImpact(
       await comparePinCoverageAcrossProjects({
         store: afterStore,
         agent,
-        projects: input.projects,
+        projects: request.projects,
       }),
     );
   }
 
-  const agents: PinRemovalAgentImpact[] = input.agents.map((agent) => {
+  const agents: PinRemovalAgentImpact[] = request.agents.map((agent) => {
     const before = beforeByAgent.get(agent);
     const after = afterByAgent.get(agent);
     return {
       agent,
-      projects: input.projects.map((project) => {
+      projects: request.projects.map((project) => {
         const beforeProject = before.projects.find(
           (entry: PinCoverageProject & { belts: string[] }) =>
             sameProject(entry.path, project.path),
@@ -210,14 +222,14 @@ export async function previewPinRemovalProjectImpact(
         const beforeProjectPin = originalPins.some(
           (pin) =>
             pin.agent === agent &&
-            pin.belt === input.belt &&
+            pin.belt === request.belt &&
             pin.project !== null &&
             sameProject(pin.project, project.path),
         );
         const afterProjectPin = afterPins.some(
           (pin) =>
             pin.agent === agent &&
-            pin.belt === input.belt &&
+            pin.belt === request.belt &&
             pin.project !== null &&
             sameProject(pin.project, project.path),
         );
@@ -228,13 +240,13 @@ export async function previewPinRemovalProjectImpact(
           beforeSource: coverageSource(
             originalPins,
             agent,
-            input.belt,
+            request.belt,
             project.path,
           ),
           afterSource: coverageSource(
             afterPins,
             agent,
-            input.belt,
+            request.belt,
             project.path,
           ),
           beforeProjectPin,
@@ -244,7 +256,7 @@ export async function previewPinRemovalProjectImpact(
     };
   });
 
-  const gridProjects: PinComparisonProject[] = input.projects.map(
+  const gridProjects: PinComparisonProject[] = request.projects.map(
     (project) => ({
       label: project.name,
       path: project.path,
@@ -252,13 +264,13 @@ export async function previewPinRemovalProjectImpact(
   );
   const sessionGrid = {
     before: await pinSessionComparisonGrid(beforeStore, {
-      belt: input.belt,
-      agents: input.agents,
+      belt: request.belt,
+      agents: request.agents,
       projects: gridProjects,
     }),
     after: await pinSessionComparisonGrid(afterStore, {
-      belt: input.belt,
-      agents: input.agents,
+      belt: request.belt,
+      agents: request.agents,
       projects: gridProjects,
     }),
   };
@@ -268,14 +280,14 @@ export async function previewPinRemovalProjectImpact(
     agents,
     sessionGrid,
     inspectProject(name) {
-      const project = input.projects.find(
+      const project = request.projects.find(
         (candidate) => candidate.name === name,
       );
       if (!project) throw new RangeError(`Unknown project: ${name}`);
       return {
         project: { ...project },
         removalPreview,
-        byAgent: input.agents.map((agent) => {
+        byAgent: request.agents.map((agent) => {
           const impact = agents.find((entry) => entry.agent === agent)!;
           const projectImpact = impact.projects.find((entry) =>
             sameProject(entry.path, project.path),
@@ -292,12 +304,14 @@ export async function previewPinRemovalProjectImpact(
       };
     },
     async reverseRemoval(selection) {
-      const index = input.removals.findIndex((pin) => samePin(pin, selection));
+      const index = request.removals.findIndex((pin) =>
+        samePin(pin, selection),
+      );
       if (index < 0)
         throw new RangeError("Removal is not in the proposed sequence");
-      const removals = [...input.removals];
+      const removals = [...request.removals];
       removals.splice(index, 1);
-      return previewPinRemovalProjectImpact({ ...input, removals });
+      return previewPinRemovalProjectImpact({ ...request, removals });
     },
   };
   return result;

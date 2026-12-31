@@ -86,6 +86,29 @@ test("returns from an unexplained blank to its result explanation with query and
   assert.match(html, /Return to score comparison/);
 });
 
+test("returns from the generated explanation form to the same comparison", () => {
+  const current = state();
+  const explanation = inspectMissingScoreResult(current, {
+    action: ["inspect-missing-score-result"],
+    text: ["format text"],
+    result: ["skill-a"],
+    selected: ["skill-a", "tool-b"],
+  });
+  assert.equal(explanation.ok, true);
+  const html = renderNodes(explanation.view.body);
+  assert.match(html, /name="action" value="return-to-score-comparison"/);
+  const returned = inspectMissingScoreResult(explanation.state, {
+    action: ["return-to-score-comparison"],
+    text: ["format text"],
+    selected: ["skill-a", "tool-b"],
+  });
+
+  assert.equal(returned.ok, true);
+  assert.equal(returned.state.text, "format text");
+  assert.deepEqual(returned.state.selectedIds, ["skill-a", "tool-b"]);
+  assert.match(renderNodes(returned.view.body), /Score comparison/);
+});
+
 test("rejects stale query, changed checks, and results after partial state changes", () => {
   const current = state();
   for (const values of [
@@ -115,4 +138,17 @@ test("rejects stale query, changed checks, and results after partial state chang
     }).ok,
     false,
   );
+});
+
+test("rejects inspection when the other checked result disappeared", () => {
+  const partial = state({ state: "offline", rows: [rows[0]] });
+  const result = inspectMissingScoreResult(partial, {
+    action: ["inspect-missing-score-result"],
+    text: ["format text"],
+    result: ["skill-a"],
+    selected: ["skill-a", "tool-b"],
+  });
+
+  assert.equal(result.ok, false);
+  assert.match(result.message, /selected result is no longer available/i);
 });
