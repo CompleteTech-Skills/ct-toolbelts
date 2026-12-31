@@ -234,6 +234,24 @@ test("returns empty hidden set when nothing is filtered out or query has no text
   assert.equal(wrongCategory.nextOffset, undefined);
 });
 
+test("uses the search default limit for hidden result pages", () => {
+  const entries = Array.from({ length: 6 }, (_, i) =>
+    makeEntry(`hidden-${i}`, {
+      name: `Needle ${i}`,
+      category: "documents-and-files",
+    }),
+  );
+
+  const page = queryHiddenResultPage(entries, {
+    text: "needle",
+    filters: { category: "security" },
+  });
+
+  assert.equal(page.total, 6);
+  assert.equal(page.hits.length, 5);
+  assert.equal(page.nextOffset, 5);
+});
+
 test("breaks ties deterministically and leaves returned arrays isolated", () => {
   const entries = [
     makeEntry("tie-z", {
