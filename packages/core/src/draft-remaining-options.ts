@@ -28,10 +28,13 @@ function skillKey(repo: string, path: string): string {
  * once per need in caller order. An addition for one need does not cover other
  * needs just because the caller suggested the same result for them.
  *
- * Supply explicit references when session IDs differ from result IDs and the
- * listing lacks an exact skill origin (for example, a tool). Mapping a reference
- * reserves that kind and ID for explicit matches. Exact skill folders still
- * match independently of IDs. References never change loads or coverage.
+ * Map selected result IDs to their references whenever session IDs differ,
+ * even for exact folders. Keep those mappings across refreshes while the
+ * additions remain loaded. A mapped kind and ID only match explicit references.
+ *
+ * An exact skill folder matches independently of IDs and takes precedence over
+ * an implicit pathless match. If a pathless result was selected for a folder
+ * also listed by path, map that selection even when the IDs are equal.
  */
 export function draftRemainingOptions(
   completion: Pick<PartialBeltCompletion, "missing" | "added" | "candidates">,
@@ -41,26 +44,40 @@ export function draftRemainingOptions(
   const missing = completion.missing();
   if (missing.length === 0) return [];
 
+  const mapped = { tool: new Set<string>(), skill: new Set<string>() };
+  for (const { kind, id } of refsByResultId?.values() ?? []) {
+    if (kind !== "belt") mapped[kind].add(id);
+  }
+
+  const { results } = completion.candidates();
+  const listedFolders = new Set<string>();
+  for (const { id, origin } of results) {
+    if (origin?.path === undefined) continue;
+    const ref = refsByResultId?.get(id);
+    if (ref === undefined || ref.kind === "skill") {
+      listedFolders.add(skillKey(origin.repo, origin.path));
+    }
+  }
+
   const tools = new Set<string>();
   const skillReposByRef = new Map<string, Set<string>>();
   const skillFolders = new Set<string>();
   for (const { ref, item } of completion.added()) {
     if (item.kind === "tool") tools.add(ref.id);
     else {
+      const folder = skillKey(item.repo, item.path);
+      skillFolders.add(folder);
+      // Only an explicit reference can also identify this folder by ID.
+      // Other additions sharing its session ID may still match implicitly.
+      if (listedFolders.has(folder) && !mapped.skill.has(ref.id)) continue;
       const repos = skillReposByRef.get(ref.id) ?? new Set<string>();
       repos.add(repository(item.repo));
       skillReposByRef.set(ref.id, repos);
-      skillFolders.add(skillKey(item.repo, item.path));
     }
   }
 
-  const mapped = { tool: new Set<string>(), skill: new Set<string>() };
-  for (const { kind, id } of refsByResultId?.values() ?? []) {
-    if (kind !== "belt") mapped[kind].add(id);
-  }
-
   const current = new Map<string, "alreadyAdded" | "remaining">();
-  for (const { id, origin } of completion.candidates().results) {
+  for (const { id, origin } of results) {
     const ref = refsByResultId?.get(id);
     const refId = ref?.id ?? id;
     const toolAdded =

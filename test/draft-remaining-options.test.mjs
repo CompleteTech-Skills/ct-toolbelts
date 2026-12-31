@@ -463,3 +463,102 @@ test("a mapped pathless skill still matches its exact folder by origin", async (
   );
   checkSaveSet(completion, draftItem);
 });
+
+test("a loaded folder cannot lend its session ID to a pathless alternative", async () => {
+  // Two same-name folders keep the pathless listing distinct after merging.
+  const results = page("skills.sh", "links", "other", undefined);
+  const [links, , layout] = results.results;
+  const completion = start(["links", "layout", "review"], results);
+  const ids = new Map([
+    ["layout", [links.id, layout.id]],
+    ["review", [layout.id]],
+  ]);
+  const loaded = skill(links, layout.id);
+  await completion.addSelected({
+    need: "links",
+    resultId: links.id,
+    draftItem: loaded,
+    load: async () => ({ status: "loaded" }),
+  });
+
+  const expected = [
+    {
+      need: "layout",
+      alreadyAdded: [links.id],
+      remaining: [layout.id],
+      stale: [],
+    },
+    { need: "review", alreadyAdded: [], remaining: [layout.id], stale: [] },
+  ];
+  assert.deepEqual(draftRemainingOptions(completion, ids), expected);
+  const refs = new Map([[links.id, loaded.ref]]);
+  assert.deepEqual(draftRemainingOptions(completion, ids, refs), expected);
+  checkSaveSet(completion, loaded);
+
+  const alternative = skill(layout);
+  alternative.item.path = "layout";
+  const selection = {
+    need: "layout",
+    resultId: layout.id,
+    draftItem: alternative,
+  };
+  // The selected folder can leave the page while its session ID stays in use.
+  await completion.addSelected({
+    ...selection,
+    searchResults: page("skills.sh", undefined),
+    load: async () => ({ status: "waiting", message: "review" }),
+  });
+  assert.deepEqual(draftRemainingOptions(completion, ids, refs), [
+    {
+      need: "layout",
+      alreadyAdded: [],
+      remaining: [layout.id],
+      stale: [links.id],
+    },
+    expected[1],
+  ]);
+  checkSaveSet(completion, loaded);
+
+  assert.deepEqual(
+    await completion.addSelected({
+      ...selection,
+      searchResults: results,
+      load: async () => ({ status: "loaded" }),
+    }),
+    { status: "added" },
+  );
+  refs.set(layout.id, alternative.ref);
+  const review = [
+    { need: "review", alreadyAdded: [layout.id], remaining: [], stale: [] },
+  ];
+  assert.deepEqual(draftRemainingOptions(completion, ids), review);
+  assert.deepEqual(draftRemainingOptions(completion, ids, refs), review);
+  checkSaveSet(completion, loaded, alternative);
+});
+
+test("selecting the pathless result for the same folder identifies both listings", async () => {
+  // Two same-name folders keep the pathless listing distinct after merging.
+  const results = page("skills.sh", "links", "other", undefined);
+  const [links, , layout] = results.results;
+  const completion = start(["links", "layout"], results);
+  const loaded = skill(links, layout.id);
+  await completion.addSelected({
+    need: "links",
+    resultId: layout.id,
+    draftItem: loaded,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["layout", [links.id, layout.id]]]);
+  // The saved addition is identical in both directions. The mapping records
+  // which result was selected, even though its ID equals the session ID.
+  const refs = new Map([[layout.id, loaded.ref]]);
+  assert.deepEqual(draftRemainingOptions(completion, ids, refs), [
+    {
+      need: "layout",
+      alreadyAdded: [links.id, layout.id],
+      remaining: [],
+      stale: [],
+    },
+  ]);
+  checkSaveSet(completion, loaded);
+});
