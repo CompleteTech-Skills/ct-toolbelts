@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdir, mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -78,7 +78,7 @@ function editForm(view, choice) {
   };
 }
 
-async function freshHistory(t) {
+async function freshHistory(t, platform = process.platform) {
   const root = await realpath(await mkdtemp(join(tmpdir(), "save-dialog-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   const now = () => new Date("2026-12-30T12:00:00Z");
@@ -90,6 +90,14 @@ async function freshHistory(t) {
     });
   const library = openLibrary();
   const put = t.mock.method(library, "put");
+  const files = nodeEventFiles(undefined, platform);
+  if (platform === "win32") {
+    // Windows cannot verify POSIX modes. Only create the temporary event
+    // directory here, keeping the real event I/O and locking.
+    files.mkdir = async (directory) => {
+      await mkdir(directory, { recursive: true });
+    };
+  }
   let session = 0;
 
   async function check(project, candidates, choice) {
@@ -97,7 +105,7 @@ async function freshHistory(t) {
     const events = await openSessionEvents({
       root: join(root, "events"),
       sessionId: String(++session),
-      files: nodeEventFiles(),
+      files,
       now,
     });
     const items = candidates.map(({ ref }) => ref);
@@ -220,4 +228,17 @@ test("Save writes the edited name and only the newly checked skill once", async 
   });
   await check("first", changed, "not-now");
   await expectLibrary(saved);
+});
+
+test("Windows event files allow Save in a second project after the first opts out", async (t) => {
+  const { check, expectLibrary } = await freshHistory(t, "win32");
+  await check("first", original, "never-in-project");
+  await check("second", original, "save");
+  assert.deepEqual(await check("first", changed), {
+    status: "skipped",
+    reason: "opted-out",
+  });
+  await expectLibrary([
+    { origin: "saved", name: editedName, items: [unused.item] },
+  ]);
 });
