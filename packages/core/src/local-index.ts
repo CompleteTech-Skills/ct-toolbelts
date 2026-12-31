@@ -30,12 +30,32 @@ export interface LocalIndex {
   shareable(): IndexEntry[];
 }
 
+const SUPPORTED_FORMAT_VERSION = 1;
+
 type ScopedEntry = { scope: string; entry: IndexEntry };
 type StoredFile = { version: 1; records: ScopedEntry[] };
 
-function readScopes(
-  text: string | undefined,
-): Map<string, Map<string, IndexEntry>> {
+type ReadResult =
+  | {
+      status: "supported";
+      scopes: Map<string, Map<string, IndexEntry>>;
+    }
+  | {
+      status: "unsupported";
+      version: unknown;
+      scopes: Map<string, Map<string, IndexEntry>>;
+    };
+
+function formatVersion(version: unknown): string {
+  if (version === undefined) return "undefined";
+  try {
+    return JSON.stringify(version) ?? String(version);
+  } catch {
+    return String(version);
+  }
+}
+
+function readScopes(text: string | undefined): ReadResult {
   const scopes = new Map<string, Map<string, IndexEntry>>();
   try {
     if (text !== undefined) {
@@ -46,8 +66,16 @@ function readScopes(
         !Array.isArray(parsed)
       ) {
         const envelope = parsed as { version?: unknown; records?: unknown };
-        if (Object.hasOwn(envelope, "version") && envelope.version !== 1)
-          return scopes;
+        if (
+          Object.hasOwn(envelope, "version") &&
+          envelope.version !== SUPPORTED_FORMAT_VERSION
+        ) {
+          return {
+            status: "unsupported",
+            version: envelope.version,
+            scopes,
+          };
+        }
         const records = envelope.records;
         if (Array.isArray(records)) {
           for (const record of records) {
@@ -79,7 +107,7 @@ function readScopes(
   } catch {
     // A missing or damaged index is rebuilt from the next successful source refresh.
   }
-  return scopes;
+  return { status: "supported", scopes };
 }
 
 function cloneScopes(
@@ -151,7 +179,9 @@ function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
 }
 
 export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
-  const scopes = readScopes(await file.read());
+  const initial = readScopes(await file.read());
+  const scopes = initial.scopes;
+  let openedSupported = initial.status === "supported";
 
   let tail: Promise<void> = Promise.resolve();
   const snapshot = (): ScopedEntry[] =>
@@ -213,7 +243,12 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     const operation = tail.then(async () => {
       const transaction = async () => {
         const latest = readScopes(await file.read());
-        const base = reconcileMemory(latest, scopes);
+        if (latest.status === "unsupported" && openedSupported) {
+          throw new Error(
+            `Incompatible local index format version ${formatVersion(latest.version)}; expected ${SUPPORTED_FORMAT_VERSION}. Existing index file was left intact.`,
+          );
+        }
+        const base = reconcileMemory(latest.scopes, scopes);
         const next = cloneScopes(base);
         const membersById = new Map<string, Set<Map<string, IndexEntry>>>();
         const addMember = (
@@ -300,8 +335,12 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               .map((entry) => ({ scope: name, entry })),
         );
         await file.replace(
-          JSON.stringify({ version: 1, records } satisfies StoredFile),
+          JSON.stringify({
+            version: SUPPORTED_FORMAT_VERSION,
+            records,
+          } satisfies StoredFile),
         );
+        openedSupported = true;
         scopes.clear();
         for (const [name, values] of next) scopes.set(name, values);
       };

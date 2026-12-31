@@ -51,6 +51,22 @@ function makeWarning(level, display, options = {}) {
   );
 }
 
+function assertIsolatedCheckbox(html, index, row, descriptionIds) {
+  const id = `result-item-${index}`;
+  const input = html.match(new RegExp(`<input [^>]*id="${id}"[^>]*>`))?.[0];
+  assert.ok(input, `missing checkbox ${id}`);
+  assert.ok(input.includes(' type="checkbox"'));
+  assert.ok(input.includes(' name="item"'));
+  assert.ok(input.includes(` value="${row.id}"`));
+  assert.ok(input.includes(' form="pick-items-form"'));
+  assert.ok(input.includes(` aria-describedby="${descriptionIds.join(" ")}"`));
+  assert.ok(
+    html.includes(
+      `${input}<label for="${id}">Select <span dir="auto">${row.name}</span></label>`,
+    ),
+  );
+}
+
 test("isolates Arabic and Hebrew search result names while keeping copy text and row associations", () => {
   const rows = [
     {
@@ -115,25 +131,20 @@ test("isolates Arabic and Hebrew search result names while keeping copy text and
   );
 
   // Action labels keep the dynamic name isolated and tied to the row's control id.
-  assert.match(
-    html,
-    new RegExp(
-      `<input id="result-item-0" type="checkbox" name="item" value="skill:ar-1" form="pick-items-form"><label for="result-item-0">Select <span dir="auto">${ARABIC_NAME}</span></label>`,
-    ),
-  );
-  assert.match(
-    html,
-    new RegExp(
-      `<input id="result-item-1" type="checkbox" name="item" value="skill:he-1" form="pick-items-form"><label for="result-item-1">Select <span dir="auto">${HEBREW_NAME}</span></label>`,
-    ),
-  );
+  for (const index of [0, 1]) {
+    assertIsolatedCheckbox(html, index, rows[index], [
+      `result-${index}-details`,
+      `result-description-${index}`,
+      `result-scores-${index}`,
+    ]);
+  }
   // Action values and hidden inputs stay untouched.
   assert.match(html, /<input type="hidden" name="action" value="view-belt">/);
   assert.match(html, /<input type="hidden" name="belt" value="belt:ar-belt">/);
   assert.match(
     html,
     new RegExp(
-      `<button type="submit" id="view-belt-2">View belt: <span dir="auto">${ARABIC_NAME} \\(v3\\.0\\.0\\)<\\/span><\\/button>`,
+      `<button type="submit" id="view-belt-2" aria-describedby="result-2-details">View belt: <span dir="auto">${ARABIC_NAME} \\(v3\\.0\\.0\\)<\\/span><\\/button>`,
     ),
   );
   // Search input value stays raw escaped text without wrapper markup or bidi controls.
@@ -220,13 +231,14 @@ test("keeps repeated Arabic and Hebrew names distinct per row with intact keyboa
   );
   const html = renderNodes(view.body);
 
+  const list = view.body.find((node) => node.attrs.id === "search-results");
   for (const [index, row] of repeatedRows.entries()) {
-    assert.match(
-      html,
-      new RegExp(
-        `<li id="result-${index}">[\\s\\S]*?<input id="result-item-${index}" type="checkbox" name="item" value="${row.id}" form="pick-items-form"><label for="result-item-${index}">Select <span dir="auto">${row.name}</span></label>[\\s\\S]*?</li>`,
-      ),
-    );
+    const item = list.children[index];
+    assert.equal(item.tag, "li");
+    assert.equal(item.attrs.id, `result-${index}`);
+    const refs = [`result-${index}-details`];
+    if (row.scores.length) refs.push(`result-scores-${index}`);
+    assertIsolatedCheckbox(renderNodes([item]), index, row, refs);
   }
   assert.doesNotMatch(html, /tabindex="[1-9]/);
 });

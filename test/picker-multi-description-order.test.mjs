@@ -77,7 +77,7 @@ function resultControls(view) {
   );
 }
 
-test("duplicate skills and belts reference their own sources while unique rows stay undescribed", () => {
+test("duplicate and unique results reference their own sources", () => {
   const view = pickerView([
     result("skill", "skill-a", "shared-name", ["catalog-a"]),
     result("belt", "belt-a", "shared-belt", ["belt-source-a"]),
@@ -91,17 +91,18 @@ test("duplicate skills and belts reference their own sources while unique rows s
     [
       ["result-item-0", ["result-0-details"]],
       ["view-belt-1", ["result-1-details"]],
-      ["result-item-2", []],
+      ["result-item-2", ["result-2-details"]],
       ["view-belt-3", ["result-3-details"]],
       ["result-item-4", ["result-4-details"]],
     ],
   );
   assert.match(controls[0].descriptions[0], /catalog-a/);
   assert.match(controls[1].descriptions[0], /belt-source-a/);
+  assert.match(controls[2].descriptions[0], /Sources one Trust/);
   assert.match(controls[3].descriptions[0], /belt-source-b/);
   assert.match(controls[4].descriptions[0], /catalog-b/);
   const page = renderPage(view);
-  for (const index of [0, 1, 3, 4]) {
+  for (const index of controls.keys()) {
     assert.ok(page.includes(`aria-describedby="result-${index}-details"`));
   }
 });
