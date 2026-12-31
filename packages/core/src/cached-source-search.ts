@@ -86,7 +86,7 @@ export function createCachedSourceSearch(
         let pending: SharedRequest;
         const promise = cache
           .search(connector.source, cacheInput, policy, () =>
-            connector.search(input, controller.signal),
+            connector.search(cacheInput, controller.signal),
           )
           .finally(() => {
             if (inFlight.get(key) === pending) inFlight.delete(key);
@@ -119,7 +119,7 @@ export function createCachedSourceSearch(
             shared = request;
             inFlight.set(key, request);
             return connector
-              .search(input, request.controller.signal)
+              .search(cacheInput, request.controller.signal)
               .finally(() => {
                 if (inFlight.get(key) === request) inFlight.delete(key);
               });
