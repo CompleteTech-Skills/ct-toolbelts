@@ -106,6 +106,7 @@ export function searchAllSources<I, R>(
     signal?: AbortSignal;
   },
 ): Promise<SearchAllResult<R>> {
+  const callerSignal = options.signal;
   if (
     !Number.isFinite(options.timeLimitMs) ||
     options.timeLimitMs < 1 ||
@@ -151,7 +152,7 @@ export function searchAllSources<I, R>(
     let finished = false;
 
     const removeAbortListener = () => {
-      options.signal?.removeEventListener("abort", onCallerAbort);
+      callerSignal?.removeEventListener("abort", onCallerAbort);
     };
     const clearResources = () => {
       clearTimer?.();
@@ -174,10 +175,10 @@ export function searchAllSources<I, R>(
     const onCallerAbort = () => {
       if (finished) return;
       finished = true;
-      for (const index of pending)
-        controllers[index]!.abort(options.signal?.reason);
+      const reason = callerSignal?.reason;
+      for (const index of pending) controllers[index]!.abort(reason);
       clearResources();
-      reject(options.signal?.reason);
+      reject(reason);
     };
     const mark = (
       index: number,
@@ -201,11 +202,11 @@ export function searchAllSources<I, R>(
       finish();
     };
 
-    if (options.signal?.aborted) {
+    if (callerSignal?.aborted) {
       onCallerAbort();
       return;
     }
-    options.signal?.addEventListener("abort", onCallerAbort, { once: true });
+    callerSignal?.addEventListener("abort", onCallerAbort, { once: true });
 
     const startTimer =
       options.startTimer ??
