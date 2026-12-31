@@ -173,23 +173,27 @@ export function composeRetainedSearchView(
     options.resultToUsageIds,
   );
 
+  if (matched.length === 0) {
+    return {
+      view: baseView,
+      matched: [],
+      retainedItems: [],
+    };
+  }
+
   const badgesByIndex = new Map<number, RetainedSearchBadge>();
   for (const badge of matched) {
     badgesByIndex.set(badge.index, badge);
   }
 
-  // Keep the full retained snapshot visible on pages without a match. When a
-  // page has matches, describe only the identities represented by those rows.
+  // Describe only the retained identities represented by these rows.
   const uniqueRetained = new Map<string, RetainedItem>();
   for (const badge of matched) {
     if (!uniqueRetained.has(badge.usageId)) {
       uniqueRetained.set(badge.usageId, badge.item);
     }
   }
-  const retainedItems =
-    matched.length === 0
-      ? [...retainedById.values()]
-      : [...uniqueRetained.values()];
+  const retainedItems = [...uniqueRetained.values()];
   const body = baseView.body.map((node) =>
     decorateSearchResultsList(node, badgesByIndex),
   );

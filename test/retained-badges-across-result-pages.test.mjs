@@ -72,15 +72,12 @@ test("retained aliases stay deduplicated across result page navigation", () => {
   const unrelatedPage = compose([unrelated]);
   const unrelatedHtml = renderNodes(unrelatedPage.view.body);
   assert.deepEqual(unrelatedPage.matched, []);
-  assert.equal(unrelatedPage.retainedItems.length, 1);
+  assert.deepEqual(unrelatedPage.retainedItems, []);
   assert.match(unrelatedHtml, /listing-unrelated/);
   assert.doesNotMatch(unrelatedHtml, /result-retained-/);
-  assert.equal(
-    countOccurrences(unrelatedHtml, "about 720 tokens (estimate)"),
-    1,
-  );
-  assert.equal(countOccurrences(unrelatedHtml, 'value="new-session"'), 1);
-  assert.match(unrelatedHtml, /Still in the conversation/);
+  assert.doesNotMatch(unrelatedHtml, /about 720 tokens \(estimate\)/);
+  assert.equal(countOccurrences(unrelatedHtml, 'value="new-session"'), 0);
+  assert.doesNotMatch(unrelatedHtml, /Still in the conversation/);
 
   // Returning to the result set after one alias disappeared still marks the
   // remaining listing and represents the shared usage identity only once.
