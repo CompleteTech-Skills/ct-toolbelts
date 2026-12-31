@@ -60,10 +60,10 @@ function problemText(problem: unknown): string {
 
 function messageFor(result: BeltUpdateResult): string {
   if (result.status === "updated") {
-    return `Belt updated to version ${result.entry.version}.`;
+    return `Belt "${result.entry.name}" updated to version ${result.entry.version}.`;
   }
   if (result.status === "saved") {
-    return `Belt saved as "${result.entry.name}".`;
+    return `Belt saved as "${result.entry.name}" at version ${result.entry.version}.`;
   }
   if (result.status === "changed") {
     return CHANGED_MESSAGE;
@@ -296,6 +296,7 @@ export function updateBeltView(
   const conflictItems = conflictLookupItems(proposal);
   const name = state.name ?? "";
   const requiresFreshOffer = state.requiresFreshOffer === true;
+  const canUpdate = offer.choices.includes("update");
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
   if (offer.gained.length > 0) {
     children.push(el("p", {}, "Gained: ", offer.gained.join(", ")));
@@ -311,14 +312,8 @@ export function updateBeltView(
       {},
       el("dt", {}, "Original belt"),
       el("dd", {}, offer.entry.name),
-      el("dt", {}, "Current version"),
+      el("dt", {}, "Version at review"),
       el("dd", {}, offer.entry.version),
-      ...(offer.updateUnavailableReason
-        ? [
-            el("dt", {}, "In-place update unavailable"),
-            el("dd", {}, offer.updateUnavailableReason),
-          ]
-        : [el("dt", {}, "Proposed version"), el("dd", {}, offer.nextVersion)]),
     ),
     el(
       "section",
@@ -344,23 +339,54 @@ export function updateBeltView(
         : [el("p", {}, "None.")]),
     ),
     el(
+      "dl",
+      {},
+      el("dt", {}, "Save as new"),
+      el(
+        "dd",
+        { id: "belt-copy-outcome" },
+        `Creates a copy at version 1.0.0 with the name you enter. Leaves ${offer.entry.name} unchanged.`,
+      ),
+      el("dt", {}, "Update belt"),
+      el(
+        "dd",
+        { id: "belt-update-outcome" },
+        offer.updateUnavailableReason ??
+          (requiresFreshOffer || !canUpdate
+            ? "Unavailable. Request a fresh offer to update the original."
+            : `Updates ${offer.entry.name} in place to version ${offer.nextVersion} and keeps its name.`),
+      ),
+      el("dt", {}, "Not now"),
+      el(
+        "dd",
+        { id: "belt-dismiss-outcome" },
+        `Leaves ${offer.entry.name} unchanged and creates no copy.`,
+      ),
+    ),
+    el(
       "label",
       {},
-      "New belt name",
+      "New belt name (Save as new only)",
       el("input", {
         type: "text",
         name: "name",
         value: name,
         maxlength: "64",
         required: true,
+        "aria-describedby": "belt-copy-outcome",
       }),
     ),
     el(
       "button",
-      { type: "submit", name: "choice", value: "save-as-new" },
+      {
+        type: "submit",
+        name: "choice",
+        value: "save-as-new",
+        "aria-describedby": "belt-copy-outcome",
+      },
       "Save as new",
     ),
-    ...(offer.choices.includes("update")
+    ...(canUpdate
       ? [
           el(
             "button",
@@ -370,6 +396,7 @@ export function updateBeltView(
               value: "update",
               formnovalidate: true,
               ...(requiresFreshOffer ? { disabled: true } : {}),
+              "aria-describedby": "belt-update-outcome",
             },
             "Update belt",
           ),
@@ -382,6 +409,7 @@ export function updateBeltView(
         name: "choice",
         value: "not-now",
         formnovalidate: true,
+        "aria-describedby": "belt-dismiss-outcome",
       },
       "Not now",
     ),
