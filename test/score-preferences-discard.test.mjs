@@ -67,7 +67,7 @@ function inputValue(html, key) {
   return match ? match[1] : undefined;
 }
 
-test("renders discard action separately from save and restore defaults", async () => {
+test("renders discard with the settings fields and keeps restore defaults separate", async () => {
   const initial = {
     warning: 15,
     slowDown: 35,
@@ -98,8 +98,16 @@ test("renders discard action separately from save and restore defaults", async (
   const discardPos = html.indexOf(`value="${DISCARD_EDITS_ACTION}"`);
   const resetPos = html.indexOf(`value="${RESET_LEVELS_ACTION}"`);
   assert.ok(savePos > -1, "save form is rendered");
-  assert.ok(discardPos > savePos, "discard form is separate after save");
-  assert.ok(resetPos > discardPos, "reset form is separate after discard");
+  assert.ok(discardPos > savePos, "discard follows save");
+  assert.ok(resetPos > discardPos, "restore defaults follows discard");
+  const settingsFormStart = html.lastIndexOf("<form", discardPos);
+  const settingsFormEnd = html.indexOf("</form>", discardPos);
+  const settingsForm = html.slice(settingsFormStart, settingsFormEnd);
+  assert.match(settingsForm, /name="warning"/);
+  assert.match(settingsForm, /name="slowDown"/);
+  assert.match(settingsForm, /name="strongWarning"/);
+  assert.match(settingsForm, /name="multiplier"/);
+  assert.ok(html.indexOf("<form", settingsFormEnd) < resetPos);
   assert.match(html, />Discard changes</);
   assert.match(html, />Restore defaults</);
 });

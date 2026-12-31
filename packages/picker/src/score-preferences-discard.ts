@@ -4,13 +4,7 @@ import {
   type ScoreSettings,
   type SettingsCheck,
 } from "../../core/src/score-settings.ts";
-import {
-  actionForm,
-  el,
-  type ActionValues,
-  type PickerView,
-  type ViewNode,
-} from "./picker-view.ts";
+import { el, type ActionValues, type PickerView } from "./picker-view.ts";
 import type {
   ScorePreferencesInput,
   ScorePreferencesState,
@@ -118,18 +112,10 @@ function buildView(
   problems: readonly string[],
   statusMessage: string | null,
 ): PickerView {
-  const baseView = scoreSettingsView(settings, problems, draft);
-  const discardForm = actionForm(
-    DISCARD_EDITS_ACTION,
-    {},
-    el("button", { type: "submit" }, "Discard changes"),
-  );
-
-  // Place Discard changes between Save and Restore defaults so discarding
-  // unsaved edits stays clearly separate from restoring product defaults.
-  const body: ViewNode[] = [...baseView.body];
-  const insertAt = body.length > 0 ? body.length - 1 : 0;
-  body.splice(insertAt, 0, discardForm);
+  const baseView = scoreSettingsView(settings, problems, draft, [
+    { value: DISCARD_EDITS_ACTION, label: "Discard changes" },
+  ]);
+  const body = [...baseView.body];
 
   if (statusMessage !== null) {
     body.push(el("p", { role: "status" }, statusMessage));
