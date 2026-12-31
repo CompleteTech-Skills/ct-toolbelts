@@ -148,11 +148,13 @@ function skillMemberLabel(item: GroupedSkillItem): string {
   return item.folder === null ? name : `${name} (${item.folder})`;
 }
 
-function groupAccessibleLabel(group: SharedCommitGroup): string {
-  const [previous, current] = versionPair(
-    group.previousVersion,
-    group.currentVersion,
-  );
+function groupAccessibleLabel(
+  group: SharedCommitGroup,
+  expandVersions = false,
+): string {
+  const [previous, current] = expandVersions
+    ? [group.previousVersion, group.currentVersion]
+    : versionPair(group.previousVersion, group.currentVersion);
   if (group.items.length === 1) {
     const member = skillMemberLabel(group.items[0]);
     return `Compare versions for ${member} in ${group.repository} from ${previous} to ${current}`;
@@ -178,14 +180,16 @@ function individualAccessibleLabel(
   return `Compare versions for ${identity} from ${previous} to ${current}`;
 }
 
-function renderGroupRow(group: SharedCommitGroup): ViewElement {
+function renderGroupRow(
+  group: SharedCommitGroup,
+  expandVersions = false,
+): ViewElement {
   const count = group.items.length;
   const heading =
     count === 1
       ? `skill: ${skillMemberLabel(group.items[0])}`
       : `Shared skill comparison (${count}): ${group.repository}`;
-  const linkText =
-    count === 1 ? "Compare versions" : "Compare versions for these skills";
+  const linkText = groupAccessibleLabel(group, expandVersions);
 
   return el(
     "li",
@@ -208,7 +212,7 @@ function renderGroupRow(group: SharedCommitGroup): ViewElement {
         "a",
         {
           href: group.changesUrl,
-          "aria-label": groupAccessibleLabel(group),
+          "aria-label": linkText,
         },
         linkText,
       ),
@@ -372,6 +376,11 @@ export function sharedCommitGroupsSection(
   }
 
   const renderedGroups = new Set<string>();
+  const labelCounts = new Map<string, number>();
+  for (const group of grouped.groups) {
+    const label = groupAccessibleLabel(group);
+    labelCounts.set(label, (labelCounts.get(label) ?? 0) + 1);
+  }
   const rows: ViewNode[] = [];
 
   for (const entry of entries) {
@@ -390,7 +399,12 @@ export function sharedCommitGroupsSection(
       continue;
     }
     renderedGroups.add(key);
-    rows.push(renderGroupRow(group));
+    rows.push(
+      renderGroupRow(
+        group,
+        (labelCounts.get(groupAccessibleLabel(group)) ?? 0) > 1,
+      ),
+    );
   }
 
   return el(
