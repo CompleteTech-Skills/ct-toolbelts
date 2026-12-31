@@ -217,13 +217,16 @@ export async function createImportLibraryNameReview(
     const comparisons = new Map<string, ImportLibraryPinDiffResult>();
     const { imported, saved } = await compareLibraryOriginCopies(
       {
-        async get(id) {
-          const entry = await library.get(id);
-          if (entry)
-            comparisons.set(
-              id,
-              compareImportPreviewWithLibraryBelt(preview, entry),
-            );
+        async get(requestedId) {
+          const record = await library.get(requestedId);
+          if (!record) return undefined;
+          // The library may reuse the record before the origin reader resumes.
+          const { id, origin, storedAt, name, version, text } = record;
+          const entry = { id, origin, storedAt, name, version, text };
+          comparisons.set(
+            requestedId,
+            compareImportPreviewWithLibraryBelt(preview, entry),
+          );
           return entry;
         },
         listDetailed: library.listDetailed?.bind(library),

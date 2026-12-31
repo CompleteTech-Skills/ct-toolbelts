@@ -213,6 +213,32 @@ test("a rename and a changed tool pin count as two changed entries", async () =>
 });
 
 for (const origin of ["saved", "imported"]) {
+  test(`the overview and Compare use the same cached ${origin} entry until Back`, async () => {
+    const supplied = preview();
+    const changed = belt();
+    changed.items[0].commit = "b".repeat(40);
+    const cached = entry(origin, changed);
+    const { promise, resolve } = Promise.withResolvers();
+    const pending = createImportLibraryNameReview(supplied, {
+      get: (id) => (id === cached.id ? promise : Promise.resolve(undefined)),
+    });
+
+    resolve(cached);
+    // Let the picker read the entry, then update the cache before the origin reader resumes.
+    await Promise.resolve();
+    cached.text = supplied.text;
+
+    const review = await pending;
+    assert.match(await review.page(), /The same version has different pins\./);
+    const comparison = await submit(review, details, origin);
+    assert.match(comparison.main, /Changed entries \(1\)/);
+    assert.ok(comparison.main.includes(supplied.belt.items[0].commit));
+    assert.ok(comparison.main.includes(changed.items[0].commit));
+
+    const refreshed = await submit(review, back);
+    assert.match(refreshed.main, /The files are identical\./);
+  });
+
   test(`the ${origin} details heading identifies the copy without skipping a level`, async () => {
     const review = await createImportLibraryNameReview(
       preview(),
