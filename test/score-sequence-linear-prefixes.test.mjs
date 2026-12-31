@@ -132,6 +132,30 @@ test("falls back for inherited and non-enumerable presence fields on initial ite
   }
 });
 
+test("preserves indexed errors for missing group and item slots", () => {
+  const missingGroup = [];
+  missingGroup.length = 2;
+  assert.throws(
+    () =>
+      calculateLoadScoreSequence({
+        initial: { items: [], totalContext: 1_000 },
+        groups: missingGroup,
+      }),
+    /groups\[0\] is missing/,
+  );
+
+  const missingItemGroup = [tool(1)];
+  missingItemGroup.length = 2;
+  assert.throws(
+    () =>
+      calculateLoadScoreSequence({
+        initial: { items: [], totalContext: 1_000 },
+        groups: [missingItemGroup],
+      }),
+    /groups\[0\]\[1\] is missing/,
+  );
+});
+
 test("whole-token prefix aggregation visits each input item a bounded number of times", () => {
   const length = 2_000;
   let tokenReads = 0;

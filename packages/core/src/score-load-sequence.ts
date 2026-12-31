@@ -107,10 +107,19 @@ function scoreWholeTokenSequence(
   }
 
   const totals: { count: number; tokens: number }[] = [];
-  for (const group of input.groups) {
+  for (let groupIndex = 0; groupIndex < input.groups.length; groupIndex += 1) {
+    if (
+      !(groupIndex in input.groups) ||
+      input.groups[groupIndex] === undefined
+    ) {
+      return null;
+    }
+    const group = input.groups[groupIndex];
     let groupCount = 0;
     let groupTokens = 0;
-    for (const item of group) {
+    for (let itemIndex = 0; itemIndex < group.length; itemIndex += 1) {
+      if (!(itemIndex in group) || group[itemIndex] === undefined) return null;
+      const item = group[itemIndex];
       const itemTokens = wholeTokenItemValue(item);
       if (itemTokens === null) return null;
       // Sequence additions are copied with resident:false before scoring.
@@ -186,14 +195,26 @@ export function calculateLoadScoreSequence(
   }
 
   const items = [...input.initial.items];
-  const steps = input.groups.map((group, index) => {
+  const steps: { step: number; score: LoadScore }[] = [];
+  for (let index = 0; index < input.groups.length; index += 1) {
+    const group = input.groups[index];
+    if (!(index in input.groups) || group === undefined) {
+      throw new TypeError(`groups[${index}] is missing`);
+    }
     // These are additions after the measurement, so they cannot increase the
     // measured resident portion of freeContext.
-    items.push(...group.map((item) => ({ ...item, resident: false })));
+    const additions = [];
+    for (let itemIndex = 0; itemIndex < group.length; itemIndex += 1) {
+      if (!(itemIndex in group) || group[itemIndex] === undefined) {
+        throw new TypeError(`groups[${index}][${itemIndex}] is missing`);
+      }
+      additions.push({ ...group[itemIndex], resident: false });
+    }
+    items.push(...additions);
     const score = calculateLoadScore({ ...input.initial, items });
     recordReached(score.level, index + 1);
-    return { step: index + 1, score };
-  });
+    steps.push({ step: index + 1, score });
+  }
 
   return { initial, steps, firstReached };
 }
