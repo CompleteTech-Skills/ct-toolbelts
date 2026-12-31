@@ -1,0 +1,363 @@
+import {
+  taskText,
+  type Category,
+  type FieldOrigin,
+  type IndexEntry,
+} from "../../core/src/index-entry.ts";
+import {
+  applyIndexFilters,
+  suggestRemoval,
+  type FilterName,
+  type IndexFilters,
+} from "./index-filters.ts";
+import {
+  actionForm,
+  el,
+  type ViewElement,
+  type ViewNode,
+} from "./picker-view.ts";
+
+export const DEFAULT_RECOVERY_SAMPLE_SIZE = 3;
+
+export type RecoveryEntryKind = "skill" | "tool" | "belt";
+
+export type FilterRecoveryExample = {
+  readonly id: string;
+  readonly name: string;
+  readonly duplicateName: boolean;
+  readonly kind: RecoveryEntryKind;
+  readonly kindOrigin: FieldOrigin;
+  readonly category: Category | null;
+  readonly categoryOrigin: FieldOrigin | null;
+  readonly tasks: readonly string[];
+  readonly taskOrigin: FieldOrigin | null;
+  readonly inferredFields: readonly FilterName[];
+};
+
+export type FilterRecoverySuggestion = {
+  readonly filter: FilterName;
+  readonly found: number;
+  readonly preservedFilters: Readonly<IndexFilters>;
+  readonly examples: readonly FilterRecoveryExample[];
+  readonly remainingCount: number;
+};
+
+export type FilterRecoveryExamplesResult = {
+  readonly hasEmptyResults: boolean;
+  readonly currentCount: number;
+  readonly sampleSize: number;
+  readonly suggestions: readonly FilterRecoverySuggestion[];
+};
+
+export type FilterRecoveryExamplesOptions = {
+  readonly sampleSize?: number;
+};
+
+const FILTER_NAMES: readonly FilterName[] = ["task", "category", "kind"];
+
+function resolveSampleSize(options: FilterRecoveryExamplesOptions): number {
+  if (options.sampleSize === undefined) {
+    return DEFAULT_RECOVERY_SAMPLE_SIZE;
+  }
+  if (!Number.isSafeInteger(options.sampleSize) || options.sampleSize < 1) {
+    throw new RangeError("sampleSize must be a positive integer");
+  }
+  return options.sampleSize;
+}
+
+function copyFilters(filters: IndexFilters): IndexFilters {
+  const copy: IndexFilters = {};
+  if (filters.task !== undefined) copy.task = filters.task;
+  if (filters.category !== undefined) copy.category = filters.category;
+  if (filters.kind !== undefined) copy.kind = filters.kind;
+  return copy;
+}
+
+function omitFilter(filters: IndexFilters, omit: FilterName): IndexFilters {
+  const copy = copyFilters(filters);
+  delete copy[omit];
+  return copy;
+}
+
+function hiddenFilters(
+  filters: IndexFilters,
+  omit: FilterName,
+): Record<string, string> {
+  const hidden: Record<string, string> = {};
+  for (const name of FILTER_NAMES) {
+    const value = filters[name];
+    if (name !== omit && value !== undefined) {
+      hidden[name] = value;
+    }
+  }
+  return hidden;
+}
+
+function hasActiveFilters(filters: IndexFilters): boolean {
+  return FILTER_NAMES.some((name) => filters[name] !== undefined);
+}
+
+function normalizeName(name: string): string {
+  return name.trim().toLowerCase();
+}
+
+function countLabel(count: number): string {
+  return `${count} ${count === 1 ? "result" : "results"}`;
+}
+
+function originLabel(origin: FieldOrigin): string {
+  return origin === "worked-out"
+    ? "inferred (worked out by Tool Belts)"
+    : "stated by the source";
+}
+
+function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
+  const parts: string[] = [];
+  for (const name of FILTER_NAMES) {
+    const value = preserved[name];
+    if (value !== undefined) {
+      parts.push(`${name}: ${value}`);
+    }
+  }
+  if (parts.length === 0) {
+    return "No other filters remain active.";
+  }
+  return parts.length === 1
+    ? `Keeps active filter: ${parts[0]}.`
+    : `Keeps active filters: ${parts.join(", ")}.`;
+}
+
+function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
+  const displayName = example.duplicateName
+    ? `${example.name} [id: ${example.id}]`
+    : example.name;
+  const parts: ViewNode[] = [
+    `${displayName} — type: ${example.kind} (${originLabel(example.kindOrigin)})`,
+  ];
+  if (example.category !== null && example.categoryOrigin !== null) {
+    parts.push(
+      ` — category: ${example.category} (${originLabel(example.categoryOrigin)})`,
+    );
+  }
+  if (example.tasks.length > 0 && example.taskOrigin !== null) {
+    parts.push(
+      ` — tasks: ${example.tasks.join(", ")} (${originLabel(example.taskOrigin)})`,
+    );
+  } else {
+    parts.push(" — tasks: none listed");
+  }
+  return parts;
+}
+
+/**
+ * Compose suggestRemoval and applyIndexFilters to build a concrete sample of
+ * actual matching entries for each productive single filter removal, preserving
+ * every other selected filter and existing suggestion ranking.
+ */
+export function buildFilterRecoveryExamples(
+  entries: readonly IndexEntry[],
+  filters: IndexFilters,
+  options: FilterRecoveryExamplesOptions = {},
+): FilterRecoveryExamplesResult {
+  const sampleSize = resolveSampleSize(options);
+  const snapshot = entries.slice();
+  const activeFilters = copyFilters(filters);
+  const currentCount = applyIndexFilters(snapshot, activeFilters).length;
+  if (currentCount > 0) {
+    return {
+      hasEmptyResults: false,
+      currentCount,
+      sampleSize,
+      suggestions: [],
+    };
+  }
+
+  const ranked = suggestRemoval(snapshot, activeFilters);
+  const suggestions: FilterRecoverySuggestion[] = ranked.map(
+    ({ filter, found }) => {
+      const preservedFilters = omitFilter(activeFilters, filter);
+      const matches = applyIndexFilters(snapshot, preservedFilters);
+      const nameCounts = new Map<string, number>();
+      for (const entry of matches) {
+        const key = normalizeName(entry.name);
+        nameCounts.set(key, (nameCounts.get(key) ?? 0) + 1);
+      }
+
+      const sampled = matches.slice(0, sampleSize);
+      const examples: FilterRecoveryExample[] = sampled.map((entry) => {
+        const tasks = entry.tasks?.value.map(taskText) ?? [];
+        const taskOrigin =
+          tasks.length > 0 ? (entry.tasks?.origin ?? null) : null;
+        const category = entry.category?.value ?? null;
+        const categoryOrigin = entry.category?.origin ?? null;
+        const kindOrigin = entry.kind.origin;
+        const inferredFields: FilterName[] = [];
+        if (taskOrigin === "worked-out") inferredFields.push("task");
+        if (categoryOrigin === "worked-out") inferredFields.push("category");
+        if (kindOrigin === "worked-out") inferredFields.push("kind");
+
+        return {
+          id: entry.id,
+          name: entry.name,
+          duplicateName: (nameCounts.get(normalizeName(entry.name)) ?? 0) > 1,
+          kind: entry.kind.value,
+          kindOrigin,
+          category,
+          categoryOrigin,
+          tasks,
+          taskOrigin,
+          inferredFields,
+        };
+      });
+
+      return {
+        filter,
+        found,
+        preservedFilters,
+        examples,
+        remainingCount: Math.max(0, matches.length - examples.length),
+      };
+    },
+  );
+
+  return {
+    hasEmptyResults: true,
+    currentCount: 0,
+    sampleSize,
+    suggestions,
+  };
+}
+
+/**
+ * Render a standalone picker section giving keyboard users concrete examples
+ * of what each productive filter removal suggestion would reveal. Returns null
+ * when the current filters already return results.
+ */
+export function filterRecoveryExamplesSection(
+  entries: readonly IndexEntry[],
+  filters: IndexFilters,
+  options: FilterRecoveryExamplesOptions = {},
+): ViewElement | null {
+  const activeFilters = copyFilters(filters);
+  const result = buildFilterRecoveryExamples(entries, activeFilters, options);
+  if (!result.hasEmptyResults) {
+    return null;
+  }
+
+  const heading = el(
+    "h2",
+    { id: "filter-recovery-examples-heading" },
+    "Filter removal examples",
+  );
+
+  if (result.suggestions.length === 0) {
+    const hasFilters = hasActiveFilters(activeFilters);
+    const children: ViewNode[] = [
+      heading,
+      el(
+        "p",
+        {},
+        hasFilters
+          ? "No single filter removal returns any results."
+          : "No entries match right now. Removing filters will not return any results.",
+      ),
+    ];
+    if (hasFilters) {
+      children.push(
+        actionForm(
+          "filter-index",
+          {},
+          el(
+            "button",
+            { type: "submit", id: "filter-recovery-examples-clear-all" },
+            "Remove all filters",
+          ),
+        ),
+      );
+    }
+    return el(
+      "section",
+      {
+        id: "filter-recovery-examples",
+        "aria-labelledby": "filter-recovery-examples-heading",
+      },
+      ...children,
+    );
+  }
+
+  const groups = result.suggestions.map((suggestion) => {
+    const resultsText = countLabel(suggestion.found);
+    const groupHeadingId = `filter-recovery-examples-heading-${suggestion.filter}`;
+    const listItems = suggestion.examples.map((example, index) =>
+      el(
+        "li",
+        { id: `filter-recovery-examples-item-${suggestion.filter}-${index}` },
+        ...exampleNodes(example),
+      ),
+    );
+    const groupChildren: ViewNode[] = [
+      el(
+        "h3",
+        { id: groupHeadingId },
+        `Remove the ${suggestion.filter} filter (${resultsText})`,
+      ),
+      el("p", {}, preservedFilterSummary(suggestion.preservedFilters)),
+      el(
+        "ul",
+        {
+          "aria-label": `Sample matches after removing the ${suggestion.filter} filter`,
+        },
+        ...listItems,
+      ),
+    ];
+    if (suggestion.remainingCount > 0) {
+      groupChildren.push(
+        el(
+          "p",
+          {},
+          suggestion.remainingCount === 1
+            ? "1 additional match beyond this sample."
+            : `${suggestion.remainingCount} additional matches beyond this sample.`,
+        ),
+      );
+    }
+    groupChildren.push(
+      actionForm(
+        "filter-index",
+        hiddenFilters(activeFilters, suggestion.filter),
+        el(
+          "button",
+          {
+            type: "submit",
+            id: `filter-recovery-examples-remove-${suggestion.filter}`,
+          },
+          `Remove the ${suggestion.filter} filter (${resultsText})`,
+        ),
+      ),
+    );
+
+    return el(
+      "section",
+      {
+        id: `filter-recovery-examples-group-${suggestion.filter}`,
+        "aria-labelledby": groupHeadingId,
+      },
+      ...groupChildren,
+    );
+  });
+
+  return el(
+    "section",
+    {
+      id: "filter-recovery-examples",
+      "aria-labelledby": "filter-recovery-examples-heading",
+    },
+    heading,
+    el(
+      "p",
+      {},
+      "Removing one filter keeps every other active filter and shows a short sample of matching entries.",
+    ),
+    ...groups,
+  );
+}

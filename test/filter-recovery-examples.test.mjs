@@ -1,0 +1,444 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
+import {
+  buildFilterRecoveryExamples,
+  DEFAULT_RECOVERY_SAMPLE_SIZE,
+  filterRecoveryExamplesSection,
+} from "../packages/picker/src/filter-recovery-examples.ts";
+import {
+  applyIndexFilters,
+  readIndexFilters,
+  suggestRemoval,
+} from "../packages/picker/src/index-filters.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+
+function makeEntry(id, name, options = {}) {
+  return {
+    id,
+    name,
+    kind: options.kind ?? { value: "skill", origin: "stated" },
+    ...(options.tasks === undefined ? {} : { tasks: options.tasks }),
+    ...(options.category === undefined ? {} : { category: options.category }),
+    sources: { value: ["https://example.test"], origin: "stated" },
+    private: false,
+    mayBeSaved: true,
+  };
+}
+
+function findElements(nodes, predicate, found = []) {
+  for (const node of nodes) {
+    if (typeof node === "string") continue;
+    if (predicate(node)) found.push(node);
+    findElements(node.children, predicate, found);
+  }
+  return found;
+}
+
+function formValues(form) {
+  const values = {};
+  for (const input of findElements(
+    form.children,
+    (node) => node.tag === "input" && node.attrs.type === "hidden",
+  )) {
+    const { name, value } = input.attrs;
+    if (typeof name === "string" && typeof value === "string") {
+      values[name] = [...(values[name] ?? []), value];
+    }
+  }
+  return values;
+}
+
+test("returns no suggestions and no section when current filters already match", () => {
+  const entries = [
+    makeEntry("skill-1", "Secret scan", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+  ];
+  const filters = { task: "find secrets", category: "security", kind: "skill" };
+
+  assert.deepEqual(buildFilterRecoveryExamples(entries, filters), {
+    hasEmptyResults: false,
+    currentCount: 1,
+    sampleSize: DEFAULT_RECOVERY_SAMPLE_SIZE,
+    suggestions: [],
+  });
+  assert.equal(filterRecoveryExamplesSection(entries, filters), null);
+});
+
+test("rejects invalid sampleSize values", () => {
+  const entries = [];
+  for (const bad of [0, -1, 1.5, Number.NaN, Number.POSITIVE_INFINITY]) {
+    assert.throws(
+      () => buildFilterRecoveryExamples(entries, {}, { sampleSize: bad }),
+      RangeError,
+    );
+    assert.throws(
+      () => filterRecoveryExamplesSection(entries, {}, { sampleSize: bad }),
+      RangeError,
+    );
+  }
+});
+
+test("composes suggestRemoval and applyIndexFilters, preserves other filters, caps sample, and matches submission", () => {
+  const entries = [
+    makeEntry("skill-1", "Scan Alpha", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "worked-out" },
+      tasks: {
+        value: [
+          { verb: "find", object: "secrets" },
+          { verb: "audit", object: "tokens" },
+        ],
+        origin: "stated",
+      },
+    }),
+    makeEntry("tool-2", "Scan Beta", {
+      kind: { value: "tool", origin: "worked-out" },
+      category: { value: "security", origin: "stated" },
+      tasks: {
+        value: [{ verb: "find", object: "secrets" }],
+        origin: "worked-out",
+      },
+    }),
+    makeEntry("skill-3", "Scan Gamma", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    makeEntry("tool-4", "Scan Delta", {
+      kind: { value: "tool", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    makeEntry("skill-5", "Scan Epsilon", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    makeEntry("belt-other-cat", "Release Belt", {
+      kind: { value: "belt", origin: "stated" },
+      category: { value: "infrastructure", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    makeEntry("belt-other-task", "Audit Belt", {
+      kind: { value: "belt", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: {
+        value: [{ verb: "audit", object: "configs" }],
+        origin: "worked-out",
+      },
+    }),
+  ];
+  const filters = {
+    task: "find secrets",
+    category: "security",
+    kind: "belt",
+  };
+
+  assert.equal(applyIndexFilters(entries, filters).length, 0);
+
+  const expectedRanking = suggestRemoval(entries, filters);
+  const result = buildFilterRecoveryExamples(entries, filters, {
+    sampleSize: 3,
+  });
+
+  assert.equal(result.hasEmptyResults, true);
+  assert.equal(result.currentCount, 0);
+  assert.equal(result.sampleSize, 3);
+  assert.deepEqual(
+    result.suggestions.map((item) => ({
+      filter: item.filter,
+      found: item.found,
+    })),
+    expectedRanking,
+  );
+
+  const removeKind = result.suggestions.find((item) => item.filter === "kind");
+  assert.ok(removeKind);
+  assert.equal(removeKind.found, 5);
+  assert.deepEqual(removeKind.preservedFilters, {
+    task: "find secrets",
+    category: "security",
+  });
+  assert.equal(removeKind.examples.length, 3);
+  assert.equal(removeKind.remainingCount, 2);
+  assert.deepEqual(removeKind.examples[0], {
+    id: "skill-1",
+    name: "Scan Alpha",
+    duplicateName: false,
+    kind: "skill",
+    kindOrigin: "stated",
+    category: "security",
+    categoryOrigin: "worked-out",
+    tasks: ["find secrets", "audit tokens"],
+    taskOrigin: "stated",
+    inferredFields: ["category"],
+  });
+  assert.deepEqual(removeKind.examples[1], {
+    id: "tool-2",
+    name: "Scan Beta",
+    duplicateName: false,
+    kind: "tool",
+    kindOrigin: "worked-out",
+    category: "security",
+    categoryOrigin: "stated",
+    tasks: ["find secrets"],
+    taskOrigin: "worked-out",
+    inferredFields: ["task", "kind"],
+  });
+
+  const section = filterRecoveryExamplesSection(entries, filters, {
+    sampleSize: 3,
+  });
+  assert.ok(section);
+  const html = renderNodes([section]);
+
+  assert.match(html, /Scan Alpha/);
+  assert.match(html, /find secrets, audit tokens/);
+  assert.match(html, /Scan Beta/);
+  assert.match(html, /inferred \(worked out by Tool Belts\)/);
+  assert.match(html, /stated by the source/);
+  assert.match(html, /2 additional matches beyond this sample/);
+  assert.doesNotMatch(html, /Scan Delta|Scan Epsilon/);
+
+  // Verify each form submission reproduces the previewed matches in exact order
+  const forms = findElements([section], (node) => node.tag === "form");
+  assert.equal(forms.length, expectedRanking.length);
+  for (let index = 0; index < forms.length; index += 1) {
+    const suggestion = result.suggestions[index];
+    const parsed = readIndexFilters(formValues(forms[index]));
+    assert.equal(parsed.ok, true);
+    assert.deepEqual(parsed.filters, suggestion.preservedFilters);
+    const submittedMatches = applyIndexFilters(entries, parsed.filters);
+    assert.equal(submittedMatches.length, suggestion.found);
+    assert.deepEqual(
+      submittedMatches.slice(0, suggestion.examples.length).map((e) => e.id),
+      suggestion.examples.map((e) => e.id),
+    );
+  }
+
+  // Verify keyboard order and accessibility
+  const problems = accessibilityProblems({
+    title: "Browse index",
+    body: [section],
+    announcement: null,
+  });
+  assert.deepEqual(problems, []);
+  const buttons = findElements([section], (node) => node.tag === "button");
+  assert.equal(buttons.length, expectedRanking.length);
+  assert.deepEqual(
+    buttons.map((button) => button.children.join("")),
+    expectedRanking.map(
+      (s) =>
+        `Remove the ${s.filter} filter (${s.found} ${s.found === 1 ? "result" : "results"})`,
+    ),
+  );
+});
+
+test("distinguishes identical names including matches beyond the sample", () => {
+  const entries = [
+    makeEntry("skill-a", "Shared Name", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+    makeEntry("skill-b", "shared name", {
+      kind: { value: "tool", origin: "worked-out" },
+      category: { value: "security", origin: "worked-out" },
+      tasks: {
+        value: [{ verb: "find", object: "secrets" }],
+        origin: "worked-out",
+      },
+    }),
+    makeEntry("skill-c", "Shared Name", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: { value: [{ verb: "find", object: "secrets" }], origin: "stated" },
+    }),
+  ];
+  const filters = {
+    task: "find secrets",
+    category: "security",
+    kind: "belt",
+  };
+
+  const result = buildFilterRecoveryExamples(entries, filters, {
+    sampleSize: 2,
+  });
+  assert.equal(result.suggestions.length, 1);
+  assert.equal(result.suggestions[0].remainingCount, 1);
+  assert.equal(result.suggestions[0].examples[0].duplicateName, true);
+  assert.equal(result.suggestions[0].examples[1].duplicateName, true);
+
+  const section = filterRecoveryExamplesSection(entries, filters, {
+    sampleSize: 2,
+  });
+  assert.ok(section);
+  const html = renderNodes([section]);
+  assert.match(html, /Shared Name \[id: skill-a\]/);
+  assert.match(html, /shared name \[id: skill-b\]/);
+  assert.match(html, /1 additional match beyond this sample/);
+
+  const problems = accessibilityProblems({
+    title: "Browse index",
+    body: [section],
+    announcement: null,
+  });
+  assert.deepEqual(problems, []);
+});
+
+test("handles entries without tasks or category cleanly", () => {
+  const entries = [
+    makeEntry("tool-bare", "Minimal Tool", {
+      kind: { value: "tool", origin: "stated" },
+    }),
+  ];
+  const filters = {
+    kind: "belt",
+  };
+
+  const result = buildFilterRecoveryExamples(entries, filters);
+  assert.equal(result.suggestions.length, 1);
+  assert.deepEqual(result.suggestions[0].examples[0], {
+    id: "tool-bare",
+    name: "Minimal Tool",
+    duplicateName: false,
+    kind: "tool",
+    kindOrigin: "stated",
+    category: null,
+    categoryOrigin: null,
+    tasks: [],
+    taskOrigin: null,
+    inferredFields: [],
+  });
+
+  const section = filterRecoveryExamplesSection(entries, filters);
+  assert.ok(section);
+  const html = renderNodes([section]);
+  assert.match(html, /Minimal Tool/);
+  assert.match(html, /tasks: none listed/);
+  assert.doesNotMatch(html, /inferred/);
+});
+
+test("does not promise results when dropping a single filter cannot recover anything", () => {
+  const entries = [
+    makeEntry("skill-1", "Format code", {
+      kind: { value: "skill", origin: "stated" },
+      category: { value: "software-development", origin: "stated" },
+      tasks: { value: [{ verb: "format", object: "code" }], origin: "stated" },
+    }),
+  ];
+  const filters = {
+    category: "other",
+    kind: "belt",
+  };
+
+  assert.deepEqual(suggestRemoval(entries, filters), []);
+  assert.deepEqual(buildFilterRecoveryExamples(entries, filters), {
+    hasEmptyResults: true,
+    currentCount: 0,
+    sampleSize: DEFAULT_RECOVERY_SAMPLE_SIZE,
+    suggestions: [],
+  });
+
+  const section = filterRecoveryExamplesSection(entries, filters);
+  assert.ok(section);
+  const html = renderNodes([section]);
+  assert.match(html, /No single filter removal returns any results/);
+  assert.match(html, /Remove all filters/);
+  assert.doesNotMatch(html, /<li\b/);
+  assert.doesNotMatch(html, /additional match/);
+
+  const forms = findElements([section], (node) => node.tag === "form");
+  assert.equal(forms.length, 1);
+  assert.deepEqual(readIndexFilters(formValues(forms[0])), {
+    ok: true,
+    filters: {},
+  });
+
+  const problems = accessibilityProblems({
+    title: "Browse index",
+    body: [section],
+    announcement: null,
+  });
+  assert.deepEqual(problems, []);
+});
+
+test("omits remove-all button when no filters are active and index is empty", () => {
+  const section = filterRecoveryExamplesSection([], {});
+  assert.ok(section);
+  const html = renderNodes([section]);
+  assert.match(html, /Removing filters will not return any results/);
+  assert.equal(
+    findElements([section], (node) => node.tag === "form").length,
+    0,
+  );
+  assert.deepEqual(
+    accessibilityProblems({
+      title: "Browse index",
+      body: [section],
+      announcement: null,
+    }),
+    [],
+  );
+});
+
+test("escapes hostile entry names, IDs, and task text", () => {
+  const entries = [
+    makeEntry('xss"id<1>', '<img src=x onerror="bad">', {
+      kind: { value: "tool", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: {
+        value: [{ verb: "check", object: "<script>bad</script>" }],
+        origin: "stated",
+      },
+    }),
+    makeEntry("xss-2", '<img src=x onerror="bad">', {
+      kind: { value: "tool", origin: "stated" },
+      category: { value: "security", origin: "stated" },
+      tasks: {
+        value: [{ verb: "check", object: "<script>bad</script>" }],
+        origin: "stated",
+      },
+    }),
+  ];
+  const filters = {
+    task: "check <script>bad</script>",
+    category: "security",
+    kind: "belt",
+  };
+
+  const section = filterRecoveryExamplesSection(entries, filters);
+  assert.ok(section);
+  const html = renderNodes([section]);
+  assert.match(html, /&lt;img src=x onerror=&quot;bad&quot;&gt;/);
+  assert.match(html, /xss&quot;id&lt;1&gt;/);
+  assert.match(html, /&lt;script&gt;bad&lt;\/script&gt;/);
+  assert.doesNotMatch(html, /<img|<script>/);
+});
+
+test("does not mutate caller entries or filters", () => {
+  const entries = [
+    makeEntry("tool-1", "Lint Tool", {
+      kind: { value: "tool", origin: "stated" },
+      category: { value: "testing-and-quality", origin: "stated" },
+      tasks: { value: [{ verb: "lint", object: "files" }], origin: "stated" },
+    }),
+  ];
+  const filters = {
+    task: "lint files",
+    category: "testing-and-quality",
+    kind: "belt",
+  };
+  const entriesBefore = structuredClone(entries);
+  const filtersBefore = structuredClone(filters);
+
+  buildFilterRecoveryExamples(entries, filters);
+  filterRecoveryExamplesSection(entries, filters);
+
+  assert.deepEqual(entries, entriesBefore);
+  assert.deepEqual(filters, filtersBefore);
+});
