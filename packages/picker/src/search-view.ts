@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   actionForm,
   el,
@@ -109,6 +110,15 @@ function renderScore(score: SourceScore & { source: string }): string {
   return score.max === undefined ? base : `${base} / ${score.max}`;
 }
 
+function resultControlId(kind: ResultRow["kind"], id: string): string {
+  const prefix = kind === "belt" ? "view-belt" : "result-item";
+  const digest = createHash("sha256")
+    .update(`${prefix}\0${id}`)
+    .digest("hex")
+    .slice(0, 24);
+  return `${prefix}-${digest}`;
+}
+
 function renderRow(
   row: ResultRow,
   index: number,
@@ -154,11 +164,15 @@ function renderRow(
       actionForm(
         "view-belt",
         { belt: row.id },
-        el("button", { type: "submit", id: `view-belt-${index}` }, "View belt"),
+        el(
+          "button",
+          { type: "submit", id: resultControlId(row.kind, row.id) },
+          "View belt",
+        ),
       ),
     );
   } else {
-    const checkboxId = `result-item-${index}`;
+    const checkboxId = resultControlId(row.kind, row.id);
     children.push(
       el(
         "div",
