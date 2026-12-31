@@ -41,6 +41,8 @@ export type RetainedSessionSnapshot = {
 
 type SearchRevision = {
   readonly id: number;
+  // The previous search form stays usable until its replacement settles.
+  readonly settledId: number;
   readonly pending?: Promise<PickerUpdate>;
   readonly previewPending?: boolean;
   readonly superseded?: Promise<void>;
@@ -97,13 +99,25 @@ export function createRetainedSessionSearch(
     if (!savedPicks || !snapshot) return view;
     const index = searchFormIndex(view);
     if (index < 0) return view;
-    const results = searchView(returnToSearchResults(snapshot, savedPicks));
+    const restored = returnToSearchResults(snapshot, savedPicks);
+    // Checkboxes only edit visible skills and tools. Keep selections we
+    // couldn't check in the display, never in the saved preview picks.
+    if (restored.state === "results" && snapshot.state.state === "results") {
+      const selectable = new Set(
+        restored.rows.filter((row) => row.kind !== "belt").map((row) => row.id),
+      );
+      const unverified = (snapshot.state.selectedIds ?? []).filter(
+        (id) => !selectable.has(id),
+      );
+      restored.selectedIds = [...(restored.selectedIds ?? []), ...unverified];
+    }
+    const results = searchView(restored);
     // A selection error prepends a notice and replaces the announcement.
     if (index === 0) return results;
     return { ...view, body: [...view.body.slice(0, index), ...results.body] };
   }
 
-  let revision: SearchRevision = { id: 0 };
+  let revision: SearchRevision = { id: 0, settledId: 0 };
   let pendingSearch: Promise<PickerUpdate> | undefined;
   let supersede: (() => void) | undefined;
   const actions: Record<string, PickerHandlers["actions"][string]> = {};
@@ -121,6 +135,7 @@ export function createRetainedSessionSearch(
       supersede?.();
       revision = {
         id: revision.id + 1,
+        settledId: revision.settledId,
         pending: pendingSearch ?? result,
         previewPending: action === "view-belt" || action === "pick-items",
         superseded: new Promise<void>((resolve) => {
@@ -135,7 +150,8 @@ export function createRetainedSessionSearch(
         // Offers rendered during loading expire when the action settles.
         if (revision.pending === result) {
           supersede = undefined;
-          revision = { id: revision.id + 1 };
+          const id = revision.id + 1;
+          revision = { id, settledId: id };
         }
       }
     };
@@ -304,12 +320,7 @@ export function createRetainedSessionRequestReview(
   }
 
   function captureEdits(values: ActionValues, view: PickerView) {
-    if (
-      !offer ||
-      offer.revision !== search.currentRevision().id ||
-      !matches(values, "searchGeneration", String(offer.revision))
-    )
-      return;
+    if (!offer || offer.revision !== search.currentRevision().id) return;
     const { state } = offer;
     if (search.currentSnapshot()?.state !== state) return;
     const draft = values.draft;
@@ -341,11 +352,13 @@ export function createRetainedSessionRequestReview(
   function currentSearch(): PickerView {
     const view = search.currentView();
     const state = search.currentSnapshot()?.state;
-    const revision = search.currentRevision().id;
-    if (!offer || revision !== offer.revision || state !== offer.state) {
-      offer = { state, revision };
+    const { id, settledId } = search.currentRevision();
+    if (!offer || settledId !== offer.revision || state !== offer.state) {
+      offerId = undefined;
+      offer = { state, revision: settledId };
       return view;
     }
+    if (id !== settledId) return view;
     const { draft } = offer;
     if (draft === undefined) return view;
     const body = view.body.map((node) => {
@@ -387,7 +400,7 @@ export function createRetainedSessionRequestReview(
               el("input", {
                 type: "hidden",
                 name: "searchGeneration",
-                value: String(search.currentRevision().id),
+                value: String(search.currentRevision().settledId),
               }),
               el("input", { type: "hidden", name: "offer", value: offerId }),
             ]),
@@ -522,6 +535,8 @@ export function createRetainedSessionRequestReview(
     if (
       !review &&
       offerId &&
+      offer?.revision === search.currentRevision().settledId &&
+      matches(values, "searchGeneration", String(offer.revision)) &&
       matches(values, "offer", offerId) &&
       confirmed(values, OPEN)
     ) {

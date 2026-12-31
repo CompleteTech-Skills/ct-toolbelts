@@ -418,6 +418,8 @@ test("Back before a search finishes delivers its results through the latest brow
   const slow = Promise.withResolvers();
   delays.set("slow", slow.promise);
   const searching = browser.submit({ action: ["search"], text: ["slow"] });
+  // A snapshot can render the loading screen before the offer arrives.
+  picker.receiveSnapshot(snapshot([skill]));
   await browser.submit(offer);
   assert.match(browser.main.innerHTML, /Back to search/);
   const back = browser.submit(form(picker, "cancel-new-session"));
@@ -519,20 +521,79 @@ for (const action of ["cancel-new-session", "request-new-session", "search"]) {
   }
 }
 
-test("an old offer cannot change a completed search with overlapping result IDs", async () => {
-  for (const text of ["another", "pages & links"]) {
-    const { picker, submit } = await setup();
-    const browser = pickerBrowser(picker, { result: false, other: true });
+for (const text of ["another", "pages & links"]) {
+  test(`an offer delayed until "${text}" is displayed cannot swallow the next browser search`, async () => {
+    const { picker, submit, queries } = await setup();
+    const delay = Promise.withResolvers();
+    const browser = pickerBrowser(
+      {
+        ...picker,
+        actions: {
+          ...picker.actions,
+          async "new-session"(values) {
+            await delay.promise;
+            return submit(values);
+          },
+        },
+      },
+      { result: false, other: true },
+    );
+    const old = form(picker, "new-session");
     browser.input.value = "stale draft";
-    const old = browser.serialize(form(picker, "new-session"));
-    const latest = await submit({ action: ["search"], text: [text] });
-    assert.match(latest.main, /value="result"[^>]* checked/);
-    assert.doesNotMatch(latest.main, /value="other"[^>]* checked/);
+    const delayed = browser.submit(old);
+    await browser.submit({ ...form(picker, "search"), text: [text] });
+    const displayed = browser.main.innerHTML;
+    assert.match(displayed, /value="result"[^>]* checked/);
+    assert.doesNotMatch(displayed, /value="other"[^>]* checked|stale draft/);
+    const nextSearch = form(picker, "search");
+    const fresh = form(picker, "new-session");
 
-    await submit(old);
-    const back = await submit(form(picker, "cancel-new-session"));
-    assertRenewedOffer(latest, back);
+    delay.resolve();
+    await delayed;
+    assert.equal(browser.main.innerHTML, displayed);
+    const afterDelay = renderUpdate(picker.currentView()).main;
+    await browser.submit({ ...nextSearch, text: ["third"] });
+    assert.deepEqual(queries, ["pages & links", text, "third"]);
+    assert.match(
+      browser.main.innerHTML,
+      /name="text" value="third".*Check pages/,
+    );
+    assert.equal(afterDelay, displayed);
+    assert.notDeepEqual(fresh.offer, old.offer);
+  });
+}
+
+test("a pending retry cannot revive an offer retired by a completed direct search", async () => {
+  const { picker, search, submit, delays } = await setup();
+  const old = form(picker, "new-session");
+  const query = { action: ["search"], text: ["another"] };
+  await search.actions.search(query);
+  const slow = Promise.withResolvers();
+  delays.set("another", slow.promise);
+  const retry = search.actions.search(query);
+  const delayed = submit(old);
+  slow.resolve();
+  await retry;
+
+  const latest = await delayed;
+  assert.match(latest.main, /value="another".*Check pages/);
+  assert.doesNotMatch(latest.main, /Request a new session/);
+  const fresh = form(picker, "new-session");
+  assert.notDeepEqual(fresh.offer, old.offer);
+  assert.match((await submit(fresh)).main, /Request a new session/);
+});
+
+test("only the generation that rendered an offer can open its review", async () => {
+  const { picker, submit, results } = await setup();
+  const offer = form(picker, "new-session");
+  for (const searchGeneration of [
+    undefined,
+    ["old"],
+    [...offer.searchGeneration, "old"],
+  ]) {
+    assert.deepEqual(await submit({ ...offer, searchGeneration }), results);
   }
+  assert.match((await submit(offer)).main, /Request a new session/);
 });
 
 test("an offer cannot attach an empty selection to a replacement snapshot from the search controller", async () => {
@@ -541,8 +602,7 @@ test("an offer cannot attach an empty selection to a replacement snapshot from t
   browser.input.value = "stale draft";
   const old = browser.serialize(form(picker, "new-session"));
   await search.actions.search({ action: ["search"], text: ["another"] });
-  await submit(old);
-  const back = await submit(form(picker, "cancel-new-session"));
+  const back = await submit(old);
   assert.match(back.main, /value="another"/);
   assert.match(back.main, /value="result"[^>]* checked/);
   assert.match(back.main, /1 selected result: 1 skill, 0 tools/);
@@ -557,9 +617,9 @@ for (const timing of ["before", "during"]) {
       action: ["pick-items"],
       item: ["other"],
     });
-    if (timing === "before") await submit(offer);
-
-    const back = await submit(form(picker, "cancel-new-session"));
+    const back = await submit(
+      timing === "before" ? offer : form(picker, "cancel-new-session"),
+    );
     assert.match(back.announcement, /no longer available/);
     assert.ok(searchContent(back.main).startsWith(latest.main));
     assert.doesNotMatch(back.main, /value="result"[^>]* checked/);
@@ -576,9 +636,9 @@ for (const timing of ["before", "during"]) {
     const text = "pages & links";
     delays.set(text, Promise.reject(new Error("Source unavailable")));
     await search.actions.search({ action: ["search"], text: [text] });
-    if (timing === "before") await submit(offer);
-
-    const back = await submit(form(picker, "cancel-new-session"));
+    const back = await submit(
+      timing === "before" ? offer : form(picker, "cancel-new-session"),
+    );
     assert.match(
       back.main,
       /name="text" value="pages &amp; links".*Search failed: Source unavailable/,
@@ -1185,7 +1245,7 @@ test("only one copy of an offer can open a review, even after Back", async () =>
   );
 });
 
-async function setupPreviews(state = "results", onRequest = () => {}) {
+async function setupPreviews(state = "results", onRequest = () => {}, partial) {
   const item = {
     id: "links",
     kind: "skill",
@@ -1198,12 +1258,13 @@ async function setupPreviews(state = "results", onRequest = () => {}) {
   const belt = { ...item, id: "website", kind: "belt", name: "Website checks" };
   const rows = [item, belt];
   const previews = [];
+  const targets = [];
   const search = createRetainedSessionSearch({
     search: (text) => ({
       text,
       rows,
-      skipped: [],
-      state: { state, text, rows, skipped: [] },
+      skipped: partial?.skipped ?? [],
+      state: { state, text, rows, skipped: [], ...partial },
       skillsById: new Map([[item.id, item]]),
       beltsById: new Map([[belt.id, belt]]),
     }),
@@ -1217,14 +1278,17 @@ async function setupPreviews(state = "results", onRequest = () => {}) {
         },
       };
     },
-    previewScore: () => ({
-      score: calculateLoadScore({
-        items: [{ kind: "skill", tokens: 40, loaded: true }],
-        totalContext: 10000,
-      }),
-      estimate: false,
-      personPresent: true,
-    }),
+    previewScore: ({ target }) => {
+      targets.push(target);
+      return {
+        score: calculateLoadScore({
+          items: [{ kind: "skill", tokens: 40, loaded: true }],
+          totalContext: 10000,
+        }),
+        estimate: false,
+        personPresent: true,
+      };
+    },
   });
   const picker = createRetainedSessionRequestReview({
     search,
@@ -1234,7 +1298,64 @@ async function setupPreviews(state = "results", onRequest = () => {}) {
   });
   const submit = (values) => picker.actions[values.action[0]](values);
   await submit({ action: ["search"], text: ["check websites"] });
-  return { picker, search, submit, previews };
+  return { picker, search, submit, previews, targets };
+}
+
+for (const action of ["cancel-new-session", "request-new-session"]) {
+  test(`${action} keeps the skipped-source selection warning separate from preview picks`, async () => {
+    const partial = {
+      skipped: [{ source: "beta", reason: "timeout", message: "Timed out" }],
+      selectedIds: ["b1"],
+    };
+    let deliveries = 0;
+    const { picker, search, submit, targets } = await setupPreviews(
+      "results",
+      () => {
+        deliveries++;
+      },
+      partial,
+    );
+    const warning = /1 selected item could not be checked.*beta/;
+    const original = renderUpdate(picker.currentView());
+    assert.match(original.main, warning);
+    assert.match(original.announcement, warning);
+
+    for (const checked of [false, true, false]) {
+      const browser = pickerBrowser(picker, { links: checked });
+      await browser.submit(form(picker, "new-session"));
+      await browser.submit(form(picker, action));
+      assert.match(browser.main.innerHTML, warning);
+      assert.match(browser.announcement.textContent, warning);
+      assert.match(
+        browser.main.innerHTML,
+        checked
+          ? /1 selected result: 1 skill/
+          : /No individual results selected/,
+      );
+      assert.equal(
+        /value="links"[^>]* checked/.test(browser.main.innerHTML),
+        checked,
+      );
+      assert.deepEqual(search.currentSnapshot().state.selectedIds, ["b1"]);
+      if (checked) {
+        const { item } = editedOffer(picker, {});
+        assert.deepEqual(item, ["links"]);
+        const preview = await submit({ ...form(picker, "pick-items"), item });
+        assert.match(preview.main, /Load score/);
+        assert.deepEqual(
+          targets.map((target) => target.ids),
+          [["links"]],
+        );
+        const back = await submit(form(picker, "search-picker-back"));
+        assert.match(back.main, warning);
+        assert.match(back.announcement, warning);
+      }
+    }
+    assert.equal(deliveries, action === "request-new-session" ? 3 : 0);
+    partial.selectedIds = [];
+    const next = await submit({ ...form(picker, "search"), text: ["new"] });
+    assert.doesNotMatch(next.main + next.announcement, /could not be checked/);
+  });
 }
 
 for (const action of ["search", "pick-items", "view-belt"]) {
