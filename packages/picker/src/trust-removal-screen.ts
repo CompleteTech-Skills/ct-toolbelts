@@ -237,13 +237,15 @@ function trustRemovalView(
   }
 
   if (rows === null) {
-    body.push(
-      el(
-        "p",
-        { class: "error" },
-        "Current settings could not be read. Refresh to try again.",
-      ),
-    );
+    if (message === null) {
+      body.push(
+        el(
+          "p",
+          { class: "error" },
+          "Current settings could not be read. Refresh to try again.",
+        ),
+      );
+    }
   } else {
     for (const section of GROUP_ORDER) {
       const groupRows = rows.filter((row) => row.group === section.group);
@@ -305,9 +307,20 @@ export function createTrustRemovalScreen(
     }
   }
 
-  async function renderCurrent(message: string | null = null, isError = false) {
+  async function renderCurrent(
+    message: string | null = null,
+    isError = false,
+    readFailureMessage = "Current settings could not be read. Refresh to try again.",
+  ) {
+    const rows = await safeReadRows();
+    const visibleMessage =
+      rows === null
+        ? readFailureMessage
+        : message === "List refreshed." && rows.length === 0
+          ? "List refreshed. No saved entries."
+          : message;
     return renderUpdate(
-      trustRemovalView(await safeReadRows(), message, isError),
+      trustRemovalView(rows, visibleMessage, rows === null || isError),
     );
   }
 
@@ -349,6 +362,7 @@ export function createTrustRemovalScreen(
             return renderCurrent(
               "That entry is no longer present. The list has been refreshed.",
               true,
+              "That entry is no longer present, but current settings could not be read. Refresh to try again.",
             );
           }
           if (error instanceof RefusedTrustRemovalError) {
@@ -363,7 +377,12 @@ export function createTrustRemovalScreen(
           );
         }
       },
-      [TRUST_REFRESH_ACTION]: async () => renderCurrent("List refreshed."),
+      [TRUST_REFRESH_ACTION]: async () =>
+        renderCurrent(
+          "List refreshed.",
+          false,
+          "The list could not be refreshed because current settings could not be read. Refresh to try again.",
+        ),
       [TRUST_CANCEL_ACTION]: async () => ({
         title: "Review approvals and trust",
         main: "No changes made.",
