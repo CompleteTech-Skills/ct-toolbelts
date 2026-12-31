@@ -202,6 +202,11 @@ test("partial search recovery without changing result count distinguishes corrob
   const recoveredView = composeSearchWithCoverage(recoveredState);
   assert.deepEqual(accessibilityProblems(partialView), []);
   assert.deepEqual(accessibilityProblems(recoveredView), []);
+  assertInOrder(
+    renderUpdate(recoveredView).main,
+    ["<h2>Selected results</h2>", 'id="result-name-0">Lint Helper</h3>'],
+    "recovered selected-results heading order",
+  );
   assertUniqueLabeledControls(partialView, "partial");
   assertUniqueLabeledControls(recoveredView, "recovered");
 
