@@ -119,6 +119,56 @@ test("retains only task values that individually match the hit evidence", () => 
   );
 });
 
+test("task filters exclude sibling task values that do not satisfy the full filter", () => {
+  const query = { filters: { task: "draft reports" }, limit: 1 };
+  const entries = [
+    entry("a1", {
+      tasks: marked([{ verb: "draft", object: "reports" }]),
+    }),
+    entry("b1", {
+      tasks: marked([
+        { verb: "draft", object: "lists" },
+        { verb: "draft", object: "reports" },
+      ]),
+    }),
+  ];
+  const firstSearch = searchIndex(entries, { ...query, offset: 0 });
+  const secondSearch = searchIndex(entries, { ...query, offset: 1 });
+  const firstEntries = firstSearch.hits.map((match) =>
+    entries.find((item) => item.id === match.id),
+  );
+  const secondEntries = secondSearch.hits.map((match) =>
+    entries.find((item) => item.id === match.id),
+  );
+  const previous = page({
+    offset: 0,
+    hits: firstSearch.hits,
+    entries: firstEntries,
+    query,
+  });
+  const current = page({
+    offset: 1,
+    hits: secondSearch.hits,
+    entries: secondEntries,
+    query,
+  });
+
+  assert.deepEqual(
+    compareQueryPageMatchContinuity(previous, current).tasks.new,
+    [],
+  );
+  assert.deepEqual(
+    compareQueryPageMatchContinuity(previous, current).tasks.repeated,
+    [
+      {
+        id: "b1",
+        value: { verb: "draft", object: "reports" },
+        origin: "stated",
+      },
+    ],
+  );
+});
+
 test("does not report a stored category when only a source category matched", () => {
   const currentEntry = {
     ...entry("b", { category: marked("security") }),

@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Task-filter continuity can report sibling task values that do not satisfy the full filter.",
+      "done": "fieldValues now checks each task against the full task filter before checking hit evidence. The regression in test/query-page-match-continuity.test.mjs uses two real searchIndex pages and confirms that draft lists is omitted while draft reports is reported as repeated."
+    }
+  ],
+  "tests": "In repo/, Node 24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/query-page-match-continuity.test.mjs passed (7 tests, 0 failures). npm run format:check and npm run typecheck are run before the final ./check. No test was skipped or unable to run.",
+  "left": []
+}

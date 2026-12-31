@@ -111,6 +111,11 @@ function fieldValues(page: QueryMatchPage): PageFieldValues {
     if (matchedTasks.length > 0 && entry.tasks !== undefined) {
       for (const value of entry.tasks.value) {
         if (
+          page.query.filters?.task !== undefined &&
+          !searchValueMatchesQueryWord(taskText(value), page.query.filters.task)
+        )
+          continue;
+        if (
           !matchedTasks.some((item) =>
             searchValueMatchesQueryWord(taskText(value), item.word),
           )
