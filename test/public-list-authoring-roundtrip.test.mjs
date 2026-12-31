@@ -260,7 +260,7 @@ test("invalid edit to one example prevents producing a partial list", async () =
       fileName: "renamed-belt.yaml",
       text: exampleYaml,
       expectFile: "belts/renamed-belt.yaml",
-      expectPattern: /does not match file name/i,
+      expectPattern: /match its file name/i,
     },
   ];
 

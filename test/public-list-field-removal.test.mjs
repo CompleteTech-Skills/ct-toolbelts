@@ -139,6 +139,16 @@ test("optional public belt fields stay omitted through rebuild and offline recon
 
     const changedFiles = await readBeltFolder(beltsFolder);
     const rebuilt = buildBeltList(changedFiles);
+    if (field === "license") {
+      assert.equal(rebuilt.ok, false, label);
+      assert.match(rebuilt.problems[0].message, /CC-BY-4\.0 license/);
+      await writeFile(
+        path.join(beltsFolder, "alpha.yaml"),
+        originalBytes.get("alpha.yaml"),
+        "utf8",
+      );
+      continue;
+    }
     assert.equal(rebuilt.ok, true, label);
     assert.equal(isListCurrent(committedList, rebuilt.text), false, label);
     const rebuiltAlpha = fileRecord(rebuilt.list, "alpha.yaml").belt;
@@ -150,23 +160,15 @@ test("optional public belt fields stay omitted through rebuild and offline recon
       `${label} is absent from regenerated JSON`,
     );
 
-    if (field === "license") {
-      assert.throws(
-        () => resolveOffline(rebuilt.text, "alpha.yaml"),
-        /Public belts must use the CC-BY-4\.0 license/,
-        "offline public-list validation currently requires a license",
-      );
-    } else {
-      const reconstructed = resolveOffline(rebuilt.text, "alpha.yaml");
-      assert.equal(reconstructed.status, "resolved", label);
-      const reconstructedFieldOwner =
-        field === "found_on" ? reconstructed.belt.items[0] : reconstructed.belt;
-      assert.equal(
-        Object.hasOwn(reconstructedFieldOwner, field),
-        false,
-        `${label} stays absent after an offline read`,
-      );
-    }
+    const reconstructed = resolveOffline(rebuilt.text, "alpha.yaml");
+    assert.equal(reconstructed.status, "resolved", label);
+    const reconstructedFieldOwner =
+      field === "found_on" ? reconstructed.belt.items[0] : reconstructed.belt;
+    assert.equal(
+      Object.hasOwn(reconstructedFieldOwner, field),
+      false,
+      `${label} stays absent after an offline read`,
+    );
 
     const sibling = fileRecord(rebuilt.list, "bravo.yaml").belt;
     assert.equal(sibling.name, "bravo");

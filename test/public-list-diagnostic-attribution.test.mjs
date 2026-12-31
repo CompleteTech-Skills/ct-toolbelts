@@ -7,6 +7,7 @@ import {
   buildBeltList,
   readBeltFolder,
 } from "../packages/core/src/belt-list.ts";
+import { checkPublicBelt } from "../packages/core/src/public-belt-file.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 
 const FINGERPRINT = `sha256:${"a".repeat(64)}`;
@@ -17,6 +18,7 @@ function mixedBelt(name, { extraLines = [], packageOrigin = false } = {}) {
     "format_version: 1",
     `name: ${name}`,
     "version: 1.0.0",
+    "license: CC-BY-4.0",
     ...extraLines,
     "items:",
     "  - kind: skill",
@@ -38,11 +40,11 @@ function mixedBelt(name, { extraLines = [], packageOrigin = false } = {}) {
 
 function expectedProblems(files) {
   return files.flatMap(({ name, text }) => {
-    const result = readBelt(text, "portable");
+    const result = checkPublicBelt(name.slice(0, -5), text);
     assert.equal(result.ok, false, `${name} should have a portability problem`);
     return result.problems.map((problem) => ({
       file: `belts/${name}`,
-      message: `line ${problem.line} (${problem.field}): ${problem.message}`,
+      message: `line ${problem.line} (${problem.field}): ${problem.message}${problem.fix ? ` ${problem.fix}` : ""}`,
     }));
   });
 }
@@ -67,7 +69,6 @@ test("public list attributes identical portability fields to the right files thr
       text: mixedBelt("bravo", {
         extraLines: [
           "description: Bravo synthetic belt",
-          "license: CC-BY-4.0",
           "tasks:",
           "  - check a local project",
         ],

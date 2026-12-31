@@ -62,6 +62,7 @@ const TOOL_BELT_BETA = [
   "    server: docs-server",
   "    kind: tool",
   "version: 2.1.0",
+  "license: CC-BY-4.0",
   "name: Beta",
   "format_version: 1",
   "",
@@ -118,6 +119,7 @@ test("input order does not matter, sorts by code unit, and uses explicit key ord
     "format_version",
     "name",
     "version",
+    "license",
     "items",
   ]);
   assert.deepEqual(Object.keys(first.list.belts[0].belt.items[0]), [
@@ -186,7 +188,7 @@ test("bad belt, wrong name, addressless server, and case clash are refused", () 
     { name: "other.yaml", text: SKILL_BELT_ALPHA },
   ]);
   assert.equal(wrongName.ok, false);
-  assert.match(wrongName.problems[0].message, /does not match file name/i);
+  assert.match(wrongName.problems[0].message, /match its file name/i);
 
   const addresslessServer = [
     "format_version: 1",
