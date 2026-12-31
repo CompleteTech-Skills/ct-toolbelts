@@ -80,6 +80,7 @@ function pickerDom() {
     },
   };
   const document = {
+    defaultView: globalThis,
     title: "Search skills, tools and belts",
     activeElement: body,
     addEventListener(_type, listener) {

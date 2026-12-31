@@ -247,10 +247,12 @@ export const PICKER_COLOURS = [
 ] as const;
 
 export const PICKER_SCRIPT = `let latestRequest = 0;
+// Only a document with a browsing context can announce a live-region change.
+const announcementWindow = document.defaultView;
 let announcementTimer = null;
 function cancelAnnouncementTimer() {
   if (announcementTimer === null) return;
-  if (typeof clearTimeout === "function") clearTimeout(announcementTimer);
+  announcementWindow.clearTimeout?.(announcementTimer);
   announcementTimer = null;
 }
 function scheduleAnnouncement(announcement, message, requestId) {
@@ -262,9 +264,9 @@ function scheduleAnnouncement(announcement, message, requestId) {
     announcement.textContent = "";
     return;
   }
-  if (announcement.textContent === text && typeof setTimeout === "function") {
+  if (announcement.textContent === text && typeof announcementWindow?.setTimeout === "function") {
     announcement.textContent = "";
-    announcementTimer = setTimeout(() => {
+    announcementTimer = announcementWindow.setTimeout(() => {
       if (requestId !== latestRequest) return;
       announcementTimer = null;
       announcement.textContent = text;

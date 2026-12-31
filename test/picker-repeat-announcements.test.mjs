@@ -6,7 +6,7 @@ import {
   renderUpdate,
 } from "../packages/picker/src/picker-view.ts";
 
-function pickerDom(initialAnnouncement = "") {
+function pickerDom(initialAnnouncement = "", defaultView = globalThis) {
   const mutations = [];
   class Element {}
   const heading = Object.assign(new Element(), {
@@ -36,6 +36,7 @@ function pickerDom(initialAnnouncement = "") {
     },
   };
   const document = {
+    defaultView,
     title: "Search belts",
     activeElement: keyboardTarget,
     addEventListener(_type, listener) {
@@ -238,4 +239,31 @@ test("late responses leave the repeated count and focus intact across the timer"
   dom.pending[1]({ ok: false, status: 500 });
   await staleFailure;
   checkPage(["", count]);
+});
+
+test("a document without a window keeps the repeated count through a late failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const count = "1 result, 0 skipped sources.";
+  const dom = pickerDom(count, null);
+  const older = dom.submit();
+  const newer = dom.submit();
+  const latest = update("Search for Oak", "Oak", count);
+  answer(dom.pending, 1, latest);
+  await newer;
+
+  function checkPage() {
+    assert.equal(dom.document.title, latest.title);
+    assert.equal(dom.heading.textContent, latest.title);
+    assert.equal(dom.main.innerHTML, latest.main);
+    assert.equal(dom.document.activeElement, dom.keyboardTarget);
+    assert.equal(dom.keyboardTarget.focusCount, 1);
+    assert.equal(dom.announcement.textContent, count);
+    assert.deepEqual(dom.mutations, [{ oldValue: count, value: count }]);
+  }
+
+  checkPage();
+  dom.pending[0]({ ok: false, status: 500 });
+  await older;
+  t.mock.timers.runAll();
+  checkPage();
 });

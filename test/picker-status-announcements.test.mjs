@@ -125,6 +125,7 @@ function createPickerDom({
   const pending = [];
 
   const document = {
+    defaultView: { setTimeout: setTimeoutFn, clearTimeout: clearTimeoutFn },
     title,
     activeElement: byId["search-submit"] ?? null,
     addEventListener(type, listener) {
@@ -140,17 +141,17 @@ function createPickerDom({
     },
   };
 
-  const setTimeoutFn = (callback, delay) => {
+  function setTimeoutFn(callback, delay) {
     const id = nextTimerId++;
     scheduled.push({ id, callback, delay, cancelled: false, ran: false });
     return id;
-  };
+  }
 
-  const clearTimeoutFn = (id) => {
+  function clearTimeoutFn(id) {
     cancelledIds.push(id);
     const entry = scheduled.find((item) => item.id === id);
     if (entry) entry.cancelled = true;
-  };
+  }
 
   const fetchImpl = (url, options) => {
     const request = deferred();
@@ -164,18 +165,8 @@ function createPickerDom({
     "HTMLElement",
     "FormData",
     "fetch",
-    "setTimeout",
-    "clearTimeout",
     PICKER_SCRIPT,
-  )(
-    document,
-    FakeHTMLFormElement,
-    FakeHTMLElement,
-    FakeFormData,
-    fetchImpl,
-    setTimeoutFn,
-    clearTimeoutFn,
-  );
+  )(document, FakeHTMLFormElement, FakeHTMLElement, FakeFormData, fetchImpl);
 
   const submit = (submitter = null) => {
     const listener = listeners.get("submit");
@@ -438,6 +429,7 @@ for (const timing of ["before", "after"]) {
     }
 
     checkPage([""]);
+    assert.equal(dom.scheduled.length, 1);
     assert.equal(dom.scheduled[0].delay, 0);
     if (timing === "before") await failOlder([""]);
     assert.equal(dom.flushNextTimer(), true);
