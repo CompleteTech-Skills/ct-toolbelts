@@ -480,6 +480,30 @@ test("keeps same-ID subjects from separate reviews available for example reading
   assert.match(selectedSecond.view.announcement, /Showing.*Acme/);
 });
 
+test("selects the requested scope when example targets share review and subject IDs", () => {
+  const skill = target("skill", "shared:x", "Skill X");
+  const provider = target("provider", "shared:x", "Provider X");
+  const initial = createChoiceExplanationState(provider, {
+    availableTargets: [skill, provider],
+  });
+  const opened = handleChoiceExplanationAction(initial, {
+    action: [CHOICE_EXPLANATION_OPEN_ACTION],
+    ...binding(provider),
+  });
+
+  const selectedSkill = handleChoiceExplanationAction(opened.state, {
+    action: [CHOICE_SCENARIO_READING_ACTION],
+    subject: [JSON.stringify([skill.reviewId, skill.scope, skill.subjectId])],
+    scenario: ["same-version"],
+  });
+
+  assert.equal(
+    selectedSkill.state.exampleTargetId,
+    JSON.stringify([skill.reviewId, skill.scope, skill.subjectId]),
+  );
+  assert.match(selectedSkill.view.announcement, /Showing.*Skill X/);
+});
+
 test("cancellation from form or examples clears draft with no permission writes", () => {
   const belt = target("belt", "belt:cancel", "Cancel belt", null);
   const initial = createChoiceExplanationState(belt, {

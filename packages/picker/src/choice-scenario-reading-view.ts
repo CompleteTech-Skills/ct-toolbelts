@@ -21,6 +21,7 @@ export type ChoiceScenarioReadingAction =
       readonly ok: true;
       readonly subjectId: string;
       readonly reviewId?: string;
+      readonly scope: ApprovalChoiceExampleTarget["scope"];
       readonly scenario: ApprovalScenarioName;
     }
   | { readonly ok: false; readonly message: string };
@@ -224,6 +225,7 @@ export function readChoiceScenarioReadingAction(
     ok: true,
     subjectId: target.subjectId,
     ...(target.reviewId !== undefined ? { reviewId: target.reviewId } : {}),
+    scope: target.scope,
     // A new-item scenario does not apply to a single skill; show its first example.
     scenario: scenario?.scenario ?? available[0]!.scenario,
   };

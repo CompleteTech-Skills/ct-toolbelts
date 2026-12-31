@@ -893,12 +893,7 @@ export function handleChoiceExplanationAction(
       mode: "examples",
       exampleTargetId: targetKey({
         reviewId: readingAction.reviewId ?? currentState.activeTarget.reviewId,
-        scope: currentState.availableTargets.find(
-          (entry) =>
-            entry.subjectId === readingAction.subjectId &&
-            (readingAction.reviewId === undefined ||
-              entry.reviewId === readingAction.reviewId),
-        )!.scope,
+        scope: readingAction.scope,
         subjectId: readingAction.subjectId,
       }),
       scenario: readingAction.scenario,
