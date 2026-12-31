@@ -254,7 +254,7 @@ export function contextUsage(input: {
       !(event.kind === "tool" && estimate.item.definitionInContext === false);
     estimate.item.charactersUntilNextToken = distancesKnown
       ? estimate.codePoints === 0
-        ? 4
+        ? 1
         : 4 - ((estimate.codePoints - 1) % 4)
       : null;
     estimate.item.trailingCharactersToRemoveForOneToken =
