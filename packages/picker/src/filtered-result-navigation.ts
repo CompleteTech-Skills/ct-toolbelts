@@ -1,7 +1,6 @@
 import {
   CATEGORIES,
   taskText,
-  type Category,
   type FieldOrigin,
   type IndexEntry,
 } from "../../core/src/index-entry.ts";
@@ -29,6 +28,10 @@ import {
   type PickerView,
   type ViewNode,
 } from "./picker-view.ts";
+import {
+  buildCategoryBrowseCounts,
+  categoryBrowseCountsView,
+} from "./filter-browse-category-counts.ts";
 
 const DEFAULT_PAGE_LIMIT = 5;
 const MAX_PAGE_LIMIT = 50;
@@ -144,20 +147,6 @@ function readSingleString(
 
 function snapshotEntries(index: Pick<LocalIndex, "all">): IndexEntry[] {
   return index.all().map((entry) => inferFields(structuredClone(entry)));
-}
-
-function matchesFilters(
-  entry: IndexEntry,
-  text: string,
-  filters: IndexFilters,
-): boolean {
-  return (
-    searchIndex([entry], {
-      ...(text === "" ? {} : { text }),
-      filters,
-      limit: 1,
-    }).total > 0
-  );
 }
 
 function countMatches(
@@ -290,37 +279,6 @@ function buildFilterForm(
     selectField("category", "Category", filters.category, CATEGORIES),
     selectField("kind", "Type", filters.kind, KINDS),
     el("button", { type: "submit", id: "filter-submit" }, "Show results"),
-  );
-}
-
-function buildCategoryBrowse(
-  entries: readonly IndexEntry[],
-  text: string,
-  filters: IndexFilters,
-): ViewNode {
-  const counts = CATEGORIES.flatMap((category: Category) => {
-    const count = entries.filter((entry) =>
-      matchesFilters(entry, text, { ...filters, category }),
-    ).length;
-    return count > 0 ? [{ category, count }] : [];
-  });
-  return el(
-    "section",
-    { "aria-label": "Browse by category" },
-    el("h2", {}, "Browse by category"),
-    ...(counts.length === 0
-      ? [el("p", {}, "No categories match the current filters.")]
-      : counts.map(({ category, count }) =>
-          actionForm(
-            "filter-index",
-            { ...hiddenStateFields(text, filters, "category"), category },
-            el(
-              "button",
-              { type: "submit", id: `browse-category-${category}` },
-              `${category} (${count})`,
-            ),
-          ),
-        )),
   );
 }
 
@@ -547,7 +505,11 @@ function renderViewForState(
     ),
   ];
   const form = buildFilterForm(text, filters, tasks);
-  const browse = buildCategoryBrowse(allEntries, text, filters);
+  const browse = categoryBrowseCountsView(
+    buildCategoryBrowseCounts(allEntries, text, filters),
+    text,
+    filters,
+  );
 
   if (session === null || result === null) {
     const announcement =

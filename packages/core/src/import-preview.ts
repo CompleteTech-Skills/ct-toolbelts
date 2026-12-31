@@ -427,6 +427,35 @@ async function readLinkBytes(
   }
 }
 
+export function projectImportRows(belt: Belt): ImportRow[] {
+  const rows: ImportRow[] = [];
+  for (const item of belt.items) {
+    if (item.kind === "skill") {
+      const provider = item.repo.split("/")[1] ?? "";
+      rows.push({
+        kind: "skill",
+        name: item.name,
+        provider,
+        repo: item.repo,
+        path: item.path,
+        commit: item.commit,
+      });
+    } else {
+      const address = item.package ?? item.url ?? null;
+      for (const tool of item.tools) {
+        rows.push({
+          kind: "tool",
+          server: item.server,
+          tool: tool.name,
+          fingerprint: tool.fingerprint,
+          address,
+        });
+      }
+    }
+  }
+  return rows;
+}
+
 export async function previewImport(
   source: ImportSource,
   deps: ImportDeps,
@@ -477,31 +506,7 @@ export async function previewImport(
   }
 
   const { belt } = parsed;
-  const rows: ImportRow[] = [];
-  for (const item of belt.items) {
-    if (item.kind === "skill") {
-      const provider = item.repo.split("/")[1] ?? "";
-      rows.push({
-        kind: "skill",
-        name: item.name,
-        provider,
-        repo: item.repo,
-        path: item.path,
-        commit: item.commit,
-      });
-    } else {
-      const address = item.package ?? item.url ?? null;
-      for (const tool of item.tools) {
-        rows.push({
-          kind: "tool",
-          server: item.server,
-          tool: tool.name,
-          fingerprint: tool.fingerprint,
-          address,
-        });
-      }
-    }
-  }
+  const rows = projectImportRows(belt);
 
   const description =
     belt.description === undefined ? null : cleanDescription(belt.description);

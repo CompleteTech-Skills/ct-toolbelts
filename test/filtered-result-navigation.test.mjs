@@ -119,6 +119,9 @@ test("empty browsing shows categories including worked-out entries and has no ac
   assert.match(html, /Browse by category/);
   assert.match(html, /documents-and-files \(1\)/);
   assert.match(html, /security \(1\)/);
+  assert.match(html, /0 stated, 1 worked out by Tool Belts/);
+  assert.match(html, /1 stated, 0 worked out by Tool Belts/);
+  assert.match(html, /0 stated, 0 worked out by Tool Belts/);
 
   // Stored records remain unmodified (worked-out category is not persisted).
   assert.equal(index.get("belt:pdf-kit")?.category, undefined);
@@ -463,6 +466,7 @@ test("category counts include the active search text", async () => {
   const state = startFilteredNavigation(index, { text: "pdf" });
   const html = renderNodes(state.view.body);
   assert.match(html, /documents-and-files \(1\)/);
+  assert.match(html, /0 stated, 1 worked out by Tool Belts/);
   assert.doesNotMatch(html, /security \(1\)/);
 
   const categoryForm = findFormByButtonId(
@@ -524,6 +528,10 @@ test("task filter counts use search normalization for plural task labels", async
   });
   assert.equal(browsed.result?.total, 1);
   assert.match(renderNodes(browsed.view.body), /documents-and-files \(1\)/);
+  assert.match(
+    renderNodes(browsed.view.body),
+    /1 stated, 0 worked out by Tool Belts/,
+  );
 
   const missingCategory = handleFilteredNavigation(index, {
     action: ["filter-index"],
