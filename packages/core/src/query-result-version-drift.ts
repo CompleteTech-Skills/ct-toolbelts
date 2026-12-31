@@ -63,6 +63,15 @@ export type QueryResultNewlyHidden = {
   wasOnFirstPage?: boolean;
 };
 
+export type QueryResultHiddenDeparture = {
+  id: string;
+  name: string;
+  line: string;
+  hiddenBy: (keyof IndexFilters)[];
+  reason: "unhidden" | "removed" | "no-longer-matches";
+  newRank?: number;
+};
+
 export type QueryResultVersionDrift = {
   pageSize: number;
   beforeTotal: number;
@@ -80,6 +89,7 @@ export type QueryResultVersionDrift = {
     exited: QueryResultMover[];
   };
   newlyHidden: QueryResultNewlyHidden[];
+  hiddenDepartures: QueryResultHiddenDeparture[];
 };
 
 type RankedVisible = {
@@ -240,6 +250,7 @@ export function compareQueryResultVersions(
   const enteredFirstPage: QueryResultMover[] = [];
   const exitedFirstPage: QueryResultMover[] = [];
   const newlyHidden: QueryResultNewlyHidden[] = [];
+  const hiddenDepartures: QueryResultHiddenDeparture[] = [];
   let unchangedCount = 0;
 
   for (const current of afterState.visible) {
@@ -373,6 +384,32 @@ export function compareQueryResultVersions(
     }
   }
 
+  for (const [id, beforeHidden] of beforeState.hiddenById) {
+    if (afterState.hiddenById.has(id)) continue;
+
+    const current = afterState.visibleById.get(id);
+    if (current !== undefined) {
+      hiddenDepartures.push({
+        id,
+        name: beforeHidden.entry.name,
+        line: beforeHidden.line,
+        hiddenBy: [...beforeHidden.hiddenBy],
+        reason: "unhidden",
+        newRank: current.rank,
+      });
+    } else {
+      hiddenDepartures.push({
+        id,
+        name: beforeHidden.entry.name,
+        line: beforeHidden.line,
+        hiddenBy: [...beforeHidden.hiddenBy],
+        reason: afterState.entriesById.has(id)
+          ? "no-longer-matches"
+          : "removed",
+      });
+    }
+  }
+
   newlyHidden.sort((a, b) => {
     if (a.oldRank !== undefined && b.oldRank !== undefined) {
       return a.oldRank - b.oldRank;
@@ -403,5 +440,6 @@ export function compareQueryResultVersions(
       exited: exitedFirstPage,
     },
     newlyHidden,
+    hiddenDepartures,
   };
 }

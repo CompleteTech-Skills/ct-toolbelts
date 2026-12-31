@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { noOrganizations } from "../packages/core/src/own-organization.ts";
 import {
+  ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION,
+  ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION,
+} from "../packages/picker/src/organization-membership-overview.ts";
+import {
   ORGANIZATION_REVIEW_BATCH_ACTION,
   readOrganizationReviewBatchReturn,
   resumeOrganizationReviewBatch,
@@ -50,6 +54,85 @@ test("restores the same cursor login across case changes and reordering", () => 
   assert.match(rendered, /Organization membership overview/i);
   assert.match(rendered, /Navigation is ephemeral/i);
   assert.deepEqual(refreshed, snapshot);
+});
+
+test("batch return routes overview pagination and cancel to the matching page", () => {
+  const organizations = [
+    "alpha",
+    "bravo",
+    "charlie",
+    "delta",
+    "echo",
+    "foxtrot",
+  ].map((login) => ({ login, membership: "unchecked" }));
+  const first = resumeOrganizationReviewBatch(organizations, {
+    login: "alpha",
+  });
+  assert.match(
+    renderUpdate(first.overview).main,
+    /showing 1-5 of 6 organizations/i,
+  );
+  const next = readOrganizationReviewBatchReturn(
+    { action: [ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION], page: ["0"] },
+    organizations,
+    first.cursor,
+  );
+  assert.match(
+    renderUpdate(next.overview).main,
+    /showing 6-6 of 6 organizations/i,
+  );
+  const previous = readOrganizationReviewBatchReturn(
+    { action: [ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION], page: ["1"] },
+    organizations,
+    first.cursor,
+  );
+  assert.match(
+    renderUpdate(previous.overview).main,
+    /showing 1-5 of 6 organizations/i,
+  );
+  const returned = readOrganizationReviewBatchReturn(
+    { action: ["cancel"], returnOrganization: ["foxtrot"], page: ["1"] },
+    organizations,
+    first.cursor,
+  );
+  assert.equal(returned.status, "cancelled");
+  assert.equal(returned.granted, false);
+  assert.match(
+    renderUpdate(returned.overview).main,
+    /showing 6-6 of 6 organizations/i,
+  );
+  assert.match(renderUpdate(returned.view).main, /cancelled/i);
+  assert.match(
+    renderUpdate(returned.view).main,
+    /showing 6-6 of 6 organizations/i,
+  );
+  assert.doesNotMatch(
+    returned.explanation,
+    /was removed from the organization list/i,
+  );
+});
+
+test("cancel announces when the requested return organization was removed", () => {
+  const organizations = [
+    { login: "alpha", membership: "unchecked" },
+    { login: "charlie", membership: "unchecked" },
+  ];
+  const returned = readOrganizationReviewBatchReturn(
+    { action: ["cancel"], returnOrganization: ["bravo"] },
+    organizations,
+    { login: "bravo" },
+  );
+
+  assert.equal(returned.status, "cancelled");
+  assert.match(
+    returned.explanation,
+    /bravo was removed from the organization list/i,
+  );
+  assert.match(
+    renderUpdate(returned.view).main,
+    /bravo was removed from the organization list/i,
+  );
+  assert.equal(returned.granted, false);
 });
 
 test("selected warnings reuse case-insensitive membership facts and conflicts", () => {

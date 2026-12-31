@@ -1,4 +1,8 @@
-import type { LoadScoreInput } from "./load-score.ts";
+import {
+  addDecimalNumbers,
+  calculateResidentTokenTotal,
+  type LoadScoreInput,
+} from "./load-score.ts";
 
 export type ContextReport = {
   totalWindow: number | null;
@@ -87,11 +91,16 @@ function availableFor(
     };
   }
   if (phase === "mid-session" && report.freeSpace !== null) {
-    const residentTokens = existingItems.reduce(
-      (sum, item) => sum + (isResident(item) ? item.tokens : 0),
-      0,
-    );
-    const tokens = report.freeSpace + residentTokens;
+    const residentTokens = calculateResidentTokenTotal({
+      items: existingItems.filter(isResident).map(({ kind, tokens }) => ({
+        kind,
+        tokens,
+        loaded: false,
+        resident: true,
+      })),
+    });
+    validNumber("resident context", residentTokens);
+    const tokens = addDecimalNumbers(report.freeSpace, residentTokens);
     validNumber("available context", tokens);
     return { tokens, basis: "free-space", estimate: false };
   }

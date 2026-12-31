@@ -112,7 +112,7 @@ test("refuses unrecognized categories including spelling, case, and whitespace m
       assert.equal(result.problems.length, 1);
       const [problem] = result.problems;
       assert.equal(problem.field, "category");
-      assert.equal(problem.line, 1);
+      assert.equal(problem.line, 5);
       assert.ok(problem.message.length > 0);
       for (const supported of CATEGORIES) {
         assert.ok(
@@ -173,7 +173,10 @@ test("preserves simultaneous license, name, and category errors", () => {
       allThreeBad.problems.map((problem) => problem.field),
       ["license", "name", "category"],
     );
-    assert.ok(allThreeBad.problems.every((problem) => problem.line === 1));
+    assert.deepEqual(
+      allThreeBad.problems.map((problem) => problem.line),
+      [1, 2, 4],
+    );
     assert.ok(allThreeBad.problems.every((problem) => problem.fix.length > 0));
   }
 });
