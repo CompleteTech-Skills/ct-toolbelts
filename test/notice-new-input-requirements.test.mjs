@@ -70,6 +70,85 @@ test("distinguishes newly added required fields from newly added optional fields
   ]);
 });
 
+test("distinguishes one required key containing a comma from two required keys", async () => {
+  const before = { name: "lookup", inputSchema: { type: "object" } };
+  const properties = { state: {}, "city, state": {}, city: {} };
+  async function rows(required) {
+    return listItems(
+      await compare(before, {
+        name: "lookup",
+        inputSchema: { type: "object", properties, required },
+      }),
+    );
+  }
+
+  const single = await rows(["city, state"]);
+  const pair = await rows(["state", "city"]);
+  const added = 'Added: "city", "city, state", "state".';
+  assert.deepEqual(single, [added, 'Added required: "city, state".']);
+  assert.deepEqual(pair, [added, 'Added required: "city", "state".']);
+});
+
+test("escapes quotes in added output keys even without a comma", async () => {
+  const before = { name: "lookup", outputSchema: { type: "object" } };
+  const after = {
+    name: "lookup",
+    outputSchema: {
+      type: "object",
+      properties: { id: {}, 'say "hi"': {} },
+      required: ['say "hi"'],
+    },
+  };
+  assert.deepEqual(listItems(await compare(before, after, ["outputSchema"])), [
+    'Added: "id", "say \\"hi\\"".',
+    'Added required: "say \\"hi\\"".',
+  ]);
+});
+
+test("preserves whitespace and escapes in optional additions", async () => {
+  const before = { name: "lookup", inputSchema: { type: "object" } };
+  for (const key of [
+    " id",
+    "id ",
+    "line\nbreak",
+    "line\\nbreak",
+    "user's id",
+  ]) {
+    const after = {
+      name: "lookup",
+      inputSchema: { type: "object", properties: { [key]: {} } },
+    };
+    assert.deepEqual(listItems(await compare(before, after)), [
+      `Added: ${JSON.stringify(key)}.`,
+    ]);
+  }
+});
+
+test("preserves key boundaries in removal, requirement and definition rows", async () => {
+  const before = {
+    name: "lookup",
+    inputSchema: {
+      type: "object",
+      properties: { "old, key": {}, "city, state": {}, "": {} },
+      required: [""],
+    },
+  };
+  const after = {
+    name: "lookup",
+    inputSchema: {
+      type: "object",
+      properties: { "city, state": { type: "string" }, "": {} },
+      required: ["city, state"],
+    },
+  };
+  assert.deepEqual(listItems(await compare(before, after)), [
+    'Removed: "old, key".',
+    'Now required: "city, state".',
+    'Now optional: "".',
+    'Changed definition: "city, state".',
+  ]);
+});
+
 test("separates newly added required inputs from existing optional inputs becoming required", async () => {
   const before = {
     name: "lookup",

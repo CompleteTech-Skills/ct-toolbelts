@@ -68,6 +68,16 @@ function fallback(notice: UpdateNotice): ViewElement {
   );
 }
 
+function propertyRow(label: string, names: string[], group = names): string[] {
+  if (names.length === 0) return [];
+  const quote = group.some(
+    (name) =>
+      name === "" || name.trim() !== name || /[,"'\\\p{Cc}]/u.test(name),
+  );
+  const displayed = quote ? names.map((name) => JSON.stringify(name)) : names;
+  return [`${label}: ${displayed.join(", ")}.`];
+}
+
 function schemaRows(prior: ObjectSchema, current: ObjectSchema): string[] {
   const priorNames = Object.keys(prior.properties).sort();
   const currentNames = Object.keys(current.properties).sort();
@@ -93,18 +103,12 @@ function schemaRows(prior: ObjectSchema, current: ObjectSchema): string[] {
   );
 
   return [
-    ...(added.length ? [`Added: ${added.join(", ")}.`] : []),
-    ...(addedRequired.length
-      ? [`Added required: ${addedRequired.join(", ")}.`]
-      : []),
-    ...(removed.length ? [`Removed: ${removed.join(", ")}.`] : []),
-    ...(becameRequired.length
-      ? [`Now required: ${becameRequired.join(", ")}.`]
-      : []),
-    ...(becameOptional.length
-      ? [`Now optional: ${becameOptional.join(", ")}.`]
-      : []),
-    ...(changed.length ? [`Changed definition: ${changed.join(", ")}.`] : []),
+    ...propertyRow("Added", added),
+    ...propertyRow("Added required", addedRequired, added),
+    ...propertyRow("Removed", removed),
+    ...propertyRow("Now required", becameRequired),
+    ...propertyRow("Now optional", becameOptional),
+    ...propertyRow("Changed definition", changed),
   ];
 }
 
