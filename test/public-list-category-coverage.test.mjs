@@ -334,6 +334,12 @@ test("quotes and escapes free-text labels in every transition line", () => {
   );
   assert.equal(multiline.split("\n").length, 4);
   assert.doesNotMatch(multiline, /^design$/m);
+
+  const escaped = changedLabelSummary("web", 'mobile "desktop"\\screen');
+  assert.match(
+    escaped,
+    /category label changed from "web" to "mobile \\"desktop\\"\\\\screen"/,
+  );
 });
 
 test("keeps explicit other category separate from missing category and distinguishes newly missing field", () => {
