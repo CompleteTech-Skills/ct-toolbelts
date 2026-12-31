@@ -145,11 +145,26 @@ function selectField(
   current: string | undefined,
   options: readonly string[],
 ): ReturnType<typeof el> {
-  const unavailableTask =
-    name === "task" &&
-    current !== undefined &&
-    !options.some((value) => value.toLowerCase() === current.toLowerCase());
-  const values = unavailableTask ? [current, ...options] : options;
+  let selected = current;
+  let values = options;
+  let unavailableTask = false;
+  if (name === "task" && current !== undefined) {
+    // Matching ignores case, but a native single select must submit one spelling.
+    const key = current.toLowerCase();
+    const matches = (value: string) => value.toLowerCase() === key;
+    const available = options.includes(current)
+      ? current
+      : options.find(matches);
+    if (available === undefined) {
+      unavailableTask = true;
+      values = [current, ...options];
+    } else {
+      selected = available;
+      values = options.filter(
+        (value) => value === available || !matches(value),
+      );
+    }
+  }
   return el(
     "label",
     {},
@@ -161,16 +176,7 @@ function selectField(
       ...values.map((value) =>
         el(
           "option",
-          {
-            value,
-            ...((
-              name === "task"
-                ? value.toLowerCase() === current?.toLowerCase()
-                : value === current
-            )
-              ? { selected: true }
-              : {}),
-          },
+          { value, ...(value === selected ? { selected: true } : {}) },
           unavailableTask && value === current
             ? `${value} (no longer available)`
             : value,
