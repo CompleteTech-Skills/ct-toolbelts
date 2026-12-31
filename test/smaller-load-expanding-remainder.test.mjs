@@ -10,11 +10,15 @@ import { waitingOmissionsBySize } from "../packages/picker/src/waiting-omissions
 
 const belt = { id: "belt:expanding", name: "Expanding Belt", version: "1.0.0" };
 const requested = [
+  { id: "small-b", name: "Shared", kind: "skill", tokens: 4_000 },
   { id: "large-tool", name: "Shared", kind: "tool", tokens: 14_000 },
   { id: "medium-tool", name: "Medium Tool", kind: "tool", tokens: 10_000 },
-  { id: "small-b", name: "Shared", kind: "skill", tokens: 4_000 },
   { id: "small-a", name: "Shared", kind: "skill", tokens: 4_000 },
 ];
+
+function itemLines(message) {
+  return message.split("\n").filter((line) => line.startsWith("- "));
+}
 
 function makeQueue() {
   let id = 0;
@@ -101,8 +105,10 @@ test("same subset passes before selected skill expands, waits afterwards, and a 
     ["large-tool", "small-a"],
   );
   assert.match(afterDirect.agentMessage, /Load score is 76\.5 \(limit 75\)/);
-  assert.match(afterDirect.agentMessage, /Shared \[large-tool\]/);
-  assert.match(afterDirect.agentMessage, /Shared \[small-a\]/);
+  assert.deepEqual(itemLines(afterDirect.agentMessage), [
+    "- Shared [large-tool] (14000 tokens)",
+    "- Shared [small-a] (4000 tokens)",
+  ]);
   assert.deepEqual(afterRetry.plan, afterDirect);
   assert.equal(afterRetry.whatWasLeftOut, "");
   assertStillWaiting(waitingRequests, original.waitingRequest);
@@ -153,10 +159,10 @@ test("same subset passes before selected skill expands, waits afterwards, and a 
     ],
   );
   assert.match(fittedRetry.whatWasLeftOut, /score 66\.5, limit 75/);
-  assert.ok(
-    fittedRetry.whatWasLeftOut.indexOf("Shared [large-tool]") <
-      fittedRetry.whatWasLeftOut.indexOf("Shared [small-b]"),
-  );
+  assert.deepEqual(itemLines(fittedRetry.whatWasLeftOut), [
+    "- Shared [large-tool] (14000 tokens): Left out because the full load scored 112.5 (limit 75).",
+    "- Shared [small-b] (4000 tokens): Left out because the full load scored 112.5 (limit 75).",
+  ]);
   assertStillWaiting(waitingRequests, original.waitingRequest);
 
   const returningSummary = waitingOmissionsBySize({
@@ -168,12 +174,12 @@ test("same subset passes before selected skill expands, waits afterwards, and a 
   });
   assert.ok(returningSummary !== null);
   assert.match(returningSummary, /original score 97\.5, limit 75/);
-  assert.match(returningSummary, /smaller load went ahead/);
+  assert.match(returningSummary, /smaller load went ahead with score 66\.5\./);
   assert.match(returningSummary, /request is still waiting/);
-  assert.ok(
-    returningSummary.indexOf("Shared [large-tool] — 14000 tokens") <
-      returningSummary.indexOf("Shared [small-b] — 4000 tokens"),
-  );
+  assert.deepEqual(itemLines(returningSummary), [
+    "- Shared [large-tool] — 14000 tokens",
+    "- Shared [small-b] — 4000 tokens",
+  ]);
   assert.match(returningSummary, /Estimated omitted size: 18000 tokens/);
 
   // Agent cannot confirm the waiting request; person still can.
@@ -352,9 +358,10 @@ test("tied omitted identities are ordered by id and disambiguated for the return
     ["drop-a", "drop-b"],
   );
   const summary = whatWasLeftOut(plan.score, plan.leftOut);
-  assert.ok(
-    summary.indexOf("Shared [drop-a]") < summary.indexOf("Shared [drop-b]"),
-  );
+  assert.deepEqual(itemLines(summary), [
+    "- Shared [drop-a] (12000 tokens): Left out because the full load scored 92 (limit 75).",
+    "- Shared [drop-b] (12000 tokens): Left out because the full load scored 92 (limit 75).",
+  ]);
 });
 
 test("refused retries leave the waiting request intact with no automatic confirmation", () => {
