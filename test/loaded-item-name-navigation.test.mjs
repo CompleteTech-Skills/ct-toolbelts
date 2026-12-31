@@ -536,6 +536,52 @@ test("empty search, whitespace search, clear search, and no-match query behave c
   assert.match(renderNodes(state.view.body), /25/);
 });
 
+test("clear search waits for an in-flight find and cannot be overwritten by it", async () => {
+  const snapshot = makeSnapshot({
+    loaded: [{ id: "alpha", kind: "tool", name: "Alpha", tokens: 200 }],
+  });
+  let startRead;
+  let releaseRead;
+  const readStarted = new Promise((resolve) => {
+    startRead = resolve;
+  });
+  const heldRead = new Promise((resolve) => {
+    releaseRead = resolve;
+  });
+  let holdNextRead = true;
+  const nav = createLoadedItemNameNavigation({
+    async read() {
+      if (holdNextRead) {
+        holdNextRead = false;
+        startRead();
+        await heldRead;
+      }
+      return snapshot;
+    },
+    async unload() {
+      return { ok: true };
+    },
+  });
+
+  const find = nav.handle({
+    action: [FIND_LOADED_ITEM_ACTION],
+    query: ["Alpha"],
+  });
+  await readStarted;
+  const clear = nav.handle({ action: [CLEAR_LOADED_ITEM_SEARCH_ACTION] });
+  releaseRead();
+  await find;
+  const state = await clear;
+
+  assert.equal(state.query, "");
+  assert.deepEqual(state.matches, []);
+  assert.equal(state.currentMatch, null);
+  assert.match(state.view.announcement ?? "", /Search cleared\./);
+  const refreshed = await nav.refresh();
+  assert.equal(refreshed.query, "");
+  assert.deepEqual(refreshed.matches, []);
+});
+
 test("read failure returns unavailable snapshot view without leaking error details", async () => {
   const nav = createLoadedItemNameNavigation({
     async read() {

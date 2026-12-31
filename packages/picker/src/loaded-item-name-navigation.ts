@@ -503,6 +503,7 @@ export function createLoadedItemNameNavigation(
   let currentId: string | null = null;
   let lastSnapshot: LoadedSnapshot | null = null;
   let readFailed = false;
+  let operationQueue: Promise<void> = Promise.resolve();
   let lastView: PickerView = {
     title: "Loaded items",
     body: [
@@ -896,9 +897,18 @@ export function createLoadedItemNameNavigation(
     return currentState();
   }
 
+  function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = operationQueue.then(operation, operation);
+    operationQueue = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
   return {
-    refresh,
-    handle,
+    refresh: () => enqueue(refresh),
+    handle: (values) => enqueue(() => handle(values)),
     view: () => lastView,
     state: currentState,
   };
