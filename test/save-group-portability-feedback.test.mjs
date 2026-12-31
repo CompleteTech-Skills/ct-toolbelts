@@ -1,0 +1,224 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { buildSaveQuestion } from "../packages/core/src/save-question.ts";
+import { renderUpdate } from "../packages/picker/src/picker-view.ts";
+import {
+  SAVE_QUESTION_ACTION,
+  submitSaveQuestion,
+} from "../packages/picker/src/save-belt-screen.ts";
+import { SAVE_SELECTION_GROUP_FIELD } from "../packages/picker/src/save-selection-keyboard-groups.ts";
+import {
+  applySaveGroupPortabilityFeedback,
+  saveGroupPortabilityFeedbackView,
+} from "../packages/picker/src/save-group-portability-feedback.ts";
+
+function question() {
+  const tool = (server, name, origin = {}) => ({
+    ref: { kind: "tool", id: `${server}/${name}` },
+    item: {
+      kind: "tool",
+      server,
+      ...origin,
+      tools: [{ name, fingerprint: `sha256:${"a".repeat(64)}` }],
+    },
+  });
+  const candidates = [
+    {
+      ref: { kind: "skill", id: "alpha/find" },
+      item: {
+        kind: "skill",
+        name: "audit",
+        repo: "github.com/example/skills",
+        path: "skills/audit",
+        commit: "a".repeat(40),
+      },
+    },
+    tool("alpha", "find"),
+    tool("alpha", "list"),
+    tool("beta", "find"),
+    tool("public", "find", { package: "npm:@example/public@1.0.0" }),
+    tool("public", "list", { package: "npm:@example/public@1.0.0" }),
+    tool("remote", "find", { url: "https://example.org/tools" }),
+  ];
+  return buildSaveQuestion({
+    candidates,
+    events: [0, 1].map((i) => ({
+      type: "use",
+      item: candidates[i].ref,
+      time: "2026-12-30T10:00:00.000Z",
+      round: 1,
+    })),
+    job: "Audit tools",
+    takenNames: [],
+  });
+}
+
+function edit(q, instruction, state = {}, fields = {}) {
+  const change = applySaveGroupPortabilityFeedback(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      [SAVE_SELECTION_GROUP_FIELD]: [instruction],
+      ...fields,
+    },
+    state,
+  );
+  assert.ok(change);
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, change.state),
+  );
+  assert.equal(update.announcement, change.announcement);
+  assert.ok(update.main.includes(change.announcement));
+  return { ...change, html: update.main };
+}
+
+test("used defaults show a partial group and only its selected local tools", () => {
+  const q = question();
+  const { main, announcement } = renderUpdate(
+    saveGroupPortabilityFeedbackView(q),
+  );
+  assert.match(main, /name="name" value="audit-tools"/);
+  assert.deepEqual(
+    [...main.matchAll(/name="selected" value="(\d+)" checked/g)].map(
+      (m) => m[1],
+    ),
+    ["0", "1"],
+  );
+  assert.match(main, /alpha tools: 1 of 2 selected/);
+  assert.match(main, /alpha: find</);
+  assert.doesNotMatch(main, /beta: find|alpha: find, list/);
+  assert.match(announcement, /2 of 7 items selected overall/);
+  assert.match(announcement, /local only.*alpha/i);
+  assert.doesNotMatch(announcement, /beta|public|remote/);
+  assert.match(main, /value="server:alpha:select" formnovalidate/);
+  assert.match(main, /value="server:alpha:clear" formnovalidate/);
+  assert.deepEqual(
+    [...main.matchAll(/name="choice" value="([^"]+)"/g)].map((m) => m[1]),
+    ["save", "not-now", "never-in-project"],
+  );
+});
+
+test("edits keep manual choices and name, and only the last local clear restores portability", () => {
+  const q = question();
+  const fields = { name: ["  My draft  "], selected: ["2", "4", "6"] };
+  const snapshot = structuredClone({ q, fields });
+  const both = edit(q, "server:beta:select", {}, fields);
+  assert.match(both.announcement, /4 of 7 items selected overall/);
+  assert.match(both.announcement, /local only.*alpha, beta/i);
+  assert.doesNotMatch(both.announcement, /public|remote/);
+  assert.match(both.html, /alpha: list</);
+  assert.match(both.html, /beta: find</);
+  assert.match(both.html, /public tools: 1 of 2 selected/);
+
+  const one = edit(q, "server:alpha:clear", both.state);
+  assert.equal(one.portabilityRestored, false);
+  assert.match(one.announcement, /alpha tools: 0 of 2 selected/);
+  assert.match(one.announcement, /3 of 7 items selected overall/);
+  assert.match(one.announcement, /local only.*beta/i);
+  assert.doesNotMatch(one.announcement, /restored|local only.*alpha/i);
+  assert.doesNotMatch(one.html, /alpha: list</);
+
+  const cleared = edit(q, "server:beta:clear", one.state);
+  assert.equal(cleared.portabilityRestored, true);
+  assert.match(cleared.announcement, /2 of 7 items selected overall/);
+  assert.match(cleared.announcement, /portability restored/i);
+  assert.doesNotMatch(cleared.html, /beta: find|local only/i);
+  assert.equal(cleared.state.name, fields.name[0]);
+  assert.match(cleared.html, /value="  My draft  "/);
+  assert.deepEqual(cleared.state.selected, [q.items[4].ref, q.items[6].ref]);
+  assert.deepEqual({ q, fields }, snapshot);
+
+  const portable = edit(q, "server:public:select", cleared.state);
+  assert.match(portable.announcement, /portable/i);
+  assert.doesNotMatch(portable.announcement, /restored|local only/i);
+  assert.equal(portable.portabilityRestored, false);
+  assert.deepEqual(portable.state.selected, [
+    q.items[4].ref,
+    q.items[6].ref,
+    q.items[5].ref,
+  ]);
+});
+
+test("the same action and count announce changes between local servers and a portable namesake", () => {
+  const q = question();
+  const first = edit(q, "skills:select");
+  const next = edit(q, "skills:select", first.state, { selected: ["3"] });
+  const last = edit(q, "skills:select", next.state, { selected: ["4"] });
+  for (const change of [first, next, last]) {
+    assert.match(change.announcement, /2 of 7 items selected overall/);
+  }
+  assert.match(first.announcement, /local only.*alpha/i);
+  assert.match(next.announcement, /local only.*beta/i);
+  assert.doesNotMatch(next.announcement, /alpha/i);
+  assert.match(last.announcement, /portable/i);
+  assert.doesNotMatch(last.announcement, /local only|restored/i);
+});
+
+test("restoration uses the submitted checkboxes, including an empty form", () => {
+  const q = question();
+  const empty = edit(q, "server:alpha:clear", {}, { name: [""] });
+  assert.deepEqual(empty.state.selected, []);
+  assert.equal(empty.state.name, "");
+  assert.equal(empty.portabilityRestored, false);
+  assert.match(empty.announcement, /0 of 7 items selected overall/);
+  assert.doesNotMatch(empty.html, /restored|still save this selection/i);
+
+  const cleared = edit(q, "server:alpha:clear", empty.state, {
+    selected: ["0", "2"],
+  });
+  assert.equal(cleared.portabilityRestored, true);
+  assert.deepEqual(cleared.state.selected, [q.items[0].ref]);
+  assert.match(cleared.announcement, /portability restored/i);
+});
+
+test("group editing ignores answers and invalid requests, and Not now never writes", async () => {
+  const q = question();
+  const edited = edit(q, "server:alpha:select");
+  assert.match(edited.html, /alpha: find, list/);
+  const snapshot = structuredClone(edited.state);
+  const group = { [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:clear"] };
+  for (const values of [
+    {},
+    { [SAVE_SELECTION_GROUP_FIELD]: ["server:missing:clear"] },
+    { [SAVE_SELECTION_GROUP_FIELD]: ["skills:select", "skills:clear"] },
+    { ...group, action: ["other"] },
+    { ...group, choice: ["save"] },
+    { choice: ["never-in-project"] },
+    { choice: ["not-now"] },
+  ]) {
+    assert.equal(
+      applySaveGroupPortabilityFeedback(q, values, edited.state),
+      null,
+    );
+  }
+  assert.deepEqual(edited.state, snapshot);
+  let writes = 0;
+  const cancelled = await submitSaveQuestion(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["not-now"],
+      selected: ["0", "1", "2"],
+    },
+    async () => {
+      writes++;
+      throw new Error("Unexpected write");
+    },
+  );
+  assert.equal(cancelled.result.status, "not-saved");
+  assert.equal(writes, 0);
+});
+
+test("a manual replacement of equal size refreshes the previous group feedback", () => {
+  const q = question();
+  const edited = edit(q, "skills:select");
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, {
+      ...edited.state,
+      selected: [q.items[0].ref, q.items[4].ref],
+    }),
+  );
+  assert.match(update.announcement, /2 of 7 items selected overall/);
+  assert.match(update.announcement, /portable/i);
+  assert.doesNotMatch(update.main, /local only/i);
+});
