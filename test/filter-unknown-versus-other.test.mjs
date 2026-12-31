@@ -237,13 +237,18 @@ test("avoids duplicate clear-category controls on empty category results with an
   });
   assert.equal(applyIndexFilters(mixedEntries, restored.filters).length, 5);
   assert.deepEqual(accessibilityProblems(emptyView), []);
+});
 
-  // Only category is active and the index is empty: "Remove all filters" is equivalent.
-  const onlyCategoryView = indexFilterView([], { category: "other" });
-  const onlyCategoryHtml = renderNodes(onlyCategoryView.body);
-  assert.match(onlyCategoryHtml, /Remove all filters/);
-  assert.doesNotMatch(onlyCategoryHtml, /Clear category filter/);
-  assert.equal(findFormsClearingCategory(onlyCategoryView, {}).length, 1);
+test("an empty index keeps the selected category without offering to clear it", () => {
+  const view = indexFilterView([], { category: "other" });
+  const html = renderNodes(view.body);
+  assert.match(html, /<option value="other" selected>other<\/option>/);
+  assert.match(
+    html,
+    /Removing filters will not show results until items are indexed\./,
+  );
+  assert.doesNotMatch(html, /Remove all filters|Clear category filter/);
+  assert.equal(findFormsClearingCategory(view, {}).length, 0);
 });
 
 test("keeps clear-category control when empty result offers only remove-all-filters alongside other active filters", () => {
