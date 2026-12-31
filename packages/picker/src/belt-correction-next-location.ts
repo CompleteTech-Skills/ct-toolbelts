@@ -34,6 +34,7 @@ export const BELT_CORRECTION_PREVIOUS_ACTION = "belt-correction-previous";
 export const BELT_CORRECTION_NEXT_ACTION = "belt-correction-next";
 export const BELT_CORRECTION_ALL_ACTION = "belt-correction-all";
 export const BELT_CORRECTION_SELECT_ACTION = "belt-correction-select";
+export const BELT_CORRECTION_BACK_ACTION = "belt-correction-back";
 
 export type BeltCorrectionStatus =
   "initial" | "unchanged" | "moved" | "next" | "ambiguous" | "valid";
@@ -386,6 +387,8 @@ export function createBeltCorrectionNextLocation(
     const previousText = currentText;
     const previousLocated = currentLocated;
     const previousOrderedProblems = orderedProblems;
+    const wasAmbiguous = currentState.status === "ambiguous";
+    const previousCandidates = currentState.candidates.map(copyLocatedProblem);
     const previousFocus =
       currentState.current ?? currentState.candidates[0] ?? null;
 
@@ -433,6 +436,55 @@ export function createBeltCorrectionNextLocation(
       lineNav.replaceDocument(invalidPayload);
     } else {
       lineNav = createBeltProblemLineNavigation(invalidPayload);
+    }
+
+    // An unresolved ambiguity is a set of possible places, not a selection.
+    // Keep that set until the edited document leaves exactly one identity.
+    if (wasAmbiguous && previousCandidates.length > 1 && !documentWide) {
+      const previousRoot = parseRootSafely(previousText);
+      const nextRoot = parseRootSafely(nextText);
+      const identities = previousCandidates.map((candidate) => ({
+        signature: problemSignature(candidate),
+        context: itemContextKey(previousRoot, candidate),
+      }));
+      const matches = orderedProblems.filter((problem) => {
+        const signature = problemSignature(problem);
+        const context = itemContextKey(nextRoot, problem);
+        return identities.some(
+          (identity) =>
+            identity.signature === signature &&
+            (identity.context === null || identity.context === context),
+        );
+      });
+      if (matches.length > 1) {
+        currentState = {
+          status: "ambiguous",
+          ok: false,
+          current: null,
+          candidates: matches.map(copyLocatedProblem),
+          previous: previousFocus ? copyLocatedProblem(previousFocus) : null,
+          problems: orderedProblems.map(copyLocatedProblem),
+          tracking,
+          explanation: `Still have ${matches.length} indistinguishable matches. Choose a candidate instead of guessing.`,
+          documentWide,
+        };
+        return state();
+      }
+      if (matches.length === 1) {
+        const current = copyLocatedProblem(matches[0]!);
+        currentState = {
+          status: sameProblem(previousFocus!, current) ? "unchanged" : "moved",
+          ok: false,
+          current,
+          candidates: [],
+          previous: previousFocus ? copyLocatedProblem(previousFocus) : null,
+          problems: orderedProblems.map(copyLocatedProblem),
+          tracking,
+          explanation: `The ambiguous matches now identify one problem at ${formatLocation(current)} (${current.field}).`,
+          documentWide,
+        };
+        return state();
+      }
     }
 
     if (!previousFocus) {
@@ -501,8 +553,18 @@ export function createBeltCorrectionNextLocation(
         (p) =>
           p.line === unchangedMatch.line && problemSignature(p) === focusSig,
       );
-      if (matches.length === 1) {
-        const current = copyLocatedProblem(matches[0]!);
+      const previousContext = itemContextKey(
+        parseRootSafely(previousText),
+        previousFocus,
+      );
+      const contextMatches = matches.filter((problem) => {
+        if (previousContext === null) return true;
+        return (
+          itemContextKey(parseRootSafely(nextText), problem) === previousContext
+        );
+      });
+      if (contextMatches.length === 1) {
+        const current = copyLocatedProblem(contextMatches[0]!);
         currentState = {
           status: "unchanged",
           ok: false,
@@ -516,12 +578,12 @@ export function createBeltCorrectionNextLocation(
         };
         return state();
       }
-      if (matches.length > 1) {
+      if (contextMatches.length > 1) {
         currentState = {
           status: "ambiguous",
           ok: false,
           current: null,
-          candidates: matches.map(copyLocatedProblem),
+          candidates: contextMatches.map(copyLocatedProblem),
           previous: copyLocatedProblem(previousFocus),
           problems: orderedProblems.map(copyLocatedProblem),
           tracking,
@@ -547,8 +609,18 @@ export function createBeltCorrectionNextLocation(
       const matches = orderedProblems.filter(
         (p) => p.line === movedMatch.line && problemSignature(p) === focusSig,
       );
-      if (matches.length === 1) {
-        const current = copyLocatedProblem(matches[0]!);
+      const previousContext = itemContextKey(
+        parseRootSafely(previousText),
+        previousFocus,
+      );
+      const contextMatches = matches.filter((problem) =>
+        previousContext === null
+          ? true
+          : itemContextKey(parseRootSafely(nextText), problem) ===
+            previousContext,
+      );
+      if (contextMatches.length === 1) {
+        const current = copyLocatedProblem(contextMatches[0]!);
         currentState = {
           status: "moved",
           ok: false,
@@ -562,12 +634,12 @@ export function createBeltCorrectionNextLocation(
         };
         return state();
       }
-      if (matches.length > 1) {
+      if (contextMatches.length > 1) {
         currentState = {
           status: "ambiguous",
           ok: false,
           current: null,
-          candidates: matches.map(copyLocatedProblem),
+          candidates: contextMatches.map(copyLocatedProblem),
           previous: copyLocatedProblem(previousFocus),
           problems: orderedProblems.map(copyLocatedProblem),
           tracking,
@@ -702,6 +774,8 @@ export function createBeltCorrectionNextLocation(
     ) {
       showingAll = true;
       lineNav?.handle({ action: [BELT_PROBLEM_LINE_ALL_ACTION] });
+    } else if (requested === BELT_CORRECTION_BACK_ACTION) {
+      showingAll = false;
     } else if (requested === BELT_CORRECTION_SELECT_ACTION) {
       const indexText = singleValue(values, "index");
       const field = singleValue(values, "field");
@@ -749,7 +823,18 @@ export function createBeltCorrectionNextLocation(
     }
 
     if (showingAll && lineNav) {
-      return lineNav.view();
+      const allProblemsView = lineNav.view();
+      return {
+        ...allProblemsView,
+        body: [
+          ...allProblemsView.body,
+          actionForm(
+            BELT_CORRECTION_BACK_ACTION,
+            {},
+            el("button", { type: "submit" }, "Back to correction"),
+          ),
+        ],
+      };
     }
 
     if (currentState.status === "ambiguous") {

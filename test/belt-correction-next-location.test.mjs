@@ -4,6 +4,7 @@ import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
 import {
   BELT_CORRECTION_ALL_ACTION,
+  BELT_CORRECTION_BACK_ACTION,
   BELT_CORRECTION_NEXT_ACTION,
   BELT_CORRECTION_PREVIOUS_ACTION,
   BELT_CORRECTION_SELECT_ACTION,
@@ -213,6 +214,41 @@ test("tracks a uniquely identifiable broken item when items are reordered", () =
   assert.match(moved.explanation, /items\[0\]\.commit.*items\[1\]\.commit/);
 });
 
+test("follows the item identity when same-length invalid items swap", () => {
+  const item = (name) => [
+    "  - kind: skill",
+    `    name: ${name}`,
+    "    repo: github.com/example-org/skills",
+    `    path: skills/${name}`,
+    "    commit: short",
+  ];
+  const before = [
+    "format_version: 1",
+    "name: same-length-swap",
+    "version: 1.0.0",
+    "items:",
+    ...item("alpha"),
+    ...item("bravo"),
+  ].join("\n");
+  const after = [
+    "format_version: 1",
+    "name: same-length-swap",
+    "version: 1.0.0",
+    "items:",
+    ...item("bravo"),
+    ...item("alpha"),
+  ].join("\n");
+
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[0].commit",
+  });
+  const moved = nav.update(after);
+  assert.equal(moved.status, "moved");
+  assert.equal(moved.current?.field, "items[1].commit");
+  assert.equal(moved.current?.line, 14);
+  assert.match(moved.explanation, /items\[0\]\.commit.*items\[1\]\.commit/);
+});
+
 test("shows candidates instead of guessing when reordered items are indistinguishable", () => {
   const duplicateSkill = [
     "  - kind: skill",
@@ -271,6 +307,22 @@ test("shows candidates instead of guessing when reordered items are indistinguis
   assert.match(html, /Use this candidate/);
   assert.match(html, /items\[1\]\.commit/);
   assert.match(html, /items\[2\]\.commit/);
+
+  nav.handle({ action: [BELT_CORRECTION_ALL_ACTION] });
+  const allHtml = renderPage(nav.view());
+  assert.match(allHtml, /Back to correction/);
+  nav.handle({ action: [BELT_CORRECTION_BACK_ACTION] });
+  assert.equal(nav.state().status, "ambiguous");
+  assert.equal(nav.state().candidates.length, 2);
+  assert.match(renderPage(nav.view()), /Choose matching problem/);
+
+  const stillAmbiguous = nav.update(`# unrelated edit\n${after}`);
+  assert.equal(stillAmbiguous.status, "ambiguous");
+  assert.equal(stillAmbiguous.current, null);
+  assert.deepEqual(
+    stillAmbiguous.candidates.map((candidate) => candidate.field),
+    ["items[1].commit", "items[2].commit"],
+  );
 
   const selected = nav.handle({
     action: [BELT_CORRECTION_SELECT_ACTION],
@@ -365,4 +417,8 @@ test("supports CRLF input and line navigation controls without mutating source t
   assert.match(allHtml, /2 problems found/);
   assert.match(allHtml, /version/);
   assert.match(allHtml, /items\[0\]\.commit/);
+  assert.match(allHtml, /Back to correction/);
+  nav.handle({ action: [BELT_CORRECTION_BACK_ACTION] });
+  assert.equal(nav.state().current?.field, "version");
+  assert.match(renderPage(nav.view()), /version/);
 });
