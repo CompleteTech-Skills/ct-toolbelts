@@ -27,6 +27,7 @@ export type BridgedItem = {
   readonly id: string;
   readonly kind: UsageItem["kind"];
   readonly serverId?: string;
+  readonly skillId?: string;
   readonly name: string;
   readonly tokens: number;
   readonly loaded: boolean;
@@ -78,6 +79,14 @@ function validateUsageItem(item: UsageItem): void {
     if (typeof item.serverId !== "string" || item.serverId.length === 0) {
       throw new TypeError("Tool usage item must include a non-empty serverId");
     }
+    if (item.skillId !== undefined) {
+      throw new TypeError("Tool usage item must not include skillId");
+    }
+  } else if (
+    item.skillId !== undefined &&
+    (typeof item.skillId !== "string" || item.skillId.length === 0)
+  ) {
+    throw new TypeError("Skill usage item skillId must be a non-empty string");
   }
   nonNegativeFinite("item tokens", item.tokens);
   if (item.residentTokens !== undefined) {
@@ -86,11 +95,17 @@ function validateUsageItem(item: UsageItem): void {
 }
 
 export function usageItemId(
-  item: Pick<UsageItem, "kind" | "name"> & { serverId?: string },
+  item: Pick<UsageItem, "kind" | "name"> & {
+    serverId?: string;
+    skillId?: string;
+  },
 ): string {
   if (item.kind === "tool") {
     if (typeof item.serverId !== "string" || item.serverId.length === 0) {
       throw new TypeError("Tool usage item must include a non-empty serverId");
+    }
+    if (item.skillId !== undefined) {
+      throw new TypeError("Tool usage item must not include skillId");
     }
     if (typeof item.name !== "string" || item.name.length === 0) {
       throw new TypeError("Usage item name must be a non-empty string");
@@ -100,6 +115,14 @@ export function usageItemId(
   if (item.kind === "skill") {
     if (typeof item.name !== "string" || item.name.length === 0) {
       throw new TypeError("Usage item name must be a non-empty string");
+    }
+    if (item.skillId !== undefined) {
+      if (typeof item.skillId !== "string" || item.skillId.length === 0) {
+        throw new TypeError(
+          "Skill usage item skillId must be a non-empty string",
+        );
+      }
+      return JSON.stringify(["skill", "id", item.skillId]);
     }
     return JSON.stringify(["skill", item.name]);
   }
@@ -162,6 +185,9 @@ function toBridgedItem(
     id,
     kind: item.kind,
     ...(item.kind === "tool" ? { serverId: item.serverId } : {}),
+    ...(item.kind === "skill" && item.skillId !== undefined
+      ? { skillId: item.skillId }
+      : {}),
     name: item.name,
     tokens: item.tokens,
     loaded: item.loaded,
@@ -226,6 +252,7 @@ function sameBridgedItem(a: BridgedItem, b: BridgedItem): boolean {
     a.id === b.id &&
     a.kind === b.kind &&
     a.serverId === b.serverId &&
+    a.skillId === b.skillId &&
     a.name === b.name &&
     a.tokens === b.tokens &&
     a.loaded === b.loaded &&
