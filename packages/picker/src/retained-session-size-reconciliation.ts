@@ -133,6 +133,9 @@ function describeEntry(
     case "still-retained":
       return `${label}: previous ${formatEstimate(item.previousTokens!)}, newly observed ${formatEstimate(item.observedTokens!)} (${formatDelta(item.tokenDelta!)}; still retained in context, not freed)`;
     case "active-again":
+      if (item.previousTokens === null || item.tokenDelta === null) {
+        return `${label}: newly observed ${formatEstimate(item.observedTokens!)} (prior item kind changed; active again in context, not freed)`;
+      }
       return `${label}: previous ${formatEstimate(item.previousTokens!)}, newly observed ${formatEstimate(item.observedTokens!)} (${formatDelta(item.tokenDelta!)}; active again in context, not freed)`;
     case "new-retained":
       return `${label}: newly observed ${formatEstimate(item.observedTokens!)} (not previously retained; retained in context)`;
@@ -186,7 +189,9 @@ function buildSizeSection(
       items.some((i) => i.outcome === "active-again")
     ) {
       summaryLines.push(
-        `Active again: previous ${formatEstimate(totals.activeAgainPreviousTokens!)}, newly observed ${formatEstimate(totals.activeAgainObservedTokens!)} (not freed).`,
+        totals.activeAgainPreviousTokens === null
+          ? `Active again: newly observed ${formatEstimate(totals.activeAgainObservedTokens!)}; previous size is unavailable for items whose kind changed (not freed).`
+          : `Active again: previous ${formatEstimate(totals.activeAgainPreviousTokens)}, newly observed ${formatEstimate(totals.activeAgainObservedTokens!)} (not freed).`,
       );
     }
     if (
@@ -369,11 +374,11 @@ export function reconcileRetainedSessionSizes(
           stillRetainedObservedTokens: sum(
             stillRetained.map((item) => item.observedTokens!),
           ),
-          activeAgainPreviousTokens: sum(
-            activeAgain.flatMap((item) =>
-              item.previousTokens === null ? [] : [item.previousTokens],
-            ),
-          ),
+          activeAgainPreviousTokens: activeAgain.some(
+            (item) => item.previousTokens === null,
+          )
+            ? null
+            : sum(activeAgain.map((item) => item.previousTokens!)),
           activeAgainObservedTokens: sum(
             activeAgain.map((item) => item.observedTokens!),
           ),
@@ -405,7 +410,9 @@ export function reconcileRetainedSessionSizes(
             ? `Still retained: previous ${formatEstimate(totals.stillRetainedPreviousTokens!)}, newly observed ${formatEstimate(totals.stillRetainedObservedTokens!)}.`
             : null,
           activeAgain.length > 0
-            ? `Active again: previous ${formatEstimate(totals.activeAgainPreviousTokens!)}, newly observed ${formatEstimate(totals.activeAgainObservedTokens!)}.`
+            ? totals.activeAgainPreviousTokens === null
+              ? `Active again: newly observed ${formatEstimate(totals.activeAgainObservedTokens!)}, with previous size unavailable for items whose kind changed.`
+              : `Active again: previous ${formatEstimate(totals.activeAgainPreviousTokens)}, newly observed ${formatEstimate(totals.activeAgainObservedTokens!)}.`
             : null,
           newRetained.length > 0
             ? `Newly observed unrelated retained: ${formatEstimate(totals.newRetainedObservedTokens!)}.`

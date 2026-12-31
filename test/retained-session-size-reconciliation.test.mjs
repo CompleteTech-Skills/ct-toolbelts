@@ -259,6 +259,7 @@ test("kind-changed item active in context is observed as active again", () => {
   assert.equal(result.activeAgain[0].kind, "tool");
   assert.equal(result.activeAgain[0].previousTokens, null);
   assert.equal(result.activeAgain[0].observedTokens, 300);
+  assert.equal(result.totals.activeAgainPreviousTokens, null);
   assert.equal(result.totals.previousRetainedTokens, 100);
   assert.equal(result.totals.confirmedAbsentPreviousTokens, 0);
   assert.equal(result.totals.observedRetainedAndActiveTokens, 300);
@@ -267,7 +268,16 @@ test("kind-changed item active in context is observed as active again", () => {
   assert.match(html, /Active again: tool helper/);
   assert.match(html, /skill helper.*previous size only/);
   assert.match(html, /newly observed about 300 tokens/);
+  assert.match(
+    html,
+    /previous size is unavailable for items whose kind changed/,
+  );
+  assert.doesNotMatch(html, /null tokens|previous about 0 tokens/);
   assert.doesNotMatch(html, /Confirmed absent: skill helper/);
+  assert.doesNotMatch(
+    result.announcement ?? "",
+    /null tokens|previous about 0 tokens/,
+  );
 });
 
 test("kind-changed item hidden or outside context remains confirmed absent", () => {
