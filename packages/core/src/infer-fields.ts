@@ -502,12 +502,40 @@ function inferTasksFromName(
   return [task];
 }
 
+const dottedFileExtensions = new Set([
+  "csv",
+  "gz",
+  "json",
+  "md",
+  "pdf",
+  "tar",
+  "txt",
+  "yaml",
+  "yml",
+]);
+
+function isDottedTermPeriod(text: string, index: number): boolean {
+  const before = text.slice(0, index);
+  const after = text.slice(index + 1);
+  const left = before.match(/[\p{L}\p{N}]+$/u)?.[0] ?? "";
+  const right = after.match(/^[\p{L}\p{N}]+/u)?.[0] ?? "";
+  if (!left || !right) return false;
+  if (/^(?:v)?\d+$/iu.test(left) && /^\d+$/u.test(right)) return true;
+  if (dottedFileExtensions.has(right.toLowerCase())) return true;
+  return (
+    (left === "Node" && right === "js") || (left === "ASP" && right === "NET")
+  );
+}
+
 function inferUseCases(description: string | undefined): string[] | undefined {
   if (!description) return undefined;
   const result: string[] = [];
-  const pattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
-  for (const match of description.matchAll(pattern)) {
-    const before = description.slice(0, match.index).trimEnd();
+  const boundedDescription = description.replace(/\./gu, (period, index) =>
+    isDottedTermPeriod(description, index) ? period : "\n",
+  );
+  const pattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^!?\n]+)/giu;
+  for (const match of boundedDescription.matchAll(pattern)) {
+    const before = boundedDescription.slice(0, match.index).trimEnd();
     if (
       /\b(?:(?:do|does|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall)n['’]t|shan['’]t|won['’]t|cannot|can’t|can't|don’t|don't|doesn’t|doesn't|never)\s*$/iu.test(
         before,
