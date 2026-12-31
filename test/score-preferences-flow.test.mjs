@@ -199,10 +199,12 @@ test("refuses equal limits and malformed input without writing and keeps last ef
   );
   assert.equal(file.writes.length, writesBefore);
   assert.equal(file.content, contentBefore);
+  const equalWarningMarkup = renderPage(equalWarningAndSlow.view);
   assert.match(
-    renderPage(equalWarningAndSlow.view),
+    equalWarningMarkup,
     /<input id="score-setting-warning" aria-invalid="true" aria-describedby="score-setting-warning-error" name="warning" type="text" inputmode="decimal" value="40">/,
   );
+  assert.match(equalWarningMarkup, /id="score-setting-warning-error"/);
 
   const equalSlowAndStrong = await flow.handle({
     action: ["save-levels"],
