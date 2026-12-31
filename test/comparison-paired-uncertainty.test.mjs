@@ -390,6 +390,51 @@ test("single complete pair produces degenerate interval and explicit warning", (
   assert.ok(result.warnings.some((w) => w.includes("degenerate interval")));
 });
 
+test("one resample cannot define an interval for ten balanced pairs", () => {
+  const pairs = Array.from({ length: 10 }, (_, i) => {
+    const wording = {
+      indexHit: i < 5,
+      plainHit: i >= 5,
+      indexTokens: 1,
+      plainTokens: 1,
+    };
+    return makePair(String(i), { original: wording, paraphrase: wording });
+  });
+  const report = makeReport(pairs);
+  const result = computePairedUncertainty(report, { resamples: 2 });
+  assert.equal(result.sampleStatus, "ok");
+  assert.equal(result.hitRateDiff.mean, 0);
+  assert.equal(result.hitRateDiff.interval.resamples, 2);
+
+  for (const seed of [1, 3]) {
+    assert.throws(
+      () => computePairedUncertainty(report, { resamples: 1, seed }),
+      { name: "RangeError", message: /resamples.*at least 2/ },
+    );
+  }
+});
+
+test("tied bootstrap means preserve exact token bounds at 90% confidence", () => {
+  const wording = (indexTokens) => ({
+    indexHit: true,
+    plainHit: true,
+    indexTokens,
+    plainTokens: 1,
+  });
+  const pair = makePair("a", { original: wording(4), paraphrase: wording(5) });
+  const options = { resamples: 4, confidenceLevel: 0.9, seed: 10 };
+  const single = computePairedUncertainty(makeReport([pair]), options);
+  assert.equal(single.tokenCostDiff.mean, 3.5);
+  assert.equal(single.tokenCostDiff.interval.lower, 3.5);
+  assert.equal(single.tokenCostDiff.interval.upper, 3.5);
+
+  // This seed draws each extreme twice, so both quantiles fall on ties.
+  const other = makePair("b", { original: wording(6), paraphrase: wording(7) });
+  const mixed = computePairedUncertainty(makeReport([pair, other]), options);
+  assert.equal(mixed.tokenCostDiff.interval.lower, 3.5);
+  assert.equal(mixed.tokenCostDiff.interval.upper, 5.5);
+});
+
 test("results are deterministic under input reordering and seed changes", () => {
   const pairA = makePair("alpha", {
     original: {

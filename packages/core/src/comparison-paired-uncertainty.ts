@@ -4,7 +4,7 @@ import type {
 } from "./paired-search-report.ts";
 
 export type PairedUncertaintyOptions = {
-  /** Number of bootstrap resamples over complete pairs. Defaults to 1000. */
+  /** Number of bootstrap resamples over complete pairs. Must be at least 2. Defaults to 1000. */
   resamples?: number;
   /** Two-sided interval confidence level in (0, 1). Defaults to 0.95. */
   confidenceLevel?: number;
@@ -178,8 +178,8 @@ function normalizeOptions(options: PairedUncertaintyOptions | undefined): {
   const smallSampleThreshold =
     options?.smallSampleThreshold ?? DEFAULT_SMALL_SAMPLE_THRESHOLD;
 
-  if (!Number.isInteger(resamples) || resamples < 1) {
-    throw new RangeError("resamples must be a positive integer");
+  if (!Number.isInteger(resamples) || resamples < 2) {
+    throw new RangeError("resamples must be an integer of at least 2");
   }
   if (
     typeof confidenceLevel !== "number" ||
@@ -216,12 +216,13 @@ function createPrng(seed: number): () => number {
 }
 
 function quantile(sortedValues: readonly number[], p: number): number {
-  if (sortedValues.length === 1) return sortedValues[0]!;
   const index = (sortedValues.length - 1) * p;
   const low = Math.floor(index);
-  const high = Math.ceil(index);
+  const lower = sortedValues[low]!;
+  const upper = sortedValues[Math.ceil(index)]!;
+  if (lower === upper) return lower;
   const weight = index - low;
-  return sortedValues[low]! * (1 - weight) + sortedValues[high]! * weight;
+  return lower * (1 - weight) + upper * weight;
 }
 
 function sampleStatusFor(
