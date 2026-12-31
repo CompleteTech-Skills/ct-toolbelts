@@ -1,10 +1,19 @@
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { checkIndexEntry, type IndexEntry } from "./index-entry.ts";
+import { openLockFile } from "./lock-file.ts";
 
 export type IndexFile = {
   read(): Promise<string | undefined>;
   replace(text: string): Promise<void>;
+  /** Serialize a complete read/merge/replace transaction when supported. */
+  withLock?<T>(operation: () => Promise<T>): Promise<T>;
+};
+
+export type ScopeReplacement = {
+  scope: string;
+  entries: readonly IndexEntry[];
 };
 
 export interface LocalIndex {
@@ -13,6 +22,8 @@ export interface LocalIndex {
   refresh(scope: string, entries: readonly IndexEntry[]): Promise<void>;
   /** Replace a complete scope without retaining its previous saved entries. */
   replaceScope(scope: string, entries: readonly IndexEntry[]): Promise<void>;
+  /** Replace multiple complete scopes together in one publication. */
+  replaceScopes(replacements: readonly ScopeReplacement[]): Promise<void>;
   get(id: string): IndexEntry | undefined;
   getOutsideScope(scope: string, id: string): IndexEntry | undefined;
   all(): IndexEntry[];
@@ -21,6 +32,80 @@ export interface LocalIndex {
 
 type ScopedEntry = { scope: string; entry: IndexEntry };
 type StoredFile = { version: 1; records: ScopedEntry[] };
+
+function readScopes(
+  text: string | undefined,
+): Map<string, Map<string, IndexEntry>> {
+  const scopes = new Map<string, Map<string, IndexEntry>>();
+  try {
+    if (text !== undefined) {
+      const parsed: unknown = JSON.parse(text);
+      if (
+        parsed !== null &&
+        typeof parsed === "object" &&
+        !Array.isArray(parsed)
+      ) {
+        const records = (parsed as { records?: unknown }).records;
+        if (Array.isArray(records)) {
+          for (const record of records) {
+            try {
+              if (
+                record === null ||
+                typeof record !== "object" ||
+                Array.isArray(record)
+              )
+                continue;
+              const candidate = record as { scope?: unknown; entry?: unknown };
+              if (
+                typeof candidate.scope !== "string" ||
+                candidate.scope.length === 0
+              )
+                continue;
+              const entry = checkIndexEntry(candidate.entry);
+              if (!entry.mayBeSaved) continue;
+              let byId = scopes.get(candidate.scope);
+              if (!byId) scopes.set(candidate.scope, (byId = new Map()));
+              byId.set(entry.id, entry);
+            } catch {
+              // Damaged records are independent; retain the valid records around them.
+            }
+          }
+        }
+      }
+    }
+  } catch {
+    // A missing or damaged index is rebuilt from the next successful source refresh.
+  }
+  return scopes;
+}
+
+function cloneScopes(
+  source: Map<string, Map<string, IndexEntry>>,
+): Map<string, Map<string, IndexEntry>> {
+  return new Map(
+    [...source].map(([scope, entries]) => [scope, new Map(entries)]),
+  );
+}
+
+function reconcileMemory(
+  latest: Map<string, Map<string, IndexEntry>>,
+  memory: Map<string, Map<string, IndexEntry>>,
+): Map<string, Map<string, IndexEntry>> {
+  const result = cloneScopes(latest);
+  for (const [scope, entries] of memory) {
+    for (const entry of entries.values()) {
+      if (entry.mayBeSaved) continue;
+      let target = result.get(scope);
+      if (!target) result.set(scope, (target = new Map()));
+      const saved = target.get(entry.id);
+      target.set(
+        entry.id,
+        saved ? { ...saved, private: entry.private || saved.private } : entry,
+      );
+    }
+  }
+  return result;
+}
 
 function copy(entry: IndexEntry): IndexEntry {
   return checkIndexEntry(entry);
@@ -63,47 +148,7 @@ function mergeEntries(entries: readonly IndexEntry[]): IndexEntry {
 }
 
 export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
-  const scopes = new Map<string, Map<string, IndexEntry>>();
-  const text = await file.read();
-  try {
-    if (text !== undefined) {
-      const parsed: unknown = JSON.parse(text);
-      if (
-        parsed !== null &&
-        typeof parsed === "object" &&
-        !Array.isArray(parsed)
-      ) {
-        const records = (parsed as { records?: unknown }).records;
-        if (Array.isArray(records)) {
-          for (const record of records) {
-            try {
-              if (
-                record === null ||
-                typeof record !== "object" ||
-                Array.isArray(record)
-              )
-                continue;
-              const candidate = record as { scope?: unknown; entry?: unknown };
-              if (
-                typeof candidate.scope !== "string" ||
-                candidate.scope.length === 0
-              )
-                continue;
-              const entry = checkIndexEntry(candidate.entry);
-              if (!entry.mayBeSaved) continue;
-              let byId = scopes.get(candidate.scope);
-              if (!byId) scopes.set(candidate.scope, (byId = new Map()));
-              byId.set(entry.id, entry);
-            } catch {
-              // Damaged records are independent; retain the valid records around them.
-            }
-          }
-        }
-      }
-    }
-  } catch {
-    // A missing or damaged index is rebuilt from the next successful source refresh.
-  }
+  const scopes = readScopes(await file.read());
 
   let tail: Promise<void> = Promise.resolve();
   const snapshot = (): ScopedEntry[] =>
@@ -136,75 +181,110 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       throw new TypeError("entries must be an array");
     return entries.map((entry) => checkIndexEntry(entry));
   };
-  const change = async (
-    scope: string,
-    entries: readonly IndexEntry[],
+  const changeMany = async (
+    replacements: readonly ScopeReplacement[],
     replace: boolean,
     discardPrevious = false,
   ): Promise<void> => {
-    if (typeof scope !== "string" || scope.trim().length === 0)
-      throw new TypeError("scope must be a non-empty string");
-    const checked = validate(entries);
+    if (!Array.isArray(replacements))
+      throw new TypeError("replacements must be an array");
+    const seen = new Set<string>();
+    const prepared: { scope: string; checked: IndexEntry[] }[] = [];
+    for (const replacement of replacements) {
+      if (
+        replacement === null ||
+        typeof replacement !== "object" ||
+        Array.isArray(replacement)
+      ) {
+        throw new TypeError("replacement must be an object");
+      }
+      const { scope, entries } = replacement;
+      if (typeof scope !== "string" || scope.trim().length === 0)
+        throw new TypeError("scope must be a non-empty string");
+      if (seen.has(scope))
+        throw new TypeError(`duplicate scope in batch: ${scope}`);
+      seen.add(scope);
+      prepared.push({ scope, checked: validate(entries) });
+    }
+    if (prepared.length === 0) return;
     const operation = tail.then(async () => {
-      const next = new Map(
-        [...scopes].map(([name, values]) => [name, new Map(values)]),
-      );
-      const previous = scopes.get(scope);
-      const current = next.get(scope) ?? new Map<string, IndexEntry>();
-      if (replace) current.clear();
-      next.set(scope, current);
-      for (const entry of checked) {
-        const existing = current.get(entry.id);
-        // On refresh, the old scope can protect privacy and saved copies,
-        // but only entries in the new batch can contribute metadata.
-        const prior =
-          existing ?? (discardPrevious ? undefined : previous?.get(entry.id));
-        let nextEntry = entry;
-        if (!entry.mayBeSaved && prior?.mayBeSaved) {
-          nextEntry = prior;
-        } else if (
-          existing &&
-          existing.version === entry.version &&
-          existing.mayBeSaved === entry.mayBeSaved
-        ) {
-          nextEntry = mergeEntries([existing, entry]);
+      const transaction = async () => {
+        const latest = readScopes(await file.read());
+        const base = reconcileMemory(latest, scopes);
+        const next = cloneScopes(base);
+        for (const { scope } of prepared) {
+          const current = next.get(scope) ?? new Map<string, IndexEntry>();
+          if (replace) current.clear();
+          next.set(scope, current);
         }
+        for (const { scope, checked } of prepared) {
+          const previous = base.get(scope);
+          const current = next.get(scope)!;
+          for (const entry of checked) {
+            const existing = current.get(entry.id);
+            // On refresh, the old scope can protect privacy and saved copies,
+            // but only entries in the new batch can contribute metadata.
+            const prior =
+              existing ??
+              (discardPrevious ? undefined : previous?.get(entry.id));
+            let nextEntry = entry;
+            if (!entry.mayBeSaved && prior?.mayBeSaved) {
+              nextEntry = prior;
+            } else if (
+              existing &&
+              existing.version === entry.version &&
+              existing.mayBeSaved === entry.mayBeSaved
+            ) {
+              nextEntry = mergeEntries([existing, entry]);
+            }
 
-        const protectSaved =
-          !entry.mayBeSaved &&
-          (prior?.mayBeSaved ||
-            [...next.values()].some(
-              (values) => values.get(entry.id)?.mayBeSaved,
-            ));
-        let isPrivate = entry.private || prior?.private === true;
-        for (const values of next.values()) {
-          const other = values.get(entry.id);
-          if (!other) continue;
-          isPrivate ||= other.private;
-          if (!protectSaved && other.version !== entry.version) {
-            values.delete(entry.id);
-          } else if (entry.private && !other.private) {
-            values.set(entry.id, { ...other, private: true });
+            const protectSaved =
+              !entry.mayBeSaved &&
+              (prior?.mayBeSaved ||
+                [...next.values()].some(
+                  (values) => values.get(entry.id)?.mayBeSaved,
+                ));
+            let isPrivate = entry.private || prior?.private === true;
+            for (const values of next.values()) {
+              const other = values.get(entry.id);
+              if (!other) continue;
+              isPrivate ||= other.private;
+              if (!protectSaved && other.version !== entry.version) {
+                values.delete(entry.id);
+              } else if (entry.private && !other.private) {
+                values.set(entry.id, { ...other, private: true });
+              }
+            }
+            current.set(entry.id, { ...nextEntry, private: isPrivate });
           }
         }
-        current.set(entry.id, { ...nextEntry, private: isPrivate });
-      }
-      if (current.size === 0) next.delete(scope);
-      const records: StoredFile["records"] = [...next].flatMap(
-        ([name, values]) =>
-          [...values.values()]
-            .filter((entry) => entry.mayBeSaved)
-            .map((entry) => ({ scope: name, entry })),
-      );
-      await file.replace(
-        JSON.stringify({ version: 1, records } satisfies StoredFile),
-      );
-      scopes.clear();
-      for (const [name, values] of next) scopes.set(name, values);
+        for (const { scope } of prepared) {
+          if (next.get(scope)?.size === 0) next.delete(scope);
+        }
+        const records: StoredFile["records"] = [...next].flatMap(
+          ([name, values]) =>
+            [...values.values()]
+              .filter((entry) => entry.mayBeSaved)
+              .map((entry) => ({ scope: name, entry })),
+        );
+        await file.replace(
+          JSON.stringify({ version: 1, records } satisfies StoredFile),
+        );
+        scopes.clear();
+        for (const [name, values] of next) scopes.set(name, values);
+      };
+      await (file.withLock ? file.withLock(transaction) : transaction());
     });
     tail = operation.catch(() => undefined);
     await operation;
   };
+  const change = (
+    scope: string,
+    entries: readonly IndexEntry[],
+    replace: boolean,
+    discardPrevious = false,
+  ): Promise<void> =>
+    changeMany([{ scope, entries }], replace, discardPrevious);
   const all = (): IndexEntry[] => {
     const byId = new Map<string, IndexEntry[]>();
     for (const entries of scopes.values())
@@ -221,6 +301,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     add: (scope, entries) => change(scope, entries, false),
     refresh: (scope, entries) => change(scope, entries, true),
     replaceScope: (scope, entries) => change(scope, entries, true, true),
+    replaceScopes: (replacements) => changeMany(replacements, true, true),
     get: (id) => {
       const entries = [...scopes.values()]
         .map((values) => values.get(id))
@@ -247,6 +328,18 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
 
 export function nodeIndexFile(filename: string): IndexFile {
   return {
+    async withLock(operation) {
+      const folder = path.dirname(filename);
+      await mkdir(folder, { recursive: true });
+      const lock = `${filename}.lock`;
+      const handle = await openLockFile(lock);
+      try {
+        await handle.close();
+        return await operation();
+      } finally {
+        await rm(lock, { force: true });
+      }
+    },
     async read() {
       try {
         return await readFile(filename, "utf8");
@@ -261,7 +354,7 @@ export function nodeIndexFile(filename: string): IndexFile {
       await mkdir(folder, { recursive: true });
       const temporary = path.join(
         folder,
-        `.${path.basename(filename)}.${process.pid}.${Date.now()}.tmp`,
+        `.${path.basename(filename)}.${randomUUID()}.tmp`,
       );
       try {
         // node:sqlite is intentionally avoided because Node 22 emits an experimental warning for it.

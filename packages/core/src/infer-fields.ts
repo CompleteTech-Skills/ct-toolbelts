@@ -316,7 +316,7 @@ function inferCategory(entry: IndexEntry): Category | undefined {
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
-  for (const sentence of description.split(/[.!?]+/u)) {
+  for (const sentence of description.split(/[.!?]+(?=\s|$)/u)) {
     const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
     if (!match) continue;
     const word = (match[1] ?? "").toLowerCase();
@@ -341,17 +341,87 @@ function inferTasks(description: string | undefined): Task[] | undefined {
 
 const opaqueTokenPattern = /^(?=.*\d)[0-9a-f]{8,}$/iu;
 const versionTokenPattern = /^v\d+$/iu;
+const leadingArticles = new Set(["a", "an", "the"]);
+const taskNegation =
+  "(?:(?:do|does|did|should|must|can|will|may|would|could|shall)\\s+not|(?:should|must|would|could|shall|do|does|did)n['’]t|shan['’]t|won['’]t|cannot|can['’]t|never)";
+const taskNegationPattern = new RegExp(
+  `\\b${taskNegation}\\s+([\\p{L}]+)\\s+([^.,;!?\\n]*?)(?=\\s+(?:(?:and|or|but|nor)\\s+)?\\b${taskNegation}\\s+[\\p{L}]+\\s+|[.,;!?\\n]|$)`,
+  "giu",
+);
 
-function inferTasksFromName(name: string): Task[] | undefined {
+function stripLeadingArticles(tokens: readonly string[]): string[] {
+  let start = 0;
+  while (start < tokens.length && leadingArticles.has(tokens[start]!)) start++;
+  return tokens.slice(start);
+}
+
+function isTaskNegatedInDescription(
+  task: Task,
+  description: string | undefined,
+): boolean {
+  if (!description) return false;
+  const targetWords = stripLeadingArticles(words(task.object));
+  if (targetWords.length === 0) return false;
+  for (const match of description.matchAll(taskNegationPattern)) {
+    const word = (match[1] ?? "").toLowerCase();
+    const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
+    if (verb !== task.verb) continue;
+    const objectText = (match[2] ?? "").split(/\bwhen\b/iu, 1)[0]?.trim();
+    const objectWords = stripLeadingArticles(words(objectText ?? ""));
+    if (
+      objectWords.length === targetWords.length &&
+      targetWords.every((token, index) => objectWords[index] === token)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
+function inferTasksFromName(
+  name: string,
+  description?: string,
+): Task[] | undefined {
   const trimmed = name.trim();
-  const match = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
-  if (!match) return undefined;
-  const word = (match[1] ?? "").toLowerCase();
+  const separated = /^([\p{L}]+)[\s_-]+(.+)$/u.exec(trimmed);
+  const camelWords = separated
+    ? undefined
+    : trimmed
+        .replace(/([\p{Ll}\p{N}])([\p{Lu}])/gu, "$1 $2")
+        .replace(/([\p{Lu}])([\p{Lu}][\p{Ll}])/gu, "$1 $2")
+        .split(/\s+/u);
+  if (!separated && (!camelWords || camelWords.length < 2)) return undefined;
+  const word = (
+    separated ? separated[1] : (camelWords?.[0] ?? "")
+  ).toLowerCase();
   const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
   if (!verb) return undefined;
-  const rawObject = (match[2] ?? "").replace(/[\s_-]+$/u, "").trim();
+  if (
+    !separated &&
+    (camelWords ?? [])
+      .slice(1)
+      .some((token) => /\d/u.test(token) && !versionTokenPattern.test(token))
+  )
+    return undefined;
+  const rawObject = separated
+    ? (separated[2] ?? "").replace(/[\s_-]+$/u, "").trim()
+    : (camelWords ?? []).slice(1).join(" ");
   if (!rawObject || /[:/\\@?=#]/u.test(rawObject)) return undefined;
-  const object = rawObject.replace(/[\s_-]+/gu, " ");
+  if (
+    !separated &&
+    opaqueTokenPattern.test((camelWords ?? []).slice(1).join(""))
+  )
+    return undefined;
+  const object = separated
+    ? rawObject.replace(/[\s_-]+/gu, " ")
+    : (camelWords ?? [])
+        .slice(1)
+        .map((token) =>
+          /^[\p{Lu}\d]+$/u.test(token) || /\p{Lu}.+\p{Lu}/u.test(token)
+            ? token
+            : token.toLowerCase(),
+        )
+        .join(" ");
   const objectWords = words(object);
   if (objectWords.length < 1 || objectWords.length > 8 || object.length > 120)
     return undefined;
@@ -367,7 +437,9 @@ function inferTasksFromName(name: string): Task[] | undefined {
     return undefined;
   if (objectWords.some((token) => opaqueTokenPattern.test(token)))
     return undefined;
-  return [{ verb, object }];
+  const task = { verb, object };
+  if (isTaskNegatedInDescription(task, description)) return undefined;
+  return [task];
 }
 
 function inferUseCases(description: string | undefined): string[] | undefined {
@@ -400,7 +472,8 @@ export function inferFields(entry: IndexEntry): IndexEntry {
   }
   if (!result.tasks) {
     const value =
-      inferTasks(entry.description) ?? inferTasksFromName(entry.name);
+      inferTasks(entry.description) ??
+      inferTasksFromName(entry.name, entry.description);
     if (value) result.tasks = { value, origin: "worked-out" };
   }
   if (!result.useCases) {

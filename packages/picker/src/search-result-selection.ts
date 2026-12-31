@@ -79,6 +79,10 @@ export type ScorePreviewResult = {
   score: LoadScore;
   estimate: boolean;
   personPresent: boolean;
+  usageBasis?: Parameters<typeof describeScore>[1]["usageBasis"];
+  contextBasis?: Parameters<typeof describeScore>[1]["contextBasis"];
+  usageEstimate?: Parameters<typeof describeScore>[1]["usageEstimate"];
+  contextEstimate?: Parameters<typeof describeScore>[1]["contextEstimate"];
 };
 
 export type SelectSearchResultOptions = {
@@ -211,6 +215,41 @@ function cloneBeltItem(item: BeltViewItem): BeltViewItem {
   };
 }
 
+function cloneRow(row: ResultRow): ResultRow {
+  return {
+    id: row.id,
+    kind: row.kind,
+    name: row.name,
+    ...(row.description === undefined ? {} : { description: row.description }),
+    provider: row.provider,
+    sources: [...row.sources],
+    trust: row.trust,
+    scores: row.scores.map((score) => ({
+      source: score.source,
+      label: score.label,
+      value: score.value,
+      ...(score.max === undefined ? {} : { max: score.max }),
+    })),
+  };
+}
+
+function cloneTarget(target: SelectionItemTarget): SelectionItemTarget {
+  if (target.kind === "belt") {
+    return {
+      kind: "belt",
+      id: target.id,
+      row: cloneRow(target.row),
+      match: structuredClone(target.match),
+    };
+  }
+  return {
+    kind: "items",
+    ids: [...target.ids],
+    rows: target.rows.map(cloneRow),
+    listings: target.listings.map((listing) => structuredClone(listing)),
+  };
+}
+
 /**
  * Connect combined skill results and belt matches to the search view.
  * Trust labels are caller-supplied only; no trust is inferred and no
@@ -288,7 +327,8 @@ export function buildSearchSelection(
 export async function selectSearchResult(
   options: SelectSearchResultOptions,
 ): Promise<SelectSearchResultOutcome> {
-  if (options.requestId.trim() === "") {
+  const requestId = options.requestId;
+  if (requestId.trim() === "") {
     return { ok: false, message: "Missing request id." };
   }
 
@@ -316,7 +356,12 @@ export async function selectSearchResult(
         message: "Selected belt is no longer available. Search again.",
       };
     }
-    target = { kind: "belt", id: beltId, row, match };
+    target = {
+      kind: "belt",
+      id: beltId,
+      row: cloneRow(row),
+      match: structuredClone(match),
+    };
   } else {
     const picks = readPicks(options.values, options.snapshot.rows);
     if (!picks.ok) {
@@ -339,14 +384,14 @@ export async function selectSearchResult(
     target = {
       kind: "items",
       ids: [...picks.ids],
-      rows: selectedRows,
-      listings: selectedListings,
+      rows: selectedRows.map(cloneRow),
+      listings: selectedListings.map((listing) => structuredClone(listing)),
     };
   }
 
   let resolved: ResolveSelectionResult;
   try {
-    resolved = await options.resolveItems(target);
+    resolved = await options.resolveItems(cloneTarget(target));
   } catch {
     return { ok: false, message: "Could not resolve selected item details." };
   }
@@ -358,6 +403,13 @@ export async function selectSearchResult(
   if (resolved.value.items.length === 0) {
     return { ok: false, message: "No items were resolved for this selection." };
   }
+
+  const resolvedName = resolved.value.name;
+  const resolvedDescription =
+    resolved.value.description === undefined ||
+    resolved.value.description === ""
+      ? undefined
+      : resolved.value.description;
 
   const itemIds = new Set<string>();
   const resolvedItems: BeltViewItem[] = [];
@@ -372,8 +424,8 @@ export async function selectSearchResult(
   let preview: ScorePreviewResult;
   try {
     preview = await options.previewScore({
-      requestId: options.requestId,
-      target,
+      requestId,
+      target: cloneTarget(target),
       items: resolvedItems
         .filter(
           (item) => item.unavailable === undefined || item.unavailable === "",
@@ -384,25 +436,36 @@ export async function selectSearchResult(
     return { ok: false, message: "Could not calculate load score preview." };
   }
 
-  const warning = describeScore(preview.score, {
+  const warning = describeScore(structuredClone(preview.score), {
     estimate: preview.estimate,
     personPresent: preview.personPresent,
+    ...(preview.usageBasis === undefined
+      ? {}
+      : { usageBasis: preview.usageBasis }),
+    ...(preview.contextBasis === undefined
+      ? {}
+      : { contextBasis: preview.contextBasis }),
+    ...(preview.usageEstimate === undefined
+      ? {}
+      : { usageEstimate: preview.usageEstimate }),
+    ...(preview.contextEstimate === undefined
+      ? {}
+      : { contextEstimate: preview.contextEstimate }),
   });
 
   const beltInput: BeltViewInput = {
-    requestId: options.requestId,
-    name: resolved.value.name,
-    ...(resolved.value.description === undefined ||
-    resolved.value.description === ""
+    requestId,
+    name: resolvedName,
+    ...(resolvedDescription === undefined
       ? {}
-      : { description: resolved.value.description }),
-    items: resolvedItems,
+      : { description: resolvedDescription }),
+    items: resolvedItems.map(cloneBeltItem),
     warning,
   };
 
   return {
     ok: true,
-    requestId: options.requestId,
+    requestId,
     target,
     beltInput,
     view: beltView(beltInput),

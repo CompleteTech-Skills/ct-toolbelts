@@ -125,20 +125,31 @@ export function saveQuestionView(
       "fieldset",
       {},
       el("legend", {}, "Items to include"),
-      ...question.items.map((item, index) =>
-        el(
-          "label",
+      ...question.items.map((item, index) => {
+        const statusId = `save-item-status-${index}`;
+        const originalStatus = item.checked
+          ? "Used in this session"
+          : "Unused in this session";
+        return el(
+          "div",
           {},
-          el("input", {
-            type: "checkbox",
-            name: "selected",
-            value: String(index),
-            ...(selected.has(refKey(item.ref)) ? { checked: true } : {}),
-          }),
-          item.label,
-          el("small", {}, ` (${item.ref.kind}: ${item.ref.id})`),
-        ),
-      ),
+          el(
+            "label",
+            {},
+            el("input", {
+              type: "checkbox",
+              name: "selected",
+              value: String(index),
+              ...(selected.has(refKey(item.ref)) ? { checked: true } : {}),
+              "aria-describedby": statusId,
+            }),
+            item.label,
+            el("small", {}, ` (${item.ref.kind}: ${item.ref.id})`),
+          ),
+          " ",
+          el("small", { id: statusId }, originalStatus),
+        );
+      }),
     ),
     el("button", { type: "submit", name: "choice", value: "save" }, "Save"),
     el(

@@ -8,6 +8,10 @@ import {
   type NoticeReviewBinding,
 } from "./notice-review-binding.ts";
 
+export type ApprovalOrigin =
+  | { kind: "skill"; repo: string; path: string }
+  | { kind: "tool"; server: string };
+
 export type ApprovalItem = {
   id: string;
   kind: "skill" | "tool";
@@ -17,6 +21,7 @@ export type ApprovalItem = {
   trust: string;
   flags: readonly string[];
   decision: ApprovalDecision;
+  origin?: ApprovalOrigin;
 };
 
 export type ApprovalRequest = {
@@ -69,17 +74,61 @@ export function sortForApproval(
   return { ask, covered, blocked };
 }
 
-function itemDetails(item: ApprovalItem): ViewNode[] {
+function ambiguityKey(item: ApprovalItem): string {
+  return JSON.stringify([item.provider, item.name, item.version]);
+}
+
+function originDetails(item: ApprovalItem): ViewNode[] {
+  if (item.kind === "skill" && item.origin?.kind === "skill") {
+    return [
+      el("p", {}, "Repository: ", item.origin.repo),
+      el("p", {}, "Folder: ", item.origin.path),
+    ];
+  }
+  if (item.kind === "tool" && item.origin?.kind === "tool") {
+    return [el("p", {}, "Server: ", item.origin.server)];
+  }
+  return [];
+}
+
+function itemDetails(item: ApprovalItem, showOrigin = false): ViewNode[] {
   const flags = item.flags.length === 0 ? ["No flags"] : item.flags;
   return [
     el("p", {}, `${item.kind}: `, el("strong", {}, item.name)),
+    ...(showOrigin ? originDetails(item) : []),
     el("p", {}, "Version: ", item.version),
     el("p", {}, "Trust: ", item.trust),
     el("p", {}, "Flags: ", flags.join(", ")),
   ];
 }
 
-function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
+function labelCounts(items: readonly ApprovalItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const key = ambiguityKey(item);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function readOnlyItem(
+  item: ApprovalItem,
+  showOrigin: boolean,
+  ...extra: ViewNode[]
+): ViewNode {
+  return el(
+    "section",
+    {},
+    el("p", {}, "Provider: ", providerLabel(item)),
+    ...itemDetails(item, showOrigin),
+    ...extra,
+  );
+}
+
+function askGroups(
+  items: readonly ApprovalItem[],
+  counts: ReadonlyMap<string, number>,
+): ViewNode[] {
   const groups: ViewNode[] = [];
   let activeProvider: string | null = null;
   for (const item of items) {
@@ -88,7 +137,8 @@ function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
       activeProvider = label;
       groups.push(el("h3", {}, label));
     }
-    groups.push(el("section", {}, ...itemDetails(item)));
+    const showOrigin = (counts.get(ambiguityKey(item)) ?? 0) > 1;
+    groups.push(el("section", {}, ...itemDetails(item, showOrigin)));
   }
   return groups;
 }
@@ -103,6 +153,9 @@ export function beltApprovalView(
       ? details
       : bindNoticeReviewChanges(request.items, details as NoticeReviewBinding);
   const { ask, covered, blocked } = sortForApproval(request.items);
+  const counts = labelCounts(request.items);
+  const showOrigin = (item: ApprovalItem) =>
+    (counts.get(ambiguityKey(item)) ?? 0) > 1;
   const body: ViewNode[] = [
     el("p", {}, `Review new items in ${request.belt}.`),
   ];
@@ -110,11 +163,12 @@ export function beltApprovalView(
   if (covered.length > 0) {
     body.push(el("h2", {}, `Covered items: ${covered.length}`));
     for (const item of covered) {
+      const extra: ViewNode[] = [];
       if (item.decision.outcome === "soft-warning") {
         const notice = changes.has(item.id)
           ? createUpdateNotice(item.decision, changes.get(item.id)!)
           : null;
-        body.push(
+        extra.push(
           el(
             "p",
             {},
@@ -138,6 +192,7 @@ export function beltApprovalView(
           ),
         );
       }
+      body.push(readOnlyItem(item, showOrigin(item), ...extra));
     }
   }
 
@@ -145,7 +200,11 @@ export function beltApprovalView(
     body.push(el("h2", {}, `Blocked items: ${blocked.length}`));
     for (const item of blocked) {
       body.push(
-        el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
+        readOnlyItem(
+          item,
+          showOrigin(item),
+          el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
+        ),
       );
     }
   }
@@ -163,7 +222,7 @@ export function beltApprovalView(
             value: JSON.stringify([item.id, item.version]),
           }),
         ]),
-        ...askGroups(ask),
+        ...askGroups(ask, counts),
         ...choices,
         el("button", { type: "submit" }, `Approve these ${ask.length} items`),
       ),

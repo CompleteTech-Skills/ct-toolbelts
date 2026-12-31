@@ -98,31 +98,32 @@ export function createBeltDraft(o: {
   return {
     startBeltId: o.start?.id ?? null,
     async add(candidate, load) {
-      const key = itemKey(candidate.item);
-      if (candidate.need !== undefined && !knownNeeds.has(candidate.need))
-        throw new TypeError(`Unknown need: ${candidate.need}`);
-      if (candidate.ref.kind !== candidate.item.kind)
+      const ref = { ...candidate.ref };
+      const item = copyItem(candidate.item);
+      const need = candidate.need;
+      const key = itemKey(item);
+      if (need !== undefined && !knownNeeds.has(need))
+        throw new TypeError(`Unknown need: ${need}`);
+      if (ref.kind !== item.kind)
         throw new TypeError("Draft reference kind must match item kind");
       if (startingItems.has(key)) return { status: "already-there" };
       const existing = entries.get(key);
       if (existing) {
-        if (candidate.need !== undefined) existing.needs.add(candidate.need);
+        if (need !== undefined) existing.needs.add(need);
         return { status: "already-there" };
       }
       const inFlight = pending.get(key);
       if (inFlight) {
-        if (candidate.need !== undefined) inFlight.needs.add(candidate.need);
+        if (need !== undefined) inFlight.needs.add(need);
         return inFlight.promise;
       }
-      const coveredNeeds = new Set(
-        candidate.need === undefined ? [] : [candidate.need],
-      );
+      const coveredNeeds = new Set(need === undefined ? [] : [need]);
       const operation = (async () => {
         const result = await load();
         if (result.status !== "loaded") return result;
         entries.set(key, {
-          ref: { ...candidate.ref },
-          item: copyItem(candidate.item),
+          ref,
+          item,
           needs: coveredNeeds,
         });
         return { status: "added" } as const;

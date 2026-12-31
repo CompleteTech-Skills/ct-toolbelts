@@ -1,4 +1,8 @@
-import { openLockFile, type LockFileOptions } from "./lock-file.ts";
+import {
+  openLockFile,
+  retryWindowsFileOperation,
+  type LockFileOptions,
+} from "./lock-file.ts";
 
 /** A successful source response or a source failure. */
 export type SavedAnswer =
@@ -315,9 +319,14 @@ export function createSearchCache(options: {
       ask: () => Promise<A>,
     ): Promise<CachedAnswer<A>> {
       const key = searchKey(source, input);
+      const snapshot: SourcePolicy = {
+        saveToDisk: policy.saveToDisk,
+        keepMs: policy.keepMs,
+        dailyLimit: policy.dailyLimit,
+      };
       const { promise } = await serialized(file, async () => {
         const immediate = await withState((state) =>
-          reserve(state, source, key, policy),
+          reserve(state, source, key, snapshot),
         );
         if (immediate) return { promise: Promise.resolve(immediate) };
         const existing = inFlight.get(key);
@@ -326,7 +335,7 @@ export function createSearchCache(options: {
         // Return the pending promise inside an object so neither the queue nor
         // the file lock waits for the upstream response.
         const pending: Pending = {
-          diskAllowed: policy.saveToDisk,
+          diskAllowed: snapshot.saveToDisk,
           promise: request().finally(() =>
             serialized(file, async () => {
               if (inFlight.get(key) === pending) inFlight.delete(key);
@@ -340,7 +349,7 @@ export function createSearchCache(options: {
           const answer = await ask();
           const fetchedAt = options.now();
           await serialized(file, () =>
-            record(source, key, policy.keepMs, pending, answer, fetchedAt),
+            record(source, key, snapshot.keepMs, pending, answer, fetchedAt),
           );
           return answer.ok ? { ...answer, fetchedAt } : answer;
         }
@@ -377,8 +386,11 @@ export function nodeCacheFile(
     | "delayMs"
     | "maxAttempts"
     | "maxTransientAttempts"
-  >,
+  > & { rename?: typeof rename },
 ): CacheFile {
+  const renameFile = lockOptions?.rename ?? rename;
+  const retry = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, lockOptions);
   return {
     async withLock(operation) {
       await mkdir(dirname(path), { recursive: true });
@@ -389,12 +401,12 @@ export function nodeCacheFile(
         await handle.close();
         return await operation();
       } finally {
-        await rm(lock, { force: true });
+        await retry(() => rm(lock, { force: true }));
       }
     },
     async read() {
       try {
-        return await readFile(path, "utf8");
+        return await retry(() => readFile(path, "utf8"));
       } catch (error) {
         if ((error as { code?: string }).code === "ENOENT") return undefined;
         throw error;
@@ -411,10 +423,12 @@ export function nodeCacheFile(
         await handle.sync();
         await handle.close();
         handle = undefined;
-        await rename(temporary, path);
+        await retry(() => renameFile(temporary, path));
       } catch (error) {
         if (handle) await handle.close().catch(() => undefined);
-        await rm(temporary, { force: true }).catch(() => undefined);
+        await retry(() => rm(temporary, { force: true })).catch(
+          () => undefined,
+        );
         throw error;
       }
     },

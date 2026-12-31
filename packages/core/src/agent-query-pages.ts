@@ -13,6 +13,15 @@ import {
   type LocalQuerySession,
 } from "./local-query-pages.ts";
 
+export type AgentReferenceKind = "raw" | "printed";
+
+/**
+ * A formatted page of compact agent query results.
+ *
+ * Compact lines and `Ref:` headers print JSON-encoded references (pass
+ * `kind: "printed"` to `details`), while `refs` holds the raw entry IDs for
+ * programmatic callers (pass `kind: "raw"` to `details`).
+ */
 export type AgentQueryPage = {
   readonly text: string;
   readonly total: number;
@@ -20,6 +29,7 @@ export type AgentQueryPage = {
   readonly count: number;
   readonly hasMore: boolean;
   readonly nextOffset?: number;
+  /** Raw entry IDs for the hits on this page (for programmatic callers). */
   readonly refs: readonly string[];
   readonly hiddenTotal: number;
 };
@@ -28,7 +38,16 @@ export type AgentQuerySession = {
   readonly firstPage: AgentQueryPage;
   page(options?: LocalQueryPageOptions): AgentQueryPage;
   nextPage(current?: AgentQueryPage): AgentQueryPage | undefined;
-  details(ref: string): string;
+  /**
+   * Look up formatted entry details from this query snapshot.
+   *
+   * - `kind: "raw"` matches only literal entry IDs (such as values in `page.refs`).
+   * - `kind: "printed"` decodes only JSON-string references printed in compact text.
+   * - When `kind` is omitted, unambiguous matches succeed for either form, while
+   *   a reference that matches both a raw ID and a different entry's decoded
+   *   printed reference returns an ambiguous-reference message instead of guessing.
+   */
+  details(ref: string, kind?: AgentReferenceKind): string;
 };
 
 const MAX_NAME_LENGTH = 80;
@@ -53,10 +72,25 @@ function cleanMultiline(text: string): string {
     .trim();
 }
 
+function safePrefix(text: string, maxLength: number): string {
+  let end = maxLength;
+  if (
+    end > 0 &&
+    end < text.length &&
+    text.charCodeAt(end - 1) >= 0xd800 &&
+    text.charCodeAt(end - 1) <= 0xdbff &&
+    text.charCodeAt(end) >= 0xdc00 &&
+    text.charCodeAt(end) <= 0xdfff
+  ) {
+    end--;
+  }
+  return text.slice(0, end);
+}
+
 function truncateText(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  if (maxLength <= 1) return text.slice(0, maxLength);
-  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+  if (maxLength <= 1) return safePrefix(text, maxLength);
+  return `${safePrefix(text, maxLength - 1).trimEnd()}…`;
 }
 
 function formatMarked(
@@ -267,12 +301,29 @@ function formatEntryDetails(entry: IndexEntry): string {
   return lines.join("\n");
 }
 
+function decodePrintedReference(ref: string): string | undefined {
+  if (!ref.startsWith('"') || !ref.endsWith('"')) {
+    return undefined;
+  }
+  try {
+    const decoded: unknown = JSON.parse(ref);
+    return typeof decoded === "string" ? decoded : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
 function formatUnavailable(ref: unknown): string {
   if (typeof ref !== "string" || ref.trim().length === 0) {
     return "Unavailable reference: reference must be a non-empty string.";
   }
   const safeRef = truncateText(cleanOneLine(ref), MAX_REF_ECHO_LENGTH);
   return `Unavailable reference: ${safeRef} is not in this query snapshot.`;
+}
+
+function formatAmbiguous(ref: string): string {
+  const safeRef = truncateText(cleanOneLine(ref), MAX_REF_ECHO_LENGTH);
+  return `Ambiguous reference: ${safeRef} matches both a raw ID and a printed reference in this query snapshot. Pass "raw" or "printed" to disambiguate.`;
 }
 
 export function startAgentQuery(
@@ -304,21 +355,39 @@ export function startAgentQuery(
       if (offset === undefined) return undefined;
       return page({ offset });
     },
-    details(ref: string): string {
+    details(ref: string, kind?: AgentReferenceKind): string {
+      if (kind !== undefined && kind !== "raw" && kind !== "printed") {
+        throw new TypeError('reference kind must be "raw" or "printed"');
+      }
       if (typeof ref !== "string" || ref.trim().length === 0) {
         return formatUnavailable(ref);
       }
-      let entry = session.details(ref);
-      if (entry === undefined) {
-        try {
-          const decoded: unknown = JSON.parse(ref);
-          if (typeof decoded === "string") {
-            entry = session.details(decoded);
-          }
-        } catch {
-          // Keep the original unavailable-reference behavior for plain text.
-        }
+      if (kind === "raw") {
+        const rawEntry = session.details(ref);
+        return rawEntry === undefined
+          ? formatUnavailable(ref)
+          : formatEntryDetails(rawEntry);
       }
+      if (kind === "printed") {
+        const decoded = decodePrintedReference(ref);
+        const printedEntry =
+          decoded === undefined ? undefined : session.details(decoded);
+        return printedEntry === undefined
+          ? formatUnavailable(ref)
+          : formatEntryDetails(printedEntry);
+      }
+      const rawEntry = session.details(ref);
+      const decoded = decodePrintedReference(ref);
+      const printedEntry =
+        decoded === undefined ? undefined : session.details(decoded);
+      if (
+        rawEntry !== undefined &&
+        printedEntry !== undefined &&
+        rawEntry.id !== printedEntry.id
+      ) {
+        return formatAmbiguous(ref);
+      }
+      const entry = rawEntry ?? printedEntry;
       if (entry === undefined) {
         return formatUnavailable(ref);
       }

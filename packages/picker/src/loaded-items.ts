@@ -156,24 +156,48 @@ export async function handleUnload(
   values: ActionValues,
   deps: UnloadDeps,
 ): Promise<PickerView> {
-  const rawActions = Object.hasOwn(values, "action")
-    ? values.action
-    : undefined;
+  const hasExplicitAction = Object.hasOwn(values, "action");
+  const rawActions = hasExplicitAction ? values.action : undefined;
+  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
   if (
     Array.isArray(rawActions) &&
     rawActions.length === 1 &&
     rawActions[0] === REFRESH_LOADED_ITEMS_ACTION
   ) {
-    const refreshed = await deps.read();
+    let refreshed: LoadedSnapshot;
+    try {
+      refreshed = await deps.read();
+    } catch {
+      return unavailableSnapshotView("Refresh failed.");
+    }
+    const parts = [
+      "Loaded items and score refreshed.",
+      scoreWarningText(refreshed.warning),
+    ];
+    if (deps.newSession === undefined) {
+      const stayingNames = sortBySize(refreshed.staying).map((row) => row.name);
+      if (stayingNames.length > 0) {
+        parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+      }
+    }
+    return loadedItemsView(refreshed, parts.join(" "), deps.newSession);
+  }
+
+  const explicitUnload =
+    rawActions !== undefined &&
+    Array.isArray(rawActions) &&
+    rawActions.length === 1 &&
+    rawActions[0] === "unload";
+  if (hasExplicitAction && !explicitUnload) {
+    const current = await deps.read();
     return loadedItemsView(
-      refreshed,
-      `Loaded items and score refreshed. ${scoreWarningText(refreshed.warning)}`,
+      current,
+      "Choose one loaded item to unload.",
       deps.newSession,
     );
   }
 
   const before = await deps.read();
-  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
   if (
     !Array.isArray(rawItems) ||
     rawItems.length !== 1 ||
