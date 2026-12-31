@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { plainTextSearch } from "../experiments/index-comparison.ts";
 import { inferFields } from "../packages/core/src/infer-fields.ts";
 import {
   buildTaskRecombinationDistractor,
@@ -98,6 +99,24 @@ test("evaluates default shared samples deterministically without mutating them",
   assert.match(markdown, /## Ineligible cases/);
 });
 
+test("edits to later jobs and their rightIds cannot change a running comparison", async () => {
+  const { jobs, entries } = loadDefaultTaskRecombinationInputs();
+  const pair = jobs.slice(0, 2);
+  const expected = await runTaskRecombinationExperiment({
+    jobs: pair,
+    entries,
+  });
+  const pending = runTaskRecombinationExperiment({ jobs: pair, entries });
+  pair[1].rightIds.splice(0, 2, "skill:unit-runner");
+  pair[1].wording = "same";
+  pair.push({ ...jobs[2], query: "!!!" });
+
+  const report = await pending;
+  assert.equal(report.summaries.all.indexHitsBefore, 2);
+  assert.equal(report.summaries.all.plainHitsBefore, 2);
+  assert.deepEqual(report, expected);
+});
+
 test("records fallout and matching task evidence with multiple right answers", async () => {
   const entries = [
     makeEntry({
@@ -165,6 +184,7 @@ test("records fallout and matching task evidence with multiple right answers", a
   );
 
   assert.deepEqual(report.falloutCases[0].distractorOtherEvidence, []);
+  assert.deepEqual(report.falloutCases[0].distractorPlainEvidence, []);
   const markdown = taskRecombinationMarkdown(report);
   assert.match(markdown, /multi-right-fallout/);
   assert.match(markdown, /entry:target-b/);
@@ -420,8 +440,49 @@ test("filler also avoids the source task when the query omits its terms", () => 
   assert.notEqual(second.verb, "archive");
 });
 
+test("a plain-text loss shows the description word ignored by the index", async () => {
+  const job = sampleJob("stop-word", "run the tests");
+  const entries = [
+    ...["a", "b", "c", "d"].map((id) => makeEntry({ id, name: "Run tests" })),
+    { ...target, name: "Tests" },
+  ];
+  const report = await runTaskRecombinationExperiment({ entries, jobs: [job] });
+  const [item] = report.cases;
+  assert.equal(item.plain.before.firstAcceptableRank, 5);
+  assert.equal(item.plain.after.distractorRank, 5);
+  assert.equal(item.plain.hitLost, true);
+  assert.equal(item.index.hitLost, false);
+  assert.deepEqual(item.distractorTaskEvidence, [
+    { field: "task", word: "run" },
+    { field: "task", word: "tests" },
+  ]);
+  assert.deepEqual(item.distractorOtherEvidence, []);
+  assert.deepEqual(item.distractorPlainEvidence, [
+    { field: "description", word: "the" },
+  ]);
+  const [fallout] = report.falloutCases;
+  assert.deepEqual(fallout.plainDroppedIds, [target.id]);
+  assert.deepEqual(
+    fallout.distractorPlainEvidence,
+    item.distractorPlainEvidence,
+  );
+  const markdown = taskRecombinationMarkdown(report).split(
+    "## Acceptable results that fell out",
+  )[1];
+  assert.match(markdown, /index task matches.*task:run, task:tests/i);
+  assert.match(markdown, /plain-text matches.*description:the/i);
+
+  const { spec } = buildTaskRecombinationDistractor(job, entries, 1);
+  const control = {
+    ...spec.entry,
+    description: spec.entry.description.replace(" the ", " "),
+  };
+  const restored = await plainTextSearch([...entries, control])(job.query);
+  assert.deepEqual(restored.ids, item.plain.before.topFiveIds);
+});
+
 test("matches on synthetic labels are reported separately from task evidence", async () => {
-  const jobs = [sampleJob("labels", "run synthetic carefully")];
+  const jobs = [sampleJob("labels", "run SYNTHETIC, synthetic carefully")];
   const report = await runTaskRecombinationExperiment({
     entries: [target],
     jobs,
@@ -436,9 +497,36 @@ test("matches on synthetic labels are reported separately from task evidence", a
     { field: "description", word: "synthetic" },
     { field: "description", word: "carefully" },
   ]);
+  assert.deepEqual(item.distractorPlainEvidence, [
+    { field: "name", word: "synthetic" },
+    { field: "description", word: "synthetic" },
+    { field: "description", word: "carefully" },
+  ]);
   assert.match(
     taskRecombinationMarkdown(report),
-    /labels.*name:synthetic.*description:carefully/,
+    /labels.*plain-text matches.*name:synthetic.*description:carefully/i,
+  );
+});
+
+test("plain-text evidence keeps exact matches even below rank five", async () => {
+  const entries = [
+    ...["a", "b", "c", "d", "e"].map((id) =>
+      makeEntry({ id, name: "Run the tests" }),
+    ),
+    target,
+  ];
+  const jobs = [
+    sampleJob("below-cutoff", "run THE tests ＳＹＮＴＨＥＴＩＣ distractors"),
+  ];
+  const report = await runTaskRecombinationExperiment({ entries, jobs });
+  const [item] = report.cases;
+  assert.equal(item.plain.after.distractorRank, null);
+  assert.deepEqual(item.distractorPlainEvidence, [
+    { field: "description", word: "the" },
+  ]);
+  assert.match(
+    taskRecombinationMarkdown(report),
+    /below-cutoff.*plain-text matches.*description:the/i,
   );
 });
 

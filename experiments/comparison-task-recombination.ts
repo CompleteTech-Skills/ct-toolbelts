@@ -68,7 +68,16 @@ export type MethodComparison = {
   distractorPromoted: boolean;
 };
 
-export type TaskRecombinationCaseResult = {
+type PlainTextMatch = { field: "name" | "description"; word: string };
+
+type DistractorEvidence = {
+  /** Task matches and other field matches from the index only. */
+  distractorTaskEvidence: FieldMatch[];
+  distractorOtherEvidence: FieldMatch[];
+  distractorPlainEvidence: PlainTextMatch[];
+};
+
+export type TaskRecombinationCaseResult = DistractorEvidence & {
   id: string;
   query: string;
   wording: SampleJob["wording"];
@@ -85,8 +94,6 @@ export type TaskRecombinationCaseResult = {
   afterComparison: Comparison;
   index: MethodComparison;
   plain: MethodComparison;
-  distractorTaskEvidence: FieldMatch[];
-  distractorOtherEvidence: FieldMatch[];
 };
 
 export type IneligibleCase = {
@@ -122,7 +129,7 @@ export type TaskRecombinationReport = {
   holdNote: string;
   cases: TaskRecombinationCaseResult[];
   ineligible: IneligibleCase[];
-  falloutCases: {
+  falloutCases: (DistractorEvidence & {
     id: string;
     queryGroup: QueryGroup;
     indexDroppedIds: string[];
@@ -131,9 +138,7 @@ export type TaskRecombinationReport = {
     plainHitLost: boolean;
     distractorRankIndex: number | null;
     distractorRankPlain: number | null;
-    distractorTaskEvidence: FieldMatch[];
-    distractorOtherEvidence: FieldMatch[];
-  }[];
+  })[];
   alreadyMissedIds: {
     index: string[];
     plain: string[];
@@ -352,6 +357,28 @@ export function loadDefaultTaskRecombinationInputs(): {
   return { jobs, entries };
 }
 
+async function plainLabelEvidence(
+  entry: IndexEntry,
+  query: string,
+): Promise<PlainTextMatch[]> {
+  // Check the label in isolation so the top-five cutoff cannot hide a match.
+  const answer = await plainTextSearch([entry])(query);
+  if (answer.ids.length === 0) return [];
+
+  // Plain search returns no field details. Use its lowercase letter/number
+  // tokens here, including stop words and without index stemming.
+  const words = (text: string) =>
+    new Set(text.toLowerCase().match(/[\p{L}\p{N}]+/gu));
+  const name = words(entry.name);
+  const description = words(entry.description ?? "");
+  const matches: PlainTextMatch[] = [];
+  for (const word of words(query)) {
+    if (name.has(word)) matches.push({ field: "name", word });
+    if (description.has(word)) matches.push({ field: "description", word });
+  }
+  return matches;
+}
+
 function makeMethodComparison(
   rightIds: ReadonlySet<string>,
   distractorId: string,
@@ -454,7 +481,7 @@ export async function runTaskRecombinationExperiment(
     input.jobs === undefined || input.entries === undefined
       ? loadDefaultTaskRecombinationInputs()
       : undefined;
-  const jobs = input.jobs ?? defaults!.jobs;
+  const jobs = structuredClone(input.jobs ?? defaults!.jobs);
   const baseEntries = structuredClone(
     input.entries ?? defaults!.entries,
   ) as IndexEntry[];
@@ -463,13 +490,7 @@ export async function runTaskRecombinationExperiment(
   const ineligible: IneligibleCase[] = [];
 
   for (let i = 0; i < jobs.length; i += 1) {
-    const originalJob = jobs[i]!;
-    const job: SampleJob = {
-      id: originalJob.id,
-      query: originalJob.query,
-      rightIds: [...originalJob.rightIds],
-      wording: originalJob.wording,
-    };
+    const job = jobs[i]!;
     const queryGroup = queryGroupFor(job.wording);
     const built = buildTaskRecombinationDistractor(job, baseEntries, i + 1);
     if (!built.ok) {
@@ -517,7 +538,7 @@ export async function runTaskRecombinationExperiment(
 
     let indexAfterAnswer: SearchAnswer = { ids: [], text: "" };
     let plainAfterAnswer: SearchAnswer = { ids: [], text: "" };
-    let distractorEvidence: FieldMatch[] = [];
+    let indexEvidence: FieldMatch[] = [];
     const plainAfterRunner = plainTextSearch(afterCorpus);
     const afterComparison = await compareSearches(
       [job],
@@ -529,7 +550,7 @@ export async function runTaskRecombinationExperiment(
         const evidence = session
           .rankedEvidence()
           .find((item) => item.id === distractorEntry.id);
-        distractorEvidence = evidence?.matched ?? [];
+        indexEvidence = evidence?.matched ?? [];
         indexAfterAnswer = {
           ids: session.result.hits.map((hit) => hit.id),
           text: session.result.hits.map((hit) => hit.line).join("\n"),
@@ -584,11 +605,15 @@ export async function runTaskRecombinationExperiment(
       afterComparison,
       index,
       plain,
-      distractorTaskEvidence: distractorEvidence.filter(
+      distractorTaskEvidence: indexEvidence.filter(
         (match) => match.field === "task",
       ),
-      distractorOtherEvidence: distractorEvidence.filter(
+      distractorOtherEvidence: indexEvidence.filter(
         (match) => match.field !== "task",
+      ),
+      distractorPlainEvidence: await plainLabelEvidence(
+        distractorEntry,
+        job.query,
       ),
     });
   }
@@ -610,6 +635,7 @@ export async function runTaskRecombinationExperiment(
       distractorRankPlain: item.plain.after.distractorRank,
       distractorTaskEvidence: [...item.distractorTaskEvidence],
       distractorOtherEvidence: [...item.distractorOtherEvidence],
+      distractorPlainEvidence: [...item.distractorPlainEvidence],
     }));
 
   return {
@@ -651,6 +677,8 @@ export function taskRecombinationMarkdown(
     "",
     report.holdNote,
     "",
+    "Only the index searches task fields. Plain text searches names and descriptions.",
+    "",
     `Eligible cases: ${report.cases.length}. Ineligible cases: ${report.ineligible.length}.`,
     "",
     "## Summary by query wording",
@@ -687,13 +715,15 @@ export function taskRecombinationMarkdown(
   }
 
   const incidental = report.cases.filter(
-    (item) => item.distractorOtherEvidence.length > 0,
+    (item) =>
+      item.distractorOtherEvidence.length > 0 ||
+      item.distractorPlainEvidence.length > 0,
   );
   if (incidental.length > 0) {
     lines.push("", "## Distractor matches outside task fields", "");
     for (const item of incidental) {
       lines.push(
-        `- ${escapeCell(item.id)} — ${formatEvidence(item.distractorOtherEvidence)}`,
+        `- ${escapeCell(item.id)} — Index matches (${formatEvidence(item.distractorOtherEvidence)}). Plain-text matches (${formatEvidence(item.distractorPlainEvidence)}).`,
       );
     }
   }
@@ -704,7 +734,9 @@ export function taskRecombinationMarkdown(
   } else {
     for (const item of report.falloutCases) {
       lines.push(
-        `- ${escapeCell(item.id)} (${item.queryGroup}): index dropped [${item.indexDroppedIds.join(", ") || "none"}] (hit lost: ${item.indexHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankIndex ?? "—"}); plain dropped [${item.plainDroppedIds.join(", ") || "none"}] (hit lost: ${item.plainHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankPlain ?? "—"}); distractor task evidence: ${formatEvidence(item.distractorTaskEvidence)}.`,
+        `- ${escapeCell(item.id)} (${item.queryGroup})`,
+        `  - Index dropped [${item.indexDroppedIds.join(", ") || "none"}] (hit lost: ${item.indexHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankIndex ?? "—"}). Index task matches (${formatEvidence(item.distractorTaskEvidence)}). Other index matches (${formatEvidence(item.distractorOtherEvidence)}).`,
+        `  - Plain text dropped [${item.plainDroppedIds.join(", ") || "none"}] (hit lost: ${item.plainHitLost ? "yes" : "no"}, distractor rank: ${item.distractorRankPlain ?? "—"}). Plain-text matches (${formatEvidence(item.distractorPlainEvidence)}).`,
       );
     }
   }
