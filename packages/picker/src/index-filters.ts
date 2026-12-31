@@ -180,22 +180,31 @@ function selectField(
   );
 }
 
-/** One observed spelling per lowercase task key, in key order. */
-export function taskOptions(entries: readonly IndexEntry[]): string[] {
-  const byKey = new Map<string, string>();
+/** Keep one observed spelling per lowercase key and, for navigation, search key. */
+export function taskOptions(
+  entries: readonly IndexEntry[],
+  searchKey?: (value: string) => string,
+): string[] {
+  const byKey = new Map<string, Map<string, string>>();
   for (const entry of entries) {
     for (const task of entry.tasks?.value ?? []) {
       const value = taskText(task);
       const key = value.toLowerCase();
-      const existing = byKey.get(key);
+      let group = byKey.get(key);
+      if (group === undefined) {
+        group = new Map();
+        byKey.set(key, group);
+      }
+      const variant = searchKey?.(value) ?? key;
+      const existing = group.get(variant);
       if (existing === undefined || value < existing) {
-        byKey.set(key, value);
+        group.set(variant, value);
       }
     }
   }
   return [...byKey.entries()]
     .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
-    .map(([, value]) => value);
+    .flatMap(([, group]) => [...group.values()].sort());
 }
 
 export function indexFilterView(

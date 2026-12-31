@@ -221,6 +221,12 @@ function suggestFilterPairRemoval(
   );
 }
 
+// Match index-search's normalization order. Lowercasing first can change
+// which combining marks compose with the preceding letter.
+function searchTaskKey(value: string): string {
+  return value.normalize("NFKC").toLowerCase();
+}
+
 function selectField(
   name: FilterName,
   label: string,
@@ -243,7 +249,9 @@ function selectField(
             value,
             ...((
               name === "task"
-                ? value.toLowerCase() === current?.toLowerCase()
+                ? current !== undefined &&
+                  value.toLowerCase() === current.toLowerCase() &&
+                  searchTaskKey(value) === searchTaskKey(current)
                 : value === current
             )
               ? { selected: true }
@@ -500,7 +508,11 @@ function renderViewForState(
   session: LocalQuerySession | null,
   result: IndexSearchResult | null,
 ): PickerView {
-  const form = buildFilterForm(text, filters, taskOptions(allEntries));
+  const form = buildFilterForm(
+    text,
+    filters,
+    taskOptions(allEntries, searchTaskKey),
+  );
   const browse = categoryBrowseCountsView(
     buildCategoryBrowseCounts(allEntries, text, filters),
     text,

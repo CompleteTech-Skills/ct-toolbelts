@@ -219,6 +219,76 @@ test("one case-insensitive task option selects both link entries in either order
   }
 });
 
+test("navigation preserves distinct searches for case variants in either order", async () => {
+  // NFKC composes j with a caron, but leaves uppercase J and the caron separate.
+  const upper = "check J\u030c";
+  const lower = "check j\u030c";
+  const composed = "check \u01f0";
+  const file = memoryFile();
+  const saved = await openLocalIndex(file);
+  await saved.add("saved", [
+    makeEntry({
+      id: "upper",
+      name: "Upper",
+      tasks: marked([{ verb: "check", object: "J\u030c" }]),
+    }),
+    makeEntry({
+      id: "lower",
+      name: "Lower",
+      tasks: marked([{ verb: "check", object: "j\u030c" }]),
+    }),
+    makeEntry({
+      id: "composed",
+      name: "Composed",
+      tasks: marked([{ verb: "check", object: "\u01f0" }]),
+    }),
+  ]);
+  const entries = (await openLocalIndex(file)).all();
+  // LocalIndex.all sorts by id, so reverse the snapshot given to navigation.
+  for (const rows of [entries, entries.toReversed()]) {
+    const index = { all: () => rows };
+    const browse = handleFilteredNavigation(index, {
+      action: ["filter-index"],
+    });
+    assert.equal(browse.ok, true);
+    const options = selectOptions(browse.view, "task");
+    assert.deepEqual(
+      options.map(({ value }) => value),
+      ["", upper, lower, composed],
+    );
+
+    for (const { value } of options.slice(1)) {
+      const outcome = handleFilteredNavigation(index, {
+        action: ["filter-index"],
+        task: [value],
+      });
+      assert.equal(outcome.ok, true);
+      assert.deepEqual(
+        selectOptions(outcome.view, "task").filter((option) => option.selected),
+        [{ value, selected: true }],
+      );
+      assert.deepEqual(
+        outcome.state.result.hits.map((hit) => hit.id),
+        value === upper ? ["upper"] : ["composed", "lower"],
+      );
+    }
+
+    for (const task of [upper, lower]) {
+      assert.deepEqual(
+        applyIndexFilters(rows, { task })
+          .map((entry) => entry.id)
+          .sort(),
+        ["lower", "upper"],
+      );
+      assert.deepEqual(selectOptions(indexFilterView(rows, { task }), "task"), [
+        { value: "", selected: false },
+        { value: upper, selected: true },
+        { value: composed, selected: false },
+      ]);
+    }
+  }
+});
+
 test("indexFilterView keeps homonymous tasks distinct across task, category, and remove-category recovery", () => {
   const entries = homonymousEntries();
 
