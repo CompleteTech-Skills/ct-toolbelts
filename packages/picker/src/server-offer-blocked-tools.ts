@@ -139,17 +139,20 @@ function blockedAddressMatchesReason(
   }
   if (!hasAddress) return false;
 
-  const existing = known.find((entry) => entry.server === server);
-  if (existing === undefined) return false;
-  if (item.package !== undefined || existing.package !== undefined) {
-    return item.package !== undefined && item.package !== existing.package;
-  }
-  if (item.url === undefined || existing.url === undefined) return false;
-  try {
-    return new URL(item.url).href !== new URL(existing.url).href;
-  } catch {
-    return false;
-  }
+  const revisedPlan = planServerOffers(
+    [
+      {
+        server,
+        package: item.package,
+        url: item.url,
+        tools: item.tools,
+      },
+    ],
+    known,
+  );
+  return revisedPlan.blocked.some(
+    (entry) => entry.server === server && entry.reason === "name-in-use",
+  );
 }
 
 function countByName(names: readonly string[]): Map<string, number> {

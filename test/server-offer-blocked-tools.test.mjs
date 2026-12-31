@@ -226,6 +226,29 @@ test("explains multiple blocked groups for absent, invalid, and conflicting addr
   assert.doesNotMatch(blockedSection, /present_tool/);
 });
 
+test("matches a URL belt entry against a package-known name conflict", () => {
+  const belt = makeBelt([
+    {
+      kind: "tool",
+      server: "srv",
+      url: "https://x.example.test/mcp",
+      tools: [{ name: "t_srv", fingerprint: fp("a") }],
+    },
+  ]);
+  const known = [{ server: "srv", package: "npm:@example-org/p@1.0.0" }];
+  const plan = planServerOffers(
+    belt.items.filter((item) => item.kind === "tool"),
+    known,
+  );
+
+  assert.deepEqual(plan.blocked, [{ server: "srv", reason: "name-in-use" }]);
+  const summary = summarizeBlockedServerTools(plan, belt, known);
+  assert.equal(summary.matchesPlan, true);
+  assert.deepEqual(summary.mismatches, []);
+  assert.deepEqual(summary.blockedGroups[0].tools, ["t_srv"]);
+  assert.equal(summary.blockedGroups[0].status, "matched");
+});
+
 test("handles a revised review cleanly and refuses to guess when a stale plan mismatches the belt", () => {
   const initialBelt = makeBelt(
     [
