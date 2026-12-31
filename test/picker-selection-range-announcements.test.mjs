@@ -156,7 +156,7 @@ test("supports keyboard review of off-page names and return without losing check
   assert.equal(reviewResult.state.focusTarget.id, RETURN_FROM_OFF_PAGE_ACTION);
 
   assert.match(reviewResult.state.update.main, /Gamma/);
-  assert.match(reviewResult.state.update.main, /tool, ToolCo, page 2, row 3/);
+  assert.match(reviewResult.state.update.main, /tool, ToolCo, page 2, row 1/);
   assert.match(reviewResult.state.update.main, /Return to page 1 results/);
   assert.match(
     reviewResult.state.update.announcement ?? "",
@@ -212,7 +212,7 @@ test("disambiguates repeated names and announces identity changes when count sta
   assert.match(updated.update.announcement ?? "", /count unchanged/i);
   assert.match(updated.update.announcement ?? "", /Added Format JSON.*id-3/);
   assert.match(updated.update.announcement ?? "", /Removed Format JSON.*id-2/);
-  assert.match(updated.update.announcement ?? "", /page 2, row 3/);
+  assert.match(updated.update.announcement ?? "", /page 2, row 1/);
   assert.match(updated.update.announcement ?? "", /page 1, row 2/);
 
   // Off-page review shows disambiguating id for repeated names.
@@ -222,12 +222,39 @@ test("disambiguates repeated names and announces identity changes when count sta
   });
   assert.equal(review.handled, true);
   assert.match(review.state.update.main, /id: id-3/);
-  assert.match(review.state.update.main, /page 2, row 3/);
+  assert.match(review.state.update.main, /page 2, row 1/);
 
   // Updating with the exact same selection produces no redundant announcement.
   const unchanged = controller.updateSelection(["id-1", "id-3"]);
   assert.equal(unchanged.summary.announcement, null);
   assert.equal(unchanged.update.announcement, null);
+});
+
+test("duplicate-name announcements and review use the row shown and spoken on page two", () => {
+  const rows = ["a", "b", "c", "d"].map((id) => makeRow(id, "Format"));
+  for (const [id, number] of [
+    ["c", 1],
+    ["d", 2],
+  ]) {
+    const controller = createPagedSelectionController({
+      text: "format",
+      rows,
+      pageSize: 2,
+      page: 2,
+    });
+    const selected = controller.updateSelection([id]);
+    const range = selected.summary.pageRangeSummary;
+    assert.equal(range.ranges[0].startId, id);
+    assert.equal(range.ranges[0].startRow, number);
+    const rowLabel = `Row ${number}: Format`;
+    assert.ok(selected.update.main.includes(rowLabel));
+    assert.ok(range.spoken.includes(rowLabel));
+    const position = `page 2, row ${number}`;
+    assert.ok(selected.update.announcement.includes(`${position}, id ${id}`));
+    act(controller, SELECTION_PAGE_PREV_ACTION);
+    const review = act(controller, OFF_PAGE_REVIEW_ACTION);
+    assert.ok(review.update.main.includes(`${position} (id: ${id})`));
+  }
 });
 
 test("handles pages with no visible selected rows while selections exist off-page", () => {
@@ -324,6 +351,7 @@ test("announces when a refreshed result disappears and exits review if none rema
   assert.equal(refreshed.summary.removedDuringRefresh.length, 1);
   assert.equal(refreshed.summary.removedDuringRefresh[0].id, "c");
   assert.match(refreshed.update.main, /No longer in results: Gamma/);
+  assert.match(refreshed.update.announcement, /Returned to page 1/);
   assert.match(
     refreshed.update.announcement ?? "",
     /No longer in results: Gamma/,
@@ -606,6 +634,82 @@ test("refresh announces an equal-count swap in the open review", () => {
   assertFocusTargetValid(refreshed);
   assert.match(refreshed.update.announcement, /Added Delta.*Removed Gamma/);
   assert.equal(controller.refresh(page).update.announcement, null);
+});
+
+const reordered = {
+  ...page,
+  rows: [sampleRows[2], sampleRows[1], sampleRows[0], sampleRows[3]],
+};
+
+test("refresh names checked rows trading places in review without changing the selection", () => {
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["a", "c"],
+  });
+  act(controller, OFF_PAGE_REVIEW_ACTION);
+  const state = controller.refresh(reordered);
+  assert.equal(state.mode, "off-page-review");
+  assertFocusTargetValid(state);
+  assert.match(state.update.main, /data-off-page-id="a"/);
+  assert.doesNotMatch(state.update.main, /data-off-page-id="c"/);
+  assert.equal(state.summary.diff.identitiesChanged, false);
+  assert.match(
+    state.update.announcement,
+    /1 selected on this page; 2 selected across all pages \(1 off this page\)/,
+  );
+  assert.match(state.update.announcement, /Moved off this page: Alpha/);
+  assert.match(state.update.announcement, /Moved onto this page: Gamma/);
+  assert.doesNotMatch(state.update.announcement, /Added|Removed|Returned/);
+  assert.equal(controller.refresh(reordered).update.announcement, null);
+});
+
+test("refresh announces automatic return when the only off-page check moves onto the page", () => {
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["c"],
+  });
+  act(controller, OFF_PAGE_REVIEW_ACTION);
+  const state = controller.refresh(reordered);
+  assert.equal(state.mode, "results");
+  assert.equal(state.focusTarget.id, HEADING_FOCUS_TARGET_ID);
+  assertFocusTargetValid(state);
+  assert.match(state.update.main, /value="c"[^>]*checked/);
+  assert.match(state.update.announcement, /Returned to page 1 of 2/);
+  assert.match(state.update.announcement, /Moved onto this page: Gamma/);
+  assert.match(
+    state.update.announcement,
+    /1 selected on this page; 1 selected across all pages/,
+  );
+  assert.equal(controller.refresh(reordered).update.announcement, null);
+});
+
+test("standalone comparisons clamp the requested page separately for each result set", () => {
+  const summary = summarizePagedSelection({
+    ...page,
+    page: 2,
+    previousRows: sampleRows,
+    rows: sampleRows.slice(0, 2),
+    previousSelectedIds: ["a"],
+    selectedIds: ["a"],
+  });
+  assert.equal(summary.page, 1);
+  assert.match(summary.announcement, /Moved onto this page: Alpha/);
+});
+
+test("results announce page movements alongside changed checks after resizing", () => {
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["a", "b"],
+  });
+  const resized = { ...page, pageSize: 1, selectedIds: ["b", "c"] };
+  const state = controller.refresh(resized);
+  assert.match(state.update.announcement, /Added Gamma.*Removed Alpha/);
+  assert.match(state.update.announcement, /Moved off this page: Beta/);
+  assert.doesNotMatch(
+    state.update.announcement,
+    /Moved off this page: .*Gamma|Returned/,
+  );
+  assert.equal(controller.refresh(resized).update.announcement, null);
 });
 
 for (const transition of ["updateSelection", "refresh"]) {

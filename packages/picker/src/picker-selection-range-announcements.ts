@@ -194,7 +194,7 @@ function indexSelectableRows(
       indexed.set(row.id, {
         row,
         index,
-        rowNumber: index + 1,
+        rowNumber: (index % pageSize) + 1,
         page: Math.floor(index / pageSize) + 1,
       });
     }
@@ -305,9 +305,9 @@ function pageRanges(
 function previousSelections(
   options: PagedSelectionOptions,
   pageSize: number,
-  page: number,
 ): SelectionItemDetail[] {
   const rows = options.previousRows ?? options.rows;
+  const page = clampPage(options.page, Math.ceil(rows.length / pageSize));
   const indexed = indexSelectableRows(rows, pageSize);
   const counts = buildNameCounts(rows);
   return uniqueIds(options.previousSelectedIds).flatMap((id) => {
@@ -353,6 +353,34 @@ function selectionDiff(
     identitiesChanged,
     sameCountDifferentIdentities: !countChanged && identitiesChanged,
   };
+}
+
+function pageMovements(
+  before: readonly SelectionItemDetail[],
+  selected: readonly SelectionItemDetail[],
+): string[] {
+  const previous = new Map(before.map((item) => [item.id, item]));
+  const ontoPage: SelectionItemDetail[] = [];
+  const offPage: SelectionItemDetail[] = [];
+  for (const item of selected) {
+    const old = previous.get(item.id);
+    if (
+      !old ||
+      old.onCurrentPage === item.onCurrentPage ||
+      !sameIdentity(old, item)
+    ) {
+      continue;
+    }
+    (item.onCurrentPage ? ontoPage : offPage).push(item);
+  }
+  const messages: string[] = [];
+  if (ontoPage.length) {
+    messages.push(`Moved onto this page: ${joinLabels(ontoPage)}.`);
+  }
+  if (offPage.length) {
+    messages.push(`Moved off this page: ${joinLabels(offPage)}.`);
+  }
+  return messages;
 }
 
 function joinLabels(details: readonly SelectionItemDetail[]): string {
@@ -434,7 +462,7 @@ function summarize(
   const before = previous
     ? resolvedItems(previous)
     : options.previousSelectedIds !== undefined
-      ? previousSelections(options, pageSize, page)
+      ? previousSelections(options, pageSize)
       : undefined;
   const diff = selectionDiff(before, selected);
   const { added, removed, identitiesChanged, sameCountDifferentIdentities } =
@@ -499,6 +527,13 @@ function summarize(
     (options.allSourcesFailed && summaryText !== previous?.summaryText)
   ) {
     announcement = summaryText;
+  }
+
+  if (before) {
+    const moves = pageMovements(before, selected);
+    if (moves.length) {
+      announcement = [announcement ?? summaryText, ...moves].join(" ");
+    }
   }
 
   return {
@@ -781,6 +816,9 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
       nextMode === "off-page-review" && summary.offPageSelectedCount === 0
         ? "results"
         : nextMode;
+    if (effectiveMode !== nextMode) {
+      announcementOverride = `Returned to page ${summary.page} of ${summary.totalPages} in the results. No off-page selections remain. ${summary.announcement ?? summary.summaryText}`;
+    }
     const rawView =
       effectiveMode === "off-page-review"
         ? buildOffPageReviewView(summary, version)
