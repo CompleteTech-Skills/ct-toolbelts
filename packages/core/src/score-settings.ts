@@ -57,6 +57,24 @@ function hasAtMostOneDecimal(value: number): boolean {
   return dot === -1 || text.length - dot - 1 <= 1;
 }
 
+function decimalToTenths(value: number): bigint {
+  const [mantissa, exponentText = "0"] = value
+    .toString()
+    .toLowerCase()
+    .split("e");
+  const [whole, decimals = ""] = mantissa.split(".");
+  const shift = 1 + Number(exponentText) - decimals.length;
+  return BigInt(whole + decimals) * 10n ** BigInt(shift);
+}
+
+function displayToTenths(display: string): bigint {
+  const dot = display.indexOf(".");
+  if (dot === -1) {
+    return BigInt(display) * 10n;
+  }
+  return BigInt(display.slice(0, dot) + display.slice(dot + 1));
+}
+
 export function checkScoreSettings(value: unknown): SettingsCheck {
   if (!isRecord(value)) {
     return { ok: false, problems: ["Settings must be an object."] };
@@ -138,13 +156,13 @@ export function scoreWithSettings(
     return score;
   }
 
-  const shown = Number(score.display);
+  const shown = displayToTenths(score.display);
   const level: LoadScore["level"] =
-    shown >= checked.settings.strongWarning
+    shown >= decimalToTenths(checked.settings.strongWarning)
       ? "strong-warning"
-      : shown >= checked.settings.slowDown
+      : shown >= decimalToTenths(checked.settings.slowDown)
         ? "slow-down"
-        : shown >= checked.settings.warning
+        : shown >= decimalToTenths(checked.settings.warning)
           ? "warning"
           : "good";
 

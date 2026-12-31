@@ -199,6 +199,16 @@ export function createNoticeCacheReopen(
           refreshError = formatError(error);
         }
 
+        if (
+          nextList !== null &&
+          saved !== null &&
+          Date.parse(nextList.generated_at) <
+            Date.parse(saved.list.generated_at)
+        ) {
+          nextList = null;
+          refreshError = "Notice list refresh returned an older publication.";
+        }
+
         if (nextList !== null) {
           const completedAt = readNow(now);
           const nextSaved: SavedBeltNotices = {
