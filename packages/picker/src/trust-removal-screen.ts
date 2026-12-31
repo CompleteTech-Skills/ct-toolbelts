@@ -258,7 +258,7 @@ function renderRow(row: TrustRow): ViewNode {
   );
 }
 
-function trustRemovalView(
+export function trustRemovalView(
   rows: readonly TrustRow[] | null,
   message: string | null = null,
   isError = false,
