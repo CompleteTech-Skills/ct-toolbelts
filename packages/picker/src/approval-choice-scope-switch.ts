@@ -227,7 +227,9 @@ export function describeApprovalScopeSwitch(
     );
   } else if (sameDisplayNameDifferentSubject) {
     reasonParts.push(
-      `You switched to a different ${nextTarget.scope} with the same display name. Target ID changed from ${prevId} to ${nextId}.`,
+      prevId === nextId
+        ? `You are viewing the same ${nextTarget.scope} ID in another review. Its choices are kept separately for each review.`
+        : `You switched to a different ${nextTarget.scope} with the same display name. Target ID changed from ${prevId} to ${nextId}.`,
     );
   } else if (previousTarget.scope !== nextTarget.scope) {
     const labels = nextChoices.map((choice) => choice.label).join(", ");
@@ -268,7 +270,11 @@ export function describeApprovalScopeSwitch(
     `Now showing ${formatTargetSummary(nextTarget)}.`,
   ];
   if (sameDisplayNameDifferentSubject) {
-    announcementParts.push("Different target with the same display name.");
+    announcementParts.push(
+      prevId === nextId
+        ? "Same target ID in another review; choices are kept separately."
+        : "Different target with the same display name.",
+    );
   }
   if (disappearedSettings.includes("never-ask")) {
     announcementParts.push("Never ask is no longer available.");
@@ -356,6 +362,10 @@ export function approvalChoiceScopeSwitchView(
   const formView = approvalScopeFormView(nextTarget, {
     message: options.message ?? null,
     error: options.error,
+    selected:
+      transition.activeDraft?.setting === "never-ask"
+        ? undefined
+        : transition.activeDraft?.setting,
   });
   const examplesSection = approvalChoiceExamplesView(
     {

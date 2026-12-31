@@ -31,6 +31,7 @@ export type ApprovalScopeTarget = {
 export type ApprovalScopeFormState = {
   readonly message?: string | null;
   readonly error?: boolean;
+  readonly selected?: ApprovalSetting;
 };
 
 export type ProposedApprovalPreference = {
@@ -190,7 +191,10 @@ export function approvalScopeFormView(
     actionForm(
       APPROVAL_SCOPE_SUBMIT_ACTION,
       binding,
-      approvalChoiceFields(target.scope, target.current),
+      approvalChoiceFields(
+        target.scope,
+        state.selected === undefined ? target.current : state.selected,
+      ),
       el("button", { type: "submit" }, "Propose approval preference"),
     ),
     actionForm(

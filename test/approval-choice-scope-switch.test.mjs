@@ -290,6 +290,30 @@ test("two different providers with the same display label are distinguished and 
   assert.match(page, /downloading and loading new items from this provider/i);
 });
 
+test("same provider ID in another review is described without claiming the ID changed", () => {
+  const previous = target(
+    "provider",
+    "provider:acme",
+    "Acme",
+    null,
+    "review-A",
+  );
+  const next = target("provider", "provider:acme", "Acme", null, "review-B");
+
+  const { transition, view } = approvalChoiceScopeSwitchView(previous, next);
+
+  assert.equal(transition.sameSubject, false);
+  assert.equal(transition.sameDisplayNameDifferentSubject, true);
+  assert.match(transition.reason, /same provider ID in another review/i);
+  assert.match(transition.reason, /kept separately for each review/i);
+  assert.doesNotMatch(transition.reason, /Target ID changed/i);
+  assert.match(view.announcement ?? "", /same target ID in another review/i);
+  assert.doesNotMatch(
+    view.announcement ?? "",
+    /Different target with the same display name/i,
+  );
+});
+
 test("returning after cancellation clears draft, announces active target, and keeps Never ask unselected", () => {
   const previous = target("belt", "belt:docs", "Docs", "never-ask");
   const draft = {
@@ -438,4 +462,29 @@ test("retains a draft only when it matches the active target and is valid for it
   const transition = describeApprovalScopeSwitch(belt, belt, { draft });
   assert.equal(transition.draftCleared, false);
   assert.deepEqual(transition.activeDraft, draft);
+});
+
+test("renders the retained draft choice as selected when no saved choice exists", () => {
+  const belt = target("belt", "belt:docs", "Docs", null);
+  const draft = {
+    reviewId: belt.reviewId,
+    scope: belt.scope,
+    subjectId: belt.subjectId,
+    subjectName: belt.subjectName,
+    setting: "one-time-plus-updates",
+  };
+
+  const { transition, view } = approvalChoiceScopeSwitchView(belt, belt, {
+    draft,
+  });
+  const selected = radioInputs(view).filter(
+    (input) => input.attrs.checked === true,
+  );
+
+  assert.deepEqual(
+    selected.map((input) => input.attrs.value),
+    ["one-time-plus-updates"],
+  );
+  assert.equal(transition.activeDraft?.setting, "one-time-plus-updates");
+  assertNeverAskUnselected(view);
 });
