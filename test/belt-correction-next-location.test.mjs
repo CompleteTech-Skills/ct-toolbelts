@@ -249,6 +249,80 @@ test("follows the item identity when same-length invalid items swap", () => {
   assert.match(moved.explanation, /items\[0\]\.commit.*items\[1\]\.commit/);
 });
 
+test("keeps a focused diagnostic after a sibling field is fixed", () => {
+  const before = [
+    "format_version: 1",
+    "name: sibling-edit",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: skill",
+    "    name: alpha",
+    "    repo: github.com/Bad/Repo",
+    "    path: skills/alpha",
+    "    commit: short",
+    "  - kind: skill",
+    "    name: bravo",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/bravo",
+    "    commit: also-short",
+  ].join("\n");
+  const after = before.replace(
+    "github.com/Bad/Repo",
+    "github.com/example-org/skills",
+  );
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[0].commit",
+  });
+
+  const state = nav.update(after);
+
+  assert.equal(state.status, "unchanged");
+  assert.equal(state.current?.field, "items[0].commit");
+  assert.equal(state.current?.line, 9);
+  assert.doesNotMatch(state.explanation, /disappeared/);
+});
+
+test("chooses the next surviving problem by its previous source order after line shifts", () => {
+  const before = [
+    "format_version: 1",
+    "name: not a valid name",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: skill",
+    "    name: site-check",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/site-check",
+    "    # comment 1",
+    "    # comment 2",
+    "    # comment 3",
+    "    # comment 4",
+    "    # comment 5",
+    "    # comment 6",
+    "    # comment 7",
+    "    # comment 8",
+    "    commit: short",
+  ].join("\n");
+  const beforeWithVersionError = before.replace(
+    "version: 1.0.0",
+    "version: bad-version",
+  );
+  const after = beforeWithVersionError
+    .replace("version: bad-version", "version: 1.0.0")
+    .replace(/    # comment [1-8]\n/g, "");
+  const nav = createBeltCorrectionNextLocation(
+    beforeWithVersionError,
+    "portable",
+    { initialField: "version" },
+  );
+
+  const state = nav.update(after);
+
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "items[0].commit");
+  assert.equal(state.current?.line, 9);
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
 test("shows candidates instead of guessing when reordered items are indistinguishable", () => {
   const duplicateSkill = [
     "  - kind: skill",

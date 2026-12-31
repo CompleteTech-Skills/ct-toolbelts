@@ -255,6 +255,46 @@ function itemContextKey(
   ]);
 }
 
+function itemIdentityKey(
+  root: Record<string, unknown> | null,
+  problem: BeltProblem,
+): string | null {
+  if (!root) return null;
+  const segments = fieldSegments(problem.field);
+  if (!segments) return null;
+  const items = root.items;
+  const itemIndex = segments[1];
+  if (!Array.isArray(items) || typeof itemIndex !== "number") return null;
+  const item: unknown = items[itemIndex];
+  if (item === null || typeof item !== "object" || Array.isArray(item)) {
+    return null;
+  }
+  const record = item as Record<string, unknown>;
+  const identityField = record.kind === "skill" ? "name" : "server";
+  const identity = record[identityField];
+  return typeof identity === "string"
+    ? JSON.stringify([record.kind, identity])
+    : null;
+}
+
+function sameItemContext(
+  previousRoot: Record<string, unknown> | null,
+  nextRoot: Record<string, unknown> | null,
+  previous: LocatedBeltProblem,
+  next: LocatedBeltProblem,
+): boolean {
+  const previousIdentity = itemIdentityKey(previousRoot, previous);
+  const nextIdentity = itemIdentityKey(nextRoot, next);
+  if (previousIdentity !== null || nextIdentity !== null) {
+    return previousIdentity !== null && previousIdentity === nextIdentity;
+  }
+  const previousContext = itemContextKey(previousRoot, previous);
+  return (
+    previousContext === null ||
+    itemContextKey(nextRoot, next) === previousContext
+  );
+}
+
 function pickNextInSourceOrder(
   previous: LocatedBeltProblem,
   previousOrdered: readonly LocatedBeltProblem[],
@@ -553,15 +593,10 @@ export function createBeltCorrectionNextLocation(
         (p) =>
           p.line === unchangedMatch.line && problemSignature(p) === focusSig,
       );
-      const previousContext = itemContextKey(
-        parseRootSafely(previousText),
-        previousFocus,
-      );
+      const previousRoot = parseRootSafely(previousText);
+      const nextRoot = parseRootSafely(nextText);
       const contextMatches = matches.filter((problem) => {
-        if (previousContext === null) return true;
-        return (
-          itemContextKey(parseRootSafely(nextText), problem) === previousContext
-        );
+        return sameItemContext(previousRoot, nextRoot, previousFocus, problem);
       });
       if (contextMatches.length === 1) {
         const current = copyLocatedProblem(contextMatches[0]!);
@@ -609,15 +644,10 @@ export function createBeltCorrectionNextLocation(
       const matches = orderedProblems.filter(
         (p) => p.line === movedMatch.line && problemSignature(p) === focusSig,
       );
-      const previousContext = itemContextKey(
-        parseRootSafely(previousText),
-        previousFocus,
-      );
+      const previousRoot = parseRootSafely(previousText);
+      const nextRoot = parseRootSafely(nextText);
       const contextMatches = matches.filter((problem) =>
-        previousContext === null
-          ? true
-          : itemContextKey(parseRootSafely(nextText), problem) ===
-            previousContext,
+        sameItemContext(previousRoot, nextRoot, previousFocus, problem),
       );
       if (contextMatches.length === 1) {
         const current = copyLocatedProblem(contextMatches[0]!);
