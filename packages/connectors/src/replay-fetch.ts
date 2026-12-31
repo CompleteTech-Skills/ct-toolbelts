@@ -11,6 +11,24 @@ function canonicalUrl(input: string): string {
   return url.href;
 }
 
+function snapshotValue(
+  value: unknown,
+  seen = new Map<object, unknown>(),
+): unknown {
+  if (typeof value !== "object" || value === null) return value;
+  const existing = seen.get(value);
+  if (existing !== undefined) return existing;
+  const snapshot: unknown[] | Record<string, unknown> = Array.isArray(value)
+    ? []
+    : {};
+  seen.set(value, snapshot);
+  for (const [key, child] of Object.entries(value)) {
+    if (Array.isArray(snapshot)) snapshot.push(snapshotValue(child, seen));
+    else snapshot[key] = snapshotValue(child, seen);
+  }
+  return snapshot;
+}
+
 // Fixtures describe authentication by state only; they never contain credentials.
 function matchesRequestHeaders(
   request: Record<string, unknown>,
@@ -76,13 +94,14 @@ export function createReplayFetch(
     throw new RangeError("Unknown replay mode.");
   }
   const sequential = options?.mode === "sequential";
-  const exchanges =
+  const sourceExchanges =
     typeof saved === "object" &&
     saved !== null &&
     "exchanges" in saved &&
     Array.isArray(saved.exchanges)
       ? saved.exchanges
       : [];
+  const exchanges = snapshotValue(sourceExchanges) as unknown[];
   const consumed = new Set<number>();
   const fetch: ReplayFetch = async (url, init) => {
     if (init.method !== "GET")
@@ -140,13 +159,15 @@ export function createReplayFetch(
         "Saved exchange has an invalid response.",
       );
     }
+    const responseRecord = response as Record<string, unknown>;
     if (sequential) consumed.add(matchIndex);
     const headers =
-      typeof response.headers === "object" && response.headers !== null
-        ? response.headers
+      typeof responseRecord.headers === "object" &&
+      responseRecord.headers !== null
+        ? responseRecord.headers
         : {};
     return {
-      status: Number(response.status),
+      status: Number(responseRecord.status),
       headers: {
         get: (name) => {
           const match = Object.entries(headers).find(
@@ -156,7 +177,7 @@ export function createReplayFetch(
         },
       },
       text: async () =>
-        "body" in response ? JSON.stringify(response.body) : "",
+        "body" in responseRecord ? JSON.stringify(responseRecord.body) : "",
     };
   };
   if (sequential && options?.trackCompletion === true) {

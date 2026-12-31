@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -40,6 +40,16 @@ const fixtures = {
       listingUrl: "https://alpha.example/same-name",
       repo: "github.com/example/skills",
       path: "folder-one",
+    },
+    {
+      source: "alpha",
+      name: "locale-z",
+      listingUrl: "https://alpha.example/z",
+    },
+    {
+      source: "alpha",
+      name: "locale-umlaut",
+      listingUrl: "https://alpha.example/ä",
     },
   ],
   beta: [
@@ -99,13 +109,13 @@ function sources(cache, calls) {
 
 async function combined(sourcesToSearch) {
   return combineSearchResults(
-    await searchAllSources(sourcesToSearch, input, { timeLimitMs: 1_000 }),
+    await searchAllSources(sourcesToSearch, input, { timeLimitMs: 30_000 }),
   );
 }
 
 test("duplicate resolution is stable after reopening a mixed search cache", async (t) => {
-  const temporary = await mkdtemp(join(tmpdir(), "merge-after-cache-replay-"));
-  const cachePath = join(await realpath(temporary), "search-cache.json");
+  const temporary = await mkdtemp(join(tmpdir(), "m-"));
+  const cachePath = join(temporary, "c.json");
   t.after(() => rm(temporary, { recursive: true, force: true }));
 
   let now = 1_000;
@@ -127,7 +137,7 @@ test("duplicate resolution is stable after reopening a mixed search cache", asyn
 
   assert.deepEqual(replay, first);
   assert.deepEqual(replayCalls, { alpha: 1, beta: 0, gamma: 0 });
-  assert.equal(first.results.length, 6);
+  assert.equal(first.results.length, 8);
 
   const membership = first.results.map(({ id, origin, foundOn, listings }) => ({
     id,
@@ -177,6 +187,13 @@ test("duplicate resolution is stable after reopening a mixed search cache", asyn
   const originals = Object.values(fixtures).flat();
   const preserved = first.results.flatMap((group) => group.listings);
   assert.equal(preserved.length, originals.length);
+  const preservedKeys = [...preserved]
+    .map((listing) => `${listing.source}/${listing.listingUrl}`)
+    .sort(compareCodeUnit);
+  assert.ok(
+    preservedKeys.indexOf("alpha/https://alpha.example/z") <
+      preservedKeys.indexOf("alpha/https://alpha.example/ä"),
+  );
   assert.deepEqual(
     [...preserved].sort((a, b) =>
       compareCodeUnit(

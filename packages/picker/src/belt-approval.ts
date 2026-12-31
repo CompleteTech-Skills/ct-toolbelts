@@ -8,6 +8,10 @@ import {
   type NoticeReviewBinding,
 } from "./notice-review-binding.ts";
 
+export type ApprovalOrigin =
+  | { kind: "skill"; repo: string; path: string }
+  | { kind: "tool"; server: string };
+
 export type ApprovalItem = {
   id: string;
   kind: "skill" | "tool";
@@ -17,6 +21,7 @@ export type ApprovalItem = {
   trust: string;
   flags: readonly string[];
   decision: ApprovalDecision;
+  origin?: ApprovalOrigin;
 };
 
 export type ApprovalRequest = {
@@ -31,12 +36,65 @@ type SortedApproval = {
   blocked: ApprovalItem[];
 };
 
+const FALLBACK_PROVIDER_LABEL = "Provider not known";
+
 function compareCodeUnits(left: string, right: string): number {
   return left < right ? -1 : left > right ? 1 : 0;
 }
 
-function providerLabel(item: ApprovalItem): string {
-  return item.provider ?? "Provider not known";
+export function providerGroupKey(provider: string | null): string {
+  return provider === null ? "\0unknown" : `p:${provider}`;
+}
+
+export function hasFallbackLabelCollision(
+  items: readonly ApprovalItem[],
+): boolean {
+  return items.some((item) => item.provider === FALLBACK_PROVIDER_LABEL);
+}
+
+export function providerDisplayLabels(
+  items: readonly ApprovalItem[],
+): ReadonlyMap<string, string> {
+  const hasCollision = hasFallbackLabelCollision(items);
+  const supplied = new Set(
+    items.flatMap((item) => (item.provider === null ? [] : [item.provider])),
+  );
+  const labels = new Map<string, string>();
+
+  function uniqueGeneratedLabel(candidate: string): string {
+    if (!supplied.has(candidate)) {
+      supplied.add(candidate);
+      return candidate;
+    }
+    let suffix = 2;
+    while (supplied.has(`${candidate} ${suffix}`)) suffix += 1;
+    const label = `${candidate} ${suffix}`;
+    supplied.add(label);
+    return label;
+  }
+
+  if (hasCollision) {
+    labels.set(
+      providerGroupKey(FALLBACK_PROVIDER_LABEL),
+      uniqueGeneratedLabel(`${FALLBACK_PROVIDER_LABEL} (named provider)`),
+    );
+    labels.set(
+      providerGroupKey(null),
+      uniqueGeneratedLabel(`${FALLBACK_PROVIDER_LABEL} (unknown publisher)`),
+    );
+  } else if (items.some((item) => item.provider === null)) {
+    labels.set(providerGroupKey(null), FALLBACK_PROVIDER_LABEL);
+  }
+
+  for (const item of items) {
+    if (!labels.has(providerGroupKey(item.provider))) {
+      labels.set(
+        providerGroupKey(item.provider),
+        item.provider ?? FALLBACK_PROVIDER_LABEL,
+      );
+    }
+  }
+  return labels;
 }
 
 export function sortForApproval(
@@ -61,7 +119,7 @@ export function sortForApproval(
     const rightUnknown = right.provider === null;
     if (leftUnknown !== rightUnknown) return leftUnknown ? 1 : -1;
     return (
-      compareCodeUnits(providerLabel(left), providerLabel(right)) ||
+      compareCodeUnits(left.provider ?? "", right.provider ?? "") ||
       compareCodeUnits(left.name, right.name) ||
       compareCodeUnits(left.id, right.id)
     );
@@ -69,36 +127,73 @@ export function sortForApproval(
   return { ask, covered, blocked };
 }
 
-function itemDetails(item: ApprovalItem): ViewNode[] {
+function ambiguityKey(item: ApprovalItem): string {
+  return JSON.stringify([item.provider, item.name, item.version]);
+}
+
+function originDetails(item: ApprovalItem): ViewNode[] {
+  if (item.kind === "skill" && item.origin?.kind === "skill") {
+    return [
+      el("p", {}, "Repository: ", item.origin.repo),
+      el("p", {}, "Folder: ", item.origin.path),
+    ];
+  }
+  if (item.kind === "tool" && item.origin?.kind === "tool") {
+    return [el("p", {}, "Server: ", item.origin.server)];
+  }
+  return [];
+}
+
+function itemDetails(item: ApprovalItem, showOrigin = false): ViewNode[] {
   const flags = item.flags.length === 0 ? ["No flags"] : item.flags;
   return [
     el("p", {}, `${item.kind}: `, el("strong", {}, item.name)),
+    ...(showOrigin ? originDetails(item) : []),
     el("p", {}, "Version: ", item.version),
     el("p", {}, "Trust: ", item.trust),
     el("p", {}, "Flags: ", flags.join(", ")),
   ];
 }
 
-function readOnlyItem(item: ApprovalItem, ...extra: ViewNode[]): ViewNode {
+function labelCounts(items: readonly ApprovalItem[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const key = ambiguityKey(item);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  return counts;
+}
+
+function readOnlyItem(
+  item: ApprovalItem,
+  displayLabel: string,
+  showOrigin: boolean,
+  ...extra: ViewNode[]
+): ViewNode {
   return el(
     "section",
     {},
-    el("p", {}, "Provider: ", providerLabel(item)),
-    ...itemDetails(item),
+    el("p", {}, "Provider: ", displayLabel),
+    ...itemDetails(item, showOrigin),
     ...extra,
   );
 }
 
-function askGroups(items: readonly ApprovalItem[]): ViewNode[] {
+function askGroups(
+  items: readonly ApprovalItem[],
+  labels: ReadonlyMap<string, string>,
+  counts: ReadonlyMap<string, number>,
+): ViewNode[] {
   const groups: ViewNode[] = [];
-  let activeProvider: string | null = null;
+  let activeKey: string | null = null;
   for (const item of items) {
-    const label = providerLabel(item);
-    if (label !== activeProvider) {
-      activeProvider = label;
-      groups.push(el("h3", {}, label));
+    const key = providerGroupKey(item.provider);
+    if (key !== activeKey) {
+      activeKey = key;
+      groups.push(el("h3", {}, labels.get(key) ?? FALLBACK_PROVIDER_LABEL));
     }
-    groups.push(el("section", {}, ...itemDetails(item)));
+    const showOrigin = (counts.get(ambiguityKey(item)) ?? 0) > 1;
+    groups.push(el("section", {}, ...itemDetails(item, showOrigin)));
   }
   return groups;
 }
@@ -113,6 +208,10 @@ export function beltApprovalView(
       ? details
       : bindNoticeReviewChanges(request.items, details as NoticeReviewBinding);
   const { ask, covered, blocked } = sortForApproval(request.items);
+  const labels = providerDisplayLabels(request.items);
+  const counts = labelCounts(request.items);
+  const showOrigin = (item: ApprovalItem) =>
+    (counts.get(ambiguityKey(item)) ?? 0) > 1;
   const body: ViewNode[] = [
     el("p", {}, `Review new items in ${request.belt}.`),
   ];
@@ -149,7 +248,15 @@ export function beltApprovalView(
           ),
         );
       }
-      body.push(readOnlyItem(item, ...extra));
+      body.push(
+        readOnlyItem(
+          item,
+          labels.get(providerGroupKey(item.provider)) ??
+            FALLBACK_PROVIDER_LABEL,
+          showOrigin(item),
+          ...extra,
+        ),
+      );
     }
   }
 
@@ -159,6 +266,9 @@ export function beltApprovalView(
       body.push(
         readOnlyItem(
           item,
+          labels.get(providerGroupKey(item.provider)) ??
+            FALLBACK_PROVIDER_LABEL,
+          showOrigin(item),
           el("p", {}, `${item.kind}: ${item.name} — ${item.decision.reason}`),
         ),
       );
@@ -178,7 +288,7 @@ export function beltApprovalView(
             value: JSON.stringify([item.id, item.version]),
           }),
         ]),
-        ...askGroups(ask),
+        ...askGroups(ask, labels, counts),
         ...choices,
         el("button", { type: "submit" }, `Approve these ${ask.length} items`),
       ),

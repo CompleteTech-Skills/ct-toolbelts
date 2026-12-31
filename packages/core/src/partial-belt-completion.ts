@@ -110,6 +110,65 @@ function choosePartialMatch(
   );
 }
 
+function normalizeRepo(repo: string): string {
+  const lowered = repo.trim().toLowerCase();
+  return lowered.startsWith("github.com/")
+    ? lowered.slice("github.com/".length)
+    : lowered;
+}
+
+function validateSelectionBinding(
+  hit: CombinedSearchResults["results"][number],
+  draftItem: DraftItem,
+): void {
+  if (draftItem.item.kind !== "skill") return;
+
+  if (hit.origin !== null) {
+    if (normalizeRepo(draftItem.item.repo) !== normalizeRepo(hit.origin.repo)) {
+      throw new RangeError(
+        `Draft skill repository (${draftItem.item.repo}) does not match search result (${hit.origin.repo})`,
+      );
+    }
+    if (
+      hit.origin.path !== undefined &&
+      draftItem.item.path !== hit.origin.path
+    ) {
+      throw new RangeError(
+        `Draft skill path (${draftItem.item.path}) does not match search result (${hit.origin.path})`,
+      );
+    }
+  }
+
+  const allowedSources = new Set(hit.foundOn);
+  if (draftItem.item.found_on !== undefined) {
+    if (!Array.isArray(draftItem.item.found_on)) {
+      throw new TypeError("Draft skill found_on must be an array of sources");
+    }
+    for (const source of draftItem.item.found_on) {
+      if (typeof source !== "string" || !allowedSources.has(source)) {
+        throw new RangeError(
+          `Draft skill found_on source (${String(source)}) does not belong to search result ${hit.id}`,
+        );
+      }
+    }
+  }
+
+  if (typeof draftItem.foundOn !== "string") {
+    throw new TypeError("Draft item foundOn must be a string");
+  }
+  const displaySources = draftItem.foundOn
+    .split(",")
+    .map((part) => part.trim());
+  if (
+    displaySources.length === 0 ||
+    displaySources.some((source) => !source || !allowedSources.has(source))
+  ) {
+    throw new RangeError(
+      `Draft item foundOn (${draftItem.foundOn}) does not belong to search result ${hit.id}`,
+    );
+  }
+}
+
 function copyCombinedResults(
   searchResults: CombinedSearchResults,
 ): CombinedSearchResults {
@@ -213,6 +272,7 @@ export function startPartialBeltCompletion(
           `Search result not found in combined results: ${selection.resultId}`,
         );
       }
+      validateSelectionBinding(hit, selection.draftItem);
       if (selection.searchResults !== undefined) {
         currentResults = pool;
       }

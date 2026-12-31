@@ -159,11 +159,12 @@ export function createNoticeCacheReopen(
 
   return {
     async check(input: NoticeCacheCheckInput): Promise<NoticeCacheResult> {
-      if (
-        !isPlainRecord(input) ||
-        typeof input.belt !== "string" ||
-        typeof input.version !== "string"
-      ) {
+      if (!isPlainRecord(input)) {
+        throw new TypeError("Belt name and version must be strings");
+      }
+      const belt = input.belt;
+      const version = input.version;
+      if (typeof belt !== "string" || typeof version !== "string") {
         throw new TypeError("Belt name and version must be strings");
       }
 
@@ -174,8 +175,8 @@ export function createNoticeCacheReopen(
 
         if (saved !== null && !stale) {
           const noticeCheck = checkBeltNotice({
-            belt: input.belt,
-            version: input.version,
+            belt,
+            version,
             saved,
             now: currentNow,
             maxAgeMs,
@@ -189,24 +190,28 @@ export function createNoticeCacheReopen(
           };
         }
 
-        let nextSaved: SavedBeltNotices | null = null;
+        let nextList: BeltNoticeList | null = null;
         let refreshError: string | null = null;
         try {
           const raw = await supplier();
-          const list = readBeltNotices(raw);
-          nextSaved = { list, checkedAt: currentNow.toISOString() };
+          nextList = readBeltNotices(raw);
         } catch (error) {
           refreshError = formatError(error);
         }
 
-        if (nextSaved !== null) {
+        if (nextList !== null) {
+          const completedAt = readNow(now);
+          const nextSaved: SavedBeltNotices = {
+            list: nextList,
+            checkedAt: completedAt.toISOString(),
+          };
           const text = `${JSON.stringify({ format: 1, value: nextSaved })}\n`;
           await files.replace(filePath, text);
           const noticeCheck = checkBeltNotice({
-            belt: input.belt,
-            version: input.version,
+            belt,
+            version,
             saved: nextSaved,
-            now: currentNow,
+            now: completedAt,
             maxAgeMs,
           });
           return {
@@ -219,8 +224,8 @@ export function createNoticeCacheReopen(
         }
 
         const noticeCheck = checkBeltNotice({
-          belt: input.belt,
-          version: input.version,
+          belt,
+          version,
           saved,
           now: currentNow,
           maxAgeMs,

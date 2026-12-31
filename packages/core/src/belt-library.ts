@@ -28,6 +28,21 @@ export type LibraryEntry = {
   version: string;
   text: string;
 };
+export type LibraryReadProblem = {
+  field?: string;
+  line?: number;
+  message?: string;
+  fix?: string;
+};
+export type DetailedLibraryListing = {
+  entries: Omit<LibraryEntry, "text">[];
+  unreadable: { file: string; origin?: BeltOrigin }[];
+  rejected: {
+    file: string;
+    origin: BeltOrigin;
+    problems: LibraryReadProblem[];
+  }[];
+};
 export type PutResult =
   | { status: "stored"; entry: LibraryEntry }
   | { status: "exists"; entry: LibraryEntry }
@@ -112,8 +127,9 @@ export function openBeltLibrary(o: {
   now: () => Date;
   fs?: Partial<LibraryFs>;
 }) {
+  const { root, read, now } = o;
   const fs: LibraryFs = { ...defaultFs, ...o.fs };
-  const filePath = (id: string) => join(o.root, `${id}.json`);
+  const filePath = (id: string) => join(root, `${id}.json`);
 
   async function readEntry(id: string): Promise<LibraryEntry | undefined> {
     if (!validId.test(id)) return undefined;
@@ -140,7 +156,7 @@ export function openBeltLibrary(o: {
         typeof record.text !== "string"
       )
         return undefined;
-      const parsed = o.read(record.text, record.origin);
+      const parsed = read(record.text, record.origin);
       if (
         !parsed.ok ||
         typeof parsed.belt.name !== "string" ||
@@ -162,8 +178,8 @@ export function openBeltLibrary(o: {
   }
 
   async function ensureRoot() {
-    await fs.mkdir(o.root, { recursive: true, mode: 0o700 });
-    await fs.chmod(o.root, 0o700);
+    await fs.mkdir(root, { recursive: true, mode: 0o700 });
+    await fs.chmod(root, 0o700);
   }
 
   async function writeEntry(
@@ -178,12 +194,12 @@ export function openBeltLibrary(o: {
     const entry: LibraryEntry = {
       id,
       origin,
-      storedAt: o.now().toISOString(),
+      storedAt: now().toISOString(),
       name,
       version,
       text,
     };
-    const temp = join(o.root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
+    const temp = join(root, `.belt-${randomBytes(16).toString("hex")}.tmp`);
     await ensureRoot();
     let handle: FileHandle | undefined;
     try {
@@ -219,7 +235,7 @@ export function openBeltLibrary(o: {
     putOptions: { replace?: boolean } = {},
   ): Promise<PutResult> {
     if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const parsed = o.read(text, origin);
+    const parsed = read(text, origin);
     if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
     const { name, version } = parsed.belt;
     if (typeof name !== "string" || typeof version !== "string")
@@ -241,7 +257,7 @@ export function openBeltLibrary(o: {
   ): Promise<ReplaceIfUnchangedResult> {
     if (!validId.test(id)) return { status: "changed" };
     if (!validOrigin(origin)) throw new Error("Invalid belt origin");
-    const next = o.read(text, origin);
+    const next = read(text, origin);
     if (!next.ok || beltId(origin, next.belt.name) !== id) {
       return next.ok
         ? { status: "changed" }
@@ -274,7 +290,7 @@ export function openBeltLibrary(o: {
   }> {
     let names: string[];
     try {
-      names = await fs.readdir(o.root);
+      names = await fs.readdir(root);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
         return { entries: [], unreadable: [] };
@@ -310,5 +326,113 @@ export function openBeltLibrary(o: {
     return { entries, unreadable };
   }
 
-  return { put, list, get: readEntry, replaceIfUnchanged };
+  async function listDetailed(): Promise<DetailedLibraryListing> {
+    let names: string[];
+    try {
+      names = await fs.readdir(o.root);
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT")
+        return { entries: [], unreadable: [], rejected: [] };
+      throw error;
+    }
+    const entries: DetailedLibraryListing["entries"] = [];
+    const unreadable: DetailedLibraryListing["unreadable"] = [];
+    const rejected: DetailedLibraryListing["rejected"] = [];
+    for (const name of names) {
+      if (!name.endsWith(".json")) continue;
+      const id = name.slice(0, -5);
+      if (!validId.test(id)) {
+        unreadable.push({ file: name });
+        continue;
+      }
+      let record: Record<string, unknown>;
+      try {
+        const path = filePath(id);
+        const info = await fs.lstat(path);
+        if (!info.isFile() || info.isSymbolicLink()) {
+          unreadable.push({ file: name });
+          continue;
+        }
+        const raw: unknown = JSON.parse(await fs.readFile(path, "utf8"));
+        if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+          unreadable.push({ file: name });
+          continue;
+        }
+        record = raw as Record<string, unknown>;
+      } catch {
+        unreadable.push({ file: name });
+        continue;
+      }
+
+      const origin = validOrigin(record.origin) ? record.origin : undefined;
+      if (
+        record.format !== 1 ||
+        !origin ||
+        typeof record.storedAt !== "string" ||
+        !Number.isFinite(Date.parse(record.storedAt)) ||
+        new Date(record.storedAt).toISOString() !== record.storedAt ||
+        typeof record.text !== "string"
+      ) {
+        unreadable.push({ file: name, ...(origin ? { origin } : {}) });
+        continue;
+      }
+
+      let parsed: ReturnType<ReadLibraryBelt>;
+      try {
+        parsed = o.read(record.text, origin);
+      } catch {
+        unreadable.push({ file: name, origin });
+        continue;
+      }
+      if (!parsed.ok) {
+        const problems = parsed.problems.map((problem): LibraryReadProblem => {
+          if (!problem || typeof problem !== "object") return {};
+          const value = problem as Record<string, unknown>;
+          return {
+            ...(typeof value.field === "string" ? { field: value.field } : {}),
+            ...(typeof value.line === "number" && Number.isFinite(value.line)
+              ? { line: value.line }
+              : {}),
+            ...(typeof value.message === "string"
+              ? { message: value.message }
+              : {}),
+            ...(typeof value.fix === "string" ? { fix: value.fix } : {}),
+          };
+        });
+        rejected.push({ file: name, origin, problems });
+        continue;
+      }
+      if (
+        typeof parsed.belt.name !== "string" ||
+        typeof parsed.belt.version !== "string" ||
+        beltId(origin, parsed.belt.name) !== id
+      ) {
+        unreadable.push({ file: name, origin });
+        continue;
+      }
+      entries.push({
+        id,
+        origin,
+        storedAt: record.storedAt,
+        name: parsed.belt.name,
+        version: parsed.belt.version,
+      });
+    }
+    entries.sort((a, b) =>
+      a.name < b.name
+        ? -1
+        : a.name > b.name
+          ? 1
+          : a.id < b.id
+            ? -1
+            : a.id > b.id
+              ? 1
+              : 0,
+    );
+    unreadable.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    rejected.sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0));
+    return { entries, unreadable, rejected };
+  }
+
+  return { put, list, listDetailed, get: readEntry, replaceIfUnchanged };
 }

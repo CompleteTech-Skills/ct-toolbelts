@@ -82,7 +82,9 @@ function buildEstimateNote(
   }
 
   if (reasons.length === 0) {
-    return null;
+    return options.estimate
+      ? "Estimate: some score inputs are estimated."
+      : null;
   }
   return `Estimate: ${reasons.join(" and ")}.`;
 }
