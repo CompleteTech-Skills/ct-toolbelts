@@ -62,7 +62,9 @@ test("stable rows distinguish duplicate labels and same-named skill and tool; ke
     rows.map((row) => row.selected),
     [true, false, false],
   );
-  assert.equal(rows[0].text, rows[2].text);
+  assert.notEqual(rows[0].text, rows[2].text);
+  assert.match(rows[0].text, /skills\/shared/);
+  assert.match(rows[2].text, /skills\/duplicate/);
   assert.notEqual(rows[0].text, rows[1].text);
   assert.notEqual(rows[0].id, rows[1].id);
 

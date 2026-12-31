@@ -145,19 +145,24 @@ export function findSaveReviewPinCollisions(
   selected?: readonly ItemRef[],
 ): readonly SaveReviewPinCollisionGroup[] {
   const selectedKeys = selectedKeysFor(question, selected);
-  const groups = new Map<string, SaveQuestionItem[]>();
+  const groups = new Map<
+    string,
+    { label: string; entries: SaveQuestionItem[] }
+  >();
 
   for (const entry of question.items) {
-    const existing = groups.get(entry.label);
+    const label = entry.item.kind === "skill" ? entry.item.name : entry.label;
+    const key = label;
+    const existing = groups.get(key);
     if (existing === undefined) {
-      groups.set(entry.label, [entry]);
+      groups.set(key, { label, entries: [entry] });
     } else {
-      existing.push(entry);
+      existing.entries.push(entry);
     }
   }
 
   const collisions: SaveReviewPinCollisionGroup[] = [];
-  for (const [label, entries] of groups) {
+  for (const { label, entries } of groups.values()) {
     const distinctPins = new Set(entries.map((entry) => pinKey(entry.item)));
     if (distinctPins.size < 2) continue;
     collisions.push(
