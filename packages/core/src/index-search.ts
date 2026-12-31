@@ -283,7 +283,7 @@ function truncateLine(text: string, maxLength: number): string {
   return `${safePrefix(text, maxLength - 1).trimEnd()}…`;
 }
 
-function formatLine(entry: IndexEntry): string {
+export function formatLine(entry: IndexEntry): string {
   const kind = cleanOneLine(entry.kind.value);
   const category = entry.category
     ? entry.category.origin === "worked-out"
