@@ -201,6 +201,39 @@ test("compares original descriptions and visibly escapes unsafe display characte
   assert.ok(result.view);
 });
 
+test("distinguishes literal escape text from an escaped control character", async () => {
+  const { notice, before, after } = await makeFixture({
+    beforeDef: {
+      name: "lookup",
+      description: "Use the code \\u2028 for breaks.",
+    },
+    afterDef: {
+      name: "lookup",
+      description: "Use the code \u2028 for breaks.",
+    },
+    changedFields: ["description"],
+  });
+
+  const result = await compareToolDescriptionDetail({
+    decision: softWarningDecision,
+    notice,
+    before,
+    after,
+    open: true,
+    fullText: true,
+  });
+
+  assert.equal(result.status, "changed");
+  assert.equal(
+    result.lines.filter((line) => line.kind === "removed").length,
+    1,
+  );
+  assert.equal(result.lines.filter((line) => line.kind === "added").length, 1);
+  assert.match(result.plainText, /- Use the code \\\\u2028 for breaks\./);
+  assert.match(result.plainText, /\+ Use the code \\u2028 for breaks\./);
+  assert.doesNotMatch(result.plainText, /\u2028/);
+});
+
 test("distinguishes a removed description from missing historical evidence", async () => {
   const removedFixture = await makeFixture({
     beforeDef: { name: "lookup", description: "Searches indexed notes." },

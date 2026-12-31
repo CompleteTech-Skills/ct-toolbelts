@@ -2,10 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "Description comparison must preserve present null values and distinguish JSON values with different types.",
-      "done": "extractDescription now keeps null as present with display text 'null', and present values are compared using canonical JSON; test/notice-definition-value-diff.test.mjs verifies null-to-absent is removed and number 5-to-string '5' is changed."
+      "point": "safeBody must distinguish literal backslash-u text from a real unsafe character when rendering description diffs.",
+      "done": "safeBody now escapes backslashes before converting unsafe characters to visible escapes. test/notice-definition-value-diff.test.mjs compares literal \\u2028 with U+2028 and requires separate removed and added lines."
     }
   ],
-  "tests": "On Node 24.24.0, node --experimental-strip-types --test --test-concurrency=1 test/notice-definition-value-diff.test.mjs passed (17/17); npm run typecheck passed. The first combined format/typecheck/test command failed to start because PATH omitted the required Node bin directory; rerunning with PATH set passed formatting, typecheck, and the targeted test. ./check is pending.",
+  "tests": "On Node v24.24.0 in repo/, prettier --write passed for packages/picker/src/notice-definition-value-diff.ts and test/notice-definition-value-diff.test.mjs; tsc --project tsconfig.json --noEmit passed; node --experimental-strip-types --test --test-concurrency=1 test/notice-definition-value-diff.test.mjs passed (18/18). The first targeted test run had one incorrect expectation for the added line's escape; the test was corrected and the final run passed. ./check is the final gate.",
   "left": []
 }
