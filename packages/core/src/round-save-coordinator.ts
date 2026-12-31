@@ -15,7 +15,18 @@ export type SessionEventStore = {
 export type SaveQuestionPresenter = (
   question: SaveQuestion,
   eligibleItems: readonly ItemRef[],
-) => unknown | Promise<unknown>;
+) =>
+  | unknown
+  | SaveQuestionPresentationFailure
+  | Promise<unknown | SaveQuestionPresentationFailure>;
+
+/** Return this only when the presenter knows the question was never displayed. */
+export const SAVE_QUESTION_NOT_DISPLAYED = Object.freeze({
+  status: "not-displayed",
+} as const);
+
+export type SaveQuestionPresentationFailure =
+  typeof SAVE_QUESTION_NOT_DISPLAYED;
 
 export type SaveAnswerHandler = (
   question: SaveQuestion,
@@ -24,6 +35,7 @@ export type SaveAnswerHandler = (
 
 export type RoundSaveOutcome =
   | { status: "skipped"; reason: SaveReason }
+  | { status: "not-displayed"; items: ItemRef[] }
   | { status: "presented"; items: ItemRef[]; optedOut: boolean };
 
 export type RoundSaveCoordinatorOptions = {
@@ -101,6 +113,8 @@ export function createRoundSaveCoordinator(
   }
 
   let checkQueue: Promise<void> = Promise.resolve();
+  let pendingPresentation:
+    { question: SaveQuestion; items: ItemRef[] } | undefined;
 
   async function evaluate(): Promise<RoundSaveOutcome> {
     const events = options.events.list();
@@ -114,7 +128,14 @@ export function createRoundSaveCoordinator(
         : {}),
     });
 
-    if (!decision.ask) {
+    const retryPending =
+      pendingPresentation !== undefined &&
+      (decision.ask || decision.reason === "already-asked") &&
+      sameRefSet(decision.items, pendingPresentation.items);
+    if (!decision.ask && !retryPending) {
+      if (decision.reason !== "memory-unreadable") {
+        pendingPresentation = undefined;
+      }
       return { status: "skipped", reason: decision.reason };
     }
 
@@ -160,12 +181,42 @@ export function createRoundSaveCoordinator(
 
     const eligibleItems = currentMatched.map((candidate) => candidate.ref);
 
-    const question = buildSaveQuestion({
-      candidates: currentMatched,
-      events,
-      takenNames,
-      ...(job !== undefined ? { job } : {}),
-    });
+    let retrySameQuestion =
+      pendingPresentation !== undefined &&
+      currentDecision.reason === "already-asked" &&
+      sameRefSet(eligibleItems, pendingPresentation.items);
+    if (retrySameQuestion) {
+      const retryDecision = await options.memory.shouldAsk({
+        project: options.project,
+        events,
+        beltItems: currentBeltItems,
+        ...(options.afterRounds !== undefined
+          ? { afterRounds: options.afterRounds }
+          : {}),
+      });
+      if (
+        retryDecision.reason === "opted-out" ||
+        retryDecision.reason === "memory-unreadable"
+      ) {
+        return { status: "skipped", reason: retryDecision.reason };
+      }
+      if (retryDecision.reason === "ask") {
+        retrySameQuestion = false;
+      } else if (retryDecision.reason !== "already-asked") {
+        return { status: "skipped", reason: retryDecision.reason };
+      }
+    }
+    const question =
+      retrySameQuestion && pendingPresentation
+        ? pendingPresentation.question
+        : buildSaveQuestion({
+            candidates: currentMatched,
+            events,
+            takenNames,
+            ...(job !== undefined ? { job } : {}),
+          });
+    const previousPending = pendingPresentation;
+    pendingPresentation = undefined;
 
     // Claim only after preparation succeeds. A failed lookup must leave this
     // eligible set available for a retry.
@@ -174,14 +225,29 @@ export function createRoundSaveCoordinator(
         options.project,
         eligibleItems,
       );
-      if (!claim.claimed) {
+      if (
+        !claim.claimed &&
+        !(retrySameQuestion && claim.reason === "already-asked")
+      ) {
+        if (
+          claim.reason === "memory-unreadable" &&
+          previousPending !== undefined &&
+          sameRefSet(previousPending.items, eligibleItems)
+        ) {
+          pendingPresentation = previousPending;
+        }
         return { status: "skipped", reason: claim.reason };
       }
-    } else {
+    } else if (!retrySameQuestion) {
       await options.memory.markAsked(options.project, eligibleItems);
     }
 
     const answer = await options.present(question, eligibleItems);
+    if (answer === SAVE_QUESTION_NOT_DISPLAYED) {
+      pendingPresentation = { question, items: eligibleItems };
+      return { status: "not-displayed", items: eligibleItems };
+    }
+    pendingPresentation = undefined;
     const optedOut = isExplicitOptOut(answer);
     if (optedOut) {
       await options.memory.optOut(options.project);
