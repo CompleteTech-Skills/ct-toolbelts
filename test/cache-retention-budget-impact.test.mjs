@@ -323,6 +323,54 @@ test("records non-limit failures separately without caching them", async () => {
   assert.equal(report.baseline.firstUnavailable?.kind, "offline");
 });
 
+test("counts upstream limit failures as calls and other failures", async () => {
+  const report = await compareCacheRetentionBudgetImpact({
+    queries: [
+      {
+        id: "upstream-rate-limit",
+        source: "alpha",
+        text: "tests",
+        at: DAY_START,
+        answer: {
+          ok: false,
+          kind: "limit-reached",
+          message: "Upstream 429",
+          retryAt: DAY_START + 5_000,
+        },
+      },
+    ],
+    dailyLimits: { alpha: 5 },
+    baselineKeepMs: 100,
+    candidateKeepMs: 200,
+  });
+
+  for (const run of [report.baseline, report.candidate]) {
+    assert.equal(run.totalCalls, 1);
+    assert.equal(run.totalLimitSkips, 0);
+    assert.deepEqual(run.sources[0], {
+      source: "alpha",
+      dailyLimit: 5,
+      queries: 1,
+      calls: 1,
+      cacheHits: 0,
+      emptyHits: 0,
+      limitSkips: 0,
+      otherFailures: 1,
+      firstUnavailable: {
+        index: 0,
+        id: "upstream-rate-limit",
+        source: "alpha",
+        text: "tests",
+        at: DAY_START,
+        kind: "limit-reached",
+        message: "Upstream 429",
+        retryAt: DAY_START + 5_000,
+      },
+    });
+  }
+  assert.deepEqual(report.delta, { calls: 0, cacheHits: 0, limitSkips: 0 });
+});
+
 test("rejects invalid replay options and does not mutate synthetic answers", async () => {
   await assert.rejects(
     () =>

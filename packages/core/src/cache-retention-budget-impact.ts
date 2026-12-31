@@ -289,6 +289,7 @@ async function replayWithRetention(
       ...(hasLimit ? { dailyLimit: dailyLimits[query.source] } : {}),
     };
     const syntheticAnswer = query.answer ?? EMPTY_ANSWER;
+    let called = false;
 
     const answer = await cache.search(
       query.source,
@@ -300,6 +301,7 @@ async function replayWithRetention(
       },
       policy,
       async () => {
+        called = true;
         stats.calls++;
         totalCalls++;
         return cloneAnswer(syntheticAnswer);
@@ -315,7 +317,7 @@ async function replayWithRetention(
       continue;
     }
 
-    if (answer.kind === "limit-reached") {
+    if (answer.kind === "limit-reached" && !called) {
       stats.limitSkips++;
       totalLimitSkips++;
     } else {
