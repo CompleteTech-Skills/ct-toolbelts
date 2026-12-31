@@ -378,19 +378,19 @@ function inferTasks(description: string | undefined): Task[] | undefined {
   const tasks: Task[] = [];
   for (const sentence of splitTaskSentences(description)) {
     const clauses = sentence.split(/\b(?:while|whereas|but)\b/iu);
-    const listingClauses = clauses.filter((clause) =>
-      /\b(?:(?:this|the)\s+(?:tool|listing)|it)\b/iu.test(clause),
-    );
+    const listingSubject =
+      /(?:^\s*|,\s*)(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu;
+    const listingClauses = clauses
+      .map((clause) => ({ clause, subject: listingSubject.exec(clause) }))
+      .filter(({ subject }) => subject !== null);
     const hasComparisonMarker =
       /\b(?:unlike|whereas|compared\s+(?:with|to))\b/iu.test(sentence) ||
-      (clauses.length > 1 && listingClauses.length > 0);
+      (clauses.length > 1 &&
+        /\bwhile\s+(?:(?:this|the)\s+(?:tool|listing))\b/iu.test(sentence));
     const candidates =
       hasComparisonMarker && listingClauses.length
-        ? listingClauses.map((clause) =>
-            clause.replace(
-              /^.*?\b(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu,
-              "",
-            ),
+        ? listingClauses.map(({ clause, subject }) =>
+            clause.slice((subject?.index ?? 0) + (subject?.[0].length ?? 0)),
           )
         : clauses.slice(0, 1);
     for (const candidate of candidates) {

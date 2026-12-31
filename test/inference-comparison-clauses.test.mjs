@@ -103,6 +103,15 @@ test("ordinary descriptions keep their leading action when they mention it", () 
       "Checks spelling in Markdown and it ignores code blocks.",
       task("check", "spelling in Markdown and it ignores code blocks"),
     ],
+    ["Checks links, but it needs a token.", task("check", "links")],
+    ["Builds sites, while it hosts them.", task("build", "sites")],
+    ["Scans repos but this tool also reports.", task("scan", "repos")],
+    [
+      "Checks links, but it also needs a token; it works offline.",
+      task("check", "links"),
+    ],
+    ["Search the tool registry.", task("search", "the tool registry")],
+    ["Build the tool documentation.", task("build", "the tool documentation")],
   ];
 
   for (const [description, expected] of cases) {
