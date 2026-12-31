@@ -142,6 +142,13 @@ test("identical non-zero ranges across revisions are within-text only", () => {
     },
   ]);
 
+  assert.deepEqual(
+    result.groups[0].revisions.map((revision) => revision.measuredRange),
+    [
+      { min: 2, max: 5, spread: 3 },
+      { min: 2, max: 5, spread: 3 },
+    ],
+  );
   assert.equal(result.groups[0].withinTextDisagreement, true);
   assert.equal(result.groups[0].acrossRevisionDisagreement, false);
   assert.equal(result.groups[0].disagreement, "within-text");
