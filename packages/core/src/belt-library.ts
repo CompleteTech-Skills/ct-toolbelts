@@ -137,7 +137,8 @@ export function openBeltLibrary(o: {
     let content: string;
     try {
       const info = await fs.lstat(path);
-      if (!info.isFile() || info.isSymbolicLink()) return undefined;
+      if (!info.isFile() || info.isSymbolicLink())
+        throw new Error("Existing library entry is unreadable");
       content = await fs.readFile(path, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -145,7 +146,8 @@ export function openBeltLibrary(o: {
     }
     try {
       const raw: unknown = JSON.parse(content);
-      if (!raw || typeof raw !== "object") return undefined;
+      if (!raw || typeof raw !== "object" || Array.isArray(raw))
+        throw new Error("Existing library entry is unreadable");
       const record = raw as Record<string, unknown>;
       if (
         record.format !== 1 ||
@@ -155,7 +157,7 @@ export function openBeltLibrary(o: {
         new Date(record.storedAt).toISOString() !== record.storedAt ||
         typeof record.text !== "string"
       )
-        return undefined;
+        throw new Error("Existing library entry is unreadable");
       const parsed = read(record.text, record.origin);
       if (
         !parsed.ok ||
@@ -163,7 +165,7 @@ export function openBeltLibrary(o: {
         typeof parsed.belt.version !== "string" ||
         beltId(record.origin, parsed.belt.name) !== id
       )
-        return undefined;
+        throw new Error("Existing library entry is unreadable");
       return {
         id,
         origin: record.origin,
@@ -172,8 +174,8 @@ export function openBeltLibrary(o: {
         version: parsed.belt.version,
         text: record.text,
       };
-    } catch {
-      return undefined;
+    } catch (error) {
+      throw new Error("Existing library entry is unreadable", { cause: error });
     }
   }
 

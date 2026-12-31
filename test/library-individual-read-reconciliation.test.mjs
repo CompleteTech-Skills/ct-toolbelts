@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -119,9 +119,25 @@ test("reconciles a selected identity with an individual read from another handle
     entry: nextVersion.entry,
   });
 
-  await import("node:fs/promises").then(({ rm: remove }) =>
-    remove(join(root, `${saved.entry.id}.json`)),
+  const savedPath = join(root, `${saved.entry.id}.json`);
+  await writeFile(savedPath, "{ truncated");
+  assert.deepEqual(await reconcileLibraryIndividualRead(selected, reader), {
+    status: "read-failed",
+  });
+  await writeFile(
+    savedPath,
+    JSON.stringify({
+      format: 1,
+      origin: "saved",
+      storedAt: "2026-06-01T12:00:00.000Z",
+      text: "not a valid belt",
+    }),
   );
+  assert.deepEqual(await reconcileLibraryIndividualRead(selected, reader), {
+    status: "read-failed",
+  });
+
+  await rm(savedPath);
   assert.deepEqual(await reconcileLibraryIndividualRead(selected, reader), {
     status: "missing",
   });
