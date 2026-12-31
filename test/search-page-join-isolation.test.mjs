@@ -83,6 +83,7 @@ test("joined next callers share one advance and read isolated snapshot data", as
 
   assert.equal(peers[0].round, 2);
   assert.equal(peers[0].hasMore, true);
+  assert.deepEqual(lifecycle.lastSuccessfulMoreBySource(), { broken: true });
   assert.equal(peers[0].skipped[0].source, "broken");
   assert.equal(peers[0].skipped[0].reason, "error");
   for (const peer of peers.slice(1)) assert.strictEqual(peer, peers[0]);
@@ -103,6 +104,7 @@ test("joined next callers share one advance and read isolated snapshot data", as
 
   for (const peer of peers.slice(1)) assert.deepEqual(peer, second);
   assert.deepEqual(lifecycle.snapshot(), second);
+  assert.deepEqual(lifecycle.lastSuccessfulMoreBySource(), { broken: true });
 
   const third = await lifecycle.next();
   assert.deepEqual(peers[0], second);

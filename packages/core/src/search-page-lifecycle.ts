@@ -32,6 +32,7 @@ export type SearchPageSnapshot<R> = SearchAllResult<R> & {
 
 export type SearchPageLifecycle<R> = {
   snapshot(): SearchPageSnapshot<R>;
+  lastSuccessfulMoreBySource(): Readonly<Record<string, boolean>> | undefined;
   /**
    * Concurrent calls share one promise and one frozen snapshot. Its found,
    * skipped and progress collections are copied on each read.
@@ -65,6 +66,11 @@ function cloneState<R>(state: SourcePageState<R>): SourcePageState<R> {
       more: entry.more,
     })),
     skipped: state.skipped.map((entry) => ({ ...entry })),
+    ...(state.lastSuccessfulMoreBySource === undefined
+      ? {}
+      : {
+          lastSuccessfulMoreBySource: { ...state.lastSuccessfulMoreBySource },
+        }),
   };
 }
 
@@ -132,6 +138,12 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
   return {
     snapshot(): SearchPageSnapshot<R> {
       return buildSnapshot(current, round);
+    },
+    lastSuccessfulMoreBySource():
+      Readonly<Record<string, boolean>> | undefined {
+      return current.lastSuccessfulMoreBySource === undefined
+        ? undefined
+        : { ...current.lastSuccessfulMoreBySource };
     },
     get hasMore(): boolean {
       return hasContinuingSources(current);
