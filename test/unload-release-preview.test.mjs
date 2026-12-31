@@ -231,6 +231,116 @@ test("fully shared belt keeps all members loaded and leaves the score unchanged"
   });
 });
 
+const oneAndFourTokens = deepFreeze({
+  loads: {
+    alpha: [skill("one", "abcd")],
+    beta: [skill("four", "abcdefghijklmnop")],
+  },
+  inContext: {},
+});
+
+test("two overflowing scores still give a finite unload delta", () => {
+  const { before, after, delta } = previewUnloadRelease(
+    oneAndFourTokens,
+    "alpha",
+    {
+      totalContext: 100,
+      multiplier: 1e308,
+    },
+  );
+  assert.equal(before.rawScore, Infinity);
+  assert.equal(after.rawScore, Infinity);
+  assert.deepEqual(delta, {
+    itemCount: -1,
+    tokensUsed: -1,
+    percentUsed: -1,
+    rawScore: -5e307,
+  });
+});
+
+test("a single overflowing score uses the configured multiplier and resident capacity", () => {
+  const state = {
+    loads: {
+      alpha: [skill("one", "abcd")],
+      beta: [skill("three", "x".repeat(12))],
+    },
+    inContext: {},
+  };
+  const { before, after, delta } = previewUnloadRelease(state, "skill:one", {
+    freeContext: 99,
+    residentTokens: { "skill:one": 1 },
+    settings: {
+      warning: 25,
+      slowDown: 50,
+      strongWarning: 75,
+      multiplier: 1e308,
+    },
+  });
+  assert.equal(before.rawScore, Infinity);
+  assert.equal(after.rawScore, 1.5e308);
+  assert.equal(delta.rawScore, -5e307);
+});
+
+test("overflowing percentages preserve the percentage change even with a zero multiplier", () => {
+  const { before, after, delta } = previewUnloadRelease(
+    oneAndFourTokens,
+    "alpha",
+    {
+      totalContext: 1e-306,
+      multiplier: 0,
+    },
+  );
+  assert.equal(before.percentUsed, Infinity);
+  assert.equal(after.percentUsed, Infinity);
+  assert.equal(delta.percentUsed, -1e308);
+  assert.equal(delta.rawScore, -0.5);
+});
+
+for (const [tokens, expectedScore] of [
+  [3, 1.5e308],
+  [4, Infinity],
+]) {
+  test(`a shared ${tokens}-token skill has zero score delta at a large multiplier`, () => {
+    const shared = skill("shared", "x".repeat(4 * tokens));
+    const state = { loads: { alpha: [shared], beta: [shared] }, inContext: {} };
+    const preview = previewUnloadRelease(state, "alpha", {
+      totalContext: 100,
+      multiplier: 1e308,
+    });
+    assert.equal(preview.before.rawScore, expectedScore);
+    assert.deepEqual(preview.after, preview.before);
+    assert.equal(preview.delta.rawScore, 0);
+  });
+}
+
+test("unchanged overflowing percentages and scores both give zero deltas", () => {
+  const shared = skill("shared", "abcd");
+  const state = { loads: { alpha: [shared], beta: [shared] }, inContext: {} };
+  const { before, delta } = previewUnloadRelease(state, "alpha", {
+    totalContext: 1e-307,
+  });
+  assert.equal(before.percentUsed, Infinity);
+  assert.equal(delta.percentUsed, 0);
+  assert.equal(delta.rawScore, 0);
+});
+
+test("an overflowing score preserves a count-only decrease", () => {
+  const state = {
+    loads: {
+      alpha: [skill("empty", "")],
+      beta: [skill("four", "x".repeat(16))],
+    },
+    inContext: {},
+  };
+  const { before, after, delta } = previewUnloadRelease(state, "alpha", {
+    totalContext: 1e-306,
+  });
+  assert.equal(before.rawScore, Infinity);
+  assert.equal(after.rawScore, Infinity);
+  assert.equal(delta.rawScore, -0.5);
+  assert.equal(delta.percentUsed, 0);
+});
+
 test("last owner removes unretained items and keeps in-context items counting", () => {
   const fresh = skill("fresh", "x".repeat(80));
   const used = tool("srv", "used", "y".repeat(40));

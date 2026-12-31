@@ -1,6 +1,10 @@
-import type { LoadScore } from "../../core/src/load-score.ts";
+import {
+  exactLoadScoreRaw,
+  type LoadScore,
+} from "../../core/src/load-score.ts";
 import {
   scoreSession,
+  toSessionScoreInput,
   type SessionScoreContext,
 } from "./session-score-input.ts";
 import type { LoadedItem, SessionState } from "./session-state.ts";
@@ -113,6 +117,37 @@ function buildAfterContext(
     ...context,
     capacityOnlyResidents: [...existing, ...extra],
   };
+}
+
+// Round the signed difference once, even if its numerator and denominator
+// would each overflow a Number. Match the core scorer's binary64 rounding.
+function fractionToNumber(numerator: bigint, denominator: bigint): number {
+  if (numerator === 0n) return 0;
+  if (numerator < 0n) return -fractionToNumber(-numerator, denominator);
+
+  let exponent = numerator.toString(2).length - denominator.toString(2).length;
+  if (
+    exponent >= 0
+      ? numerator < denominator << BigInt(exponent)
+      : numerator << BigInt(-exponent) < denominator
+  ) {
+    exponent--;
+  }
+  if (exponent > 1023) return Infinity;
+
+  // Keep 53 significant bits, down to the smallest subnormal step.
+  const shift = Math.max(exponent - 52, -1074);
+  const dividend = shift < 0 ? numerator << BigInt(-shift) : numerator;
+  const divisor = shift > 0 ? denominator << BigInt(shift) : denominator;
+  let mantissa = dividend / divisor;
+  const twiceRemainder = 2n * (dividend % divisor);
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && mantissa % 2n === 1n)
+  ) {
+    mantissa++;
+  }
+  return Number(mantissa) * 2 ** shift;
 }
 
 function formatMessage(preview: {
@@ -280,17 +315,44 @@ export function previewUnloadRelease(
   const afterContext = buildAfterContext(state, plan.removed, context);
   const after = scoreSession(afterState, afterContext);
 
+  function scoreDelta(field: "percentUsed" | "rawScore"): number | null {
+    const from = before[field];
+    const to = after[field];
+    if (from === null || to === null) return null;
+    if (Number.isFinite(from) && Number.isFinite(to)) return to - from;
+
+    // With multiplier 1, percentUsed = 2 * rawScore - itemCount.
+    // This also works when the session's actual multiplier is zero.
+    const multiplier =
+      field === "percentUsed"
+        ? 1
+        : (context.settings?.multiplier ?? context.multiplier);
+    const start = exactLoadScoreRaw({
+      ...toSessionScoreInput(state, context),
+      multiplier,
+    });
+    const end = exactLoadScoreRaw({
+      ...toSessionScoreInput(afterState, afterContext),
+      multiplier,
+    });
+    if (start === null || end === null) return null;
+
+    const denominator = start.denominator * end.denominator;
+    let numerator =
+      end.numerator * start.denominator - start.numerator * end.denominator;
+    if (field === "percentUsed") {
+      numerator =
+        2n * numerator -
+        BigInt(after.itemCount - before.itemCount) * denominator;
+    }
+    return fractionToNumber(numerator, denominator);
+  }
+
   const delta: UnloadScoreDelta = {
     itemCount: after.itemCount - before.itemCount,
     tokensUsed: after.tokensUsed - before.tokensUsed,
-    percentUsed:
-      before.percentUsed !== null && after.percentUsed !== null
-        ? after.percentUsed - before.percentUsed
-        : null,
-    rawScore:
-      before.rawScore !== null && after.rawScore !== null
-        ? after.rawScore - before.rawScore
-        : null,
+    percentUsed: scoreDelta("percentUsed"),
+    rawScore: scoreDelta("rawScore"),
   };
 
   const message = formatMessage({
