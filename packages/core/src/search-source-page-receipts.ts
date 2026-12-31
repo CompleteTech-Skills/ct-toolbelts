@@ -48,7 +48,6 @@ export function buildSearchSourcePageReceipts<R>(
       const previous = lastObserved.get(progress.source);
       const key = `${progress.page}:${progress.results.length}`;
       const seen = seenProgress.get(progress.source) ?? new Set<string>();
-      if (seen.has(key)) continue;
       if (previous === undefined && progress.page !== 1) {
         throw new RangeError(
           "The first observed successful page for a source must be page 1.",
@@ -61,6 +60,7 @@ export function buildSearchSourcePageReceipts<R>(
         ) {
           throw new RangeError("Search page snapshots must be cumulative.");
         }
+        if (seen.has(key)) continue;
         if (progress.page === previous.page) {
           if (progress.results.length !== previous.resultCount) {
             throw new RangeError(
