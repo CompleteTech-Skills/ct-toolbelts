@@ -29,11 +29,15 @@ function skill(name, commit = GOOD_COMMIT, path = name) {
   ];
 }
 
-function server(name, tools) {
+function server(
+  name,
+  tools,
+  origin = `package: npm:@example-org/${name}@1.0.0`,
+) {
   const lines = [
     "  - kind: tool",
     `    server: ${name}`,
-    `    package: npm:@example-org/${name}@1.0.0`,
+    ...(origin ? [`    ${origin}`] : []),
     "    tools:",
   ];
   for (const tool of tools) {
@@ -211,6 +215,160 @@ test("keeps a tool diagnostic active when its server is renamed", () => {
   assert.equal(current.diagnostics[0].status, "continuing");
   assert.equal(current.diagnostics[0].earlierRevision, 0);
   assert.equal(current.resolved.length, 0);
+});
+
+const alphaUrl = "url: https://mcp.example.org/a";
+const gammaUrl = "url: https://mcp.example.org/g";
+
+function badToolBelt(serverName, toolName, origin) {
+  return makeBelt(
+    server(
+      serverName,
+      [{ name: toolName, fingerprint: BAD_FINGERPRINT }],
+      origin,
+    ),
+  );
+}
+
+test("separates unrelated URL tools and recognizes the original error on undo", () => {
+  const alpha = badToolBelt("alpha", "check", alphaUrl);
+  const gamma = badToolBelt("gamma", "other", gammaUrl);
+  const {
+    revisions: [initial, replacement, undo],
+  } = buildBeltRepairUndoHistory([alpha, gamma, alpha]);
+
+  assert.equal(initial.diagnostics.length, 1);
+  const { status, ...problem } = initial.diagnostics[0];
+  assert.equal(status, "first-report");
+  assert.equal(problem.field, "items[0].tools[0].fingerprint");
+  assert.deepEqual(replacement.diagnostics, [
+    { ...problem, status: "first-report" },
+  ]);
+  assert.deepEqual(replacement.resolved, [problem]);
+  assert.deepEqual(undo.diagnostics, [
+    {
+      ...problem,
+      status: "returned",
+      earlierRevision: 0,
+      resolvedAtRevision: 1,
+    },
+  ]);
+  assert.deepEqual(undo.resolved, [problem]);
+});
+
+test("matches simultaneous server and tool renames by their distinct URLs", () => {
+  const tool = (serverName, name, origin) =>
+    server(serverName, [{ name, fingerprint: BAD_FINGERPRINT }], origin);
+  const history = buildBeltRepairUndoHistory([
+    makeBelt([
+      ...tool("alpha", "check", alphaUrl),
+      ...tool("gamma", "other", gammaUrl),
+    ]),
+    makeBelt([
+      ...tool("delta", "scan", gammaUrl),
+      ...tool("beta", "lint", alphaUrl),
+    ]),
+  ]);
+  assert.equal(history.diagnostics.length, 2);
+  for (const diagnostic of history.diagnostics) {
+    assert.equal(diagnostic.status, "continuing");
+    assert.equal(diagnostic.earlierRevision, 0);
+  }
+  assert.deepEqual(history.resolved, []);
+});
+
+test("does not match unrelated local tools through a missing origin", () => {
+  const history = buildBeltRepairUndoHistory(
+    [badToolBelt("alpha", "check", null), badToolBelt("gamma", "other", null)],
+    "local",
+  );
+  assert.equal(history.diagnostics.length, 1);
+  assert.equal(history.diagnostics[0].status, "first-report");
+  assert.equal(history.resolved.length, 1);
+  assert.equal(history.resolved[0].field, "items[0].tools[0].fingerprint");
+});
+
+test("server-level errors cannot match through an absent tool name", () => {
+  const invalidServer = (name) =>
+    makeBelt(
+      server(
+        name,
+        [{ name: "check", fingerprint: GOOD_FINGERPRINT }],
+        `package: npm:${name}@latest`,
+      ),
+    );
+  const history = buildBeltRepairUndoHistory([
+    invalidServer("alpha"),
+    invalidServer("gamma"),
+  ]);
+  assert.equal(history.diagnostics.length, 1);
+  assert.equal(history.diagnostics[0].field, "items[0].package");
+  assert.equal(history.diagnostics[0].status, "first-report");
+  assert.equal(history.resolved.length, 1);
+  assert.equal(history.resolved[0].field, "items[0].package");
+});
+
+test("a missing server name cannot link unrelated tools", () => {
+  const unnamed = (name) =>
+    badToolBelt(name, name).replace(`    server: ${name}\n`, "");
+  const history = buildBeltRepairUndoHistory([
+    unnamed("alpha"),
+    unnamed("gamma"),
+  ]);
+  assert.deepEqual(
+    history.diagnostics.map((d) => [d.field, d.status]),
+    [
+      ["items[0].server", "first-report"],
+      ["items[0].tools[0].fingerprint", "first-report"],
+    ],
+  );
+  assert.equal(history.resolved.length, 2);
+});
+
+test("unnamed skills at different locations have separate diagnostics", () => {
+  const unnamed = (name) =>
+    makeBelt(skill(name, BAD_COMMIT).filter((line) => !line.includes("name:")));
+  const history = buildBeltRepairUndoHistory([
+    unnamed("alpha"),
+    unnamed("gamma"),
+  ]);
+  assert.deepEqual(
+    history.diagnostics.map((d) => [d.field, d.status]),
+    [
+      ["items[0].name", "first-report"],
+      ["items[0].commit", "first-report"],
+    ],
+  );
+  assert.equal(history.resolved.length, 2);
+});
+
+test("a former package cannot link unrelated tools after switching to a URL", () => {
+  const oldPackage = "package: npm:original@1.0.0";
+  const history = buildBeltRepairUndoHistory([
+    badToolBelt("alpha", "check", oldPackage),
+    badToolBelt("alpha", "check", alphaUrl),
+    badToolBelt("gamma", "other", oldPackage),
+  ]);
+  assert.equal(history.revisions[1].diagnostics[0].status, "continuing");
+  assert.equal(history.diagnostics[0].status, "first-report");
+  assert.equal(history.resolved.length, 1);
+});
+
+test("an incomplete skill location cannot link different skills", () => {
+  const noPath = (name) =>
+    makeBelt(skill(name, BAD_COMMIT).filter((line) => !line.includes("path:")));
+  const history = buildBeltRepairUndoHistory([
+    noPath("alpha"),
+    noPath("gamma"),
+  ]);
+  assert.deepEqual(
+    history.diagnostics.map((d) => [d.field, d.status]),
+    [
+      ["items[0].path", "first-report"],
+      ["items[0].commit", "first-report"],
+    ],
+  );
+  assert.equal(history.resolved.length, 2);
 });
 
 test("separates an unrelated failing skill from a deleted failing skill", () => {
