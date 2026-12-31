@@ -39,6 +39,11 @@ test("shows simultaneous enabled changes by id when the active count stays const
   assert.match(html, /2 sources are enabled in revision 5/);
   assert.match(html, /Became disabled[\s\S]*north/);
   assert.match(html, /Became enabled[\s\S]*south/);
+  assert.doesNotMatch(html, /Available again/);
+  assert.match(
+    sourceReviewEnabledChangesView({ before, after }).announcement,
+    /2 availability or enabled status changes/,
+  );
 });
 
 test("a rename by itself does not look like an enabled change", () => {

@@ -62,7 +62,11 @@ export function sourceReviewEnabledChangesView(
     } else if (!before.enabled && after.enabled) {
       enabled.push(transitionRow(before, after, "became enabled"));
     }
-    if (!available(before, input.before) && available(after, input.after)) {
+    if (
+      after.connector === "lobehub" &&
+      !available(before, input.before) &&
+      available(after, input.after)
+    ) {
       availableAgain.push(
         el(
           "li",
