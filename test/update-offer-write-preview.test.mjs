@@ -1,0 +1,564 @@
+import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { offerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
+import { renderPage } from "../packages/picker/src/picker-view.ts";
+import { UPDATE_BELT_ACTION } from "../packages/picker/src/update-belt-screen.ts";
+import {
+  PREVIEW_DESTINATION_CHOICE,
+  buildUpdateWritePreview,
+  submitUpdateWithPreview,
+  updateWritePreviewView,
+} from "../packages/picker/src/update-write-preview.ts";
+
+const COMMIT_A = "a".repeat(40);
+const COMMIT_B = "b".repeat(40);
+const NOW = new Date("2026-12-31T12:00:00.000Z");
+
+function skill(name, path, commit = COMMIT_A) {
+  return {
+    kind: "skill",
+    name,
+    repo: "github.com/example-org/sample-skills",
+    path,
+    commit,
+  };
+}
+
+function makeBelt(overrides = {}) {
+  return {
+    format_version: 1,
+    name: "sample-belt",
+    version: "1.2.3",
+    description: "Check a small website before release.",
+    license: "CC-BY-4.0",
+    tasks: ["check a website"],
+    category: "testing-and-quality",
+    items: [skill("site-check", "skills/site-check", COMMIT_A)],
+    ...overrides,
+  };
+}
+
+function libraryReader(text, origin) {
+  return readBelt(text, origin === "imported" ? "portable" : "local");
+}
+
+async function withTempLibrary(run) {
+  const raw = await mkdtemp(join(tmpdir(), "ct-write-preview-"));
+  const root = await realpath(raw);
+  const library = openBeltLibrary({
+    root,
+    read: libraryReader,
+    now: () => NOW,
+  });
+  try {
+    await run({ root, library });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function spyNoWriteLibrary(base) {
+  return {
+    get: (id) => base.get(id),
+    async put() {
+      throw new Error("put must not be called during preview or cancellation");
+    },
+    async replaceIfUnchanged() {
+      throw new Error(
+        "replaceIfUnchanged must not be called during preview or cancellation",
+      );
+    },
+  };
+}
+
+test("saved original shows original, in-place update, and save-as-new destinations", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const belt = makeBelt({ name: "release-belt", version: "1.2.3" });
+    const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
+    assert.equal(stored.status, "stored");
+
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("link-check", "skills/link-check", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const listing = await library.list();
+    const preview = buildUpdateWritePreview(
+      offer,
+      listing.entries,
+      "release-belt-plus",
+    );
+
+    assert.equal(preview.readOnly, true);
+    assert.equal(preview.original.name, "release-belt");
+    assert.equal(preview.original.origin, "saved");
+    assert.equal(preview.original.version, "1.2.3");
+
+    assert.equal(preview.inPlace.available, true);
+    assert.equal(preview.inPlace.name, "release-belt");
+    assert.equal(preview.inPlace.origin, "saved");
+    assert.equal(preview.inPlace.version, "1.3.0");
+    assert.equal(preview.inPlace.replacesOriginal, true);
+    assert.equal(preview.inPlace.leavesOriginalUnchanged, false);
+
+    assert.equal(preview.saveAsNew.status, "available");
+    assert.equal(preview.saveAsNew.proposedName, "release-belt-plus");
+    assert.equal(preview.saveAsNew.origin, "saved");
+    assert.equal(preview.saveAsNew.version, "1.0.0");
+    assert.equal(preview.saveAsNew.replacesOriginal, false);
+    assert.equal(preview.saveAsNew.leavesOriginalUnchanged, true);
+    assert.equal(preview.saveAsNew.collision, null);
+    assert.deepEqual(preview.saveAsNew.sameNameOtherOrigin, []);
+    assert.equal(preview.saveAsNew.canSubmit, true);
+
+    const html = renderPage(
+      updateWritePreviewView(offer, listing.entries, {
+        name: "release-belt-plus",
+      }),
+    );
+    assert.match(html, /release-belt/);
+    assert.match(html, /1\.2\.3/);
+    assert.match(html, /1\.3\.0/);
+    assert.match(html, /release-belt-plus/);
+    assert.match(html, /Leaves original unchanged/i);
+    assert.match(html, /Replaces original saved belt/i);
+  });
+});
+
+test("imported original keeps imported origin for in-place update and leaves it unchanged on save-as-new", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const belt = makeBelt({ name: "imported-belt", version: "2.4.1" });
+    const stored = await library.put(JSON.stringify(belt, null, 2), "imported");
+    assert.equal(stored.status, "stored");
+
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("extra-check", "skills/extra-check", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const listing = await library.list();
+    const preview = buildUpdateWritePreview(
+      offer,
+      listing.entries,
+      "imported-belt-fork",
+    );
+
+    assert.equal(preview.original.origin, "imported");
+    assert.equal(preview.original.version, "2.4.1");
+    assert.equal(preview.inPlace.origin, "imported");
+    assert.equal(preview.inPlace.version, "2.5.0");
+    assert.equal(preview.inPlace.replacesOriginal, true);
+
+    assert.equal(preview.saveAsNew.origin, "saved");
+    assert.equal(preview.saveAsNew.version, "1.0.0");
+    assert.equal(preview.saveAsNew.leavesOriginalUnchanged, true);
+    assert.match(
+      preview.unchangedOnSaveAsNew,
+      /imported belt "imported-belt" \(version 2\.4\.1\) unchanged/i,
+    );
+
+    const html = renderPage(
+      updateWritePreviewView(offer, listing.entries, {
+        name: "imported-belt-fork",
+      }),
+    );
+    assert.match(html, /imported/);
+    assert.match(html, /saved/);
+    assert.match(html, /2\.5\.0/);
+    assert.match(html, /1\.0\.0/);
+  });
+});
+
+test("distinguishes a real saved-origin collision from a same-name imported entry", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const originalBelt = makeBelt({ name: "orig-belt", version: "1.0.0" });
+    const otherOriginBelt = makeBelt({
+      name: "shared-name",
+      version: "3.0.0",
+    });
+    const savedCollisionBelt = makeBelt({
+      name: "taken-name",
+      version: "4.1.0",
+    });
+
+    const orig = await library.put(
+      JSON.stringify(originalBelt, null, 2),
+      "saved",
+    );
+    await library.put(JSON.stringify(otherOriginBelt, null, 2), "imported");
+    await library.put(JSON.stringify(savedCollisionBelt, null, 2), "saved");
+    assert.equal(orig.status, "stored");
+
+    const offer = offerBeltUpdate(orig.entry, originalBelt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const listing = await library.list();
+
+    // Same name in imported origin is NOT a collision for save-as-new (which writes to saved).
+    const crossOrigin = buildUpdateWritePreview(
+      offer,
+      listing.entries,
+      "shared-name",
+    );
+    assert.equal(crossOrigin.saveAsNew.status, "available");
+    assert.equal(crossOrigin.saveAsNew.collision, null);
+    assert.equal(crossOrigin.saveAsNew.canSubmit, true);
+    assert.equal(crossOrigin.saveAsNew.sameNameOtherOrigin.length, 1);
+    assert.equal(
+      crossOrigin.saveAsNew.sameNameOtherOrigin[0].origin,
+      "imported",
+    );
+    assert.equal(crossOrigin.saveAsNew.sameNameOtherOrigin[0].version, "3.0.0");
+
+    const crossOriginHtml = renderPage(
+      updateWritePreviewView(offer, listing.entries, { name: "shared-name" }),
+    );
+    assert.match(crossOriginHtml, /not a collision/i);
+    assert.match(crossOriginHtml, /Available:/i);
+
+    // Same name in saved origin IS a real collision.
+    const collision = buildUpdateWritePreview(
+      offer,
+      listing.entries,
+      "taken-name",
+    );
+    assert.equal(collision.saveAsNew.status, "collision");
+    assert.equal(collision.saveAsNew.canSubmit, false);
+    assert.ok(collision.saveAsNew.collision);
+    assert.equal(collision.saveAsNew.collision.origin, "saved");
+    assert.equal(collision.saveAsNew.collision.version, "4.1.0");
+
+    const collisionView = updateWritePreviewView(offer, listing.entries, {
+      name: "taken-name",
+    });
+    assert.match(collisionView.announcement ?? "", /Destination collision/i);
+    assert.match(renderPage(collisionView), /Collision:/i);
+  });
+});
+
+test("reports both a real saved collision and a same-name imported entry when both exist", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const originalBelt = makeBelt({ name: "base-belt", version: "1.0.0" });
+    const bothSaved = makeBelt({ name: "dup-name", version: "2.0.0" });
+    const bothImported = makeBelt({ name: "dup-name", version: "5.0.0" });
+
+    const orig = await library.put(
+      JSON.stringify(originalBelt, null, 2),
+      "imported",
+    );
+    await library.put(JSON.stringify(bothSaved, null, 2), "saved");
+    await library.put(JSON.stringify(bothImported, null, 2), "imported");
+    assert.equal(orig.status, "stored");
+
+    const offer = offerBeltUpdate(orig.entry, originalBelt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const listing = await library.list();
+    const preview = buildUpdateWritePreview(offer, listing.entries, "dup-name");
+    assert.equal(preview.saveAsNew.status, "collision");
+    assert.equal(preview.saveAsNew.collision?.origin, "saved");
+    assert.equal(preview.saveAsNew.collision?.version, "2.0.0");
+    assert.equal(preview.saveAsNew.sameNameOtherOrigin.length, 1);
+    assert.equal(preview.saveAsNew.sameNameOtherOrigin[0].origin, "imported");
+    assert.equal(preview.saveAsNew.sameNameOtherOrigin[0].version, "5.0.0");
+  });
+});
+
+test("rejects empty, invalid, overlong, and same-as-original names", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const belt = makeBelt({ name: "my-belt", version: "1.0.0" });
+    const stored = await library.put(JSON.stringify(belt, null, 2), "imported");
+    assert.equal(stored.status, "stored");
+
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+    const { entries } = await library.list();
+
+    assert.equal(
+      buildUpdateWritePreview(offer, entries, "").saveAsNew.status,
+      "empty",
+    );
+
+    for (const invalid of [
+      "-bad-start",
+      ".hidden",
+      "has space",
+      "bad/slash",
+      "a".repeat(65),
+    ]) {
+      const result = buildUpdateWritePreview(offer, entries, invalid);
+      assert.equal(
+        result.saveAsNew.status,
+        "invalid",
+        `expected invalid for ${invalid}`,
+      );
+      assert.equal(result.saveAsNew.canSubmit, false);
+    }
+
+    const sameAsOriginal = buildUpdateWritePreview(offer, entries, "my-belt");
+    assert.equal(sameAsOriginal.saveAsNew.status, "same-as-original");
+    assert.equal(sameAsOriginal.saveAsNew.canSubmit, false);
+    assert.match(sameAsOriginal.saveAsNew.problem ?? "", /must differ/i);
+  });
+});
+
+test("refreshing preview updates destination without writing to library", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const originalBelt = makeBelt({ name: "alpha-belt", version: "1.0.0" });
+    const existingBelt = makeBelt({ name: "beta-belt", version: "2.0.0" });
+
+    const orig = await library.put(
+      JSON.stringify(originalBelt, null, 2),
+      "saved",
+    );
+    await library.put(JSON.stringify(existingBelt, null, 2), "saved");
+    assert.equal(orig.status, "stored");
+
+    const offer = offerBeltUpdate(orig.entry, originalBelt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const noWrite = spyNoWriteLibrary(library);
+    const initialEntries = (await library.list()).entries;
+
+    const first = await submitUpdateWithPreview(
+      offer,
+      originalBelt,
+      {
+        action: [UPDATE_BELT_ACTION],
+        choice: [PREVIEW_DESTINATION_CHOICE],
+        name: ["beta-belt"],
+      },
+      initialEntries,
+      noWrite,
+      { listEntries: async () => (await library.list()).entries },
+    );
+    assert.equal(first.result.status, "preview");
+    assert.equal(first.preview.saveAsNew.status, "collision");
+    assert.equal(first.requiresFreshOffer, false);
+
+    const second = await submitUpdateWithPreview(
+      offer,
+      originalBelt,
+      {
+        action: [UPDATE_BELT_ACTION],
+        choice: [PREVIEW_DESTINATION_CHOICE],
+        name: ["gamma-belt"],
+      },
+      initialEntries,
+      noWrite,
+      { listEntries: async () => (await library.list()).entries },
+    );
+    assert.equal(second.result.status, "preview");
+    assert.equal(second.preview.saveAsNew.status, "available");
+    assert.equal(second.preview.saveAsNew.proposedName, "gamma-belt");
+    assert.match(renderPage(second.view), /gamma-belt/);
+
+    // Confirm library still has only the 2 original entries.
+    const after = await library.list();
+    assert.equal(after.entries.length, 2);
+  });
+});
+
+test("preserves submit-time conflict check on concurrent name claim", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const originalBelt = makeBelt({ name: "origin-belt", version: "1.0.0" });
+    const orig = await library.put(
+      JSON.stringify(originalBelt, null, 2),
+      "imported",
+    );
+    assert.equal(orig.status, "stored");
+
+    const offer = offerBeltUpdate(orig.entry, originalBelt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const snapshot = (await library.list()).entries;
+    const preview = buildUpdateWritePreview(offer, snapshot, "claimed-name");
+    assert.equal(preview.saveAsNew.status, "available");
+
+    // Concurrent actor claims "claimed-name" in saved origin after preview was rendered.
+    const claimedBelt = makeBelt({ name: "claimed-name", version: "9.9.9" });
+    const claimed = await library.put(
+      JSON.stringify(claimedBelt, null, 2),
+      "saved",
+    );
+    assert.equal(claimed.status, "stored");
+
+    const submission = await submitUpdateWithPreview(
+      offer,
+      originalBelt,
+      {
+        action: [UPDATE_BELT_ACTION],
+        choice: ["save-as-new"],
+        name: ["claimed-name"],
+      },
+      snapshot,
+      library,
+      { listEntries: async () => (await library.list()).entries },
+    );
+
+    assert.equal(submission.result.status, "name-taken");
+    assert.equal(submission.preview.saveAsNew.status, "collision");
+    assert.equal(submission.preview.saveAsNew.collision?.version, "9.9.9");
+    assert.match(renderPage(submission.view), /already taken/i);
+
+    // Original imported belt and claiming saved belt are both untouched.
+    const afterOrig = await library.get(orig.entry.id);
+    const afterClaim = await library.get(claimed.entry.id);
+    assert.equal(afterOrig?.version, "1.0.0");
+    assert.equal(afterClaim?.version, "9.9.9");
+  });
+});
+
+test("preserves submit-time conflict check when original changes before update", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const originalBelt = makeBelt({ name: "race-belt", version: "1.0.0" });
+    const orig = await library.put(
+      JSON.stringify(originalBelt, null, 2),
+      "saved",
+    );
+    assert.equal(orig.status, "stored");
+
+    const offer = offerBeltUpdate(orig.entry, originalBelt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const snapshot = (await library.list()).entries;
+
+    // Concurrent actor updates the original belt before user confirms update.
+    const updatedOther = makeBelt({ name: "race-belt", version: "1.0.1" });
+    const replaced = await library.put(
+      JSON.stringify(updatedOther, null, 2),
+      "saved",
+      { replace: true },
+    );
+    assert.equal(replaced.status, "stored");
+
+    const submission = await submitUpdateWithPreview(
+      offer,
+      originalBelt,
+      {
+        action: [UPDATE_BELT_ACTION],
+        choice: ["update"],
+      },
+      snapshot,
+      library,
+      { listEntries: async () => (await library.list()).entries },
+    );
+
+    assert.equal(submission.result.status, "changed");
+    assert.equal(submission.requiresFreshOffer, true);
+    assert.match(renderPage(submission.view), /disabled/);
+
+    const after = await library.get(orig.entry.id);
+    assert.equal(after?.version, "1.0.1");
+  });
+});
+
+test("cancellation makes no writes and leaves library unchanged", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const belt = makeBelt({ name: "cancel-belt", version: "1.0.0" });
+    const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
+    assert.equal(stored.status, "stored");
+
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const snapshot = (await library.list()).entries;
+    const submission = await submitUpdateWithPreview(
+      offer,
+      belt,
+      {
+        action: [UPDATE_BELT_ACTION],
+        choice: ["not-now"],
+        name: ["unused-name"],
+      },
+      snapshot,
+      spyNoWriteLibrary(library),
+    );
+
+    assert.equal(submission.result.status, "not-saved");
+    assert.equal(submission.requiresFreshOffer, false);
+    assert.match(renderPage(submission.view), /Nothing was saved\./);
+
+    const after = await library.list();
+    assert.equal(after.entries.length, 1);
+    assert.equal(after.entries[0].version, "1.0.0");
+  });
+});
+
+test("reflects unavailable in-place update without hiding save-as-new destination", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const longMinor = "9".repeat(60);
+    const belt = makeBelt({
+      name: "max-version-belt",
+      version: `1.${longMinor}.0`,
+    });
+    const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
+    assert.equal(stored.status, "stored");
+
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+    assert.ok(offer.updateUnavailableReason);
+
+    const listing = await library.list();
+    const preview = buildUpdateWritePreview(
+      offer,
+      listing.entries,
+      "fresh-version-belt",
+    );
+    assert.equal(preview.inPlace.available, false);
+    assert.equal(preview.inPlace.replacesOriginal, false);
+    assert.equal(preview.inPlace.leavesOriginalUnchanged, true);
+    assert.equal(preview.saveAsNew.status, "available");
+    assert.equal(preview.saveAsNew.canSubmit, true);
+
+    const html = renderPage(
+      updateWritePreviewView(offer, listing.entries, {
+        name: "fresh-version-belt",
+      }),
+    );
+    assert.match(html, /Unavailable/);
+    assert.doesNotMatch(html, /value="update"/);
+  });
+});
+
+test("escapes untrusted characters in previewed names and renders valid picker HTML", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const belt = makeBelt({ name: "safe-belt", version: "1.0.0" });
+    const stored = await library.put(JSON.stringify(belt, null, 2), "saved");
+    assert.equal(stored.status, "stored");
+
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    assert.ok(offer);
+
+    const listing = await library.list();
+    const xss = '<script>alert("x")</script>';
+    const html = renderPage(
+      updateWritePreviewView(offer, listing.entries, { name: xss }),
+    );
+    assert.doesNotMatch(html, /<script>alert\(/);
+    assert.match(html, /&lt;script&gt;alert/);
+  });
+});
