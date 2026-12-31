@@ -96,9 +96,15 @@ function addBit(set: BitSet, id: number) {
   set.set(block, (set.get(block) ?? 0) | (1 << (id % 32)));
 }
 
-type Phrase = { words: string[]; positions: number[] };
+type Phrase = { words: string[]; positions: number[]; example: string };
 type TermBucket = { positions: BitSet; fullRows: number };
-type Label = { value: string; queryKey: string; candidates: TermBucket[] };
+type Label = {
+  value: string;
+  wording: string;
+  example: string;
+  queryKey: string;
+  candidates: TermBucket[];
+};
 
 const SUBSTRING_WORD =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
@@ -126,7 +132,7 @@ function useCaseKeys(value: string, words = fieldWords(value)) {
   // Cleaning whitespace can change contextual lowercasing (e.g. Greek sigma).
   // Group by displayed wording only when the original queries also agree.
   const wording = cleanOneLine(value).toLowerCase();
-  return { labelKey: `${wording}\0${queryKey}`, queryKey };
+  return { labelKey: `${wording}\0${queryKey}`, wording, queryKey };
 }
 
 function indexPhrases(scope: readonly IndexEntry[]) {
@@ -148,7 +154,11 @@ function indexPhrases(scope: readonly IndexEntry[]) {
     for (const [row, value] of uses.value.entries()) {
       let phrase = phrases.get(value);
       if (!phrase) {
-        phrase = { words: fieldWords(value), positions: [] };
+        phrase = {
+          words: fieldWords(value),
+          positions: [],
+          example: entry.name,
+        };
         phrases.set(value, phrase);
       }
       phrase.positions.push(row * blocks * 32 + id);
@@ -158,12 +168,110 @@ function indexPhrases(scope: readonly IndexEntry[]) {
   return { phrases, statedMask, labelled, blocks, totals };
 }
 
+function indexTerm(bucket: TermBucket | undefined, positions: number[]) {
+  if (bucket) {
+    for (const position of positions) addBit(bucket.positions, position);
+  }
+}
+
+// Aho–Corasick finds all known substring terms in a single pass per word.
+function substringMatcher(byTerm: Map<string, TermBucket>) {
+  const terms = [...byTerm.keys()].filter((term) => SUBSTRING_WORD.test(term));
+  const capacity = terms.reduce((size, term) => size + term.length, 1);
+  // State zero is the root. Store the first edge inline so long unique
+  // suffixes don't allocate a Map per UTF-16 code unit.
+  const first = new Uint32Array(capacity);
+  const symbol = new Uint16Array(capacity);
+  const branches = new Map<number, Map<number, number>>();
+  // Output IDs start at one. Each term links to its longest matching
+  // proper suffix so states can share their lists of matches.
+  const output = new Uint32Array(capacity);
+  const matches: { bucket: TermBucket; next: number; last?: number[] }[] = [];
+  let size = 1;
+
+  function edge(state: number, code: number) {
+    const child = first[state];
+    if (!child || symbol[child] === code) return child;
+    return branches.get(state)?.get(code) ?? 0;
+  }
+
+  for (const term of terms) {
+    let state = 0;
+    for (let i = 0; i < term.length; i++) {
+      const code = term.charCodeAt(i);
+      let child = edge(state, code);
+      if (!child) {
+        child = size++;
+        symbol[child] = code;
+        if (!first[state]) first[state] = child;
+        else {
+          let others = branches.get(state);
+          if (!others) {
+            others = new Map();
+            branches.set(state, others);
+          }
+          others.set(code, child);
+        }
+      }
+      state = child;
+    }
+    output[state] = matches.push({ bucket: byTerm.get(term)!, next: 0 });
+  }
+
+  const failure = new Uint32Array(size);
+  function advance(state: number, code: number) {
+    let child = edge(state, code);
+    while (!child && state) {
+      state = failure[state];
+      child = edge(state, code);
+    }
+    return child;
+  }
+
+  // Build failure links in breadth-first order so each shorter suffix's
+  // matches are already known when a longer prefix inherits them.
+  const queue = new Uint32Array(size);
+  let tail = 1;
+  function link(parent: number, child: number) {
+    const suffix = parent ? advance(failure[parent], symbol[child]) : 0;
+    failure[child] = suffix;
+    if (output[child]) matches[output[child] - 1].next = output[suffix];
+    else output[child] = output[suffix];
+    queue[tail++] = child;
+  }
+  for (let head = 0; head < tail; head++) {
+    const parent = queue[head];
+    if (!first[parent]) continue;
+    link(parent, first[parent]);
+    const others = branches.get(parent);
+    if (others) {
+      for (const child of others.values()) link(parent, child);
+    }
+  }
+
+  return (word: string, positions: number[]) => {
+    let state = 0;
+    for (let i = 0; i < word.length; i++) {
+      state = advance(state, word.charCodeAt(i));
+      let id = output[state];
+      while (id) {
+        const match = matches[id - 1];
+        // Repeated hits in this phrase already marked every suffix too.
+        if (match.last === positions) break;
+        match.last = positions;
+        indexTerm(match.bucket, positions);
+        id = match.next;
+      }
+    }
+  };
+}
+
 function indexUseCases(scope: readonly IndexEntry[]) {
   const { phrases, statedMask, labelled, blocks, totals } = indexPhrases(scope);
   const labels = new Map<string, Label>();
   const byTerm = new Map<string, TermBucket>();
-  for (const [value, { words }] of phrases) {
-    const { labelKey, queryKey } = useCaseKeys(value, words);
+  for (const [value, { words, example }] of phrases) {
+    const { labelKey, wording, queryKey } = useCaseKeys(value, words);
     if (!queryKey || labels.has(labelKey)) continue;
     const candidates = queryKey.split(" ").map((term) => {
       let bucket = byTerm.get(term);
@@ -173,36 +281,20 @@ function indexUseCases(scope: readonly IndexEntry[]) {
       }
       return bucket;
     });
-    labels.set(labelKey, { value, queryKey, candidates });
-  }
-
-  function indexTerm(term: string, positions: number[]) {
-    const bucket = byTerm.get(term);
-    if (bucket) {
-      for (const position of positions) addBit(bucket.positions, position);
-    }
+    labels.set(labelKey, { value, wording, example, queryKey, candidates });
   }
 
   // Keep stop words in fields for queries made only of stop words. Match
   // index-search's stemPluralS exactly, including short words and double s.
-  const lengths = new Set(
-    [...byTerm.keys()]
-      .filter((term) => SUBSTRING_WORD.test(term))
-      .map((term) => term.length),
-  );
+  const indexSubstrings = substringMatcher(byTerm);
   for (const { words, positions } of phrases.values()) {
     for (const word of words) {
-      if (!SUBSTRING_WORD.test(word)) {
+      if (SUBSTRING_WORD.test(word)) {
+        indexSubstrings(word, positions);
+      } else {
         const plural =
           word.length > 2 && word.endsWith("s") && !word.endsWith("ss");
-        indexTerm(plural ? word.slice(0, -1) : word, positions);
-        continue;
-      }
-      for (const length of lengths) {
-        for (let i = 0; i <= word.length - length; i++) {
-          const term = word.slice(i, i + length);
-          if (SUBSTRING_WORD.test(term)) indexTerm(term, positions);
-        }
+        indexTerm(byTerm.get(plural ? word.slice(0, -1) : word), positions);
       }
     }
   }
@@ -293,18 +385,29 @@ function useCaseField(
     options.push(useCaseOption(active, originCounts(matches), true, note));
   }
   const counts = new Map<string, OriginCounts>();
-  for (const key of [...labels.keys()].sort()) {
+  // Label keys sort equal wording together, then by query. Number those
+  // variants consistently even when their example entries share a name.
+  const keys = [...labels.keys()].sort();
+  let variant = 1;
+  for (const [i, key] of keys.entries()) {
+    const label = labels.get(key)!;
+    const more = labels.get(keys[i + 1])?.wording === label.wording;
+    const cue =
+      more || variant > 1
+        ? `variant ${variant}, includes ${cleanOneLine(label.example)}`
+        : undefined;
+    variant = more ? variant + 1 : 1;
     if (active !== undefined && key === activeKey) {
-      options.push(useCaseOption(active, originCounts(matches), true));
+      note = cue;
+      options.push(useCaseOption(active, originCounts(matches), true, note));
       continue;
     }
-    const label = labels.get(key)!;
     let count = counts.get(label.queryKey);
     if (!count) {
       count = matchingCounts(label, index);
       counts.set(label.queryKey, count);
     }
-    options.push(useCaseOption(label.value, count, false));
+    options.push(useCaseOption(label.value, count, false, cue));
   }
   return {
     note,

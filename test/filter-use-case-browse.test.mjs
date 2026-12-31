@@ -198,6 +198,41 @@ test("cleaning the displayed wording preserves the original index query and sele
   assert.deepEqual(submit(refreshed, /^Show results$/), selected);
 });
 
+test("colliding cleaned labels identify each choice in the selector and live announcement", () => {
+  const display = "ΕΛΕΓΧΟΣ ΑΡΧΕΙΩΝ";
+  const values = ["ΕΛΕΓΧΟΣ\uFEFFΑΡΧΕΙΩΝ", display];
+  for (const names of [
+    ["Guide 0", "Guide 1"],
+    ["Guide", "Guide"],
+  ]) {
+    const entries = values.map((value, i) =>
+      checkIndexEntry(entry(String(i), [value], { name: names[i] })),
+    );
+    const initial = useCaseBrowseView(entries);
+    const options = choices(initial).slice(1);
+    assert.equal(options.length, 2);
+    assert.notEqual(text(options[0]), text(options[1]));
+    const announcements = values.map((value, i) => {
+      const option = options.find((node) => node.attrs.value === value);
+      assert.ok(text(option).includes(display));
+      assert.ok(text(option).includes(names[i]));
+      assert.ok(renderPage(initial).includes(">" + text(option) + "</option>"));
+      const selected = submit(initial, /^Show results$/, {
+        useCase: [option.attrs.value],
+      });
+      const view = useCaseBrowseView(entries.toReversed(), selected.filters);
+      assert.deepEqual(choices(view).map(text), choices(initial).map(text));
+      assert.equal(submit(view, /^Show results$/).filters.useCase, value);
+      assert.deepEqual(elements(view.body, "h3").map(text), [names[i]]);
+      const { announcement } = renderUpdate(view);
+      assert.ok(announcement.includes(display));
+      assert.ok(announcement.includes(names[i]));
+      return announcement;
+    });
+    assert.notEqual(announcements[0], announcements[1]);
+  }
+});
+
 function limitedUseCaseReads(entries) {
   let reads = 0;
   return entries.map((item) => {
@@ -349,6 +384,69 @@ test("the selector includes all 20 distinct use cases per entry across 10,000 en
   assert.equal(text(options[0]), "Any use case (10000 results)");
 });
 
+function assertOptionCounts(entries, options) {
+  const inferred = entries.filter(
+    (item) => item.useCases.origin === "worked-out",
+  );
+  for (const option of options) {
+    const useCase = option.attrs.value;
+    const { total } = searchIndex(entries, { filters: { useCase } });
+    const { total: workedOut } = searchIndex(inferred, {
+      filters: { useCase },
+    });
+    const stated = total - workedOut;
+    const counts = [`${total} ${total === 1 ? "result" : "results"}`];
+    if (stated) counts.push(`${stated} stated by the source`);
+    if (workedOut) counts.push(`${workedOut} worked out by Tool Belts`);
+    assert.equal(text(option), `${useCase} (${counts.join(", ")})`);
+  }
+}
+
+test("varied-length Han terms avoid enumerating substrings and agree with the index", (t) => {
+  const phrase =
+    "整理每月销售记录并对比各地区客户订单数量变化生成季度报表和趋势图表以便管理人员查看各部门的业务发展情况以及每个月的目标完成情况";
+  const labels = Array.from(
+    { length: 63 },
+    (_, i) => phrase.slice(0, i + 1) + String(i).padStart(6, "0"),
+  );
+  // Include internal, overlapping and suffix matches, plus repeated hits
+  // in the same entry and terms whose words must occur in a single phrase.
+  const entries = labels.map((label, i) =>
+    checkIndexEntry(entry(String(i), [label])),
+  );
+  entries.push(
+    checkIndexEntry(
+      entry("terms", ["整理", "整理每", "理每", "每", "整理 每", "𠮷理"]),
+    ),
+    checkIndexEntry(entry("split", ["整理", "每"])),
+    checkIndexEntry(
+      entry("mixed", undefined, {
+        useCases: {
+          value: ["前整理每整理每後", "整理每", "先𠮷理後", "整理", "每"],
+          origin: "worked-out",
+        },
+      }),
+    ),
+  );
+  const characters = entries
+    .flatMap((item) => item.useCases.value)
+    .reduce((sum, value) => sum + value.length, 0);
+  // Bound both substring probes and character reads during construction
+  // and matching, independently of the machine's speed.
+  let probes = 0;
+  const spies = ["slice", "charCodeAt"].map((method) => {
+    const original = String.prototype[method];
+    return t.mock.method(String.prototype, method, function (...args) {
+      if (++probes > 3 * characters) assert.fail("Repeated substring scans");
+      return original.apply(this, args);
+    });
+  });
+  const options = choices(useCaseBrowseView(entries)).slice(1);
+  for (const spy of spies) spy.mock.restore();
+  assert.equal(options.length, labels.length + 8);
+  assertOptionCounts(entries, options);
+});
+
 test("wordings with the same search terms share their origin counts", () => {
   let reads = 0;
   const nouns = [
@@ -405,16 +503,7 @@ test("unselected counts agree with the index for whole phrases and both origins"
     entry("substring", ["記事is", "記事s", "glass記事", "as記事"]),
   ];
   const view = useCaseBrowseView([...entries, structuredClone(entries[3])]);
-  for (const option of choices(view).slice(1)) {
-    const useCase = option.attrs.value;
-    const { hits, total } = searchIndex(entries, { filters: { useCase } });
-    const workedOut = Number(hits.some((hit) => hit.id === "mixed"));
-    const stated = total - workedOut;
-    const counts = [`${total} ${total === 1 ? "result" : "results"}`];
-    if (stated) counts.push(`${stated} stated by the source`);
-    if (workedOut) counts.push("1 worked out by Tool Belts");
-    assert.equal(text(option), `${useCase} (${counts.join(", ")})`);
-  }
+  assertOptionCounts(entries, choices(view).slice(1));
 });
 
 test("keyboard selection announces the narrowed count and clearing restores unlabelled items", () => {
