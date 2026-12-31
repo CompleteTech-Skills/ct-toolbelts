@@ -20,8 +20,10 @@ export type PiIdleReminderOptions = Omit<
 > & {
   /**
    * Mount in the Pi terminal only. A null screen dismisses the reminder.
-   * If routing switches before an async mount finishes, call takeInput at
-   * the switch. The first input to the new screen also signals handoff.
+   * If routing switches before an async mount or clear finishes, call
+   * takeInput at the switch. First input to a screen also signals handoff.
+   * While Pi owns input, pass its chunks to observeTerminalInput so a
+   * paste can end between reminders.
    */
   onScreenChange(
     screen: PiIdleReminderScreen | null,
@@ -56,8 +58,8 @@ function reminderView(title: string, message: ReminderMessage): ScreenView {
   };
 }
 
-// Framing belongs to the terminal stream. Only a partial delimiter needs to
-// survive a screen change, never the pasted text or the previous selection.
+// A paste and its split delimiters belong to the terminal stream. A null
+// keyboard tracks framing while Pi owns input without dispatching any keys.
 function createReminderInput() {
   const start = "\x1b[200~";
   const end = "\x1b[201~";
@@ -67,26 +69,27 @@ function createReminderInput() {
   const navigation = /\t|\x1b(?:\[[ABCDFHZ]|\[[14]~|O[CDFH])/gu;
   let marker = start;
   let prefix = "";
-  let owner: PiIdleReminderScreen | undefined;
+  let owner: PiIdleReminderScreen | null = null;
   let escapeTimer: ReturnType<typeof setTimeout> | undefined;
 
-  return (keyboard: PiIdleReminderScreen, data: string) => {
+  return (keyboard: PiIdleReminderScreen | null, data: string) => {
     clearTimeout(escapeTimer);
     let remaining = prefix + data;
-    // Keep the original Escape and keyboard until the prefix resolves.
-    if (owner && remaining !== start && start.startsWith(remaining)) {
-      prefix = remaining;
-      return;
+    if (prefix && marker === start) {
+      // Keep the original Escape and keyboard until the prefix resolves.
+      if (remaining !== start && start.startsWith(remaining)) {
+        prefix = remaining;
+        return;
+      }
+      // Across screens only a possible paste delimiter can continue.
+      if (owner !== keyboard && !remaining.startsWith(start)) remaining = data;
     }
-    // Across screens only a possible paste delimiter can continue.
-    if (owner && owner !== keyboard && !remaining.startsWith(start))
-      remaining = data;
-    let splitEscape = owner === keyboard;
+    let splitEscape = owner !== null && owner === keyboard;
     prefix = "";
-    owner = undefined;
+    owner = null;
 
     function forward(segment: string) {
-      if (!segment) return;
+      if (!keyboard || !segment) return;
       // Split only complete runs of navigation keys. Never extract a
       // Return or a movement from a chunk of mixed text.
       const moves = segment.match(navigation);
@@ -122,7 +125,7 @@ function createReminderInput() {
     }
     if (marker === end) return;
     if (prefix) owner = keyboard;
-    if (prefix === escape) {
+    if (keyboard && prefix === escape) {
       // The timeout belongs to this keyboard. A replacement may still
       // receive the rest of the opener after this timer fires.
       escapeTimer = setTimeout(() => keyboard.handleInput(escape), 30);
@@ -140,7 +143,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     onError,
     isAgentWorking,
   } = options;
-  let handleInput = createReminderInput();
+  const handleInput = createReminderInput();
   let active: PiIdleReminderScreen | null = null;
   let pending: { message: ReminderMessage; cancel(): void } | undefined;
 
@@ -155,6 +158,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   // Invalidate input immediately, but give the host only one change at a time.
   let hostScreen: PiIdleReminderScreen | null = null;
   let inputScreen: PiIdleReminderScreen | null = null;
+  let handoff: (() => void) | undefined;
   let changing = false;
   const waiting: (() => void)[] = [];
   const settled: (() => void)[] = [];
@@ -183,24 +187,25 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           return;
         }
       }
-      if (next) {
-        pending = undefined;
-      } else {
-        // The terminal can consume the rest of a paste after a host clear.
-        // Direct replacements and superseded clears keep the same stream.
-        handleInput = createReminderInput();
-        inputScreen = null;
-      }
-      // The host can keep routing the terminal to the previous screen
-      // while it prepares a direct replacement.
+      // Keep the old input route through a pending or failed host change.
+      // Only a handoff to the still-active mount ends its cancellation window.
       hostScreen = next;
       const takeInput = () => {
-        if (hostScreen === next) inputScreen = next;
+        if (handoff !== takeInput) return;
+        handoff = undefined;
+        inputScreen = next;
+        if (next && active === next) pending = undefined;
       };
+      handoff = takeInput;
       const update = onScreenChange(next, takeInput);
       if (update) await update;
       takeInput();
+    } catch (error) {
+      // Queue cleanup before releasing anyone waiting for the terminal.
+      if (next && next === active) dismiss();
+      throw error;
     } finally {
+      handoff = undefined;
       const resume = waiting.shift();
       if (resume) resume();
       else {
@@ -275,8 +280,9 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           // Until handoff the host still routes paste delimiters here.
           // Only the active screen can act on the resulting events.
           if (!data) return;
-          if (hostScreen === screen) inputScreen = screen;
-          if (inputScreen === screen) handleInput(keyboard, data);
+          if (hostScreen === screen) handoff?.();
+          if (inputScreen === screen)
+            handleInput(active === screen ? keyboard : null, data);
         },
       };
       retire();
@@ -290,18 +296,17 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           },
         };
       });
-      try {
-        await changeScreen({ screen, cancelled, recheck });
-      } catch (error) {
-        if (active === screen) dismiss();
-        throw error;
-      }
+      await changeScreen({ screen, cancelled, recheck });
     },
   });
 
   return {
     subscribed: delivery.subscribed,
     ...(!delivery.subscribed && { reason: delivery.reason }),
+    /** Observe paste delimiters on Pi's input route between screens. */
+    observeTerminalInput(data: string) {
+      if (!inputScreen && data) handleInput(null, data);
+    },
     /** Signal changes to either presence or the opt-out preference. */
     invalidateEligibility: delivery.invalidateEligibility,
     markWorkStarted() {

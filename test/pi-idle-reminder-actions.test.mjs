@@ -244,12 +244,12 @@ for (const signal of ["explicit handoff", "first input"]) {
   });
 }
 
-for (const [phase, before, after] of [
-  ["body", "\x1b[200~text", ""],
-  ["opener", "\x1b[20", "0~text"],
-  ["closer", "\x1b[200~text\x1b[201", ""],
+for (const [phase, before, rest, after] of [
+  ["body", "\x1b[200~text", "\x1b[201~", ""],
+  ["opener", "\x1b[20", "0~text\x1b[201~", "0~text"],
+  ["closer", "\x1b[200~text\x1b[201", "~", ""],
 ]) {
-  test(`a host clear drops the paste ${phase} when Pi takes back input`, async (t) => {
+  test(`Pi can finish a paste split in the ${phase} while it owns input`, async (t) => {
     const { state, controller, round, screens, actions } = setup(t);
     await round();
     keys(screens[0], before);
@@ -257,7 +257,7 @@ for (const [phase, before, after] of [
     await controller.waitForScreenUpdates();
     assert.equal(screens[1], null);
 
-    // The normal terminal consumed the rest of the paste.
+    controller.observeTerminalInput(rest);
     state.message = { ...reminder, id: "next" };
     await round();
     keys(screens[2], after, "\t", "\t", down, enter);
@@ -265,6 +265,22 @@ for (const [phase, before, after] of [
     assert.equal(screens[3], null);
   });
 }
+
+test("a paste can span the old screen, Pi and the next idle round", async (t) => {
+  const { state, controller, round, screens, actions } = setup(t);
+  await round();
+  keys(screens[0], "\x1b[20");
+  controller.markWorkStarted();
+  await controller.waitForScreenUpdates();
+  controller.observeTerminalInput("0~text");
+  state.message = { ...reminder, id: "next" };
+  await round();
+  const next = screens[2];
+  keys(next, "\t", "\t", enter, "\x1b[201~");
+  assert.deepEqual(actions, []);
+  keys(next, "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
 
 test("a split paste end survives a second replacement", async (t) => {
   const { state, round, screens, actions } = setup(t);
@@ -473,7 +489,7 @@ async function queueBehindClear(t, overrides = {}) {
     ...overrides,
     onScreenChange(screen) {
       session.screens.push(screen);
-      if (!screen) return clear.promise;
+      if (!screen && session.screens.length === 2) return clear.promise;
     },
   });
   await session.round();
@@ -483,6 +499,77 @@ async function queueBehindClear(t, overrides = {}) {
   assert.deepEqual(session.screens, [session.screens[0], null]);
   return { ...session, clear };
 }
+
+for (const result of ["resolves", "rejects"]) {
+  for (const [action, moves] of [
+    ["Star", []],
+    ["Don't ask again", [down, down]],
+  ]) {
+    test(`a paste begun during a clear that ${result} cannot trigger ${action} on the next screen`, async (t) => {
+      const { controller, screens, actions, state, clear, errors } =
+        await queueBehindClear(t);
+      const failure = new Error("clear failed");
+      const [old] = screens;
+      keys(old, "\t", "\t", enter, "\x1b[200~");
+      if (result === "rejects") clear.reject(failure);
+      else clear.resolve();
+      await controller.waitForScreenUpdates();
+      assert.deepEqual(errors, result === "rejects" ? [failure] : []);
+
+      const next = screens[2];
+      keys(old, "\x1b[201~");
+      keys(next, "\t", "\t", ...moves, enter, "\x1b[20", "1~");
+      assert.deepEqual(actions, []);
+      keys(next, "\t", "\t", down, enter);
+      assert.deepEqual(actions, [["not-now", state.message]]);
+    });
+  }
+}
+
+test("a failed clear leaves the old route listening until the next mount takes input", async (t) => {
+  const { controller, screens, actions, state, clear, errors } =
+    await queueBehindClear(t);
+  const failure = new Error("clear failed");
+  const presence = Promise.withResolvers();
+  state.presence = presence.promise;
+  keys(screens[0], "\x1b[2");
+  clear.reject(failure);
+  await tick();
+  assert.deepEqual(errors, [failure]);
+  keys(screens[0], "00~");
+  presence.resolve("present");
+  await controller.waitForScreenUpdates();
+  keys(screens[2], "\t", "\t", enter, "\x1b[201~");
+  assert.deepEqual(actions, []);
+  keys(screens[2], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
+test("an explicit clear handoff switches paste tracking to Pi before the clear settles", async (t) => {
+  const clear = Promise.withResolvers();
+  const { controller, screens, state, actions, round } = setup(t, {
+    onScreenChange(screen, takeInput) {
+      screens.push(screen);
+      if (!screen) {
+        takeInput();
+        return clear.promise;
+      }
+    },
+  });
+  await round();
+  keys(screens[0], "\x1b[200~");
+  controller.markWorkStarted();
+  keys(screens[0], "\x1b[201~");
+  controller.observeTerminalInput("text");
+  state.message = { ...reminder, id: "next" };
+  await round();
+  clear.resolve();
+  await controller.waitForScreenUpdates();
+  keys(screens[2], "\t", "\t", enter, "\x1b[201~");
+  assert.deepEqual(actions, []);
+  keys(screens[2], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
 
 for (const [field, value] of [
   ["off", true],
@@ -899,6 +986,93 @@ test("a rejected opt-out recheck retires the replacement and clears the old moun
   assert.equal(screens.length, 3);
 });
 
+for (const [change, field, value] of [
+  ["opting out", "off", true],
+  ["leaving", "presence", "absent"],
+]) {
+  test(`${change} before the mount takes input cancels the unseen reminder`, async (t) => {
+    const mount = Promise.withResolvers();
+    const { controller, state, round, screens, actions, errors } = setup(t, {
+      async onScreenChange(screen, takeInput) {
+        screens.push(screen);
+        if (screens.length === 1) {
+          await mount.promise;
+          takeInput();
+          keys(screen, "\t", "\t", enter, down, down, enter);
+        }
+      },
+    });
+    await round();
+    const [unseen] = screens;
+    const original = state[field];
+    state[field] = value;
+    controller.invalidateEligibility();
+    assert.deepEqual(unseen.render(80), []);
+    assert.deepEqual(screens, [unseen]);
+    mount.resolve();
+    await controller.waitForScreenUpdates();
+    assert.deepEqual(screens, [unseen, null]);
+    assert.deepEqual(unseen.render(80), []);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(errors, []);
+
+    state[field] = original;
+    state.message = { ...reminder, repo: "fresh/tools" };
+    await round();
+    keys(screens[2], "\t", "\t", down, enter);
+    assert.deepEqual(actions, [["not-now", state.message]]);
+  });
+}
+
+test("a late handoff from a superseded mount leaves its replacement cancellable", async (t) => {
+  const first = Promise.withResolvers();
+  const second = Promise.withResolvers();
+  const { controller, state, round, screens, actions } = setup(t, {
+    onScreenChange(screen) {
+      screens.push(screen);
+      if (screen) return screens.length === 1 ? first.promise : second.promise;
+    },
+  });
+  await round();
+  state.message = { ...reminder, id: "next" };
+  await round();
+  first.resolve();
+  await tick();
+  const [old, replacement] = screens;
+  state.off = true;
+  controller.invalidateEligibility();
+  second.resolve();
+  await controller.waitForScreenUpdates();
+  keys(replacement, "\t", "\t", enter);
+  assert.deepEqual(actions, []);
+  assert.deepEqual(screens, [old, replacement, null]);
+});
+
+for (const signal of ["takeInput", "first input", "mount completion"]) {
+  test(`invalidation after ${signal} preserves the displayed reminder and its answer`, async (t) => {
+    const mount = Promise.withResolvers();
+    const { controller, round, screens, actions } = setup(t, {
+      onScreenChange(screen, takeInput) {
+        screens.push(screen);
+        if (!screen) return;
+        if (signal === "takeInput") takeInput();
+        if (signal === "first input") keys(screen, "\t");
+        if (signal !== "mount completion") return mount.promise;
+      },
+    });
+    await round();
+    controller.invalidateEligibility();
+    const [screen] = screens;
+    if (signal !== "first input") keys(screen, "\t");
+    keys(screen, "\t", down, enter);
+    mount.resolve();
+    await controller.waitForScreenUpdates();
+    await round();
+    assert.deepEqual(actions, [["not-now", reminder]]);
+    assert.deepEqual(screens, [screen, null]);
+  });
+}
+
 test("a slow mount cannot overwrite a replacement or show a superseded reminder", async (t) => {
   const mount = Promise.withResolvers();
   let visible;
@@ -1090,6 +1264,36 @@ test("teardown waits through a pending mount and a reentrant clear", async (t) =
   await done;
   assert.equal(settled, true);
   await controller.waitForScreenUpdates();
+});
+
+test("a failed mount retires before waiters can reuse the terminal and releases its unseen ID", async (t) => {
+  const mount = Promise.withResolvers();
+  const clear = Promise.withResolvers();
+  const { controller, round, screens, errors, actions } = setup(t, {
+    onScreenChange(screen) {
+      screens.push(screen);
+      if (screens.length === 1) return mount.promise;
+      if (!screen) return clear.promise;
+    },
+  });
+  await round();
+  const [failed] = screens;
+  let finished = false;
+  const done = controller.waitForScreenUpdates().then(() => {
+    finished = true;
+  });
+  const failure = new Error("mount failed");
+  mount.reject(failure);
+  await tick();
+  assert.deepEqual(screens, [failed, null]);
+  assert.deepEqual(failed.render(80), []);
+  assert.deepEqual(errors, [failure]);
+  assert.equal(finished, false);
+  clear.resolve();
+  await done;
+  await round();
+  keys(screens[2], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", reminder]]);
 });
 
 test("a screen that failed to mount cannot act", async (t) => {
