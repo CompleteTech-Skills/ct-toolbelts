@@ -16,6 +16,65 @@ function makeRow(overrides = {}) {
   };
 }
 
+function scoreLines(html) {
+  return Array.from(html.matchAll(/<li>(.*?)<\/li>/gs), ([, line]) =>
+    line.replace(/<\/?span\b[^>]*>/g, ""),
+  );
+}
+
+test("keeps the value and maximum in left-to-right order after a Hebrew label", () => {
+  const label = "איכות";
+  const row = makeRow({
+    sources: ["alpha"],
+    scores: [{ source: "alpha", label, value: 0, max: 5 }],
+  });
+  const html = renderNodes([pickerResultScoreContext(row)]);
+
+  assert.ok(
+    html.includes(
+      `<span dir="auto">${renderNodes([label])}</span>: ` +
+        '<span dir="ltr"><span dir="ltr">0</span> / <span dir="ltr">5</span></span>',
+    ),
+  );
+});
+
+test("isolates quoted Arabic ratings from a maximum or its absence", () => {
+  const value = "جيد";
+  const row = makeRow({
+    sources: ["alpha"],
+    scores: [
+      { source: "alpha", label: "Rating", value, max: 0 },
+      { source: "alpha", label: "Rating", value },
+    ],
+  });
+  const html = renderNodes([pickerResultScoreContext(row)]);
+  const rating = `<span dir="auto">${renderNodes([`"${value}"`])}</span>`;
+
+  assert.ok(
+    html.includes(
+      `<span dir="ltr">${rating} / <span dir="ltr">0</span></span>`,
+    ),
+  );
+  assert.ok(html.includes(`${rating} (no maximum supplied)`));
+});
+
+test("keeps right-to-left names, IDs and unlisted sources separate from fixed wording", () => {
+  const row = makeRow({
+    name: "مثال",
+    id: "معرف-1",
+    scores: [{ source: "מקור", label: "Stars", value: 1 }],
+  });
+  const html = renderNodes([pickerResultScoreContext(row)]);
+
+  assert.ok(
+    html.includes('Published site scores for <span dir="auto">مثال</span>'),
+  );
+  assert.ok(html.includes('Result ID: <span dir="auto">معرف-1</span>'));
+  assert.ok(
+    html.includes('<span dir="auto">מקור</span> (not in listed sources)'),
+  );
+});
+
 test("groups same score label from two sources with different supplied maxima", () => {
   const row = makeRow({
     sources: ["skills.sh", "skillsmp"],
@@ -30,9 +89,11 @@ test("groups same score label from two sources with different supplied maxima", 
   assert.match(html, /Published site scores for Example skill/);
   assert.match(html, /Result ID: skill-1/);
   assert.match(html, /<h3[^>]*>skills\.sh<\/h3>/);
-  assert.match(html, /Popularity: 8 \/ 10/);
   assert.match(html, /<h3[^>]*>skillsmp<\/h3>/);
-  assert.match(html, /Popularity: 8 \/ 100/);
+  assert.deepEqual(scoreLines(html), [
+    "Popularity: 8 / 10",
+    "Popularity: 8 / 100",
+  ]);
   assert.doesNotMatch(
     html,
     /80%|0\.8|average|combined|normalized|recommended|better|higher|trusted|safe/i,
@@ -52,11 +113,13 @@ test("distinguishes numeric zero and textual ratings from listed sources with no
   const html = renderNodes([pickerResultScoreContext(row)]);
 
   assert.match(html, /<h3[^>]*>alpha<\/h3>/);
-  assert.match(html, /Rating: 0 \/ 5/);
   assert.match(html, /<h3[^>]*>beta<\/h3>/);
-  assert.match(html, /Rating: &quot;A\+&quot; \(no maximum supplied\)/);
   assert.match(html, /<h3[^>]*>gamma<\/h3>/);
-  assert.match(html, /Zero max: 0 \/ 0/);
+  assert.deepEqual(scoreLines(html), [
+    "Rating: 0 / 5",
+    "Rating: &quot;A+&quot; (no maximum supplied)",
+    "Zero max: 0 / 0",
+  ]);
   assert.match(html, /<h3[^>]*>delta<\/h3>/);
   assert.match(html, /No score reported by this source\./);
 });
@@ -72,10 +135,11 @@ test("preserves repeated labels within the same source in order", () => {
   });
   const html = renderNodes([pickerResultScoreContext(row)]);
 
-  const first = html.indexOf("Stars: 12 (no maximum supplied)");
-  const second = html.indexOf("Stars: 4 / 5");
-  const third = html.indexOf("Stars: &quot;high&quot; (no maximum supplied)");
-  assert.ok(first !== -1 && second > first && third > second);
+  assert.deepEqual(scoreLines(html), [
+    "Stars: 12 (no maximum supplied)",
+    "Stars: 4 / 5",
+    "Stars: &quot;high&quot; (no maximum supplied)",
+  ]);
 });
 
 test("deduplicates repeated source names and includes unlisted sources carrying scores", () => {
@@ -92,7 +156,10 @@ test("deduplicates repeated source names and includes unlisted sources carrying 
   assert.match(html, /<h3[^>]*>beta<\/h3>/);
   assert.match(html, /No score reported by this source\./);
   assert.match(html, /<h3[^>]*>unlisted \(not in listed sources\)<\/h3>/);
-  assert.match(html, /Rank: 3 \(no maximum supplied\)/);
+  assert.deepEqual(scoreLines(html), [
+    "Downloads: 10 (no maximum supplied)",
+    "Rank: 3 (no maximum supplied)",
+  ]);
 });
 
 test("renders unusual names, labels, sources, and textual values as escaped plain text", () => {

@@ -3,15 +3,24 @@ import { el, type ViewNode } from "./picker-view.ts";
 
 type PublishedScore = ResultRow["scores"][number];
 
-function formatScoreValue(value: PublishedScore["value"]): string {
-  return typeof value === "string" ? `"${value}"` : String(value);
+function scoreNumber(value: number): ViewNode {
+  return el("span", { dir: "ltr" }, String(value));
 }
 
-function formatScoreEntry(score: PublishedScore): string {
-  const value = formatScoreValue(score.value);
+function scoreEntry({ label, value, max }: PublishedScore): ViewNode {
+  const rating =
+    typeof value === "string"
+      ? el("span", { dir: "auto" }, `"${value}"`)
+      : scoreNumber(value);
   const scale =
-    score.max === undefined ? " (no maximum supplied)" : ` / ${score.max}`;
-  return `${score.label}: ${value}${scale}`;
+    max === undefined ? [" (no maximum supplied)"] : [" / ", scoreNumber(max)];
+  return el(
+    "li",
+    {},
+    el("span", { dir: "auto" }, label),
+    ": ",
+    el("span", { dir: "ltr" }, rating, ...scale),
+  );
 }
 
 function collectSources(row: ResultRow): {
@@ -49,8 +58,8 @@ export function pickerResultScoreContext(row: ResultRow): ViewNode | null {
   return el(
     "section",
     { "aria-label": `Published site scores for ${row.name}` },
-    el("h2", {}, `Published site scores for ${row.name}`),
-    el("p", {}, `Result ID: ${row.id}`),
+    el("h2", {}, "Published site scores for ", row.name),
+    el("p", {}, "Result ID: ", row.id),
     el(
       "p",
       {},
@@ -58,21 +67,15 @@ export function pickerResultScoreContext(row: ResultRow): ViewNode | null {
     ),
     ...ordered.map((source) => {
       const scores = bySource.get(source) ?? [];
-      const header = listed.has(source)
-        ? source
-        : `${source} (not in listed sources)`;
+      const suffix = listed.has(source) ? "" : " (not in listed sources)";
       const content: ViewNode =
         scores.length === 0
           ? el("p", {}, "No score reported by this source.")
-          : el(
-              "ul",
-              {},
-              ...scores.map((score) => el("li", {}, formatScoreEntry(score))),
-            );
+          : el("ul", {}, ...scores.map(scoreEntry));
       return el(
         "section",
         { "aria-label": `Scores from ${source}` },
-        el("h3", {}, header),
+        el("h3", {}, source, suffix),
         content,
       );
     }),
