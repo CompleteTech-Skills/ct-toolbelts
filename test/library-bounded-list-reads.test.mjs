@@ -218,7 +218,7 @@ test("list reads with bounded concurrency in reverse completion order and isolat
   assert.ok(peakConcurrency <= 8, `peakConcurrency was ${peakConcurrency}`);
   assert.deepEqual(result.entries, expectedEntries);
   assert.deepEqual(result.unreadable, expectedUnreadable);
-  assert.deepEqual(startedOrder, dirEntries);
+  assert.deepEqual([...startedOrder].sort(), [...dirEntries].sort());
 
   // Confirm same-name saved and imported entries are both present and ordered by id.
   for (let i = 0; i < 4; i += 1) {

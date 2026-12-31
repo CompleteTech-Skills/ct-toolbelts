@@ -295,7 +295,9 @@ export function openBeltLibrary(o: {
         const id = name.slice(0, -5);
         let entry: LibraryEntry | undefined;
         try {
-          entry = await readEntry(id);
+          entry = await nodeEventFiles().withLock(filePath(id), () =>
+            readEntry(id),
+          );
         } catch {
           unreadable.push(name);
           continue;
