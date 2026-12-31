@@ -110,7 +110,7 @@ export function createRoundSaveCoordinator(
 
     const available = await options.candidates();
     const matched = matchCandidates(decision.items, available);
-    if (matched.length < 2) {
+    if (matched.length < 2 || matched.length !== decision.items.length) {
       return { status: "skipped", reason: "too-few" };
     }
 
