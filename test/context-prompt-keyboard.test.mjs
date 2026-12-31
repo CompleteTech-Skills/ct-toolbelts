@@ -182,7 +182,7 @@ test("keyboard corrects invalid input, skips once, supports edit and reopen, and
   assert.deepEqual(await store.get(keyC), { state: "set", tokens: 64_000 });
 });
 
-test("a measured window closes the keyboard and labels total-window capacity as estimated", async () => {
+test("a measured window closes the keyboard and supplies an exact estimate label", async () => {
   const file = memoryFile();
   const keyboard = createPiContextPromptKeyboard(
     createContextPromptFlow(openContextSizes(file)),
@@ -201,11 +201,8 @@ test("a measured window closes the keyboard and labels total-window capacity as 
     personPresent: true,
   });
   assert.equal(measured.visible, false);
-  assert.equal(measured.prompt.estimate, true);
-  assert.equal(
-    measured.prompt.freeSpaceLabel,
-    "Free space: 128000 tokens (estimate)",
-  );
+  assert.equal(measured.prompt.estimate, false);
+  assert.equal(measured.prompt.freeSpaceLabel, "Free space: 128000 tokens");
   assert.deepEqual(measured.prompt.chosen, {
     tokens: 128_000,
     estimate: false,

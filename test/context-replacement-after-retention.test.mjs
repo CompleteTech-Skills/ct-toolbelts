@@ -74,7 +74,7 @@ test("available context replaces removed retained skill at larger and smaller si
   );
   assertContextStep(loaded, {
     basis: "total-window",
-    estimate: true,
+    estimate: false,
     capacity: 100_000,
     itemCount: 1,
     tokensUsed: 1_000,
@@ -273,8 +273,8 @@ test("usage bridge reported session replaces retained skill and refreshes on nex
     usageBasis: "reported",
     contextBasis: "total-window",
     usageEstimate: false,
-    contextEstimate: true,
-    estimate: true,
+    contextEstimate: false,
+    estimate: false,
     capacity: 100_000,
     itemCount: 1,
     tokensUsed: 1_000,
@@ -604,7 +604,7 @@ test("usage bridge estimated session tracks retained removal, reload, and chat r
     usageBasis: "estimated",
     contextBasis: "total-window",
     usageEstimate: true,
-    contextEstimate: true,
+    contextEstimate: false,
     estimate: true,
     capacity: 100_000,
     itemCount: 1,

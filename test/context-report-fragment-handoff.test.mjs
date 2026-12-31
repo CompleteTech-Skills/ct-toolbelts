@@ -123,8 +123,8 @@ function setupMeasuredEstimate() {
     usageBasis: "reported",
     contextBasis: "total-window",
     usageEstimate: false,
-    contextEstimate: true,
-    estimate: true,
+    contextEstimate: false,
+    estimate: false,
   });
 
   // Load base skill, unloaded retained item, and two server tools sharing a name.
@@ -147,7 +147,7 @@ function setupMeasuredEstimate() {
     usageBasis: "estimated",
     contextBasis: "total-window",
     usageEstimate: true,
-    contextEstimate: true,
+    contextEstimate: false,
     estimate: true,
   });
   const loadedScore = calculateLoadScore(loaded.scoreInput);

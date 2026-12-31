@@ -110,7 +110,7 @@ function seedBaselineResidents() {
   assert.deepEqual(start.context.available, {
     tokens: INITIAL_TOTAL_WINDOW,
     basis: "total-window",
-    estimate: true,
+    estimate: false,
   });
 
   const beforeRemoval = applyUsageContext(

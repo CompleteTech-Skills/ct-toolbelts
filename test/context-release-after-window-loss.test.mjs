@@ -41,7 +41,7 @@ function ledgerStart(ledger, totalWindow, userSetting) {
     ledger.available = {
       tokens: totalWindow,
       basis: "total-window",
-      estimate: true,
+      estimate: false,
     };
   } else if (userSetting !== null) {
     ledger.available = {

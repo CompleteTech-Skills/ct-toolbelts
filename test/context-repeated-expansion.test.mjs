@@ -38,7 +38,7 @@ test("repeated skill reads track measured free space and ledger without double c
   assert.deepEqual(state.available, {
     tokens: ledger.capacity,
     basis: "total-window",
-    estimate: true,
+    estimate: false,
   });
   assert.deepEqual(toLoadScoreInput(state), {
     items: [],

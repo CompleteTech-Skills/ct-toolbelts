@@ -479,8 +479,8 @@ test("honours reported totalWindow over fallback and handles exact key and negat
   assert.equal(ignored.state, reportedState);
   assert.equal(ignored.state.contextBasis, "total-window");
   assert.equal(ignored.state.context.available.tokens, 200_000);
-  assert.equal(ignored.estimate, true);
-  assert.equal(ignored.freeSpaceLabel, "Free space: 200000 tokens (estimate)");
+  assert.equal(ignored.estimate, false);
+  assert.equal(ignored.freeSpaceLabel, "Free space: 200000 tokens");
 
   // Case difference is rejected by exact key matching.
   const fallbackState = startUsageContext({

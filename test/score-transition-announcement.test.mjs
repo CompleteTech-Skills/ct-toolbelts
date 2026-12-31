@@ -10,8 +10,7 @@ import { announceScoreChange } from "../packages/picker/src/accessibility.ts";
 import { describeScore } from "../packages/picker/src/score-warning.ts";
 
 const TOTAL_CONTEXT = 100_000;
-const ESTIMATE_NOTE =
-  "Estimate: item sizes are estimated and free space is estimated from the reported window.";
+const ESTIMATE_NOTE = "Estimate: item sizes are estimated.";
 const measured = {
   phase: "start",
   report: { totalWindow: TOTAL_CONTEXT, freeSpace: null },

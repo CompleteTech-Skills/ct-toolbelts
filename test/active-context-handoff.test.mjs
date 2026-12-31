@@ -30,7 +30,7 @@ test("hands a start observation to projected load with total window", () => {
 
   assert.deepEqual(handoff.context, { totalContext: 10_000 });
   assert.equal(handoff.estimates.contextBasis, "total-window");
-  assert.equal(handoff.estimates.estimate, true);
+  assert.equal(handoff.estimates.estimate, false);
 });
 
 test("maps usage identity and preserves measured residents through load, expansion, and unload", () => {

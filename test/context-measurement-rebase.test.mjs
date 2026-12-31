@@ -427,7 +427,7 @@ test("estimate labels are checked separately from numeric equality", () => {
   assert.deepEqual(fromStart.available, {
     tokens: 50_400,
     basis: "total-window",
-    estimate: true,
+    estimate: false,
   });
   assert.deepEqual(fromFreeSpace.available, {
     tokens: 50_400,

@@ -83,7 +83,7 @@ function availableFor(
     return {
       tokens: report.totalWindow,
       basis: "total-window",
-      estimate: true,
+      estimate: false,
     };
   }
   if (phase === "mid-session" && report.freeSpace !== null) {
