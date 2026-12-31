@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { projectImportRows } from "../packages/core/src/import-preview.ts";
 import { planServerOffers } from "../packages/core/src/missing-server-offer.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
@@ -271,7 +272,7 @@ const npmOrigin = { package: "npm:example@1.0.0" };
 const ociOrigin = { package: "oci:example@1.0.0" };
 const knownOci = [{ server: "example-mcp-server", ...ociOrigin }];
 
-function assertStalePages(preview, plan, known) {
+function assertBothToolsStale(preview, plan, known) {
   const crosswalk = buildServerOfferImportCrosswalk(preview, plan, known);
   assert.equal(crosswalk.requiresFreshReview, true);
   assert.equal(crosswalk.counts.inconsistent, 2);
@@ -290,7 +291,11 @@ for (const [origin, other] of [
   [ociOrigin, npmOrigin],
 ]) {
   test(`rejects a plan for ${other.package} when previewing ${origin.package}`, () => {
-    assertStalePages(pagePreview(origin), planFor(pagePreview(other), []), []);
+    assertBothToolsStale(
+      pagePreview(origin),
+      planFor(pagePreview(other), []),
+      [],
+    );
   });
 
   test(`shows the full origin for ${origin.package}`, () => {
@@ -308,12 +313,12 @@ for (const [origin, other] of [
 
 test("a present OCI server cannot stand in for an npm name conflict", () => {
   const plan = planFor(pagePreview(ociOrigin), knownOci);
-  assertStalePages(pagePreview(npmOrigin), plan, knownOci);
+  assertBothToolsStale(pagePreview(npmOrigin), plan, knownOci);
 });
 
 test("a name conflict cannot stand in for a present addressless server", () => {
   const plan = planFor(pagePreview(npmOrigin), knownOci);
-  assertStalePages(pagePreview({}), plan, knownOci);
+  assertBothToolsStale(pagePreview({}), plan, knownOci);
 });
 
 test("requires the current blocked reason even if setup is still blocked", () => {
@@ -321,22 +326,116 @@ test("requires the current blocked reason even if setup is still blocked", () =>
     pagePreview({ url: "http://example.test/mcp" }),
     knownOci,
   );
-  assertStalePages(pagePreview(npmOrigin), plan, knownOci);
+  assertBothToolsStale(pagePreview(npmOrigin), plan, knownOci);
 });
 
 test("an old offer becomes stale when the server is now known", () => {
   const preview = pagePreview(ociOrigin);
-  assertStalePages(preview, planFor(preview, []), knownOci);
+  assertBothToolsStale(preview, planFor(preview, []), knownOci);
 });
 
 test("a present plan cannot cover rows with a different origin from the belt", () => {
   const preview = pagePreview(ociOrigin);
   const plan = planFor(preview, knownOci);
-  assertStalePages(
+  assertBothToolsStale(
     { ...preview, rows: pagePreview(npmOrigin).rows },
     plan,
     knownOci,
   );
+});
+
+async function readmePreview() {
+  const readme = await readFile(
+    new URL("../README.md", import.meta.url),
+    "utf8",
+  );
+  const text = readme
+    .split("### A Belt File")[1]
+    .match(/```yaml\r?\n([\s\S]*?)\r?\n```/)[1]
+    .replace("<full commit id>", COMMIT)
+    .replace("<hash of the tool's definition>", "b".repeat(64))
+    .replace("<hash of the tool's definition>", "d".repeat(64));
+  const parsed = readBelt(text, "portable");
+  assert.equal(parsed.ok, true);
+  return {
+    status: "preview",
+    rows: projectImportRows(parsed.belt),
+    belt: parsed.belt,
+    text,
+    description: parsed.belt.description,
+  };
+}
+
+for (const [change, index, patch] of [
+  ["renamed tool", 1, { name: "delete_page" }],
+  ["changed fingerprint", 0, { fingerprint: `sha256:${"c".repeat(64)}` }],
+]) {
+  test(`matching old rows and plan cannot hide a ${change} in the README belt`, async () => {
+    const preview = await readmePreview();
+    const plan = planFor(preview, []);
+    assert.equal(
+      buildServerOfferImportCrosswalk(preview, plan).requiresFreshReview,
+      false,
+    );
+    Object.assign(preview.belt.items[1].tools[index], patch);
+
+    const result = buildServerOfferImportCrosswalk(preview, plan);
+    assert.equal(result.requiresFreshReview, true);
+    assert.equal(result.counts.inconsistent, 1);
+    assert.equal(result.toolRows[index].status.kind, "inconsistent");
+    assert.equal(result.toolRows[index].requiresFreshReview, true);
+    assert.equal(result.toolRows[1 - index].status.kind, "package-offer");
+    assert.equal(result.issues[0].kind, "preview-row-mismatch");
+    assert.equal(result.issues[0].rowIndex, index + 1);
+    assert.equal(result.issues[0].tool, preview.rows[index + 1].tool);
+    assert.match(
+      renderPage(serverOfferImportCrosswalkView(preview, plan)),
+      /Fresh review required/,
+    );
+  });
+}
+
+test("detects a missing preview row even for a present server with no offer", () => {
+  const preview = pagePreview(ociOrigin);
+  const plan = planFor(preview, knownOci);
+  preview.rows.pop();
+  const result = buildServerOfferImportCrosswalk(preview, plan, knownOci);
+  assert.equal(result.requiresFreshReview, true);
+  assert.equal(result.issues[0].tool, "publish_page");
+  assert.equal(result.rows.length, 1);
+  assert.match(result.issues[0].message, /missing tool "publish_page"/);
+  assert.match(renderPage(result.view), /Fresh review required/);
+});
+
+test("flags an extra tool row even when the server is blocked", () => {
+  const preview = pagePreview({});
+  const plan = planFor(preview, []);
+  preview.belt.items[0].tools.pop();
+  const result = buildServerOfferImportCrosswalk(preview, plan);
+  assert.equal(result.requiresFreshReview, true);
+  assert.match(result.issues[0].message, /extra tool "publish_page"/);
+  assert.equal(result.toolRows[0].status.kind, "blocked");
+  assert.equal(result.toolRows[1].status.kind, "inconsistent");
+});
+
+test("checks server identity in import order for otherwise identical tools", () => {
+  const preview = makePreview([
+    toolItem("first", ["search"]),
+    toolItem("second", ["search"]),
+  ]);
+  const plan = planFor(preview, []);
+  preview.belt.items.reverse();
+  assertBothToolsStale(preview, plan, []);
+});
+
+test("a stale skill row also makes the import snapshot inconsistent", () => {
+  const preview = makePreview([skillItem("docs")]);
+  const plan = planFor(preview, []);
+  preview.belt.items[0].commit = "b".repeat(40);
+  const result = buildServerOfferImportCrosswalk(preview, plan);
+  assert.equal(result.requiresFreshReview, true);
+  assert.equal(result.issues[0].rowIndex, 0);
+  assert.match(renderPage(result.view), /Fresh review required/);
 });
 
 for (const [origin, label, article] of [

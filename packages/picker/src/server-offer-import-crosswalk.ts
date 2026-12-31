@@ -1,6 +1,10 @@
 /** Read-only crosswalk joining import preview rows to planServerOffers before setup review. */
 
-import type { ImportRow } from "../../core/src/import-preview.ts";
+import { isDeepStrictEqual } from "node:util";
+import {
+  projectImportRows,
+  type ImportRow,
+} from "../../core/src/import-preview.ts";
 import {
   planServerOffers,
   type KnownServer,
@@ -78,6 +82,7 @@ export type ServerOfferImportCrosswalkRow =
   CrosswalkSkillRow | CrosswalkToolRow;
 
 export type ServerOfferCrosswalkIssueKind =
+  | "preview-row-mismatch"
   | "missing-server-in-plan"
   | "ambiguous-server-status"
   | "missing-tool-in-offer"
@@ -88,12 +93,19 @@ export type ServerOfferCrosswalkIssueKind =
   | "extra-tool-in-offer";
 
 export type ServerOfferCrosswalkIssue = {
-  readonly kind: ServerOfferCrosswalkIssueKind;
-  readonly server: string;
   readonly tool?: string;
   readonly rowIndex?: number;
   readonly message: string;
-};
+} & (
+  | { readonly kind: "preview-row-mismatch"; readonly server?: string }
+  | {
+      readonly kind: Exclude<
+        ServerOfferCrosswalkIssueKind,
+        "preview-row-mismatch"
+      >;
+      readonly server: string;
+    }
+);
 
 export type ServerOfferImportCrosswalkCounts = {
   readonly totalRows: number;
@@ -191,12 +203,36 @@ function matchesCurrentEntry(entry: PlanEntry, current: PlanEntry): boolean {
   );
 }
 
+function describeItem(row: ImportRow): string {
+  return row.kind === "tool"
+    ? `tool "${row.tool}" on server "${row.server}"`
+    : `skill "${row.name}"`;
+}
+
+function rowMismatchMessage(
+  rowIndex: number,
+  row: ImportRow | undefined,
+  expected: ImportRow | undefined,
+): string {
+  const item = rowIndex + 1;
+  if (!expected && row) {
+    return `The preview has an extra ${describeItem(row)} at item ${item}. Run a fresh review.`;
+  }
+  if (!row && expected) {
+    return `The preview is missing ${describeItem(expected)} at item ${item}. Run a fresh review.`;
+  }
+  const target = expected
+    ? `${describeItem(expected)} in the current belt`
+    : "the current belt";
+  return `Preview item ${item} does not match ${target}. Run a fresh review.`;
+}
+
 function resolveToolRowStatus(
   row: Extract<ImportRow, { kind: "tool" }>,
   rowIndex: number,
   entries: readonly PlanEntry[],
   current: readonly PlanEntry[],
-  previewAddress: string | null | undefined,
+  expected: ImportRow | undefined,
   previewToolCounts: Map<string, number>,
   issues: ServerOfferCrosswalkIssue[],
 ): CrosswalkToolStatus {
@@ -213,6 +249,22 @@ function resolveToolRowStatus(
       }),
     );
   };
+
+  const sameTool =
+    expected?.kind === "tool" &&
+    expected.server === row.server &&
+    expected.tool === row.tool;
+  if (!sameTool) {
+    pushIssue(
+      "preview-row-mismatch",
+      rowMismatchMessage(rowIndex, row, expected),
+    );
+  } else if (expected.fingerprint !== row.fingerprint) {
+    pushIssue(
+      "preview-row-mismatch",
+      `The fingerprint of tool "${row.tool}" on server "${row.server}" differs from the current belt. Run a fresh review.`,
+    );
+  }
 
   if (entries.length === 0) {
     pushIssue(
@@ -247,7 +299,7 @@ function resolveToolRowStatus(
 
   const entry = entries[0]!;
   if (
-    row.address !== previewAddress ||
+    (sameTool && row.address !== expected.address) ||
     current.length !== 1 ||
     !matchesCurrentEntry(entry, current[0]!)
   ) {
@@ -426,7 +478,7 @@ export function serverOfferImportCrosswalkSection(
         el(
           "p",
           { class: "error" },
-          "The import preview and server plan are inconsistent. Run a fresh review before considering adding any server.",
+          "The belt, import preview and server plan do not agree. Run a fresh review before considering adding any server.",
         ),
         el(
           "ul",
@@ -492,9 +544,7 @@ export function buildServerOfferImportCrosswalk(
   const planIndex = indexPlan(plan);
   const servers = preview.belt.items.filter((item) => item.kind === "tool");
   const currentIndex = indexPlan(planServerOffers(servers, known));
-  const previewAddresses = new Map(
-    servers.map((item) => [item.server, item.package ?? item.url ?? null]),
-  );
+  const expectedRows = projectImportRows(preview.belt);
   const previewServers = new Set<string>();
   const previewToolCounts = new Map<string, number>();
 
@@ -516,8 +566,24 @@ export function buildServerOfferImportCrosswalk(
   let blocked = 0;
   let inconsistent = 0;
 
-  for (let rowIndex = 0; rowIndex < preview.rows.length; rowIndex += 1) {
-    const row = preview.rows[rowIndex]!;
+  const rowCount = Math.max(preview.rows.length, expectedRows.length);
+  for (let rowIndex = 0; rowIndex < rowCount; rowIndex += 1) {
+    const row = preview.rows[rowIndex];
+    const expected = expectedRows[rowIndex];
+    if (row?.kind !== "tool" && !isDeepStrictEqual(row, expected)) {
+      issues.push(
+        Object.freeze({
+          kind: "preview-row-mismatch",
+          rowIndex,
+          ...(expected?.kind === "tool" && {
+            server: expected.server,
+            tool: expected.tool,
+          }),
+          message: rowMismatchMessage(rowIndex, row, expected),
+        }),
+      );
+    }
+    if (!row) continue;
     if (row.kind === "skill") {
       const skillRow: CrosswalkSkillRow = Object.freeze({
         kind: "skill",
@@ -542,7 +608,7 @@ export function buildServerOfferImportCrosswalk(
       rowIndex,
       planIndex.get(row.server) ?? [],
       currentIndex.get(row.server) ?? [],
-      previewAddresses.get(row.server),
+      expected,
       previewToolCounts,
       issues,
     );
