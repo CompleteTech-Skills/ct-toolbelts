@@ -30,6 +30,7 @@ export type LeftOut = {
   tokens: number;
   reason: string;
   ambiguousName?: boolean;
+  requiredByWarning?: boolean;
 };
 
 export type LoadPlan =
@@ -136,6 +137,31 @@ function mustWait(score: LoadScore): boolean {
   return score.level === "strong-warning" || score.contextCapacity === 0;
 }
 
+function buildOmissionReason(
+  fullScore: LoadScore,
+  limit: number,
+): {
+  reason: string;
+  requiredByWarning: boolean;
+} {
+  if (mustWait(fullScore)) {
+    return {
+      reason: `Left out because the full load scored ${fullScore.display} (limit ${limit}).`,
+      requiredByWarning: true,
+    };
+  }
+  if (fullScore.contextCapacity === null) {
+    return {
+      reason: `Left out of the selected subset; the full load score is ${fullScore.display} (limit ${limit}) and the warning did not require leaving it out.`,
+      requiredByWarning: false,
+    };
+  }
+  return {
+    reason: `Left out of the selected subset; the full load scored ${fullScore.display} (limit ${limit}) and would already fit.`,
+    requiredByWarning: false,
+  };
+}
+
 function buildAgentMessage(
   score: LoadScore,
   bySize: readonly RequestedItem[],
@@ -235,6 +261,7 @@ export function planUnattendedLoad(
   }
 
   const fullScore = scoreItems(requested, context, settings);
+  const { reason, requiredByWarning } = buildOmissionReason(fullScore, limit);
   const leftOutItems = sortBySize(
     requested.filter((item) => !chosenSet.has(item.id)),
   );
@@ -248,7 +275,8 @@ export function planUnattendedLoad(
     name: item.name,
     tokens: item.tokens,
     ambiguousName: (nameCounts.get(stripUnsafe(item.name)) ?? 0) > 1,
-    reason: `Left out because the full load scored ${fullScore.display} (limit ${limit}).`,
+    requiredByWarning,
+    reason,
   }));
 
   return { status: "go-ahead", score, items: chosen, leftOut };
@@ -267,8 +295,14 @@ export function whatWasLeftOut(
     return "";
   }
   const names = displayNames(leftOut);
+  const selectedSubsetOnly = leftOut.every(
+    (item) => item.requiredByWarning === false,
+  );
+  const header = selectedSubsetOnly
+    ? `Items left out of the selected subset (score ${score.display}, limit ${limit}):`
+    : `Items left out so the load could go ahead (score ${score.display}, limit ${limit}):`;
   const lines = [
-    `Items left out so the load could go ahead (score ${score.display}, limit ${limit}):`,
+    header,
     ...leftOut.map(
       (item, index) =>
         `- ${names[index]} (${item.tokens} tokens): ${stripUnsafe(item.reason)}`,
