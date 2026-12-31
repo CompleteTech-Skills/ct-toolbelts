@@ -336,6 +336,7 @@ export function createBeltReviewProviderNavigation(
         focusedIndex >= 0 && focusedIndex < groups.length
           ? groups[focusedIndex].key
           : null;
+      const previousKeys = groups.map((group) => group.key);
       const previousIndex = focusedIndex;
       requestId = nextRequest.requestId;
       belt = nextRequest.belt;
@@ -349,10 +350,22 @@ export function createBeltReviewProviderNavigation(
         const preservedIndex = groups.findIndex(
           (group) => group.key === previousKey,
         );
-        focusedIndex =
-          preservedIndex !== -1
-            ? preservedIndex
-            : Math.min(Math.max(previousIndex, 0), groups.length - 1);
+        if (preservedIndex !== -1) {
+          focusedIndex = preservedIndex;
+        } else {
+          const nextKey = previousKeys
+            .slice(previousIndex + 1)
+            .find((key) => groups.some((group) => group.key === key));
+          const fallbackKey =
+            nextKey ??
+            [...previousKeys.slice(0, previousIndex)]
+              .reverse()
+              .find((key) => groups.some((group) => group.key === key));
+          focusedIndex =
+            fallbackKey === undefined
+              ? Math.min(Math.max(previousIndex, 0), groups.length - 1)
+              : groups.findIndex((group) => group.key === fallbackKey);
+        }
       }
       return view();
     },

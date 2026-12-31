@@ -413,6 +413,46 @@ test("refresh removing the focused group reaches the next outstanding group and 
   assert.match(emptyHtml, /No items need approval/);
 });
 
+test("refresh skips earlier removed groups when choosing the next remaining group", () => {
+  const initialRequest = {
+    requestId: "req-ordered-1",
+    belt: "refresh-belt",
+    items: [
+      item({ id: "a", provider: "Alpha" }),
+      item({ id: "b", provider: "Beta" }),
+      item({ id: "d", provider: "Delta" }),
+      item({ id: "g", provider: "Gamma" }),
+    ],
+  };
+  const navigation = createBeltReviewProviderNavigation(initialRequest);
+  const initialGroups = navigation.state().groups;
+  assert.deepEqual(
+    initialGroups.map((group) => group.label),
+    ["Alpha", "Beta", "Delta", "Gamma"],
+  );
+  navigation.handle({
+    action: [BELT_REVIEW_PROVIDER_FOCUS_ACTION],
+    request: ["req-ordered-1"],
+    group: [initialGroups[1].key],
+  });
+
+  navigation.refresh({
+    requestId: "req-ordered-2",
+    belt: "refresh-belt",
+    items: [
+      item({ id: "a", provider: "Alpha", decision: decision("allowed") }),
+      item({ id: "b", provider: "Beta", decision: decision("allowed") }),
+      item({ id: "d", provider: "Delta" }),
+      item({ id: "g", provider: "Gamma" }),
+    ],
+  });
+  assert.equal(navigation.state().focusedKey, initialGroups[2].key);
+  assert.equal(
+    navigation.state().groups[navigation.state().focusedIndex].label,
+    "Delta",
+  );
+});
+
 test("ignores stale request IDs, invalid actions, and unknown group targets without side effects", () => {
   const request = {
     requestId: "req-current",
