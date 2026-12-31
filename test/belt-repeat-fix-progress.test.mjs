@@ -142,6 +142,16 @@ test("pairs a still-broken item when a valid item is inserted or deleted above i
       group.currentLocations[0].line,
     );
     assert.equal(group.tracked.moved.length, 1, scenario.name);
+    assert.equal(
+      group.tracked.moved[0].previousLine,
+      group.previousLocations[0].line,
+      scenario.name,
+    );
+    assert.equal(
+      group.tracked.moved[0].line,
+      group.currentLocations[0].line,
+      scenario.name,
+    );
   }
 });
 
