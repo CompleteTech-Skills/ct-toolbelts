@@ -158,6 +158,97 @@ test("retains both conflicting namesakes under a plain label and separates quali
   );
 });
 
+test("separates a namesake server and skill in distinct offers and groups them in plain offers", () => {
+  const items = [skill("guide"), server("guide", [tool("read")])];
+  const additions = [
+    server("guide", [], "2.0.0"),
+    skill("guide", "alpha", "b"),
+    skill("extra"),
+  ];
+  const serverMatch = {
+    kind: "tool-server",
+    identity: "guide",
+    original: position(2),
+    incoming: [position(1)],
+  };
+  const skillMatch = {
+    kind: "skill",
+    identity: "guide (github.com/example-org/alpha/skills/guide)",
+    original: position(1),
+    incoming: [position(2)],
+  };
+  const distinct = proposal(items, additions, offerDistinctBeltUpdate);
+  assert.deepEqual(updateConflictOriginalLocations(distinct, additions), [
+    { label: "guide", matches: [serverMatch] },
+    { label: "guide", matches: [skillMatch] },
+  ]);
+  const plain = proposal(items, additions);
+  assert.deepEqual(updateConflictOriginalLocations(plain, additions), [
+    { label: "guide", matches: [skillMatch, serverMatch] },
+  ]);
+});
+
+test("orders repeated labels by first conflict and keeps later occurrences with their identity", () => {
+  const items = [
+    server("guide", [tool("read")]),
+    skill("guide", "beta"),
+    skill("guide"),
+  ];
+  const additions = [
+    server("guide", []),
+    skill("guide", "beta"),
+    skill("guide", "alpha", "b"),
+    server("guide", [tool("read", "c")]),
+    skill("guide", "alpha", "d"),
+    server("guide", [], "2.0.0"),
+    server("guide", [], "3.0.0"),
+    skill("extra"),
+  ];
+  const offer = proposal(items, additions, offerDistinctBeltUpdate);
+  const rows = updateConflictOriginalLocations(offer, additions);
+  assert.deepEqual(
+    rows.map(({ label, matches }) => [
+      label,
+      ...matches.map(({ kind, original, incoming }) => [
+        kind,
+        original,
+        incoming,
+      ]),
+    ]),
+    [
+      ["guide", ["skill", position(3), [position(3), position(5)]]],
+      ["guide/read", ["tool", position(1, 1), [position(4, 1)]]],
+      ["guide", ["tool-server", position(1), [position(6), position(7)]]],
+    ],
+  );
+});
+
+test("warns when supplied additions cannot distinguish repeated conflict rows", () => {
+  const items = [skill("guide"), server("guide", [tool("read")])];
+  const additions = [
+    server("guide", [], "2.0.0"),
+    skill("guide", "alpha", "b"),
+    skill("extra"),
+  ];
+  const offer = proposal(items, additions, offerDistinctBeltUpdate);
+  for (const partial of [[], additions.slice(0, 1), additions.slice(1)]) {
+    const rows = updateConflictOriginalLocations(offer, partial);
+    assert.equal(rows.length, 2);
+    for (const row of rows) {
+      assert.equal(row.ambiguous, true);
+      assert.deepEqual(
+        row.matches.map((match) => match.original),
+        [position(1), position(2)],
+      );
+    }
+    const html = renderPage(
+      updateConflictOriginalLocationsView(offer, partial),
+    );
+    assert.equal(html.match(/Possible originals/g)?.length, 2);
+    assert.match(html, /Addition position unresolved/);
+  }
+});
+
 test("positions follow both source lists and nested tool order, rows follow the offer", () => {
   const items = [skill("guide"), server("site", [tool("a"), tool("b")])];
   const additions = [

@@ -10,16 +10,20 @@ type Position = {
   readonly toolPosition: number | null;
 };
 
+type IncomingPosition = Position & { readonly itemPosition: number };
+
 type Match = {
   readonly kind: "skill" | "tool" | "tool-server";
   readonly identity: string;
   readonly original: Position;
-  readonly incoming: readonly Position[];
+  readonly incoming: readonly IncomingPosition[];
 };
 
 export type UpdateConflictLocation = {
   readonly label: string;
   readonly matches: readonly Match[];
+  /** The supplied additions cannot assign these candidates to a specific row. */
+  readonly ambiguous?: true;
 };
 
 function itemKey(item: BeltItem): string {
@@ -57,7 +61,7 @@ function incomingPositions(
   retained: BeltItem,
   toolName: string | undefined,
   candidates: readonly LocatedItem[],
-): Position[] {
+): IncomingPosition[] {
   // Limit each comparison to the relevant tool, including an empty
   // retained group if the conflict is with the server origin alone.
   const baseline =
@@ -67,7 +71,7 @@ function incomingPositions(
           tools: retained.tools.filter((tool) => tool.name === toolName),
         }
       : retained;
-  const positions: Position[] = [];
+  const positions: IncomingPosition[] = [];
   for (const { item, itemPosition } of candidates) {
     if (item.kind === "tool" && item.tools.length > 0) {
       for (const [index, tool] of item.tools.entries()) {
@@ -100,7 +104,15 @@ export function updateConflictOriginalLocations(
   const originals = indexItems(parsed.ok ? parsed.belt.items : []);
   const incoming = indexItems(additions);
 
-  return offer.conflicts.map((label) => {
+  const indicesByLabel = new Map<string, number[]>();
+  for (const [index, label] of offer.conflicts.entries()) {
+    const indices = indicesByLabel.get(label) ?? [];
+    indices.push(index);
+    indicesByLabel.set(label, indices);
+  }
+
+  const rows: UpdateConflictLocation[] = [];
+  for (const [label, indices] of indicesByLabel) {
     const matches: Match[] = [];
     for (const item of offer.items) {
       let toolName: string | undefined;
@@ -125,11 +137,35 @@ export function updateConflictOriginalLocations(
         incoming: incomingPositions(item, toolName, incoming.get(key) ?? []),
       });
     }
-    // A plain label can cover multiple repositories or a namesake server.
-    // Keep all possible originals when the additions cannot disambiguate it.
     const confirmed = matches.filter((match) => match.incoming.length > 0);
-    return { label, matches: confirmed.length ? confirmed : matches };
-  });
+    if (indices.length === 1) {
+      // Plain offers group all conflicts with the same display label.
+      rows[indices[0]] = {
+        label,
+        matches: confirmed.length ? confirmed : matches,
+      };
+      continue;
+    }
+
+    // Distinct offers qualify conflicting namesake skills, but a skill and
+    // a server can still share a label. Each retained identity has one match.
+    if (
+      confirmed.length !== indices.length ||
+      new Set(confirmed.map((match) => match.kind)).size !== indices.length
+    ) {
+      for (const index of indices)
+        rows[index] = { label, matches, ambiguous: true };
+      continue;
+    }
+    // Only the first conflicting addition determines the identity's row.
+    confirmed.sort(
+      (a, b) => a.incoming[0].itemPosition - b.incoming[0].itemPosition,
+    );
+    for (const [offset, index] of indices.entries()) {
+      rows[index] = { label, matches: [confirmed[offset]] };
+    }
+  }
+  return rows;
 }
 
 function renderMatch(match: Match): ViewNode {
@@ -154,8 +190,24 @@ function renderMatch(match: Match): ViewNode {
   );
 }
 
-function renderConflict({ label, matches }: UpdateConflictLocation): ViewNode {
+function renderConflict({
+  label,
+  matches,
+  ambiguous,
+}: UpdateConflictLocation): ViewNode {
   const details: ViewNode[] = [];
+  if (
+    ambiguous ||
+    (matches.length > 1 && matches.every((match) => !match.incoming.length))
+  ) {
+    details.push(
+      el(
+        "p",
+        {},
+        "Possible originals share this label. The supplied additions do not show which conflict belongs to this row.",
+      ),
+    );
+  }
   if (matches.length === 0) {
     details.push(
       el(
@@ -165,18 +217,6 @@ function renderConflict({ label, matches }: UpdateConflictLocation): ViewNode {
       ),
     );
   } else {
-    if (
-      matches.length > 1 &&
-      matches.every((match) => !match.incoming.length)
-    ) {
-      details.push(
-        el(
-          "p",
-          {},
-          "Possible originals share this label. The supplied additions do not identify which one conflicted.",
-        ),
-      );
-    }
     details.push(el("ul", {}, ...matches.map(renderMatch)));
   }
   return el("section", {}, el("h3", {}, label), ...details);
