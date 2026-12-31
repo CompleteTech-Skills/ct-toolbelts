@@ -85,6 +85,46 @@ test("tied scores follow search ID order across the cutoff, even from a later of
   assert.deepEqual(wider.laterOnlyKinds, ["tool"]);
 });
 
+test("an inherited filter gives the same shortlist at offsets zero and one", () => {
+  const entries = [entry("0", "skill"), entry("1", "belt"), entry("2", "belt")];
+  class Query {
+    text = "links";
+    limit = 1;
+    constructor(offset) {
+      this.offset = offset;
+    }
+    get filters() {
+      return { kind: "belt" };
+    }
+  }
+  const first = queryShortlistDiversity(entries, new Query(0));
+  assert.deepEqual(first.firstPage, searchIndex(entries, new Query(0)));
+  assert.equal(first.firstPage.hits[0].id, "1");
+  assert.equal(first.firstPage.total, 2);
+  assert.equal(first.byKind.belt.firstPageCount, 1);
+  assert.deepEqual(first.byKind.skill, { ...absent, filteredOutCount: 1 });
+  assert.deepEqual(queryShortlistDiversity(entries, new Query(1)), first);
+});
+
+test("the page, ranking and exclusions use one reading of the query", () => {
+  const entries = [entry("0", "skill"), entry("1", "belt"), entry("2", "belt")];
+  let textReads = 0;
+  let kindReads = 0;
+  const report = queryShortlistDiversity(entries, {
+    limit: 1,
+    get text() {
+      return ++textReads === 1 ? "links" : "images";
+    },
+    filters: {
+      get kind() {
+        return ++kindReads === 1 ? "belt" : "skill";
+      },
+    },
+  });
+  assert.equal(report.byKind.belt.visibleCount, 2);
+  assert.deepEqual(report.byKind.skill, { ...absent, filteredOutCount: 1 });
+});
+
 test("a type filter excludes all matching kinds outside it, even beyond hidden.best", () => {
   const entries = [
     ...Array.from({ length: 52 }, (_, i) => entry(`a-${i}`, "skill")),
@@ -164,6 +204,8 @@ test("filter-only queries have no excluded word matches", () => {
 
 test("rejects invalid searches and ambiguous entry IDs", () => {
   assert.throws(() => queryShortlistDiversity([], {}), TypeError);
+  const arrayQuery = Object.assign([], { text: "links", offset: 1 });
+  assert.throws(() => queryShortlistDiversity([], arrayQuery), TypeError);
   assert.throws(
     () => queryShortlistDiversity([], { text: "links", limit: 51 }),
     RangeError,

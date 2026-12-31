@@ -1,7 +1,7 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
   searchAllIndexHits,
-  searchIndex,
+  searchIndexWithEvidence,
   validateIndexPagination,
   type IndexQuery,
   type IndexSearchResult,
@@ -42,10 +42,17 @@ export function queryShortlistDiversity(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): QueryShortlistDiversity {
-  const { offset } = validateIndexPagination(query);
-  const firstPage = searchIndex(
+  if (query === null || typeof query !== "object" || Array.isArray(query)) {
+    throw new TypeError("query must be an object");
+  }
+  const { limit } = validateIndexPagination({
+    limit: query.limit,
+    offset: query.offset,
+  });
+  const { text, filters } = query;
+  const { result: firstPage, evidence: visible } = searchIndexWithEvidence(
     entries,
-    offset === 0 ? query : { ...query, offset: 0 },
+    { text, filters, limit, offset: 0 },
   );
   const remaining = new Map<string, Kind>();
   for (const entry of entries) {
@@ -60,10 +67,6 @@ export function queryShortlistDiversity(
     belt: emptyCounts(),
   };
   const laterOnlyKinds: Kind[] = [];
-  const visible =
-    firstPage.nextOffset === undefined
-      ? firstPage.hits
-      : searchAllIndexHits(entries, query.text ?? "", query.filters ?? {}).hits;
 
   for (const [index, hit] of visible.entries()) {
     const kind = remaining.get(hit.id)!;
@@ -80,8 +83,8 @@ export function queryShortlistDiversity(
 
   // The hidden preview is capped. Compare all text matches with the complete
   // visible set so later pages and unrelated entries cannot count as exclusions.
-  if (firstPage.hidden.total > 0 && query.text !== undefined) {
-    const unfiltered = searchAllIndexHits(entries, query.text, {});
+  if (firstPage.hidden.total > 0 && text !== undefined) {
+    const unfiltered = searchAllIndexHits(entries, text, {});
     for (const hit of unfiltered.hits) {
       const kind = remaining.get(hit.id);
       if (kind !== undefined) byKind[kind].filteredOutCount++;
