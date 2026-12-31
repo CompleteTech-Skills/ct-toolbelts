@@ -92,16 +92,11 @@ function isResultOrOffline(
   return state.state === "results" || state.state === "offline";
 }
 
-function pickableRows(rows: readonly ResultRow[]): readonly ResultRow[] {
-  return rows.filter((row) => row.kind !== "belt");
-}
-
 function partitionSelectedIds(
   rows: readonly ResultRow[],
   selectedIds: readonly string[],
 ): {
   readonly matchedRows: ResultRow[];
-  readonly matchedIds: string[];
   readonly missingIds: string[];
 } {
   const selectedSet = new Set(selectedIds);
@@ -109,12 +104,8 @@ function partitionSelectedIds(
     (row) => row.kind !== "belt" && selectedSet.has(row.id),
   );
   const matchedIdSet = new Set(matchedRows.map((row) => row.id));
-  const rowIdSet = new Set(rows.map((row) => row.id));
-  const matchedIds = matchedRows.map((row) => row.id);
-  const missingIds = uniqueSelectedIds(selectedIds).filter(
-    (id) => !rowIdSet.has(id) || !matchedIdSet.has(id),
-  );
-  return { matchedRows, matchedIds, missingIds };
+  const missingIds = [...selectedSet].filter((id) => !matchedIdSet.has(id));
+  return { matchedRows, missingIds };
 }
 
 function rowLabelQualifier(row: ResultRow, rows: readonly ResultRow[]): string {
@@ -248,6 +239,7 @@ function renderRow(
           { type: "submit", id: `view-belt-${index}` },
           "View belt: ",
           row.name,
+          qualifier,
         ),
       ),
     );
@@ -276,13 +268,12 @@ function renderRow(
 function renderSelectionSummary(
   matchedRows: readonly ResultRow[],
   allRows: readonly ResultRow[],
-  mode: SelectionReviewMode,
 ): ViewNode {
   const skills = matchedRows.filter((row) => row.kind === "skill").length;
   const tools = matchedRows.filter((row) => row.kind === "tool").length;
-  const heading =
-    mode === "selected" ? "Selected results review" : "Selected results";
-  const children: ViewNode[] = [el("h2", {}, heading)];
+  const children: ViewNode[] = [
+    el("h2", {}, "Selection when this view opened"),
+  ];
 
   if (matchedRows.length === 0) {
     children.push(
@@ -317,7 +308,7 @@ function renderSelectionSummary(
 
 function renderReviewControls(
   mode: SelectionReviewMode,
-  matchedCount: number,
+  visibleCount: number,
   totalRows: number,
   hasPickable: boolean,
 ): ViewNode | null {
@@ -333,7 +324,7 @@ function renderReviewControls(
       el(
         "p",
         {},
-        `Showing ${countLabel(matchedCount, "checked result", "checked results")} out of ${countLabel(totalRows, "current result", "current results")}. Uncheck any row and return to all results to keep your edits.`,
+        `Showing ${visibleCount} of ${countLabel(totalRows, "result", "results")}. Uncheck any row and return to all results to keep your edits.`,
       ),
       el(
         "button",
@@ -357,7 +348,7 @@ function renderReviewControls(
     el(
       "p",
       {},
-      `${countLabel(matchedCount, "result", "results")} currently checked. Move straight to your checked rows without stepping through the full list.`,
+      "Move straight to your checked rows without stepping through the full list.",
     ),
     el(
       "button",
@@ -369,9 +360,25 @@ function renderReviewControls(
         form: PICK_ITEMS_FORM_ID,
         formnovalidate: true,
       },
-      `Review selected results (${matchedCount})`,
+      "Review selected results",
     ),
   );
+}
+
+function selectionIssues(
+  search: Extract<SearchState, { state: "results" | "offline" }>,
+  missingSelectedIds: readonly string[],
+) {
+  const unresolved = new Set(
+    search.state === "results" ? search.unresolvedSelectionIds : [],
+  );
+  // A pending source may still return any of the missing selections.
+  const pending =
+    search.state === "results" && (search.pendingSources?.length ?? 0) > 0;
+  const missing = pending
+    ? []
+    : missingSelectedIds.filter((id) => !unresolved.has(id));
+  return { unresolved: [...unresolved], missing };
 }
 
 function renderSelectionWarnings(
@@ -379,10 +386,7 @@ function renderSelectionWarnings(
   missingSelectedIds: readonly string[],
 ): ViewNode[] {
   const nodes: ViewNode[] = [];
-  const unresolved =
-    search.state === "results" && search.unresolvedSelectionIds
-      ? uniqueSelectedIds(search.unresolvedSelectionIds)
-      : [];
+  const { unresolved, missing } = selectionIssues(search, missingSelectedIds);
   if (unresolved.length > 0) {
     nodes.push(
       el(
@@ -393,18 +397,15 @@ function renderSelectionWarnings(
       ),
     );
   }
-  const missingNotInUnresolved = missingSelectedIds.filter(
-    (id) => !unresolved.includes(id),
-  );
-  if (missingNotInUnresolved.length > 0) {
+  if (missing.length > 0) {
     const label =
       search.skipped.length > 0
         ? "Selections could not be checked"
         : "Missing selected results";
     const message =
       search.skipped.length > 0
-        ? `${countLabel(missingNotInUnresolved.length, "selected item", "selected items")} could not be checked because these sources were skipped: ${search.skipped.map((entry) => entry.source).join(", ")}. (${missingNotInUnresolved.join(", ")})`
-        : `${countLabel(missingNotInUnresolved.length, "selected item", "selected items")} not in the current results: ${missingNotInUnresolved.join(", ")}.`;
+        ? `${countLabel(missing.length, "selected item", "selected items")} could not be checked because these sources were skipped: ${search.skipped.map((entry) => entry.source).join(", ")}. (${missing.join(", ")})`
+        : `${countLabel(missing.length, "selected item", "selected items")} not in the current results: ${missing.join(", ")}.`;
     nodes.push(el("p", { class: "error", "aria-label": label }, message));
   }
   return nodes;
@@ -451,26 +452,20 @@ function buildAnnouncement(
       `${countLabel(search.pendingSources.length, "source still searching", "sources still searching")}.`,
     );
   }
-  const unresolved =
-    search.state === "results" && search.unresolvedSelectionIds
-      ? uniqueSelectedIds(search.unresolvedSelectionIds)
-      : [];
+  const { unresolved, missing } = selectionIssues(search, missingSelectedIds);
   if (unresolved.length > 0) {
     parts.push(
       `${countLabel(unresolved.length, "selected item", "selected items")} no longer available.`,
     );
   }
-  const missingNotInUnresolved = missingSelectedIds.filter(
-    (id) => !unresolved.includes(id),
-  );
-  if (missingNotInUnresolved.length > 0) {
+  if (missing.length > 0) {
     if (search.skipped.length > 0) {
       parts.push(
-        `${countLabel(missingNotInUnresolved.length, "selected item", "selected items")} could not be checked because sources were skipped: ${search.skipped.map((entry) => entry.source).join(", ")}.`,
+        `${countLabel(missing.length, "selected item", "selected items")} could not be checked because sources were skipped: ${search.skipped.map((entry) => entry.source).join(", ")}.`,
       );
     } else {
       parts.push(
-        `${countLabel(missingNotInUnresolved.length, "selected item", "selected items")} not in the current results.`,
+        `${countLabel(missing.length, "selected item", "selected items")} not in the current results.`,
       );
     }
   }
@@ -520,11 +515,7 @@ export function selectionOnlyKeyboardView(
   );
   const selectedSet = new Set(state.selectedIds);
   const visibleRows = state.mode === "selected" ? matchedRows : allRows;
-  const hasPickable = pickableRows(allRows).length > 0;
-  const showPickForm =
-    state.mode === "selected"
-      ? matchedRows.length > 0 || hasPickable
-      : hasPickable;
+  const hasPickable = visibleRows.some((row) => row.kind !== "belt");
 
   const body: ViewNode[] = [searchForm(search.text)];
 
@@ -567,7 +558,7 @@ export function selectionOnlyKeyboardView(
   }
 
   if (search.beltNotice !== undefined) {
-    body.push(renderBeltNotice(search.beltNotice, allRows));
+    body.push(renderBeltNotice(search.beltNotice, visibleRows));
   }
 
   if (state.notice !== undefined && state.notice !== "") {
@@ -576,7 +567,7 @@ export function selectionOnlyKeyboardView(
 
   const reviewControls = renderReviewControls(
     state.mode,
-    matchedRows.length,
+    visibleRows.length,
     allRows.length,
     hasPickable,
   );
@@ -614,13 +605,12 @@ export function selectionOnlyKeyboardView(
     );
   }
 
-  body.push(renderSelectionSummary(matchedRows, allRows, state.mode));
+  body.push(renderSelectionSummary(matchedRows, allRows));
 
-  if (showPickForm) {
-    body.push(
-      el(
-        "form",
-        { id: PICK_ITEMS_FORM_ID },
+  if (reviewControls !== null) {
+    const controls: ViewNode[] = [];
+    if (hasPickable) {
+      controls.push(
         el(
           "button",
           {
@@ -631,8 +621,9 @@ export function selectionOnlyKeyboardView(
           },
           "Choose selected",
         ),
-      ),
-    );
+      );
+    }
+    body.push(el("form", { id: PICK_ITEMS_FORM_ID }, ...controls));
   }
 
   body.push(...renderSelectionWarnings(search, missingSelectedIds));
@@ -706,87 +697,43 @@ export function applySelectionReviewAction(
     };
   }
 
-  if (action === REVIEW_SELECTED_ACTION) {
-    const picks = readOptionalSelection(values, search.rows);
-    if (!picks.ok) {
-      return picks;
-    }
-    if (picks.ids.length === 0) {
-      const nextState: SelectionReviewState = {
-        search: { ...search, selectedIds: [] },
-        mode: "all",
-        selectedIds: [],
-        notice: "No selected results remain checked. Showing all results.",
-      };
-      const { missingIds } = partitionSelectedIds(search.rows, []);
-      return {
-        ok: true,
-        kind: "review",
-        state: nextState,
-        announcement: buildAnnouncement(
-          { ...nextState, notice: undefined },
-          search.rows.length,
-          0,
-          missingIds,
-        ),
-      };
-    }
-    const nextState: SelectionReviewState = {
-      search: { ...search, selectedIds: picks.ids },
-      mode: "selected",
-      selectedIds: picks.ids,
-    };
-    const { matchedRows, missingIds } = partitionSelectedIds(
-      search.rows,
-      picks.ids,
-    );
-    return {
-      ok: true,
-      kind: "review",
-      state: nextState,
-      announcement: buildAnnouncement(
-        nextState,
-        matchedRows.length,
-        matchedRows.length,
-        missingIds,
-      ),
-    };
+  if (action !== REVIEW_SELECTED_ACTION && action !== SHOW_ALL_RESULTS_ACTION) {
+    return { ok: false, message: `Unsupported action: ${action}.` };
   }
 
-  if (action === SHOW_ALL_RESULTS_ACTION) {
-    const picks = readOptionalSelection(values, search.rows);
-    if (!picks.ok) {
-      return picks;
-    }
-    const notice =
-      picks.ids.length === 0
-        ? "Returned to all results. No selected results remain checked."
-        : `Returned to all results. ${countLabel(picks.ids.length, "selected result", "selected results")} ${picks.ids.length === 1 ? "remains" : "remain"} checked.`;
-    const nextState: SelectionReviewState = {
-      search: { ...search, selectedIds: picks.ids },
-      mode: "all",
-      selectedIds: picks.ids,
-      notice,
-    };
-    const { matchedRows, missingIds } = partitionSelectedIds(
-      search.rows,
-      picks.ids,
-    );
-    return {
-      ok: true,
-      kind: "review",
-      state: nextState,
-      announcement: buildAnnouncement(
-        { ...nextState, notice: undefined },
-        search.rows.length,
-        matchedRows.length,
-        missingIds,
-      ),
-    };
+  const { matchedRows, missingIds } = partitionSelectedIds(
+    search.rows,
+    state.selectedIds,
+  );
+  const visibleRows = state.mode === "selected" ? matchedRows : search.rows;
+  const picks = readOptionalSelection(values, visibleRows);
+  if (!picks.ok) {
+    return picks;
   }
 
+  // A selection without a rendered checkbox cannot have been unchecked.
+  const selectedIds = [...picks.ids, ...missingIds];
+  const checkedCount = picks.ids.length;
+  const review = action === REVIEW_SELECTED_ACTION && checkedCount > 0;
+  const nextState: SelectionReviewState = {
+    search: { ...search, selectedIds },
+    mode: review ? "selected" : "all",
+    selectedIds,
+    notice: review
+      ? undefined
+      : action === SHOW_ALL_RESULTS_ACTION
+        ? "Returned to all results."
+        : "No checkboxes were selected on submission.",
+  };
   return {
-    ok: false,
-    message: `Unsupported action: ${action}.`,
+    ok: true,
+    kind: "review",
+    state: nextState,
+    announcement: buildAnnouncement(
+      nextState,
+      review ? checkedCount : search.rows.length,
+      checkedCount,
+      missingIds,
+    ),
   };
 }

@@ -1,6 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
+import { auditExternalFormControls } from "../packages/picker/src/picker-external-form-controls.ts";
+import { searchWithProgress } from "../packages/picker/src/search-progress-selection.ts";
 import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
 import {
   PICK_ITEMS_ACTION,
@@ -134,7 +136,7 @@ test("all mode places review-selected native button before long results list and
   assert.equal(reviewBtn.attrs.name, "action");
   assert.equal(reviewBtn.attrs.value, REVIEW_SELECTED_ACTION);
   assert.equal(reviewBtn.attrs.form, PICK_ITEMS_FORM_ID);
-  assert.equal(textOf(reviewBtn.children), "Review selected results (2)");
+  assert.equal(textOf(reviewBtn.children), "Review selected results");
 
   const loadBtn = findButton(view, "pick-items-submit");
   assert.equal(loadBtn.attrs.type, "submit");
@@ -148,6 +150,38 @@ test("all mode places review-selected native button before long results list and
   assert.match(view.announcement ?? "", /Showing all 3 results\./);
   assert.match(view.announcement ?? "", /2 selected results remain checked\./);
   assert.match(view.announcement ?? "", /1 skipped source\./);
+});
+
+test("review labels stay accurate between checkbox edits and submission", () => {
+  const state = createSelectionReviewState({
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha],
+    skipped: [],
+  });
+  const view = selectionOnlyKeyboardView(state);
+  const review = findButton(view, "review-selected-submit");
+  assert.equal(textOf(review.children), "Review selected results");
+  assert.doesNotMatch(textOf(view.body), /currently checked/);
+  assert.match(textOf(view.body), /Selection when this view opened/);
+
+  const [checkbox] = findCheckboxes(view);
+  assert.equal(checkbox.attrs.checked, undefined);
+  const entered = applySelectionReviewAction(state, {
+    action: [review.attrs.value],
+    item: [checkbox.attrs.value],
+  });
+  assert.match(entered.announcement, /1 selected result remains checked/);
+  const selected = selectionOnlyKeyboardView(entered.state);
+  assert.match(textOf(selected.body), /Selection when this view opened/);
+  assert.doesNotMatch(textOf(selected.body), /Showing 1 checked result/);
+  const returned = applySelectionReviewAction(entered.state, {
+    action: [SHOW_ALL_RESULTS_ACTION],
+    item: [checkbox.attrs.value],
+  });
+  const all = selectionOnlyKeyboardView(returned.state);
+  assert.doesNotMatch(textOf(all.body), /remains checked/);
+  assert.match(all.announcement, /1 selected result remains checked/);
 });
 
 test("keyboard review flow enters checked-only view, preserves edits on return, and announces remaining count", () => {
@@ -271,6 +305,74 @@ test("clearing the final selection restores all current rows and announces zero 
   assert.ok(findButton(emptySelectedView, "show-all-results-submit"));
 });
 
+for (const search of [
+  { state: "results", rows: [beltStarter], skipped: [] },
+  { state: "offline", rows: [], skipped: skippedOffline },
+  {
+    state: "results",
+    rows: [toolFormatter],
+    skipped: [],
+    beltNotice: "No matching belts.",
+  },
+]) {
+  test(`return works without visible checkboxes for ${search.rows[0]?.kind ?? "empty offline"} results`, () => {
+    const state = createSelectionReviewState(
+      { ...search, text: "lint", selectedIds: [skillAlpha.id] },
+      "selected",
+    );
+    const view = selectionOnlyKeyboardView(state);
+    const button = findButton(view, "show-all-results-submit");
+    assert.equal(button.attrs.form, PICK_ITEMS_FORM_ID);
+    assert.deepEqual(auditExternalFormControls(view), []);
+    assert.deepEqual(findCheckboxes(view), []);
+    assert.doesNotMatch(
+      textOf(view.body),
+      /Choose from the available individual/,
+    );
+    assert.equal(findButton(view, "pick-items-submit"), undefined);
+
+    const returned = applySelectionReviewAction(state, {
+      action: [button.attrs.value],
+    });
+    assert.equal(returned.state.mode, "all");
+    const all = selectionOnlyKeyboardView(returned.state);
+    assert.deepEqual(auditExternalFormControls(all), []);
+    if (search.rows.length)
+      assert.ok(textOf(all.body).includes(search.rows[0].name));
+    else assert.match(textOf(all.body), /No saved results/);
+  });
+}
+
+test("same-name belt buttons identify the belt their form submits", () => {
+  const local = { ...beltStarter, id: "saved", provider: "Local" };
+  const view = selectionOnlyKeyboardView(
+    createSelectionReviewState({
+      state: "results",
+      text: "frontend",
+      rows: [local, beltStarter],
+      skipped: [],
+    }),
+  );
+  const beltForms = collectElements(view.body).filter(
+    (node) =>
+      node.tag === "form" &&
+      node.children.some(
+        (child) =>
+          child.attrs?.name === "action" && child.attrs.value === "view-belt",
+      ),
+  );
+  assert.deepEqual(
+    beltForms.map(({ children }) => [
+      textOf(children.find((node) => node.tag === "button").children),
+      children.find((node) => node.attrs?.name === "belt").attrs.value,
+    ]),
+    [
+      ["View belt: Frontend basics (Local)", local.id],
+      ["View belt: Frontend basics (Team)", beltStarter.id],
+    ],
+  );
+});
+
 test("same-name results keep distinct rendered action values and unique accessible labels", () => {
   const search = {
     state: "results",
@@ -314,6 +416,13 @@ test("same-name results keep distinct rendered action values and unique accessib
   assert.match(html, /value="skill-beta"/);
   assert.doesNotMatch(html, /value="skill-alpha"/);
   assert.doesNotMatch(html, /value="skill-gamma"/);
+  assert.deepEqual(
+    applySelectionReviewAction(reviewState.state, {
+      action: [SHOW_ALL_RESULTS_ACTION],
+      item: [skillAlpha.id],
+    }),
+    { ok: false, message: `Unknown item: ${skillAlpha.id}.` },
+  );
 });
 
 test("reordered rows preserve identity by id and rendered checkbox values", () => {
@@ -354,6 +463,124 @@ test("reordered rows preserve identity by id and rendered checkbox values", () =
   assert.deepEqual(
     reviewCheckboxes.map((cb) => cb.attrs.value),
     [toolFormatter.id, skillAlpha.id],
+  );
+});
+
+test("review and return edit only visible selections while a source is pending", () => {
+  const initial = createSelectionReviewState({
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha],
+    skipped: [],
+    selectedIds: [skillAlpha.id, toolFormatter.id],
+    pendingSources: ["slow"],
+  });
+  const [checkbox] = findCheckboxes(selectionOnlyKeyboardView(initial));
+  const checked = [checkbox.attrs.value];
+  const entered = applySelectionReviewAction(initial, {
+    action: [REVIEW_SELECTED_ACTION],
+    item: checked,
+  });
+  assert.equal(entered.state.mode, "selected");
+
+  for (const [state, action] of [
+    [initial, REVIEW_SELECTED_ACTION],
+    [entered.state, SHOW_ALL_RESULTS_ACTION],
+  ]) {
+    for (const keep of [true, false]) {
+      const result = applySelectionReviewAction(state, {
+        action: [action],
+        ...(keep ? { item: checked } : {}),
+      });
+      const expected = keep
+        ? [skillAlpha.id, toolFormatter.id]
+        : [toolFormatter.id];
+      assert.deepEqual(result.state.selectedIds, expected);
+      assert.deepEqual(result.state.search.selectedIds, expected);
+      assert.match(
+        result.announcement,
+        keep
+          ? /1 selected result remains checked/
+          : /0 selected results remain checked/,
+      );
+
+      const refreshed = selectionOnlyKeyboardView({
+        ...result.state,
+        search: {
+          ...result.state.search,
+          pendingSources: [],
+          rows: [skillAlpha, toolFormatter],
+        },
+      });
+      assert.deepEqual(
+        findCheckboxes(refreshed)
+          .filter((box) => box.attrs.checked)
+          .map((box) => box.attrs.value),
+        expected,
+      );
+    }
+  }
+
+  const load = applySelectionReviewAction(entered.state, {
+    action: [PICK_ITEMS_ACTION],
+    item: checked,
+  });
+  assert.deepEqual(load.ids, checked);
+  assert.deepEqual(
+    applySelectionReviewAction(entered.state, {
+      action: [PICK_ITEMS_ACTION],
+      item: [toolFormatter.id],
+    }),
+    { ok: false, message: `Unknown item: ${toolFormatter.id}.` },
+  );
+});
+
+test("skipped sources explain only selections still missing after the last source responds", async () => {
+  const slow = Promise.withResolvers();
+  const updates = [];
+  const running = searchWithProgress({
+    text: "lint",
+    input: "lint",
+    timeLimitMs: 100,
+    startTimer: () => () => {},
+    selectedIds: [skillAlpha.id, "missing"],
+    sources: [
+      {
+        source: "unavailable",
+        search: async () => ({
+          ok: false,
+          kind: "offline",
+          message: "Offline",
+        }),
+      },
+      { source: "slow", search: () => slow.promise },
+    ],
+    rowFromResult: (row) => row,
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const partial = updates.at(-1);
+  slow.resolve({ ok: true, results: [skillAlpha] });
+  const final = await running;
+  const render = (snapshot) =>
+    selectionOnlyKeyboardView(
+      createSelectionReviewState({ state: "results", ...snapshot }),
+    );
+  const waiting = render(partial);
+  assert.match(waiting.announcement, /1 source still searching/);
+  assert.match(textOf(waiting.body), /unavailable: Offline/);
+  assert.doesNotMatch(renderNodes(waiting.body), /could not be checked/);
+  assert.doesNotMatch(waiting.announcement, /could not be checked/);
+
+  const finished = render(final);
+  assert.equal(findCheckboxes(finished)[0].attrs.checked, true);
+  assert.match(
+    textOf(finished.body),
+    /1 selected item could not be checked because these sources were skipped: unavailable\. \(missing\)/,
+  );
+  assert.match(
+    finished.announcement,
+    /1 selected item could not be checked because sources were skipped: unavailable/,
   );
 });
 
