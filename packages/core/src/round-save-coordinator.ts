@@ -215,6 +215,7 @@ export function createRoundSaveCoordinator(
             takenNames,
             ...(job !== undefined ? { job } : {}),
           });
+    const previousPending = pendingPresentation;
     pendingPresentation = undefined;
 
     // Claim only after preparation succeeds. A failed lookup must leave this
@@ -228,6 +229,13 @@ export function createRoundSaveCoordinator(
         !claim.claimed &&
         !(retrySameQuestion && claim.reason === "already-asked")
       ) {
+        if (
+          claim.reason === "memory-unreadable" &&
+          previousPending !== undefined &&
+          sameRefSet(previousPending.items, eligibleItems)
+        ) {
+          pendingPresentation = previousPending;
+        }
         return { status: "skipped", reason: claim.reason };
       }
     } else if (!retrySameQuestion) {

@@ -344,3 +344,38 @@ test("keeps a pending retry across a temporary memory read failure", async () =>
   assert.equal((await coordinator.check()).status, "presented");
   assert.equal(prompts, 2);
 });
+
+test("keeps a pending retry when claimAsk has a temporary read failure", async () => {
+  const base = openSaveMemory(memoryFile());
+  let claims = 0;
+  const memory = {
+    ...base,
+    async claimAsk(...args) {
+      claims++;
+      if (claims === 2) {
+        return { claimed: false, reason: "memory-unreadable" };
+      }
+      return base.claimAsk(...args);
+    },
+  };
+  let prompts = 0;
+  const coordinator = setup({
+    memory,
+    candidates: () => [itemA, itemB],
+    present() {
+      prompts++;
+      return prompts === 1
+        ? SAVE_QUESTION_NOT_DISPLAYED
+        : { choice: "not-now" };
+    },
+  });
+
+  assert.equal((await coordinator.check()).status, "not-displayed");
+  assert.deepEqual(await coordinator.check(), {
+    status: "skipped",
+    reason: "memory-unreadable",
+  });
+  assert.equal((await coordinator.check()).status, "presented");
+  assert.equal(claims, 3);
+  assert.equal(prompts, 2);
+});
