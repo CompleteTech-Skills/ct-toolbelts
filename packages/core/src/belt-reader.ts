@@ -37,7 +37,7 @@ export type ReadBeltResult =
   { ok: true; belt: Belt } | { ok: false; problems: BeltProblem[] };
 
 type Line = { n: number; indent: number; text: string };
-type Located = { value: unknown; line: number };
+export type Located = { value: unknown; line: number };
 const schema = JSON.parse(
   readFileSync(new URL("./belt.schema.json", import.meta.url), "utf8"),
 ) as Record<string, any>;
@@ -365,7 +365,7 @@ function flow(raw: string, line: number, field: string): Located {
   }
 }
 
-function parse(text: string): Located {
+export function parseBeltSource(text: string): Located {
   locations = new Map([["$", 1]]);
   const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   try {
@@ -962,7 +962,7 @@ export function readBelt(
         "Belt exceeds the maximum size.",
         "Keep the file at or below 256 KiB.",
       );
-    const result = parse(text);
+    const result = parseBeltSource(text);
     parsed = result;
     assertDataDepth(result.value, "$", 1, result.line);
     validate(result.value, schema, "$", result.line, mode, problems);
