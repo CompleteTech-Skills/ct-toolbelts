@@ -74,7 +74,7 @@ export function buildTaskCompletionPreview(
 function exampleNumbers(choices: readonly TaskCompletion[]): string[] {
   const groups = new Map<string, Map<string, number>>();
   const numbers = choices.map(({ example }) => {
-    const key = example.name
+    const key = displayText(example.name)
       .normalize("NFC")
       .trim()
       .replace(/\s+/gu, " ")
@@ -108,7 +108,7 @@ function completionList(choices: readonly TaskCompletion[], prefix: string) {
   const items = choices.map(({ value, count, example }, index) => {
     // A generated suffix could also be the end of a real task.
     const ordinal = `Choice ${index + 1}. `;
-    const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${example.name} (${example.kind}${namesakes[index]}), type ${originText(example.kindOrigin)} and task ${originText(example.taskOrigin)}.`;
+    const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${displayText(example.name)} (${example.kind}${namesakes[index]}), type ${originText(example.kindOrigin)} and task ${originText(example.taskOrigin)}.`;
     const displayed = displayText(value);
     if (displayed !== value) {
       unavailable++;

@@ -229,6 +229,35 @@ test("distinct IDs count once per task and same-name examples remain distinguish
   assert.match(json.label, /Twin \(skill, item 2\)/);
 });
 
+test("examples with identical UTF-8 names get distinct item numbers in both labels", () => {
+  const common = "a document from the research archive to ";
+  const entries = [
+    entry("one", "Doc\uD800", [common + "PDF"]),
+    entry("two", "Doc\uFFFD", [common + "text"]),
+  ];
+  const view = taskCompletionPreviewView(entries, {}, "convert " + common);
+  const buttons = elements(view.body, "button");
+  assert.equal(buttons.length, 2);
+  for (const [index, button] of buttons.entries()) {
+    const expected = `Doc\uFFFD (skill, item ${index + 1})`;
+    const visible = Buffer.from(renderNodes(button.children)).toString("utf8");
+    assert.ok(visible.includes(expected));
+    assert.ok(button.attrs["aria-label"].includes(expected));
+  }
+});
+
+test("a NUL-only example name stays visible in both labels and unavailable tasks", () => {
+  const common = "a document from the research archive to ";
+  const entries = [entry("one", "\0", [common + "PDF", common + "P\0DF"])];
+  const view = taskCompletionPreviewView(entries, {}, "convert " + common);
+  const [button] = elements(view.body, "button");
+  const expected = "For example, \uFFFD (skill)";
+  assert.ok(renderNodes(button.children).includes(expected));
+  assert.ok(button.attrs["aria-label"].includes(expected));
+  const [, unavailable] = elements(view.body, "li");
+  assert.ok(renderNodes(unavailable.children).includes(expected));
+});
+
 test("shortening a long shared prefix keeps the suffix, full keyboard label and exact submitted value", () => {
   const common =
     "a collection of research notes & annotations from the archive ";
