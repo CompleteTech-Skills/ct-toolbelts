@@ -62,6 +62,105 @@ function loadedTools(count, tokensEach) {
   }));
 }
 
+test("open and a queued edit snapshot a tool's loaded getter separately", async () => {
+  let loaded = true;
+  class Tool {
+    kind = "tool";
+    tokens = 40_000;
+    get loaded() {
+      return loaded;
+    }
+  }
+
+  const flow = createScorePreferencesFlow({
+    file: controlledFile(undefined),
+    loadInput: { items: [new Tool()], totalContext: 100_000 },
+    estimate: false,
+    personPresent: false,
+  });
+
+  const opening = flow.open();
+  loaded = false;
+  const resetting = flow.handle({ action: ["reset-levels"] });
+  loaded = true;
+
+  const [opened, reset] = await Promise.all([opening, resetting]);
+  assert.equal(opened.score.display, "100.5");
+  assert.equal(opened.warning.level, "strong-warning");
+  assert.equal(opened.warning.confirm, "waiting");
+  assert.equal(reset.score.display, "0");
+  assert.equal(reset.warning.level, "good");
+  assert.equal(reset.warning.confirm, "none");
+});
+
+test("an edit counts resident and new items once with inherited and non-enumerable fields", async () => {
+  const resident = Object.create({
+    kind: "skill",
+    tokens: 12_000,
+    loaded: false,
+    resident: true,
+    residentTokens: 8_000,
+  });
+  const retained = Object.defineProperty(
+    { kind: "skill", tokens: 1_000, loaded: false },
+    "inContext",
+    { value: true },
+  );
+  const deferredTool = Object.create({
+    kind: "tool",
+    definitionInContext: false,
+  });
+  deferredTool.loaded = true;
+  deferredTool.tokens = 50_000;
+  const flow = createScorePreferencesFlow({
+    file: controlledFile(undefined),
+    loadInput: {
+      items: [
+        resident,
+        retained,
+        deferredTool,
+        { kind: "tool", tokens: 3_000, loaded: true },
+      ],
+      freeContext: 90_000,
+      residentTokens: 2_000,
+      residentCount: 1,
+    },
+    estimate: false,
+    personPresent: true,
+  });
+
+  const resetting = flow.handle({ action: ["reset-levels"] });
+  resident.tokens = 1;
+  deferredTool.definitionInContext = true;
+
+  const { score } = await resetting;
+  assert.equal(score.itemCount, 4);
+  assert.equal(score.tokensUsed, 18_000);
+  assert.equal(score.contextCapacity, 100_000);
+  assert.equal(score.display, "47");
+});
+
+test("open uses the first context reading from a getter", async () => {
+  let capacity = 100_000;
+  const flow = createScorePreferencesFlow({
+    file: controlledFile(undefined),
+    loadInput: {
+      items: loadedTools(1, 40_000),
+      get totalContext() {
+        const reading = capacity;
+        capacity += 100_000;
+        return reading;
+      },
+    },
+    estimate: false,
+    personPresent: false,
+  });
+
+  const opened = await flow.open();
+  assert.equal(opened.score.contextCapacity, 100_000);
+  assert.equal((await flow.open()).score.contextCapacity, 200_000);
+});
+
 test("delayed open snapshots load input, estimate, and presence when open starts", async () => {
   const file = controlledFile(undefined);
   const readGate = file.queueReadGate();

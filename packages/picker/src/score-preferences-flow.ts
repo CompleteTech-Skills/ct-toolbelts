@@ -45,22 +45,22 @@ type Observation = {
 function captureLoadInput(
   loadInput: Omit<LoadScoreInput, "multiplier">,
 ): Omit<LoadScoreInput, "multiplier"> {
-  const captured: Omit<LoadScoreInput, "multiplier"> = {
-    items: loadInput.items.map((item) => ({ ...item })),
+  // Read each field once, including getters and non-enumerable properties.
+  return {
+    items: loadInput.items.map((item) => ({
+      kind: item.kind,
+      tokens: item.tokens,
+      loaded: item.loaded,
+      definitionInContext: item.definitionInContext,
+      inContext: item.inContext,
+      resident: item.resident,
+      residentTokens: item.residentTokens,
+    })),
+    totalContext: loadInput.totalContext,
+    freeContext: loadInput.freeContext,
+    residentTokens: loadInput.residentTokens,
+    residentCount: loadInput.residentCount,
   };
-  if (loadInput.totalContext !== undefined) {
-    captured.totalContext = loadInput.totalContext;
-  }
-  if (loadInput.freeContext !== undefined) {
-    captured.freeContext = loadInput.freeContext;
-  }
-  if (loadInput.residentTokens !== undefined) {
-    captured.residentTokens = loadInput.residentTokens;
-  }
-  if (loadInput.residentCount !== undefined) {
-    captured.residentCount = loadInput.residentCount;
-  }
-  return captured;
 }
 
 function captureObservation(input: ScorePreferencesInput): Observation {
