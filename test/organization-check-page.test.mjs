@@ -154,6 +154,39 @@ test("unchanged missing evidence is reported without treating a similarly named 
   assert.match(text(result), /evidence.*did not change/i);
 });
 
+test("submitting the unavailable membership confirmation keeps the review open", () => {
+  const input = {
+    previous: {
+      organizations: [{ login: "Acme", membership: "unchecked" }],
+      facts: [],
+    },
+    current: {
+      organizations: [{ login: "Acme", membership: "unchecked" }],
+      facts: [],
+    },
+  };
+  const shown = readOrganizationCheckPage(
+    { action: ["organization-check-page-review"], organization: ["acme"] },
+    input,
+  );
+  assert.equal(shown.refresh.status, "still-unavailable");
+  assert.match(text(shown), /name="action" value="organization-warning"/);
+  assert.match(text(shown), /name="confirm" value="yes"/);
+
+  const submitted = readOrganizationCheckPage(
+    {
+      action: ["organization-warning"],
+      organization: ["acme"],
+      confirm: ["yes"],
+    },
+    input,
+  );
+  assert.equal(submitted.reviewedOrganization, "acme");
+  assert.equal(submitted.refresh.status, "still-unavailable");
+  assert.match(text(submitted), /reviewing acme/i);
+  assert.match(text(submitted), /continue to review/i);
+});
+
 test("removed row is called out and new arrivals remain separate", () => {
   const result = organizationCheckPage({
     previous: {

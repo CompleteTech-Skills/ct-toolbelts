@@ -14,7 +14,10 @@ import {
   refreshOrganizationReview,
   type OrganizationReviewRefreshResult,
 } from "./organization-review-refresh.ts";
-import { organizationWarningView } from "./organization-warning-view.ts";
+import {
+  organizationWarningView,
+  ORGANIZATION_WARNING_ACTION,
+} from "./organization-warning-view.ts";
 import {
   el,
   type ActionValues,
@@ -264,7 +267,13 @@ export function readOrganizationCheckPage(
   const action = singleValue(values, "action");
   if (
     action !== REVIEW_ACTION &&
-    action !== ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION
+    action !== ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION &&
+    action !== ORGANIZATION_WARNING_ACTION
+  )
+    return organizationCheckPage(input);
+  if (
+    action === ORGANIZATION_WARNING_ACTION &&
+    singleValue(values, "confirm") !== "yes"
   )
     return organizationCheckPage(input);
   const login = normalizedLogin(singleValue(values, "organization"));
