@@ -38,6 +38,27 @@ function one(values: ActionValues, key: string): string | null {
   return entries?.length === 1 ? (entries[0] ?? null) : null;
 }
 
+function decodeSelectedIndexes(
+  question: SaveQuestion,
+  entries: readonly string[],
+): { selected: ItemRef[]; hasInvalid: boolean } {
+  const selected: ItemRef[] = [];
+  let hasInvalid = false;
+  for (const entry of entries) {
+    if (!/^(0|[1-9][0-9]*)$/.test(entry)) {
+      hasInvalid = true;
+      continue;
+    }
+    const item = question.items[Number(entry)];
+    if (item === undefined) {
+      hasInvalid = true;
+      continue;
+    }
+    selected.push(item.ref);
+  }
+  return { selected, hasInvalid };
+}
+
 /** Translate the visible form indexes back to the question's distinct references. */
 export function saveQuestionAnswer(
   question: SaveQuestion,
@@ -56,11 +77,7 @@ export function saveQuestionAnswer(
     return { choice: "invalid-action" };
   }
 
-  const selected = (values.selected ?? []).flatMap((entry) => {
-    if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
-    const item = question.items[Number(entry)];
-    return item === undefined ? [] : [item.ref];
-  });
+  const { selected } = decodeSelectedIndexes(question, values.selected ?? []);
   const nameEntries = values.name ?? [];
   const name =
     nameEntries.length === 0
@@ -196,6 +213,8 @@ export function saveQuestionView(
 const SAVE_WRITE_FAILURE_MESSAGE =
   "The belt could not be saved because writing to the library failed. Nothing was saved. Please try again.";
 const MULTIPLE_NAMES_MESSAGE = "Only one belt name may be submitted.";
+const INVALID_SELECTION_MESSAGE =
+  "One or more selected items were invalid or unavailable, so nothing was saved. Review your selection and try again.";
 
 /** Submit a picker action through the existing core answer handler. */
 export async function submitSaveQuestion(
@@ -215,11 +234,12 @@ export async function submitSaveQuestion(
     ? ""
     : (submittedName ?? question.suggestedName);
   const selectedEntries = [...(values.selected ?? [])];
-  const selected = selectedEntries.flatMap((entry) => {
-    if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
-    const item = question.items[Number(entry)];
-    return item === undefined ? [] : [item.ref];
-  });
+  const { selected, hasInvalid: hasInvalidSelection } = decodeSelectedIndexes(
+    question,
+    selectedEntries,
+  );
+  const rejectInvalidSelection =
+    isValidAction && choice === "save" && hasInvalidSelection;
   const answer = saveQuestionAnswer(question, {
     action,
     choice: choice === null ? [] : [choice],
@@ -227,24 +247,31 @@ export async function submitSaveQuestion(
     selected: selectedEntries,
   });
   let result: SaveAnswerResult;
-  try {
-    result = await answerSaveQuestion(question, answer, put);
-  } catch {
-    result = {
-      status: "invalid",
-      problems: [SAVE_WRITE_FAILURE_MESSAGE],
-    };
-  }
-  if (hasMultipleNames && result.status === "invalid") {
-    result = {
-      status: "invalid",
-      problems: [
-        MULTIPLE_NAMES_MESSAGE,
-        ...result.problems.filter(
-          (problem) => problem !== "Invalid belt name.",
-        ),
-      ],
-    };
+  if (rejectInvalidSelection) {
+    const problems = hasMultipleNames
+      ? [MULTIPLE_NAMES_MESSAGE, INVALID_SELECTION_MESSAGE]
+      : [INVALID_SELECTION_MESSAGE];
+    result = { status: "invalid", problems };
+  } else {
+    try {
+      result = await answerSaveQuestion(question, answer, put);
+    } catch {
+      result = {
+        status: "invalid",
+        problems: [SAVE_WRITE_FAILURE_MESSAGE],
+      };
+    }
+    if (hasMultipleNames && result.status === "invalid") {
+      result = {
+        status: "invalid",
+        problems: [
+          MULTIPLE_NAMES_MESSAGE,
+          ...result.problems.filter(
+            (problem) => problem !== "Invalid belt name.",
+          ),
+        ],
+      };
+    }
   }
   const shouldKeepForm = choice === "save" && result.status !== "saved";
   return {
