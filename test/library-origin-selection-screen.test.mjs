@@ -1,0 +1,154 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  createLibraryOriginSelectionScreen,
+  LIBRARY_ORIGIN_CANCEL_ACTION,
+  LIBRARY_ORIGIN_SELECT_ACTION,
+} from "../packages/picker/src/library-origin-selection-screen.ts";
+
+function entry(overrides = {}) {
+  return {
+    id: "saved-id",
+    origin: "saved",
+    storedAt: "2026-12-30T10:00:00.000Z",
+    name: "sample-belt",
+    version: "1.2.3",
+    text: "belt text saved",
+    ...overrides,
+  };
+}
+
+function formValues(html, action = LIBRARY_ORIGIN_SELECT_ACTION) {
+  const form = html.match(
+    new RegExp(
+      `<form[^>]*>([\\s\\S]*?name="action" value="${action}"[\\s\\S]*?)<button[\\s\\S]*?</form>`,
+    ),
+  );
+  assert.ok(form, `form for ${action} exists`);
+  const values = {};
+  for (const match of form[1].matchAll(
+    /<input\b[^>]*name="([^"]+)"[^>]*value="([^"]*)"[^>]*>/g,
+  )) {
+    (values[match[1]] ??= []).push(match[2]);
+  }
+  return values;
+}
+
+function fakeReader(entries, unreadable = []) {
+  let current = [...entries];
+  let fail = false;
+  return {
+    set(entriesNow, unreadableNow = []) {
+      current = [...entriesNow];
+      unreadable = [...unreadableNow];
+    },
+    setFailure(value) {
+      fail = value;
+    },
+    async list() {
+      if (fail) throw new Error("read failed");
+      return { entries: [...current], unreadable: [...unreadable] };
+    },
+  };
+}
+
+async function renderedChoice(screen) {
+  const html = await screen.page();
+  assert.match(html, /Original selection/);
+  assert.match(html, /Saved copy:.*sample-belt/);
+  assert.match(html, /Imported copy:.*sample-belt/);
+  assert.match(html, /1\.2\.3/);
+  return formValues(html);
+}
+
+test("disappearing original presents both origins and explicit choice returns the alternative", async () => {
+  const original = entry();
+  const other = entry({
+    id: "import-id",
+    origin: "imported",
+    text: "belt text imported",
+  });
+  const reader = fakeReader([other]);
+  const screen = createLibraryOriginSelectionScreen(original, reader);
+  const values = await renderedChoice(screen);
+  const result = await screen.submit(values);
+  assert.equal(result.status, "selected");
+  assert.deepEqual(result.entry, other);
+});
+
+test("a returning original replaces the alternative choice and never returns the alternative", async () => {
+  const original = entry();
+  const other = entry({ id: "import-id", origin: "imported" });
+  const reader = fakeReader([other]);
+  const screen = createLibraryOriginSelectionScreen(original, reader);
+  const values = await renderedChoice(screen);
+  reader.set([original, other]);
+  const result = await screen.submit(values);
+  assert.equal(result.status, "review");
+  assert.match(renderPage(result.view), /original copy is available again/i);
+  assert.doesNotMatch(renderPage(result.view), /library-origin-select/);
+});
+
+test("unreadable records prevent selection, including when an alternative is present", async () => {
+  const original = entry();
+  const other = entry({ id: "import-id", origin: "imported" });
+  const reader = fakeReader([other], ["damaged record"]);
+  const screen = createLibraryOriginSelectionScreen(original, reader);
+  const html = await screen.page();
+  assert.match(html, /Some library records could not be read/);
+  assert.doesNotMatch(html, /name="action" value="library-origin-select"/);
+  const result = await screen.submit({
+    action: [LIBRARY_ORIGIN_SELECT_ACTION],
+    candidateId: [other.id],
+    candidateOrigin: [other.origin],
+    candidateStoredAt: [other.storedAt],
+    candidateName: [other.name],
+    candidateVersion: [other.version],
+    candidateText: [other.text],
+  });
+  assert.equal(result.status, "review");
+  assert.match(renderPage(result.view), /could not be fully checked/);
+});
+
+test("unchanged exact choice succeeds; same-version replacement redisplays a new candidate", async () => {
+  const original = entry();
+  const other = entry({
+    id: "import-id",
+    origin: "imported",
+    text: "first copy",
+  });
+  const reader = fakeReader([other]);
+  const screen = createLibraryOriginSelectionScreen(original, reader);
+  const values = await renderedChoice(screen);
+  assert.equal((await screen.submit(values)).status, "selected");
+
+  const replaced = {
+    ...other,
+    text: "replacement copy",
+    storedAt: "2026-12-30T11:00:00.000Z",
+  };
+  reader.set([replaced]);
+  const changed = await screen.submit(values);
+  assert.equal(changed.status, "review");
+  const changedHtml = renderPage(changed.view);
+  assert.match(changedHtml, /changed during review/);
+  assert.match(changedHtml, /replacement copy/);
+  assert.doesNotMatch(changedHtml, /value="first copy"/);
+  assert.equal(
+    (await screen.submit(formValues(changedHtml))).status,
+    "selected",
+  );
+});
+
+test("cancellation returns no reference and does not depend on library availability", async () => {
+  const reader = fakeReader([]);
+  reader.setFailure(true);
+  const screen = createLibraryOriginSelectionScreen(entry(), reader);
+  const html = await screen.page();
+  const result = await screen.submit(
+    formValues(html, LIBRARY_ORIGIN_CANCEL_ACTION),
+  );
+  assert.equal(result.status, "cancelled");
+  assert.match(renderPage(result.view), /No copy selected/);
+});
