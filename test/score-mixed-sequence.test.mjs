@@ -197,6 +197,24 @@ test("preserves context state when a retained item changes size", () => {
   assert.equal(afterClear.steps[1].score.tokensUsed, 0);
   assert.equal(afterClear.steps[1].score.contextCapacity, 10_400);
 
+  const explicitRestore = calculateLoadScoreMixedSequence({
+    initial: { totalContext: 10_000 },
+    items: [{ key: "restored", item: tool(400) }],
+    batches: [
+      { clears: ["restored"] },
+      {
+        changes: [
+          {
+            key: "restored",
+            item: tool(500, { inContext: true }),
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(explicitRestore.steps[1].score.itemCount, 1);
+  assert.equal(explicitRestore.steps[1].score.tokensUsed, 500);
+
   const hiddenDefinition = calculateLoadScoreMixedSequence({
     initial: { totalContext: 10_000 },
     items: [
@@ -218,6 +236,28 @@ test("preserves context state when a retained item changes size", () => {
   });
   assert.equal(hiddenDefinition.steps[0].score.itemCount, 0);
   assert.equal(hiddenDefinition.steps[0].score.tokensUsed, 0);
+
+  const explicitlyShownDefinition = calculateLoadScoreMixedSequence({
+    initial: { totalContext: 10_000 },
+    items: [
+      {
+        key: "hidden",
+        item: tool(400, { definitionInContext: false }),
+      },
+    ],
+    batches: [
+      {
+        changes: [
+          {
+            key: "hidden",
+            item: tool(460, { definitionInContext: true }),
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(explicitlyShownDefinition.steps[0].score.itemCount, 1);
+  assert.equal(explicitlyShownDefinition.steps[0].score.tokensUsed, 460);
 });
 
 test("freezes only resident tokens present at the initial measurement", () => {
