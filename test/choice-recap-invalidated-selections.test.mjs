@@ -198,6 +198,44 @@ test("groups stale values and unavailable skill choices separately from unchange
   assert.doesNotMatch(unchanged, /skills\/check\/SKILL\.md/);
 });
 
+for (const origin of ["new", "matched", "removed"]) {
+  test(`${origin} recap entries show invisible characters in stale settings`, () => {
+    for (const [setting, displayed] of [
+      ["never-ask\n", "never-ask%0A"],
+      ["never-ask%0A", "never-ask%250A"],
+      [" one-time  ", "%20one-time%20%20"],
+      ["one-\t\u0000time", "one-%09%00time"],
+      ["never-ask\u00a0\u200b", "never-ask%C2%A0%E2%80%8B"],
+    ]) {
+      const entry = {
+        scope: "belt",
+        subjectId: "launch",
+        subjectName: "Launch",
+        setting,
+      };
+      const removed = origin === "removed";
+      const comparison = compareInvalidatedChoiceRecaps(
+        origin === "new" ? [] : [entry],
+        removed ? [] : [entry],
+      );
+      const [item] = removed ? comparison.removed : comparison.unavailable;
+      assert.equal(item.previousSetting, origin === "new" ? null : setting);
+      assert.equal(item.currentSetting, removed ? null : setting);
+      assert.equal(item.displayedSetting, displayed);
+
+      const html = sectionHtml(
+        renderNodes([invalidatedChoicesRecapSection(comparison)]),
+        removed ? "Removed choices" : "Unavailable choices",
+      );
+      assert.ok(html.includes(`<p>Unavailable choice: ${displayed}.`));
+      if (!removed) {
+        assert.ok(item.reason.includes(`"${displayed}"`));
+        assert.ok(html.includes(`&quot;${displayed}&quot;`));
+      }
+    }
+  });
+}
+
 test("omitted and null settings both leave a previously answered belt unanswered", () => {
   const belt = {
     reviewId: "r1",

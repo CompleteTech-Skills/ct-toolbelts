@@ -75,9 +75,9 @@ function cleanText(value: string): string {
   return value.replace(unsafeTextPattern, "");
 }
 
-function displayId(id: string): string {
+function escapeForDisplay(value: string): string {
   // Escape literal percent signs too, so a space and the text "%20" stay distinct.
-  return id.replace(/[%\s\p{Cc}\p{Cf}]/gu, encodeURIComponent);
+  return value.replace(/[%\s\p{Cc}\p{Cf}]/gu, encodeURIComponent);
 }
 
 function normalizeName(value: string): string {
@@ -151,7 +151,7 @@ function indexEntries(
     const entry = normalizeEntry(raw);
     if (byKey.has(entry.matchKey)) {
       throw new TypeError(
-        `Duplicate ${side} recap subject: ${entry.scope}:${displayId(entry.subjectId)}`,
+        `Duplicate ${side} recap subject: ${entry.scope}:${escapeForDisplay(entry.subjectId)}`,
       );
     }
     byKey.set(entry.matchKey, entry);
@@ -278,6 +278,8 @@ export function compareInvalidatedChoiceRecaps(
     const sharedNote = sharedIdentityNoteForCurrent(current, previousByKey);
 
     const currentSetting = current.setting;
+    const displayedSetting =
+      currentSetting === null ? null : escapeForDisplay(currentSetting);
 
     if (previous === undefined) {
       if (
@@ -287,14 +289,14 @@ export function compareInvalidatedChoiceRecaps(
         const reason =
           current.scope === "skill" && currentSetting === "never-ask"
             ? "Never ask is unavailable for an individual skill. Choose One time or One time plus updates."
-            : `Choice "${cleanText(currentSetting)}" is unavailable for this ${current.scope}. Choose an offered setting.`;
+            : `Choice "${displayedSetting}" is unavailable for this ${current.scope}. Choose an offered setting.`;
         unavailable.push(
           toItem(
             current,
             "unavailable",
             null,
             currentSetting,
-            currentSetting,
+            displayedSetting,
             reason,
             sharedNote,
           ),
@@ -310,7 +312,7 @@ export function compareInvalidatedChoiceRecaps(
             "newly-unanswered",
             null,
             currentSetting,
-            currentSetting,
+            displayedSetting,
             reason,
             sharedNote,
           ),
@@ -344,14 +346,14 @@ export function compareInvalidatedChoiceRecaps(
       const reason =
         current.scope === "skill" && currentSetting === "never-ask"
           ? "Never ask is unavailable for an individual skill. Review this entry before continuing."
-          : `Stale or unavailable choice "${cleanText(currentSetting)}" cannot be used for this ${current.scope}. Choose an offered setting.`;
+          : `Stale or unavailable choice "${displayedSetting}" cannot be used for this ${current.scope}. Choose an offered setting.`;
       unavailable.push(
         toItem(
           current,
           "unavailable",
           previousSetting,
           currentSetting,
-          currentSetting,
+          displayedSetting,
           reason,
           sharedNote,
         ),
@@ -366,7 +368,7 @@ export function compareInvalidatedChoiceRecaps(
           "unchanged",
           previousSetting,
           currentSetting,
-          currentSetting,
+          displayedSetting,
           "This entry matches the previous review and has the same valid proposal.",
           sharedNote,
         ),
@@ -384,7 +386,7 @@ export function compareInvalidatedChoiceRecaps(
         "newly-unanswered",
         previousSetting,
         currentSetting,
-        currentSetting,
+        displayedSetting,
         reason,
         sharedNote,
       ),
@@ -400,7 +402,7 @@ export function compareInvalidatedChoiceRecaps(
         "removed",
         previousSetting,
         null,
-        previousSetting,
+        previousSetting === null ? null : escapeForDisplay(previousSetting),
         `This ${previous.scope} is no longer in the reopened review. Its previous choice does not carry over to any other subject.`,
         sharedIdentityNoteForRemoved(previous, currentByKey),
       ),
@@ -424,10 +426,10 @@ export function compareInvalidatedChoiceRecaps(
 }
 
 function subjectLabel(item: InvalidatedChoiceItem): string {
-  const subject = `${item.subjectName} (${displayId(item.subjectId)})`;
+  const subject = `${item.subjectName} (${escapeForDisplay(item.subjectId)})`;
   return item.reviewId === null
     ? subject
-    : `${subject}, review ID ${displayId(item.reviewId)}`;
+    : `${subject}, review ID ${escapeForDisplay(item.reviewId)}`;
 }
 
 function toRecapEntries(
