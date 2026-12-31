@@ -18,6 +18,14 @@ const codePointLength = (text: string): number => Array.from(text).length;
 const estimatedTokens = (characters: number): number =>
   Math.ceil(characters / 4);
 
+const addRemainder = (reachable: ReadonlySet<number>, remainder: number) => {
+  const result = new Set<number>();
+  for (const current of reachable) {
+    result.add((current + remainder) % 4);
+  }
+  return result;
+};
+
 /**
  * Attribute rounded token increases across all orders of complete named parts,
  * with the summary always read first. Values are estimates using one token per
@@ -56,15 +64,36 @@ export function usagePartRoundingAttribution(input: {
 
   const summaryCharacters = codePointLength(input.summary);
   const partCharacters = uniqueParts.map((part) => codePointLength(part.text));
+  const prefixRemainders: Set<number>[] = [new Set([0])];
+  for (const characters of partCharacters) {
+    prefixRemainders.push(
+      new Set([
+        ...prefixRemainders[prefixRemainders.length - 1]!,
+        ...addRemainder(
+          prefixRemainders[prefixRemainders.length - 1]!,
+          characters % 4,
+        ),
+      ]),
+    );
+  }
+  const suffixRemainders: Set<number>[] = Array.from(
+    { length: partCharacters.length + 1 },
+    () => new Set<number>(),
+  );
+  suffixRemainders[partCharacters.length] = new Set([0]);
+  for (let index = partCharacters.length - 1; index >= 0; index -= 1) {
+    suffixRemainders[index] = new Set([
+      ...suffixRemainders[index + 1]!,
+      ...addRemainder(suffixRemainders[index + 1]!, partCharacters[index]! % 4),
+    ]);
+  }
+
   const result = uniqueParts.map((part, index) => {
-    let reachable = new Set([summaryCharacters % 4]);
-    for (let other = 0; other < partCharacters.length; other += 1) {
-      if (other === index) continue;
-      const next = new Set(reachable);
-      for (const remainder of reachable) {
-        next.add((remainder + (partCharacters[other] % 4)) % 4);
+    const reachable = new Set<number>();
+    for (const before of prefixRemainders[index]!) {
+      for (const after of suffixRemainders[index + 1]!) {
+        reachable.add((summaryCharacters + before + after) % 4);
       }
-      reachable = next;
     }
 
     const ownRemainder = partCharacters[index] % 4;
