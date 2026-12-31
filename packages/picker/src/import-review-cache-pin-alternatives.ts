@@ -100,7 +100,7 @@ export type ImportCachePinAlternativesInventoryState =
 
 export type ImportCachePinAlternativesInventory =
   ImportOfflineInventorySnapshot & {
-    /** When explicitly false, the inventory is treated as incomplete. */
+    /** Must be true to claim exhaustive coverage of cached folder revisions. */
     readonly complete?: boolean;
   };
 
@@ -307,6 +307,7 @@ function indexInventoryEntries(
         pinKey(returned) !== key ||
         !Array.isArray(folderObj.files)
       ) {
+        hadMalformedEntry = true;
         const mismatchError = new Error(
           "Cached folder identity does not match the requested skill revision.",
         );
@@ -437,7 +438,7 @@ export function analyzeImportCachePinAlternatives(
     } else {
       indexed = indexInventoryEntries(inventory.entries);
       inventoryState =
-        inventory.complete === false || indexed.hadMalformedEntry
+        inventory.complete !== true || indexed.hadMalformedEntry
           ? "incomplete"
           : "applied";
       if (indexed.hadMalformedEntry) {
@@ -799,10 +800,20 @@ function toBaseOptions(
   options?: ImportReviewCachePinAlternativesOptions,
 ): ImportReviewOfflineAvailabilityOptions | undefined {
   if (!options) return undefined;
+  const inventory = options.inventory;
+  const safeInventory =
+    inventory !== null &&
+    inventory !== undefined &&
+    inventory.complete === true &&
+    !("error" in inventory) &&
+    Array.isArray(inventory.entries) &&
+    !indexInventoryEntries(inventory.entries).hadMalformedEntry
+      ? inventory
+      : null;
   return {
     previewId: options.previewId,
     notice: options.notice,
-    inventory: options.inventory,
+    inventory: safeInventory,
   };
 }
 

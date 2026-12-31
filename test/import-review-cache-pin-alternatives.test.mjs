@@ -91,6 +91,7 @@ test("distinguishes missing imported revision with cached alternatives from havi
 
   const inventory = {
     previewId,
+    complete: true,
     entries: [
       missingEntry("acme/skills", "skills/alpha", COMMIT_REQ),
       availableEntry("github.com/acme/skills", "skills/alpha", COMMIT_ALT_B, [
@@ -171,6 +172,7 @@ test("does not match same skill name in sibling folders or forks", () => {
 
   const inventory = {
     previewId,
+    complete: true,
     entries: [
       missingEntry("acme/skills", "skills/alpha", COMMIT_REQ),
       // Sibling folder with different path
@@ -200,6 +202,7 @@ test("does not match same skill name in sibling folders or forks", () => {
   // Without the malformed prefix entry, sibling folders and forks still yield a confirmed no-local-copy.
   const cleanInventory = {
     previewId,
+    complete: true,
     entries: inventory.entries.slice(0, 4),
   };
   const cleanReport = analyzeImportCachePinAlternatives(preview, {
@@ -219,6 +222,7 @@ test("handles a repeated pin consistently across duplicate preview rows and dedu
 
   const inventory = {
     previewId,
+    complete: true,
     entries: [
       missingEntry("acme/skills", "skills/alpha", COMMIT_REQ),
       availableEntry("acme/skills", "skills/alpha", COMMIT_ALT_A),
@@ -253,6 +257,7 @@ test("transitions from missing revision with alternatives to exact-match when th
     previewId,
     inventory: {
       previewId,
+      complete: true,
       entries: [
         missingEntry("acme/skills", "skills/alpha", COMMIT_REQ),
         availableEntry("acme/skills", "skills/alpha", COMMIT_ALT_A),
@@ -266,6 +271,7 @@ test("transitions from missing revision with alternatives to exact-match when th
     previewId,
     inventory: {
       previewId,
+      complete: true,
       entries: [
         availableEntry("acme/skills", "skills/alpha", COMMIT_REQ, [
           "SKILL.md",
@@ -309,6 +315,7 @@ test("distinguishes unreadable inventory error and incomplete inventory from a c
     previewId,
     inventory: {
       previewId,
+      complete: true,
       entries: [
         errorEntry(
           "acme/skills",
@@ -374,6 +381,7 @@ test("distinguishes unreadable inventory error and incomplete inventory from a c
     previewId,
     inventory: {
       previewId,
+      complete: true,
       entries: [
         availableEntry("acme/skills", "skills/alpha", COMMIT_ALT_A),
         missingEntry("acme/skills", "skills/beta", COMMIT_REQ),
@@ -398,6 +406,56 @@ test("distinguishes unreadable inventory error and incomplete inventory from a c
   assert.doesNotMatch(html, /<unsafe>|\u202e/);
 });
 
+test("requires exhaustive coverage for a confirmed miss and sanitizes the base view", () => {
+  const preview = makePreview([
+    skill("alpha", "github.com/acme/skills", "skills/alpha", COMMIT_REQ),
+  ]);
+  const previewId = importPreviewBinding(preview);
+  const inventory = {
+    previewId,
+    entries: [missingEntry("acme/skills", "skills/alpha", COMMIT_REQ)],
+  };
+
+  const report = analyzeImportCachePinAlternatives(preview, {
+    previewId,
+    inventory,
+  });
+  assert.equal(report.inventoryState, "incomplete");
+  assert.equal(report.rows[0].status, "incomplete-inventory");
+  assert.equal(report.counts.noLocalCopy, 0);
+
+  const omittedFlagHtml = renderNodes(
+    importReviewCachePinAlternativesView(preview, { previewId, inventory })
+      .body,
+  );
+  assert.doesNotMatch(omittedFlagHtml, /Not cached locally/);
+  assert.match(omittedFlagHtml, /Offline cache not checked/);
+  assert.match(
+    omittedFlagHtml,
+    /Inventory incomplete; absence cannot be confirmed/,
+  );
+
+  const malformedHtml = renderNodes(
+    importReviewCachePinAlternativesView(preview, {
+      previewId,
+      inventory: {
+        previewId,
+        complete: true,
+        entries: [
+          missingEntry("acme/skills", "skills/alpha", COMMIT_REQ),
+          null,
+        ],
+      },
+    }).body,
+  );
+  assert.doesNotMatch(malformedHtml, /Not cached locally/);
+  assert.match(malformedHtml, /Offline cache not checked/);
+  assert.match(
+    malformedHtml,
+    /Inventory incomplete; absence cannot be confirmed/,
+  );
+});
+
 test("ignores stale preview inventory and preserves every existing review action without side effects", () => {
   const preview = {
     ...makePreview([
@@ -412,6 +470,7 @@ test("ignores stale preview inventory and preserves every existing review action
     previewId,
     inventory: {
       previewId: "different-preview-id",
+      complete: true,
       entries: [availableEntry("acme/skills", "skills/alpha", COMMIT_REQ)],
     },
   });
@@ -422,6 +481,7 @@ test("ignores stale preview inventory and preserves every existing review action
 
   const inventory = {
     previewId,
+    complete: true,
     entries: [
       missingEntry("acme/skills", "skills/alpha", COMMIT_REQ),
       availableEntry("acme/skills", "skills/alpha", COMMIT_ALT_A),
