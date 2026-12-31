@@ -267,6 +267,14 @@ test("does not compare a draft or saved fallback to a free-space-only report", a
     html,
     /If reporting stops: saved fallback \(128000 tokens, estimate\) would apply for codex \/ free-space-only/,
   );
+  assert.match(
+    html,
+    /Reported free space<\/dt><dd>Free space: 32000 tokens<\/dd>/,
+  );
+  assert.doesNotMatch(
+    html,
+    /Reported free space<\/dt><dd>Free space: 32000 tokens \(estimate\)<\/dd>/,
+  );
 
   const midSessionState = await flow.edit({
     key,
@@ -281,4 +289,27 @@ test("does not compare a draft or saved fallback to a free-space-only report", a
   assert.match(midHtml, /Applies now: reported free space \(32000 tokens\)/);
   assert.match(midHtml, /is not compared to the saved total window/i);
   assert.equal(file.writes, 0);
+});
+
+test("does not label a session-start free-space report as an estimate without a saved answer", async () => {
+  const key = { agent: "codex", model: "unanswered-free-space-only" };
+  const flow = createContextPromptFlow(openContextSizes(memoryFile(undefined)));
+  const state = await flow.edit({
+    key,
+    report: { totalWindow: null, freeSpace: 32_000 },
+    personPresent: true,
+  });
+  const html = renderNodes(
+    contextEditorLateReportReview({ state, draft: "" }).body,
+  );
+
+  assert.equal(state.estimate, true);
+  assert.match(
+    html,
+    /Reported free space<\/dt><dd>Free space: 32000 tokens<\/dd>/,
+  );
+  assert.doesNotMatch(
+    html,
+    /Reported free space<\/dt><dd>Free space: 32000 tokens \(estimate\)<\/dd>/,
+  );
 });

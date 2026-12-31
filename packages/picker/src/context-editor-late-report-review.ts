@@ -172,7 +172,7 @@ export function summarizeLateReportEdit(
   const reportedFreeSpaceLabel =
     state.report.freeSpace === null
       ? "Not reported"
-      : freeSpaceText(state.report.freeSpace, state.estimate);
+      : freeSpaceText(state.report.freeSpace, false);
 
   return Object.freeze({
     agent,
