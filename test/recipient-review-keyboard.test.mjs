@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { createRecipientReviewKeyboard } from "../packages/adapters/pi/src/recipient-review-keyboard.ts";
+import { reviewRecipientAvailability } from "../packages/picker/src/recipient-choice-screen.ts";
 
 const fp = "sha256:" + "1".repeat(64);
 
@@ -110,6 +111,94 @@ test("identically named unavailable folders have distinct rows and remain inspec
   assert.match(lines, /No access to github.com\/org\/one/);
   assert.match(lines, /Could not check github.com\/org\/two/);
   assert.match(lines, /Cancel/);
+});
+
+test("shows which same-name folders are omitted and which remain before confirmation", () => {
+  const frontend = {
+    kind: "skill",
+    name: "lint-check",
+    repo: "github.com/org/private",
+    path: "skills/frontend/lint-check",
+    commit: "1".repeat(40),
+  };
+  const backend = {
+    ...frontend,
+    path: "skills/backend/lint-check",
+    commit: "2".repeat(40),
+  };
+  const remaining = {
+    ...frontend,
+    repo: "github.com/org/open",
+    path: "skills/shared/lint-check",
+    commit: "3".repeat(40),
+  };
+  const r = reviewRecipientAvailability(
+    { name: "checks", version: "1.0.0", items: [frontend, backend, remaining] },
+    {
+      repoAccess: (repo) =>
+        repo === remaining.repo ? "readable" : "no-access",
+      serverPresent: () => false,
+    },
+  );
+  const intents = [];
+  const screen = createRecipientReviewKeyboard(r, (intent) =>
+    intents.push(intent),
+  );
+  const { rows } = screen.snapshot();
+  const rendered = screen.render(18).join("");
+  assert.notEqual(rows[0].text, rows[1].text);
+  for (const [index, skill] of [frontend, backend, remaining].entries()) {
+    const { text, detail } = rows[index];
+    assert.ok(text.includes(skill.name));
+    assert.ok(detail.includes(skill.repo));
+    assert.ok(detail.includes(skill.path));
+    assert.ok(detail.includes(skill.commit));
+    assert.ok(rendered.includes(detail));
+  }
+  for (const entry of r.availability.unavailable) {
+    assert.ok(rendered.includes(entry.message));
+  }
+
+  for (const key of ["\t", "\t", "\r"]) press(screen, key);
+  assert.deepEqual(intents, []);
+  press(screen, "\r");
+  assert.deepEqual(intents, [
+    {
+      type: "continue",
+      reviewId: r.reviewId,
+      choice: "load-rest",
+      items: [remaining],
+    },
+  ]);
+});
+
+test("cleans skill identity even when the reason omits the repository", () => {
+  const item = {
+    kind: "skill",
+    name: "lint",
+    repo: "github.com/org/checks\u202e",
+    path: "\u001b[32mskills/lint\u001b[0m",
+    commit: "a".repeat(40) + "\n",
+  };
+  const r = review(
+    [],
+    [
+      {
+        item,
+        label: item.name,
+        tools: [],
+        reason: "repo-not-checked",
+        message: "Could not check access.",
+      },
+    ],
+    ["cancel"],
+  );
+  const screen = createRecipientReviewKeyboard(r, () => {});
+  const { detail } = screen.snapshot().rows[0];
+  assert.ok(detail.includes("github.com/org/checks"));
+  assert.ok(detail.includes("skills/lint"));
+  assert.ok(detail.includes("a".repeat(40)));
+  assert.doesNotMatch(detail, /[\p{Cc}\p{Cf}]/u);
 });
 
 test("a completely unavailable belt offers cancellation only", () => {

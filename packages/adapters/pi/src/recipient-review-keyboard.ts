@@ -68,22 +68,32 @@ function choiceLabel(choice: string): string {
   }
 }
 
+function skillDetails(item: Extract<LoadableItem, { kind: "skill" }>): string {
+  return `Repository: ${clean(item.repo)}; Path: ${clean(item.path)}; Commit: ${clean(item.commit)}`;
+}
+
 function makeView<T extends LoadableItem>(
   review: RecipientChoiceReview<T>,
   notice?: string,
 ): ScreenView {
   const rows: ScreenRow[] = [];
+  const unavailable = review.availability.unavailable.length;
   review.availability.unavailable.forEach((entry, index) => {
-    const itemName =
-      entry.item.kind === "skill" ? entry.item.name : entry.item.server;
+    const { item } = entry;
+    const itemName = item.kind === "skill" ? item.name : item.server;
+    const position =
+      item.kind === "skill" && unavailable > 1
+        ? ` (${index + 1} of ${unavailable})`
+        : "";
+    const identity = item.kind === "skill" ? `${skillDetails(item)}; ` : "";
     const tools =
       entry.tools.length > 0
         ? `; affected tools: ${entry.tools.map(clean).join(", ")}`
         : "";
     rows.push({
       id: `${ROW_UNAVAILABLE}${index}`,
-      text: `Unavailable: ${clean(entry.label || itemName)}`,
-      detail: `${reasonName(entry.reason)}; ${clean(entry.message)}${tools}`,
+      text: `Unavailable: ${clean(entry.label || itemName)}${position}`,
+      detail: `${identity}${reasonName(entry.reason)}; ${clean(entry.message)}${tools}`,
       selected: false,
     });
   });
@@ -92,7 +102,7 @@ function makeView<T extends LoadableItem>(
     const detail =
       item.kind === "tool"
         ? `available; tools: ${item.tools.map((tool) => clean(tool.name)).join(", ") || "none listed"}`
-        : "available";
+        : `available; ${skillDetails(item)}`;
     rows.push({
       id: `${ROW_AVAILABLE}${index}`,
       text: `Available: ${clean(name)}`,
@@ -108,7 +118,6 @@ function makeView<T extends LoadableItem>(
     enabled: true,
     confirm: choice !== "cancel",
   }));
-  const unavailable = review.availability.unavailable.length;
   const available = review.availability.available.length;
   const notices = [
     `${unavailable} unavailable, ${available} available. Review ${clean(review.reviewId)}.`,
