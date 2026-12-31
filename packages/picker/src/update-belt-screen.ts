@@ -107,6 +107,9 @@ export function updateBeltAnswer(
   if (choice === "update" && offer.choices.includes("update")) {
     return { choice: "update" };
   }
+  if (choice === "update" && offer.updateUnavailableReason) {
+    return { choice: "update" };
+  }
   if (choice === "not-now" && offer.choices.includes("not-now")) {
     return { choice: "not-now" };
   }
@@ -310,8 +313,12 @@ export function updateBeltView(
       el("dd", {}, offer.entry.name),
       el("dt", {}, "Current version"),
       el("dd", {}, offer.entry.version),
-      el("dt", {}, "Proposed version"),
-      el("dd", {}, offer.nextVersion),
+      ...(offer.updateUnavailableReason
+        ? [
+            el("dt", {}, "In-place update unavailable"),
+            el("dd", {}, offer.updateUnavailableReason),
+          ]
+        : [el("dt", {}, "Proposed version"), el("dd", {}, offer.nextVersion)]),
     ),
     el(
       "section",
@@ -353,17 +360,21 @@ export function updateBeltView(
       { type: "submit", name: "choice", value: "save-as-new" },
       "Save as new",
     ),
-    el(
-      "button",
-      {
-        type: "submit",
-        name: "choice",
-        value: "update",
-        formnovalidate: true,
-        ...(requiresFreshOffer ? { disabled: true } : {}),
-      },
-      "Update belt",
-    ),
+    ...(offer.choices.includes("update")
+      ? [
+          el(
+            "button",
+            {
+              type: "submit",
+              name: "choice",
+              value: "update",
+              formnovalidate: true,
+              ...(requiresFreshOffer ? { disabled: true } : {}),
+            },
+            "Update belt",
+          ),
+        ]
+      : []),
     el(
       "button",
       {
