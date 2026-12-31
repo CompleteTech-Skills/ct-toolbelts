@@ -184,23 +184,30 @@ function toQueryWords(text: string | undefined): QueryWord[] {
 
 function toDisplayedQueryWords(text: string | undefined): string[] {
   if (typeof text !== "string") return [];
-  const original = text.match(WORD_RE) ?? [];
-  const normalized = original.map(normalizeText);
+  const original: string[] = text.match(WORD_RE) ?? [];
+  const normalized: string[] = normalizeText(text).match(WORD_RE) ?? [];
+  const normalizedOriginal = original.flatMap(
+    (word) => normalizeText(word).match(WORD_RE) ?? [],
+  );
+  const canPreserveOriginal =
+    original.length === normalized.length &&
+    normalizedOriginal.length === normalized.length &&
+    normalizedOriginal.every((word, index) => word === normalized[index]);
+  const displayWords = canPreserveOriginal ? original : normalized;
   const effective = normalized.filter((word) => !STOP_WORDS.has(word));
-  const chosen = effective.length > 0 ? effective : normalized;
-  const selectedOriginal =
+  const chosen =
     effective.length > 0
-      ? original.filter((word) => !STOP_WORDS.has(normalizeText(word)))
-      : original;
+      ? normalized.filter((word) => !STOP_WORDS.has(word))
+      : normalized;
   const result: string[] = [];
   const seen = new Set<string>();
-  for (let index = 0; index < chosen.length; index++) {
-    const word = normalizeText(chosen[index]);
+  for (const word of chosen) {
     const substring = CJK_OR_THAI_RE.test(word);
     const key = substring ? word : stemPluralS(word);
     if (seen.has(key)) continue;
     seen.add(key);
-    result.push(selectedOriginal[index]);
+    const index = normalized.indexOf(word);
+    result.push(displayWords[index]);
   }
   return result;
 }

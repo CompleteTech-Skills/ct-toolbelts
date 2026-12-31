@@ -72,3 +72,32 @@ test("returns no terms for filters-only searches", () => {
     [],
   );
 });
+
+test("uses normalized search tokens when NFKC changes word boundaries", () => {
+  const entries = [
+    entry("skill:tm", "tm"),
+    entry("skill:c", "c"),
+    entry("skill:joined", "footmbar"),
+    entry("skill:thetm", "thetm"),
+    entry("skill:one", "1"),
+    entry("skill:two", "2"),
+  ];
+
+  for (const [text, expectedTerms, expectedTotal] of [
+    ["™", ["tm"], 1],
+    ["℃", ["c"], 1],
+    ["foo™bar", ["footmbar"], 1],
+    ["the™", ["thetm"], 1],
+    ["½", ["1", "2"], 2],
+  ]) {
+    assert.deepEqual(
+      queryTermCoverage(entries, { text }).map(({ term, status }) => ({
+        term,
+        status,
+      })),
+      expectedTerms.map((term) => ({ term, status: "visible" })),
+      `coverage terms for ${text}`,
+    );
+    assert.equal(searchIndex(entries, { text }).total, expectedTotal, text);
+  }
+});
