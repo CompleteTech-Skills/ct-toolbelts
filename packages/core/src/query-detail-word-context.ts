@@ -412,14 +412,16 @@ function buildDescriptionExcerpt(
 ): {
   excerpt?: string;
   windows?: ExcerptWindow[];
+  locatedWords: string[];
   unlocatedWords: string[];
 } {
   const cleaned = cleanOneLine(description);
   if (cleaned.length === 0) {
-    return { unlocatedWords: [...words] };
+    return { locatedWords: [], unlocatedWords: [...words] };
   }
 
   const perWordSpans: ExcerptWindow[][] = [];
+  const wordsWithSpans: string[] = [];
   const unlocatedWords: string[] = [];
 
   for (const word of words) {
@@ -428,11 +430,12 @@ function buildDescriptionExcerpt(
       unlocatedWords.push(word);
     } else {
       perWordSpans.push(spans);
+      wordsWithSpans.push(word);
     }
   }
 
   if (perWordSpans.length === 0) {
-    return { unlocatedWords };
+    return { locatedWords: [], unlocatedWords };
   }
 
   const windows = selectWindows(
@@ -443,7 +446,14 @@ function buildDescriptionExcerpt(
     options.maxLength,
   );
   const excerpt = formatWindows(cleaned, windows);
-  return { excerpt, windows, unlocatedWords };
+  const locatedWords = wordsWithSpans.filter((_, index) =>
+    perWordSpans[index]!.some((span) =>
+      windows.some(
+        (window) => span.start >= window.start && span.end <= window.end,
+      ),
+    ),
+  );
+  return { excerpt, windows, locatedWords, unlocatedWords };
 }
 
 function formatFallbackText(
@@ -561,7 +571,7 @@ export function explainHitWordContext(
   const result =
     typeof description === "string"
       ? buildDescriptionExcerpt(description, missingDescriptionWords, resolved)
-      : { unlocatedWords: [...missingDescriptionWords] };
+      : { locatedWords: [], unlocatedWords: [...missingDescriptionWords] };
 
   if (result.excerpt === undefined) {
     return {
@@ -575,14 +585,7 @@ export function explainHitWordContext(
     };
   }
 
-  const unlocatedSet = new Set(result.unlocatedWords);
-  const locatedWords = new Set(
-    missingDescriptionWords.filter(
-      (word) =>
-        !unlocatedSet.has(word) &&
-        findWordSpans(result.excerpt ?? "", word).length > 0,
-    ),
-  );
+  const locatedWords = new Set(result.locatedWords);
   const remainingText = formatFallbackText(explanation, locatedWords);
   const text =
     remainingText === undefined

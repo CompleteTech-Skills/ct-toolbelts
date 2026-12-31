@@ -190,6 +190,19 @@ test("keeps description words whose excerpt windows were dropped in the explanat
   assert.match(detail.text ?? "", /clipped description: description\(delta\)/);
 });
 
+test("does not count a token fragment in a kept window as located evidence", () => {
+  const description = `${"routine background details ".repeat(8)}zzzzaudit-logsomethinglong~~~~~~~~~ alpha ${"filler words here to pad the middle section ".repeat(10)}audit end`;
+  const entries = [makeEntry("fragment-is-not-evidence", { description })];
+  const result = searchIndex(entries, { text: "alpha audit" });
+  const detail = explainHitWordContext(result.hits[0], entries[0], {
+    maxWindows: 1,
+  });
+
+  assert.equal(detail.status, "excerpt");
+  assert.match(detail.excerpt ?? "", /audit-logsomethinglong/);
+  assert.match(detail.text ?? "", /clipped description: description\(audit\)/);
+});
+
 test("handles combining characters without drifting offsets or splitting marks", () => {
   const prefix =
     "Overview with decomposed cafe\u0301 and resume\u0301 entries ".repeat(5);
