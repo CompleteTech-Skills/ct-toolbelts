@@ -136,7 +136,8 @@ function assertSearchControl(html, label) {
   assert.match(html, new RegExp(label));
 }
 
-test("focus recovers when the last result disappears and returns with new IDs", async () => {
+test("focus recovers when the last result disappears and returns with new IDs", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const dom = pickerDom();
   dom.main.innerHTML = searchState({
     state: "results",
@@ -183,10 +184,13 @@ test("focus recovers when the last result disappears and returns with new IDs", 
   );
   await repeatedEmpty;
   assert.equal(dom.document.activeElement, dom.heading);
-  assert.equal(
-    dom.announcement.mutations.at(-1),
+  assert.equal(dom.announcement.textContent, "");
+  t.mock.timers.runAll();
+  assert.deepEqual(dom.announcement.mutations.slice(-2), [
+    "",
     "0 results, 0 skipped sources.",
-  );
+  ]);
+  assert.equal(dom.document.activeElement, dom.heading);
 
   const error = dom.submit();
   dom.answer(
@@ -256,7 +260,12 @@ test("focus recovers when the last result disappears and returns with new IDs", 
     }),
   );
   await nextSearch;
-  assert.equal(dom.document.activeElement.id, "search-text");
+  const newSearchField = dom.control("search-text");
+  assert.equal(dom.document.activeElement, newSearchField);
+  assert.equal(dom.announcement.textContent, "");
+  t.mock.timers.runAll();
+  assert.equal(dom.announcement.textContent, "1 result, 0 skipped sources.");
+  assert.equal(dom.document.activeElement, newSearchField);
 });
 
 test("a missing prior focus ID falls back to the heading and keeps search reachable", async () => {

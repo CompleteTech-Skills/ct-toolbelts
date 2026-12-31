@@ -247,6 +247,33 @@ export const PICKER_COLOURS = [
 ] as const;
 
 export const PICKER_SCRIPT = `let latestRequest = 0;
+let announcementTimer = null;
+function cancelAnnouncementTimer() {
+  if (announcementTimer === null) return;
+  if (typeof clearTimeout === "function") clearTimeout(announcementTimer);
+  announcementTimer = null;
+}
+function scheduleAnnouncement(announcement, message, requestId) {
+  if (!announcement) return;
+  cancelAnnouncementTimer();
+  const text = typeof message === "string" ? message : "";
+  announcement.dir = "auto";
+  if (text === "") {
+    announcement.textContent = "";
+    return;
+  }
+  if (announcement.textContent === text && typeof setTimeout === "function") {
+    announcement.textContent = "";
+    announcementTimer = setTimeout(() => {
+      announcementTimer = null;
+      if (requestId !== latestRequest) return;
+      announcement.textContent = text;
+      announcement.dir = "auto";
+    }, 0);
+    return;
+  }
+  announcement.textContent = text;
+}
 function updateSaveAttribution(form) {
   if (!(form instanceof HTMLFormElement)) return;
   const selected = new Set(Array.from(form.querySelectorAll('input[name="selected"]:checked'), (input) => input.value));
@@ -289,6 +316,7 @@ document.addEventListener("submit", async (event) => {
   if (!(form instanceof HTMLFormElement)) return;
   event.preventDefault();
   const requestId = ++latestRequest;
+  cancelAnnouncementTimer();
   const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
   const announcement = document.getElementById("announcement");
   try {
@@ -310,10 +338,7 @@ document.addEventListener("submit", async (event) => {
       heading.dir = "auto";
     }
     main.innerHTML = update.main;
-    if (announcement) {
-      announcement.textContent = typeof update.announcement === "string" ? update.announcement : "";
-      announcement.dir = "auto";
-    }
+    scheduleAnnouncement(announcement, update.announcement, requestId);
     const candidate = focusedId ? document.getElementById(focusedId) : null;
     if (!isFocusableControl(candidate, HTMLElement) || !focusElement(candidate, document)) {
       if (heading && typeof heading.focus === "function") {
@@ -321,7 +346,9 @@ document.addEventListener("submit", async (event) => {
       }
     }
   } catch {
-    if (requestId === latestRequest && announcement) announcement.textContent = "The request failed. Reopen the picker from the agent.";
+    if (requestId === latestRequest) {
+      scheduleAnnouncement(announcement, "The request failed. Reopen the picker from the agent.", requestId);
+    }
   }
 });`;
 
