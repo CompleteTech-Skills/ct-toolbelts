@@ -8,6 +8,7 @@ import {
   renderPage,
   renderUpdate,
 } from "../packages/picker/src/picker-view.ts";
+import { searchView } from "../packages/picker/src/search-view.ts";
 
 function deferred() {
   let resolve;
@@ -371,39 +372,80 @@ test("superseded requests cannot overwrite newer content, announcements, or focu
   assert.equal(field.focusCount, 1);
 });
 
-test("a late failure cannot interrupt a pending repeat of the initial result count", async () => {
-  const count = "1 result, 0 skipped sources.";
-  const dom = createPickerDom({ initialAnnouncement: count });
-  const original = new dom.FakeHTMLElement({ id: "search-text" });
-  dom.document.activeElement = original;
-  const older = dom.submit();
-  const newer = dom.submit();
-  const search = new dom.FakeHTMLElement({ id: original.id });
-  dom.setElements({ "search-text": search });
-  const latest = makeUpdate("New results", "Oak", count);
-  dom.answerOk(1, latest);
-  await newer;
+function oneResult(name) {
+  const view = searchView({
+    state: "results",
+    text: name,
+    rows: [
+      {
+        id: name,
+        kind: "skill",
+        name,
+        provider: null,
+        sources: [],
+        trust: "Unknown",
+        scores: [],
+      },
+    ],
+    skipped: [],
+  });
+  // Distinguish stale titles even though both searches have the same count.
+  return renderUpdate({ ...view, title: `${view.title} — ${name}` });
+}
 
-  function checkPage(messages) {
-    assert.equal(dom.document.title, latest.title);
-    assert.equal(dom.heading.textContent, latest.title);
-    assert.equal(dom.main.innerHTML, latest.main);
-    assert.equal(dom.document.activeElement, search);
-    assert.deepEqual(dom.focusCalls, [search.id]);
-    assert.equal(dom.announcement.textContent, messages.at(-1));
-    assert.deepEqual(
-      dom.mutations.map(({ value }) => value),
-      messages,
-    );
-  }
+for (const timing of ["before", "after"]) {
+  test(`a late failure cannot change the latest search ${timing} the repeated count returns`, async () => {
+    const initial = oneResult("Original");
+    const latest = oneResult("Oak");
+    const count = "1 result, 0 skipped sources.";
+    assert.equal(initial.announcement, count);
+    assert.equal(latest.announcement, count);
+    const dom = createPickerDom({
+      title: initial.title,
+      initialMain: initial.main,
+      initialAnnouncement: initial.announcement,
+    });
+    const original = new dom.FakeHTMLElement({ id: "search-text" });
+    dom.document.activeElement = original;
+    const older = dom.submit();
+    const newer = dom.submit();
+    const search = new dom.FakeHTMLElement({ id: original.id });
+    dom.setElements({ "search-text": search });
+    dom.answerOk(1, latest);
+    await newer;
 
-  checkPage([""]);
-  dom.rejectRequest(0);
-  await older;
-  checkPage([""]);
-  assert.equal(dom.flushAllTimers(), 1);
-  checkPage(["", count]);
-});
+    function checkPage(messages) {
+      assert.equal(dom.document.title, latest.title);
+      assert.equal(dom.heading.textContent, latest.title);
+      assert.equal(dom.main.innerHTML, latest.main);
+      assert.equal(
+        dom.main.innerHTML.match(/<li id="result-\d+">/g)?.length,
+        1,
+      );
+      assert.equal(dom.document.activeElement, search);
+      assert.deepEqual(dom.focusCalls, [search.id]);
+      assert.equal(dom.announcement.textContent, messages.at(-1));
+      assert.deepEqual(
+        dom.mutations.map(({ value }) => value),
+        messages,
+      );
+    }
+
+    async function failOlder(messages) {
+      dom.rejectRequest(0);
+      await older;
+      checkPage(messages);
+    }
+
+    checkPage([""]);
+    assert.equal(dom.scheduled[0].delay, 0);
+    if (timing === "before") await failOlder([""]);
+    assert.equal(dom.flushNextTimer(), true);
+    checkPage(["", count]);
+    if (timing === "after") await failOlder(["", count]);
+    assert.equal(dom.flushNextTimer(), false);
+  });
+}
 
 test("a stale callback cannot prevent cancellation of a newer repeat", async () => {
   const dom = createPickerDom({ initialAnnouncement: "1 result." });
