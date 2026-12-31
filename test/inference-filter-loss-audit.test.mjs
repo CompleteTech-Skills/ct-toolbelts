@@ -142,3 +142,27 @@ test("rejects duplicate IDs and inconsistent source labels without changing inpu
     /must not contain a stated category/,
   );
 });
+
+test("keeps inferred searchable fields in the baseline and reviewed variant", () => {
+  const fixtures = [
+    {
+      entry: entry("audit-helper", "Audit helper", "Audits vulnerabilities."),
+      reviewedCategory: "security",
+    },
+  ];
+  const queries = [
+    { id: "security-query", text: "security", category: "security" },
+  ];
+
+  const report = auditInferenceFilterLoss(fixtures, queries);
+
+  assert.equal(report.unfilteredVisible, 1);
+  assert.equal(report.inferredFilterVisible, 1);
+  assert.equal(report.reviewedFilterVisible, 1);
+  assert.deepEqual(report.inferredFilterVisibleIds, ["audit-helper"]);
+  assert.deepEqual(report.missingBeforeFiltering, {
+    count: 0,
+    denominator: 1,
+    ids: [],
+  });
+});

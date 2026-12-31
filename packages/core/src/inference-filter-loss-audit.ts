@@ -94,10 +94,15 @@ export function auditInferenceFilterLoss(
   const inferredEntries = fixtures.map(({ entry }) =>
     inferFields(structuredClone(entry)),
   );
-  const reviewedEntries = fixtures.map(({ entry, reviewedCategory }) => ({
-    ...structuredClone(entry),
-    category: { value: reviewedCategory, origin: "stated" as const },
-  }));
+  const reviewedEntries = inferredEntries.map((entry) => {
+    const reviewedCategory = fixtures.find(
+      (fixture) => fixture.entry.id === entry.id,
+    )!.reviewedCategory;
+    return {
+      ...structuredClone(entry),
+      category: { value: reviewedCategory, origin: "stated" as const },
+    };
+  });
   const pairDenominator = fixtures.length * queries.length;
   let relevantPairs = 0;
   let unfilteredVisible = 0;
@@ -113,11 +118,7 @@ export function auditInferenceFilterLoss(
       ({ reviewedCategory }) => reviewedCategory === query.category,
     );
     relevantPairs += relevant.length;
-    const baseline = allSearchIds(
-      fixtures.map(({ entry }) => entry),
-      query.text,
-      limit,
-    );
+    const baseline = allSearchIds(inferredEntries, query.text, limit);
     const inferredResult = allSearchIds(
       inferredEntries.filter(
         (entry) => entry.category?.value === query.category,
