@@ -454,14 +454,18 @@ export function createSourceUpdateReviewPage(
     return true;
   }
 
-  function refreshFromReader(): { failed: boolean; message: string | null } {
+  function refreshFromReader(): {
+    changed: boolean;
+    failed: boolean;
+    message: string | null;
+  } {
     if (options.readProposedSnapshot === undefined) {
-      return { failed: false, message: null };
+      return { changed: false, failed: false, message: null };
     }
     try {
       const candidate = validateSnapshot(options.readProposedSnapshot());
-      applyCandidateSnapshot(candidate);
-      return { failed: false, message: null };
+      const changed = applyCandidateSnapshot(candidate);
+      return { changed, failed: false, message: null };
     } catch (error) {
       const reason =
         error instanceof Error && error.message.length > 0
@@ -472,7 +476,7 @@ export function createSourceUpdateReviewPage(
         kind: "update-failed",
         message,
       };
-      return { failed: true, message };
+      return { changed: false, failed: true, message };
     }
   }
 
@@ -637,7 +641,10 @@ export function createSourceUpdateReviewPage(
         return buildFallbackStep(refresh.message);
       }
       const submittedRevision = singleValue(values, "revision");
-      if (submittedRevision !== String(lastGoodSnapshot.state.list.revision)) {
+      if (
+        refresh.changed ||
+        submittedRevision !== String(lastGoodSnapshot.state.list.revision)
+      ) {
         proposalChangedDuringReview = true;
         return buildInspectChangeStep();
       }
