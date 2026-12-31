@@ -4,6 +4,7 @@ import { checkReplayEmptyPageAccounting } from "../packages/connectors/src/repla
 import { createConnectorReplayRequestLedger } from "../packages/connectors/src/connector-replay-request-ledger.ts";
 import {
   checkListing,
+  UnexpectedRequestError,
   requestJson,
 } from "../packages/connectors/src/connector-contract.ts";
 
@@ -168,5 +169,112 @@ test("detects when an all-dropped page loses its recorded continuation", async (
   assert.equal(
     report.pages[0].differences.some((item) => item.field === "more"),
     true,
+  );
+});
+
+test("reports thrown searches and continues checking later pages", async () => {
+  const calls = [];
+  const report = await checkReplayEmptyPageAccounting(
+    "synthetic.example",
+    async (input) => {
+      calls.push(input.text);
+      if (input.text === "throws") throw new Error("synthetic failure");
+      return { ok: true, results: [listing("later")], dropped: 0, more: false };
+    },
+    [
+      {
+        id: "thrown-page",
+        input: { text: "throws" },
+        expected: { ok: false, outcome: "failure", failureKind: "offline" },
+        expectedEmptyResult: { failure: "offline" },
+        candidates: [],
+      },
+      {
+        id: "later-page",
+        input: { text: "later" },
+        expected: {
+          outcome: "listings",
+          names: ["later"],
+          dropped: 0,
+          more: false,
+        },
+        expectedEmptyResult: "populated",
+        candidates: [listing("later")],
+      },
+    ],
+  );
+
+  assert.deepEqual(calls, ["throws", "later"]);
+  assert.equal(report.pages.length, 2);
+  assert.deepEqual(
+    report.drops.map((item) => item.pages[0].outcome),
+    ["failure", "listings"],
+  );
+  assert.equal(
+    report.emptyResults.failures.some((item) => item.fixture === "later-page"),
+    false,
+  );
+});
+
+test("uses the invalid-result fallback for malformed successful pages", async () => {
+  const calls = [];
+  const report = await checkReplayEmptyPageAccounting(
+    "synthetic.example",
+    async (input) => {
+      calls.push(input.text);
+      if (input.text === "malformed") return { ok: true };
+      return { ok: true, results: [listing("later")], dropped: 0, more: false };
+    },
+    [
+      {
+        id: "malformed-page",
+        input: { text: "malformed" },
+        expected: { outcome: "empty", names: [], dropped: 0, more: false },
+        expectedEmptyResult: "empty",
+        candidates: [{ invalid: true }],
+      },
+      {
+        id: "later-page",
+        input: { text: "later" },
+        expected: {
+          outcome: "listings",
+          names: ["later"],
+          dropped: 0,
+          more: false,
+        },
+        expectedEmptyResult: "populated",
+        candidates: [listing("later")],
+      },
+    ],
+  );
+
+  assert.deepEqual(calls, ["malformed", "later"]);
+  assert.equal(report.pages.length, 2);
+  assert.equal(report.drops[0].comparable, false);
+  assert.equal(report.drops[0].pages[0].outcome, "failure");
+  assert.equal(
+    report.emptyResults.failures.some((item) => item.fixture === "later-page"),
+    false,
+  );
+});
+
+test("still propagates unexpected replay requests", async () => {
+  await assert.rejects(
+    checkReplayEmptyPageAccounting(
+      "synthetic.example",
+      async () => {
+        throw new UnexpectedRequestError("unexpected request");
+      },
+      [
+        {
+          id: "unexpected-request",
+          input: { text: "unexpected" },
+          expected: { ok: false, outcome: "failure", failureKind: "offline" },
+          expectedEmptyResult: { failure: "offline" },
+          candidates: [],
+        },
+      ],
+    ),
+    UnexpectedRequestError,
   );
 });

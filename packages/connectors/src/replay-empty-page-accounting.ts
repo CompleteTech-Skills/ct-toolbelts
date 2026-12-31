@@ -11,7 +11,10 @@ import {
   diagnoseConnectorReplayDrops,
   type ConnectorReplayDropDiagnostics,
 } from "./connector-replay-drop-diagnostics.ts";
-import type { ConnectorResult } from "./connector-contract.ts";
+import {
+  UnexpectedRequestError,
+  type ConnectorResult,
+} from "./connector-contract.ts";
 
 export type ReplayEmptyPageCase = PageAccountingCase & {
   expectedEmptyResult: EmptyResultExpectation;
@@ -67,17 +70,32 @@ export async function checkReplayEmptyPageAccounting(
       expected: entry.expectedEmptyResult,
       run,
     });
-    const checkedResult = await run();
-    if (
+    let checkedResult: unknown;
+    try {
+      checkedResult = await run();
+    } catch (error) {
+      if (error instanceof UnexpectedRequestError) throw error;
+      checkedResult = undefined;
+    }
+    const resultRecord =
       typeof checkedResult === "object" &&
       checkedResult !== null &&
-      "ok" in checkedResult &&
-      typeof checkedResult.ok === "boolean"
+      !Array.isArray(checkedResult)
+        ? (checkedResult as Record<string, unknown>)
+        : undefined;
+    if (
+      resultRecord &&
+      typeof resultRecord.ok === "boolean" &&
+      (resultRecord.ok === false ||
+        (Array.isArray(resultRecord.results) &&
+          typeof resultRecord.dropped === "number" &&
+          Number.isSafeInteger(resultRecord.dropped) &&
+          resultRecord.dropped >= 0))
     ) {
       drops.push(
         diagnoseConnectorReplayDrops(
           [{ candidates: entry.candidates }],
-          checkedResult as ConnectorResult,
+          resultRecord as ConnectorResult,
         ),
       );
     } else {
