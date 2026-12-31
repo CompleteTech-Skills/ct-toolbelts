@@ -1,0 +1,14 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The helper throws for filtered queries whose text is empty, whitespace-only, or punctuation-only.",
+      "done": "The helper now guards its text-only search with hasEffectiveQueryText; the regression test covers all three values with a matching kind filter."
+    }
+  ],
+  "tests": "In repo/ with Node v24.24.0 and installed pinned tools: prettier --write on the changed source and test passed; tsc --project tsconfig.json --noEmit passed; node --experimental-strip-types --test --test-concurrency=1 test/query-phrase-field-boundaries.test.mjs passed 10/10. An initial ./check from repo/ did not run because the script is in the task folder. The task-folder ./check is pending.",
+  "left": [
+    "The helper remains unwired into AgentQuerySession.details, as the PR scope states.",
+    "The PR's stated dependency on issues #184 and #185 remains unresolved because their issue texts are unavailable in the supplied materials."
+  ]
+}
