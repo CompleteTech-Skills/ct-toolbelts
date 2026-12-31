@@ -152,7 +152,10 @@ function summaryRow(
   wording: string,
   summary: QueryLengthWordingSummary,
 ): string {
-  return `| ${length} | ${wording} | ${summary.jobs} | ${summary.pairs.bothHit} | ${summary.pairs.indexOnly} | ${summary.pairs.plainOnly} | ${summary.pairs.neitherHit} | ${summary.indexTokens} | ${summary.plainTokens} | ${summary.regressions.length ? summary.regressions.join(", ") : "—"} |`;
+  const regressions = summary.regressions
+    .map((id) => id.replace(/\|/g, "\\|").replace(/\r?\n|\r/g, " "))
+    .join(", ");
+  return `| ${length} | ${wording} | ${summary.jobs} | ${summary.pairs.bothHit} | ${summary.pairs.indexOnly} | ${summary.pairs.plainOnly} | ${summary.pairs.neitherHit} | ${summary.indexTokens} | ${summary.plainTokens} | ${regressions || "—"} |`;
 }
 
 export function queryLengthMarkdown(report: QueryLengthComparison): string {

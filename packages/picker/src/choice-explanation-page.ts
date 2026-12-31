@@ -671,13 +671,15 @@ export function handleChoiceExplanationAction(
   values: ActionValues,
   options: ChoiceExplanationActionOptions = {},
 ): ChoiceExplanationPageResult {
-  const examples = options.examples ?? currentState.examples;
+  const suppliedTargetChanged =
+    options.suppliedTarget !== undefined &&
+    !isSameTarget(currentState.activeTarget, options.suppliedTarget);
+  const examples =
+    options.examples ??
+    (suppliedTargetChanged ? undefined : currentState.examples);
 
   // Handle a supplied subject change while examples or the form are open.
-  if (
-    options.suppliedTarget !== undefined &&
-    !isSameTarget(currentState.activeTarget, options.suppliedTarget)
-  ) {
+  if (suppliedTargetChanged) {
     assertTarget(options.suppliedTarget);
     const nextTarget = Object.freeze({ ...options.suppliedTarget });
     const prevTarget = currentState.activeTarget;
@@ -695,13 +697,15 @@ export function handleChoiceExplanationAction(
       nextTarget.scope,
       currentState.scenario,
     );
+    const { examples: _previousExamples, ...stateWithoutExamples } =
+      currentState;
     const subjectChangedWhileOpen = currentState.mode === "examples";
     const message = subjectChangedWhileOpen
       ? `The subject changed while examples were open. ${transition.reason}`
       : transition.reason;
 
     const nextState: ChoiceExplanationPageState = Object.freeze({
-      ...currentState,
+      ...stateWithoutExamples,
       previousTarget: prevTarget,
       activeTarget: nextTarget,
       draft: transition.activeDraft,

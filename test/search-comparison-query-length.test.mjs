@@ -107,6 +107,29 @@ test("empty baseline and missing wording groups produce zero summaries", () => {
   assert.match(queryLengthMarkdown(report), /\| all lengths \| all \| 0 \|/);
 });
 
+test("escapes pipe and newline characters in regression IDs in Markdown", async () => {
+  const jobs = [
+    { id: "pipe|id", query: "pipe", rightIds: ["p"], wording: "same" },
+    { id: "line\nbreak", query: "line", rightIds: ["l"], wording: "same" },
+  ];
+  const baseline = await compareSearches(
+    jobs,
+    fixedSearch({
+      pipe: { ids: [], text: "" },
+      line: { ids: [], text: "" },
+    }),
+    fixedSearch({
+      pipe: { ids: ["p"], text: "plain pipe hit" },
+      line: { ids: ["l"], text: "plain line hit" },
+    }),
+  );
+
+  const markdown = queryLengthMarkdown(compareQueryLengths(jobs, baseline));
+  assert.match(markdown, /pipe\\\|id/);
+  assert.match(markdown, /line break/);
+  assert.equal(markdown.includes("line\nbreak"), false);
+});
+
 test("rejects a comparison whose ordered job identity does not match", () => {
   assert.throws(
     () =>

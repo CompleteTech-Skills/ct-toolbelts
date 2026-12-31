@@ -367,6 +367,34 @@ test("handles a supplied subject change while examples are open", () => {
   assertNeverAskUnselected(returned.view);
 });
 
+test("clears subject-specific example overrides on subject change unless replacements are supplied", () => {
+  const provider = target("provider", "provider:p1", "Helper Provider", null);
+  const skill = target("skill", "skill:s1", "Helper Skill", null);
+  const initial = createChoiceExplanationState(provider, {
+    mode: "examples",
+    examples: { itemId: "provider-child" },
+  });
+
+  const changed = handleChoiceExplanationAction(
+    initial,
+    {},
+    { suppliedTarget: skill },
+  );
+  assert.equal(changed.status, "subject-changed");
+  assert.equal(changed.state.examples, undefined);
+  assert.equal(Object.hasOwn(changed.state, "examples"), false);
+  assert.match(renderNodes(changed.view.body), /Helper Skill/);
+
+  const replaced = handleChoiceExplanationAction(
+    initial,
+    {},
+    { suppliedTarget: skill, examples: { itemId: skill.subjectId } },
+  );
+  assert.equal(replaced.status, "subject-changed");
+  assert.deepEqual(replaced.state.examples, { itemId: skill.subjectId });
+  assert.match(renderNodes(replaced.view.body), /Helper Skill/);
+});
+
 test("distinguishes two subjects with identical display names and clears drafts across them", () => {
   const first = target("provider", "provider:alpha-1", "Shared Name", null);
   const second = target("provider", "provider:alpha-2", "Shared Name", null);
