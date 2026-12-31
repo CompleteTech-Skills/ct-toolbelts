@@ -11,7 +11,9 @@ import {
   type OwnOrganization,
 } from "../../core/src/own-organization.ts";
 import {
+  ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
   organizationMembershipOverview,
+  readOrganizationMembershipOverview,
   type OrganizationMembershipFact,
 } from "./organization-membership-overview.ts";
 import {
@@ -27,9 +29,6 @@ import {
 } from "./picker-view.ts";
 
 export const ORGANIZATION_REVIEW_BATCH_ACTION = "organization-review-batch";
-
-const UNAVAILABLE_WARNING =
-  "GitHub membership could not be checked. Confirm to mark this organization without confirmed membership.";
 
 export type OrganizationReviewCursor = {
   readonly login: string | null;
@@ -334,11 +333,23 @@ function buildView(params: {
   });
 }
 
-function makeUncheckedWarning(login: string): OrganizationWarningReview {
-  return organizationWarningView(login, {
-    status: "needs-confirmation",
-    warning: UNAVAILABLE_WARNING,
-  });
+function makeUncheckedWarning(
+  login: string,
+  organizations: readonly OwnOrganization[],
+  facts: readonly OrganizationMembershipFact[],
+): OrganizationWarningReview {
+  const response = readOrganizationMembershipOverview(
+    {
+      action: [ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION],
+      organization: [login],
+    },
+    organizations,
+    facts,
+  );
+  if (response.status !== "review") {
+    throw new Error("Selected organization is missing from the saved list.");
+  }
+  return response.review;
 }
 
 function makeConfirmedNotice(login: string): OrganizationWarningReview {
@@ -458,7 +469,11 @@ export function resumeOrganizationReviewBatch(
       const selectedIndex = remaining.findIndex(
         (entry) => entry.login === cursorLogin,
       );
-      const warningReview = makeUncheckedWarning(cursorLogin);
+      const warningReview = makeUncheckedWarning(
+        cursorLogin,
+        organizations,
+        facts,
+      );
       const explanation = `Resumed reviewing ${cursorLogin} (${selectedIndex + 1} of ${remaining.length} unchecked ${remaining.length === 1 ? "warning" : "warnings"}).${addedSuffix(addedUnchecked)}`;
       return Object.freeze({
         status: "resumed",
@@ -494,7 +509,9 @@ export function resumeOrganizationReviewBatch(
       const selectedIndex = nextLogin === null ? -1 : 0;
       const previousWarning = makeConfirmedNotice(cursorLogin);
       const warningReview =
-        nextLogin === null ? null : makeUncheckedWarning(nextLogin);
+        nextLogin === null
+          ? null
+          : makeUncheckedWarning(nextLogin, organizations, facts);
       const explanation = `${cursorLogin} is now confirmed and was removed from the unchecked warning list.${clearedSuffix(remaining)}${addedSuffix(addedUnchecked)}`;
       return Object.freeze({
         status: "selected-confirmed",
@@ -528,7 +545,9 @@ export function resumeOrganizationReviewBatch(
     const nextLogin = remaining.length > 0 ? remaining[0].login : null;
     const selectedIndex = nextLogin === null ? -1 : 0;
     const warningReview =
-      nextLogin === null ? null : makeUncheckedWarning(nextLogin);
+      nextLogin === null
+        ? null
+        : makeUncheckedWarning(nextLogin, organizations, facts);
     const explanation = `${cursorLogin} was removed from the organization list.${clearedSuffix(remaining)}${addedSuffix(addedUnchecked)}`;
     return Object.freeze({
       status: "selected-removed",
@@ -593,7 +612,7 @@ export function resumeOrganizationReviewBatch(
   }
 
   const firstLogin = remaining[0].login;
-  const warningReview = makeUncheckedWarning(firstLogin);
+  const warningReview = makeUncheckedWarning(firstLogin, organizations, facts);
   const explanation = invalidCursor
     ? `The saved review cursor login is invalid. Starting review at ${firstLogin} (1 of ${remaining.length} unchecked ${remaining.length === 1 ? "warning" : "warnings"}).${addedSuffix(addedUnchecked)}`
     : `Reviewing ${firstLogin} (1 of ${remaining.length} unchecked ${remaining.length === 1 ? "warning" : "warnings"}).${addedSuffix(addedUnchecked)}`;

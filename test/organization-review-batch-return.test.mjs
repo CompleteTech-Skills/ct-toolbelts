@@ -52,6 +52,47 @@ test("restores the same cursor login across case changes and reordering", () => 
   assert.deepEqual(refreshed, snapshot);
 });
 
+test("selected warnings reuse case-insensitive membership facts and conflicts", () => {
+  const organizations = [
+    { login: "acme", membership: "unchecked" },
+    { login: "bravo", membership: "unchecked" },
+  ];
+  const facts = [
+    { login: "ACME", membership: "member" },
+    { login: "AcMe", membership: "not-member" },
+    { login: "BRAVO", membership: "member" },
+    { login: "bravo", membership: "not-member" },
+  ];
+
+  const resumed = resumeOrganizationReviewBatch(
+    organizations,
+    { login: "ACME" },
+    { facts },
+  );
+  assert.equal(resumed.warningReview?.outcome.status, "refused");
+  assert.match(
+    renderUpdate(resumed.view).main,
+    /reports that the user is not a member/i,
+  );
+  assert.doesNotMatch(renderUpdate(resumed.view).main, /Continue to review/);
+  assert.doesNotMatch(renderUpdate(resumed.view).main, /type="checkbox"/);
+
+  const navigated = readOrganizationReviewBatchReturn(
+    moveValues("next"),
+    organizations,
+    resumed.cursor,
+    { facts },
+  );
+  assert.equal(navigated.selectedOrganization, "bravo");
+  assert.equal(navigated.warningReview?.outcome.status, "refused");
+  assert.match(
+    renderUpdate(navigated.view).main,
+    /reports that the user is not a member/i,
+  );
+  assert.doesNotMatch(renderUpdate(navigated.view).main, /Continue to review/);
+  assert.doesNotMatch(renderUpdate(navigated.view).main, /type="checkbox"/);
+});
+
 test("return after two changes at once: selected confirmed and new unchecked entry added", () => {
   const previous = [
     { login: "acme", membership: "unchecked" },
