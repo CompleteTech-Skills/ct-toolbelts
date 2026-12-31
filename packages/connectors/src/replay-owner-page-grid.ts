@@ -42,6 +42,21 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function snapshotIdentityResult(result: unknown): unknown {
+  if (!isRecord(result) || !Array.isArray(result.results)) return result;
+  return {
+    ...result,
+    results: result.results.map((row) => {
+      if (!isRecord(row)) return row;
+      const snapshot: Record<string, unknown> = {};
+      for (const field of identityFields) {
+        if (Object.hasOwn(row, field)) snapshot[field] = row[field];
+      }
+      return snapshot;
+    }),
+  };
+}
+
 function validateIdentityCases(cases: readonly OwnerPageGridCase[]): void {
   for (const entry of cases) {
     if (entry.expected.ok === false) {
@@ -97,7 +112,7 @@ export async function checkOwnerPageGrid(
     async search(input, signal): Promise<ConnectorResult> {
       const observationIndex = observed.push(undefined) - 1;
       const result: unknown = await connector.search(input, signal);
-      observed[observationIndex] = result;
+      observed[observationIndex] = snapshotIdentityResult(result);
       return result as ConnectorResult;
     },
   };

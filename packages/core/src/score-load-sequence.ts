@@ -35,15 +35,34 @@ const LEVEL_RANK: Record<NonNullable<LoadScore["level"]>, number> = {
 };
 
 function wholeTokenItemValue(item: LoadItem): number | null {
+  if (
+    "definitionInContext" in item ||
+    "inContext" in item ||
+    "residentTokens" in item
+  ) {
+    return null;
+  }
+  const prototype = Object.getPrototypeOf(item);
+  if (prototype !== Object.prototype && prototype !== null) return null;
+  const keys = Reflect.ownKeys(item);
+  if (
+    !keys.every(
+      (key) =>
+        typeof key === "string" &&
+        (key === "kind" ||
+          key === "tokens" ||
+          key === "loaded" ||
+          key === "resident") &&
+        Object.hasOwn(
+          Object.getOwnPropertyDescriptor(item, key) ?? {},
+          "value",
+        ),
+    )
+  ) {
+    return null;
+  }
   const tokens = item.tokens;
   if (
-    !Object.keys(item).every(
-      (key) =>
-        key === "kind" ||
-        key === "tokens" ||
-        key === "loaded" ||
-        key === "resident",
-    ) ||
     (item.kind !== "skill" && item.kind !== "tool") ||
     !Number.isSafeInteger(tokens) ||
     tokens < 0 ||

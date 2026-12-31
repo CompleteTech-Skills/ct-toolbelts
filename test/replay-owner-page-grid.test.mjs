@@ -135,6 +135,57 @@ test("detects a path dropped on retry while preserving expected field absence", 
   assert.equal(report.identityDifferences[0].actual, undefined);
 });
 
+test("snapshots identity fields before a reused row changes on retry", async () => {
+  const expected = [
+    {
+      ...page("alice", 1, [
+        identity(
+          "https://example.test/a",
+          "github.com/a/repo",
+          "skills/a",
+          "v1",
+        ),
+      ]),
+      id: "retry-first",
+    },
+    {
+      ...page("alice", 1, [
+        identity(
+          "https://example.test/a",
+          "github.com/a/repo",
+          "skills/a",
+          "v1",
+        ),
+      ]),
+      id: "retry-second",
+    },
+  ];
+  const shared = row("https://example.test/a", {
+    repo: "github.com/a/repo",
+    sourceVersion: "v1",
+  });
+  let call = 0;
+  const connector = {
+    source: "synthetic.example",
+    async search() {
+      call += 1;
+      if (call === 2) shared.path = "skills/a";
+      return { ok: true, results: [shared], dropped: 0, more: false };
+    },
+  };
+
+  const report = await checkOwnerPageGrid(connector, expected);
+  assert.equal(report.ok, false);
+  assert.deepEqual(
+    report.identityDifferences.map(({ caseId, field, actual }) => ({
+      caseId,
+      field,
+      actual,
+    })),
+    [{ caseId: "retry-first", field: "path", actual: undefined }],
+  );
+});
+
 test("accepts repeated identities and preserves absent fields", async () => {
   const expected = [
     page("alice", 1, [

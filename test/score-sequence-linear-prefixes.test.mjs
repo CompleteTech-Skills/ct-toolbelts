@@ -104,6 +104,34 @@ test("keeps retained text, unseen definitions, and fractional inputs on equivale
   assert.equal(result.steps[1].score.tokensUsed, 170.25);
 });
 
+test("falls back for inherited and non-enumerable presence fields on initial items", () => {
+  class InheritedPresenceItem {
+    kind = "tool";
+    tokens = 100;
+    loaded = true;
+
+    get definitionInContext() {
+      return false;
+    }
+  }
+  const hiddenPresenceItem = tool(100);
+  Object.defineProperty(hiddenPresenceItem, "definitionInContext", {
+    value: false,
+  });
+
+  for (const item of [new InheritedPresenceItem(), hiddenPresenceItem]) {
+    const input = {
+      initial: { items: [item], totalContext: 1_000 },
+      groups: [[]],
+    };
+    const result = calculateLoadScoreSequence(input);
+    assertMatchesFullRescoring(input, result);
+    assert.equal(result.initial.display, "0");
+    assert.equal(result.steps[0].score.display, "0");
+    assert.equal(result.steps[0].score.itemCount, 0);
+  }
+});
+
 test("whole-token prefix aggregation visits each input item a bounded number of times", () => {
   const length = 2_000;
   let tokenReads = 0;
