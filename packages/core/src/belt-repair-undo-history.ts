@@ -126,7 +126,7 @@ function diagnosticContext(
   if (item === null || typeof item !== "object") return item;
   const record = item as Record<string, unknown>;
   if (record.kind === "skill") {
-    return [record.kind, record.repo, record.path];
+    return [record.kind, record.name];
   }
   if (record.kind === "tool") {
     const tools = record.tools;
@@ -148,7 +148,6 @@ function fallbackKey(problem: BeltProblem): string {
   return JSON.stringify([
     normalizedField(problem.field),
     problem.message,
-    problem.fix,
     "source context unavailable",
   ]);
 }
@@ -210,7 +209,6 @@ function problemKey(
   return `field:${JSON.stringify([
     normalizedField(problem.field),
     problem.message,
-    problem.fix,
     canonicalize(context),
   ])}`;
 }

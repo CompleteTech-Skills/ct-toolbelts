@@ -215,6 +215,61 @@ test("keeps a tool diagnostic active when a sibling tool is renamed", () => {
   assert.equal(current.resolved.length, 0);
 });
 
+test("keeps a duplicate tool diagnostic active when a valid skill is inserted above it", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [
+      { name: "lint", fingerprint: GOOD_FINGERPRINT },
+      { name: "lint", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+  const rev1 = makeBelt([
+    ...skill("site-check"),
+    ...server("alpha", [
+      { name: "lint", fingerprint: GOOD_FINGERPRINT },
+      { name: "lint", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+
+  const history = buildBeltRepairUndoHistory([rev0, rev1]);
+  const before = history.revisions[0];
+  const after = history.revisions[1];
+
+  assert.equal(before.diagnostics.length, 2);
+  assert.deepEqual(
+    before.diagnostics.map((diagnostic) => diagnostic.field),
+    ["items[0].tools[1]", "items[0].tools[1].name"],
+  );
+  assert.equal(after.diagnostics.length, 2);
+  assert.deepEqual(
+    after.diagnostics.map((diagnostic) => diagnostic.field),
+    ["items[1].tools[1]", "items[1].tools[1].name"],
+  );
+  assert.ok(
+    after.diagnostics.every((diagnostic) => diagnostic.status === "continuing"),
+  );
+  assert.ok(
+    after.diagnostics.every((diagnostic) => diagnostic.earlierRevision === 0),
+  );
+  assert.equal(after.resolved.length, 0);
+});
+
+test("keeps a skill commit diagnostic active when its repository changes", () => {
+  const rev0 = makeBelt([...skill("site-check", BAD_COMMIT)]);
+  const rev1 = rev0.replace(
+    "github.com/example-org/sample-skills",
+    "github.com/another-org/sample-skills",
+  );
+
+  const history = buildBeltRepairUndoHistory([rev0, rev1]);
+  const current = history.revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].field, "items[0].commit");
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
 test("reports renamed tool identity as resolved and newly reported", () => {
   const rev0 = makeBelt([
     ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),
