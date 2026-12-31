@@ -97,24 +97,38 @@ function hasActiveFilters(filters: IndexFilters): boolean {
   return FILTER_NAMES.some((name) => filters[name] !== undefined);
 }
 
-function normalizeName(name: string): string {
-  return name
-    .trim()
-    .replace(/[ \t\n\f\r]+/g, " ")
-    .toLowerCase();
+function collapseName(name: string): string {
+  return name.trim().replace(/[ \t\n\f\r]+/g, " ");
 }
 
-// Keep single word spaces readable. Escape literal backslashes too so a
-// written escape and the whitespace it represents always look different.
+function normalizeName(name: string): string {
+  // Fold each code point independently to avoid contextual final sigma.
+  // Only fold characters with a Unicode mapping (dotless i stays distinct).
+  return collapseName(name)
+    .normalize("NFD")
+    .replace(/\p{Changes_When_Casefolded}/gu, (ch) => {
+      // Cherokee folds to uppercase. Expansions such as ẞ → ß → SS → ss
+      // need both case mappings.
+      if (/\p{Script=Cherokee}/u.test(ch)) return ch.toUpperCase();
+      return ch.toLowerCase().toUpperCase().toLowerCase();
+    })
+    .normalize("NFC");
+}
+
+// Escape text that HTML would collapse or replace, and literal backslashes
+// so written escapes stay distinct. Keep single word spaces readable.
 function displayValue(value: string): string {
-  return value.replace(/\\|\s+/gu, (part: string, offset: number) => {
-    if (part === "\\") return "\\\\";
-    if (part === " " && offset > 0 && offset + 1 < value.length) return part;
-    return Array.from(
-      part,
-      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
-    ).join("");
-  });
+  return value.replace(
+    /\\|\s+|[\0\p{Surrogate}]/gu,
+    (part: string, offset: number) => {
+      if (part === "\\") return "\\\\";
+      if (part === " " && offset > 0 && offset + 1 < value.length) return part;
+      return Array.from(
+        part,
+        (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+      ).join("");
+    },
+  );
 }
 
 function countLabel(count: number): string {
@@ -144,11 +158,15 @@ function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
 }
 
 function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
-  const displayName = example.duplicateName
-    ? `${example.name} [id: ${displayValue(example.id)}]`
-    : example.name;
+  // Keep the final ID field unambiguous even if a name or ID contains "[id: ".
+  const id = displayValue(example.id)
+    .replaceAll("[", "\\[")
+    .replaceAll("]", "\\]");
   const parts: ViewNode[] = [
-    `${displayName} — type: ${example.kind} (${originLabel(example.kindOrigin)})`,
+    displayValue(collapseName(example.name)),
+    " ",
+    el("code", {}, `[id: ${id}]`),
+    ` — type: ${example.kind} (${originLabel(example.kindOrigin)})`,
   ];
   if (example.category !== null && example.categoryOrigin !== null) {
     parts.push(
@@ -177,6 +195,8 @@ function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
  * Compose suggestRemoval and applyIndexFilters to build a concrete sample of
  * actual matching entries for each productive single filter removal, preserving
  * every other selected filter and existing suggestion ranking.
+ * Throws RangeError for an invalid sample size or a task filter containing
+ * nulls or unpaired surrogates that cannot survive form submission.
  */
 export function buildFilterRecoveryExamples(
   entries: readonly IndexEntry[],
@@ -184,8 +204,17 @@ export function buildFilterRecoveryExamples(
   options: FilterRecoveryExamplesOptions = {},
 ): FilterRecoveryExamplesResult {
   const sampleSize = resolveSampleSize(options);
-  const snapshot = entries.slice();
   const activeFilters = copyFilters(filters);
+  // HTML replaces nulls and FormData replaces unpaired surrogates with U+FFFD.
+  if (
+    activeFilters.task !== undefined &&
+    /[\0\p{Surrogate}]/u.test(activeFilters.task)
+  ) {
+    throw new RangeError(
+      "Task filter cannot contain nulls or unpaired surrogates",
+    );
+  }
+  const snapshot = entries.slice();
   const currentCount = applyIndexFilters(snapshot, activeFilters).length;
   if (currentCount > 0) {
     return {
@@ -258,7 +287,8 @@ export function buildFilterRecoveryExamples(
 /**
  * Render a standalone picker section giving keyboard users concrete examples
  * of what each productive filter removal suggestion would reveal. Returns null
- * when the current filters already return results.
+ * when the current filters already return results. Uses the same input
+ * validation as buildFilterRecoveryExamples.
  */
 export function filterRecoveryExamplesSection(
   entries: readonly IndexEntry[],

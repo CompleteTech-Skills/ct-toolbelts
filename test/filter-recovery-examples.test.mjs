@@ -12,7 +12,7 @@ import {
   readIndexFilters,
   suggestRemoval,
 } from "../packages/picker/src/index-filters.ts";
-import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import { actionForm, renderNodes } from "../packages/picker/src/picker-view.ts";
 
 function makeEntry(id, name, options = {}) {
   return {
@@ -43,7 +43,9 @@ function formValues(form) {
   for (const [input] of html.matchAll(/<input\b[^>]*>/g)) {
     const attrs = {};
     for (const [, name, raw] of input.matchAll(/(\w+)="([^"]*)"/g)) {
+      // The HTML tokenizer replaces nulls in quoted attributes.
       attrs[name] = raw
+        .replaceAll("\0", "\uFFFD")
         .replaceAll("&#13;", "\r")
         .replaceAll("&#39;", "'")
         .replaceAll("&quot;", '"')
@@ -257,6 +259,9 @@ test("composes suggestRemoval and applyIndexFilters, preserves other filters, ca
 
 test("submitting a rendered removal form preserves the exact task and previewed ID", () => {
   for (const object of [
+    "log\uFFFDfiles",
+    "log\\u0000files",
+    "log📄files",
     "log\r\nfiles",
     "log\rfiles",
     "log\nfiles",
@@ -295,6 +300,38 @@ test("submitting a rendered removal form preserves the exact task and previewed 
   }
 });
 
+test("rejects tasks that would change during HTML or form submission before preview", () => {
+  for (const object of ["a\0b", "a\ud800b", "a\udc00b"]) {
+    const entries = [
+      checkIndexEntry(
+        makeEntry("logs", "Log review", {
+          tasks: { value: [{ verb: "review", object }], origin: "stated" },
+        }),
+      ),
+    ];
+    const task = "review " + object;
+    const current = readIndexFilters({ task: [task], kind: ["belt"] });
+    assert.equal(current.ok, true);
+    assert.deepEqual(applyIndexFilters(entries, { task }), entries);
+
+    // A raw hidden field would silently submit a different filter.
+    const raw = actionForm("filter-index", { task });
+    const submitted = readIndexFilters(formValues(raw));
+    assert.deepEqual(submitted, {
+      ok: true,
+      filters: { task: "review a\uFFFDb" },
+    });
+    assert.deepEqual(applyIndexFilters(entries, submitted.filters), []);
+
+    for (const preview of [
+      buildFilterRecoveryExamples,
+      filterRecoveryExamplesSection,
+    ]) {
+      assert.throws(() => preview(entries, current.filters), /task filter/i);
+    }
+  }
+});
+
 function visibleText(node) {
   return renderNodes([node])
     .replace(/<[^>]*>/g, "")
@@ -302,12 +339,85 @@ function visibleText(node) {
     .trim();
 }
 
+test("detects canonically equivalent and case-folded names before sampling", () => {
+  const filters = { kind: "belt" };
+  for (const names of [
+    ["ΟΣ", "οσ"],
+    ["Café", "Cafe\u0301"],
+    ["Straße", "STRASSE"],
+    ["STRAẞE", "strasse"],
+    ["\u13A0", "\uAB70"], // Cherokee A
+  ]) {
+    const entries = names.map((name, i) =>
+      checkIndexEntry(makeEntry(String(i), name)),
+    );
+    for (const sampleSize of [1, 3]) {
+      const { suggestions } = buildFilterRecoveryExamples(entries, filters, {
+        sampleSize,
+      });
+      assert.deepEqual(
+        suggestions[0].examples.map(({ name, duplicateName }) => [
+          name,
+          duplicateName,
+        ]),
+        names.slice(0, sampleSize).map((name) => [name, true]),
+      );
+      const section = filterRecoveryExamplesSection(entries, filters, {
+        sampleSize,
+      });
+      assert.deepEqual(
+        findElements([section], (node) => node.tag === "li").map(
+          (row) => visibleText(row).split(" — ")[0],
+        ),
+        names.slice(0, sampleSize).map((name, i) => name + " [id: " + i + "]"),
+      );
+    }
+  }
+  const distinct = ["I", "ı", "İ"].map((name) =>
+    checkIndexEntry(makeEntry(name, name)),
+  );
+  const { suggestions } = buildFilterRecoveryExamples(distinct, filters);
+  assert.ok(suggestions[0].examples.every((example) => !example.duplicateName));
+});
+
+test("a literal name resembling an ID label cannot impersonate another row", () => {
+  const entries = ["Audit", "Audit", "Audit [id: 0]"].map((name, i) =>
+    checkIndexEntry(makeEntry(String(i), name)),
+  );
+  const section = filterRecoveryExamplesSection(entries, { kind: "belt" });
+  const rows = findElements([section], (node) => node.tag === "li");
+  assert.equal(new Set(rows.map(visibleText)).size, 3);
+  for (const [index, row] of rows.entries()) {
+    assert.deepEqual(
+      findElements([row], (node) => node.tag === "code").map(visibleText),
+      ["[id: " + index + "]"],
+    );
+  }
+});
+
+test("an ID containing a label delimiter cannot absorb part of the name", () => {
+  for (const prefix of ["0]", "0"]) {
+    const entries = [
+      makeEntry(prefix + " [id: 1", "Audit"),
+      makeEntry("1", "Audit [id: " + prefix),
+    ].map(checkIndexEntry);
+    const section = filterRecoveryExamplesSection(entries, { kind: "belt" });
+    const rows = findElements([section], (node) => node.tag === "li");
+    assert.equal(new Set(rows.map(visibleText)).size, 2);
+    assert.ok(rows.every((row) => visibleText(row).includes("[id: ")));
+  }
+});
+
 test("adds IDs to names that read alike after HTML whitespace collapse", () => {
   const entries = [
     makeEntry("a", "Log review"),
     makeEntry("b", "Log  review"),
     makeEntry("c", " LOG\t\r\n\freview "),
   ].map(checkIndexEntry);
+  const { suggestions } = buildFilterRecoveryExamples(entries, {
+    kind: "belt",
+  });
+  assert.ok(suggestions[0].examples.every((example) => example.duplicateName));
   const section = filterRecoveryExamplesSection(entries, { kind: "belt" });
   const rows = findElements([section], (node) => node.tag === "li");
   assert.deepEqual(
@@ -324,6 +434,10 @@ test("duplicate names stay distinct when IDs contain whitespace or literal escap
     "audit\r\none",
     "audit\\u0020\\u0020one",
     " audit one",
+    "audit\0one",
+    "audit\ud800one",
+    "audit\uFFFDone",
+    "audit\\u0000one",
   ];
   const entries = ids.map((id) => checkIndexEntry(makeEntry(id, "Audit")));
   const section = filterRecoveryExamplesSection(
@@ -332,9 +446,31 @@ test("duplicate names stay distinct when IDs contain whitespace or literal escap
     { sampleSize: ids.length },
   );
   const rows = findElements([section], (node) => node.tag === "li");
+  assert.doesNotMatch(renderNodes([section]), /[\0\p{Surrogate}]/u);
   const labels = rows.map(visibleText);
   for (const label of labels) assert.match(label, /^Audit \[id: /);
   assert.equal(new Set(labels).size, ids.length);
+});
+
+test("shows nulls and unpaired surrogates in recovered task text without losing them", () => {
+  const objects = ["a\0b", "a\udc00b", "a\uFFFDb", "a\\u0000b"];
+  const entry = checkIndexEntry(
+    makeEntry("logs", "Logs\0\udc00", {
+      tasks: {
+        value: objects.map((object) => ({ verb: "review", object })),
+        origin: "stated",
+      },
+    }),
+  );
+  const section = filterRecoveryExamplesSection([entry], {
+    task: "review other",
+  });
+  assert.doesNotMatch(renderNodes([section]), /[\0\p{Surrogate}]/u);
+  const tasks = findElements(
+    [section],
+    (node) => node.tag === "li" && !node.attrs.id,
+  );
+  assert.equal(new Set(tasks.map(visibleText)).size, objects.length);
 });
 
 test("distinguishes exact task labels and kept filters despite whitespace collapse", () => {
@@ -403,8 +539,9 @@ test("distinguishes identical names including matches beyond the sample", () => 
   });
   assert.ok(section);
   const html = renderNodes([section]);
-  assert.match(html, /Shared Name \[id: skill-a\]/);
-  assert.match(html, /shared name \[id: skill-b\]/);
+  const text = visibleText(section);
+  assert.match(text, /Shared Name \[id: skill-a\]/);
+  assert.match(text, /shared name \[id: skill-b\]/);
   assert.match(html, /1 additional match beyond this sample/);
 
   const problems = accessibilityProblems({
@@ -437,19 +574,29 @@ test("shows IDs for names shared across different filter removals before samplin
       ["category", "links", true],
     ],
   );
-  const html = renderNodes([filterRecoveryExamplesSection(entries, filters)]);
-  assert.match(html, /Audit \[id: logs\]/);
-  assert.match(html, /AUDIT \[id: links\]/);
+  const text = visibleText(filterRecoveryExamplesSection(entries, filters));
+  assert.match(text, /Audit \[id: logs\]/);
+  assert.match(text, /AUDIT \[id: links\]/);
 
   // Move the second namesake beyond the category sample.
   const first = { ...entries[1], id: "other", name: "Link checker" };
-  const capped = filterRecoveryExamplesSection([first, ...entries], filters, {
-    sampleSize: 1,
-  });
-  const cappedHtml = renderNodes([capped]);
-  assert.match(cappedHtml, /Audit \[id: logs\]/);
-  assert.match(cappedHtml, /Link checker/);
-  assert.doesNotMatch(cappedHtml, /AUDIT|\[id: other\]/);
+  const combined = [first, ...entries];
+  const options = { sampleSize: 1 };
+  const result = buildFilterRecoveryExamples(combined, filters, options);
+  assert.deepEqual(
+    result.suggestions.flatMap(({ examples }) =>
+      examples.map(({ id, duplicateName }) => [id, duplicateName]),
+    ),
+    [
+      ["other", false],
+      ["logs", true],
+    ],
+  );
+  const capped = filterRecoveryExamplesSection(combined, filters, options);
+  const cappedText = visibleText(capped);
+  assert.match(cappedText, /Audit \[id: logs\]/);
+  assert.match(cappedText, /Link checker \[id: other\]/);
+  assert.doesNotMatch(cappedText, /AUDIT|\[id: links\]/);
 });
 
 test("keeps a task containing a comma distinct from two separate tasks", () => {
