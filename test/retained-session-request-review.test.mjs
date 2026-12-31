@@ -1132,6 +1132,50 @@ async function startDelivery() {
 }
 
 for (const fails of [true, false]) {
+  test(`a second Request arriving after delivery keeps the ${fails ? "failure" : "success"} across equivalent snapshots`, async () => {
+    const delay = Promise.withResolvers();
+    let calls = 0;
+    const { picker, open, submit } = await setup(
+      snapshot([skill]),
+      undefined,
+      () => {
+        calls++;
+        if (fails) throw new Error("not delivered");
+      },
+    );
+    await open();
+    let submissions = 0;
+    const browser = pickerBrowser({
+      ...picker,
+      actions: {
+        ...picker.actions,
+        async "request-new-session"(values) {
+          if (++submissions === 2) await delay.promise;
+          return submit(values);
+        },
+      },
+    });
+    const confirm = form(picker, "request-new-session");
+    const first = browser.submit(confirm);
+    const second = browser.submit(confirm);
+    await first;
+    // The script ignores the first response because the second click is newer.
+    assert.match(browser.main.innerHTML, /Request a new session/);
+    picker.receiveSnapshot(snapshot([{ ...skill }]));
+    const observed = picker.receiveSnapshot(
+      snapshot([{ ...tool, loaded: true }, skill]),
+    );
+    delay.resolve();
+    await second;
+
+    const outcome = fails ? /could not confirm/i : /session requested/i;
+    assert.match(browser.main.innerHTML, outcome);
+    assert.match(browser.announcement.textContent, outcome);
+    assert.equal(browser.main.innerHTML, observed.main);
+    assert.equal(browser.announcement.textContent, observed.announcement);
+    assert.equal(calls, 1);
+  });
+
   test(`repeat confirmation and Back share the delayed ${fails ? "failure" : "success"} across snapshots`, async () => {
     for (const items of [undefined, [skill], [tool], []]) {
       const { picker, submit, confirm, back, first, delivery, calls } =
@@ -1155,6 +1199,58 @@ for (const fails of [true, false]) {
     }
   });
 }
+
+test("a settled delivery notice follows the current support state until the reason changes", async () => {
+  const { picker, first, delivery, submit, back } = await startDelivery();
+  const unavailable = (reason) => ({
+    items: [skill],
+    newSession: { supported: false, reason },
+  });
+  picker.receiveSnapshot(unavailable("Offline"));
+  delivery.reject(new Error("not delivered"));
+  const result = await first;
+  assert.match(result.announcement, /could not confirm/i);
+  assert.deepEqual(picker.receiveSnapshot(unavailable("Offline")), result);
+  assert.deepEqual(await submit(back), result);
+
+  const changed = picker.receiveSnapshot(unavailable("Disabled"));
+  assert.match(changed.announcement, /Disabled/);
+  assert.doesNotMatch(
+    changed.main + changed.announcement,
+    /could not confirm/i,
+  );
+});
+
+test("a fresh interaction or changed session supersedes a settled delivery notice", async () => {
+  for (const change of [
+    ({ picker }) =>
+      picker.receiveSnapshot(snapshot([{ ...skill, tokens: 31 }])),
+    ({ picker }) =>
+      picker.receiveSnapshot({
+        items: [skill],
+        newSession: { supported: false, reason: "Unavailable" },
+      }),
+    ({ open }) => open(),
+    ({ picker }) =>
+      picker.actions.search({ action: ["search"], text: ["another"] }),
+    ({ search }) =>
+      search.actions.search({ action: ["search"], text: ["another"] }),
+  ]) {
+    const state = await setup();
+    const { picker, open, submit } = state;
+    await open();
+    const confirm = form(picker, "request-new-session");
+    const result = await submit(confirm);
+    assert.match(result.announcement, /New session requested/);
+    await change(state);
+    const latest = await submit(confirm);
+    assert.doesNotMatch(
+      latest.main + latest.announcement,
+      /New session requested/,
+    );
+    assert.equal(state.requests.length, 1);
+  }
+});
 
 test("Back expires earlier search forms even when the results stay the same", async () => {
   const { picker, open, submit, queries } = await setup();

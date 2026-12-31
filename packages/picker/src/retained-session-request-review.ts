@@ -224,6 +224,15 @@ function sameRetained(
   );
 }
 
+function sameSupport(
+  previous: NewSessionSupport,
+  current: NewSessionSupport,
+): boolean {
+  return previous.supported
+    ? current.supported
+    : !current.supported && previous.reason === current.reason;
+}
+
 type Review = { id: string };
 type SearchOffer = {
   state: SearchState | undefined;
@@ -311,7 +320,7 @@ export function createRetainedSessionRequestReview(
   let offerSequence = 0;
   let reviewSequence = 0;
   let observation = 0;
-  let notice: string | null = null;
+  let notice: { message: string; searchRevision?: number } | null = null;
 
   function isSearchScreen(view: PickerView): boolean {
     return (
@@ -412,9 +421,13 @@ export function createRetainedSessionRequestReview(
         if (!support.supported) messages.push(support.reason);
       }
     }
-    if (notice) {
-      body.unshift(el("p", {}, notice));
-      messages.unshift(notice);
+    if (
+      notice &&
+      (notice.searchRevision === undefined ||
+        notice.searchRevision === search.currentRevision().id)
+    ) {
+      body.unshift(el("p", {}, notice.message));
+      messages.unshift(notice.message);
     }
     return {
       title: base.title,
@@ -436,7 +449,13 @@ export function createRetainedSessionRequestReview(
     }
     // Observations can replace the rows while we wait. Only a newer user
     // interaction supersedes a request already handed to the caller.
-    if (delivery && pending.has(delivery.id)) notice = delivery.message;
+    if (delivery && pending.has(delivery.id)) {
+      // A direct action on the shared controller can also start a new search.
+      notice = {
+        message: delivery.message,
+        searchRevision: search.currentRevision().id,
+      };
+    }
     return renderUpdate(currentView());
   }
 
@@ -454,7 +473,9 @@ export function createRetainedSessionRequestReview(
     notice = null;
     if (retained.length === 0) {
       if (review)
-        notice = "No unloaded items are currently marked as retained.";
+        notice = {
+          message: "No unloaded items are currently marked as retained.",
+        };
       review = null;
     } else if (!support.supported) {
       review = null;
@@ -474,8 +495,10 @@ export function createRetainedSessionRequestReview(
         (!snapshot.newSession.supported || !sameRetained(retained, next))
       ) {
         review = { id: String(++reviewSequence) };
-        notice =
-          "Session updates disagree. Try again to refresh the list or go back to search.";
+        notice = {
+          message:
+            "Session updates disagree. Try again to refresh the list or go back to search.",
+        };
         return update();
       }
       const reviewed = new Map(retained.map(({ id, kind }) => [id, kind]));
@@ -485,14 +508,18 @@ export function createRetainedSessionRequestReview(
         retained.some(({ id, kind }) => reviewed.get(id) !== kind)
       ) {
         review = { id: String(++reviewSequence) };
-        notice =
-          "Retained items changed. Review the updated list before requesting a new session.";
+        notice = {
+          message:
+            "Retained items changed. Review the updated list before requesting a new session.",
+        };
         return update();
       }
     } catch {
       if (active === review) {
-        notice =
-          "Could not refresh retained items. Try again or go back to search.";
+        notice = {
+          message:
+            "Could not refresh retained items. Try again or go back to search.",
+        };
       }
       return update();
     }
@@ -592,10 +619,11 @@ export function createRetainedSessionRequestReview(
     currentView,
     receiveSnapshot(snapshot) {
       const next = findRetained(snapshot.items);
+      // Even an equivalent push can conflict with an outstanding read. Count
+      // it, but keep the current review or delivery notice for late clicks.
       observation++;
       if (
-        review &&
-        snapshot.newSession.supported &&
+        sameSupport(support, snapshot.newSession) &&
         sameRetained(retained, next)
       )
         return renderUpdate(currentView());
