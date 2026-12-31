@@ -478,6 +478,7 @@ test("resets choices when only a package version or HTTPS address changes", () =
     },
     packagePlan,
   ).choices;
+  assert.equal(packageChoice[0].source, '["package","@example/first","1.0.0"]');
   const changedPackagePlan = planServerOffers(
     [
       {
@@ -515,6 +516,7 @@ test("resets choices when only a package version or HTTPS address changes", () =
     },
     urlPlan,
   ).choices;
+  assert.equal(urlChoice[0].source, '["url","https://one.example.test/mcp"]');
   const changedUrlPlan = planServerOffers(
     [
       {
