@@ -116,24 +116,24 @@ test("keeps candidate and automatic groups separate and clears unloads on automa
   });
 });
 
-test("does not report an unloaded belt item as an unloaded user addition", async () => {
+test("does not report an unloaded belt record as an unloaded user addition", async () => {
   const memory = openSaveMemory(memoryFile(undefined));
   const explanation = await explainSaveQuestionRound({
     memory,
     project: "synthetic-project",
     events: [
-      load("belt-item"),
-      unload("belt-item"),
+      load("belt:starter", "user", 1, "belt"),
+      unload("belt:starter", 1, "belt"),
       load("extra-a"),
       end(1),
       end(2),
     ],
-    beltItems: [item("belt-item")],
+    beltItems: [item("belt-member")],
   });
   assert.deepEqual(explanation.breakdown, {
     candidates: [item("extra-a")],
     automatic: [],
-    belt: [item("belt-item")],
+    belt: [item("belt-member")],
     unloaded: [],
   });
 });

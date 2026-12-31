@@ -55,7 +55,12 @@ export async function explainSaveQuestionRound(o: {
     if (event.type === "load") {
       const itemKey = key(event.item);
       if (event.cause === "user") {
-        if (!beltKeys.has(itemKey)) userSeen.set(itemKey, event.item);
+        if (
+          (event.item.kind === "skill" || event.item.kind === "tool") &&
+          !beltKeys.has(itemKey)
+        ) {
+          userSeen.set(itemKey, event.item);
+        }
         automatic.delete(itemKey);
         unloaded.delete(itemKey);
       } else {
