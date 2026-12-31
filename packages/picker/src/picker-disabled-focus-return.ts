@@ -46,7 +46,8 @@ function focusState(view: PickerView, id: string): FocusState {
     if (attrs.id === id) {
       if (disabled) return "disabled";
       const control = tag === "button" || tag === "input" || tag === "select";
-      if (control && disabledByFieldset) return "disabled-fieldset";
+      if (disabledByFieldset && (control || tag === "fieldset"))
+        return "disabled-fieldset";
       if (
         hidden ||
         (tag === "input" && String(attrs.type).toLowerCase() === "hidden")

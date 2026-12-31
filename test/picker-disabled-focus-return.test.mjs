@@ -84,6 +84,26 @@ test("a disabled match needs the updated page heading until the button is restor
 const locked = (...children) => el("fieldset", { disabled: true }, ...children);
 const legend = (...children) => el("legend", {}, ...children);
 
+test("a fieldset needs tabindex for focus and loses focus inside a disabled fieldset", () => {
+  const id = "settings";
+  const settings = el("fieldset", { id, tabindex: "-1" }, legend("Settings"));
+  const before = replaceSubmit(settings);
+  const after = replaceSubmit(locked(settings));
+  assert.deepEqual(checkDisabledFocusReturn(before, after, id), {
+    focusedId: id,
+    before: "focusable",
+    after: "disabled-fieldset",
+    lookupFoundUnavailable: true,
+    destination: { kind: "heading", title: after.title, tabindex: -1 },
+  });
+
+  const plain = replaceSubmit(el("fieldset", { id }, legend("Settings")));
+  assert.equal(
+    checkDisabledFocusReturn(before, plain, id).after,
+    "not-focusable",
+  );
+});
+
 test("only the first direct legend exempts its descendants from that fieldset", () => {
   const inside = legend(el("span", {}, submit));
   const exempt = replaceSubmit(locked("Selection", inside));
