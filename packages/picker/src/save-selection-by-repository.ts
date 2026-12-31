@@ -1,9 +1,6 @@
 /** Companion view to review and adjust skill selections grouped by repository. */
 
-import type {
-  SaveQuestion,
-  SaveQuestionItem,
-} from "../../core/src/save-question.ts";
+import type { SaveQuestion } from "../../core/src/save-question.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
 import {
   actionForm,
@@ -392,7 +389,14 @@ export function saveSelectionByRepositoryOverviewView(
   state: RepositoryDraft = {},
 ): PickerView {
   const summary = summarizeSaveSelectionByRepository(question, state);
+  return renderOverview(question, state, summary);
+}
 
+function renderOverview(
+  question: SaveQuestion,
+  state: RepositoryDraft,
+  summary: SaveSelectionRepositorySummary,
+): PickerView {
   const children: ViewNode[] = [
     el("h2", {}, "Skills by repository"),
     el("p", {}, "Draft name: ", el("code", {}, summary.name)),
@@ -674,10 +678,18 @@ export function applySaveSelectionRepositoryReview(
     }
   }
 
-  const isSelected = (entry: SaveQuestionItem) =>
-    selected.has(refKey(entry.ref));
-  const selectedCount = repoItems.filter(isSelected).length;
-  const counts = `${selectedCount} of ${repoItems.length} selected`;
+  // A blocked draft can retain definitions for recovery that are no longer
+  // selected in the current overview.
+  const draft: RepositoryDraft = {
+    ...state,
+    ...(name === null ? {} : { name }),
+    ...draftSelection(question, selected),
+  };
+  const summary = summarizeSaveSelectionByRepository(question, draft);
+  const group = summary.repositories.find((entry) => entry.repo === repo);
+  if (!group) return null;
+  const { selectedCount, totalCount } = group;
+  const counts = `${selectedCount} of ${totalCount} selected`;
   let announcement: string;
   if (status === "review-required") {
     announcement = reviewed.conflicting
@@ -688,25 +700,20 @@ export function applySaveSelectionRepositoryReview(
       ? `${repo}: review cancelled. ${counts}.`
       : `${repo}: review cancelled. ${counts}; draft unchanged.`;
   } else {
-    announcement = `${repo}: ${counts}. ${question.items.filter(isSelected).length} of ${question.items.length} items selected overall.`;
+    announcement = `${repo}: ${counts}. ${summary.selectedCount} of ${summary.totalCount} items selected overall.`;
   }
   if (droppedRefCount > 0) {
     announcement += ` ${CLEARED_MESSAGE}`;
   }
-  const nextState: RepositoryDraft = {
-    ...state,
-    ...(name === null ? {} : { name }),
-    ...draftSelection(question, selected),
-    message: announcement,
-  };
+  const nextState = { ...draft, message: announcement };
 
   return {
     status,
     repo,
     state: nextState,
     selectedCount,
-    totalCount: repoItems.length,
+    totalCount,
     announcement,
-    view: saveSelectionByRepositoryOverviewView(question, nextState),
+    view: renderOverview(question, nextState, summary),
   };
 }

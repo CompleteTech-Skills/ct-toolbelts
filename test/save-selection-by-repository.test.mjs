@@ -1062,6 +1062,16 @@ test("a blocked edit preserves the original definition without authorizing a con
     );
     assert.equal(blocked.status, "review-required");
     assert.deepEqual(blocked.state.selected, draft.selected);
+    assert.equal(blocked.selectedCount, 0);
+    assert.equal(blocked.totalCount, 2);
+    const html = renderPage(blocked.view);
+    assert.match(html, /0 of 2 selected/);
+    assert.match(html, /1 of 3 items selected overall/);
+    assert.equal(
+      summarizeSaveSelectionByRepository(q, blocked.state).repositories[0]
+        .selectedCount,
+      1,
+    );
     const fields = formValues(blocked.view, repo);
     for (const state of [undefined, blocked.state]) {
       const reopened = openSaveSelectionRepositoryReview(latest, fields, state);
@@ -1070,4 +1080,27 @@ test("a blocked edit preserves the original definition without authorizing a con
       ]);
     }
   }
+});
+
+test("a blocked review still counts matching siblings in the reviewed repository", () => {
+  const q = makeQuestion();
+  const [first, sibling, other, tool] = q.items;
+  const repo = first.item.repo;
+  const draft = { selected: [first.ref, sibling.ref, tool.ref] };
+  const opened = openSaveSelectionRepositoryReview(
+    q,
+    formValues(saveSelectionByRepositoryOverviewView(q, draft), repo),
+  );
+  const conflict = { ...other, ref: first.ref };
+  const blocked = applySaveSelectionRepositoryReview(
+    { ...q, items: [conflict, first, sibling, tool] },
+    formValues(opened.view, "apply"),
+    opened.state,
+  );
+  assert.equal(blocked.status, "review-required");
+  assert.equal(blocked.selectedCount, 1);
+  assert.equal(blocked.totalCount, 2);
+  const html = renderPage(blocked.view);
+  assert.match(html, /1 of 2 selected/);
+  assert.match(html, /2 of 4 items selected overall/);
 });
