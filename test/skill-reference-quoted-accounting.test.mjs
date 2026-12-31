@@ -30,6 +30,9 @@ async function call(server, id, name, args = {}) {
 }
 
 test("quoted shipped file accounting survives a repeated read after restart", async (t) => {
+  assert.equal(FIRST_FILE.includes('"'), false);
+  assert.equal(SECOND_FILE.includes('"'), false);
+
   const root = await realpath(
     await mkdtemp(join(tmpdir(), "quoted-reference-accounting-")),
   );
