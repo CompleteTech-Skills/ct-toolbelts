@@ -63,7 +63,7 @@ export function serverOfferFieldName(index: number): string {
   return `offer-${index}`;
 }
 
-/** Stable identity for the complete offered source, including package version or URL. */
+/** Stable identity for the complete offered source, including command and tools. */
 export function serverOfferSourceIdentity(offer: ServerOffer): string {
   return offer.kind === "runs-program"
     ? JSON.stringify([
