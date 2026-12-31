@@ -316,9 +316,7 @@ export function contextUsage(input: {
       return {
         ...item,
         charactersUntilNextToken: distancesKnown
-          ? codePoints === 0
-            ? 4
-            : 4 - ((codePoints - 1) % 4)
+          ? item.tokens * 4 + 1 - codePoints
           : null,
         trailingCharactersToRemoveForOneToken:
           distancesKnown && item.tokens > 0 ? ((codePoints - 1) % 4) + 1 : null,

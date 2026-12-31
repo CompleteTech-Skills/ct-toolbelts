@@ -5,19 +5,24 @@ import { estimateItemSize } from "../packages/core/src/item-size.ts";
 import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 
 function distances(text) {
-  const count = [...text].length;
+  const points = [...text];
   const tokens = estimateItemSize(text);
+  const steps = [1, 2, 3, 4];
   return {
     tokens,
-    charactersUntilNextToken: count === 0 ? 4 : 4 - ((count - 1) % 4),
+    charactersUntilNextToken: steps.find(
+      (n) => estimateItemSize(text + "😀".repeat(n)) === tokens + 1,
+    ),
     trailingCharactersToRemoveForOneToken:
-      tokens === 0 ? null : ((count - 1) % 4) + 1,
+      steps.find(
+        (n) => estimateItemSize(points.slice(0, -n).join("")) === tokens - 1,
+      ) ?? null,
   };
 }
 
 test("headroom follows the ceiling estimate at each four-code-point boundary", () => {
   for (const [text, expected] of [
-    ["", 4],
+    ["", 1],
     ["a", 4],
     ["abc", 2],
     ["abcd", 1],
@@ -27,6 +32,36 @@ test("headroom follows the ceiling estimate at each four-code-point boundary", (
       events: [{ kind: "skill", name: "guide", event: "loaded", text }],
     });
     assert.equal(item(usage, "guide").charactersUntilNextToken, expected, text);
+  }
+});
+
+test("traced replacements keep both distances through a clear and Unicode regrowth", () => {
+  const tool = {
+    kind: "tool",
+    serverId: "s",
+    name: "lookup",
+    event: "definition-shown",
+    textMode: "current",
+  };
+  const events = [{ ...tool, text: "previous definition" }];
+  for (let length = 0; length <= 9; length++) {
+    const text = "😀".repeat(length);
+    events.push({ ...tool, text });
+    const usage = contextUsage({ events, trace: true });
+    const current = length > 0;
+    assert.deepEqual(usage.items, [
+      {
+        kind: "tool",
+        serverId: "s",
+        name: "lookup",
+        loaded: false,
+        resident: false,
+        inContext: current,
+        definitionInContext: current,
+        ...distances(text),
+      },
+    ]);
+    assert.equal(usage.eventTrace.at(-1).afterTokens, usage.items[0].tokens);
   }
 });
 
@@ -153,7 +188,8 @@ test("distinguishes hidden tools, visible empty text, and reported totals", () =
     null,
   );
   assert.equal(item(usage, "empty").definitionInContext, false);
-  assert.equal(item(usage, "empty").charactersUntilNextToken, 4);
+  assert.equal(item(usage, "empty").tokens, 0);
+  assert.equal(item(usage, "empty").charactersUntilNextToken, 1);
   assert.equal(
     item(usage, "empty").trailingCharactersToRemoveForOneToken,
     null,
