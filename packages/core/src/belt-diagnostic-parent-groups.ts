@@ -43,6 +43,9 @@ type Parent = {
 
 type ToolIdentity = { server: string; name: string };
 
+const usableIdentity = (value: unknown): value is string =>
+  typeof value === "string" && value.trim().length > 0;
+
 const TOOL_FIELD = /^items\[(0|[1-9]\d*)\]\.tools\[(0|[1-9]\d*)\](?:$|\.|\[)/;
 const ITEM_FIELD = /^items\[(0|[1-9]\d*)\](?:$|\.|\[)/;
 const SKILL_FIELDS = new Set(["name", "repo", "path", "commit", "found_on"]);
@@ -130,14 +133,14 @@ export function groupBeltProblemsByParent(
           }
           const server = "server" in item ? item.server : undefined;
           const tools = item.tools;
-          if (typeof server !== "string" || !Array.isArray(tools)) {
+          if (!usableIdentity(server) || !Array.isArray(tools)) {
             return [];
           }
           return tools.map((tool): ToolIdentity | undefined =>
             typeof tool === "object" &&
             tool !== null &&
             "name" in tool &&
-            typeof tool.name === "string"
+            usableIdentity(tool.name)
               ? { server, name: tool.name }
               : undefined,
           );

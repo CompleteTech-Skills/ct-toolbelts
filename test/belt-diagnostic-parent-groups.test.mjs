@@ -135,6 +135,70 @@ test("counts repeated tool names on one server once", () => {
   );
 });
 
+test("counts tools with blank server or tool names as unidentifiable", () => {
+  const blankServers = [
+    ...header,
+    "items:",
+    "  - kind: tool",
+    '    server: ""',
+    "    package: npm:@example/alpha@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+    "  - kind: tool",
+    '    server: ""',
+    "    package: npm:@example/beta@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+    "  - kind: tool",
+    '    server: " "',
+    "    package: npm:@example/gamma@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+    "  - kind: tool",
+    '    server: " "',
+    "    package: npm:@example/delta@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+  ].join("\n");
+  const blankServerResult = readBelt(blankServers, "portable");
+  assert.equal(blankServerResult.ok, false);
+  const blankServerGroups = groupBeltProblemsByParent(
+    blankServerResult,
+    blankServers,
+  );
+  assert.equal(blankServerGroups.ok, false);
+  assert.equal(blankServerGroups.distinctTools, 4);
+
+  const blankNames = [
+    ...header,
+    "items:",
+    "  - kind: tool",
+    "    server: alpha",
+    "    package: npm:@example/alpha@1.0.0",
+    "    tools:",
+    '      - name: " "',
+    "        fingerprint: bad",
+    '      - name: " "',
+    "        fingerprint: bad",
+    '      - name: ""',
+    "        fingerprint: bad",
+    '      - name: ""',
+    "        fingerprint: bad",
+  ].join("\n");
+  const blankNameResult = readBelt(blankNames, "portable");
+  assert.equal(blankNameResult.ok, false);
+  const blankNameGroups = groupBeltProblemsByParent(
+    blankNameResult,
+    blankNames,
+  );
+  assert.equal(blankNameGroups.ok, false);
+  assert.equal(blankNameGroups.distinctTools, 4);
+});
+
 test("uses the belt reader parser for identities after an @ description", () => {
   const text = [
     ...header,
