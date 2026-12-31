@@ -80,26 +80,14 @@ function compareValue(
   return previous === current ? "unchanged" : "changed";
 }
 
-// A saved score is still evidence. Consult availability only on the missing side.
-function unavailableReason(
+// Saved credits and scores say nothing about which sites were queried.
+// A pending site can explain a missing score, but hasn't failed.
+function unavailableSources(
   state: SearchState | null | undefined,
   side: "previous" | "current",
-) {
+): ReadonlyMap<string, string> {
   const reasons = new Map<string, string>();
-  let fallback: string | undefined;
-  // A failed search can explain any missing score. Recovery needs evidence
-  // that this particular site was skipped or present in saved offline rows.
-  if (side === "previous") {
-    if (state?.state === "offline") {
-      for (const row of state.rows) {
-        for (const source of row.sources) reasons.set(source, "offline");
-        for (const score of row.scores) reasons.set(score.source, "offline");
-      }
-    }
-  } else if (state?.state === "offline") {
-    fallback = "offline";
-  } else if (state?.state === "results") {
-    if (state.allSourcesFailed) fallback = "all sources failed";
+  if (side === "current" && state?.state === "results") {
     for (const source of state.pendingSources ?? [])
       reasons.set(source, "pending");
   }
@@ -107,7 +95,7 @@ function unavailableReason(
     for (const entry of state.skipped)
       reasons.set(entry.source, `skipped (${entry.reason})`);
   }
-  return (source: string) => reasons.get(source) ?? fallback;
+  return reasons;
 }
 
 /** Use the picker's ID and (source, label) matching, including its duplicate checks.
@@ -120,14 +108,18 @@ export function compareScoreScaleRevisions(
   const comparison = compareSourceScoreChanges(previous, current);
   if (comparison.status === "omitted") return comparison;
 
-  const previousFailure = unavailableReason(previous, "previous");
-  const nowUnavailable = unavailableReason(current, "current");
+  const previousFailures = unavailableSources(previous, "previous");
+  const nowUnavailable = unavailableSources(current, "current");
   const revisions: ScoreScaleRevision[] = [];
 
-  const replies = current.returnedIdsBySource;
+  // A search with no successful sources cannot confirm any saved reply IDs.
+  const replies =
+    current.state === "results" && !current.allSourcesFailed
+      ? current.returnedIdsBySource
+      : undefined;
 
   function previousOnly(score: ResultScore, currentId?: string): Revision {
-    const reason = nowUnavailable(score.source);
+    const reason = nowUnavailable.get(score.source);
     if (reason) return { kind: "source-unavailable", previous: score, reason };
     if (currentId === undefined)
       return { kind: "result-absent", previous: score };
@@ -143,8 +135,10 @@ export function compareScoreScaleRevisions(
     score: ResultScore,
     kind: "added" | "result-appeared",
   ): Revision {
-    const reason = previousFailure(score.source);
-    return reason && replies?.has(score.source) && !nowUnavailable(score.source)
+    const reason = previousFailures.get(score.source);
+    return reason &&
+      replies?.has(score.source) &&
+      !nowUnavailable.has(score.source)
       ? { kind: "recovered", current: score, reason }
       : { kind, current: score };
   }
@@ -277,7 +271,7 @@ function describe(change: Revision): ViewNode[] {
       ];
     case "recovered":
       return [
-        `Source recovered. Previous search status was “${change.reason}”. Now `,
+        `Source recovered. It was ${change.reason} in the previous search. Now `,
         display(change.current),
         ".",
       ];
@@ -324,6 +318,20 @@ function describe(change: Revision): ViewNode[] {
   }
 }
 
+function searchNotice(
+  state: SearchState | null | undefined,
+  side: "previous" | "current",
+): string {
+  if (state?.state === "offline") {
+    return state.rows.length
+      ? `The ${side} search used saved offline results. `
+      : `The ${side} search was offline with no saved results. `;
+  }
+  if (state?.state === "results" && state.allSourcesFailed)
+    return `All attempted sources failed in the ${side} search. `;
+  return "";
+}
+
 export function scoreScaleRevisionsView(
   previous: ScoreScaleSnapshot | null | undefined,
   current: ScoreScaleSnapshot,
@@ -346,13 +354,10 @@ export function scoreScaleRevisionsView(
       : count === 0
         ? "No confirmed scale changes."
         : `${count} confirmed scale ${count === 1 ? "change" : "changes"}.`;
-  const context =
-    current.state === "offline"
-      ? "Showing saved offline results. "
-      : previous?.state === "offline"
-        ? "Comparing with saved offline results. "
-        : "";
-  const announcement = context + summary;
+  const announcement =
+    searchNotice(previous, "previous") +
+    searchNotice(current, "current") +
+    summary;
   body.push(el("p", {}, announcement));
   if (revisions.length) {
     body.push(

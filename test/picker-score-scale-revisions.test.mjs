@@ -513,6 +513,42 @@ test("only the source that timed out recovers when another was still searching",
   );
 });
 
+test("a saved catalog credit does not turn a site's first reply into recovery", async () => {
+  const saved = [row("a", [], ["skills.sh"])];
+  const offline = (source) =>
+    progress(saved, [], {}, [
+      { source, reason: "offline", message: "Offline" },
+    ]);
+  const quality = score(4, 5, "skills.sh");
+  const reply = await search({
+    "skills.sh": [row("a", [quality]), row("b", [quality])],
+  });
+
+  const before = offline("south");
+  assert.deepEqual(
+    revisions(before, reply).map((r) => [r.id, r.kind]),
+    [
+      ["a", "added"],
+      ["b", "result-appeared"],
+    ],
+  );
+  assert.match(render(before, reply), /saved offline results/i);
+  assert.doesNotMatch(render(before, reply), /recovered/i);
+
+  const skipped = offline("skills.sh");
+  assert.deepEqual(
+    revisions(skipped, reply).map((r) => [r.id, r.kind, r.reason]),
+    [
+      ["a", "recovered", "skipped (offline)"],
+      ["b", "recovered", "skipped (offline)"],
+    ],
+  );
+  assert.match(
+    render(skipped, reply),
+    /Source recovered\. It was skipped \(offline\)/,
+  );
+});
+
 for (const reason of ["timeout", "offline"]) {
   test(`North's first result is new when only South failed with ${reason}`, () => {
     const failed = progress([], [], {}, [
@@ -525,11 +561,11 @@ for (const reason of ["timeout", "offline"]) {
     assert.doesNotMatch(render(failed, north), /recovered/i);
 
     const [missing] = revisions(north, failed);
-    assert.equal(missing.kind, "source-unavailable");
-    assert.equal(
-      missing.reason,
-      reason === "timeout" ? "all sources failed" : "offline",
-    );
+    assert.equal(missing.kind, "result-absent");
+    assert.equal(missing.reason, undefined);
+    assert.match(render(north, failed), /Result absent/);
+    if (reason === "offline")
+      assert.match(render(north, failed), /no saved results/i);
 
     const south = progress([row("a", [score(2, 5, "South")])], [], {
       South: ["a"],
@@ -537,10 +573,72 @@ for (const reason of ["timeout", "offline"]) {
     const [recovery] = revisions(failed, south);
     assert.equal(recovery.kind, "recovered");
     assert.equal(recovery.reason, `skipped (${reason})`);
+    const [unavailable] = revisions(south, failed);
+    assert.equal(unavailable.kind, "source-unavailable");
+    assert.equal(unavailable.reason, `skipped (${reason})`);
+  });
+
+  test(`a failed refresh (${reason}) reports the search failure once and leaves unqueried scores absent`, () => {
+    const quality = score(4, 5, "skills.sh");
+    const before = progress([row("a", [quality]), row("b", [quality])], [], {
+      "skills.sh": ["a", "b"],
+    });
+    const after = progress([row("a", [], ["skills.sh"])], [], {}, [
+      { source: "south", reason, message: "Unavailable" },
+    ]);
+    assert.deepEqual(
+      revisions(before, after).map((r) => [r.id, r.kind, r.reason]),
+      [
+        ["a", "score-absent", undefined],
+        ["b", "result-absent", undefined],
+      ],
+    );
+    const view = scoreScaleRevisionsView(before, after);
+    const notice =
+      reason === "offline" ? /offline/gi : /all attempted sources failed/gi;
+    const html = renderNodes(view.body);
+    assert.equal(view.announcement.match(notice)?.length, 1);
+    assert.equal(html.match(notice)?.length, 1);
+    assert.match(html, /Score only in previous results.*Result absent/);
+    assert.doesNotMatch(html, /Source offline|Source all|Source skipped/i);
+  });
+
+  test(`a failed refresh (${reason}) cannot reuse saved reply IDs as proof of a drop or recovery`, () => {
+    const before = progress([row("a", [score(4, 5)])], [], { North: ["a"] }, [
+      { source: "West", reason: "offline", message: "Offline" },
+    ]);
+    const failed = progress([row("a", [score(2, 5, "West")])], [], {}, [
+      { source: "South", reason, message: "Unavailable" },
+    ]);
+    const saved = withReplies(failed, { North: ["a"], West: ["a"] });
+    assert.deepEqual(
+      revisions(before, saved).map((r) => [r.source, r.kind]),
+      [
+        ["North", "score-absent"],
+        ["West", "added"],
+      ],
+    );
   });
 }
 
-test("offline recovery is limited to sites identified in saved rows or skips", () => {
+test("failure notices identify each search even when neither has any scores", () => {
+  const offline = progress([], [], {}, [
+    { source: "North", reason: "offline", message: "Offline" },
+  ]);
+  const timeout = progress([], [], {}, [
+    { source: "South", reason: "timeout", message: "Timed out" },
+  ]);
+  assert.match(
+    scoreScaleRevisionsView(offline, timeout).announcement,
+    /previous search was offline.*All attempted sources failed in the current search/i,
+  );
+  assert.match(
+    scoreScaleRevisionsView(timeout, offline).announcement,
+    /All attempted sources failed in the previous search.*current search was offline/i,
+  );
+});
+
+test("a saved score is not evidence that its site failed", () => {
   const offline = snapshot([row("a", [score(2, 5, "West")], ["South"])], {
     state: "offline",
     skipped: [{ source: "South", reason: "offline", message: "Offline" }],
@@ -557,7 +655,7 @@ test("offline recovery is limited to sites identified in saved rows or skips", (
     [
       ["a", "North", "added", undefined],
       ["a", "South", "recovered", "skipped (offline)"],
-      ["b", "West", "recovered", "offline"],
+      ["b", "West", "result-appeared", undefined],
       ["b", "North", "result-appeared", undefined],
     ],
   );
@@ -591,13 +689,10 @@ test("an offline refresh can retain a saved score or lose a whole row before rec
     /offline.*4 \/ 5.*4 \/ 10.*recovered.*2 \/ 10/i,
   );
   const noScores = snapshot([row("a", [], ["North"])], { state: "offline" });
-  assert.equal(
-    revisions(single(saved), noScores)[0].kind,
-    "source-unavailable",
-  );
+  assert.equal(revisions(single(saved), noScores)[0].kind, "score-absent");
   assert.equal(
     revisions(noScores, withReplies(single(saved), { North: ["a"] }))[0].kind,
-    "recovered",
+    "added",
   );
 });
 
