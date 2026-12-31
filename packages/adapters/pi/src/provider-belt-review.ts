@@ -75,11 +75,36 @@ function groups(items: readonly ApprovalItem[]): Group[] {
   });
 }
 
-function itemRow(item: ApprovalItem): ScreenRow {
+function ambiguityKey(item: ApprovalItem): string {
+  return JSON.stringify([item.provider, item.name, item.version]);
+}
+
+function originDetail(item: ApprovalItem): string | null {
+  if (item.kind === "skill" && item.origin?.kind === "skill")
+    return `repository ${item.origin.repo} | folder ${item.origin.path}`;
+  if (item.kind === "tool" && item.origin?.kind === "tool")
+    return `server ${item.origin.server}`;
+  return null;
+}
+
+function itemRow(item: ApprovalItem, showOrigin: boolean): ScreenRow {
+  const details = [
+    `${item.kind} | version ${item.version} | trust ${item.trust} | flags ${item.flags.length === 0 ? "none" : item.flags.join(", ")}`,
+  ];
+  if (showOrigin) {
+    const origin = originDetail(item);
+    if (origin !== null) details.push(origin);
+  }
+  if (
+    item.decision.outcome === "soft-warning" ||
+    (item.decision.outcome !== "allowed" &&
+      item.decision.outcome !== "approval-required")
+  )
+    details.push(`${item.decision.outcome}: ${item.decision.reason}`);
   return {
     id: `item:${item.id}`,
     text: `${item.kind}: ${item.name}`,
-    detail: `${item.kind} | version ${item.version} | trust ${item.trust} | flags ${item.flags.length === 0 ? "none" : item.flags.join(", ")}`,
+    detail: details.join(" | "),
     selected: false,
   };
 }
@@ -96,6 +121,11 @@ function pageItems(request: ApprovalRequest, page: Page): ApprovalItem[] {
 function makeView(request: ApprovalRequest, page: Page): ScreenView {
   const items = pageItems(request, page);
   const providerGroups = groups(items);
+  const ambiguityCounts = new Map<string, number>();
+  for (const item of request.items) {
+    const key = ambiguityKey(item);
+    ambiguityCounts.set(key, (ambiguityCounts.get(key) ?? 0) + 1);
+  }
   const rows: ScreenRow[] = [];
   for (const group of providerGroups) {
     rows.push({
@@ -104,7 +134,11 @@ function makeView(request: ApprovalRequest, page: Page): ScreenView {
       detail: `${group.items.length} ${page === "questions" ? "item(s) needing approval" : page === "covered" ? "covered item(s)" : "blocked item(s)"}`,
       selected: false,
     });
-    rows.push(...group.items.map(itemRow));
+    rows.push(
+      ...group.items.map((item) =>
+        itemRow(item, (ambiguityCounts.get(ambiguityKey(item)) ?? 0) > 1),
+      ),
+    );
   }
   const counts = sortForApproval(request.items);
   const actions: ScreenAction[] = [

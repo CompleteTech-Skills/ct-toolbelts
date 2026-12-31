@@ -100,6 +100,85 @@ test("covered and blocked pages are inspectable and never appear among questions
   );
 });
 
+test("shows origins when items with the same visible label come from different sources", () => {
+  const view = providerBeltReviewView(
+    request([
+      item("server-a:search", "provider", "approval-required", {
+        origin: { kind: "tool", server: "server-a" },
+      }),
+      item("server-b:search", "provider", "approval-required", {
+        origin: { kind: "tool", server: "server-b" },
+      }),
+      item("unique", "provider", "approval-required", {
+        name: "unique",
+        origin: { kind: "tool", server: "server-unique" },
+      }),
+    ]),
+  );
+  assert.match(view.rows[1].detail, /server server-a/);
+  assert.match(view.rows[2].detail, /server server-b/);
+  assert.doesNotMatch(view.rows[3].detail, /server server-unique/);
+});
+
+test("shows soft-warning and blocked outcomes with their reasons", () => {
+  const screen = createProviderBeltReview(
+    request([
+      item("changed", "provider", "soft-warning", {
+        decision: {
+          outcome: "soft-warning",
+          reason: "Approved item changed",
+          requiresHumanApproval: false,
+        },
+      }),
+      item("paused", "provider", "paused", {
+        decision: {
+          outcome: "paused",
+          reason: "Provider paused",
+          requiresHumanApproval: false,
+        },
+      }),
+      item("unverified", "provider", "unverified", {
+        decision: {
+          outcome: "unverified",
+          reason: "Source could not be verified",
+          requiresHumanApproval: false,
+        },
+      }),
+    ]),
+    () => {},
+  );
+  chooseAction(screen, 1);
+  assert.match(
+    screen.view().rows[1].detail,
+    /soft-warning: Approved item changed/,
+  );
+  const blockedScreen = createProviderBeltReview(
+    request([
+      item("paused", "provider", "paused", {
+        decision: {
+          outcome: "paused",
+          reason: "Provider paused",
+          requiresHumanApproval: false,
+        },
+      }),
+      item("unverified", "provider", "unverified", {
+        decision: {
+          outcome: "unverified",
+          reason: "Source could not be verified",
+          requiresHumanApproval: false,
+        },
+      }),
+    ]),
+    () => {},
+  );
+  chooseAction(blockedScreen, 2);
+  assert.match(blockedScreen.view().rows[1].detail, /paused: Provider paused/);
+  assert.match(
+    blockedScreen.view().rows[2].detail,
+    /unverified: Source could not be verified/,
+  );
+});
+
 test("refresh moves a newly covered item out of questions and preserves server identities", () => {
   const first = request([
     item("server-a:search", "server-a", "approval-required"),
