@@ -314,7 +314,7 @@ export function searchView(s: SearchState): PickerView {
       return {
         title: TITLE,
         body,
-        announcement: `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.pendingSources?.length ?? 0, "source still searching", "sources still searching")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}`,
+        announcement: `${countLabel(s.rows.length, "result", "results")}${s.pendingSources && s.pendingSources.length > 0 ? `, ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}` : ""}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}`,
       };
     }
   }

@@ -44,7 +44,7 @@ function textOf(nodes) {
     .join("");
 }
 
-test("keeps checked rows through duplicate attribution and reports pending, skipped and missing selections", async () => {
+test("keeps checked rows through duplicate attribution and waits for pending sources before reporting missing selections", async () => {
   const delayed = deferred();
   const timers = fakeTimers();
   const updates = [];
@@ -77,7 +77,7 @@ test("keeps checked rows through duplicate attribution and reports pending, skip
         }),
       },
     ],
-    selectedIds: ["same", "gone"],
+    selectedIds: ["same", "arrives-late", "gone"],
     rowFromResult,
     startTimer: timers.startTimer,
     onUpdate: (snapshot) => updates.push(snapshot),
@@ -98,26 +98,39 @@ test("keeps checked rows through duplicate attribution and reports pending, skip
       .filter((node) => typeof node !== "string")
       .map((node) => node.attrs["aria-label"])
       .filter(Boolean),
-    ["Sources still searching", "Skipped sources", "Unresolved selections"],
+    ["Sources still searching", "Skipped sources"],
   );
   assert.match(renderUpdate(partial.view).main, /Still searching/);
   assert.match(
     renderUpdate(partial.view).announcement,
     /1 source still searching/,
   );
-  assert.deepEqual(partial.selectedIds, ["same", "gone"]);
-  assert.deepEqual(partial.unresolvedSelectionIds, ["gone"]);
+  assert.deepEqual(partial.selectedIds, ["same", "arrives-late", "gone"]);
+  assert.deepEqual(partial.unresolvedSelectionIds, []);
   assert.match(textOf(partial.view.body), /Shared/);
+  assert.doesNotMatch(textOf(partial.view.body), /no longer available/);
+  assert.doesNotMatch(
+    renderUpdate(partial.view).announcement,
+    /no longer available/,
+  );
 
   delayed.resolve({
     ok: true,
-    results: [{ id: "same", name: "Shared", score: 10 }],
+    results: [
+      { id: "same", name: "Shared", score: 10 },
+      { id: "arrives-late", name: "Late result", score: 7 },
+    ],
   });
   const final = await running;
   assert.deepEqual(final.pendingSources, []);
-  assert.deepEqual(final.selectedIds, ["same", "gone"]);
+  assert.deepEqual(final.selectedIds, ["same", "arrives-late", "gone"]);
+  assert.deepEqual(final.unresolvedSelectionIds, ["gone"]);
   assert.deepEqual(final.rows[0].sources, ["alpha", "beta", "slow"]);
   assert.match(renderUpdate(final.view).main, /value="same"[^>]* checked/);
+  assert.match(
+    renderUpdate(final.view).main,
+    /value="arrives-late"[^>]* checked/,
+  );
   assert.match(
     renderUpdate(final.view).announcement,
     /1 selected item no longer available/,
