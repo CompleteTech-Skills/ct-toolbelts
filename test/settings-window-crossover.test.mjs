@@ -62,6 +62,27 @@ test("finds finite integer crossovers and proves the smaller window still warns"
   }
 });
 
+test("searches through the largest safe integer for large finite crossovers", () => {
+  const result = settingsWindowCrossover(
+    {
+      items: [{ kind: "tool", tokens: 600_000_000_000_000, loaded: true }],
+    },
+    DEFAULT_SCORE_SETTINGS,
+    DEFAULT_SCORE_SETTINGS,
+  );
+
+  assert.equal(result.valid, true);
+  if (!result.valid) return;
+  const warning = result.thresholds.find(({ key }) => key === "warning");
+  assert.ok(warning);
+  assert.equal(warning.saved.status, "finite");
+  if (warning.saved.status !== "finite") return;
+  assert.equal(warning.saved.totalWindow, 6_134_969_325_153_375);
+  assert.equal(warning.saved.previousTotalWindow, 6_134_969_325_153_374);
+  assert.equal(warning.saved.score.display, "24.9");
+  assert.equal(warning.saved.previousScore.display, "25");
+});
+
 test("explains the resident tokens included in free-space crossovers", () => {
   for (const [unlistedTokens, listedTokens, expectedResidentTokens] of [
     [0, 900, 900],

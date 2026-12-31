@@ -108,8 +108,8 @@ function crossover(
     let high = minimum;
     while (!safeForThreshold(scoreAt(high), threshold)) {
       low = high;
-      if (high >= Math.floor(Number.MAX_SAFE_INTEGER / 2)) return null;
-      high = high === 0 ? 1 : high * 2;
+      if (high === Number.MAX_SAFE_INTEGER) return null;
+      high = high === 0 ? 1 : Math.min(high * 2, Number.MAX_SAFE_INTEGER);
     }
     while (high - low > 1) {
       const middle = low + Math.floor((high - low) / 2);
@@ -128,7 +128,9 @@ function crossover(
   if (!total || !free) {
     return {
       status: "invalid",
-      problems: ["Could not verify the neighboring whole context windows."],
+      problems: [
+        "Could not verify the neighboring whole context windows within the safe integer range.",
+      ],
     };
   }
   return {
