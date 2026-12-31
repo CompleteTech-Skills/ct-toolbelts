@@ -117,3 +117,20 @@ test("rejects a selected source that is not represented and preserves empty cove
     /Duplicate listingId/,
   );
 });
+
+test("keeps listings with no source attribution out of the removal count", () => {
+  const unattributed = listing({ sources: [] });
+  const result = trustMergedSourceWalkthrough(proposal, [unattributed]);
+
+  assert.deepEqual(result.items[0].currentSources, []);
+  assert.deepEqual(result.items[0].sourcesAfterRemoval, []);
+  assert.equal(result.items[0].survivingCopy, true);
+  assert.equal(result.counts.survivingCopies, 1);
+  assert.equal(result.counts.withoutSurvivingCopy, 0);
+
+  const html = renderNodes(
+    trustMergedSourceWalkthroughView(proposal, [unattributed]).body,
+  );
+  assert.match(html, /Surviving copy/);
+  assert.doesNotMatch(html, /No surviving copy/);
+});

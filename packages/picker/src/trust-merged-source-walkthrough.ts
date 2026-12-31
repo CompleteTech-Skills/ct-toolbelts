@@ -86,7 +86,9 @@ export function trustMergedSourceWalkthrough(
         afterRemoval,
         currentSources,
         sourcesAfterRemoval,
-        survivingCopy: sourcesAfterRemoval.length > 0,
+        // Without source attribution, this removal cannot be said to remove a copy.
+        survivingCopy:
+          currentSources.length === 0 || sourcesAfterRemoval.length > 0,
         currentlyCoveredBySelectedSource: current.matchedSources.includes(
           proposal.subjectId,
         ),
