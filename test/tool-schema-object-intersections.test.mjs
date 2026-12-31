@@ -329,6 +329,69 @@ test("falls back for fields containing nested closed objects and closed array it
   );
 });
 
+test("falls back for nested closed constraints without a simple object type", () => {
+  const closedForms = [
+    {
+      properties: { x: { type: "string" } },
+      additionalProperties: false,
+    },
+    {
+      type: ["object"],
+      properties: { x: { type: "string" } },
+      additionalProperties: false,
+    },
+    {
+      anyOf: [
+        {
+          type: "object",
+          properties: { x: { type: "string" } },
+          additionalProperties: false,
+        },
+        {
+          type: "object",
+          properties: { z: { type: "string" } },
+          additionalProperties: false,
+        },
+      ],
+    },
+    {
+      oneOf: [
+        {
+          type: "object",
+          properties: { x: { type: "string" } },
+          additionalProperties: false,
+        },
+      ],
+    },
+  ];
+
+  for (const closed of closedForms) {
+    const type = schemaToType({
+      allOf: [
+        {
+          type: "object",
+          properties: { n: closed },
+        },
+        {
+          type: "object",
+          properties: {
+            n: {
+              type: "object",
+              properties: { y: { type: "number" } },
+            },
+          },
+        },
+      ],
+    });
+
+    assert.equal(
+      type,
+      "{ n?: unknown; [key: string]: unknown }",
+      JSON.stringify(closed),
+    );
+  }
+});
+
 test("falls back conservatively to unknown for conflicting closed shapes and unsupported combinations", () => {
   const unsupported = [
     { allOf: [] },

@@ -354,8 +354,7 @@ function hasClosedObjectConstraint(
   const value = schema as Record<string, unknown>;
   const hasNestedResource =
     insideNestedResource || (schema !== root && Object.hasOwn(value, "$id"));
-  if (value.type === "object" && value.additionalProperties === false)
-    return true;
+  if (value.additionalProperties === false) return true;
   let hasClosedChild = false;
   if (Object.hasOwn(value, "$ref")) {
     if (!hasNestedResource) {
@@ -379,6 +378,8 @@ function hasClosedObjectConstraint(
     ...(Object.hasOwn(value, "items") ? [value.items] : []),
     ...(Array.isArray(value.prefixItems) ? value.prefixItems : []),
     ...(Array.isArray(value.allOf) ? value.allOf : []),
+    ...(Array.isArray(value.anyOf) ? value.anyOf : []),
+    ...(Array.isArray(value.oneOf) ? value.oneOf : []),
   ];
   return (
     hasClosedChild ||
