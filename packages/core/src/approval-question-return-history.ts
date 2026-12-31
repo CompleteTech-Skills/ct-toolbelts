@@ -409,6 +409,15 @@ function foldMemberSetting(
       pausedStepIndices.push(stepIndex);
     }
 
+    // A missing setting column breaks the chain even when membership changes
+    // remain observable in the diff.
+    if (columnMissing) {
+      if (lastDisappearance !== null) {
+        blockedReturnByUnavailable = true;
+      }
+      lastDisappearance = null;
+    }
+
     if (step.status === "ambiguous") {
       sawAmbiguous = true;
       allStayedQuestion = false;
@@ -438,7 +447,7 @@ function foldMemberSetting(
     } else if (step.status === "appeared") {
       sawAppeared = true;
       allStayedQuestion = false;
-      if (lastDisappearance !== null) {
+      if (!columnMissing && lastDisappearance !== null) {
         returnEvents.push(
           Object.freeze({
             disappearedAtStep: lastDisappearance.stepIndex,
@@ -451,7 +460,7 @@ function foldMemberSetting(
         lastDisappearance = null;
       }
     } else if (step.status === "stayed-question") {
-      if (lastDisappearance !== null) {
+      if (!columnMissing && lastDisappearance !== null) {
         returnEvents.push(
           Object.freeze({
             disappearedAtStep: lastDisappearance.stepIndex,
@@ -650,7 +659,7 @@ export function buildApprovalQuestionReturnHistory(
   >;
   let anyReturnedAfterRemoval = false;
   let anyUninterruptedQuestion = false;
-  let anyUnavailable = false;
+  let anyUnavailable = diffs.some((diff) => diff.summary.anyUnavailable);
   let anyAmbiguous = false;
   let anyPausedOutcome = false;
 

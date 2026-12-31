@@ -555,6 +555,85 @@ test("never bridges across missing columns or ambiguous identities", () => {
   assert.equal(ambiguousHistory.unresolvedSteps.length, 2);
 });
 
+test("missing columns block membership return events, including empty revisions", () => {
+  const makeSkillRev = (commit, omitSettings = []) =>
+    buildGrid({
+      belt: {
+        items: [
+          skillEntry(
+            "github.com/acme/skills",
+            "skills/pin",
+            "pin-skill",
+            commit,
+          ),
+        ],
+      },
+      omitSettings,
+      buildColumn: (setting) => ({
+        evidence: makeEvidence(setting),
+        skillFacts: [
+          skillFact({
+            repo: "github.com/acme/skills",
+            path: "skills/pin",
+            commit,
+            approvedVersion: COMMIT_V1,
+            setting,
+          }),
+        ],
+        toolFacts: [],
+      }),
+    });
+  const emptyWithoutOneTime = buildGrid({
+    belt: { items: [] },
+    omitSettings: ["one-time"],
+    buildColumn: (setting) => ({
+      evidence: makeEvidence(setting),
+      skillFacts: [],
+      toolFacts: [],
+    }),
+  });
+  const questioned = makeSkillRev(COMMIT_V2);
+  const reintroduced = makeSkillRev(COMMIT_V1);
+  const history = buildApprovalQuestionReturnHistory({
+    diffs: [
+      compareApprovalRevisionQuestions({
+        before: questioned,
+        after: emptyWithoutOneTime,
+      }),
+      compareApprovalRevisionQuestions({
+        before: emptyWithoutOneTime,
+        after: reintroduced,
+      }),
+    ],
+  });
+
+  const member = memberByItemId(history, "github.com/acme/skills/skills/pin");
+  assert.equal(member.settings["one-time"].returnedAfterRemoval, false);
+  assert.deepEqual(member.settings["one-time"].returnEvents, []);
+  assert.equal(member.settings["one-time"].blockedReturnByUnavailable, true);
+});
+
+test("reports unavailable columns when no members exist", () => {
+  const emptyGrid = (omitSettings) =>
+    buildGrid({
+      belt: { items: [] },
+      omitSettings,
+      buildColumn: (setting) => ({
+        evidence: makeEvidence(setting),
+        skillFacts: [],
+        toolFacts: [],
+      }),
+    });
+  const before = emptyGrid(["one-time"]);
+  const after = emptyGrid(["one-time"]);
+  const diff = compareApprovalRevisionQuestions({ before, after });
+  assert.equal(diff.summary.anyUnavailable, true);
+
+  const history = buildApprovalQuestionReturnHistory({ diffs: [diff] });
+  assert.equal(history.members.length, 0);
+  assert.equal(history.summary.anyUnavailable, true);
+});
+
 test("keeps a paused outcome visible even if no question is counted", () => {
   // Synthetic diff where outcome is "paused" but questionBefore/questionAfter are both false.
   const syntheticSettings = {};
