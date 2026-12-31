@@ -13,10 +13,6 @@ type ToolDefinition = {
   tool: BeltTool;
 };
 
-function refKey(ref: ItemRef): string {
-  return `${ref.kind}\0${ref.id}`;
-}
-
 function isExactNonblank(value: unknown): value is string {
   return (
     typeof value === "string" &&
@@ -38,6 +34,13 @@ function serverQualifiedToolId(id: string): string | undefined {
     return undefined;
   }
   return `${parts[0]}/${parts[1]}`;
+}
+
+/** Match eligible references and use events without rewriting form values. */
+export function saveCandidateKey(ref: ItemRef): string {
+  const id =
+    ref.kind === "tool" ? (serverQualifiedToolId(ref.id) ?? ref.id) : ref.id;
+  return `${ref.kind}\0${id}`;
 }
 
 function cloneRef(ref: ItemRef): ItemRef {
@@ -84,7 +87,7 @@ function isValidTool(value: unknown): value is BeltTool {
  *
  * Each tool reference (`tool:server/name`, or the legacy `server/name` form)
  * resolves to exactly one tool definition while keeping its server origin and tool fingerprint.
- * Eligible order is preserved; sibling tools are never added. Missing and
+ * The first eligible spelling wins; sibling tools are never added. Missing and
  * ambiguous references are reported separately without throwing.
  */
 export function prepareIndividualSaveCandidates(
@@ -118,7 +121,7 @@ export function prepareIndividualSaveCandidates(
 
     if (item.kind === "skill") {
       if (typeof ref.id !== "string") continue;
-      const key = refKey(ref);
+      const key = saveCandidateKey(ref);
       const list = skillsByKey.get(key);
       if (list) list.push(item);
       else skillsByKey.set(key, [item]);
@@ -154,7 +157,7 @@ export function prepareIndividualSaveCandidates(
     ) {
       continue;
     }
-    const key = refKey(ref);
+    const key = saveCandidateKey(ref);
     if (seen.has(key)) continue;
     seen.add(key);
 
