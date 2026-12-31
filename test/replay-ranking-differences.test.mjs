@@ -251,6 +251,31 @@ test("reports extra successful pages after the shared trace prefix", () => {
       },
     },
   );
+
+  assert.deepEqual(
+    compareReplayRankingDifferences(
+      [success([listing("A")]), failure(), success([listing("B")])],
+      [success([listing("A")])],
+    ),
+    {
+      equal: false,
+      comparablePages: 1,
+      skippedPages: 0,
+      difference: {
+        kind: "membership",
+        page: 3,
+        position: 1,
+        first: {
+          source: "catalog",
+          name: "B",
+          listingUrl: "https://items.example.test/b",
+        },
+        second: null,
+        firstPosition: null,
+        secondPosition: null,
+      },
+    },
+  );
 });
 
 test("skips failed requests and compares empty and later successful pages", () => {

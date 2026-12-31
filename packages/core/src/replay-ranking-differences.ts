@@ -242,7 +242,7 @@ export function compareReplayRankingDifferences(
         skippedPages,
         difference: {
           kind: "membership",
-          page: sharedPages + 1,
+          page: sharedPages + extraIndex + 1,
           position: 1,
           first: extraIsFirst ? toListingRef(listing) : null,
           second: extraIsFirst ? null : toListingRef(listing),
