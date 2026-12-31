@@ -87,24 +87,34 @@ function additionsSnapshot(
 /** Present a session based offer and refresh it before every submitted choice. */
 export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
   async function readOffer() {
-    const session = await options.getSession();
-    const state = await offerUpdateFromSession({
-      library: options.library,
-      loaded: options.loaded,
-      beltItems: options.beltItems,
-      events: session.events,
-      candidates: session.candidates,
-    });
-    if (state.status !== "offered") return state;
-    return {
-      ...state,
-      snapshot: additionsSnapshot(session, options.beltItems),
-    };
+    try {
+      const session = await options.getSession();
+      const state = await offerUpdateFromSession({
+        library: options.library,
+        loaded: options.loaded,
+        beltItems: options.beltItems,
+        events: session.events,
+        candidates: session.candidates,
+      });
+      if (state.status !== "offered") return state;
+      return {
+        ...state,
+        snapshot: additionsSnapshot(session, options.beltItems),
+      };
+    } catch {
+      return {
+        status: "not-saved",
+        view: updateBeltStatusView(
+          "The update offer could not be checked. Nothing was saved. Request a fresh update offer to try again.",
+        ),
+      } as const;
+    }
   }
 
   return {
     async present(): Promise<SessionUpdateDialogResult> {
       const state = await readOffer();
+      if (state.status === "not-saved") return state;
       if (state.status !== "offered") {
         return { status: state.status, view: null };
       }
@@ -171,6 +181,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
           }
         }
 
+        if (refreshed.status === "not-saved") return refreshed;
         if (refreshed.status === "missing-metadata") {
           return {
             status: "missing-metadata",

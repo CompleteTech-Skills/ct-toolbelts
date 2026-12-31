@@ -56,9 +56,29 @@ export function createGainedItemsDialogBridge(
 
   let queue: Promise<void> = Promise.resolve();
   let pending: PendingAction | null = null;
+  let cancelRead: (() => void) | null = null;
   let closed = false;
   // Each bridge owns one reviewed offer, including queued presentations.
   let requiresFreshOffer = false;
+
+  // The queue runs one freshness check at a time, on first display or retry.
+  // Closing can abandon that read. A write must still report its outcome.
+  const library: BeltUpdateLibrary = {
+    async get(id) {
+      if (closed) return undefined;
+      const cancelled = new Promise<undefined>((resolve) => {
+        cancelRead = () => resolve(undefined);
+      });
+      try {
+        return await Promise.race([options.library.get(id), cancelled]);
+      } finally {
+        cancelRead = null;
+      }
+    },
+    put: (...args) => options.library.put(...args),
+    replaceIfUnchanged: (...args) =>
+      options.library.replaceIfUnchanged(...args),
+  };
 
   function exclusive<T>(run: () => Promise<T>): Promise<T> {
     const result = queue.then(run, run);
@@ -105,8 +125,9 @@ export function createGainedItemsDialogBridge(
         if (!requiresFreshOffer) {
           requiresFreshOffer = !(await originalMatchesReview(
             options.offer,
-            options.library,
+            library,
           ));
+          if (closed) return { status: "not-saved" };
         }
         let view = updateBeltView(options.offer, { requiresFreshOffer });
         while (!closed) {
@@ -116,7 +137,7 @@ export function createGainedItemsDialogBridge(
             options.offer,
             options.belt,
             values,
-            options.library,
+            library,
             { requiresFreshOffer, closeOnSave: true },
           );
           const result: BeltUpdateResult = submitted.result;
@@ -146,6 +167,7 @@ export function createGainedItemsDialogBridge(
     close() {
       if (closed) return;
       closed = true;
+      cancelRead?.();
       pending?.resolve(null);
     },
   };

@@ -217,13 +217,15 @@ function pendingSavePage(library, offer) {
   return { lifecycle, shown: shown.promise };
 }
 
-function pageWithPendingRead(library, offer) {
+function pageWithPendingRead(library, offer, pauseAt = 1) {
   const reading = deferred();
   const release = deferred();
+  let reads = 0;
   const page = pendingSavePage(
     {
       ...library,
-      get() {
+      get(id) {
+        if (++reads !== pauseAt) return library.get(id);
         reading.resolve();
         return release.promise;
       },
@@ -251,21 +253,75 @@ test("one page request waits for the reviewed entry before showing the offer", a
   });
 });
 
-test("closing releases all page requests while the first read is pending", async () => {
-  await withTempLibrary(async ({ library, entry, offer }) => {
-    const { lifecycle, reading, release } = pageWithPendingRead(library, offer);
-    const update = lifecycle.presentUpdate();
-    await reading;
-    const pages = Promise.all([lifecycle.page(), lifecycle.page()]);
-    lifecycle.close();
-    for (const html of await pages) {
-      assert.match(html, /Nothing was saved/);
-      assert.doesNotMatch(html, /<form|Waiting for/);
-    }
-    release(entry);
-    assert.deepEqual(await update, { status: "not-saved" });
+for (const [stage, name] of [
+  ["first display", null],
+  ["an invalid name", "bad name"],
+  ["a name collision", "taken"],
+]) {
+  test(`closing releases the queue during the read for ${stage}`, async () => {
+    await withTempLibrary(async ({ library, entry, offer }) => {
+      if (name === "taken") {
+        const stored = await library.put(
+          JSON.stringify({ ...originalBelt, name }),
+          "saved",
+        );
+        assert.equal(stored.status, "stored");
+      }
+      const { lifecycle, reading, release } = pageWithPendingRead(
+        library,
+        offer,
+        name ? 2 : 1,
+      );
+      const ask = () =>
+        lifecycle.prompt(
+          saveQuestionView(ordinaryQuestion),
+          ordinaryQuestion,
+          ordinaryEligibleItems,
+        );
+      const update = lifecycle.presentUpdate();
+      let response;
+      if (name) {
+        await waitForOffer(lifecycle);
+        response = lifecycle.actions[UPDATE_BELT_ACTION](
+          action("save-as-new", name),
+        );
+      }
+      await reading;
+      const queued = ask();
+      const pages = name ? [] : [lifecycle.page(), lifecycle.page()];
+      lifecycle.close();
+      const later = ask();
+      try {
+        const finished = await Promise.race([
+          Promise.all([update, queued, later, response, ...pages]),
+          new Promise((resolve) => setImmediate(resolve)),
+        ]);
+        assert.ok(
+          finished,
+          "close should settle the queue before the read finishes",
+        );
+        const [outcome, beforeClose, afterClose, answer, ...htmlPages] =
+          finished;
+        assert.deepEqual(outcome, { status: "not-saved" });
+        assert.equal(beforeClose, null);
+        assert.equal(afterClose, null);
+        if (name) assert.match(answer.main, /Nothing was saved/);
+        for (const html of [...htmlPages, await lifecycle.page()]) {
+          assert.match(html, /Nothing was saved/);
+          assert.doesNotMatch(html, /<form|Waiting for/);
+        }
+      } finally {
+        release(entry);
+      }
+      assert.match(await lifecycle.page(), /Nothing was saved/);
+      assert.equal(lifecycle.handleAction(action("update")), false);
+      assert.equal(
+        (await library.list()).entries.length,
+        name === "taken" ? 2 : 1,
+      );
+    });
   });
-});
+}
 
 test("a page request and a submitted save question both reach the queued offer", async () => {
   await withTempLibrary(async ({ library, entry, offer }) => {
@@ -816,6 +872,44 @@ for (const [method, choice, status, message] of [
     /"sample-belt" was updated to version 1\.3\.0/,
   ],
 ]) {
+  test(`closing waits for an unfinished ${method} before reporting the outcome`, async () => {
+    await withTempLibrary(async ({ library, offer }) => {
+      const started = deferred();
+      const release = deferred();
+      const { lifecycle } = pendingSavePage(
+        {
+          ...library,
+          async [method](...args) {
+            started.resolve();
+            await release.promise;
+            return library[method](...args);
+          },
+        },
+        offer,
+      );
+      const update = lifecycle.presentUpdate();
+      await waitForOffer(lifecycle);
+      const response = lifecycle.actions[UPDATE_BELT_ACTION](
+        action(choice, "new"),
+      );
+      await started.promise;
+      lifecycle.close();
+      try {
+        assert.match(await lifecycle.page(), /Saving the belt/);
+        const early = await Promise.race([
+          update,
+          response,
+          new Promise((resolve) => setImmediate(resolve)),
+        ]);
+        assert.equal(early, undefined);
+      } finally {
+        release.resolve();
+      }
+      assert.equal((await update).status, status);
+      assert.match((await response).announcement, message);
+    });
+  });
+
   test(`closing as ${method} returns a stored result confirms the pending action`, async () => {
     await withTempLibrary(async ({ library, offer }) => {
       const committed = deferred();

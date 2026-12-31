@@ -513,6 +513,82 @@ for (const status of [
   });
 }
 
+function assertCheckFailed(result) {
+  assert.equal(result.status, "not-saved");
+  assertExpiredOffer(result.view);
+  for (const text of [renderPage(result.view), result.view.announcement]) {
+    assert.match(text, /offer could not be checked/i);
+    assert.match(text, /nothing was saved/i);
+    assert.doesNotMatch(text, /EIO/);
+  }
+}
+
+test("a failed read after a collision ends the offer until another review", async () => {
+  const f = fixture();
+  f.entries.set("reserved", {
+    ...f.original,
+    id: "reserved",
+    name: "busy",
+    text: JSON.stringify({ ...base, name: "busy" }),
+  });
+  const before = [...f.entries.values()];
+  const get = f.library.get;
+  f.library.get = async (id) => {
+    if (f.writes) {
+      f.library.get = get;
+      throw new Error("EIO");
+    }
+    return get(id);
+  };
+  let prompts = 0;
+  const dialog = dialogFor(f, (view) => {
+    assert.match(renderPage(view), /in place to version 1\.3\.0/);
+    return promptChoice("save-as-new", ++prompts === 1 ? "busy" : "corrected");
+  });
+
+  assertCheckFailed(await dialog.present());
+  assert.equal(prompts, 1);
+  assert.equal(f.writes, 1);
+  assert.equal(f.replaceCalls, 0);
+  assert.deepEqual([...f.entries.values()], before);
+
+  const fresh = await dialog.present();
+  assert.equal(fresh.status, "saved");
+  assert.match(fresh.view.announcement, /corrected.*1\.0\.0/);
+  assert.equal(prompts, 2);
+});
+
+for (const [stage, failAt] of [
+  ["opening", 1],
+  ["submission", 2],
+  ["name correction", 3],
+]) {
+  test(`a session read failure during ${stage} leaves only a status message`, async () => {
+    const f = fixture();
+    let reads = 0;
+    let prompts = 0;
+    const dialog = createSessionUpdateDialog({
+      library: f.library,
+      loaded: { id: f.original.id, version: f.original.version },
+      beltItems: [],
+      async getSession() {
+        if (++reads === failAt) throw new Error("EIO");
+        return f.session;
+      },
+      prompt() {
+        assert.equal(++prompts, 1);
+        return stage === "name correction"
+          ? promptChoice("save-as-new", "bad name")
+          : promptChoice("update");
+      },
+    });
+    assertCheckFailed(await dialog.present());
+    assert.equal(prompts, stage === "opening" ? 0 : 1);
+    assert.equal(f.writes, 0);
+    assert.equal(f.replaceCalls, 0);
+  });
+}
+
 test("a same-version edit allows a copy of the reviewed items under a corrected name", async () => {
   const f = fixture();
   const put = f.library.put;

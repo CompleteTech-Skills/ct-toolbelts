@@ -90,7 +90,7 @@ function setup(version = "2.4.7", added = [skill("verify")], origin = "saved") {
     );
     return { ...submission, receipt };
   }
-  return { offer, original, entries, calls, submit, seed, library };
+  return { belt, offer, original, entries, calls, submit, seed, library };
 }
 
 function description(html, choice, label) {
@@ -198,6 +198,30 @@ test("Save as new keeps both names visible after a collision and writes only the
   assert.deepEqual(calls, ["put", "put"]);
 });
 
+test("a completed copy returns its confirmation without reading the original", async () => {
+  const { belt, offer, library, entries, calls, seed } = setup();
+  const changed = seed(offer.entry.id, { version: "4.0.0" });
+  library.get = async (id) => {
+    calls.push(["get", id]);
+    return entries.get(id);
+  };
+  const submission = await submitUpdateBelt(
+    offer,
+    belt,
+    { action: [UPDATE_BELT_ACTION], choice: ["save-as-new"], name: ["copy"] },
+    library,
+    { requiresFreshOffer: false },
+  );
+  assert.deepEqual(calls, ["put"]);
+  assert.equal(submission.result.status, "saved");
+  const copy = entries.get(submission.result.entry.id);
+  assert.equal(copy.name, "copy");
+  assert.equal(copy.version, "1.0.0");
+  assert.deepEqual(entries.get(offer.entry.id), changed);
+  assert.match(submission.view.announcement, /"copy" at version 1\.0\.0/);
+  assert.doesNotMatch(renderPage(submission.view), /<form|<button|2\.5\.0/);
+});
+
 test("a stale offer disables the obsolete update and still offers a new copy", async () => {
   const { original, entries, seed, calls, submit } = setup();
   const changed = seed(original.id, { version: "4.0.0" });
@@ -288,14 +312,14 @@ for (const change of ["replaced", "edited", "removed", "unreadable"]) {
   });
 }
 
-test("invalid and corrected copy names cannot revive a replaced original", async () => {
+test("a form kept open after an invalid or corrected copy name cannot revive a replaced original", async () => {
   const { original, seed, submit, calls } = setup();
   seed(original.id, { version: "4.0.0" });
   for (const [name, status] of [
     ["bad name", "invalid"],
     ["copy", "saved"],
   ]) {
-    const response = await submit("save-as-new", name);
+    const response = await submit("save-as-new", name, { closeOnSave: false });
     assert.equal(response.result.status, status);
     assert.equal(response.requiresFreshOffer, true);
     const html = renderPage(response.view);

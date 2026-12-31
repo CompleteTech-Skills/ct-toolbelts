@@ -32,7 +32,8 @@ export type UpdateBeltViewState = {
 
 export type UpdateBeltSubmitOptions = {
   requiresFreshOffer?: boolean;
-  /** A completed copy ends the dialog, so no new form needs a freshness check. */
+  /** Copies close by default except on an existing conflict form.
+   * Set false to keep the form and check freshness before enabling Update. */
   closeOnSave?: boolean;
 };
 
@@ -543,27 +544,30 @@ export async function submitUpdateBelt(
   library: BeltUpdateLibrary,
   options: UpdateBeltSubmitOptions = {},
 ): Promise<UpdateBeltSubmission> {
+  let requiresFreshOffer = options.requiresFreshOffer === true;
   const result = await submitUpdateBeltChoice(
     offer,
     belt,
     values,
     library,
-    options.requiresFreshOffer === true,
+    requiresFreshOffer,
   );
+  // Confirm a completed copy without waiting for another library read.
+  // An existing conflict form can stay open with Update already disabled.
+  const closeOnSave = options.closeOnSave ?? !requiresFreshOffer;
   if (
     result.status === "updated" ||
     result.status === "not-saved" ||
-    (result.status === "saved" && options.closeOnSave)
+    (result.status === "saved" && closeOnSave)
   ) {
     return {
       result,
-      requiresFreshOffer: options.requiresFreshOffer === true,
+      requiresFreshOffer,
       view: updateBeltStatusView(result),
     };
   }
 
-  const requiresFreshOffer =
-    options.requiresFreshOffer === true ||
+  requiresFreshOffer ||=
     result.status === "changed" ||
     !(await originalMatchesReview(offer, library));
   return {
