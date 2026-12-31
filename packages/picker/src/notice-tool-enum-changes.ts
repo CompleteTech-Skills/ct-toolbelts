@@ -5,6 +5,16 @@ import {
 import type { UpdateNotice } from "../../core/src/update-notice.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function escapeUnsafe(value: string): string {
+  return value.replace(
+    unsafeTextPattern,
+    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+}
+
 const fingerprintPattern = /^sha256:[0-9a-f]{64}$/;
 
 export type ToolEnumPropertyChange = {
@@ -206,7 +216,7 @@ function choices(label: string, values: readonly string[]): ViewNode | null {
   return el(
     "p",
     {},
-    `${label}: ${values.map((value) => JSON.stringify(value)).join(", ")}.`,
+    `${label}: ${values.map((value) => escapeUnsafe(JSON.stringify(value))).join(", ")}.`,
   );
 }
 
@@ -252,7 +262,7 @@ export async function toolEnumChangesSection(
             el(
               "li",
               {},
-              el("strong", {}, property.name),
+              el("strong", {}, escapeUnsafe(property.name)),
               ...[
                 choices("Added choices", property.added),
                 choices("Removed choices", property.removed),

@@ -5,7 +5,7 @@ import {
   compareToolEnumChanges,
   toolEnumChangesSection,
 } from "../packages/picker/src/notice-tool-enum-changes.ts";
-import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
 
 function notice(
   previousVersion,
@@ -152,4 +152,28 @@ test("leaves unsupported and unchanged choices to the original comparison", asyn
     plainText(await toolEnumChangesSection(malformedNotice, before, malformed)),
     /Changed fields: inputSchema\./,
   );
+});
+
+test("escapes bidi controls in rendered property names and choice values", async () => {
+  const unsafeProperty = `mode\u202evalue`;
+  const unsafeChoice = `\u202egnp.exe`;
+  const before = tool({ [unsafeProperty]: { type: "string", enum: ["safe"] } });
+  const after = tool({
+    [unsafeProperty]: { type: "string", enum: ["safe", unsafeChoice] },
+  });
+  const itemNotice = await makeNotice(before, after);
+
+  const result = await compareToolEnumChanges(itemNotice, before, after);
+  assert.deepEqual(result.properties, [
+    { name: unsafeProperty, added: [unsafeChoice], removed: [] },
+  ]);
+
+  const page = renderPage({
+    title: "Review",
+    body: [await toolEnumChangesSection(itemNotice, before, after)],
+    announcement: null,
+  });
+  assert.equal(page.includes("\u202e"), false);
+  assert.match(page, /mode\\u202evalue/);
+  assert.match(page, /\\u202egnp\.exe/);
 });
