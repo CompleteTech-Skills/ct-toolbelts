@@ -203,17 +203,17 @@ async function handleUnloadRequest(
     Array.isArray(rawActions) &&
     rawActions.length === 1 &&
     rawActions[0] === "unload";
-  if (hasExplicitAction && !explicitUnload) {
-    const current = await deps.read();
-    return loadedItemsView(
-      current,
-      "Choose one loaded item to unload.",
-      deps.newSession,
+  let before: LoadedSnapshot;
+  try {
+    before = await deps.read();
+  } catch {
+    return unavailableSnapshotView(
+      "The unload was not attempted because the loaded items could not be read.",
     );
   }
 
-  const before = await deps.read();
   if (
+    (hasExplicitAction && !explicitUnload) ||
     !Array.isArray(rawItems) ||
     rawItems.length !== 1 ||
     typeof rawItems[0] !== "string" ||
