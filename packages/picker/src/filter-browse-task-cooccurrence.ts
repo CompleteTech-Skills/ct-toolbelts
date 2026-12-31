@@ -16,7 +16,7 @@ export type TaskCooccurrenceOption = {
   readonly task: string;
   /** Lower-case canonical key used for case-insensitive matching. */
   readonly key: string;
-  /** Exact filters submitted if the user chooses this replacement task. */
+  /** Exact preview filters. Only tasks preserved by HTML forms can be submitted. */
   readonly filters: IndexFilters;
   /** Unique entries matching the proposed replacement filters. */
   readonly total: number;
@@ -119,6 +119,75 @@ function optionButtonLabel(option: TaskCooccurrenceOption): string {
   const additionalText = `${option.additional} added`;
   const totalText = `${option.total} total`;
   return `Switch task to ${option.task} (${originSummary(option)}) — ${remainingText}, ${additionalText}, ${totalText}`;
+}
+
+// HTML replaces NUL and UTF-8/FormData replace unpaired surrogates. In
+// Unicode mode a valid surrogate pair is a single code point outside this range.
+const unrepresentable = /[\u0000\ud800-\udfff]/gu;
+
+function codePointLabel(character: string): string {
+  return `[U+${character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0")}]`;
+}
+
+function visibleText(text: string): string {
+  return text.normalize("NFC").replace(/\s+/gu, " ").trim().toLowerCase();
+}
+
+// A result name cannot distinguish spellings if even the results look alike.
+function explicitSpelling(task: string): string {
+  // Escape literal brackets too, so a task cannot mimic the annotations.
+  return task.replace(/ +|[^!-~]|[\[\]]/gu, (part) => {
+    if (part === " ") return " [1 space] ";
+    if (part.startsWith(" ")) return ` [${part.length} spaces] `;
+    if (part === "\t") return " [tab] ";
+    return codePointLabel(part);
+  });
+}
+
+function switchLabels(
+  entries: readonly IndexEntry[],
+  options: readonly TaskCooccurrenceOption[],
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  const groups = new Map<string, TaskCooccurrenceOption[]>();
+  for (const option of options) {
+    if (option.task.search(unrepresentable) !== -1) continue;
+    const label = optionButtonLabel(option);
+    labels.set(option.key, label);
+    const key = visibleText(label);
+    const group = groups.get(key);
+    if (group) group.push(option);
+    else groups.set(key, [option]);
+  }
+
+  const names = new Map(
+    entries.map(({ id, name }) => [
+      id,
+      name.replace(unrepresentable, codePointLabel),
+    ]),
+  );
+  for (const group of groups.values()) {
+    if (group.length < 2) continue;
+    // Skip results shared by the switches, even if they sort first.
+    const counts = new Map<string, number>();
+    for (const option of group) {
+      for (const id of option.matchedIds) {
+        const name = visibleText(names.get(id)!);
+        counts.set(name, (counts.get(name) ?? 0) + 1);
+      }
+    }
+    for (const option of group) {
+      const example = option.matchedIds
+        .map((id) => names.get(id)!)
+        .find((name) => counts.get(visibleText(name)) === 1);
+      const detail =
+        example === undefined
+          ? `spelled ${explicitSpelling(option.task)}`
+          : `includes ${example}`;
+      labels.set(option.key, `${optionButtonLabel(option)} — ${detail}`);
+    }
+  }
+  return labels;
 }
 
 /**
@@ -253,6 +322,13 @@ export function browseTaskCooccurrenceSection(
   filters: IndexFilters,
 ): ViewElement | null {
   const summary = buildBrowseTaskCooccurrence(entries, filters);
+  return renderSection(summary, switchLabels(entries, summary.options));
+}
+
+function renderSection(
+  summary: BrowseTaskCooccurrence,
+  labels: ReadonlyMap<string, string>,
+): ViewElement | null {
   if (!summary.hasCategory) return null;
 
   const { activeFilters } = summary;
@@ -317,16 +393,32 @@ export function browseTaskCooccurrenceSection(
       ),
     );
   } else {
+    if (labels.size > 0) {
+      content.push(
+        el(
+          "p",
+          {},
+          "Choose a task to replace only the task filter while keeping your category and type. Filters never change without your choice.",
+        ),
+      );
+    }
     content.push(
-      el(
-        "p",
-        {},
-        "Choose a task to replace only the task filter while keeping your category and type. Filters never change without your choice.",
-      ),
       el(
         "ul",
         { "aria-label": "Other tasks attached to current results" },
         ...summary.options.map((option, index) => {
+          const label = labels.get(option.key);
+          if (label === undefined) {
+            const spelling = option.task.replace(
+              unrepresentable,
+              codePointLabel,
+            );
+            return el(
+              "li",
+              {},
+              `${spelling} (${originSummary(option)}) — unavailable because the form cannot preserve every character in this task.`,
+            );
+          }
           const detailId = `task-cooccurrence-detail-${index}`;
           return el(
             "li",
@@ -341,7 +433,7 @@ export function browseTaskCooccurrenceSection(
                   id: `switch-task-${index}`,
                   "aria-describedby": detailId,
                 },
-                optionButtonLabel(option),
+                label,
               ),
               el(
                 "p",
@@ -371,7 +463,8 @@ export function browseTaskCooccurrenceView(
   filters: IndexFilters,
 ): PickerView {
   const summary = buildBrowseTaskCooccurrence(entries, filters);
-  const section = browseTaskCooccurrenceSection(entries, filters);
+  const labels = switchLabels(entries, summary.options);
+  const section = renderSection(summary, labels);
   if (section === null) {
     return {
       title: "Switch tasks",
@@ -393,7 +486,7 @@ export function browseTaskCooccurrenceView(
 
   const announcement = summary.activeTaskMissing
     ? `Active task no longer available; ${summary.currentTotal} matching ${entryWord(summary.currentTotal)}`
-    : `${summary.options.length} other ${summary.options.length === 1 ? "task" : "tasks"} available for ${summary.currentTotal} matching ${entryWord(summary.currentTotal)}`;
+    : `${labels.size} other ${labels.size === 1 ? "task" : "tasks"} available for ${summary.currentTotal} matching ${entryWord(summary.currentTotal)}`;
 
   return {
     title: "Switch tasks",

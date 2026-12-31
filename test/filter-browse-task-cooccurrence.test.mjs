@@ -11,7 +11,12 @@ import {
   readIndexFilters,
 } from "../packages/picker/src/index-filters.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
-import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
+import { findKeyboardActionAmbiguities } from "../packages/picker/src/picker-keyboard-action-equivalence.ts";
+import {
+  renderNodes,
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 
 function makeEntry(
   id,
@@ -63,7 +68,7 @@ function hiddenValues(form) {
 
 function readRenderedSwitch(html) {
   // HTML normalizes newlines before decoding character references.
-  const source = html.replace(/\r\n?/g, "\n");
+  const source = html.replace(/\r\n?/g, "\n").replaceAll("\0", "\uFFFD");
   const forms = [...source.matchAll(/<form\b[^>]*>(.*?)<\/form>/gs)];
   assert.equal(forms.length, 1);
   const data = new FormData();
@@ -217,7 +222,138 @@ test("tasks shared across multiple belts report exact remaining, additional and 
   assert.match(html, /1 stays, 0 added, 1 total/);
 });
 
-for (const [label, object] of [
+test("lookalike task switches name a distinguishing result and submit the exact spelling", () => {
+  const single = ["audit", "page headings"];
+  const double = ["audit", "page  headings"];
+  const active = ["check", "links"];
+  const entries = [
+    makeEntry("a-shared", { tasks: [active, single, double] }),
+    makeEntry("belt-b", { tasks: [active, single] }),
+    makeEntry("belt-c", { tasks: [active, double] }),
+  ].map(checkIndexEntry);
+  const filters = { category: "testing-and-quality", task: "check links" };
+  const view = browseTaskCooccurrenceView(entries, filters);
+  assert.deepEqual(accessibilityProblems(view), []);
+  assert.deepEqual(findKeyboardActionAmbiguities(view), []);
+  const forms = descendants(view.body, (node) => node.tag === "form");
+  assert.equal(forms.length, 2);
+  for (const [task, id] of [
+    ["audit page headings", "belt-b"],
+    ["audit page  headings", "belt-c"],
+  ]) {
+    const form = forms.find((form) => hiddenValues(form).task === task);
+    assert.ok(form);
+    const [button] = descendants(
+      form.children,
+      (node) => node.tag === "button",
+    );
+    assert.ok(renderNodes(button.children).includes("Entry " + id));
+    const submitted = readRenderedSwitch(renderNodes([form]));
+    assert.deepEqual(submitted, { ok: true, filters: { ...filters, task } });
+    assert.deepEqual(
+      applyIndexFilters(entries, submitted.filters).map((entry) => entry.id),
+      ["a-shared", id],
+    );
+  }
+});
+
+test("switches spell out differences when the results have identical names", () => {
+  const objects = [
+    "page headings",
+    "page  headings",
+    "page\theadings",
+    "café",
+    "cafe\u0301",
+  ];
+  const entries = objects.map((object, i) =>
+    checkIndexEntry({
+      ...makeEntry("belt-" + i, { tasks: [["audit", object]] }),
+      name: "Shared name",
+    }),
+  );
+  const view = browseTaskCooccurrenceView(entries, {
+    category: "testing-and-quality",
+  });
+  const buttons = descendants(view.body, (node) => node.tag === "button");
+  assert.equal(buttons.length, objects.length);
+  assert.deepEqual(findKeyboardActionAmbiguities(view), []);
+  const labels = buttons.map((button) =>
+    renderNodes(button.children).normalize("NFC").replace(/\s+/g, " "),
+  );
+  assert.equal(new Set(labels).size, objects.length);
+  assert.ok(labels.some((label) => label.includes("2 spaces")));
+  assert.ok(labels.some((label) => label.includes("tab")));
+});
+
+function renderedSwitches(view) {
+  // Page text crosses UTF-8 directly. Updates carry HTML in a JSON string.
+  return [
+    Buffer.from(renderPage(view)).toString(),
+    JSON.parse(JSON.stringify(renderUpdate(view))).main,
+  ];
+}
+
+for (const [label, character] of [
+  ["NUL", "\0"],
+  ["lone high surrogate", "\ud800"],
+  ["lone low surrogate", "\udfff"],
+]) {
+  test(
+    label +
+      " is unavailable on page and update without switching to the replacement character",
+    () => {
+      const active = ["check", "links"];
+      const unsafe = ["audit", "page" + character + "headings"];
+      const replacement = ["audit", "page\uFFFDheadings"];
+      const entries = [
+        makeEntry("current", { tasks: [active, unsafe] }),
+        makeEntry("replacement", { tasks: [replacement] }),
+      ].map(checkIndexEntry);
+      const filters = {
+        category: "testing-and-quality",
+        kind: "belt",
+        task: "check links",
+      };
+      const [preview] = buildBrowseTaskCooccurrence(entries, filters).options;
+      assert.deepEqual(preview.matchedIds, ["current"]);
+      const view = browseTaskCooccurrenceView(entries, filters);
+      for (const html of renderedSwitches(view)) {
+        assert.doesNotMatch(html, /<form\b|<button\b|name="task"/);
+        assert.match(html, /audit page.*headings/i);
+        assert.match(html, /unavailable.*character/i);
+        assert.doesNotMatch(html, /Choose a task/);
+      }
+      assert.match(view.announcement, /0 other tasks available/);
+
+      // Both spellings are now candidates. Only the real U+FFFD may be submitted.
+      const candidates = [
+        entries[0],
+        checkIndexEntry(
+          makeEntry("replacement", { tasks: [active, replacement] }),
+        ),
+      ];
+      const both = browseTaskCooccurrenceView(candidates, filters);
+      assert.deepEqual(accessibilityProblems(both), []);
+      assert.match(both.announcement, /1 other task available/);
+      for (const html of renderedSwitches(both)) {
+        const submitted = readRenderedSwitch(html);
+        assert.deepEqual(submitted, {
+          ok: true,
+          filters: { ...filters, task: "audit page\uFFFDheadings" },
+        });
+        assert.deepEqual(
+          applyIndexFilters(candidates, submitted.filters).map(
+            (entry) => entry.id,
+          ),
+          ["replacement"],
+        );
+      }
+    },
+  );
+}
+
+for (const [label, object, other] of [
+  ["a valid surrogate pair", "page\u{1f4c4}headings", "page\uFFFDheadings"],
   ["CRLF", "page\r\nheadings"],
   ["lone carriage returns and literal references", 'page\r"headings"\r&#13;'],
 ]) {
@@ -230,8 +366,8 @@ for (const [label, object] of [
         ],
       }),
       makeEntry("additional", { tasks: [["audit", object]] }),
-      makeEntry("lf-only", {
-        tasks: [["audit", object.replace(/\r\n?/g, "\n")]],
+      makeEntry("other", {
+        tasks: [["audit", other ?? object.replace(/\r\n?/g, "\n")]],
       }),
     ].map(checkIndexEntry);
     const filters = {
@@ -242,15 +378,18 @@ for (const [label, object] of [
     const [preview] = buildBrowseTaskCooccurrence(entries, filters).options;
     assert.deepEqual(preview.matchedIds, ["additional", "current"]);
 
-    const html = renderPage(browseTaskCooccurrenceView(entries, filters));
-    assert.match(html, /1 stays, 1 added, 2 total/);
-    const submitted = readRenderedSwitch(html);
-    assert.equal(submitted.ok, true);
-    const ids = applyIndexFilters(entries, submitted.filters)
-      .map((entry) => entry.id)
-      .sort();
-    assert.deepEqual(ids, preview.matchedIds);
-    assert.deepEqual(submitted.filters, preview.filters);
+    for (const html of renderedSwitches(
+      browseTaskCooccurrenceView(entries, filters),
+    )) {
+      assert.match(html, /1 stays, 1 added, 2 total/);
+      const submitted = readRenderedSwitch(html);
+      assert.equal(submitted.ok, true);
+      const ids = applyIndexFilters(entries, submitted.filters)
+        .map((entry) => entry.id)
+        .sort();
+      assert.deepEqual(ids, preview.matchedIds);
+      assert.deepEqual(submitted.filters, preview.filters);
+    }
   });
 }
 
