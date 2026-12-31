@@ -126,10 +126,6 @@ function listingFieldKey(item: MergeableListing): string {
   ]);
 }
 
-function originKey(repo: string, path: string): string {
-  return JSON.stringify([repo.toLowerCase(), path]);
-}
-
 function deriveAttribution<L extends MergeableListing>(
   group: MergedListing<L>,
 ): CrosswalkAttribution {
@@ -156,15 +152,15 @@ function deriveAttribution<L extends MergeableListing>(
 function classifyOccurrenceEvidence(
   listing: MergeableListing,
   attribution: CrosswalkAttribution,
-  originByHash: ReadonlyMap<string, ReadonlySet<string>>,
+  groupsByHash: ReadonlyMap<string, ReadonlySet<number>>,
 ): CrosswalkOccurrenceEvidence {
   if (
     listing.repo === undefined &&
     listing.contentHash !== undefined &&
     listing.contentHash !== ""
   ) {
-    const origins = originByHash.get(listing.contentHash);
-    if (origins !== undefined && origins.size > 1) {
+    const groups = groupsByHash.get(listing.contentHash);
+    if (groups !== undefined && groups.size > 1) {
       return "ambiguous-content-hash";
     }
     return "content-hash-only";
@@ -246,17 +242,15 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
     }
   }
 
-  // Track content hashes that map to more than one resolved origin across groups.
-  const originByHash = new Map<string, Set<string>>();
+  // Track every repo-backed merged group carrying a hash, even when its
+  // repository origin cannot be resolved to a folder.
+  const groupsByHash = new Map<string, Set<number>>();
   const attributions = mergedListings.map((group) => deriveAttribution(group));
   for (
     let groupIndex = 0;
     groupIndex < mergedListings.length;
     groupIndex += 1
   ) {
-    const attribution = attributions[groupIndex]!;
-    if (attribution.status !== "resolved") continue;
-    const resolvedKey = originKey(attribution.repo, attribution.path);
     for (const listing of mergedListings[groupIndex]!.listings) {
       if (
         listing.repo === undefined ||
@@ -265,10 +259,9 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
       ) {
         continue;
       }
-      const origins =
-        originByHash.get(listing.contentHash) ?? new Set<string>();
-      origins.add(resolvedKey);
-      originByHash.set(listing.contentHash, origins);
+      const groups = groupsByHash.get(listing.contentHash) ?? new Set<number>();
+      groups.add(groupIndex);
+      groupsByHash.set(listing.contentHash, groups);
     }
   }
 
@@ -284,12 +277,21 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
     if (refGroups !== undefined) {
       if (refGroups.size === 1) {
         const groupIndex = refGroups.values().next().value as number;
-        assignedGroup[i] = groupIndex;
-        // Consume one field-key slot belonging to this group so fallback counts stay exact.
         const slots = remainingFieldSlots.get(item.fieldKey);
-        if (slots !== undefined) {
-          const slotIdx = slots.indexOf(groupIndex);
-          if (slotIdx !== -1) slots.splice(slotIdx, 1);
+        const slotIdx = slots?.indexOf(groupIndex) ?? -1;
+        if (slots !== undefined && slotIdx !== -1) {
+          assignedGroup[i] = groupIndex;
+          // Consume one field-key slot so repeated references cannot overcount.
+          slots.splice(slotIdx, 1);
+        } else {
+          unmatchedPositions.push({
+            source: item.source,
+            position: item.position,
+            inputIndex: item.inputIndex,
+            listingUrl: item.listing.listingUrl,
+            name: item.listing.name,
+            reason: "not-in-merged-output",
+          });
         }
       } else {
         ambiguousPositions.push({
@@ -369,7 +371,7 @@ export function buildMergeSourceRankCrosswalk<L extends MergeableListing>(
       evidence: classifyOccurrenceEvidence(
         item.listing,
         attributions[groupIndex]!,
-        originByHash,
+        groupsByHash,
       ),
     });
     siteMap.set(item.source, occurrences);

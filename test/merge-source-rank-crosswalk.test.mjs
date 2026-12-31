@@ -378,6 +378,50 @@ test("marks ambiguous content-hash matches and ambiguous group origins explicitl
   );
 });
 
+test("counts repo-backed groups with unresolved folders for hash ambiguity", () => {
+  const sharedHash = "shared-hash-unresolved-folder";
+  const ordered = [
+    listing("alpha", "same", {
+      repo: "github.com/one/skills",
+      path: "skills/same",
+      contentHash: sharedHash,
+    }),
+    listing("beta", "same", {
+      repo: "github.com/two/skills",
+      contentHash: sharedHash,
+    }),
+    listing("catalog", "same", { contentHash: sharedHash }),
+  ];
+  const merged = mergeListings(ordered);
+  assert.equal(merged.length, 3);
+
+  const crosswalk = buildMergeSourceRankCrosswalk(merged, ordered);
+  assertAccountedOnce(crosswalk, ordered);
+  const catalogEntry = crosswalk.entries.find(
+    (entry) => entry.foundOn[0] === "catalog",
+  );
+  assert.ok(catalogEntry);
+  assert.equal(
+    catalogEntry.sites[0].occurrences[0].evidence,
+    "ambiguous-content-hash",
+  );
+});
+
+test("does not attribute repeated object references beyond merged slots", () => {
+  const row = listing("alpha", "once", {
+    repo: "github.com/example/skills",
+    path: "once",
+  });
+  const merged = mergeListings([row]);
+  const ordered = [row, row];
+  const crosswalk = buildMergeSourceRankCrosswalk(merged, ordered);
+
+  assertAccountedOnce(crosswalk, ordered);
+  assert.equal(crosswalk.summary.attributedPositionCount, 1);
+  assert.equal(crosswalk.summary.unmatchedPositionCount, 1);
+  assert.equal(crosswalk.entries[0].totalOccurrences, 1);
+});
+
 test("reports ambiguous cloned positions and unmatched positions without double counting", () => {
   const rowA = listing("alpha", "twin", {
     repo: "github.com/example/skills",
