@@ -13,6 +13,14 @@ import type { ActionValues, PickerView } from "./picker-view.ts";
 
 export type { OtherItem, OtherItemsReport } from "./other-items.ts";
 
+type WrappedUnloadDeps = {
+  latest?: LoadedSnapshot;
+  latestOtherReport?: OtherItemsReport;
+  wrapped: UnloadDeps;
+};
+
+const wrappedUnloadDeps = new WeakMap<object, Map<string, WrappedUnloadDeps>>();
+
 export type LoadedSnapshotWithOther = {
   snapshot: LoadedSnapshot;
   otherReport?: OtherItemsReport;
@@ -25,7 +33,7 @@ export type UnloadWithOtherDeps = {
 };
 
 function isPairedSnapshot(
-  value: LoadedSnapshot | LoadedSnapshotWithOther,
+  value: LoadedSnapshot | LoadedSnapshotWithOther | undefined,
 ): value is LoadedSnapshotWithOther {
   return (
     typeof value === "object" &&
@@ -88,39 +96,84 @@ export async function handleUnloadWithOtherView(
   deps: UnloadDeps | UnloadWithOtherDeps,
   otherReport?: OtherItemsReport,
 ): Promise<PickerView> {
-  let latest: LoadedSnapshot | undefined;
-  let latestOtherReport: OtherItemsReport | undefined;
-  const wrappedDeps: UnloadDeps = {
-    async read() {
-      latest = undefined;
-      latestOtherReport = undefined;
-      const result = await deps.read();
-      if (isPairedSnapshot(result)) {
-        latest = result.snapshot;
-        latestOtherReport = result.otherReport;
-        return result.snapshot;
-      }
-      latest = result;
-      latestOtherReport = otherReport;
-      return result;
-    },
-    unload(id) {
-      return deps.unload(id);
-    },
-    ...(deps.newSession !== undefined ? { newSession: deps.newSession } : {}),
+  const rawActions = Object.hasOwn(values, "action")
+    ? values.action
+    : undefined;
+  const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
+  const itemId =
+    (rawActions === undefined ||
+      (Array.isArray(rawActions) &&
+        rawActions.length === 1 &&
+        rawActions[0] === "unload")) &&
+    Array.isArray(rawItems) &&
+    rawItems.length === 1 &&
+    typeof rawItems[0] === "string" &&
+    rawItems[0] !== ""
+      ? rawItems[0]
+      : undefined;
+
+  const makeRequestState = (): WrappedUnloadDeps => {
+    let state: WrappedUnloadDeps;
+    state = {
+      latest: undefined,
+      latestOtherReport: undefined,
+      wrapped: {
+        async read() {
+          state.latest = undefined;
+          state.latestOtherReport = undefined;
+          const result = await deps.read();
+          if (isPairedSnapshot(result)) {
+            state.latest = result.snapshot;
+            state.latestOtherReport = result.otherReport;
+            return result.snapshot;
+          }
+          state.latest = result;
+          state.latestOtherReport = otherReport;
+          return result;
+        },
+        unload(id) {
+          return deps.unload(id);
+        },
+        ...(deps.newSession !== undefined
+          ? { newSession: deps.newSession }
+          : {}),
+      },
+    };
+    return state;
   };
 
-  const view = await handleUnload(values, wrappedDeps);
-  if (latest === undefined || latestOtherReport === undefined) {
-    return view;
+  let requests = itemId === undefined ? undefined : wrappedUnloadDeps.get(deps);
+  if (itemId !== undefined && requests === undefined) {
+    requests = new Map();
+    wrappedUnloadDeps.set(deps, requests);
+  }
+  const existing = itemId === undefined ? undefined : requests?.get(itemId);
+  let requestState = existing;
+  if (requestState === undefined) {
+    requestState = makeRequestState();
+    if (itemId !== undefined) requests?.set(itemId, requestState);
   }
 
-  const section = otherItemsSection(
-    filterOtherItems(latestOtherReport, latest),
-  );
-  return {
-    title: view.title,
-    body: [...view.body, section],
-    announcement: view.announcement,
-  };
+  try {
+    const view = await handleUnload(values, requestState.wrapped);
+    if (
+      requestState.latest === undefined ||
+      requestState.latestOtherReport === undefined
+    ) {
+      return view;
+    }
+
+    const section = otherItemsSection(
+      filterOtherItems(requestState.latestOtherReport, requestState.latest),
+    );
+    return {
+      title: view.title,
+      body: [...view.body, section],
+      announcement: view.announcement,
+    };
+  } finally {
+    if (itemId !== undefined && requests?.get(itemId) === requestState) {
+      requests.delete(itemId);
+    }
+  }
 }
