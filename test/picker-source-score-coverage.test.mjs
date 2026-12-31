@@ -317,6 +317,55 @@ test("navigates by keyboard to matching results without modifying selectedIds", 
   assert.match(html, /result-1/);
 });
 
+test("revalidates active navigation after same-query result refreshes", () => {
+  const original = resultsState("lint", [
+    row("a", "First", ["alpha"], []),
+    row("b", "Second", ["alpha"], []),
+  ]);
+  const nav = navigateSourceScoreCoverage(original, {
+    action: [FOCUS_COVERAGE_RESULTS_ACTION],
+    text: ["lint"],
+    source: ["alpha"],
+    bucket: ["listed"],
+  });
+  assert.equal(nav.ok, true);
+
+  const refreshed = resultsState("lint", [row("b", "Second", ["alpha"], [])]);
+  const view = pickerSourceScoreCoverageView(refreshed, {
+    activeTarget: nav.target,
+  });
+  const html = renderNodes(view.body);
+  assert.doesNotMatch(html, /Focused results/);
+  assert.doesNotMatch(html, /result-1/);
+  assert.match(view.announcement, /1 displayed row/);
+  assert.doesNotMatch(view.announcement, /Focused 2 results/);
+
+  const emptyRefresh = resultsState("lint", []);
+  const emptyView = pickerSourceScoreCoverageView(emptyRefresh, {
+    activeTarget: nav.target,
+  });
+  assert.doesNotMatch(renderNodes(emptyView.body), /Focused results/);
+  assert.doesNotMatch(emptyView.announcement, /Focused 2 results/);
+});
+
+test("keeps full navigation button ids unique across source and bucket names", () => {
+  const state = resultsState("lint", [
+    row(
+      "r1",
+      "First",
+      ["x-unlisted"],
+      [{ source: "x-unlisted", label: "Stars", value: 1 }],
+    ),
+    row("r2", "Second", ["x"], []),
+    row("r3", "Third", ["other"], [{ source: "x", label: "Stars", value: 1 }]),
+  ]);
+  const view = pickerSourceScoreCoverageView(state);
+  assert.deepEqual(accessibilityProblems(view), []);
+  const html = renderNodes(view.body);
+  const ids = [...html.matchAll(/id="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(ids.length, new Set(ids).size);
+});
+
 test("rejects invalid navigation actions and escapes plain text safely", () => {
   const state = resultsState(
     "lint",

@@ -140,15 +140,27 @@ function makeSlug(value: string): string {
   return slug === "" ? "source" : slug;
 }
 
-function makeUniqueSlug(value: string, used: Set<string>): string {
+function makeUniqueSlug(
+  value: string,
+  prefix: string,
+  usedIds: Set<string>,
+): string {
   const base = makeSlug(value);
   let candidate = base;
   let suffix = 1;
-  while (used.has(candidate)) {
+  const buckets: readonly CoverageBucket[] = [
+    "listed",
+    "scored",
+    "unscored",
+    "unlisted-scored",
+  ];
+  const idsFor = (slug: string) =>
+    buckets.map((bucket) => `${prefix}-${slug}-${bucket}`);
+  while (idsFor(candidate).some((id) => usedIds.has(id))) {
     candidate = `${base}-${suffix}`;
     suffix += 1;
   }
-  used.add(candidate);
+  for (const id of idsFor(candidate)) usedIds.add(id);
   return candidate;
 }
 
@@ -476,7 +488,7 @@ export function sourceScoreCoverageSection(
   if (summary === null) return null;
 
   const prefix = options.idPrefix ?? "coverage";
-  const usedSlugs = new Set<string>();
+  const usedIds = new Set<string>();
 
   const children: ViewNode[] = [
     el("h2", {}, "Published score coverage"),
@@ -507,7 +519,7 @@ export function sourceScoreCoverageSection(
     }
 
     const bodyRows: ViewNode[] = summary.sources.map((entry) => {
-      const slug = makeUniqueSlug(entry.source, usedSlugs);
+      const slug = makeUniqueSlug(entry.source, prefix, usedIds);
       const sourceHeading =
         entry.skippedReasons.length > 0
           ? `${entry.source} (cached; skipped: ${entry.skippedReasons.map((reason) => SKIPPED_REASON_LABELS[reason]).join(", ")})`
@@ -618,11 +630,9 @@ export function sourceScoreCoverageSection(
     children.push(el("p", {}, "No source requests were skipped."));
   }
 
-  const activeTarget = options.activeTarget;
+  const activeTarget = getCurrentActiveTarget(state, options.activeTarget);
   if (
-    activeTarget !== undefined &&
     activeTarget !== null &&
-    activeTarget.text === summary.text &&
     (state.state === "results" || state.state === "offline")
   ) {
     children.push(renderActiveTargetNote(activeTarget, state.rows));
@@ -672,12 +682,11 @@ export function pickerSourceScoreCoverageView(
     case "offline":
     case "results": {
       const summary = summarizeSourceScoreCoverage(state)!;
+      const activeTarget = getCurrentActiveTarget(state, options.activeTarget);
       const section = sourceScoreCoverageSection(state, options)!;
       const announcement =
-        options.activeTarget !== undefined &&
-        options.activeTarget !== null &&
-        options.activeTarget.text === summary.text
-          ? options.activeTarget.announcement
+        activeTarget !== null
+          ? activeTarget.announcement
           : formatSummaryAnnouncement(summary);
       return {
         title,
@@ -686,4 +695,32 @@ export function pickerSourceScoreCoverageView(
       };
     }
   }
+}
+
+function getCurrentActiveTarget(
+  state: SearchState,
+  target: CoverageNavigationTarget | null | undefined,
+): CoverageNavigationTarget | null {
+  if (target === undefined || target === null) return null;
+  const current = navigateSourceScoreCoverage(state, {
+    action: [FOCUS_COVERAGE_RESULTS_ACTION],
+    text: [target.text],
+    source: [target.source],
+    bucket: [target.bucket],
+  });
+  if (!current.ok) return null;
+  if (
+    current.target.text !== target.text ||
+    current.target.source !== target.source ||
+    current.target.bucket !== target.bucket ||
+    current.target.rowIds.length !== target.rowIds.length ||
+    current.target.rowIds.some((id, index) => id !== target.rowIds[index]) ||
+    current.target.targetElementIds.length !== target.targetElementIds.length ||
+    current.target.targetElementIds.some(
+      (id, index) => id !== target.targetElementIds[index],
+    )
+  ) {
+    return null;
+  }
+  return current.target;
 }
