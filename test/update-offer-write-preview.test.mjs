@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -65,6 +65,7 @@ async function withTempLibrary(run) {
 function spyNoWriteLibrary(base) {
   return {
     get: (id) => base.get(id),
+    readOrThrow: (id) => base.readOrThrow(id),
     async put() {
       throw new Error("put must not be called during preview or cancellation");
     },
@@ -429,6 +430,219 @@ test("default submission and refresh resolve a late saved claim by destination I
   });
 });
 
+test("refresh after rejection checks a saved claim missing from the same lagging listing", async () => {
+  await withTempLibrary(async ({ root, library }) => {
+    const name = "copy";
+    await library.put(JSON.stringify(makeBelt({ name })), "imported");
+    const submit = await reviewBelt(library);
+    const { entries } = await library.list();
+    const options = { listEntries: async () => entries };
+    const other = openBeltLibrary({
+      root,
+      read: libraryReader,
+      now: () => NOW,
+    });
+    const claim = await other.put(
+      JSON.stringify(makeBelt({ name, version: "2.0.0" })),
+      "saved",
+    );
+    assert.equal(claim.status, "stored");
+
+    const rejected = await submit("save-as-new", name, options);
+    assert.equal(rejected.result.status, "name-taken");
+    const refreshed = await submit(
+      PREVIEW_DESTINATION_CHOICE,
+      name,
+      options,
+      spyNoWriteLibrary(library),
+    );
+    for (const response of [rejected, refreshed]) {
+      const save = response.preview.saveAsNew;
+      assert.equal(save.status, "collision");
+      assert.equal(save.collision?.id, claim.entry.id);
+      assert.equal(save.collision?.version, "2.0.0");
+      assert.equal(save.canSubmit, false);
+      assert.equal(save.sameNameOtherOrigin[0].origin, "imported");
+      assert.doesNotMatch(
+        renderPage(response.view),
+        /no saved belt currently uses/i,
+      );
+    }
+  });
+});
+
+for (const listed of [false, true]) {
+  test(`an unreadable saved destination is unavailable ${listed ? "with" : "without"} a listing`, async () => {
+    await withTempLibrary(async ({ root, library }) => {
+      const submit = await reviewBelt(library);
+      const copy = await library.put(
+        JSON.stringify(makeBelt({ name: "copy" })),
+        "saved",
+      );
+      assert.equal(copy.status, "stored");
+      await writeFile(join(root, copy.entry.id + ".json"), "{");
+      assert.equal(await library.get(copy.entry.id), undefined);
+      const response = await submit(
+        PREVIEW_DESTINATION_CHOICE,
+        "copy",
+        listed
+          ? { listEntries: async () => (await library.list()).entries }
+          : undefined,
+        spyNoWriteLibrary(library),
+      );
+      assert.equal(response.preview.saveAsNew.status, "unavailable");
+      assert.equal(response.preview.saveAsNew.canSubmit, false);
+      assert.equal(response.preview.inPlace.available, true);
+      assert.match(response.refreshWarning, /saved destination/i);
+      const html = renderPage(response.view);
+      assert.match(html, /could not check/i);
+      assert.match(html, /value="save-as-new"[^>]*disabled/);
+      assert.doesNotMatch(html, /no saved belt currently uses/i);
+    });
+  });
+}
+
+test("a lagging full listing cannot hide changes to the original and both same-name entries", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const name = "fork";
+    const put = (origin, version) =>
+      library.put(JSON.stringify(makeBelt({ name, version })), origin, {
+        replace: true,
+      });
+    await put("saved", "2.0.0");
+    await put("imported", "3.0.0");
+    const submit = await reviewBelt(library);
+    const { entries } = await library.list();
+    await put("saved", "2.1.0");
+    await put("imported", "3.1.0");
+    await library.put(JSON.stringify(makeBelt({ version: "1.1.0" })), "saved", {
+      replace: true,
+    });
+
+    const response = await submit(
+      PREVIEW_DESTINATION_CHOICE,
+      name,
+      { listEntries: async () => entries },
+      spyNoWriteLibrary(library),
+    );
+    assertStale(response, "1.1.0");
+    const save = response.preview.saveAsNew;
+    assert.equal(save.collision?.version, "2.1.0");
+    assert.equal(save.sameNameOtherOrigin[0].version, "3.1.0");
+  });
+});
+
+test("a summary alone needs a refresh before enabling replacement", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const submit = await reviewBelt(library);
+    const [original] = (await library.list()).entries;
+    const offer = offerBeltUpdate(original, JSON.parse(original.text), [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    const { entries } = await library.listDetailed();
+    const initial = buildUpdateWritePreview(offer, entries, "copy");
+    assert.equal(initial.inPlace.available, false);
+    assert.match(initial.inPlace.unavailableReason, /refresh/i);
+    assert.equal(initial.requiresFreshOffer, false);
+    const refreshed = await submit(
+      PREVIEW_DESTINATION_CHOICE,
+      "copy",
+      {
+        listEntries: async () => entries,
+        requiresFreshOffer: initial.requiresFreshOffer,
+      },
+      spyNoWriteLibrary(library),
+    );
+    assert.equal(refreshed.preview.inPlace.available, true);
+
+    const changed = buildUpdateWritePreview(offer, [
+      { ...original, text: original.text + " " },
+    ]);
+    assert.equal(changed.requiresFreshOffer, true);
+    assert.equal(changed.inPlace.available, false);
+  });
+});
+
+for (const method of ["list", "listDetailed"]) {
+  test(`${method} refresh detects different original text with the same version and timestamp`, async () => {
+    await withTempLibrary(async ({ library }) => {
+      const submit = await reviewBelt(library);
+      const [original] = (await library.list()).entries;
+      const reformatted = JSON.stringify(JSON.parse(original.text), null, 2);
+      assert.notEqual(reformatted, original.text);
+      const replacement = await library.put(reformatted, "saved", {
+        replace: true,
+      });
+      assert.equal(replacement.status, "stored");
+      assert.equal(replacement.entry.storedAt, original.storedAt);
+      const response = await submit(
+        PREVIEW_DESTINATION_CHOICE,
+        "copy",
+        { listEntries: async () => (await library[method]()).entries },
+        spyNoWriteLibrary(library),
+      );
+      assertStale(response, original.version);
+      assert.equal(response.preview.saveAsNew.canSubmit, true);
+      assert.equal((await submit("update", "")).result.status, "changed");
+    });
+  });
+}
+
+test("default refresh replaces and clears same-name import details independently of the saved name", async () => {
+  await withTempLibrary(async ({ root, library }) => {
+    const name = "fork";
+    const imported = await library.put(
+      JSON.stringify(makeBelt({ name, version: "1.0.0" })),
+      "imported",
+    );
+    assert.equal(imported.status, "stored");
+    const submit = await reviewBelt(library);
+    const refresh = () =>
+      submit(
+        PREVIEW_DESTINATION_CHOICE,
+        name,
+        undefined,
+        spyNoWriteLibrary(library),
+      );
+    await library.put(
+      JSON.stringify(makeBelt({ name, version: "2.0.0" })),
+      "imported",
+      { replace: true },
+    );
+    const latest = await refresh();
+    assert.equal(
+      latest.preview.saveAsNew.sameNameOtherOrigin[0].version,
+      "2.0.0",
+    );
+    assert.match(
+      renderPage(latest.view),
+      /imported belt .*fork.*version 2\.0\.0/i,
+    );
+    assert.equal(latest.preview.saveAsNew.canSubmit, true);
+
+    const file = join(root, imported.entry.id + ".json");
+    await writeFile(file, "{");
+    const unreadable = await refresh();
+    assert.match(unreadable.refreshWarning, /imported/i);
+    assert.match(
+      renderPage(unreadable.view),
+      /imported.*could not be refreshed/i,
+    );
+    await rm(file);
+    const missing = await refresh();
+    assert.equal(missing.refreshWarning, null);
+    for (const response of [unreadable, missing]) {
+      assert.deepEqual(response.preview.saveAsNew.sameNameOtherOrigin, []);
+      assert.equal(response.preview.saveAsNew.status, "available");
+      assert.equal(response.preview.saveAsNew.canSubmit, true);
+      assert.doesNotMatch(
+        renderPage(response.view),
+        /same name in another origin/i,
+      );
+    }
+  });
+});
+
 test("a rejected name stays blocked when conflict details cannot be read", async () => {
   await withTempLibrary(async ({ library }) => {
     const name = "taken";
@@ -444,7 +658,7 @@ test("a rejected name stays blocked when conflict details cannot be read", async
         "save-as-new",
         name,
         { listEntries: async () => [] },
-        { ...library, get },
+        { ...library, get, readOrThrow: get },
       );
       assert.equal(rejected.result.status, "name-taken");
       const save = rejected.preview.saveAsNew;
@@ -462,15 +676,17 @@ test("a rejected name stays blocked when conflict details cannot be read", async
 test("a failed preview read cannot advertise either destination as available", async () => {
   await withTempLibrary(async ({ library }) => {
     const submit = await reviewBelt(library);
+    const failRead = async () => {
+      throw new Error("read failed");
+    };
     const response = await submit(
       PREVIEW_DESTINATION_CHOICE,
       "unchecked",
       undefined,
       {
         ...spyNoWriteLibrary(library),
-        async get() {
-          throw new Error("read failed");
-        },
+        get: failRead,
+        readOrThrow: failRead,
       },
     );
     assert.equal(response.result.status, "preview");
@@ -774,6 +990,93 @@ test("reflects unavailable in-place update without hiding save-as-new destinatio
     );
     assert.match(html, /Unavailable/);
     assert.doesNotMatch(html, /value="update"/);
+  });
+});
+
+test("a local-only server blocks imported replacement but still allows a saved copy", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const tools = [
+      { name: "inspect", fingerprint: "sha256:" + "a".repeat(64) },
+    ];
+    const belt = makeBelt({
+      name: "launch-website",
+      version: "1.0.0",
+      items: [
+        skill("site-check", "skills/site-check"),
+        {
+          kind: "tool",
+          server: "packaged",
+          package: "npm:site-tools@1.2.3",
+          tools,
+        },
+      ],
+    });
+    const stored = await library.put(JSON.stringify(belt), "imported");
+    assert.equal(stored.status, "stored");
+    const added = { kind: "tool", server: "local", tools };
+    const offer = offerBeltUpdate(stored.entry, belt, [added]);
+    const { entries } = await library.list();
+    const name = "local-copy";
+    const submit = (choice) =>
+      submitUpdateWithPreview(
+        offer,
+        belt,
+        { action: [UPDATE_BELT_ACTION], choice: [choice], name: [name] },
+        entries,
+        library,
+      );
+    const initial = buildUpdateWritePreview(offer, entries, name);
+    const refreshed = await submit(PREVIEW_DESTINATION_CHOICE);
+    const rejected = await submit("update");
+    assert.equal(rejected.result.status, "invalid");
+    for (const preview of [initial, refreshed.preview, rejected.preview]) {
+      assert.equal(preview.requiresFreshOffer, false);
+      assert.equal(preview.inPlace.available, false);
+      assert.equal(preview.inPlace.replacesOriginal, false);
+      assert.match(
+        preview.inPlace.unavailableReason,
+        /portable tool servers require an origin/i,
+      );
+    }
+    assert.match(renderPage(refreshed.view), /value="update"[^>]*disabled/);
+    assert.doesNotMatch(renderPage(rejected.view), /Replaces original/i);
+    assert.equal(refreshed.preview.saveAsNew.canSubmit, true);
+    const saved = await submit("save-as-new");
+    assert.equal(saved.result.status, "saved");
+    assert.equal(saved.result.entry.origin, "saved");
+    assert.deepEqual(JSON.parse(saved.result.entry.text).items.at(-1), added);
+    assert.deepEqual(await library.get(stored.entry.id), stored.entry);
+    const localOffer = offerBeltUpdate(
+      saved.result.entry,
+      JSON.parse(saved.result.entry.text),
+      [skill("extra", "skills/extra")],
+    );
+    assert.equal(
+      buildUpdateWritePreview(localOffer, [saved.result.entry]).inPlace
+        .available,
+      true,
+    );
+  });
+});
+
+test("a merged belt over the item limit is unavailable for either destination", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const belt = makeBelt({
+      items: Array.from({ length: 50 }, (_, i) =>
+        skill("check-" + i, "skills/check-" + i),
+      ),
+    });
+    const stored = await library.put(JSON.stringify(belt), "saved");
+    assert.equal(stored.status, "stored");
+    const offer = offerBeltUpdate(stored.entry, belt, [
+      skill("extra", "skills/extra"),
+    ]);
+    const preview = buildUpdateWritePreview(offer, [stored.entry], "copy");
+    assert.equal(preview.inPlace.available, false);
+    assert.ok(preview.inPlace.unavailableReason);
+    assert.equal(preview.saveAsNew.status, "unavailable");
+    assert.equal(preview.saveAsNew.canSubmit, false);
+    assert.ok(preview.saveAsNew.problem);
   });
 });
 
