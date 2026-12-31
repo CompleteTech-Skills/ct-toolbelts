@@ -585,9 +585,10 @@ export function useCaseBrowseView(
   body.push(retainContext(browse, text, active));
   // Filter recovery can only restore entries that survived the search.
   if (searched.length === 0) {
-    const message = hasText
-      ? "No results match this search text. Try different words or clear the search text."
-      : "There are no entries to browse.";
+    const message =
+      unique.length === 0
+        ? "There are no entries to browse."
+        : "No results match this search text. Try different words or clear the search text.";
     body.push(el("p", {}, message));
     const prefix = active === undefined ? "0 results." : announcement;
     return { title: base.title, body, announcement: `${prefix} ${message}` };

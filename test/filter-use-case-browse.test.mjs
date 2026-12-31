@@ -749,12 +749,27 @@ test("browsing without a query handles missing and non-searchable labels and esc
   );
   assert.match(renderPage(view), /Check &quot;A &amp; B&quot;/);
   assert.match(view.announcement, /^3 results/);
-  const empty = renderUpdate(useCaseBrowseView([], {}, "..."));
-  assert.match(empty.announcement, /^0 results.*no entries/i);
-  assert.doesNotMatch(
-    empty.main,
-    /search text has no matches|Remove all filters/i,
-  );
+});
+
+test("an empty snapshot explains there are no entries even with search text", () => {
+  for (const selected of [{ useCase: "Check quotes" }, {}]) {
+    for (const search of ["journal", "..."]) {
+      const { main, announcement } = renderUpdate(
+        useCaseBrowseView([], selected, search),
+      );
+      assert.match(
+        announcement,
+        /^0 results.*There are no entries to browse\./,
+      );
+      assert.match(main, /There are no entries to browse\./);
+      for (const output of [main, announcement]) {
+        assert.doesNotMatch(
+          output,
+          /No results match|Try different words|clear the search text|Remove all filters/i,
+        );
+      }
+    }
+  }
 });
 
 test("refuses invalid submissions without changing the supplied values", () => {
