@@ -81,6 +81,43 @@ test("a newly confirmed owner moves out of unchecked on the next snapshot", () =
   assert.deepEqual(result.unchecked, []);
 });
 
+test("a belt copy spanning two unchecked owners contributes once to the total", () => {
+  const result = organizationUncheckedFallbackCounts({
+    inventory: [
+      {
+        copyId: "belt-1",
+        copyType: "saved",
+        repository: "github.com/org-a/repo",
+        folder: "skills/a",
+      },
+      {
+        copyId: "belt-1",
+        copyType: "saved",
+        repository: "github.com/org-b/repo",
+        folder: "skills/b",
+      },
+    ],
+    ownerFacts: [
+      { repository: "github.com/org-a/repo", owner: "org-a" },
+      { repository: "github.com/org-b/repo", owner: "org-b" },
+    ],
+    organizations: [
+      { login: "org-a", membership: "unchecked" },
+      { login: "org-b", membership: "unchecked" },
+    ],
+  });
+
+  assert.deepEqual(result.totals.unchecked, {
+    organizations: 2,
+    repositories: 2,
+    beltCopies: 1,
+  });
+  assert.deepEqual(
+    result.unchecked.map((group) => group.beltCopyCount),
+    [1, 1],
+  );
+});
+
 test("empty marks leave every owner unmarked, including CompleteTech-Skills", () => {
   const result = organizationUncheckedFallbackCounts({
     inventory,

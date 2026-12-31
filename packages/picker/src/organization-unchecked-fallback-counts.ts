@@ -191,10 +191,11 @@ export function organizationUncheckedFallbackCounts(
       (total, group) => total + group.repositoryCount,
       0,
     ),
-    beltCopies: selected.reduce(
-      (total, group) => total + group.beltCopyCount,
-      0,
-    ),
+    beltCopies: new Set(
+      selected.flatMap((group) =>
+        group.copies.map((copy) => `${copy.copyType}\0${copy.copyId}`),
+      ),
+    ).size,
   });
   return {
     groups,

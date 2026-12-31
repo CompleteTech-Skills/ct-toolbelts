@@ -296,6 +296,45 @@ test("refresh distinguishes same-named skills by repository and path", () => {
   assert.match(renderPage(refreshed.view), /Now available: lint\./);
 });
 
+test("refresh keeps an unresolved skill unresolved beside an available same-named skill", () => {
+  const belt = {
+    name: "same-name-with-different-access",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "skill",
+        name: "shared",
+        repo: "github.com/a/readable",
+        path: "skills/shared",
+        commit: C,
+      },
+      {
+        kind: "skill",
+        name: "shared",
+        repo: "github.com/b/unknown",
+        path: "skills/shared",
+        commit: C,
+      },
+      {
+        kind: "tool",
+        server: "shared",
+        tools: [{ name: "inspect", fingerprint: FP }],
+      },
+    ],
+  };
+  const facts = {
+    repoAccess: (repo) =>
+      repo === "github.com/a/readable" ? "readable" : "unknown",
+    serverPresent: () => false,
+  };
+  const initial = createRecipientUnknownAccessReview(belt, facts);
+  const refreshed = refreshRecipientUnknownAccessReview(initial, belt, facts);
+
+  assert.deepEqual(refreshed.resolvedToConfirmedRefusal, []);
+  assert.deepEqual(refreshed.resolvedToAvailable, []);
+  assert.deepEqual(refreshed.stillUnresolved, ["shared"]);
+});
+
 test("unknown return values and non-boolean serverPresent results are never treated as success", () => {
   const review = reviewRecipientAvailability(sampleBelt, {
     repoAccess(repo) {
