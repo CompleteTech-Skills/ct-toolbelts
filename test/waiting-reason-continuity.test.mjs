@@ -1,0 +1,390 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  buildWaitingReasonContinuity,
+  waitingReasonContinuityView,
+} from "../packages/picker/src/waiting-reason-continuity.ts";
+import { renderPage } from "../packages/picker/src/picker-view.ts";
+
+function makeRequest(overrides = {}) {
+  return {
+    id: "req-1",
+    kind: "approval",
+    itemId: "item-alpha",
+    itemName: "Alpha Skill",
+    version: "1.0.0",
+    operation: "download",
+    reason: "First approval needed",
+    askedAt: "2026-12-01T10:00:00.000Z",
+    status: "waiting",
+    answeredAt: null,
+    ...overrides,
+  };
+}
+
+test("groups by exact itemId and operation in request order and preserves every unanswered entry", () => {
+  const input = [
+    makeRequest({
+      id: "req-3",
+      version: "1.2.0",
+      reason: "Latest download request",
+      askedAt: "2026-12-01T10:05:00.000Z",
+    }),
+    makeRequest({
+      id: "req-1",
+      version: "1.0.0",
+      reason: "Initial download request",
+      askedAt: "2026-12-01T10:00:00.000Z",
+    }),
+    makeRequest({
+      id: "req-2",
+      version: "1.1.0",
+      reason: "Follow-up download request",
+      askedAt: "2026-12-01T10:02:00.000Z",
+    }),
+    makeRequest({
+      id: "req-done",
+      version: "0.9.0",
+      reason: "Already decided",
+      askedAt: "2026-11-30T10:00:00.000Z",
+      status: "approved",
+      answeredAt: "2026-11-30T10:05:00.000Z",
+    }),
+  ];
+
+  const continuity = buildWaitingReasonContinuity(input);
+  assert.equal(continuity.groups.length, 1);
+  assert.equal(continuity.totalWaiting, 3);
+  assert.equal(continuity.totalEarlier, 2);
+
+  const group = continuity.groups[0];
+  assert.equal(group.itemId, "item-alpha");
+  assert.equal(group.operation, "download");
+  assert.deepEqual(
+    group.entries.map((entry) => entry.request.id),
+    ["req-1", "req-2", "req-3"],
+  );
+  assert.deepEqual(
+    group.entries.map((entry) => entry.requestOrder),
+    [1, 2, 3],
+  );
+  assert.deepEqual(group.mostRecentlyRequestedVersions, ["1.2.0"]);
+  assert.equal(group.tiesLatestTimestamp, false);
+  assert.equal(group.entries[0].predatesMostRecentlyRequested, true);
+  assert.equal(group.entries[1].predatesMostRecentlyRequested, true);
+  assert.equal(group.entries[2].isMostRecentlyRequested, true);
+  assert.match(group.entries[2].label, /does not mean newest release/i);
+
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.match(html, /Initial download request/);
+  assert.match(html, /Follow-up download request/);
+  assert.match(html, /Latest download request/);
+  assert.match(html, /does not mean newest release/i);
+  assert.doesNotMatch(html, /Already decided/);
+});
+
+test("handles interleaved versions in request order without claiming newest release", () => {
+  const input = [
+    makeRequest({
+      id: "r1",
+      version: "1.0.0",
+      kind: "approval",
+      reason: "Ask v1 first",
+      askedAt: "2026-12-01T09:00:00.000Z",
+    }),
+    makeRequest({
+      id: "r2",
+      version: "2.0.0",
+      kind: "approval",
+      reason: "Ask v2 second",
+      askedAt: "2026-12-01T09:05:00.000Z",
+    }),
+    makeRequest({
+      id: "r3",
+      version: "1.0.0",
+      kind: "score",
+      reason: "Score check on v1 requested last",
+      askedAt: "2026-12-01T09:10:00.000Z",
+    }),
+  ];
+
+  const continuity = buildWaitingReasonContinuity(input);
+  assert.equal(continuity.groups.length, 1);
+  assert.equal(continuity.totalWaiting, 3);
+  const group = continuity.groups[0];
+
+  assert.deepEqual(
+    group.entries.map((entry) => [entry.request.id, entry.request.version]),
+    [
+      ["r1", "1.0.0"],
+      ["r2", "2.0.0"],
+      ["r3", "1.0.0"],
+    ],
+  );
+  assert.deepEqual(group.mostRecentlyRequestedVersions, ["1.0.0"]);
+  assert.equal(group.entries[0].predatesMostRecentlyRequested, true);
+  assert.equal(group.entries[1].predatesMostRecentlyRequested, true);
+  assert.equal(group.entries[2].isMostRecentlyRequested, true);
+  assert.equal(group.countsByKind.approval, 2);
+  assert.equal(group.countsByKind.score, 1);
+
+  const view = waitingReasonContinuityView(continuity);
+  const html = renderPage(view);
+  assert.match(html, /not claimed to be the newest release/i);
+  assert.match(html, /Ask v1 first/);
+  assert.match(html, /Ask v2 second/);
+  assert.match(html, /Score check on v1 requested last/);
+});
+
+test("handles equal timestamps without picking one version as strictly newer", () => {
+  const sameTime = "2026-12-01T12:00:00.000Z";
+  const input = [
+    makeRequest({
+      id: "eq-b",
+      version: "2.0.0",
+      kind: "approval",
+      reason: "Approval for v2 at same time",
+      askedAt: sameTime,
+    }),
+    makeRequest({
+      id: "eq-a",
+      version: "1.0.0",
+      kind: "approval",
+      reason: "Approval for v1 at same time",
+      askedAt: sameTime,
+    }),
+    makeRequest({
+      id: "eq-c",
+      version: "2.0.0",
+      kind: "score",
+      reason: "Score question for v2 at same time",
+      askedAt: sameTime,
+    }),
+  ];
+
+  const continuity = buildWaitingReasonContinuity(input);
+  assert.equal(continuity.groups.length, 1);
+  assert.equal(continuity.totalWaiting, 3);
+  assert.equal(continuity.totalEarlier, 0);
+
+  const group = continuity.groups[0];
+  assert.equal(group.tiesLatestTimestamp, true);
+  assert.deepEqual(group.mostRecentlyRequestedVersions, ["1.0.0", "2.0.0"]);
+  assert.deepEqual(
+    group.entries.map((entry) => entry.request.id),
+    ["eq-a", "eq-b", "eq-c"],
+  );
+  for (const entry of group.entries) {
+    assert.equal(entry.isMostRecentlyRequested, true);
+    assert.equal(entry.tiesLatestTimestamp, true);
+    assert.equal(entry.predatesMostRecentlyRequested, false);
+    assert.match(entry.label, /Tied for most recently requested time/i);
+  }
+});
+
+test("keeps an older version requested again for a different operation in a separate group", () => {
+  const input = [
+    makeRequest({
+      id: "dl-v1",
+      operation: "download",
+      version: "1.0.0",
+      reason: "Download v1",
+      askedAt: "2026-12-01T08:00:00.000Z",
+    }),
+    makeRequest({
+      id: "dl-v2",
+      operation: "download",
+      version: "2.0.0",
+      reason: "Download v2",
+      askedAt: "2026-12-01T08:10:00.000Z",
+    }),
+    makeRequest({
+      id: "ld-v1",
+      operation: "load",
+      version: "1.0.0",
+      reason: "Load older v1 later",
+      askedAt: "2026-12-01T08:20:00.000Z",
+    }),
+  ];
+
+  const continuity = buildWaitingReasonContinuity(input);
+  assert.equal(continuity.groups.length, 2);
+  assert.equal(continuity.totalWaiting, 3);
+  assert.equal(continuity.totalEarlier, 1);
+
+  const downloadGroup = continuity.groups.find(
+    (group) => group.operation === "download",
+  );
+  const loadGroup = continuity.groups.find(
+    (group) => group.operation === "load",
+  );
+  assert.ok(downloadGroup);
+  assert.ok(loadGroup);
+
+  assert.deepEqual(
+    downloadGroup.entries.map((entry) => entry.request.id),
+    ["dl-v1", "dl-v2"],
+  );
+  assert.deepEqual(downloadGroup.mostRecentlyRequestedVersions, ["2.0.0"]);
+  assert.equal(downloadGroup.earlierCount, 1);
+
+  assert.deepEqual(
+    loadGroup.entries.map((entry) => entry.request.id),
+    ["ld-v1"],
+  );
+  assert.deepEqual(loadGroup.mostRecentlyRequestedVersions, ["1.0.0"]);
+  assert.equal(loadGroup.earlierCount, 0);
+});
+
+test("keeps score, approval, and flagged questions distinct even with identical item, operation, version, and time", () => {
+  const askedAt = "2026-12-01T14:00:00.000Z";
+  const input = [
+    makeRequest({
+      id: "k-approval",
+      kind: "approval",
+      reason: "Needs person approval",
+      askedAt,
+    }),
+    makeRequest({
+      id: "k-score",
+      kind: "score",
+      reason: "Low safety score",
+      askedAt,
+    }),
+    makeRequest({
+      id: "k-flagged",
+      kind: "flagged",
+      reason: "Flagged by rule",
+      askedAt,
+    }),
+  ];
+
+  const continuity = buildWaitingReasonContinuity(input);
+  assert.equal(continuity.totalWaiting, 3);
+  const group = continuity.groups[0];
+  assert.deepEqual(group.countsByKind, { approval: 1, score: 1, flagged: 1 });
+  assert.deepEqual(
+    group.entries.map((entry) => entry.request.kind),
+    ["approval", "flagged", "score"],
+  );
+
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.match(html, /Approval question/);
+  assert.match(html, /Score question/);
+  assert.match(html, /Flagged item question/);
+  assert.match(html, /1 approval, 1 score, 1 flagged/);
+});
+
+test("reports an earlier question disappearing after reopen without treating it as approved or dismissed", () => {
+  const previous = [
+    makeRequest({
+      id: "old-missing",
+      version: "1.0.0",
+      kind: "score",
+      reason: "Score question before reopen",
+      askedAt: "2026-12-01T07:00:00.000Z",
+    }),
+    makeRequest({
+      id: "old-refused",
+      version: "1.0.0",
+      kind: "approval",
+      reason: "Approval question before reopen",
+      askedAt: "2026-12-01T07:05:00.000Z",
+    }),
+    makeRequest({
+      id: "still-waiting",
+      version: "2.0.0",
+      kind: "approval",
+      reason: "Still waiting after reopen",
+      askedAt: "2026-12-01T07:10:00.000Z",
+    }),
+  ];
+
+  const current = [
+    makeRequest({
+      id: "old-refused",
+      version: "1.0.0",
+      kind: "approval",
+      reason: "Approval question before reopen",
+      askedAt: "2026-12-01T07:05:00.000Z",
+      status: "refused",
+      answeredAt: "2026-12-01T07:12:00.000Z",
+    }),
+    makeRequest({
+      id: "still-waiting",
+      version: "2.0.0",
+      kind: "approval",
+      reason: "Still waiting after reopen",
+      askedAt: "2026-12-01T07:10:00.000Z",
+    }),
+  ];
+
+  const continuity = buildWaitingReasonContinuity(current, { previous });
+  assert.equal(continuity.totalWaiting, 1);
+  assert.equal(continuity.disappearedAfterReopen.length, 1);
+  assert.equal(continuity.disappearedAfterReopen[0].request.id, "old-missing");
+  assert.equal(continuity.disappearedAfterReopen[0].outcome, "disappeared");
+  assert.match(
+    continuity.disappearedAfterReopen[0].message,
+    /outcome unknown.*not treated as approved or dismissed/i,
+  );
+  assert.equal(continuity.noLongerWaiting.length, 2);
+  assert.equal(continuity.noLongerWaiting[1].outcome, "refused");
+
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.match(html, /no longer waiting after reopen/i);
+  assert.match(html, /old-missing/);
+  assert.match(html, /outcome unknown/i);
+  assert.match(html, /now marked refused/i);
+});
+
+test("keeps exact itemId distinct, does not mutate inputs, and rejects malformed snapshots", () => {
+  const reqA = makeRequest({
+    id: "exact-1",
+    itemId: "item-alpha",
+    askedAt: "2026-12-01T10:00:00.000Z",
+  });
+  const reqB = makeRequest({
+    id: "exact-2",
+    itemId: "item-alpha ",
+    askedAt: "2026-12-01T10:00:00.000Z",
+  });
+  const snapshot = [reqA, reqB];
+  const continuity = buildWaitingReasonContinuity(snapshot);
+  assert.equal(continuity.groups.length, 2);
+  assert.equal(Object.isFrozen(continuity), true);
+  assert.equal(Object.isFrozen(continuity.groups), true);
+  assert.equal(Object.isFrozen(continuity.groups[0].entries), true);
+  assert.equal(snapshot.length, 2);
+  assert.equal(reqA.status, "waiting");
+
+  assert.throws(
+    () => buildWaitingReasonContinuity([reqA, { ...reqA }]),
+    /duplicate request IDs/i,
+  );
+  assert.throws(() => buildWaitingReasonContinuity("bad"), /must be an array/i);
+  assert.throws(
+    () =>
+      buildWaitingReasonContinuity([makeRequest({ askedAt: "not-a-date" })]),
+    /malformed/i,
+  );
+});
+
+test("sanitizes control and bidi characters in rendered view while keeping read-only actions", () => {
+  const input = [
+    makeRequest({
+      id: "safe-1",
+      itemName: "Alpha\u202e\u0007",
+      reason: "Reason\u2066 with controls\nline",
+    }),
+  ];
+  const continuity = buildWaitingReasonContinuity(input);
+  const view = waitingReasonContinuityView(continuity);
+  const html = renderPage(view);
+  assert.doesNotMatch(html, /\u202e|\u2066|\u0007/);
+  assert.match(html, /value="open-pending-request"/);
+  assert.match(
+    html,
+    /No request is dismissed, approved, or loaded automatically/i,
+  );
+});
