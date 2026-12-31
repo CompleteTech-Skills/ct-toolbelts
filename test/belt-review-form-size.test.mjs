@@ -378,6 +378,25 @@ test("expires reviews at or after ttlMs", () => {
   assert.equal(adapter.activeCount(), 0);
 });
 
+test("prunes abandoned expired reviews on open and activeCount", () => {
+  let clock = 0;
+  const request = makeRequest([makeItem("a", "Acme")]);
+  const adapter = createCompactBeltReviewAdapter({
+    ttlMs: 1000,
+    now: () => clock,
+    randomToken: () => "reused-token",
+  });
+
+  const first = adapter.open(request);
+  clock = 1000;
+  const second = adapter.open(request);
+  assert.equal(first.snapshotToken, "reused-token");
+  assert.equal(second.snapshotToken, "reused-token");
+  assert.equal(adapter.activeCount(), 1);
+  clock += 1000;
+  assert.equal(adapter.activeCount(), 0);
+});
+
 test("preserves refusal and invalidates active snapshot for the refused request", () => {
   const request = makeRequest([makeItem("a", "Acme")]);
   const adapter = createCompactBeltReviewAdapter();

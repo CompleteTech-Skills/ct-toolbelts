@@ -286,6 +286,15 @@ export function createCompactBeltReviewAdapter(
     options.randomToken ?? (() => randomBytes(24).toString("base64url"));
   const reviews = new Map<string, StoredReview>();
 
+  function pruneExpired(): void {
+    const currentTime = now();
+    for (const [token, entry] of reviews) {
+      if (currentTime >= entry.expiresAt) {
+        reviews.delete(token);
+      }
+    }
+  }
+
   function deleteForRequest(requestId: string): void {
     for (const [token, entry] of reviews) {
       if (entry.requestId === requestId) {
@@ -296,6 +305,7 @@ export function createCompactBeltReviewAdapter(
 
   return {
     open(request, choices = [], details = new Map()) {
+      pruneExpired();
       const legacyFormBytes = measureFormBytes(
         legacyApprovalFormValues(request),
       );
@@ -436,6 +446,7 @@ export function createCompactBeltReviewAdapter(
     },
 
     activeCount() {
+      pruneExpired();
       return reviews.size;
     },
   };
