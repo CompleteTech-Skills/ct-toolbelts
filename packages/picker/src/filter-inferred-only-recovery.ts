@@ -17,6 +17,11 @@ function categoryExplanation({ category }: IndexEntry): string {
     : `Tool Belts worked out the category “${category.value}”. The source did not supply it.`;
 }
 
+function displayId(id: string): string {
+  // HTML collapses whitespace. Escape % too so a literal %20 stays distinct.
+  return id.replace(/[%\s]/gu, encodeURIComponent);
+}
+
 function recoveryText(
   hiddenBy: ScoredEntry["hiddenBy"],
   filters: IndexFilters,
@@ -60,7 +65,7 @@ export function buildFilterInferredOnlyRecovery(
   }
   const rows = matches.map(({ entry, hiddenBy }) => {
     const name = cleanOneLine(entry.name);
-    const identity = names.get(name) === 1 ? "" : ` (${entry.id})`;
+    const identity = names.get(name) === 1 ? "" : ` (${displayId(entry.id)})`;
     return el(
       "li",
       {},

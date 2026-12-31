@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { entryFromListing } from "../packages/core/src/index-entry.ts";
 import { searchIndex } from "../packages/core/src/index-search.ts";
 import { openLocalIndex } from "../packages/core/src/local-index.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
@@ -160,6 +161,39 @@ test("hidden matches show IDs only for names that look alike after spacing colla
       "Workbook Viewer — belt",
     ],
   );
+});
+
+test("namesake skill paths stay distinct after HTML collapses whitespace in headings", () => {
+  const entries = ["skills/Book A", "skills/Book  A", "skills/Book%20A"].map(
+    (path) =>
+      entryFromListing(
+        {
+          name: "Workbook Converter",
+          description: "Review security vulnerabilities.",
+          repo: "github.com/example/tools",
+          path,
+          listingUrl: "https://example.org/tools",
+          sources: ["Example"],
+        },
+        { mayBeSaved: true },
+      ),
+  );
+  const state = startFilteredNavigation(
+    { all: () => entries },
+    { text: "Workbook", filters: { category } },
+  );
+  const view = filterInferredOnlyRecoveryView(state, entries);
+  const headings = nodes(explanation(view).children, "h3").map((heading) =>
+    renderNodes(heading.children).replace(/[ \t\n\f\r]+/g, " "),
+  );
+  assert.equal(new Set(headings).size, entries.length);
+  for (const path of [
+    "skills/Book%20A",
+    "skills/Book%20%20A",
+    "skills/Book%2520A",
+  ]) {
+    assert.ok(headings.some((heading) => heading.includes(path)));
+  }
 });
 
 test("all category exclusions follow search rank, with missing, stated and inferred other kept distinct", () => {
