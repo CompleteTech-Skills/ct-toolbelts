@@ -304,7 +304,10 @@ test("kind-changed item active in context is observed as active again", () => {
 
   assert.deepEqual(result.absent, []);
   assert.equal(result.clearance.active.length, 1);
-  assert.equal(result.clearance.active[0].kind, "tool");
+  assert.equal(result.clearance.active[0].kind, "skill");
+  assert.equal(result.clearance.active[0].tokens, 100);
+  assert.equal(result.clearance.activeObserved[0].kind, "tool");
+  assert.equal(result.clearance.activeObserved[0].tokens, 300);
   assert.equal(result.items[0].outcome, "previous-only");
   assert.equal(result.items[0].kind, "skill");
   assert.equal(result.items[0].previousTokens, 100);

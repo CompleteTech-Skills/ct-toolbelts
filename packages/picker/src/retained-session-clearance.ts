@@ -28,6 +28,7 @@ export type RetainedSessionClearanceResult = {
   readonly state: "declined" | "unavailable" | "stale" | "reconciled";
   readonly remaining: readonly RetainedItem[];
   readonly active: readonly RetainedItem[];
+  readonly activeObserved: readonly ItemInSession[];
   readonly absent: readonly RetainedItem[];
   readonly body: readonly ViewElement[];
   readonly announcement: string | null;
@@ -39,7 +40,7 @@ function byId(items: readonly RetainedItem[]): Map<string, RetainedItem> {
 
 function itemLine(
   label: string,
-  items: readonly RetainedItem[],
+  items: readonly Pick<RetainedItem, "kind" | "name">[],
 ): ViewElement | null {
   if (items.length === 0) return null;
   return el(
@@ -61,6 +62,7 @@ export function reconcileRetainedSessionClearance(
   let state: RetainedSessionClearanceResult["state"];
   let remaining = previous;
   let active: RetainedItem[] = [];
+  let activeObserved: ItemInSession[] = [];
   let absent: RetainedItem[] = [];
 
   if (options.request === "declined") {
@@ -85,7 +87,8 @@ export function reconcileRetainedSessionClearance(
         current.inContext !== false &&
         !(current.kind === "tool" && current.definitionInContext === false)
       ) {
-        active.push(current);
+        active.push(oldItem);
+        activeObserved.push(current);
       } else if (retainedById.has(oldItem.id)) {
         remaining.push(retainedById.get(oldItem.id)!);
       } else {
@@ -121,7 +124,7 @@ export function reconcileRetainedSessionClearance(
       ),
     );
   } else {
-    const activeLine = itemLine("Active again", active);
+    const activeLine = itemLine("Active again", activeObserved);
     const absentLine = itemLine("Confirmed absent", absent);
     if (activeLine !== null) body.push(activeLine);
     if (absentLine !== null) body.push(absentLine);
@@ -166,7 +169,7 @@ export function reconcileRetainedSessionClearance(
         : state === "stale"
           ? "The observation is from the previous session; clearance is not confirmed."
           : [
-              itemLine("Active again", active),
+              itemLine("Active again", activeObserved),
               itemLine("Confirmed absent", absent),
             ]
               .filter((line): line is ViewElement => line !== null)
@@ -178,6 +181,7 @@ export function reconcileRetainedSessionClearance(
     state,
     remaining,
     active,
+    activeObserved,
     absent,
     body,
     announcement:

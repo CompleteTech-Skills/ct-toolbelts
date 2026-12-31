@@ -294,9 +294,8 @@ export function reconcileRetainedSessionSizes(
     const observedItems = options.observation!.items;
     const observedById = new Map(observedItems.map((item) => [item.id, item]));
 
-    for (const oldItem of clearance.active) {
-      const current = observedById.get(oldItem.id)!;
-      const previous = previousById.get(oldItem.id)!;
+    for (const current of clearance.activeObserved) {
+      const previous = previousById.get(current.id)!;
       const sameKind = previous.kind === current.kind;
       if (!sameKind) {
         items.push({
