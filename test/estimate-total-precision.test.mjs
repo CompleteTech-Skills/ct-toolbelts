@@ -48,7 +48,10 @@ test("rejects totals one or two tokens above the safe range in either order", ()
       () => compareItemEstimates(observations),
       (error) => {
         assert.ok(error instanceof RangeError);
-        assert.match(error.message, /total absolute error.*safe integer/i);
+        assert.equal(
+          error.message,
+          "Aggregate absolute error exceeds safe integer precision",
+        );
         assert.equal(error.message.includes("abcd"), false);
         return true;
       },

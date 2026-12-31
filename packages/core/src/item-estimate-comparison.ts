@@ -116,7 +116,7 @@ export function compareItemEstimates(
 
     if (absoluteError > Number.MAX_SAFE_INTEGER - totalAbsoluteError) {
       throw new RangeError(
-        "Total absolute error exceeds the safe integer range",
+        "Aggregate absolute error exceeds safe integer precision",
       );
     }
 
