@@ -7,6 +7,7 @@ import {
   type BeltUpdateOffer,
   type BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
+import { mergeBeltItems } from "../../core/src/merge-belt-items.ts";
 import {
   actionForm,
   el,
@@ -20,6 +21,8 @@ export const UPDATE_OFFER_REFRESH_ACTION = "update-offer-refresh-answer";
 export type ReconcileUpdateOffersOptions = {
   /** Latest library entry version when no fresh offer exists (no remaining gains). */
   latestVersion?: string;
+  /** Latest belt used to identify conflicts when no fresh offer remains. */
+  latestBelt?: Belt;
   /** Conflicts detected against the latest entry when no fresh offer exists. */
   conflicts?: readonly string[];
 };
@@ -137,9 +140,13 @@ export function reconcileUpdateOffers(
   const rejectedConflictSet = new Set(rejectedConflicts);
 
   const freshGained = fresh ? unique(fresh.gained) : [];
+  const latestConflicts =
+    fresh === null && options.latestBelt
+      ? mergeBeltItems(options.latestBelt.items, rejected.items).conflicts
+      : [];
   const freshConflicts = fresh
     ? unique(fresh.conflicts)
-    : unique(options.conflicts ?? []);
+    : unique([...latestConflicts, ...(options.conflicts ?? [])]);
   const freshGainedSet = new Set(freshGained);
   const freshConflictSet = new Set(freshConflicts);
 
@@ -346,7 +353,10 @@ export async function submitRefreshedUpdateOffer(o: {
   library: BeltUpdateLibrary;
   options?: ReconcileUpdateOffersOptions;
 }): Promise<RefreshReconciliationSubmission> {
-  const reconciliation = reconcileUpdateOffers(o.rejected, o.fresh, o.options);
+  const reconciliation = reconcileUpdateOffers(o.rejected, o.fresh, {
+    ...o.options,
+    ...(o.latestBelt ? { latestBelt: o.latestBelt } : {}),
+  });
   const enteredName = one(o.values, "name") ?? "";
   const action = one(o.values, "action");
   const choice = one(o.values, "choice");
