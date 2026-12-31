@@ -230,6 +230,39 @@ test("simulated caller: unsuccessful transition with same sessionId keeps old vi
   assert.match(html, /about 120 tokens \(estimate\)/);
 });
 
+for (const [description, previousId, sessionId] of [
+  ["empty new ID", "session-1", ""],
+  ["whitespace-only new ID", "session-1", " \t\n"],
+  ["missing new ID", "session-1", undefined],
+  ["blank previous ID", " ", "session-2"],
+]) {
+  test(
+    description + " leaves the session change unverified and costs visible",
+    async () => {
+      const current = mixedState(previousId);
+      const result = await handleNewSessionResponse(confirmedForm(), {
+        readState: async () => current,
+        startNewSession: async () => ({
+          status: "started",
+          snapshot: { sessionId, items: [] },
+        }),
+      });
+
+      assert.equal(result.outcome, "not-transitioned");
+      assert.equal(result.requestSent, true);
+      assert.deepEqual(result.snapshot, current.snapshot);
+      assert.deepEqual(result.retained, result.request.retained);
+      assert.match(result.explanation, /could not verify.*session/i);
+      const html = renderNodes(result.view.body);
+      assert.ok(html.includes(result.explanation));
+      assert.match(html, /skill: alpha-skill/);
+      assert.match(html, /about 120 tokens \(estimate\)/);
+      assert.match(html, /tool: beta-tool/);
+      assert.match(html, /about 340 tokens \(estimate\)/);
+    },
+  );
+}
+
 test("simulated caller: genuinely fresh snapshot clears the retained section", async () => {
   const deps = {
     readState: async () => mixedState("session-1"),

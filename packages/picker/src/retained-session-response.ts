@@ -103,6 +103,12 @@ const pendingRequests = new WeakMap<
   Promise<RetainedSessionTransitionResult>
 >();
 
+function hasSessionId(snapshot: SessionSnapshot): boolean {
+  return (
+    typeof snapshot.sessionId === "string" && snapshot.sessionId.trim() !== ""
+  );
+}
+
 function cloneSnapshot(snapshot: SessionSnapshot): SessionSnapshot {
   return {
     sessionId: snapshot.sessionId,
@@ -312,9 +318,12 @@ async function runNewSessionResponse(
   }
 
   const nextSnapshot = cloneSnapshot(outcome.snapshot);
-  if (nextSnapshot.sessionId === response.snapshot.sessionId) {
-    const explanation =
-      "The session did not change. Retained items still use context and count in the load score.";
+  const canCompare =
+    hasSessionId(response.snapshot) && hasSessionId(nextSnapshot);
+  if (!canCompare || nextSnapshot.sessionId === response.snapshot.sessionId) {
+    const explanation = canCompare
+      ? "The session did not change. Retained items still use context and count in the load score."
+      : "Could not verify the session change because a session ID was missing. The previous retained items and token estimates are still shown.";
     return {
       outcome: "not-transitioned",
       requestSent: true,
