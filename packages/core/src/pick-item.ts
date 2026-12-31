@@ -25,6 +25,7 @@ export type PickResult = {
 };
 
 const REASON_NO_MODEL = "No decision model is available.";
+const REASON_CANCELLED = "Decision model search was cancelled.";
 const REASON_EMPTY_ORDER = "No items are available to pick.";
 const REASON_NOT_ALLOWED = "Decision model use was not allowed.";
 const REASON_PREPARE_FAILED =
@@ -153,13 +154,18 @@ export async function pickItem(o: {
   const order = [...o.order];
   if (order.length === 0) return indexResult(order, REASON_EMPTY_ORDER);
   if (o.model === null) return indexResult(order, REASON_NO_MODEL);
+  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
 
   let prepared: PreparedPick;
   try {
     prepared = await o.prepare();
   } catch {
-    return indexResult(order, REASON_PREPARE_FAILED);
+    return indexResult(
+      order,
+      o.signal?.aborted ? REASON_CANCELLED : REASON_PREPARE_FAILED,
+    );
   }
+  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
   if (!prepared || !prepared.allowed) {
     return indexResult(order, REASON_NOT_ALLOWED);
   }
@@ -187,8 +193,12 @@ export async function pickItem(o: {
       o.signal,
     );
   } catch {
-    return indexResult(order, REASON_MODEL_FAILED);
+    return indexResult(
+      order,
+      o.signal?.aborted ? REASON_CANCELLED : REASON_MODEL_FAILED,
+    );
   }
+  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
   if (!firstResult || !firstResult.ok) {
     return indexResult(order, REASON_MODEL_FAILED);
   }
@@ -241,8 +251,12 @@ export async function pickItem(o: {
       o.signal,
     );
   } catch {
-    return indexResult(order, REASON_MODEL_FAILED);
+    return indexResult(
+      order,
+      o.signal?.aborted ? REASON_CANCELLED : REASON_MODEL_FAILED,
+    );
   }
+  if (o.signal?.aborted) return indexResult(order, REASON_CANCELLED);
   if (!secondResult || !secondResult.ok) {
     return indexResult(order, REASON_MODEL_FAILED);
   }

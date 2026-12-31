@@ -1,29 +1,32 @@
 import type { UpdateNotice } from "../../core/src/update-notice.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 
-function shortVersion(value: string): string {
-  if (value.startsWith("sha256:")) {
-    const hex = value.slice("sha256:".length);
-    return hex.length > 12 ? `sha256:${hex.slice(0, 12)}` : value;
+function comparisonRepository(changesUrl: string): string {
+  try {
+    const url = new URL(changesUrl);
+    const parts = url.pathname.split("/").filter(Boolean);
+    const compareIndex = parts.indexOf("compare");
+    if (
+      url.protocol === "https:" &&
+      url.hostname === "github.com" &&
+      compareIndex === 2
+    ) {
+      return `${parts[0]}/${parts[1]}`;
+    }
+  } catch {
+    // Keep a useful label for a malformed URL; rendering validates the href.
   }
-  return value.length > 12 ? value.slice(0, 12) : value;
+  return "unknown repository";
 }
 
-function versionPair(previous: string, current: string): [string, string] {
-  const previousShort = shortVersion(previous);
-  const currentShort = shortVersion(current);
-  if (previousShort !== currentShort) {
-    return [previousShort, currentShort];
-  }
-  return [previous, current];
-}
-
-function comparisonLabel(notice: UpdateNotice, identity: string): string {
-  const [previous, current] = versionPair(
-    notice.previousVersion,
-    notice.currentVersion,
-  );
-  return `Compare versions for ${identity} from ${previous} to ${current}`;
+function comparisonLabel(
+  notice: UpdateNotice,
+  identity: string,
+  changesUrl: string,
+): string {
+  const [previous, current] = [notice.previousVersion, notice.currentVersion];
+  const repository = comparisonRepository(changesUrl);
+  return `Compare versions for ${notice.kind} ${identity} in ${repository} from ${previous} to ${current}`;
 }
 
 function noticeRow(notice: UpdateNotice): ViewElement {
@@ -53,7 +56,7 @@ function noticeRow(notice: UpdateNotice): ViewElement {
           "a",
           {
             href: notice.changesUrl,
-            "aria-label": comparisonLabel(notice, identity),
+            "aria-label": comparisonLabel(notice, identity, notice.changesUrl),
           },
           "Compare versions",
         ),

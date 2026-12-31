@@ -32,6 +32,20 @@ export type UsageItem = (
 export type Usage = {
   basis: "reported" | "estimated";
   items: UsageItem[];
+  /** Per-event estimated checkpoints, present only when explicitly requested. */
+  eventTrace?: UsageEventTrace[];
+};
+
+export type UsageEventTrace = (
+  { kind: "skill"; serverId?: never } | { kind: "tool"; serverId: string }
+) & {
+  position: number;
+  name: string;
+  event: SeenEvent["event"];
+  beforeTokens: number;
+  afterTokens: number;
+  tokenDelta: number;
+  contentEffect: "none" | "replaced" | "added" | "repeated";
 };
 
 const kinds = new Set(["skill", "tool"]);
@@ -79,6 +93,7 @@ function appendText(estimate: EstimatedItem, text: string): void {
 export function contextUsage(input: {
   reported?: readonly UsageItem[];
   events: readonly SeenEvent[];
+  trace?: boolean;
 }): Usage {
   for (const event of input.events) {
     if (
@@ -100,6 +115,7 @@ export function contextUsage(input: {
     return {
       basis: "reported",
       items: input.reported.map((item) => ({ ...item })),
+      ...(input.trace ? { eventTrace: [] } : {}),
     };
   }
 
@@ -108,8 +124,11 @@ export function contextUsage(input: {
     Map<string, Map<string, EstimatedItem>>
   >();
   const items: EstimatedItem[] = [];
+  const eventTrace: UsageEventTrace[] | undefined = input.trace
+    ? []
+    : undefined;
 
-  for (const event of input.events) {
+  for (const [position, event] of input.events.entries()) {
     let byName = byKind.get(event.kind);
     if (byName === undefined) {
       byName = new Map();
@@ -145,6 +164,9 @@ export function contextUsage(input: {
       items.push(estimate);
     }
 
+    const beforeTokens = estimate.item.tokens;
+    let contentEffect: UsageEventTrace["contentEffect"] = "none";
+
     if (event.codeMode !== undefined) estimate.codeMode = event.codeMode;
     if (event.resident !== undefined) estimate.item.resident = event.resident;
     if (event.event === "loaded") {
@@ -170,6 +192,7 @@ export function contextUsage(input: {
     if (event.text !== undefined) {
       const text = event.text;
       if (event.textMode === "current") {
+        contentEffect = "replaced";
         estimate.codePoints = countCodePoints(text);
         estimate.lastCodeUnit =
           text.length === 0 ? undefined : text.charCodeAt(text.length - 1);
@@ -197,14 +220,16 @@ export function contextUsage(input: {
           estimate.parts.set(event.part, fragments);
         }
         if (!fragments.has(text)) {
+          contentEffect = "added";
           appendText(estimate, text);
           fragments.add(text);
           estimate.represented.add(text);
-        }
+        } else contentEffect = "repeated";
       } else if (!estimate.represented.has(text)) {
+        contentEffect = "added";
         appendText(estimate, text);
         estimate.represented.add(text);
-      }
+      } else contentEffect = "repeated";
       estimate.item.tokens = Math.ceil(estimate.codePoints / 4);
     }
     if (event.resident === true) {
@@ -212,7 +237,32 @@ export function contextUsage(input: {
     } else if (event.resident === false) {
       delete estimate.item.residentTokens;
     }
+
+    if (eventTrace !== undefined) {
+      const checkpoint = {
+        position,
+        name: event.name,
+        event: event.event,
+        beforeTokens,
+        afterTokens: estimate.item.tokens,
+        tokenDelta: estimate.item.tokens - beforeTokens,
+        contentEffect,
+      };
+      if (event.kind === "tool") {
+        eventTrace.push({
+          ...checkpoint,
+          kind: "tool",
+          serverId: event.serverId,
+        });
+      } else {
+        eventTrace.push({ ...checkpoint, kind: "skill" });
+      }
+    }
   }
 
-  return { basis: "estimated", items: items.map(({ item }) => item) };
+  return {
+    basis: "estimated",
+    items: items.map(({ item }) => item),
+    ...(eventTrace === undefined ? {} : { eventTrace }),
+  };
 }

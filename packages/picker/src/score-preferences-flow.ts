@@ -13,6 +13,10 @@ export type ScorePreferencesInput = {
   file: SettingsFile;
   loadInput: Omit<LoadScoreInput, "multiplier">;
   estimate: boolean;
+  usageBasis?: Parameters<typeof describeScore>[1]["usageBasis"];
+  contextBasis?: Parameters<typeof describeScore>[1]["contextBasis"];
+  usageEstimate?: Parameters<typeof describeScore>[1]["usageEstimate"];
+  contextEstimate?: Parameters<typeof describeScore>[1]["contextEstimate"];
   personPresent: boolean;
 };
 
@@ -65,6 +69,10 @@ export function createScorePreferencesFlow(
     const warning = describeScore(score, {
       estimate: input.estimate,
       personPresent: input.personPresent,
+      usageBasis: input.usageBasis,
+      contextBasis: input.contextBasis,
+      usageEstimate: input.usageEstimate,
+      contextEstimate: input.contextEstimate,
     });
     const problemList = [...problems];
     const view = scoreSettingsView(settings, problemList, submittedValues);

@@ -1,0 +1,148 @@
+import type {
+  ContextPromptFlow,
+  ContextPromptRequest,
+  ContextPromptState,
+} from "../../../picker/src/context-prompt-flow.ts";
+
+export type PiContextPromptKeyboardView = {
+  agent: string;
+  model: string;
+  tokens: string;
+  estimateLabel: string;
+  problem: string | null;
+  actions: readonly ["save", "not-sure", "close"];
+};
+
+export type PiContextPromptKeyboardState = {
+  prompt: ContextPromptState;
+  visible: boolean;
+  view: PiContextPromptKeyboardView | null;
+};
+
+export type PiContextPromptKeyboard = {
+  open(request: ContextPromptRequest): Promise<PiContextPromptKeyboardState>;
+  edit(request?: ContextPromptRequest): Promise<PiContextPromptKeyboardState>;
+  save(tokens: string): Promise<PiContextPromptKeyboardState>;
+  notSure(): Promise<PiContextPromptKeyboardState>;
+  close(): PiContextPromptKeyboardState | null;
+};
+
+const actions = ["save", "not-sure", "close"] as const;
+
+function keyboardView(
+  prompt: ContextPromptState,
+  tokens: string,
+  visible: boolean,
+): PiContextPromptKeyboardView | null {
+  if (!visible) return null;
+  return {
+    agent: prompt.key.agent,
+    model: prompt.key.model,
+    tokens,
+    estimateLabel: prompt.freeSpaceLabel,
+    problem: prompt.problem,
+    actions,
+  };
+}
+
+export function createPiContextPromptKeyboard(
+  flow: ContextPromptFlow,
+): PiContextPromptKeyboard {
+  let prompt: ContextPromptState | undefined;
+  let tokens = "";
+  let visible = false;
+  let generation = 0;
+  let pending: Promise<unknown> = Promise.resolve();
+
+  function enqueue<T>(operation: () => Promise<T>): Promise<T> {
+    const result = pending.then(operation);
+    pending = result.then(
+      () => undefined,
+      () => undefined,
+    );
+    return result;
+  }
+
+  function current(): PiContextPromptKeyboardState {
+    if (prompt === undefined) {
+      throw new Error("Context keyboard must be opened before use");
+    }
+    return {
+      prompt,
+      visible,
+      view: keyboardView(prompt, tokens, visible),
+    };
+  }
+
+  function update(next: ContextPromptState, draft?: string) {
+    prompt = next;
+    visible = next.view !== null;
+    tokens =
+      draft ?? (next.saved.state === "set" ? String(next.saved.tokens) : "");
+    return current();
+  }
+
+  function dismissed(next: ContextPromptState): PiContextPromptKeyboardState {
+    return { prompt: next, visible: false, view: null };
+  }
+
+  return {
+    open(request) {
+      const started = ++generation;
+      return enqueue(async () => {
+        const next = await flow.open(request);
+        if (started !== generation) return dismissed(next);
+        return update(next);
+      });
+    },
+    edit(request) {
+      const started = ++generation;
+      return enqueue(async () => {
+        const next = await flow.edit(request);
+        if (started !== generation) return dismissed(next);
+        return update(next);
+      });
+    },
+    save(value) {
+      return enqueue(async () => {
+        const active = prompt;
+        if (active === undefined) {
+          throw new Error("Context keyboard must be opened before use");
+        }
+        if (!visible) return current();
+        const started = generation;
+        const next = await flow.handle({
+          action: ["save-context-size"],
+          agent: [active.key.agent],
+          model: [active.key.model],
+          tokens: [value],
+        });
+        if (started !== generation) return current();
+        return update(next, next.problem === null ? undefined : value);
+      });
+    },
+    notSure() {
+      return enqueue(async () => {
+        const active = prompt;
+        if (active === undefined) {
+          throw new Error("Context keyboard must be opened before use");
+        }
+        if (!visible) return current();
+        const started = generation;
+        const next = await flow.handle({
+          action: ["skip-context-size"],
+          agent: [active.key.agent],
+          model: [active.key.model],
+        });
+        if (started !== generation) return current();
+        return update(next);
+      });
+    },
+    close() {
+      generation += 1;
+      if (prompt === undefined) return null;
+      visible = false;
+      return current();
+    },
+  };
+}
