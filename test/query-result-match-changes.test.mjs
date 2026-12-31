@@ -516,6 +516,55 @@ test("hidden text hits retain passing filter matches and origin changes", () => 
   ]);
 });
 
+test("losing the last text match preserves the kind match and its origin change", () => {
+  const report = compareEntries(
+    [entry("x", { name: "Audit" })],
+    [entry("x", { name: "Helper", kind: marked("skill", "worked-out") })],
+    { text: "audit", filters: { kind: "skill" } },
+  );
+
+  const [item] = report.items;
+  assert.equal(item.status, "no-longer-matches");
+  assert.equal(report.counts.noLongerMatches, 1);
+  assert.deepEqual(item.lost, [
+    { field: "name", word: "audit", origins: ["unmarked"] },
+  ]);
+  assert.deepEqual(item.retained, [
+    { field: "kind", word: "skill", origins: ["worked-out"] },
+  ]);
+  assert.deepEqual(item.originChanges, [
+    {
+      field: "kind",
+      word: "skill",
+      beforeOrigins: ["stated"],
+      afterOrigins: ["worked-out"],
+    },
+  ]);
+  assert.equal(report.counts.originChanged, 1);
+});
+
+test("text loss takes precedence over a failed filter and keeps other passing filters", () => {
+  const tasks = marked([{ verb: "review", object: "logs" }]);
+  const report = compareEntries(
+    [entry("x", { name: "Audit", tasks, category: marked("security") })],
+    [entry("x", { name: "Helper", tasks })],
+    { text: "audit", filters: { category: "security", task: "review logs" } },
+  );
+
+  const [item] = report.items;
+  assert.equal(item.status, "no-longer-matches");
+  assert.equal(item.hiddenBy, undefined);
+  assert.equal(report.counts.hiddenByFilter, 0);
+  assert.deepEqual(item.lost, [
+    { field: "name", word: "audit", origins: ["unmarked"] },
+    { field: "category", word: "security", origins: ["stated"] },
+  ]);
+  assert.deepEqual(item.retained, [
+    { field: "task", word: "logs", origins: ["stated"] },
+    { field: "task", word: "review", origins: ["stated"] },
+  ]);
+});
+
 test("rejects offset pages where a hit can move ahead of the page", () => {
   const audit = (id) => entry(id, { name: "Audit" });
   const before = [audit("a"), audit("b")];

@@ -191,8 +191,8 @@ function visibleById(rows: readonly ScoredEntry[]) {
   );
 }
 
-// Without text the ranking omits rejected entries. Evaluate each active
-// filter on its own to recover both failures and surviving evidence.
+// The ranker omits entries that fail a filter-only query or match no text.
+// Evaluate each active filter separately to recover surviving evidence.
 function filterOnlyEvidence(
   entry: IndexEntry,
   filters: IndexFilters = {},
@@ -389,6 +389,7 @@ export function compareQueryResultMatchChanges(
       } else {
         status = "no-longer-matches";
         counts.noLongerMatches += 1;
+        afterMatches = filterOnlyEvidence(afterEntry, query.filters).matched;
       }
     }
 
