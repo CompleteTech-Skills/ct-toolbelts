@@ -1,20 +1,32 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { summarizeUnusedLoadHistory } from "../packages/core/src/event-unused-load-history.ts";
 import { projectRoundActivity } from "../packages/core/src/round-activity.ts";
-import {
-  nodeEventFiles,
-  openSessionEvents,
-} from "../packages/core/src/session-events.ts";
+import { openSessionEvents } from "../packages/core/src/session-events.ts";
 
-test("reopened round activity reconciles shared-ID load lifetimes against the hand-authored timeline", async (t) => {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "event-unused-history-round-reconciliation-")),
-  );
-  t.after(() => rm(root, { recursive: true, force: true }));
+function memoryFiles() {
+  const files = new Map();
+  return {
+    mkdir: async () => {},
+    read: async (path) => files.get(path) ?? null,
+    append: async (path, text) =>
+      files.set(path, (files.get(path) ?? "") + text),
+    truncate: async (path, byteLength) => {
+      const bytes = Buffer.from(files.get(path) ?? "", "utf8").subarray(
+        0,
+        byteLength,
+      );
+      files.set(path, bytes.toString("utf8"));
+    },
+    withLock: async (_path, action) => action(),
+  };
+}
+
+test("reopened round activity reconciles shared-ID load lifetimes against the hand-authored timeline", async () => {
+  const root = join(tmpdir(), "event-unused-history-round-reconciliation");
+  const files = memoryFiles();
 
   const time = "2026-12-30T12:00:00.000Z";
   const skill = { kind: "skill", id: "shared-item-id" };
@@ -24,7 +36,7 @@ test("reopened round activity reconciles shared-ID load lifetimes against the ha
     openSessionEvents({
       root,
       sessionId,
-      files: nodeEventFiles(),
+      files,
       now: () => new Date(time),
     });
   let session = await open();
