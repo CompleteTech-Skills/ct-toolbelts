@@ -5,8 +5,8 @@
 import { createHash } from "node:crypto";
 import { lstat, readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { checkPublicBelt } from "./public-belt-file.ts";
 import {
-  readBelt,
   type Belt,
   type BeltItem,
   type BeltTool,
@@ -120,22 +120,14 @@ export function buildBeltList(
     seenLower.set(lowerStem, file);
 
     const normalized = normalizeLineEndings(text);
-    const read = readBelt(normalized, "portable");
-    if (!read.ok) {
-      for (const problem of read.problems) {
+    const checked = checkPublicBelt(name, normalized);
+    if (!checked.ok) {
+      for (const problem of checked.problems) {
         problems.push({
           file,
-          message: `line ${problem.line} (${problem.field}): ${problem.message}`,
+          message: `line ${problem.line} (${problem.field}): ${problem.message}${problem.fix ? ` ${problem.fix}` : ""}`,
         });
       }
-      continue;
-    }
-
-    if (read.belt.name !== stem) {
-      problems.push({
-        file,
-        message: `Belt name "${read.belt.name}" does not match file name "${stem}".`,
-      });
       continue;
     }
 
@@ -145,7 +137,7 @@ export function buildBeltList(
     entries.push({
       file,
       sha256,
-      belt: orderedBelt(read.belt),
+      belt: orderedBelt(checked.belt),
     });
   }
 

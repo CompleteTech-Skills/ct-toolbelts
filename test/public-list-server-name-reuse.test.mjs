@@ -11,7 +11,13 @@ const fp = (letter) => `sha256:${letter.repeat(64)}`;
 function beltFile(name, items, version = "1.0.0") {
   return {
     name: `${name}.yaml`,
-    text: JSON.stringify({ format_version: 1, name, version, items }),
+    text: JSON.stringify({
+      format_version: 1,
+      name,
+      version,
+      license: "CC-BY-4.0",
+      items,
+    }),
   };
 }
 

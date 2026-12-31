@@ -10,6 +10,7 @@ function beltText(name, items) {
     format_version: 1,
     name,
     version: "1.0.0",
+    license: "CC-BY-4.0",
     items,
   });
 }

@@ -263,7 +263,10 @@ test("preserves builder errors for invalid baseline and invalid candidate", () =
   );
   assert.equal(candPreview.status, "invalid-candidate");
   assert.ok(typeof candPreview.baselineBytes === "number");
-  assert.match(candPreview.problems[0].message, /does not match file name/);
+  assert.match(
+    candPreview.problems[0].message,
+    /Belt name must match its file name\./,
+  );
 
   const badExt = previewPublicListSizeLimit(
     validBaseline,

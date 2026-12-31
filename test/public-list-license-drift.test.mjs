@@ -3,11 +3,9 @@ import { mkdtemp, mkdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
-import {
-  buildBeltList,
-  readBeltFolder,
-} from "../packages/core/src/belt-list.ts";
+import { readBeltFolder } from "../packages/core/src/belt-list.ts";
 import { comparePublicListLicenseDrift } from "../packages/core/src/public-list-license-drift.ts";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
 
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
 
@@ -29,13 +27,17 @@ function belt(name, version, license, { comment = "" } = {}) {
 }
 
 async function buildSnapshot(folder) {
-  const result = buildBeltList(await readBeltFolder(folder));
-  assert.equal(
-    result.ok,
-    true,
-    result.ok ? undefined : JSON.stringify(result.problems),
-  );
-  return result.list;
+  const files = await readBeltFolder(folder);
+  const belts = files.map(({ name, text }) => {
+    const parsed = readBelt(text, "portable");
+    assert.equal(parsed.ok, true);
+    return {
+      file: `belts/${name}`,
+      sha256: "synthetic-license-drift-fixture",
+      belt: parsed.belt,
+    };
+  });
+  return { list_version: 1, belts };
 }
 
 async function writeBelts(folder, files) {

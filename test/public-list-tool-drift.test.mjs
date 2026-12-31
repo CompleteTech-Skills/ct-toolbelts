@@ -11,7 +11,13 @@ const fp = (letter) => `sha256:${letter.repeat(64)}`;
 function belt(name, items, version = "1.0.0") {
   return {
     name: `${name}.yaml`,
-    text: JSON.stringify({ format_version: 1, name, version, items }),
+    text: JSON.stringify({
+      format_version: 1,
+      name,
+      version,
+      license: "CC-BY-4.0",
+      items,
+    }),
   };
 }
 
@@ -164,13 +170,14 @@ test("reports address drift separately when tool definitions stay unchanged", ()
 
 test("format-only source changes remain outside definition drift; list currency stays authoritative", () => {
   const compact =
-    '{"format_version":1,"name":"same","version":"1.0.0","items":[{"kind":"tool","server":"remote","url":"https://same.example.test/mcp","tools":[{"name":"lookup","fingerprint":"' +
+    '{"format_version":1,"name":"same","version":"1.0.0","license":"CC-BY-4.0","items":[{"kind":"tool","server":"remote","url":"https://same.example.test/mcp","tools":[{"name":"lookup","fingerprint":"' +
     fp("a") +
     '"}]}]}';
   const formatted = [
     "format_version: 1",
     "name: same",
     "version: 1.0.0",
+    "license: CC-BY-4.0",
     "items:",
     "  - kind: tool",
     "    server: remote",
