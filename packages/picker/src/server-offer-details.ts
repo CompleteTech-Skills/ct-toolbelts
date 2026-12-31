@@ -5,6 +5,7 @@ import type {
   ServerPlan,
 } from "../../core/src/missing-server-offer.ts";
 import {
+  actionForm,
   el,
   type ActionValues,
   type PickerView,
@@ -12,7 +13,6 @@ import {
 } from "./picker-view.ts";
 
 export const SERVER_OFFER_REVIEW_ACTION = "review-server-offers";
-export const SERVER_OFFER_CHOICE_FORM_ID = "server-offer-choice-form";
 
 export type ServerOfferDecision = "add" | "refuse" | "unanswered";
 
@@ -20,6 +20,7 @@ export type ServerOfferChoice = {
   readonly index: number;
   readonly server: string;
   readonly kind: ServerOffer["kind"];
+  readonly source: string;
   readonly decision: ServerOfferDecision;
 };
 
@@ -60,6 +61,19 @@ function cleanText(value: string): string {
 /** Return the form field name for the offer at the given index. */
 export function serverOfferFieldName(index: number): string {
   return `offer-${index}`;
+}
+
+/** Stable identity for the complete offered source, including command and tools. */
+export function serverOfferSourceIdentity(offer: ServerOffer): string {
+  return offer.kind === "runs-program"
+    ? JSON.stringify([
+        "package",
+        offer.package,
+        offer.version,
+        offer.command,
+        [...offer.tools].sort(),
+      ])
+    : JSON.stringify(["url", offer.url, [...offer.tools].sort()]);
 }
 
 function decisionLabel(decision: ServerOfferDecision): string {
@@ -173,7 +187,8 @@ function choiceForIndex(
     (entry) =>
       entry.index === index &&
       entry.server === offer.server &&
-      entry.kind === offer.kind,
+      entry.kind === offer.kind &&
+      entry.source === serverOfferSourceIdentity(offer),
   );
   return match === undefined ? "unanswered" : match.decision;
 }
@@ -314,6 +329,19 @@ export function serverOfferDetailsView(
       ),
     );
   } else {
+    const choiceForm = actionForm(
+      SERVER_OFFER_REVIEW_ACTION,
+      {},
+      ...plan.offers.map((offer, index) =>
+        renderOfferFieldset(
+          offer,
+          index,
+          choiceForIndex(options?.choices, index, offer),
+          hasChoices,
+        ),
+      ),
+      el("button", { type: "submit" }, "Save proposed choices"),
+    );
     body.push(
       el(
         "section",
@@ -324,27 +352,13 @@ export function serverOfferDetailsView(
           {},
           "Each server has its own separate choice. Refusing one server leaves the other offers available.",
         ),
-        el(
-          "form",
-          { id: SERVER_OFFER_CHOICE_FORM_ID },
-          ...plan.offers.map((offer, index) =>
-            renderOfferFieldset(
-              offer,
-              index,
-              choiceForIndex(options?.choices, index, offer),
-              hasChoices,
-            ),
-          ),
-          el(
-            "button",
-            {
-              type: "submit",
-              name: "action",
-              value: SERVER_OFFER_REVIEW_ACTION,
-            },
-            "Save proposed choices",
-          ),
-        ),
+        {
+          ...choiceForm,
+          attrs: {
+            ...choiceForm.attrs,
+            id: "server-offer-choice-form",
+          },
+        },
       ),
     );
   }
@@ -375,6 +389,7 @@ export function readServerOfferChoices(
     index,
     server: offer.server,
     kind: offer.kind,
+    source: serverOfferSourceIdentity(offer),
     decision: "unanswered",
   }));
 
@@ -423,6 +438,7 @@ export function readServerOfferChoices(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       });
       continue;
@@ -433,6 +449,7 @@ export function readServerOfferChoices(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       });
       continue;
@@ -443,6 +460,7 @@ export function readServerOfferChoices(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: raw.value,
       });
       continue;
@@ -453,6 +471,7 @@ export function readServerOfferChoices(
       index,
       server: offer.server,
       kind: offer.kind,
+      source: serverOfferSourceIdentity(offer),
       decision: "unanswered",
     });
   }

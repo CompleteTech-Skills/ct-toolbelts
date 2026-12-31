@@ -3,10 +3,11 @@ import assert from "node:assert/strict";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
 import {
   SERVER_OFFER_REVIEW_ACTION,
-  SERVER_OFFER_CHOICE_FORM_ID,
+  serverOfferSourceIdentity,
   serverOfferFieldName,
 } from "../packages/picker/src/server-offer-details.ts";
 import {
+  SERVER_OFFER_CHOICE_FORM_ID,
   SERVER_OFFER_INSPECT_ACTION,
   SERVER_OFFER_RETURN_ACTION,
   inspectServerOfferTools,
@@ -180,6 +181,19 @@ test("reconciles saved proposals when Inspect receives no radio fields", () => {
   });
   assert.equal(returned.choices[0].decision, "refuse");
   assert.equal(returned.choices[1].decision, "unanswered");
+  assert.deepEqual(
+    returned.choices.map((choice) => choice.source),
+    saved.plan.offers.map(serverOfferSourceIdentity),
+  );
+  assert.equal(inspected.preview.choices[0].decision, "refuse");
+  assert.deepEqual(
+    inspected.preview.excluded.map((entry) => entry.server),
+    ["alpha"],
+  );
+  assert.deepEqual(
+    inspected.preview.pending.map((entry) => entry.server),
+    ["beta"],
+  );
 });
 
 test("keeps two offers sharing the same package separate across inspect and return", () => {

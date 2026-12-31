@@ -9,10 +9,10 @@ import {
 } from "../../core/src/missing-server-offer.ts";
 import {
   SERVER_OFFER_REVIEW_ACTION,
-  SERVER_OFFER_CHOICE_FORM_ID,
   readServerOfferChoices,
   serverOfferDetailsView,
   serverOfferFieldName,
+  serverOfferSourceIdentity,
   type ServerOfferChoice,
   type ServerOfferDecision,
 } from "./server-offer-details.ts";
@@ -30,6 +30,7 @@ import {
 
 export const SERVER_OFFER_INSPECT_ACTION = "inspect-server-offer-tools";
 export const SERVER_OFFER_RETURN_ACTION = "return-to-server-offer-choice";
+export const SERVER_OFFER_CHOICE_FORM_ID = "server-offer-choice-form";
 
 export type OfferReviewReason =
   "new-offer" | "version-changed" | "destination-changed" | "tools-changed";
@@ -344,6 +345,7 @@ function reconcileSnapshots(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: normalizeDecision(snapshot.decision),
       });
     } else {
@@ -351,6 +353,7 @@ function reconcileSnapshots(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       });
     }
@@ -784,10 +787,25 @@ export function inspectServerOfferTools(
     };
   }
 
+  const previewValues = Object.keys(normalizedAction.normalized).some((key) =>
+    key.startsWith("offer-"),
+  )
+    ? normalizedAction.normalized
+    : {
+        ...normalizedAction.normalized,
+        ...Object.fromEntries(
+          reconciledChoices.choices
+            .filter((entry) => entry.decision !== "unanswered")
+            .map((entry) => [
+              serverOfferFieldName(entry.index),
+              [entry.decision],
+            ]),
+        ),
+      };
   const previewResult = serverOfferRemainderPreview({
     belt: options.belt,
     known: options.known,
-    values: normalizedAction.normalized,
+    values: previewValues,
   });
 
   if (previewResult.status === "invalid") {
