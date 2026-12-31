@@ -134,6 +134,29 @@ function resolveReviewId<T extends LoadableItem>(
   return review.reviewId;
 }
 
+function snapshotBeltItem(item: BeltItem): BeltItem {
+  if (item.kind === "skill") {
+    return {
+      kind: "skill",
+      name: item.name,
+      repo: item.repo,
+      path: item.path,
+      commit: item.commit,
+      ...(item.found_on === undefined ? {} : { found_on: [...item.found_on] }),
+    };
+  }
+  return {
+    kind: "tool",
+    server: item.server,
+    ...(item.package === undefined ? {} : { package: item.package }),
+    ...(item.url === undefined ? {} : { url: item.url }),
+    tools: item.tools.map((tool) => ({
+      name: tool.name,
+      fingerprint: tool.fingerprint,
+    })),
+  };
+}
+
 /**
  * Evaluate a reviewed belt against supplied RecipientFacts using
  * checkAvailability without loading, downloading, or approving any item.
@@ -142,7 +165,8 @@ export function reviewRecipientAvailability(
   belt: Pick<Belt, "name" | "version" | "items">,
   facts: RecipientFacts,
 ): RecipientChoiceReview<BeltItem> {
-  const availability = checkAvailability(belt.items, facts);
+  const items = belt.items.map(snapshotBeltItem);
+  const availability = checkAvailability(items, facts);
   const reviewId = deriveReviewId(belt.name, belt.version, availability);
   return {
     beltName: belt.name,
