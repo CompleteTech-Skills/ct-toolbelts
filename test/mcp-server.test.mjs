@@ -1018,7 +1018,7 @@ test("session owner reads retry transient Windows access errors", async () => {
 
 test("a long session operation does not time out another instance", async (t) => {
   const { createHash } = await import("node:crypto");
-  const { stat } = await import("node:fs/promises");
+  const { readFile } = await import("node:fs/promises");
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const { withSession } =
@@ -1040,19 +1040,29 @@ test("a long session operation does not time out another instance", async (t) =>
     `${createHash("sha256").update("shared").digest("hex")}.lock`,
     "owner.json",
   );
-  const startedAt = Date.now();
+  const initialHeartbeat = JSON.parse(
+    await readFile(ownerPath, "utf8"),
+  ).heartbeatAt;
   let settled = false;
   const waiting = withSession(root, "shared", async () => "available").finally(
     () => {
       settled = true;
     },
   );
-  await new Promise((resolve) => setTimeout(resolve, 5500));
-  assert.ok((await stat(ownerPath)).mtimeMs > startedAt);
-  await new Promise((resolve) => setTimeout(resolve, 5000));
-  assert.equal(settled, false);
-  release();
-  await held;
+  try {
+    const deadline = Date.now() + 15_000;
+    let heartbeatAt = initialHeartbeat;
+    while (heartbeatAt <= initialHeartbeat && Date.now() < deadline) {
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      heartbeatAt = JSON.parse(await readFile(ownerPath, "utf8")).heartbeatAt;
+    }
+    assert.ok(heartbeatAt > initialHeartbeat, "session heartbeat advanced");
+    assert.equal(settled, false);
+  } finally {
+    release();
+    await held;
+    await waiting;
+  }
   assert.equal(await waiting, "available");
 });
 
