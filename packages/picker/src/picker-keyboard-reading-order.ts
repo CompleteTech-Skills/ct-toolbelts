@@ -138,25 +138,26 @@ function isHiddenOrInert(node: ElementNode): boolean {
   return hasAttribute(node, "hidden") || hasAttribute(node, "inert");
 }
 
-function isTabbable(
+/** A native tab stop can lack a tabindex. Only a null result excludes the element. */
+export function keyboardTabStop(
   node: ElementNode,
-  tag: string,
   ancestors: readonly ElementNode[],
-  tabindex: number | null,
-): boolean {
+): { tabindex: number | null } | null {
   if (isHiddenOrInert(node) || ancestors.some(isHiddenOrInert)) {
-    return false;
+    return null;
   }
+  const tag = node.tag.toLowerCase();
   if (isDisabledControl(node, tag, ancestors) || isHiddenInput(node, tag)) {
-    return false;
+    return null;
   }
+  const tabindex = parseTabindex(attribute(node, "tabindex"));
   if (tabindex !== null && tabindex < 0) {
-    return false;
+    return null;
   }
-  if (isNativeFocusable(node, tag, ancestors)) {
-    return true;
+  if (tabindex === null && !isNativeFocusable(node, tag, ancestors)) {
+    return null;
   }
-  return tabindex !== null && tabindex >= 0;
+  return { tabindex };
 }
 
 function collectElements(
@@ -267,10 +268,9 @@ export function checkKeyboardReadingOrder(
   let hasPositiveTabindex = false;
 
   for (const item of elements) {
-    const tabindex = parseTabindex(attribute(item.node, "tabindex"));
-    if (!isTabbable(item.node, item.tag, item.ancestors, tabindex)) {
-      continue;
-    }
+    const stop = keyboardTabStop(item.node, item.ancestors);
+    if (stop === null) continue;
+    const { tabindex } = stop;
     if (tabindex !== null && tabindex > 0) {
       hasPositiveTabindex = true;
     }
