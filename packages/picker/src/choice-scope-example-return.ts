@@ -46,8 +46,12 @@ function exampleTarget(
 function uniqueExampleTargets(
   previous: ApprovalScopeTarget,
   next: ApprovalScopeTarget,
+  examples: ApprovalChoiceExampleOverrides | undefined,
 ): readonly ApprovalChoiceExampleTarget[] {
-  const candidates = [exampleTarget(previous), exampleTarget(next)];
+  const candidates = [previous, next].map((target) => ({
+    ...exampleTarget(target),
+    ...examples,
+  }));
   return candidates.filter(
     (candidate, index) =>
       candidates.findIndex(
@@ -85,7 +89,7 @@ export function choiceScopeExampleReturnView(
     switchOptions(options),
   );
   const reader = choiceScenarioReadingView(
-    uniqueExampleTargets(previousTarget, activeTarget),
+    uniqueExampleTargets(previousTarget, activeTarget, options.examples),
     activeTarget.subjectId,
     scenario,
   );

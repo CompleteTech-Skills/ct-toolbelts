@@ -682,12 +682,7 @@ export function readDescriptionFindAction(
         view: searchResultDescriptionFindView(searchState, droppedState),
       };
     }
-    const synced = Object.freeze({
-      ...state,
-      selectedIds: selectedIdsOf(searchState),
-      droppedMatch: false,
-      notice: null,
-    });
+    const synced = refreshDescriptionFind(state, searchState, options);
     return {
       status: "returned",
       targetResultId: resultId,

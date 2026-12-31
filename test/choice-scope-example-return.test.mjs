@@ -61,6 +61,12 @@ test("returning from an example refreshes same-name belt and skill choices, focu
   ]);
   assert.equal(toBelt.focusId, "approval-belt-one-time");
 
+  const overridden = choiceScopeExampleReturnView(belt, skill, "new-sibling", {
+    examples: { approvedVersion: "2.3.0", nextVersion: "2.4.0" },
+  });
+  const overriddenHtml = renderNodes(overridden.view.body);
+  assert.match(overriddenHtml, /version 2\.3\.0 and an update to 2\.4\.0/);
+
   const toSkill = choiceScopeExampleReturnView(belt, skill, "new-sibling", {
     draft: {
       reviewId: belt.reviewId,

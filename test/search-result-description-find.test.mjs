@@ -442,6 +442,47 @@ test("reports dropped match when a refresh removes the active match", () => {
   assert.deepEqual(staleReturn.state.selectedIds, ["r1"]);
 });
 
+test("return refreshes match counts against current results", () => {
+  const before = {
+    state: "results",
+    text: "lint",
+    rows: [
+      makeRow({ id: "r1", name: "First", description: "lint one" }),
+      makeRow({ id: "r2", name: "Second", description: "lint two" }),
+    ],
+    skipped: [],
+    selectedIds: ["r1", "r2"],
+  };
+  const onSecond = stepDescriptionMatch(
+    findInResultDescriptions(before, "lint"),
+    1,
+  );
+  const after = {
+    ...before,
+    rows: [before.rows[1]],
+    selectedIds: ["r2"],
+  };
+
+  const returned = readDescriptionFindAction(
+    {
+      action: [DESCRIPTION_FIND_RETURN_ACTION],
+      resultId: ["r2"],
+    },
+    onSecond,
+    after,
+  );
+
+  assert.equal(returned.status, "returned");
+  assert.equal(returned.state.matches.length, 1);
+  assert.equal(returned.state.activeMatchIndex, 0);
+  assert.deepEqual(returned.state.selectedIds, ["r2"]);
+  assert.match(
+    renderUpdate(returned.view).main,
+    /Match 1 of 1 \(result 1 of 1\)/,
+  );
+  assert.match(returned.view.announcement, /Match 1 of 1 in Second/);
+});
+
 test("renders adversarial markup fragments as plain picker text nodes", () => {
   const xss = '<img src=x onerror="alert(1)"> <script>evil()</script> & "q"';
   const searchState = {
