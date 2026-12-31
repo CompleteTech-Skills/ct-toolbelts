@@ -155,7 +155,7 @@ test("pairs a still-broken item when a valid item is inserted or deleted above i
   }
 });
 
-test("documents when shifted occurrences are indistinguishable from a fix plus an addition", () => {
+test("pairs unmatched occurrences when shifts are indistinguishable from a fix plus an addition", () => {
   const alpha = skillYaml("alpha", { includeCommit: false });
   const beta = skillYaml("beta", { includeCommit: false });
   const valid = skillYaml("zeta");
@@ -202,9 +202,12 @@ test("documents when shifted occurrences are indistinguishable from a fix plus a
   const progress = summarizeBeltRepeatFixProgress(shifted[0], shifted[1]);
   const [group] = progress.groups;
   assert.ok(group);
-  assert.equal(group.survivingCount, 1);
-  assert.equal(group.resolvedCount, 1);
-  assert.equal(group.introducedCount, 1);
+  assert.equal(group.survivingCount, 2);
+  assert.equal(group.resolvedCount, 0);
+  assert.equal(group.introducedCount, 0);
+  assert.equal(group.tracked.moved.length, 2);
+  assert.deepEqual(group.resolvedLocations, []);
+  assert.deepEqual(group.introducedLocations, []);
 });
 
 test("keeps identical advice on different fields in separate groups", () => {
@@ -329,7 +332,7 @@ test("tracks correcting just the middle occurrence and shrinking a group down to
   assert.equal(step2.allResolved, false);
 });
 
-test("reports a new occurrence offsetting a fix even when the total count stays the same", () => {
+test("does not claim a fix or new occurrence when the edit is indistinguishable", () => {
   const before = beltYaml("offset-fix", [
     skillYaml("alpha", { includeCommit: false }),
     skillYaml("beta", { includeCommit: false }),
@@ -354,26 +357,20 @@ test("reports a new occurrence offsetting a fix even when the total count stays 
   assert.equal(group.status, "persisting");
   assert.equal(group.previousCount, 2);
   assert.equal(group.currentCount, 2);
-  assert.equal(group.resolvedCount, 1);
-  assert.equal(group.survivingCount, 1);
-  assert.equal(group.introducedCount, 1);
-  assert.deepEqual(
-    group.resolvedLocations.map((loc) => loc.field),
-    ["items[0].commit"],
-  );
+  assert.equal(group.resolvedCount, 0);
+  assert.equal(group.survivingCount, 2);
+  assert.equal(group.introducedCount, 0);
+  assert.deepEqual(group.resolvedLocations, []);
   assert.deepEqual(
     group.survivingLocations.map((loc) => loc.field),
-    ["items[1].commit"],
+    ["items[1].commit", "items[2].commit"],
   );
-  assert.deepEqual(
-    group.introducedLocations.map((loc) => loc.field),
-    ["items[2].commit"],
-  );
+  assert.deepEqual(group.introducedLocations, []);
 
   const text = formatBeltRepeatFixProgress(progress);
-  assert.match(text, /resolved: items\[0\]\.commit/);
-  assert.match(text, /surviving: items\[1\]\.commit/);
-  assert.match(text, /new: items\[2\]\.commit/);
+  assert.doesNotMatch(text, /resolved:/);
+  assert.match(text, /surviving:/);
+  assert.doesNotMatch(text, /new:/);
 });
 
 test("marks all repeated groups resolved when the replacement document is valid", () => {

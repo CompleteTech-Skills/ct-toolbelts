@@ -239,12 +239,13 @@ function buildGroupProgress(
       (b.previousLine ?? b.previousLines?.[0] ?? 0),
   );
   added.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-  // The tracker has already made any safe one-to-one move. Pair only when no
-  // tracked occurrence provides evidence that a fix and a new occurrence may
-  // offset one another; the diagnostic-only inputs cannot distinguish that
-  // edit from a shifted block in the ambiguous case.
+  // The tracker has already made any safe one-to-one move. Pair remaining
+  // unmatched occurrences in document order even when another occurrence was
+  // tracked as moved; otherwise a shifted block can be mistaken for a fix and
+  // a new occurrence. With only diagnostic results, this pairing can still be
+  // indistinguishable from a fix and an addition (see the documented limit).
   const pairedCount =
-    unchanged.length === 0 && moved.length === 0 && ambiguous.length === 0
+    unchanged.length === 0 && ambiguous.length === 0
       ? Math.min(disappeared.length, added.length)
       : 0;
   for (let index = 0; index < pairedCount; index++) {
