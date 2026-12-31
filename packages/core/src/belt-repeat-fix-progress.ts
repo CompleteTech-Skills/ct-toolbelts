@@ -16,7 +16,8 @@ export type BeltRepeatFixStatus =
   | "persisting"
   | "expanded"
   | "introduced"
-  | "interrupted";
+  | "interrupted"
+  | "unverified";
 
 export type BeltRepeatFixGroupProgress = {
   fieldShape: string;
@@ -131,7 +132,7 @@ const parseFailureMessages = new Set([
   "Unexpected indentation or multiple documents.",
 ]);
 
-function isUnreadableReplacement(result: ReadBeltResult): boolean {
+function isUnreadable(result: ReadBeltResult): boolean {
   return (
     !result.ok &&
     result.problems.some((problem) => parseFailureMessages.has(problem.message))
@@ -209,6 +210,7 @@ function buildGroupProgress(
   prevGroup: BeltDiagnosticGroup | undefined,
   currGroup: BeltDiagnosticGroup | undefined,
   interrupted: boolean,
+  previousUnreadable: boolean,
   unchangedByKey: Map<string, TrackedBeltDiagnostic[]>,
   movedByKey: Map<string, TrackedBeltDiagnostic[]>,
   disappearedByKey: Map<string, TrackedBeltDiagnostic[]>,
@@ -250,6 +252,32 @@ function buildGroupProgress(
         moved: [],
         disappeared: [],
         added: prevGroup ? [] : added,
+        ambiguous: [],
+      },
+    };
+  }
+
+  if (previousUnreadable) {
+    return {
+      fieldShape: source.fieldShape,
+      message: source.message,
+      fix: source.fix,
+      status: "unverified",
+      previousCount: previousLocations.length,
+      currentCount: currentLocations.length,
+      survivingCount: 0,
+      resolvedCount: 0,
+      introducedCount: 0,
+      previousLocations,
+      currentLocations,
+      survivingLocations: [],
+      resolvedLocations: [],
+      introducedLocations: [],
+      tracked: {
+        unchanged: [],
+        moved: [],
+        disappeared: [],
+        added: [],
         ambiguous: [],
       },
     };
@@ -403,7 +431,8 @@ export function summarizeBeltRepeatFixProgress(
   const currSummary = groupRepeatedBeltProblems(currentProblems);
   const edits = trackBeltDiagnosticEdits(previous, current);
 
-  const interrupted = isUnreadableReplacement(current);
+  const interrupted = isUnreadable(current);
+  const previousUnreadable = isUnreadable(previous);
   const interruptionProblems = interrupted ? currentProblems : [];
 
   const prevByKey = new Map<string, BeltDiagnosticGroup>();
@@ -435,6 +464,7 @@ export function summarizeBeltRepeatFixProgress(
         prevGroup,
         currGroup,
         interrupted,
+        previousUnreadable,
         unchangedByKey,
         movedByKey,
         disappearedByKey,
@@ -498,6 +528,28 @@ export function formatBeltRepeatFixProgress(
         lines.push(
           `  - ${group.fieldShape} (${group.previousCount} previous): ${formatLocations(group.previousLocations)}`,
         );
+      }
+    }
+    return lines.join("\n");
+  }
+
+  if (
+    !progress.previousOk &&
+    progress.groups.some((group) => group.status === "unverified")
+  ) {
+    const lines = [
+      "Previous belt could not be fully read. Changes are unverified; no repairs or new problems are confirmed.",
+    ];
+    for (const group of progress.groups) {
+      lines.push(
+        `  - ${group.fieldShape} [unverified] (${group.previousCount} visible before -> ${group.currentCount} now): ${group.message}`,
+      );
+      lines.push(`    fix: ${group.fix}`);
+      if (group.previousLocations.length > 0) {
+        lines.push(`    previous: ${formatLocations(group.previousLocations)}`);
+      }
+      if (group.currentLocations.length > 0) {
+        lines.push(`    current: ${formatLocations(group.currentLocations)}`);
       }
     }
     return lines.join("\n");

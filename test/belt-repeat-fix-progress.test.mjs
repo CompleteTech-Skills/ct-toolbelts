@@ -707,6 +707,47 @@ test("treats a field-specific parse failure as an interruption", () => {
   );
 });
 
+test("does not call diagnostics newly introduced when the previous belt was unreadable", () => {
+  const validName = beltYaml("previous-parse-failure", [
+    skillYaml("alpha", { includeCommit: false }),
+    skillYaml("beta", { includeCommit: false }),
+  ]);
+  const malformedName = validName.replace(
+    "name: previous-parse-failure",
+    'name: "previous-parse-failure',
+  );
+  const previous = readBelt(malformedName, "portable");
+  const current = readBelt(validName, "portable");
+
+  assert.equal(previous.ok, false);
+  assert.equal(previous.problems.length, 1);
+  assert.equal(previous.problems[0].field, "name");
+  assert.equal(current.ok, false);
+  assert.equal(current.problems.length, 2);
+
+  const progress = summarizeBeltRepeatFixProgress(previous, current);
+  assert.equal(progress.interrupted, false);
+  assert.equal(progress.allResolved, false);
+  const commitGroup = progress.groups.find(
+    (group) => group.fieldShape === "items[].commit",
+  );
+  assert.ok(commitGroup);
+  assert.equal(commitGroup.status, "unverified");
+  assert.equal(commitGroup.previousCount, 0);
+  assert.equal(commitGroup.currentCount, 2);
+  assert.equal(commitGroup.introducedCount, 0);
+  assert.deepEqual(commitGroup.introducedLocations, []);
+  assert.deepEqual(commitGroup.resolvedLocations, []);
+  assert.deepEqual(
+    commitGroup.currentLocations.map((location) => location.field),
+    ["items[0].commit", "items[1].commit"],
+  );
+  const text = formatBeltRepeatFixProgress(progress);
+  assert.match(text, /Previous belt could not be fully read/);
+  assert.match(text, /Changes are unverified/);
+  assert.doesNotMatch(text, /\[introduced\]|new:/);
+});
+
 test("treats block and flow nesting-depth failures as interruptions", () => {
   const before = beltYaml("nesting-parse-interruption", [
     skillYaml("alpha", { includeCommit: false }),
