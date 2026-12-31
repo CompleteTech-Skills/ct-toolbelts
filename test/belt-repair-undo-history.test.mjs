@@ -172,6 +172,26 @@ test("separates a fixed skill diagnostic from the same error on a new skill", ()
   assert.equal(current.resolved[0].field, "items[0].commit");
 });
 
+test("separates a fixed tool diagnostic from the same error on a new tool", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [{ name: "first_tool", fingerprint: BAD_FINGERPRINT }]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("alpha", [
+      { name: "first_tool", fingerprint: GOOD_FINGERPRINT },
+      { name: "other_tool", fingerprint: BAD_FINGERPRINT },
+    ]),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "first-report");
+  assert.equal(current.diagnostics[0].field, "items[0].tools[1].fingerprint");
+  assert.equal(current.resolved.length, 1);
+  assert.equal(current.resolved[0].field, "items[0].tools[0].fingerprint");
+});
+
 test("keeps a tool diagnostic active when a sibling tool is renamed", () => {
   const rev0 = makeBelt([
     ...server("alpha", [
