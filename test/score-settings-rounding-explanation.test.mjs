@@ -143,6 +143,39 @@ test("consecutive one-tenth thresholds leave one display in the intermediate lev
   assert.equal(preview.cutoffs[2].examples[1].label, "strong-warning");
 });
 
+test("scores below the one-item floor are marked unattainable", () => {
+  const low = explainScoreSettingsRounding({
+    warning: 0.1,
+    slowDown: 0.2,
+    strongWarning: 0.3,
+    multiplier: 5,
+  });
+  assert.equal(low.valid, true);
+  assert.deepEqual(
+    low.cutoffs.flatMap(({ examples }) =>
+      examples.map((row) => row.attainable),
+    ),
+    Array(9).fill(false),
+  );
+  const lowest = low.cutoffs[0].examples[0];
+  assert.ok(Math.abs(lowest.rawScore - 0.02) < 0.000001);
+  assert.equal(lowest.display, "unattainable");
+  assert.equal(lowest.label, "unattainable");
+  assert.equal(lowest.attainable, false);
+
+  const nearFloor = explainScoreSettingsRounding({
+    warning: 0.5,
+    slowDown: 1,
+    strongWarning: 2,
+    multiplier: 5,
+  });
+  assert.equal(nearFloor.valid, true);
+  assert.equal(nearFloor.cutoffs[0].examples[0].display, "unattainable");
+  assert.equal(nearFloor.cutoffs[0].examples[1].display, "unattainable");
+  assert.equal(nearFloor.cutoffs[0].examples[2].attainable, true);
+  assert.equal(nearFloor.cutoffs[0].examples[2].display, "0.6");
+});
+
 test("renders read-only explanation and validation feedback", () => {
   const html = renderPage({
     title: "Preview",

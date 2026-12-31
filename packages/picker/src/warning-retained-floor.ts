@@ -43,6 +43,14 @@ export type WarningRetainedFloorComparison = {
 const OPTIMISTIC_ASSUMPTION =
   "Optimistic assumption: this projection assumes all removed active items actually leave context, while preserving measured capacity and previously retained text. It does not guarantee that unloading will produce this result.";
 
+function itemWasPresent(item: LoadItem): boolean {
+  return Boolean(
+    item.inContext !== false &&
+    (item.loaded || item.resident || item.inContext) &&
+    !(item.kind === "tool" && item.definitionInContext === false),
+  );
+}
+
 function projectItemAfterActiveRemoval(item: LoadItem): LoadItem {
   if (!item.loaded) {
     return { ...item };
@@ -52,7 +60,11 @@ function projectItemAfterActiveRemoval(item: LoadItem): LoadItem {
     loaded: false,
     inContext: false,
   };
-  if (item.resident && item.residentTokens === undefined) {
+  if (
+    item.resident &&
+    item.residentTokens === undefined &&
+    itemWasPresent(item)
+  ) {
     projected.residentTokens = item.tokens;
   }
   return projected;
@@ -146,7 +158,7 @@ export function compareWarningWithRetainedFloor(
   const currentWarning = describeScore(currentScore, request.options);
   const projectedWarning = describeScore(projectedScore, request.options);
   const removableItemCount = request.input.items.filter(
-    (item) => item.loaded,
+    (item) => item.loaded && itemWasPresent(item),
   ).length;
   const status = resolveStatus(currentWarning, projectedWarning);
   const explanation = buildExplanation(

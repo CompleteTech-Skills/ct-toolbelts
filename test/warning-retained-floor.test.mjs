@@ -142,6 +142,58 @@ test("level drops after active removal but remains elevated and preserves measur
   assert.equal(renderUpdate(result.view).title, "Retained load comparison");
 });
 
+test("non-context resident tools do not inflate retained capacity or removal counts", () => {
+  const result = compareWarningWithRetainedFloor({
+    input: {
+      freeContext: 6_000,
+      items: [
+        {
+          kind: "tool",
+          tokens: 2_000,
+          loaded: true,
+          definitionInContext: false,
+          resident: true,
+        },
+        { kind: "skill", tokens: 2_000, loaded: false, inContext: true },
+      ],
+    },
+    options: { estimate: false, personPresent: true },
+  });
+
+  assert.equal(result.currentScore.contextCapacity, 6_000);
+  assert.equal(result.projectedScore.contextCapacity, 6_000);
+  assert.equal(result.currentScore.display, "83.8");
+  assert.equal(result.projectedScore.display, "83.8");
+  assert.equal(result.removableItemCount, 0);
+  assert.equal(result.retainedItemCount, 1);
+  assert.equal(result.retainedTokens, 2_000);
+});
+
+test("explicitly out-of-context loaded residents do not affect the projection", () => {
+  const result = compareWarningWithRetainedFloor({
+    input: {
+      freeContext: 6_000,
+      items: [
+        {
+          kind: "skill",
+          tokens: 2_000,
+          loaded: true,
+          inContext: false,
+          resident: true,
+        },
+        { kind: "skill", tokens: 2_000, loaded: false, inContext: true },
+      ],
+    },
+    options: { estimate: false, personPresent: true },
+  });
+
+  assert.equal(result.currentScore.contextCapacity, 6_000);
+  assert.equal(result.projectedScore.contextCapacity, 6_000);
+  assert.equal(result.removableItemCount, 0);
+  assert.equal(result.retainedItemCount, 1);
+  assert.equal(result.retainedTokens, 2_000);
+});
+
 test("unknown capacity produces unknown status and never promises clearance", () => {
   const result = compareWarningWithRetainedFloor({
     input: {

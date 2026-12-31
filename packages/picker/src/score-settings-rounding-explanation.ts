@@ -12,6 +12,7 @@ export type RoundingExample = {
   readonly rawScore: number;
   readonly display: string;
   readonly label: string;
+  readonly attainable: boolean;
 };
 
 export type ScoreCutoffExplanation = {
@@ -58,13 +59,21 @@ function exampleAtRawScore(
   const capacity = 100_000;
   const exactTokens =
     ((rawScore * 2 - 1) * capacity) / (settings.multiplier * 100);
+  if (exactTokens < 0) {
+    return {
+      rawScore,
+      display: "unattainable",
+      label: "unattainable",
+      attainable: false,
+    };
+  }
   const tokens = Math.ceil(exactTokens * 1_000_000) / 1_000_000;
   const score = scoreWithSettings(
     {
       items: [
         {
           kind: "tool",
-          tokens: Math.max(0, tokens),
+          tokens,
           loaded: true,
           definitionInContext: true,
         },
@@ -77,6 +86,7 @@ function exampleAtRawScore(
     rawScore: score.rawScore ?? rawScore,
     display: score.display,
     label: score.level ?? "Unknown",
+    attainable: true,
   };
 }
 
