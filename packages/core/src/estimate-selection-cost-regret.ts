@@ -77,12 +77,20 @@ function normalizeZero(value: number): number {
   return value === 0 ? 0 : value;
 }
 
+function addMeasuredTokens(total: number, tokens: number): number {
+  const sum = total + tokens;
+  if (!Number.isSafeInteger(sum)) {
+    throw new RangeError("total measured tokens must be a safe integer");
+  }
+  return sum;
+}
+
 function sumMeasuredTokens(
   items: readonly MeasuredItemEstimateComparison[],
 ): number {
   let total = 0;
   for (const item of items) {
-    total += item.measuredTokens;
+    total = addMeasuredTokens(total, item.measuredTokens);
   }
   return normalizeZero(total);
 }
@@ -161,7 +169,10 @@ export function evaluateEstimateSelectionCostRegret(
     .sort((left, right) => right - left);
   let optimalFreedTokens = 0;
   for (let index = 0; index < removeCount; index += 1) {
-    optimalFreedTokens += measuredDesc[index];
+    optimalFreedTokens = addMeasuredTokens(
+      optimalFreedTokens,
+      measuredDesc[index],
+    );
   }
   optimalFreedTokens = normalizeZero(optimalFreedTokens);
   const optimalRemainingTokens = normalizeZero(
@@ -246,12 +257,19 @@ export function evaluateEstimateSelectionCostRegret(
   let minTiedFreed = 0;
   let maxTiedFreed = 0;
   for (let index = 0; index < tiedSlots; index += 1) {
-    minTiedFreed += tiedMeasuredAsc[index];
-    maxTiedFreed += tiedMeasuredAsc[tiedAtCutoff.length - 1 - index];
+    minTiedFreed = addMeasuredTokens(minTiedFreed, tiedMeasuredAsc[index]);
+    maxTiedFreed = addMeasuredTokens(
+      maxTiedFreed,
+      tiedMeasuredAsc[tiedAtCutoff.length - 1 - index],
+    );
   }
 
-  const minFreed = normalizeZero(lockedInFreedTokens + minTiedFreed);
-  const maxFreed = normalizeZero(lockedInFreedTokens + maxTiedFreed);
+  const minFreed = normalizeZero(
+    addMeasuredTokens(lockedInFreedTokens, minTiedFreed),
+  );
+  const maxFreed = normalizeZero(
+    addMeasuredTokens(lockedInFreedTokens, maxTiedFreed),
+  );
 
   return {
     status: "complete",

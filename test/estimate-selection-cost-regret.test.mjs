@@ -242,6 +242,48 @@ test("handles boundary removeCount values of 0, itemCount, and empty inventory",
   assert.equal(pickAll.cutoffEstimatedTokens, null);
 });
 
+test("rejects totals above the safe integer boundary in either row order", () => {
+  const aboveBoundary = [
+    sample("max", "a", Number.MAX_SAFE_INTEGER),
+    sample("one-a", "a", 1),
+    sample("one-b", "a", 1),
+    sample("one-c", "a", 1),
+  ];
+
+  assert.throws(
+    () => evaluateEstimateSelectionCostRegret(aboveBoundary, 3),
+    RangeError,
+  );
+  assert.throws(
+    () => evaluateEstimateSelectionCostRegret([...aboveBoundary].reverse(), 3),
+    RangeError,
+  );
+});
+
+test("accepts an exact safe integer total and reports exact tied ranges", () => {
+  const result = evaluateEstimateSelectionCostRegret(
+    [sample("large", "", Number.MAX_SAFE_INTEGER - 1), sample("small", "", 1)],
+    1,
+  );
+
+  assert.equal(result.status, "complete");
+  assert.equal(result.totalMeasuredTokens, Number.MAX_SAFE_INTEGER);
+  assert.equal(result.optimalFreedTokens, Number.MAX_SAFE_INTEGER - 1);
+  assert.equal(result.optimalRemainingTokens, 1);
+  assert.deepEqual(result.estimatedFreedTokens, {
+    min: 1,
+    max: Number.MAX_SAFE_INTEGER - 1,
+  });
+  assert.deepEqual(result.estimatedRemainingTokens, {
+    min: 1,
+    max: Number.MAX_SAFE_INTEGER - 1,
+  });
+  assert.deepEqual(result.regretTokens, {
+    min: 0,
+    max: Number.MAX_SAFE_INTEGER - 2,
+  });
+});
+
 test("rejects invalid removeCount, duplicate ids, and invalid observations without leaking context", () => {
   const secretContext = "synthetic-secret-payload-do-not-echo";
   const valid = [sample("a", secretContext, 5)];
