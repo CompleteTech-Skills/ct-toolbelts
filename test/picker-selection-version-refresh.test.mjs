@@ -160,6 +160,48 @@ test("reports a skipped source as unavailable instead of disappeared", () => {
   );
 });
 
+test("does not report previous listings as disappeared while search is loading", () => {
+  const previous = state([row("selected")], ["selected"]);
+  const view = pickerSelectionVersionRefreshView({
+    previous,
+    current: { state: "loading", text: "x" },
+    previousListings: new Map([["selected", [listing("site-a", "v1")]]]),
+    currentListings: new Map(),
+  });
+
+  assert.deepEqual(view.summary.items, []);
+  assert.deepEqual(view.summary.disappearedSources, []);
+  assert.equal(view.section, null);
+});
+
+test("does not report previous listings as disappeared after search error", () => {
+  const previous = state([row("selected")], ["selected"]);
+  const view = pickerSelectionVersionRefreshView({
+    previous,
+    current: { state: "error", text: "x", message: "failed" },
+    previousListings: new Map([["selected", [listing("site-a", "v1")]]]),
+    currentListings: new Map(),
+  });
+
+  assert.deepEqual(view.summary.items, []);
+  assert.deepEqual(view.summary.disappearedSources, []);
+  assert.equal(view.section, null);
+});
+
+test("does not report previous listings as disappeared for empty results", () => {
+  const previous = state([row("selected")], ["selected"]);
+  const view = pickerSelectionVersionRefreshView({
+    previous,
+    current: { state: "empty" },
+    previousListings: new Map([["selected", [listing("site-a", "v1")]]]),
+    currentListings: new Map(),
+  });
+
+  assert.deepEqual(view.summary.items, []);
+  assert.deepEqual(view.summary.disappearedSources, []);
+  assert.equal(view.section, null);
+});
+
 test("ignores a version change for an unselected result", () => {
   const previous = state([row("selected"), row("other")], ["selected"]);
   const current = state([row("selected"), row("other")]);

@@ -88,6 +88,24 @@ function listingsBySource(
 export function compareSelectionVersionRefresh(
   input: CompareSelectionVersionRefreshInput,
 ): SelectionVersionRefreshSummary {
+  if (
+    input.current.state === "loading" ||
+    input.current.state === "error" ||
+    input.current.state === "empty"
+  ) {
+    return {
+      items: [],
+      changed: [],
+      unchanged: [],
+      missingInformation: [],
+      addedListings: [],
+      unavailableSources: [],
+      disappearedSources: [],
+      selectionChanged: false,
+      loadInvoked: false,
+    };
+  }
+
   const currentRows = rowsById(input.current);
   const skippedSources = new Set(
     "skipped" in input.current
