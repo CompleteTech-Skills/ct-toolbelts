@@ -175,8 +175,8 @@ export function calculateFirstDefinitionCost(
   const itemCountDelta = after.itemCount - before.itemCount;
   const tokenDelta = fractionToNumber(
     subtractFraction(
-      decimalFraction(after.tokensUsed),
-      decimalFraction(before.tokensUsed),
+      decimalFraction(visibleTokens),
+      decimalFraction(wasPresent ? target.tokens : 0),
     ),
   );
 

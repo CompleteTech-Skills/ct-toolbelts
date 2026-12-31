@@ -287,6 +287,22 @@ test("uses exact decimal arithmetic for tokenDelta", () => {
   assert.equal(result.tokenDelta, 0.2);
 });
 
+test("keeps a small token change when other items make the total imprecise", () => {
+  const result = calculateFirstDefinitionCost(
+    {
+      items: [{ kind: "skill", tokens: 1e16, loaded: true }, hiddenTool(0)],
+      totalContext: 2e16,
+      multiplier: 1,
+    },
+    1,
+    1,
+  );
+
+  assert.equal(result.before.tokensUsed, 1e16);
+  assert.equal(result.after.tokensUsed, 1e16);
+  assert.equal(result.tokenDelta, 1);
+});
+
 test("verifies the five documented examples by revealing tools in succession", () => {
   const cases = [
     [20, 900, { totalContext: 1_000_000 }, 14.5, "14.5"],
