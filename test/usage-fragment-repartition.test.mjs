@@ -2,6 +2,16 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 function countCodePoints(text) {
   let count = 0;
   for (const _ of text) count += 1;
@@ -100,7 +110,7 @@ test("single current replacement matches equivalent current text plus distinct n
   // Checkpoint 1: measurement before replacement.
   const before = contextUsage({ events: sharedPrefix });
   assert.equal(before.basis, "estimated");
-  assert.deepEqual(findSkill(before, "alpha"), {
+  assert.deepEqual(withoutDistances(findSkill(before, "alpha")), {
     kind: "skill",
     name: "alpha",
     tokens: estimateCodePoints(initialAlphaBeforeReplace),
@@ -109,7 +119,7 @@ test("single current replacement matches equivalent current text plus distinct n
     residentTokens: estimateCodePoints(initialAlphaMeasured),
     inContext: true,
   });
-  assert.deepEqual(findSkill(before, "beta"), {
+  assert.deepEqual(withoutDistances(findSkill(before, "beta")), {
     kind: "skill",
     name: "beta",
     tokens: estimateCodePoints(betaMeasured),
@@ -167,7 +177,7 @@ test("single current replacement matches equivalent current text plus distinct n
   assert.equal(afterSingle.basis, "estimated");
   assert.equal(afterRepartitioned.basis, "estimated");
   assert.deepEqual(afterRepartitioned, afterSingle);
-  assert.deepEqual(findSkill(afterRepartitioned, "alpha"), {
+  assert.deepEqual(withoutDistances(findSkill(afterRepartitioned, "alpha")), {
     kind: "skill",
     name: "alpha",
     tokens: estimateCodePoints(replacedFull),
@@ -176,7 +186,7 @@ test("single current replacement matches equivalent current text plus distinct n
     residentTokens: estimateCodePoints(replacedFull),
     inContext: true,
   });
-  assert.deepEqual(findSkill(afterRepartitioned, "beta"), {
+  assert.deepEqual(withoutDistances(findSkill(afterRepartitioned, "beta")), {
     kind: "skill",
     name: "beta",
     tokens: estimateCodePoints(betaMeasured),
@@ -266,16 +276,19 @@ test("single current replacement matches equivalent current text plus distinct n
     events: [...repartitionedRepeated, unloadAlpha],
   });
   assert.deepEqual(repartitionedUnloaded, singleUnloaded);
-  assert.deepEqual(findSkill(repartitionedUnloaded, "alpha"), {
-    kind: "skill",
-    name: "alpha",
-    tokens: estimateCodePoints(replacedFull),
-    loaded: false,
-    resident: true,
-    residentTokens: estimateCodePoints(replacedFull),
-    inContext: true,
-  });
-  assert.deepEqual(findSkill(repartitionedUnloaded, "beta"), {
+  assert.deepEqual(
+    withoutDistances(findSkill(repartitionedUnloaded, "alpha")),
+    {
+      kind: "skill",
+      name: "alpha",
+      tokens: estimateCodePoints(replacedFull),
+      loaded: false,
+      resident: true,
+      residentTokens: estimateCodePoints(replacedFull),
+      inContext: true,
+    },
+  );
+  assert.deepEqual(withoutDistances(findSkill(repartitionedUnloaded, "beta")), {
     kind: "skill",
     name: "beta",
     tokens: estimateCodePoints(betaMeasured),
@@ -445,7 +458,7 @@ test("reported retention stays separate from estimated repartition history", () 
   const reportedResult = contextUsage({ reported, events });
 
   assert.equal(estimatedResult.basis, "estimated");
-  assert.deepEqual(findSkill(estimatedResult, "alpha"), {
+  assert.deepEqual(withoutDistances(findSkill(estimatedResult, "alpha")), {
     kind: "skill",
     name: "alpha",
     tokens: estimateCodePoints("init😀more🚀"),
@@ -456,7 +469,7 @@ test("reported retention stays separate from estimated repartition history", () 
   });
 
   assert.equal(reportedResult.basis, "reported");
-  assert.deepEqual(reportedResult.items, reported);
+  assert.deepEqual(withoutDistances(reportedResult.items), reported);
 
   // Returned reported items are independent copies of the caller's input.
   reportedResult.items[0].tokens = 999;

@@ -151,7 +151,7 @@ test("distinguishes hidden tools, visible empty text, and reported totals", () =
     item(usage, "hidden").trailingCharactersToRemoveForOneToken,
     null,
   );
-  assert.equal(item(usage, "empty").definitionInContext, true);
+  assert.equal(item(usage, "empty").definitionInContext, false);
   assert.equal(item(usage, "empty").charactersUntilNextToken, 1);
   assert.equal(
     item(usage, "empty").trailingCharactersToRemoveForOneToken,

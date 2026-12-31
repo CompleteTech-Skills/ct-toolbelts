@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 function independentTokenCount(text) {
   let codePoints = 0;
   for (const _ of text) {
@@ -151,7 +161,7 @@ test("intermittent reports override only their checkpoint while later estimates 
   );
 
   // Checkpoint 1: skill description only.
-  assert.deepEqual(timeline[0].items, [
+  assert.deepEqual(withoutDistances(timeline[0].items), [
     {
       kind: "skill",
       name: "alpha",
@@ -163,7 +173,7 @@ test("intermittent reports override only their checkpoint while later estimates 
   ]);
 
   // Checkpoint 2: complete reported snapshot wins and is unaffected by later mutation.
-  assert.deepEqual(timeline[1].items, [
+  assert.deepEqual(withoutDistances(timeline[1].items), [
     {
       kind: "skill",
       name: "alpha",
@@ -176,7 +186,7 @@ test("intermittent reports override only their checkpoint while later estimates 
   ]);
 
   // Checkpoint 3: later estimate still includes pre-report skill expansion plus new tool definition.
-  assert.deepEqual(timeline[2].items, [
+  assert.deepEqual(withoutDistances(timeline[2].items), [
     {
       kind: "skill",
       name: "alpha",
@@ -201,7 +211,7 @@ test("intermittent reports override only their checkpoint while later estimates 
   assert.deepEqual(timeline[3].items, []);
 
   // Checkpoint 5: retained skill unload flips loaded to false but keeps tokens and inContext.
-  assert.deepEqual(timeline[4].items, [
+  assert.deepEqual(withoutDistances(timeline[4].items), [
     {
       kind: "skill",
       name: "alpha",
@@ -223,7 +233,7 @@ test("intermittent reports override only their checkpoint while later estimates 
   ]);
 
   // Checkpoint 6: second reported snapshot wins and is unaffected by later mutation.
-  assert.deepEqual(timeline[5].items, [
+  assert.deepEqual(withoutDistances(timeline[5].items), [
     {
       kind: "tool",
       serverId: "srv-a",
@@ -238,7 +248,7 @@ test("intermittent reports override only their checkpoint while later estimates 
   ]);
 
   // Checkpoint 7: after the report gap, full estimate retains both unloaded items and their sizes.
-  assert.deepEqual(timeline[6].items, [
+  assert.deepEqual(withoutDistances(timeline[6].items), [
     {
       kind: "skill",
       name: "alpha",

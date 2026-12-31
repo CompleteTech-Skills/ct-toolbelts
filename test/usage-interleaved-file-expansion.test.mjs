@@ -3,6 +3,16 @@ import assert from "node:assert/strict";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 import { estimateItemSize } from "../packages/core/src/item-size.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 const skillHistory = [
   {
     kind: "skill",
@@ -254,7 +264,7 @@ test("pausing an instruction read for a tool lookup matches grouped delivery acr
 
       for (let idx = 0; idx < expected.length; idx += 1) {
         assert.deepEqual(
-          usage.items[idx],
+          withoutDistances(usage.items[idx]),
           expected[idx].item,
           `schedule ${s} prefix ${end}: ${expected[idx].key}`,
         );

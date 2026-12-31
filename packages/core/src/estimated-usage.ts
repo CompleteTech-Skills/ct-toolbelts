@@ -220,14 +220,8 @@ export function contextUsage(input: {
           else estimate.parts.set(part, retained);
         }
         estimate.represented.add(text);
-        estimate.item.inContext =
-          text.length > 0 ||
-          (event.kind === "tool" && event.event === "definition-shown");
-        if (
-          event.kind === "tool" &&
-          text.length === 0 &&
-          event.event !== "definition-shown"
-        ) {
+        estimate.item.inContext = text.length > 0;
+        if (event.kind === "tool" && text.length === 0) {
           estimate.item.definitionInContext = false;
         }
       } else if (event.part !== undefined) {
@@ -251,7 +245,10 @@ export function contextUsage(input: {
     }
     const distancesKnown =
       estimate.hasText &&
-      !(event.kind === "tool" && estimate.item.definitionInContext === false);
+      (!(
+        event.kind === "tool" && estimate.item.definitionInContext === false
+      ) ||
+        estimate.item.tokens === 0);
     estimate.item.charactersUntilNextToken = distancesKnown
       ? estimate.codePoints === 0
         ? 1

@@ -3,6 +3,16 @@ import test from "node:test";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 import { estimateItemSize } from "../packages/core/src/item-size.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 function expectedText(events) {
   let text = "";
   const represented = new Set();
@@ -146,7 +156,7 @@ test("many distinct parts, repeated reads, replacement and clearing stay accurat
     textMode: "current",
     resident: true,
   });
-  assert.deepEqual(contextUsage({ events }).items[0], {
+  assert.deepEqual(withoutDistances(contextUsage({ events }).items[0]), {
     kind: "skill",
     name: "many",
     tokens: estimateItemSize("replacement😀"),

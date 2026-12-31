@@ -2,6 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 function qualifiedKey(item) {
   return item.kind === "tool"
     ? `tool:${item.serverId}:${item.name}`
@@ -388,7 +398,7 @@ function assertPrefixesMatchIsolated(histories, interleaved) {
     );
     for (const [key, count] of counts) {
       const expected = isolatedByKey.get(key)[count - 1];
-      assert.deepEqual(byKey.get(key), expected);
+      assert.deepEqual(withoutDistances(byKey.get(key)), expected);
     }
   }
 
@@ -400,7 +410,9 @@ test("isolated histories match hand-checked four-character estimates at every pr
     for (let len = 1; len <= history.events.length; len += 1) {
       const usage = contextUsage({ events: history.events.slice(0, len) });
       assert.equal(usage.basis, "estimated");
-      assert.deepEqual(usage.items, [history.expected[len - 1]]);
+      assert.deepEqual(withoutDistances(usage.items), [
+        history.expected[len - 1],
+      ]);
     }
   }
 });

@@ -3,6 +3,16 @@ import assert from "node:assert/strict";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 import { estimateItemSize } from "../packages/core/src/item-size.ts";
 
+function withoutDistances(items) {
+  const strip = ({
+    charactersUntilNextToken: _charactersUntilNextToken,
+    trailingCharactersToRemoveForOneToken:
+      _trailingCharactersToRemoveForOneToken,
+    ...item
+  }) => item;
+  return Array.isArray(items) ? items.map(strip) : strip(items);
+}
+
 const skillEvent = (text, extra = {}) => ({
   kind: "skill",
   name: "many-parts",
@@ -77,5 +87,5 @@ test("reported usage still takes precedence over part replay", () => {
     events: [skillEvent("ignored", { part: "part-0" })],
   });
   assert.equal(usage.basis, "reported");
-  assert.deepEqual(usage.items, reported);
+  assert.deepEqual(withoutDistances(usage.items), reported);
 });
