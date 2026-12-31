@@ -6,6 +6,7 @@ import {
   SAVE_QUESTION_ACTION,
   submitSaveQuestion,
 } from "../packages/picker/src/save-belt-screen.ts";
+import { rebaseSaveReviewSelection } from "../packages/picker/src/save-review-selection-rebase.ts";
 import { SAVE_SELECTION_GROUP_FIELD } from "../packages/picker/src/save-selection-keyboard-groups.ts";
 import {
   applySaveGroupPortabilityFeedback,
@@ -297,4 +298,114 @@ test("updated group counts invalidate feedback even when the overall count stays
   assert.match(announcement, /1 of 7 items selected overall/);
   assert.doesNotMatch(announcement, /1 used member is unchecked/);
   assert.doesNotMatch(main, /1 used member is unchecked/);
+});
+
+test("rebasing after the last local server disappears drops its group warning", () => {
+  const q = question();
+  q.items = [q.items[0], q.items[4], q.items[5], q.items[3]];
+  const edited = edit(
+    q,
+    "server:beta:select",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  assert.match(
+    edited.announcement,
+    /4 of 4 items selected overall\. Local only/,
+  );
+
+  const refreshed = { ...q, items: q.items.slice(0, 3) };
+  const rebased = rebaseSaveReviewSelection(q, edited.state, refreshed);
+  const { main, announcement } = renderUpdate(
+    saveGroupPortabilityFeedbackView(refreshed, rebased),
+  );
+  assert.equal(
+    announcement,
+    "3 of 3 items selected overall. The selection is portable.",
+  );
+  assert.ok(main.includes(announcement));
+  assert.doesNotMatch(main, /4 of 4|local only|beta/i);
+});
+
+test("a name error stays separate from matching and refreshed group feedback", () => {
+  const q = question();
+  const edited = edit(q, "server:alpha:select", { name: "bad name" });
+  const message = "Invalid belt name.";
+  const state = { ...edited.state, message };
+  const same = renderUpdate(saveGroupPortabilityFeedbackView(q, state));
+  assert.equal(same.announcement, `${message} ${edited.announcement}`);
+  assert.ok(same.main.includes(edited.announcement));
+  assert.ok(same.main.includes(message));
+
+  const changed = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, {
+      ...state,
+      selected: [q.items[0].ref],
+    }),
+  );
+  assert.equal(
+    changed.announcement,
+    `${message} 1 of 7 items selected overall. The selection is portable.`,
+  );
+  assert.ok(changed.main.includes(message));
+  assert.doesNotMatch(changed.main, /local only/i);
+
+  const next = applySaveGroupPortabilityFeedback(
+    q,
+    {
+      [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:clear"],
+    },
+    state,
+  );
+  assert.equal(next.state.message, message);
+  assert.equal(
+    renderUpdate(saveGroupPortabilityFeedbackView(q, next.state)).announcement,
+    `${message} ${next.announcement}`,
+  );
+});
+
+test("selecting incompatible versions and clearing the last local tool both require one origin", () => {
+  const q = question();
+  q.items[5].item.package = "npm:@example/public@2.0.0";
+  const selected = edit(q, "server:public:select", { selected: [] });
+  const cleared = edit(q, "server:beta:clear", selected.state, {
+    selected: ["3", "4", "5"],
+  });
+  assert.equal(cleared.portabilityRestored, false);
+  for (const change of [selected, cleared]) {
+    assert.match(
+      change.announcement,
+      /2 of 7 items selected overall.*conflict.*public.*one origin/i,
+    );
+    assert.doesNotMatch(
+      change.html,
+      /portable|restored|still save this selection/i,
+    );
+  }
+
+  const resolved = edit(q, "server:beta:clear", cleared.state, {
+    selected: ["3", "4"],
+  });
+  assert.equal(resolved.portabilityRestored, true);
+  assert.match(resolved.html, /still save this selection locally/i);
+  assert.doesNotMatch(resolved.announcement, /conflict/i);
+});
+
+test("in-place origin conflicts replace cached feedback and keep missing addresses visible", () => {
+  const q = question();
+  const edited = edit(
+    q,
+    "server:public:select",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  assert.match(edited.announcement, /Local only.*alpha/);
+  q.items[2].item.url = "https://example.org/alpha";
+  q.items[5].item.package = "npm:@example/public@2.0.0";
+  const { main, announcement } = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, edited.state),
+  );
+  assert.match(announcement, /conflict.*alpha.*public.*one origin/i);
+  assert.match(announcement, /No address for alpha/);
+  assert.doesNotMatch(main, /still save this selection/i);
 });
