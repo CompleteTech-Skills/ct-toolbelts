@@ -231,7 +231,7 @@ export function createBeltReviewProviderNavigation(
             {},
             actionForm(
               BELT_REVIEW_PROVIDER_FOCUS_ACTION,
-              { request: current.requestId, group: group.key },
+              { request: current.requestId, group: group.targetId },
               el(
                 "button",
                 {
@@ -310,10 +310,10 @@ export function createBeltReviewProviderNavigation(
       if (postedRequest !== requestId) return view();
       const action = singleValue(values, "action");
       if (action === BELT_REVIEW_PROVIDER_FOCUS_ACTION) {
-        const requestedKey = singleValue(values, "group");
-        if (requestedKey !== null) {
+        const requestedTargetId = singleValue(values, "group");
+        if (requestedTargetId !== null) {
           const nextIndex = groups.findIndex(
-            (group) => group.key === requestedKey,
+            (group) => group.targetId === requestedTargetId,
           );
           if (nextIndex !== -1) focusedIndex = nextIndex;
         }

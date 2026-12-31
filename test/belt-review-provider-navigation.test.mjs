@@ -263,11 +263,16 @@ test("unresolved publisher sorts last and receives a distinct target from a name
 
   // Move keyboard focus directly to the unresolved publisher and back.
   const unknownGroup = groups[3];
+  const submittedGroup = extractHiddenValues(html, "group")[3].replaceAll(
+    "\0",
+    "\uFFFD",
+  );
+  assert.equal(submittedGroup, unknownGroup.targetId);
   const focusedHtml = renderPage(
     navigation.handle({
       action: [BELT_REVIEW_PROVIDER_FOCUS_ACTION],
       request: ["req-shared-names"],
-      group: [unknownGroup.key],
+      group: [submittedGroup],
     }),
   );
   assert.equal(navigation.state().focusedKey, unknownGroup.key);
