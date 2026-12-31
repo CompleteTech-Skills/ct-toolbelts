@@ -318,6 +318,8 @@ test("compareDescriptionLoss detects recovered hits and index regressions with c
     );
   }
 
+  assert.equal(report.groups.all.indexRetentionRate, 0);
+  assert.equal(report.groups.all.plainRetentionRate, 1);
   assert.equal(report.groups.same.indexHitsLost, 1);
   assert.deepEqual(report.groups.same.indexLostJobIds, ["job-regression"]);
   assert.deepEqual(report.groups.same.newlyIndexWorseJobIds, [
@@ -334,6 +336,49 @@ test("compareDescriptionLoss detects recovered hits and index regressions with c
   assert.equal(byId.get("job-regression").newlyIndexWorse, true);
   assert.equal(byId.get("job-recover").indexChange, "recovered");
   assert.equal(byId.get("job-recover").newlyIndexWorse, false);
+});
+
+test("retention excludes recovered hits in each wording group and overall", async () => {
+  const entry = makeEntry({ description: "Build reports" });
+  const search =
+    ([target]) =>
+    async (query) => {
+      const hit = target.description ? query === "before" : query === "after";
+      return hit
+        ? { ids: [target.id], text: target.name }
+        : { ids: [], text: "" };
+    };
+  const report = await compareDescriptionLoss({
+    entries: [entry],
+    jobs: [
+      { id: "lost", query: "before", rightIds: [entry.id], wording: "same" },
+      { id: "gained", query: "after", rightIds: [entry.id], wording: "same" },
+      { id: "new", query: "after", rightIds: [entry.id], wording: "different" },
+    ],
+    indexSearch: search,
+    plainSearch: search,
+  });
+
+  const { same, different, all } = report.groups;
+  for (const group of [same, all]) {
+    assert.equal(group.indexRetentionRate, 0);
+    assert.equal(group.plainRetentionRate, 0);
+  }
+  assert.equal(different.indexRetentionRate, null);
+  assert.equal(different.plainRetentionRate, null);
+
+  const md = descriptionLossMarkdown(report);
+  assert.ok(
+    md.includes("| same | 2 | 1 | 1 | 0% | 1 | 1 | 1 | 1 | 0% | 1 | 1 |"),
+  );
+  assert.ok(
+    md.includes(
+      "| different | 1 | 0 | 1 | n/a | 0 | 1 | 0 | 1 | n/a | 0 | 1 |",
+    ),
+  );
+  assert.ok(
+    md.includes("| all | 3 | 1 | 2 | 0% | 1 | 2 | 1 | 2 | 0% | 1 | 2 |"),
+  );
 });
 
 test("compareDescriptionLoss output is deterministic regardless of input order", async () => {

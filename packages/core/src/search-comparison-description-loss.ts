@@ -322,11 +322,11 @@ function summarizeGroup(
     newlyIndexWorseJobIds,
     indexRetentionRate:
       complete.indexHits > 0
-        ? withoutDescription.indexHits / complete.indexHits
+        ? (complete.indexHits - indexLostJobIds.length) / complete.indexHits
         : null,
     plainRetentionRate:
       complete.plainHits > 0
-        ? withoutDescription.plainHits / complete.plainHits
+        ? (complete.plainHits - plainLostJobIds.length) / complete.plainHits
         : null,
   };
 }
