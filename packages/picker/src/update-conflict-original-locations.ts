@@ -91,6 +91,36 @@ function incomingPositions(
   return positions;
 }
 
+type FirstConflict = {
+  label: string;
+  position: IncomingPosition;
+  indices: readonly number[];
+};
+
+function outOfOrderLabels(observed: FirstConflict[]): Set<string> {
+  observed.sort(
+    ({ position: a }, { position: b }) =>
+      a.itemPosition - b.itemPosition ||
+      (a.toolPosition ?? 0) - (b.toolPosition ?? 0),
+  );
+  // Take the earliest matching row to leave every later conflict as much
+  // room as possible. Scan backwards too to catch both sides of a mismatch.
+  const inconsistent = new Set<string>();
+  let previous = -1;
+  for (const { label, indices } of observed) {
+    const index = indices.find((i) => i > previous);
+    if (index === undefined) inconsistent.add(label);
+    else previous = index;
+  }
+  let next = Infinity;
+  for (const { label, indices } of observed.toReversed()) {
+    const index = indices.findLast((i) => i < next);
+    if (index === undefined) inconsistent.add(label);
+    else next = index;
+  }
+  return inconsistent;
+}
+
 /** Use the offer for labels and retained identities, never for original offsets. */
 export function updateConflictOriginalLocations(
   offer: BeltUpdateOffer,
@@ -123,8 +153,7 @@ export function updateConflictOriginalLocations(
 
   const rows: UpdateConflictLocation[] = [];
   const repeated = new Map<string, Match[]>();
-  const lower = Array<number>(offer.conflicts.length).fill(0);
-  const upper = Array<number>(offer.conflicts.length).fill(Infinity);
+  const observed: FirstConflict[] = [];
   for (const [label, indices] of indicesByLabel) {
     const matches: Match[] = [];
     for (const item of offer.items) {
@@ -153,17 +182,19 @@ export function updateConflictOriginalLocations(
       });
     }
     const confirmed = matches.filter((match) => match.incoming.length > 0);
-    // First conflicts must follow offer order. With one of two namesakes
-    // missing, the observed position bounds the pair without picking a row.
+    // Each first conflict needs an actual row of this label, leaving enough
+    // rows on either side for the other confirmed identities.
     const ordered = confirmed.toSorted(
       (a, b) => a.incoming[0].itemPosition - b.incoming[0].itemPosition,
     );
     const missing = indices.length - ordered.length;
     if (missing >= 0) {
       for (const [offset, match] of ordered.entries()) {
-        const position = match.incoming[0].itemPosition;
-        upper[indices[offset]] = position;
-        lower[indices[offset + missing]] = position;
+        observed.push({
+          label,
+          position: match.incoming[0],
+          indices: indices.slice(offset, offset + missing + 1),
+        });
       }
     }
 
@@ -178,12 +209,18 @@ export function updateConflictOriginalLocations(
 
     // Distinct offers qualify conflicting namesake skills, but a skill and
     // a server can still share a label. Each retained identity has one match.
+    const confirmedKinds = new Set(confirmed.map((match) => match.kind));
     if (
       confirmed.length !== indices.length ||
-      new Set(confirmed.map((match) => match.kind)).size !== indices.length
+      confirmedKinds.size !== indices.length
     ) {
+      // The bare pair has just one skill slot. Keep unconfirmed candidates
+      // only for a kind whose conflict is still missing.
+      const candidates = matches.filter(
+        (match) => match.incoming.length || !confirmedKinds.has(match.kind),
+      );
       for (const index of indices)
-        rows[index] = { label, matches, ambiguous: true };
+        rows[index] = { label, matches: candidates, ambiguous: true };
       continue;
     }
     repeated.set(label, confirmed);
@@ -193,17 +230,10 @@ export function updateConflictOriginalLocations(
   }
 
   if (!repeated.size) return rows;
-  // Earlier rows set a minimum position and later rows set a maximum.
-  // A contradiction at either occurrence invalidates the whole assignment.
-  for (let i = 1; i < rows.length; i++) {
-    lower[i] = Math.max(lower[i], lower[i - 1]);
-  }
-  for (let i = rows.length - 2; i >= 0; i--) {
-    upper[i] = Math.min(upper[i], upper[i + 1]);
-  }
+  const inconsistent = outOfOrderLabels(observed);
   for (const [label, indices] of indicesByLabel) {
     const matches = repeated.get(label);
-    if (matches && indices.some((i) => lower[i] > upper[i])) {
+    if (matches && inconsistent.has(label)) {
       for (const index of indices)
         rows[index] = { label, matches, ambiguous: true };
     }
