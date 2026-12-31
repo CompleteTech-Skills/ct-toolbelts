@@ -315,8 +315,11 @@ function sameRevisionState(
   left: RevisionSideState,
   right: RevisionSideState,
 ): boolean {
+  if (left.present !== right.present) return false;
+  // A missing row is an unambiguous absent member. Cell availability fields
+  // only describe present rows, so they cannot break an absent-to-absent join.
+  if (!left.present) return true;
   return (
-    left.present === right.present &&
     left.version === right.version &&
     left.available === right.available &&
     left.question === right.question &&
@@ -477,6 +480,15 @@ function foldMemberSetting(
       !continuousJoins[stepIndex - 1] &&
       lastDisappearance !== null
     ) {
+      if (
+        isColumnMissingInDiff(diffs[stepIndex - 1]!, setting) ||
+        columnMissing
+      ) {
+        blockedReturnByUnavailable = true;
+      }
+      if (ambiguousKeysByStep[stepIndex - 1]!.has(rowKey) || isAmbiguous) {
+        blockedReturnByAmbiguous = true;
+      }
       lastDisappearance = null;
     }
 
