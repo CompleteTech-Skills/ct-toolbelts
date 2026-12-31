@@ -239,15 +239,16 @@ test("groups nested unions correctly when intersecting overlapping fields", () =
   const type = schemaToType(schema);
   assert.equal(
     type,
-    '{ code: (string | number) & ("a" | "b"); mode?: "a | b" & string; nested?: { value: string | null } & { flag?: boolean }; [key: string]: unknown }',
+    '{ code: (string | number) & ("a" | "b"); mode?: "a | b" & string; nested?: unknown; [key: string]: unknown }',
   );
   checkWithTypeScript(
     [
       `type Overlapping = ${type};`,
       `const ok: Overlapping = { code: "a", mode: "a | b" };`,
+      `const schemaRejectedByClosedBranches: Overlapping = { code: "a", nested: { value: "x" } };`,
       `// @ts-expect-error numeric code is excluded by second branch enum`,
       `const badCode: Overlapping = { code: 12 };`,
-      `void ok; void badCode;`,
+      `void ok; void schemaRejectedByClosedBranches; void badCode;`,
     ].join("\n"),
   );
 });

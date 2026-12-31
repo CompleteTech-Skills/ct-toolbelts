@@ -320,12 +320,62 @@ function intersectFieldTypes(types: readonly string[]): string {
     .join(" & ");
 }
 
+function hasClosedObjectConstraint(
+  schema: unknown,
+  root: unknown,
+  insideNestedResource = false,
+  depth = 0,
+  visited = new Set<object>(),
+): boolean {
+  if (
+    depth > maxSchemaDepth ||
+    schema === null ||
+    typeof schema !== "object" ||
+    Array.isArray(schema) ||
+    visited.has(schema)
+  )
+    return false;
+  visited.add(schema);
+  const value = schema as Record<string, unknown>;
+  const hasNestedResource =
+    insideNestedResource || (schema !== root && Object.hasOwn(value, "$id"));
+  if (value.type === "object" && value.additionalProperties === false)
+    return true;
+  if (Object.hasOwn(value, "$ref")) {
+    if (hasNestedResource) return false;
+    const resolved = resolveLocalRef(value.$ref, root);
+    return (
+      resolved.found &&
+      hasClosedObjectConstraint(
+        resolved.target,
+        root,
+        false,
+        depth + 1,
+        visited,
+      )
+    );
+  }
+  return (
+    Array.isArray(value.allOf) &&
+    value.allOf.some((branch) =>
+      hasClosedObjectConstraint(
+        branch,
+        root,
+        hasNestedResource,
+        depth + 1,
+        visited,
+      ),
+    )
+  );
+}
+
 function collectOpenObjectBranchFields(
   value: Record<string, unknown>,
   depth: number,
   state: SchemaState,
   hasNestedResource: boolean,
   fields: Map<string, string[]>,
+  closedFields: Set<string>,
   required: Set<string>,
   objectTypeEvidence: { found: boolean },
 ): boolean {
@@ -350,6 +400,8 @@ function collectOpenObjectBranchFields(
       const list = fields.get(name) ?? [];
       if (!fields.has(name)) fields.set(name, list);
       list.push(schemaType(child, depth + 1, state, true, hasNestedResource));
+      if (hasClosedObjectConstraint(child, state.root, hasNestedResource))
+        closedFields.add(name);
     }
   }
   if (value.required !== undefined) {
@@ -379,6 +431,7 @@ function collectOpenObjectBranchFields(
           state,
           hasNestedResource,
           fields,
+          closedFields,
           required,
           objectTypeEvidence,
         )
@@ -395,6 +448,7 @@ function collectOpenObjectBranch(
   state: SchemaState,
   insideNestedResource: boolean,
   fields: Map<string, string[]>,
+  closedFields: Set<string>,
   required: Set<string>,
   objectTypeEvidence: { found: boolean },
 ): boolean {
@@ -428,6 +482,7 @@ function collectOpenObjectBranch(
         state,
         false,
         fields,
+        closedFields,
         required,
         objectTypeEvidence,
       );
@@ -438,6 +493,7 @@ function collectOpenObjectBranch(
       state,
       hasNestedResource,
       fields,
+      closedFields,
       required,
       objectTypeEvidence,
     );
@@ -455,6 +511,7 @@ function allOfObjectSchemaType(
   hasNestedResource: boolean,
 ): string {
   const fields = new Map<string, string[]>();
+  const closedFields = new Set<string>();
   const required = new Set<string>();
   const objectTypeEvidence = { found: false };
   const ok = collectOpenObjectBranchFields(
@@ -463,6 +520,7 @@ function allOfObjectSchemaType(
     state,
     hasNestedResource,
     fields,
+    closedFields,
     required,
     objectTypeEvidence,
   );
@@ -477,7 +535,11 @@ function allOfObjectSchemaType(
   for (const [name, types] of fields) {
     const key = identifier.test(name) ? name : JSON.stringify(name);
     rendered.push(
-      `${key}${required.has(name) ? "" : "?"}: ${intersectFieldTypes(types)}`,
+      `${key}${required.has(name) ? "" : "?"}: ${
+        types.length > 1 && closedFields.has(name)
+          ? unknown()
+          : intersectFieldTypes(types)
+      }`,
     );
   }
   rendered.push("[key: string]: unknown");
