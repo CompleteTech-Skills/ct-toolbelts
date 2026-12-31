@@ -53,6 +53,8 @@ function isHidden(
   if (
     hasAttribute(node, "hidden") ||
     hasAttribute(node, "inert") ||
+    // This static view precedes any interaction that could open a popover.
+    hasAttribute(node, "popover") ||
     (node.tag.toLowerCase() === "input" &&
       attribute(node, "type")?.toLowerCase() === "hidden")
   ) {
@@ -144,11 +146,16 @@ function textAlternative(node: ViewElement): string | null {
 function contentText(
   nodes: readonly ViewNode[],
   mode: "visible" | "name",
+  insideAriaHidden = false,
 ): string | null {
   let text = "";
   for (const node of nodes) {
     if (typeof node === "string") {
-      text += node;
+      // Keep visible words and spacing. Filter decorations before joining
+      // siblings so an icon cannot become part of an adjacent word or digit.
+      text += insideAriaHidden
+        ? node.replace(/\S+/gu, (word) => (iconOnly.test(word) ? "" : word))
+        : node;
       continue;
     }
     if (isHidden(node, mode)) continue;
@@ -156,14 +163,13 @@ function contentText(
     let part: string | null;
     if (mode === "visible") {
       if (isValueControl(node)) return null;
-      part = isImage(node) ? "" : contentText(node.children, mode);
-      // aria-hidden words still appear on screen. Drop decorative glyphs
-      // without joining words separated by whitespace around the glyph.
-      if (part !== null && isAriaHidden(node)) {
-        part = part.replace(/\S+/gu, (word) =>
-          iconOnly.test(word) ? "" : word,
-        );
-      }
+      part = isImage(node)
+        ? ""
+        : contentText(
+            node.children,
+            mode,
+            insideAriaHidden || isAriaHidden(node),
+          );
     } else {
       // Only direct references are supported. Do not guess a partial name.
       if (hasAttribute(node, "aria-labelledby")) return null;
@@ -216,7 +222,8 @@ function resolveAccessibleName(
   if (hasAttribute(node, "aria-labelledby")) {
     const labelledBy = attribute(node, "aria-labelledby");
     if (labelledBy === undefined) return null;
-    const ids = labelledBy.trim().split(/\s+/).filter(Boolean);
+    // Only ASCII whitespace separates IDs. Other spaces can belong to an ID.
+    const ids = labelledBy.split(/[ \t\n\f\r]+/).filter(Boolean);
     if (ids.length === 0 || new Set(ids).size !== ids.length) {
       return null;
     }

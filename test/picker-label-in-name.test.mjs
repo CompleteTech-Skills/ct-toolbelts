@@ -719,3 +719,89 @@ test("bare and empty aria-labelledby both prevent fallback to aria-label", () =>
     ["Keep"],
   );
 });
+
+test("aria-labelledby splits only on ASCII whitespace and preserves nonbreaking spaces in IDs", () => {
+  const audit = pickerLabelInNameAudit([
+    el("span", { id: "file\u00a0name" }, "Delete"),
+    el("span", { id: "file" }, "Save"),
+    el("span", { id: "name" }, "draft"),
+    el("span", { id: "\u00a0file\u00a0" }, "Rename"),
+    el("button", { "aria-labelledby": "file\u00a0name" }, "Save"),
+    el("button", { "aria-labelledby": " \tfile\n\f\rname " }, "Save"),
+    el("button", { "aria-labelledby": "\u00a0file\u00a0" }, "Save"),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Delete", "Save draft", "Rename"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Delete", "Rename"],
+  );
+});
+
+test("initially closed popovers hide controls and referenced labels", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "div",
+      { popover: true },
+      el("button", { "aria-label": "Delete" }, "Save"),
+      el("span", { id: "inside" }, "Delete"),
+    ),
+    el("button", { "aria-labelledby": "inside" }, "Save"),
+    el("span", { id: "label", popover: "manual" }, "Delete"),
+    el("button", { "aria-labelledby": "label" }, "Save"),
+    el("button", { popover: "", "aria-label": "Delete" }, "Save"),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("closed popovers contribute no text to visible controls or labels", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "span",
+      { id: "label" },
+      "Save",
+      el("span", { popover: "auto" }, " file"),
+    ),
+    el(
+      "button",
+      { "aria-labelledby": "label" },
+      "Save",
+      el("span", { popover: "hint" }, " draft"),
+    ),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [["Save", "Save"]],
+  );
+  assert.deepEqual(audit.problems, []);
+});
+
+test("aria-hidden icons in adjacent children leave visible digits intact", () => {
+  const suffix = el(
+    "span",
+    { "aria-hidden": "true" },
+    el("span", {}, "→"),
+    el("strong", {}, "2"),
+  );
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "Page 2" }, "Page ", suffix),
+    el("button", { "aria-label": "Page 3" }, "Page ", suffix),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Page 2", "Page 2"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Page 3"],
+  );
+});
