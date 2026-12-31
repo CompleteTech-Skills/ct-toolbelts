@@ -132,6 +132,41 @@ test("filter-only queries report newly hidden and unhidden entries", () => {
   assert.equal(unhidden.afterHiddenTotal, 0);
 });
 
+test("filter-only hidden entries with symbol-only names keep their display line", () => {
+  const query = { filters: { kind: "skill" } };
+  const before = entry("symbol", {
+    name: "+++",
+    kind: marked("skill"),
+  });
+  const after = entry("symbol", {
+    name: "+++",
+    kind: marked("tool"),
+  });
+
+  const drift = compareQueryResultVersions([before], [after], query);
+
+  assert.equal(drift.afterHiddenTotal, 1);
+  assert.equal(drift.departures[0].line, "+++ [tool]");
+  assert.equal(drift.newlyHidden[0].line, "+++ [tool]");
+});
+
+test("nonzero offsets are rejected instead of describing the wrong page", () => {
+  const entries = [entry("first", { name: "Lint tool" })];
+
+  assert.throws(
+    () =>
+      compareQueryResultVersions(entries, entries, {
+        text: "lint tool",
+        limit: 1,
+        offset: 1,
+      }),
+    {
+      name: "TypeError",
+      message: "query result version comparison does not support offset",
+    },
+  );
+});
+
 test("renamed tool keeps stable id when rank changes and names collide", () => {
   const before = [
     entry("tool-a", {

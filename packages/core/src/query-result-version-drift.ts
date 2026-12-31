@@ -1,5 +1,6 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
+  formatLine,
   hasEffectiveQueryText,
   searchIndex,
   type IndexFilters,
@@ -191,9 +192,7 @@ function evaluateSnapshot(
         );
       });
       if (hiddenBy.length === 0) continue;
-      const line = searchIndex([entry], { text: entry.name }).hits[0]?.line;
-      if (line === undefined) continue;
-      hiddenById.set(entry.id, { entry, line, hiddenBy });
+      hiddenById.set(entry.id, { entry, line: formatLine(entry), hiddenBy });
     }
     hiddenTotal = hiddenById.size;
   }
@@ -221,6 +220,11 @@ export function compareQueryResultVersions(
 
   // Delegate query validation (object shape, limit, offset, text/filters) to searchIndex.
   searchIndex([], query);
+  if ((query.offset ?? 0) !== 0) {
+    throw new TypeError(
+      "query result version comparison does not support offset",
+    );
+  }
 
   const pageSize = query.limit ?? DEFAULT_PAGE_SIZE;
   const baseQuery: IndexQuery = {};
