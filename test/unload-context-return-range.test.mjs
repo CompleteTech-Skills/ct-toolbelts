@@ -84,7 +84,7 @@ test("does not credit an absent code-mode tool when it is released", () => {
   assert.equal(range.ifFullyReleased.level, "slow-down");
 });
 
-test("does not credit a resident item already outside the measured context", () => {
+test("keeps implicit measured resident credit for a released resident outside context", () => {
   const [range] = unloadContextReturnRanges(
     [{ id: "skill:outside", tokens: 40 }],
     {
@@ -104,7 +104,7 @@ test("does not credit a resident item already outside the measured context", () 
   );
 
   assert.equal(range.ifTextStays.contextCapacity, 140);
-  assert.equal(range.ifFullyReleased.contextCapacity, 100);
+  assert.equal(range.ifFullyReleased.contextCapacity, 140);
   assert.equal(range.ifTextStays.tokensUsed, 60);
   assert.equal(range.ifFullyReleased.tokensUsed, 20);
 });
