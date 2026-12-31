@@ -13,17 +13,25 @@ const minimum = 1_000;
 const maximum = 100_000_000;
 const digits = /^\d+$/;
 
+export type ContextSizeDraft = {
+  value: string;
+  status: "unsaved" | "save unconfirmed";
+};
+
 export function contextSizeView(
   key: ContextKey,
   saved: ContextSizeAnswer,
   problem?: string,
-  attempted?: string,
+  attempted?: ContextSizeDraft,
 ): PickerView {
   const draft =
-    problem !== undefined && attempted !== undefined && digits.test(attempted)
+    problem !== undefined &&
+    attempted !== undefined &&
+    digits.test(attempted.value)
       ? attempted
       : undefined;
-  const initial = draft ?? (saved.state === "set" ? String(saved.tokens) : "");
+  const initial =
+    draft?.value ?? (saved.state === "set" ? String(saved.tokens) : "");
   const body = [
     el("p", {}, "Tell Tool Belts the context size for this agent and model."),
     ...(saved.state === "skipped"
@@ -40,7 +48,7 @@ export function contextSizeView(
           el(
             "p",
             {},
-            `This editor opened with ${saved.tokens.toLocaleString("en-US")} tokens saved. Unsaved changes do not affect free-space estimates.`,
+            `The picker last read a saved size of ${saved.tokens.toLocaleString("en-US")} tokens. The current free-space estimate excludes this edit.`,
           ),
         ]
       : []),
@@ -61,7 +69,7 @@ export function contextSizeView(
         { for: "context-size" },
         draft === undefined
           ? "Context size in tokens"
-          : "Context size in tokens (unsaved)",
+          : `Context size in tokens (${draft.status})`,
       ),
       el("input", {
         id: "context-size",

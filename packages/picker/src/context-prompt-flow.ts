@@ -16,7 +16,11 @@ import {
   type ContextSizeStore,
 } from "../../core/src/context-size-setting.ts";
 import type { LoadScoreInput } from "../../core/src/load-score.ts";
-import { contextSizeView, readContextSize } from "./context-size-view.ts";
+import {
+  contextSizeView,
+  readContextSize,
+  type ContextSizeDraft,
+} from "./context-size-view.ts";
 import type { ActionValues, PickerView } from "./picker-view.ts";
 
 const saveError =
@@ -140,7 +144,7 @@ function buildState(
   saved: ContextSizeAnswer,
   editing: boolean,
   problem: string | null,
-  attempted?: string,
+  draft?: ContextSizeDraft,
 ): ContextPromptState {
   const key = copyKey(request.key);
   const report = copyReport(request.report);
@@ -177,7 +181,7 @@ function buildState(
   const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
   const showView = editing || shouldPrompt;
   const view = showView
-    ? contextSizeView(key, answer, problem ?? undefined, attempted)
+    ? contextSizeView(key, answer, problem ?? undefined, draft)
     : null;
 
   return {
@@ -293,18 +297,22 @@ export function createContextPromptFlow(
         return buildState(request, nextSaved, false, null);
       }
 
-      const attempted = singleValue(values, "tokens");
-      const checked = readContextSize(
-        attempted === undefined ? {} : { tokens: [attempted] },
-      );
+      const attempted = singleValue(values, "tokens") ?? "";
+      const checked = readContextSize({ tokens: [attempted] });
       if (!checked.ok) {
-        return buildState(request, saved, true, checked.message, attempted);
+        return buildState(request, saved, true, checked.message, {
+          value: attempted,
+          status: "unsaved",
+        });
       }
 
       try {
         await store.set(request.key, checked.tokens);
       } catch {
-        return buildState(request, saved, true, saveError, attempted);
+        return buildState(request, saved, true, saveError, {
+          value: attempted,
+          status: "save unconfirmed",
+        });
       }
       const nextSaved: ContextSizeAnswer = {
         state: "set",

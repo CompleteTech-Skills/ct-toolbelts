@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { openContextSizes } from "../packages/core/src/context-size-setting.ts";
 import { createContextPromptFlow } from "../packages/picker/src/context-prompt-flow.ts";
+import { createContextPromptReturnToPreview } from "../packages/picker/src/context-prompt-return-to-preview.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 
 const key = { agent: "sample", model: "first" };
@@ -76,13 +77,16 @@ test("an oversized edit stays in the field while the saved window still drives t
   const failed = await flow.handle(save("100000001"));
   assertCorrection(before, failed, "100000001");
   assert.match(failed.problem, /100,000,000/);
-  assert.match(renderNodes(failed.view.body), /unsaved/i);
+  assert.match(
+    renderNodes(failed.view.body),
+    /<label for="context-size">Context size in tokens \(unsaved\)<\/label>/,
+  );
   assert.match(renderNodes(failed.view.body), /32,000 tokens/);
   assert.equal(writes.length, 1);
   assert.deepEqual(await store.get(key), before.saved);
 });
 
-test("a correction describes the opening size after another editor saves a change", async () => {
+test("a correction describes the last size read even if another editor has since saved", async () => {
   const { flow, store } = setup();
   const other = createContextPromptFlow(store);
   await store.set(key, 32_000);
@@ -96,8 +100,28 @@ test("a correction describes the opening size after another editor saves a chang
   assert.deepEqual(await store.get(key), { state: "set", tokens: 64_000 });
   assert.match(
     renderNodes(failed.view.body),
-    /This editor opened with 32,000 tokens saved\./,
+    /The picker last read a saved size of 32,000 tokens\./,
   );
+});
+
+test("a suspended preview describes the size reread on submission after another editor saves", async () => {
+  const { flow, store } = setup();
+  const preview = createContextPromptReturnToPreview(store);
+  await store.set(key, 32_000);
+  await preview.suspend(request, ["one"], () =>
+    assert.fail("unexpected resume"),
+  );
+  assert.equal(field(await preview.edit()).value, "32000");
+
+  await flow.edit(request);
+  await flow.handle(save("64000"));
+  const { state, resumed } = await preview.handle(save("999"));
+  assert.equal(resumed, false);
+  assert.equal(field(state).value, "999");
+  assert.equal(state.freeSpaceLabel, "Free space: 64000 tokens (estimate)");
+  const html = renderNodes(state.view.body);
+  assert.match(html, /The picker last read a saved size of 64,000 tokens\./);
+  assert.doesNotMatch(html, /opened with/i);
 });
 
 for (const [action, values, stored] of [
@@ -123,6 +147,26 @@ for (const [action, values, stored] of [
     assert.equal(failed.freeSpaceLabel, before.freeSpaceLabel);
     assert.doesNotMatch(failed.view.announcement, /previous value was kept/i);
     assert.match(failed.view.announcement, /reopen the editor to check/i);
+    const html = renderNodes(failed.view.body);
+    assert.doesNotMatch(html, /unsaved/i);
+    if (action === "Save") {
+      assertCorrection(before, failed, "48000");
+      assert.match(
+        html,
+        /<label for="context-size">Context size in tokens \(save unconfirmed\)<\/label>/,
+      );
+      assert.match(
+        html,
+        /The picker last read a saved size of 32,000 tokens\./,
+      );
+      assert.match(
+        html,
+        /The current free-space estimate excludes this edit\./,
+      );
+    }
+    const reopened = await flow.edit();
+    assert.deepEqual(reopened.saved, stored);
+    assert.doesNotMatch(renderNodes(reopened.view.body), /save unconfirmed/i);
   });
 }
 
@@ -136,6 +180,7 @@ test("a failed write preserves the original digits until a corrected save succee
   };
   const failed = await flow.handle(save("0064000"));
   assertCorrection(before, failed, "0064000");
+  assert.match(renderNodes(failed.view.body), /save unconfirmed/i);
   assert.match(failed.problem, /could not save/i);
   assert.deepEqual(await store.get(key), before.saved);
 
