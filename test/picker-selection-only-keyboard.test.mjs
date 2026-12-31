@@ -1,0 +1,508 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
+import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  PICK_ITEMS_ACTION,
+  PICK_ITEMS_FORM_ID,
+  REVIEW_SELECTED_ACTION,
+  SHOW_ALL_RESULTS_ACTION,
+  applySelectionReviewAction,
+  createSelectionReviewState,
+  selectionOnlyKeyboardView,
+} from "../packages/picker/src/picker-selection-only-keyboard.ts";
+
+const skillAlpha = {
+  id: "skill-alpha",
+  kind: "skill",
+  name: "Lint helper",
+  description: "Checks formatting rules.",
+  provider: "Org One",
+  sources: ["skills.sh"],
+  trust: "verified",
+  scores: [{ source: "skills.sh", label: "Stars", value: 42, max: 100 }],
+};
+
+const skillBetaSameName = {
+  id: "skill-beta",
+  kind: "skill",
+  name: "Lint helper",
+  description: "Checks TypeScript lint rules.",
+  provider: "Org Two",
+  sources: ["github"],
+  trust: "community",
+  scores: [{ source: "github", label: "Quality", value: 8, max: 10 }],
+};
+
+const skillGammaSameNameAndProvider = {
+  id: "skill-gamma",
+  kind: "skill",
+  name: "Lint helper",
+  provider: "Org One",
+  sources: ["local"],
+  trust: "local",
+  scores: [],
+};
+
+const toolFormatter = {
+  id: "tool-formatter",
+  kind: "tool",
+  name: "JSON formatter",
+  provider: null,
+  sources: ["npm"],
+  trust: "unknown",
+  scores: [{ source: "npm", label: "Health", value: "good" }],
+};
+
+const beltStarter = {
+  id: "belt-starter",
+  kind: "belt",
+  name: "Frontend basics",
+  description: "Starter set of skills and tools.",
+  provider: "Team",
+  sources: ["local"],
+  trust: "local",
+  scores: [],
+};
+
+const skippedRateLimited = [
+  {
+    source: "skillsmp",
+    reason: "limit-reached",
+    message: "Source rate limit reached.",
+    retryAt: Date.UTC(2026, 11, 31, 20, 0, 0),
+  },
+];
+
+const skippedOffline = [
+  {
+    source: "skills.sh",
+    reason: "offline",
+    message: "Source is offline.",
+  },
+];
+
+function collectElements(nodes, out = []) {
+  for (const node of nodes) {
+    if (typeof node === "string") continue;
+    out.push(node);
+    collectElements(node.children, out);
+  }
+  return out;
+}
+
+function textOf(nodes) {
+  return nodes
+    .map((node) => (typeof node === "string" ? node : textOf(node.children)))
+    .join("")
+    .trim();
+}
+
+function findButton(view, id) {
+  return collectElements(view.body).find(
+    (node) => node.tag === "button" && node.attrs.id === id,
+  );
+}
+
+function findCheckboxes(view) {
+  return collectElements(view.body).filter(
+    (node) => node.tag === "input" && node.attrs.type === "checkbox",
+  );
+}
+
+test("all mode places review-selected native button before long results list and distinguishes it from load submit", () => {
+  const search = {
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha, toolFormatter, beltStarter],
+    skipped: skippedRateLimited,
+    selectedIds: [skillAlpha.id, toolFormatter.id],
+  };
+  const state = createSelectionReviewState(search);
+  const view = selectionOnlyKeyboardView(state);
+  const html = renderNodes(view.body);
+
+  assert.deepEqual(accessibilityProblems(view), []);
+
+  const reviewPos = html.indexOf('id="review-selected-submit"');
+  const resultsPos = html.indexOf('id="search-results"');
+  assert.ok(reviewPos >= 0, "review button should be rendered");
+  assert.ok(resultsPos > reviewPos, "review button must precede results list");
+
+  const reviewBtn = findButton(view, "review-selected-submit");
+  assert.equal(reviewBtn.attrs.type, "submit");
+  assert.equal(reviewBtn.attrs.name, "action");
+  assert.equal(reviewBtn.attrs.value, REVIEW_SELECTED_ACTION);
+  assert.equal(reviewBtn.attrs.form, PICK_ITEMS_FORM_ID);
+  assert.equal(textOf(reviewBtn.children), "Review selected results (2)");
+
+  const loadBtn = findButton(view, "pick-items-submit");
+  assert.equal(loadBtn.attrs.type, "submit");
+  assert.equal(loadBtn.attrs.name, "action");
+  assert.equal(loadBtn.attrs.value, PICK_ITEMS_ACTION);
+  assert.equal(textOf(loadBtn.children), "Choose selected");
+
+  assert.match(html, /Partial results/);
+  assert.match(html, /skillsmp: Rate limit reached/);
+  assert.match(html, /2026-12-31T20:00:00\.000Z/);
+  assert.match(view.announcement ?? "", /Showing all 3 results\./);
+  assert.match(view.announcement ?? "", /2 selected results remain checked\./);
+  assert.match(view.announcement ?? "", /1 skipped source\./);
+});
+
+test("keyboard review flow enters checked-only view, preserves edits on return, and announces remaining count", () => {
+  const search = {
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha, toolFormatter, beltStarter],
+    skipped: skippedRateLimited,
+    selectedIds: [skillAlpha.id, toolFormatter.id],
+  };
+  const initial = createSelectionReviewState(search);
+
+  const entered = applySelectionReviewAction(initial, {
+    action: [REVIEW_SELECTED_ACTION],
+    item: [skillAlpha.id, toolFormatter.id],
+  });
+  assert.equal(entered.ok, true);
+  assert.equal(entered.kind, "review");
+  assert.equal(entered.state.mode, "selected");
+  assert.deepEqual(entered.state.selectedIds, [
+    skillAlpha.id,
+    toolFormatter.id,
+  ]);
+  assert.match(entered.announcement, /Reviewing 2 selected results\./);
+  assert.match(entered.announcement, /2 selected results remain checked\./);
+  assert.match(entered.announcement, /1 skipped source\./);
+
+  const reviewView = selectionOnlyKeyboardView(entered.state);
+  assert.deepEqual(accessibilityProblems(reviewView), []);
+  const reviewCheckboxes = findCheckboxes(reviewView);
+  assert.equal(reviewCheckboxes.length, 2);
+  assert.deepEqual(
+    reviewCheckboxes.map((cb) => cb.attrs.value),
+    [skillAlpha.id, toolFormatter.id],
+  );
+  assert.ok(reviewCheckboxes.every((cb) => cb.attrs.checked === true));
+
+  const returnBtn = findButton(reviewView, "show-all-results-submit");
+  assert.equal(returnBtn.attrs.type, "submit");
+  assert.equal(returnBtn.attrs.name, "action");
+  assert.equal(returnBtn.attrs.value, SHOW_ALL_RESULTS_ACTION);
+  assert.equal(returnBtn.attrs.form, PICK_ITEMS_FORM_ID);
+  assert.equal(textOf(returnBtn.children), "Return to all results");
+
+  const reviewHtml = renderNodes(reviewView.body);
+  assert.match(reviewHtml, /skillsmp: Rate limit reached/);
+  assert.doesNotMatch(reviewHtml, /Frontend basics/);
+
+  // User unchecks toolFormatter and returns to all results.
+  const returned = applySelectionReviewAction(entered.state, {
+    action: [SHOW_ALL_RESULTS_ACTION],
+    item: [skillAlpha.id],
+  });
+  assert.equal(returned.ok, true);
+  assert.equal(returned.kind, "review");
+  assert.equal(returned.state.mode, "all");
+  assert.deepEqual(returned.state.selectedIds, [skillAlpha.id]);
+  assert.match(returned.announcement, /Showing all 3 results\./);
+  assert.match(returned.announcement, /1 selected result remains checked\./);
+
+  const allView = selectionOnlyKeyboardView(returned.state);
+  assert.deepEqual(accessibilityProblems(allView), []);
+  const allCheckboxes = findCheckboxes(allView);
+  assert.equal(allCheckboxes.length, 2);
+  assert.equal(allCheckboxes[0].attrs.value, skillAlpha.id);
+  assert.equal(allCheckboxes[0].attrs.checked, true);
+  assert.equal(allCheckboxes[1].attrs.value, toolFormatter.id);
+  assert.equal(allCheckboxes[1].attrs.checked, undefined);
+});
+
+test("clearing the final selection restores all current rows and announces zero remaining", () => {
+  const search = {
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha, toolFormatter],
+    skipped: [],
+    selectedIds: [skillAlpha.id],
+  };
+  const inReview = createSelectionReviewState(search, "selected", [
+    skillAlpha.id,
+  ]);
+
+  const clearedByReturn = applySelectionReviewAction(inReview, {
+    action: [SHOW_ALL_RESULTS_ACTION],
+  });
+  assert.equal(clearedByReturn.ok, true);
+  assert.equal(clearedByReturn.kind, "review");
+  assert.equal(clearedByReturn.state.mode, "all");
+  assert.deepEqual(clearedByReturn.state.selectedIds, []);
+  assert.match(clearedByReturn.announcement, /Showing all 2 results\./);
+  assert.match(
+    clearedByReturn.announcement,
+    /0 selected results remain checked\./,
+  );
+
+  const clearedView = selectionOnlyKeyboardView(clearedByReturn.state);
+  assert.deepEqual(accessibilityProblems(clearedView), []);
+  assert.equal(findCheckboxes(clearedView).length, 2);
+  assert.ok(findCheckboxes(clearedView).every((cb) => !cb.attrs.checked));
+
+  const clearedByReview = applySelectionReviewAction(inReview, {
+    action: [REVIEW_SELECTED_ACTION],
+  });
+  assert.equal(clearedByReview.ok, true);
+  assert.equal(clearedByReview.kind, "review");
+  assert.equal(clearedByReview.state.mode, "all");
+  assert.deepEqual(clearedByReview.state.selectedIds, []);
+  assert.match(
+    clearedByReview.announcement,
+    /0 selected results remain checked\./,
+  );
+
+  const emptySelectedView = selectionOnlyKeyboardView(
+    createSelectionReviewState(search, "selected", []),
+  );
+  assert.deepEqual(accessibilityProblems(emptySelectedView), []);
+  assert.match(
+    renderNodes(emptySelectedView.body),
+    /No selected results are currently checked\./,
+  );
+  assert.ok(findButton(emptySelectedView, "show-all-results-submit"));
+});
+
+test("same-name results keep distinct rendered action values and unique accessible labels", () => {
+  const search = {
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha, skillBetaSameName, skillGammaSameNameAndProvider],
+    skipped: [],
+    selectedIds: [skillBetaSameName.id],
+  };
+  const state = createSelectionReviewState(search, "all");
+  const view = selectionOnlyKeyboardView(state);
+  assert.deepEqual(accessibilityProblems(view), []);
+
+  const checkboxes = findCheckboxes(view);
+  assert.deepEqual(
+    checkboxes.map((cb) => cb.attrs.value),
+    [skillAlpha.id, skillBetaSameName.id, skillGammaSameNameAndProvider.id],
+  );
+  assert.deepEqual(
+    checkboxes.map((cb) => Boolean(cb.attrs.checked)),
+    [false, true, false],
+  );
+
+  const labels = collectElements(view.body)
+    .filter((node) => node.tag === "label" && node.attrs.for !== "search-text")
+    .map((node) => textOf(node.children));
+  assert.equal(new Set(labels).size, 3);
+  assert.deepEqual(labels, [
+    "Select Lint helper (Org One, skill-alpha)",
+    "Select Lint helper (Org Two)",
+    "Select Lint helper (Org One, skill-gamma)",
+  ]);
+
+  const reviewState = applySelectionReviewAction(state, {
+    action: [REVIEW_SELECTED_ACTION],
+    item: [skillBetaSameName.id],
+  });
+  assert.equal(reviewState.ok, true);
+  const reviewView = selectionOnlyKeyboardView(reviewState.state);
+  assert.deepEqual(accessibilityProblems(reviewView), []);
+  const html = renderNodes(reviewView.body);
+  assert.match(html, /value="skill-beta"/);
+  assert.doesNotMatch(html, /value="skill-alpha"/);
+  assert.doesNotMatch(html, /value="skill-gamma"/);
+});
+
+test("reordered rows preserve identity by id and rendered checkbox values", () => {
+  const reordered = {
+    state: "results",
+    text: "lint",
+    rows: [toolFormatter, skillBetaSameName, skillAlpha],
+    skipped: [],
+    selectedIds: [skillAlpha.id, toolFormatter.id],
+  };
+  const view = selectionOnlyKeyboardView(createSelectionReviewState(reordered));
+  assert.deepEqual(accessibilityProblems(view), []);
+
+  const checkboxes = findCheckboxes(view);
+  assert.deepEqual(
+    checkboxes.map((cb) => ({
+      value: cb.attrs.value,
+      checked: cb.attrs.checked === true,
+    })),
+    [
+      { value: toolFormatter.id, checked: true },
+      { value: skillBetaSameName.id, checked: false },
+      { value: skillAlpha.id, checked: true },
+    ],
+  );
+
+  const review = applySelectionReviewAction(
+    createSelectionReviewState(reordered),
+    {
+      action: [REVIEW_SELECTED_ACTION],
+      item: [skillAlpha.id, toolFormatter.id],
+    },
+  );
+  assert.equal(review.ok, true);
+  const reviewCheckboxes = findCheckboxes(
+    selectionOnlyKeyboardView(review.state),
+  );
+  assert.deepEqual(
+    reviewCheckboxes.map((cb) => cb.attrs.value),
+    [toolFormatter.id, skillAlpha.id],
+  );
+});
+
+test("missing selected ID is warned in view and announcement and refused on submit", () => {
+  const search = {
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha, toolFormatter],
+    skipped: skippedRateLimited,
+    selectedIds: [skillAlpha.id, "missing-id"],
+    unresolvedSelectionIds: ["gone-id"],
+  };
+  const state = createSelectionReviewState(search, "selected");
+  const view = selectionOnlyKeyboardView(state);
+  assert.deepEqual(accessibilityProblems(view), []);
+
+  const html = renderNodes(view.body);
+  assert.match(html, /gone-id/);
+  assert.match(html, /missing-id/);
+  assert.match(html, /could not be checked because these sources were skipped/);
+  assert.match(view.announcement ?? "", /1 selected item no longer available/);
+  assert.match(
+    view.announcement ?? "",
+    /1 selected item could not be checked because sources were skipped: skillsmp/,
+  );
+
+  const refused = applySelectionReviewAction(state, {
+    action: [REVIEW_SELECTED_ACTION],
+    item: [skillAlpha.id, "missing-id"],
+  });
+  assert.deepEqual(refused, {
+    ok: false,
+    message: "Unknown item: missing-id.",
+  });
+  // Original state stays unchanged.
+  assert.deepEqual(state.selectedIds, [skillAlpha.id, "missing-id"]);
+  assert.equal(state.mode, "selected");
+});
+
+test("offline results keep offline status, skipped sources, and review actions accessible", () => {
+  const offline = {
+    state: "offline",
+    text: "lint",
+    rows: [skillAlpha, toolFormatter],
+    skipped: skippedOffline,
+    selectedIds: [toolFormatter.id],
+  };
+  const state = createSelectionReviewState(offline, "all");
+  const allView = selectionOnlyKeyboardView(state);
+  assert.deepEqual(accessibilityProblems(allView), []);
+  const allPage = renderPage(allView);
+  assert.match(allPage, /Offline/);
+  assert.match(allPage, /You are offline\. Showing saved results\./);
+  assert.match(allPage, /skills\.sh: Offline/);
+  assert.match(allPage, /aria-live="polite"/);
+  assert.match(allView.announcement ?? "", /Offline\./);
+  assert.match(
+    allView.announcement ?? "",
+    /1 selected result remains checked\./,
+  );
+
+  const entered = applySelectionReviewAction(state, {
+    action: [REVIEW_SELECTED_ACTION],
+    item: [toolFormatter.id],
+  });
+  assert.equal(entered.ok, true);
+  assert.equal(entered.state.search.state, "offline");
+  const reviewView = selectionOnlyKeyboardView(entered.state);
+  assert.deepEqual(accessibilityProblems(reviewView), []);
+  const reviewHtml = renderNodes(reviewView.body);
+  assert.match(reviewHtml, /You are offline\. Showing saved results\./);
+  assert.match(reviewHtml, /skills\.sh: Offline/);
+  assert.match(reviewHtml, /Return to all results/);
+  assert.match(entered.announcement, /Offline\./);
+  assert.match(entered.announcement, /Reviewing 1 selected result\./);
+});
+
+test("load submission uses readPicks validation and refuses invalid actions without side effects", () => {
+  const search = {
+    state: "results",
+    text: "lint",
+    rows: [skillAlpha, toolFormatter, beltStarter],
+    skipped: [],
+    selectedIds: [skillAlpha.id],
+  };
+  const state = createSelectionReviewState(search, "selected");
+
+  const validPick = applySelectionReviewAction(state, {
+    action: [PICK_ITEMS_ACTION],
+    item: [skillAlpha.id],
+  });
+  assert.equal(validPick.ok, true);
+  assert.equal(validPick.kind, "pick");
+  assert.deepEqual(validPick.ids, [skillAlpha.id]);
+  assert.match(validPick.announcement, /Submitting 1 selected result to load/);
+
+  assert.deepEqual(
+    applySelectionReviewAction(state, { action: [PICK_ITEMS_ACTION] }),
+    { ok: false, message: "Select at least one skill or tool." },
+  );
+  assert.deepEqual(
+    applySelectionReviewAction(state, {
+      action: [PICK_ITEMS_ACTION],
+      item: [skillAlpha.id, skillAlpha.id],
+    }),
+    { ok: false, message: `Duplicate selection: ${skillAlpha.id}.` },
+  );
+  assert.deepEqual(
+    applySelectionReviewAction(state, {
+      action: [PICK_ITEMS_ACTION],
+      item: [beltStarter.id],
+    }),
+    {
+      ok: false,
+      message: "Belts cannot be picked as items. Use View belt instead.",
+    },
+  );
+  assert.deepEqual(
+    applySelectionReviewAction(state, {
+      action: [REVIEW_SELECTED_ACTION, PICK_ITEMS_ACTION],
+      item: [skillAlpha.id],
+    }),
+    { ok: false, message: "Provide exactly one valid action." },
+  );
+  assert.deepEqual(
+    applySelectionReviewAction(state, {
+      action: ["unknown"],
+      item: [skillAlpha.id],
+    }),
+    { ok: false, message: "Unsupported action: unknown." },
+  );
+
+  // Original state was never mutated by any refused call.
+  assert.equal(state.mode, "selected");
+  assert.deepEqual(state.selectedIds, [skillAlpha.id]);
+});
+
+test("non-result search states delegate cleanly and refuse selection review actions", () => {
+  for (const search of [
+    { state: "empty" },
+    { state: "loading", text: "lint" },
+    { state: "error", text: "lint", message: "Timeout" },
+  ]) {
+    const state = createSelectionReviewState(search);
+    const view = selectionOnlyKeyboardView(state);
+    assert.deepEqual(accessibilityProblems(view), []);
+    const refused = applySelectionReviewAction(state, {
+      action: [REVIEW_SELECTED_ACTION],
+    });
+    assert.equal(refused.ok, false);
+  }
+});
