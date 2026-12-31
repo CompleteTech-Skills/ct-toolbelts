@@ -46,6 +46,18 @@ test("shows unchecked entries with absent evidence and keeps case variants toget
   assert.match(text(result), /organization-check-page-review/);
 });
 
+test("does not call definitive not-member evidence missing", () => {
+  const result = organizationCheckPage({
+    previous: {
+      organizations: [{ login: "Acme", membership: "unchecked" }],
+      facts: [{ login: "acme", membership: "not-member" }],
+    },
+  });
+  assert.match(text(result), /Latest check: not-member/i);
+  assert.doesNotMatch(text(result), /membership evidence is still needed/i);
+  assert.doesNotMatch(text(result), /unchecked organizations/i);
+});
+
 test("navigates to an unchecked row and explains changed evidence after refresh", () => {
   const previous = {
     organizations: [{ login: "Acme", membership: "unchecked" }],

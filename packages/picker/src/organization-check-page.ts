@@ -114,8 +114,8 @@ function pageView(
   const unchecked = current.organizations.filter(
     (entry) =>
       entry.membership === "unchecked" &&
-      latestMembership(current.facts, normalizedLogin(entry.login) ?? "") !==
-        "member",
+      latestMembership(current.facts, normalizedLogin(entry.login) ?? "") ===
+        "unavailable",
   );
 
   if (unchecked.length > 0) {
