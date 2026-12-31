@@ -14,6 +14,7 @@ import {
   type ScoredEntry,
 } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
+import type { LocalIndex } from "../../core/src/local-index.ts";
 import type { LocalQuerySession } from "../../core/src/local-query-pages.ts";
 import type { FilteredNavigationState } from "./filtered-result-navigation.ts";
 import type { FilterName, IndexFilters } from "./index-filters.ts";
@@ -281,6 +282,10 @@ function buildSection(
   );
 }
 
+function prepareEntries(entries: readonly IndexEntry[]): IndexEntry[] {
+  return entries.map((entry) => inferFields(structuredClone(entry)));
+}
+
 function buildFromEvidence(
   entries: readonly IndexEntry[],
   text: string,
@@ -354,25 +359,27 @@ function buildFromEvidence(
 
 /**
  * Explain an empty task-filter result when all words of the task filter are
- * present across separate indexed tasks of a hidden match. Does not modify
- * index entries or load any item.
+ * present across separate indexed tasks of a hidden match. Raw index entries
+ * need the same inference as filtered navigation. Use "prepared" for query
+ * details to preserve the exact task pairs that were searched.
  */
 export function buildFilterRecoveryValueBoundaries(
   entries: readonly IndexEntry[],
   text: string,
   filters: IndexFilters,
+  source: "raw" | "prepared" = "raw",
 ): FilterRecoveryValueBoundaries | null {
-  return buildFromEvidence(entries.slice(), text, filters);
+  const evidence = source === "prepared" ? entries : prepareEntries(entries);
+  return buildFromEvidence(evidence, text, filters);
 }
 
 /**
- * Augment a filtered navigation view using the active query session's detail
- * evidence. Only explain entries unchanged between the session and preview.
- * Never modifies index entries or loads an item.
+ * Read the same local index used for submission once per render. Only explain
+ * unchanged session entries, but count every current hit after task removal.
  */
 export function filterRecoveryValueBoundariesView(
   state: FilteredNavigationState,
-  entries: readonly IndexEntry[],
+  index: Pick<LocalIndex, "all">,
 ): PickerView {
   const { view, text, filters, result, session, selectedEntry } = state;
   if (
@@ -386,9 +393,9 @@ export function filterRecoveryValueBoundariesView(
     return view;
   }
 
-  const previewEntries = entries.map((entry) =>
-    inferFields(structuredClone(entry)),
-  );
+  // An array from an older caller may predate a refresh.
+  if (typeof index.all !== "function") return view;
+  const previewEntries = prepareEntries(index.all());
   const recovery = buildFromEvidence(previewEntries, text, filters, session);
   if (!recovery) return view;
 
