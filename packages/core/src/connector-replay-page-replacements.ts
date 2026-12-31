@@ -236,7 +236,6 @@ export function analyzeConnectorReplayPageReplacements(
           ambiguous: state.ambiguous,
         });
         state.absentAttempts = [];
-        state.ambiguous = false;
       }
       state.ambiguous = false;
       state.lastUnique = structuredClone(observed);
