@@ -446,7 +446,7 @@ function inferUseCases(description: string | undefined): string[] | undefined {
   if (!description) return undefined;
   const result: string[] = [];
   const pattern =
-    /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+((?:[^.!?\n]|\.(?!use\s+(?:this\s+)?(?:skill\s+)?when\b|never\s+use\s+when\b)(?=[\p{L}\p{N}]))+)/giu;
+    /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+((?:[^.!?\n]|\.(?!(?:use\s+(?:this\s+)?(?:skill\s+)?when\b|never\s+use\s+(?:this\s+)?(?:skill\s+)?when\b|(?:(?:do|does|should|must|can|will|may|would|could|shall)\s+not|(?:should|must|would|could|shall)n['’]t|shan['’]t|won['’]t|cannot|can’t|can't|don’t|don't|doesn’t|doesn't)\s+use\s+(?:this\s+)?(?:skill\s+)?when\b))(?=[\p{L}\p{N}]))+)/giu;
   for (const match of description.matchAll(pattern)) {
     const before = description.slice(0, match.index).trimEnd();
     if (

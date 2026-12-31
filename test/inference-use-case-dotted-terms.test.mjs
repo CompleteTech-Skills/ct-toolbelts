@@ -151,6 +151,51 @@ test("stops before unspaced positive and negated use-when clauses", () => {
   assert.equal(result.total, 0);
 });
 
+test("stops before unspaced lowercase negations already rejected by inference", () => {
+  const negations = [
+    "do not",
+    "does not",
+    "should not",
+    "must not",
+    "can not",
+    "will not",
+    "may not",
+    "would not",
+    "could not",
+    "shall not",
+    "shouldn't",
+    "mustn't",
+    "wouldn't",
+    "couldn't",
+    "doesn’t",
+    "shan't",
+    "won't",
+    "cannot",
+    "can’t",
+    "can't",
+    "don’t",
+    "don't",
+    "doesn't",
+  ];
+
+  for (const negation of negations) {
+    const inferred = inferFields(
+      entry({
+        description: `Use when reviewing changes.${negation} use this skill when deleting backups.`,
+      }),
+    );
+    assert.deepEqual(
+      inferred.useCases,
+      marked(["reviewing changes"], "worked-out"),
+      negation,
+    );
+    const result = searchIndex([inferred], {
+      filters: { useCase: "deleting backups" },
+    });
+    assert.equal(result.total, 0, negation);
+  }
+});
+
 test("stops before unspaced capitalized sentences", () => {
   const positive = inferFields(
     entry({
