@@ -167,37 +167,47 @@ export function createUpdateOfferPageLifecycle(
       state = "offer";
       changed();
     },
-    async savePrompt(view, question, eligibleItems) {
-      if (state === "closed") return null;
-      const outcome = lastOutcome;
-      lastOutcome = null;
-      state = "prompt";
-      currentView = viewWithOutcome(view, outcome);
-      changed();
-      let result: ActionValues | null | undefined;
+    async savePrompt(view, question, eligibleItems, submit) {
+      let message = "The save question could not be completed.";
       try {
-        const answer = new Promise<ActionValues | null>((resolve) => {
-          saveAnswer = resolve;
-        });
-        result = await Promise.race([
-          options.savePrompt(view, question, eligibleItems),
-          answer,
-        ]);
-        return result;
+        while (state !== "closed") {
+          state = "prompt";
+          currentView = viewWithOutcome(view, lastOutcome);
+          lastOutcome = null;
+          const answer = new Promise<ActionValues | null>((resolve) => {
+            saveAnswer = resolve;
+          });
+          changed();
+          const values = await Promise.race([
+            options.savePrompt(view, question, eligibleItems),
+            answer,
+          ]);
+          saveAnswer = null;
+          if (!values || !submit) {
+            // Direct prompt callers receive raw input without a save result.
+            message = values ? "Answer received." : "Nothing was saved.";
+            return values;
+          }
+
+          const { result, view: nextView } = await submit(values);
+          if (result.status === "invalid" || result.status === "name-taken") {
+            view = nextView;
+            continue;
+          }
+          message =
+            result.status === "saved"
+              ? "The belt was saved."
+              : result.status === "opt-out"
+                ? "Save questions are turned off for this project."
+                : "Nothing was saved.";
+          return values;
+        }
+        return null;
       } finally {
         saveAnswer = null;
         if (state === "prompt" && queuedPresentations === 0) {
           state = "complete";
-          const choice = result?.choice;
-          currentView = terminalView(
-            Array.isArray(choice) && choice.length === 1
-              ? choice[0] === "save"
-                ? "The belt was saved."
-                : choice[0] === "never-in-project"
-                  ? "Save questions are turned off for this project."
-                  : "Nothing was saved."
-              : "Nothing was saved.",
-          );
+          currentView = terminalView(message);
           changed();
         }
       }
@@ -264,10 +274,10 @@ export function createUpdateOfferPageLifecycle(
     style: PICKER_STYLE,
     actions: {
       [SAVE_QUESTION_ACTION]: async (values) => {
+        if (saveActionInFlight) return saveActionInFlight;
         if (state !== "prompt" || !saveAnswer) {
           return renderUpdate(currentView);
         }
-        if (saveActionInFlight) return saveActionInFlight;
 
         const action = (async () => {
           const answer = saveAnswer;

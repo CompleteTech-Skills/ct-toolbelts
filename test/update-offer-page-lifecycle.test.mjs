@@ -6,7 +6,11 @@ import test from "node:test";
 import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { offerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
-import { saveQuestionView } from "../packages/picker/src/save-belt-screen.ts";
+import { createRoundSaveDialog } from "../packages/picker/src/round-save-dialog.ts";
+import {
+  SAVE_QUESTION_ACTION,
+  saveQuestionView,
+} from "../packages/picker/src/save-belt-screen.ts";
 import { UPDATE_BELT_ACTION } from "../packages/picker/src/update-belt-screen.ts";
 import { createUpdateOfferPageLifecycle } from "../packages/picker/src/update-offer-page-lifecycle.ts";
 
@@ -193,9 +197,172 @@ test("updating raises the version, keeps the name, shows stored details, and ret
     };
     const saveResponse =
       await lifecycle.actions["save-question-answer"](expectedAnswer);
-    assert.match(saveResponse.main, /The belt was saved/);
+    // A raw prompt hands off input without a dialog to confirm a write.
+    assert.match(saveResponse.main, /Answer received/);
+    assert.doesNotMatch(saveResponse.main, /The belt was saved/);
     assert.doesNotMatch(saveResponse.main, /save-question-answer/);
     assert.deepEqual(await queuedSave, expectedAnswer);
+  });
+});
+
+function pendingSavePage(library, offer) {
+  const shown = deferred();
+  const lifecycle = createUpdateOfferPageLifecycle({
+    offer,
+    belt: originalBelt,
+    library,
+    savePrompt() {
+      shown.resolve();
+      return new Promise(() => {});
+    },
+  });
+  return { lifecycle, shown: shown.promise };
+}
+
+function ordinarySave(name) {
+  return {
+    action: [SAVE_QUESTION_ACTION],
+    choice: ["save"],
+    name: [name],
+    selected: ["0"],
+  };
+}
+
+test("a queued round save returns the correction form until the library stores the belt", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const existing = await library.put(
+      JSON.stringify({ ...originalBelt, name: "taken" }),
+      "saved",
+    );
+    assert.equal(existing.status, "stored");
+    const { lifecycle, shown } = pendingSavePage(library, offer);
+    const collision = deferred();
+    const attempts = [];
+    const dialog = createRoundSaveDialog({
+      prompt: lifecycle.prompt,
+      library: {
+        async put(text, origin) {
+          const result = await library.put(text, origin);
+          attempts.push(result.status);
+          if (attempts.length === 1) collision.resolve();
+          return result;
+        },
+      },
+    });
+    const update = lifecycle.presentUpdate();
+    await waitForOffer(lifecycle);
+    const pending = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+    await lifecycle.actions[UPDATE_BELT_ACTION](action("not-now"));
+    await update;
+    await shown;
+
+    const submit = lifecycle.actions[SAVE_QUESTION_ACTION];
+    const taken = await submit(ordinarySave("taken"));
+    await collision.promise;
+    assert.deepEqual(attempts, ["exists"]);
+    assert.match(taken.main, /save-question-answer/);
+    assert.match(taken.main, /That belt name is already taken\./);
+    assert.equal(taken.announcement, "That belt name is already taken.");
+    assert.match(taken.main, /value="taken"/);
+    assert.match(taken.main, /name="selected" value="0" checked/);
+    assert.equal(
+      (await library.get(existing.entry.id)).text,
+      existing.entry.text,
+    );
+
+    const invalid = await submit(ordinarySave("bad/name"));
+    assert.match(invalid.main, /save-question-answer/);
+    assert.match(invalid.main, /Invalid belt name/);
+    assert.match(invalid.main, /value="bad\/name/);
+    assert.equal((await library.list()).entries.length, 2);
+
+    const saved = await submit(ordinarySave("corrected"));
+    assert.match(saved.main, /The belt was saved/);
+    assert.doesNotMatch(saved.main, /save-question-answer/);
+    const answer = await pending;
+    assert.equal(answer.name, "corrected");
+    await dialog.onAnswer(ordinaryQuestion, answer);
+    assert.deepEqual(attempts, ["exists", "stored"]);
+    const entries = (await library.list()).entries;
+    assert.equal(entries.length, 3);
+    assert.ok(
+      entries.some(
+        (entry) => entry.name === "corrected" && entry.origin === "saved",
+      ),
+    );
+  });
+});
+
+test("a pending write keeps the save form active through a failure and a queued update", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const writing = deferred();
+    const release = deferred();
+    let writes = 0;
+    const { lifecycle, shown } = pendingSavePage(library, offer);
+    const dialog = createRoundSaveDialog({
+      prompt: lifecycle.prompt,
+      library: {
+        async put() {
+          writes++;
+          writing.resolve();
+          await release.promise;
+          throw new Error("write failed");
+        },
+      },
+    });
+    const pending = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+    await shown;
+    const submit = lifecycle.actions[SAVE_QUESTION_ACTION];
+    const first = submit(ordinarySave("retry"));
+    await writing.promise;
+    const duplicate = submit(ordinarySave("duplicate"));
+    const update = lifecycle.presentUpdate();
+    const whileWriting = await lifecycle.page();
+    release.resolve();
+    assert.match(whileWriting, /save-question-answer/);
+    assert.doesNotMatch(whileWriting, /The belt was saved/);
+    const retry = await first;
+    assert.deepEqual(await duplicate, retry);
+    assert.equal(writes, 1);
+    assert.match(retry.main, /writing to the library failed/);
+    assert.match(retry.main, /save-question-answer/);
+    assert.match(retry.main, /value="retry"/);
+
+    const dismissed = await submit({
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["not-now"],
+    });
+    assert.match(dismissed.main, /update-belt-answer/);
+    assert.deepEqual(await pending, { choice: "not-now" });
+    await lifecycle.actions[UPDATE_BELT_ACTION](action("not-now"));
+    assert.deepEqual(await update, { status: "not-saved" });
+  });
+});
+
+test("only a settled opt-out turns off save questions", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    for (const valid of [false, true]) {
+      const { lifecycle, shown } = pendingSavePage(library, offer);
+      const dialog = createRoundSaveDialog({
+        library,
+        prompt: lifecycle.prompt,
+      });
+      const pending = dialog.present(ordinaryQuestion, ordinaryEligibleItems);
+      await shown;
+      const response = await lifecycle.actions[SAVE_QUESTION_ACTION]({
+        action: valid ? [SAVE_QUESTION_ACTION] : [],
+        choice: ["never-in-project"],
+      });
+      assert.deepEqual(await pending, {
+        choice: valid ? "never-in-project" : "not-now",
+      });
+      assert.match(
+        response.main,
+        valid ? /turned off for this project/ : /Nothing was saved/,
+      );
+      assert.doesNotMatch(response.main, /save-question-answer/);
+    }
+    assert.equal((await library.list()).entries.length, 1);
   });
 });
 
@@ -522,8 +689,11 @@ test("cancelling with not-now and closing skip unwanted writes", async (t) => {
 
         const updatePromise = lifecycle.presentUpdate();
         await waitForOffer(lifecycle);
-        const queuedSave = lifecycle.prompt(
-          saveQuestionView(ordinaryQuestion),
+        const dialog = createRoundSaveDialog({
+          library,
+          prompt: lifecycle.prompt,
+        });
+        const queuedSave = dialog.present(
           ordinaryQuestion,
           ordinaryEligibleItems,
         );
@@ -540,8 +710,11 @@ test("cancelling with not-now and closing skip unwanted writes", async (t) => {
         assert.ok(stored);
         assert.equal(stored.text, initialText);
 
-        promptAnswer.resolve({ choice: ["not-now"] });
-        assert.deepEqual(await queuedSave, { choice: ["not-now"] });
+        promptAnswer.resolve({
+          action: [SAVE_QUESTION_ACTION],
+          choice: ["not-now"],
+        });
+        assert.deepEqual(await queuedSave, { choice: "not-now" });
         assert.match(await lifecycle.page(), /Nothing was saved/);
       });
     },
