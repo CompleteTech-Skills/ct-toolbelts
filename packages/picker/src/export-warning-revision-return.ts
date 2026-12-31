@@ -271,13 +271,23 @@ function normalizeVisibilityValue(raw: unknown): RepositoryVisibility {
   return raw === "public" || raw === "private" ? raw : "unknown";
 }
 
+function isVisibilityMap(
+  facts: RepositoryVisibilityFacts,
+): facts is ReadonlyMap<string, RepositoryVisibility> {
+  return (
+    typeof facts.get === "function" &&
+    typeof facts.has === "function" &&
+    typeof facts.keys === "function"
+  );
+}
+
 function snapshotVisibilityFacts(
   facts: RepositoryVisibilityFacts | undefined,
 ): VisibilitySnapshot {
   if (!facts) return Object.freeze({});
   const entries = new Map<string, RepositoryVisibility>();
-  const keys =
-    facts instanceof Map ? facts.keys() : Object.getOwnPropertyNames(facts);
+  const isMap = isVisibilityMap(facts);
+  const keys = isMap ? facts.keys() : Object.getOwnPropertyNames(facts);
   for (const key of keys) {
     if (typeof key !== "string") continue;
     const repo = key.trim().toLowerCase();
@@ -285,18 +295,15 @@ function snapshotVisibilityFacts(
 
     // Preflight reads an exact own key even if it is non-enumerable.
     // Only the fallback search for aliases is limited to enumerable keys.
-    if (facts instanceof Map) {
+    if (isMap) {
       entries.set(
         repo,
         normalizeVisibilityValue(facts.get(facts.has(repo) ? repo : key)),
       );
-    } else {
-      const record = facts as VisibilitySnapshot;
-      if (Object.hasOwn(record, repo)) {
-        entries.set(repo, normalizeVisibilityValue(record[repo]));
-      } else if (Object.prototype.propertyIsEnumerable.call(record, key)) {
-        entries.set(repo, normalizeVisibilityValue(record[key]));
-      }
+    } else if (Object.hasOwn(facts, repo)) {
+      entries.set(repo, normalizeVisibilityValue(facts[repo]));
+    } else if (Object.prototype.propertyIsEnumerable.call(facts, key)) {
+      entries.set(repo, normalizeVisibilityValue(facts[key]));
     }
   }
   return Object.freeze(Object.fromEntries(entries));

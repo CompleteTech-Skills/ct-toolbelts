@@ -810,6 +810,76 @@ test("a restored alternative checks preflight identity before comparing origins"
 
 const publicRepo = "github.com/example-org/public-skills";
 
+function readonlyMapView(map) {
+  return {
+    get size() {
+      return map.size;
+    },
+    get: map.get.bind(map),
+    has: map.has.bind(map),
+    keys: map.keys.bind(map),
+    values: map.values.bind(map),
+    entries: map.entries.bind(map),
+    forEach: map.forEach.bind(map),
+    [Symbol.iterator]: map[Symbol.iterator].bind(map),
+  };
+}
+
+test("a shared read-only map view requires review when an exact public fact becomes private", async () => {
+  const entry = makeEntry();
+  const map = new Map([
+    [publicRepo.toUpperCase(), "public"],
+    ...Object.entries(defaultVisibility()),
+  ]);
+  const view = readonlyMapView(map);
+  const { review } = startExportWarningRevisionReview(entry, view);
+  map.set(publicRepo, "private");
+  const result = await returnReviewedExportSelection(
+    review,
+    makeLibrary([entry]),
+    { repositoryVisibility: view },
+  );
+  assert.equal(result.status, "re-review-required");
+  assert.equal(result.selection, null);
+  assert.equal(result.changes.visibility, true);
+  assert.equal(review.repositoryVisibility[publicRepo], "public");
+  assert.deepEqual(
+    result.affectedItems.map((item) => item.name),
+    ["public-check"],
+  );
+  const [skill] = result.affectedItems;
+  assert.equal(skill.previousVisibility, "public");
+  assert.equal(skill.currentVisibility, "private");
+  assert.deepEqual(skill.reasons, ["visibility_changed"]);
+  assert.ok(
+    result.warnings.some(
+      (warning) =>
+        warning.code === "private_repository_skill" &&
+        warning.skillName === "public-check",
+    ),
+  );
+});
+
+test("a read-only map view uses the first alias and retains facts outside the belt", async () => {
+  const entry = makeEntry();
+  const map = new Map([
+    [publicRepo.toUpperCase(), "private"],
+    [` ${publicRepo} `, "public"],
+  ]);
+  const view = readonlyMapView(map);
+  const { review } = startExportWarningRevisionReview(entry, view);
+  assert.deepEqual(review.preflight, externalReview(entry, map).preflight);
+  map.set("github.com/example-org/other", "public");
+  const result = await returnReviewedExportSelection(
+    review,
+    makeLibrary([entry]),
+    { repositoryVisibility: view },
+  );
+  assert.equal(result.status, "re-review-required");
+  assert.equal(result.changes.visibility, true);
+  assert.deepEqual(result.affectedItems, []);
+});
+
 for (const source of ["standalone", "started"]) {
   function wrapReview(entry, facts) {
     if (source === "standalone") return externalReview(entry, facts);
