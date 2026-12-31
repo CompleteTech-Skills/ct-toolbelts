@@ -1,0 +1,436 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { projectImportRows } from "../packages/core/src/import-preview.ts";
+import { planServerOffers } from "../packages/core/src/missing-server-offer.ts";
+import { renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  buildServerOfferImportCrosswalk,
+  serverOfferImportCrosswalkSection,
+  serverOfferImportCrosswalkView,
+} from "../packages/picker/src/server-offer-import-crosswalk.ts";
+
+const COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const FP = `sha256:${"a".repeat(64)}`;
+
+function skillItem(name, repo = "github.com/example-org/skills") {
+  return {
+    kind: "skill",
+    name,
+    repo,
+    path: `skills/${name}`,
+    commit: COMMIT,
+  };
+}
+
+function toolItem(server, tools, origin = {}) {
+  return {
+    kind: "tool",
+    server,
+    ...origin,
+    tools: tools.map((name) => ({ name, fingerprint: FP })),
+  };
+}
+
+function makePreview(items) {
+  const belt = {
+    format_version: 1,
+    name: "synthetic-crosswalk",
+    version: "1.0.0",
+    items,
+  };
+  return {
+    status: "preview",
+    belt,
+    text: "synthetic: true\n",
+    description: null,
+    rows: projectImportRows(belt),
+  };
+}
+
+function planFor(preview, known) {
+  return planServerOffers(
+    preview.belt.items
+      .filter((item) => item.kind === "tool")
+      .map(({ server, package: pkg, url, tools }) => ({
+        server,
+        package: pkg,
+        url,
+        tools,
+      })),
+    known,
+  );
+}
+
+test("joins interleaved skill and tool rows in import order with exact origins", () => {
+  const preview = makePreview([
+    skillItem("alpha-skill"),
+    toolItem("existing-srv", ["read_file"], {
+      package: "npm:@example-org/existing@1.0.0",
+    }),
+    skillItem("beta-skill"),
+    toolItem("pkg-srv", ["check_links", "export_pdf"], {
+      package: "npm:@example-org/site-tools@2.3.4",
+    }),
+    toolItem("url-srv", ["fetch_status"], {
+      url: "https://tools.example.test/mcp",
+    }),
+    skillItem("gamma-skill"),
+    toolItem("local-srv", ["local_note"]),
+  ]);
+  const plan = planFor(preview, [
+    { server: "existing-srv", package: "npm:@example-org/existing@1.0.0" },
+  ]);
+
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+  assert.equal(crosswalk.proposedOnly, true);
+  assert.equal(crosswalk.readOnly, true);
+  assert.equal(crosswalk.approval, "none");
+  assert.equal(crosswalk.exposesAction, false);
+  assert.equal(crosswalk.requiresFreshReview, false);
+  assert.deepEqual(crosswalk.issues, []);
+  assert.deepEqual(crosswalk.counts, {
+    totalRows: 8,
+    skills: 3,
+    tools: 5,
+    present: 1,
+    packageOffers: 2,
+    addressOffers: 1,
+    blocked: 1,
+    inconsistent: 0,
+  });
+
+  assert.deepEqual(
+    crosswalk.rows.map((row) => [
+      row.rowIndex,
+      row.rowNumber,
+      row.kind,
+      row.kind === "skill" ? row.name : row.tool,
+      row.kind === "skill" ? row.status : row.status.kind,
+    ]),
+    [
+      [0, 1, "skill", "alpha-skill", "skill"],
+      [1, 2, "tool", "read_file", "present"],
+      [2, 3, "skill", "beta-skill", "skill"],
+      [3, 4, "tool", "check_links", "package-offer"],
+      [4, 5, "tool", "export_pdf", "package-offer"],
+      [5, 6, "tool", "fetch_status", "address-offer"],
+      [6, 7, "skill", "gamma-skill", "skill"],
+      [7, 8, "tool", "local_note", "blocked"],
+    ],
+  );
+
+  const pkgRow = crosswalk.rows[3];
+  assert.equal(pkgRow.kind, "tool");
+  assert.deepEqual(pkgRow.status, {
+    kind: "package-offer",
+    server: "pkg-srv",
+    offerIndex: 0,
+    package: "@example-org/site-tools",
+    version: "2.3.4",
+    display: "@example-org/site-tools@2.3.4",
+  });
+
+  const urlRow = crosswalk.rows[5];
+  assert.equal(urlRow.kind, "tool");
+  assert.deepEqual(urlRow.status, {
+    kind: "address-offer",
+    server: "url-srv",
+    offerIndex: 1,
+    url: "https://tools.example.test/mcp",
+    host: "tools.example.test",
+    display: "https://tools.example.test/mcp",
+  });
+
+  const localRow = crosswalk.rows[7];
+  assert.equal(localRow.kind, "tool");
+  assert.deepEqual(localRow.status, {
+    kind: "blocked",
+    server: "local-srv",
+    reason: "no-address",
+  });
+
+  const html = renderPage(crosswalk.view);
+  assert.match(html, /@example-org\/site-tools/);
+  assert.match(html, /2\.3\.4/);
+  assert.match(html, /https:\/\/tools\.example\.test\/mcp/);
+  assert.match(html, /no package or HTTPS address supplied/);
+  assert.match(html, /Skill item — no server setup required/);
+  assert.doesNotMatch(html, /<form\b|<button\b|<input\b|<a\b/i);
+});
+
+test("keeps repeated tool names separate by server identity", () => {
+  const preview = makePreview([
+    toolItem("srv-present", ["search"], { package: "npm:srv-present@1.0.0" }),
+    toolItem("srv-package", ["search"], { package: "npm:srv-package@1.2.3" }),
+    toolItem("srv-url", ["search"], {
+      url: "https://search.example.test/mcp",
+    }),
+    toolItem("srv-local", ["search"]),
+  ]);
+  const plan = planFor(preview, [
+    { server: "srv-present", package: "npm:srv-present@1.0.0" },
+  ]);
+
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+  assert.equal(crosswalk.requiresFreshReview, false);
+  assert.deepEqual(
+    crosswalk.toolRows.map((row) => [row.server, row.tool, row.status.kind]),
+    [
+      ["srv-present", "search", "present"],
+      ["srv-package", "search", "package-offer"],
+      ["srv-url", "search", "address-offer"],
+      ["srv-local", "search", "blocked"],
+    ],
+  );
+  assert.equal(crosswalk.toolRows[1].status.version, "1.2.3");
+  assert.equal(
+    crosswalk.toolRows[2].status.url,
+    "https://search.example.test/mcp",
+  );
+  assert.equal(crosswalk.toolRows[3].status.reason, "no-address");
+});
+
+test("handles local server lacking an address and conflicting existing name", () => {
+  const preview = makePreview([
+    toolItem("local-missing", ["note_read"]),
+    toolItem("local-present", ["note_write"]),
+    toolItem("conflict-srv", ["run_check"], {
+      package: "npm:@example-org/checker@2.0.0",
+    }),
+    toolItem("bad-srv", ["bad_tool"], {
+      url: "http://insecure.example.test/mcp",
+    }),
+  ]);
+  const plan = planFor(preview, [
+    { server: "local-present" },
+    { server: "conflict-srv", package: "npm:@example-org/checker@1.0.0" },
+  ]);
+
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+  assert.equal(crosswalk.requiresFreshReview, false);
+  assert.deepEqual(
+    crosswalk.toolRows.map((row) => [
+      row.server,
+      row.status.kind,
+      row.status.kind === "blocked" ? row.status.reason : null,
+    ]),
+    [
+      ["local-missing", "blocked", "no-address"],
+      ["local-present", "present", null],
+      ["conflict-srv", "blocked", "name-in-use"],
+      ["bad-srv", "blocked", "bad-address"],
+    ],
+  );
+
+  const html = renderPage(serverOfferImportCrosswalkView(preview, plan));
+  assert.match(html, /no package or HTTPS address supplied/);
+  assert.match(html, /existing server already uses this name/);
+  assert.match(html, /invalid or ambiguous package or HTTPS address/);
+});
+
+test("matches oci package offers and normalized HTTPS URLs", () => {
+  const preview = makePreview([
+    toolItem("oci-srv", ["scan"], {
+      package: "oci:ghcr.io/example-org/scanner@1.4.0",
+    }),
+    toolItem("root-url-srv", ["ping"], {
+      url: "https://ping.example.test",
+    }),
+  ]);
+  const plan = planFor(preview, []);
+
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+  assert.equal(crosswalk.requiresFreshReview, false);
+  assert.deepEqual(crosswalk.toolRows[0].status, {
+    kind: "package-offer",
+    server: "oci-srv",
+    offerIndex: 0,
+    package: "ghcr.io/example-org/scanner",
+    version: "1.4.0",
+    display: "ghcr.io/example-org/scanner@1.4.0",
+  });
+  assert.deepEqual(crosswalk.toolRows[1].status, {
+    kind: "address-offer",
+    server: "root-url-srv",
+    offerIndex: 1,
+    url: "https://ping.example.test/",
+    host: "ping.example.test",
+    display: "https://ping.example.test/",
+  });
+});
+
+test("surfaces inconsistent snapshots as requiring a fresh review", async (t) => {
+  await t.test("missing server in plan", () => {
+    const preview = makePreview([
+      toolItem("missing-srv", ["do_work"], {
+        package: "npm:@example-org/work@1.0.0",
+      }),
+    ]);
+    const crosswalk = buildServerOfferImportCrosswalk(preview, {
+      present: [],
+      offers: [],
+      blocked: [],
+    });
+    assert.equal(crosswalk.requiresFreshReview, true);
+    assert.equal(crosswalk.counts.inconsistent, 1);
+    assert.equal(crosswalk.toolRows[0].status.kind, "inconsistent");
+    assert.equal(crosswalk.toolRows[0].requiresFreshReview, true);
+    assert.equal(crosswalk.issues[0].kind, "missing-server-in-plan");
+    assert.match(renderPage(crosswalk.view), /Fresh review required/);
+  });
+
+  await t.test("ambiguous server status across plan buckets", () => {
+    const preview = makePreview([
+      toolItem("dup-srv", ["op"], { package: "npm:@example-org/dup@1.0.0" }),
+    ]);
+    const crosswalk = buildServerOfferImportCrosswalk(preview, {
+      present: ["dup-srv"],
+      offers: [
+        {
+          server: "dup-srv",
+          tools: ["op"],
+          kind: "runs-program",
+          package: "@example-org/dup",
+          version: "1.0.0",
+          command: ["npx", "--yes", "@example-org/dup@1.0.0"],
+        },
+      ],
+      blocked: [],
+    });
+    assert.equal(crosswalk.requiresFreshReview, true);
+    assert.equal(crosswalk.issues[0].kind, "ambiguous-server-status");
+  });
+
+  await t.test("missing and duplicate tool in matching offer", () => {
+    const preview = makePreview([
+      toolItem("offer-srv", ["a", "b"], {
+        package: "npm:@example-org/offer@1.0.0",
+      }),
+    ]);
+    const crosswalk = buildServerOfferImportCrosswalk(preview, {
+      present: [],
+      offers: [
+        {
+          server: "offer-srv",
+          tools: ["a", "a", "c"],
+          kind: "runs-program",
+          package: "@example-org/offer",
+          version: "1.0.0",
+          command: ["npx", "--yes", "@example-org/offer@1.0.0"],
+        },
+      ],
+      blocked: [],
+    });
+    assert.equal(crosswalk.requiresFreshReview, true);
+    assert.equal(crosswalk.counts.inconsistent, 2);
+    assert.deepEqual(
+      crosswalk.issues.map((issue) => issue.kind),
+      [
+        "duplicate-tool-in-offer",
+        "missing-tool-in-offer",
+        "extra-tool-in-offer",
+      ],
+    );
+  });
+
+  await t.test("duplicate tool in preview", () => {
+    const preview = makePreview([
+      toolItem("dup-preview", ["same", "same"], {
+        package: "npm:@example-org/dup@1.0.0",
+      }),
+    ]);
+    const plan = planFor(preview, []);
+    const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+    assert.equal(crosswalk.requiresFreshReview, true);
+    assert.equal(crosswalk.counts.inconsistent, 2);
+    assert.ok(
+      crosswalk.issues.some(
+        (issue) => issue.kind === "duplicate-tool-in-preview",
+      ),
+    );
+  });
+
+  await t.test("mismatched package version or HTTPS address", () => {
+    const preview = makePreview([
+      toolItem("pkg-mismatch", ["run"], {
+        package: "npm:@example-org/tool@1.0.0",
+      }),
+      toolItem("url-mismatch", ["fetch"], {
+        url: "https://one.example.test/mcp",
+      }),
+      toolItem("local-mismatch", ["note"], {
+        package: "npm:@example-org/note@1.0.0",
+      }),
+    ]);
+    const crosswalk = buildServerOfferImportCrosswalk(preview, {
+      present: [],
+      offers: [
+        {
+          server: "pkg-mismatch",
+          tools: ["run"],
+          kind: "runs-program",
+          package: "@example-org/tool",
+          version: "9.9.9",
+          command: ["npx", "--yes", "@example-org/tool@9.9.9"],
+        },
+        {
+          server: "url-mismatch",
+          tools: ["fetch"],
+          kind: "contacts-address",
+          url: "https://two.example.test/mcp",
+          host: "two.example.test",
+        },
+      ],
+      blocked: [{ server: "local-mismatch", reason: "no-address" }],
+    });
+    assert.equal(crosswalk.requiresFreshReview, true);
+    assert.equal(crosswalk.counts.inconsistent, 3);
+    assert.deepEqual(
+      crosswalk.issues.map((issue) => issue.kind),
+      ["address-mismatch", "address-mismatch", "address-mismatch"],
+    );
+  });
+
+  await t.test("extra server in plan with no preview rows", () => {
+    const preview = makePreview([skillItem("only-skill")]);
+    const crosswalk = buildServerOfferImportCrosswalk(preview, {
+      present: ["stale-srv"],
+      offers: [],
+      blocked: [],
+    });
+    assert.equal(crosswalk.requiresFreshReview, true);
+    assert.deepEqual(
+      crosswalk.issues.map((i) => i.kind),
+      ["extra-server-in-plan"],
+    );
+  });
+});
+
+test("handles empty preview and stays purely explanatory without side effects", async () => {
+  const emptyPreview = makePreview([]);
+  const emptyCrosswalk = buildServerOfferImportCrosswalk(emptyPreview, {
+    present: [],
+    offers: [],
+    blocked: [],
+  });
+  assert.equal(emptyCrosswalk.requiresFreshReview, false);
+  assert.equal(emptyCrosswalk.rows.length, 0);
+  const emptyHtml = renderPage({
+    title: "Crosswalk",
+    body: [serverOfferImportCrosswalkSection(emptyCrosswalk)],
+    announcement: null,
+  });
+  assert.match(emptyHtml, /No items listed in this import preview/);
+
+  const source = await readFile(
+    new URL(
+      "../packages/picker/src/server-offer-import-crosswalk.ts",
+      import.meta.url,
+    ),
+    "utf8",
+  );
+  assert.doesNotMatch(source, /\brunServerOffers\b/);
+  assert.doesNotMatch(source, /\bactionForm\b/);
+  assert.doesNotMatch(source, /\bfetch\s*\(/);
+});
