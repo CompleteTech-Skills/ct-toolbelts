@@ -45,8 +45,11 @@ export type WarningUncertainStepPreview = {
   readonly status: UncertainWarningStepStatus;
   readonly firstDisagreementStep: number | null;
   readonly hasUnknownContext: boolean;
+  /** The levels agreed after the first difference, even if they later split again. */
   readonly convergedLater: boolean;
+  /** All selected items, including tools whose definitions are hidden. */
   readonly uncertainItemCount: number;
+  /** Tokens that may remain in context, excluding hidden tool definitions. */
   readonly uncertainTokens: number;
   readonly initial: UncertainWarningStepOutcome;
   readonly steps: readonly UncertainWarningStepOutcome[];
@@ -89,43 +92,43 @@ function summarizeUncertainItems(input: RetentionUncertaintyInput): {
 
   for (const index of indexes) {
     const item = input.items[index];
-    tokens += item.tokens;
-    if (item.kind === "skill") {
-      skillCount += 1;
-    } else {
-      toolCount += 1;
-      if (item.definitionInContext === false) {
-        hiddenToolCount += 1;
-      }
+    if (item.kind === "tool" && item.definitionInContext === false) {
+      hiddenToolCount += 1;
+      continue;
     }
+    tokens += item.tokens;
+    if (item.kind === "skill") skillCount += 1;
+    else toolCount += 1;
   }
 
-  const kinds: string[] = [];
-  if (skillCount > 0) {
-    kinds.push(`${skillCount} ${skillCount === 1 ? "skill" : "skills"}`);
+  const parts: string[] = [];
+  const count = skillCount + toolCount;
+  if (count > 0) {
+    const kinds: string[] = [];
+    if (skillCount > 0) {
+      kinds.push(`${skillCount} ${skillCount === 1 ? "skill" : "skills"}`);
+    }
+    if (toolCount > 0) {
+      kinds.push(`${toolCount} ${toolCount === 1 ? "tool" : "tools"}`);
+    }
+
+    const noun =
+      count === 1
+        ? `1 previously unloaded ${skillCount === 1 ? "skill" : "tool"}`
+        : `${count} previously unloaded items (${kinds.join(" and ")})`;
+    const tokenText =
+      tokens === 1 ? "1 token" : `${numberFormat.format(tokens)} tokens`;
+    parts.push(`${noun} (${tokenText}) may remain in context.`);
   }
-  if (toolCount > 0) {
-    kinds.push(`${toolCount} ${toolCount === 1 ? "tool" : "tools"}`);
+  if (hiddenToolCount > 0) {
+    parts.push(
+      hiddenToolCount === 1
+        ? "1 previously unloaded tool definition is not in context and adds no tokens to either score."
+        : `${hiddenToolCount} previously unloaded tool definitions are not in context and add no tokens to either score.`,
+    );
   }
 
-  const noun =
-    indexes.length === 1
-      ? `1 previously unloaded ${skillCount === 1 ? "skill" : "tool"}`
-      : `${indexes.length} previously unloaded items (${kinds.join(" and ")})`;
-  const tokenText =
-    tokens === 1 ? "1 token" : `${numberFormat.format(tokens)} tokens`;
-  const hiddenText =
-    hiddenToolCount > 0
-      ? hiddenToolCount === 1
-        ? " For 1 tool, its definition is not in context, so it does not change the score while hidden."
-        : ` For ${hiddenToolCount} tools, the definition is not in context, so they do not change the score while hidden.`
-      : "";
-
-  return {
-    count: indexes.length,
-    tokens,
-    summary: `${noun} (${tokenText}) may remain in context.${hiddenText}`,
-  };
+  return { count: indexes.length, tokens, summary: parts.join(" ") };
 }
 
 function buildStatus(
@@ -141,35 +144,27 @@ function buildStatus(
 function buildExplanation(
   status: UncertainWarningStepStatus,
   firstDisagreement: UncertainWarningStepOutcome | null,
+  firstConvergence: UncertainWarningStepOutcome | undefined,
   final: UncertainWarningStepOutcome,
-  convergedLater: boolean,
 ): string {
-  switch (status) {
-    case "already-differs": {
-      const base =
-        "The warning level difference is already present before the proposal (step 0).";
-      if (convergedLater) {
-        return `${base} Both outcomes later converge at ${formatOutcome(final.noneRetained)} by the final step.`;
-      }
-      return base;
-    }
-    case "differs-at-step": {
-      const step = firstDisagreement!;
-      const label =
-        step.name === null
-          ? `step ${step.step}`
-          : `step ${step.step} (${step.name})`;
-      const base = `First different warning introduced at ${label}.`;
-      if (convergedLater) {
-        return `${base} Both outcomes later converge at ${formatOutcome(final.noneRetained)} by the final step.`;
-      }
-      return base;
-    }
-    case "unknown-context":
-      return "Context capacity is unknown, so warning levels cannot be compared across the proposed load.";
-    case "agrees":
-      return "No warning level difference across the proposed load.";
+  if (firstDisagreement === null) {
+    return status === "unknown-context"
+      ? "Warning levels cannot be compared across the proposed load."
+      : "No warning level difference across the proposed load.";
   }
+
+  const base =
+    firstDisagreement.step === 0
+      ? "The warning level difference is already present before the proposal (step 0)."
+      : `First different warning introduced at step ${firstDisagreement.step} (${firstDisagreement.name}).`;
+  if (!firstConvergence) return base;
+
+  const convergence = `The warning levels converge at step ${firstConvergence.step} (${firstConvergence.noneRetained.label}).`;
+  const finalSplit =
+    final.outcome === "disagree"
+      ? ` The final warning levels differ again at step ${final.step}.`
+      : "";
+  return `${base} ${convergence}${finalSplit}`;
 }
 
 function confirmationNote(outcome: UncertainWarningStepOutcome): string | null {
@@ -217,6 +212,7 @@ function buildAnnouncement(
   const parts: string[] = [
     explanation,
     uncertainSummary,
+    `Scores at step ${focus.step}.`,
     `If none remain: ${formatOutcome(focus.noneRetained)}.`,
     `If all remain: ${formatOutcome(focus.allRetained)}.`,
   ];
@@ -352,17 +348,20 @@ export function previewUncertainWarningStep({
     sequence.firstDisagreementStep,
     sequence.hasUnknownContext,
   );
-  const convergedLater =
-    sequence.firstDisagreementStep !== null &&
-    final.step > sequence.firstDisagreementStep &&
-    final.outcome === "agree";
+  const firstConvergence =
+    firstDisagreement === null
+      ? undefined
+      : steps.find(
+          (step) =>
+            step.step > firstDisagreement.step && step.outcome === "agree",
+        );
 
   const uncertain = summarizeUncertainItems(initial);
   const explanation = buildExplanation(
     status,
     firstDisagreement,
+    firstConvergence,
     final,
-    convergedLater,
   );
 
   const title = "Uncertain retention step preview";
@@ -388,7 +387,7 @@ export function previewUncertainWarningStep({
     status,
     firstDisagreementStep: sequence.firstDisagreementStep,
     hasUnknownContext: sequence.hasUnknownContext,
-    convergedLater,
+    convergedLater: firstConvergence !== undefined,
     uncertainItemCount: uncertain.count,
     uncertainTokens: uncertain.tokens,
     initial: initialOutcome,

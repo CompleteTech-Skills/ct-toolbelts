@@ -48,6 +48,14 @@ function preview(input) {
   return { ...result, html, update, page };
 }
 
+function assertExplanation(result, expected) {
+  assert.equal(result.explanation, expected);
+  assert.ok(
+    result.html.includes(`<strong>${renderNodes([expected])}</strong>`),
+  );
+  assert.ok(result.update.announcement.startsWith(`${expected} `));
+}
+
 test("equal rounded levels across all steps report agreement without claiming a difference", () => {
   // With totalContext = 100_000 and multiplier = 5:
   // score = (count + tokens / 200) / 2
@@ -120,6 +128,70 @@ test("equal rounded levels near 25 agree when both round to the same displayed s
   assert.match(result.html, /definition is not in context/i);
 });
 
+test("a hidden tool definition contributes no potentially retained tokens", () => {
+  const result = preview({
+    initial: {
+      items: [tool(5_000, { loaded: false, definitionInContext: false })],
+      totalContext: 100_000,
+      uncertainItemIndexes: [0],
+    },
+    groups: [],
+    options: defaultOptions,
+  });
+
+  assert.equal(result.initial.noneRetained.score, "0");
+  assert.equal(result.initial.allRetained.score, "0");
+  assert.equal(result.uncertainItemCount, 1);
+  assert.equal(result.uncertainTokens, 0);
+  for (const text of [result.html, result.update.announcement]) {
+    assert.match(
+      text,
+      /1 previously unloaded tool definition is not in context/,
+    );
+    assert.doesNotMatch(text, /5,000|may remain/);
+  }
+});
+
+test("mixed selections separate hidden definitions from retained tokens and measured residents", () => {
+  const result = preview({
+    initial: {
+      items: [
+        { kind: "tool", tokens: 1_000, loaded: true, resident: true },
+        tool(5_000, { loaded: false, definitionInContext: false }),
+        skill(500, { loaded: false }),
+        tool(200, { loaded: false, definitionInContext: false }),
+      ],
+      freeContext: 99_000,
+      uncertainItemIndexes: [1, 2, 3],
+    },
+    groups: [
+      {
+        name: "New tool",
+        items: [{ kind: "tool", tokens: 800, loaded: true }],
+      },
+    ],
+    options: defaultOptions,
+  });
+
+  assert.equal(result.initial.noneRetained.score, "3");
+  assert.equal(result.initial.allRetained.score, "4.8");
+  assert.equal(result.final.noneRetained.score, "5.5");
+  assert.equal(result.final.allRetained.score, "7.3");
+  assert.equal(result.uncertainItemCount, 3);
+  assert.equal(result.uncertainTokens, 500);
+  for (const text of [result.html, result.update.announcement]) {
+    assert.ok(
+      text.includes(
+        "1 previously unloaded skill (500 tokens) may remain in context.",
+      ),
+    );
+    assert.match(
+      text,
+      /2 previously unloaded tool definitions are not in context/,
+    );
+  }
+});
+
 test("difference already present before the proposal is distinguished from later steps", () => {
   // Step 0: 49 loaded 0-token tools + 1 uncertain 0-token tool -> 24.5 (Good) vs 25 (Warning)
   const result = preview({
@@ -159,7 +231,10 @@ test("difference already present before the proposal is distinguished from later
   assert.match(result.html, /\+ Good/);
   assert.match(result.html, /25/);
   assert.match(result.html, /! Warning/);
-  assert.match(result.html, /converge/i);
+  assertExplanation(
+    result,
+    "The warning level difference is already present before the proposal (step 0). The warning levels converge at step 1 (Warning).",
+  );
   assert.match(
     result.view.announcement,
     /already present before the proposal/i,
@@ -211,7 +286,12 @@ test("difference introduced at a later step splits across 75 with nobody present
   assert.match(result.html, /75/);
   assert.match(result.html, /!! Strong warning/);
   assert.match(result.html, /Waiting for a person to confirm/i);
-  assert.match(result.html, /converge/i);
+  assert.equal(result.final.noneRetained.score, "76");
+  assert.equal(result.final.allRetained.score, "76.5");
+  assertExplanation(
+    result,
+    "First different warning introduced at step 1 (Charts & <maps>). The warning levels converge at step 2 (Strong warning).",
+  );
   assert.doesNotMatch(result.html, /Confirm with a click/i);
   assert.doesNotMatch(result.html, /74\.95/);
 
@@ -221,11 +301,74 @@ test("difference introduced at a later step splits across 75 with nobody present
   assert.match(result.view.announcement, /Waiting for a person to confirm/i);
 });
 
-test("missing context stays unknown and distinct from agreement", () => {
-  for (const [context, reason] of [
-    [{}, /context size is not known/i],
-    [{ freeContext: 0 }, /No context space remains/i],
-  ]) {
+test("agreement before the first difference does not count as convergence", () => {
+  const initial = {
+    items: [tool(0, { loaded: false })],
+    totalContext: 100_000,
+    uncertainItemIndexes: [0],
+  };
+  const groups = [
+    { name: "Small addition", items: [tool(200)] },
+    { name: "Search", items: [tool(9_180)] },
+  ];
+  const split = preview({ initial, groups, options: defaultOptions });
+  assert.equal(split.firstDisagreementStep, 2);
+  assert.equal(split.convergedLater, false);
+  assertExplanation(
+    split,
+    "First different warning introduced at step 2 (Search).",
+  );
+
+  const agreement = preview({
+    initial,
+    groups: [...groups, { name: "Notes", items: [tool(200)] }],
+    options: defaultOptions,
+  });
+  assert.equal(agreement.convergedLater, true);
+  assertExplanation(
+    agreement,
+    "First different warning introduced at step 2 (Search). The warning levels converge at step 3 (Warning).",
+  );
+});
+
+test("the first agreement after a split survives a later split", () => {
+  const initial = {
+    items: [tool(9_580), tool(0, { loaded: false })],
+    totalContext: 100_000,
+    uncertainItemIndexes: [1],
+  };
+  const groups = [{ name: "Small addition", items: [tool(200)] }];
+  const agreement = preview({ initial, groups, options: defaultOptions });
+  const split = preview({
+    initial,
+    groups: [...groups, { name: "Large addition", items: [tool(9_400)] }],
+    options: defaultOptions,
+  });
+
+  assert.equal(agreement.final.noneRetained.score, "25.5");
+  assert.equal(agreement.final.allRetained.score, "26");
+  assert.equal(split.final.noneRetained.score, "49.5");
+  assert.equal(split.final.allRetained.score, "50");
+  assert.equal(split.firstDisagreementStep, 0);
+  assert.equal(split.convergedLater, true);
+  const explanation =
+    "The warning level difference is already present before the proposal (step 0). The warning levels converge at step 1 (Warning).";
+  assertExplanation(agreement, explanation);
+  assertExplanation(
+    split,
+    `${explanation} The final warning levels differ again at step 2.`,
+  );
+  assert.match(
+    split.update.announcement,
+    /Scores at step 0[.] If none remain: 24[.]5/,
+  );
+});
+
+for (const [name, context, reason] of [
+  ["missing", {}, /context size is not known/i],
+  ["zero", { freeContext: 0 }, /No context space remains/i],
+]) {
+  test(`${name} capacity prevents comparison and preserves the score note`, () => {
     const result = preview({
       initial: {
         items: [skill(500, { loaded: false })],
@@ -246,14 +389,25 @@ test("missing context stays unknown and distinct from agreement", () => {
     assert.equal(result.initial.allRetained.score, "unknown");
 
     assert.match(result.html, /\? Unknown/);
-    assert.match(result.html, reason);
-    assert.match(result.html, /cannot be compared/i);
+    assertExplanation(
+      result,
+      "Warning levels cannot be compared across the proposed load.",
+    );
+    for (const text of [result.html, result.update.announcement]) {
+      assert.match(text, reason);
+      if (context.freeContext === 0) {
+        assert.doesNotMatch(
+          text,
+          /capacity is unknown|context size is not known/i,
+        );
+      }
+    }
     assert.doesNotMatch(result.html, /No warning level difference/i);
     assert.doesNotMatch(result.html, /introduced at step/i);
     assert.doesNotMatch(result.html, /already present before the proposal/i);
     assert.match(result.view.announcement, /\? Unknown/);
-  }
-});
+  });
+}
 
 test("estimated usage notes are preserved for both outcomes", () => {
   const result = preview({
