@@ -480,6 +480,7 @@ test("focusQuery clears the wrapped screen confirmation before rendering", () =>
   assert.doesNotMatch(rendered, /Confirm Remove\?/);
   assert.match(rendered, /F1: help/);
 
+  assert.deepEqual(events, []);
   screen.handleInput("\x1b");
   assert.deepEqual(events, [{ type: "close" }]);
 });
