@@ -67,6 +67,7 @@ export type SourceFallbackSummary = {
   readonly pendingNewSources: readonly SourceEntry[];
   readonly pendingChangedSources: readonly SourceEntry[];
   readonly updateFailureCount: number;
+  readonly savedReadFailed: boolean;
   readonly refreshTransition: RefreshTransition;
 };
 
@@ -256,7 +257,7 @@ function buildAnnouncement(summary: SourceFallbackSummary): string {
     case "reverted":
       return `Active revision changed from ${refreshTransition.previousRevision} to ${summary.revision} (${summary.origin === "built-in-fallback" || summary.origin === "built-in-initial" ? "built-in list" : "active list"}) with ${activeCount}${pendingSuffix}.`;
     case "initial":
-      return `Active source list: ${summary.origin === "built-in-initial" ? "built-in list" : "source list"} (revision ${summary.revision}), ${activeCount}${pendingSuffix}.`;
+      return `${summary.savedReadFailed ? "Saved source list could not be read; refresh succeeded. " : ""}Active source list: ${summary.origin === "built-in-initial" || summary.origin === "built-in-fallback" ? "built-in list" : "source list"} (revision ${summary.revision}), ${activeCount}${pendingSuffix}.`;
   }
 }
 
@@ -277,8 +278,9 @@ export function summarizeSourceFallback(
     (notice) => notice.kind === "update-failed",
   ).length;
   const readFailed = hasSavedReadFailure(current.notices);
-  const hasUpdateFailure = updateFailureCount > (readFailed ? 1 : 0);
+  const hasFetchFailure = updateFailureCount > (readFailed ? 1 : 0);
   const builtIn = isBuiltInList(current.state);
+  const hasUpdateFailure = hasFetchFailure || (readFailed && builtIn);
 
   let origin: EffectiveListOrigin;
   if (hasUpdateFailure) {
@@ -293,12 +295,19 @@ export function summarizeSourceFallback(
     origin = "active-current";
   }
 
-  const refreshTransition = computeTransition(
+  const computedTransition = computeTransition(
     origin,
     revision,
     previousRevision,
-    hasUpdateFailure,
+    hasFetchFailure,
   );
+  const refreshTransition =
+    readFailed && !hasFetchFailure && previousRevision === null
+      ? {
+          ...computedTransition,
+          summary: `The refresh succeeded and confirmed the built-in list (revision ${revision}).`,
+        }
+      : computedTransition;
 
   return {
     origin,
@@ -310,6 +319,7 @@ export function summarizeSourceFallback(
       (item) => item.proposed,
     ),
     updateFailureCount,
+    savedReadFailed: readFailed,
     refreshTransition,
   };
 }
@@ -352,10 +362,21 @@ export function sourceFallbackReviewView(
 ): PickerView {
   const summary = summarizeSourceFallback(input);
   const readFailed = hasSavedReadFailure(input.current.notices);
+  const fetchFailed = summary.updateFailureCount > (readFailed ? 1 : 0);
   const optIns = input.optIns ?? input.current.optIns;
+  const reviewNotices =
+    readFailed && !fetchFailed
+      ? input.current.notices.filter(
+          (notice) =>
+            !(
+              notice.kind === "update-failed" &&
+              notice.message.includes("Saved sources could not be read")
+            ),
+        )
+      : input.current.notices;
   const changeView = sourceChangeView({
     state: input.current.state,
-    notices: input.current.notices,
+    notices: reviewNotices,
     ...(optIns !== undefined ? { optIns } : {}),
   });
 

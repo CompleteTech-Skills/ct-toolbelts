@@ -451,3 +451,36 @@ test("successful refresh after unreadable saved state reports the fetched revisi
   assert.doesNotMatch(html, /Built-in fallback in effect/);
   assert.doesNotMatch(view.announcement, /Update failed/);
 });
+
+test("unreadable saved state with a successful unchanged built-in refresh is reported", async () => {
+  const current = await loadSources({
+    readSaved: async () => {
+      throw new Error("disk unreadable");
+    },
+    save: async () => {},
+    fetchText: async () => JSON.stringify(BUILT_IN_SOURCES),
+  });
+
+  const summary = summarizeSourceFallback({ current });
+  assert.equal(summary.origin, "built-in-fallback");
+  assert.equal(summary.revision, 1);
+  assert.equal(summary.savedReadFailed, true);
+  assert.equal(summary.refreshTransition.kind, "initial");
+  assert.match(
+    summary.refreshTransition.summary,
+    /The refresh succeeded and confirmed the built-in list \(revision 1\)/,
+  );
+
+  const view = sourceFallbackReviewView({ current });
+  const html = renderNodes(view.body);
+  assert.match(html, /Built-in fallback in effect \(revision 1\)/);
+  assert.match(html, /The refresh succeeded and confirmed the built-in list/);
+  assert.match(html, /The saved source list could not be read/);
+  assert.doesNotMatch(html, /The refresh failed/);
+  assert.doesNotMatch(html, /Update failed|The source list was not refreshed/);
+  assert.match(
+    view.announcement,
+    /Saved source list could not be read; refresh succeeded\. Active source list: built-in list \(revision 1\), 5 active sources\./,
+  );
+  assert.doesNotMatch(view.announcement, /Update failed/);
+});
