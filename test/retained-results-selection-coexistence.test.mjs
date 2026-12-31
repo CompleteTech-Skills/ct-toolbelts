@@ -48,21 +48,45 @@ function assertPickForm(page, rows, selectedId) {
   const { node: form } = byId(page, "pick-items-form");
   assert.equal(form.tag, "form");
 
-  // The action is inside the form, but result inputs name their form explicitly.
-  const inputs = page.filter(({ node, ancestors }) => {
-    if (node.tag !== "input") return false;
+  function belongsToPickForm({ node, ancestors }) {
     return node.attrs.form !== undefined
       ? node.attrs.form === form.attrs.id
       : ancestors.findLast((parent) => parent.tag === "form") === form;
-  });
-  const actions = inputs.filter(({ node }) => node.attrs.name === "action");
+  }
+
+  // FormData(form, event.submitter) also includes a named submit button.
+  const submitter = byId(page, "pick-items-submit");
+  assert.equal(submitter.node.tag, "button");
+  assert.equal(submitter.node.attrs.type, "submit");
+  assert.ok(
+    belongsToPickForm(submitter),
+    "Choose selected must submit pick-items-form",
+  );
+  assert.ok(isEnabled(submitter), "Choose selected must be enabled");
+  assert.equal(
+    submitter.node.attrs.name,
+    undefined,
+    "Choose selected must be unnamed",
+  );
+
+  const fields = page.filter(
+    (entry) =>
+      (entry.node.tag === "input" || entry.node.tag === "select") &&
+      belongsToPickForm(entry),
+  );
+  const actions = fields.filter(({ node }) => node.attrs.name === "action");
   assert.equal(actions.length, 1);
   assert.ok(isEnabled(actions[0]));
+  assert.equal(actions[0].node.tag, "input");
   assert.equal(actions[0].node.attrs.type, "hidden");
   assert.equal(actions[0].node.attrs.value, "pick-items");
 
-  const items = inputs.filter(({ node }) => node.attrs.name === "item");
+  const items = fields.filter(({ node }) => node.attrs.name === "item");
   assert.equal(items.length, rows.length);
+  for (const { node } of items) {
+    assert.equal(node.tag, "input");
+    assert.equal(node.attrs.type, "checkbox");
+  }
   const enabledItems = items.filter(isEnabled);
   assert.equal(enabledItems.length, rows.length, "each choice must be enabled");
   const submittedItems = enabledItems
@@ -93,7 +117,6 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
     const checkbox = items.find((item) => item.ancestors.includes(row));
     assert.ok(checkbox, `missing pick checkbox for ${id}`);
     const { attrs } = checkbox.node;
-    assert.equal(attrs.type, "checkbox");
     assert.equal(attrs.value, id);
     assert.equal(Object.hasOwn(attrs, "checked"), id === selectedId);
 
