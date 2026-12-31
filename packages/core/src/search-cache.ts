@@ -32,7 +32,14 @@ export type LimitReached = {
   retryAt: number;
 };
 
-export type CachedAnswer<A> = (A | LimitReached) & {
+type SavedFailure = Extract<SavedAnswer, { ok: false }>;
+
+// Only the failure contract is guaranteed to survive copying connector metadata.
+type CopiedAnswer<A> = A extends SavedFailure
+  ? Pick<A, keyof A & keyof SavedFailure>
+  : A;
+
+export type CachedAnswer<A> = (CopiedAnswer<A> | LimitReached) & {
   fetchedAt?: number;
   fromCache?: boolean;
 };
@@ -103,17 +110,28 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function normalizeAnswer(answer: SavedAnswer): SavedAnswer {
-  if (answer.ok) return answer;
-  // structuredClone drops custom Error fields. Read the failure contract
-  // explicitly so inherited and non-enumerable fields survive each copy too.
-  const { ok, kind, message, retryAt, ...extra } = answer;
-  return {
-    ...extra,
+  const { ok } = answer;
+  if (ok) return answer;
+  // Read the contract directly, including inherited fields and Error.message.
+  const failure: SavedFailure = {
     ok,
-    kind,
-    message,
-    ...("retryAt" in answer ? { retryAt } : {}),
+    kind: answer.kind,
+    message: answer.message,
+    ...("retryAt" in answer ? { retryAt: answer.retryAt } : {}),
   };
+  const fields: Record<string, unknown> = answer;
+  for (const key of Object.keys(fields)) {
+    if (Object.hasOwn(failure, key)) continue;
+    try {
+      Object.defineProperty(failure, key, {
+        enumerable: true,
+        value: structuredClone(fields[key]),
+      });
+    } catch {
+      // A throwing getter or uncloneable detail must not hide the source failure.
+    }
+  }
+  return failure;
 }
 
 function parseState(text: string | undefined): State {
