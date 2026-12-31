@@ -10,7 +10,7 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, relative, resolve, sep } from "node:path";
+import { basename, join, relative, resolve, sep } from "node:path";
 import test from "node:test";
 import { createAntigravityAdapter } from "../packages/adapters/antigravity/src/adapter.ts";
 import { createCodexAdapter } from "../packages/adapters/codex/src/adapter.ts";
@@ -42,29 +42,17 @@ function deferred() {
   return { promise, resolve: resolvePromise, reject: rejectPromise };
 }
 
-function recordPinFile(baseFile, targetPath) {
-  const writes = [];
-  const file = {
-    path: targetPath,
-    async read() {
-      return baseFile.read();
-    },
-    async replace(text) {
-      writes.push({
-        path: targetPath,
-        state: JSON.parse(text),
-      });
-      return baseFile.replace(text);
-    },
-    ...(baseFile.withLock
-      ? {
-          async withLock(operation) {
-            return baseFile.withLock(operation);
-          },
-        }
-      : {}),
-  };
-  return { file, writes };
+async function assertSavedPins(root, settings, pins) {
+  const expectedPath = join(settings, "pins.json");
+  assert.deepEqual(JSON.parse(await readFile(expectedPath, "utf8")), {
+    format: 1,
+    pins,
+  });
+  const entries = await readdir(root, { recursive: true });
+  assert.deepEqual(
+    entries.filter((entry) => basename(entry).toLowerCase() === "pins.json"),
+    [relative(root, expectedPath)],
+  );
 }
 
 async function treeSnapshot(root) {
@@ -258,7 +246,17 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             join(tmpdir(), "ct-pin-interrupted-start-"),
           );
           const root = await realpath(rawRoot);
-          sub.after(() => rm(root, { recursive: true, force: true }));
+          const heldLoad = deferred();
+          let failingServerPromise;
+          sub.after(async () => {
+            // Release the pending startup even if an overlap assertion fails.
+            heldLoad.resolve({ status: "refused", message: "Test cleanup" });
+            try {
+              await failingServerPromise;
+            } finally {
+              await rm(root, { recursive: true, force: true });
+            }
+          });
 
           const project = resolve(join(root, "shared-project"));
           const settings = resolve(join(root, "settings"));
@@ -285,19 +283,6 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
           );
 
           const treeBefore = await treeSnapshot(project);
-          const expectedPinPath = join(settings, "pins.json");
-          const recorded = recordPinFile(
-            nodePinFile(settings, project),
-            expectedPinPath,
-          );
-          const store = openPinStore(recorded.file);
-          const adapters = makeAdapters(async (pin) => {
-            await store.pin({
-              belt: pin.belt,
-              project: pin.project,
-              madeIn: pin.agent,
-            });
-          });
           const fx = beltFixtures(failingAgent, healthyAgent);
           const failingPin = {
             belt: fx.failingBelt,
@@ -310,19 +295,41 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             project,
           };
 
+          const bothPins = [failingPin, healthyPin];
+          const expectedWrites = [[failingPin], bothPins, [healthyPin]];
+          let writeCount = 0;
+          const file = nodePinFile(settings, project);
+          const store = openPinStore({
+            ...file,
+            async replace(text) {
+              await file.replace(text);
+              await assertSavedPins(root, settings, expectedWrites[writeCount]);
+              writeCount++;
+            },
+          });
+          const adapters = makeAdapters(async (pin) => {
+            await store.pin({
+              belt: pin.belt,
+              project: pin.project,
+              madeIn: pin.agent,
+            });
+          });
+
           // Pin one project belt for each simulated agent.
           assert.deepEqual(await pinBelt(adapters[failingAgent], failingPin), {
             by: "server",
           });
+          assert.equal(writeCount, 1);
+          assert.deepEqual(await treeSnapshot(project), treeBefore);
           assert.deepEqual(await pinBelt(adapters[healthyAgent], healthyPin), {
             by: "server",
           });
-          assert.deepEqual(await store.list(), [failingPin, healthyPin]);
+          assert.equal(writeCount, 2);
+          assert.deepEqual(await store.list(), bothPins);
           assert.deepEqual(await treeSnapshot(project), treeBefore);
 
           // Hold the failing agent's automatic startup load pending.
           const loadStarted = deferred();
-          const heldLoad = deferred();
           const failingBelts = await store.forSession(failingAgent, project);
           assert.deepEqual(failingBelts, [fx.failingBelt]);
           const failingBackend = makeBackend({
@@ -330,7 +337,7 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             heldBelt: { belt: fx.failingBelt, deferred: heldLoad },
             onLoadStarted: () => loadStarted.resolve(),
           });
-          const failingServerPromise = createServer({
+          failingServerPromise = createServer({
             backend: failingBackend.backend,
             root: join(root, "sessions", failingAgent),
             sessionId: `${failingAgent}-start-${++sessionSequence}`,
@@ -338,6 +345,7 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             pinned: { belts: failingBelts },
           });
           await loadStarted.promise;
+          assert.deepEqual(await treeSnapshot(project), treeBefore);
 
           // Let the healthy agent finish starting while the first load is pending.
           const healthyBelts = await store.forSession(healthyAgent, project);
@@ -363,6 +371,9 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             statusText: healthyStatusText,
             fx,
           });
+
+          assert.deepEqual(await treeSnapshot(project), treeBefore);
+          await assertSavedPins(root, settings, bothPins);
 
           // Healthy agent can use its own items and is denied the failing belt's items.
           const ownSkill = await healthyClient("tools/call", {
@@ -432,6 +443,12 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
           assert.deepEqual(failingBackend.runToolCalls, []);
 
           // Healthy agent's instructions, inventory, and saved pins remain untouched.
+          const freshClient = makeClient(healthyServer);
+          const healthyInitAfterFailure = await freshClient("initialize", {});
+          assert.equal(
+            healthyInitAfterFailure.instructions,
+            healthyInit.instructions,
+          );
           const healthyStatusAfterFailure = await healthyClient("tools/call", {
             name: "status",
             arguments: {},
@@ -440,10 +457,11 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             healthyStatusAfterFailure.content[0].text,
             healthyStatusText,
           );
-          assert.deepEqual(await store.list(), [failingPin, healthyPin]);
+          assert.deepEqual(await store.list(), bothPins);
 
           // The failing side cannot erase the healthy pin.
-          const writesBeforeCrossUnpin = recorded.writes.length;
+          assert.deepEqual(await treeSnapshot(project), treeBefore);
+          await assertSavedPins(root, settings, bothPins);
           assert.equal(
             await store.unpin({
               belt: fx.healthyBelt,
@@ -452,11 +470,13 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             }),
             false,
           );
-          assert.equal(recorded.writes.length, writesBeforeCrossUnpin);
-          assert.deepEqual(await store.list(), [failingPin, healthyPin]);
+          assert.equal(writeCount, 2);
+          assert.deepEqual(await store.list(), bothPins);
 
           // Unpin the affected belt and confirm only the healthy pin remains.
+          assert.deepEqual(await treeSnapshot(project), treeBefore);
           assert.equal(await store.unpin(failingPin), true);
+          assert.equal(writeCount, expectedWrites.length);
           assert.deepEqual(await store.list(), [healthyPin]);
           assert.equal(await store.unpin(failingPin), false);
 
@@ -530,15 +550,8 @@ test("interrupted startup keeps failed pin isolated from healthy agent in both d
             fx,
           });
 
-          // Verify all recorded pin writes occurred only at settings/pins.json in exact order.
-          assert.deepEqual(recorded.writes, [
-            { path: expectedPinPath, state: { format: 1, pins: [failingPin] } },
-            {
-              path: expectedPinPath,
-              state: { format: 1, pins: [failingPin, healthyPin] },
-            },
-            { path: expectedPinPath, state: { format: 1, pins: [healthyPin] } },
-          ]);
+          assert.equal(writeCount, expectedWrites.length);
+          await assertSavedPins(root, settings, [healthyPin]);
 
           // Verify the shared project tree (including .agents/skills fixture) is unchanged.
           assert.deepEqual(await treeSnapshot(project), treeBefore);
