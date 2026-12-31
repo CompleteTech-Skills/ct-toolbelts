@@ -138,3 +138,60 @@ test("does not confuse equal display names and validates direction", () => {
   assert.equal(navigation.move("skill:a", "next").ref, "skill:b");
   assert.throws(() => navigation.move("skill:a", "sideways"), TypeError);
 });
+
+test("navigates 3,000 ranked hits without searching once per page", () => {
+  const records = Array.from({ length: 3000 }, (_, i) =>
+    entry(`skill:${String(i).padStart(4, "0")}`, {
+      name: "Needle",
+      description: i === 0 || i === 2999 ? "needle" : "other",
+    }),
+  );
+  for (const options of [{}, { limit: 1, offset: 100 }]) {
+    const session = startLocalQuery(
+      { all: () => records },
+      { text: "needle", ...options },
+    );
+    const { readPage } = session;
+    let reads = 0;
+    session.readPage = (page) => {
+      assert.ok(++reads <= 1, "navigation repeated the full search");
+      return readPage(page);
+    };
+
+    const navigation = createQueryNextFieldMatch(
+      session,
+      "description",
+      "needle",
+    );
+    const last = navigation.move("skill:0000", "next");
+    assert.equal(last.ref, "skill:2999");
+    assert.equal(last.position, 3000);
+    assert.equal(last.matchTotal, 2);
+    assert.equal(navigation.move(last.ref, "previous").position, 1);
+    assert.equal(reads, 0);
+    assert.equal(
+      session.nextPage().hits[0].id,
+      options.limit ? "skill:0101" : "skill:0005",
+    );
+  }
+});
+
+test("page and navigation results cannot change the session's ranked evidence", () => {
+  const session = startLocalQuery(
+    {
+      all: () => [
+        entry("a", { task: "needle" }),
+        entry("b", { task: "needle" }),
+      ],
+    },
+    { text: "needle", limit: 1 },
+  );
+  session.rankedEvidence()[1].matched[0].word = "changed";
+  session.result.hits[0].matched[0].word = "changed";
+  session.readPage({ offset: 1 }).hits[0].matched.length = 0;
+  const navigate = () => createQueryNextFieldMatch(session, "task", "needle");
+  const next = navigate().move("a", "next");
+  assert.equal(next.ref, "b");
+  next.matched[0].word = "changed";
+  assert.equal(navigate().move("b", "previous").ref, "a");
+});

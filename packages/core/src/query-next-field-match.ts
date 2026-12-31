@@ -1,5 +1,5 @@
 import type { IndexEntry } from "./index-entry.ts";
-import type { FieldMatch, IndexHit } from "./index-search.ts";
+import type { FieldMatch, RankedEvidence } from "./index-search.ts";
 import type { LocalQuerySession } from "./local-query-pages.ts";
 
 export type QueryNextFieldMatchDirection = "previous" | "next";
@@ -34,21 +34,6 @@ export type QueryNextFieldMatchNavigation = {
   ): QueryNextFieldMatchResult;
 };
 
-const DEFAULT_PAGE_SIZE = 5;
-
-function isMatchingHit(
-  hit: IndexHit,
-  field: QueryNextFieldMatchField,
-  word: string,
-): boolean {
-  const wanted = word.normalize("NFKC").toLowerCase();
-  return hit.matched.some(
-    (match) =>
-      match.field === field &&
-      match.word.normalize("NFKC").toLowerCase() === wanted,
-  );
-}
-
 /** Navigate visible hits whose session evidence contains one field and word. */
 export function createQueryNextFieldMatch(
   session: LocalQuerySession,
@@ -58,7 +43,7 @@ export function createQueryNextFieldMatch(
   if (
     session === null ||
     typeof session !== "object" ||
-    typeof session.readPage !== "function" ||
+    typeof session.rankedEvidence !== "function" ||
     typeof session.details !== "function" ||
     session.result === undefined
   ) {
@@ -72,17 +57,21 @@ export function createQueryNextFieldMatch(
     throw new TypeError("field and word must be non-empty strings");
   }
 
-  const total = session.result.total;
-  const pageSize = session.result.hits.length || DEFAULT_PAGE_SIZE;
-  const matches: { hit: IndexHit; position: number }[] = [];
-  for (let offset = 0; offset < total; offset += pageSize) {
-    const page = session.readPage({ offset, limit: pageSize });
-    page.hits.forEach((hit, localIndex) => {
-      if (isMatchingHit(hit, field, word)) {
-        matches.push({ hit, position: offset + localIndex + 1 });
-      }
-    });
-  }
+  const evidence = session.rankedEvidence();
+  const total = evidence.length;
+  const wanted = word.normalize("NFKC").toLowerCase();
+  const matches: { hit: RankedEvidence; position: number }[] = [];
+  evidence.forEach((hit, index) => {
+    if (
+      hit.matched.some(
+        (match) =>
+          match.field === field &&
+          match.word.normalize("NFKC").toLowerCase() === wanted,
+      )
+    ) {
+      matches.push({ hit, position: index + 1 });
+    }
+  });
 
   return {
     move(ref, direction) {

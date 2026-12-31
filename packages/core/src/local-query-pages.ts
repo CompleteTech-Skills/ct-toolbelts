@@ -2,6 +2,8 @@ import type { IndexEntry } from "./index-entry.ts";
 import {
   entryDetails,
   searchIndex,
+  searchIndexWithEvidence,
+  type RankedEvidence,
   type IndexQuery,
   type IndexSearchResult,
 } from "./index-search.ts";
@@ -15,6 +17,7 @@ export type LocalQueryPageOptions = {
 
 export type LocalQuerySession = {
   readonly result: IndexSearchResult;
+  rankedEvidence(): RankedEvidence[];
   page(options?: LocalQueryPageOptions): IndexSearchResult;
   readPage(options?: LocalQueryPageOptions): IndexSearchResult;
   nextPage(current?: IndexSearchResult): IndexSearchResult | undefined;
@@ -58,7 +61,10 @@ export function startLocalQuery(
   const snapshot: readonly IndexEntry[] = index
     .all()
     .map((entry) => inferFields(structuredClone(entry)));
-  const firstPage = searchIndex(snapshot, baseQuery);
+  const { result: firstPage, evidence } = searchIndexWithEvidence(
+    snapshot,
+    baseQuery,
+  );
   let lastNextOffset = firstPage.nextOffset;
 
   const readPage = (options?: LocalQueryPageOptions): IndexSearchResult => {
@@ -77,6 +83,7 @@ export function startLocalQuery(
 
   return {
     result: firstPage,
+    rankedEvidence: () => structuredClone(evidence),
     page,
     readPage,
     nextPage(current?: IndexSearchResult): IndexSearchResult | undefined {
