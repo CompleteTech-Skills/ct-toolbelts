@@ -9,7 +9,7 @@ import type {
   SourceEntry,
   SourceState,
 } from "../../connectors/src/source-list.ts";
-import { activeEnabledLabel } from "./source-entry-labels.ts";
+import { activeEnabledLabel, enabledLabel } from "./source-entry-labels.ts";
 
 export type SourceReviewPolicy = {
   readonly saveResults: boolean;
@@ -23,7 +23,7 @@ export type SourceReviewLimitChange = "unchanged" | "changed" | "omitted";
 export type SourceReviewPolicyRow = {
   readonly sourceId: string;
   readonly name: string;
-  readonly status: "waiting" | "withdrawn";
+  readonly status: "waiting" | "withdrawn" | "resolved";
   readonly statusLabel: string;
   readonly sourceChange: "new-source" | "existing-source";
   readonly current: SourceReviewPolicy | null;
@@ -58,7 +58,7 @@ function comparePolicy(
         ? "omitted"
         : "changed";
   const saveResultsChange: SourceReviewPolicyChange =
-    current === null || current.saveResults === proposed.saveResults
+    (current?.saveResults ?? false) === proposed.saveResults
       ? "unchanged"
       : proposed.saveResults
         ? "enabled"
@@ -74,6 +74,7 @@ function makeRow(
   proposedEntry: SourceEntry,
   status: SourceReviewPolicyRow["status"],
   activeById: ReadonlyMap<string, SourceEntry>,
+  optIns: ReadonlySet<string>,
 ): SourceReviewPolicyRow {
   const active = activeById.get(proposedEntry.id) ?? null;
   const current = active === null ? null : policy(active);
@@ -83,12 +84,16 @@ function makeRow(
     name: proposedEntry.name,
     status,
     statusLabel:
-      status === "waiting" ? "Waiting for review" : "Proposal withdrawn",
+      status === "waiting"
+        ? "Waiting for review"
+        : status === "withdrawn"
+          ? "Proposal withdrawn"
+          : "Proposal resolved",
     sourceChange: active === null ? "new-source" : "existing-source",
     current,
     proposed,
     currentStatusLabel: active === null ? null : activeEnabledLabel(active),
-    proposedStatusLabel: activeEnabledLabel(proposedEntry),
+    proposedStatusLabel: enabledLabel(proposedEntry, optIns),
     addressChanged: active !== null && active.baseUrl !== proposedEntry.baseUrl,
     ...comparePolicy(current, proposed),
   };
@@ -98,16 +103,24 @@ function makeRow(
 export function buildSourceReviewPolicyComparison(
   previous: SourceState,
   current: SourceState,
+  optIns: ReadonlySet<string> = new Set(),
 ): SourceReviewPolicyComparison {
   const activeById = indexById(current.list.sources);
   const currentWaitingById = indexById(current.waiting);
   const rows = current.waiting.map((entry) =>
-    makeRow(entry, "waiting", activeById),
+    makeRow(entry, "waiting", activeById, optIns),
   );
 
   for (const previousEntry of previous.waiting) {
     if (!currentWaitingById.has(previousEntry.id)) {
-      rows.push(makeRow(previousEntry, "withdrawn", activeById));
+      rows.push(
+        makeRow(
+          previousEntry,
+          activeById.has(previousEntry.id) ? "resolved" : "withdrawn",
+          activeById,
+          optIns,
+        ),
+      );
     }
   }
 

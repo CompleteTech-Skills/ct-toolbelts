@@ -31,6 +31,25 @@ function textOf(nodes: readonly ViewNode[]): string {
     .trim();
 }
 
+function groupInstructions(nodes: readonly ViewNode[]): string {
+  const text: string[] = [];
+  const visit = (items: readonly ViewNode[]) => {
+    for (const item of items) {
+      if (typeof item === "string") {
+        text.push(item);
+      } else if (
+        !new Set(["label", "input", "select", "textarea"]).has(
+          item.tag.toLowerCase(),
+        )
+      ) {
+        visit(item.children);
+      }
+    }
+  };
+  visit(nodes);
+  return text.join(" ").replace(/\s+/g, " ").trim();
+}
+
 function collect(
   nodes: readonly ViewNode[],
   ancestors: readonly ViewElement[] = [],
@@ -193,13 +212,16 @@ export function requiredFieldCueProblems(
       label = radioName;
       const legend = groupLegend(entry.ancestors);
       group = legend?.label ?? null;
-      const fieldsetText =
-        legend === null ? "" : textOf(legend.fieldset.children);
       cueText = [
         label,
         group ?? "",
-        fieldsetText,
-        ...related.flatMap((item) => describedText(item, elements)),
+        ...(legend === null
+          ? []
+          : [groupInstructions(legend.fieldset.children)]),
+        ...related.flatMap((item) => [
+          labelFor(item, elements),
+          ...describedText(item, elements),
+        ]),
       ];
     }
 

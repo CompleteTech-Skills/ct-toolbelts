@@ -118,6 +118,34 @@ test("reports a labelled radio group once, and keeps repeated names in separate 
   );
 });
 
+test("ignores optional sibling instructions for required radios and keeps radio labels", () => {
+  const fieldset = el(
+    "fieldset",
+    {},
+    el("legend", {}, "Approval"),
+    el("p", {}, "Choose one."),
+    el(
+      "label",
+      {},
+      el("input", { type: "radio", name: "choice", required: true }),
+      "Yes",
+    ),
+    el("label", {}, el("input", { type: "radio", name: "choice" }), "No"),
+    el("label", {}, "Comment (optional)", el("input", { name: "comment" })),
+  );
+  assert.deepEqual(requiredFieldCueProblems(view(fieldset)), []);
+
+  const withoutFieldset = view(
+    el(
+      "label",
+      {},
+      "Choice (required)",
+      el("input", { type: "radio", name: "choice" }),
+    ),
+  );
+  assert.equal(requiredFieldCueProblems(withoutFieldset).length, 1);
+});
+
 test("ignores disabled controls, optional fields, and unexplained asterisks", () => {
   const candidate = view(
     el(
