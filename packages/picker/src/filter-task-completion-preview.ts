@@ -16,7 +16,9 @@ export function buildTaskCompletionPreview(
   prefix = "",
 ): TaskCompletion[] {
   const { category, kind, task } = filters;
-  const start = prefix.toLowerCase();
+  // Lowercasing a prefix can turn Σ into final ς before the next letter
+  // is typed. Treat both sigmas alike only when matching prefixes.
+  const start = prefix.toLowerCase().replaceAll("ς", "σ");
   const active = task?.toLowerCase();
   const groups = new Map<
     string,
@@ -28,7 +30,7 @@ export function buildTaskCompletionPreview(
     for (const item of entry.tasks?.value ?? []) {
       const phrase = taskText(item);
       const key = phrase.toLowerCase();
-      if (!key.startsWith(start)) continue;
+      if (!key.replaceAll("ς", "σ").startsWith(start)) continue;
       let group = groups.get(key);
       if (!group) {
         group = {
@@ -63,45 +65,36 @@ export function buildTaskCompletionPreview(
   return choices;
 }
 
-// A screen reader can collapse distinct spellings into one label. Number only
-// collisions, reusing the same number when an example appears more than once.
-function distinguish(
-  items: readonly [label: string, identity: string][],
-  noun: string,
-): string[] {
+// Reuse the same number when a same-name example appears more than once.
+function exampleNumbers(choices: readonly TaskCompletion[]): string[] {
   const groups = new Map<string, Map<string, number>>();
-  const numbers = items.map(([label, identity]) => {
-    const key = label
+  const numbers = choices.map(({ example }) => {
+    const key = example.name
       .normalize("NFC")
       .trim()
       .replace(/\s+/gu, " ")
       .toLowerCase();
     const group = groups.get(key) ?? new Map<string, number>();
     groups.set(key, group);
-    const number = group.get(identity) ?? group.size + 1;
-    group.set(identity, number);
+    const number = group.get(example.id) ?? group.size + 1;
+    group.set(example.id, number);
     return { group, number };
   });
   return numbers.map(({ group, number }) =>
-    group.size > 1 ? `, ${noun} ${number}` : "",
+    group.size > 1 ? `, item ${number}` : "",
   );
 }
 
 function completionButtons(choices: readonly TaskCompletion[], prefix: string) {
-  const namesakes = distinguish(
-    choices.map(({ example }) => [example.name, example.id]),
-    "item",
-  );
-  const spellings = distinguish(
-    choices.map(({ value }) => [value, value]),
-    "choice",
-  );
+  const namesakes = exampleNumbers(choices);
   return choices.map(({ value, count, example }, index) => {
+    // A generated suffix could also be the end of a real task.
+    const ordinal = `Choice ${index + 1}. `;
     const origin =
       example.taskOrigin === "worked-out"
         ? "task worked out by Tool Belts"
         : "task stated by the source";
-    const details = `${spellings[index]} — ${count} ${count === 1 ? "result" : "results"}. For example, ${example.name} (${example.kind}${namesakes[index]}), ${origin}.`;
+    const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${example.name} (${example.kind}${namesakes[index]}), ${origin}.`;
     // Only elide a long prefix already printed above the list. Keep every ending.
     const shorten =
       prefix.length > 40 &&
@@ -116,8 +109,9 @@ function completionButtons(choices: readonly TaskCompletion[], prefix: string) {
           type: "submit",
           name: "task",
           value,
-          ...(shorten ? { "aria-label": value + details } : {}),
+          ...(shorten ? { "aria-label": ordinal + value + details } : {}),
         },
+        ordinal,
         shorten ? "…" + value.slice(prefix.length) : value,
         details,
       ),

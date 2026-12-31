@@ -44,6 +44,24 @@ function elements(nodes, tag) {
   );
 }
 
+// HTML normalizes raw newlines before decoding character references. Parse
+// the quoted attributes emitted by renderNodes for the picker controls.
+function renderedAttributes(control) {
+  const html = renderNodes([control]).replace(/\r\n?/g, "\n");
+  const tag = html.slice(0, html.indexOf(">"));
+  const attrs = {};
+  for (const [, name, value] of tag.matchAll(/ ([\w-]+)="([^"]*)"/g)) {
+    attrs[name] = value
+      .replaceAll("&#13;", "\r")
+      .replaceAll("&#39;", "'")
+      .replaceAll("&quot;", '"')
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&");
+  }
+  return attrs;
+}
+
 // Submit the rendered hidden fields and only the activated button.
 function submissions(view, entries) {
   assert.deepEqual(accessibilityProblems(view), []);
@@ -52,14 +70,20 @@ function submissions(view, entries) {
   const order = checkKeyboardReadingOrder(view);
   assert.equal(order.matchesDocumentOrder, true);
   const [form] = elements(view.body, "form");
-  const fields = elements(form.children, "input");
+  const fields = elements(form.children, "input").map(renderedAttributes);
   const buttons = elements(form.children, "button");
   assert.equal(buttons.length, order.keyboardOrder.length);
   return buttons.map((button, index) => {
-    assert.equal(button.attrs.type, "submit");
+    const submitter = renderedAttributes(button);
+    assert.equal(submitter.type, "submit");
+    const data = new FormData();
+    for (const { name, value } of [...fields, submitter]) {
+      data.append(name, value);
+    }
     const values = {};
-    for (const { attrs } of [...fields, button]) {
-      (values[attrs.name] ??= []).push(attrs.value);
+    const body = new URLSearchParams(data).toString();
+    for (const [name, value] of new URLSearchParams(body)) {
+      (values[name] ??= []).push(value);
     }
     assert.deepEqual(values.action, ["filter-index"]);
     const parsed = readIndexFilters(values);
@@ -147,10 +171,8 @@ test("distinct IDs count once per task and same-name examples remain distinguish
   assert.match(both.label, /2 results/);
   assert.deepEqual(csv.filters, { task: "convert a file to CSV" });
   assert.deepEqual(json.filters, { task: "convert a file to JSON" });
-  assert.notEqual(
-    csv.label.replace(csv.filters.task, ""),
-    json.label.replace(json.filters.task, ""),
-  );
+  assert.match(csv.label, /Twin \(skill, item 1\)/);
+  assert.match(json.label, /Twin \(skill, item 2\)/);
 });
 
 test("shortening a long shared prefix keeps the suffix, full keyboard label and exact submitted value", () => {
@@ -171,6 +193,11 @@ test("shortening a long shared prefix keeps the suffix, full keyboard label and 
   for (const { label, filters } of submitted)
     assert.ok(label.includes(filters.task));
   const buttons = elements(view.body, "button");
+  for (const [index, button] of buttons.entries()) {
+    const ordinal = `Choice ${index + 1}. `;
+    assert.ok(button.children.join("").startsWith(ordinal));
+    assert.ok(submitted[index].label.startsWith(ordinal));
+  }
   assert.match(buttons[0].children.join(""), /….*to <text>/);
   assert.match(buttons[1].children.join(""), /….*to HTML/);
   assert.doesNotMatch(renderNodes(view.body), /<text>|A & B/);
@@ -198,6 +225,66 @@ test("two tasks on the same example remain distinct when spoken spacing collapse
     ["convert a file", "convert a  file"],
   );
   assert.notEqual(choices[0].label, choices[1].label);
+});
+
+test("a task ending in a choice number cannot duplicate another button", () => {
+  const objects = ["a file", "a  file", "a file, choice 1"];
+  const entries = [
+    entry("shared", "Shared", objects),
+    entry("a", "A", [objects[0]]),
+    entry("b", "B", [objects[2]]),
+  ];
+  const view = taskCompletionPreviewView(entries, {}, "convert a");
+  const choices = submissions(view, entries);
+  const visible = elements(view.body, "button").map((button) =>
+    button.children.join("").replace(/\s+/g, " "),
+  );
+  assert.equal(new Set(visible).size, 3);
+  assert.equal(new Set(choices.map(({ label }) => label)).size, 3);
+  assert.deepEqual(
+    choices.map(({ filters }) =>
+      applyIndexFilters(entries, filters).map(({ id }) => id),
+    ),
+    [["shared", "a"], ["shared"], ["shared", "b"]],
+  );
+});
+
+test("typing past Greek sigma keeps all matches under their exact task keys", () => {
+  const entries = [
+    entry("one", "One", ["ΑΣΤΕΡΙ"]),
+    entry("two", "Two", ["αστερι"]),
+    entry("three", "Three", ["αςτερι"]),
+  ];
+  for (const prefix of ["Α", "ΑΣ", "ΑΣΤ", "ασ", "αΣ"]) {
+    const choices = buildTaskCompletionPreview(
+      entries,
+      {},
+      "convert " + prefix,
+    );
+    assert.deepEqual(
+      choices.map(({ value, count }) => [value, count]),
+      [
+        ["convert ΑΣΤΕΡΙ", 2],
+        ["convert αςτερι", 1],
+      ],
+      prefix,
+    );
+  }
+});
+
+test("rendered task buttons preserve CRLF, CR, LF and literal references through submission", () => {
+  const objects = [
+    "a PDF\r\nto text",
+    "a PDF\rto text",
+    "a PDF\nto text",
+    "a PDF&#13;to text",
+  ];
+  for (const object of objects) {
+    const entries = [entry("pdf", "PDF", [object])];
+    const view = taskCompletionPreviewView(entries, {}, "convert a PDF");
+    const [submitted] = submissions(view, entries);
+    assert.equal(submitted.filters.task, "convert " + object);
+  }
 });
 
 test("a refreshed scope or unmatched prefix leaves no stale choice", () => {
