@@ -276,21 +276,64 @@ function renderAvailableItem(item: LoadableItem): ViewNode {
   );
 }
 
+type ItemCountSummary = {
+  skills: number;
+  tools: number;
+  servers: number;
+};
+
+function summarizeItems(items: readonly LoadableItem[]): ItemCountSummary {
+  let skills = 0;
+  let tools = 0;
+  let servers = 0;
+  for (const item of items) {
+    if (item.kind === "skill") {
+      skills += 1;
+    } else {
+      servers += 1;
+      tools += item.tools.length;
+    }
+  }
+  return { skills, tools, servers };
+}
+
+function countWord(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function formatCountBreakdown(summary: ItemCountSummary): string {
+  const parts: string[] = [];
+  if (summary.skills > 0) {
+    parts.push(countWord(summary.skills, "skill", "skills"));
+  }
+  if (summary.servers > 0) {
+    parts.push(
+      `${countWord(summary.tools, "tool", "tools")} in ${countWord(summary.servers, "server group", "server groups")}`,
+    );
+  }
+  return parts.length === 0 ? "0 items" : parts.join(" and ");
+}
+
 function buildAnnouncement<T extends LoadableItem>(
   beltName: string,
   availability: Availability<T>,
+  unavailableCounts: ItemCountSummary,
+  availableCounts: ItemCountSummary,
 ): string {
   const name = cleanText(beltName);
-  const availableCount = availability.available.length;
-  const unavailableCount = availability.unavailable.length;
+  const availableRecords = availability.available.length;
+  const unavailableRecords = availability.unavailable.length;
 
-  if (unavailableCount === 0) {
-    return `All ${availableCount} ${availableCount === 1 ? "item is" : "items are"} available for ${name}.`;
+  if (unavailableRecords === 0) {
+    if (availableRecords === 0) {
+      return `No items are listed for ${name}.`;
+    }
+    return `All items are available for ${name}: ${formatCountBreakdown(availableCounts)}.`;
   }
-  if (availableCount === 0) {
-    return `No items are available for ${name}; ${unavailableCount} ${unavailableCount === 1 ? "item" : "items"} unavailable.`;
+  if (availableRecords === 0) {
+    return `No items are available for ${name}; unavailable: ${formatCountBreakdown(unavailableCounts)}.`;
   }
-  return `${unavailableCount} unavailable ${unavailableCount === 1 ? "item" : "items"} and ${availableCount} remaining ${availableCount === 1 ? "item" : "items"} for ${name}.`;
+  return `Unavailable: ${formatCountBreakdown(unavailableCounts)}; remaining: ${formatCountBreakdown(availableCounts)} for ${name}.`;
 }
 
 /**
@@ -311,6 +354,10 @@ export function recipientChoiceView<T extends LoadableItem>(
   const name = cleanText(review.beltName);
   const version = cleanText(review.beltVersion);
   const reviewId = resolveReviewId(review, options);
+  const unavailableCounts = summarizeItems(
+    availability.unavailable.map((entry) => entry.item),
+  );
+  const availableCounts = summarizeItems(availability.available);
 
   body.push(
     el("h2", {}, `${name} (${version})`),
@@ -335,7 +382,11 @@ export function recipientChoiceView<T extends LoadableItem>(
       el(
         "section",
         {},
-        el("h3", {}, `Unavailable items (${availability.unavailable.length})`),
+        el(
+          "h3",
+          {},
+          `Unavailable items (${formatCountBreakdown(unavailableCounts)})`,
+        ),
         el("ul", {}, ...availability.unavailable.map(renderUnavailableEntry)),
       ),
     );
@@ -355,7 +406,11 @@ export function recipientChoiceView<T extends LoadableItem>(
       el(
         "section",
         {},
-        el("h3", {}, `Items that remain (${availability.available.length})`),
+        el(
+          "h3",
+          {},
+          `Items that remain (${formatCountBreakdown(availableCounts)})`,
+        ),
         el("ul", {}, ...availability.available.map(renderAvailableItem)),
       ),
     );
@@ -374,7 +429,12 @@ export function recipientChoiceView<T extends LoadableItem>(
   return {
     title: "Check item availability",
     body,
-    announcement: buildAnnouncement(review.beltName, availability),
+    announcement: buildAnnouncement(
+      review.beltName,
+      availability,
+      unavailableCounts,
+      availableCounts,
+    ),
   };
 }
 
