@@ -109,6 +109,33 @@ function parseSubmittedField(
   });
 }
 
+function validateSubmittedField(
+  field: { key: ScoreSettingKey; label: string },
+  submitted: SubmittedFieldValue,
+): SubmittedFieldValue {
+  if (!submitted.valid || submitted.numeric === null) return submitted;
+
+  const checked = checkScoreSettings({ [field.key]: submitted.numeric });
+  const fieldProblem = checked.ok
+    ? undefined
+    : checked.problems.find(
+        (problem) =>
+          problem === `${field.label} must be a finite number above 0.` ||
+          problem === `${field.label} must have at most one decimal place.`,
+      );
+  if (fieldProblem === undefined) return submitted;
+
+  return Object.freeze({ ...submitted, valid: false, problem: fieldProblem });
+}
+
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object" && !Object.isFrozen(value)) {
+    for (const child of Object.values(value)) deepFreeze(child);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 function classifyField(
   opened: number,
   submitted: SubmittedFieldValue,
@@ -203,7 +230,7 @@ function buildSummaryText(
     return `${counts} Combined proposal skipped because both sides changed at least one field to different values.`;
   }
   if (hasInvalidSubmitted || combinedCheck === null) {
-    return `${counts} Combined proposal skipped because at least one submitted field is not a valid number.`;
+    return `${counts} Combined proposal skipped because at least one submitted field is invalid.`;
   }
   if (!combinedCheck.ok) {
     return `${counts} Combined proposal fails validation.`;
@@ -257,7 +284,10 @@ export function reviewScoreSettingsEditRebase(
     const defaultText = plainDecimal(defaultValue);
     const opened = openedCheck.settings[field.key];
     const openedText = plainDecimal(opened);
-    const submitted = parseSubmittedField(input.submitted, field);
+    const submitted = validateSubmittedField(
+      field,
+      parseSubmittedField(input.submitted, field),
+    );
     const latest = latestCheck.settings[field.key];
     const latestText = plainDecimal(latest);
     const status = classifyField(opened, submitted, latest);
@@ -327,14 +357,12 @@ export function reviewScoreSettingsEditRebase(
     combinedCheck = checkScoreSettings(proposalValues);
   }
 
-  const problems: string[] = [];
+  const problems: string[] = fields.flatMap((field) =>
+    field.submitted.problem === null ? [] : [field.submitted.problem],
+  );
   if (combinedCheck !== null && !combinedCheck.ok) {
-    problems.push(...combinedCheck.problems);
-  } else {
-    for (const field of fields) {
-      if (field.submitted.problem !== null) {
-        problems.push(field.submitted.problem);
-      }
+    for (const problem of combinedCheck.problems) {
+      if (!problems.includes(problem)) problems.push(problem);
     }
   }
 
@@ -441,16 +469,16 @@ export function reviewScoreSettingsEditRebase(
     hasConflicts,
     latestMatchesDefaults,
     otherEditorReset,
-    submittedCheck,
     combinedProposal,
-    combinedCheck,
     problems: Object.freeze(problems),
     readOnly: true as const,
     saved: false as const,
-    view: {
+    view: deepFreeze({
       title: "Review concurrent score settings edits",
       body,
       announcement,
-    },
+    }),
+    submittedCheck: deepFreeze(submittedCheck),
+    combinedCheck: combinedCheck === null ? null : deepFreeze(combinedCheck),
   });
 }

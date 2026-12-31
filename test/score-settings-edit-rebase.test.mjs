@@ -301,6 +301,11 @@ test("invalid submitted values do not silently discard edits or produce a combin
   });
 
   assert.equal(review.submittedCheck.ok, false);
+  assert.deepEqual(review.problems, [
+    "Warning limit must have at most one decimal place.",
+    "Strong warning limit must have exactly one value.",
+    "Multiplier must be a plain decimal number.",
+  ]);
   assert.equal(review.combinedProposal, null);
   assert.equal(review.combinedCheck, null);
   assert.equal(fieldByKey(review, "warning").status, "submitted-only");
@@ -308,7 +313,69 @@ test("invalid submitted values do not silently discard edits or produce a combin
   assert.equal(fieldByKey(review, "strongWarning").submitted.raw, null);
   assert.equal(fieldByKey(review, "multiplier").status, "submitted-only");
   assert.equal(fieldByKey(review, "multiplier").submitted.valid, false);
-  assert.ok(review.problems.length >= 2);
+  assert.equal(fieldByKey(review, "warning").proposed, null);
+  assert.match(
+    renderNodes(review.view.body),
+    /Warning limit must have at most one decimal place\./,
+  );
+  assert.match(renderNodes(review.view.body), /<td>Needs review<\/td>/);
+});
+
+test("field validation errors remain visible when conflicts skip the combined check", () => {
+  const review = reviewScoreSettingsEditRebase({
+    opened: { warning: 25, slowDown: 50, strongWarning: 75, multiplier: 5 },
+    submitted: {
+      warning: ["25.25"],
+      slowDown: ["50"],
+      strongWarning: ["75"],
+      multiplier: ["6.5"],
+    },
+    latest: { warning: 25, slowDown: 50, strongWarning: 75, multiplier: 4 },
+  });
+
+  const warning = fieldByKey(review, "warning");
+  assert.equal(review.combinedCheck, null);
+  assert.deepEqual(review.problems, [
+    "Warning limit must have at most one decimal place.",
+  ]);
+  assert.equal(warning.proposed, null);
+  const html = renderNodes(review.view.body);
+  assert.match(html, /Warning limit must have at most one decimal place\./);
+  assert.match(html, /<td>Needs review<\/td>/);
+  assert.match(
+    html,
+    /<td>Warning limit must have at most one decimal place\.<\/td>/,
+  );
+  assert.match(
+    review.view.announcement,
+    /Warning limit must have at most one decimal place\./,
+  );
+});
+
+test("all submitted field errors are reported when multiple values are invalid", () => {
+  const review = reviewScoreSettingsEditRebase({
+    opened: { warning: 25, slowDown: 50, strongWarning: 75, multiplier: 5 },
+    submitted: {
+      warning: ["25.25"],
+      slowDown: ["50"],
+      strongWarning: ["75"],
+      multiplier: ["abc"],
+    },
+    latest: { warning: 25, slowDown: 50, strongWarning: 75, multiplier: 4 },
+  });
+
+  assert.deepEqual(review.problems, [
+    "Warning limit must have at most one decimal place.",
+    "Multiplier must be a plain decimal number.",
+  ]);
+  assert.equal(fieldByKey(review, "warning").proposed, null);
+  assert.equal(fieldByKey(review, "multiplier").proposed, null);
+  const html = renderNodes(review.view.body);
+  assert.match(
+    html,
+    /<td>Warning limit must have at most one decimal place\.<\/td>/,
+  );
+  assert.match(html, /<td>Multiplier must be a plain decimal number\.<\/td>/);
 });
 
 test("invalid opened or latest settings are refused without side effects", () => {
@@ -383,4 +450,17 @@ test("review does not mutate inputs or defaults and returns frozen data", () => 
   assert.equal(Object.isFrozen(review), true);
   assert.equal(Object.isFrozen(review.fields), true);
   assert.equal(Object.isFrozen(review.combinedProposal), true);
+  assert.equal(Object.isFrozen(review.view), true);
+  assert.equal(Object.isFrozen(review.view.body), true);
+  assert.equal(Object.isFrozen(review.view.body[0]), true);
+  assert.equal(Object.isFrozen(review.view.body[0].attrs), true);
+  assert.equal(Object.isFrozen(review.view.body[0].children), true);
+  assert.equal(Object.isFrozen(review.submittedCheck), true);
+  assert.equal(Object.isFrozen(review.submittedCheck.problems), true);
+  assert.equal(Object.isFrozen(review.combinedCheck), true);
+  assert.equal(Object.isFrozen(review.combinedCheck.problems), true);
+  assert.throws(() => {
+    review.view.announcement = "changed";
+  }, TypeError);
+  assert.throws(() => review.view.body.push("changed"), TypeError);
 });
