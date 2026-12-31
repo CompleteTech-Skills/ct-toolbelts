@@ -1,4 +1,5 @@
 import {
+  addDecimalNumbers,
   calculateLoadScore,
   type LoadScore,
   type LoadScoreInput,
@@ -87,7 +88,10 @@ export function calculateScoreJointExpansion(
       itemIndex === expansion.itemIndex
         ? {
             ...current,
-            tokens: current.tokens + expansion.additionalTokens,
+            tokens: addDecimalNumbers(
+              current.tokens,
+              expansion.additionalTokens,
+            ),
             ...(current.resident && current.residentTokens === undefined
               ? { residentTokens: current.tokens }
               : {}),

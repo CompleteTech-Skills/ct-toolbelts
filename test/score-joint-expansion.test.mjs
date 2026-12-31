@@ -54,6 +54,28 @@ test("finds the first crossing after individually safe ordered expansions", () =
   assert.equal(result.finalScore.contextCapacity, 1_000_000);
 });
 
+test("preserves decimal token sums at a half-up crossing boundary", () => {
+  const input = {
+    items: [{ kind: "skill", tokens: 0.1, loaded: true }],
+    totalContext: 800,
+    multiplier: 489,
+  };
+  const result = calculateScoreJointExpansion(input, [
+    { itemIndex: 0, additionalTokens: 0.7 },
+  ]);
+
+  assert.equal(result.finalScore.tokensUsed, 0.8);
+  assert.equal(result.finalScore.display, "25");
+  assert.equal(result.finalScore.level, "warning");
+  assert.deepEqual(result.firstCrossing, {
+    step: 1,
+    itemIndex: 0,
+    from: "good",
+    to: "warning",
+    score: result.finalScore,
+  });
+});
+
 test("keeps measured capacity fixed and counts retained residents once", () => {
   const input = {
     items: [
