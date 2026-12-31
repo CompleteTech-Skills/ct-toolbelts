@@ -137,6 +137,7 @@ function buildState(
   saved: ContextSizeAnswer,
   editing: boolean,
   problem: string | null,
+  attempted?: string,
 ): ContextPromptState {
   const key = copyKey(request.key);
   const report = copyReport(request.report);
@@ -173,7 +174,7 @@ function buildState(
   const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
   const showView = editing || shouldPrompt;
   const view = showView
-    ? contextSizeView(key, answer, problem ?? undefined)
+    ? contextSizeView(key, answer, problem ?? undefined, attempted)
     : null;
 
   return {
@@ -294,9 +295,12 @@ export function createContextPromptFlow(
         return buildState(request, nextSaved, false, null);
       }
 
-      const checked = readContextSize(values);
+      const attempted = singleValue(values, "tokens");
+      const checked = readContextSize(
+        attempted === undefined ? {} : { tokens: [attempted] },
+      );
       if (!checked.ok) {
-        return buildState(request, saved, true, checked.message);
+        return buildState(request, saved, true, checked.message, attempted);
       }
 
       try {
@@ -307,6 +311,7 @@ export function createContextPromptFlow(
           saved,
           true,
           "Could not save context size. Previous value was kept.",
+          attempted,
         );
       }
       const nextSaved: ContextSizeAnswer = {

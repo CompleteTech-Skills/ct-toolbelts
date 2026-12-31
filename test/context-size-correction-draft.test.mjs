@@ -1,0 +1,194 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { openContextSizes } from "../packages/core/src/context-size-setting.ts";
+import { createContextPromptFlow } from "../packages/picker/src/context-prompt-flow.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+
+const key = { agent: "sample", model: "first" };
+const request = {
+  key,
+  report: { totalWindow: null, freeSpace: null },
+  personPresent: true,
+};
+
+function setup() {
+  let content;
+  const writes = [];
+  const file = {
+    async read() {
+      return content;
+    },
+    async replace(text) {
+      writes.push(text);
+      content = text;
+    },
+  };
+  const store = openContextSizes(file);
+  return { store, flow: createContextPromptFlow(store), file, writes };
+}
+
+function save(digits, target = key) {
+  return {
+    action: ["save-context-size"],
+    agent: [target.agent],
+    model: [target.model],
+    tokens: [digits],
+  };
+}
+
+function field(state) {
+  const inputs = state.view.body
+    .filter((node) => node.tag === "form")
+    .flatMap((form) => form.children)
+    .filter((node) => node.tag === "input" && node.attrs.name === "tokens");
+  assert.equal(inputs.length, 1);
+  return inputs[0].attrs;
+}
+
+function assertCorrection(before, failed, digits) {
+  const input = field(failed);
+  assert.equal(input.value, digits);
+  assert.equal(input["aria-invalid"], "true");
+  const alert = failed.view.body.find((node) => node.attrs.role === "alert");
+  assert.ok(alert.attrs.id);
+  assert.equal(input["aria-describedby"], alert.attrs.id);
+  assert.deepEqual(alert.children, [failed.problem]);
+  assert.equal(failed.view.announcement, failed.problem);
+  assert.deepEqual(failed, {
+    ...before,
+    view: failed.view,
+    problem: failed.problem,
+  });
+}
+
+test("an oversized edit stays in the field while the saved window still drives the estimate", async () => {
+  const { flow, store, writes } = setup();
+  await store.set(key, 32_000);
+  const before = await flow.edit({
+    ...request,
+    phase: "mid-session",
+    change: {
+      type: "load",
+      items: [{ id: "one", kind: "skill", tokens: 500 }],
+    },
+  });
+  assert.equal(before.freeSpaceLabel, "Free space: 31500 tokens (estimate)");
+  const failed = await flow.handle(save("100000001"));
+  assertCorrection(before, failed, "100000001");
+  assert.match(failed.problem, /100,000,000/);
+  assert.match(renderNodes(failed.view.body), /unsaved/i);
+  assert.match(renderNodes(failed.view.body), /32,000 tokens/);
+  assert.equal(writes.length, 1);
+  assert.deepEqual(await store.get(key), before.saved);
+});
+
+test("a failed write preserves the original digits until a corrected save succeeds", async () => {
+  const { flow, store, file } = setup();
+  await store.set(key, 32_000);
+  const before = await flow.edit(request);
+  const replace = file.replace;
+  file.replace = async () => {
+    throw new Error("write failed");
+  };
+  const failed = await flow.handle(save("0064000"));
+  assertCorrection(before, failed, "0064000");
+  assert.match(failed.problem, /could not save/i);
+  assert.deepEqual(await store.get(key), before.saved);
+
+  file.replace = replace;
+  const corrected = await flow.handle(save("48000"));
+  assert.equal(corrected.view, null);
+  assert.equal(corrected.problem, null);
+  assert.equal(corrected.freeSpaceLabel, "Free space: 48000 tokens (estimate)");
+  assert.deepEqual(await store.get(key), { state: "set", tokens: 48_000 });
+  const reopened = await flow.edit();
+  assert.equal(field(reopened).value, "48000");
+  assert.equal(field(reopened)["aria-invalid"], undefined);
+  assert.equal(reopened.view.announcement, null);
+});
+
+test("a reported window keeps priority over both the saved size and the draft", async () => {
+  const { flow, store, writes } = setup();
+  await store.set(key, 32_000);
+  const before = await flow.edit({
+    ...request,
+    report: { totalWindow: 128_000, freeSpace: null },
+  });
+  assert.deepEqual(before.chosen, { tokens: 128_000, estimate: false });
+  assert.equal(before.freeSpaceLabel, "Free space: 128000 tokens");
+  assertCorrection(before, await flow.handle(save("999")), "999");
+  assert.equal(writes.length, 1);
+});
+
+test("Not sure discards a first attempt without ever estimating from it", async () => {
+  const { flow, store, writes } = setup();
+  const before = await flow.open(request);
+  assert.equal(before.freeSpaceLabel, "Free space not known");
+  const failed = await flow.handle(save("00999"));
+  assertCorrection(before, failed, "00999");
+  assert.equal(writes.length, 0);
+  const skipped = await flow.handle({
+    action: ["skip-context-size"],
+    agent: [key.agent],
+    model: [key.model],
+  });
+  assert.equal(skipped.view, null);
+  assert.deepEqual(await store.get(key), { state: "skipped" });
+  assert.equal((await flow.open(request)).shouldPrompt, false);
+  const reopened = await flow.edit();
+  assert.equal(field(reopened).value, "");
+  assert.equal(reopened.view.announcement, null);
+  assert.equal(reopened.freeSpaceLabel, "Free space not known");
+});
+
+for (const part of ["agent", "model"]) {
+  test(`switching ${part} discards a draft and rejects the old form`, async () => {
+    const { flow, store, writes } = setup();
+    const other = { ...key, [part]: "second" };
+    await store.set(other, 64_000);
+    const before = await flow.open(request);
+    assertCorrection(before, await flow.handle(save("100000001")), "100000001");
+    const next = await flow.edit({ ...request, key: other });
+    assert.equal(field(next).value, "64000");
+    assert.equal(next.view.announcement, null);
+    const stale = await flow.handle(save("48000"));
+    assert.match(stale.problem, /does not match/i);
+    assert.equal(field(stale).value, "64000");
+    assert.equal(stale.freeSpaceLabel, "Free space: 64000 tokens (estimate)");
+    assert.deepEqual(await flow.open(request), before);
+    assert.equal(writes.length, 1);
+  });
+}
+
+test("a delayed write failure belongs only to the original submission", async () => {
+  const { flow, file } = setup();
+  const before = await flow.open(request);
+  const pending = Promise.withResolvers();
+  file.replace = () => pending.promise;
+  const values = save("0048000");
+  const saving = flow.handle(values);
+  values.tokens[0] = "60000";
+  const other = { ...key, model: "second" };
+  await flow.open({ ...request, key: other });
+  pending.reject(new Error("write failed"));
+  assertCorrection(before, await saving, "0048000");
+  const active = await flow.handle(save("32000"));
+  assert.deepEqual(active.key, other);
+  assert.equal(field(active).value, "");
+  assert.equal(active.freeSpaceLabel, "Free space not known");
+});
+
+test("only a single digit string from a save action can populate a correction", async () => {
+  const { flow, writes } = setup();
+  await flow.open(request);
+  for (const values of [
+    save("32K"),
+    { ...save("32000"), tokens: ["32000", "48000"] },
+    { ...save("32000"), action: ["other"] },
+  ]) {
+    const rejected = await flow.handle(values);
+    assert.ok(rejected.problem);
+    assert.equal(field(rejected).value, "");
+  }
+  assert.equal(writes.length, 0);
+});

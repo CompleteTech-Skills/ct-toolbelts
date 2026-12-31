@@ -11,13 +11,19 @@ import {
 
 const minimum = 1_000;
 const maximum = 100_000_000;
+const digits = /^\d+$/;
 
 export function contextSizeView(
   key: ContextKey,
   saved: ContextSizeAnswer,
   problem?: string,
+  attempted?: string,
 ): PickerView {
-  const initial = saved.state === "set" ? String(saved.tokens) : "";
+  const draft =
+    problem !== undefined && attempted !== undefined && digits.test(attempted)
+      ? attempted
+      : undefined;
+  const initial = draft ?? (saved.state === "set" ? String(saved.tokens) : "");
   const body = [
     el("p", {}, "Tell Tool Belts the context size for this agent and model."),
     ...(saved.state === "skipped"
@@ -26,6 +32,15 @@ export function contextSizeView(
             "p",
             {},
             "You chose not to set a context size. You can change this later.",
+          ),
+        ]
+      : []),
+    ...(draft !== undefined && saved.state === "set"
+      ? [
+          el(
+            "p",
+            {},
+            `Your saved context size is still ${saved.tokens.toLocaleString("en-US")} tokens. Unsaved changes do not affect free-space estimates.`,
           ),
         ]
       : []),
@@ -41,7 +56,13 @@ export function contextSizeView(
     actionForm(
       "save-context-size",
       { agent: key.agent, model: key.model },
-      el("label", { for: "context-size" }, "Context size in tokens"),
+      el(
+        "label",
+        { for: "context-size" },
+        draft === undefined
+          ? "Context size in tokens"
+          : "Context size in tokens (unsaved)",
+      ),
       el("input", {
         id: "context-size",
         name: "tokens",
@@ -81,7 +102,7 @@ export function readContextSize(
   if (
     entries === undefined ||
     entries.length !== 1 ||
-    !/^\d+$/.test(entries[0] ?? "")
+    !digits.test(entries[0] ?? "")
   ) {
     return { ok: false, message: "Enter a whole number using digits only." };
   }
