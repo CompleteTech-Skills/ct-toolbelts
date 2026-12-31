@@ -79,6 +79,26 @@ function cleanText(value: string): string {
     .replace(unsafeTextPattern, "");
 }
 
+// JSON escapes literal backslashes, line breaks and lone surrogates.
+// Also escape invisible characters and spaces that HTML would collapse.
+function identifierJson(value: string): string {
+  return JSON.stringify(value).replace(
+    /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu,
+    (character) => {
+      // JSON uses one Unicode escape per UTF-16 code unit.
+      let escaped = "";
+      for (let i = 0; i < character.length; i++) {
+        escaped += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
+      }
+      return escaped;
+    },
+  );
+}
+
+function displayIdentifier(value: string): string {
+  return identifierJson(value).slice(1, -1);
+}
+
 function operationLabel(operation: WaitingRequest["operation"]): string {
   return operation === "download" ? "Download" : "Load";
 }
@@ -101,7 +121,7 @@ function buildExplanation(
   const currentOp = operationLabel(current.operation).toLowerCase();
   const currentKind = kindLabel(current.kind).toLowerCase();
   const itemName = cleanText(current.itemName);
-  const version = cleanText(current.version);
+  const version = displayIdentifier(current.version);
 
   if (siblings.length === 0) {
     return `There are no other waiting questions for ${itemName} (${version}).`;
@@ -179,8 +199,8 @@ function buildCrosswalkFromWaiting(
 // HTML normalizes line breaks and replaces NUL. FormData also replaces
 // unpaired surrogates. A separate field keeps literal JSON-looking IDs distinct.
 function requestIdField(id: string): Record<string, string> {
-  return /[\r\n\0\p{Cs}]/u.test(id)
-    ? { requestIdJson: JSON.stringify(id) }
+  return /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(id)
+    ? { requestIdJson: identifierJson(id) }
     : { requestId: id };
 }
 
@@ -214,11 +234,11 @@ function decodeSelection(values: ActionValues): ActionValues {
 
 function renderSiblingEntry(entry: PendingRequestKindCrosswalkEntry): ViewNode {
   const itemName = cleanText(entry.itemName);
-  const itemId = cleanText(entry.itemId);
-  const version = cleanText(entry.version);
+  const itemId = displayIdentifier(entry.itemId);
+  const version = displayIdentifier(entry.version);
   const reason = cleanText(entry.reason);
   const askedAt = cleanText(entry.askedAt);
-  const id = cleanText(entry.id);
+  const id = displayIdentifier(entry.id);
   const opLabel = entry.operationLabel;
   const kLabel = entry.kindLabel;
 
@@ -317,13 +337,13 @@ function renderCrosswalkDetail(
 ): { section: ViewNode; view: PickerView } {
   const section = renderPendingRequestKindCrosswalkSection(crosswalk);
   const itemName = cleanText(crosswalk.current.itemName);
-  const itemId = cleanText(crosswalk.current.itemId);
-  const version = cleanText(crosswalk.current.version);
+  const itemId = displayIdentifier(crosswalk.current.itemId);
+  const version = displayIdentifier(crosswalk.current.version);
   const opLabel = operationLabel(crosswalk.current.operation);
   const kLabel = kindLabel(crosswalk.current.kind);
   const askedAt = cleanText(crosswalk.current.askedAt);
   const reason = cleanText(crosswalk.current.reason);
-  const id = cleanText(crosswalk.current.id);
+  const id = displayIdentifier(crosswalk.current.id);
   const status = cleanText(crosswalk.current.status);
   const cleanNotice =
     typeof notice === "string" && notice.trim().length > 0

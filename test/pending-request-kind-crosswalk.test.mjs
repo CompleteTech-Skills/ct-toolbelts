@@ -720,10 +720,25 @@ test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot re
   assert.equal(result.status, "open");
   const forms = inspectForms(result.section);
   assert.equal(forms.length, 2);
+  const labels = [
+    ["load approval", "req\\r\\n2"],
+    ["load score question", "req\\n2"],
+  ];
+  const rows = renderNodes([result.section]).match(/<li>.*?<\/li>/gs);
+  assert.equal(rows.length, 2);
   for (const [index, expected] of before.requests.slice(1).entries()) {
+    const [question, id] = labels[index];
+    assert.ok(rows[index].includes(`<dt>Request ID</dt><dd>${id}</dd>`));
+    assert.ok(rows[index].includes(`>Inspect ${question} (${id})</button>`));
+
     const opened = readPendingRequestCrosswalkSelection(forms[index], reopened);
     assert.equal(opened.status, "open");
     assert.deepEqual(opened.crosswalk.current, expected);
+    const detail = renderNodes(opened.view.body).split("<section>")[0];
+    assert.ok(detail.includes(`<dt>Request ID</dt><dd>${id}</dd>`));
+    assert.ok(
+      opened.view.announcement.startsWith(`Inspecting ${question} ${id} for `),
+    );
   }
   assert.deepEqual(reopened.snapshot(), before);
 
@@ -731,6 +746,61 @@ test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot re
   const stale = readPendingRequestCrosswalkSelection(forms[0], reopened);
   assert.equal(stale.status, "refreshed");
   assert.equal(stale.reason, "stale-or-missing");
+});
+
+test("escaped IDs distinguish invisible characters from literal escape sequences", () => {
+  const {
+    created: [download, load],
+  } = makeApprovalPair();
+  for (const id of [
+    "req\0\t\u0085",
+    "req\u061c\u200f\u202e\u2066\ufeff",
+    "req\u2028\u2029\u200b",
+    "req\u{e0001}",
+    "req  2 ",
+    "req\ud800",
+    "req\\n2",
+    "req\\u202e",
+  ]) {
+    const { reader } = makeSnapshotReader([download, { ...load, id }]);
+    const section = renderPendingRequestKindCrosswalkSection(
+      buildPendingRequestKindCrosswalk(download, reader),
+    );
+    const html = renderNodes([section]);
+    assert.doesNotMatch(html, /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u);
+    const [, label] = html.match(/<dt>Request ID<\/dt><dd>([^<]+)<\/dd>/u);
+    assert.doesNotMatch(label, /\s/u);
+    assert.equal(JSON.parse(`"${label}"`), id);
+    assert.ok(html.includes(`>Inspect load approval (${label})</button>`));
+    const [values] = inspectForms(section);
+    const opened = readPendingRequestCrosswalkSelection(values, reader);
+    assert.equal(opened.status, "open");
+    assert.equal(opened.crosswalk.current.id, id);
+    assert.ok(
+      opened.view.announcement.startsWith(
+        `Inspecting load approval ${label} for `,
+      ),
+    );
+  }
+});
+
+test("item IDs and versions retain their exact identity throughout the crosswalk", () => {
+  const { created } = makeApprovalPair();
+  const requests = created.map((request) => ({
+    ...request,
+    itemId: "skill:audit\u202e",
+    version: "1\n2",
+  }));
+  const { reader } = makeSnapshotReader(requests);
+  const view = pendingRequestDetailWithCrosswalkView(requests[0], reader);
+  const html = renderNodes(view.body);
+  assert.equal(
+    html.match(/<dd>Audit Helper \(skill:audit\\u202e\)<\/dd>/g)?.length,
+    2,
+  );
+  assert.equal(html.match(/<dt>Version<\/dt><dd>1\\n2<\/dd>/g)?.length, 2);
+  assert.match(html, /<h2>Pending request: Audit Helper \(1\\n2\)<\/h2>/);
+  assert.equal(view.announcement.match(/Audit Helper \(1\\n2\)/g)?.length, 2);
 });
 
 test("Inspect preserves a lone sibling ID through HTML and form conversion", () => {
