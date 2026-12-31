@@ -1,4 +1,5 @@
 import { applyIndexFilters, type IndexFilters } from "./index-filters.ts";
+import { searchIndex } from "../../core/src/index-search.ts";
 import type { IndexEntry } from "../../core/src/index-entry.ts";
 import { actionForm, el, type ViewElement } from "./picker-view.ts";
 
@@ -57,7 +58,14 @@ export function buildFilterUndoLastChange(
     };
   }
 
-  const restoredEntries = applyIndexFilters(entries, previous);
+  const restoredEntries = entries.filter(
+    (entry) =>
+      searchIndex([entry], {
+        ...(searchText === "" ? {} : { text: searchText }),
+        filters: previous,
+        limit: 1,
+      }).total > 0,
+  );
   const hidden: Record<string, string> = {};
   if (searchText !== "") hidden.text = searchText;
   if (previous.task !== undefined) hidden.task = previous.task;

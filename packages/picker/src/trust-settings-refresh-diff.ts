@@ -316,6 +316,19 @@ export function diffTrustSnapshots(
   // Pair approval entries whose version changed only when the base identity is unambiguous.
   const removedByBase = new Map<string, TrustRow[]>();
   const addedByBase = new Map<string, TrustRow[]>();
+  const beforeCountByBase = new Map<string, number>();
+  const afterCountByBase = new Map<string, number>();
+
+  for (const row of beforeRows) {
+    const baseKey = parseKeyMeta(row).approvalVersionBaseKey;
+    if (baseKey !== null)
+      beforeCountByBase.set(baseKey, (beforeCountByBase.get(baseKey) ?? 0) + 1);
+  }
+  for (const row of afterRows) {
+    const baseKey = parseKeyMeta(row).approvalVersionBaseKey;
+    if (baseKey !== null)
+      afterCountByBase.set(baseKey, (afterCountByBase.get(baseKey) ?? 0) + 1);
+  }
 
   for (const row of unmatchedRemoved) {
     const baseKey = parseKeyMeta(row).approvalVersionBaseKey;
@@ -338,7 +351,13 @@ export function diffTrustSnapshots(
   for (const [baseKey, removedGroup] of removedByBase) {
     const addedGroup = addedByBase.get(baseKey);
     if (!addedGroup) continue;
-    if (removedGroup.length !== 1 || addedGroup.length !== 1) continue;
+    if (
+      removedGroup.length !== 1 ||
+      addedGroup.length !== 1 ||
+      beforeCountByBase.get(baseKey) !== 1 ||
+      afterCountByBase.get(baseKey) !== 1
+    )
+      continue;
     const beforeRow = removedGroup[0];
     const afterRow = addedGroup[0];
     if (beforeRow.version === afterRow.version) continue;

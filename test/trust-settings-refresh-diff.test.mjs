@@ -510,6 +510,40 @@ test("does not guess edits for unrelated or ambiguous rows", () => {
   assert.equal(diff.added.length, 5);
 });
 
+test("does not pair a version change when an unchanged sibling shares its identity", () => {
+  const grant = (approvedVersion) =>
+    saved(
+      makeGrant({
+        scope: "skill",
+        scopeId: "skill:shared",
+        setting: "one-time",
+        operations: ["load"],
+        itemId: "skill:shared",
+        approvedVersion,
+      }),
+      "Shared",
+    );
+  const before = checkTrustState({
+    grants: [grant("1.0.0"), grant("2.0.0")],
+    organizations: [],
+  });
+  const after = checkTrustState({
+    grants: [grant("1.0.0"), grant("3.0.0")],
+    organizations: [],
+  });
+
+  const diff = diffTrustSnapshots(before, after);
+  assert.equal(diff.changed.length, 0);
+  assert.deepEqual(
+    diff.removed.map(({ row }) => row.version),
+    ["2.0.0"],
+  );
+  assert.deepEqual(
+    diff.added.map(({ row }) => row.version),
+    ["3.0.0"],
+  );
+});
+
 test("keeps group and scope identity visible beside duplicate labels", () => {
   const before = checkTrustState({
     grants: [

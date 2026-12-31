@@ -42,11 +42,8 @@ test("category browsing can undo an empty category change and keeps search words
   );
 
   assert.equal(undo.available, true);
-  assert.deepEqual(
-    undo.restoredEntries.map(({ id }) => id),
-    ["docs"],
-  );
-  assert.match(undo.announcement, /restore 1 result/);
+  assert.deepEqual(undo.restoredEntries, []);
+  assert.match(undo.announcement, /previous filters no longer match/);
   const values = formValues(undo.control);
   assert.deepEqual(values, {
     action: ["filter-index"],
@@ -65,6 +62,28 @@ test("category browsing can undo an empty category change and keeps search words
       filters: { category: "documents-and-files" },
     },
   );
+});
+
+test("restored count and entries include the submitted search words", () => {
+  const entries = [
+    entry("pdfs", { category: "documents-and-files", task: "convert PDFs" }),
+    entry("archives", {
+      category: "documents-and-files",
+      task: "archive files",
+    }),
+  ];
+  const undo = buildFilterUndoLastChange(
+    entries,
+    { category: "documents-and-files" },
+    { category: "security" },
+    "convert",
+  );
+
+  assert.deepEqual(
+    undo.restoredEntries.map(({ id }) => id),
+    ["pdfs"],
+  );
+  assert.match(undo.announcement, /restore 1 result/);
 });
 
 test("replacing a task restores all previous filters together", () => {
