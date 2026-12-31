@@ -425,12 +425,16 @@ test("exchanging a small unavailable skill for a larger one keeps count equal, b
   assert.deepEqual(
     restored.diff.changedReasons.map((entry) => ({
       label: entry.label,
+      repo: entry.identity.repo,
+      path: entry.identity.path,
       previousReason: entry.previousReason,
       currentReason: entry.currentReason,
     })),
     [
       {
         label: "shift-skill",
+        repo: SHIFT_REPO,
+        path: "skills/shift",
         previousReason: "repo-not-checked",
         currentReason: "repo-no-access",
       },
@@ -570,6 +574,7 @@ test("exchanging individual tools across two servers keeps count equal, binds ch
   assert.deepEqual(
     refreshed.diff.changedReasons.map((entry) => ({
       label: entry.label,
+      server: entry.identity.server,
       tools: entry.tools,
       previousReason: entry.previousReason,
       currentReason: entry.currentReason,
@@ -577,6 +582,7 @@ test("exchanging individual tools across two servers keeps count equal, binds ch
     [
       {
         label: "shift-tools",
+        server: "shift-tools",
         tools: ["shift_ping"],
         previousReason: "server-without-address",
         currentReason: "server-presence-not-checked",

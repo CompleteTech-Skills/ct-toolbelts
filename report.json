@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Changed reason assertions omitted the skill repo/path and tool server identity, so a reason could be attached to the wrong row while the test passed.",
+      "done": "Added repo and path checks to the restored shift-skill changed reason and server plus tools checks to the shift-tools changed reason in test/recipient-remainder-score-revisions.test.mjs. The targeted regression test passes with all three tests."
+    }
+  ],
+  "tests": "In repo/, Node 24.24.0: node_modules/.bin/prettier --write test/recipient-remainder-score-revisions.test.mjs passed; npm run typecheck passed; node --experimental-strip-types --test --test-concurrency=1 test/recipient-remainder-score-revisions.test.mjs passed (3/3). An initial targeted test invocation with the system Node failed because that Node did not recognize --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check result will be recorded after the required pre-check commit verification.",
+  "left": []
+}
