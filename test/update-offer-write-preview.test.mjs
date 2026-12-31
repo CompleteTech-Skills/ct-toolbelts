@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
@@ -596,6 +596,85 @@ for (const listed of [false, true]) {
     });
   });
 }
+
+test("Save as new returns a blocked comparison for a late unreadable saved claim", async () => {
+  await withTempLibrary(async ({ root, library }) => {
+    const name = "copy";
+    const submit = await reviewBelt(library);
+    const initial = await submit(PREVIEW_DESTINATION_CHOICE, name);
+    assert.equal(initial.preview.saveAsNew.canSubmit, true);
+
+    const text = JSON.stringify(makeBelt({ name }));
+    const imported = await library.put(text, "imported");
+    const claim = await library.put(text, "saved");
+    const file = join(root, claim.entry.id + ".json");
+    await writeFile(file, "{");
+
+    const response = await submit("save-as-new", name);
+    assert.equal(response.result.status, "invalid");
+    assert.match(response.refreshWarning, /saved destination/i);
+    assert.match(response.view.announcement, /saved destination/i);
+    assert.equal(response.preview.inPlace.available, true);
+    const save = response.preview.saveAsNew;
+    assert.equal(save.proposedName, name);
+    assert.equal(save.destinationId, claim.entry.id);
+    assert.equal(save.status, "unavailable");
+    assert.equal(save.canSubmit, false);
+    assert.equal(save.collision, null);
+    assert.equal(save.sameNameOtherOrigin[0].id, imported.entry.id);
+    const html = renderPage(response.view);
+    assert.match(html, /name="name"[^>]*value="copy"/);
+    assert.match(html, /value="save-as-new"[^>]*disabled/);
+    assert.doesNotMatch(html, /no saved belt currently uses/i);
+    assert.equal(await readFile(file, "utf8"), "{");
+  });
+});
+
+test("an unreadable claim that disappears after put stays blocked until refresh", async () => {
+  await withTempLibrary(async ({ root, library }) => {
+    const submit = await reviewBelt(library);
+    const name = "vanishing-copy";
+    const claim = await library.put(
+      JSON.stringify(makeBelt({ name })),
+      "saved",
+    );
+    const file = join(root, claim.entry.id + ".json");
+    await writeFile(file, "{");
+    const response = await submit("save-as-new", name, {
+      requiresFreshOffer: true,
+      async listEntries() {
+        await rm(file);
+        return (await library.list()).entries;
+      },
+    });
+    assert.equal(response.requiresFreshOffer, true);
+    assert.equal(response.preview.saveAsNew.status, "unavailable");
+    assert.equal(response.preview.saveAsNew.canSubmit, false);
+    assert.match(response.refreshWarning, /saved destination/i);
+    const refreshed = await submit(PREVIEW_DESTINATION_CHOICE, name);
+    assert.equal(refreshed.preview.saveAsNew.canSubmit, true);
+  });
+});
+
+test("Save as new propagates unrelated put failures unchanged", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const submit = await reviewBelt(library);
+    for (const error of [
+      new Error("write failed"),
+      new Error("Existing library entry is unreadable"),
+    ]) {
+      await assert.rejects(
+        submit("save-as-new", "copy", undefined, {
+          ...library,
+          async put() {
+            throw error;
+          },
+        }),
+        (caught) => caught === error,
+      );
+    }
+  });
+});
 
 test("a lagging full listing cannot hide changes to the original and both same-name entries", async () => {
   await withTempLibrary(async ({ library }) => {

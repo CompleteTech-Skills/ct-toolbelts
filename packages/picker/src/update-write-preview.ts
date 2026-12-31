@@ -714,24 +714,52 @@ export async function submitUpdateWithPreview(
 
   const refreshing =
     action === UPDATE_BELT_ACTION && choice === PREVIEW_DESTINATION_CHOICE;
-  const { result, requiresFreshOffer } = refreshing
-    ? {
-        result: { status: "preview" as const },
-        requiresFreshOffer: options.requiresFreshOffer === true,
+  let result: UpdateWritePreviewSubmission["result"] = { status: "preview" };
+  let requiresFreshOffer = options.requiresFreshOffer === true;
+  let refreshWarning: string | null = null;
+  const state: PreviewState = {};
+  if (!refreshing) {
+    try {
+      ({ result, requiresFreshOffer } = await submitUpdateBelt(
+        offer,
+        belt,
+        values,
+        library,
+        { requiresFreshOffer },
+      ));
+    } catch (error) {
+      // The library's error class is private. Match only its unreadable
+      // existing-entry failure from a save-as-new put.
+      if (
+        choice !== "save-as-new" ||
+        !(error instanceof Error) ||
+        error.constructor.name !== "UnreadableLibraryEntryError" ||
+        error.message !== "Existing library entry is unreadable"
+      ) {
+        throw error;
       }
-    : await submitUpdateBelt(offer, belt, values, library, {
-        requiresFreshOffer: options.requiresFreshOffer,
-      });
+      result = {
+        status: "invalid",
+        problems: ["The belt could not be saved under this name."],
+      };
+      state.nameIssue = "unavailable";
+      refreshWarning = "The saved destination could not be read.";
+    }
+  }
+
+  function addWarning(warning: string) {
+    refreshWarning = refreshWarning ? `${refreshWarning} ${warning}` : warning;
+  }
 
   // A read after submission cannot change the outcome of the write.
   let listing: readonly LibraryEntrySummary[] | undefined;
-  let refreshWarning: string | null = null;
   if (result.status !== "not-saved" && options.listEntries) {
     try {
       listing = await options.listEntries();
     } catch {
-      refreshWarning =
-        "The full destination comparison is unavailable because the library listing could not be refreshed.";
+      addWarning(
+        "The full destination comparison is unavailable because the library listing could not be refreshed.",
+      );
     }
   }
 
@@ -767,12 +795,11 @@ export async function submitUpdateWithPreview(
   const keepName =
     refreshing || result.status === "changed" || choice === "save-as-new";
   const name = keepName ? enteredName : "";
-  const nameTaken = result.status === "name-taken" && choice === "save-as-new";
   const latest: LibraryEntrySummary[] = [];
-  const state: PreviewState = {
-    requiresFreshOffer,
-    nameIssue: nameTaken ? "name-taken" : undefined,
-  };
+  state.requiresFreshOffer = requiresFreshOffer;
+  if (result.status === "name-taken" && choice === "save-as-new") {
+    state.nameIssue = "name-taken";
+  }
 
   // A listing may lag behind a write or omit unreadable files. Only the
   // reviewed ID and the two IDs for the proposed name affect this comparison.
@@ -785,10 +812,7 @@ export async function submitUpdateWithPreview(
       if (entry) latest.push(entry);
       return true;
     } catch {
-      const warning = `The ${description} could not be refreshed.`;
-      refreshWarning = refreshWarning
-        ? `${refreshWarning} ${warning}`
-        : warning;
+      addWarning(`The ${description} could not be refreshed.`);
       return false;
     }
   }
@@ -802,8 +826,11 @@ export async function submitUpdateWithPreview(
 
   if (VALID_NAME.test(name) && name !== offer.entry.name) {
     const savedId = beltId(SAVE_AS_NEW_ORIGIN, name);
-    // Even if the claimant disappears, keep a conflict reported by put.
-    if (!(await refreshEntry(savedId, "saved destination"))) {
+    // Keep put's failure even if the claimant disappears before refresh.
+    if (
+      state.nameIssue !== "unavailable" &&
+      !(await refreshEntry(savedId, "saved destination"))
+    ) {
       state.nameIssue ??= "unavailable";
     }
     await refreshEntry(beltId("imported", name), "same-name imported entry");
