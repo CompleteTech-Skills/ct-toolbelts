@@ -173,11 +173,7 @@ test("mixed-script job queries match expected words across fields and page ties 
       ],
     );
     assert.deepEqual(filtered.result.hits[0].matched, [
-      {
-        field: "category",
-        word: "testing-and-quality",
-        filterOnly: true,
-      },
+      { field: "category", word: "testing-and-quality" },
       { field: "name", word: "pdf" },
       { field: "description", word: "文档" },
       { field: "task", word: "日本語" },
@@ -191,11 +187,7 @@ test("mixed-script job queries match expected words across fields and page ties 
         {
           id: "skill:bravo",
           matched: [
-            {
-              field: "category",
-              word: "testing-and-quality",
-              filterOnly: true,
-            },
+            { field: "category", word: "testing-and-quality" },
             { field: "name", word: "pdf" },
             { field: "description", word: "文档" },
             { field: "task", word: "日本語" },
@@ -205,11 +197,7 @@ test("mixed-script job queries match expected words across fields and page ties 
         {
           id: "skill:compound-script",
           matched: [
-            {
-              field: "category",
-              word: "testing-and-quality",
-              filterOnly: true,
-            },
+            { field: "category", word: "testing-and-quality" },
             { field: "name", word: "pdf" },
             { field: "task", word: "文档" },
             { field: "useCase", word: "日本語" },
@@ -219,11 +207,7 @@ test("mixed-script job queries match expected words across fields and page ties 
         {
           id: "tool:script-near-miss",
           matched: [
-            {
-              field: "category",
-              word: "testing-and-quality",
-              filterOnly: true,
-            },
+            { field: "category", word: "testing-and-quality" },
             { field: "task", word: "文档" },
           ],
         },

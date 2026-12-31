@@ -1,5 +1,5 @@
 import { taskText, type FieldOrigin, type IndexEntry } from "./index-entry.ts";
-import type { FieldMatch, IndexHit } from "./index-search.ts";
+import type { FieldMatch, IndexHit, IndexQuery } from "./index-search.ts";
 
 export type MatchLocation = {
   index: number;
@@ -56,6 +56,12 @@ function toQueryWord(rawWord: string): QueryWord {
   return { raw, key, substring };
 }
 
+function toQueryWords(text: string | undefined): QueryWord[] {
+  return (text?.normalize("NFKC").toLowerCase().match(WORD_RE) ?? []).map(
+    toQueryWord,
+  );
+}
+
 function valueMatchesWord(text: string, word: QueryWord): boolean {
   if (word.raw.length === 0) return false;
   const normalized = normalizeText(text);
@@ -109,22 +115,13 @@ function assertFieldMatch(
   if (typeof value.word !== "string") {
     throw new TypeError(`hit.matched[${index}].word must be a string`);
   }
-  if (value.filterOnly !== undefined && value.filterOnly !== true) {
-    throw new TypeError(`hit.matched[${index}].filterOnly is invalid`);
-  }
-  if (
-    value.filterWords !== undefined &&
-    (!Array.isArray(value.filterWords) ||
-      value.filterWords.some((word) => typeof word !== "string"))
-  ) {
-    throw new TypeError(`hit.matched[${index}].filterWords is invalid`);
-  }
 }
 
 function locateFieldMatch(
   entry: IndexEntry,
   match: FieldMatch,
   filterWords: readonly QueryWord[] = [],
+  categoryFilterOnly = false,
 ): FieldMatchLocation {
   const word = toQueryWord(match.word);
   const locations: MatchLocation[] = [];
@@ -206,7 +203,7 @@ function locateFieldMatch(
         );
         matchedEntryCategory = true;
       }
-      if (match.filterOnly !== true) {
+      if (!categoryFilterOnly) {
         const sourceCategories = entry.sourceCategories ?? [];
         for (let i = 0; i < sourceCategories.length; i++) {
           const value = sourceCategories[i];
@@ -238,6 +235,7 @@ function locateFieldMatch(
 export function locateQueryMatches(
   hit: IndexHit,
   entry: IndexEntry,
+  query?: IndexQuery,
 ): QueryMatchLocations {
   assertObject(hit, "hit");
   if (typeof hit.id !== "string" || hit.id.length === 0) {
@@ -266,9 +264,16 @@ export function locateQueryMatches(
       locateFieldMatch(
         entry,
         match,
-        match.filterOnly === true
-          ? (match.filterWords ?? [match.word]).map(toQueryWord)
-          : [],
+        match.field === "task" && query?.filters?.task !== undefined
+          ? (query.filters.task.match(WORD_RE) ?? []).map(toQueryWord)
+          : match.field === "useCase" && query?.filters?.useCase !== undefined
+            ? (query.filters.useCase.match(WORD_RE) ?? []).map(toQueryWord)
+            : [],
+        match.field === "category" &&
+          query?.filters?.category === match.word &&
+          !toQueryWords(query.text).some(
+            (queryWord) => queryWord.key === toQueryWord(match.word).key,
+          ),
       ),
     );
   }

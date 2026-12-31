@@ -285,7 +285,14 @@ test("resolves filter matches including hyphenated category slugs", () => {
   });
   assert.equal(result.hits.length, 1);
 
-  const located = locateQueryMatches(result.hits[0], entry);
+  const located = locateQueryMatches(result.hits[0], entry, {
+    filters: {
+      kind: "belt",
+      category: "documents-and-files",
+      task: "archive pdf",
+      useCase: "store pdf",
+    },
+  });
 
   assert.deepEqual(
     located.matches.find((m) => m.field === "category"),
@@ -336,18 +343,16 @@ test("filter-only task and useCase matches include only values satisfying every 
       {
         field: "task",
         word: "review",
-        filterOnly: true,
-        filterWords: ["review", "tests"],
       },
       {
         field: "task",
         word: "tests",
-        filterOnly: true,
-        filterWords: ["review", "tests"],
       },
     ],
   );
-  const taskLocations = locateQueryMatches(taskResult.hits[0], entry);
+  const taskLocations = locateQueryMatches(taskResult.hits[0], entry, {
+    filters: { task: "review tests" },
+  });
   assert.deepEqual(
     taskLocations.matches.find(
       (match) => match.field === "task" && match.word === "tests",
@@ -359,7 +364,14 @@ test("filter-only task and useCase matches include only values satisfying every 
     text: "review",
     filters: { task: "review tests" },
   });
-  const mixedTaskLocations = locateQueryMatches(mixedTaskResult.hits[0], entry);
+  const mixedTaskLocations = locateQueryMatches(
+    mixedTaskResult.hits[0],
+    entry,
+    {
+      text: "review",
+      filters: { task: "review tests" },
+    },
+  );
   assert.deepEqual(
     mixedTaskLocations.matches.find(
       (match) => match.field === "task" && match.word === "tests",
@@ -371,7 +383,9 @@ test("filter-only task and useCase matches include only values satisfying every 
     filters: { useCase: "review tests" },
   });
   assert.equal(useCaseResult.hits.length, 1);
-  const useCaseLocations = locateQueryMatches(useCaseResult.hits[0], entry);
+  const useCaseLocations = locateQueryMatches(useCaseResult.hits[0], entry, {
+    filters: { useCase: "review tests" },
+  });
   assert.deepEqual(
     useCaseLocations.matches.find(
       (match) => match.field === "useCase" && match.word === "tests",
@@ -391,10 +405,12 @@ test("does not attribute source categories to a category filter-only match", () 
   const result = searchIndex([entry], { filters: { category: "security" } });
   assert.equal(result.hits.length, 1);
   assert.deepEqual(result.hits[0].matched, [
-    { field: "category", word: "security", filterOnly: true },
+    { field: "category", word: "security" },
   ]);
 
-  const located = locateQueryMatches(result.hits[0], entry);
+  const located = locateQueryMatches(result.hits[0], entry, {
+    filters: { category: "security" },
+  });
   assert.deepEqual(located.matches, [
     {
       field: "category",
@@ -527,12 +543,17 @@ test("filter-only category matches locate only the exact primary category", () =
   });
   assert.equal(result.hits.length, 1);
 
-  assert.deepEqual(locateQueryMatches(result.hits[0], entry).matches, [
-    {
-      field: "category",
-      word: "security",
-      origin: "worked-out",
-      locations: [{ index: 0, value: "security", origin: "worked-out" }],
-    },
-  ]);
+  assert.deepEqual(
+    locateQueryMatches(result.hits[0], entry, {
+      filters: { category: "security" },
+    }).matches,
+    [
+      {
+        field: "category",
+        word: "security",
+        origin: "worked-out",
+        locations: [{ index: 0, value: "security", origin: "worked-out" }],
+      },
+    ],
+  );
 });

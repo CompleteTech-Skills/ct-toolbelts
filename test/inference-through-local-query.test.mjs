@@ -158,14 +158,10 @@ test("infers distinct evidence from name, tags and description and surfaces work
     {
       field: "task",
       word: "convert",
-      filterOnly: true,
-      filterWords: ["convert", "pdf"],
     },
     {
       field: "task",
       word: "pdf",
-      filterOnly: true,
-      filterWords: ["convert", "pdf"],
     },
   ]);
 
