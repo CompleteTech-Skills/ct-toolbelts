@@ -478,6 +478,46 @@ test("reports unavailable and ambiguous comparison data safely", async () => {
   assert.match(ambiguousHtml, /duplicate entries/);
 });
 
+test("rejects an imported library belt with a local-only addressless server", async () => {
+  const libraryText = serializeBelt({
+    format_version: 1,
+    name: "imported-belt",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "tool",
+        server: "local-only",
+        tools: [{ name: "lookup", fingerprint: FP_1 }],
+      },
+    ],
+  });
+  const previewText = serializeBelt({
+    format_version: 1,
+    name: "preview-belt",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "skill",
+        name: "lint",
+        repo: "github.com/example-org/skills",
+        path: "skills/lint",
+        commit: COMMIT_A,
+      },
+    ],
+  });
+  const preview = await makePreview(previewText);
+  const importedEntry = makeLibraryEntry(libraryText, { origin: "imported" });
+
+  const comparison = compareImportPreviewWithLibraryBelt(
+    preview,
+    importedEntry,
+  );
+
+  assert.equal(comparison.status, "unavailable");
+  assert.equal(comparison.reason, "library-belt-unreadable");
+  assert.ok(comparison.problemCount > 0);
+});
+
 test("escapes untrusted text, avoids mutation, and keeps both sides visible as plain text", async () => {
   const libraryText = serializeBelt({
     format_version: 1,

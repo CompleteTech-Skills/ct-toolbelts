@@ -402,7 +402,8 @@ export function compareImportPreviewWithLibraryBelt(
     );
   }
 
-  const parsedLibrary = readBelt(libraryEntry.text, "local");
+  const mode = libraryEntry.origin === "saved" ? "local" : "portable";
+  const parsedLibrary = readBelt(libraryEntry.text, mode);
   if (!parsedLibrary.ok) {
     const count = parsedLibrary.problems.length;
     return unavailableResult(
