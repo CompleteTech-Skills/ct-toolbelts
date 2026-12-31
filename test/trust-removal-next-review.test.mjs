@@ -13,6 +13,7 @@ import {
   checkTrustState,
   emptyTrustState,
   listTrust,
+  removeTrust,
 } from "../packages/core/src/trust-settings.ts";
 import { sortForApproval } from "../packages/picker/src/belt-approval.ts";
 import { beltReviewRequest } from "../packages/picker/src/belt-review-rows.ts";
@@ -335,6 +336,29 @@ async function withTempTrustStore(initial, fn) {
   }
 }
 
+function alphaActionRow(rows, operation) {
+  const row = rows.find(
+    (entry) =>
+      entry.scopeId === ALPHA_ID &&
+      entry.key.includes(JSON.stringify([operation])),
+  );
+  assert.ok(row);
+  return row;
+}
+
+async function removeAndReopen(screen, open, beforeRows, key) {
+  const removed = await screen.actions[TRUST_REMOVE_ACTION]({ key: [key] });
+  assert.match(removed.announcement ?? "", /Removed/);
+
+  // A failed scan pauses the review whether or not its grant is still saved.
+  const reopenedState = await open().read();
+  assert.deepEqual(
+    listTrust(reopenedState),
+    beforeRows.filter((row) => row.key !== key),
+  );
+  return reopenedState;
+}
+
 test("cancelled removal preserves every saved approval and the rebuilt review after reopening", async () => {
   const initial = makeInitialTrustState();
   await withTempTrustStore(initial, async ({ store, open }) => {
@@ -380,7 +404,7 @@ test("cancelled removal preserves every saved approval and the rebuilt review af
     assert.deepEqual(reopenedState, beforeState);
 
     const afterReview = buildReviewFromState(reopenedState);
-    assert.deepEqual(outcomeMap(afterReview), outcomeMap(beforeReview));
+    assert.deepEqual(afterReview, beforeReview);
     assert.deepEqual(
       afterReview.sorted.ask.map((item) => item.name),
       [],
@@ -396,21 +420,14 @@ test("removing one action for a multi-action item returns only that action quest
   const initial = makeInitialTrustState();
   await withTempTrustStore(initial, async ({ store, open }) => {
     const rows = listTrust(await store.read());
-    const alphaLoadRow = rows.find(
-      (row) =>
-        row.scopeId === ALPHA_ID &&
-        row.key.includes('"load"') &&
-        !row.key.includes('"download"'),
-    );
-    assert.ok(alphaLoadRow);
-
+    const alphaLoadRow = alphaActionRow(rows, "load");
     const screen = createTrustRemovalScreen(store);
-    const removed = await screen.actions[TRUST_REMOVE_ACTION]({
-      key: [alphaLoadRow.key],
-    });
-    assert.match(removed.announcement ?? "", /Removed/);
-
-    const reopenedState = await open().read();
+    const reopenedState = await removeAndReopen(
+      screen,
+      open,
+      rows,
+      alphaLoadRow.key,
+    );
     const review = buildReviewFromState(reopenedState);
 
     assert.deepEqual(outcomeMap(review), {
@@ -452,12 +469,13 @@ test("removing one of two same-label grants with different scopes returns only t
     assert.ok(skillRow);
 
     const screen = createTrustRemovalScreen(store);
-    const removeProvider = await screen.actions[TRUST_REMOVE_ACTION]({
-      key: [providerRow.key],
-    });
-    assert.match(removeProvider.announcement ?? "", /Removed/);
-
-    const afterProviderRemoved = buildReviewFromState(await open().read());
+    const afterProvider = await removeAndReopen(
+      screen,
+      open,
+      initialRows,
+      providerRow.key,
+    );
+    const afterProviderRemoved = buildReviewFromState(afterProvider);
     assert.deepEqual(outcomeMap(afterProviderRemoved), {
       "alpha:download": "allowed",
       "alpha:load": "allowed",
@@ -478,12 +496,13 @@ test("removing one of two same-label grants with different scopes returns only t
       ["paused"],
     );
 
-    const removeSkill = await screen.actions[TRUST_REMOVE_ACTION]({
-      key: [skillRow.key],
-    });
-    assert.match(removeSkill.announcement ?? "", /Removed/);
-
-    const afterBothRemoved = buildReviewFromState(await open().read());
+    const afterSkill = await removeAndReopen(
+      screen,
+      open,
+      listTrust(afterProvider),
+      skillRow.key,
+    );
+    const afterBothRemoved = buildReviewFromState(afterSkill);
     assert.deepEqual(outcomeMap(afterBothRemoved), {
       "alpha:download": "allowed",
       "alpha:load": "allowed",
@@ -509,18 +528,18 @@ test("removing one of two same-label grants with different scopes returns only t
 test("removing a saved approval for a failed-scan item keeps that row paused without disturbing covered rows", async () => {
   const initial = makeInitialTrustState();
   await withTempTrustStore(initial, async ({ store, open }) => {
-    const pausedRow = listTrust(await store.read()).find(
-      (row) => row.scopeId === PAUSED_ID,
-    );
+    const rows = listTrust(await store.read());
+    const pausedRow = rows.find((row) => row.scopeId === PAUSED_ID);
     assert.ok(pausedRow);
 
     const screen = createTrustRemovalScreen(store);
-    const removed = await screen.actions[TRUST_REMOVE_ACTION]({
-      key: [pausedRow.key],
-    });
-    assert.match(removed.announcement ?? "", /Removed/);
-
-    const review = buildReviewFromState(await open().read());
+    const reopenedState = await removeAndReopen(
+      screen,
+      open,
+      rows,
+      pausedRow.key,
+    );
+    const review = buildReviewFromState(reopenedState);
     assert.deepEqual(outcomeMap(review), {
       "alpha:download": "allowed",
       "alpha:load": "allowed",
@@ -544,13 +563,8 @@ test("cancelled and completed removals diverge only on the removed action after 
   const initial = makeInitialTrustState();
   await withTempTrustStore(initial, async (cancelledFixture) => {
     await withTempTrustStore(initial, async (completedFixture) => {
-      const targetRow = listTrust(await completedFixture.store.read()).find(
-        (row) =>
-          row.scopeId === ALPHA_ID &&
-          row.key.includes('"download"') &&
-          !row.key.includes('"load"'),
-      );
-      assert.ok(targetRow);
+      const rows = listTrust(await completedFixture.store.read());
+      const targetRow = alphaActionRow(rows, "download");
 
       const cancelledScreen = createTrustRemovalScreen(cancelledFixture.store);
       const completedScreen = createTrustRemovalScreen(completedFixture.store);
@@ -560,17 +574,16 @@ test("cancelled and completed removals diverge only on the removed action after 
       );
       assert.match(cancelResult.main, /No changes made\./);
 
-      const removeResult = await completedScreen.actions[TRUST_REMOVE_ACTION]({
-        key: [targetRow.key],
-      });
-      assert.match(removeResult.announcement ?? "", /Removed/);
-
-      const cancelledReview = buildReviewFromState(
-        await cancelledFixture.open().read(),
+      const completedState = await removeAndReopen(
+        completedScreen,
+        completedFixture.open,
+        rows,
+        targetRow.key,
       );
-      const completedReview = buildReviewFromState(
-        await completedFixture.open().read(),
-      );
+      const cancelledState = await cancelledFixture.open().read();
+      assert.deepEqual(listTrust(cancelledState), rows);
+      const cancelledReview = buildReviewFromState(cancelledState);
+      const completedReview = buildReviewFromState(completedState);
 
       const cancelledOutcomes = outcomeMap(cancelledReview);
       const completedOutcomes = outcomeMap(completedReview);
@@ -588,26 +601,44 @@ test("cancelled and completed removals diverge only on the removed action after 
   });
 });
 
-test("refused and missing removal requests leave the reopened store and rebuilt review unchanged", async () => {
-  const initial = makeInitialTrustState();
-  await withTempTrustStore(initial, async ({ store, open }) => {
+async function assertReviewUnchanged(attempt) {
+  await withTempTrustStore(makeInitialTrustState(), async ({ store, open }) => {
     const beforeState = await store.read();
     const beforeReview = buildReviewFromState(beforeState);
-    const screen = createTrustRemovalScreen(store);
 
+    await attempt(store, beforeState);
+
+    const reopenedState = await open().read();
+    assert.deepEqual(reopenedState, beforeState);
+    assert.deepEqual(buildReviewFromState(reopenedState), beforeReview);
+  });
+}
+
+test("refusing an agent removal preserves the saved approval and rebuilt review", async () => {
+  await assertReviewUnchanged(async (store, beforeState) => {
+    const alphaLoadRow = alphaActionRow(listTrust(beforeState), "load");
+    await store.update((current) => {
+      const result = removeTrust(current, alphaLoadRow.key, "agent");
+      assert.equal(result.status, "refused");
+      return result.state;
+    });
+  });
+});
+
+test("an empty removal selection leaves the reopened store and review unchanged", async () => {
+  await assertReviewUnchanged(async (store) => {
+    const screen = createTrustRemovalScreen(store);
     const missingSelection = await screen.actions[TRUST_REMOVE_ACTION]({});
     assert.match(missingSelection.main, /Choose one saved entry/);
+  });
+});
 
+test("an unknown removal key leaves the reopened store and review unchanged", async () => {
+  await assertReviewUnchanged(async (store) => {
+    const screen = createTrustRemovalScreen(store);
     const unknownKey = await screen.actions[TRUST_REMOVE_ACTION]({
       key: ["non-existent-key"],
     });
     assert.match(unknownKey.announcement ?? "", /no longer present/i);
-
-    const reopenedState = await open().read();
-    assert.deepEqual(reopenedState, beforeState);
-    assert.deepEqual(
-      outcomeMap(buildReviewFromState(reopenedState)),
-      outcomeMap(beforeReview),
-    );
   });
 });
