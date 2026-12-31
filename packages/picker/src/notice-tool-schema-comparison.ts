@@ -68,11 +68,15 @@ function fallback(notice: UpdateNotice): ViewElement {
   );
 }
 
+// JavaScript lacks Bidi_Class. Match the same right-to-left ranges as waiting-belt-progress.
+const rtlText =
+  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
 function propertyEscapes(name: string): RegExp {
-  // Fingerprints distinguish spellings that render alike after normalization.
-  return name === name.normalize("NFC")
-    ? / {2,}|[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
-    : / {2,}|[\p{Cc}\P{ASCII}]/gu;
+  // Normalization and bidirectional layout can make distinct keys look alike.
+  return rtlText.test(name) || name !== name.normalize("NFC")
+    ? / {2,}|[\p{Cc}\P{ASCII}]/gu
+    : / {2,}|[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
 }
 
 function quoteProperty(name: string): string {

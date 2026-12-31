@@ -29,7 +29,7 @@ function listItems(node) {
 
 function renderedRows(section) {
   return Array.from(
-    renderNodes([section]).matchAll(/<li>([^<]*)<\/li>/g),
+    renderNodes([section]).matchAll(/<li>(.*?)<\/li>/gs),
     ([, text]) => text.replaceAll("&quot;", '"').replace(/[ \t\n\f\r]+/g, " "),
   );
 }
@@ -132,6 +132,56 @@ test("distinguishes a zero-width space from a literal escape in quoted additions
     added,
     'Added required: "id\\\\u200b".',
   ]);
+});
+
+test("keeps digits on the correct side of right-to-left letters in both addition rows", async () => {
+  const properties = { "1\u05d0": {}, "\u05d01": {} };
+  const added = 'Added: "1\\u05d0", "\\u05d01".';
+  assert.deepEqual(
+    [
+      await addedInputRows(properties, ["1\u05d0"]),
+      await addedInputRows(properties, ["\u05d01"]),
+    ],
+    [
+      [added, 'Added required: "1\\u05d0".'],
+      [added, 'Added required: "\\u05d01".'],
+    ],
+  );
+});
+
+test("escapes right-to-left output keys including presentation forms and supplementary letters", async () => {
+  const before = {
+    name: "lookup",
+    outputSchema: {
+      type: "object",
+      properties: { "old\ufe8d": {}, "1\u{1e900}": {}, "\u{1e900}1": {} },
+      required: ["1\u{1e900}"],
+    },
+  };
+  const after = {
+    name: "lookup",
+    outputSchema: {
+      type: "object",
+      properties: {
+        id: {},
+        "id\u00e9\u0627": {},
+        "1\u{1e900}": {},
+        "\u{1e900}1": { type: "string" },
+      },
+      required: ["id", "\u{1e900}1"],
+    },
+  };
+  assert.deepEqual(
+    renderedRows(await compare(before, after, ["outputSchema"])),
+    [
+      'Added: "id", "id\\u00e9\\u0627".',
+      'Added required: "id".',
+      'Removed: "old\\ufe8d".',
+      'Now required: "\\ud83a\\udd001".',
+      'Now optional: "1\\ud83a\\udd00".',
+      'Changed definition: "\\ud83a\\udd001".',
+    ],
+  );
 });
 
 test("keeps canonically equivalent required keys distinct", async () => {
