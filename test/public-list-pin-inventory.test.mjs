@@ -3,13 +3,14 @@ import test from "node:test";
 import { buildBeltList } from "../packages/core/src/belt-list.ts";
 import { inventoryPublicListPinChanges } from "../packages/core/src/public-list-pin-inventory.ts";
 
-function skillYaml(name, repo, skillPath, commit) {
+function skillYaml(name, repo, skillPath, commit, foundOn) {
   return [
     "  - kind: skill",
     `    name: ${name}`,
     `    repo: ${repo}`,
     `    path: ${skillPath}`,
     `    commit: "${commit}"`,
+    ...(foundOn ? [`    found_on: [${foundOn.join(", ")}]`] : []),
   ];
 }
 
@@ -418,6 +419,46 @@ test("reports reordered items, tools, metadata, and comments as file-only drift"
     { file: "belts/meta.yaml", reasons: ["sha256", "metadata"] },
     { file: "belts/reorder.yaml", reasons: ["sha256", "order"] },
   ]);
+});
+
+test("reports skill name and found_on edits as metadata, not order", () => {
+  const cases = [
+    {
+      previous: skillYaml("one", "github.com/org/repo", "skills/one", COMMIT_A),
+      current: skillYaml(
+        "renamed",
+        "github.com/org/repo",
+        "skills/one",
+        COMMIT_A,
+      ),
+    },
+    {
+      previous: skillYaml(
+        "one",
+        "github.com/org/repo",
+        "skills/one",
+        COMMIT_A,
+        ["skills.sh"],
+      ),
+      current: skillYaml("one", "github.com/org/repo", "skills/one", COMMIT_A, [
+        "skillsmp",
+      ]),
+    },
+  ];
+
+  for (const { previous, current } of cases) {
+    const committed = mustBuild([
+      { name: "alpha.yaml", text: beltYaml("alpha", previous) },
+    ]);
+    const built = mustBuild([
+      { name: "alpha.yaml", text: beltYaml("alpha", current) },
+    ]);
+    const result = inventoryPublicListPinChanges(committed.text, built);
+    assert.equal(result.status, "changed");
+    assert.deepEqual(result.fileOnlyDrift, [
+      { file: "belts/alpha.yaml", reasons: ["sha256", "metadata"] },
+    ]);
+  }
 });
 
 test("reordered belt rows and JSON formatting drift stay non-current without pin changes", () => {

@@ -406,6 +406,39 @@ function beltMetadataJson(belt: Belt): string {
   return canonicalJson(metadata);
 }
 
+function itemOrderKeys(belt: Belt): string[] {
+  const keys: string[] = [];
+  for (const item of belt.items) {
+    if (item.kind === "skill") {
+      keys.push(JSON.stringify(["skill", item.repo, item.path]));
+    } else {
+      keys.push(JSON.stringify(["tool-server", item.server]));
+      for (const tool of item.tools) {
+        keys.push(JSON.stringify(["tool", item.server, tool.name]));
+      }
+    }
+  }
+  return keys;
+}
+
+function itemMetadataJson(belt: Belt): string {
+  const metadata = belt.items.flatMap((item): string[] =>
+    item.kind === "skill"
+      ? [
+          canonicalJson([
+            JSON.stringify(["skill", item.repo, item.path]),
+            {
+              name: item.name,
+              ...(item.found_on ? { found_on: item.found_on } : {}),
+            },
+          ]),
+        ]
+      : [],
+  );
+  metadata.sort(compareCodeUnits);
+  return canonicalJson(metadata);
+}
+
 function driftReasons(
   previous: BeltListEntry,
   current: BeltListEntry,
@@ -414,11 +447,15 @@ function driftReasons(
   if (previous.sha256 !== current.sha256) {
     reasons.push("sha256");
   }
-  if (beltMetadataJson(previous.belt) !== beltMetadataJson(current.belt)) {
+  if (
+    beltMetadataJson(previous.belt) !== beltMetadataJson(current.belt) ||
+    itemMetadataJson(previous.belt) !== itemMetadataJson(current.belt)
+  ) {
     reasons.push("metadata");
   }
   if (
-    canonicalJson(previous.belt.items) !== canonicalJson(current.belt.items)
+    canonicalJson(itemOrderKeys(previous.belt)) !==
+    canonicalJson(itemOrderKeys(current.belt))
   ) {
     reasons.push("order");
   }
