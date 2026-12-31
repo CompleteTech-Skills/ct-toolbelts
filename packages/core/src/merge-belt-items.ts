@@ -90,7 +90,6 @@ export function mergeBeltItems(
   const conflictEntries: SummaryEntry[] = [];
   const gainedSet = new Set<string>();
   const conflictSet = new Set<string>();
-  const gainedSkillNames = new Set<string>();
   const skillByKey = new Map<string, SkillItem>();
   const serverByName = new Map<string, ToolServerItem>();
 
@@ -104,7 +103,6 @@ export function mergeBeltItems(
         skillByKey.set(key, copy);
         items.push(copy);
         if (trackGained) {
-          gainedSkillNames.add(copy.name);
           addSummary(gainedEntries, gainedSet, id, {
             kind: "skill",
             skill: copy,
@@ -220,20 +218,35 @@ export function mergeBeltItems(
   for (const item of existing) apply(item, false);
   for (const item of added) apply(item, true);
 
-  // Gains must stand apart from all retained skills. For names already
-  // shared in the saved belt, qualify only distinct conflicts with each
-  // other so a lone plain conflict still gets the picker's ambiguity warning.
-  const skillNameCounts = new Map<string, number>();
-  for (const skill of skillByKey.values()) {
-    if (!gainedSkillNames.has(skill.name) && !conflictSet.has(skillId(skill))) {
-      continue;
+  // Qualify labels when multiple gains or conflicts share a name. A single
+  // gain and conflict keep plain labels so the picker can flag ambiguity.
+  const summaryCounts = (entries: SummaryEntry[]): Map<string, number> => {
+    const counts = new Map<string, number>();
+    for (const entry of entries) {
+      if (entry.kind !== "skill") continue;
+      counts.set(entry.skill.name, (counts.get(entry.skill.name) ?? 0) + 1);
     }
-    skillNameCounts.set(skill.name, (skillNameCounts.get(skill.name) ?? 0) + 1);
+    return counts;
+  };
+  const gainedSkillCounts = summaryCounts(gainedEntries);
+  const conflictSkillCounts = summaryCounts(conflictEntries);
+  const mergedSkillCounts = new Map<string, number>();
+  for (const skill of skillByKey.values()) {
+    mergedSkillCounts.set(
+      skill.name,
+      (mergedSkillCounts.get(skill.name) ?? 0) + 1,
+    );
   }
 
   const formatEntry = (entry: SummaryEntry): string => {
     if (entry.kind === "label") return entry.label;
-    return (skillNameCounts.get(entry.skill.name) ?? 0) > 1
+    const gainedCount = gainedSkillCounts.get(entry.skill.name) ?? 0;
+    const conflictCount = conflictSkillCounts.get(entry.skill.name) ?? 0;
+    return gainedCount > 1 ||
+      conflictCount > 1 ||
+      (gainedCount > 0 &&
+        conflictCount === 0 &&
+        (mergedSkillCounts.get(entry.skill.name) ?? 0) > 1)
       ? qualifiedSkillLabel(entry.skill)
       : entry.skill.name;
   };

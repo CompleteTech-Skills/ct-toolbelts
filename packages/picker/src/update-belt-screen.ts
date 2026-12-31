@@ -289,11 +289,14 @@ export function updateBeltView(
   proposal: BeltUpdateOffer,
   state: UpdateBeltViewState = {},
 ): PickerView {
-  const offer = { ...proposal, items: conflictLookupItems(proposal) };
+  const offer = proposal;
+  const conflictItems = conflictLookupItems(proposal);
   const name = state.name ?? "";
   const requiresFreshOffer = state.requiresFreshOffer === true;
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
-  children.push(el("p", {}, "Gained: ", ...offer.gained));
+  if (offer.gained.length > 0) {
+    children.push(el("p", {}, "Gained: ", offer.gained.join(", ")));
+  }
 
   if (state.message !== undefined && state.message.length > 0) {
     children.push(el("p", { class: "error", role: "status" }, state.message));
@@ -327,7 +330,7 @@ export function updateBeltView(
               "ul",
               {},
               ...offer.conflicts.map((item) =>
-                el("li", {}, ...conflictNodes(item, offer.items)),
+                el("li", {}, ...conflictNodes(item, conflictItems)),
               ),
             ),
           ]

@@ -127,6 +127,19 @@ test("mergeBeltItems keeps plain labels when skill names are unambiguous", () =>
   assert.deepEqual(result.conflicts, ["site-check"]);
 });
 
+test("mergeBeltItems keeps a single gained and conflicting namesake plain", () => {
+  const result = mergeBeltItems(
+    [skill("guide", REPO_A, "skills/one", COMMIT_A)],
+    [
+      skill("guide", REPO_A, "skills/one", COMMIT_B),
+      skill("guide", REPO_A, "skills/two", COMMIT_C),
+    ],
+  );
+
+  assert.deepEqual(result.gained, ["guide"]);
+  assert.deepEqual(result.conflicts, ["guide"]);
+});
+
 test("mergeBeltItems disambiguates a gained skill colliding with an existing skill", () => {
   const result = mergeBeltItems(
     [skill("audit", REPO_A, "skills/audit", COMMIT_A)],
@@ -290,6 +303,16 @@ test("update offer and screen list every distinct colliding gain and conflict wh
 
   // Picker screen renders every distinct gained label and conflict label.
   const html = renderPage(updateBeltView(offer));
+  assert.match(html, /Gained: [^<]*, /);
+  const addedSection = /<h3>Added items<\/h3>([\s\S]*?)<\/section>/.exec(
+    html,
+  )?.[1];
+  assert.ok(addedSection);
+  assert.equal(
+    (addedSection.match(/folder <code>skills\/audit-links<\/code>/g) ?? [])
+      .length,
+    1,
+  );
   for (const label of offer.gained) {
     assert.ok(html.includes(label), `expected gained label in HTML: ${label}`);
   }
