@@ -172,10 +172,17 @@ test("bounds default concurrency, deduplicates repeated pins, and preserves orde
     assert.equal(results[i].folder.path, `cache/${pins[i].folder}`);
     assert.deepEqual(results[i].folder.identity, pins[i]);
   }
-  // Repeated positions share the exact deduplicated result object.
-  assert.strictEqual(results[0], results[2]);
-  assert.strictEqual(results[3], results[results.length - 2]);
-  assert.strictEqual(results[results.length - 3], results[results.length - 1]);
+  // Repeated positions share the read but receive isolated result objects.
+  assert.deepEqual(results[0], results[2]);
+  assert.deepEqual(results[3], results[results.length - 2]);
+  assert.deepEqual(results[results.length - 3], results[results.length - 1]);
+  assert.notStrictEqual(results[0], results[2]);
+  assert.notStrictEqual(results[0].folder, results[2].folder);
+  const siblingFiles = [...results[2].folder.files];
+  results[0].folder.files.push("mutated");
+  results[0].folder.identity.folder = "mutated";
+  assert.deepEqual(results[2].folder.files, siblingFiles);
+  assert.equal(results[2].folder.identity.folder, pins[2].folder);
 });
 
 test("respects a custom concurrency bound and snapshots identities before awaiting reads", async () => {
@@ -249,7 +256,8 @@ test("respects a custom concurrency bound and snapshots identities before awaiti
   assert.equal(results[0].status, "available");
   assert.equal(results[1].status, "missing");
   assert.equal(results[2].status, "available");
-  assert.strictEqual(results[0], results[3]);
+  assert.deepEqual(results[0], results[3]);
+  assert.notStrictEqual(results[0], results[3]);
 });
 
 test("keeps missing entries and individual read failures separate so later work finishes", async () => {
@@ -298,7 +306,8 @@ test("keeps missing entries and individual read failures separate so later work 
   assert.equal(results[2].error, returned);
   assert.equal(results[3].status, "available");
   assert.equal(results[3].folder.path, "cache/succeeds-after-errors");
-  assert.strictEqual(results[4], results[0]);
+  assert.deepEqual(results[4], results[0]);
+  assert.notStrictEqual(results[4], results[0]);
 });
 
 test("rejects invalid maxConcurrency values without invoking the reader", async () => {
@@ -406,7 +415,8 @@ test("reads a temporary cache populated from synthetic fixtures for two exact co
   );
   await assertInventory(results[0].folder, first.filesByFolder.alpha);
   await assertInventory(results[2].folder, second.filesByFolder.alpha);
-  assert.strictEqual(results[0], results[3]);
+  assert.deepEqual(results[0], results[3]);
+  assert.notStrictEqual(results[0], results[3]);
   await assertInventory(results[4].folder, first.filesByFolder.beta);
 });
 

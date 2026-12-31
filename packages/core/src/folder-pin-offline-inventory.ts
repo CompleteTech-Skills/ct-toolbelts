@@ -26,6 +26,27 @@ export type OfflineFolderPinInventoryOptions = {
 /** Default maximum number of distinct offline cache reads in flight at once. */
 export const DEFAULT_OFFLINE_PIN_READ_CONCURRENCY = 4;
 
+function cloneResult(result: OfflineFolderPinResult): OfflineFolderPinResult {
+  if (result.status === "available") {
+    return {
+      status: "available",
+      folder: {
+        path: result.folder.path,
+        files: [...result.folder.files],
+        identity: {
+          repository: result.folder.identity.repository,
+          folder: result.folder.identity.folder,
+          commit: result.folder.identity.commit,
+        },
+      },
+    };
+  }
+  if (result.status === "missing") {
+    return { status: "missing" };
+  }
+  return { status: "error", error: result.error };
+}
+
 async function readCachedPin(
   pin: SkillFolderIdentity,
   cacheRoot: string,
@@ -105,5 +126,5 @@ export async function inventoryOfflineFolderPins(
   };
 
   await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
-  return positions.map((index) => uniqueResults[index]!);
+  return positions.map((index) => cloneResult(uniqueResults[index]!));
 }
