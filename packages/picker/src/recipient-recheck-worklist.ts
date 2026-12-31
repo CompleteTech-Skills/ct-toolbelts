@@ -111,7 +111,11 @@ function announcement(list: RecipientRecheckWorklist): string {
         : `${checks.length} checks remain`;
     return `${count}. ${checks.join(" ")}`;
   }
-  const confirmed = list.confirmedUnavailable.length;
+  const confirmed = list.confirmedUnavailable.reduce(
+    (total, entry) =>
+      total + (entry.reason === "repo-no-access" ? 1 : entry.tools.length),
+    0,
+  );
   if (!confirmed) return "No checks remain.";
   return `No checks remain. ${confirmed === 1 ? "1 item is" : `${confirmed} items are`} confirmed unavailable.`;
 }

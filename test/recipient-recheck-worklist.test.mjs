@@ -223,6 +223,31 @@ test("each refresh announces all current checks, including newly unknown facts a
   ]);
 });
 
+test("one pending server check can confirm two unavailable tools", () => {
+  const local = {
+    ...belt,
+    items: [server("example-mcp-server", "create_page", "publish_page")],
+  };
+  const pending = refreshRecipientRecheckWorklist(local, unknownFacts);
+  assert.equal(
+    pending.view.announcement,
+    "1 check remains. Check for local server example-mcp-server.",
+  );
+
+  const { view } = refreshRecipientRecheckWorklist(local, {
+    ...unknownFacts,
+    serverPresent: () => false,
+  });
+  assert.match(
+    renderPage(view),
+    /Unavailable items \(2 tools in 1 server group\)/,
+  );
+  assert.equal(
+    view.announcement,
+    "No checks remain. 2 items are confirmed unavailable.",
+  );
+});
+
 test("finishing all checks can mean a denial, a partial import or full availability", () => {
   const denied = { repoAccess: () => "no-access", serverPresent: () => false };
   const local = { ...belt, items: belt.items.slice(0, 2) };
@@ -231,7 +256,11 @@ test("finishing all checks can mean a denial, a partial import or full availabil
   const none = refreshRecipientRecheckWorklist(local, denied);
   assert.equal(
     none.view.announcement,
-    "No checks remain. 2 items are confirmed unavailable.",
+    "No checks remain. 3 items are confirmed unavailable.",
+  );
+  assert.match(
+    renderPage(none.view),
+    /Unavailable items \(1 skill and 2 tools in 1 server group\)/,
   );
   assert.deepEqual(none.worklist.choices, ["cancel"]);
   const [onlyChoice] = submittedChoices(none.view);
