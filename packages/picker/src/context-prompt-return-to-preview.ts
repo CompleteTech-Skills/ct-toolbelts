@@ -63,6 +63,7 @@ type Suspension = {
   callback: ContextPreviewCallback;
   flow: ContextPromptFlow;
   state?: ContextPromptState;
+  reading: boolean;
   busy: boolean;
 };
 
@@ -81,22 +82,22 @@ export function createContextPromptReturnToPreview(
       return null;
     }
     if (suspended.busy) return null;
+    // The caller's report is independent of the submitted form. Keep the
+    // suspension itself so a pending submission sees the latest report too.
+    if (next) suspended.request = copyContextPromptRequest(next);
     return suspended;
   }
 
   // Keep the displayed flow intact until the latest settings read wins.
-  function beginRead(current: Suspension, next?: ContextPromptRequest) {
-    suspended = {
-      ...current,
-      request: next ? copyContextPromptRequest(next) : current.request,
-    };
+  function beginRead(current: Suspension) {
+    suspended = { ...current, reading: true };
     return suspended;
   }
 
   async function resumeCurrent(current: Suspension): Promise<boolean> {
     if (current !== suspended || current.busy || !current.state) return false;
     // Retire all pending reads, even if the callback fails and is retried.
-    const claimed = { ...current, busy: true };
+    const claimed = { ...current, reading: false, busy: true };
     suspended = claimed;
     try {
       await current.callback({
@@ -118,6 +119,7 @@ export function createContextPromptReturnToPreview(
         selectedItemIds: [...ids],
         callback,
         flow: createContextPromptFlow(store),
+        reading: false,
         busy: false,
       };
       suspended = current;
@@ -135,14 +137,18 @@ export function createContextPromptReturnToPreview(
             : "The active agent or model changed while the context prompt was open",
         );
       }
-      const reading = beginRead(current, nextRequest);
+      const editing = beginRead(current);
       const flow = createContextPromptFlow(store);
-      const state = await flow.edit(reading.request);
-      if (reading === suspended && !reading.busy) {
-        reading.flow = flow;
-        reading.state = state;
+      try {
+        const state = await flow.edit(editing.request);
+        if (editing === suspended && !editing.busy) {
+          editing.flow = flow;
+          editing.state = state;
+        }
+        return state;
+      } finally {
+        editing.reading = false;
       }
-      return state;
     },
 
     async handle(submitted, activeRequest) {
@@ -150,16 +156,18 @@ export function createContextPromptReturnToPreview(
       if (!current) return null;
       // Rejected forms must not displace another submission or its draft.
       const values = copyForm(submitted);
-      const problem = current.flow.validate(values);
+      const problem = current.flow.validate(values, current.reading);
       if (problem) return { state: problem, resumed: false };
       let saved;
       const action = contextSizeAction(values);
       if (action === "save-context-size" || action === "skip-context-size") {
-        current = beginRead(current, activeRequest);
-        saved = await store.get({ ...current.request.key });
+        current = beginRead(current);
+        try {
+          saved = await store.get({ ...current.request.key });
+        } finally {
+          current.reading = false;
+        }
         if (current !== suspended || current.busy) return null;
-      } else if (activeRequest) {
-        current.request = copyContextPromptRequest(activeRequest);
       }
       const { request } = current;
       // Cancel can supersede a settings read, but the store cannot undo a write.
@@ -187,8 +195,6 @@ export function createContextPromptReturnToPreview(
     async cancel(activeRequest) {
       const current = activeSuspension(activeRequest);
       if (!current) return false;
-      if (activeRequest)
-        current.request = copyContextPromptRequest(activeRequest);
       current.state = current.flow.dismiss(current.request);
       return resumeCurrent(current);
     },

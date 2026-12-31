@@ -16,6 +16,14 @@ const request = {
   report: { totalWindow: null, freeSpace: null },
 };
 
+function measuredRequest() {
+  return {
+    ...request,
+    phase: "mid-session",
+    report: { totalWindow: null, freeSpace: 7_000 },
+  };
+}
+
 function setup() {
   let content;
   const file = {
@@ -371,19 +379,26 @@ test("an old Cancel cannot discard a newer selection's correction for the same p
   const current = buttonValues(await preview.edit(), "Cancel");
   const draft = await preview.handle(save("999"));
   assert.deepEqual(buttonValues(draft.state, "Cancel"), current);
-  const refused = await preview.handle(old);
+  await store.set(key, 48_000);
+  const latest = measuredRequest();
+  const refused = await preview.handle(old, latest);
+  latest.report.freeSpace = 0;
   assert.equal(refused.resumed, false);
   assert.ok(refused.state.problem);
+  assert.deepEqual(refused.state.saved, draft.state.saved);
   assert.deepEqual(refused.state.view.attempted, draft.state.view.attempted);
   assert.deepEqual(buttonValues(refused.state, "Cancel"), current);
   assert.deepEqual(resumed, []);
 
   const result = await preview.handle(current);
   assert.equal(result.state.cancelled, true);
+  assert.deepEqual(result.state.saved, draft.state.saved);
+  assert.equal(result.state.freeSpaceLabel, "Free space: 7000 tokens");
   assert.deepEqual(resumed, [
     { selectedItemIds: ["two"], state: result.state },
   ]);
-  assert.equal(file.writes, 1);
+  assert.equal((await store.get(key)).tokens, 48_000);
+  assert.equal(file.writes, 2);
 });
 
 test("only the current edit can cancel a failed correction of a skip", async () => {
@@ -479,6 +494,96 @@ test("a mismatched Cancel cannot refresh the answer behind an open editor", asyn
 const secondRequest = { ...request, key: { ...key, model: "second" } };
 
 for (const action of ["Save", "Not sure"]) {
+  const expected =
+    action === "Save" ? { state: "set", tokens: 64_000 } : { state: "skipped" };
+
+  test(`standalone ${action} checks the latest agent and model without a settings refresh`, async () => {
+    const { store, file, flow } = setup();
+    await store.set(key, 32_000);
+    const edit = await flow.edit(request);
+    const values =
+      action === "Save" ? save("64000") : buttonValues(edit, action);
+    for (const other of [
+      secondRequest,
+      { ...request, key: { ...key, agent: "other" } },
+    ]) {
+      const rejected = await flow.handle(values, other);
+      assert.match(rejected.problem, /does not match/i);
+      assert.deepEqual(rejected.saved, edit.saved);
+      assert.deepEqual(
+        buttonValues(rejected, "Cancel"),
+        buttonValues(edit, "Cancel"),
+      );
+    }
+    assert.deepEqual(await store.get(key), edit.saved);
+    assert.equal(file.writes, 1);
+  });
+
+  test(`standalone ${action} copies the latest report without a settings refresh`, async () => {
+    const { store, file, flow } = setup();
+    await store.set(key, 32_000);
+    const edit = await flow.edit(request);
+    const latest = measuredRequest();
+    const pending = flow.handle(
+      action === "Save" ? save("64000") : buttonValues(edit, action),
+      latest,
+    );
+    latest.report.freeSpace = 0;
+    const result = await pending;
+    assert.equal(result.problem, null);
+    assert.equal(result.freeSpaceLabel, "Free space: 7000 tokens");
+    assert.equal(result.estimate, false);
+    assert.deepEqual(result.saved, expected);
+    assert.deepEqual(await store.get(key), expected);
+    assert.equal(file.writes, 2);
+  });
+
+  test(`invalid token fields cannot displace a pending ${action}`, async () => {
+    const { store, file } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    const resumed = [];
+    await preview.suspend(request, ["one"], (value) => resumed.push(value));
+    const edit = await preview.edit();
+    const draft = await preview.handle(save("999"));
+    const get = store.get;
+    const read = Promise.withResolvers();
+    let reads = 0;
+    store.get = (key) => (++reads === 1 ? read.promise : get(key));
+    const pending = preview.handle(
+      action === "Save" ? save("64000") : buttonValues(edit, action),
+    );
+    const { tokens, ...missing } = save("32000");
+    for (const values of [
+      { ...missing, tokens: [...tokens, "48000"] },
+      missing,
+      { ...missing, tokens: [] },
+      { ...missing, tokens: [48000] },
+      save("32K"),
+      save("998"),
+      save("100000001"),
+    ]) {
+      const rejected = await preview.handle(values);
+      assert.equal(rejected.resumed, false);
+      assert.ok(rejected.state.problem);
+      assert.deepEqual(
+        rejected.state.view.attempted,
+        draft.state.view.attempted,
+      );
+    }
+    store.get = get;
+    read.resolve(edit.saved);
+    const result = await pending;
+    assert.equal(result?.resumed, true);
+    assert.equal(reads, 1);
+    assert.deepEqual(result.state.saved, expected);
+    assert.deepEqual(resumed, [
+      { selectedItemIds: ["one"], state: result.state },
+    ]);
+    assert.deepEqual(await store.get(key), expected);
+    assert.equal(file.writes, 2);
+  });
+
   test(`a rejected ${action} cannot interrupt the displayed model's pending Save`, async () => {
     const { store, file } = setup();
     await store.set(key, 32_000);
@@ -501,7 +606,7 @@ for (const action of ["Save", "Not sure"]) {
       { ...other, agent: [] },
       { ...other, action: [...other.action, "skip-context-size"] },
     ]) {
-      const rejected = await preview.handle(values, request);
+      const rejected = await preview.handle(values, measuredRequest());
       assert.equal(rejected.resumed, false);
       assert.ok(rejected.state.problem);
     }
@@ -509,6 +614,7 @@ for (const action of ["Save", "Not sure"]) {
     read.resolve(edit.saved);
     const result = await pending;
     assert.equal(result?.resumed, true);
+    assert.equal(result.state.freeSpaceLabel, "Free space: 7000 tokens");
     assert.equal(reads, 1);
     assert.deepEqual(resumed, [
       { selectedItemIds: ["one"], state: result.state },
@@ -517,6 +623,59 @@ for (const action of ["Save", "Not sure"]) {
     assert.equal(file.writes, 2);
   });
 }
+
+test("a standalone correction can refresh the answer without replacing the request", async () => {
+  const { store, flow } = setup();
+  await store.set(key, 32_000);
+  const edit = await flow.edit(measuredRequest());
+  await store.set(key, 48_000);
+  const refreshed = await store.get(key);
+  const failed = await flow.handle(save("999"), undefined, refreshed);
+  assert.ok(failed.problem);
+  assert.deepEqual(failed.saved, refreshed);
+  refreshed.tokens = 64_000;
+  const cancelled = await flow.handle(buttonValues(edit, "Cancel"));
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.saved.tokens, 48_000);
+  assert.equal(cancelled.freeSpaceLabel, "Free space: 7000 tokens");
+});
+
+test("a rejected standalone Cancel keeps a matching report for the current edit", async () => {
+  const { store, flow, file } = setup();
+  await store.set(key, 32_000);
+  const old = buttonValues(await flow.edit(request), "Cancel");
+  const current = buttonValues(await flow.edit(), "Cancel");
+  const draft = await flow.handle(save("999"));
+  const refused = await flow.handle(old, measuredRequest());
+  assert.ok(refused.problem);
+  assert.deepEqual(refused.view.attempted, draft.view.attempted);
+  const cancelled = await flow.handle(current);
+  assert.equal(cancelled.cancelled, true);
+  assert.equal(cancelled.freeSpaceLabel, "Free space: 7000 tokens");
+  assert.deepEqual(cancelled.saved, draft.saved);
+  assert.equal(file.writes, 1);
+});
+
+test("a failed settings read leaves the next correction free to refresh", async () => {
+  const { store } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  await preview.suspend(request, ["one"], () =>
+    assert.fail("unexpected resume"),
+  );
+  await preview.edit();
+  const get = store.get;
+  store.get = async () => {
+    throw new Error("read failed");
+  };
+  await assert.rejects(preview.handle(save("64000")), /read failed/);
+  store.get = get;
+  await store.set(key, 48_000);
+  const correction = await preview.handle(save("999"));
+  assert.equal(correction.resumed, false);
+  assert.equal(correction.state.view.attempted.value, "999");
+  assert.equal(correction.state.saved.tokens, 48_000);
+});
 
 test("a preview submits the values it checked before the settings read", async () => {
   const { store } = setup();

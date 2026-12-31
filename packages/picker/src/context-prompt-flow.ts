@@ -64,8 +64,11 @@ export type ContextPromptFlow = {
   edit(request?: ContextPromptRequest): Promise<ContextPromptState>;
   /** Dismiss the preview without submitting an answer, including the first question. */
   dismiss(latestRequest?: ContextPromptRequest): ContextPromptState;
-  /** Check the displayed form before a preview starts an asynchronous refresh. */
-  validate(values: ActionValues): ContextPromptState | null;
+  /** Check tokens too if a new submission would displace a pending read. */
+  validate(
+    values: ActionValues,
+    checkTokens?: boolean,
+  ): ContextPromptState | null;
   handle(
     values: ActionValues,
     latestRequest?: ContextPromptRequest,
@@ -152,6 +155,11 @@ function singleValue(values: ActionValues, name: string): string | undefined {
 
 export function contextSizeAction(values: ActionValues): string | undefined {
   return singleValue(values, "action");
+}
+
+function readSave(values: ActionValues) {
+  const attempted = singleValue(values, "tokens") ?? "";
+  return { attempted, ...readContextSize({ tokens: [attempted] }) };
 }
 
 function buildContext(
@@ -264,13 +272,19 @@ export function createContextPromptFlow(
     return buildState(prompt);
   }
 
-  function dismiss(latestRequest?: ContextPromptRequest): ContextPromptState {
-    const prompt = requireCurrent();
-    if (prompt.writing) return buildState(prompt, saving);
+  function updateRequest(prompt: Prompt, latestRequest?: ContextPromptRequest) {
+    if (prompt.writing) return saving;
     if (latestRequest && !matchesKey(prompt.request.key, latestRequest.key)) {
-      return buildState(prompt, wrongPair);
+      return wrongPair;
     }
     if (latestRequest) prompt.request = copyContextPromptRequest(latestRequest);
+    return null;
+  }
+
+  function dismiss(latestRequest?: ContextPromptRequest): ContextPromptState {
+    const prompt = requireCurrent();
+    const problem = updateRequest(prompt, latestRequest);
+    if (problem) return buildState(prompt, problem);
     prompt.editId = undefined;
     prompt.draft = undefined;
     return { ...buildState(prompt), cancelled: true };
@@ -278,19 +292,15 @@ export function createContextPromptFlow(
 
   async function write(
     prompt: Prompt,
-    attempted?: string,
+    size?: ReturnType<typeof readSave>,
   ): Promise<ContextPromptState> {
-    let answer: ContextSizeAnswer;
-    if (attempted === undefined) {
-      answer = { state: "skipped" };
-    } else {
-      const checked = readContextSize({ tokens: [attempted] });
-      if (!checked.ok) {
-        prompt.draft = { value: attempted, status: "unsaved" };
-        return buildState(prompt, checked.message);
-      }
-      answer = { state: "set", tokens: checked.tokens };
+    if (size && !size.ok) {
+      prompt.draft = { value: size.attempted, status: "unsaved" };
+      return buildState(prompt, size.message);
     }
+    const answer: ContextSizeAnswer = size
+      ? { state: "set", tokens: size.tokens }
+      : { state: "skipped" };
 
     // A later open or edit has its own prompt, even for the same pair.
     prompt.writing = true;
@@ -298,11 +308,10 @@ export function createContextPromptFlow(
       if (answer.state === "skipped") await store.skip(prompt.request.key);
       else await store.set(prompt.request.key, answer.tokens);
     } catch {
-      prompt.draft =
-        attempted === undefined
-          ? undefined
-          : { value: attempted, status: "save unconfirmed" };
-      return buildState(prompt, saveError(attempted));
+      prompt.draft = size
+        ? { value: size.attempted, status: "save unconfirmed" }
+        : undefined;
+      return buildState(prompt, saveError(size?.attempted));
     } finally {
       prompt.writing = false;
     }
@@ -312,7 +321,11 @@ export function createContextPromptFlow(
     return buildState(prompt);
   }
 
-  function validate(values: ActionValues): ContextPromptState | null {
+  function checkSubmission(
+    values: ActionValues,
+    latestRequest?: ContextPromptRequest,
+    checkTokens = false,
+  ): ContextPromptState | null {
     const prompt = requireCurrent();
     const { request, saved, editId } = prompt;
     function invalid(message: string) {
@@ -331,6 +344,9 @@ export function createContextPromptFlow(
       );
     }
 
+    // Check the displayed prompt first, then keep a matching report even
+    // when the submitted form belongs to a different edit.
+    const requestProblem = updateRequest(prompt, latestRequest);
     const action = contextSizeAction(values);
     if (
       action !== "save-context-size" &&
@@ -355,13 +371,20 @@ export function createContextPromptFlow(
     ) {
       return invalid("This Cancel button does not match the current edit.");
     }
-    if (prompt.writing) return invalid(saving);
+    if (requestProblem) return invalid(requestProblem);
+    // Ordinary corrections refresh the saved answer before showing the draft.
+    if (checkTokens && action === "save-context-size") {
+      const size = readSave(values);
+      if (!size.ok) return invalid(size.message);
+    }
     return null;
   }
 
   return {
     dismiss,
-    validate,
+    validate(values, checkTokens) {
+      return checkSubmission(values, undefined, checkTokens);
+    },
     open(request) {
       return activate(request);
     },
@@ -369,26 +392,20 @@ export function createContextPromptFlow(
       return activate(request ?? requireCurrent().request, randomUUID());
     },
     async handle(values, latestRequest, refreshedAnswer) {
-      const problem = validate(values);
+      const problem = checkSubmission(values, latestRequest);
       if (problem) return problem;
       const action = contextSizeAction(values);
-      if (action === "cancel-context-size") return dismiss(latestRequest);
+      if (action === "cancel-context-size") return dismiss();
 
       const prompt = requireCurrent();
-      if (latestRequest && refreshedAnswer) {
-        if (!matchesKey(prompt.request.key, latestRequest.key)) {
-          return buildState(prompt, wrongPair);
-        }
-        prompt.request = copyContextPromptRequest(latestRequest);
-        prompt.saved = copyAnswer(refreshedAnswer);
+      if (refreshedAnswer) prompt.saved = copyAnswer(refreshedAnswer);
+      if (latestRequest || refreshedAnswer) {
         // A refresh continues this edit, including any correction.
         prompt.editId ??= randomUUID();
       }
       return write(
         prompt,
-        action === "save-context-size"
-          ? (singleValue(values, "tokens") ?? "")
-          : undefined,
+        action === "save-context-size" ? readSave(values) : undefined,
       );
     },
   };
