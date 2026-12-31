@@ -80,6 +80,40 @@ function cloneItem(item: BeltItem): BeltItem {
   };
 }
 
+function conflictingRows(rows: readonly SaveQuestionItem[]): boolean {
+  const first = rows[0]?.item;
+  if (!first || rows.length < 2) return false;
+
+  if (first.kind === "skill") {
+    return rows.some(
+      ({ item }) =>
+        item.kind !== "skill" ||
+        item.name !== first.name ||
+        item.repo !== first.repo ||
+        item.path !== first.path ||
+        item.commit !== first.commit,
+    );
+  }
+
+  if (
+    rows.some(
+      ({ item }) =>
+        item.kind !== "tool" ||
+        item.server !== first.server ||
+        item.package !== first.package ||
+        item.url !== first.url,
+    )
+  ) {
+    return true;
+  }
+  return (
+    mergeBeltItems(
+      [],
+      rows.map(({ item }) => item),
+    ).conflicts.length > 0
+  );
+}
+
 function suggestName(job: string | undefined, takenNames: readonly string[]) {
   const words = job ? (job.toLowerCase().match(/[a-z0-9]+/g) ?? []) : [];
   const raw = words.join("-");
@@ -140,8 +174,13 @@ export async function answerSaveQuestion(
   }
 
   const selected = record.selected;
-  const known = new Map<string, SaveQuestionItem>();
-  for (const item of q.items) known.set(refKey(item.ref), item);
+  const known = new Map<string, SaveQuestionItem[]>();
+  for (const item of q.items) {
+    const key = refKey(item.ref);
+    const rows = known.get(key);
+    if (rows) rows.push(item);
+    else known.set(key, [item]);
+  }
 
   const chosenItems: BeltItem[] = [];
   const seenRefs = new Set<string>();
@@ -161,14 +200,20 @@ export async function answerSaveQuestion(
       }
       const ref = entry as ItemRef;
       const key = refKey(ref);
-      const match = known.get(key);
-      if (!match) {
+      const matches = known.get(key);
+      if (!matches) {
         problems.push(`Unknown selected item: ${ref.kind}:${ref.id}`);
         continue;
       }
       if (!seenRefs.has(key)) {
         seenRefs.add(key);
-        chosenItems.push(match.item);
+        if (conflictingRows(matches)) {
+          problems.push(
+            `Selected item ${ref.kind}:${ref.id} matches conflicting candidates. Refresh the list and select an unambiguous item.`,
+          );
+        } else {
+          chosenItems.push(...matches.map((match) => match.item));
+        }
       }
     }
   }
