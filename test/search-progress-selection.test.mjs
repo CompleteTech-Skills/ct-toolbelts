@@ -131,6 +131,14 @@ test("keeps checked rows through duplicate attribution and waits for pending sou
     renderUpdate(final.view).main,
     /value="arrives-late"[^>]* checked/,
   );
+  assert.equal(
+    final.view.body.some(
+      (node) =>
+        typeof node !== "string" &&
+        node.attrs["aria-label"] === "Unresolved selections",
+    ),
+    true,
+  );
   assert.match(
     renderUpdate(final.view).announcement,
     /1 selected item no longer available/,
