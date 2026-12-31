@@ -29,6 +29,8 @@ export type SearchState =
       skipped: readonly SkippedSource[];
       selectedIds?: readonly string[];
       allSourcesFailed?: boolean;
+      pendingSources?: readonly string[];
+      unresolvedSelectionIds?: readonly string[];
     }
   | {
       state: "offline";
@@ -273,6 +275,16 @@ export function searchView(s: SearchState): PickerView {
     case "results": {
       const body: ViewNode[] = [searchForm(s.text)];
       const allFailed = s.allSourcesFailed === true && s.skipped.length > 0;
+      if (s.pendingSources && s.pendingSources.length > 0) {
+        body.push(
+          el(
+            "section",
+            { "aria-label": "Sources still searching" },
+            el("h2", {}, "Still searching"),
+            el("p", {}, s.pendingSources.join(", ")),
+          ),
+        );
+      }
       if (allFailed) {
         body.push(el("h2", {}, "All sources failed"));
         body.push(
@@ -304,11 +316,38 @@ export function searchView(s: SearchState): PickerView {
       } else {
         body.push(...renderRows(s.rows, s.selectedIds));
       }
+      if (s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0) {
+        body.push(
+          el(
+            "p",
+            { class: "error", "aria-label": "Unresolved selections" },
+            "Selected items no longer available: ",
+            s.unresolvedSelectionIds.join(", "),
+          ),
+        );
+      }
+      const uncheckedSelectionIds = (s.selectedIds ?? []).filter(
+        (id) => !s.rows.some((row) => row.id === id),
+      );
+      if (
+        (!s.pendingSources || s.pendingSources.length === 0) &&
+        s.skipped.length > 0 &&
+        uncheckedSelectionIds.length > 0
+      ) {
+        const skippedNames = s.skipped.map((entry) => entry.source).join(", ");
+        body.push(
+          el(
+            "p",
+            { "aria-label": "Selections could not be checked" },
+            `${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because these sources were skipped: ${skippedNames}.`,
+          ),
+        );
+      }
       const counts = `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.`;
       return {
         title: TITLE,
         body,
-        announcement: allFailed ? `All sources failed. ${counts}` : counts,
+        announcement: `${allFailed ? "All sources failed. " : ""}${counts}${s.pendingSources && s.pendingSources.length > 0 ? ` ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}.` : ""}${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${(!s.pendingSources || s.pendingSources.length === 0) && s.skipped.length > 0 && uncheckedSelectionIds.length > 0 ? ` ${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
       };
     }
   }
