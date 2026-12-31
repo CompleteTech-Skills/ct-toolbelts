@@ -256,10 +256,10 @@ async function compareCopies(selected, current) {
   return review(selected, async () => ({ entries: [current], unreadable: [] }));
 }
 
-function assertIncomplete(result, id) {
+function assertIncomplete(result, ...ids) {
   assert.equal(result.status, "incomplete");
   assert.equal(result.reason, "unreadable-records");
-  assert.deepEqual(result.unreadable, [id]);
+  assert.deepEqual(result.unreadable, ids);
   assert.equal(result.changes, null);
   assert.ok(!("alternative" in result));
   const html = renderUpdate(result.view).main;
@@ -332,6 +332,166 @@ test("malformed alternatives are unreadable even under the old id", async () => 
     await compareCopies(selected, { ...imported, id: undefined }),
     "invalid-library-entry",
   );
+});
+
+test("a reused id cannot turn another belt into a comparison or an alternative", async () => {
+  const selected = entry([server("alpha")]);
+  const imported = entry([server("alpha", true)], "imported");
+  const other = {
+    ...selected,
+    name: "different-belt",
+    text: imported.text.replace(selected.name, "different-belt"),
+  };
+  const missing = await compareCopies(selected, other);
+  assert.equal(missing.status, "missing");
+  assert.equal(missing.changes, null);
+  for (const entries of [
+    [other, imported],
+    [imported, other],
+  ]) {
+    const result = await review(selected, async () => ({
+      entries,
+      unreadable: [],
+    }));
+    assert.equal(result.status, "alternative");
+    assert.equal(result.alternative.id, imported.id);
+    assert.equal(result.alternative.name, selected.name);
+    assert.equal(result.changes, null);
+    assert.doesNotMatch(renderUpdate(result.view).main, /different-belt/);
+  }
+});
+
+test("the retained and current name and version must agree with their own text", async () => {
+  const selected = entry([server("alpha")]);
+  const current = entry([server("alpha", true)]);
+  for (const [original, replacement] of [
+    [selected.name, "different-belt"],
+    [selected.version, "2.0.0"],
+  ]) {
+    for (const [before, after] of [
+      [
+        selected,
+        { ...current, text: current.text.replace(original, replacement) },
+      ],
+      [
+        { ...selected, text: selected.text.replace(original, replacement) },
+        current,
+      ],
+    ]) {
+      const html = assertIncomplete(
+        await compareCopies(before, after),
+        selected.id,
+      );
+      assert.doesNotMatch(html, /passes the format checks|Resolved/);
+    }
+  }
+  assertIncomplete(
+    await compareCopies(selected, { ...current, name: "different-belt" }),
+    current.id,
+  );
+});
+
+test("a contradictory name cannot hide the selection or its alternative", async () => {
+  const selected = entry([server("alpha")]);
+  const imported = entry([server("alpha", true)], "imported");
+  const wrongLabel = { ...selected, name: "wrong-label" };
+  assertIncomplete(await compareCopies(wrongLabel, selected), selected.id);
+  assertIncomplete(
+    await compareCopies(selected, { ...imported, name: "wrong-label" }),
+    imported.id,
+  );
+});
+
+test("offering an alternative requires consistent identities for both copies", async () => {
+  const selected = entry([server("alpha")]);
+  const imported = entry([server("alpha", true)], "imported", "2.0.0");
+  for (const candidate of [imported, { ...imported, id: selected.id }]) {
+    for (const text of [
+      candidate.text.replace(candidate.name, "different-belt"),
+      candidate.text.replace(candidate.version, "3.0.0"),
+    ]) {
+      assertIncomplete(
+        await compareCopies(selected, { ...candidate, text }),
+        candidate.id,
+      );
+    }
+  }
+  assertIncomplete(
+    await compareCopies({ ...selected, version: "3.0.0" }, imported),
+    selected.id,
+  );
+  const result = await compareCopies(selected, imported);
+  assert.equal(result.status, "alternative");
+  assert.equal(result.alternative.version, imported.version);
+});
+
+test("a malformed listing cannot establish that a selection is missing", async () => {
+  const selected = entry([server("alpha")]);
+  const imported = entry([server("alpha", true)], "imported");
+  const other = {
+    ...imported,
+    name: "different-belt",
+    text: imported.text.replace(imported.name, "different-belt"),
+  };
+  for (const record of [
+    { ...imported, name: undefined },
+    { ...imported, name: "" },
+    { ...other, version: null },
+    { ...other, storedAt: undefined },
+    { ...other, origin: "unknown" },
+    { ...other, text: undefined },
+  ]) {
+    assertIncomplete(await compareCopies(selected, record), imported.id);
+  }
+  assertIncomplete(
+    await compareCopies(selected, { ...other, id: undefined }),
+    "invalid-library-entry",
+  );
+  assert.equal((await compareCopies(selected, other)).status, "missing");
+});
+
+test("conflicting copies of one name and origin are incomplete in either order, even under distinct ids", async () => {
+  const selected = entry([server("alpha")]);
+  for (const origin of ["imported", "saved"]) {
+    const first = entry([server("alpha", true)], origin);
+    const newer = entry([server("alpha", true)], origin, "2.0.0");
+    for (const other of [newer, { ...first, text: "" }]) {
+      const second = { ...other, id: "second" };
+      for (const entries of [
+        [first, second],
+        [second, first],
+      ]) {
+        const result = await review(selected, async () => ({
+          entries,
+          unreadable: [],
+        }));
+        assertIncomplete(result, first.id, second.id);
+      }
+    }
+  }
+});
+
+test("without the selected id a same-origin alternative takes precedence in either order", async () => {
+  for (const origin of ["saved", "imported"]) {
+    const selected = entry([server("alpha", true)], origin);
+    const replacement = { ...selected, id: "replacement" };
+    const other = entry(
+      [server("beta", true)],
+      origin === "saved" ? "imported" : "saved",
+    );
+    for (const entries of [
+      [replacement, other],
+      [other, replacement],
+    ]) {
+      const result = await review(selected, async () => ({
+        entries,
+        unreadable: [],
+      }));
+      assert.equal(result.status, "alternative");
+      assert.equal(result.alternative.id, replacement.id);
+      assert.equal(result.changes, null);
+    }
+  }
 });
 
 test("a duplicate alternative id is ambiguous across the entire listing in either order", async () => {
@@ -523,7 +683,7 @@ test("a different skill repository or path cannot inherit a bad commit", async (
   }
 });
 
-test("a repeated skill keeps its identity and uses position to break ties", async () => {
+test("a repeated skill keeps its identity and uses occurrence to break ties", async () => {
   const [skill] = await mixedItems();
   const broken = { ...skill, commit: "abc" };
   const repeated = entry([broken, skill]);
@@ -538,6 +698,88 @@ test("a repeated skill keeps its identity and uses position to break ties", asyn
   assert.deepEqual(replaced.changes.continuing, []);
   assert.equal(replaced.changes.resolved.length, 2);
   assert.equal(replaced.changes.new.length, 2);
+});
+
+function assertMovedDuplicates({ changes, view }, from, to, first, suffixes) {
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.equal(changes.continuing.length, suffixes.length);
+  const html = renderUpdate(view).main;
+  for (const [i, suffix] of suffixes.entries()) {
+    const { previous, current } = changes.continuing[i];
+    assert.equal(previous.field, from + suffix);
+    assert.equal(current.field, to + suffix);
+    assert.ok(current.fix.includes(`${first}${suffix} (line `));
+    assert.ok(html.includes(current.fix));
+    assert.ok(!html.includes(previous.fix));
+  }
+}
+
+test("moving another server ahead of duplicate servers keeps both warnings", async () => {
+  const alpha = { ...server("alpha"), package: "npm:alpha@1.2.3" };
+  const beta = server("beta", true);
+  const result = await compareCopies(
+    entry([alpha, alpha, beta]),
+    entry([beta, alpha, alpha]),
+  );
+  assertMovedDuplicates(result, "items[1]", "items[2]", "items[1]", [
+    "",
+    ".server",
+  ]);
+});
+
+test("repeated README skills keep both warnings after a server moves ahead of them", async () => {
+  const [skill, tools] = await mixedItems();
+  const result = await compareCopies(
+    entry([skill, skill, tools]),
+    entry([tools, skill, skill]),
+  );
+  assertMovedDuplicates(result, "items[1]", "items[2]", "items[1]", ["", ""]);
+});
+
+test("inserting a named tool before duplicate tools keeps both warnings", async () => {
+  const alpha = server("alpha", true);
+  const [inspect] = alpha.tools;
+  const publish = { ...inspect, name: "publish" };
+  const result = await compareCopies(
+    entry([{ ...alpha, tools: [inspect, inspect] }]),
+    entry([{ ...alpha, tools: [publish, inspect, inspect] }]),
+  );
+  assertMovedDuplicates(
+    result,
+    "items[0].tools[1]",
+    "items[0].tools[2]",
+    "items[0].tools[1]",
+    ["", ".name"],
+  );
+});
+
+test("a tool warning follows the matching server and tool occurrences when both lists shift", async () => {
+  const alpha = server("alpha", true);
+  const [inspect] = alpha.tools;
+  const bad = { ...inspect, fingerprint: "bad" };
+  const publish = { ...inspect, name: "publish" };
+  const { changes } = await compareCopies(
+    entry([alpha, { ...alpha, tools: [inspect, bad] }]),
+    entry([
+      server("beta", true),
+      alpha,
+      { ...alpha, tools: [publish, inspect, bad] },
+    ]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.deepEqual(
+    changes.continuing.map(({ previous, current }) => [
+      previous.field,
+      current.field,
+    ]),
+    [
+      ["items[1].tools[1].fingerprint", "items[2].tools[2].fingerprint"],
+      ["items[1].server", "items[2].server"],
+      ["items[1].tools[1].name", "items[2].tools[2].name"],
+    ],
+  );
 });
 
 test("duplicate tools keep both current fixes after a line shift or server move", async () => {
@@ -661,7 +903,7 @@ test("the same error on a different named tool at the same position is new", asy
   assert.equal(changes.new.length, 1);
 });
 
-test("an ambiguous tool name keeps positional matching even if only one copy has duplicates", async () => {
+test("tool occurrences stay distinct even if only one copy has duplicates", async () => {
   const alpha = server("alpha", true);
   const bad = { name: "inspect", fingerprint: "bad" };
   const single = entry([{ ...alpha, tools: [bad] }]);

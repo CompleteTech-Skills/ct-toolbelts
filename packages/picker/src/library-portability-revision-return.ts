@@ -58,9 +58,49 @@ function copyEntry({
   return { id, origin, name, version, storedAt, text };
 }
 
-async function snapshot(library: LibraryRevisionReader) {
+async function snapshot(library: LibraryRevisionReader, prior: LibraryEntry) {
   const { entries, unreadable } = await library.list();
-  return { entries: entries.map(copyEntry), unreadable: [...unreadable] };
+  const copies = entries.map(copyEntry);
+  const review = await reviewLibraryPortability({
+    list: async () => ({ entries: copies, unreadable: [...unreadable] }),
+  });
+  const invalid = new Set(review.unreadable);
+  const byId = new Map<string, LibraryEntry>();
+  const candidates: LibraryEntry[] = [];
+  for (const entry of copies) {
+    const { id, name, origin, version } = entry;
+    if (!usableIdentity(id)) {
+      invalid.add("invalid-library-entry");
+      continue;
+    }
+    if (byId.has(id) || !usableIdentity(name) || !usableIdentity(version))
+      invalid.add(id);
+    byId.set(id, entry);
+
+    // Only a namesake can be selected, even if a reader reused the ID.
+    if (name !== prior.name) continue;
+    const other = candidates.find((candidate) => candidate.origin === origin);
+    if (other) {
+      invalid.add(other.id);
+      invalid.add(id);
+    } else if (origin === prior.origin) {
+      // Reconciliation checks the ID first, then takes the first namesake.
+      candidates.unshift(entry);
+    } else candidates.push(entry);
+  }
+
+  // A wrong label can hide a matching copy. Check the excluded records too,
+  // after ruling out duplicate IDs so each review belongs to its own text.
+  for (const record of review.entries) {
+    if (record.name === prior.name || invalid.has(record.id)) continue;
+    const entry = byId.get(record.id);
+    if (!entry || "error" in copySource(entry, record)) invalid.add(record.id);
+  }
+  return {
+    entries: candidates,
+    unreadable: [...invalid].sort(),
+    review,
+  };
 }
 
 const itemPrefix = /^items\[(\d+)\](?=\.|$)/;
@@ -71,19 +111,29 @@ const siteField = /^\.found_on\[(\d+)\]$/;
 type ListKey = [value: string, occurrence: number];
 
 type Item = {
-  key: string;
+  key: ListKey;
   server: string | null;
   foundOn?: ListKey[];
-  tools?: { names: (string | null)[]; repeated: Set<string> };
+  tools?: (ListKey | null)[];
 };
 
 function usableIdentity(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
 }
 
+// Count within one list and identity so unrelated insertions never shift a key.
+function occurrenceCounter() {
+  const counts = new Map<string, number>();
+  return (key: string): ListKey => {
+    const occurrence = counts.get(key) ?? 0;
+    counts.set(key, occurrence + 1);
+    return [key, occurrence];
+  };
+}
+
 function listKeys(values: unknown): ListKey[] {
   if (!Array.isArray(values)) return [];
-  const counts = new Map<string, number>();
+  const nextKey = occurrenceCounter();
   return values.map((value: unknown) => {
     // Even invalid non-text entries can repeat. Match the reader's treatment
     // of mappings as independent of key order.
@@ -93,16 +143,13 @@ function listKeys(values: unknown): ListKey[] {
         Object.entries(part).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
       );
     });
-    const occurrence = counts.get(key) ?? 0;
-    counts.set(key, occurrence + 1);
-    return [key, occurrence];
+    return nextKey(key);
   });
 }
 
 function describeTools(tools: unknown[]) {
-  const seen = new Set<string>();
-  const repeated = new Set<string>();
-  const names = tools.map((tool) => {
+  const nextKey = occurrenceCounter();
+  return tools.map((tool) => {
     if (
       !tool ||
       typeof tool !== "object" ||
@@ -110,56 +157,54 @@ function describeTools(tools: unknown[]) {
       !usableIdentity(tool.name)
     )
       return null;
-    if (seen.has(tool.name)) repeated.add(tool.name);
-    seen.add(tool.name);
-    return tool.name;
+    return nextKey(tool.name);
   });
-  return { names, repeated };
 }
 
-function describeItem(item: unknown, index: number): Item | null {
-  if (!item || typeof item !== "object" || !("kind" in item)) return null;
-  if (item.kind === "skill") {
-    const repo = "repo" in item && usableIdentity(item.repo) ? item.repo : null;
-    const path = "path" in item && usableIdentity(item.path) ? item.path : null;
+function describeItems(items: unknown[]): (Item | null)[] {
+  const nextKey = occurrenceCounter();
+  return items.map((item, index) => {
+    if (!item || typeof item !== "object" || !("kind" in item)) return null;
+    if (item.kind === "skill") {
+      const repo =
+        "repo" in item && usableIdentity(item.repo) ? item.repo : null;
+      const path =
+        "path" in item && usableIdentity(item.path) ? item.path : null;
+      return {
+        key: nextKey(
+          JSON.stringify(["skill", repo, path, repo && path ? null : index]),
+        ),
+        server: null,
+        foundOn: "found_on" in item ? listKeys(item.found_on) : [],
+      };
+    }
+    if (item.kind !== "tool") return null;
+    const server =
+      "server" in item && usableIdentity(item.server) ? item.server : null;
     return {
-      key: JSON.stringify(["skill", repo, path, repo && path ? null : index]),
-      server: null,
-      foundOn: "found_on" in item ? listKeys(item.found_on) : [],
+      key: nextKey(JSON.stringify(["tool", server ?? index])),
+      server,
+      tools: describeTools(
+        "tools" in item && Array.isArray(item.tools) ? item.tools : [],
+      ),
     };
-  }
-  if (item.kind !== "tool") return null;
-  const server =
-    "server" in item && usableIdentity(item.server) ? item.server : null;
-  return {
-    key: JSON.stringify(["tool", server ?? index]),
-    server,
-    tools: describeTools(
-      "tools" in item && Array.isArray(item.tools) ? item.tools : [],
-    ),
-  };
+  });
 }
 
 type Revision = {
   issues: Issue[];
   tasks: ListKey[];
   items: (Item | null)[];
-  // A null value marks a repeated identity. Keep each occurrence in items.
-  byKey: Map<string, Item | null>;
 };
 
 function revisionIssues(
   review: LibraryPortabilityEntryReview,
-  text: string,
+  root: object,
 ): Revision {
-  // Both sources parsed, but a schema error can prevent readBelt from
-  // returning the values needed to identify a moved list entry.
-  const value = review.needsEditing ? parseBeltSource(text).value : null;
-  const root = value && typeof value === "object" ? value : {};
   const tasks = "tasks" in root ? listKeys(root.tasks) : [];
   const items =
     "items" in root && Array.isArray(root.items)
-      ? root.items.map(describeItem)
+      ? describeItems(root.items)
       : [];
   const result: Issue[] = [];
   function add(scope: Issue["scope"], problems: BeltProblem[]) {
@@ -172,14 +217,10 @@ function revisionIssues(
   add("shared", review.sharedProblems);
   add("local-only", review.localOnlyProblems);
   add("portable-only", review.portableOnlyProblems);
-  const byKey = new Map<string, Item | null>();
-  for (const item of items) {
-    if (item) byKey.set(item.key, byKey.has(item.key) ? null : item);
-  }
-  return { issues: result, tasks, items, byKey };
+  return { issues: result, tasks, items };
 }
 
-function fieldKey(field: string, revision: Revision, other: Revision) {
+function fieldKey(field: string, revision: Revision) {
   const task = taskField.exec(field);
   if (task) return ["tasks", revision.tasks[Number(task[1])]];
   const prefix = itemPrefix.exec(field);
@@ -188,56 +229,39 @@ function fieldKey(field: string, revision: Revision, other: Revision) {
   const item = revision.items[index];
   if (!item) return field;
 
-  // Retain the identity and add a position on both sides if either repeats it.
-  const peer = other.byKey.get(item.key);
-  const repeated = revision.byKey.get(item.key) === null || peer === null;
-  const itemKey = [item.key, repeated ? index : null];
   const relative = field.slice(prefix[0].length);
   const site = siteField.exec(relative);
   const siteKey = site && item.foundOn?.[Number(site[1])];
-  if (siteKey) return [itemKey, "found_on", siteKey];
+  if (siteKey) return [item.key, "found_on", siteKey];
   const tool = toolPrefix.exec(relative);
-  if (!tool || !item.tools) return [itemKey, relative];
-  const toolIndex = Number(tool[1]);
-  const name = item.tools.names[toolIndex];
-  if (!name) return [itemKey, relative];
-
-  const counterpart = repeated ? other.items[index] : peer;
-  const repeatedTool =
-    item.tools.repeated.has(name) || counterpart?.tools?.repeated.has(name);
-  const toolKey = [name, repeatedTool ? toolIndex : null];
-  return [itemKey, toolKey, relative.slice(tool[0].length)];
+  const toolKey = tool && item.tools?.[Number(tool[1])];
+  if (toolKey) return [item.key, toolKey, relative.slice(tool[0].length)];
+  return [item.key, relative];
 }
 
 function issueKey(
   { scope, field, message, fix }: Issue,
   revision: Revision,
-  other: Revision,
 ): string {
   // Duplicate fixes cite the first occurrence, which can move independently.
   const advice = fix.replace(
     /^(Keep the first (?:entry|server|tool)) at \S+ \(line \d+\)/,
     "$1",
   );
-  return JSON.stringify([
-    scope,
-    fieldKey(field, revision, other),
-    message,
-    advice,
-  ]);
+  return JSON.stringify([scope, fieldKey(field, revision), message, advice]);
 }
 
 function compare(previous: Revision, current: Revision): Changes {
   const remaining = new Map<string, Issue[]>();
   for (const issue of previous.issues) {
-    const key = issueKey(issue, previous, current);
+    const key = issueKey(issue, previous);
     const bucket = remaining.get(key) ?? [];
     bucket.push(issue);
     remaining.set(key, bucket);
   }
   const changes: Changes = { resolved: [], continuing: [], new: [] };
   for (const issue of current.issues) {
-    const prior = remaining.get(issueKey(issue, current, previous))?.shift();
+    const prior = remaining.get(issueKey(issue, current))?.shift();
     if (prior) changes.continuing.push({ previous: prior, current: issue });
     else changes.new.push(issue);
   }
@@ -255,24 +279,33 @@ function location(issue: BeltProblem): string {
   return `${issue.field}, line ${issue.line}`;
 }
 
-function parseErrors(
-  label: string,
-  text: string,
+function copySource(
+  entry: LibraryEntry,
   review: LibraryPortabilityEntryReview,
-): ViewNode[] {
+): { root: object } | { error: string } {
   try {
-    ensureBeltSourceParseable(text);
-    return [];
+    // A schema error can prevent readBelt from returning the parsed fields.
+    // Keep the reader's size and depth limits even for those copies.
+    if (review.needsEditing) ensureBeltSourceParseable(entry.text);
+    const { value } = parseBeltSource(entry.text);
+    if (
+      !value ||
+      typeof value !== "object" ||
+      !("name" in value) ||
+      value.name !== entry.name ||
+      !("version" in value) ||
+      value.version !== entry.version
+    )
+      return {
+        error: "has a name or version that does not match its library record.",
+      };
+    return { root: value };
   } catch {
     // Both modes stop at the same parse error, before any schema checks.
     const [problem] = review.sharedProblems;
-    return [
-      el(
-        "p",
-        {},
-        `${label} copy could not be parsed at ${location(problem)}. ${problem.message} ${problem.fix}`,
-      ),
-    ];
+    return {
+      error: `could not be parsed at ${location(problem)}. ${problem.message} ${problem.fix}`,
+    };
   }
 }
 
@@ -317,9 +350,10 @@ export async function reviewLibraryPortabilityRevisionReturn(
   library: LibraryRevisionReader,
 ): Promise<LibraryPortabilityRevisionReturn> {
   const prior = copyEntry(selected);
-  const listing = snapshot(library);
-  const reader = { list: () => listing };
-  const selection = await reconcileLibraryRevisionSelection(prior, reader);
+  const listing = snapshot(library, prior);
+  const selection = await reconcileLibraryRevisionSelection(prior, {
+    list: () => listing,
+  });
   function screen(message: string, ...details: ViewNode[]): PickerView {
     return {
       title: "Belt portability",
@@ -365,7 +399,18 @@ export async function reviewLibraryPortabilityRevisionReturn(
       ),
     };
   }
+  const previousReview = await reviewLibraryPortability({
+    list: async () => ({ entries: [prior], unreadable: [] }),
+  });
+  const previous = previousReview.entries[0];
+  if (!previous) return incomplete(previousReview.unreadable);
+  const before = copySource(prior, previous);
   if (selection.status === "missing") {
+    if ("error" in before)
+      return incomplete(
+        [prior.id],
+        el("p", {}, `Previous copy ${before.error}`),
+      );
     return {
       ...unavailable,
       status: "missing",
@@ -377,26 +422,32 @@ export async function reviewLibraryPortabilityRevisionReturn(
     selection.status === "alternative"
       ? selection.alternative
       : selection.entry;
-  // Selection takes the first match. Check its ID across the entire snapshot,
-  // including records with a different name or origin.
-  if (!usableIdentity(entry.id)) return incomplete(["invalid-library-entry"]);
-  if (
-    (await listing).entries.filter((candidate) => candidate.id === entry.id)
-      .length !== 1
-  )
-    return incomplete([entry.id]);
-
-  const review = await reviewLibraryPortability(reader);
-  if (review.unreadable.length) return incomplete(review.unreadable);
+  const { review } = await listing;
   const current = review.entries.find((candidate) => candidate.id === entry.id);
   if (!current) return incomplete([entry.id]);
-  if (
-    selection.status === "alternative" ||
-    entry.origin !== prior.origin ||
-    entry.name !== prior.name
-  ) {
-    const errors = parseErrors("Alternative", entry.text, current);
-    if (errors.length) return incomplete([entry.id], ...errors);
+  const alternative =
+    selection.status === "alternative" || entry.origin !== prior.origin;
+  const after = copySource(entry, current);
+  if ("error" in before || "error" in after) {
+    const ids = new Set<string>();
+    const details: ViewNode[] = [];
+    if ("error" in before) {
+      ids.add(prior.id);
+      details.push(el("p", {}, `Previous copy ${before.error}`));
+    }
+    if ("error" in after) {
+      ids.add(entry.id);
+      details.push(
+        el(
+          "p",
+          {},
+          `${alternative ? "Alternative" : "Current"} copy ${after.error}`,
+        ),
+      );
+    }
+    return incomplete([...ids], ...details);
+  }
+  if (alternative) {
     const { id, origin, name, version, storedAt } = entry;
     return {
       ...unavailable,
@@ -408,19 +459,9 @@ export async function reviewLibraryPortabilityRevisionReturn(
     };
   }
 
-  const previousReview = await reviewLibraryPortability({
-    list: async () => ({ entries: [prior], unreadable: [] }),
-  });
-  const previous = previousReview.entries[0];
-  if (!previous) return incomplete([prior.id]);
-  const errors = [
-    ...parseErrors("Previous", prior.text, previous),
-    ...parseErrors("Current", entry.text, current),
-  ];
-  if (errors.length) return incomplete([entry.id], ...errors);
   const changes = compare(
-    revisionIssues(previous, prior.text),
-    revisionIssues(current, entry.text),
+    revisionIssues(previous, before.root),
+    revisionIssues(current, after.root),
   );
   const { status, differences } = selection;
   const message =
