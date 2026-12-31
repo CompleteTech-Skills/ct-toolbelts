@@ -334,8 +334,8 @@ test("retains the last successful pagination advertisement across lifecycle roun
     page: 1,
     results: ["f1"],
     more: false,
-    lastSuccessfulMore: true,
   });
+  assert.equal(second.lastSuccessfulMoreBySource.failed, true);
   assert.equal(
     compareLostSourcePages(first, second).skipped[0].moreAdvertised,
     true,

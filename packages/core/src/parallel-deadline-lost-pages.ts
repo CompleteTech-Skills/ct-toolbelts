@@ -62,7 +62,10 @@ export function compareLostSourcePages<R>(
       reason: failure.reason,
       lastSuccessfulPage: prior?.page ?? null,
       availableRows: prior?.results.length ?? 0,
-      moreAdvertised: prior?.lastSuccessfulMore ?? prior?.more ?? false,
+      moreAdvertised:
+        previous.lastSuccessfulMoreBySource?.[failure.source] ??
+        prior?.more ??
+        false,
       answered: prior !== undefined,
     });
   }

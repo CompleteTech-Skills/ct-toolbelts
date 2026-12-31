@@ -26,6 +26,7 @@ export type SearchPageNextOptions = {
 
 export type SearchPageSnapshot<R> = SearchAllResult<R> & {
   readonly progress: readonly SourcePageProgress<R>[];
+  readonly lastSuccessfulMoreBySource?: Readonly<Record<string, boolean>>;
   readonly hasMore: boolean;
   readonly round: number;
 };
@@ -59,11 +60,15 @@ function cloneState<R>(state: SourcePageState<R>): SourcePageState<R> {
       page: entry.page,
       results: cloneResults(entry.results),
       more: entry.more,
-      ...(entry.lastSuccessfulMore === undefined
-        ? {}
-        : { lastSuccessfulMore: entry.lastSuccessfulMore }),
     })),
     skipped: state.skipped.map((entry) => ({ ...entry })),
+    ...(state.lastSuccessfulMoreBySource === undefined
+      ? {}
+      : {
+          lastSuccessfulMoreBySource: {
+            ...state.lastSuccessfulMoreBySource,
+          },
+        }),
   };
 }
 
@@ -87,6 +92,9 @@ function buildSnapshot<R>(
     })),
     skipped: cloned.skipped,
     progress: cloned.progress,
+    ...(cloned.lastSuccessfulMoreBySource === undefined
+      ? {}
+      : { lastSuccessfulMoreBySource: cloned.lastSuccessfulMoreBySource }),
     hasMore: hasContinuingSources(cloned),
     round,
   };
@@ -161,11 +169,15 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
               page: entry.page,
               results: cloneResults(entry.results),
               more: entry.more,
-              ...(entry.lastSuccessfulMore === undefined
-                ? {}
-                : { lastSuccessfulMore: entry.lastSuccessfulMore }),
             })),
             skipped: result.skipped.map((entry) => ({ ...entry })),
+            ...(result.lastSuccessfulMoreBySource === undefined
+              ? {}
+              : {
+                  lastSuccessfulMoreBySource: {
+                    ...result.lastSuccessfulMoreBySource,
+                  },
+                }),
           };
           round += 1;
           inFlight = undefined;
