@@ -157,11 +157,8 @@ test("late consumer combines stored prefix and later rounds without duplicate de
       ["load", 3],
     ],
   );
-  const subsequent = [];
   async function afterStart(type, item, cause) {
-    const event = await record(type, item, cause);
-    subsequent.push(event);
-    return event;
+    return record(type, item, cause);
   }
 
   // First use of the automatic reload arrives after the late consumer subscribes/starts.
@@ -177,9 +174,13 @@ test("late consumer combines stored prefix and later rounds without duplicate de
   await afterStart("round-end");
   await afterStart("round-end");
 
-  const assembled = [...prefix, ...subsequent];
+  const refreshed = await lateConsumer.refresh();
+  const assembled = [...lateConsumer.list()];
   const expected = uninterrupted.list();
+  assert.deepEqual(refreshed, expected);
   assert.deepEqual(assembled, expected);
+  assert.deepEqual(await lateConsumer.refresh(), expected);
+  assert.deepEqual(lateConsumer.list(), expected);
   assert.deepEqual(
     buildLoadUseRoundMatrix(assembled),
     buildLoadUseRoundMatrix(expected),
@@ -202,7 +203,10 @@ test("late consumer combines stored prefix and later rounds without duplicate de
       ["round-end", 5],
     ],
   );
-  assert.equal(new Set(assembled).size, assembled.length);
+  assert.equal(
+    new Set(assembled.map((event) => JSON.stringify(event))).size,
+    assembled.length,
+  );
 
   const reopened = await openSessionEvents({ root, sessionId, files, now });
   assert.deepEqual(reopened.list(), assembled);
