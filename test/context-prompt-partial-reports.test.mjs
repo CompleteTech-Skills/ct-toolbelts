@@ -59,8 +59,11 @@ test("partial capacity reports preserve estimates, zero, and editable answers ac
     personPresent: true,
   });
   assert.equal(totalOnly.shouldPrompt, false);
-  assert.equal(totalOnly.freeSpaceLabel, "Free space: 128000 tokens");
-  assert.equal(totalOnly.estimate, false);
+  assert.equal(
+    totalOnly.freeSpaceLabel,
+    "Free space: 128000 tokens (estimate)",
+  );
+  assert.equal(totalOnly.estimate, true);
 
   const resident = { id: "skill:resident", kind: "skill", tokens: 12_000 };
   const midTotalOnly = await flow.open({
@@ -157,7 +160,10 @@ test("partial capacity reports preserve estimates, zero, and editable answers ac
     report: { totalWindow: 96_000, freeSpace: null },
     personPresent: true,
   });
-  assert.equal(otherModelTotalOnly.freeSpaceLabel, "Free space: 96000 tokens");
+  assert.equal(
+    otherModelTotalOnly.freeSpaceLabel,
+    "Free space: 96000 tokens (estimate)",
+  );
   const otherModelBoth = await flow.open({
     key: otherModel,
     report: { totalWindow: 96_000, freeSpace: 0 },
@@ -188,15 +194,15 @@ test("partial capacity reports preserve estimates, zero, and editable answers ac
     personPresent: true,
   });
   assert.deepEqual(resumed.saved, { state: "set", tokens: 64_000 });
-  assert.equal(resumed.freeSpaceLabel, "Free space: 128000 tokens");
-  assert.equal(resumed.estimate, false);
+  assert.equal(resumed.freeSpaceLabel, "Free space: 128000 tokens (estimate)");
+  assert.equal(resumed.estimate, true);
   const editing = await flow.edit();
   assert.ok(editing.view !== null);
   assert.match(renderNodes(editing.view.body), /value="64000"/);
   const updated = await flow.handle(answerValues(key, 72_000));
   assert.deepEqual(updated.saved, { state: "set", tokens: 72_000 });
-  assert.equal(updated.freeSpaceLabel, "Free space: 128000 tokens");
-  assert.equal(updated.estimate, false);
+  assert.equal(updated.freeSpaceLabel, "Free space: 128000 tokens (estimate)");
+  assert.equal(updated.estimate, true);
 
   // Reopen once more to prove both model answers persist independently.
   flow = createContextPromptFlow(openContextSizes(file));
