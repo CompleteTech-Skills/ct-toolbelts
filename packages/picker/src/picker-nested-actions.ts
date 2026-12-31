@@ -27,10 +27,6 @@ function attribute(node: ViewElement, name: string): string | undefined {
   return pair && typeof pair[1] === "string" ? pair[1] : undefined;
 }
 
-function hasAttribute(node: ViewElement, name: string): boolean {
-  return Object.keys(node.attrs).some((key) => key.toLowerCase() === name);
-}
-
 function textOf(nodes: readonly ViewNode[]): string {
   return nodes
     .map((node) => (typeof node === "string" ? node : textOf(node.children)))
@@ -80,35 +76,6 @@ function enclosingForm(
   return [...entry.ancestors]
     .reverse()
     .find((ancestor) => ancestor.tag === "form");
-}
-
-function disabled(entry: Entry): boolean {
-  if (hasAttribute(entry.node, "disabled")) return true;
-  return entry.ancestors.some((ancestor) => {
-    if (
-      ancestor.tag !== "fieldset" ||
-      !hasAttribute(ancestor.node, "disabled")
-    ) {
-      return false;
-    }
-    const legendNode = ancestor.node.children.find(
-      (child) =>
-        typeof child !== "string" && child.tag.toLowerCase() === "legend",
-    );
-    if (legendNode === undefined || typeof legendNode === "string") return true;
-    return !isWithinFirstLegend(entry, ancestor, legendNode);
-  });
-}
-
-function isWithinFirstLegend(
-  entry: Entry,
-  fieldset: Entry,
-  legend: ViewElement,
-): boolean {
-  const fieldsetIndex = entry.ancestors.indexOf(fieldset);
-  return (
-    fieldsetIndex >= 0 && entry.ancestors[fieldsetIndex + 1]?.node === legend
-  );
 }
 
 function isAction(entry: Entry): boolean {
@@ -198,7 +165,9 @@ export function auditPickerNestedActions(
       }
     }
 
-    if (!isAction(entry) || disabled(entry)) continue;
+    // Nesting remains invalid even when a control is disabled: disabled state
+    // does not remove the structural relationship being audited.
+    if (!isAction(entry)) continue;
     const link = [...entry.ancestors]
       .reverse()
       .find((item) => item.tag === "a");

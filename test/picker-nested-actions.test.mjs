@@ -70,6 +70,53 @@ test("reports buttons inside links and links inside buttons with form and action
   assert.equal(result[0].formLocation, "body[0]");
 });
 
+test("reports nested actions even when a control or fieldset is disabled", () => {
+  const cases = [
+    {
+      nested: el(
+        "fieldset",
+        { disabled: true },
+        el(
+          "button",
+          {},
+          "More",
+          el("a", { href: "https://example.com/help" }, "Help"),
+        ),
+      ),
+      kind: "link-in-button",
+    },
+    {
+      nested: el(
+        "fieldset",
+        { disabled: true },
+        el(
+          "a",
+          { href: "https://example.com/item" },
+          "Open",
+          el("button", {}, "Choose"),
+        ),
+      ),
+      kind: "button-in-link",
+    },
+    {
+      nested: el(
+        "a",
+        { href: "https://example.com/item", disabled: true },
+        "Open",
+        el("button", {}, "Choose"),
+      ),
+      kind: "button-in-link",
+    },
+  ];
+
+  for (const { nested, kind } of cases) {
+    assert.deepEqual(
+      auditPickerNestedActions(view(nested)).map((item) => item.kind),
+      [kind],
+    );
+  }
+});
+
 test("reports nested forms against their enclosing form", () => {
   const result = auditPickerNestedActions(
     view(
