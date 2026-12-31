@@ -11,6 +11,7 @@ import {
   type BeltUpdateOffer,
   type BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
+import { qualifiedSkillLabel } from "../../core/src/distinct-belt-item-summary.ts";
 import {
   actionForm,
   el,
@@ -77,6 +78,20 @@ function messageFor(result: BeltUpdateResult): string {
     );
   }
   return "Nothing was saved.";
+}
+
+// Keep plain names available for ambiguity checks. Add exact qualified
+// aliases only for display so they never enter the belt saved on submit.
+function conflictLookupItems(offer: BeltUpdateOffer): BeltItem[] {
+  if (offer.conflicts.length === 0) return offer.items;
+  const labels = new Set([...offer.gained, ...offer.conflicts]);
+  const items = [...offer.items];
+  for (const item of offer.items) {
+    if (item.kind !== "skill") continue;
+    const name = qualifiedSkillLabel(item);
+    if (labels.has(name)) items.push({ ...item, name });
+  }
+  return items;
 }
 
 /** Translate picker form values into the core answerBeltUpdate contract. */
@@ -271,12 +286,17 @@ function addedItemNodes(offer: BeltUpdateOffer): ViewNode[] {
 
 /** Render the update offer with original name, versions, gains, conflicts, and actions. */
 export function updateBeltView(
-  offer: BeltUpdateOffer,
+  proposal: BeltUpdateOffer,
   state: UpdateBeltViewState = {},
 ): PickerView {
+  const offer = proposal;
+  const conflictItems = conflictLookupItems(proposal);
   const name = state.name ?? "";
   const requiresFreshOffer = state.requiresFreshOffer === true;
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
+  if (offer.gained.length > 0) {
+    children.push(el("p", {}, "Gained: ", offer.gained.join(", ")));
+  }
 
   if (state.message !== undefined && state.message.length > 0) {
     children.push(el("p", { class: "error", role: "status" }, state.message));
@@ -310,7 +330,7 @@ export function updateBeltView(
               "ul",
               {},
               ...offer.conflicts.map((item) =>
-                el("li", {}, ...conflictNodes(item, offer.items)),
+                el("li", {}, ...conflictNodes(item, conflictItems)),
               ),
             ),
           ]
