@@ -256,6 +256,81 @@ async function compareCopies(selected, current) {
   return review(selected, async () => ({ entries: [current], unreadable: [] }));
 }
 
+function fields(issues) {
+  return issues.map((issue) => issue.field);
+}
+
+async function mixedItems() {
+  const readme = await readFile(
+    new URL("../README.md", import.meta.url),
+    "utf8",
+  );
+  const example = readme
+    .split("### A Belt File")[1]
+    .match(/```yaml\r?\n([\s\S]*?)\r?\n```/)[1]
+    .replace("<full commit id>", "a".repeat(40))
+    .replace("<hash of the tool's definition>", "b".repeat(64))
+    .replace("<hash of the tool's definition>", "c".repeat(64));
+  const valid = readBelt(example, "portable");
+  assert.equal(valid.ok, true);
+  return valid.belt.items;
+}
+
+test("a bad commit follows the README skill past the server and shows both locations", async () => {
+  const [skill, tools] = await mixedItems();
+  const broken = { ...skill, commit: "abc" };
+  const { changes, view } = await compareCopies(
+    entry([broken, tools]),
+    entry([tools, broken]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.equal(changes.continuing.length, 1);
+  const [{ previous, current }] = changes.continuing;
+  assert.equal(previous.field, "items[0].commit");
+  assert.equal(current.field, "items[1].commit");
+  assert.equal(current.server, null);
+  const html = renderUpdate(view).main;
+  assert.ok(
+    html.includes(`Previously at ${previous.field}, line ${previous.line}`),
+  );
+  assert.ok(html.includes(`Now at ${current.field}, line ${current.line}`));
+});
+
+test("a different skill repository or path cannot inherit a bad commit", async () => {
+  const [skill, tools] = await mixedItems();
+  const broken = { ...skill, commit: "abc" };
+  for (const replacement of [
+    { ...broken, path: "skills/other" },
+    { ...broken, repo: "github.com/example-org/other" },
+  ]) {
+    const { changes } = await compareCopies(
+      entry([broken, tools]),
+      entry([replacement, tools]),
+    );
+    assert.deepEqual(changes.continuing, []);
+    assert.deepEqual(fields(changes.resolved), ["items[0].commit"]);
+    assert.deepEqual(fields(changes.new), ["items[0].commit"]);
+  }
+});
+
+test("a repeated skill keeps its identity and uses position to break ties", async () => {
+  const [skill] = await mixedItems();
+  const broken = { ...skill, commit: "abc" };
+  const repeated = entry([broken, skill]);
+  const moved = await compareCopies(entry([broken]), entry([skill, broken]));
+  assert.deepEqual(moved.changes.continuing, []);
+  assert.deepEqual(fields(moved.changes.resolved), ["items[0].commit"]);
+  assert.deepEqual(fields(moved.changes.new), ["items[1].commit", "items[1]"]);
+  const replaced = await compareCopies(
+    repeated,
+    entry([broken, skill].map((item) => ({ ...item, path: "skills/other" }))),
+  );
+  assert.deepEqual(replaced.changes.continuing, []);
+  assert.equal(replaced.changes.resolved.length, 2);
+  assert.equal(replaced.changes.new.length, 2);
+});
+
 test("duplicate tools keep both current fixes after a line shift or server move", async () => {
   const alpha = server("alpha", true);
   alpha.tools.push(alpha.tools[0]);
@@ -295,6 +370,54 @@ test("duplicate server names and list entries also survive line shifts", async (
   assert.deepEqual(
     changes.continuing.map(({ current }) => current.field),
     ["items[1]", "items[1].server"],
+  );
+});
+
+test("adding or removing a second alpha keeps the original server's origin warning", async () => {
+  const local = server("alpha");
+  const packaged = { ...local, package: "npm:alpha@1.2.3" };
+  const single = entry([local]);
+  const repeated = entry([local, packaged]);
+  for (const [before, after, added, removed] of [
+    [single, repeated, ["items[1].server"], []],
+    [repeated, single, [], ["items[1].server"]],
+  ]) {
+    const { changes, view } = await compareCopies(before, after);
+    assert.deepEqual(fields(changes.new), added);
+    assert.deepEqual(fields(changes.resolved), removed);
+    assert.equal(changes.continuing.length, 1);
+    const [{ previous, current }] = changes.continuing;
+    for (const issue of [previous, current]) {
+      assert.equal(issue.server, "alpha");
+      assert.equal(issue.field, "items[0]");
+      assert.equal(issue.scope, "portable-only");
+    }
+    const html = renderUpdate(view).main;
+    assert.match(html, /Continuing.*Server alpha/s);
+    assert.doesNotMatch(html, /Other fields/);
+  }
+});
+
+test("repeated servers cannot exchange warnings across positions or names", async () => {
+  const alpha = entry([server("alpha"), server("alpha", true)]);
+  const swapped = await compareCopies(
+    alpha,
+    entry([server("alpha", true), server("alpha")]),
+  );
+  assert.deepEqual(fields(swapped.changes.resolved), ["items[0]"]);
+  assert.deepEqual(fields(swapped.changes.new), ["items[1]"]);
+  const renamed = await compareCopies(
+    alpha,
+    entry([server("beta"), server("beta", true)]),
+  );
+  assert.deepEqual(renamed.changes.continuing, []);
+  assert.deepEqual(
+    renamed.changes.resolved.map((p) => p.server),
+    ["alpha", "alpha"],
+  );
+  assert.deepEqual(
+    renamed.changes.new.map((p) => p.server),
+    ["beta", "beta"],
   );
 });
 
@@ -351,6 +474,69 @@ test("an ambiguous tool name keeps positional matching even if only one copy has
   );
 });
 
+test("different repeated tool names cannot inherit fingerprint or duplicate warnings", async () => {
+  const alpha = server("alpha", true);
+  function repeated(name) {
+    const tools = [
+      { name, fingerprint: "bad" },
+      { ...alpha.tools[0], name },
+    ];
+    return entry([{ ...alpha, tools }]);
+  }
+  const { changes } = await compareCopies(
+    repeated("inspect"),
+    repeated("publish"),
+  );
+  assert.deepEqual(changes.continuing, []);
+  for (const issues of [changes.resolved, changes.new]) {
+    assert.deepEqual(fields(issues), [
+      "items[0].tools[0].fingerprint",
+      "items[0].tools[1].name",
+    ]);
+  }
+});
+
+test("tool names are matched within each occurrence of a repeated server", async () => {
+  const alpha = server("alpha", true);
+  const bad = { name: "inspect", fingerprint: "bad" };
+  const publish = { ...alpha.tools[0], name: "publish" };
+  const second = { ...alpha, tools: [...alpha.tools, ...alpha.tools] };
+  const { changes } = await compareCopies(
+    entry([{ ...alpha, tools: [bad, publish] }, second]),
+    entry([{ ...alpha, tools: [publish, bad] }, second]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  const pair = changes.continuing.find(({ current }) =>
+    current.field.endsWith(".fingerprint"),
+  );
+  assert.equal(pair.previous.field, "items[0].tools[0].fingerprint");
+  assert.equal(pair.current.field, "items[0].tools[1].fingerprint");
+});
+
+test("a missing server name still keeps different tools at the same index separate", async () => {
+  function unnamed(name) {
+    return entry([
+      {
+        ...server("alpha", true),
+        server: undefined,
+        tools: [{ name, fingerprint: "bad" }],
+      },
+    ]);
+  }
+  const { changes } = await compareCopies(
+    unnamed("inspect"),
+    unnamed("publish"),
+  );
+  assert.deepEqual(
+    changes.continuing.map(({ current }) => current.field),
+    ["items[0].server"],
+  );
+  assert.equal(changes.continuing[0].current.server, null);
+  assert.deepEqual(fields(changes.resolved), ["items[0].tools[0].fingerprint"]);
+  assert.deepEqual(fields(changes.new), ["items[0].tools[0].fingerprint"]);
+});
+
 test("selection and diagnostics read the same snapshot of the current text", async () => {
   const selected = entry([server("preview", true)]);
   const changed = entry([server("preview")]);
@@ -383,6 +569,29 @@ test("duplicate ids and entries rejected by the portability review cannot yield 
     assert.equal(result.status, "incomplete");
     assert.equal(result.changes, null);
     assert.deepEqual(result.unreadable, [selected.id]);
+  }
+});
+
+test("a duplicate selected id takes precedence over an alternative in either order", async () => {
+  const selected = entry([server("preview")]);
+  const imported = {
+    ...entry([server("preview", true)], "imported"),
+    id: selected.id,
+  };
+  for (const entries of [
+    [imported, selected],
+    [selected, imported],
+  ]) {
+    const result = await review(selected, async () => ({
+      entries,
+      unreadable: [],
+    }));
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.reason, "unreadable-records");
+    assert.deepEqual(result.unreadable, [selected.id]);
+    assert.equal(result.changes, null);
+    assert.match(renderUpdate(result.view).main, /incomplete/i);
+    assert.ok(!("alternative" in result));
   }
 });
 
