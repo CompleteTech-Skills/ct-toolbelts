@@ -282,7 +282,12 @@ export function reconcileUpdateOffers(
   const freshGained = fresh ? unique(fresh.gained) : [];
   const latestConflicts =
     fresh === null && options.latestBelt
-      ? mergeBeltItems(options.latestBelt.items, rejected.items).conflicts
+      ? mergeBeltItems(
+          options.latestBelt.items,
+          rejectedGained
+            .map((label) => gainedItemForLabel(rejected, label))
+            .filter((item): item is BeltItem => item !== undefined),
+        ).conflicts
       : [];
   const freshConflicts = fresh
     ? unique(fresh.conflicts)
@@ -301,6 +306,25 @@ export function reconcileUpdateOffers(
       rejectedItem?.kind === "skill" &&
       skillForIdentity(fresh.items, skillIdentity(rejectedItem))?.commit ===
         rejectedItem.commit
+    ) {
+      alreadyIncorporated.push(label);
+    } else if (
+      fresh &&
+      rejectedItem?.kind === "tool" &&
+      !freshGained.includes(label) &&
+      fresh.items.some(
+        (item) =>
+          item.kind === "tool" &&
+          item.server === rejectedItem.server &&
+          item.tools.some((tool) =>
+            rejectedItem.tools.some(
+              (rejectedTool) =>
+                rejectedTool.name === tool.name &&
+                rejectedTool.fingerprint === tool.fingerprint &&
+                label === `${item.server}/${tool.name}`,
+            ),
+          ),
+      )
     ) {
       alreadyIncorporated.push(label);
     } else if (

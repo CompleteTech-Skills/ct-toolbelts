@@ -252,6 +252,43 @@ test("one changed server tool appears as a new conflict and not as already incor
   assert.match(html, /site-tools\/check_images/);
 });
 
+test("an identical tool gain already added by another writer is incorporated", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(
+    library,
+    baseBelt({ items: [toolServer("site-tools", [["inspect", FP_1]])] }),
+  );
+  const additions = [
+    toolServer("site-tools", [["check_links", FP_2]]),
+    skill("link-check", "skills/link-check", COMMIT_B),
+  ];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [
+      toolServer("site-tools", [
+        ["inspect", FP_1],
+        ["check_links", FP_2],
+      ]),
+    ],
+  });
+  const stored = await library.replaceIfUnchanged(
+    initial.entry.id,
+    initial.entry.text,
+    JSON.stringify(latestBelt, null, 2),
+    initial.entry.origin,
+  );
+  assert.equal(stored.status, "stored");
+  const fresh = offerBeltUpdate(stored.entry, latestBelt, additions);
+  assert.ok(fresh);
+
+  const result = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(result.alreadyIncorporated, ["site-tools/check_links"]);
+  assert.deepEqual(result.stillOutstanding, ["link-check"]);
+});
+
 test("a same-label skill at a different path is reported as a conflict", async (t) => {
   const library = await createTempLibrary(t);
   const initial = await putBelt(library, baseBelt());
@@ -477,6 +514,26 @@ test("a conflict is found from the latest belt when no refreshed offer remains",
   assert.deepEqual(submission.reconciliation.newConflicts, [
     "site-tools/check_links",
   ]);
+});
+
+test("no refreshed offer does not treat a changed base item as a proposed conflict", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const additions = [skill("link-check", "skills/link-check", COMMIT_B)];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [skill("site-check", "skills/site-check", COMMIT_C), ...additions],
+  });
+  const result = reconcileUpdateOffers(rejected, null, {
+    latestBelt,
+    latestVersion: "1.1.0",
+  });
+  assert.deepEqual(result.alreadyIncorporated, ["link-check"]);
+  assert.deepEqual(result.stillOutstanding, []);
+  assert.deepEqual(result.newConflicts, []);
 });
 
 test("no remaining gain disables update and refuses write attempts", async (t) => {
