@@ -21,6 +21,7 @@ import {
 } from "../packages/adapters/src/program.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { parseCommand } from "../packages/adapters/src/command.ts";
+import { createPersonQuestions } from "../packages/adapters/src/person-questions.ts";
 import { packet } from "../packages/connectors/src/git-protocol.ts";
 import { libraryRoot } from "../packages/core/src/belt-library.ts";
 
@@ -1816,4 +1817,35 @@ test("Claude Code gets the details where it does not fold them away", async (t) 
   );
   assert.equal(search.description, undefined);
   assert.match(search.message, /Allow it\?$/);
+});
+
+test("a long question that can't be split goes to Claude Code in full", async () => {
+  const sent = [];
+  const questions = createPersonQuestions({
+    write: (data) => {
+      const message = JSON.parse(data);
+      sent.push(message.params);
+    },
+    timeoutMs: 1,
+  });
+  let finish;
+  const finished = new Promise((resolve) => (finish = resolve));
+  async function* input() {
+    const params = {
+      capabilities: { elicitation: {} },
+      clientInfo: { name: "claude-code" },
+    };
+    yield `${JSON.stringify({ method: "initialize", id: 1, params })}\n`;
+    await finished;
+  }
+  for await (const _ of questions.messages(input())) {
+    for (const long of ["word ".repeat(60), `${"word ".repeat(60)}end? Yes.`]) {
+      await questions.ask({ kind: "go-on", message: long });
+      const { message, requestedSchema } = sent.at(-1);
+      assert.match(message, /Read this first:$/);
+      assert.equal(requestedSchema.properties.answer.description, long);
+    }
+    finish();
+  }
+  assert.equal(sent.length, 2);
 });

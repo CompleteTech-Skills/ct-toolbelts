@@ -324,6 +324,15 @@ test("checkScanner runs only versionArgs and enforces runScanners rules", async 
   );
   assert.equal(missing.status, "missing");
 
+  // unshare starts the scanner, and says it this way.
+  const notFound = await checkScanner(scanner(), async () =>
+    result({
+      exitCode: 127,
+      stderr: "unshare: failed to execute x: No such file or directory",
+    }),
+  );
+  assert.equal(notFound.status, "missing");
+
   const crashed = await checkScanner(scanner(), async () =>
     result({ exitCode: null, stderr: "killed by signal" }),
   );

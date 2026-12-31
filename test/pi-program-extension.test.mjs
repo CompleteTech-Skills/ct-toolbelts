@@ -11,6 +11,7 @@ async function setup(t, o = {}) {
   t.after(() => rm(home, { recursive: true, force: true, maxRetries: 5 }));
   const tools = new Map();
   const started = [];
+  const servers = [];
   let shutdown;
   toolBelts(
     {
@@ -22,8 +23,9 @@ async function setup(t, o = {}) {
     },
     (options) => {
       started.push(options.args);
-      return startToolBelts({
+      const server = startToolBelts({
         ...options,
+        ...(started.length === 1 && o.first ? { args: ["-e", o.first] } : {}),
         command: process.execPath,
         env: {
           ...process.env,
@@ -32,6 +34,8 @@ async function setup(t, o = {}) {
           LOCALAPPDATA: home,
         },
       });
+      servers.push(server);
+      return server;
     },
   );
   t.after(() => shutdown());
@@ -53,7 +57,7 @@ async function setup(t, o = {}) {
       .execute("1", params, undefined, undefined, context(session));
     return { text: result.content[0].text, isError: result.isError };
   };
-  return { tools, started, asked, call, shutdown: () => shutdown() };
+  return { tools, started, servers, asked, call, shutdown: () => shutdown() };
 }
 
 test("Pi gets the six tools, a load score and one process per session", async (t) => {
@@ -93,6 +97,30 @@ test("Pi's own dialog asks the person, and only a listed answer counts", async (
       assert.ok(p.asked[0].options.includes("Yes, always"));
     }
   }
+});
+
+test("a Pi session goes on after its Tool Belts process stopped", async (t) => {
+  // It answers the greeting and one call, and then it is gone.
+  const p = await setup(t, {
+    first: `let calls = 0;
+      require("node:readline")
+        .createInterface({ input: process.stdin })
+        .on("line", (line) => {
+          const { id } = JSON.parse(line);
+          const result = { content: [{ type: "text", text: "first process" }] };
+          process.stdout.write(
+            JSON.stringify({ jsonrpc: "2.0", id, result }) + "\\n",
+            () => { if (++calls === 2) process.exit(1); },
+          );
+        });`,
+  });
+  assert.equal((await p.call("status")).text, "first process");
+  while (p.servers[0].running)
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  assert.match((await p.call("status")).text, /Load score: 0/);
+  await p.call("status");
+  assert.equal(p.started.length, 2); // and the new one is used again
+  assert.deepEqual(p.started[0], p.started[1]);
 });
 
 test("a call after the process stopped fails instead of waiting", async () => {

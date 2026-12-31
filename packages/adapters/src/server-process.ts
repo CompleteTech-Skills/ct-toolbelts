@@ -6,6 +6,8 @@ export type AskForm = (
   choices: readonly string[],
 ) => Promise<string | undefined>;
 export type ToolBeltsProcess = {
+  /** False once the process has ended. Start a new one then. */
+  readonly running: boolean;
   call(
     name: string,
     args: Record<string, unknown>,
@@ -115,6 +117,9 @@ export function startToolBelts(o: {
 
   let queue: Promise<unknown> = Promise.resolve();
   return {
+    get running() {
+      return !ended && child.exitCode === null && child.signalCode === null;
+    },
     call(name, args, askNow) {
       // One call at a time, so a question always belongs to the running call.
       const run = queue.then(async () => {

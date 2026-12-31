@@ -83,7 +83,7 @@ ln -s /path/to/ct-toolbelts/packages/adapters/hermes/plugin ~/.hermes/plugins/ct
 hermes plugins enable ct-toolbelts
 ```
 
-**In a group chat, others may be able to answer the question for you.** From reading the code, the question panel doesn't check Hermes' list of approvers. It was only tested in the terminal ([#1100](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1100)).
+**Don't use Tool Belts in a Hermes group chat yet.** Others in the group may be able to answer the question for you, even with an answer that is kept for good. From reading the code, the question panel doesn't check Hermes' list of approvers. Only the terminal was tested, and group chats aren't supported until that is solved ([#1100](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1100)).
 
 ## If a scan doesn't run
 

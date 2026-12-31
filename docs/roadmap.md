@@ -2,7 +2,7 @@
 
 This page lists every issue in one place: the first release, and what is planned after it. The issues hold the detail and the live status. Fixes from the first code reviews are tracked separately in [#225](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/225). Counts and priorities are as planned on December 29, 2026.
 
-**Program:** [Program: Tool belts first release](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1). It holds 12 epics, 36 features, 155 open tasks and 11 settled decisions.
+**Program:** [Program: Tool belts first release](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/1). It holds 12 epics, 36 features, 159 open tasks and 11 settled decisions.
 
 ## How to Read It
 

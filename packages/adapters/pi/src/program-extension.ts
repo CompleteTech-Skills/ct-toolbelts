@@ -61,7 +61,9 @@ export default function toolBelts(
   };
   const serverFor = (context: PiToolContext): ToolBeltsProcess => {
     const session = context.sessionManager.getSessionId();
-    if (running?.session === session) return running.server;
+    // Its belts are saved, so a new process continues where a stopped one was.
+    if (running?.session === session && running.server.running)
+      return running.server;
     stop();
     const window = context.getContextUsage()?.contextWindow;
     const server = start({

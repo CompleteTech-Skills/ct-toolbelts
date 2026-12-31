@@ -69,7 +69,7 @@ Exported belts do not include keys, approvals, trust settings, or scan overrides
 
 ## Code Mode
 
-Code mode starts off and covers MCP tools only. The agent looks up the tools it needs and runs a short script. Scripts can reach only loaded, approved belt tools and have no network, files, environment variables, or keys. Tool Belts asks the first time a script uses each tool. Saving from code mode has not been measured in any of the four agents.
+Code mode starts off and covers MCP tools only. The agent looks up the tools it needs and runs a short script. Scripts can reach only loaded, approved belt tools and have no network, files, environment variables, or keys. Tool Belts asks the first time a script uses each tool. Saving from code mode has not been measured in any agent.
 
 ## Decision Model
 

@@ -171,9 +171,9 @@ In code mode, the agent looks up the tools it needs and runs one short script th
 
 Scripts have no network, files, environment variables or keys, and can reach only the loaded belt's approved tools. Tool Belts asks the first time a script uses each tool.
 
-**Why:** It keeps unused definitions and results between steps out of context. The agent itself would ask about a single "run a script" tool, and always allowing that would allow every tool behind it, so Tool Belts asks for each one. The saving has not been measured in any of the four agents yet, and code mode is not suggested in an agent where the test shows no gain.
+**Why:** It keeps unused definitions and results between steps out of context. The agent itself would ask about a single "run a script" tool, and always allowing that would allow every tool behind it, so Tool Belts asks for each one. The saving has not been measured in any agent yet, and code mode is not suggested in an agent where the test shows no gain.
 
-Work: [Turn a belt's tools into an API the agent can look up](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/194), [Run scripts in a locked sandbox](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/195), [Keep approvals in force inside a script](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/196), [Suggest code mode when it lowers the load score level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/197), [Compare code mode with normal tool use in all four agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/198).
+Work: [Turn a belt's tools into an API the agent can look up](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/194), [Run scripts in a locked sandbox](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/195), [Keep approvals in force inside a script](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/196), [Suggest code mode when it lowers the load score level](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/197), [Compare code mode with normal tool use in all six agents](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/198).
 
 ## Security Reports
 

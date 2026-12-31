@@ -200,7 +200,7 @@ The work is one [program](https://github.com/CompleteTech-Skills/ct-toolbelts/is
 | [0. Prove the design](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/1) | The mid-session test and the open decisions |
 | [1. Core engine](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/2) | Belt files, search, loading, scoring, approvals and scans |
 | [2. Agents, picker and public belts](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/3) | The picker, six agent adapters and the public belt repo |
-| [3. First release](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/4) | Packaging, docs and [fifteen release checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) in all four agents |
+| [3. First release](https://github.com/CompleteTech-Skills/ct-toolbelts/milestone/4) | Packaging, docs and [fifteen release checks](https://github.com/CompleteTech-Skills/ct-toolbelts/issues/40) in all six agents |
 
 The planned build is one shared core with a thin adapter for each agent. The core runs on your machine and delivers belts through a local MCP server. It will be written in TypeScript and need Node.js 22.19 or later.
 
