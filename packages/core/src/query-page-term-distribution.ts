@@ -2,6 +2,8 @@ import type { LocalQuerySession } from "./local-query-pages.ts";
 import type { FieldMatch, IndexSearchResult } from "./index-search.ts";
 
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
+const CJK_OR_THAI_RE =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 const STOP_WORDS = new Set([
   "a",
   "an",
@@ -52,11 +54,20 @@ export type QueryPageTermDistribution = {
   readonly words: readonly QueryPageTerm[];
 };
 
-function uniqueWords(queryWords: readonly string[]): string[] {
+function searchWordKey(word: string): string {
+  if (CJK_OR_THAI_RE.test(word)) return word;
+  return word.length > 2 && word.endsWith("s") && !word.endsWith("ss")
+    ? word.slice(0, -1)
+    : word;
+}
+
+function uniqueWords(
+  queryWords: readonly string[],
+): { word: string; key: string }[] {
   if (!Array.isArray(queryWords)) {
     throw new TypeError("queryWords must be an array of strings");
   }
-  const words: string[] = [];
+  const words: { word: string; key: string }[] = [];
   const seen = new Set<string>();
   for (let index = 0; index < queryWords.length; index += 1) {
     const word = queryWords[index];
@@ -66,9 +77,10 @@ function uniqueWords(queryWords: readonly string[]): string[] {
     const raw = word.normalize("NFKC").toLowerCase().match(WORD_RE) ?? [];
     const filtered = raw.filter((part) => !STOP_WORDS.has(part));
     for (const normalized of filtered.length > 0 ? filtered : raw) {
-      if (seen.has(normalized)) continue;
-      seen.add(normalized);
-      words.push(normalized);
+      const key = searchWordKey(normalized);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      words.push({ word: normalized, key });
     }
   }
   return words;
@@ -143,10 +155,10 @@ export function distributeQueryPageTerms(
   }
 
   const words = uniqueWords(queryWords);
-  const wanted = new Set(words);
+  const wanted = new Set(words.map(({ key }) => key));
   const firstMatches = new Map<string, { rank: number; page: number }>();
   const supports = new Map<string, number[]>();
-  for (const word of words) supports.set(word, []);
+  for (const { word } of words) supports.set(word, []);
   const pages: QueryPageSummary[] = [];
 
   let offset = 0;
@@ -176,24 +188,25 @@ export function distributeQueryPageTerms(
     );
 
     const pageSeen = new Map<string, Set<string>>();
-    for (const word of words) pageSeen.set(word, new Set());
+    for (const { word } of words) pageSeen.set(word, new Set());
     for (let hitIndex = 0; hitIndex < result.hits.length; hitIndex += 1) {
       const hit = result.hits[hitIndex]!;
       const hitWords = new Set<FieldMatch["word"]>();
       for (const match of hit.matched) {
         if (wanted.has(match.word)) hitWords.add(match.word);
       }
-      for (const word of hitWords) {
-        pageSeen.get(word)!.add(hit.id);
-        if (!firstMatches.has(word)) {
-          firstMatches.set(word, {
+      for (const queryWord of words) {
+        if (!hitWords.has(queryWord.key)) continue;
+        pageSeen.get(queryWord.word)!.add(hit.id);
+        if (!firstMatches.has(queryWord.word)) {
+          firstMatches.set(queryWord.word, {
             rank: offset + hitIndex + 1,
             page: pageNumber,
           });
         }
       }
     }
-    for (const word of words) {
+    for (const { word } of words) {
       supports.get(word)!.push(pageSeen.get(word)!.size);
     }
 
@@ -206,7 +219,7 @@ export function distributeQueryPageTerms(
     offset = result.nextOffset;
   }
 
-  const termResults = words.map((word): QueryPageTerm => {
+  const termResults = words.map(({ word }): QueryPageTerm => {
     const first = firstMatches.get(word);
     const status: QueryPageTermStatus =
       first !== undefined

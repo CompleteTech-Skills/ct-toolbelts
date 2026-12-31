@@ -113,6 +113,39 @@ test("normalizes query words like search before matching FieldMatch evidence", (
   ]);
 });
 
+test("deduplicates singular and plural query words using search keys", () => {
+  const entries = [makeEntry({ id: "cat", name: "cat" })];
+  const session = startLocalQuery(
+    { all: () => entries },
+    { text: "cat cats", limit: 2 },
+  );
+
+  assert.deepEqual(
+    distributeQueryPageTerms(session, ["cat", "cats"], 2).words,
+    [
+      {
+        word: "cat",
+        status: "first-page",
+        firstRank: 1,
+        firstPage: 1,
+        supportByPage: [1],
+      },
+    ],
+  );
+  assert.deepEqual(
+    distributeQueryPageTerms(session, ["cats", "cat"], 2).words,
+    [
+      {
+        word: "cats",
+        status: "first-page",
+        firstRank: 1,
+        firstPage: 1,
+        supportByPage: [1],
+      },
+    ],
+  );
+});
+
 test("marks words unseen after a page budget as incomplete and keeps hidden totals separate", () => {
   const entries = [
     makeEntry({
