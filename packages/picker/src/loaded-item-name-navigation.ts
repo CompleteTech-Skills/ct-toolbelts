@@ -814,7 +814,13 @@ export function createLoadedItemNameNavigation(
       const itemResult = readSingleString(values, "item");
       const targetId =
         itemResult.ok && itemResult.present ? itemResult.value : null;
-      const unloadView = await handleUnload(values, trackedDeps);
+      let unloadView: PickerView;
+      try {
+        unloadView = await handleUnload(values, trackedDeps);
+      } catch {
+        lastView = unavailableView("Unload failed.");
+        return currentState();
+      }
       if (readFailed || lastSnapshot === null) {
         lastView = unloadView;
         return currentState();
@@ -867,7 +873,13 @@ export function createLoadedItemNameNavigation(
       return currentState();
     }
 
-    const refusalView = await handleUnload(values, trackedDeps);
+    let refusalView: PickerView;
+    try {
+      refusalView = await handleUnload(values, trackedDeps);
+    } catch {
+      lastView = unavailableView("Action failed.");
+      return currentState();
+    }
     if (readFailed || lastSnapshot === null) {
       lastView = refusalView;
       return currentState();

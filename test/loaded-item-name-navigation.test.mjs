@@ -552,3 +552,36 @@ test("read failure returns unavailable snapshot view without leaking error detai
   assert.match(html, /unavailable/i);
   assert.doesNotMatch(html, /secret backend error/);
 });
+
+test("unload and unknown-action snapshot failures show the unavailable view", async () => {
+  const snapshot = makeSnapshot({
+    loaded: [{ id: "item", kind: "tool", name: "Item", tokens: 200 }],
+  });
+
+  for (const values of [
+    { action: ["unload"], item: ["item"] },
+    { action: ["unknown-action"] },
+  ]) {
+    let failRead = false;
+    const nav = createLoadedItemNameNavigation({
+      async read() {
+        if (failRead) throw new Error("secret snapshot error");
+        return snapshot;
+      },
+      async unload() {
+        return { ok: true };
+      },
+    });
+
+    await nav.handle({ action: [FIND_LOADED_ITEM_ACTION], query: ["Item"] });
+    assert.match(renderPage(nav.state().view), /Item/);
+    failRead = true;
+
+    const state = await nav.handle(values);
+    const html = renderPage(state.view);
+    assert.match(html, /failed\./);
+    assert.match(html, /updated size and score data are unavailable/);
+    assert.match(html, /Refresh loaded items and score/);
+    assert.doesNotMatch(html, /secret snapshot error/);
+  }
+});
