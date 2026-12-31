@@ -6,6 +6,7 @@ import type {
   ServerOffer,
   ServerPlan,
 } from "../../core/src/missing-server-offer.ts";
+import { planServerOffers } from "../../core/src/missing-server-offer.ts";
 import {
   el,
   type ActionValues,
@@ -101,7 +102,8 @@ function offerAddressMatchesItem(
   if (offer.kind === "runs-program") {
     if (item.url !== undefined || item.package === undefined) return false;
     const suffix = `${offer.package}@${offer.version}`;
-    return item.package === `npm:${suffix}` || item.package === `oci:${suffix}`;
+    const scheme = offer.command[0] === "npx" ? "npm" : "oci";
+    return item.package === `${scheme}:${suffix}`;
   }
   if (item.package !== undefined || item.url === undefined) return false;
   try {
@@ -119,7 +121,22 @@ function blockedAddressMatchesReason(
 ): boolean {
   const hasAddress = item.package !== undefined || item.url !== undefined;
   if (reason === "no-address") return !hasAddress;
-  if (reason === "bad-address") return hasAddress;
+  if (reason === "bad-address") {
+    const revisedPlan = planServerOffers(
+      [
+        {
+          server,
+          package: item.package,
+          url: item.url,
+          tools: item.tools,
+        },
+      ],
+      known,
+    );
+    return revisedPlan.blocked.some(
+      (entry) => entry.server === server && entry.reason === "bad-address",
+    );
+  }
   if (!hasAddress) return false;
 
   const existing = known.find((entry) => entry.server === server);

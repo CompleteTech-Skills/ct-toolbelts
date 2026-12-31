@@ -80,6 +80,31 @@ test("a definite nonmember remains distinct from unavailable and conflicting fac
   );
 });
 
+test("lists every matching observation regardless of not-member order", () => {
+  const organizations = [{ login: "Acme", membership: "confirmed" }];
+  const facts = [
+    { login: "acme", membership: "not-member" },
+    { login: "ACME", membership: "member" },
+  ];
+  const forward = textOf(
+    organizationReviewConflictingFacts(organizations, facts).body,
+  );
+  const reversed = textOf(
+    organizationReviewConflictingFacts(organizations, [...facts].reverse())
+      .body,
+  );
+  const supplied = (text) =>
+    text
+      .match(/Supplied observations: ([^.]+)\./)?.[1]
+      .split(", ")
+      .sort();
+
+  assert.match(forward, /Latest resolved membership: not-member/);
+  assert.match(reversed, /Latest resolved membership: not-member/);
+  assert.deepEqual(supplied(forward), ["member", "not-member"]);
+  assert.deepEqual(supplied(reversed), ["member", "not-member"]);
+});
+
 test("the default empty list has no provider-specific membership status", () => {
   const view = organizationReviewConflictingFacts();
   const text = textOf(view.body);

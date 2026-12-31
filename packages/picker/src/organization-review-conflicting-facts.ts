@@ -43,16 +43,14 @@ function resolve(
   const observations: Membership[] = [];
   let sawMember = false;
   let sawUnavailable = false;
+  let sawNotMember = false;
   for (const fact of facts) {
     if (normalizedLogin(fact.login) !== login) continue;
     const membership: unknown = fact.membership;
     if (membership === "not-member") {
       observations.push("not-member");
-      return {
-        membership: "not-member",
-        observations,
-        explanation: NOT_MEMBER_REASON,
-      };
+      sawNotMember = true;
+      continue;
     }
     if (membership === "member") {
       observations.push("member");
@@ -67,6 +65,13 @@ function resolve(
       membership: "unavailable",
       observations,
       explanation: "No membership observations were supplied for this login.",
+    };
+  }
+  if (sawNotMember) {
+    return {
+      membership: "not-member",
+      observations,
+      explanation: NOT_MEMBER_REASON,
     };
   }
   if (sawMember && !sawUnavailable) {

@@ -423,6 +423,68 @@ test("flags an offer address change in the belt without altering the setup offer
   );
 });
 
+test("flags a package scheme change that would change the setup command", () => {
+  const originalBelt = makeBelt([
+    {
+      kind: "tool",
+      server: "pkg-offer",
+      package: "npm:example@1.0.0",
+      tools: [{ name: "run_tool", fingerprint: fp("1") }],
+    },
+  ]);
+  const plan = planServerOffers(
+    originalBelt.items.filter((item) => item.kind === "tool"),
+    [],
+  );
+  const changedBelt = makeBelt([
+    {
+      kind: "tool",
+      server: "pkg-offer",
+      package: "oci:example@1.0.0",
+      tools: [{ name: "run_tool", fingerprint: fp("1") }],
+    },
+  ]);
+
+  const summary = summarizeBlockedServerTools(plan, changedBelt);
+  assert.equal(summary.matchesPlan, false);
+  assert.deepEqual(
+    summary.mismatches.map((m) => ({ kind: m.kind, server: m.server })),
+    [{ kind: "offer-address-changed", server: "pkg-offer" }],
+  );
+});
+
+test("flags a bad blocked address that is revised to a valid address", () => {
+  const originalBelt = makeBelt([
+    {
+      kind: "tool",
+      server: "bad-address",
+      package: "npm:example",
+      tools: [{ name: "formerly_blocked", fingerprint: fp("1") }],
+    },
+  ]);
+  const plan = planServerOffers(
+    originalBelt.items.filter((item) => item.kind === "tool"),
+    [],
+  );
+  const changedBelt = makeBelt([
+    {
+      kind: "tool",
+      server: "bad-address",
+      package: "npm:example@1.0.0",
+      tools: [{ name: "formerly_blocked", fingerprint: fp("1") }],
+    },
+  ]);
+
+  const summary = summarizeBlockedServerTools(plan, changedBelt);
+  assert.equal(summary.matchesPlan, false);
+  assert.equal(summary.blockedToolCount, 0);
+  assert.deepEqual(summary.blockedGroups[0].tools, []);
+  assert.deepEqual(
+    summary.mismatches.map((m) => ({ kind: m.kind, server: m.server })),
+    [{ kind: "blocked-address-changed", server: "bad-address" }],
+  );
+});
+
 test("flags changed addresses for blocked servers and does not expose their tools", () => {
   const belt = makeBelt([
     {
