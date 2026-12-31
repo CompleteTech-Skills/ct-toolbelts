@@ -75,6 +75,45 @@ export type ApprovalSettingImpactGrid = {
   readonly summaries: readonly ApprovalImpactAlternativeSummary[];
 };
 
+function indexEvidenceByAlternative(
+  input: ApprovalSettingImpactInput,
+): Map<string, Map<string, ApprovalImpactEvidenceSnapshot>> {
+  const operationIds = new Set<string>();
+  for (const operation of input.operations) {
+    if (operationIds.has(operation.id)) {
+      throw new TypeError(`Duplicate operation identifier: "${operation.id}".`);
+    }
+    operationIds.add(operation.id);
+  }
+
+  const evidenceByAlternative = new Map<
+    string,
+    Map<string, ApprovalImpactEvidenceSnapshot>
+  >();
+  for (const alternative of input.alternatives) {
+    if (evidenceByAlternative.has(alternative.id)) {
+      throw new TypeError(
+        `Duplicate alternative identifier: "${alternative.id}".`,
+      );
+    }
+    const snapshotsByOperation = new Map<
+      string,
+      ApprovalImpactEvidenceSnapshot
+    >();
+    for (const snapshot of alternative.evidence) {
+      if (snapshotsByOperation.has(snapshot.operationId)) {
+        throw new TypeError(
+          `Ambiguous evidence snapshot for alternative "${alternative.id}" and operation "${snapshot.operationId}".`,
+        );
+      }
+      snapshotsByOperation.set(snapshot.operationId, snapshot);
+    }
+    evidenceByAlternative.set(alternative.id, snapshotsByOperation);
+  }
+
+  return evidenceByAlternative;
+}
+
 /**
  * Compare the questions, warnings and pauses produced by each setting.
  * This is informational only: each decision is evaluated from the supplied
@@ -83,51 +122,55 @@ export type ApprovalSettingImpactGrid = {
 export function compareApprovalSettingImpact(
   input: ApprovalSettingImpactInput,
 ): ApprovalSettingImpactGrid {
-  const cells = input.alternatives.map((alternative) => ({
-    alternativeId: alternative.id,
-    setting: alternative.setting,
-    results: input.operations.map((operation) => {
-      const snapshot = alternative.evidence.find(
-        (entry) => entry.operationId === operation.id,
-      );
-      const common = {
-        scope: input.scope,
-        scopeId: input.scopeId,
-        setting: alternative.setting,
-        evidence: snapshot?.evidence,
-      };
-      const facts: ApprovalFacts =
-        operation.operation === "search"
-          ? {
-              ...common,
-              operation: "search",
-              ...(operation.itemId === undefined
-                ? {}
-                : { itemId: operation.itemId }),
-              ...(operation.currentVersion === undefined
-                ? {}
-                : { currentVersion: operation.currentVersion }),
-              ...(operation.isNewItem === undefined
-                ? {}
-                : { isNewItem: operation.isNewItem }),
-              ...(operation.scan === undefined ? {} : { scan: operation.scan }),
-            }
-          : {
-              ...common,
-              operation: operation.operation,
-              itemId: operation.itemId ?? "",
-              currentVersion: operation.currentVersion ?? "",
-              isNewItem: operation.isNewItem as boolean,
-              scan: operation.scan ?? "missing",
-            };
-      return {
-        operationId: operation.id,
-        revisionId: operation.revisionId,
-        operation: operation.operation,
-        decision: decideApproval(facts),
-      };
-    }),
-  }));
+  const evidenceByAlternative = indexEvidenceByAlternative(input);
+  const cells = input.alternatives.map((alternative) => {
+    const snapshotsByOperation = evidenceByAlternative.get(alternative.id)!;
+    return {
+      alternativeId: alternative.id,
+      setting: alternative.setting,
+      results: input.operations.map((operation) => {
+        const snapshot = snapshotsByOperation.get(operation.id);
+        const common = {
+          scope: input.scope,
+          scopeId: input.scopeId,
+          setting: alternative.setting,
+          evidence: snapshot?.evidence,
+        };
+        const facts: ApprovalFacts =
+          operation.operation === "search"
+            ? {
+                ...common,
+                operation: "search",
+                ...(operation.itemId === undefined
+                  ? {}
+                  : { itemId: operation.itemId }),
+                ...(operation.currentVersion === undefined
+                  ? {}
+                  : { currentVersion: operation.currentVersion }),
+                ...(operation.isNewItem === undefined
+                  ? {}
+                  : { isNewItem: operation.isNewItem }),
+                ...(operation.scan === undefined
+                  ? {}
+                  : { scan: operation.scan }),
+              }
+            : {
+                ...common,
+                operation: operation.operation,
+                itemId: operation.itemId ?? "",
+                currentVersion: operation.currentVersion ?? "",
+                isNewItem: operation.isNewItem as boolean,
+                scan: operation.scan ?? "missing",
+              };
+        return {
+          operationId: operation.id,
+          revisionId: operation.revisionId,
+          operation: operation.operation,
+          decision: decideApproval(facts),
+        };
+      }),
+    };
+  });
 
   let firstDivergence: ApprovalImpactDivergence | undefined;
   for (let index = 0; index < input.operations.length; index += 1) {
