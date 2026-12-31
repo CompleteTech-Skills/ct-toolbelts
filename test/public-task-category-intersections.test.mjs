@@ -125,6 +125,50 @@ test("treats category metadata removal as a move to uncategorized", () => {
   ]);
 });
 
+test("tracks free-text category removal and renaming separately from other", () => {
+  const beforeRemoval = buildList([
+    { name: "custom", tasks: ["check links"], category: "custom-category" },
+    { name: "other", tasks: ["check links"], category: "other" },
+  ]);
+  const afterRemoval = buildList([
+    { name: "custom", tasks: ["check links"] },
+    { name: "other", tasks: ["check links"], category: "other" },
+  ]);
+  const removed = comparePublicBeltListTaskCategoryIntersections(
+    beforeRemoval,
+    afterRemoval,
+  );
+  assert.deepEqual(
+    removed.removed.map(({ category }) => category),
+    ["custom-category"],
+  );
+  assert.deepEqual(
+    removed.added.map(({ category }) => category),
+    [null],
+  );
+
+  const beforeRename = buildList([
+    { name: "custom", tasks: ["check links"], category: "custom-a" },
+    { name: "other", tasks: ["check links"], category: "other" },
+  ]);
+  const afterRename = buildList([
+    { name: "custom", tasks: ["check links"], category: "custom-b" },
+    { name: "other", tasks: ["check links"], category: "other" },
+  ]);
+  const renamed = comparePublicBeltListTaskCategoryIntersections(
+    beforeRename,
+    afterRename,
+  );
+  assert.deepEqual(
+    renamed.removed.map(({ category }) => category),
+    ["custom-a"],
+  );
+  assert.deepEqual(
+    renamed.added.map(({ category }) => category),
+    ["custom-b"],
+  );
+});
+
 test("ignores category churn when the task disappears globally", () => {
   const before = buildList([
     { name: "stable", tasks: ["check links"], category: "security" },

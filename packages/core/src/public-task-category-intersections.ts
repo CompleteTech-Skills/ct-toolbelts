@@ -1,10 +1,10 @@
-import { taskText, type Category, type IndexEntry } from "./index-entry.ts";
+import { taskText, type IndexEntry } from "./index-entry.ts";
 import { parsePublicBeltList } from "./public-list-search-entries.ts";
 
 export type PublicTaskCategoryChange = {
   task: string;
-  /** `null` means no stated category; the literal category `other` stays distinct. */
-  category: Category | null;
+  /** `null` means no stated category; free-text labels and `other` stay distinct. */
+  category: string | null;
   beforeFiles: string[];
   afterFiles: string[];
   removedFrom: string[];
@@ -45,7 +45,7 @@ function fileFromEntryId(id: string): string {
 }
 
 type TaskGroups = {
-  byCategory: Map<Category | null, Set<string>>;
+  byCategory: Map<string | null, Set<string>>;
 };
 
 function collect(entries: readonly IndexEntry[]): Map<string, TaskGroups> {
@@ -59,7 +59,8 @@ function collect(entries: readonly IndexEntry[]): Map<string, TaskGroups> {
         group = { byCategory: new Map() };
         tasks.set(label, group);
       }
-      const category = entry.category?.value ?? null;
+      const category =
+        entry.category?.value ?? entry.sourceCategories?.[0] ?? null;
       let files = group.byCategory.get(category);
       if (files === undefined) {
         files = new Set();
@@ -75,9 +76,7 @@ function sortedFiles(values: Iterable<string>): string[] {
   return [...values].sort(compareCodeUnits);
 }
 
-function sortedCategories(
-  values: Iterable<Category | null>,
-): (Category | null)[] {
+function sortedCategories(values: Iterable<string | null>): (string | null)[] {
   return [...values].sort((left, right) => {
     if (left === null) return right === null ? 0 : -1;
     if (right === null) return 1;
