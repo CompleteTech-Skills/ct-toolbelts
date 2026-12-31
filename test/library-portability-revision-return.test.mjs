@@ -252,6 +252,105 @@ test("shared diagnostics keep their own field and scope when server positions ch
   assert.equal(pair.current.field, "items[1].tools");
 });
 
+async function compareCopies(selected, current) {
+  return review(selected, async () => ({ entries: [current], unreadable: [] }));
+}
+
+test("duplicate tools keep both current fixes after a line shift or server move", async () => {
+  const alpha = server("alpha", true);
+  alpha.tools.push(alpha.tools[0]);
+  const selected = entry([alpha]);
+  for (const [current, index] of [
+    [{ ...selected, text: "\n" + selected.text }, 0],
+    [entry([server("beta", true), alpha]), 1],
+  ]) {
+    const { changes, view } = await compareCopies(selected, current);
+    assert.deepEqual(changes.resolved, []);
+    assert.deepEqual(changes.new, []);
+    assert.equal(changes.continuing.length, 2);
+    const html = renderUpdate(view).main;
+    for (const [i, suffix] of ["", ".name"].entries()) {
+      const pair = changes.continuing[i];
+      assert.equal(pair.current.scope, "shared");
+      assert.equal(pair.current.field, `items[${index}].tools[1]${suffix}`);
+      assert.ok(
+        pair.current.fix.includes(`items[${index}].tools[0]${suffix} (line `),
+      );
+      if (index === 0) assert.ok(pair.current.fix.includes(`(line ${12 + i})`));
+      assert.ok(html.includes(pair.current.fix));
+      assert.ok(!html.includes(pair.previous.fix));
+    }
+  }
+});
+
+test("duplicate server names and list entries also survive line shifts", async () => {
+  const alpha = server("alpha", true);
+  const selected = entry([alpha, alpha]);
+  const { changes } = await compareCopies(selected, {
+    ...selected,
+    text: "\n" + selected.text,
+  });
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.deepEqual(
+    changes.continuing.map(({ current }) => current.field),
+    ["items[1]", "items[1].server"],
+  );
+});
+
+test("a fingerprint problem follows its named tool and displays both paths", async () => {
+  const alpha = server("alpha", true);
+  const inspect = { name: "inspect", fingerprint: "bad" };
+  const publish = { ...alpha.tools[0], name: "publish" };
+  const beta = server("beta", true);
+  const selected = entry([{ ...alpha, tools: [inspect, publish] }, beta]);
+  const current = entry([{ ...alpha, tools: [publish, inspect] }, beta]);
+  const { changes, view } = await compareCopies(selected, current);
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.equal(changes.continuing.length, 1);
+  const [pair] = changes.continuing;
+  assert.equal(pair.previous.field, "items[0].tools[0].fingerprint");
+  assert.equal(pair.current.field, "items[0].tools[1].fingerprint");
+  const html = renderUpdate(view).main;
+  assert.ok(html.includes(`Previously at ${pair.previous.field}`));
+  assert.ok(html.includes(`Now at ${pair.current.field}`));
+});
+
+test("the same error on a different named tool at the same position is new", async () => {
+  const alpha = server("alpha", true);
+  const broken = (name) => ({ name, fingerprint: "bad" });
+  const { changes } = await compareCopies(
+    entry([{ ...alpha, tools: [broken("inspect")] }]),
+    entry([{ ...alpha, tools: [broken("publish")] }]),
+  );
+  assert.deepEqual(changes.continuing, []);
+  assert.equal(changes.resolved.length, 1);
+  assert.equal(changes.new.length, 1);
+});
+
+test("an ambiguous tool name keeps positional matching even if only one copy has duplicates", async () => {
+  const alpha = server("alpha", true);
+  const bad = { name: "inspect", fingerprint: "bad" };
+  const single = entry([{ ...alpha, tools: [bad] }]);
+  const repeated = entry([{ ...alpha, tools: [bad, ...alpha.tools] }]);
+  const swapped = entry([{ ...alpha, tools: [...alpha.tools, bad] }]);
+  const added = await compareCopies(single, repeated);
+  assert.deepEqual(
+    added.changes.continuing.map(({ current }) => current.field),
+    ["items[0].tools[0].fingerprint"],
+  );
+  const moved = await compareCopies(repeated, swapped);
+  assert.deepEqual(
+    moved.changes.resolved.map((p) => p.field),
+    ["items[0].tools[0].fingerprint"],
+  );
+  assert.deepEqual(
+    moved.changes.new.map((p) => p.field),
+    ["items[0].tools[1].fingerprint"],
+  );
+});
+
 test("selection and diagnostics read the same snapshot of the current text", async () => {
   const selected = entry([server("preview", true)]);
   const changed = entry([server("preview")]);

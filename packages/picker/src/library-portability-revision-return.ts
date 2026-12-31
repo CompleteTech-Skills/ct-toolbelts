@@ -63,10 +63,32 @@ async function snapshot(library: LibraryRevisionReader) {
 }
 
 const itemPrefix = /^items\[(\d+)\](?=\.|$)/;
+const toolPrefix = /^\.tools\[(\d+)\](?=\.|$)/;
+
+type Server = { name: string; tools: (string | null)[]; repeated: Set<string> };
+
+function describeServer(name: string, tools: unknown[]): Server {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  const names = tools.map((tool) => {
+    if (
+      !tool ||
+      typeof tool !== "object" ||
+      !("name" in tool) ||
+      typeof tool.name !== "string" ||
+      !tool.name.trim()
+    )
+      return null;
+    if (seen.has(tool.name)) repeated.add(tool.name);
+    seen.add(tool.name);
+    return tool.name;
+  });
+  return { name, tools: names, repeated };
+}
 
 // Use the reader's source parser for labels even when a schema error prevents
 // readBelt from returning a belt. Duplicate names cannot identify a server.
-function serverNames(text: string): (string | null)[] {
+function readServers(text: string): (Server | null)[] {
   try {
     const { value } = parseBeltSource(text);
     if (
@@ -77,7 +99,7 @@ function serverNames(text: string): (string | null)[] {
     )
       return [];
     const counts = new Map<string, number>();
-    const names = value.items.map((item: unknown) => {
+    const servers = value.items.map((item: unknown) => {
       if (
         !item ||
         typeof item !== "object" ||
@@ -89,56 +111,85 @@ function serverNames(text: string): (string | null)[] {
       )
         return null;
       counts.set(item.server, (counts.get(item.server) ?? 0) + 1);
-      return item.server;
+      const tools =
+        "tools" in item && Array.isArray(item.tools) ? item.tools : [];
+      return describeServer(item.server, tools);
     });
-    return names.map((name) => (name && counts.get(name) === 1 ? name : null));
+    return servers.map((server) =>
+      server && counts.get(server.name) === 1 ? server : null,
+    );
   } catch {
     return [];
   }
 }
 
-function issues(review: LibraryPortabilityEntryReview, text: string): Issue[] {
-  let names: (string | null)[] | undefined;
+type Revision = { issues: Issue[]; servers: Map<string, Server> };
+
+function revisionIssues(
+  review: LibraryPortabilityEntryReview,
+  text: string,
+): Revision {
+  let byIndex: (Server | null)[] | undefined;
+  const servers = new Map<string, Server>();
   const result: Issue[] = [];
   function add(scope: Issue["scope"], problems: BeltProblem[]) {
     for (const problem of problems) {
       const match = itemPrefix.exec(problem.field);
       let server = null;
       if (match) {
-        names ??= serverNames(text);
-        server = names[Number(match[1])] ?? null;
+        byIndex ??= readServers(text);
+        server = byIndex[Number(match[1])];
+        if (server) servers.set(server.name, server);
       }
-      result.push({ ...problem, scope, server });
+      result.push({ ...problem, scope, server: server?.name ?? null });
     }
   }
   add("shared", review.sharedProblems);
   add("local-only", review.localOnlyProblems);
   add("portable-only", review.portableOnlyProblems);
-  return result;
+  return { issues: result, servers };
 }
 
-function issueKey({ scope, server, field, message, fix }: Issue): string {
-  // The line and item index can both change when a server moves.
-  return JSON.stringify([
-    scope,
-    server,
-    server ? field.replace(itemPrefix, "") : field,
-    message,
-    fix,
-  ]);
+function issueKey(
+  { scope, server, field, message, fix }: Issue,
+  revision: Revision,
+  other: Revision,
+): string {
+  let tool = null;
+  const source = server ? revision.servers.get(server) : undefined;
+  if (source) {
+    field = field.replace(itemPrefix, "");
+    const match = toolPrefix.exec(field);
+    const name = match && source.tools[Number(match[1])];
+    // A repeat in either copy makes the name ambiguous for both.
+    if (
+      name &&
+      !source.repeated.has(name) &&
+      !other.servers.get(source.name)?.repeated.has(name)
+    ) {
+      tool = name;
+      field = field.slice(match[0].length);
+    }
+  }
+  // Duplicate fixes cite the first occurrence, which can move independently.
+  const advice = fix.replace(
+    /^(Keep the first (?:entry|server|tool)) at \S+ \(line \d+\)/,
+    "$1",
+  );
+  return JSON.stringify([scope, server, tool, field, message, advice]);
 }
 
-function compare(previous: Issue[], current: Issue[]): Changes {
+function compare(previous: Revision, current: Revision): Changes {
   const remaining = new Map<string, Issue[]>();
-  for (const issue of previous) {
-    const key = issueKey(issue);
+  for (const issue of previous.issues) {
+    const key = issueKey(issue, previous, current);
     const bucket = remaining.get(key) ?? [];
     bucket.push(issue);
     remaining.set(key, bucket);
   }
   const changes: Changes = { resolved: [], continuing: [], new: [] };
-  for (const issue of current) {
-    const prior = remaining.get(issueKey(issue))?.shift();
+  for (const issue of current.issues) {
+    const prior = remaining.get(issueKey(issue, current, previous))?.shift();
     if (prior) changes.continuing.push({ previous: prior, current: issue });
     else changes.new.push(issue);
   }
@@ -274,8 +325,8 @@ export async function reviewLibraryPortabilityRevisionReturn(
   }
   const current = matches[0];
   const changes = compare(
-    issues(previous, prior.text),
-    issues(current, entry.text),
+    revisionIssues(previous, prior.text),
+    revisionIssues(current, entry.text),
   );
   const { status, differences } = selection;
   const message =
