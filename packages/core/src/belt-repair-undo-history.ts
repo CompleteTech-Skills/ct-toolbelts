@@ -130,10 +130,15 @@ function diagnosticContext(
     // metadata is deliberately excluded so edits do not change field identity.
     return [record.kind];
   }
-  // A tool's own name and fingerprint can be edited while a fingerprint
-  // diagnostic persists. Server identity and tool position separate siblings
-  // without including their mutable tool records.
-  return [record.kind, record.server, record.package, segments[3]];
+  // Package pins and sibling positions can change while a fingerprint
+  // diagnostic persists. Match the tool by its server and name instead.
+  const tools = record.tools;
+  const tool = Array.isArray(tools) ? tools[segments[3]] : undefined;
+  const toolName =
+    tool !== null && typeof tool === "object"
+      ? (tool as Record<string, unknown>).name
+      : undefined;
+  return [record.kind, record.server, toolName];
 }
 
 function fallbackKey(problem: BeltProblem): string {

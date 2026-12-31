@@ -178,6 +178,44 @@ test("keeps a tool diagnostic active when a sibling tool is renamed", () => {
   assert.equal(current.resolved.length, 0);
 });
 
+test("keeps a tool diagnostic active when its package is pinned", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),
+  ]).replace("@1.0.0", "@2.0.0");
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
+test("keeps a tool diagnostic active when an earlier tool is deleted", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [
+      { name: "good_tool", fingerprint: GOOD_FINGERPRINT },
+      { name: "check_images", fingerprint: BAD_FINGERPRINT },
+    ]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("alpha", [
+      { name: "check_images", fingerprint: BAD_FINGERPRINT },
+    ]),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.diagnostics[0].field, "items[0].tools[0].fingerprint");
+  assert.equal(current.resolved.length, 0);
+});
+
 test("temporary syntax failure does not mark field errors fixed and final valid revision resolves all", () => {
   const rev0 = makeBelt([...skill("broken", BAD_COMMIT)], {
     version: "not-semver",
