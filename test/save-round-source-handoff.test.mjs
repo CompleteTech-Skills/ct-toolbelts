@@ -183,6 +183,24 @@ test("independent round subscriptions hand off unfinished sessions through share
   assert.equal(optedOut.presented.length, 1);
   assert.equal(optedOut.presented[0].eligibleItems.length, 2);
 
+  const afterOptOut = await makeSession({
+    adapter,
+    memory,
+    sessionId: "session-after-opt-out",
+    project: "/project/opt-out",
+    items: [gamma, delta],
+    answer: { choice: "not-now" },
+  });
+  await afterOptOut.load(gamma);
+  await afterOptOut.load(delta);
+  await afterOptOut.completeRound();
+  await afterOptOut.completeRound();
+  assert.equal(
+    afterOptOut.presented.length,
+    0,
+    "a later item set in the opted-out project does not prompt",
+  );
+
   await second.load(gamma);
   await second.load(delta);
   await second.completeRound();
@@ -236,6 +254,7 @@ test("independent round subscriptions hand off unfinished sessions through share
     first.subscription.dispose(),
     second.subscription.dispose(),
     optedOut.subscription.dispose(),
+    afterOptOut.subscription.dispose(),
     reversed.subscription.dispose(),
   ]);
 });
