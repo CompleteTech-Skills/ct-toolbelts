@@ -291,9 +291,21 @@ export function reconcileUpdateOffers(
     fresh === null && options.latestBelt
       ? mergeBeltItems(
           options.latestBelt.items,
-          rejectedGained
-            .map((label) => gainedItemForLabel(rejected, label))
-            .filter((item): item is BeltItem => item !== undefined),
+          rejected.gainedItems.map((item): BeltItem => {
+            if (item.kind !== "tool") return item;
+            const server = rejected.items.find(
+              (candidate) =>
+                candidate.kind === "tool" && candidate.server === item.server,
+            );
+            if (server?.kind !== "tool") return item;
+            return {
+              ...item,
+              ...(server.package === undefined
+                ? {}
+                : { package: server.package }),
+              ...(server.url === undefined ? {} : { url: server.url }),
+            };
+          }),
         ).conflicts
       : [];
   const freshConflicts = fresh

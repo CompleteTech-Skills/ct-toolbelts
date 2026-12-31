@@ -583,6 +583,34 @@ test("no refreshed offer does not treat a changed base item as a proposed confli
   assert.deepEqual(result.newConflicts, []);
 });
 
+test("no refreshed offer checks only gained tools and preserves their server origin", async (t) => {
+  const library = await createTempLibrary(t);
+  const startBelt = baseBelt({
+    items: [toolServer("site-tools", [["inspect", FP_1]])],
+  });
+  const initial = await putBelt(library, startBelt);
+  const additions = [toolServer("site-tools", [["check_links", FP_2]])];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [
+      toolServer("site-tools", [
+        ["inspect", FP_3],
+        ["check_links", FP_2],
+      ]),
+    ],
+  });
+  const result = reconcileUpdateOffers(rejected, null, {
+    latestBelt,
+    latestVersion: "1.1.0",
+  });
+  assert.deepEqual(result.alreadyIncorporated, ["site-tools/check_links"]);
+  assert.deepEqual(result.stillOutstanding, []);
+  assert.deepEqual(result.newConflicts, []);
+});
+
 test("no remaining gain disables update and refuses write attempts", async (t) => {
   const library = await createTempLibrary(t);
   const initial = await putBelt(library, baseBelt());
