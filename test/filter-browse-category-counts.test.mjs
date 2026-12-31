@@ -38,7 +38,7 @@ function descendants(nodes, predicate, found = []) {
   return found;
 }
 
-test("counts full filtered query totals, origin breakdowns, empty categories and unclassified entries", () => {
+test("counts full filtered query totals, origin breakdowns and empty categories", () => {
   const entries = [
     entry(
       "security-stated",
@@ -77,10 +77,15 @@ test("counts full filtered query totals, origin breakdowns, empty categories and
     workedOut: 1,
   });
   assert.equal(other.total, 0, "active kind and text filters remain applied");
-  assert.equal(
-    buildCategoryBrowseCounts(entries, "", { kind: "skill" }).unclassified,
-    0,
-    "the same enrichment classifies the otherwise blank category as worked out",
+  const unknownEntryCounts = buildCategoryBrowseCounts(
+    [entry("unknown", null, null)],
+    "",
+    {},
+  );
+  assert.deepEqual(
+    unknownEntryCounts.categories.find((item) => item.category === "other"),
+    { category: "other", total: 1, stated: 0, workedOut: 1 },
+    "an entry without a clear category is counted as worked out under other",
   );
   assert.equal(summary.categories.length, CATEGORIES.length);
 
@@ -174,6 +179,9 @@ test("changed task replaces only category and category buttons retain other form
   const html = renderNodes([view]);
   assert.match(html, /1 stated, 0 worked out by Tool Belts/);
   assert.match(html, /0 stated, 1 worked out by Tool Belts/);
-  assert.match(html, /unclassified/);
-  assert.match(html, /Choosing other selects only entries labelled other/);
+  assert.doesNotMatch(html, /unclassified/);
+  assert.match(
+    html,
+    /Choosing other selects entries labelled other, including entries whose category was worked out as other/,
+  );
 });

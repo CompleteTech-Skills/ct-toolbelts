@@ -17,7 +17,6 @@ export type CategoryBrowseCount = {
 
 export type CategoryBrowseCounts = {
   readonly categories: readonly CategoryBrowseCount[];
-  readonly unclassified: number;
 };
 
 function enrichedSnapshot(entries: readonly IndexEntry[]): IndexEntry[] {
@@ -31,7 +30,6 @@ export function buildCategoryBrowseCounts(
   filters: IndexFilters,
 ): CategoryBrowseCounts {
   const snapshot = enrichedSnapshot(entries);
-  const { category: _replacedCategory, ...baseFilters } = filters;
   const categories = CATEGORIES.map((category) => {
     const result = searchIndex(snapshot, {
       ...(text === "" ? {} : { text }),
@@ -56,21 +54,7 @@ export function buildCategoryBrowseCounts(
     }
     return { category, total: result.total, stated, workedOut };
   });
-  const unclassified = snapshot.filter(
-    (entry) =>
-      entry.category === undefined &&
-      searchIndex([entry], {
-        ...(text === "" ? {} : { text }),
-        filters: baseFilters,
-        limit: 1,
-      }).total > 0,
-  ).length;
-
-  return { categories, unclassified };
-}
-
-function countLabel(count: number, singular: string, plural: string): string {
-  return `${count} ${count === 1 ? singular : plural}`;
+  return { categories };
 }
 
 /** Render category choices that retain the current text, task and type values. */
@@ -107,7 +91,7 @@ export function categoryBrowseCountsView(
     el(
       "p",
       {},
-      `${countLabel(summary.unclassified, "entry", "entries")} have no category (unclassified). Choosing other selects only entries labelled other.`,
+      "Choosing other selects entries labelled other, including entries whose category was worked out as other.",
     ),
   );
 }
