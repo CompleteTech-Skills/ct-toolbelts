@@ -1,3 +1,4 @@
+import { hash } from "node:crypto";
 import { createRequire } from "node:module";
 import { pathToFileURL } from "node:url";
 import {
@@ -270,34 +271,48 @@ function selectSourceTask(
   };
 }
 
-function makeDistractorId(
-  job: SampleJob,
-  corpusIds: Iterable<string>,
-  sequenceNumber: number,
-): string {
+function makeDistractorId(job: SampleJob, corpusIds: Iterable<string>): string {
   const reserved = new Set([...corpusIds, ...job.rightIds]);
   const prefix = "synthetic:task-recombination:";
+  let key = job.id;
   for (let attempt = 0; ; attempt += 1) {
     const suffix = attempt === 0 ? "" : `:${attempt}`;
-    // Use the case number when the job ID and suffix would exceed the index limit.
-    const key =
-      prefix.length + job.id.length + suffix.length <= MAX_INDEX_ID_LENGTH
-        ? job.id
-        : `case-${sequenceNumber}`;
+    // Both searches break ties by ID, so even the fallback must ignore row order.
+    if (prefix.length + key.length + suffix.length > MAX_INDEX_ID_LENGTH) {
+      key = `case-${hash("sha256", job.id)}`;
+    }
     const id = `${prefix}${key}${suffix}`;
     if (!reserved.has(id)) return id;
   }
+}
+
+function indexById<T extends { id: string }>(
+  items: readonly T[],
+  kind: "entry" | "job",
+): ReadonlyMap<string, T> {
+  const byId = new Map<string, T>();
+  for (const item of items) {
+    if (byId.has(item.id)) {
+      throw new Error(`repeated ${kind} id: ${item.id}`);
+    }
+    byId.set(item.id, item);
+  }
+  return byId;
 }
 
 export function buildTaskRecombinationDistractor(
   job: SampleJob,
   entries: readonly IndexEntry[],
   sequenceNumber: number,
+) {
+  return buildDistractor(job, indexById(entries, "entry"), sequenceNumber);
+}
+
+function buildDistractor(
+  job: SampleJob,
+  entriesById: ReadonlyMap<string, IndexEntry>,
+  sequenceNumber: number,
 ): { ok: true; spec: DistractorSpec } | { ok: false; reason: string } {
-  const entriesById = new Map<string, IndexEntry>();
-  for (const entry of entries) {
-    entriesById.set(entry.id, entry);
-  }
   const selected = selectSourceTask(job, entriesById);
   if (!selected.ok) return selected;
 
@@ -306,10 +321,10 @@ export function buildTaskRecombinationDistractor(
     { verb: sourceTask.verb, object: filler.object },
     { verb: filler.verb, object: sourceTask.object },
   ];
-  const id = makeDistractorId(job, entriesById.keys(), sequenceNumber);
+  const id = makeDistractorId(job, entriesById.keys());
   const entry = checkIndexEntry({
     id,
-    name: `Synthetic recombination distractor ${sequenceNumber}`,
+    name: "Synthetic recombination distractor",
     description:
       "Carefully labelled synthetic distractor whose separate tasks recombine vocabulary without matching the target task pairing.",
     version: "1.0.0",
@@ -481,18 +496,22 @@ export async function runTaskRecombinationExperiment(
     input.jobs === undefined || input.entries === undefined
       ? loadDefaultTaskRecombinationInputs()
       : undefined;
-  const jobs = structuredClone(input.jobs ?? defaults!.jobs);
+  // Each compareSearches call sees just one job. Check the full snapshot first,
+  // including jobs that will appear only in the ineligible list.
+  const jobs = indexById(structuredClone(input.jobs ?? defaults!.jobs), "job");
   const baseEntries = structuredClone(
     input.entries ?? defaults!.entries,
   ) as IndexEntry[];
+  const entriesById = indexById(baseEntries, "entry");
 
   const cases: TaskRecombinationCaseResult[] = [];
   const ineligible: IneligibleCase[] = [];
 
-  for (let i = 0; i < jobs.length; i += 1) {
-    const job = jobs[i]!;
+  let sequenceNumber = 0;
+  for (const job of jobs.values()) {
+    sequenceNumber += 1;
     const queryGroup = queryGroupFor(job.wording);
-    const built = buildTaskRecombinationDistractor(job, baseEntries, i + 1);
+    const built = buildDistractor(job, entriesById, sequenceNumber);
     if (!built.ok) {
       ineligible.push({
         id: job.id,

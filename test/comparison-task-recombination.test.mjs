@@ -66,7 +66,7 @@ test("evaluates default shared samples deterministically without mutating them",
     assert.ok(sourceJob);
     assert.deepEqual(item.rightIds, sourceJob.rightIds);
     assert.match(item.distractor.id, /^synthetic:task-recombination:/);
-    assert.match(item.distractor.name, /^Synthetic recombination distractor /);
+    assert.equal(item.distractor.name, "Synthetic recombination distractor");
     assert.equal(item.distractor.recombinedTasks.length, 2);
     assert.equal(
       item.distractor.recombinedTasks[0].verb,
@@ -350,6 +350,91 @@ const target = makeEntry({
 function sampleJob(id, query, ...otherIds) {
   return { id, query, rightIds: [target.id, ...otherIds], wording: "same" };
 }
+
+const testRunners = ["a", "b", "c", "d"].map((id) =>
+  makeEntry({ id, name: "Run tests", tasks: target.tasks.value }),
+);
+
+test("a skipped job cannot add a version number match to either search", async () => {
+  const entries = [...testRunners, { ...target, name: "Tests" }];
+  const job = sampleJob("version", "run tests for version 1");
+  const alone = await runTaskRecombinationExperiment({ entries, jobs: [job] });
+  const shifted = await runTaskRecombinationExperiment({
+    entries,
+    jobs: [sampleJob("skip", "!!!"), job],
+  });
+
+  assert.equal(shifted.ineligible.length, 1);
+  const [item] = alone.cases;
+  for (const method of [item.index, item.plain]) {
+    assert.equal(method.before.firstAcceptableRank, 5);
+    assert.deepEqual(method.after.topFiveIds, method.before.topFiveIds);
+  }
+  assert.deepEqual(item.distractorOtherEvidence, []);
+  assert.deepEqual(item.distractorPlainEvidence, []);
+  assert.deepEqual(shifted.cases, alone.cases);
+});
+
+test("a skipped job cannot break ranking ties for a long job ID", async () => {
+  // The target sorts between the old row-based fallback IDs case-1 and case-2.
+  const id = "synthetic:task-recombination:case-1a";
+  const entries = [
+    ...["a", "b", "c", "d"].map((id) => makeEntry({ id, name: "Synthetic" })),
+    { ...target, id, name: "Synthetic" },
+  ];
+  const job = { ...sampleJob("x".repeat(500), "synthetic"), rightIds: [id] };
+  const alone = await runTaskRecombinationExperiment({ entries, jobs: [job] });
+  const shifted = await runTaskRecombinationExperiment({
+    entries,
+    jobs: [{ ...job, id: "skip", query: "!!!" }, job],
+  });
+
+  for (const method of ["index", "plain"]) {
+    const result = alone.cases[0][method];
+    assert.equal(result.before.firstAcceptableRank, 5);
+    assert.deepEqual(shifted.cases[0][method].after, result.after);
+  }
+});
+
+test("both entry orders are rejected when one ID refers to different tasks", async () => {
+  const job = sampleJob("ambiguous", "run tests");
+  const beta = { ...target, name: "Beta" };
+  const paperwork = makeEntry({
+    id: target.id,
+    name: "Paperwork",
+    tasks: [{ verb: "file", object: "invoices" }],
+  });
+  for (const pair of [
+    [beta, paperwork],
+    [paperwork, beta],
+  ]) {
+    const entries = [...testRunners, ...pair];
+    assert.throws(
+      () => buildTaskRecombinationDistractor(job, entries, 1),
+      /repeated entry id: target/,
+    );
+    await assert.rejects(
+      runTaskRecombinationExperiment({ entries, jobs: [job] }),
+      /repeated entry id: target/,
+    );
+  }
+});
+
+test("repeated job IDs are rejected even when one query would be skipped", async () => {
+  const {
+    jobs: [first],
+    entries,
+  } = loadDefaultTaskRecombinationInputs();
+  for (const query of ["zephyr", "!!!"]) {
+    await assert.rejects(
+      runTaskRecombinationExperiment({
+        entries,
+        jobs: [first, { ...first, query }],
+      }),
+      { message: `repeated job id: ${first.id}` },
+    );
+  }
+});
 
 test("stale worked-out tasks cannot cause a false loss at rank five", async () => {
   const jobs = [sampleJob("stale", "check invoices")];
