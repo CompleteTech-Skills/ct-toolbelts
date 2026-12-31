@@ -453,6 +453,36 @@ test("flags a package scheme change that would change the setup command", () => 
   );
 });
 
+test("flags an oci-to-npm scheme change as well", () => {
+  const originalBelt = makeBelt([
+    {
+      kind: "tool",
+      server: "pkg-offer",
+      package: "oci:example@1.0.0",
+      tools: [{ name: "run_tool", fingerprint: fp("1") }],
+    },
+  ]);
+  const plan = planServerOffers(
+    originalBelt.items.filter((item) => item.kind === "tool"),
+    [],
+  );
+  const changedBelt = makeBelt([
+    {
+      kind: "tool",
+      server: "pkg-offer",
+      package: "npm:example@1.0.0",
+      tools: [{ name: "run_tool", fingerprint: fp("1") }],
+    },
+  ]);
+
+  const summary = summarizeBlockedServerTools(plan, changedBelt);
+  assert.equal(summary.matchesPlan, false);
+  assert.deepEqual(
+    summary.mismatches.map((m) => ({ kind: m.kind, server: m.server })),
+    [{ kind: "offer-address-changed", server: "pkg-offer" }],
+  );
+});
+
 test("flags a bad blocked address that is revised to a valid address", () => {
   const originalBelt = makeBelt([
     {
