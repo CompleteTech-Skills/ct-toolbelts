@@ -107,13 +107,11 @@ function firstAcceptableId(
 
 function classify(
   job: FilterPenaltyJob,
-  baselineIds: readonly string[],
   unfilteredIds: readonly string[],
   filteredIds: readonly string[],
   rightIds: ReadonlySet<string>,
 ): { outcome: FilterPenaltyOutcome; correctRank?: number } {
   if (job.filter === undefined) return { outcome: "no-filter" };
-  const baselineHit = firstAcceptableId(baselineIds, rightIds) !== undefined;
   const unfilteredHit =
     firstAcceptableId(unfilteredIds, rightIds) !== undefined;
   const filteredRank = filteredIds.findIndex((id) => rightIds.has(id));
@@ -132,7 +130,6 @@ function classify(
   ) {
     return { outcome: "replacement" };
   }
-  if (!baselineHit && filteredHit) return { outcome: "recovery" };
   return { outcome: "unchanged" };
 }
 
@@ -179,7 +176,6 @@ export async function compareFilterPenalty(
       filtered === undefined ? [] : acceptableIds(filtered.ids, rightIds);
     const { outcome, correctRank } = classify(
       job,
-      baseline.ids,
       unfiltered.ids,
       filtered?.ids ?? [],
       rightIds,

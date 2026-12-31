@@ -49,6 +49,12 @@ test("compares baseline, unfiltered and filtered top-five results and classifies
       rightIds: ["right"],
       filter: { category: "testing-and-quality" },
     },
+    {
+      id: "baseline-miss-same-index-hit",
+      query: "release",
+      rightIds: ["right"],
+      filter: { kind: "belt" },
+    },
     { id: "unfiltered", query: "none", rightIds: ["right"] },
   ];
   const calls = [];
@@ -61,6 +67,7 @@ test("compares baseline, unfiltered and filtered top-five results and classifies
         recover: answer(["other"], "plain recover"),
         replace: answer(["first"], "plain replace"),
         same: answer(["right"], "plain same"),
+        "baseline-miss-same-index-hit": answer([]),
         unfiltered: answer(["right"], "plain unfiltered"),
       },
       calls,
@@ -73,6 +80,7 @@ test("compares baseline, unfiltered and filtered top-five results and classifies
         recover: answer(["other"], "index recover"),
         replace: answer(["first"], "index replace"),
         same: answer(["right"], "index same"),
+        "baseline-miss-same-index-hit": answer(["right"]),
         unfiltered: answer(["right"], "index unfiltered"),
       },
       calls,
@@ -85,6 +93,7 @@ test("compares baseline, unfiltered and filtered top-five results and classifies
         recover: answer(["right"], "filtered recover"),
         replace: answer(["second"], "filtered replace"),
         same: answer(["right"], "filtered same"),
+        "baseline-miss-same-index-hit": answer(["right"]),
       },
       calls,
       "filtered",
@@ -98,6 +107,7 @@ test("compares baseline, unfiltered and filtered top-five results and classifies
       "below-fifth",
       "recovery",
       "replacement",
+      "unchanged",
       "unchanged",
       "no-filter",
     ],
@@ -123,12 +133,15 @@ test("compares baseline, unfiltered and filtered top-five results and classifies
     "plain:same",
     "index:same",
     "filtered:same",
+    "plain:baseline-miss-same-index-hit",
+    "index:baseline-miss-same-index-hit",
+    "filtered:baseline-miss-same-index-hit",
     "plain:unfiltered",
     "index:unfiltered",
   ]);
 });
 
-test("uses all acceptable ids, and handles an inferred category filter hiding the only correct belt", async () => {
+test("uses all acceptable ids when classifying a replacement", async () => {
   const comparison = await compareFilterPenalty(
     [
       {
@@ -137,17 +150,10 @@ test("uses all acceptable ids, and handles an inferred category filter hiding th
         rightIds: ["wrong", "right"],
         filter: { category: "writing-and-content" },
       },
-      {
-        id: "wrong-category",
-        query: "publish tools",
-        rightIds: ["belt:release"],
-        filter: { category: "software-development" },
-      },
     ],
     searchFrom(
       {
         multi: answer(["wrong"]),
-        "wrong-category": answer(["belt:release"]),
       },
       [],
       "plain",
@@ -155,7 +161,6 @@ test("uses all acceptable ids, and handles an inferred category filter hiding th
     searchFrom(
       {
         multi: answer(["wrong", "right"]),
-        "wrong-category": answer(["belt:release"]),
       },
       [],
       "index",
@@ -163,7 +168,6 @@ test("uses all acceptable ids, and handles an inferred category filter hiding th
     searchFrom(
       {
         multi: answer(["right"]),
-        "wrong-category": answer([]),
       },
       [],
       "filtered",
@@ -171,8 +175,58 @@ test("uses all acceptable ids, and handles an inferred category filter hiding th
   );
   assert.deepEqual(
     comparison.jobs.map((job) => job.outcome),
-    ["replacement", "complete-loss"],
+    ["replacement"],
   );
+  assert.deepEqual(comparison.affectedJobIds, []);
+});
+
+test("runs an inferred category filter against the real local query", async () => {
+  const entry = {
+    id: "belt:release",
+    name: "Software Release",
+    description: "Publish a software release.",
+    kind: { value: "belt", origin: "stated" },
+    sources: { value: ["https://example.test/release"], origin: "stated" },
+    private: false,
+    mayBeSaved: true,
+  };
+  const index = { all: () => [entry] };
+  const runQuery = (filter) => {
+    const result = startLocalQuery(index, {
+      text: "release",
+      ...(filter === undefined ? {} : { filters: filter }),
+    }).result;
+    return answer(
+      result.hits.map((hit) => hit.id),
+      result.hits.map((hit) => hit.line).join("\n"),
+    );
+  };
+  const inferred = startLocalQuery(index, { text: "release" }).details(
+    "belt:release",
+  );
+  assert.deepEqual(inferred.category, {
+    value: "software-development",
+    origin: "worked-out",
+  });
+  assert.deepEqual(runQuery().ids, ["belt:release"]);
+  assert.deepEqual(runQuery({ category: "software-development" }).ids, [
+    "belt:release",
+  ]);
+
+  const comparison = await compareFilterPenalty(
+    [
+      {
+        id: "wrong-category",
+        query: "release",
+        rightIds: ["belt:release"],
+        filter: { category: "writing-and-content" },
+      },
+    ],
+    async () => answer([]),
+    async () => runQuery(),
+    async (job) => runQuery(job.filter),
+  );
+  assert.equal(comparison.jobs[0].outcome, "complete-loss");
   assert.deepEqual(comparison.affectedJobIds, ["wrong-category"]);
 });
 

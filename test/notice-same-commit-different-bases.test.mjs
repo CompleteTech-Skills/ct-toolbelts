@@ -47,13 +47,31 @@ function assertRenderedComparisons(skills, records, expected) {
   const html = renderNodes([
     folderSpecificUpdateNoticesSection(skills, records),
   ]);
-  assert.equal((html.match(/<li>/g) ?? []).length, expected.length);
+  const rows = html.match(/<li>.*?<\/li>/g) ?? [];
+  assert.equal(rows.length, expected.length);
   for (const row of expected) {
     const url = `https://${row.repository}/compare/${row.previous}...${row.current}`;
-    assert.ok(html.includes(`href="${url}"`), `missing comparison ${url}`);
-    assert.ok(html.includes(row.folder));
-    assert.ok(html.includes(row.previous));
-    assert.ok(html.includes(row.current));
+    const attributedRows = rows.filter(
+      (rendered) =>
+        rendered.includes(`Repository: <code>${row.repository}</code>;`) &&
+        rendered.includes(`folder: <code>${row.folder}</code>`),
+    );
+    assert.equal(
+      attributedRows.length,
+      1,
+      `expected one row for ${row.folder}`,
+    );
+    const [rendered] = attributedRows;
+    assert.ok(
+      rendered.includes(
+        `Previous version: <code>${row.previous}</code>; current version: <code>${row.current}</code>`,
+      ),
+      `wrong visible versions for ${row.folder}`,
+    );
+    assert.ok(
+      rendered.includes(`href="${url}"`),
+      `missing directed comparison ${url} in ${row.folder} row`,
+    );
   }
   return html;
 }
