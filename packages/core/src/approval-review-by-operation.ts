@@ -118,7 +118,7 @@ export function compareApprovalReviewByOperation(
     // counterpart rather than choosing one of the duplicate decisions.
     const d = downloads.length === 1 ? downloads[0] : null;
     const l = loads.length === 1 ? loads[0] : null;
-    const base = d ?? l;
+    const base = d ?? l ?? downloads[0] ?? loads[0];
     if (base === null) continue;
     const downloadDecision = d === null ? null : snapshot(d);
     const loadDecision = l === null ? null : snapshot(l);

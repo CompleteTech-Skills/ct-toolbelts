@@ -230,6 +230,46 @@ test("separates questions unique to a step and flags a missing counterpart", () 
   assert.equal(missing.questionOnlyAtDownload, false);
 });
 
+test("keeps ambiguous identities when the other operation has no decision", () => {
+  const downloadDuplicates = decide("download", "one-time", [
+    skill("skills/one", "one-time", "download"),
+    {
+      ...skill("skills/one", "one-time", "download"),
+      commit: "fedcba9876543210fedcba9876543210fedcba98",
+    },
+  ]);
+  const missingLoad = compareApprovalReviewByOperation(
+    downloadDuplicates,
+    [],
+  ).entries;
+
+  assert.equal(missingLoad.length, 1);
+  assert.equal(missingLoad[0].itemId, `${REPO}/skills/one`);
+  assert.equal(missingLoad[0].download, null);
+  assert.equal(missingLoad[0].load, null);
+  assert.equal(missingLoad[0].missingDownload, true);
+  assert.equal(missingLoad[0].missingLoad, true);
+
+  const loadDuplicates = decide("load", "one-time", [
+    skill("skills/one", "one-time", "load"),
+    {
+      ...skill("skills/one", "one-time", "load"),
+      commit: "fedcba9876543210fedcba9876543210fedcba98",
+    },
+  ]);
+  const missingDownload = compareApprovalReviewByOperation(
+    [],
+    loadDuplicates,
+  ).entries;
+
+  assert.equal(missingDownload.length, 1);
+  assert.equal(missingDownload[0].itemId, `${REPO}/skills/one`);
+  assert.equal(missingDownload[0].download, null);
+  assert.equal(missingDownload[0].load, null);
+  assert.equal(missingDownload[0].missingDownload, true);
+  assert.equal(missingDownload[0].missingLoad, true);
+});
+
 test("preserves paused and unverified outcomes and their original reasons", () => {
   const failed = decide("download", "never-ask", [
     { ...tool("read", "never-ask", "download"), scan: "failed" },

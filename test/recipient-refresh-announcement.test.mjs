@@ -55,7 +55,7 @@ test("a changed review announces why it refreshed and requires a fresh choice", 
   const initialView = recipientChoiceView(shownReview);
   assert.match(
     initialView.announcement,
-    /1 unavailable item and 1 remaining item/,
+    /Unavailable: 1 skill; remaining: 1 skill for exchange-belt\./,
   );
   assert.doesNotMatch(initialView.announcement, /availability changed/i);
 
