@@ -245,6 +245,49 @@ test("only the source that timed out recovers when another was still searching",
   );
 });
 
+for (const reason of ["timeout", "offline"]) {
+  test(`North's first result is new when only South failed with ${reason}`, () => {
+    const failed = progress([], [], 0, [
+      { source: "South", reason, message: "Unavailable" },
+    ]);
+    const north = progress([row("a", [score(4, 5)])], [], 1);
+    assert.equal(revisions(failed, north)[0].kind, "result-appeared");
+    assert.doesNotMatch(render(failed, north), /recovered/i);
+
+    const [missing] = revisions(north, failed);
+    assert.equal(missing.kind, "source-unavailable");
+    assert.equal(
+      missing.reason,
+      reason === "timeout" ? "all sources failed" : "offline",
+    );
+
+    const south = progress([row("a", [score(2, 5, "South")])], [], 1);
+    const [recovery] = revisions(failed, south);
+    assert.equal(recovery.kind, "recovered");
+    assert.equal(recovery.reason, `skipped (${reason})`);
+  });
+}
+
+test("offline recovery is limited to sites identified in saved rows or skips", () => {
+  const offline = snapshot([row("a", [score(2, 5, "West")], ["South"])], {
+    state: "offline",
+    skipped: [{ source: "South", reason: "offline", message: "Offline" }],
+  });
+  const current = snapshot([
+    row("a", [score(2, 5, "West"), score(4, 5), score(3, 5, "South")]),
+    row("b", [score(1, 5, "West"), score(4, 5)]),
+  ]);
+  assert.deepEqual(
+    revisions(offline, current).map((r) => [r.id, r.source, r.kind, r.reason]),
+    [
+      ["a", "North", "added", undefined],
+      ["a", "South", "recovered", "skipped (offline)"],
+      ["b", "West", "recovered", "offline"],
+      ["b", "North", "result-appeared", undefined],
+    ],
+  );
+});
+
 test("an offline refresh can retain a saved score or lose a whole row before recovery", () => {
   const saved = score(4, 5);
   const first = snapshot([row("a", [saved]), row("b", [saved])]);

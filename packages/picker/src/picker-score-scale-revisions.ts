@@ -73,8 +73,20 @@ function unavailableReason(
   side: "previous" | "current",
 ) {
   const reasons = new Map<string, string>();
-  // Pending rules out a dropped score, but a first response needs no recovery.
-  if (side === "current" && state?.state === "results") {
+  let fallback: string | undefined;
+  // A failed search can explain any missing score. Recovery needs evidence
+  // that this particular site was skipped or present in saved offline rows.
+  if (side === "previous") {
+    if (state?.state === "offline") {
+      for (const row of state.rows) {
+        for (const source of row.sources) reasons.set(source, "offline");
+        for (const score of row.scores) reasons.set(score.source, "offline");
+      }
+    }
+  } else if (state?.state === "offline") {
+    fallback = "offline";
+  } else if (state?.state === "results") {
+    if (state.allSourcesFailed) fallback = "all sources failed";
     for (const source of state.pendingSources ?? [])
       reasons.set(source, "pending");
   }
@@ -82,12 +94,6 @@ function unavailableReason(
     for (const entry of state.skipped)
       reasons.set(entry.source, `skipped (${entry.reason})`);
   }
-  const fallback =
-    state?.state === "offline"
-      ? "offline"
-      : state?.state === "results" && state.allSourcesFailed
-        ? "all sources failed"
-        : undefined;
   return (source: string) => reasons.get(source) ?? fallback;
 }
 
