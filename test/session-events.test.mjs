@@ -791,24 +791,34 @@ test("stale lock recovery serializes competing child processes", async (t) => {
     `;
         const marker = join(root, "marker");
         const run = () =>
-          promisify(execFile)(process.execPath, [
-            "--experimental-strip-types",
-            "--input-type=module",
-            "-e",
-            script,
-            path,
-            marker,
-            platform,
-          ]);
+          promisify(execFile)(
+            process.execPath,
+            [
+              "--experimental-strip-types",
+              "--input-type=module",
+              "-e",
+              script,
+              path,
+              marker,
+              platform,
+            ],
+            { timeout: 30_000 },
+          );
         // Keep child stderr and let all writers finish before removing the root.
         const results = await Promise.allSettled([run(), run(), run(), run()]);
         for (const [index, result] of results.entries()) {
           if (result.status === "rejected") {
             throw new Error(
-              `lock contender ${index + 1} failed on ${platform}`,
-              {
-                cause: result.reason,
-              },
+              [
+                `lock contender ${index + 1} failed on ${platform}`,
+                result.reason.code ??
+                  result.reason.signal ??
+                  result.reason.message,
+                result.reason.stderr?.trim(),
+              ]
+                .filter(Boolean)
+                .join(": "),
+              { cause: result.reason },
             );
           }
         }
