@@ -205,6 +205,8 @@ export function reviewLibraryReplacement(
       .filter((member) => member.kind === "tool")
       .map((member) => [memberKey(member), member]),
   );
+  const oldMemberKeys = new Set(oldMembers.map(memberKey));
+  const proposedMemberKeys = new Set(proposedMembers.map(memberKey));
 
   const changedSkills: SkillChange[] = [];
   const changedTools: ToolChange[] = [];
@@ -240,16 +242,10 @@ export function reviewLibraryReplacement(
     }
   }
   const added = proposedMembers.filter(
-    (member) =>
-      !oldMembers.some(
-        (oldMember) => memberKey(oldMember) === memberKey(member),
-      ),
+    (member) => !oldMemberKeys.has(memberKey(member)),
   );
   const removed = oldMembers.filter(
-    (member) =>
-      !proposedMembers.some(
-        (nextMember) => memberKey(nextMember) === memberKey(member),
-      ),
+    (member) => !proposedMemberKeys.has(memberKey(member)),
   );
   const hasMemberChanges =
     changedSkills.length + changedTools.length + added.length + removed.length >
