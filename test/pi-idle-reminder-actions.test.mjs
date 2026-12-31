@@ -354,6 +354,7 @@ for (const chunks of [
   [escape, "[", "text"],
   [escape, "[2", "0", "text"],
   ["\x1b[20", enter],
+  ["typed\x1b[20", enter],
 ]) {
   test(`an invalid paste prefix dismisses before Return ${JSON.stringify(chunks)}`, async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -372,6 +373,10 @@ for (const [layout, chunks] of [
   ["separate", ["\t", "\t", down, down]],
   ["grouped", ["\t", "\t", down + down]],
   ["split", ["\t\t\x1b", "[", "B" + down]],
+  [
+    "split Home and End",
+    ["\t\t\x1b[1", "~" + down + escape, "[", "4", "~" + down],
+  ],
   ["reversed", ["\x1b[Z" + down + "\x1b[A" + down + down]],
 ]) {
   test(`${layout} navigation keys select the same answer`, async (t) => {
@@ -386,22 +391,63 @@ for (const [layout, chunks] of [
   });
 }
 
+for (const [name, key] of [
+  ["Home", "\x1b[1~"],
+  ["End", "\x1b[4~"],
+  ["CSI H", "\x1b[H"],
+  ["CSI F", "\x1b[F"],
+  ["SS3 Home", "\x1bOH"],
+  ["SS3 End", "\x1bOF"],
+  ["SS3 Right", "\x1bOC"],
+  ["SS3 Left", "\x1bOD"],
+]) {
+  test(`every split of ${name} followed by Up selects Not now`, async (t) => {
+    const sequence = key + "\x1b[A";
+    for (let split = 0; split < sequence.length; split++) {
+      const { round, screens, actions } = setup(t);
+      await round();
+      const [screen] = screens;
+      keys(screen, "\t\t", down, down);
+      assert.ok(screen.render(80).includes("> Don't ask again"));
+      keys(screen, sequence.slice(0, split), sequence.slice(split));
+      assert.ok(screen.render(80).includes("> Not now"), `split at ${split}`);
+      assert.deepEqual(actions, []);
+      keys(screen, enter);
+      assert.deepEqual(actions, [["not-now", reminder]]);
+    }
+  });
+}
+
+test("a partial navigation key cannot move the next keyboard", async (t) => {
+  const { state, round, screens, actions } = setup(t);
+  await round();
+  keys(screens[0], "\x1b[1");
+  state.message = { ...reminder, id: "next" };
+  await round();
+  keys(screens[1], "~\t\t" + down, enter);
+  assert.deepEqual(actions, []);
+  keys(screens[1], "\t\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
 test("navigation mixed with text or pasted Returns cannot select or run an action", async (t) => {
   const { round, screens, actions } = setup(t);
   await round();
   const [screen] = screens;
-  keys(
-    screen,
-    "\t",
-    "\t",
-    down,
-    "text" + down + enter,
-    down + "text",
-    down + enter,
-  );
-  keys(screen, "\x1b[200~", down + down, enter, "\x1b[201~");
-  assert.ok(screen.render(80).includes("> Not now"));
-  assert.deepEqual(actions, []);
+  keys(screen, "\t", "\t", down);
+  for (const chunks of [
+    ["text" + down + enter, down + "text", down + enter],
+    [enter + "\x1b[", "1~" + down],
+    [enter + "\x1b[1", "~" + down],
+    ["text\x1b[", "4~" + down],
+    ["\x1b[4", "~text" + down],
+    ["\x1bO", "H" + down + enter],
+    ["\x1b[200~", down + down, "\x1b[1", "~" + down, enter, "\x1b[201~"],
+  ]) {
+    keys(screen, ...chunks);
+    assert.ok(screen.render(80).includes("> Not now"), JSON.stringify(chunks));
+    assert.deepEqual(actions, []);
+  }
   keys(screen, enter);
   assert.deepEqual(actions, [["not-now", reminder]]);
 });
@@ -1236,6 +1282,82 @@ test("a second session can wait for the first session's clear before reusing the
   const second = await handoff;
   assert.ok(visible && visible !== original);
   keys(visible, "\t", "\t", down, enter);
+  assert.deepEqual(second.actions, [["not-now", reminder]]);
+});
+
+for (const [phase, before, after] of [
+  ["body", "\x1b[200~", ""],
+  ["opener", "\x1b[20", "0~"],
+  ["initial Escape", escape, "[200~"],
+]) {
+  test(`a paste split at the ${phase} stays inert across sessions on one terminal`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    let visible;
+    function onScreenChange(screen) {
+      visible = screen;
+    }
+    const first = setup(t, { onScreenChange });
+    await first.round();
+    const old = visible;
+    keys(old, before);
+    await first.controller.dispose();
+    await first.controller.waitForScreenUpdates();
+    assert.equal(visible, null);
+
+    const second = setup(t, { onScreenChange, sessionId: "second" });
+    second.state.message = { ...reminder, repo: "Other/Project" };
+    await second.round("second");
+    t.mock.timers.tick(50);
+    // Neither of the old routes can end the new session's paste.
+    keys(old, "\x1b[201~");
+    first.controller.observeTerminalInput("\x1b[201~");
+    keys(visible, after, "\t\t", enter, down, down, enter, "\x1b[201~");
+    assert.deepEqual(first.actions, []);
+    assert.deepEqual(second.actions, []);
+    keys(visible, "\t\t", enter);
+    assert.deepEqual(second.actions, [
+      ["open", "https://github.com/Other/Project"],
+    ]);
+  });
+}
+
+test("terminal identity keeps a paste isolated even when mount callbacks are shared or replaced", async (t) => {
+  const terminal = {};
+  let visible;
+  function onScreenChange(screen) {
+    visible = screen;
+  }
+  const first = setup(t, { terminal, onScreenChange });
+  await first.round();
+  keys(visible, "\x1b[2");
+  await first.controller.dispose();
+  await first.controller.waitForScreenUpdates();
+  first.controller.observeTerminalInput("00~");
+
+  const other = setup(t, { terminal: {}, onScreenChange });
+  await other.round();
+  keys(visible, "\t\t", down, enter);
+  assert.deepEqual(other.actions, [["not-now", reminder]]);
+
+  const next = setup(t, { terminal });
+  await next.round();
+  keys(next.screens[0], "\t\t", down, enter, "\x1b[201~");
+  assert.deepEqual(next.actions, []);
+  keys(next.screens[0], "\t\t", down, enter);
+  assert.deepEqual(next.actions, [["not-now", reminder]]);
+});
+
+test("a split closer survives a new session with a different mount callback", async (t) => {
+  const terminal = {};
+  const first = setup(t, { terminal });
+  await first.round();
+  keys(first.screens[0], "\x1b[200~text\x1b[201");
+  await first.controller.dispose();
+  await first.controller.waitForScreenUpdates();
+
+  const second = setup(t, { terminal, sessionId: "second" });
+  await second.round("second");
+  keys(second.screens[0], "~\t\t", down, enter);
   assert.deepEqual(second.actions, [["not-now", reminder]]);
 });
 

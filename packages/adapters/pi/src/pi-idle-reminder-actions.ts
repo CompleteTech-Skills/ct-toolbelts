@@ -19,11 +19,16 @@ export type PiIdleReminderOptions = Omit<
   "show" | "cancelQueuedDisplay"
 > & {
   /**
+   * Reuse one object per terminal input stream across sessions. This defaults
+   * to onScreenChange, so supply it if that callback changes or is shared.
+   */
+  terminal?: object;
+  /**
    * Mount in the Pi terminal only. A null screen dismisses the reminder.
    * If routing switches before an async mount or clear finishes, call
    * takeInput at the switch. First input to a screen also signals handoff.
-   * While Pi owns input, pass its chunks to observeTerminalInput so a
-   * paste can end between reminders.
+   * While Pi owns input, pass chunks to observeTerminalInput, switching to
+   * the new controller when the next session starts.
    */
   onScreenChange(
     screen: PiIdleReminderScreen | null,
@@ -58,80 +63,115 @@ function reminderView(title: string, message: ReminderMessage): ScreenView {
   };
 }
 
-// A paste and its split delimiters belong to the terminal stream. A null
-// keyboard tracks framing while Pi owns input without dispatching any keys.
-function createReminderInput() {
+// Only paste framing survives a session. Never retain a keyboard or its
+// callbacks on a long-lived terminal.
+type PasteState = { marker: string; prefix: string };
+const terminalPastes = new WeakMap<object, PasteState>();
+
+type PendingKey = {
+  keyboard: PiIdleReminderScreen;
+  prefix: string;
+  mixed: boolean;
+  timer?: ReturnType<typeof setTimeout>;
+};
+
+function createReminderInput(terminal: object) {
   const start = "\x1b[200~";
   const end = "\x1b[201~";
   const escape = "\x1b";
-  // A split control sequence such as Down or Shift+Tab is also a single key.
   const controlKey = /^\x1b\[[0-?]*[ -/]*[@-~]$/u;
   const navigation = /\t|\x1b(?:\[[ABCDFHZ]|\[[14]~|O[CDFH])/gu;
-  let marker = start;
-  let prefix = "";
-  let owner: PiIdleReminderScreen | null = null;
-  let escapeTimer: ReturnType<typeof setTimeout> | undefined;
+  // Escape and ESC [ are already possible paste delimiters.
+  const partialNavigation = /^\x1b(?:\[[14]|O)$/u;
 
-  return (keyboard: PiIdleReminderScreen | null, data: string) => {
-    clearTimeout(escapeTimer);
-    let remaining = prefix + data;
-    if (prefix && marker === start) {
-      // Keep the original Escape and keyboard until the prefix resolves.
-      if (remaining !== start && start.startsWith(remaining)) {
-        prefix = remaining;
+  // Take a copy so even a retained observer or a failed clear from the
+  // previous session can no longer change the new session's framing.
+  const paste = { marker: start, prefix: "", ...terminalPastes.get(terminal) };
+  terminalPastes.set(terminal, paste);
+  let pendingKey: PendingKey | undefined;
+
+  function detach() {
+    clearTimeout(pendingKey?.timer);
+    pendingKey = undefined;
+  }
+
+  function handleInput(keyboard: PiIdleReminderScreen | null, data: string) {
+    let key = pendingKey?.keyboard === keyboard ? pendingKey : undefined;
+    detach();
+    let remaining = (key?.prefix ?? paste.prefix) + data;
+    if (
+      !key &&
+      paste.prefix &&
+      paste.marker === start &&
+      !remaining.startsWith(start)
+    ) {
+      // Across keyboards only a possible paste opener can continue.
+      if (start.startsWith(remaining)) {
+        paste.prefix = remaining;
         return;
       }
-      // Across screens only a possible paste delimiter can continue.
-      if (owner !== keyboard && !remaining.startsWith(start)) remaining = data;
+      remaining = data;
     }
-    let splitEscape = owner !== null && owner === keyboard;
-    prefix = "";
-    owner = null;
+    paste.prefix = "";
 
-    function forward(segment: string) {
-      if (!keyboard || !segment) return;
+    function forward(segment: string, suffix = "") {
+      if (!keyboard) return;
       // Split only complete runs of navigation keys. Never extract a
       // Return or a movement from a chunk of mixed text.
       const moves = segment.match(navigation);
-      if (moves && moves.join("") === segment) {
+      const onlyMoves = moves && moves.join("") === segment;
+      if (suffix) {
+        // A split key can still resolve to Escape after text, but its
+        // continuation must not turn mixed input into navigation.
+        pendingKey = {
+          keyboard,
+          prefix: suffix,
+          mixed: key?.mixed || (!!segment && !onlyMoves),
+        };
+        if (suffix === escape) {
+          pendingKey.timer = setTimeout(() => keyboard.handleInput(escape), 30);
+        }
+      }
+      if (!segment) return;
+      if (onlyMoves) {
+        if (key?.mixed) return;
         for (const move of moves) keyboard.handleInput(move);
         return;
       }
       // A delimiter or a control character such as Return ends a standalone
       // Escape. Never forward the pair as a single unknown key.
+      const startsWithMove = moves && segment.startsWith(moves[0]);
       if (
         /\x1b(?:$|[\x00-\x1f\x7f])/u.test(segment) ||
-        (splitEscape && !controlKey.test(segment))
+        (key && !startsWithMove && !controlKey.test(segment))
       ) {
         keyboard.handleInput(escape);
-      } else {
+      } else if (!suffix || segment !== "\r") {
         keyboard.handleInput(segment);
       }
     }
 
     // Skip paste bodies, including complete pastes between ordinary keys.
     let index;
-    while ((index = remaining.indexOf(marker)) >= 0) {
-      if (marker === start) forward(remaining.slice(0, index));
-      splitEscape = false;
-      remaining = remaining.slice(index + marker.length);
-      marker = marker === start ? end : start;
+    while ((index = remaining.indexOf(paste.marker)) >= 0) {
+      if (paste.marker === start) forward(remaining.slice(0, index));
+      key = undefined;
+      remaining = remaining.slice(index + paste.marker.length);
+      paste.marker = paste.marker === start ? end : start;
     }
 
     const lastEscape = remaining.lastIndexOf(escape);
-    if (lastEscape >= 0 && marker.startsWith(remaining.slice(lastEscape))) {
-      prefix = remaining.slice(lastEscape);
-      remaining = remaining.slice(0, lastEscape);
+    const suffix = lastEscape < 0 ? "" : remaining.slice(lastEscape);
+    if (paste.marker.startsWith(suffix)) paste.prefix = suffix;
+    if (paste.marker === end || !keyboard) return;
+    if (paste.prefix || partialNavigation.test(suffix)) {
+      forward(remaining.slice(0, lastEscape), suffix);
+    } else {
+      forward(remaining);
     }
-    if (marker === end) return;
-    if (prefix) owner = keyboard;
-    if (keyboard && prefix === escape) {
-      // The timeout belongs to this keyboard. A replacement may still
-      // receive the rest of the opener after this timer fires.
-      escapeTimer = setTimeout(() => keyboard.handleInput(escape), 30);
-    }
-    forward(remaining);
-  };
+  }
+
+  return { handleInput, detach };
 }
 
 /** The host signals work resumption with markWorkStarted and disposes on exit. */
@@ -143,7 +183,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     onError,
     isAgentWorking,
   } = options;
-  const handleInput = createReminderInput();
+  const input = createReminderInput(options.terminal ?? onScreenChange);
   let active: PiIdleReminderScreen | null = null;
   let pending: { message: ReminderMessage; cancel(): void } | undefined;
 
@@ -217,6 +257,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
 
   function retire(): void {
     active = null;
+    input.detach();
     pending?.cancel();
     pending = undefined;
   }
@@ -282,7 +323,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           if (!data) return;
           if (hostScreen === screen) handoff?.();
           if (inputScreen === screen)
-            handleInput(active === screen ? keyboard : null, data);
+            input.handleInput(active === screen ? keyboard : null, data);
         },
       };
       retire();
@@ -305,7 +346,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     ...(!delivery.subscribed && { reason: delivery.reason }),
     /** Observe paste delimiters on Pi's input route between screens. */
     observeTerminalInput(data: string) {
-      if (!inputScreen && data) handleInput(null, data);
+      if (!inputScreen && data) input.handleInput(null, data);
     },
     /** Signal changes to either presence or the opt-out preference. */
     invalidateEligibility: delivery.invalidateEligibility,
