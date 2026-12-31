@@ -168,11 +168,34 @@ for (const [split, before, after] of [
     state.message = { ...reminder, id: "next", repo: "Other/Project" };
     await round();
     const second = screens[1];
+    t.mock.timers.tick(50);
     keys(second, after, "\t", "\t", enter, down, down, enter, "\x1b[20");
     assert.deepEqual(actions, []);
     assert.equal(screens.length, 2);
     keys(second, "1~\t", "\t", enter);
     assert.deepEqual(actions, [["open", "https://github.com/Other/Project"]]);
+  });
+}
+
+for (const [phase, before, after] of [
+  ["body", "\x1b[200~text", ""],
+  ["opener", "\x1b[20", "0~text"],
+  ["closer", "\x1b[200~text\x1b[201", ""],
+]) {
+  test(`a host clear drops the paste ${phase} when Pi takes back input`, async (t) => {
+    const { state, controller, round, screens, actions } = setup(t);
+    await round();
+    keys(screens[0], before);
+    controller.markWorkStarted();
+    await controller.waitForScreenUpdates();
+    assert.equal(screens[1], null);
+
+    // The normal terminal consumed the rest of the paste.
+    state.message = { ...reminder, id: "next" };
+    await round();
+    keys(screens[2], after, "\t", "\t", down, enter);
+    assert.deepEqual(actions, [["not-now", state.message]]);
+    assert.equal(screens[3], null);
   });
 }
 
@@ -206,6 +229,31 @@ for (const [kind, prefix, key] of [
     assert.deepEqual(screens, [screen, null]);
   });
 }
+
+for (const [kind, chunks] of [
+  ["a complete paste", ["typed\x1b\x1b[200~body\x1b[201~"]],
+  ["a split opener", ["typed\x1b\x1b[20", "0~body\x1b[201~"]],
+  [
+    "another paste",
+    ["\x1b[200~first\x1b[201~typed\x1b\x1b[200~second\x1b[201~"],
+  ],
+]) {
+  test(`Escape after typing dismisses before ${kind} in the same chunk`, async (t) => {
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, "\t", "\t", down, down, ...chunks, enter);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(screens, [screen, null]);
+  });
+}
+
+test("a split navigation key just before a paste still moves the selection", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  keys(screens[0], "\t", "\t", escape, "[B\x1b[200~body\x1b[201~", enter);
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
 
 test("a split navigation key after a paste still moves the selection", async (t) => {
   const { round, screens, actions } = setup(t);
@@ -457,6 +505,34 @@ test("an absent duplicate releases the queued snapshot for a later retry", async
 });
 
 for (const queued of [false, true]) {
+  test(`${queued ? "queued" : "immediate"} delivery honors opt-out during the second presence check`, async (t) => {
+    const { state, round, screens, clear, errors } = queued
+      ? await queueBehindClear(t)
+      : setup(t);
+    const first = Promise.withResolvers();
+    const second = Promise.withResolvers();
+    state.off = Promise.resolve(false);
+    state.presence = first.promise;
+    if (queued) clear.resolve();
+    else await round();
+    await tick();
+    state.presence = second.promise;
+    first.resolve("present");
+    await tick();
+    assert.equal(screens.length, queued ? 2 : 0);
+
+    state.off = Promise.resolve(true);
+    second.resolve("present");
+    await tick();
+    assert.equal(screens.length, queued ? 2 : 0);
+    assert.deepEqual(errors, []);
+
+    state.off = Promise.resolve(false);
+    state.presence = "present";
+    await round();
+    assert.equal(screens.length, queued ? 3 : 1);
+  });
+
   test(`${queued ? "queued" : "immediate"} delivery refreshes presence after a delayed final opt-out read`, async (t) => {
     const { state, round, screens, clear } = queued
       ? await queueBehindClear(t)

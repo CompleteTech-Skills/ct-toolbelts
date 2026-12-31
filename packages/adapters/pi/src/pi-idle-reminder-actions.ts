@@ -56,7 +56,7 @@ function createReminderInput() {
   const end = "\x1b[201~";
   const escape = "\x1b";
   // A split control sequence such as Down or Shift+Tab is also a single key.
-  const controlKey = /^\[[0-?]*[ -/]*[@-~]$/u;
+  const controlKey = /^\x1b\[[0-?]*[ -/]*[@-~]$/u;
   let marker = start;
   let prefix = "";
   let owner: PiIdleReminderScreen | undefined;
@@ -66,23 +66,37 @@ function createReminderInput() {
     if (!data) return;
     clearTimeout(escapeTimer);
     let remaining = prefix + data;
-    if (owner && !start.startsWith(remaining) && !remaining.startsWith(start)) {
-      // Only paste framing can cross screens. Settle a standalone Escape
-      // before a separate key has a chance to run the selected action.
-      if (owner !== keyboard) remaining = data;
-      else if (prefix === escape && !controlKey.test(data)) {
-        keyboard.handleInput(escape);
-        remaining = data;
-      }
-    }
+    // Across screens only a possible paste delimiter can continue.
+    if (
+      owner &&
+      owner !== keyboard &&
+      !start.startsWith(remaining) &&
+      !remaining.startsWith(start)
+    )
+      remaining = data;
+    let splitEscape = owner === keyboard && prefix === escape;
     prefix = "";
     owner = undefined;
+
+    function forward(segment: string) {
+      // A following delimiter disambiguates a trailing Escape immediately.
+      // Check a split navigation key against just its own non-paste segment.
+      if (!segment) return;
+      if (
+        segment.endsWith(escape) ||
+        (splitEscape && !controlKey.test(segment))
+      ) {
+        keyboard.handleInput(escape);
+      } else {
+        keyboard.handleInput(segment);
+      }
+    }
 
     // Skip paste bodies, including complete pastes between ordinary keys.
     let index;
     while ((index = remaining.indexOf(marker)) >= 0) {
-      if (marker === start && index > 0)
-        keyboard.handleInput(remaining.slice(0, index));
+      if (marker === start) forward(remaining.slice(0, index));
+      splitEscape = false;
       remaining = remaining.slice(index + marker.length);
       marker = marker === start ? end : start;
     }
@@ -95,13 +109,11 @@ function createReminderInput() {
     if (marker === end) return;
     if (prefix) owner = keyboard;
     if (prefix === escape) {
-      escapeTimer = setTimeout(() => {
-        prefix = "";
-        owner = undefined;
-        keyboard.handleInput(escape);
-      }, 30);
+      // The timeout belongs to this keyboard. A replacement may still
+      // receive the rest of the opener after this timer fires.
+      escapeTimer = setTimeout(() => keyboard.handleInput(escape), 30);
     }
-    if (remaining) keyboard.handleInput(remaining);
+    forward(remaining);
   };
 }
 
@@ -114,7 +126,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     onError,
     isAgentWorking,
   } = options;
-  const handleInput = createReminderInput();
+  let handleInput = createReminderInput();
   let active: PiIdleReminderScreen | null = null;
   let pending: { message: ReminderMessage; cancel(): void } | undefined;
 
@@ -156,7 +168,13 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           return;
         }
       }
-      if (next) pending = undefined;
+      if (next) {
+        pending = undefined;
+      } else {
+        // The terminal can consume the rest of a paste after a host clear.
+        // Direct replacements and superseded clears keep the same stream.
+        handleInput = createReminderInput();
+      }
       hostScreen = next;
       await onScreenChange(next);
     } finally {

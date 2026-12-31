@@ -158,7 +158,11 @@ export function startReminderIdleDelivery(
     const off = isTurnedOff();
     if (typeof off === "boolean") return !off;
     if ((await off) !== false || !current()) return false;
-    return (await personIsPresent(adapter)) && current();
+    if (!(await personIsPresent(adapter)) || !current()) return false;
+
+    // The refreshed presence check may itself have waited through an opt-out.
+    // Take a fresh preference snapshot before handing the screen to the host.
+    return (await isTurnedOff()) === false && current();
   };
 
   const attemptDelivery = async (roundGeneration: number): Promise<void> => {
