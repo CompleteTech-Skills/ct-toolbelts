@@ -458,9 +458,14 @@ test("searchAllSources names exhausted source while returning cached and refresh
     createCachedSourceSearch(makeConnector(source), reopenedCache, policy),
   );
 
-  const combined = await searchAllSources(reopenedSources, query, {
-    timeLimitMs: 1_000,
+  // Simulate slow serialized disk I/O without advancing the cache's UTC clock.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pending = searchAllSources(reopenedSources, query, {
+    timeLimitMs: 30_000,
   });
+  t.mock.timers.tick(1_001);
+  const combined = await pending;
+  t.mock.timers.reset();
 
   assert.deepEqual(
     combined.found.map(({ source, results }) => ({
