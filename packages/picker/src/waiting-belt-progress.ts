@@ -16,7 +16,7 @@ export type WaitingBeltRequestKey = {
 export type WaitingBeltProgressStep = {
   kind: WaitingRequest["kind"];
   operation: WaitingRequest["operation"];
-  requestId: string | null;
+  requestId: string;
   status: "approved" | "refused" | "unanswered";
   elapsedMs: number | null;
 };
@@ -121,7 +121,7 @@ export function summarizeWaitingBeltProgress(input: {
     steps.push({
       kind: key.kind,
       operation: key.operation,
-      requestId: request?.id ?? null,
+      requestId: key.requestId,
       status,
       elapsedMs,
     });
@@ -160,6 +160,12 @@ export function summarizeWaitingBeltProgress(input: {
   });
 }
 
+const kindLabels: Record<WaitingRequest["kind"], string> = {
+  approval: "Approval",
+  score: "Score warning",
+  flagged: "Flagged item",
+};
+
 function stepView(step: WaitingBeltProgressStep): ViewNode {
   const operation = step.operation === "download" ? "Download" : "Load";
   const state =
@@ -170,7 +176,11 @@ function stepView(step: WaitingBeltProgressStep): ViewNode {
         : "unanswered";
   const duration =
     step.elapsedMs === null ? "" : ` · waiting ${step.elapsedMs} ms`;
-  return el("li", {}, `${operation}: ${state}${duration}`);
+  return el(
+    "li",
+    {},
+    `${operation} · ${kindLabels[step.kind]} · Request ${clean(step.requestId)} — ${state}${duration}`,
+  );
 }
 
 /** Render progress as plain read-only text; no request actions are attached. */

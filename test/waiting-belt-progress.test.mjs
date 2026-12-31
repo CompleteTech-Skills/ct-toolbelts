@@ -143,6 +143,74 @@ test("deduplicates repeated supplied keys and isolates same-name belt revisions"
   assert.equal(otherRevision.totals.unanswered, 1);
 });
 
+function renderLoadDecisions(secondKind, reversed) {
+  const first = key("r1", "skill:alpha", "1", "approval", "load");
+  const second = key("r2", "skill:alpha", "1", secondKind, "load");
+  const progress = summarizeWaitingBeltProgress({
+    beltName,
+    revision,
+    keys: reversed ? [second, first] : [first, second],
+    requests: [
+      request(
+        "r1",
+        "skill:alpha",
+        "1",
+        "approval",
+        "load",
+        reversed ? "refused" : "approved",
+      ),
+      request(
+        "r2",
+        "skill:alpha",
+        "1",
+        secondKind,
+        "load",
+        reversed ? "approved" : "refused",
+      ),
+    ],
+  });
+  return renderNodes(waitingBeltProgressView(progress).body);
+}
+
+test("load approval and score warning labels identify which question was refused", () => {
+  const original = renderLoadDecisions("score", false);
+  const reversed = renderLoadDecisions("score", true);
+  assert.match(original, /<li>Load · Approval · Request r1 — approved<\/li>/);
+  assert.match(
+    original,
+    /<li>Load · Score warning · Request r2 — refused<\/li>/,
+  );
+  assert.match(
+    reversed,
+    /<li>Load · Score warning · Request r2 — approved<\/li>/,
+  );
+  assert.match(reversed, /<li>Load · Approval · Request r1 — refused<\/li>/);
+});
+
+test("successive load approvals show the decision for each request ID", () => {
+  const original = renderLoadDecisions("approval", false);
+  const reversed = renderLoadDecisions("approval", true);
+  assert.match(original, /<li>Load · Approval · Request r1 — approved<\/li>/);
+  assert.match(original, /<li>Load · Approval · Request r2 — refused<\/li>/);
+  assert.match(reversed, /<li>Load · Approval · Request r2 — approved<\/li>/);
+  assert.match(reversed, /<li>Load · Approval · Request r1 — refused<\/li>/);
+});
+
+test("a missing flagged item retains its request ID and renders it as text", () => {
+  const requestId = "review<3>&";
+  const progress = summarizeWaitingBeltProgress({
+    beltName,
+    revision,
+    keys: [key(requestId, "skill:alpha", "1", "flagged", "download")],
+    requests: [],
+  });
+  assert.equal(progress.items[0].steps[0].requestId, requestId);
+  assert.match(
+    renderNodes(waitingBeltProgressView(progress).body),
+    /<li>Download · Flagged item · Request review&lt;3&gt;&amp; — unanswered<\/li>/,
+  );
+});
+
 test("rendering is read-only, elapsed time does not answer, and disappearing rows remain unanswered", () => {
   const row = request("pending", "skill:alpha", "1", "approval", "download");
   let reads = 0;
@@ -160,7 +228,10 @@ test("rendering is read-only, elapsed time does not answer, and disappearing row
     referenceAt: "2036-12-30T10:00:00.000Z",
   });
   const rendered = renderNodes(waitingBeltProgressView(result).body);
-  assert.match(rendered, /unanswered/i);
+  assert.match(
+    rendered,
+    /Download · Approval · Request pending — unanswered · waiting \d+ ms/,
+  );
   assert.match(rendered, /elapsed time does not imply consent/i);
   assert.equal(reads, 0);
   assert.equal(row.status, "waiting");
