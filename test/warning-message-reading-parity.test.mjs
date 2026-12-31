@@ -97,11 +97,24 @@ function assertAllThreeAgree({
   );
   assert.equal(plainText, expectedPlain, "plain warning");
 
+  const distanceParagraphs = paragraphs(distance.section);
   const explanation = [];
   if (expectedDistance !== null) {
     const { threshold, drop, target, lowerLabel } = expectedDistance;
+    // Some versions say "just reached" for the entire level. Only a
+    // displayed score above the limit can say "exceeded", and speech
+    // must use the same sentence as the visual explanation.
+    const limitLine = distanceParagraphs[1 + details.length];
+    const allowed = [`${expectedLabel} limit just reached: ${threshold}.`];
+    if (Number(expectedDisplay) > Number(threshold)) {
+      allowed.push(`${expectedLabel} limit exceeded: ${threshold}.`);
+    }
+    assert.ok(
+      allowed.includes(limitLine),
+      `Unexpected limit line: ${limitLine}`,
+    );
     explanation.push(
-      `${expectedLabel} limit just reached: ${threshold}.`,
+      limitLine,
       `The score must fall by ${drop} to ${target} to enter ${lowerLabel}.`,
       `At exactly ${threshold}, the score stays at ${expectedLabel}.`,
     );
@@ -113,7 +126,7 @@ function assertAllThreeAgree({
   }
 
   assert.deepEqual(
-    paragraphs(distance.section),
+    distanceParagraphs,
     [
       `${expectedSymbol} ${expectedLabel}: ${expectedDisplay}`,
       ...details,
@@ -303,6 +316,34 @@ test("half-up crossings around fractional thresholds agree across all three repr
       expectedNote: ESTIMATE_NOTE,
       ...c,
     });
+  }
+});
+
+test("only a displayed score above the limit can say it was exceeded", () => {
+  for (const [rawScore, expectedDisplay, drop] of [
+    [25.44, "25.4", "0.1"],
+    [25.45, "25.5", "0.2"],
+  ]) {
+    const tool = toolForRawScore(rawScore);
+    const score = assertAllThreeAgree({
+      input: { items: [tool], totalContext: TOTAL_CONTEXT },
+      options: { estimate: false, personPresent: true },
+      expectedDisplay,
+      expectedLevel: "warning",
+      expectedLabel: "Warning",
+      expectedSymbol: "!",
+      expectedMessage: WARNING_SENTENCE,
+      expectedNote: null,
+      expectedConfirm: "none",
+      expectedDistance: {
+        threshold: "25.4",
+        drop,
+        target: "25.3",
+        lowerLabel: "Good",
+      },
+    });
+    assert.equal(score.itemCount, 1);
+    assert.equal(score.tokensUsed, tool.tokens);
   }
 });
 
