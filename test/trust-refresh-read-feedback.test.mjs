@@ -29,7 +29,7 @@ const populated = checkTrustState({
   organizations: [],
 });
 
-test("refresh announces populated, unavailable, empty, and recovered reads accurately", async () => {
+test("refresh reports read failures and shows empty-list details only on the page", async () => {
   const reads = [
     populated,
     new Error("synthetic read failure"),
@@ -66,12 +66,13 @@ test("refresh announces populated, unavailable, empty, and recovered reads accur
   const empty = await screen.actions[TRUST_REFRESH_ACTION]({});
   assert.match(empty.main, /No saved approvals\./);
   assert.match(empty.main, /List refreshed\. No saved entries\./);
-  assert.match(empty.announcement ?? "", /No saved entries/);
+  assert.equal(empty.announcement, "List refreshed.");
   assert.doesNotMatch(empty.main, /trust-remove/);
 
   const recovered = await screen.actions[TRUST_REFRESH_ACTION]({});
   assert.match(recovered.main, /Alpha/);
-  assert.match(recovered.announcement ?? "", /List refreshed\./);
+  assert.equal(recovered.announcement, "List refreshed.");
+  assert.doesNotMatch(recovered.main, /No saved entries/);
   assert.match(recovered.main, /trust-remove/);
   assert.equal(updates, 0);
 });

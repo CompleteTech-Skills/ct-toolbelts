@@ -28,6 +28,8 @@ export const TRUST_REMOVE_ACTION = "trust-remove";
 export const TRUST_REFRESH_ACTION = "trust-refresh";
 export const TRUST_CANCEL_ACTION = "trust-cancel";
 
+const REFRESH_SUCCESS = "List refreshed.";
+
 const GROUP_ORDER: readonly {
   readonly group: TrustRow["group"];
   readonly heading: string;
@@ -233,7 +235,11 @@ function trustRemovalView(
   ];
 
   if (message !== null) {
-    body.push(el("p", isError ? { class: "error" } : {}, message));
+    const pageMessage =
+      message === REFRESH_SUCCESS && rows?.length === 0
+        ? `${message} No saved entries.`
+        : message;
+    body.push(el("p", isError ? { class: "error" } : {}, pageMessage));
   }
 
   if (rows === null) {
@@ -319,9 +325,7 @@ export function createTrustRemovalScreen(
           (message === null
             ? "Current settings could not be read. Refresh to try again."
             : `${message}\n\nCurrent settings could not be read. Refresh to try again.`))
-        : message === "List refreshed." && rows.length === 0
-          ? "List refreshed. No saved entries."
-          : message;
+        : message;
     return renderUpdate(
       trustRemovalView(rows, visibleMessage, rows === null || isError),
     );
@@ -382,7 +386,7 @@ export function createTrustRemovalScreen(
       },
       [TRUST_REFRESH_ACTION]: async () =>
         renderCurrent(
-          "List refreshed.",
+          REFRESH_SUCCESS,
           false,
           "The list could not be refreshed because current settings could not be read. Refresh to try again.",
         ),
