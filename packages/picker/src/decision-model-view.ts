@@ -34,16 +34,21 @@ function usageView(usage: ModelScreen["usage"]): ReturnType<typeof el>[] {
   if (usage.estimatedCostUsd !== null) {
     count(usage.estimatedCostUsd, "Estimated cost");
   }
+  const cost =
+    usage.estimatedCostUsd === null
+      ? "Cost not known"
+      : usage.estimatedCostUsd === 0
+        ? "Estimated cost: $0.00 USD"
+        : usage.estimatedCostUsd < 0.01
+          ? "Estimated cost: under $0.01 USD"
+          : `Estimated cost: ${new Intl.NumberFormat("en-US", {
+              style: "currency",
+              currency: "USD",
+            }).format(usage.estimatedCostUsd)} USD`;
   return [
     el("p", {}, `Requests: ${usage.requests}`),
     el("p", {}, `Input tokens: ${usage.inputTokens}`),
-    el(
-      "p",
-      {},
-      usage.estimatedCostUsd === null
-        ? "Cost not known"
-        : `Estimated cost: $${usage.estimatedCostUsd.toFixed(2)}`,
-    ),
+    el("p", {}, cost),
   ];
 }
 
