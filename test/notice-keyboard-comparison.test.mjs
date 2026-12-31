@@ -95,6 +95,37 @@ test("same-name skills with the same commits keep their supplied IDs through reo
   assert.deepEqual(events, [{ type: "close" }]);
 });
 
+test("escaped IDs distinguish namesakes in the list and reader across a reorder", () => {
+  const { notice } = skill("same");
+  const cases = [
+    ["repo A", "repo A"],
+    ["repo\tA", "repo\\u{9}A"],
+    ["repo\\u{9}A", "repo\\\\u{9}A"],
+    ["repo\u202eA", "repo\\u{202e}A"],
+    ["repo A ", "repo A\\u{20}"],
+  ];
+  const items = cases.map(([itemId]) => ({ itemId, notice }));
+  const screen = createNoticeKeyboardComparison(items);
+  const labels = () =>
+    screen
+      .render(500)
+      .filter((line) => line.includes("Skill: search"))
+      .map((line) => line.split(" - ")[1]);
+  const expected = cases.map(([, label]) => label);
+  assert.deepEqual(labels(), expected);
+  press(screen, "\t", down, " ");
+  assert.equal(screen.render(500)[0], "Row details · repo\\u{9}A");
+  screen.refresh(items.toReversed());
+  assert.equal(screen.render(500)[0], "Row details · repo\\u{9}A");
+  press(screen, escape);
+  assert.deepEqual(labels(), expected.toReversed());
+  assert.match(display(screen), /^> .*repo\\u\{9\}A$/m);
+  press(screen, down, " ");
+  assert.equal(screen.render(500)[0], "Row details · repo A");
+  press(screen, escape, "\x1b[A", "\x1b[A", " ");
+  assert.equal(screen.render(500)[0], "Row details · repo\\\\u{9}A");
+});
+
 test("same-name tools show only their own server, full fingerprints and supplied fields", () => {
   const alpha = tool("alpha", ["description"]);
   const beta = tool("beta", ["inputSchema", "annotations"]);
@@ -160,6 +191,56 @@ test("a replacement revision invalidates the open comparison and can be inspecte
   assert.doesNotMatch(display(screen), /Row details/);
   press(screen, down, " ");
   assert.match(display(screen), /Row details · skills\/other/);
+});
+
+test("a removal notice survives repeated refreshes until the warning returns", () => {
+  const entry = skill("removed");
+  const screen = createNoticeKeyboardComparison([entry]);
+  press(screen, "\t", " ");
+  screen.refresh([]);
+  screen.refresh([]);
+  assert.match(display(screen), /no longer available/i);
+  screen.refresh([entry]);
+  assert.doesNotMatch(display(screen), /no longer available/i);
+});
+
+test("a revision prompt survives repeated refreshes and inspecting another warning", () => {
+  const other = skill("other");
+  const next = skill("second", "c");
+  const screen = createNoticeKeyboardComparison([other, skill("second")]);
+  press(screen, "\t", down, " ");
+  screen.refresh([next, other]);
+  screen.refresh([next, other]);
+  assert.match(display(screen), /Inspect it again\./);
+  press(screen, down, " ");
+  assert.match(display(screen), /Row details · skills\/other/);
+  press(screen, escape);
+  assert.match(display(screen), /skills\/second.*Inspect it again\./);
+  press(screen, "\x1b[A", " ");
+  assert.ok(display(screen).includes(next.notice.currentVersion));
+  press(screen, escape);
+  assert.doesNotMatch(display(screen), /Inspect it again/);
+});
+
+test("pending prompts clear independently when a warning disappears or is inspected", () => {
+  const first = skill("first", "c");
+  const second = skill("second", "d");
+  const screen = createNoticeKeyboardComparison([
+    skill("first"),
+    skill("second"),
+  ]);
+  press(screen, "\t", " ");
+  screen.refresh([first, skill("second")]);
+  press(screen, down, " ");
+  screen.refresh([first, second]);
+  assert.match(display(screen), /skills\/first.*Inspect it again\./);
+  assert.match(display(screen), /skills\/second.*Inspect it again\./);
+  screen.refresh([second]);
+  screen.refresh([second, first]);
+  assert.doesNotMatch(display(screen), /skills\/first.*Inspect it again/);
+  assert.match(display(screen), /skills\/second.*Inspect it again\./);
+  press(screen, "\t", "\r", escape);
+  assert.doesNotMatch(display(screen), /Inspect it again/);
 });
 
 test("a new previous fingerprint changes the comparison even when the current one stays the same", () => {
