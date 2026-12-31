@@ -66,6 +66,7 @@ export type PagedSelectionSnapshot = {
   readonly onPageSelected: readonly SelectionItemDetail[];
   readonly offPageSelected: readonly SelectionItemDetail[];
   readonly missingSelectedIds: readonly string[];
+  readonly verificationNotice: string | null;
   readonly removedDuringRefresh: readonly SelectionItemDetail[];
   readonly hasPartialPageSelection: boolean;
   readonly summaryText: string;
@@ -153,13 +154,23 @@ function uniqueIds(ids: readonly string[] | undefined): string[] {
   return result;
 }
 
-function sameIdSet(a: readonly string[], b: readonly string[]): boolean {
-  if (a.length !== b.length) return false;
-  const setA = new Set(a);
-  for (const id of b) {
-    if (!setA.has(id)) return false;
-  }
-  return true;
+// Keep these fields in sync with resultIdentity in search-preview-return.
+function sameIdentity(
+  a: SelectionItemDetail,
+  b: SelectionItemDetail | ResultRow,
+): boolean {
+  return (
+    a.id === b.id &&
+    a.kind === b.kind &&
+    a.name === b.name &&
+    a.provider === b.provider &&
+    a.sources.length === b.sources.length &&
+    a.sources.every((source, i) => source === b.sources[i])
+  );
+}
+
+function resolvedItems(summary: PagedSelectionSnapshot): SelectionItemDetail[] {
+  return [...summary.onPageSelected, ...summary.offPageSelected];
 }
 
 function buildNameCounts(rows: readonly ResultRow[]): Map<string, number> {
@@ -219,59 +230,128 @@ function toDetail(
   };
 }
 
-function buildSummaryText(
-  onPageCount: number,
-  totalCount: number,
-  offPageCount: number,
-  missingCount: number,
-): string {
-  const base =
-    offPageCount > 0
-      ? `${onPageCount} selected on this page; ${totalCount} selected across all pages (${offPageCount} off this page).`
-      : `${onPageCount} selected on this page; ${totalCount} selected across all pages.`;
-  if (missingCount === 0) return base;
-  return `${base} ${countWord(missingCount, "selected item is", "selected items are")} no longer in the results.`;
+function verificationNotice(
+  options: PagedSelectionOptions,
+  ids: readonly string[],
+): string | null {
+  if (ids.length === 0) return null;
+  const parts = [`Selected items could not be checked: ${ids.join(", ")}.`];
+  if (options.pendingSources?.length) {
+    parts.push(`Still searching: ${options.pendingSources.join(", ")}.`);
+  }
+  if (options.skipped?.length) {
+    parts.push(
+      `Skipped sources: ${options.skipped.map((entry) => entry.source).join(", ")}.`,
+    );
+  }
+  return parts.join(" ");
 }
 
 function buildPageState(
   options: PagedSelectionOptions,
-  pageRows: readonly ResultRow[],
-  selectedOnPageIds: readonly string[],
+  rows: readonly ResultRow[],
+  selectedIds: readonly string[],
   missingSelectedIds: readonly string[],
-): SearchState {
-  const skipped = options.skipped ?? [];
-  const unresolved = uniqueIds([
-    ...(options.unresolvedSelectionIds ?? []),
-    ...missingSelectedIds,
-  ]);
-  if (options.stateKind === "offline") {
-    return {
-      state: "offline",
-      text: options.text,
-      rows: pageRows,
-      skipped,
-      selectedIds: selectedOnPageIds,
-      ...(options.beltNotice === undefined
-        ? {}
-        : { beltNotice: options.beltNotice }),
-    };
-  }
+): Extract<SearchState, { state: "results" | "offline" }> {
+  const common = {
+    text: options.text,
+    rows,
+    selectedIds,
+    skipped: options.skipped ?? [],
+    beltNotice: options.beltNotice,
+  };
+  if (options.stateKind === "offline") return { state: "offline", ...common };
   return {
     state: "results",
-    text: options.text,
-    rows: pageRows,
-    skipped,
-    selectedIds: selectedOnPageIds,
-    ...(options.allSourcesFailed === undefined
-      ? {}
-      : { allSourcesFailed: options.allSourcesFailed }),
-    ...(options.pendingSources === undefined
-      ? {}
-      : { pendingSources: options.pendingSources }),
-    ...(unresolved.length === 0 ? {} : { unresolvedSelectionIds: unresolved }),
-    ...(options.beltNotice === undefined
-      ? {}
-      : { beltNotice: options.beltNotice }),
+    ...common,
+    allSourcesFailed: options.allSourcesFailed,
+    pendingSources: options.pendingSources,
+    unresolvedSelectionIds: missingSelectedIds,
+  };
+}
+
+function pageRanges(
+  state: ReturnType<typeof buildPageState>,
+): SelectionRowRangeSummary {
+  if (
+    state.state !== "results" ||
+    !state.allSourcesFailed ||
+    !state.skipped.length
+  ) {
+    return summarizeSelectionRowRanges(state);
+  }
+  // The shared range helper treats any skipped source as a partial result.
+  const range = summarizeSelectionRowRanges({ ...state, skipped: [] });
+  const status = "All sources failed.";
+  const visual = range.visual;
+  return {
+    ...range,
+    skippedCount: state.skipped.length,
+    spoken: `${status} ${range.spoken}`,
+    visual:
+      typeof visual === "string"
+        ? `${status} ${visual}`
+        : {
+            ...visual,
+            children: [
+              ...visual.children.slice(0, 1),
+              el("p", {}, status),
+              ...visual.children.slice(1),
+            ],
+          },
+  };
+}
+
+function previousSelections(
+  options: PagedSelectionOptions,
+  pageSize: number,
+  page: number,
+): SelectionItemDetail[] {
+  const rows = options.previousRows ?? options.rows;
+  const indexed = indexSelectableRows(rows, pageSize);
+  const counts = buildNameCounts(rows);
+  return uniqueIds(options.previousSelectedIds).flatMap((id) => {
+    const entry = indexed.get(id);
+    return entry ? [toDetail(entry, page, counts)] : [];
+  });
+}
+
+function changedItems(
+  items: readonly SelectionItemDetail[],
+  other: readonly SelectionItemDetail[],
+): SelectionItemDetail[] {
+  const byId = new Map(other.map((item) => [item.id, item]));
+  const labels = new Set(other.map((item) => item.displayLabel));
+  return items.flatMap((item) => {
+    const match = byId.get(item.id);
+    if (match && sameIdentity(item, match)) return [];
+    if (!labels.has(item.displayLabel)) return [item];
+    // Distinct rows can each have a unique name in their own snapshot.
+    const detail =
+      match?.displayLabel === item.displayLabel
+        ? `id ${item.id}, sources: ${item.sources.join(", ") || "none"}`
+        : `id ${item.id}`;
+    return [{ ...item, displayLabel: `${item.displayLabel} (${detail})` }];
+  });
+}
+
+function selectionDiff(
+  before: readonly SelectionItemDetail[] | undefined,
+  selected: readonly SelectionItemDetail[],
+): SelectionIdentityDiff {
+  const added = before ? changedItems(selected, before) : [];
+  const removed = before ? changedItems(before, selected) : [];
+  const countChanged =
+    before !== undefined && before.length !== selected.length;
+  const identitiesChanged = added.length > 0 || removed.length > 0;
+  return {
+    added,
+    removed,
+    // Both sides contain resolved rows only. Absent requests have their own notice.
+    removedMissingIds: [],
+    countChanged,
+    identitiesChanged,
+    sameCountDifferentIdentities: !countChanged && identitiesChanged,
   };
 }
 
@@ -287,6 +367,14 @@ function joinLabels(details: readonly SelectionItemDetail[]): string {
 export function summarizePagedSelection(
   options: PagedSelectionOptions,
 ): PagedSelectionSnapshot {
+  return summarize(options);
+}
+
+function summarize(
+  options: PagedSelectionOptions,
+  previous?: PagedSelectionSnapshot,
+  submittedIds: readonly string[] = [],
+): PagedSelectionSnapshot {
   const pageSize = normalizePageSize(options.pageSize);
   const totalPages = Math.max(1, Math.ceil(options.rows.length / pageSize));
   const page = clampPage(options.page, totalPages);
@@ -300,147 +388,117 @@ export function summarizePagedSelection(
 
   const onPageSelected: SelectionItemDetail[] = [];
   const offPageSelected: SelectionItemDetail[] = [];
-  const missingSelectedIds: string[] = [];
+  const absentIds = selectedIds.filter((id) => !indexed.has(id));
+  // An explicit list (including []) accounts for sources with more pages.
+  const canInferMissing =
+    options.unresolvedSelectionIds === undefined &&
+    !options.pendingSources?.length &&
+    !options.skipped?.length &&
+    !options.allSourcesFailed;
+  const missingSelectedIds = canInferMissing
+    ? absentIds
+    : uniqueIds(options.unresolvedSelectionIds).filter(
+        (id) => !indexed.has(id),
+      );
+  const missing = new Set(missingSelectedIds);
+  // Failed preview checks can explain a change, but must never become requests.
+  const unchecked = new Set<string>();
+  if (!canInferMissing) {
+    for (const id of [...absentIds, ...submittedIds]) {
+      if (!indexed.has(id) && !missing.has(id)) unchecked.add(id);
+    }
+  }
+  const notice = verificationNotice(options, [...unchecked]);
 
   for (const id of selectedIds) {
     const entry = indexed.get(id);
-    if (entry === undefined) {
-      missingSelectedIds.push(id);
-      continue;
-    }
+    if (!entry) continue;
     const detail = toDetail(entry, page, nameCounts);
-    if (detail.onCurrentPage) {
-      onPageSelected.push(detail);
-    } else {
-      offPageSelected.push(detail);
-    }
+    (detail.onCurrentPage ? onPageSelected : offPageSelected).push(detail);
   }
 
-  const onPageIds = onPageSelected.map((item) => item.id);
-  const pageState = buildPageState(
-    options,
-    pageRows,
-    onPageIds,
-    missingSelectedIds,
+  const selected = [...onPageSelected, ...offPageSelected];
+  const pageRangeSummary = pageRanges(
+    buildPageState(
+      options,
+      pageRows,
+      selected.map((item) => item.id),
+      missingSelectedIds,
+    ),
   );
-  const pageRangeSummary = summarizeSelectionRowRanges(pageState);
-
-  const totalSelectedCount = onPageSelected.length + offPageSelected.length;
+  const totalSelectedCount = selected.length;
   const onPageSelectedCount = onPageSelected.length;
   const offPageSelectedCount = offPageSelected.length;
   const hasPartialPageSelection = offPageSelectedCount > 0;
 
-  const hasPrevious = options.previousSelectedIds !== undefined;
-  const previousIds = uniqueIds(options.previousSelectedIds);
-  const previousIndexed =
-    options.previousRows !== undefined
-      ? indexSelectableRows(options.previousRows, pageSize)
-      : indexed;
-  const previousNameCounts =
-    options.previousRows !== undefined
-      ? buildNameCounts(options.previousRows)
-      : nameCounts;
+  const before = previous
+    ? resolvedItems(previous)
+    : options.previousSelectedIds !== undefined
+      ? previousSelections(options, pageSize, page)
+      : undefined;
+  const diff = selectionDiff(before, selected);
+  const { added, removed, identitiesChanged, sameCountDifferentIdentities } =
+    diff;
+  const removedDuringRefresh = removed.filter((item) => {
+    const row = indexed.get(item.id)?.row;
+    return row
+      ? !sameIdentity(item, row)
+      : missing.has(item.id) || canInferMissing;
+  });
 
-  const effectiveSelectedIds = [
-    ...onPageSelected.map((item) => item.id),
-    ...offPageSelected.map((item) => item.id),
-  ];
-
-  const added: SelectionItemDetail[] = [];
-  const removed: SelectionItemDetail[] = [];
-  const removedMissingIds: string[] = [];
-  const removedDuringRefresh: SelectionItemDetail[] = [];
-
-  if (hasPrevious) {
-    const prevSet = new Set(previousIds);
-    const currSet = new Set(effectiveSelectedIds);
-
-    for (const id of effectiveSelectedIds) {
-      if (!prevSet.has(id)) {
-        const entry = indexed.get(id);
-        if (entry !== undefined) {
-          added.push(toDetail(entry, page, nameCounts));
-        }
-      }
-    }
-
-    for (const id of previousIds) {
-      if (!currSet.has(id)) {
-        const prevEntry = previousIndexed.get(id);
-        if (prevEntry !== undefined) {
-          const detail = toDetail(prevEntry, page, previousNameCounts);
-          removed.push(detail);
-          if (!indexed.has(id)) {
-            removedDuringRefresh.push(detail);
-          }
-        } else {
-          removedMissingIds.push(id);
-        }
-      }
-    }
+  const counts =
+    `${onPageSelectedCount} selected on this page; ${totalSelectedCount} selected across all pages` +
+    (offPageSelectedCount ? ` (${offPageSelectedCount} off this page).` : ".");
+  const status: string[] = [];
+  if (
+    options.stateKind !== "offline" &&
+    options.allSourcesFailed &&
+    options.skipped?.length
+  ) {
+    status.push("All sources failed.");
   }
+  if (missingSelectedIds.length) {
+    status.push(
+      `${countWord(missingSelectedIds.length, "selected item is", "selected items are")} no longer in the results.`,
+    );
+  }
+  if (notice) status.push(notice);
+  const summaryText = [counts, ...status].join(" ");
 
-  const countChanged =
-    hasPrevious && previousIds.length !== effectiveSelectedIds.length;
-  const identitiesChanged =
-    hasPrevious && !sameIdSet(previousIds, effectiveSelectedIds);
-  const sameCountDifferentIdentities =
-    hasPrevious && !countChanged && identitiesChanged;
-
-  const diff: SelectionIdentityDiff = {
-    added,
-    removed,
-    removedMissingIds,
-    countChanged,
-    identitiesChanged,
-    sameCountDifferentIdentities,
-  };
-
-  const summaryText = buildSummaryText(
-    onPageSelectedCount,
-    totalSelectedCount,
-    offPageSelectedCount,
-    missingSelectedIds.length,
-  );
-
-  let announcement: string | null;
-  if (!hasPrevious) {
-    announcement =
-      offPageSelectedCount > 0
-        ? `Page ${page} of ${totalPages}. ${summaryText} Use Review off-page selection to inspect off-page names.`
-        : `Page ${page} of ${totalPages}. ${summaryText}`;
-  } else if (sameCountDifferentIdentities) {
-    const parts = [
-      `Selection updated: count unchanged (${totalSelectedCount} selected across all pages; ${onPageSelectedCount} on this page, ${offPageSelectedCount} off this page).`,
-    ];
-    if (added.length > 0) {
-      parts.push(`Added ${joinLabels(added)}.`);
+  let announcement: string | null = null;
+  if (!before) {
+    announcement = `Page ${page} of ${totalPages}. ${summaryText}`;
+    if (offPageSelectedCount) {
+      announcement +=
+        " Use Review off-page selection to inspect off-page names.";
     }
-    if (removed.length > 0) {
-      parts.push(`Removed ${joinLabels(removed)}.`);
-    }
-    if (removedMissingIds.length > 0) {
-      parts.push(`Removed missing ids: ${removedMissingIds.join(", ")}.`);
-    }
-    announcement = parts.join(" ");
   } else if (identitiesChanged) {
-    const parts = [`Selection updated. ${summaryText}`];
-    if (added.length > 0) {
-      parts.push(`Added ${joinLabels(added)}.`);
-    }
-    if (removedDuringRefresh.length > 0) {
+    const parts = sameCountDifferentIdentities
+      ? [
+          `Selection updated: count unchanged (${totalSelectedCount} selected across all pages; ${onPageSelectedCount} on this page, ${offPageSelectedCount} off this page).`,
+          ...status,
+        ]
+      : [`Selection updated. ${summaryText}`];
+    if (added.length) parts.push(`Added ${joinLabels(added)}.`);
+    const unavailable = new Set(
+      sameCountDifferentIdentities ? [] : removedDuringRefresh,
+    );
+    if (unavailable.size) {
       parts.push(`No longer in results: ${joinLabels(removedDuringRefresh)}.`);
-    } else if (removed.length > 0) {
-      parts.push(`Removed ${joinLabels(removed)}.`);
     }
-    if (removedMissingIds.length > 0) {
-      parts.push(`No longer in results: ${removedMissingIds.join(", ")}.`);
-    }
+    const deselected = removed.filter(
+      (item) => !unavailable.has(item) && !unchecked.has(item.id),
+    );
+    if (deselected.length) parts.push(`Removed ${joinLabels(deselected)}.`);
     announcement = parts.join(" ");
-  } else if (missingSelectedIds.length > 0) {
+  } else if (
+    notice !== (previous?.verificationNotice ?? null) ||
+    missingSelectedIds.some(
+      (id) => !previous?.missingSelectedIds.includes(id),
+    ) ||
+    (options.allSourcesFailed && summaryText !== previous?.summaryText)
+  ) {
     announcement = summaryText;
-  } else {
-    announcement = null;
   }
 
   return {
@@ -456,6 +514,7 @@ export function summarizePagedSelection(
     onPageSelected,
     offPageSelected,
     missingSelectedIds,
+    verificationNotice: notice,
     removedDuringRefresh,
     hasPartialPageSelection,
     summaryText,
@@ -583,6 +642,9 @@ function buildOffPageReviewView(
     ),
   ];
 
+  if (summary.verificationNotice) {
+    body.push(el("p", {}, summary.verificationNotice));
+  }
   if (summary.missingSelectedIds.length > 0) {
     body.push(
       el(
@@ -608,7 +670,9 @@ function buildOffPageReviewView(
   return {
     title: "Off-page selected results",
     body,
-    announcement: description,
+    announcement: [description, summary.verificationNotice]
+      .filter(Boolean)
+      .join(" "),
   };
 }
 
@@ -625,16 +689,68 @@ function buildResultsView(
     summary.missingSelectedIds,
   );
   const baseView = searchView(pageState);
+  // Keep editable checks in the shared search view. Only selections outside
+  // this page need hidden fields, so unchecking a visible item still works.
+  const hidden = summary.offPageSelected.map(({ id }) =>
+    el("input", { type: "hidden", name: "item", value: id }),
+  );
+  const body = baseView.body.map((node) => {
+    if (typeof node === "string") return node;
+    if (node.attrs.id === "selection-summary") {
+      return el(
+        "section",
+        node.attrs,
+        el("h2", {}, "Selected results on this page"),
+        ...(onPageIds.length
+          ? node.children.slice(1)
+          : [
+              el(
+                "p",
+                {},
+                "No individual results selected on this page (0 skills, 0 tools).",
+              ),
+            ]),
+      );
+    }
+    if (node.attrs.id === "pick-items-form") {
+      return { ...node, children: [...node.children, ...hidden] };
+    }
+    return node;
+  });
+  // The shared search form is absent on a page containing only belts.
+  if (hidden.length && !summary.pageRows.some((row) => row.kind !== "belt")) {
+    const form = actionForm(
+      "pick-items",
+      {},
+      ...hidden,
+      el(
+        "button",
+        { type: "submit", id: "pick-items-submit" },
+        "Choose selected",
+      ),
+    );
+    body.push({ ...form, attrs: { id: "pick-items-form" } });
+  }
 
   return {
     title: baseView.title,
     body: [
       buildSummarySection(summary, version),
       summary.pageRangeSummary.visual,
-      ...baseView.body,
+      ...body,
     ],
     announcement: summary.announcement,
   };
+}
+
+function hasControl(nodes: readonly ViewNode[], id: string): boolean {
+  return nodes.some(
+    (node) =>
+      typeof node !== "string" &&
+      !node.attrs.hidden &&
+      !node.attrs.disabled &&
+      (node.attrs.id === id || hasControl(node.children, id)),
+  );
 }
 
 /**
@@ -649,7 +765,8 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
     selectedIds: uniqueIds(initial.selectedIds),
     pageSize: normalizePageSize(initial.pageSize),
   };
-  let mode: "results" | "off-page-review" = "results";
+  // Retain identity evidence while a requested row is temporarily absent.
+  const requested = new Map<string, SelectionItemDetail>();
   let revision = 0;
 
   function render(
@@ -657,9 +774,9 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
     nextMode: "results" | "off-page-review",
     focusTarget: PagedSelectionFocusTarget,
     announcementOverride?: string | null,
+    summary = summarizePagedSelection(nextOptions),
   ): PagedSelectionState {
     const version = String(++revision);
-    const summary = summarizePagedSelection(nextOptions);
     const effectiveMode =
       nextMode === "off-page-review" && summary.offPageSelectedCount === 0
         ? "results"
@@ -679,10 +796,25 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
       pageSize: summary.pageSize,
       selectedIds: uniqueIds(nextOptions.selectedIds),
     };
-    mode = effectiveMode;
+    const selected = new Set(options.selectedIds);
+    for (const id of requested.keys()) {
+      if (!selected.has(id)) requested.delete(id);
+    }
+    for (const item of resolvedItems(summary)) requested.set(item.id, item);
+
+    if (
+      focusTarget.kind === "control" &&
+      !hasControl(view.body, focusTarget.id)
+    ) {
+      focusTarget = {
+        id: HEADING_FOCUS_TARGET_ID,
+        kind: "heading",
+        reason: "The previous control is no longer available.",
+      };
+    }
 
     return {
-      mode,
+      mode: effectiveMode,
       text: options.text,
       page: summary.page,
       pageSize: summary.pageSize,
@@ -700,6 +832,18 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
     kind: "heading",
     reason: "Initial paged search results view.",
   });
+
+  function update(next: PagedSelectionOptions): PagedSelectionState {
+    const summary = summarize(next, current.summary);
+    current = render(
+      next,
+      current.mode,
+      current.focusTarget,
+      summary.announcement,
+      summary,
+    );
+    return current;
+  }
 
   return {
     get state(): PagedSelectionState {
@@ -839,70 +983,33 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
     },
 
     updateSelection(nextSelectedIds: readonly string[]): PagedSelectionState {
-      const next = {
+      const selected = new Set(nextSelectedIds);
+      return update({
         ...options,
-        selectedIds: uniqueIds(nextSelectedIds),
-        previousSelectedIds: uniqueIds(options.selectedIds),
-        previousRows: options.rows,
-      };
-      const nextSummary = summarizePagedSelection(next);
-      const nextMode =
-        mode === "off-page-review" && nextSummary.offPageSelectedCount === 0
-          ? "results"
-          : mode;
-      const focusTarget: PagedSelectionFocusTarget =
-        nextMode === "results" && mode === "off-page-review"
-          ? {
-              id: HEADING_FOCUS_TARGET_ID,
-              kind: "heading",
-              reason:
-                "No off-page selected items remain after selection update.",
-            }
-          : current.focusTarget;
-      current = render(
-        next,
-        nextMode,
-        focusTarget,
-        nextMode === "off-page-review" ? nextSummary.announcement : undefined,
-      );
-      return current;
+        selectedIds: [...selected],
+        unresolvedSelectionIds: options.unresolvedSelectionIds?.filter((id) =>
+          selected.has(id),
+        ),
+      });
     },
 
-    refresh(
-      next: Omit<PagedSelectionOptions, "selectedIds"> & {
-        readonly selectedIds?: readonly string[];
-      },
-    ): PagedSelectionState {
-      const prevIds = uniqueIds(options.selectedIds);
-      const prevRows = options.rows;
-      const merged: PagedSelectionOptions = {
+    refresh(next: PagedSelectionOptions): PagedSelectionState {
+      const rows = new Map(next.rows.map((row) => [row.id, row]));
+      const selectedIds =
+        next.selectedIds ??
+        options.selectedIds?.filter((id) => {
+          const old = requested.get(id);
+          const row = rows.get(id);
+          return !old || !row || sameIdentity(old, row);
+        });
+      return update({
         ...next,
         rows: [...next.rows],
         skipped: [...(next.skipped ?? [])],
         page: next.page ?? options.page,
-        pageSize: normalizePageSize(next.pageSize ?? options.pageSize),
-        selectedIds:
-          next.selectedIds === undefined
-            ? prevIds
-            : uniqueIds(next.selectedIds),
-        previousSelectedIds: prevIds,
-        previousRows: prevRows,
-      };
-      const nextSummary = summarizePagedSelection(merged);
-      const nextMode =
-        mode === "off-page-review" && nextSummary.offPageSelectedCount === 0
-          ? "results"
-          : mode;
-      const focusTarget: PagedSelectionFocusTarget =
-        nextMode === "results" && mode === "off-page-review"
-          ? {
-              id: HEADING_FOCUS_TARGET_ID,
-              kind: "heading",
-              reason: "No off-page selected items remain after refresh.",
-            }
-          : current.focusTarget;
-      current = render(merged, nextMode, focusTarget);
-      return current;
+        pageSize: next.pageSize ?? options.pageSize,
+        selectedIds,
+      });
     },
 
     returnFromScorePreview(
@@ -910,31 +1017,40 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
       previewReturn: SearchPreviewReturnState,
     ): PagedSelectionState {
       const returnedState = returnToSearchResults(snapshot, previewReturn);
-      const reconciledIds =
+      const results =
         returnedState.state === "results" || returnedState.state === "offline"
-          ? uniqueIds(returnedState.selectedIds)
-          : [];
-      const prevIds = uniqueIds([
-        ...(options.selectedIds ?? []),
-        ...previewReturn.picks.map((pick) => pick.id),
-      ]);
-      const prevRows = options.rows;
+          ? returnedState
+          : undefined;
       const nextOptions: PagedSelectionOptions = {
         text: snapshot.text,
-        rows: [...snapshot.rows],
-        skipped: [...snapshot.skipped],
-        stateKind: returnedState.state === "offline" ? "offline" : "results",
+        rows: snapshot.rows,
+        skipped: snapshot.skipped,
+        ...results,
+        stateKind: results?.state,
         page: options.page,
         pageSize: options.pageSize,
-        selectedIds: reconciledIds,
-        previousSelectedIds: prevIds,
-        previousRows: prevRows,
       };
-      const nextSummary = summarizePagedSelection(nextOptions);
-      const announcement =
+      const nextSummary = summarize(
+        nextOptions,
+        current.summary,
+        previewReturn.text === snapshot.text
+          ? previewReturn.picks.map((pick) => pick.id)
+          : [],
+      );
+      let announcement =
         nextSummary.announcement === null
           ? `Returned from score preview to page ${nextSummary.page} of ${nextSummary.totalPages}. ${nextSummary.summaryText}`
           : `Returned from score preview. ${nextSummary.announcement}`;
+      const accountedFor = new Set([
+        ...(results?.selectedIds ?? []),
+        ...nextSummary.removedDuringRefresh.map((item) => item.id),
+      ]);
+      const discarded = previewReturn.picks.filter(
+        (pick) => !accountedFor.has(pick.id),
+      );
+      if (discarded.length) {
+        announcement += ` Preview selections could not be restored: ${discarded.map((pick) => pick.id).join(", ")}.`;
+      }
       const focusTarget: PagedSelectionFocusTarget =
         nextSummary.offPageSelectedCount > 0
           ? {
@@ -948,7 +1064,13 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
               kind: "heading",
               reason: "Returned from score preview to search results.",
             };
-      current = render(nextOptions, "results", focusTarget, announcement);
+      current = render(
+        nextOptions,
+        "results",
+        focusTarget,
+        announcement,
+        nextSummary,
+      );
       return current;
     },
   };

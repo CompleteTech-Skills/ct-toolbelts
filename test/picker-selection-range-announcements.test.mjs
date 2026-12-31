@@ -16,6 +16,8 @@ import {
   updateSearchPreviewReturn,
 } from "../packages/picker/src/search-preview-return.ts";
 import { buildSearchSelection } from "../packages/picker/src/search-result-selection.ts";
+import { readPicks } from "../packages/picker/src/search-view.ts";
+import { searchWithProgress } from "../packages/picker/src/search-progress-selection.ts";
 
 function makeRow(id, name, overrides = {}) {
   return {
@@ -98,7 +100,7 @@ test("distinguishes selected on this page from total across all pages and render
   assert.equal(state.summary.totalSelectedCount, 3);
   assert.equal(state.summary.hasPartialPageSelection, true);
   assert.equal(state.summary.pageRangeSummary.visibleSelectedCount, 1);
-  assert.equal(state.summary.pageRangeSummary.outsideVisibleCount, 0);
+  assert.equal(state.summary.pageRangeSummary.outsideVisibleCount, 2);
 
   assert.deepEqual(accessibilityProblems(state.view), []);
   assertFocusTargetValid(state);
@@ -252,7 +254,24 @@ test("handles pages with no visible selected rows while selections exist off-pag
     state.update.main,
     /0 selected on this page; 2 selected across all pages \(2 off this page\)\./,
   );
-  assert.match(state.update.main, /No selected rows\./);
+  assert.match(state.update.main, /No selected rows in visible results\./);
+  assert.match(
+    state.update.main,
+    /2 selected identities outside visible results/,
+  );
+  assert.match(state.update.main, /Selected results on this page/);
+  assert.match(
+    state.update.main,
+    /No individual results selected on this page/,
+  );
+  assert.doesNotMatch(
+    state.pageHtml,
+    /0 selected identities outside|No individual results selected \(/,
+  );
+  assert.equal(
+    state.summary.pageRangeSummary.spoken,
+    "No selected rows in visible results. 2 selected identities outside visible results.",
+  );
   assert.match(state.update.main, /Review off-page selection \(2\)/);
 
   // Moving to page 2 keeps both selections checked.
@@ -327,12 +346,6 @@ test("reconciles return from score preview and preserves remaining selections", 
     respondingSources: 1,
   });
 
-  let previewReturn = startSearchPreviewReturn(snapshotBefore);
-  previewReturn = updateSearchPreviewReturn(previewReturn, snapshotBefore, {
-    action: ["pick-items"],
-    item: ["s1", "s3"],
-  });
-
   const controller = createPagedSelectionController({
     text: "json",
     rows: snapshotBefore.rows,
@@ -340,6 +353,11 @@ test("reconciles return from score preview and preserves remaining selections", 
     pageSize: 2,
     selectedIds: ["s1", "s3"],
   });
+
+  const previewReturn = submitPreview(controller.state, snapshotBefore, [
+    "s1",
+    "s3",
+  ]);
 
   // Returning with unchanged snapshot keeps both on-page and off-page selections.
   const returnedSame = controller.returnFromScorePreview(
@@ -475,4 +493,443 @@ test("ignores belt rows, deduplicates ids, and escapes HTML in rendered names", 
     /&lt;script&gt;alert\(1\)&lt;\/script&gt;/,
   );
   assert.deepEqual(accessibilityProblems(controller.state.view), []);
+});
+
+const sampleRows = [
+  makeRow("a", "Alpha"),
+  makeRow("b", "Beta"),
+  makeRow("c", "Gamma"),
+  makeRow("d", "Delta"),
+];
+const page = { text: "tools", rows: sampleRows, pageSize: 2 };
+const timeout = { source: "slow", reason: "timeout", message: "Timed out" };
+
+function act(controller, action) {
+  const result = controller.handle({
+    action: [action],
+    version: [controller.state.version],
+  });
+  assert.equal(result.handled, true);
+  assertFocusTargetValid(result.state);
+  return result.state;
+}
+
+function submitPreview(state, snapshot, expected, checked) {
+  const elements = collectElements(state.view.body);
+  const form = elements.find(
+    (node) => node.tag === "form" && node.attrs.id === "pick-items-form",
+  );
+  assert.ok(form);
+  const inside = new Set(collectElements(form.children));
+  assert.ok(
+    [...inside].some(
+      (node) =>
+        node.tag === "button" &&
+        node.attrs.type === "submit" &&
+        !node.attrs.disabled,
+    ),
+  );
+  const values = {};
+  for (const node of elements) {
+    const { name, value, type, form: owner, disabled } = node.attrs;
+    if (node.tag !== "input" || disabled || !name) continue;
+    if (owner ? owner !== form.attrs.id : !inside.has(node)) continue;
+    if (
+      type === "checkbox" &&
+      !(checked ? checked.includes(value) : node.attrs.checked)
+    ) {
+      continue;
+    }
+    (values[name] ??= []).push(value);
+  }
+  assert.deepEqual(values.action, ["pick-items"]);
+  assert.deepEqual(readPicks(values, snapshot.rows), {
+    ok: true,
+    ids: expected,
+  });
+  return updateSearchPreviewReturn(
+    startSearchPreviewReturn(snapshot),
+    snapshot,
+    values,
+  );
+}
+
+function searchSnapshot(rows = sampleRows) {
+  return buildSearchSelection({
+    text: page.text,
+    combined: {
+      results: rows.map((row) => makeMergedListing(row.id, row.name)),
+      skipped: [],
+    },
+    respondingSources: 1,
+  });
+}
+
+test("Choose selected submits off-page checks once even with no visible checks or only belts", () => {
+  const skills = searchSnapshot();
+  for (const first of [
+    skills.rows[0],
+    makeRow("belt", "Starter", { kind: "belt" }),
+  ]) {
+    const rows = [first, ...skills.rows.slice(1)];
+    const snapshot = { ...skills, rows, state: { ...skills.state, rows } };
+    const controller = createPagedSelectionController({
+      ...page,
+      rows,
+      pageSize: 1,
+      selectedIds: ["c", "c", "missing", "belt"],
+    });
+    const state = controller.state;
+    assert.deepEqual(accessibilityProblems(state.view), []);
+    assert.equal(state.summary.pageRangeSummary.totalSelectedIds, 1);
+    assert.match(
+      state.summary.pageRangeSummary.spoken,
+      /1 selected identity outside visible results/,
+    );
+    const preview = submitPreview(state, snapshot, ["c"]);
+    const returned = controller.returnFromScorePreview(snapshot, preview);
+    assert.deepEqual(
+      returned.summary.offPageSelected.map((item) => item.id),
+      ["c"],
+    );
+  }
+});
+
+test("refresh announces an equal-count swap in the open review", () => {
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["c"],
+  });
+  act(controller, OFF_PAGE_REVIEW_ACTION);
+  const refreshed = controller.refresh({ ...page, selectedIds: ["d"] });
+  assert.equal(refreshed.mode, "off-page-review");
+  assertFocusTargetValid(refreshed);
+  assert.match(refreshed.update.announcement, /Added Delta.*Removed Gamma/);
+  assert.equal(controller.refresh(page).update.announcement, null);
+});
+
+for (const transition of ["updateSelection", "refresh"]) {
+  test(
+    transition +
+      " redirects focus when the review button disappears after return",
+    () => {
+      const controller = createPagedSelectionController({
+        ...page,
+        selectedIds: ["c"],
+      });
+      act(controller, OFF_PAGE_REVIEW_ACTION);
+      act(controller, RETURN_FROM_OFF_PAGE_ACTION);
+      const state =
+        transition === "updateSelection"
+          ? controller.updateSelection([])
+          : controller.refresh({ ...page, rows: sampleRows.slice(0, 2) });
+      assertFocusTargetValid(state);
+      assert.equal(state.focusTarget.kind, "heading");
+    },
+  );
+}
+
+test("diffs consecutive displayed checks while keeping the request for a missing row", () => {
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["a", "c"],
+  });
+  const fewer = { ...page, rows: sampleRows.slice(0, 1) };
+  assert.match(
+    controller.refresh(fewer).update.announcement,
+    /No longer in results: Gamma/,
+  );
+  for (const state of [
+    controller.refresh(fewer),
+    controller.updateSelection(["a", "c"]),
+  ]) {
+    assert.equal(state.summary.diff.countChanged, false);
+    assert.equal(state.summary.diff.identitiesChanged, false);
+    assert.deepEqual(state.summary.diff.removedMissingIds, []);
+    assert.equal(state.update.announcement, null);
+  }
+  const restored = controller.refresh(page);
+  assert.equal(restored.summary.totalSelectedCount, 2);
+  assert.equal(restored.summary.diff.countChanged, true);
+  assert.match(restored.update.announcement, /Added Gamma/);
+  assert.equal(controller.refresh(page).update.announcement, null);
+});
+
+test("inherited checks follow preview identity fields, including across an absence", () => {
+  for (const change of [
+    { kind: "tool" },
+    { name: "New" },
+    { provider: "Other" },
+    { sources: ["other"] },
+  ]) {
+    const controller = createPagedSelectionController({
+      ...page,
+      selectedIds: ["a"],
+    });
+    const row = makeRow("a", "Alpha", change);
+    const refreshed = controller.refresh({ ...page, rows: [row] });
+    assert.equal(refreshed.summary.totalSelectedCount, 0);
+    assert.equal(refreshed.summary.diff.identitiesChanged, true);
+    assert.match(refreshed.update.announcement, /Alpha/);
+    assert.doesNotMatch(refreshed.update.main, /value="a"[^>]*checked/);
+    assert.equal(
+      controller.refresh({ ...page, rows: [row] }).summary.totalSelectedCount,
+      0,
+    );
+  }
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["a"],
+  });
+  assert.equal(
+    controller.refresh({
+      ...page,
+      rows: [makeRow("a", "Alpha", { trust: "Updated" })],
+    }).update.announcement,
+    null,
+  );
+  controller.refresh({ ...page, rows: [] });
+  assert.equal(
+    controller.refresh({ ...page, rows: [makeRow("a", "New")] }).summary
+      .totalSelectedCount,
+    0,
+  );
+});
+
+test("distinguishes equal-count replacements across snapshots, including reused IDs", () => {
+  for (const row of [
+    makeRow("b", "Format"),
+    makeRow("a", "Format", { sources: ["other"] }),
+  ]) {
+    const summary = summarizePagedSelection({
+      ...page,
+      rows: [row],
+      selectedIds: [row.id],
+      previousRows: [makeRow("a", "Format")],
+      previousSelectedIds: ["a"],
+    });
+    assert.equal(summary.diff.sameCountDifferentIdentities, true);
+    assert.notEqual(
+      summary.diff.added[0].displayLabel,
+      summary.diff.removed[0].displayLabel,
+    );
+    assert.match(
+      summary.announcement,
+      row.id === "b"
+        ? /Added Format.*id b.*Removed Format.*id a/
+        : /Added Format.*other.*Removed Format.*skills.sh/,
+    );
+  }
+});
+
+test("search progress keeps pending and skipped checks distinct from confirmed missing picks in review and results", async () => {
+  const updates = [];
+  let expire;
+  const progress = searchWithProgress({
+    text: page.text,
+    input: page.text,
+    timeLimitMs: 10,
+    sources: [
+      {
+        source: "skills.sh",
+        search: async () => ({ ok: true, results: sampleRows.slice(0, 3) }),
+      },
+      { source: "slow", search: () => new Promise(() => {}) },
+    ],
+    selectedIds: ["a", "c", "d"],
+    rowFromResult: (row) => row,
+    startTimer: (callback) => {
+      expire = callback;
+      return () => {};
+    },
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  const pending = updates.at(-1);
+  expire();
+  const skipped = await progress;
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: pending.selectedIds,
+  });
+  const assertUnchecked = (state, reason) => {
+    assert.deepEqual(state.summary.missingSelectedIds, []);
+    assert.deepEqual(state.summary.removedDuringRefresh, []);
+    assert.equal(state.summary.totalSelectedCount, 2);
+    assert.deepEqual(state.summary.pageRangeSummary.outsideVisibleIds, ["c"]);
+    for (const text of [
+      state.update.main,
+      state.update.announcement,
+      state.summary.summaryText,
+    ]) {
+      assert.doesNotMatch(text, /no longer|removed/i);
+      assert.match(text, /could not be checked/i);
+      assert.match(text, reason);
+    }
+  };
+  assertUnchecked(controller.refresh(pending), /still searching.*slow/i);
+  assertUnchecked(
+    act(controller, OFF_PAGE_REVIEW_ACTION),
+    /still searching.*slow/i,
+  );
+  assertUnchecked(controller.refresh(skipped), /skipped.*slow/i);
+  assertUnchecked(
+    act(controller, RETURN_FROM_OFF_PAGE_ACTION),
+    /skipped.*slow/i,
+  );
+  const confirmed = controller.refresh({
+    ...skipped,
+    skipped: [],
+    unresolvedSelectionIds: ["d"],
+  });
+  assert.deepEqual(confirmed.summary.missingSelectedIds, ["d"]);
+  assert.match(confirmed.update.main, /no longer available: d/);
+  assert.match(confirmed.update.announcement, /no longer/i);
+  assert.doesNotMatch(
+    controller.updateSelection(["a"]).update.main,
+    /no longer/,
+  );
+});
+
+test("an explicit unresolved list limits confirmed removals even with no pending or skipped source", () => {
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["a", "c", "d"],
+  });
+  const state = controller.refresh({
+    ...page,
+    rows: sampleRows.slice(0, 2),
+    unresolvedSelectionIds: ["c"],
+  });
+  assert.deepEqual(state.summary.missingSelectedIds, ["c"]);
+  assert.deepEqual(
+    state.summary.removedDuringRefresh.map((item) => item.id),
+    ["c"],
+  );
+  assert.match(state.update.main, /could not be checked.*d/i);
+  assert.doesNotMatch(state.update.announcement, /Delta/);
+});
+
+test("preview compares changed form checks to the last display and reports discarded submissions separately", () => {
+  const snapshot = searchSnapshot();
+  const controller = createPagedSelectionController({
+    ...page,
+    rows: snapshot.rows,
+    selectedIds: ["a", "missing"],
+  });
+  const preview = submitPreview(controller.state, snapshot, ["b"], ["b"]);
+  const returned = controller.returnFromScorePreview(snapshot, preview);
+  assert.equal(returned.summary.diff.sameCountDifferentIdentities, true);
+  assert.match(returned.update.announcement, /Added Beta.*Removed Alpha/);
+  assert.deepEqual(returned.summary.diff.removedMissingIds, []);
+  const changed = submitPreview(returned, snapshot, ["a", "b"], ["a", "b"]);
+  const discarded = controller.returnFromScorePreview(
+    searchSnapshot(sampleRows.slice(1)),
+    changed,
+  );
+  assert.equal(discarded.summary.diff.identitiesChanged, false);
+  assert.match(discarded.update.announcement, /could not be restored.*a/i);
+});
+
+test("preview preserves complete failure in the results, live update and row ranges", () => {
+  const snapshot = buildSearchSelection({
+    text: page.text,
+    combined: { results: [], skipped: [timeout] },
+    respondingSources: 0,
+  });
+  const controller = createPagedSelectionController(page);
+  const state = controller.returnFromScorePreview(
+    snapshot,
+    startSearchPreviewReturn(snapshot),
+  );
+  assert.equal(state.summary.pageRangeSummary.skippedCount, 1);
+  for (const text of [
+    state.update.main,
+    state.update.announcement,
+    state.summary.pageRangeSummary.spoken,
+  ]) {
+    assert.match(text, /All sources failed/);
+    assert.doesNotMatch(text, /Partial results|sources that responded/);
+  }
+  assert.equal(state.summary.pageRangeSummary.isPartial, false);
+});
+
+test("preview carries belt notices, pending sources and unresolved selections from search", () => {
+  const snapshot = buildSearchSelection({
+    text: page.text,
+    combined: { results: [], skipped: [] },
+    respondingSources: 1,
+    belts: { matches: [], next: "single-items", publicUnavailable: false },
+  });
+  const controller = createPagedSelectionController(page);
+  const state = controller.returnFromScorePreview(
+    {
+      ...snapshot,
+      state: {
+        ...snapshot.state,
+        pendingSources: ["slow"],
+        unresolvedSelectionIds: ["lost"],
+      },
+    },
+    startSearchPreviewReturn(snapshot),
+  );
+  assert.ok(state.update.main.includes(snapshot.state.beltNotice));
+  assert.match(state.update.main, /Still searching.*slow/);
+  assert.match(state.update.main, /no longer available: lost/);
+});
+
+test("preview distinguishes unverified picks from removals without reselecting them", () => {
+  const snapshot = searchSnapshot();
+  const controller = createPagedSelectionController({
+    ...page,
+    rows: snapshot.rows,
+    selectedIds: ["a", "c"],
+  });
+  const preview = submitPreview(controller.state, snapshot, ["a", "c"]);
+  const partial = buildSearchSelection({
+    text: page.text,
+    combined: {
+      results: [makeMergedListing("a", "Alpha")],
+      skipped: [timeout],
+    },
+    respondingSources: 1,
+  });
+  const returned = controller.returnFromScorePreview(partial, preview);
+  assert.equal(returned.summary.totalSelectedCount, 1);
+  for (const text of [returned.update.main, returned.update.announcement]) {
+    assert.doesNotMatch(text, /removed|no longer/i);
+    assert.match(text, /could not be checked.*c.*skipped.*slow/i);
+  }
+  assert.equal(
+    controller.refresh(snapshot.state).summary.totalSelectedCount,
+    1,
+  );
+});
+
+test("an update reports both a deliberate deselection and a missing result", () => {
+  const controller = createPagedSelectionController({
+    ...page,
+    selectedIds: ["a", "c"],
+  });
+  const state = controller.refresh({
+    ...page,
+    rows: sampleRows.slice(0, 2),
+    selectedIds: [],
+  });
+  assert.match(state.update.announcement, /No longer in results: Gamma/);
+  assert.match(state.update.announcement, /Removed Alpha/);
+});
+
+test("identifies both sides when two selected rows exchange names", () => {
+  const summary = summarizePagedSelection({
+    ...page,
+    previousRows: sampleRows,
+    previousSelectedIds: ["a", "b"],
+    rows: [makeRow("a", "Beta"), makeRow("b", "Alpha")],
+    selectedIds: ["a", "b"],
+  });
+  assert.match(
+    summary.announcement,
+    /Added Beta.*id a.*Alpha.*id b.*Removed Alpha.*id a.*Beta.*id b/,
+  );
 });
