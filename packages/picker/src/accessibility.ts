@@ -91,6 +91,34 @@ function isEnabledNativeAction(
   return false;
 }
 
+function isAriaHidden(node: ElementNode): boolean {
+  return (attribute(node, "aria-hidden") ?? "").trim().toLowerCase() === "true";
+}
+
+function describeAction(
+  node: ElementNode,
+  tag: string,
+  text: string,
+  ariaLabel: string,
+  id: string | undefined,
+): string {
+  const label = ariaLabel || text;
+  if (id !== undefined && label) {
+    return `${tag} "${label}" (#${id})`;
+  }
+  if (id !== undefined) {
+    return `${tag} #${id}`;
+  }
+  if (label) {
+    return `${tag} "${label}"`;
+  }
+  const name = attribute(node, "name");
+  if (name !== undefined && name !== "") {
+    return `${tag} [name="${name}"]`;
+  }
+  return tag;
+}
+
 function textOf(nodes: readonly ViewNode[]): string {
   return nodes
     .map((node) => (typeof node === "string" ? node : textOf(node.children)))
@@ -223,6 +251,12 @@ export function accessibilityProblems(
       tabindexValue !== undefined &&
       tabindexValue < 0 &&
       isEnabledNativeAction(node, tag, ancestors);
+    const isSelfAriaHidden = isAriaHidden(node);
+    const isAncestorAriaHidden = ancestors.some(isAriaHidden);
+    const isKeyboardReachableHiddenAction =
+      (isSelfAriaHidden || isAncestorAriaHidden) &&
+      (tabindexValue === undefined || tabindexValue >= 0) &&
+      isEnabledNativeAction(node, tag, ancestors);
 
     if (hasPositiveTabindex || hasInvalidRole) {
       problems.push({
@@ -234,6 +268,16 @@ export function accessibilityProblems(
       problems.push({
         rule: "keyboard",
         message: `Enabled ${tag} must not use negative tabindex.`,
+      });
+    }
+
+    if (isKeyboardReachableHiddenAction) {
+      const hiddenBy = isSelfAriaHidden
+        ? "aria-hidden"
+        : "an aria-hidden ancestor";
+      problems.push({
+        rule: "keyboard",
+        message: `Keyboard-reachable ${describeAction(node, tag, text, ariaLabel, id)} is hidden from assistive technology by ${hiddenBy}.`,
       });
     }
 
