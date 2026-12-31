@@ -258,6 +258,45 @@ test("uses the invalid-result fallback for malformed successful pages", async ()
   );
 });
 
+test("caches undefined results and continues checking later pages", async () => {
+  const calls = [];
+  const report = await checkReplayEmptyPageAccounting(
+    "synthetic.example",
+    async (input) => {
+      calls.push(input.text);
+      if (input.text === "undefined") return undefined;
+      return { ok: true, results: [listing("later")], dropped: 0, more: false };
+    },
+    [
+      {
+        id: "undefined-page",
+        input: { text: "undefined" },
+        expected: { outcome: "empty", names: [], dropped: 0, more: false },
+        expectedEmptyResult: "empty",
+        candidates: [],
+      },
+      {
+        id: "later-page",
+        input: { text: "later" },
+        expected: {
+          outcome: "listings",
+          names: ["later"],
+          dropped: 0,
+          more: false,
+        },
+        expectedEmptyResult: "populated",
+        candidates: [listing("later")],
+      },
+    ],
+  );
+
+  assert.deepEqual(calls, ["undefined", "later"]);
+  assert.equal(report.pages.length, 2);
+  assert.equal(report.pages[0].cases[0].outcome, "invalid-result");
+  assert.equal(report.pages[1].ok, true);
+  assert.equal(report.emptyResults.failures[0].fixture, "undefined-page");
+});
+
 test("still propagates unexpected replay requests", async () => {
   await assert.rejects(
     checkReplayEmptyPageAccounting(

@@ -44,18 +44,23 @@ export async function checkReplayEmptyPageAccounting(
   const drops: ConnectorReplayDropDiagnostics[] = [];
 
   for (const entry of cases) {
+    let settled = false;
+    let failed = false;
     let result: ConnectorResult | undefined;
     let thrown: unknown;
     const run = async (): Promise<unknown> => {
-      if (result !== undefined || thrown !== undefined) {
-        if (thrown !== undefined) throw thrown;
+      if (settled) {
+        if (failed) throw thrown;
         return result;
       }
       try {
         result = await search(entry.input);
+        settled = true;
         return result;
       } catch (error) {
         thrown = error;
+        failed = true;
+        settled = true;
         throw error;
       }
     };
