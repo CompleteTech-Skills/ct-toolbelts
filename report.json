@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Picker initialization called document.querySelectorAll on test documents that do not implement it, and initial attribution groups were not hidden when no entries were selected.",
+      "done": "Removed the top-level form query and render empty attribution groups hidden on the server. test/save-question-site-attribution.test.mjs checks script loading with a document lacking querySelectorAll and verifies all groups start hidden when selection is empty."
+    }
+  ],
+  "tests": "Node v24.24.0. Ran npm run typecheck (passed). Ran node --experimental-strip-types --test --test-concurrency=1 with test/picker-focus-recovery.test.mjs, test/unload-focus-by-item.test.mjs, test/picker-view.test.mjs, test/picker-keyboard-focus-after-empty.test.mjs, test/picker-repeat-announcements.test.mjs, test/picker-announcement-language-order.test.mjs, test/picker-focus-after-warning-return.test.mjs, and test/save-question-site-attribution.test.mjs (33 passed, 0 failed). Formatted changed files with npm run format:check equivalent; ./check is the final gate. No tests failed or were skipped.",
+  "left": []
+}

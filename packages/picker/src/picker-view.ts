@@ -262,7 +262,6 @@ document.addEventListener("change", (event) => {
   if (!(input instanceof HTMLInputElement) || input.name !== "selected") return;
   updateSaveAttribution(input.form);
 });
-for (const form of document.querySelectorAll("form")) updateSaveAttribution(form);
 function isFocusableControl(node, HTMLElementCtor) {
   if (!(node instanceof HTMLElementCtor) || typeof node.focus !== "function") return false;
   if (node.isConnected === false || node.disabled || node.hidden) return false;

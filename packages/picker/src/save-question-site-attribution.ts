@@ -153,7 +153,12 @@ export function saveQuestionSiteAttributionView(
       content.push(
         el(
           "section",
-          { "data-save-attribution-group": "" },
+          {
+            "data-save-attribution-group": "",
+            ...(folders.some((folder) => selectedIndexes.has(folder.index))
+              ? {}
+              : { hidden: "" }),
+          },
           el("h4", {}, el("code", {}, site)),
           el(
             "ul",
@@ -168,7 +173,14 @@ export function saveQuestionSiteAttributionView(
     content.push(
       el(
         "section",
-        { "data-save-attribution-group": "" },
+        {
+          "data-save-attribution-group": "",
+          ...(attribution.unspecifiedSkills.some((folder) =>
+            selectedIndexes.has(folder.index),
+          )
+            ? {}
+            : { hidden: "" }),
+        },
         el("h4", {}, "Selected skills without found_on"),
         el(
           "ul",
@@ -184,7 +196,14 @@ export function saveQuestionSiteAttributionView(
     content.push(
       el(
         "section",
-        { "data-save-attribution-group": "" },
+        {
+          "data-save-attribution-group": "",
+          ...(attribution.selectedTools.some((tool) =>
+            selectedIndexes.has(tool.index),
+          )
+            ? {}
+            : { hidden: "" }),
+        },
         el("h4", {}, "Selected tools (no skill discovery sites)"),
         el(
           "ul",

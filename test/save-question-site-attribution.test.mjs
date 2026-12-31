@@ -305,3 +305,23 @@ test("picker script updates attribution rows when selected checkboxes change", (
   assert.equal(secondItem.hidden, false);
   assert.equal(group.hidden, false);
 });
+
+test("picker script loads without querying forms and attribution groups start hidden when empty", () => {
+  assert.doesNotThrow(() =>
+    runInNewContext(PICKER_SCRIPT, {
+      document: { addEventListener() {} },
+      HTMLFormElement: class Form {},
+      HTMLInputElement: class Input {},
+      Set,
+      Array,
+    }),
+  );
+
+  const question = makeQuestion();
+  const html = renderPage(saveQuestionView(question, { selected: [] }));
+  const groups = [
+    ...html.matchAll(/<section(?=[^>]*data-save-attribution-group)[^>]*>/g),
+  ];
+  assert.ok(groups.length > 0);
+  assert.ok(groups.every(([tag]) => /\shidden(?:="")?(?:\s|>)/.test(tag)));
+});
