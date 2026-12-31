@@ -143,6 +143,44 @@ test("handles a retry that yields no evidence without clearing a conflict", () =
   assert.match(entry.remainingWarnings.join(" "), /no evidence|not retried/i);
 });
 
+test("counts preserved unresolved evidence and avoids a false not-retried warning", () => {
+  const history = compareOrganizationConflictRetryHistory(
+    [
+      { login: "Confirmed-Conflict", membership: "confirmed" },
+      { login: "Confirmed-Unavailable", membership: "confirmed" },
+      { login: "Known-Member", membership: "unchecked" },
+      { login: "Known-Nonmember", membership: "unchecked" },
+    ],
+    [
+      { login: "confirmed-conflict", membership: "member" },
+      { login: "confirmed-conflict", membership: "unavailable" },
+      { login: "confirmed-unavailable", membership: "unavailable" },
+      { login: "known-member", membership: "member" },
+      { login: "known-nonmember", membership: "not-member" },
+    ],
+    [],
+  );
+  const entries = byLogin(history);
+
+  assert.equal(entries.get("confirmed-conflict").stillNeedsCheck, true);
+  assert.equal(entries.get("confirmed-unavailable").stillNeedsCheck, true);
+  assert.equal(history.stillNeedsCheckCount, 4);
+  assert.match(renderUpdate(history.view).main, /4 still need a check/i);
+
+  assert.doesNotMatch(
+    entries.get("known-member").remainingWarnings.join(" "),
+    /could not be checked/i,
+  );
+  assert.match(
+    entries.get("known-nonmember").remainingWarnings.join(" "),
+    /previously reported.*not a member/i,
+  );
+  assert.doesNotMatch(
+    entries.get("known-nonmember").remainingWarnings.join(" "),
+    /could not be checked/i,
+  );
+});
+
 test("correction for only one owner preserves other organizations' visible states", () => {
   const organizations = [
     { login: "Owner-One", membership: "unchecked" },

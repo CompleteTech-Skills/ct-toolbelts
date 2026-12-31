@@ -405,13 +405,21 @@ export function compareOrganizationConflictRetryHistory(
         after.kind === "conflict" ||
         (hadConflict && retryStatus === "unavailable");
       const unavailableCheck = after.kind === "unavailable";
-      const stillNeedsCheck = retryEntry?.stillNeedsCheck ?? false;
+      const stillNeedsCheck =
+        (retryEntry?.stillNeedsCheck ?? false) ||
+        after.kind === "conflict" ||
+        after.kind === "unavailable";
+      const retryWarning =
+        retryStatus === "not-retried" &&
+        (before.kind === "member" || before.kind === "not-member")
+          ? null
+          : (retryEntry?.warning ?? null);
       const remainingWarnings = buildRemainingWarnings(
         organization.membership,
         before.kind,
         retryStatus,
         after.kind,
-        retryEntry?.warning ?? null,
+        retryWarning,
       );
 
       return Object.freeze({
