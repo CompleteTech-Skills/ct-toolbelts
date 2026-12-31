@@ -77,6 +77,47 @@ function sectionHtml(html, heading) {
   return match[1];
 }
 
+function comparisonDefinitions(row) {
+  const pairs = /<dt>([^<]+)<\/dt><dd>([\s\S]*?)<\/dd>/g;
+  return Array.from(row.matchAll(pairs), ([, label, value]) => [
+    label,
+    value.replace(/<[^>]+>/g, ""),
+  ]);
+}
+
+function previewToolRows(section) {
+  return Array.from(section.matchAll(/<li>([\s\S]*?)<\/li>/g), ([, row]) => ({
+    server: row.match(/<strong>([^<]+)<\/strong>/)?.[1],
+    tools: Array.from(
+      row.matchAll(/<code>([^<]+)<\/code>/g),
+      (match) => match[1],
+    ),
+  }));
+}
+
+function assertOfferRadios(html, decisions) {
+  const section = sectionHtml(html, "Missing servers");
+  const form = section.match(/<form\b[^>]*>([\s\S]*?)<\/form>/);
+  assert.ok(form, "expected the server offer form");
+  const radios = form[1].match(/<input\b[^>]*\stype="radio"[^>]*>/g) ?? [];
+  assert.equal(radios.length, decisions.length * 2);
+  decisions.forEach((decision, index) => {
+    const name = serverOfferFieldName(index);
+    for (const value of ["add", "refuse"]) {
+      const input = radios.find(
+        (tag) =>
+          tag.includes(` name="${name}"`) && tag.includes(` value="${value}"`),
+      );
+      assert.ok(input, `missing ${name} ${value} radio`);
+      assert.equal(
+        /\schecked(?=[\s=>])/.test(input),
+        decision === value,
+        `${name} ${value} checked`,
+      );
+    }
+  });
+}
+
 function mixedImportFixture() {
   const belt = {
     format_version: 1,
@@ -174,11 +215,13 @@ test("reconciles address comparison rows with available, excluded, pending, and 
   // Exact match: comparison row matches available group.
   const exactRow = rows.get("exact-match");
   assert.match(exactRow, /Exact address match; already present\./);
-  assert.match(exactRow, /Known package.*npm:@example-org\/exact/);
-  assert.match(exactRow, /Known version.*1\.0\.0/);
-  assert.match(exactRow, /Requested package.*npm:@example-org\/exact/);
-  assert.match(exactRow, /Requested version.*1\.0\.0/);
-  assert.match(exactRow, /Affected tools.*read_exact/);
+  assert.deepEqual(comparisonDefinitions(exactRow), [
+    ["Known package", "npm:@example-org/exact"],
+    ["Known version", "1.0.0"],
+    ["Requested package", "npm:@example-org/exact"],
+    ["Requested version", "1.0.0"],
+    ["Affected tools", "read_exact"],
+  ]);
   assert.deepEqual(preview.available, [
     { itemIndex: 1, server: "exact-match", tool: "read_exact" },
   ]);
@@ -189,11 +232,13 @@ test("reconciles address comparison rows with available, excluded, pending, and 
     versionRow,
     /Blocked: a server with this name is already present at a different address\./,
   );
-  assert.match(versionRow, /Known package.*npm:@example-org\/versioned/);
-  assert.match(versionRow, /Known version.*1\.0\.0/);
-  assert.match(versionRow, /Requested package.*npm:@example-org\/versioned/);
-  assert.match(versionRow, /Requested version.*2\.0\.0/);
-  assert.match(versionRow, /Affected tools.*run_v2, inspect_v2/);
+  assert.deepEqual(comparisonDefinitions(versionRow), [
+    ["Known package", "npm:@example-org/versioned"],
+    ["Known version", "1.0.0"],
+    ["Requested package", "npm:@example-org/versioned"],
+    ["Requested version", "2.0.0"],
+    ["Affected tools", "run_v2, inspect_v2"],
+  ]);
 
   // Different HTTPS address: blocked name-in-use and excluded with affected tool.
   const urlRow = rows.get("url-drift");
@@ -201,15 +246,11 @@ test("reconciles address comparison rows with available, excluded, pending, and 
     urlRow,
     /Blocked: a server with this name is already present at a different address\./,
   );
-  assert.match(
-    urlRow,
-    /Known HTTPS address.*https:\/\/old\.example\.test\/mcp/,
-  );
-  assert.match(
-    urlRow,
-    /Requested HTTPS address.*https:\/\/new\.example\.test\/v2\/mcp/,
-  );
-  assert.match(urlRow, /Affected tools.*fetch_remote/);
+  assert.deepEqual(comparisonDefinitions(urlRow), [
+    ["Known HTTPS address", "https://old.example.test/mcp"],
+    ["Requested HTTPS address", "https://new.example.test/v2/mcp"],
+    ["Affected tools", "fetch_remote"],
+  ]);
 
   // Absent refused server: annotated as Do not add and placed in excluded group.
   const refusedRow = rows.get("absent-refused");
@@ -217,10 +258,12 @@ test("reconciles address comparison rows with available, excluded, pending, and 
     refusedRow,
     /No known server with this name; this server is offered separately\./,
   );
-  assert.match(refusedRow, /Known server.*No local server with this name\./);
-  assert.match(refusedRow, /Requested package.*npm:@example-org\/declined/);
-  assert.match(refusedRow, /Requested version.*1\.0\.0/);
-  assert.match(refusedRow, /Affected tools.*write_note, delete_note/);
+  assert.deepEqual(comparisonDefinitions(refusedRow), [
+    ["Known server", "No local server with this name."],
+    ["Requested package", "npm:@example-org/declined"],
+    ["Requested version", "1.0.0"],
+    ["Affected tools", "write_note, delete_note"],
+  ]);
   assert.match(refusedRow, /Current proposed choice: Do not add\./);
 
   assert.deepEqual(
@@ -258,12 +301,11 @@ test("reconciles address comparison rows with available, excluded, pending, and 
     pendingRow,
     /No known server with this name; this server is offered separately\./,
   );
-  assert.match(pendingRow, /Known server.*No local server with this name\./);
-  assert.match(
-    pendingRow,
-    /Requested HTTPS address.*https:\/\/pending\.example\.test\/mcp/,
-  );
-  assert.match(pendingRow, /Affected tools.*check_status/);
+  assert.deepEqual(comparisonDefinitions(pendingRow), [
+    ["Known server", "No local server with this name."],
+    ["Requested HTTPS address", "https://pending.example.test/mcp"],
+    ["Affected tools", "check_status"],
+  ]);
   assert.match(pendingRow, /Current proposed choice: Unanswered\./);
 
   assert.equal(preview.pending.length, 1);
@@ -283,10 +325,12 @@ test("reconciles address comparison rows with available, excluded, pending, and 
     setupRow,
     /No known server with this name; this server is offered separately\./,
   );
-  assert.match(setupRow, /Known server.*No local server with this name\./);
-  assert.match(setupRow, /Requested package.*npm:@example-org\/setup/);
-  assert.match(setupRow, /Requested version.*3\.1\.0/);
-  assert.match(setupRow, /Affected tools.*build_report/);
+  assert.deepEqual(comparisonDefinitions(setupRow), [
+    ["Known server", "No local server with this name."],
+    ["Requested package", "npm:@example-org/setup"],
+    ["Requested version", "3.1.0"],
+    ["Affected tools", "build_report"],
+  ]);
   assert.match(setupRow, /Current proposed choice: Propose adding\./);
 
   assert.equal(preview.needsSetup.length, 1);
@@ -338,24 +382,38 @@ test("reconciles address comparison rows with available, excluded, pending, and 
 
   // Verify rendered preview groups list the matching servers and affected tools.
   const previewHtml = renderPage(preview.view);
+  assertOfferRadios(previewHtml, ["refuse", "unanswered", "add"]);
   const skillsHtml = sectionHtml(previewHtml, "Skills remaining");
-  assert.match(skillsHtml, /unrelated-check/);
-  assert.match(skillsHtml, /unrelated-notes/);
+  assert.deepEqual(
+    Array.from(
+      skillsHtml.matchAll(/<strong>([^<]+)<\/strong>/g),
+      (match) => match[1],
+    ),
+    ["unrelated-check", "unrelated-notes"],
+  );
 
   const availableHtml = sectionHtml(previewHtml, "Available tools");
-  assert.match(availableHtml, /exact-match.*read_exact/);
+  assert.deepEqual(previewToolRows(availableHtml), [
+    { server: "exact-match", tools: ["read_exact"] },
+  ]);
   assert.doesNotMatch(availableHtml, /absent-setup|build_report/);
 
   const excludedHtml = sectionHtml(previewHtml, "Excluded tools");
-  assert.match(excludedHtml, /version-drift.*run_v2.*inspect_v2/);
-  assert.match(excludedHtml, /url-drift.*fetch_remote/);
-  assert.match(excludedHtml, /absent-refused.*write_note.*delete_note/);
+  assert.deepEqual(previewToolRows(excludedHtml), [
+    { server: "version-drift", tools: ["run_v2", "inspect_v2"] },
+    { server: "url-drift", tools: ["fetch_remote"] },
+    { server: "absent-refused", tools: ["write_note", "delete_note"] },
+  ]);
 
   const pendingHtml = sectionHtml(previewHtml, "Waiting for an answer");
-  assert.match(pendingHtml, /absent-pending.*check_status/);
+  assert.deepEqual(previewToolRows(pendingHtml), [
+    { server: "absent-pending", tools: ["check_status"] },
+  ]);
 
   const setupHtml = sectionHtml(previewHtml, "Needs setup");
-  assert.match(setupHtml, /absent-setup.*build_report/);
+  assert.deepEqual(previewToolRows(setupHtml), [
+    { server: "absent-setup", tools: ["build_report"] },
+  ]);
   assert.match(setupHtml, /not installed yet/i);
 
   // Read-only guarantee: inputs are unchanged.
@@ -386,6 +444,12 @@ test("invalid choice in partial submission never implies adding a server or drop
     ],
   );
   assert.match(preview.message, /No invalid choice was treated as adding/i);
+
+  assertOfferRadios(renderPage(preview.view), [
+    "refuse",
+    "unanswered",
+    "unanswered",
+  ]);
 
   const comparison = comparisonHtml(plan, toolItems, known, preview.choices);
   const rows = comparisonRowsByServer(comparison);
