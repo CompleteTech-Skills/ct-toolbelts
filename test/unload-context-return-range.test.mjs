@@ -84,6 +84,31 @@ test("does not credit an absent code-mode tool when it is released", () => {
   assert.equal(range.ifFullyReleased.level, "slow-down");
 });
 
+test("does not credit a resident item already outside the measured context", () => {
+  const [range] = unloadContextReturnRanges(
+    [{ id: "skill:outside", tokens: 40 }],
+    {
+      freeContext: 100,
+      items: [
+        {
+          kind: "skill",
+          tokens: 40,
+          loaded: false,
+          inContext: false,
+          resident: true,
+        },
+        { kind: "skill", tokens: 20, loaded: true, inContext: true },
+      ],
+    },
+    new Map([["skill:outside", 0]]),
+  );
+
+  assert.equal(range.ifTextStays.contextCapacity, 140);
+  assert.equal(range.ifFullyReleased.contextCapacity, 100);
+  assert.equal(range.ifTextStays.tokensUsed, 60);
+  assert.equal(range.ifFullyReleased.tokensUsed, 20);
+});
+
 test("counts a visible tool while retaining unrelated background text", () => {
   const [range] = unloadContextReturnRanges(
     [{ id: "tool:docs/read", tokens: 30 }],

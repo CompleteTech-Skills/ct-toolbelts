@@ -69,6 +69,8 @@ export function unloadContextReturnRanges(
             inContext: false,
             ...(candidate.resident &&
             candidate.residentTokens === undefined &&
+            candidate.inContext !== false &&
+            (candidate.loaded || candidate.resident || candidate.inContext) &&
             !(
               candidate.kind === "tool" &&
               candidate.definitionInContext === false
