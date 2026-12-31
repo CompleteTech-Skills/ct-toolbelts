@@ -1,7 +1,13 @@
 /** Read-only companion to updateBeltView. All positions are one-based. */
-import { readBelt, type BeltItem } from "../../core/src/belt-reader.ts";
+import type { LibraryEntry } from "../../core/src/belt-library.ts";
+import {
+  readBelt,
+  type Belt,
+  type BeltItem,
+} from "../../core/src/belt-reader.ts";
 import type { BeltUpdateOffer } from "../../core/src/belt-update-offer.ts";
 import { qualifiedSkillLabel } from "../../core/src/distinct-belt-item-summary.ts";
+import { offerDistinctBeltUpdate } from "../../core/src/distinct-belt-update-offer.ts";
 import { mergeBeltItems } from "../../core/src/merge-belt-items.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
@@ -22,9 +28,36 @@ type Match = {
 export type UpdateConflictLocation = {
   readonly label: string;
   readonly matches: readonly Match[];
-  /** The supplied additions cannot assign these candidates to a specific row. */
+  /** The offer does not identify which candidate belongs to this row. */
   readonly ambiguous?: true;
 };
+
+type LocationOffer = BeltUpdateOffer & {
+  readonly conflictIdentities?: readonly string[];
+};
+
+/** Capture conflict order while the complete set of additions is available.
+ * The positions themselves always come from the lists supplied at review.
+ */
+export function offerDistinctBeltUpdateWithLocations(
+  entry: LibraryEntry,
+  belt: Belt,
+  added: readonly BeltItem[],
+): LocationOffer | null {
+  const offer = offerDistinctBeltUpdate(entry, belt, added);
+  if (!offer || !offer.conflicts.length) return offer;
+
+  // The merger compares skills by repository and path, but deduplicates
+  // conflict labels by name. Use each skill's full identity as its name in
+  // this pass so it cannot collapse with another skill or a server.
+  const identify = (item: BeltItem): BeltItem =>
+    item.kind === "skill" ? { ...item, name: qualifiedSkillLabel(item) } : item;
+  const { conflicts } = mergeBeltItems(
+    belt.items.map(identify),
+    added.map(identify),
+  );
+  return { ...offer, conflictIdentities: conflicts };
+}
 
 function itemKey(item: BeltItem): string {
   return item.kind === "skill" ? `${item.repo}\0${item.path}` : item.server;
@@ -91,39 +124,9 @@ function incomingPositions(
   return positions;
 }
 
-type FirstConflict = {
-  label: string;
-  position: IncomingPosition;
-  indices: readonly number[];
-};
-
-function outOfOrderLabels(observed: FirstConflict[]): Set<string> {
-  observed.sort(
-    ({ position: a }, { position: b }) =>
-      a.itemPosition - b.itemPosition ||
-      (a.toolPosition ?? 0) - (b.toolPosition ?? 0),
-  );
-  // Take the earliest matching row to leave every later conflict as much
-  // room as possible. Scan backwards too to catch both sides of a mismatch.
-  const inconsistent = new Set<string>();
-  let previous = -1;
-  for (const { label, indices } of observed) {
-    const index = indices.find((i) => i > previous);
-    if (index === undefined) inconsistent.add(label);
-    else previous = index;
-  }
-  let next = Infinity;
-  for (const { label, indices } of observed.toReversed()) {
-    const index = indices.findLast((i) => i < next);
-    if (index === undefined) inconsistent.add(label);
-    else next = index;
-  }
-  return inconsistent;
-}
-
 /** Use the offer for labels and retained identities, never for original offsets. */
 export function updateConflictOriginalLocations(
-  offer: BeltUpdateOffer,
+  offer: LocationOffer,
   additions: readonly BeltItem[],
 ): readonly UpdateConflictLocation[] {
   if (!offer.conflicts.length) return [];
@@ -145,16 +148,29 @@ export function updateConflictOriginalLocations(
   // Its bare label then belongs to the server, even with missing additions.
   const labels = new Set([...offer.gained, ...offer.conflicts]);
   const qualifiedNames = new Set<string>();
+  const skillCounts = new Map<string, number>();
   for (const item of offer.items) {
-    if (item.kind === "skill" && labels.has(qualifiedSkillLabel(item))) {
-      qualifiedNames.add(item.name);
-    }
+    if (item.kind !== "skill") continue;
+    skillCounts.set(item.name, (skillCounts.get(item.name) ?? 0) + 1);
+    if (labels.has(qualifiedSkillLabel(item))) qualifiedNames.add(item.name);
   }
 
+  const identities = offer.conflictIdentities;
+  const distinct =
+    identities !== undefined ||
+    qualifiedNames.size > 0 ||
+    indicesByLabel.size < offer.conflicts.length;
+  const gains = new Set(offer.gained);
   const rows: UpdateConflictLocation[] = [];
-  const repeated = new Map<string, Match[]>();
-  const observed: FirstConflict[] = [];
   for (const [label, indices] of indicesByLabel) {
+    // With several merged skills of this name, the distinct summary would
+    // qualify a gain unless a skill also conflicted. A single bare row must
+    // therefore be that skill, even when its addition is missing.
+    const skillOnly =
+      distinct &&
+      indices.length === 1 &&
+      gains.has(label) &&
+      (skillCounts.get(label) ?? 0) > 1;
     const matches: Match[] = [];
     for (const item of offer.items) {
       let toolName: string | undefined;
@@ -163,7 +179,9 @@ export function updateConflictOriginalLocations(
           ? qualifiedSkillLabel(item)
           : item.name;
         if (label !== skillLabel) continue;
-      } else if (label !== item.server) {
+      } else if (label === item.server) {
+        if (skillOnly) continue;
+      } else {
         if (!label.startsWith(`${item.server}/`)) continue;
         // A changed server origin can block even a previously unseen tool.
         toolName = label.slice(item.server.length + 1);
@@ -181,23 +199,22 @@ export function updateConflictOriginalLocations(
         incoming: incomingPositions(item, toolName, incoming.get(key) ?? []),
       });
     }
-    const confirmed = matches.filter((match) => match.incoming.length > 0);
-    // Each first conflict needs an actual row of this label, leaving enough
-    // rows on either side for the other confirmed identities.
-    const ordered = confirmed.toSorted(
-      (a, b) => a.incoming[0].itemPosition - b.incoming[0].itemPosition,
-    );
-    const missing = indices.length - ordered.length;
-    if (missing >= 0) {
-      for (const [offset, match] of ordered.entries()) {
-        observed.push({
-          label,
-          position: match.incoming[0],
-          indices: indices.slice(offset, offset + missing + 1),
-        });
+    if (identities?.length === offer.conflicts.length) {
+      const ordered = indices.map((index) =>
+        matches.find((match) => match.identity === identities[index]),
+      );
+      if (
+        ordered.every((match) => match !== undefined) &&
+        new Set(ordered).size === indices.length
+      ) {
+        for (const [offset, index] of indices.entries()) {
+          rows[index] = { label, matches: [ordered[offset]] };
+        }
+        continue;
       }
     }
 
+    const confirmed = matches.filter((match) => match.incoming.length > 0);
     if (indices.length === 1) {
       // Plain offers group all conflicts with the same display label.
       rows[indices[0]] = {
@@ -207,36 +224,15 @@ export function updateConflictOriginalLocations(
       continue;
     }
 
-    // Distinct offers qualify conflicting namesake skills, but a skill and
-    // a server can still share a label. Each retained identity has one match.
+    // A later occurrence can replace an omitted first conflict without
+    // changing any display label. Without recorded order, both rows are
+    // ambiguous. A confirmed skill still rules out other namesake skills.
     const confirmedKinds = new Set(confirmed.map((match) => match.kind));
-    if (
-      confirmed.length !== indices.length ||
-      confirmedKinds.size !== indices.length
-    ) {
-      // The bare pair has just one skill slot. Keep unconfirmed candidates
-      // only for a kind whose conflict is still missing.
-      const candidates = matches.filter(
-        (match) => match.incoming.length || !confirmedKinds.has(match.kind),
-      );
-      for (const index of indices)
-        rows[index] = { label, matches: candidates, ambiguous: true };
-      continue;
-    }
-    repeated.set(label, confirmed);
-    for (const [offset, index] of indices.entries()) {
-      rows[index] = { label, matches: [ordered[offset]] };
-    }
-  }
-
-  if (!repeated.size) return rows;
-  const inconsistent = outOfOrderLabels(observed);
-  for (const [label, indices] of indicesByLabel) {
-    const matches = repeated.get(label);
-    if (matches && inconsistent.has(label)) {
-      for (const index of indices)
-        rows[index] = { label, matches, ambiguous: true };
-    }
+    const candidates = matches.filter(
+      (match) => match.incoming.length || !confirmedKinds.has(match.kind),
+    );
+    for (const index of indices)
+      rows[index] = { label, matches: candidates, ambiguous: true };
   }
   return rows;
 }
@@ -296,7 +292,7 @@ function renderConflict({
 }
 
 export function updateConflictOriginalLocationsView(
-  offer: BeltUpdateOffer,
+  offer: LocationOffer,
   additions: readonly BeltItem[],
 ): PickerView {
   const rows = updateConflictOriginalLocations(offer, additions);
