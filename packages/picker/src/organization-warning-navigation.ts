@@ -67,10 +67,25 @@ function countText(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function departureReason(
+  login: string,
+  organizations: readonly OwnOrganization[],
+): string {
+  const confirmed = organizations.some(
+    (organization) =>
+      normalizedLogin(organization.login) === login &&
+      organization.membership === "confirmed",
+  );
+  return confirmed
+    ? `${login} is no longer in the unchecked list because GitHub membership is confirmed in the supplied snapshot. Select All (${organizations.length}) to view ${login}.`
+    : `${login} is no longer in the unchecked list because it was removed from the supplied snapshot.`;
+}
+
 function buildView(
   organizations: readonly OwnOrganization[],
   filter: OrganizationWarningFilter,
   selectedLogin: string | null,
+  notice: string | null,
 ): PickerView {
   const uncheckedCount = organizations.filter(
     (organization) => organization.membership === "unchecked",
@@ -115,6 +130,10 @@ function buildView(
       ),
     ),
   ];
+
+  if (notice !== null) {
+    body.push(el("p", {}, notice));
+  }
 
   if (organizations.length === 0) {
     body.push(
@@ -170,7 +189,7 @@ function buildView(
   return {
     title: "Organization membership warnings",
     body,
-    announcement: `${countAnnouncement} ${filter === "unchecked" ? "Filtered to unchecked organizations." : "Showing all organizations."}${visible.length === 0 && filter === "unchecked" && organizations.length > 0 ? " The filtered list is empty; use All to return to the full list." : ""}`,
+    announcement: `${countAnnouncement} ${filter === "unchecked" ? "Filtered to unchecked organizations." : "Showing all organizations."}${notice === null ? "" : ` ${notice}`}${visible.length === 0 && filter === "unchecked" && organizations.length > 0 ? " The filtered list is empty; use All to return to the full list." : ""}`,
   };
 }
 
@@ -179,47 +198,58 @@ function makeState(
   options: OrganizationWarningNavigationOptions,
 ): OrganizationWarningNavigationState {
   const snapshot = snapshotOrganizations(organizations);
-  const filter = options.filter ?? options.previous?.filter ?? "all";
+  const { previous } = options;
+  const filter = options.filter ?? previous?.filter ?? "all";
   const visible = filteredOrganizations(snapshot, filter);
-  const requested = normalizedLogin(
-    options.selectedLogin ?? options.previous?.selectedLogin ?? null,
-  );
-  let selectedLogin =
-    requested !== null &&
-    visible.some(
-      (organization) => normalizedLogin(organization.login) === requested,
-    )
-      ? requested
-      : null;
+  const previousVisible = previous
+    ? filteredOrganizations(previous.organizations, previous.filter)
+    : [];
+  const previousLogin = normalizedLogin(previous?.selectedLogin);
+  const requested = normalizedLogin(options.selectedLogin);
 
-  if (
-    selectedLogin === null &&
-    options.previous?.selectedLogin !== null &&
-    options.previous?.selectedLogin !== undefined
-  ) {
-    const previousVisible = filteredOrganizations(
-      options.previous.organizations,
-      options.previous.filter,
-    );
+  function isVisible(login: string): boolean {
+    return visible.some((row) => normalizedLogin(row.login) === login);
+  }
+
+  let selectedLogin: string | null = null;
+  if (requested !== null && isVisible(requested)) {
+    selectedLogin = requested;
+  } else if (previousLogin !== null && isVisible(previousLogin)) {
+    selectedLogin = previousLogin;
+  } else if (visible.length > 0) {
     const previousIndex = previousVisible.findIndex(
-      (organization) =>
-        normalizedLogin(organization.login) === options.previous?.selectedLogin,
+      (row) => normalizedLogin(row.login) === previousLogin,
     );
-    if (visible.length > 0) {
-      selectedLogin = normalizedLogin(
-        visible[Math.min(Math.max(previousIndex, 0), visible.length - 1)].login,
+    const index = Math.min(Math.max(previousIndex, 0), visible.length - 1);
+    selectedLogin = normalizedLogin(visible[index].login);
+  }
+
+  const notices: string[] = [];
+  if (filter === "unchecked" && previous?.filter === "unchecked") {
+    function leftUnchecked(login: string | null): login is string {
+      return (
+        login !== null &&
+        !isVisible(login) &&
+        previousVisible.some((row) => normalizedLogin(row.login) === login)
       );
     }
-  }
 
-  if (selectedLogin === null && visible.length > 0) {
-    selectedLogin = normalizedLogin(visible[0].login);
+    if (leftUnchecked(previousLogin)) {
+      notices.push(departureReason(previousLogin, snapshot));
+      if (selectedLogin !== null && selectedLogin !== previousLogin) {
+        notices.push(`Selection moved to ${selectedLogin}.`);
+      }
+    }
+    if (requested !== previousLogin && leftUnchecked(requested)) {
+      notices.push(departureReason(requested, snapshot));
+    }
   }
+  const notice = notices.length > 0 ? notices.join(" ") : null;
   return {
     filter,
     organizations: snapshot,
     selectedLogin,
-    view: buildView(snapshot, filter, selectedLogin),
+    view: buildView(snapshot, filter, selectedLogin, notice),
   };
 }
 
