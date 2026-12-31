@@ -340,6 +340,67 @@ test("future checkedAt is treated as stale under existing age rules", () => {
   assert.equal(state.screen.counts.unknown, 2);
 });
 
+test("staleness announcement explains replacement, removal, and clock rollback accurately", () => {
+  const start = new Date("2026-12-30T12:00:00.000Z");
+  let current = new Date(start);
+  const clock = () => new Date(current);
+  const saved = {
+    list: makeList([makeNotice()], "2026-12-30T12:00:00.000Z"),
+    checkedAt: "2026-12-30T12:00:00.000Z",
+  };
+  const initial = openWithdrawalOverview({
+    entries: makeEntries(),
+    saved,
+    maxAgeMs: 60_000,
+    clock,
+  });
+
+  const replacement = applyWithdrawalOverviewSnapshot(
+    initial,
+    {
+      list: makeList(
+        [makeNotice({ reason: "Replacement list." })],
+        "2026-12-30T12:01:00.000Z",
+      ),
+      checkedAt: "2026-12-30T12:01:00.000Z",
+    },
+    clock,
+  );
+  assert.equal(replacement.screen.snapshotStatus, "stale");
+  assert.match(
+    replacement.announcement,
+    /current saved notice list is out of date/i,
+  );
+  assert.doesNotMatch(
+    replacement.announcement,
+    /aged past the freshness limit/i,
+  );
+
+  const removed = applyWithdrawalOverviewSnapshot(initial, null, clock);
+  assert.equal(removed.screen.snapshotStatus, "missing");
+  assert.match(
+    removed.announcement,
+    /saved notice list is no longer available/i,
+  );
+  assert.doesNotMatch(removed.announcement, /aged past the freshness limit/i);
+
+  current = new Date("2026-12-30T11:59:00.000Z");
+  const rolledBack = transitionWithdrawalOverview(
+    initial,
+    { action: ["back-to-overview"] },
+    clock,
+  );
+  assert.equal(rolledBack.screen.snapshotStatus, "stale");
+  assert.match(
+    rolledBack.announcement,
+    /current saved notice list is out of date/i,
+  );
+  assert.doesNotMatch(
+    rolledBack.announcement,
+    /aged past the freshness limit/i,
+  );
+});
+
 test("refuses unauthorized or malformed actions without side effects", () => {
   const clock = () => new Date(JUST_BEFORE_EXPIRY.getTime());
   const saved = {

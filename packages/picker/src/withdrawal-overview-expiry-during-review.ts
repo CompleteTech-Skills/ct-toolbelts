@@ -118,10 +118,50 @@ function rowRetainedReason(check: NoticeCheck): string | null {
   return safeBeltNoticeText(check.notice.reason);
 }
 
+function sameSnapshot(
+  left: NoticeSnapshot | null,
+  right: NoticeSnapshot | null,
+): boolean {
+  if (left === null || right === null) return left === right;
+  return (
+    left.checkedAt === right.checkedAt &&
+    JSON.stringify(left.list) === JSON.stringify(right.list)
+  );
+}
+
+function expiryExplanation(
+  previous: LibraryNoticeOverview,
+  current: LibraryNoticeOverview,
+  previousSaved: NoticeSnapshot | null,
+  currentSaved: NoticeSnapshot | null,
+  maxAgeMs: number,
+): string {
+  const checkedMs = previousSaved
+    ? Date.parse(previousSaved.checkedAt)
+    : Number.NaN;
+  const nowMs = Date.parse(current.evaluatedAt);
+  const actuallyExpired =
+    previous.snapshotStatus === "current" &&
+    current.snapshotStatus === "stale" &&
+    sameSnapshot(previousSaved, currentSaved) &&
+    Number.isFinite(checkedMs) &&
+    nowMs - checkedMs > maxAgeMs;
+  if (actuallyExpired) {
+    return "The saved notice list aged past the freshness limit without a new list arriving.";
+  }
+  if (current.snapshotStatus === "missing") {
+    return "The saved notice list is no longer available.";
+  }
+  return "The current saved notice list is out of date.";
+}
+
 function buildStaleAnnouncement(
   previous: LibraryNoticeOverview,
   current: LibraryNoticeOverview,
   staleEntryIds: readonly string[],
+  previousSaved: NoticeSnapshot | null,
+  currentSaved: NoticeSnapshot | null,
+  maxAgeMs: number,
   selectedRow?: LibraryNoticeRow,
 ): { becameStale: boolean; prefix: string } {
   const snapshotBecameStale = !previous.stale && current.stale;
@@ -129,6 +169,13 @@ function buildStaleAnnouncement(
   if (!becameStale) return { becameStale: false, prefix: "" };
 
   const checked = lastCheckedText(current.lastChecked);
+  const explanation = expiryExplanation(
+    previous,
+    current,
+    previousSaved,
+    currentSaved,
+    maxAgeMs,
+  );
   if (selectedRow !== undefined) {
     const beltName = safeBeltNoticeText(selectedRow.beltName);
     const version = safeBeltNoticeText(selectedRow.version);
@@ -137,13 +184,13 @@ function buildStaleAnnouncement(
       reason !== null ? ` Original reason retained: ${reason}` : "";
     return {
       becameStale: true,
-      prefix: `Previous assessment became stale for ${beltName} (${version}). The saved notice list aged past the freshness limit without a new list arriving. ${checked}${reasonPart}`,
+      prefix: `Previous assessment became stale for ${beltName} (${version}). ${explanation} ${checked}${reasonPart}`,
     };
   }
 
   return {
     becameStale: true,
-    prefix: `Previous assessment became stale. The saved notice list aged past the freshness limit without a new list arriving. ${checked}`,
+    prefix: `Previous assessment became stale. ${explanation} ${checked}`,
   };
 }
 
@@ -165,12 +212,16 @@ function buildOverviewState(
   maxAgeMs: number,
   previousOverview: LibraryNoticeOverview,
   currentOverview: LibraryNoticeOverview,
+  previousSaved: NoticeSnapshot | null,
 ): WithdrawalOverviewExpiryState {
   const staleEntryIds = detectStaleEntryIds(previousOverview, currentOverview);
   const { becameStale, prefix } = buildStaleAnnouncement(
     previousOverview,
     currentOverview,
     staleEntryIds,
+    previousSaved,
+    saved,
+    maxAgeMs,
   );
   const body: ViewNode[] = becameStale
     ? [
@@ -212,6 +263,7 @@ function buildReviewState(
   maxAgeMs: number,
   previousOverview: LibraryNoticeOverview,
   currentOverview: LibraryNoticeOverview,
+  previousSaved: NoticeSnapshot | null,
   reviewScreen: Extract<LibraryNoticeScreen, { stage: "notice-review" }>,
   row: LibraryNoticeRow,
 ): WithdrawalOverviewExpiryState {
@@ -220,6 +272,9 @@ function buildReviewState(
     previousOverview,
     currentOverview,
     staleEntryIds,
+    previousSaved,
+    saved,
+    maxAgeMs,
     row,
   );
   const extra: ViewNode[] = [];
@@ -274,6 +329,7 @@ function buildCancelledState(
   maxAgeMs: number,
   previousOverview: LibraryNoticeOverview,
   currentOverview: LibraryNoticeOverview,
+  previousSaved: NoticeSnapshot | null,
   entryId: string,
   row: LibraryNoticeRow | undefined,
 ): WithdrawalOverviewExpiryState {
@@ -282,6 +338,9 @@ function buildCancelledState(
     previousOverview,
     currentOverview,
     staleEntryIds,
+    previousSaved,
+    saved,
+    maxAgeMs,
     row,
   );
   const body: ViewNode[] = [];
@@ -394,6 +453,7 @@ export function transitionWithdrawalOverview(
       state.maxAgeMs,
       state.previousOverview,
       currentOverview,
+      state.saved,
     );
   }
 
@@ -406,6 +466,7 @@ export function transitionWithdrawalOverview(
         state.maxAgeMs,
         state.previousOverview,
         currentOverview,
+        state.saved,
       );
     }
     const nextScreen = readLibraryNoticeOverviewAction(values, overviewInput);
@@ -416,6 +477,7 @@ export function transitionWithdrawalOverview(
         state.maxAgeMs,
         state.previousOverview,
         currentOverview,
+        state.saved,
       );
     }
     const row = findRow(currentOverview, nextScreen.entryId);
@@ -426,6 +488,7 @@ export function transitionWithdrawalOverview(
         state.maxAgeMs,
         state.previousOverview,
         currentOverview,
+        state.saved,
       );
     }
     return buildReviewState(
@@ -434,6 +497,7 @@ export function transitionWithdrawalOverview(
       state.maxAgeMs,
       state.previousOverview,
       currentOverview,
+      state.saved,
       nextScreen,
       row,
     );
@@ -451,6 +515,7 @@ export function transitionWithdrawalOverview(
         state.maxAgeMs,
         state.previousOverview,
         currentOverview,
+        state.saved,
       );
     }
     const row = findRow(currentOverview, entryId);
@@ -460,6 +525,7 @@ export function transitionWithdrawalOverview(
       state.maxAgeMs,
       state.previousOverview,
       currentOverview,
+      state.saved,
       entryId,
       row,
     );
@@ -471,6 +537,7 @@ export function transitionWithdrawalOverview(
     state.maxAgeMs,
     state.previousOverview,
     currentOverview,
+    state.saved,
   );
 }
 
@@ -499,5 +566,6 @@ export function applyWithdrawalOverviewSnapshot(
     state.maxAgeMs,
     state.previousOverview,
     currentOverview,
+    state.saved,
   );
 }
