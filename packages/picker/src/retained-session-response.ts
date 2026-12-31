@@ -112,7 +112,21 @@ function hasSessionId(snapshot: SessionSnapshot): boolean {
 function cloneSnapshot(snapshot: SessionSnapshot): SessionSnapshot {
   return {
     sessionId: snapshot.sessionId,
-    items: snapshot.items.map((item) => ({ ...item })),
+    items: snapshot.items.map((item) => {
+      // Session fields can be getters on the caller's prototype.
+      const copy: ItemInSession = {
+        id: item.id,
+        kind: item.kind,
+        name: item.name,
+        tokens: item.tokens,
+        loaded: item.loaded,
+        inContext: item.inContext,
+      };
+      if ("definitionInContext" in item) {
+        copy.definitionInContext = item.definitionInContext;
+      }
+      return copy;
+    }),
   };
 }
 

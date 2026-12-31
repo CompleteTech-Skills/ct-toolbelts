@@ -38,6 +38,49 @@ const mixedState = (
   newSession,
 });
 
+class RetainedSkill {
+  id = "alpha-skill";
+  kind = "skill";
+  name = "alpha-skill";
+  tokens = 120;
+  loaded = false;
+
+  get inContext() {
+    return true;
+  }
+}
+
+test("a skill with an inContext getter qualifies for a new session", () => {
+  const fresh = mixedState();
+  fresh.snapshot.items = [new RetainedSkill()];
+  const result = respondToNewSessionForm(confirmedForm(), fresh);
+
+  assert.equal(result.outcome, "requested");
+  assert.deepEqual(result.request.retained, [
+    { id: "alpha-skill", kind: "skill", name: "alpha-skill", tokens: 120 },
+  ]);
+  assert.deepEqual(result.snapshot.items, [item("alpha-skill", "skill", 120)]);
+  assert.match(renderNodes(result.view.body), /about 120 tokens/);
+});
+
+test("a tool whose definitionInContext getter returns false is excluded", () => {
+  class DroppedTool {
+    get definitionInContext() {
+      return false;
+    }
+  }
+
+  const fresh = mixedState();
+  fresh.snapshot.items = [
+    Object.assign(new DroppedTool(), item("dropped-tool", "tool", 90)),
+  ];
+  const result = respondToNewSessionForm(confirmedForm(), fresh);
+
+  assert.equal(result.outcome, "nothing-retained");
+  assert.equal(result.request, null);
+  assert.equal(result.snapshot.items[0].definitionInContext, false);
+});
+
 test("turns a confirmed form into a caller request without erasing retained costs", () => {
   const fresh = mixedState();
   const snapshotBefore = structuredClone(fresh);
@@ -312,6 +355,26 @@ test("simulated caller: fresh snapshot that still reports retained items keeps t
   assert.match(html, /Still in the conversation/);
   assert.match(html, /skill: alpha-skill/);
   assert.match(html, /about 120 tokens \(estimate\)/);
+});
+
+test("a successful handoff keeps the cost of a skill with an inContext getter", async () => {
+  const result = await handleNewSessionResponse(confirmedForm(), {
+    readState: async () => mixedState(),
+    startNewSession: async () => ({
+      status: "started",
+      snapshot: { sessionId: "session-2", items: [new RetainedSkill()] },
+    }),
+  });
+
+  assert.equal(result.outcome, "started");
+  assert.equal(result.snapshot.sessionId, "session-2");
+  assert.deepEqual(result.retained, [
+    { id: "alpha-skill", kind: "skill", name: "alpha-skill", tokens: 120 },
+  ]);
+  assert.match(result.explanation, /still count in the load score/i);
+  const html = renderNodes(result.view.body);
+  assert.match(html, /skill: alpha-skill/);
+  assert.match(html, /about 120 tokens/);
 });
 
 test("a confirmed resubmission inside readState shares the original request", async () => {
