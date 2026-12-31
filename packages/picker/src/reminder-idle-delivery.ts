@@ -38,6 +38,8 @@ export type ReminderIdleDeliveryOptions = {
 export type ReminderIdleDelivery =
   | {
       subscribed: true;
+      /** Call when presence or opt-out changes to invalidate in-flight reads. */
+      invalidateEligibility(): void;
       markWorkStarted(): void;
       handleAnswer(values: ActionValues): Promise<ReminderAnswer | null>;
       dispose(): Promise<void>;
@@ -45,6 +47,8 @@ export type ReminderIdleDelivery =
   | {
       subscribed: false;
       reason: string;
+      /** Call when presence or opt-out changes to invalidate in-flight reads. */
+      invalidateEligibility(): void;
       markWorkStarted(): void;
       handleAnswer(values: ActionValues): Promise<ReminderAnswer | null>;
       dispose(): Promise<void>;
@@ -106,6 +110,7 @@ export function startReminderIdleDelivery(
     return {
       subscribed: false,
       reason: adapter.rounds.reason,
+      invalidateEligibility() {},
       markWorkStarted() {},
       async handleAnswer() {
         return null;
@@ -149,33 +154,23 @@ export function startReminderIdleDelivery(
   // Run the same checks again if a renderer had to wait for the terminal.
   const eligible = async (roundGeneration: number): Promise<boolean> => {
     const current = () => canProceed(roundGeneration);
-    if (!current() || (await isTurnedOff()) !== false) return false;
-    if (!current() || !(await personIsPresent(adapter)) || !current())
-      return false;
+    // Bracket presence with preference reads so an opt-out while checking
+    // presence wins. A synchronous final read confirms the sample immediately.
+    const sample = async (): Promise<boolean | "async"> => {
+      if (!current() || (await isTurnedOff()) !== false) return false;
+      if (!current() || !(await personIsPresent(adapter)) || !current())
+        return false;
+      const off = isTurnedOff();
+      if (typeof off === "boolean") return !off;
+      return (await off) === false && current() ? "async" : false;
+    };
 
-    // Presence can outlast the original preference read, and an asynchronous
-    // preference read can in turn outlast the presence result.
-    const off = isTurnedOff();
-    if (typeof off === "boolean") return !off;
-    if ((await off) !== false || !current()) return false;
-    if (!(await personIsPresent(adapter)) || !current()) return false;
-
-    // An already available preference confirms the refreshed presence. If
-    // the read is still pending, that presence sample can expire while we wait.
-    const preference = isTurnedOff();
-    const snapshot = await Promise.race([preference, undefined]);
-    if (snapshot !== undefined) return snapshot === false && current();
-    if ((await preference) !== false || !current()) return false;
-
-    // Confirm presence in the same turn as the preference result. If both
-    // sources need another I/O turn, the preference may go stale again.
-    // Leave the ID available for the next round instead of polling forever.
-    const expired = new Promise<false>((resolve) =>
-      process.nextTick(resolve, false),
-    );
-    return (
-      (await Promise.race([personIsPresent(adapter), expired])) && current()
-    );
+    // A slow preference read can outlive the presence observation. Take
+    // one fresh sample, allowing both providers to finish. Changes during
+    // either sample invalidate the round via invalidateEligibility().
+    const initial = await sample();
+    if (initial !== "async") return initial;
+    return (await sample()) !== false;
   };
 
   const attemptDelivery = async (roundGeneration: number): Promise<void> => {
@@ -258,6 +253,13 @@ export function startReminderIdleDelivery(
     throw new TypeError("rounds must return an unsubscribe function");
   }
 
+  const invalidateEligibility = (): void => {
+    if (disposed) return;
+    generation += 1;
+    interrupted = undefined;
+    cancelQueuedDisplay?.();
+  };
+
   const markWorkStarted = (): void => {
     if (disposed) return;
     agentWorking = true;
@@ -303,6 +305,7 @@ export function startReminderIdleDelivery(
 
   return {
     subscribed: true,
+    invalidateEligibility,
     markWorkStarted,
     handleAnswer,
     dispose,

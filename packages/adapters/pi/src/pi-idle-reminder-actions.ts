@@ -18,8 +18,15 @@ export type PiIdleReminderOptions = Omit<
   ReminderIdleDeliveryOptions,
   "show" | "cancelQueuedDisplay"
 > & {
-  /** Mount in the Pi terminal only. A null screen dismisses the reminder. */
-  onScreenChange(screen: PiIdleReminderScreen | null): void | Promise<void>;
+  /**
+   * Mount in the Pi terminal only. A null screen dismisses the reminder.
+   * If routing switches before an async mount finishes, call takeInput at
+   * the switch. The first input to the new screen also signals handoff.
+   */
+  onScreenChange(
+    screen: PiIdleReminderScreen | null,
+    takeInput: () => void,
+  ): void | Promise<void>;
   openDestination(url: string): void | Promise<void>;
 };
 
@@ -57,31 +64,38 @@ function createReminderInput() {
   const escape = "\x1b";
   // A split control sequence such as Down or Shift+Tab is also a single key.
   const controlKey = /^\x1b\[[0-?]*[ -/]*[@-~]$/u;
+  const navigation = /\t|\x1b(?:\[[ABCDFHZ]|\[[14]~|O[CDFH])/gu;
   let marker = start;
   let prefix = "";
   let owner: PiIdleReminderScreen | undefined;
   let escapeTimer: ReturnType<typeof setTimeout> | undefined;
 
   return (keyboard: PiIdleReminderScreen, data: string) => {
-    if (!data) return;
     clearTimeout(escapeTimer);
     let remaining = prefix + data;
+    // Keep the original Escape and keyboard until the prefix resolves.
+    if (owner && remaining !== start && start.startsWith(remaining)) {
+      prefix = remaining;
+      return;
+    }
     // Across screens only a possible paste delimiter can continue.
-    if (
-      owner &&
-      owner !== keyboard &&
-      !start.startsWith(remaining) &&
-      !remaining.startsWith(start)
-    )
+    if (owner && owner !== keyboard && !remaining.startsWith(start))
       remaining = data;
-    let splitEscape = owner === keyboard && prefix === escape;
+    let splitEscape = owner === keyboard;
     prefix = "";
     owner = undefined;
 
     function forward(segment: string) {
+      if (!segment) return;
+      // Split only complete runs of navigation keys. Never extract a
+      // Return or a movement from a chunk of mixed text.
+      const moves = segment.match(navigation);
+      if (moves && moves.join("") === segment) {
+        for (const move of moves) keyboard.handleInput(move);
+        return;
+      }
       // A delimiter or a control character such as Return ends a standalone
       // Escape. Never forward the pair as a single unknown key.
-      if (!segment) return;
       if (
         /\x1b(?:$|[\x00-\x1f\x7f])/u.test(segment) ||
         (splitEscape && !controlKey.test(segment))
@@ -140,6 +154,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
 
   // Invalidate input immediately, but give the host only one change at a time.
   let hostScreen: PiIdleReminderScreen | null = null;
+  let inputScreen: PiIdleReminderScreen | null = null;
   let changing = false;
   const waiting: (() => void)[] = [];
   const settled: (() => void)[] = [];
@@ -174,9 +189,17 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
         // The terminal can consume the rest of a paste after a host clear.
         // Direct replacements and superseded clears keep the same stream.
         handleInput = createReminderInput();
+        inputScreen = null;
       }
+      // The host can keep routing the terminal to the previous screen
+      // while it prepares a direct replacement.
       hostScreen = next;
-      await onScreenChange(next);
+      const takeInput = () => {
+        if (hostScreen === next) inputScreen = next;
+      };
+      const update = onScreenChange(next, takeInput);
+      if (update) await update;
+      takeInput();
     } finally {
       const resume = waiting.shift();
       if (resume) resume();
@@ -251,7 +274,9 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
         handleInput(data) {
           // Until handoff the host still routes paste delimiters here.
           // Only the active screen can act on the resulting events.
-          if (hostScreen === screen) handleInput(keyboard, data);
+          if (!data) return;
+          if (hostScreen === screen) inputScreen = screen;
+          if (inputScreen === screen) handleInput(keyboard, data);
         },
       };
       retire();
@@ -277,6 +302,8 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   return {
     subscribed: delivery.subscribed,
     ...(!delivery.subscribed && { reason: delivery.reason }),
+    /** Signal changes to either presence or the opt-out preference. */
+    invalidateEligibility: delivery.invalidateEligibility,
     markWorkStarted() {
       delivery.markWorkStarted();
       dismiss();

@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { setImmediate as tick } from "node:timers/promises";
+import { startReminderIdleDelivery } from "../packages/picker/src/reminder-idle-delivery.ts";
 import { startPiIdleReminderActions } from "../packages/adapters/pi/src/pi-idle-reminder-actions.ts";
 
 const reminder = {
@@ -16,7 +17,7 @@ function keys(screen, ...data) {
   for (const key of data) screen.handleInput(key);
 }
 
-function setup(t, overrides = {}) {
+function setup(t, overrides = {}, start = startPiIdleReminderActions) {
   const listeners = new Set();
   const screens = [];
   const actions = [];
@@ -27,7 +28,7 @@ function setup(t, overrides = {}) {
     busy: false,
     off: false,
   };
-  const controller = startPiIdleReminderActions({
+  const controller = start({
     adapter: {
       agent: "pi",
       rounds: {
@@ -177,36 +178,68 @@ for (const [split, before, after] of [
   });
 }
 
-for (const delimiter of ["opener", "closer"]) {
-  test(`a paste ${delimiter} reaches the host screen while its replacement waits`, async (t) => {
+for (const [delay, phase] of [
+  [1, "while its replacement waits"],
+  [2, "during the second mount"],
+]) {
+  for (const delimiter of ["opener", "closer"]) {
+    test(`a paste ${delimiter} reaches the host screen ${phase}`, async (t) => {
+      const mount = Promise.withResolvers();
+      let visible;
+      const { state, round, screens, actions, controller } = setup(t, {
+        async onScreenChange(screen) {
+          screens.push(screen);
+          if (delay === 2 && screens.length === 2) await mount.promise;
+          visible = screen;
+          if (delay === 1 && screens.length === 1) await mount.promise;
+        },
+      });
+      await round();
+      const first = visible;
+      keys(first, "\t", "\t", down, down);
+      if (delimiter === "closer") keys(first, "\x1b[200~");
+      state.message = { ...reminder, id: "next" };
+      await round();
+      assert.equal(screens.length, delay);
+      assert.equal(visible, first);
+      if (delimiter === "opener") keys(visible, enter, "\x1b[200~");
+      else keys(visible, "\x1b[201~", enter);
+      assert.deepEqual(actions, []);
+
+      mount.resolve();
+      await controller.waitForScreenUpdates();
+      assert.equal(visible, screens[1]);
+      if (delimiter === "opener") {
+        keys(visible, "\t", "\t", down, down, enter, "\x1b[201~");
+        assert.deepEqual(actions, []);
+      }
+      keys(first, "\x1b[200~");
+      keys(visible, "\t", "\t", down, enter);
+      assert.deepEqual(actions, [["not-now", state.message]]);
+    });
+  }
+}
+
+for (const signal of ["explicit handoff", "first input"]) {
+  test(`${signal} switches routing before the replacement mount finishes`, async (t) => {
     const mount = Promise.withResolvers();
-    const { state, round, screens, actions, controller } = setup(t, {
-      onScreenChange(screen) {
+    const { state, round, screens, actions } = setup(t, {
+      onScreenChange(screen, takeInput) {
         screens.push(screen);
-        if (screens.length === 1) return mount.promise;
+        if (screens.length === 2) {
+          if (signal === "explicit handoff") takeInput();
+          return mount.promise;
+        }
       },
     });
     await round();
-    const [first] = screens;
-    keys(first, "\t", "\t", down, down);
-    if (delimiter === "closer") keys(first, "\x1b[200~");
     state.message = { ...reminder, id: "next" };
     await round();
-    assert.deepEqual(screens, [first]);
-    if (delimiter === "opener") keys(first, enter, "\x1b[200~");
-    else keys(first, "\x1b[201~", enter);
-    assert.deepEqual(actions, []);
-
+    if (signal === "first input") keys(screens[1], "\t");
+    keys(screens[0], "\x1b[200~");
+    if (signal === "explicit handoff") keys(screens[1], "\t");
+    keys(screens[1], "\t", down, enter);
     mount.resolve();
-    await controller.waitForScreenUpdates();
-    const second = screens[1];
-    if (delimiter === "opener") {
-      keys(second, "\t", "\t", down, down, enter, "\x1b[201~");
-      assert.deepEqual(actions, []);
-    }
-    // The host has switched screens. Retained input can no longer start a paste.
-    keys(first, "\x1b[200~");
-    keys(second, "\t", "\t", down, enter);
     assert.deepEqual(actions, [["not-now", state.message]]);
   });
 }
@@ -300,6 +333,63 @@ for (const [kind, chunks] of [
   });
 }
 
+for (const chunks of [
+  [escape, "[text"],
+  [escape, "[", "text"],
+  [escape, "[2", "0", "text"],
+  ["\x1b[20", enter],
+]) {
+  test(`an invalid paste prefix dismisses before Return ${JSON.stringify(chunks)}`, async (t) => {
+    t.mock.timers.enable({ apis: ["setTimeout"] });
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, "\t", "\t", down, down, ...chunks);
+    t.mock.timers.tick(50);
+    keys(screen, enter);
+    assert.deepEqual(actions, []);
+    assert.deepEqual(screens, [screen, null]);
+  });
+}
+
+for (const [layout, chunks] of [
+  ["separate", ["\t", "\t", down, down]],
+  ["grouped", ["\t", "\t", down + down]],
+  ["split", ["\t\t\x1b", "[", "B" + down]],
+  ["reversed", ["\x1b[Z" + down + "\x1b[A" + down + down]],
+]) {
+  test(`${layout} navigation keys select the same answer`, async (t) => {
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, ...chunks);
+    assert.ok(screen.render(80).includes("> Don't ask again"));
+    assert.deepEqual(actions, []);
+    keys(screen, enter);
+    assert.deepEqual(actions, [["never", reminder]]);
+  });
+}
+
+test("navigation mixed with text or pasted Returns cannot select or run an action", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  keys(
+    screen,
+    "\t",
+    "\t",
+    down,
+    "text" + down + enter,
+    down + "text",
+    down + enter,
+  );
+  keys(screen, "\x1b[200~", down + down, enter, "\x1b[201~");
+  assert.ok(screen.render(80).includes("> Not now"));
+  assert.deepEqual(actions, []);
+  keys(screen, enter);
+  assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
 test("a split navigation key just before a paste still moves the selection", async (t) => {
   const { round, screens, actions } = setup(t);
   await round();
@@ -312,6 +402,16 @@ test("a split navigation key after a paste still moves the selection", async (t)
   await round();
   keys(screens[0], "\t", "\t", "\x1b[200~text\x1b[201~\x1b", "[B", enter);
   assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
+test("extending a paste prefix on a replacement keeps the original Escape owner", async (t) => {
+  const { state, round, screens, actions } = setup(t);
+  await round();
+  keys(screens[0], escape);
+  state.message = { ...reminder, id: "next" };
+  await round();
+  keys(screens[1], "[", "text", "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
 });
 
 test("a delayed Escape from a replaced screen cannot close the new one", async (t) => {
@@ -557,7 +657,81 @@ test("an absent duplicate releases the queued snapshot for a later retry", async
   assert.deepEqual(actions, [["not-now", state.message]]);
 });
 
+for (const [name, start] of [
+  ["picker", startReminderIdleDelivery],
+  ["Pi", startPiIdleReminderActions],
+]) {
+  test(`${name} delivers once across idle rounds with two I/O-backed checks`, async (t) => {
+    let pending = 0;
+    async function read(value) {
+      pending++;
+      await tick();
+      pending--;
+      return value;
+    }
+    const { state, round, screens, errors } = setup(
+      t,
+      {
+        isTurnedOff: () => read(false),
+        show: (view) => screens.push(view),
+      },
+      start,
+    );
+    Object.defineProperty(state, "presence", { get: () => read("present") });
+    const counts = [];
+    for (let i = 0; i < 3; i++) {
+      await round();
+      // Let each round finish its reads before starting another.
+      for (let turn = 0; pending && turn < 20; turn++) await tick();
+      assert.equal(pending, 0);
+      counts.push(screens.length);
+    }
+    assert.deepEqual(counts, [1, 1, 1]);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("a queued mount lets both I/O-backed checks finish", async (t) => {
+  const { state, screens, clear, controller, actions } =
+    await queueBehindClear(t);
+  Object.defineProperties(state, {
+    off: { get: () => tick(false) },
+    presence: { get: () => tick("present") },
+  });
+  clear.resolve();
+  await controller.waitForScreenUpdates();
+  assert.equal(screens.length, 3);
+  keys(screens[2], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
 for (const queued of [false, true]) {
+  for (const source of ["off", "presence"]) {
+    test(`${queued ? "queued" : "immediate"} delivery discards a stale ${source} snapshot`, async (t) => {
+      const { state, round, screens, clear, controller, errors } = queued
+        ? await queueBehindClear(t)
+        : setup(t);
+      const before = screens.length;
+      const read = Promise.withResolvers();
+      state[source] = read.promise;
+      if (queued) clear.resolve();
+      else await round();
+      await tick();
+      // The provider has already captured a positive value. Even if
+      // eligibility returns before the read finishes, this round is stale.
+      state[source] = source === "off" ? true : "absent";
+      controller.invalidateEligibility();
+      await controller.waitForScreenUpdates();
+      state[source] = source === "off" ? false : "present";
+      read.resolve(state[source]);
+      await tick();
+      assert.equal(screens.length, before);
+      assert.deepEqual(errors, []);
+      await round();
+      assert.equal(screens.length, before + 1);
+    });
+  }
+
   for (const [presence, outcome] of [
     ["absent", "stops when the person leaves"],
     ["pending", "skips a stale presence result"],
