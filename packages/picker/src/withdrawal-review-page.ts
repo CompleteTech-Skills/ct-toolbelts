@@ -40,8 +40,10 @@ export async function withdrawalReviewPage(
     }
     return latest;
   }, null);
-  const newestCheckedAt =
-    saved === null ? Number.NEGATIVE_INFINITY : Date.parse(saved.checkedAt);
+  const newestCheckedAt = results.reduce((latest, result) => {
+    if (!result.refreshed || result.saved === null) return latest;
+    return Math.max(latest, Date.parse(result.saved.checkedAt));
+  }, Number.NEGATIVE_INFINITY);
   const evaluatedAt = Math.max(input.now.getTime(), newestCheckedAt);
   const overviewInput: LibraryNoticeOverviewInput = {
     entries: input.entries,

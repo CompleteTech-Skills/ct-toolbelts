@@ -229,3 +229,32 @@ test("uses the newest successful snapshot and evaluates after its completion tim
   assert.match(renderNodes(page.body), /Newest notice\./);
   assert.doesNotMatch(renderNodes(page.body), /Old notice\./);
 });
+
+test("does not treat an unrefreshed future-dated cache as current", async () => {
+  const files = memoryFiles();
+  const futureCheckedAt = "2027-01-01T12:00:00.000Z";
+  const pageNow = new Date("2026-12-30T10:00:00.000Z");
+  const entries = [entry("saved-copy", "saved", "1.2.0")];
+  await cacheFor(files, futureCheckedAt, () => ({
+    format_version: 1,
+    generated_at: futureCheckedAt,
+    notices: [],
+  })).check({
+    belt: "shared-belt",
+    version: "1.2.0",
+  });
+
+  const page = await withdrawalReviewPage({
+    entries,
+    cache: cacheFor(files, pageNow, () => {
+      throw Error("supplier is offline");
+    }),
+    now: pageNow,
+    maxAgeMs: MAX_AGE,
+  });
+
+  assert.equal(page.stage, "overview");
+  assert.equal(page.evaluatedAt, pageNow.toISOString());
+  assert.equal(page.snapshotStatus, "stale");
+  assert.equal(page.rows[0]?.noticeCheck.status, "unknown");
+});
