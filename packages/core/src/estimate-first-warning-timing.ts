@@ -9,6 +9,7 @@ import { calculateLoadScore, type LoadScoreInput } from "./load-score.ts";
 export type WarningPrefixResult =
   | { status: "reached"; firstStep: number }
   | { status: "never-reached"; firstStep: null }
+  | { status: "unavailable-capacity"; firstStep: null }
   | {
       status: "incomplete-prefix";
       firstStep: null;
@@ -48,7 +49,10 @@ function firstCrossing(
   for (let index = 0; index < tokens.length; index += 1) {
     items.push({ kind: "tool", tokens: tokens[index], loaded: true });
     const score = calculateLoadScore({ ...scoreSettings, items });
-    if (score.display !== "unknown" && Number(score.display) >= threshold) {
+    if (score.display === "unknown") {
+      return { status: "unavailable-capacity", firstStep: null };
+    }
+    if (Number(score.display) >= threshold) {
       return { status: "reached", firstStep: index + 1 };
     }
   }
@@ -61,7 +65,9 @@ function timingOf(
 ): WarningTiming {
   if (
     estimate.status === "incomplete-prefix" ||
-    measured.status === "incomplete-prefix"
+    measured.status === "incomplete-prefix" ||
+    estimate.status === "unavailable-capacity" ||
+    measured.status === "unavailable-capacity"
   ) {
     return "undetermined";
   }

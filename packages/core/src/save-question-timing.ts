@@ -52,6 +52,28 @@ type MemoryState = {
 };
 
 const sha256Pattern = /^[0-9a-f]{64}$/;
+const fileQueues = new WeakMap<CacheFile, Promise<void>>();
+
+function runWithFileQueue<T>(
+  file: CacheFile,
+  operation: () => Promise<T>,
+): Promise<T> {
+  const previous = fileQueues.get(file) ?? Promise.resolve();
+  const task = previous.then(() =>
+    file.withLock ? file.withLock(operation) : operation(),
+  );
+  const tail = task.then(
+    () => undefined,
+    () => undefined,
+  );
+  fileQueues.set(file, tail);
+  void tail.then(() => {
+    if (fileQueues.get(file) === tail) {
+      fileQueues.delete(file);
+    }
+  });
+  return task;
+}
 
 function itemKey(item: ItemRef): string {
   return `${item.kind}\0${item.id}`;
@@ -156,8 +178,6 @@ export function setKey(items: readonly ItemRef[]): string {
 
 /** Open the per-project save question memory backed by a CacheFile. */
 export function openSaveMemory(file: CacheFile): SaveMemory {
-  let writeQueue: Promise<void> = Promise.resolve();
-
   async function readMemory(): Promise<MemoryState | null> {
     let raw: string | undefined;
     try {
@@ -169,14 +189,7 @@ export function openSaveMemory(file: CacheFile): SaveMemory {
   }
 
   function runLocked<T>(operation: () => Promise<T>): Promise<T> {
-    const task = writeQueue.then(() =>
-      file.withLock ? file.withLock(operation) : operation(),
-    );
-    writeQueue = task.then(
-      () => undefined,
-      () => undefined,
-    );
-    return task;
+    return runWithFileQueue(file, operation);
   }
 
   function runWrite(update: (state: MemoryState) => void): Promise<void> {
