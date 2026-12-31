@@ -30,13 +30,16 @@ function page(source, number, resultCount, more = true) {
   };
 }
 
-test("rejects a replayed older page after several successful advances", () => {
+test("rejects a changed older page after several successful advances", () => {
   const first = snapshot(1, [page("source", 1, 1)]);
   const second = snapshot(2, [page("source", 2, 2)]);
   const third = snapshot(3, [page("source", 3, 3)]);
+  const stale = snapshot(4, [
+    { ...page("source", 1, 1), results: [{ id: "different-result" }] },
+  ]);
 
   assert.throws(
-    () => buildSearchSourcePageReceipts([first, second, third, first]),
+    () => buildSearchSourcePageReceipts([first, second, third, stale]),
     /cumulative/,
   );
 });

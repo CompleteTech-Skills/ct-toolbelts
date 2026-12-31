@@ -41,7 +41,10 @@ export function buildSearchSourcePageReceipts<R>(
   const lastObserved = new Map<string, ObservedProgress>();
   const seenProgress = new Map<string, Set<string>>();
   const stepsBySource = new Map<string, SearchSourcePageReceiptStep[]>();
+  const seenSnapshots = new WeakSet<object>();
   for (const snapshot of snapshots) {
+    if (seenSnapshots.has(snapshot)) continue;
+    seenSnapshots.add(snapshot);
     // The existing summary validates each snapshot and supplies the final totals.
     summarizePagedSearchProgress(snapshot);
     for (const progress of snapshot.progress) {
