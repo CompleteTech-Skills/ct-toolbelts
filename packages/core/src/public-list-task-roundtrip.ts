@@ -4,6 +4,7 @@
 import { buildBeltList, type BeltListEntry } from "./belt-list.ts";
 import type { Belt } from "./belt-reader.ts";
 import type { IndexEntry } from "./index-entry.ts";
+import { checkPublicBelt } from "./public-belt-file.ts";
 import { parsePublicBeltList } from "./public-list-search-entries.ts";
 
 export type PublicListTaskRoundtripDiagnostic =
@@ -75,7 +76,16 @@ export function diagnosePublicListTaskRoundtrip(
         messages: built.problems.map((problem) => problem.message),
       });
     } else {
-      accepted.push(file);
+      const checked = checkPublicBelt(file.name, file.text);
+      if (!checked.ok) {
+        diagnostics.push({
+          kind: "file-rejected",
+          file: `belts/${file.name}`,
+          messages: checked.problems.map((problem) => problem.message),
+        });
+      } else {
+        accepted.push(file);
+      }
     }
   }
 
@@ -91,11 +101,20 @@ export function diagnosePublicListTaskRoundtrip(
   }
 
   const entries = parsePublicBeltList(built.text);
+  const parsedByFile = new Map(
+    built.list.belts.map((entry, index) => [entry.file, entries[index]]),
+  );
 
   for (const entry of built.list.belts) {
     const belt = entry.belt;
     const tasks = belt.tasks ?? [];
-    const firstPositionByConverted = new Map<string, number>();
+    const expectedByConverted = new Map<string, number[]>();
+    const parsedTasks = parsedByFile.get(entry.file)?.tasks?.value ?? [];
+    const remainingParsed = new Map<string, number>();
+    for (const task of parsedTasks) {
+      const converted = `${task.verb} ${task.object}`;
+      remainingParsed.set(converted, (remainingParsed.get(converted) ?? 0) + 1);
+    }
 
     for (let index = 0; index < tasks.length; index++) {
       const task = tasks[index]!;
@@ -116,19 +135,20 @@ export function diagnosePublicListTaskRoundtrip(
       }
 
       const converted = `${convertedTask.verb} ${convertedTask.object}`;
-      const firstPosition = firstPositionByConverted.get(converted);
-      if (firstPosition !== undefined) {
+      const positions = expectedByConverted.get(converted) ?? [];
+      positions.push(index + 1);
+      expectedByConverted.set(converted, positions);
+      const remaining = remainingParsed.get(converted) ?? 0;
+      if (positions.length > remaining && positions.length > 1) {
         diagnostics.push({
           kind: "task-collapsed",
           file: entry.file,
           belt: belt.name,
           taskIndex: index + 1,
           task,
-          firstTaskIndex: firstPosition,
+          firstTaskIndex: positions[0]!,
           converted,
         });
-      } else {
-        firstPositionByConverted.set(converted, index + 1);
       }
 
       if (converted !== task) {

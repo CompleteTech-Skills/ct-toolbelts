@@ -71,6 +71,11 @@ test("diagnoses task conversion while retaining builder order and valid public e
   assert.deepEqual(result.entries[1].tasks.value, [
     { verb: "write", object: "un résumé en français" },
   ]);
+  assert.deepEqual(result.entries.at(-1).tasks.value, [
+    { verb: "review", object: "links" },
+    { verb: "review", object: "images" },
+    { verb: "review", object: "links" },
+  ]);
   assert.equal(
     result.diagnostics.some(
       (diagnostic) =>
@@ -96,15 +101,6 @@ test("diagnoses task conversion while retaining builder order and valid public e
       converted: "review links",
     },
     {
-      kind: "task-collapsed",
-      file: "belts/zulu.yaml",
-      belt: "zulu",
-      taskIndex: 3,
-      task: "review   links",
-      firstTaskIndex: 1,
-      converted: "review links",
-    },
-    {
       kind: "task-wording-changed",
       file: "belts/zulu.yaml",
       belt: "zulu",
@@ -113,6 +109,36 @@ test("diagnoses task conversion while retaining builder order and valid public e
       converted: "review links",
     },
   ]);
+});
+
+test("reports invalid public licenses as rejected files and keeps valid belts", () => {
+  const base = beltYaml({ name: "invalid-license", tasks: ["audit reports"] });
+  const noLicense = beltYaml({
+    name: "missing-license",
+    tasks: ["audit reports"],
+  }).replace("license: CC-BY-4.0\n", "");
+  const result = diagnosePublicListTaskRoundtrip([
+    { name: "invalid-license.yaml", text: base.replace("CC-BY-4.0", "MIT") },
+    { name: "missing-license.yaml", text: noLicense },
+    {
+      name: "valid.yaml",
+      text: beltYaml({ name: "valid", tasks: ["audit reports"] }),
+    },
+  ]);
+
+  assert.deepEqual(
+    result.entries.map((entry) => entry.name),
+    ["valid"],
+  );
+  assert.deepEqual(
+    result.diagnostics.map((diagnostic) => [diagnostic.kind, diagnostic.file]),
+    [
+      ["file-rejected", "belts/invalid-license.yaml"],
+      ["file-rejected", "belts/missing-license.yaml"],
+    ],
+  );
+  assert.match(result.diagnostics[0].messages[0], /CC-BY-4\.0/);
+  assert.match(result.diagnostics[1].messages[0], /CC-BY-4\.0/);
 });
 
 test("reports rejected belt files separately from task metadata conversion", () => {
