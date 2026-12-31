@@ -120,6 +120,7 @@ export function compareSourcePathsAcrossSnapshots<L extends MergeableListing>(
       .filter(
         ([source, evidence]) =>
           evidence.hasPathlessListing &&
+          (oldBucket?.sources.get(source)?.paths.size ?? 0) === 0 &&
           (newBucket?.sources.get(source)?.paths.size ?? 0) > 0,
       )
       .map(([source]) => source)

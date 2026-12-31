@@ -54,6 +54,17 @@ test("reports a site's folder correction and remaining path disagreements", () =
   ]);
 });
 
+test("does not call an existing folder newly supplied when a pathless listing disappears", () => {
+  const [result] = compare(
+    [listing("site", "helper", { path: "a" }), listing("site", "helper")],
+    [listing("site", "helper", { path: "a" })],
+  ).comparisons;
+
+  assert.deepEqual(result.previous.paths, [{ path: "a", sources: ["site"] }]);
+  assert.deepEqual(result.previous.sourcesWithoutPath, ["site"]);
+  assert.deepEqual(result.suppliedPreviouslyMissingFolder, []);
+});
+
 test("keeps same-named monorepo siblings and known root distinct from missing path", () => {
   const result = compare(
     [
