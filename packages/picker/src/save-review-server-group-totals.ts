@@ -1,6 +1,7 @@
 /** Read-only preview showing how selected items will be grouped in the saved belt. */
 
 import type { SaveQuestion } from "../../core/src/save-question.ts";
+import { mergeBeltItems } from "../../core/src/merge-belt-items.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 
@@ -33,6 +34,7 @@ export type SaveReviewServerGroupTotals = {
   readonly toolCount: number;
   readonly serverCount: number;
   readonly fileEntryCount: number;
+  readonly conflicts: readonly string[];
   readonly skills: readonly SaveReviewSkillEntry[];
   readonly serverGroups: readonly SaveReviewServerGroup[];
 };
@@ -85,6 +87,10 @@ export function summarizeSaveReviewServerGroups(
 
   let selectedItemCount = 0;
   let toolCount = 0;
+  const selectedItems = question.items
+    .filter((entry) => selectedKeys.has(refKey(entry.ref)))
+    .map((entry) => entry.item);
+  const conflicts = mergeBeltItems([], selectedItems).conflicts;
   const skills: SaveReviewSkillEntry[] = [];
   const seenSkillKeys = new Set<string>();
   const serverGroupsMap = new Map<
@@ -158,6 +164,7 @@ export function summarizeSaveReviewServerGroups(
     toolCount,
     serverCount,
     fileEntryCount,
+    conflicts: Object.freeze([...conflicts]),
     skills: Object.freeze(skills),
     serverGroups: Object.freeze(serverGroups),
   });
@@ -177,6 +184,22 @@ export function saveReviewServerGroupTotals(
     el("h3", {}, "Saved belt grouping preview"),
     el("p", {}, "Preview only. Nothing is saved until you choose Save."),
   ];
+
+  if (totals.conflicts.length > 0) {
+    children.push(
+      el("p", {}, "This selection cannot be saved because of conflicts:"),
+      el(
+        "ul",
+        {},
+        ...totals.conflicts.map((conflict) => el("li", {}, conflict)),
+      ),
+    );
+    return el(
+      "section",
+      { "aria-label": "Saved belt grouping preview" },
+      ...children,
+    );
+  }
 
   if (totals.isEmpty) {
     children.push(

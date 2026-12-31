@@ -199,6 +199,125 @@ function assertMatchesParsedBelt(totals, belt) {
   );
 }
 
+function makeConflictQuestion(items) {
+  return buildSaveQuestion({
+    candidates: items.map(({ ref, item }) => ({ ref, item })),
+    events: [],
+    job: "Conflict check",
+    takenNames: [],
+  });
+}
+
+test("reports save conflicts and renders cannot be saved instead of grouping counts", async (t) => {
+  const cases = [
+    {
+      name: "different server URLs",
+      items: [
+        {
+          ref: { kind: "tool", id: "tool:one" },
+          item: {
+            kind: "tool",
+            server: "site-tools",
+            url: "https://one.example.com/mcp",
+            tools: [{ name: "check", fingerprint: FP_1 }],
+          },
+        },
+        {
+          ref: { kind: "tool", id: "tool:two" },
+          item: {
+            kind: "tool",
+            server: "site-tools",
+            url: "https://two.example.com/mcp",
+            tools: [{ name: "scan", fingerprint: FP_2 }],
+          },
+        },
+      ],
+      conflict: "site-tools/scan",
+    },
+    {
+      name: "different fingerprints",
+      items: [
+        {
+          ref: { kind: "tool", id: "tool:fp-one" },
+          item: {
+            kind: "tool",
+            server: "fp-tools",
+            url: "https://fp.example.com/mcp",
+            tools: [{ name: "run", fingerprint: FP_1 }],
+          },
+        },
+        {
+          ref: { kind: "tool", id: "tool:fp-two" },
+          item: {
+            kind: "tool",
+            server: "fp-tools",
+            url: "https://fp.example.com/mcp",
+            tools: [{ name: "run", fingerprint: FP_2 }],
+          },
+        },
+      ],
+      conflict: "fp-tools/run",
+    },
+    {
+      name: "different skill commits",
+      items: [
+        {
+          ref: { kind: "skill", id: "skill:one" },
+          item: {
+            kind: "skill",
+            name: "a",
+            repo: "github.com/example/skills",
+            path: "skills/a",
+            commit: COMMIT_A,
+          },
+        },
+        {
+          ref: { kind: "skill", id: "skill:two" },
+          item: {
+            kind: "skill",
+            name: "a",
+            repo: "github.com/example/skills",
+            path: "skills/a",
+            commit: COMMIT_B,
+          },
+        },
+      ],
+      conflict: "a",
+    },
+  ];
+
+  for (const conflictCase of cases) {
+    await t.test(conflictCase.name, async () => {
+      const question = makeConflictQuestion(conflictCase.items);
+      const selected = question.items.map((entry) => entry.ref);
+      const totals = summarizeSaveReviewServerGroups(question, selected);
+      const result = await answerSaveQuestion(
+        question,
+        { choice: "save", name: "conflicted-belt", selected },
+        async () => {
+          throw new Error("conflicting selections must not be saved");
+        },
+      );
+
+      assert.deepEqual(totals.conflicts, [conflictCase.conflict]);
+      assert.deepEqual(result, {
+        status: "invalid",
+        problems: [`Conflict: ${conflictCase.conflict}`],
+      });
+      const html = renderNodes([
+        saveReviewServerGroupTotals(question, selected),
+      ]);
+      assert.match(
+        html,
+        /This selection cannot be saved because of conflicts:/,
+      );
+      assert.match(html, new RegExp(conflictCase.conflict.replace("/", "\\/")));
+      assert.doesNotMatch(html, /Saved belt file entries:/);
+      assert.doesNotMatch(html, /tools grouped into .*server entr/);
+    });
+  }
+});
+
 test("matches parsed save output for initial used-only defaults and two servers sharing a tool name", async () => {
   const question = makeQuestion();
   const initialSelected = question.items
