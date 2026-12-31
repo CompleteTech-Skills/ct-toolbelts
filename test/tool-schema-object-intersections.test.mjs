@@ -7,7 +7,7 @@ import {
 } from "../packages/server/src/tool-code-api.ts";
 
 function checkWithTypeScript(source) {
-  const fileName = "tool-intersection-declaration.d.ts";
+  const fileName = "tool-intersection-declaration.ts";
   const text = `${source}\n`;
   const sourceFile = ts.createSourceFile(
     fileName,
@@ -60,6 +60,17 @@ function checkWithTypeScript(source) {
       .join("\n"),
   );
 }
+
+test("checks semantic assignment errors in the TypeScript fixture", () => {
+  assert.throws(() =>
+    checkWithTypeScript(
+      [
+        "type Composed = { id: string; count: number };",
+        "const wrongType: Composed = 5;",
+      ].join("\n"),
+    ),
+  );
+});
 
 test("merges required and optional fields across allOf-only open object branches", () => {
   const schema = {
@@ -519,8 +530,12 @@ test("exposes composed input and output declarations via lookUp, refreshes on br
 
   const saveBefore = api.lookUp("records/save");
   const pingBefore = api.lookUp("records/ping");
-  checkWithTypeScript(saveBefore.declaration);
-  checkWithTypeScript(pingBefore.declaration);
+  checkWithTypeScript(
+    saveBefore.declaration.replace("\nfunction ", "\ndeclare function "),
+  );
+  checkWithTypeScript(
+    pingBefore.declaration.replace("\nfunction ", "\ndeclare function "),
+  );
   assert.equal(
     saveBefore.declaration,
     "/** Update save */\nfunction save(input: { id: string; title: string; [key: string]: unknown }): Promise<{ ok: boolean; version: number; [key: string]: unknown }>;",
@@ -546,7 +561,9 @@ test("exposes composed input and output declarations via lookUp, refreshes on br
 
   const saveAfter = api.lookUp("records/save");
   const pingAfter = api.lookUp("records/ping");
-  checkWithTypeScript(saveAfter.declaration);
+  checkWithTypeScript(
+    saveAfter.declaration.replace("\nfunction ", "\ndeclare function "),
+  );
   assert.notEqual(saveAfter.fingerprint, saveBefore.fingerprint);
   assert.equal(
     saveAfter.declaration,
