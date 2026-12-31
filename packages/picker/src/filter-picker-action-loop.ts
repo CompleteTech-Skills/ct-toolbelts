@@ -1,5 +1,5 @@
 import type { SourceListing } from "../../connectors/src/connector-contract.ts";
-import type { BeltMatch } from "../../core/src/belt-search.ts";
+import type { BeltMatch, BeltSource } from "../../core/src/belt-search.ts";
 import type { IndexEntry } from "../../core/src/index-entry.ts";
 import {
   entryDetails,
@@ -177,6 +177,34 @@ function detailSections(body: readonly ViewNode[]) {
   );
 }
 
+// Follow filtered-selection-belt-resolution's single-origin rule.
+function beltOrigin(entry: IndexEntry): BeltSource | undefined {
+  const sources = entry.sources.value;
+  const origins: BeltSource[] = [];
+  if (sources.includes("saved")) origins.push("saved");
+  if (sources.includes("imported")) origins.push("imported");
+  if (sources.includes("public-belt-list")) origins.push("public");
+  return origins.length === 1 ? origins[0] : undefined;
+}
+
+// Saved belt IDs remain stable across versions.
+function matchesIndexedBelt(
+  entry: IndexEntry,
+  { candidate }: BeltMatch,
+): boolean {
+  const origin = beltOrigin(entry);
+  return (
+    candidate.entry.kind.value === "belt" &&
+    candidate.entry.id === entry.id &&
+    origin !== undefined &&
+    candidate.source === origin &&
+    beltOrigin(candidate.entry) === origin &&
+    typeof entry.version === "string" &&
+    entry.version.trim() !== "" &&
+    candidate.entry.version === entry.version
+  );
+}
+
 // Keep the index order and omit off-page records, including hidden hits.
 function pageSnapshot(
   page: FilteredNavigationState,
@@ -202,7 +230,9 @@ function pageSnapshot(
     });
     if (entry.kind.value === "belt") {
       const match = options.beltsById.get(id);
-      if (match) beltsById.set(id, structuredClone(match));
+      if (match && matchesIndexedBelt(entry, match)) {
+        beltsById.set(id, structuredClone(match));
+      }
     } else {
       const listing = options.skillsById.get(id);
       if (listing) skillsById.set(id, structuredClone(listing));
@@ -331,6 +361,14 @@ export function createFilterPickerActionLoop(
         { previous: page },
       );
       if (!selected.ok) return notice(selected.message);
+      if (
+        selected.selectedEntry?.kind.value === "belt" &&
+        !snapshot.beltsById.has(id)
+      ) {
+        return notice(
+          "Could not verify the selected belt. Refresh results before opening it.",
+        );
+      }
       // Keep the navigation's stated and worked-out fields, with just one
       // return control supplied by the search picker.
       details.push(...detailSections(selected.view.body));

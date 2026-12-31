@@ -39,6 +39,15 @@ const tool = {
   kind: marked("tool"),
 };
 
+function beltMatch(entry, source = "saved") {
+  return {
+    candidate: { source, entry },
+    covers: true,
+    matched: [],
+    missing: [],
+  };
+}
+
 function picker(entries, overrides = {}) {
   const resolved = [];
   const scored = [];
@@ -52,17 +61,7 @@ function picker(entries, overrides = {}) {
           { id, name, origin: null, foundOn: ["example"], listings: [] },
         ]),
     ),
-    beltsById: new Map([
-      [
-        belt.id,
-        {
-          candidate: { source: "saved", entry: belt },
-          covers: true,
-          matched: [],
-          missing: [],
-        },
-      ],
-    ]),
+    beltsById: new Map([[belt.id, beltMatch(belt)]]),
     resolveItems(target) {
       resolved.push(target);
       const rows = target.kind === "belt" ? [reader] : target.rows;
@@ -341,6 +340,83 @@ test("search and paging restrict item and belt actions to the visible snapshot",
   const back = await submit(loop, "Back to search results");
   assert.match(back.announcement, /1 of 2 results, page 2/);
   assert.deepEqual(fields(loop, "select-result-0").offset, ["1"]);
+});
+
+test("a new saved version under the same ID requires a refresh on the current filtered page", async () => {
+  const indexed = { ...belt, version: "1.0.0", category: marked(documents) };
+  const replacement = {
+    ...indexed,
+    version: "2.0.0",
+    category: marked("security"),
+    description: "Scan packages.",
+  };
+  const { loop, resolved, scored } = picker([tool, indexed], {
+    limit: 1,
+    beltsById: new Map([[indexed.id, beltMatch(replacement)]]),
+  });
+  await submit(loop, "browse-category-" + documents);
+  await submit(loop, "page-next");
+  const form = fields(loop, "select-result-0");
+  assert.deepEqual(form.id, [indexed.id]);
+  assert.deepEqual(form.offset, ["1"]);
+  const before = loop.currentSnapshot();
+  const failed = await submit(loop, "select-result-0");
+  assert.equal(resolved.length, 0);
+  assert.equal(scored.length, 0);
+  assert.equal(before.beltsById.has(indexed.id), false);
+  assert.match(failed.announcement, /refresh/i);
+  assert.match(failed.main, /refresh/i);
+  assert.doesNotMatch(failed.main, /Load score/);
+  assert.equal(loop.currentSnapshot(), before);
+  assert.deepEqual(fields(loop, "filter-submit").category, [documents]);
+  assert.deepEqual(fields(loop, "select-result-0"), form);
+  await submit(loop, "page-prev");
+  await submit(loop, "select-result-0");
+  assert.deepEqual(resolved[0].ids, [tool.id]);
+});
+
+for (const [reason, indexed, candidate, source] of [
+  ["wrong kind", {}, { kind: marked("tool") }],
+  ["wrong ID", {}, { id: "other" }],
+  ["wrong version", {}, { version: "2" }],
+  ["wrong origin", {}, {}, "imported"],
+  ["inconsistent candidate origin", {}, { sources: marked(["imported"]) }],
+  ["unknown origin", { sources: marked(["example"]) }, belt],
+  ["conflicting origins", { sources: marked(["saved", "imported"]) }, belt],
+  ["missing version", { version: undefined }],
+  ["blank version", { version: " " }],
+]) {
+  test(`direct belt preview requires a refresh for a record with ${reason}`, async () => {
+    const entry = { ...belt, ...indexed };
+    const match = beltMatch({ ...entry, ...candidate }, source);
+    const { loop, resolved, scored } = picker([entry], {
+      beltsById: new Map([[entry.id, match]]),
+    });
+    await submit(loop, "filter-submit", { kind: "belt" });
+    const failed = await loop.actions["view-belt"]({
+      action: ["view-belt"],
+      belt: [entry.id],
+    });
+    assert.equal(loop.currentSnapshot().beltsById.size, 0);
+    assert.match(failed.announcement, /refresh/i);
+    assert.equal(resolved.length, 0);
+    assert.equal(scored.length, 0);
+  });
+}
+
+test("imported and public belts preview with their indexed origins", async () => {
+  for (const [source, label] of [
+    ["imported", "imported"],
+    ["public", "public-belt-list"],
+  ]) {
+    const entry = { ...belt, sources: marked([label]) };
+    const { loop, scored } = picker([entry], {
+      beltsById: new Map([[entry.id, beltMatch(entry, source)]]),
+    });
+    await submit(loop, "filter-submit", { kind: "belt" });
+    await submit(loop, "select-result-0");
+    assert.equal(scored[0].target.match.candidate.source, source);
+  }
 });
 
 test("a late preview cannot replace a newer category or restore an old snapshot", async () => {
