@@ -32,7 +32,7 @@ function checkedIdsFromHtml(html) {
 
 function summarySection(html) {
   const match = html.match(
-    /<section id="selection-summary" aria-label="Selected results">([\s\S]*?)<\/section>/,
+    /<section id="selection-summary">([\s\S]*?)<\/section>/,
   );
   assert.ok(match, "expected selection summary section");
   return match[1];
@@ -114,6 +114,13 @@ test("return with partial results summarizes selected skills and tools, distingu
   const view = searchView(returned);
   const html = renderNodes(view.body);
   const summary = summarySection(html);
+  assert.deepEqual(
+    view.body
+      .filter((node) => typeof node !== "string")
+      .map((node) => node.attrs["aria-label"])
+      .filter(Boolean),
+    ["Skipped sources"],
+  );
 
   assert.deepEqual(summarySelectedIds(html), checkedIdsFromHtml(html));
   assert.deepEqual(summarySelectedIds(html), [

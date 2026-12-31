@@ -209,11 +209,7 @@ function renderSelectionSummary(picked: readonly ResultRow[]): ViewNode {
     );
   }
 
-  return el(
-    "section",
-    { id: "selection-summary", "aria-label": "Selected results" },
-    ...children,
-  );
+  return el("section", { id: "selection-summary" }, ...children);
 }
 
 function renderRows(
