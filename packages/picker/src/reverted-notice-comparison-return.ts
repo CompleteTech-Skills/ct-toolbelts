@@ -82,14 +82,15 @@ export function refreshRevertedNoticeComparisonReturn(
   const result = refreshNoticeUnreadChanges(state, nextEntries);
   if (state.mode !== "detail" || state.viewed === null) return result;
   const viewed = state.viewed;
+  const historyLengthAtOpen = viewed.historyLengthAtOpen;
+  if (historyLengthAtOpen === null) return result;
 
   const analyzed = analyzeRevertedVersionHistory(history);
   const latest = [...analyzed.entries]
     .reverse()
     .find(
       (item) =>
-        historyMatchesViewed(item, state) &&
-        item.index >= viewed.historyLengthAtOpen,
+        historyMatchesViewed(item, state) && item.index >= historyLengthAtOpen,
     );
   if (latest?.repeatedEdge !== true) return result;
 

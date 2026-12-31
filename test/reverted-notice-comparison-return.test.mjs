@@ -48,13 +48,17 @@ function inspect(state, index = 0, historyLengthAtOpen = 0) {
   );
 }
 
-test("a repeated return is detected when opening without a history length", () => {
+test("a repeated return is detected when no history existed at open", () => {
   const first = skill("sample", A, B);
   const initial = createNoticeUnreadChangeReturn([first]);
-  const state = applyNoticeUnreadChangeReturnAction(initial, {
-    action: [OPEN_CHANGE_COMPARISON_ACTION],
-    change: [initial.entries[0].changeKey],
-  });
+  const state = applyNoticeUnreadChangeReturnAction(
+    initial,
+    {
+      action: [OPEN_CHANGE_COMPARISON_ACTION],
+      change: [initial.entries[0].changeKey],
+    },
+    0,
+  );
   const refreshed = refreshRevertedNoticeComparisonReturn(
     state,
     [first],
@@ -67,6 +71,29 @@ test("a repeated return is detected when opening without a history length", () =
   assert.equal(refreshed.mode, "overview");
   assert.equal(refreshed.lastOutcome, "superseded");
   assert.equal(refreshed.replacementIndex, 0);
+});
+
+test("an omitted open history length does not supersede on unchanged existing history", () => {
+  const first = skill("sample", A, B);
+  const history = [
+    historySkill(first),
+    historySkill(skill("sample", B, A)),
+    historySkill(first),
+  ];
+  const initial = createNoticeUnreadChangeReturn([first]);
+  const state = applyNoticeUnreadChangeReturnAction(initial, {
+    action: [OPEN_CHANGE_COMPARISON_ACTION],
+    change: [initial.entries[0].changeKey],
+  });
+
+  const refreshed = refreshRevertedNoticeComparisonReturn(
+    state,
+    [first],
+    history,
+  );
+  assert.equal(refreshed.mode, "detail");
+  assert.equal(refreshed.lastOutcome, "inspecting");
+  assert.equal(refreshed.activeIndex, 0);
 });
 
 test("a repeated A to B return updates the matching unread row and keeps its comparison", () => {

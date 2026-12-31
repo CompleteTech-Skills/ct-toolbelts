@@ -53,7 +53,7 @@ export type ViewedChangeTarget = {
   readonly previousVersion: string;
   readonly currentVersion: string;
   readonly originalIndex: number;
-  readonly historyLengthAtOpen: number;
+  readonly historyLengthAtOpen: number | null;
 };
 
 export type NoticeUnreadChangeOutcome =
@@ -182,7 +182,7 @@ function targetLabel(target: {
 function buildTarget(
   entry: ResolvedUnreadChange,
   index: number,
-  historyLengthAtOpen: number,
+  historyLengthAtOpen: number | null,
 ): ViewedChangeTarget {
   return Object.freeze({
     itemKey: entry.itemKey,
@@ -355,7 +355,7 @@ export function refreshNoticeUnreadChanges(
 export function applyNoticeUnreadChangeReturnAction(
   state: NoticeUnreadChangeReturnState,
   values: ActionValues,
-  historyLengthAtOpen = 0,
+  historyLengthAtOpen: number | null = null,
 ): NoticeUnreadChangeReturnState {
   const action = singleValue(values, "action");
   if (action === RETURN_TO_CHANGE_LIST_ACTION) {
