@@ -9,7 +9,12 @@ import {
   deriveBeltReviewNameGroups,
   locateBeltReviewNameOccurrences,
 } from "../packages/picker/src/belt-review-name-directory.ts";
-import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import {
+  PICKER_SCRIPT,
+  renderNodes,
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 
 function makeItem(overrides) {
   const decision = overrides.decision ?? {
@@ -109,6 +114,129 @@ test("indexes equal displayed names split across providers and navigates between
     request: ["req-1"],
   });
   assert.equal(directory.state().focusedOccurrence.id, "skill-acme");
+});
+
+function threeProviders() {
+  return createBeltReviewNameDirectory(
+    makeRequest(
+      ["Acme", "Beta", "Gamma"].map((provider) =>
+        makeItem({ id: provider, provider }),
+      ),
+    ),
+  );
+}
+
+test("directory actions have unique IDs alongside the complete approval form", () => {
+  const directory = threeProviders();
+  directory.handle({
+    action: [BELT_REVIEW_NAME_NEXT_ACTION],
+    request: ["req-1"],
+  });
+  const html = renderPage(directory.reviewView());
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  const buttons = [
+    ...html.matchAll(/<button\b[^>]*>(?:Focus |Previous |Next )/g),
+  ];
+  assert.equal(buttons.length, 5);
+  for (const [button] of buttons) assert.match(button, / id="[^"]+"/);
+  for (const row of directory.state().occurrences) {
+    assert.ok(ids.includes(row.targetId));
+  }
+  assert.equal(countOccurrences(html, 'value="approve-belt"'), 1);
+});
+
+test("the picker restores keyboard focus inside the selected occurrence, even at group boundaries", async () => {
+  const directory = threeProviders();
+  // Run the actual submit listener against the focusable elements in each rendered update.
+  class Element {
+    constructor(id) {
+      this.id = id;
+    }
+    focus() {
+      document.activeElement = this;
+    }
+  }
+  class Form extends URLSearchParams {}
+  const heading = new Element("");
+  const main = {
+    set innerHTML(html) {
+      this.html = html;
+      document.activeElement = null;
+      this.controls = new Map();
+      for (const [tag] of html.matchAll(/<[a-z]+\b[^>]*>/g)) {
+        const id = tag.match(/ id="([^"]+)"/)?.[1];
+        if (
+          id &&
+          (tag.startsWith("<button ") || tag.includes('tabindex="-1"'))
+        ) {
+          this.controls.set(id, new Element(id));
+        }
+      }
+    },
+  };
+  const document = {
+    addEventListener(type, listener) {
+      this[type] = listener;
+    },
+    querySelector(selector) {
+      return selector === "h1" ? heading : null;
+    },
+    getElementById(id) {
+      return id === "main" ? main : main.controls.get(id);
+    },
+  };
+  const fetch = async (_, { body }) => {
+    const values = Object.fromEntries(
+      [...body].map(([name, value]) => [name, [value]]),
+    );
+    return { ok: true, json: () => renderUpdate(directory.handle(values)) };
+  };
+  new Function(
+    "document",
+    "HTMLFormElement",
+    "HTMLElement",
+    "FormData",
+    "fetch",
+    PICKER_SCRIPT,
+  )(document, Form, Element, URLSearchParams, fetch);
+  main.innerHTML = renderUpdate(directory.view()).main;
+
+  async function activate(label, expectedProvider) {
+    const form = [...main.html.matchAll(/<form\b[^>]*>(.*?)<\/form>/g)].find(
+      ([, content]) => content.includes(">" + label),
+    )?.[1];
+    assert.ok(form, label);
+    const values = new Form();
+    for (const [, name, value] of form.matchAll(
+      /name="([^"]+)" value="([^"]+)"/g,
+    )) {
+      values.set(name, value.replaceAll("&quot;", '"'));
+    }
+    const id = form.match(/<button\b[^>]* id="([^"]+)"/)?.[1];
+    const button = main.controls.get(id);
+    assert.ok(button, label);
+    button.focus();
+    await document.submit({
+      target: values,
+      submitter: button,
+      preventDefault() {},
+    });
+    const { focusedOccurrence, focusedTargetId } = directory.state();
+    assert.equal(focusedOccurrence.provider, expectedProvider);
+    const current = [...main.html.matchAll(/<li\b[^>]*>.*?<\/li>/g)].find(
+      ([row]) => row.includes('aria-current="true"'),
+    )?.[0];
+    assert.ok(current.includes(`id="${focusedTargetId}"`));
+    assert.notEqual(document.activeElement, heading);
+    assert.ok(current.includes(`id="${document.activeElement.id}"`));
+  }
+
+  await activate("Focus skill search (2 of 3)", "Beta");
+  await activate("Next occurrence", "Gamma");
+  await activate("Previous occurrence", "Beta");
+  await activate("Previous occurrence", "Acme");
+  await activate("Next occurrence", "Beta");
 });
 
 test("keeps a skill and a tool with matching displayed labels distinct with full identities", () => {

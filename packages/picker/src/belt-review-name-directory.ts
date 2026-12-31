@@ -319,6 +319,12 @@ function identityNodes(occurrence: BeltReviewNameOccurrence): ViewNode[] {
   return [el("p", {}, "Row ID: ", identity.id)];
 }
 
+// The picker restores focus by ID after replacing the page contents. A step
+// button hands its ID to the destination group, even when the button disappears.
+function navigationId(destination: BeltReviewNameOccurrence): string {
+  return `${destination.targetId}-navigation`;
+}
+
 function occurrenceSection(
   occurrence: BeltReviewNameOccurrence,
   requestId: string,
@@ -327,13 +333,8 @@ function occurrenceSection(
   groupCount: number,
 ): ViewNode {
   const flags = occurrence.flags.length === 0 ? ["No flags"] : occurrence.flags;
-  return el(
-    "li",
-    {
-      id: occurrence.targetId,
-      tabindex: "-1",
-      ...(isFocused ? { "aria-current": "true" } : {}),
-    },
+  const focusId = `${occurrence.targetId}-focus`;
+  const contents = [
     actionForm(
       BELT_REVIEW_NAME_FOCUS_ACTION,
       { request: requestId, occurrence: occurrence.key },
@@ -341,6 +342,7 @@ function occurrenceSection(
         "button",
         {
           type: "submit",
+          id: focusId,
           ...(isFocused ? { "aria-current": "true" } : {}),
         },
         `Focus ${occurrence.kind} ${occurrence.name} (${position} of ${groupCount}) — ${occurrence.providerLabel}`,
@@ -353,6 +355,22 @@ function occurrenceSection(
     el("p", {}, "Trust: ", occurrence.trust),
     el("p", {}, "Flags: ", flags.join(", ")),
     el("p", {}, "Status: ", occurrence.statusLabel),
+  ];
+  const attrs = { id: occurrence.targetId, tabindex: "-1" };
+  if (!isFocused) return el("li", attrs, ...contents);
+  return el(
+    "li",
+    { ...attrs, "aria-current": "true" },
+    el(
+      "div",
+      {
+        id: navigationId(occurrence),
+        tabindex: "-1",
+        role: "group",
+        "aria-labelledby": focusId,
+      },
+      ...contents,
+    ),
   );
 }
 
@@ -392,7 +410,10 @@ function directorySection(state: BeltReviewNameDirectoryState): ViewNode {
           { request: state.requestId },
           el(
             "button",
-            { type: "submit" },
+            {
+              type: "submit",
+              id: navigationId(focusedGroup.occurrences[siblingIndex - 1]),
+            },
             `Previous occurrence of ${focused.name}`,
           ),
         ),
@@ -405,7 +426,10 @@ function directorySection(state: BeltReviewNameDirectoryState): ViewNode {
           { request: state.requestId },
           el(
             "button",
-            { type: "submit" },
+            {
+              type: "submit",
+              id: navigationId(focusedGroup.occurrences[siblingIndex + 1]),
+            },
             `Next occurrence of ${focused.name}`,
           ),
         ),
