@@ -27,7 +27,8 @@ const TOTAL_CONTEXT = 100_000;
 const WARNING_MESSAGE = "Results may suffer with this much loaded.";
 const SLOW_DOWN_MESSAGE =
   "Hey bro, slow down. This may not perform as well as you think.";
-const ESTIMATED_USAGE_NOTE = "Estimate: item sizes are estimated.";
+const ESTIMATED_USAGE_NOTE =
+  "Estimate: item sizes are estimated and free space is estimated from the reported window.";
 
 const MEASURED_WINDOW = {
   phase: "start",
@@ -357,7 +358,7 @@ test("estimated-usage roundtrip crosses every rounded warning boundary with fixe
     const report = getScoreInput(state);
     assert.equal(report.usageBasis, "estimated");
     assert.equal(report.usageEstimate, true);
-    assert.equal(report.contextEstimate, false);
+    assert.equal(report.contextEstimate, true);
     assert.equal(report.estimate, true);
 
     const score = calculateLoadScore(report.input);

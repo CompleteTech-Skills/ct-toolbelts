@@ -578,13 +578,13 @@ test("reported usage bridge matches explicit context API when visible tool expan
     midMeasure(free2),
   );
 
-  // Confirm reported basis stays non-estimated throughout.
-  for (const state of [bridge1, bridge2, bridge3]) {
+  // Confirm usage stays reported and start-phase context is marked estimated.
+  for (const [index, state] of [bridge1, bridge2, bridge3].entries()) {
     const report = getScoreInput(state);
     assert.equal(report.usageBasis, "reported");
     assert.equal(report.usageEstimate, false);
-    assert.equal(report.contextEstimate, false);
-    assert.equal(report.estimate, false);
+    assert.equal(report.contextEstimate, index === 0);
+    assert.equal(report.estimate, index === 0);
   }
 
   // Absent deferred tools never inflate capacity or numerator.

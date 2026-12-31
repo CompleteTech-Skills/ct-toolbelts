@@ -193,8 +193,11 @@ test("unanswered question stays unasked when absent; only explicit skip records 
   assert.equal(branchAReported.userSetting, null);
   assert.equal(branchAReported.shouldPrompt, false);
   assert.equal(branchAReported.view, null);
-  assert.equal(branchAReported.estimate, false);
-  assert.equal(branchAReported.freeSpaceLabel, "Free space: 96000 tokens");
+  assert.equal(branchAReported.estimate, true);
+  assert.equal(
+    branchAReported.freeSpaceLabel,
+    "Free space: 96000 tokens (estimate)",
+  );
   assert.deepEqual(branchAReported.scoreInput, {
     items: [],
     totalContext: 96_000,
@@ -213,8 +216,11 @@ test("unanswered question stays unasked when absent; only explicit skip records 
   assert.deepEqual(branchAReturned.saved, { state: "unasked" });
   assert.equal(branchAReturned.shouldPrompt, false);
   assert.equal(branchAReturned.view, null);
-  assert.equal(branchAReturned.estimate, false);
-  assert.equal(branchAReturned.freeSpaceLabel, "Free space: 96000 tokens");
+  assert.equal(branchAReturned.estimate, true);
+  assert.equal(
+    branchAReturned.freeSpaceLabel,
+    "Free space: 96000 tokens (estimate)",
+  );
   assert.equal(branchAFile.writes, 0);
   assert.equal(branchAFile.content, undefined);
 

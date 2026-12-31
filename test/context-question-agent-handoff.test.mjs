@@ -76,8 +76,11 @@ test("tracks same model across two agents through reporting reversal, edit, and 
   assert.deepEqual(alphaReported.saved, { state: "unasked" });
   assert.deepEqual(alphaReported.chosen, { tokens: 120_000, estimate: false });
   assert.equal(alphaReported.userSetting, null);
-  assert.equal(alphaReported.estimate, false);
-  assert.equal(alphaReported.freeSpaceLabel, "Free space: 120000 tokens");
+  assert.equal(alphaReported.estimate, true);
+  assert.equal(
+    alphaReported.freeSpaceLabel,
+    "Free space: 120000 tokens (estimate)",
+  );
   assert.equal(tempFile.writes, 0);
 
   // Unsolicited submission on a closed reporting prompt is refused without writes.
@@ -174,8 +177,11 @@ test("tracks same model across two agents through reporting reversal, edit, and 
   assert.deepEqual(betaReported.saved, { state: "set", tokens: 32_000 });
   assert.deepEqual(betaReported.chosen, { tokens: 150_000, estimate: false });
   assert.equal(betaReported.userSetting, 32_000);
-  assert.equal(betaReported.estimate, false);
-  assert.equal(betaReported.freeSpaceLabel, "Free space: 150000 tokens");
+  assert.equal(betaReported.estimate, true);
+  assert.equal(
+    betaReported.freeSpaceLabel,
+    "Free space: 150000 tokens (estimate)",
+  );
   assert.equal(tempFile.writes, 1);
 
   // Mid-session with only totalWindow reported marks free space as an estimate.
@@ -369,7 +375,7 @@ test("keeps unattended loss of reporting silent and preserves skip independence 
   });
   countQuestion(reported);
   assert.equal(reported.shouldPrompt, false);
-  assert.equal(reported.freeSpaceLabel, "Free space: 96000 tokens");
+  assert.equal(reported.freeSpaceLabel, "Free space: 96000 tokens (estimate)");
 
   const unattendedDrop = await flowAlpha.open({
     key: agentAlpha,

@@ -78,8 +78,8 @@ test("manual context answer survives intermittent reports and reopened picker fl
   assert.deepEqual(measured.chosen, { tokens: 96_000, estimate: false });
   assert.equal(measured.shouldPrompt, false);
   assert.equal(measured.view, null);
-  assert.equal(measured.estimate, false);
-  assert.equal(measured.freeSpaceLabel, "Free space: 96000 tokens");
+  assert.equal(measured.estimate, true);
+  assert.equal(measured.freeSpaceLabel, "Free space: 96000 tokens (estimate)");
   assert.deepEqual(measured.scoreInput, { items: [], totalContext: 96_000 });
 
   const returnedFlow = createContextPromptFlow(openContextSizes(file));
