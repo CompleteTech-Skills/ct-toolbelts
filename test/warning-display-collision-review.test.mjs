@@ -8,6 +8,7 @@ import {
   DEFAULT_SCORE_SETTINGS,
   scoreWithSettings,
 } from "../packages/core/src/score-settings.ts";
+import { el } from "../packages/picker/src/picker-view.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
   describeScore,
@@ -83,28 +84,55 @@ function makeProposal(id) {
   };
 }
 
-function isHidden(node) {
+function isHtmlHidden(node) {
+  return Object.hasOwn(node.attrs, "hidden");
+}
+
+function isHiddenFromAssistiveTechnology(node) {
   return (
-    Object.hasOwn(node.attrs, "hidden") ||
+    isHtmlHidden(node) ||
     String(node.attrs["aria-hidden"]).trim().toLowerCase() === "true"
   );
 }
 
-function textOf(node) {
-  if (typeof node === "string") return node;
-  if (isHidden(node)) return "";
-  return node.children.map(textOf).join("");
-}
+// Keep inline fragments together, but separate blocks and line breaks at any depth.
+const INLINE_TAGS = new Set([
+  "a",
+  "b",
+  "code",
+  "em",
+  "i",
+  "label",
+  "small",
+  "span",
+  "strong",
+]);
 
-function* visibleElements(nodes, ancestors = []) {
-  for (const node of nodes) {
-    if (typeof node === "string" || isHidden(node)) continue;
-    yield { node, ancestors };
-    yield* visibleElements(node.children, [...ancestors, node]);
+function readReview(body, isHidden) {
+  function textOf(node) {
+    if (typeof node === "string") return node;
+    if (isHidden(node) || node.tag.toLowerCase() === "input") return "";
+    const text = node.children.map(textOf).join("");
+    return INLINE_TAGS.has(node.tag.toLowerCase()) ? text : ` ${text} `;
   }
+
+  function* visibleElements(nodes, ancestors = []) {
+    for (const node of nodes) {
+      if (typeof node === "string" || isHidden(node)) continue;
+      yield { node, ancestors };
+      yield* visibleElements(node.children, [...ancestors, node]);
+    }
+  }
+
+  const elements = [...visibleElements(body)];
+  return {
+    definitions: definitionPairs(elements, textOf, isHidden),
+    actions: actionsInView(elements, textOf),
+    text: body.map(textOf).join("").replace(/\s+/g, " ").trim(),
+  };
 }
 
-function definitionPairs(elements) {
+function definitionPairs(elements, textOf, isHidden) {
   const pairs = new Map();
   for (const { node } of elements) {
     if (node.tag !== "dl") continue;
@@ -133,7 +161,7 @@ function isDisabled({ attrs }) {
   );
 }
 
-function actionsInView(elements) {
+function actionsInView(elements, textOf) {
   const unpairedForms = new Set();
   const actions = [];
   for (const { node, ancestors } of elements) {
@@ -202,8 +230,7 @@ const REVIEW_STATES = {
   },
 };
 
-function visibleStatus(elements, visibleText) {
-  const actions = actionsInView(elements);
+function visibleStatus(actions, visibleText) {
   const status =
     actions.length === 0 ? "waiting" : actions.length === 1 ? "none" : "click";
   const { actions: expectedActions, prompt } = REVIEW_STATES[status];
@@ -215,8 +242,8 @@ function visibleStatus(elements, visibleText) {
     );
 
   // Only the expected prompt and button labels may instruct the person to confirm or wait.
-  let remaining = visibleText.replace(prompt, "");
-  for (const [, label] of actions) remaining = remaining.replace(label, "");
+  let remaining = visibleText.replace(prompt, " ");
+  for (const [, label] of actions) remaining = remaining.replace(label, " ");
   assert.doesNotMatch(remaining, /\b(?:confirm\w*|wait\w*)\b/i);
   return status;
 }
@@ -239,6 +266,27 @@ function assertExactRawComparison(input, relation) {
   }
 }
 
+function assertReviewContent(view, expected, isHidden) {
+  const { definitions, actions, text } = readReview(view.body, isHidden);
+  assert.equal(definitions.get("Score"), expected.display);
+  assert.equal(
+    definitions.get("Level"),
+    `${expected.symbol} ${expected.label}`,
+  );
+
+  assert.ok(
+    text.includes(SLOW_DOWN_MESSAGE),
+    `expected slowdown wording in visible text: ${text}`,
+  );
+
+  const status = visibleStatus(actions, text);
+  assert.equal(status, expected.confirm);
+  assert.equal(
+    view.announcement,
+    `Score ${definitions.get("Score")}, ${definitions.get("Level")}. ${SLOW_DOWN_MESSAGE} ${REVIEW_STATES[status].announcement}`,
+  );
+}
+
 function assertViewMatchesWarning(snapshot, expected) {
   const { warning, view } = snapshot;
 
@@ -249,26 +297,9 @@ function assertViewMatchesWarning(snapshot, expected) {
   assert.equal(warning.message, SLOW_DOWN_MESSAGE);
   assert.equal(warning.confirm, expected.confirm);
 
-  const elements = [...visibleElements(view.body)];
-  const definitions = definitionPairs(elements);
-  assert.equal(definitions.get("Score"), expected.display);
-  assert.equal(
-    definitions.get("Level"),
-    `${expected.symbol} ${expected.label}`,
-  );
-
-  const visibleText = view.body.map(textOf).join(" ").replace(/\s+/g, " ");
-  assert.ok(
-    visibleText.includes(SLOW_DOWN_MESSAGE),
-    `expected slowdown wording in visible text: ${visibleText}`,
-  );
-
-  const status = visibleStatus(elements, visibleText);
-  assert.equal(status, expected.confirm);
-  assert.equal(
-    view.announcement,
-    `Score ${definitions.get("Score")}, ${definitions.get("Level")}. ${SLOW_DOWN_MESSAGE} ${REVIEW_STATES[status].announcement}`,
-  );
+  // aria-hidden text still appears on screen. Check both readings against the announcement.
+  assertReviewContent(view, expected, isHtmlHidden);
+  assertReviewContent(view, expected, isHiddenFromAssistiveTechnology);
 
   // Also cross-check describeScore / scoreWarningText consistency.
   const directWarning = describeScore(expected.score, {
@@ -283,6 +314,75 @@ function assertViewMatchesWarning(snapshot, expected) {
 
   assert.deepEqual(accessibilityProblems(view), []);
 }
+
+function raisedThresholdReview() {
+  const score = scoreWithSettings(
+    makeLoadInput(29_780),
+    THRESHOLD_RAISED_SETTINGS,
+  );
+  const snapshot = createWarningConfirmationReview({
+    proposal: makeProposal("raised-score-review"),
+    score,
+    options: { estimate: false, personPresent: true },
+  });
+  const expected = {
+    score,
+    personPresent: true,
+    display: "75",
+    level: "slow-down",
+    label: "Slow down",
+    symbol: ">",
+    confirm: "none",
+  };
+  return { snapshot: structuredClone(snapshot), expected };
+}
+
+function scoreValue(snapshot) {
+  const list = snapshot.view.body.find((node) => node.tag === "dl");
+  return list.children.find((node) => node.tag === "dd");
+}
+
+test("the visible score includes aria-hidden digits and excludes HTML-hidden text", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  const score = scoreValue(snapshot);
+  score.children = [
+    "7",
+    el("strong", {}, "5"),
+    el("span", { hidden: true }, ".0"),
+  ];
+  assertViewMatchesWarning(snapshot, expected);
+
+  score.children.push(el("span", { "aria-hidden": "true" }, ".0"));
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: "75.0",
+    expected: "75",
+  });
+});
+
+test("a visually correct score must also expose every digit to assistive technology", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  const score = scoreValue(snapshot);
+  score.children = ["7", el("span", { "aria-hidden": "true" }, "5")];
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: "7",
+    expected: "75",
+  });
+});
+
+test("a nested instruction after a heading cannot contradict a return-only review", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  snapshot.view.body.push(
+    el(
+      "section",
+      {},
+      el("h3", {}, "Next step"),
+      el("p", {}, "Con", el("em", {}, "firmation"), " required."),
+    ),
+  );
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    operator: "doesNotMatch",
+  });
+});
 
 test("collision sequence around 75 presents identical strong warnings under defaults and control stays 74.9", async (t) => {
   const below = makeLoadInput(COLLISION_LOADS[0].tokens);
