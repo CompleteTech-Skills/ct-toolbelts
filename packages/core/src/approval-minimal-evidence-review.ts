@@ -55,6 +55,19 @@ export interface ApprovalOutcomeWitnessGroup {
   readonly matchesNoEvidence: boolean;
 }
 
+export interface ApprovalReasonWitnessGroup {
+  readonly outcome: ApprovalOutcome;
+  readonly reason: string;
+  readonly requiresHumanApproval: boolean;
+  readonly positions: readonly number[];
+  readonly witnessCount: number;
+  readonly soleWitnessPosition: number | null;
+  readonly matchesNoEvidenceOutcome: boolean;
+  readonly matchesNoEvidenceReason: boolean;
+  readonly matchesNoEvidenceHumanApproval: boolean;
+  readonly matchesNoEvidence: boolean;
+}
+
 export interface ApprovalMinimalEvidenceReview {
   readonly informationalOnly: true;
   readonly grantsPermission: false;
@@ -63,6 +76,7 @@ export interface ApprovalMinimalEvidenceReview {
   readonly evaluations: readonly ApprovalEvidenceRecordEvaluation[];
   readonly byOutcome: Readonly<Record<ApprovalOutcome, readonly number[]>>;
   readonly outcomeGroups: readonly ApprovalOutcomeWitnessGroup[];
+  readonly reasonGroups: readonly ApprovalReasonWitnessGroup[];
   readonly essentialPositions: readonly number[];
   readonly redundantPositions: readonly number[];
   readonly hasMultipleOutcomes: boolean;
@@ -133,6 +147,42 @@ export function reviewApprovalMinimalEvidence(
     unverified: [],
   };
 
+  const groupedByReason = new Map<
+    ApprovalOutcome,
+    Map<
+      string,
+      {
+        readonly reason: string;
+        readonly requiresHumanApproval: boolean;
+        readonly positions: number[];
+      }
+    >
+  >();
+
+  function recordPosition(
+    outcome: ApprovalOutcome,
+    decision: ApprovalDecision,
+    position: number,
+  ): void {
+    grouped[outcome].push(position);
+    let byReason = groupedByReason.get(outcome);
+    if (!byReason) {
+      byReason = new Map();
+      groupedByReason.set(outcome, byReason);
+    }
+    const key = `${decision.requiresHumanApproval ? "1" : "0"}\0${decision.reason}`;
+    let bucket = byReason.get(key);
+    if (!bucket) {
+      bucket = {
+        reason: decision.reason,
+        requiresHumanApproval: decision.requiresHumanApproval,
+        positions: [],
+      };
+      byReason.set(key, bucket);
+    }
+    bucket.positions.push(position);
+  }
+
   const pending: {
     readonly position: number;
     readonly present: boolean;
@@ -145,7 +195,7 @@ export function reviewApprovalMinimalEvidence(
       const decision = unverifiedDecision(
         "The evidence record slot is missing.",
       );
-      grouped[decision.outcome].push(position);
+      recordPosition(decision.outcome, decision, position);
       pending.push({ position, present: false, decision });
       continue;
     }
@@ -156,7 +206,7 @@ export function reviewApprovalMinimalEvidence(
       ...baseFacts,
       ...(present ? { evidence: record } : {}),
     } as ApprovalFacts);
-    grouped[decision.outcome].push(position);
+    recordPosition(decision.outcome, decision, position);
     pending.push({ position, present, decision });
   }
 
@@ -189,6 +239,7 @@ export function reviewApprovalMinimalEvidence(
   });
 
   const outcomeGroups: ApprovalOutcomeWitnessGroup[] = [];
+  const reasonGroups: ApprovalReasonWitnessGroup[] = [];
   for (const outcome of outcomeOrder) {
     const positions = byOutcome[outcome];
     if (positions.length === 0) continue;
@@ -201,6 +252,41 @@ export function reviewApprovalMinimalEvidence(
         matchesNoEvidence: outcome === noEvidence.outcome,
       }),
     );
+
+    const byReason = groupedByReason.get(outcome);
+    if (byReason) {
+      const sortedBuckets = Array.from(byReason.values()).sort((a, b) => {
+        if (a.reason < b.reason) return -1;
+        if (a.reason > b.reason) return 1;
+        if (a.requiresHumanApproval === b.requiresHumanApproval) return 0;
+        return a.requiresHumanApproval ? 1 : -1;
+      });
+      for (const bucket of sortedBuckets) {
+        const reasonPositions = Object.freeze(bucket.positions);
+        const matchesNoEvidenceOutcome = outcome === noEvidence.outcome;
+        const matchesNoEvidenceReason = bucket.reason === noEvidence.reason;
+        const matchesNoEvidenceHumanApproval =
+          bucket.requiresHumanApproval === noEvidence.requiresHumanApproval;
+        reasonGroups.push(
+          Object.freeze({
+            outcome,
+            reason: bucket.reason,
+            requiresHumanApproval: bucket.requiresHumanApproval,
+            positions: reasonPositions,
+            witnessCount: reasonPositions.length,
+            soleWitnessPosition:
+              reasonPositions.length === 1 ? reasonPositions[0]! : null,
+            matchesNoEvidenceOutcome,
+            matchesNoEvidenceReason,
+            matchesNoEvidenceHumanApproval,
+            matchesNoEvidence:
+              matchesNoEvidenceOutcome &&
+              matchesNoEvidenceReason &&
+              matchesNoEvidenceHumanApproval,
+          }),
+        );
+      }
+    }
   }
 
   return Object.freeze({
@@ -211,6 +297,7 @@ export function reviewApprovalMinimalEvidence(
     evaluations: Object.freeze(evaluations),
     byOutcome,
     outcomeGroups: Object.freeze(outcomeGroups),
+    reasonGroups: Object.freeze(reasonGroups),
     essentialPositions: Object.freeze(essentialPositions),
     redundantPositions: Object.freeze(redundantPositions),
     hasMultipleOutcomes: outcomeGroups.length > 1,
