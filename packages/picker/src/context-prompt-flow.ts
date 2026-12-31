@@ -61,7 +61,12 @@ export type ContextPromptState = {
 export type ContextPromptFlow = {
   open(request: ContextPromptRequest): Promise<ContextPromptState>;
   edit(request?: ContextPromptRequest): Promise<ContextPromptState>;
-  handle(values: ActionValues): Promise<ContextPromptState>;
+  /** Dismiss the preview without submitting an answer, including the first question. */
+  dismiss(latestRequest?: ContextPromptRequest): ContextPromptState;
+  handle(
+    values: ActionValues,
+    cancelRequest?: ContextPromptRequest,
+  ): Promise<ContextPromptState>;
 };
 
 function copyKey(key: ContextKey): ContextKey {
@@ -130,6 +135,10 @@ function singleValue(values: ActionValues, name: string): string | undefined {
   const entries = values[name];
   if (!Array.isArray(entries) || entries.length !== 1) return undefined;
   return typeof entries[0] === "string" ? entries[0] : undefined;
+}
+
+export function contextSizeAction(values: ActionValues): string | undefined {
+  return singleValue(values, "action");
 }
 
 function buildContext(
@@ -238,7 +247,30 @@ export function createContextPromptFlow(
     return { request: currentRequest, saved: currentSaved };
   }
 
+  function dismiss(latestRequest?: ContextPromptRequest): ContextPromptState {
+    const { request, saved } = requireCurrent();
+    if (
+      latestRequest &&
+      (latestRequest.key.agent !== request.key.agent ||
+        latestRequest.key.model !== request.key.model)
+    ) {
+      return buildState(
+        request,
+        saved,
+        editing,
+        "This answer does not match the displayed agent and model.",
+      );
+    }
+    const cancelled = canCancelEdit(editing, saved);
+    currentRequest = latestRequest ? copyRequest(latestRequest) : request;
+    editing = false;
+    const state = buildState(currentRequest, saved, false, null);
+    return cancelled ? { ...state, cancelled: true } : state;
+  }
+
   return {
+    dismiss,
+
     async open(request: ContextPromptRequest): Promise<ContextPromptState> {
       const thisPromptId = ++promptId;
       const nextRequest = copyRequest(request);
@@ -266,7 +298,7 @@ export function createContextPromptFlow(
       return buildState(nextRequest, saved, true, null);
     },
 
-    async handle(values: ActionValues): Promise<ContextPromptState> {
+    async handle(values, cancelRequest) {
       const { request, saved } = requireCurrent();
       const owner = activeId;
       const wasEditing = editing;
@@ -291,7 +323,7 @@ export function createContextPromptFlow(
         return buildState(request, saved, wasEditing, message, draft);
       }
 
-      const action = singleValue(values, "action");
+      const action = contextSizeAction(values);
       const cancel =
         action === "cancel-context-size" && canCancelEdit(wasEditing, saved);
       if (
@@ -310,10 +342,7 @@ export function createContextPromptFlow(
         );
       }
 
-      if (cancel) {
-        editing = false;
-        return { ...buildState(request, saved, false, null), cancelled: true };
-      }
+      if (cancel) return dismiss(cancelRequest);
 
       if (action === "skip-context-size") {
         try {

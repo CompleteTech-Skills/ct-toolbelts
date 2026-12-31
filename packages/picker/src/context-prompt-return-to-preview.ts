@@ -1,5 +1,7 @@
 import {
+  contextSizeAction,
   createContextPromptFlow,
+  type ContextPromptFlow,
   type ContextPromptRequest,
   type ContextPromptState,
 } from "./context-prompt-flow.ts";
@@ -52,112 +54,105 @@ function copyRequest(request: ContextPromptRequest): ContextPromptRequest {
   };
 }
 
+type Suspension = {
+  request: ContextPromptRequest;
+  selectedItemIds: readonly string[];
+  callback: ContextPreviewCallback;
+  flow: ContextPromptFlow;
+  state?: ContextPromptState;
+};
+
 export function createContextPromptReturnToPreview(
   store: ContextSizeStore,
 ): ContextPromptReturnToPreview {
-  const flow = createContextPromptFlow(store);
-  let request: ContextPromptRequest | undefined;
-  let selectedItemIds: readonly string[] = [];
-  let callback: ContextPreviewCallback | undefined;
-  let state: ContextPromptState | undefined;
+  // Even two selections for the same pair own distinct prompt flows.
+  let suspended: Suspension | undefined;
 
-  function requireSuspended(): {
-    request: ContextPromptRequest;
-    callback: ContextPreviewCallback;
-    state: ContextPromptState;
-  } {
-    if (
-      request === undefined ||
-      callback === undefined ||
-      state === undefined
-    ) {
+  function updateRequest(next?: ContextPromptRequest): Suspension | null {
+    if (!suspended?.state) {
       throw new Error("No load preview is suspended for a context prompt");
     }
-    return { request, callback, state };
-  }
-
-  function updateRequest(next: ContextPromptRequest | undefined): boolean {
-    const current = requireSuspended();
-    if (next === undefined) return true;
-    if (!sameKey(current.request, next)) {
-      request = undefined;
-      callback = undefined;
-      state = undefined;
-      selectedItemIds = [];
-      return false;
+    if (next !== undefined) {
+      if (!sameKey(suspended.request, next)) {
+        suspended = undefined;
+        return null;
+      }
+      suspended.request = copyRequest(next);
     }
-    request = copyRequest(next);
-    return true;
+    return suspended;
   }
 
-  async function refresh(
-    next?: ContextPromptRequest,
-  ): Promise<ContextPromptState> {
-    if (!updateRequest(next)) {
-      throw new Error(
-        "The active agent or model changed while the context prompt was open",
-      );
-    }
-    state = await flow.edit(request);
-    return state;
-  }
-
-  async function resumeCurrent(): Promise<boolean> {
-    const current = requireSuspended();
+  async function resumeCurrent(current: Suspension): Promise<boolean> {
+    if (current !== suspended || !current.state) return false;
     await current.callback({
-      selectedItemIds: [...selectedItemIds],
+      selectedItemIds: [...current.selectedItemIds],
       state: current.state,
     });
-    request = undefined;
-    callback = undefined;
-    state = undefined;
-    selectedItemIds = [];
+    // The callback can itself suspend another preview. A failed callback is retryable.
+    if (current === suspended) suspended = undefined;
     return true;
   }
 
   return {
-    async suspend(nextRequest, ids, nextCallback) {
-      request = copyRequest(nextRequest);
-      selectedItemIds = [...ids];
-      callback = nextCallback;
-      state = await flow.open(request);
+    async suspend(nextRequest, ids, callback) {
+      const current: Suspension = {
+        request: copyRequest(nextRequest),
+        selectedItemIds: [...ids],
+        callback,
+        flow: createContextPromptFlow(store),
+      };
+      suspended = current;
+      const state = await current.flow.open(current.request);
+      if (current === suspended) current.state = state;
       return state;
     },
 
     async edit(nextRequest) {
-      return refresh(nextRequest);
+      const current = updateRequest(nextRequest);
+      if (!current) {
+        throw new Error(
+          "The active agent or model changed while the context prompt was open",
+        );
+      }
+      const state = await current.flow.edit(current.request);
+      if (current === suspended) current.state = state;
+      return state;
     },
 
     async handle(values, activeRequest) {
-      if (!updateRequest(activeRequest)) return null;
-      const active = requireSuspended().request;
-      await flow.edit(active);
-      state = await flow.handle(values);
-      // Invalid input and storage errors leave the question open and the load suspended.
-      if (state.problem !== null) return { state, resumed: false };
-      // Refresh after a write. Reopening on Cancel would lose its outcome.
-      if (!state.cancelled) state = await flow.open(active);
-      const completed = state;
-      await resumeCurrent();
-      return { state: completed, resumed: true };
+      const current = updateRequest(activeRequest);
+      if (!current) return null;
+      const { flow, request } = current;
+      // Only writes refresh settings. Cancel must use the editor already on screen.
+      const action = contextSizeAction(values);
+      if (action === "save-context-size" || action === "skip-context-size") {
+        await flow.edit(request);
+        if (current !== suspended) return null;
+      }
+      let state = await flow.handle(values, request);
+      if (current !== suspended) return null;
+      if (state.problem !== null) {
+        if (state.view !== null) current.state = state;
+        return { state, resumed: false };
+      }
+      current.state = state;
+      if (!state.cancelled) {
+        state = await flow.open(request);
+        if (current !== suspended) return null;
+        current.state = state;
+      }
+      return { state, resumed: await resumeCurrent(current) };
     },
 
     async cancel(activeRequest) {
-      if (!updateRequest(activeRequest)) return false;
-      state = await flow.edit(request);
-      return resumeCurrent();
+      const current = updateRequest(activeRequest);
+      if (!current) return false;
+      current.state = current.flow.dismiss(current.request);
+      return resumeCurrent(current);
     },
 
     async resume() {
-      if (
-        request === undefined ||
-        callback === undefined ||
-        state === undefined
-      ) {
-        return false;
-      }
-      requireSuspended();
-      return resumeCurrent();
+      return suspended ? resumeCurrent(suspended) : false;
     },
   };
 }
