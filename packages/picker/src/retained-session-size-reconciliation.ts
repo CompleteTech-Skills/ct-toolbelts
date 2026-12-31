@@ -22,6 +22,8 @@ export type AbsentReason =
 export type RetainedSessionItemSize = {
   readonly id: string;
   readonly kind: RetainedItem["kind"];
+  readonly previousKind: RetainedItem["kind"] | null;
+  readonly previouslyRetained: boolean;
   readonly name: string;
   readonly outcome: RetainedSizeOutcome;
   readonly previousTokens: number | null;
@@ -138,7 +140,13 @@ function describeEntry(
       }
       return `${label}: previous ${formatEstimate(item.previousTokens!)}, newly observed ${formatEstimate(item.observedTokens!)} (${formatDelta(item.tokenDelta!)}; active again in context, not freed)`;
     case "new-retained":
-      return `${label}: newly observed ${formatEstimate(item.observedTokens!)} (not previously retained; retained in context)`;
+      if (item.previousKind === null) {
+        return `${label}: newly observed ${formatEstimate(item.observedTokens!)} (not previously present; unrelated; retained in context)`;
+      }
+      if (item.previousKind !== item.kind && item.previouslyRetained) {
+        return `${label}: newly observed ${formatEstimate(item.observedTokens!)} (previously retained as ${item.previousKind}; kind changed; retained in context)`;
+      }
+      return `${label}: newly observed ${formatEstimate(item.observedTokens!)} (previously observed as ${item.previousKind}; retained in context)`;
     case "previous-only":
       return `${label}: previous ${formatEstimate(item.previousTokens!)}; prior item kind changed (previous size only)`;
   }
@@ -157,6 +165,22 @@ function buildSizeSection(
   );
 
   const summaryLines: string[] = [];
+  const changedKindRetained = items.filter(
+    (item) =>
+      item.outcome === "new-retained" &&
+      item.previousKind !== null &&
+      item.previouslyRetained &&
+      item.previousKind !== item.kind,
+  );
+  const unrelatedRetained = items.filter(
+    (item) => item.outcome === "new-retained" && item.previousKind === null,
+  );
+  const previouslyObservedRetained = items.filter(
+    (item) =>
+      item.outcome === "new-retained" &&
+      item.previousKind !== null &&
+      !(item.previousKind !== item.kind && item.previouslyRetained),
+  );
   if (state === "declined") {
     summaryLines.push(
       `Previous retained size: ${formatEstimate(totals.previousRetainedTokens)}. Nothing was confirmed cleared because the new-session request was declined.`,
@@ -194,12 +218,19 @@ function buildSizeSection(
           : `Active again: previous ${formatEstimate(totals.activeAgainPreviousTokens)}, newly observed ${formatEstimate(totals.activeAgainObservedTokens!)} (not freed).`,
       );
     }
-    if (
-      totals.newRetainedObservedTokens! > 0 ||
-      items.some((i) => i.outcome === "new-retained")
-    ) {
+    if (changedKindRetained.length > 0) {
       summaryLines.push(
-        `Newly observed unrelated retained items: ${formatEstimate(totals.newRetainedObservedTokens!)}.`,
+        `Retained after kind change: ${formatEstimate(sum(changedKindRetained.map((item) => item.observedTokens!)))}.`,
+      );
+    }
+    if (previouslyObservedRetained.length > 0) {
+      summaryLines.push(
+        `Previously observed items now retained: ${formatEstimate(sum(previouslyObservedRetained.map((item) => item.observedTokens!)))}.`,
+      );
+    }
+    if (unrelatedRetained.length > 0) {
+      summaryLines.push(
+        `Newly observed unrelated retained items: ${formatEstimate(sum(unrelatedRetained.map((item) => item.observedTokens!)))}.`,
       );
     }
   }
@@ -231,6 +262,9 @@ export function reconcileRetainedSessionSizes(
   const clearance = reconcileRetainedSessionClearance(options);
   const previousRetained = findRetained(options.previousItems);
   const previousById = new Map(previousRetained.map((item) => [item.id, item]));
+  const previousObservedById = new Map(
+    options.previousItems.map((item) => [item.id, item]),
+  );
 
   const items: RetainedSessionItemSize[] = [];
   const absent: RetainedSessionItemSize[] = [];
@@ -244,6 +278,8 @@ export function reconcileRetainedSessionSizes(
       const entry: RetainedSessionItemSize = {
         id: oldItem.id,
         kind: oldItem.kind,
+        previousKind: null,
+        previouslyRetained: false,
         name: oldItem.name,
         outcome: "unconfirmed",
         previousTokens: oldItem.tokens,
@@ -266,6 +302,8 @@ export function reconcileRetainedSessionSizes(
         items.push({
           id: previous.id,
           kind: previous.kind,
+          previousKind: null,
+          previouslyRetained: false,
           name: previous.name,
           outcome: "previous-only",
           previousTokens: previous.tokens,
@@ -277,6 +315,8 @@ export function reconcileRetainedSessionSizes(
       const entry: RetainedSessionItemSize = {
         id: current.id,
         kind: current.kind,
+        previousKind: null,
+        previouslyRetained: false,
         name: current.name,
         outcome: "active-again",
         previousTokens: sameKind ? previous.tokens : null,
@@ -294,6 +334,8 @@ export function reconcileRetainedSessionSizes(
         const entry: RetainedSessionItemSize = {
           id: current.id,
           kind: current.kind,
+          previousKind: null,
+          previouslyRetained: false,
           name: current.name,
           outcome: "still-retained",
           previousTokens: oldItem.tokens,
@@ -308,6 +350,8 @@ export function reconcileRetainedSessionSizes(
           items.push({
             id: oldItem.id,
             kind: oldItem.kind,
+            previousKind: null,
+            previouslyRetained: false,
             name: oldItem.name,
             outcome: "previous-only",
             previousTokens: oldItem.tokens,
@@ -319,6 +363,8 @@ export function reconcileRetainedSessionSizes(
         const entry: RetainedSessionItemSize = {
           id: current.id,
           kind: current.kind,
+          previousKind: previousObservedById.get(current.id)?.kind ?? null,
+          previouslyRetained: oldItem !== undefined,
           name: current.name,
           outcome: "new-retained",
           previousTokens: null,
@@ -336,6 +382,8 @@ export function reconcileRetainedSessionSizes(
       const entry: RetainedSessionItemSize = {
         id: oldItem.id,
         kind: oldItem.kind,
+        previousKind: null,
+        previouslyRetained: false,
         name: oldItem.name,
         outcome: "absent",
         previousTokens: oldItem.tokens,
@@ -391,6 +439,22 @@ export function reconcileRetainedSessionSizes(
             sum(newRetained.map((item) => item.observedTokens!)),
         };
 
+  const changedKindRetained = items.filter(
+    (item) =>
+      item.outcome === "new-retained" &&
+      item.previousKind !== null &&
+      item.previouslyRetained &&
+      item.previousKind !== item.kind,
+  );
+  const unrelatedRetained = items.filter(
+    (item) => item.outcome === "new-retained" && item.previousKind === null,
+  );
+  const previouslyObservedRetained = items.filter(
+    (item) =>
+      item.outcome === "new-retained" &&
+      item.previousKind !== null &&
+      !(item.previousKind !== item.kind && item.previouslyRetained),
+  );
   const sizeSection = buildSizeSection(clearance.state, items, totals);
   const body: ViewElement[] =
     sizeSection === null
@@ -414,8 +478,14 @@ export function reconcileRetainedSessionSizes(
               ? `Active again: newly observed ${formatEstimate(totals.activeAgainObservedTokens!)}, with previous size unavailable for items whose kind changed.`
               : `Active again: previous ${formatEstimate(totals.activeAgainPreviousTokens)}, newly observed ${formatEstimate(totals.activeAgainObservedTokens!)}.`
             : null,
-          newRetained.length > 0
-            ? `Newly observed unrelated retained: ${formatEstimate(totals.newRetainedObservedTokens!)}.`
+          changedKindRetained.length > 0
+            ? `Retained after kind change: ${formatEstimate(sum(changedKindRetained.map((item) => item.observedTokens!)))}.`
+            : null,
+          previouslyObservedRetained.length > 0
+            ? `Previously observed items now retained: ${formatEstimate(sum(previouslyObservedRetained.map((item) => item.observedTokens!)))}.`
+            : null,
+          unrelatedRetained.length > 0
+            ? `Newly observed unrelated retained: ${formatEstimate(sum(unrelatedRetained.map((item) => item.observedTokens!)))}.`
             : null,
         ]
           .filter((part): part is string => part !== null)

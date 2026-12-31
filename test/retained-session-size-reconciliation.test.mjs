@@ -131,7 +131,7 @@ test("new unrelated item with the same name is not merged with the disappeared p
   const html = renderNodes(result.body);
   assert.match(html, /skill helper \(skill:old\)/);
   assert.match(html, /skill helper \(skill:new\)/);
-  assert.match(html, /not previously retained/);
+  assert.match(html, /not previously present; unrelated/);
   assert.match(html, /Unloaded, still in context/);
   assert.match(html, /Start a new session/);
 });
@@ -228,6 +228,60 @@ test("kind-changed item still retained in context is observed as new retained", 
   assert.match(html, /skill helper.*previous size only/);
   assert.match(html, /newly observed about 300 tokens/);
   assert.doesNotMatch(html, /Confirmed absent: skill helper/);
+});
+
+test("same-id kind changes are not labeled as unrelated retained items", () => {
+  const result = reconcileRetainedSessionSizes({
+    previousSessionId: "session-1",
+    previousItems: [
+      item("item:same", "alpha", { tokens: 100 }),
+      item("item:active", "gamma", { tokens: 15, loaded: true }),
+    ],
+    request: "requested",
+    observation: {
+      sessionId: "session-2",
+      items: [
+        item("item:same", "alpha", {
+          kind: "tool",
+          tokens: 40,
+          loaded: false,
+        }),
+        item("item:new", "beta", {
+          kind: "tool",
+          tokens: 7,
+          loaded: false,
+        }),
+        item("item:active", "gamma", {
+          kind: "tool",
+          tokens: 9,
+          loaded: false,
+        }),
+      ],
+    },
+    newSession: supported,
+  });
+
+  const html = renderNodes(result.body);
+  assert.match(
+    html,
+    /tool alpha \(item:same\): newly observed about 40 tokens \(estimate\) \(previously retained as skill; kind changed; retained in context\)/,
+  );
+  assert.match(html, /Retained after kind change: about 40 tokens/);
+  assert.match(
+    html,
+    /tool gamma: newly observed about 9 tokens \(estimate\) \(previously observed as skill; retained in context\)/,
+  );
+  assert.match(html, /Previously observed items now retained: about 9 tokens/);
+  assert.match(html, /Newly observed unrelated retained items: about 7 tokens/);
+  assert.match(
+    result.announcement ?? "",
+    /Retained after kind change: about 40 tokens \(estimate\)\. Previously observed items now retained: about 9 tokens \(estimate\)\. Newly observed unrelated retained: about 7 tokens \(estimate\)\./,
+  );
+  assert.doesNotMatch(html, /tool alpha:.*not previously retained/);
+  assert.doesNotMatch(
+    result.announcement ?? "",
+    /unrelated retained: about 40 tokens/,
+  );
 });
 
 test("kind-changed item active in context is observed as active again", () => {
