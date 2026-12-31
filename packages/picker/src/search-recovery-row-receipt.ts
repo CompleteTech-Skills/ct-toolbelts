@@ -41,6 +41,7 @@ export type SearchRecoveryRowReceipt =
       readonly existingRowsWithNewListings: readonly RecoveryGainedListing[];
       readonly recoveredWithoutResults: readonly string[];
       readonly stillUnavailable: readonly SkippedSource[];
+      readonly newlyUnavailable: readonly SkippedSource[];
       readonly notPreviouslySkipped: readonly string[];
       readonly unrelatedAddedIds: readonly string[];
       readonly returnedFromOffline: boolean;
@@ -186,12 +187,17 @@ export function buildSearchRecoveryRowReceipt(
 
   const recoveredSources: string[] = [];
   const stillUnavailable: SkippedSource[] = [];
+  const newlyUnavailable: SkippedSource[] = [];
   const notPreviouslySkipped: string[] = [];
 
   for (const source of normalizedRetried) {
     const currentFailure = currentSkippedBySource.get(source);
     if (currentFailure !== undefined) {
-      stillUnavailable.push(cloneSkipped(currentFailure));
+      if (previousSkipped.has(source)) {
+        stillUnavailable.push(cloneSkipped(currentFailure));
+      } else {
+        newlyUnavailable.push(cloneSkipped(currentFailure));
+      }
       continue;
     }
     if (!previousSkipped.has(source)) {
@@ -262,6 +268,7 @@ export function buildSearchRecoveryRowReceipt(
     existingRowsWithNewListings,
     recoveredWithoutResults,
     stillUnavailable,
+    newlyUnavailable,
     notPreviouslySkipped,
     unrelatedAddedIds,
     returnedFromOffline:
@@ -298,6 +305,11 @@ function receiptAnnouncement(receipt: SearchRecoveryRowReceipt): string {
   if (receipt.stillUnavailable.length > 0) {
     parts.push(
       `${countLabel(receipt.stillUnavailable.length, "retried source still unavailable", "retried sources still unavailable")}`,
+    );
+  }
+  if (receipt.newlyUnavailable.length > 0) {
+    parts.push(
+      `${countLabel(receipt.newlyUnavailable.length, "retried source became unavailable", "retried sources became unavailable")}`,
     );
   }
 
@@ -376,6 +388,23 @@ function renderReceiptSection(receipt: SearchRecoveryRowReceipt): ViewNode {
         "ul",
         { id: "recovery-still-unavailable" },
         ...receipt.stillUnavailable.map((entry) =>
+          el(
+            "li",
+            {},
+            `${entry.source}: ${SKIPPED_REASON_LABELS[entry.reason]}${retryTimeLabel(entry)}`,
+          ),
+        ),
+      ),
+    );
+  }
+
+  if (receipt.newlyUnavailable.length > 0) {
+    children.push(el("h3", {}, "Unavailable after retry"));
+    children.push(
+      el(
+        "ul",
+        { id: "recovery-newly-unavailable" },
+        ...receipt.newlyUnavailable.map((entry) =>
           el(
             "li",
             {},

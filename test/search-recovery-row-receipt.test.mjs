@@ -133,6 +133,38 @@ test("does not announce an offline recovery when no retried source recovered", (
   assert.doesNotMatch(view.announcement, /\.\./);
 });
 
+test("separates a newly failing retry from a source that remains unavailable", () => {
+  const previous = {
+    state: "results",
+    text: "lint",
+    rows: [makeRow({ id: "existing", sources: ["skills.sh"] })],
+    skipped: [],
+  };
+  const current = {
+    state: "results",
+    text: "lint",
+    rows: [makeRow({ id: "existing", sources: ["skills.sh"] })],
+    skipped: [{ source: "github", reason: "timeout", message: "Timed out." }],
+  };
+
+  const { receipt, view } = searchViewWithRecoveryReceipt(previous, current, [
+    "github",
+  ]);
+
+  assert.equal(receipt.status, "compared");
+  assert.deepEqual(receipt.stillUnavailable, []);
+  assert.deepEqual(receipt.newlyUnavailable, [
+    { source: "github", reason: "timeout", message: "Timed out." },
+  ]);
+  assert.deepEqual(receipt.notPreviouslySkipped, []);
+  const html = renderNodes(view.body);
+  assert.match(html, /Unavailable after retry/);
+  assert.match(html, /github: Timed out/);
+  assert.doesNotMatch(html, /Still unavailable after retry/);
+  assert.match(view.announcement, /1 retried source became unavailable/);
+  assert.doesNotMatch(view.announcement, /still unavailable/);
+});
+
 test("merged duplicate distinguishes existing row that gained another listing from new results", () => {
   const previous = {
     state: "results",
