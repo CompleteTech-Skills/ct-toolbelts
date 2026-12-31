@@ -180,16 +180,29 @@ function selectField(
   );
 }
 
+function taskOptions(entries: readonly IndexEntry[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const entry of entries) {
+    for (const task of entry.tasks?.value ?? []) {
+      const value = taskText(task);
+      const key = value.toLowerCase();
+      const existing = byKey.get(key);
+      if (existing === undefined || value < existing) {
+        byKey.set(key, value);
+      }
+    }
+  }
+  return [...byKey.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .map(([, value]) => value);
+}
+
 export function indexFilterView(
   entries: readonly IndexEntry[],
   filters: IndexFilters,
 ): PickerView {
   const matches = applyIndexFilters(entries, filters);
-  const tasks = [
-    ...new Set(
-      entries.flatMap((entry) => entry.tasks?.value.map(taskText) ?? []),
-    ),
-  ];
+  const tasks = taskOptions(entries);
   const form = actionForm(
     "filter-index",
     {},
