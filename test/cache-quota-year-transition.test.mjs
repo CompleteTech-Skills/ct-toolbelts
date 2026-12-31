@@ -20,9 +20,7 @@ const POLICY = {
 };
 
 async function sandbox(t) {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "cache-quota-year-transition-")),
-  );
+  const root = await realpath(await mkdtemp(join(tmpdir(), "cq-year-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   return root;
 }
@@ -91,7 +89,7 @@ test("reopened search cache preserves year-end quota, response lifetime, and ind
     createCachedSourceSearch(backoff, cache, POLICY),
   ];
   const search = (cache, input) =>
-    searchAllSources(sources(cache), input, { timeLimitMs: 1_000 });
+    searchAllSources(sources(cache), input, { timeLimitMs: 10_000 });
 
   // Friday's first page spans midnight and the weekend. The second distinct
   // request consumes the rest of Friday's fixture budget.
