@@ -42,53 +42,198 @@ function snapshotWith(items, userSetting = 100_000) {
   );
 }
 
-test("detects a small difference crossing a displayed warning level", () => {
-  const context = snapshotWith(
-    [{ id: "skill-1", kind: "skill", tokens: 9_800 }],
-    100_250,
+const comparison = {
+  key,
+  report: noReport,
+  saved: { state: "set", tokens: 100_250 },
+  exactTokens: 100_250,
+  alternativeValues: { tokens: ["100000"] },
+};
+
+function loadAfterMeasurement(freeSpace, items, residents = []) {
+  const report = { totalWindow: null, freeSpace };
+  const context = changeContext(
+    snapshotWith(residents),
+    { type: "load", items },
+    { phase: "mid-session", report, userSetting: 100_250 },
   );
-  const preview = previewContextAnswerRounding({
-    key,
-    report: noReport,
-    saved: { state: "set", tokens: 100_250 },
-    exactTokens: 100_250,
-    alternativeValues: { tokens: ["100000"] },
-    context,
+  return { ...comparison, report, context };
+}
+
+for (const phase of ["start", "mid-session"]) {
+  test(`detects a small difference crossing a displayed warning level at ${phase}`, () => {
+    const context = snapshotWith(
+      [{ id: "skill-1", kind: "skill", tokens: 9_800 }],
+      100_250,
+    );
+    const input = { ...comparison, phase, context };
+    const preview = previewContextAnswerRounding(input);
+    const view = contextAnswerRoundingPreview(input);
+    const html = renderNodes(view.body);
+
+    assert.equal(preview.exactTokens, 100_250);
+    assert.equal(preview.alternativeTokens, 100_000);
+    assert.equal(preview.differenceTokens, -250);
+    assert.equal(preview.exact.freeSpaceTokens, 90_450);
+    assert.equal(
+      preview.exact.freeSpaceLabel,
+      "Free space: 90450 tokens (estimate)",
+    );
+    assert.equal(preview.alternative.freeSpaceTokens, 90_200);
+    assert.equal(
+      preview.alternative.freeSpaceLabel,
+      "Free space: 90200 tokens (estimate)",
+    );
+    assert.equal(preview.exact.scoreDisplay, "24.9");
+    assert.equal(preview.alternative.scoreDisplay, "25");
+    assert.equal(preview.exact.level, "good");
+    assert.equal(preview.alternative.level, "warning");
+    assert.equal(preview.levelChanged, true);
+    assert.equal(
+      preview.levelChangeSummary,
+      "Displayed level changes from Good to Warning.",
+    );
+    assert.match(html, /Exact value: 100250 tokens \(not rounded\)/);
+    assert.match(html, /Alternative value: 100000 tokens/);
+    assert.match(html, /Displayed level changes from Good to Warning\./);
+    assert.match(html, /Neither value is automatically rounded/);
   });
+}
+
+test("fresh readings include current residents even when the free-space value repeats", () => {
+  const input = loadAfterMeasurement(80_000, [
+    { id: "skill", kind: "skill", tokens: 20_000 },
+  ]);
+  const original = structuredClone(input);
+  for (const [freeSpace, score, level] of [
+    [60_000, "63", "Slow down"],
+    [80_000, "50.5", "Slow down"],
+  ]) {
+    const preview = previewContextAnswerRounding({
+      ...input,
+      report: { totalWindow: null, freeSpace },
+    });
+    for (const row of [preview.exact, preview.alternative]) {
+      assert.equal(row.freeSpaceTokens, freeSpace);
+      assert.equal(row.freeSpaceIsEstimate, false);
+      assert.equal(row.scoreDisplay, score);
+      assert.equal(row.levelLabel, level);
+      assert.match(row.windowLabel, /setting: .*tokens \(estimate/);
+    }
+  }
+  assert.deepEqual(input, original);
+});
+
+test("only explicit reuse of a matching reading keeps its original residents", () => {
+  const input = loadAfterMeasurement(
+    70_000,
+    [
+      { id: "resident", kind: "skill", tokens: 15_000 },
+      { id: "new", kind: "skill", tokens: 5_000 },
+      {
+        id: "deferred",
+        kind: "tool",
+        tokens: 90_000,
+        definitionInContext: false,
+      },
+    ],
+    [{ id: "resident", kind: "skill", tokens: 10_000 }],
+  );
+  const reused = previewContextAnswerRounding({
+    ...input,
+    freshMeasurement: false,
+  });
+  // The expansion and new load each cost 5,000. Two items occupy 20,000 of 80,000.
+  for (const row of [reused.exact, reused.alternative]) {
+    assert.equal(row.freeSpaceLabel, "Free space: 60000 tokens (estimate)");
+    assert.equal(row.scoreDisplay, "63.5");
+  }
+  assert.doesNotMatch(reused.announcement, /live report/);
+
+  const changed = previewContextAnswerRounding({
+    ...input,
+    freshMeasurement: false,
+    report: { totalWindow: null, freeSpace: 60_000 },
+  });
+  assert.equal(changed.exact.freeSpaceLabel, "Free space: 60000 tokens");
+  assert.equal(changed.exact.scoreDisplay, "63.5");
+});
+
+test("reports one overflow against the active full window even at start with free space", () => {
+  const context = snapshotWith([{ id: "skill", kind: "skill", tokens: 2_000 }]);
+  for (const [phase, freeSpace] of [
+    ["mid-session", null],
+    ["start", 500],
+  ]) {
+    const input = {
+      ...comparison,
+      context,
+      phase,
+      report: { totalWindow: 1_500, freeSpace },
+    };
+    const html = renderNodes(contextAnswerRoundingPreview(input).body);
+    assert.equal(html.match(/class="error"/g)?.length, 1);
+    assert.match(
+      html,
+      /Current occupancy exceeds the reported full context window\./,
+    );
+    assert.doesNotMatch(html, /exceeds the (exact|alternative)/);
+  }
+});
+
+test("reports one overflow against measured free space even with a larger total window", () => {
+  const input = loadAfterMeasurement(1_500, [
+    { id: "skill", kind: "skill", tokens: 2_000 },
+  ]);
   const view = contextAnswerRoundingPreview({
-    key,
-    report: noReport,
-    saved: { state: "set", tokens: 100_250 },
-    exactTokens: 100_250,
-    alternativeValues: { tokens: ["100000"] },
-    context,
+    ...input,
+    report: { ...input.report, totalWindow: 128_000 },
+    freshMeasurement: false,
   });
   const html = renderNodes(view.body);
+  assert.equal(html.match(/class="error"/g)?.length, 1);
+  assert.match(html, /Additional occupancy exceeds the measured free space\./);
+  assert.doesNotMatch(html, /exceeds the [^<]*window/);
+});
 
-  assert.equal(preview.exactTokens, 100_250);
-  assert.equal(preview.alternativeTokens, 100_000);
-  assert.equal(preview.differenceTokens, -250);
-  assert.equal(preview.exact.freeSpaceTokens, 90_450);
-  assert.equal(
-    preview.exact.freeSpaceLabel,
-    "Free space: 90450 tokens (estimate)",
-  );
-  assert.equal(preview.alternative.freeSpaceTokens, 90_200);
-  assert.equal(
-    preview.alternative.freeSpaceLabel,
-    "Free space: 90200 tokens (estimate)",
-  );
-  assert.equal(preview.exact.level, "good");
-  assert.equal(preview.alternative.level, "warning");
-  assert.equal(preview.levelChanged, true);
-  assert.equal(
-    preview.levelChangeSummary,
-    "Displayed level changes from Good to Warning.",
-  );
-  assert.match(html, /Exact value: 100250 tokens \(not rounded\)/);
-  assert.match(html, /Alternative value: 100000 tokens/);
-  assert.match(html, /Displayed level changes from Good to Warning\./);
-  assert.match(html, /Neither value is automatically rounded/);
+test("a decimal exact fit leaves zero estimated space without an overflow", () => {
+  const input = loadAfterMeasurement(0.3, [
+    { id: "a", kind: "skill", tokens: 0.1 },
+    { id: "b", kind: "skill", tokens: 0.2 },
+  ]);
+  for (const report of [input.report, { totalWindow: 0.3, freeSpace: null }]) {
+    const request = { ...input, report, freshMeasurement: false };
+    const preview = previewContextAnswerRounding(request);
+    for (const row of [preview.exact, preview.alternative]) {
+      assert.equal(row.freeSpaceTokens, 0);
+      assert.equal(row.freeSpaceLabel, "Free space: 0 tokens (estimate)");
+      assert.equal(row.exceedsOccupancy, false);
+      assert.equal(row.scoreDisplay, "251");
+    }
+    assert.doesNotMatch(
+      renderNodes(contextAnswerRoundingPreview(request).body),
+      /exceeds/,
+    );
+  }
+});
+
+test("subtracts decimal usage before rounding the remaining space", () => {
+  for (const [freeSpace, tokens] of [
+    [0.3, 0.1],
+    [3e-12, 1e-12],
+  ]) {
+    const input = loadAfterMeasurement(
+      freeSpace,
+      [{ id: "new", kind: "skill", tokens }],
+      [{ id: "resident", kind: "skill", tokens: 90_000 }],
+    );
+    const preview = previewContextAnswerRounding({
+      ...input,
+      freshMeasurement: false,
+    });
+    assert.equal(preview.exact.freeSpaceTokens, 2 * tokens);
+    assert.equal(preview.exact.freeSpaceIsEstimate, true);
+  }
 });
 
 test("handles an overfull window without inventing negative free space", () => {
@@ -221,6 +366,18 @@ test("live size report fixture takes precedence over both exact and alternative 
   );
 
   assert.equal(preview.reportTakesPriority, true);
+  for (const row of [preview.exact, preview.alternative]) {
+    assert.equal(row.windowTokens, 128_000);
+    assert.equal(
+      row.windowLabel,
+      "Full context window (agent reported): 128000 tokens",
+    );
+  }
+  assert.equal(
+    html.match(/Full context window \(agent reported\): 128000 tokens/g)
+      ?.length,
+    2,
+  );
   assert.match(preview.priorityReason ?? "", /takes? precedence/i);
   assert.equal(preview.exact.freeSpaceTokens, 50_000);
   assert.equal(preview.alternative.freeSpaceTokens, 50_000);

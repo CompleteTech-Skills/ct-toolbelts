@@ -37,6 +37,8 @@ export type ContextAnswerRoundingPreviewInput = {
   readonly alternativeValues: ActionValues;
   readonly phase?: Measured["phase"];
   readonly context?: ContextState;
+  /** Set false only when replaying the context's original free-space reading. */
+  readonly freshMeasurement?: boolean;
 };
 
 export type ContextAnswerRoundingEstimate = {
@@ -92,123 +94,101 @@ function validateExactTokens(tokens: number): void {
   }
 }
 
-function copyContext(context: ContextState): ContextState {
+// Like load-score, use each input's decimal representation. Keep the
+// resident delta exact even when it is tiny compared with the resident total.
+function remainingSpace(context: ContextState) {
+  const { measurement, available } = context;
+  const limit = measurement?.freeSpace ?? available.tokens;
+  if (limit === null) {
+    return {
+      freeSpaceTokens: null,
+      freeSpaceIsEstimate: true,
+      exceedsOccupancy: false,
+    };
+  }
+
+  let units = 0n;
+  let scale = 0;
+  function addTokens(tokens: number): void {
+    const [mantissa, exponent = "0"] = tokens.toString().split("e");
+    const [whole, fraction = ""] = mantissa.split(".");
+    const places = fraction.length - Number(exponent);
+    if (places > scale) {
+      units *= 10n ** BigInt(places - scale);
+      scale = places;
+    }
+    units += BigInt(whole + fraction) * 10n ** BigInt(scale - places);
+  }
+
+  for (const item of measurement?.residentItems ?? []) addTokens(item.tokens);
+  for (const item of context.items) {
+    if (item.kind !== "tool" || item.definitionInContext !== false) {
+      addTokens(-item.tokens);
+    }
+  }
+  const freeSpaceIsEstimate = measurement === undefined || units !== 0n;
+  addTokens(limit);
   return {
-    available: { ...context.available },
-    items: context.items.map((item) => ({ ...item })),
-    ...(context.measurement === undefined
-      ? {}
-      : {
-          measurement: {
-            freeSpace: context.measurement.freeSpace,
-            residentItems: context.measurement.residentItems.map((item) => ({
-              ...item,
-            })),
-          },
-        }),
+    freeSpaceTokens: units < 0n ? null : Number(`${units}e-${scale}`),
+    freeSpaceIsEstimate,
+    exceedsOccupancy: units < 0n,
   };
 }
 
-function isResident(item: ContextState["items"][number]): boolean {
-  return item.kind !== "tool" || item.definitionInContext !== false;
-}
-
-function residentTokens(
-  items: readonly ContextState["items"][number][],
-): number {
-  return items.reduce(
-    (sum, item) => sum + (isResident(item) ? item.tokens : 0),
-    0,
-  );
+function usesReportedFreeSpace(
+  input: ContextAnswerRoundingPreviewInput,
+): boolean {
+  return input.phase !== "start" && input.report.freeSpace !== null;
 }
 
 function priorityReason(
-  report: ContextReport,
-  phase: Measured["phase"],
+  input: ContextAnswerRoundingPreviewInput,
 ): string | null {
-  const hasFreeSpace = phase === "mid-session" && report.freeSpace !== null;
-  if (hasFreeSpace && report.totalWindow !== null) {
-    return "The agent's reported free space and full context window take precedence over the exact and alternative values, so both use the live report.";
+  if (usesReportedFreeSpace(input)) {
+    return input.report.totalWindow === null
+      ? "The agent's reported free space takes precedence over the exact and alternative values."
+      : "The agent's reported free space and full context window take precedence over the exact and alternative values.";
   }
-  if (hasFreeSpace) {
-    return "The agent's reported free space takes precedence over the exact and alternative values, so both use the live report.";
-  }
-  if (report.totalWindow !== null) {
-    return "The agent's reported full context window takes precedence over the exact and alternative values, so both use the live report.";
+  if (input.report.totalWindow !== null) {
+    return "The agent's reported full context window takes precedence over the exact and alternative values.";
   }
   return null;
-}
-
-function formatFreeSpaceEstimate(
-  tokens: number | null,
-  isEstimate: boolean,
-): string {
-  return freeSpaceText(tokens, isEstimate);
 }
 
 function evaluateCandidate(
   input: ContextAnswerRoundingPreviewInput,
   candidateTokens: number,
-  phase: Measured["phase"],
 ): ContextAnswerRoundingEstimate {
-  const report = { ...input.report };
-  const context =
-    phase === "start"
-      ? startContext({ report, userSetting: candidateTokens })
-      : changeContext(
-          input.context === undefined
-            ? startContext({
-                report: { totalWindow: null, freeSpace: null },
-                userSetting: candidateTokens,
-              })
-            : copyContext(input.context),
-          { type: "load", items: [] },
-          { phase, report, userSetting: candidateTokens },
-          input.context?.measurement?.residentItems,
-        );
+  const { report, phase = "mid-session" } = input;
+  const previous = input.context?.measurement;
+  const reuse =
+    usesReportedFreeSpace(input) &&
+    input.freshMeasurement === false &&
+    previous?.freeSpace === report.freeSpace;
+  const context = changeContext(
+    input.context ?? startContext({ report, userSetting: candidateTokens }),
+    { type: "load", items: [] },
+    { phase, report, userSetting: candidateTokens },
+    reuse ? previous.residentItems : undefined,
+  );
 
   const selected = chooseContextSize(report.totalWindow, {
     state: "set",
     tokens: candidateTokens,
   });
-  const windowTokens =
-    context.available.basis === "free-space"
-      ? (selected?.tokens ?? null)
-      : context.available.tokens;
+  const windowTokens = selected?.tokens ?? null;
   const windowLabel =
-    context.available.basis === "total-window"
-      ? `Full context window (agent reported): ${context.available.tokens} tokens`
-      : context.available.basis === "free-space"
-        ? windowTokens === null
-          ? "Full context window: not set; agent reports free space"
-          : `Full context window setting: ${windowTokens} tokens (estimate; agent reports free space)`
-        : windowTokens === null
-          ? "Full context window: not set"
+    selected === null
+      ? "Full context window: not set"
+      : !selected.estimate
+        ? `Full context window (agent reported): ${windowTokens} tokens`
+        : context.available.basis === "free-space"
+          ? `Full context window setting: ${windowTokens} tokens (estimate; agent reports free space)`
           : `Full context window setting: ${windowTokens} tokens (estimate)`;
 
-  const currentUsed = residentTokens(context.items);
-  let freeSpaceTokens: number | null;
-  let freeSpaceIsEstimate: boolean;
-  let exceedsOccupancy = false;
-
-  if (context.measurement !== undefined) {
-    const measuredUsed = residentTokens(context.measurement.residentItems);
-    const remaining =
-      context.measurement.freeSpace - (currentUsed - measuredUsed);
-    freeSpaceTokens = remaining >= 0 ? remaining : null;
-    exceedsOccupancy = remaining < 0;
-    freeSpaceIsEstimate = currentUsed !== measuredUsed;
-  } else if (context.available.tokens !== null) {
-    const remaining = context.available.tokens - currentUsed;
-    freeSpaceTokens = remaining >= 0 ? remaining : null;
-    exceedsOccupancy = remaining < 0;
-    freeSpaceIsEstimate = true;
-  } else {
-    freeSpaceTokens = null;
-    freeSpaceIsEstimate = true;
-  }
-
   const score = calculateLoadScore(toLoadScoreInput(context));
+  const { freeSpaceTokens, freeSpaceIsEstimate, exceedsOccupancy } =
+    remainingSpace(context);
   const levelLabel =
     score.level === null ? "Unknown" : LEVEL_LABELS[score.level];
 
@@ -218,10 +198,7 @@ function evaluateCandidate(
     windowLabel,
     freeSpaceTokens,
     freeSpaceIsEstimate,
-    freeSpaceLabel: formatFreeSpaceEstimate(
-      freeSpaceTokens,
-      freeSpaceIsEstimate,
-    ),
+    freeSpaceLabel: freeSpaceText(freeSpaceTokens, freeSpaceIsEstimate),
     exceedsOccupancy,
     scoreDisplay: score.display,
     level: score.level,
@@ -250,7 +227,6 @@ export function previewContextAnswerRounding(
   validateKey(input.key);
   validateExactTokens(input.exactTokens);
 
-  const phase = input.phase ?? "mid-session";
   const hasAlternative = Object.hasOwn(input.alternativeValues, "tokens");
   const checked = hasAlternative
     ? readContextSize(input.alternativeValues)
@@ -262,12 +238,12 @@ export function previewContextAnswerRounding(
   const alternativeProblem =
     checked !== null && !checked.ok ? checked.message : null;
 
-  const reason = priorityReason(input.report, phase);
-  const exact = evaluateCandidate(input, input.exactTokens, phase);
+  const reason = priorityReason(input);
+  const exact = evaluateCandidate(input, input.exactTokens);
   const alternative =
     alternativeTokens === null
       ? null
-      : evaluateCandidate(input, alternativeTokens, phase);
+      : evaluateCandidate(input, alternativeTokens);
 
   const differenceTokens =
     alternativeTokens === null ? null : alternativeTokens - input.exactTokens;
@@ -343,7 +319,11 @@ export function contextAnswerRoundingPreview(
             el(
               "p",
               { class: "error" },
-              "Current occupancy exceeds the exact context window estimate.",
+              usesReportedFreeSpace(input)
+                ? "Additional occupancy exceeds the measured free space."
+                : preview.reportTakesPriority
+                  ? "Current occupancy exceeds the reported full context window."
+                  : "Current occupancy exceeds the exact context window estimate.",
             ),
           ]
         : []),
@@ -375,7 +355,8 @@ export function contextAnswerRoundingPreview(
               {},
               `Alternative displayed level: ${preview.alternative.levelLabel} (score ${preview.alternative.scoreDisplay})`,
             ),
-            ...(preview.alternative.exceedsOccupancy
+            ...(!preview.reportTakesPriority &&
+            preview.alternative.exceedsOccupancy
               ? [
                   el(
                     "p",
