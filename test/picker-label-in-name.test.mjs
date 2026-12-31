@@ -1256,3 +1256,206 @@ test("complete flag emoji tag sequences are icons alone or next to words", () =>
   );
   assert.deepEqual(audit.problems, []);
 });
+
+test("numeric operators and currency survive spaces across aria-hidden boundaries", () => {
+  for (const [before, symbol, after, expected, missing] of [
+    ["Size 2 ", "×", " 4", "Size 2 × 4", "Size 2 4"],
+    ["Size 2", "×", "\u00a04", "Size 2× 4", "Size 2 4"],
+    ["Size 2 ", "×", "4", "Size 2 ×4", "Size 2 4"],
+    ["Size 2", "×", "4", "Size 2×4", "Size 24"],
+    ["Sum ٢\u00a0", "+", " ٤", "Sum ٢ + ٤", "Sum ٢ ٤"],
+    ["Change ", "−", " 2", "Change − 2", "Change 2"],
+    ["Pay 3\u00a0", "€", "", "Pay 3 €", "Pay 3"],
+    ["Pay 3", "€", "", "Pay 3€", "Pay 3"],
+    ["Pay ", "$", " 3", "Pay $ 3", "Pay 3"],
+    ["Pay ", "$", "3", "Pay $3", "Pay 3"],
+  ]) {
+    const audit = pickerLabelInNameAudit(
+      [expected, missing].map((name) =>
+        el(
+          "button",
+          { "aria-label": name },
+          before,
+          el("span", { "aria-hidden": "true" }, symbol),
+          el("strong", {}, after),
+        ),
+      ),
+    );
+    assert.deepEqual(
+      audit.controls.map(({ visibleText }) => visibleText),
+      [expected, expected],
+    );
+    assert.deepEqual(
+      audit.problems.map(({ accessibleName }) => accessibleName),
+      [missing],
+    );
+  }
+});
+
+test("dot menu icons alone do not supply visible labels", () => {
+  for (const icon of ["…", "•••", "...", "···"]) {
+    const audit = pickerLabelInNameAudit([
+      el(
+        "button",
+        { "aria-label": "More options" },
+        el("span", { "aria-hidden": "true" }, icon),
+      ),
+      el(
+        "a",
+        { href: "https://example.com", "aria-label": "More options" },
+        icon,
+      ),
+    ]);
+    assert.deepEqual(audit, { controls: [], problems: [] });
+  }
+});
+
+test("only standalone hidden menu glyphs are removed from mixed labels", () => {
+  const hidden = (text) => el("span", { "aria-hidden": "true" }, text);
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Options" },
+      hidden("•••"),
+      " Options ",
+      hidden("…"),
+    ),
+    el("button", { "aria-label": "Open" }, "Open", hidden("…")),
+    el("button", { "aria-label": "AB" }, "A", hidden("•"), "B"),
+    el("button", { "aria-label": "Save" }, "Save..."),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Options", "Open…", "A•B", "Save..."],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["Open…", "A•B", "Save..."],
+  );
+});
+
+test("zero-width breaks and direction marks do not split labels or names", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "Download" }, "Down\u200bload"),
+    el(
+      "button",
+      { "aria-label": "Save" },
+      el("span", { "aria-hidden": "true" }, "\u200e"),
+      "Save",
+    ),
+    el("button", { "aria-label": "Sa\u200fve" }, "Save"),
+    el("span", { id: "file" }, "Re\u200bname"),
+    el(
+      "a",
+      { href: "https://example.com", "aria-labelledby": "file" },
+      "\u2067Rename\u2069",
+    ),
+    el(
+      "button",
+      { "aria-label": "Pay 3" },
+      "Pay 3\u200e ",
+      el("span", { "aria-hidden": "true" }, "€"),
+    ),
+    el("button", { "aria-label": "Cafe" }, "Cafe\u0301"),
+    el("button", { "aria-label": "Team" }, "Team 👩🏽‍💻"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [
+      ["Download", "Download"],
+      ["Save", "Save"],
+      ["Save", "Save"],
+      ["Rename", "Rename"],
+      ["Pay 3 €", "Pay 3"],
+      ["Cafe\u0301", "Cafe"],
+      ["Team 👩🏽‍💻", "Team"],
+    ],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["Pay 3 €", "Cafe\u0301", "Team 👩🏽‍💻"],
+  );
+});
+
+test("nonprinting marks cannot supply visible text or a referenced name", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "Save" }, "\u200b"),
+    el("button", { "aria-label": "Save" }, "\u200e"),
+    el("button", { "aria-label": "Save" }, "\u061c\u200f\u2060\ufeff\u00ad"),
+    el("button", { "aria-label": "Search" }, "\u200f🔍"),
+    el("span", { id: "blank" }, "\u200b\u200e"),
+    el("button", { "aria-labelledby": "blank" }, "Open"),
+  ]);
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("content names that depend on aria-owns are indeterminate", () => {
+  const audit = pickerLabelInNameAudit([
+    el("h2", { id: "name", "aria-owns": "tail" }, "Save "),
+    el("span", { id: "tail" }, "draft"),
+    el("button", { "aria-labelledby": "name" }, "Save draft"),
+    el(
+      "div",
+      { id: "group" },
+      "Action",
+      el("h3", { "aria-owns": "file" }, "Open"),
+    ),
+    el("span", { id: "file" }, "file"),
+    el("button", { "aria-labelledby": "group" }, "Open file"),
+    el("button", { "aria-owns": "extra" }, "View"),
+    el("span", { id: "extra" }, "details"),
+    el(
+      "a",
+      { href: "https://example.com" },
+      el("span", { "aria-owns": "suffix" }, "Read"),
+    ),
+    el("span", { id: "suffix" }, "more"),
+  ]);
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("explicit names take precedence over owned content", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "h2",
+      { id: "name", "aria-owns": "tail", "aria-label": "Delete" },
+      "Save",
+    ),
+    el("span", { id: "tail" }, "draft"),
+    el("button", { "aria-labelledby": "name" }, "Save"),
+    el("button", { "aria-owns": "file", "aria-label": "Open file" }, "Open"),
+    el("span", { id: "file" }, "file"),
+    el("button", { "aria-owns": " \t" }, "Keep"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Delete", "Open file", "Keep"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Delete"],
+  );
+});
+
+test("a name cannot rely on a child owned by another element", () => {
+  const audit = pickerLabelInNameAudit([
+    el("div", { role: "group", "aria-owns": "suffix" }),
+    el("h2", { id: "name" }, "Save ", el("span", { id: "suffix" }, "draft")),
+    el("button", { "aria-labelledby": "name" }, "Save draft"),
+    el("button", { "aria-labelledby": "suffix" }, "draft"),
+    el("div", { hidden: true, "aria-owns": "detail" }),
+    el("h2", { id: "action" }, "Open ", el("span", { id: "detail" }, "file")),
+    el("button", { "aria-labelledby": "action" }, "Save"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["draft", "Open file"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Open file"],
+  );
+});

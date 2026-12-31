@@ -38,6 +38,8 @@ type LocatedElement = {
   hiddenByAncestor: boolean;
   children: LocatedNode[];
   hasNativeLabel: boolean;
+  owns: string[];
+  isOwned: boolean;
 };
 
 function attribute(node: ViewElement, name: string): string | undefined {
@@ -49,6 +51,15 @@ function attribute(node: ViewElement, name: string): string | undefined {
 
 function hasAttribute(node: ViewElement, name: string): boolean {
   return Object.keys(node.attrs).some((key) => key.toLowerCase() === name);
+}
+
+function idReferences(
+  node: ViewElement,
+  name: "aria-owns" | "aria-labelledby",
+): string[] {
+  // Only ASCII whitespace separates IDs. Other spaces can belong to an ID.
+  const value = attribute(node, name);
+  return value ? value.split(/[ \t\n\f\r]+/).filter(Boolean) : [];
 }
 
 function isAriaHidden(node: ViewElement): boolean {
@@ -90,6 +101,12 @@ function includesLabel(name: string, label: string): boolean {
   return new RegExp(literal, "iu").test(normalizedName);
 }
 
+// Remove break hints and bidi controls before measuring visible text ranges.
+// Keep combining marks, emoji joiners and tag sequences intact.
+function withoutFormatting(value: string): string {
+  return value.replace(/[\u00ad\u200b\u2060\ufeff\p{Bidi_Control}]/gu, "");
+}
+
 function normalizeText(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
@@ -129,8 +146,9 @@ const textBoundaries = new Set([
 // Match complete flag tag sequences and keycaps before individual symbols.
 const emojiSequence =
   /\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}|[0-9#*]\ufe0f?\u20e3/u;
+// Dot menus count as icons only in isolation. Keep punctuation in "Open…".
 const standaloneIcons = new RegExp(
-  String.raw`${emojiSequence.source}|[\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d]`,
+  String.raw`${emojiSequence.source}|\.{3}|···|[…•\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d]`,
   "gu",
 );
 const iconOnly = new RegExp(
@@ -139,15 +157,31 @@ const iconOnly = new RegExp(
 );
 
 // In mixed text, strip pictograms and arrows but keep symbols that can be
-// part of a word or amount (for example, C++, $2 or 2×4).
+// part of a word or amount (for example, C++ or $2).
 const pictogram =
-  /(?:(?<!\p{Nd})×|×(?!\p{Nd})|[\p{Other_Symbol}\p{Extended_Pictographic}\u2190-\u21ff])\p{Variation_Selector}*\p{Emoji_Modifier}?\u200d?/u;
+  /[×\p{Other_Symbol}\p{Extended_Pictographic}\u2190-\u21ff]\p{Variation_Selector}*\p{Emoji_Modifier}?\u200d?/u;
 const inlineIcons = new RegExp(
   `${emojiSequence.source}|${pictogram.source}`,
   "gu",
 );
 
 type TextRange = { start: number; end: number };
+
+function isNumericSymbol(
+  text: string,
+  position: number,
+  symbol: string,
+): boolean {
+  const currency = /^\p{Sc}/u.test(symbol);
+  // Arrows are often math symbols too, but decorate labels like "Page → 2".
+  if (!currency && !/^(?![\u2190-\u21ff])\p{Sm}/u.test(symbol)) return false;
+
+  // Check the full label since spaces can separate a sign from its operands.
+  const left = /\p{Nd}$/u.test(text.slice(0, position).trimEnd());
+  const right = /^\s*\p{Nd}/u.test(text.slice(position + symbol.length));
+  if (currency) return left || right;
+  return right && (left || /^[+−±∓]/u.test(symbol));
+}
 
 function withoutDecorations(
   text: string,
@@ -162,9 +196,9 @@ function withoutDecorations(
     return word.replace(icons, (icon, index: number) => {
       const position = start + index;
       while (range < hidden.length && hidden[range].end <= position) range++;
-      return range < hidden.length && hidden[range].start <= position
-        ? ""
-        : icon;
+      if (range === hidden.length || hidden[range].start > position)
+        return icon;
+      return isNumericSymbol(text, position, icon) ? icon : "";
     });
   });
 }
@@ -221,6 +255,8 @@ function nameFromContent(element: LocatedElement): string | null {
     if (!legend) return null;
     return contentText([legend], "name")?.trim() || null;
   }
+  // Owned nodes can add to or reorder the accessible children.
+  if (element.owns.length > 0) return null;
   return contentText(element.children, "name");
 }
 
@@ -248,7 +284,7 @@ function contentText(
     for (const child of children) {
       if (typeof child === "string") {
         const start = text.length;
-        text += child;
+        text += withoutFormatting(child);
         if (ariaHidden) hidden.push({ start, end: text.length });
         continue;
       }
@@ -265,8 +301,9 @@ function contentText(
         )
           return false;
       } else {
-        // Only direct references are supported. Do not guess a partial name.
-        if (hasAttribute(node, "aria-labelledby")) return false;
+        // An owned child may belong to a different accessible parent.
+        if (child.isOwned || hasAttribute(node, "aria-labelledby"))
+          return false;
         const part = textAlternative(child);
         if (part === null) return false;
         text += part;
@@ -291,6 +328,7 @@ function collect(nodes: readonly ViewNode[]): LocatedElement[] {
       elementNumber += 1;
       const tag = item.tag.toLowerCase();
       const id = attribute(item, "id");
+      const hidden = hiddenByAncestor || isHidden(item);
       const path = `${parentPath}/${tag}${id === undefined ? `[${elementNumber}]` : `#${id}`}`;
       const element: LocatedElement = {
         node: item,
@@ -298,13 +336,11 @@ function collect(nodes: readonly ViewNode[]): LocatedElement[] {
         hiddenByAncestor,
         children: [],
         hasNativeLabel: false,
+        owns: hidden ? [] : idReferences(item, "aria-owns"),
+        isOwned: false,
       };
       result.push(element);
-      element.children = visit(
-        item.children,
-        path,
-        hiddenByAncestor || isHidden(item),
-      );
+      element.children = visit(item.children, path, hidden);
       return element;
     });
   };
@@ -342,7 +378,7 @@ function controlLocation(
 }
 
 function normalizedAriaLabel(node: ViewElement): string {
-  return normalizeText(attribute(node, "aria-label") ?? "");
+  return normalizeText(withoutFormatting(attribute(node, "aria-label") ?? ""));
 }
 
 function resolveAccessibleName(
@@ -351,10 +387,7 @@ function resolveAccessibleName(
 ): { name: string; source: PickerLabelInNameSource } | null {
   const { node } = element;
   if (hasAttribute(node, "aria-labelledby")) {
-    const labelledBy = attribute(node, "aria-labelledby");
-    if (labelledBy === undefined) return null;
-    // Only ASCII whitespace separates IDs. Other spaces can belong to an ID.
-    const ids = labelledBy.split(/[ \t\n\f\r]+/).filter(Boolean);
+    const ids = idReferences(node, "aria-labelledby");
     if (ids.length === 0 || new Set(ids).size !== ids.length) {
       return null;
     }
@@ -407,6 +440,9 @@ export function pickerLabelInNameAudit(
   }
 
   for (const element of elements) {
+    for (const id of element.owns) {
+      for (const target of byId.get(id) ?? []) target.isOwned = true;
+    }
     if (element.node.tag.toLowerCase() !== "label") continue;
     const target = hasAttribute(element.node, "for")
       ? byId.get(attribute(element.node, "for") ?? "")?.[0]
