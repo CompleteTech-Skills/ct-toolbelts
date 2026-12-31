@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { resolve } from "node:path";
 import test from "node:test";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { createPinManagementScreen } from "../packages/picker/src/pin-management-screen.ts";
@@ -102,7 +103,7 @@ function namedButtons(view) {
 }
 
 test("pin management stays accessible through save, refusal, removal, and revisit", async () => {
-  const project = "/temporary/pin-management-project";
+  const project = resolve("/temporary/pin-management-project");
   const store = memoryStore();
   const screen = createPinManagementScreen(store, {
     belt: "shared-kit",
@@ -139,7 +140,7 @@ test("pin management stays accessible through save, refusal, removal, and revisi
     ),
     [
       "Save pin",
-      "Unpin shared-kit — codex — this project (\/temporary\/pin-management-project)",
+      `Unpin shared-kit — codex — this project (${project})`,
       "Unpin shared-kit — codex — every session",
       "Cancel",
     ],
