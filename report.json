@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The search answer diversity totals mixed four synthetic controls with the 21 sample jobs, making the combined hit counts appear to describe the sample comparison.",
+      "done": "The report now computes sample and synthetic totals separately and separates their both-hit extra-choice counts. The focused test checks the sample totals are 21 jobs with 21 hits for each method, verifies both report groups, and confirms the markdown prints separate rows and counts."
+    }
+  ],
+  "tests": "In repo/, `node --experimental-strip-types --test --test-concurrency=1 test/search-comparison-answer-diversity.test.mjs` passed (3/3), and `npm run typecheck` passed. Formatting was applied to the two changed TypeScript and test files with Prettier. The required final `./check` is pending. The full suite was not run separately.",
+  "left": []
+}

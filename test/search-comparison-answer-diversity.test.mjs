@@ -54,6 +54,25 @@ test("ties, short lists, rank six, duplicate references, and deterministic fixtu
     searchAnswerDiversityMarkdown(repeated),
   );
   assert.equal(report.jobs.filter((job) => job.synthetic).length, 4);
+  const sampleJobs = report.jobs.filter((job) => !job.synthetic);
+  const syntheticJobs = report.jobs.filter((job) => job.synthetic);
+  const expectedTotals = (jobs) => ({
+    jobs: jobs.length,
+    indexHits: jobs.filter((job) => job.index.hit).length,
+    plainHits: jobs.filter((job) => job.plain.hit).length,
+    indexTokens: jobs.reduce((sum, job) => sum + job.index.tokens, 0),
+    plainTokens: jobs.reduce((sum, job) => sum + job.plain.tokens, 0),
+  });
+  assert.deepEqual(report.totals, expectedTotals(sampleJobs));
+  assert.deepEqual(report.syntheticTotals, expectedTotals(syntheticJobs));
+  assert.equal(report.totals.jobs, 21);
+  assert.equal(report.totals.indexHits, 21);
+  assert.equal(report.totals.plainHits, 21);
+  assert.equal(report.bothHitOnlyOneHasExtraChoice, 0);
+  assert.equal(
+    report.syntheticBothHitOnlyOneHasExtraChoice,
+    syntheticJobs.filter((job) => job.bothHitOnlyOneHasExtraChoice).length,
+  );
 
   const byId = new Map(report.jobs.map((job) => [job.id, job]));
   assert.equal(
@@ -77,6 +96,18 @@ test("ties, short lists, rank six, duplicate references, and deterministic fixtu
     /Both-hit jobs with only one extra choice/,
   );
   assert.match(searchAnswerDiversityMarkdown(report), /synthetic/);
+  assert.match(
+    searchAnswerDiversityMarkdown(report),
+    /\| Sample jobs \| 21 \| 21 \| 21 \|/,
+  );
+  assert.match(
+    searchAnswerDiversityMarkdown(report),
+    /\| Synthetic controls \| 4 \|/,
+  );
+  assert.match(
+    searchAnswerDiversityMarkdown(report),
+    /Sample jobs: 0\.\nSynthetic controls: 1\./,
+  );
 });
 
 test("preserves baseline hit and token metrics and validates inputs before searching", async () => {

@@ -40,7 +40,15 @@ export type DiversityReport = {
     indexTokens: number;
     plainTokens: number;
   };
+  syntheticTotals: {
+    jobs: number;
+    indexHits: number;
+    plainHits: number;
+    indexTokens: number;
+    plainTokens: number;
+  };
   bothHitOnlyOneHasExtraChoice: number;
+  syntheticBothHitOnlyOneHasExtraChoice: number;
 };
 
 const MAX_RESULTS = 5;
@@ -103,25 +111,15 @@ export async function compareSearchAnswerDiversity(
 ): Promise<DiversityReport> {
   validate(jobs);
   const results: DiversityJobResult[] = [];
-  let indexHits = 0;
-  let plainHits = 0;
-  let indexTokens = 0;
-  let plainTokens = 0;
-  let extraChoiceJobs = 0;
 
   for (const job of jobs) {
     const indexSide = measure(await index(job.query), job.rightIds);
     const plainSide = measure(await plain(job.query), job.rightIds);
-    if (indexSide.hit) indexHits += 1;
-    if (plainSide.hit) plainHits += 1;
-    indexTokens += indexSide.tokens;
-    plainTokens += plainSide.tokens;
     const extraChoice =
       indexSide.hit &&
       plainSide.hit &&
       indexSide.matchedAlternatives.length > 1 !==
         plainSide.matchedAlternatives.length > 1;
-    if (extraChoice) extraChoiceJobs += 1;
     results.push({
       id: job.id,
       wording: job.wording,
@@ -136,16 +134,25 @@ export async function compareSearchAnswerDiversity(
           indexSide.tokens > plainSide.tokens),
     });
   }
+  const summarize = (selected: DiversityJobResult[]) => ({
+    jobs: selected.length,
+    indexHits: selected.filter((job) => job.index.hit).length,
+    plainHits: selected.filter((job) => job.plain.hit).length,
+    indexTokens: selected.reduce((sum, job) => sum + job.index.tokens, 0),
+    plainTokens: selected.reduce((sum, job) => sum + job.plain.tokens, 0),
+  });
+  const sampleResults = results.filter((job) => !job.synthetic);
+  const syntheticResults = results.filter((job) => job.synthetic);
   return {
     jobs: results,
-    totals: {
-      jobs: results.length,
-      indexHits,
-      plainHits,
-      indexTokens,
-      plainTokens,
-    },
-    bothHitOnlyOneHasExtraChoice: extraChoiceJobs,
+    totals: summarize(sampleResults),
+    syntheticTotals: summarize(syntheticResults),
+    bothHitOnlyOneHasExtraChoice: sampleResults.filter(
+      (job) => job.bothHitOnlyOneHasExtraChoice,
+    ).length,
+    syntheticBothHitOnlyOneHasExtraChoice: syntheticResults.filter(
+      (job) => job.bothHitOnlyOneHasExtraChoice,
+    ).length,
   };
 }
 
@@ -303,13 +310,15 @@ export function searchAnswerDiversityMarkdown(report: DiversityReport): string {
     "",
     "## Reconciled totals",
     "",
-    "| Jobs | Index hits | Plain hits | Index tokens | Plain tokens |",
-    "| ---: | ---: | ---: | ---: | ---: |",
-    `| ${report.totals.jobs} | ${report.totals.indexHits} | ${report.totals.plainHits} | ${report.totals.indexTokens} | ${report.totals.plainTokens} |`,
+    "| Group | Jobs | Index hits | Plain hits | Index tokens | Plain tokens |",
+    "| --- | ---: | ---: | ---: | ---: | ---: |",
+    `| Sample jobs | ${report.totals.jobs} | ${report.totals.indexHits} | ${report.totals.plainHits} | ${report.totals.indexTokens} | ${report.totals.plainTokens} |`,
+    `| Synthetic controls | ${report.syntheticTotals.jobs} | ${report.syntheticTotals.indexHits} | ${report.syntheticTotals.plainHits} | ${report.syntheticTotals.indexTokens} | ${report.syntheticTotals.plainTokens} |`,
     "",
     "## Both-hit jobs with only one extra choice",
     "",
-    `Count: ${report.bothHitOnlyOneHasExtraChoice}.`,
+    `Sample jobs: ${report.bothHitOnlyOneHasExtraChoice}.`,
+    `Synthetic controls: ${report.syntheticBothHitOnlyOneHasExtraChoice}.`,
     "",
   );
   return `${lines.join("\n")}\n`;
