@@ -6,6 +6,7 @@ import {
 } from "../../core/src/index-entry.ts";
 import {
   applyIndexFilters,
+  readIndexFilters,
   suggestRemoval,
   type FilterName,
   type IndexFilters,
@@ -65,36 +66,24 @@ function resolveSampleSize(options: FilterRecoveryExamplesOptions): number {
   return options.sampleSize;
 }
 
-function copyFilters(filters: IndexFilters): IndexFilters {
-  const copy: IndexFilters = {};
-  if (filters.task !== undefined) copy.task = filters.task;
-  if (filters.category !== undefined) copy.category = filters.category;
-  if (filters.kind !== undefined) copy.kind = filters.kind;
-  return copy;
-}
-
-function omitFilter(filters: IndexFilters, omit: FilterName): IndexFilters {
-  const copy = copyFilters(filters);
-  delete copy[omit];
-  return copy;
-}
-
-function hiddenFilters(
-  filters: IndexFilters,
-  omit: FilterName,
-): Record<string, string> {
-  const hidden: Record<string, string> = {};
+// Direct calls must use the same limits and empty values as submitted forms.
+function readRecoveryFilters(filters: IndexFilters): IndexFilters {
+  const values: Record<string, string[]> = {};
   for (const name of FILTER_NAMES) {
     const value = filters[name];
-    if (name !== omit && value !== undefined) {
-      hidden[name] = value;
-    }
+    if (value !== undefined) values[name] = [value];
   }
-  return hidden;
-}
+  const parsed = readIndexFilters(values);
+  if (!parsed.ok) throw new RangeError(parsed.message);
 
-function hasActiveFilters(filters: IndexFilters): boolean {
-  return FILTER_NAMES.some((name) => filters[name] !== undefined);
+  // HTML replaces nulls and FormData replaces unpaired surrogates with U+FFFD.
+  const { task } = parsed.filters;
+  if (task !== undefined && /[\0\p{Surrogate}]/u.test(task)) {
+    throw new RangeError(
+      "Task filter cannot contain nulls or unpaired surrogates",
+    );
+  }
+  return parsed.filters;
 }
 
 function collapseName(name: string): string {
@@ -123,13 +112,26 @@ function escapeCodeUnit(ch: string): string {
 // so written escapes stay distinct. Keep single word spaces readable.
 function displayValue(value: string): string {
   return value.replace(
-    /\\|\s+|[\0\p{Surrogate}]/gu,
+    /\\|\s+|[\p{Cc}\p{Bidi_Control}\p{Surrogate}]/gu,
     (part: string, offset: number) => {
       if (part === "\\") return "\\\\";
       if (part === " " && offset > 0 && offset + 1 < value.length) return part;
       return Array.from(part, escapeCodeUnit).join("");
     },
   );
+}
+
+// Escape both UTF-16 units of supplementary characters, just like literal IDs.
+function asciiSpelling(label: string): string {
+  return label.replace(/[^\x20-\x7e]/g, escapeCodeUnit);
+}
+
+// Matching does not normalize Unicode. Keep the readable text and show its
+// exact spelling even when the other spelling is outside the sample.
+function displayTask(task: string): string {
+  const label = displayValue(task);
+  const spelling = asciiSpelling(label);
+  return label === spelling ? label : `${label} [spelling: ${spelling}]`;
 }
 
 function countLabel(count: number): string {
@@ -147,7 +149,8 @@ function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
   for (const name of FILTER_NAMES) {
     const value = preserved[name];
     if (value !== undefined) {
-      parts.push(`${name}: ${displayValue(value)}`);
+      const label = name === "task" ? displayTask(value) : displayValue(value);
+      parts.push(`${name}: ${label}`);
     }
   }
   if (parts.length === 0) {
@@ -160,10 +163,7 @@ function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
 
 function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
   // Keep the final ID field unambiguous even if a name or ID contains "[id: ".
-  // Use printable ASCII for IDs so invisible or canonically equivalent text
-  // stays distinct. Match UTF-16 units so each half of a pair gets an escape.
-  const id = displayValue(example.id)
-    .replace(/[^\x20-\x7e]/g, escapeCodeUnit)
+  const id = asciiSpelling(displayValue(example.id))
     .replaceAll("[", "\\[")
     .replaceAll("]", "\\]");
   const parts: ViewNode[] = [
@@ -185,7 +185,7 @@ function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
         "ul",
         {},
         ...example.tasks.map((task) =>
-          el("li", {}, `${displayValue(task)} (${origin})`),
+          el("li", {}, `${displayTask(task)} (${origin})`),
         ),
       ),
     );
@@ -199,25 +199,24 @@ function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
  * Compose suggestRemoval and applyIndexFilters to build a concrete sample of
  * actual matching entries for each productive single filter removal, preserving
  * every other selected filter and existing suggestion ranking.
- * Throws RangeError for an invalid sample size or a task filter containing
- * nulls or unpaired surrogates that cannot survive form submission.
+ * Empty values are inactive. Throws RangeError for an invalid sample size,
+ * filters rejected by readIndexFilters, or tasks containing nulls or
+ * unpaired surrogates that cannot survive form submission.
  */
 export function buildFilterRecoveryExamples(
   entries: readonly IndexEntry[],
   filters: IndexFilters,
   options: FilterRecoveryExamplesOptions = {},
 ): FilterRecoveryExamplesResult {
+  return buildExamples(entries, readRecoveryFilters(filters), options);
+}
+
+function buildExamples(
+  entries: readonly IndexEntry[],
+  activeFilters: IndexFilters,
+  options: FilterRecoveryExamplesOptions,
+): FilterRecoveryExamplesResult {
   const sampleSize = resolveSampleSize(options);
-  const activeFilters = copyFilters(filters);
-  // HTML replaces nulls and FormData replaces unpaired surrogates with U+FFFD.
-  if (
-    activeFilters.task !== undefined &&
-    /[\0\p{Surrogate}]/u.test(activeFilters.task)
-  ) {
-    throw new RangeError(
-      "Task filter cannot contain nulls or unpaired surrogates",
-    );
-  }
   const snapshot = entries.slice();
   const currentCount = applyIndexFilters(snapshot, activeFilters).length;
   if (currentCount > 0) {
@@ -232,7 +231,8 @@ export function buildFilterRecoveryExamples(
   const ranked = suggestRemoval(snapshot, activeFilters);
   const nameCounts = new Map<string, number>();
   const groups = ranked.map(({ filter, found }) => {
-    const preservedFilters = omitFilter(activeFilters, filter);
+    const preservedFilters = { ...activeFilters };
+    delete preservedFilters[filter];
     const matches = applyIndexFilters(snapshot, preservedFilters);
     for (const entry of matches) {
       const key = normalizeName(entry.name);
@@ -299,8 +299,8 @@ export function filterRecoveryExamplesSection(
   filters: IndexFilters,
   options: FilterRecoveryExamplesOptions = {},
 ): ViewElement | null {
-  const activeFilters = copyFilters(filters);
-  const result = buildFilterRecoveryExamples(entries, activeFilters, options);
+  const activeFilters = readRecoveryFilters(filters);
+  const result = buildExamples(entries, activeFilters, options);
   if (!result.hasEmptyResults) {
     return null;
   }
@@ -312,7 +312,7 @@ export function filterRecoveryExamplesSection(
   );
 
   if (result.suggestions.length === 0) {
-    const hasFilters = hasActiveFilters(activeFilters);
+    const hasFilters = Object.keys(activeFilters).length > 0;
     const children: ViewNode[] = [
       heading,
       el(
@@ -385,7 +385,7 @@ export function filterRecoveryExamplesSection(
     groupChildren.push(
       actionForm(
         "filter-index",
-        hiddenFilters(activeFilters, suggestion.filter),
+        suggestion.preservedFilters,
         el(
           "button",
           {

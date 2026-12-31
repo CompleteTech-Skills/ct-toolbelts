@@ -300,6 +300,68 @@ test("submitting a rendered removal form preserves the exact task and previewed 
   }
 });
 
+test("direct recovery calls enforce the submitted task length before preview", () => {
+  const object = "İ".repeat(120);
+  const entries = [
+    checkIndexEntry(
+      makeEntry("case", "Investigation", {
+        tasks: { value: [{ verb: "investigate", object }], origin: "stated" },
+      }),
+    ),
+  ];
+  // Each lowercased dotted I adds a combining dot but still matches.
+  for (const extra of [0, 118, 119, 120]) {
+    const task =
+      "investigate " +
+      object.slice(0, extra).toLowerCase() +
+      object.slice(extra);
+    assert.equal(task.length, 132 + extra);
+    assert.deepEqual(applyIndexFilters(entries, { task }), entries);
+    const filters = { task, kind: "belt" };
+    const parsed = readIndexFilters({ task: [task], kind: ["belt"] });
+    if (task.length > 250) {
+      assert.equal(parsed.ok, false);
+      for (const preview of [
+        buildFilterRecoveryExamples,
+        filterRecoveryExamplesSection,
+      ]) {
+        assert.throws(() => preview(entries, filters), {
+          name: "RangeError",
+          message: parsed.message,
+        });
+      }
+    } else {
+      assert.equal(parsed.ok, true);
+      const [preview] = buildFilterRecoveryExamples(
+        entries,
+        filters,
+      ).suggestions;
+      assert.equal(preview.filter, "kind");
+      assert.equal(preview.found, 1);
+      const section = filterRecoveryExamplesSection(entries, filters);
+      const [form] = findElements([section], (node) => node.tag === "form");
+      assert.deepEqual(readIndexFilters(formValues(form)), {
+        ok: true,
+        filters: { task },
+      });
+    }
+  }
+});
+
+test("direct calls treat an empty task as absent just like a submitted filter", () => {
+  const entries = [checkIndexEntry(makeEntry("one", "One"))];
+  assert.equal(
+    buildFilterRecoveryExamples(entries, { task: "" }).currentCount,
+    1,
+  );
+  assert.equal(filterRecoveryExamplesSection(entries, { task: "" }), null);
+  const section = filterRecoveryExamplesSection([], { task: "" });
+  assert.equal(
+    findElements([section], (node) => node.tag === "form").length,
+    0,
+  );
+});
+
 test("rejects tasks that would change during HTML or form submission before preview", () => {
   for (const object of ["a\0b", "a\ud800b", "a\udc00b"]) {
     const entries = [
@@ -544,6 +606,68 @@ test("distinguishes exact task labels and kept filters despite whitespace collap
   assert.notEqual(tasks[0], tasks[1]);
   assert.notEqual(summaries[0], summaries[1]);
 });
+
+for (const [difference, objects, escape] of [
+  ["zero-width space", ["logs", "lo\u200bgs", "lo\\u200bgs"], "\\u200b"],
+  ["canonical spelling", ["café", "cafe\u0301"], "\\u0301"],
+  [
+    "direction and control characters",
+    ["logs", "lo\u202egs", "lo\u0001gs"],
+    "\\u202e",
+  ],
+  [
+    "supplementary variation selector",
+    ["logs", "logs\u{e0100}", "logs\u{e0101}"],
+    "\\udb40\\udd00",
+  ],
+]) {
+  test(`kept task and sample distinguish ${difference} when the other match is hidden`, () => {
+    const entries = [objects, ...objects.map((object) => [object])].map(
+      (values, index) =>
+        checkIndexEntry(
+          makeEntry(String(index), "Review", {
+            tasks: {
+              value: values.map((object) => ({ verb: "review", object })),
+              origin: "stated",
+            },
+          }),
+        ),
+    );
+    const visible = (node) =>
+      visibleText(node)
+        .normalize("NFC")
+        .replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+    const labels = objects.map((object, index) => {
+      const task = "review " + object;
+      const section = filterRecoveryExamplesSection(
+        entries,
+        { task, kind: "belt" },
+        { sampleSize: 1 },
+      );
+      const [form] = findElements([section], (node) => node.tag === "form");
+      const submitted = readIndexFilters(formValues(form));
+      assert.deepEqual(submitted, { ok: true, filters: { task } });
+      assert.deepEqual(
+        applyIndexFilters(entries, submitted.filters).map(({ id }) => id),
+        ["0", String(index + 1)],
+      );
+
+      const tasks = findElements(
+        [section],
+        (node) => node.tag === "li" && !node.attrs.id,
+      ).map((node) => visible(node).replace(/ \(stated by the source\)$/, ""));
+      assert.equal(new Set(tasks).size, objects.length);
+      assert.ok(tasks[1].includes(escape));
+      assert.doesNotMatch(visibleText(section), /[\p{Bidi_Control}\p{Cc}]/u);
+      const summary = findElements([section], (node) => node.tag === "p")
+        .map(visible)
+        .find((text) => text.startsWith("Keeps active filter:"));
+      assert.equal(summary, "Keeps active filter: task: " + tasks[index] + ".");
+      return summary;
+    });
+    assert.equal(new Set(labels).size, objects.length);
+  });
+}
 
 test("distinguishes identical names including matches beyond the sample", () => {
   const entries = [
