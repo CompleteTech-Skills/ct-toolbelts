@@ -648,6 +648,88 @@ test("preserves unknown capacity and keeps freeContext resident capacity equal o
   assert.ok(measuredPreview.delta.tokensUsed < 0);
 });
 
+test("a freeContext getter preserves measured capacity when a resident leaves", () => {
+  const state = deepFreeze({
+    loads: { alpha: [skill("one", "abcd")], beta: [skill("two", "abcd")] },
+    inContext: {},
+  });
+  const residentTokens = deepFreeze({ "skill:one": 1 });
+  class Measurement {
+    residentTokens = residentTokens;
+    get freeContext() {
+      return 99;
+    }
+  }
+
+  const preview = previewUnloadRelease(state, "alpha", new Measurement());
+  assert.equal(preview.after.contextCapacity, 100);
+  assert.equal(preview.after.rawScore, 3);
+  assert.deepEqual(
+    preview,
+    previewUnloadRelease(state, "alpha", { freeContext: 99, residentTokens }),
+  );
+});
+
+test("a codeMode getter keeps an unseen tool hidden when a resident leaves", () => {
+  const state = deepFreeze({
+    loads: {
+      alpha: [skill("one", "abcd")],
+      beta: [tool("srv", "two", "abcd")],
+    },
+    inContext: {},
+  });
+  const residentTokens = deepFreeze({ "skill:one": 1 });
+  class Measurement {
+    freeContext = 99;
+    residentTokens = residentTokens;
+    get codeMode() {
+      return true;
+    }
+  }
+
+  const preview = previewUnloadRelease(state, "alpha", new Measurement());
+  assert.equal(preview.after.rawScore, 0);
+  assert.deepEqual(
+    preview,
+    previewUnloadRelease(state, "alpha", {
+      freeContext: 99,
+      residentTokens,
+      codeMode: true,
+    }),
+  );
+});
+
+test("both scores and their deltas use a single reading of the context", () => {
+  let reads = 0;
+  const preview = previewUnloadRelease(oneAndFourTokens, "alpha", {
+    get totalContext() {
+      return 100 * ++reads;
+    },
+  });
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    preview,
+    previewUnloadRelease(oneAndFourTokens, "alpha", { totalContext: 100 }),
+  );
+});
+
+test("retained text keeps its token estimate when supplied by a getter", () => {
+  class Entry {
+    kind = "skill";
+    name = "one";
+    get tokens() {
+      return 12;
+    }
+  }
+  const state = deepFreeze({
+    loads: { alpha: [skill("one", "abcd")] },
+    inContext: { "skill:one": new Entry() },
+  });
+  const preview = previewUnloadRelease(state, "alpha", { totalContext: 100 });
+  assert.equal(preview.after.tokensUsed, 12);
+  assert.deepEqual(preview.after, preview.before);
+});
+
 test("empty session unload everything succeeds with unchanged score", () => {
   const state = deepFreeze({
     loads: {},

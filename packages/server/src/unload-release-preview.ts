@@ -58,39 +58,6 @@ const displayName = (item: LoadedItem): string =>
 const formatTokens = (tokens: number): string =>
   `${tokens} ${tokens === 1 ? "token" : "tokens"}`;
 
-function cloneContextParts(
-  state: SessionState,
-): Record<string, Record<string, number>> | undefined {
-  if (!state.contextParts) return undefined;
-  return Object.fromEntries(
-    Object.entries(state.contextParts).map(([key, parts]) => [
-      key,
-      { ...parts },
-    ]),
-  );
-}
-
-function buildAfterState(state: SessionState, plan: UnloadPlan): SessionState {
-  const contextParts = cloneContextParts(state);
-  return {
-    loads: plan.loads,
-    inContext: Object.fromEntries(
-      Object.entries(state.inContext).map(([key, entry]) => [
-        key,
-        { ...entry },
-      ]),
-    ),
-    ...(contextParts !== undefined
-      ? {
-          contextParts,
-          ...(state.contextPartsUnit !== undefined
-            ? { contextPartsUnit: state.contextPartsUnit }
-            : {}),
-        }
-      : {}),
-  };
-}
-
 function buildAfterContext(
   state: SessionState,
   removed: readonly LoadedItem[],
@@ -220,10 +187,22 @@ function formatMessage(preview: {
 export function previewUnloadRelease(
   state: SessionState,
   target?: string,
-  context: SessionScoreContext = {},
+  measurement: SessionScoreContext = {},
 ): UnloadReleasePreview {
   const plan = planUnload(state, target);
   const unloadAll = target === undefined;
+
+  // Read even inherited getters once so both scores and their deltas agree.
+  const context: SessionScoreContext = {
+    totalContext: measurement.totalContext,
+    freeContext: measurement.freeContext,
+    residentTokens: measurement.residentTokens,
+    definitionAbsentKeys: measurement.definitionAbsentKeys,
+    capacityOnlyResidents: measurement.capacityOnlyResidents,
+    codeMode: measurement.codeMode,
+    multiplier: measurement.multiplier,
+    settings: measurement.settings,
+  };
 
   const beforeLoadedKeys = new Set<string>();
   for (const items of Object.values(state.loads)) {
@@ -325,7 +304,7 @@ export function previewUnloadRelease(
     }));
 
   const before = scoreSession(state, context);
-  const afterState = buildAfterState(state, plan);
+  const afterState = { loads: plan.loads, inContext: state.inContext };
   const afterContext = buildAfterContext(state, plan.removed, context);
   const after = scoreSession(afterState, afterContext);
 
