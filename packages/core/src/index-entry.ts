@@ -279,6 +279,12 @@ function storedHomeName(id: string): string | undefined {
   return undefined;
 }
 
+function hasSkillsShSource(sources: readonly string[]): boolean {
+  return sources.some(
+    (source) => typeof source === "string" && source.trim() === "skills.sh",
+  );
+}
+
 export function listingEntryId(listing: ListingForIndex): string {
   if (listing.repo && listing.path) {
     return `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`;
@@ -289,7 +295,7 @@ export function listingEntryId(listing: ListingForIndex): string {
     listing.listingUrl === SKILLS_SH_HOME &&
     typeof listing.name === "string" &&
     Array.isArray(listing.sources) &&
-    listing.sources.includes("skills.sh")
+    hasSkillsShSource(listing.sources)
   ) {
     return homeId(listing.name);
   }
@@ -306,7 +312,7 @@ export function upgradeLegacyListing(entry: IndexEntry): IndexEntry {
       ? { ...entry, id: homeId(name) }
       : entry;
   }
-  if (!entry.sources.value.includes("skills.sh")) return entry;
+  if (!hasSkillsShSource(entry.sources.value)) return entry;
 
   // shorten can stop one code unit early to avoid splitting a surrogate pair.
   // Keep unresolved display text apart from both full IDs and other sites.
@@ -326,29 +332,44 @@ export function isLegacyHomePrefix(entry: IndexEntry): boolean {
 // Compare against the same display limit that shortened the old name.
 // Group by the space left after leading whitespace, so each full name
 // normally needs just one prefix lookup, regardless of the number of scopes.
-export function legacyHomeMatcher(
-  prefixes: Set<string>,
-): (id: string) => boolean {
-  const exact = new Set<string>();
-  const byLimit = new Map<number, Set<string>>();
+export function indexLegacyHomePrefixes(
+  prefixes: Iterable<string>,
+): (id: string) => string[] {
+  const exact = new Map<string, string[]>();
+  const byLimit = new Map<number, Map<string, string[]>>();
+  const add = (names: Map<string, string[]>, key: string, prefix: string) => {
+    const matches = names.get(key) ?? [];
+    matches.push(prefix);
+    names.set(key, matches);
+  };
   for (const prefix of prefixes) {
-    exact.add(homeId(prefix));
+    add(exact, homeId(prefix), prefix);
     const start = prefix.trimStart();
     const limit = MAX_NAME_LENGTH - (prefix.length - start.length);
-    const names = byLimit.get(limit) ?? new Set<string>();
-    names.add(start);
+    const names = byLimit.get(limit) ?? new Map<string, string[]>();
+    add(names, start, prefix);
     byLimit.set(limit, names);
   }
   return (id) => {
-    if (exact.has(id)) return true;
+    const matches = new Set(exact.get(id));
     const name = storedHomeName(id);
-    if (name === undefined) return false;
-    for (const [limit, names] of byLimit) {
-      const display = shorten(name, limit);
-      if (display !== undefined && names.has(display)) return true;
+    if (name !== undefined) {
+      for (const [limit, names] of byLimit) {
+        const display = shorten(name, limit);
+        if (display === undefined) continue;
+        for (const prefix of names.get(display) ?? []) matches.add(prefix);
+      }
     }
-    return false;
+    return [...matches];
   };
+}
+
+export function legacyHomeMatcher(
+  prefixes: Set<string>,
+): (id: string) => boolean {
+  if (prefixes.size === 0) return () => false;
+  const find = indexLegacyHomePrefixes(prefixes);
+  return (id) => find(id).length > 0;
 }
 
 export function entryFromListing(

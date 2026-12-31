@@ -1,10 +1,13 @@
 import {
   checkIndexEntry,
+  isLegacyHomePrefix,
+  legacyHomeMatcher,
+  upgradeLegacyListing,
   type FieldOrigin,
   type IndexEntry,
 } from "./index-entry.ts";
 import {
-  openLocalIndex,
+  readIndexSnapshot,
   type IndexFile,
   type LocalIndex,
 } from "./local-index.ts";
@@ -136,38 +139,6 @@ function uniqueSorted(values: readonly string[]): string[] {
   return [...new Set(values)].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
-function readStoredRecords(text: string | undefined): ScopedRecord[] {
-  if (text === undefined) return [];
-  const parsed: unknown = JSON.parse(text);
-  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
-    return [];
-  }
-  const records = (parsed as { records?: unknown }).records;
-  if (!Array.isArray(records)) return [];
-  const result: ScopedRecord[] = [];
-  for (const record of records) {
-    try {
-      if (
-        record === null ||
-        typeof record !== "object" ||
-        Array.isArray(record)
-      ) {
-        continue;
-      }
-      const candidate = record as { scope?: unknown; entry?: unknown };
-      if (typeof candidate.scope !== "string" || candidate.scope.length === 0) {
-        continue;
-      }
-      const entry = checkIndexEntry(candidate.entry);
-      if (!entry.mayBeSaved) continue;
-      result.push({ scope: candidate.scope, entry });
-    } catch {
-      // Match openLocalIndex: skip damaged records while keeping valid ones.
-    }
-  }
-  return result;
-}
-
 function compareOrigins(
   running: IndexEntry,
   recovered: IndexEntry,
@@ -213,7 +184,7 @@ function validateScopeInputs(
     for (const rawEntry of item.entries) {
       result.push({
         scope: item.scope,
-        entry: checkIndexEntry(rawEntry),
+        entry: upgradeLegacyListing(checkIndexEntry(rawEntry)),
         expectedSaved,
       });
     }
@@ -222,8 +193,8 @@ function validateScopeInputs(
 }
 
 /**
- * Build a read-only comparison between a running local index and a fresh reader
- * opened against an isolated snapshot of the underlying IndexFile.
+ * Compare the running index with entries recovered from an isolated snapshot
+ * of the underlying IndexFile without writing to storage.
  *
  * Private entries are counted separately without revealing any of their fields,
  * identifiers, or scope names.
@@ -256,7 +227,7 @@ export async function buildIndexRefreshStorageLedger(
   const supplied = validateScopeInputs(options.scopes);
   const runningEntries = options.running
     .all()
-    .map((entry) => checkIndexEntry(entry));
+    .map((entry) => upgradeLegacyListing(checkIndexEntry(entry)));
   const runningById = new Map<string, IndexEntry>();
   for (const entry of runningEntries) {
     runningById.set(entry.id, entry);
@@ -272,30 +243,20 @@ export async function buildIndexRefreshStorageLedger(
     storageReadError = error instanceof Error ? error.message : String(error);
   }
 
-  const isolatedFile: IndexFile = {
-    read: async () => capturedText,
-    replace: async () => {
-      throw new Error("Index refresh storage ledger is read-only");
-    },
-  };
-  const recoveredIndex = await openLocalIndex(isolatedFile);
-  const recoveredById = new Map<string, IndexEntry>();
-  for (const entry of recoveredIndex.all()) {
-    recoveredById.set(entry.id, entry);
+  const {
+    entries: recovered,
+    records: storedRecords,
+    parseFailed,
+  } = readIndexSnapshot(capturedText);
+  if (parseFailed) {
+    storageReadable = false;
+    storageReadError = "Storage content could not be parsed";
   }
-
-  let storedRecords: ScopedRecord[] = [];
-  if (storageReadable && capturedText !== undefined) {
-    try {
-      storedRecords = readStoredRecords(capturedText);
-    } catch {
-      storageReadable = false;
-      storageReadError = "Storage content could not be parsed";
-    }
-  }
+  const recoveredById = new Map(recovered.map((entry) => [entry.id, entry]));
 
   const storedById = new Map<string, ScopedRecord[]>();
   for (const record of storedRecords) {
+    if (!record.recovered) continue;
     const list = storedById.get(record.entry.id) ?? [];
     list.push(record);
     storedById.set(record.entry.id, list);
@@ -308,14 +269,23 @@ export async function buildIndexRefreshStorageLedger(
     suppliedById.set(record.entry.id, list);
   }
 
-  const privateScopes = new Set([
-    ...supplied
-      .filter((record) => record.entry.private)
-      .map((record) => record.scope),
-    ...storedRecords
-      .filter((record) => record.entry.private)
-      .map((record) => record.scope),
-  ]);
+  // Hide every alias and scope of a private identity, even if the write
+  // failed. Only explicitly private prefixes restrict possible full names.
+  const privateIds = new Set<string>();
+  const prefixes = new Set<string>();
+  const scoped = [...supplied, ...storedRecords];
+  for (const { entry } of scoped) {
+    if (entry.private && isLegacyHomePrefix(entry)) prefixes.add(entry.name);
+    if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
+  }
+  for (const entry of [...runningEntries, ...recovered]) {
+    if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
+  }
+  const matches = legacyHomeMatcher(prefixes);
+  const isPrivate = (id: string) => privateIds.has(id) || matches(id);
+  const privateScopes = new Set(
+    scoped.filter(({ entry }) => isPrivate(entry.id)).map(({ scope }) => scope),
+  );
 
   const publicScopes = (scopes: readonly string[]): string[] =>
     scopes.filter((scope) => !privateScopes.has(scope));
@@ -336,12 +306,6 @@ export async function buildIndexRefreshStorageLedger(
     const recoveredEntry = recoveredById.get(id);
     const suppliedForId = suppliedById.get(id) ?? [];
     const storedForId = storedById.get(id) ?? [];
-
-    const isPrivate =
-      runningEntry?.private === true ||
-      recoveredEntry?.private === true ||
-      suppliedForId.some((item) => item.entry.private) ||
-      storedForId.some((item) => item.entry.private);
 
     const expectedScopes = uniqueSorted(
       suppliedForId
@@ -402,7 +366,7 @@ export async function buildIndexRefreshStorageLedger(
       }
     }
 
-    if (isPrivate) {
+    if (isPrivate(id)) {
       recordCount(privateCounts, status);
       continue;
     }

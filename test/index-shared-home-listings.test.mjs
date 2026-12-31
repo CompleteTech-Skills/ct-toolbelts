@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkListing } from "../packages/connectors/src/connector-contract.ts";
 import { createSkillsShConnector } from "../packages/connectors/src/skills-sh.ts";
 import { combineSearchResults } from "../packages/core/src/combined-search-results.ts";
 import {
@@ -10,6 +11,7 @@ import {
 import { entryFromListing } from "../packages/core/src/index-entry.ts";
 import { auditListingRepresentation } from "../packages/core/src/index-entry-representation-loss.ts";
 import { reportIndexFieldCompleteness } from "../packages/core/src/index-field-completeness.ts";
+import { buildIndexRefreshStorageLedger } from "../packages/core/src/index-refresh-storage-ledger.ts";
 import { searchIndex } from "../packages/core/src/index-search.ts";
 import { openLocalIndex } from "../packages/core/src/local-index.ts";
 
@@ -563,4 +565,301 @@ test("a refresh can rebuild an ambiguous prefix without exposing a private listi
   assert.equal(reopened.all().length, 3);
   for (const entry of [full, trimmed])
     assert.deepEqual(reopened.get(entry.id), { ...entry, private: true });
+});
+
+async function fileWithEntries(...entries) {
+  const file = memoryFile();
+  const records = entries.map((entry) => ({ scope: "search", entry }));
+  await file.replace(JSON.stringify({ version: 1, records }));
+  return file;
+}
+
+for (const format of ["direct", "URL-only"]) {
+  test(`a padded skills.sh source keeps its label and shares privacy after a ${format} save`, async () => {
+    const source = " skills.sh ";
+    const listing = {
+      name: "Atlas",
+      listingUrl: home,
+      sources: ["mirror", source],
+    };
+    const direct = entryFromListing(listing, saved);
+    assert.deepEqual(direct.sources.value, listing.sources);
+    const mirror = entryFromListing({ ...listing, sources: ["mirror"] }, saved);
+    const file =
+      format === "direct"
+        ? memoryFile()
+        : await fileWithEntries({ ...direct, id: oldId });
+    const index = await openLocalIndex(file);
+    if (format === "direct") await index.add("search", [direct]);
+    const checked = checkListing({ ...listing, source, scores: [] });
+    assert.equal(checked.source, "skills.sh");
+    const page = combineSearchResults({
+      found: [{ source: checked.source, more: false, results: [checked] }],
+      skipped: [],
+    });
+    const { entries } = await ingestSearchBatch(index, "search", page, {
+      ...saved,
+      private: true,
+    });
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.shareable(), []);
+    assert.deepEqual(reopened.all(), [
+      {
+        ...entries[0],
+        sources: { value: [...listing.sources, "skills.sh"], origin: "stated" },
+      },
+    ]);
+    assert.equal(direct.id, entries[0].id);
+    await reopened.add("search", [mirror]);
+    assert.deepEqual((await openLocalIndex(file)).shareable(), [mirror]);
+  });
+}
+
+test("temporary matches retain the saved private prefix through refresh and restart", async () => {
+  for (const name of [
+    "a".repeat(200),
+    "b".repeat(199) + "🌍",
+    "  " + "c".repeat(198) + " more",
+  ]) {
+    const named = homeEntry(name);
+    const sibling = homeEntry(name + " sibling");
+    const old = { ...named, id: oldId, private: true, description: "Saved" };
+    const file = await fileWithEntries(old);
+    const index = await openLocalIndex(file);
+    const temporary = { ...named, mayBeSaved: false, description: "Temporary" };
+    const other = homeEntry("Atlas");
+    await index.refresh("search", [temporary, other]);
+    assert.equal(index.get(named.id).private, true);
+    assert.ok(!(await file.read()).includes("Temporary"));
+    const reopened = await openLocalIndex(file);
+    assert.equal(
+      reopened.all().find((entry) => entry.description === "Saved")?.private,
+      true,
+    );
+    await reopened.add("search", [named, sibling]);
+    const final = await openLocalIndex(file);
+    assert.deepEqual(final.shareable(), [other]);
+    for (const entry of [named, sibling]) {
+      assert.deepEqual(final.get(entry.id), { ...entry, private: true });
+    }
+  }
+});
+
+test("refresh falls back to the prior version only for temporary results", async () => {
+  const named = homeEntry("Atlas");
+  for (const [savedId, temporaryId] of [
+    [oldId, oldId],
+    [oldId, named.id],
+    [named.id, oldId],
+    [named.id, named.id],
+  ]) {
+    const prior = { ...named, id: oldId, version: "1", description: "Old" };
+    const fresh = { ...named, id: savedId, version: "2" };
+    const temporary = {
+      ...fresh,
+      id: temporaryId,
+      mayBeSaved: false,
+      private: true,
+      description: "Temporary",
+    };
+    for (const entries of [
+      [fresh, temporary],
+      [temporary, fresh],
+      [temporary],
+    ]) {
+      const file = await fileWithEntries(prior);
+      const index = await openLocalIndex(file);
+      await index.refresh("search", entries);
+      const expected = entries.includes(fresh)
+        ? { ...named, version: "2" }
+        : { ...named, version: "1", description: "Old" };
+      assert.deepEqual((await openLocalIndex(file)).all(), [
+        { ...expected, private: true },
+      ]);
+      assert.ok(!(await file.read()).includes("Temporary"));
+    }
+  }
+});
+
+test("a temporary alias cannot bring back omitted metadata in a same-version refresh", async () => {
+  const named = { ...homeEntry("Atlas"), version: "1" };
+  const prior = { ...named, id: oldId, description: "Old" };
+  const temporary = {
+    ...prior,
+    mayBeSaved: false,
+    private: true,
+    description: "Temporary",
+  };
+  for (const entries of [
+    [named, temporary],
+    [temporary, named],
+  ]) {
+    const file = await fileWithEntries(prior);
+    const index = await openLocalIndex(file);
+    await index.refresh("search", entries);
+    assert.deepEqual((await openLocalIndex(file)).all(), [
+      { ...named, private: true },
+    ]);
+  }
+});
+
+test("a later add in the same legacy format replaces an incompatible saved version", async () => {
+  const named = homeEntry("Atlas");
+  for (const id of [
+    oldId,
+    `skill:${JSON.stringify(["home", home, "Atlas "])}`,
+  ]) {
+    for (const scope of ["search", "another"]) {
+      const old = {
+        ...named,
+        id,
+        version: "1",
+        private: true,
+        description: "Old",
+      };
+      const file = await fileWithEntries(old);
+      const index = await openLocalIndex(file);
+      await index.add(scope, [{ ...named, id, version: "2" }]);
+      const expected = { ...named, version: "2", private: true };
+      assert.deepEqual(index.all(), [expected]);
+      assert.deepEqual(JSON.parse(await file.read()).records, [
+        { scope, entry: expected },
+      ]);
+      assert.deepEqual((await openLocalIndex(file)).all(), [expected]);
+    }
+  }
+});
+
+test("the storage ledger matches the original scope before and after ID migration", async () => {
+  const named = homeEntry("Atlas");
+  const old = { ...named, id: oldId };
+  const file = await fileWithEntries(old);
+  const running = await openLocalIndex(file);
+  const scopes = [{ scope: "search", entries: [old] }];
+  for (const migrate of [false, true]) {
+    if (migrate) await running.add("unrelated", []);
+    const before = await file.read();
+    const ledger = await buildIndexRefreshStorageLedger({
+      running,
+      file,
+      scopes,
+    });
+    assert.equal(await file.read(), before);
+    assert.deepEqual(ledger.unexpectedLosses, []);
+    assert.equal(ledger.publicCounts.total, 1);
+    const [row] = ledger.entries;
+    assert.equal(row.id, named.id);
+    assert.equal(row.status, "matched");
+    assert.deepEqual(row.expectedScopes, ["search"]);
+    assert.deepEqual(row.recoveredScopes, ["search"]);
+  }
+});
+
+test("the ledger counts public and private aliases once without exposing either ID or scope", async () => {
+  const named = homeEntry("Atlas");
+  for (const id of [
+    oldId,
+    `skill:${JSON.stringify(["home", home, "Atlas "])}`,
+  ]) {
+    const alias = { ...named, id, name: "Atlas " };
+    const privateEntry = { ...named, private: true };
+    const other = homeEntry("Quill");
+    const scopes = [
+      { scope: "shared", entries: [alias, other] },
+      { scope: "personal", entries: [privateEntry] },
+    ];
+    const file = memoryFile();
+    const records = scopes.flatMap(({ scope, entries }) =>
+      entries.map((entry) => ({ scope, entry })),
+    );
+    await file.replace(JSON.stringify({ version: 1, records }));
+    const running = await openLocalIndex(file);
+    for (const replace of [false, true]) {
+      if (replace) await running.replaceScopes(scopes);
+      assert.deepEqual(running.shareable(), [other]);
+      const ledger = await buildIndexRefreshStorageLedger({
+        running,
+        file,
+        scopes,
+      });
+      assert.equal(ledger.privateCounts.total, 1);
+      assert.equal(ledger.privateCounts.matched, 1);
+      assert.deepEqual(ledger.unexpectedLosses, []);
+      assert.deepEqual(
+        ledger.entries.map((row) => row.id),
+        [other.id],
+      );
+      assert.doesNotMatch(JSON.stringify(ledger), /Atlas|personal|shared/);
+    }
+  }
+});
+
+test("the ledger withholds unresolved prefixes and protects full names only for private prefixes", async () => {
+  const named = homeEntry("x".repeat(201));
+  const alias = { ...named, id: oldId };
+  for (const isPrivate of [false, true]) {
+    const entries = [{ ...alias, private: isPrivate }, named];
+    const file = memoryFile();
+    const running = await openLocalIndex(file);
+    const scopes = [{ scope: "search", entries }];
+    const ledger = await buildIndexRefreshStorageLedger({
+      running,
+      file,
+      scopes,
+    });
+    assert.deepEqual(ledger.unexpectedLosses, isPrivate ? [] : [named.id]);
+    assert.equal(ledger.privateCounts.unexpectedLoss, isPrivate ? 2 : 1);
+    await running.replaceScopes(scopes);
+    const savedLedger = await buildIndexRefreshStorageLedger({
+      running,
+      file,
+      scopes,
+    });
+    assert.deepEqual(savedLedger.unexpectedLosses, []);
+    assert.deepEqual(
+      savedLedger.entries.map((row) => row.id),
+      running.shareable().map((entry) => entry.id),
+    );
+  }
+});
+
+test("migrating an unresolved prefix does not give it priority over a later URL-only add", async () => {
+  const named = homeEntry("a".repeat(200));
+  const old = { ...named, id: oldId, version: "1", private: true };
+  const file = await fileWithEntries(old);
+  const index = await openLocalIndex(file);
+  await index.add("unrelated", []);
+  await index.add("search", [{ ...old, version: "2", private: false }]);
+  const reopened = await openLocalIndex(file);
+  assert.equal(reopened.all().length, 1);
+  assert.equal(reopened.all()[0].version, "2");
+  await reopened.add("search", [named]);
+  assert.deepEqual((await openLocalIndex(file)).shareable(), []);
+});
+
+test("the ledger uses surviving scopes for recovery and hides scopes of discarded private aliases", async () => {
+  const named = { ...homeEntry("Atlas"), version: "2" };
+  const other = homeEntry("Quill");
+  for (const isPrivate of [false, true]) {
+    const old = { ...named, version: "1", id: oldId, private: isPrivate };
+    const file = memoryFile();
+    const records = [
+      { scope: "original", entry: old },
+      { scope: "original", entry: other },
+      { scope: "updated", entry: named },
+      { scope: "updated", entry: other },
+    ];
+    await file.replace(JSON.stringify({ version: 1, records }));
+    const running = await openLocalIndex(file);
+    const ledger = await buildIndexRefreshStorageLedger({ running, file });
+    if (isPrivate) {
+      assert.equal(ledger.privateCounts.matched, 1);
+      assert.doesNotMatch(JSON.stringify(ledger), /Atlas|original|updated/);
+    } else {
+      assert.deepEqual(
+        ledger.entries.find((row) => row.id === named.id).recoveredScopes,
+        ["updated"],
+      );
+    }
+  }
 });
