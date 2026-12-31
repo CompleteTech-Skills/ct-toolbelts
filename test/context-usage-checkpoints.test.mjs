@@ -4,6 +4,7 @@ import {
   applyUsageContext,
   startUsageContext,
 } from "../packages/core/src/usage-context-bridge.ts";
+import { toLoadScoreInput } from "../packages/core/src/available-context.ts";
 import { diagnoseUsageCheckpoints } from "../packages/core/src/context-usage-checkpoints.ts";
 
 const startMeasure = (totalWindow = 100_000, userSetting = null) => ({
@@ -235,4 +236,209 @@ test("output contains item identities and numbers but no item text", () => {
   );
   const output = JSON.stringify(diagnoseUsageCheckpoints([state]));
   assert.equal(output.includes("private instruction payload"), false);
+});
+
+test("history distinguishes missing, explicitly absent, and retained residents", () => {
+  const measured = applyUsageContext(
+    startUsageContext(startMeasure()),
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "tool",
+          serverId: "alpha",
+          name: "search",
+          tokens: 400,
+          loaded: true,
+          resident: true,
+        },
+        {
+          kind: "tool",
+          serverId: "beta",
+          name: "search",
+          tokens: 600,
+          loaded: true,
+          resident: true,
+        },
+      ],
+    },
+    midMeasure(9_000),
+  );
+  const missing = {
+    ...measured,
+    items: measured.items.filter((item) => item.serverId !== "alpha"),
+  };
+  const explicitFalse = {
+    ...measured,
+    items: measured.items.map((item) =>
+      item.serverId === "beta" ? { ...item, inContext: false } : item,
+    ),
+  };
+  const report = diagnoseUsageCheckpoints([measured, missing, explicitFalse]);
+  const alphaId = '["tool","alpha","search"]';
+  const betaId = '["tool","beta","search"]';
+
+  assert.deepEqual(
+    report.history.map(({ checkpointIndex, items }) => ({
+      checkpointIndex,
+      items: items.map(({ id, presence, measuredTokens, capacityTokens }) => ({
+        id,
+        presence,
+        measuredTokens,
+        capacityTokens,
+      })),
+    })),
+    [
+      {
+        checkpointIndex: 0,
+        items: [
+          {
+            id: alphaId,
+            presence: "present-in-context",
+            measuredTokens: 400,
+            capacityTokens: 400,
+          },
+          {
+            id: betaId,
+            presence: "present-in-context",
+            measuredTokens: 600,
+            capacityTokens: 600,
+          },
+        ],
+      },
+      {
+        checkpointIndex: 1,
+        items: [
+          {
+            id: alphaId,
+            presence: "absent",
+            measuredTokens: 400,
+            capacityTokens: 400,
+          },
+          {
+            id: betaId,
+            presence: "present-in-context",
+            measuredTokens: 600,
+            capacityTokens: 600,
+          },
+        ],
+      },
+      {
+        checkpointIndex: 2,
+        items: [
+          {
+            id: alphaId,
+            presence: "present-in-context",
+            measuredTokens: 400,
+            capacityTokens: 400,
+          },
+          {
+            id: betaId,
+            presence: "present-out-of-context",
+            measuredTokens: 600,
+            capacityTokens: 600,
+          },
+        ],
+      },
+    ],
+  );
+});
+
+test("history follows remeasurement, returning sizes, and estimated capacity", () => {
+  const initial = applyUsageContext(
+    startUsageContext(startMeasure()),
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "guide",
+          tokens: 500,
+          loaded: true,
+          resident: true,
+        },
+      ],
+    },
+    midMeasure(9_000),
+  );
+  const absentContext = {
+    ...initial.context,
+    available: { tokens: 8_000, basis: "free-space", estimate: false },
+    items: [],
+    measurement: { freeSpace: 8_000, residentItems: [] },
+  };
+  const absentAndRemeasured = {
+    ...initial,
+    context: absentContext,
+    items: [],
+    scoreInput: toLoadScoreInput(absentContext),
+  };
+  const returned = applyUsageContext(
+    absentAndRemeasured,
+    {
+      basis: "reported",
+      items: [
+        {
+          kind: "skill",
+          name: "guide",
+          tokens: 900,
+          loaded: true,
+          resident: true,
+          residentTokens: 900,
+        },
+      ],
+    },
+    midMeasure(7_000),
+  );
+  const estimated = startUsageContext({
+    report: { totalWindow: null, freeSpace: null },
+    userSetting: 20_000,
+  });
+  const report = diagnoseUsageCheckpoints([
+    initial,
+    absentAndRemeasured,
+    returned,
+    estimated,
+  ]);
+
+  assert.deepEqual(
+    report.history.map(({ items }) =>
+      items.map(({ presence, measuredTokens, capacityTokens }) => ({
+        presence,
+        measuredTokens,
+        capacityTokens,
+      })),
+    ),
+    [
+      [
+        {
+          presence: "present-in-context",
+          measuredTokens: 500,
+          capacityTokens: 500,
+        },
+      ],
+      [{ presence: "absent", measuredTokens: 500, capacityTokens: 0 }],
+      [
+        {
+          presence: "present-in-context",
+          measuredTokens: 900,
+          capacityTokens: 900,
+        },
+      ],
+      [{ presence: "absent", measuredTokens: 900, capacityTokens: 0 }],
+    ],
+  );
+  assert.deepEqual(
+    report.checkpoints.map(({ capacityTokens, score }) => [
+      capacityTokens,
+      score.contextCapacity,
+    ]),
+    [
+      [9_500, 9_500],
+      [8_000, 8_000],
+      [7_900, 7_900],
+      [20_000, 20_000],
+    ],
+  );
+  assert.equal(report.checkpoints[3].estimate, true);
 });
