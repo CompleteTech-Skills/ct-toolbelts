@@ -8,7 +8,7 @@ import {
   buildApprovalChoiceExamples,
   type ApprovalChoiceExampleTarget,
 } from "./approval-choice-examples.ts";
-import { approvalChoiceFields, approvalChoices } from "./approval-choices.ts";
+import { approvalChoices } from "./approval-choices.ts";
 import {
   approvalChoiceScopeSwitchView,
   describeApprovalScopeSwitch,
@@ -357,9 +357,10 @@ function buildDraftStatusText(state: ChoiceExplanationPageState): string {
   return `Unsent draft preserved: ${label} for ${state.activeTarget.scope}: ${cleanText(state.activeTarget.subjectName)} (ID: ${cleanText(state.activeTarget.subjectId)}).`;
 }
 
-function buildOpenExamplesForm(state: ChoiceExplanationPageState): ViewElement {
+function buildOpenExamplesControls(
+  state: ChoiceExplanationPageState,
+): ViewElement {
   const target = state.activeTarget;
-  const hidden = bindingFields(target);
   const availableScenarios = buildApprovalChoiceExamples({
     scope: target.scope,
     subjectId: target.subjectId,
@@ -370,13 +371,9 @@ function buildOpenExamplesForm(state: ChoiceExplanationPageState): ViewElement {
     target.scope,
     state.scenario,
   );
-  return actionForm(
-    CHOICE_EXPLANATION_OPEN_ACTION,
-    hidden,
-    approvalChoiceFields(target.scope, state.draft?.setting ?? target.current, {
-      idPrefix: "choice-explanation-open",
-      subjectName: `${cleanText(target.subjectName)} (${cleanText(target.subjectId)})`,
-    }),
+  return el(
+    "div",
+    {},
     el(
       "div",
       {},
@@ -402,10 +399,46 @@ function buildOpenExamplesForm(state: ChoiceExplanationPageState): ViewElement {
     ),
     el(
       "button",
-      { type: "submit" },
+      {
+        type: "submit",
+        name: "choiceAction",
+        value: CHOICE_EXPLANATION_OPEN_ACTION,
+      },
       "Read step-by-step examples (keeps your draft)",
     ),
   );
+}
+
+function addOpenExamplesControls(
+  body: readonly ViewNode[],
+  state: ChoiceExplanationPageState,
+): ViewNode[] {
+  const formIndex = body.findIndex(
+    (node) =>
+      typeof node !== "string" &&
+      node.tag === "form" &&
+      node.children.some(
+        (child) =>
+          typeof child !== "string" &&
+          child.tag === "input" &&
+          child.attrs.name === "action" &&
+          child.attrs.value === APPROVAL_SCOPE_SUBMIT_ACTION,
+      ),
+  );
+  if (formIndex < 0) {
+    throw new Error(
+      "Approval form is missing from the choice explanation view",
+    );
+  }
+  const form = body[formIndex] as ViewElement;
+  const nextBody = [...body];
+  nextBody[formIndex] = el(
+    form.tag,
+    form.attrs,
+    ...form.children,
+    buildOpenExamplesControls(state),
+  );
+  return nextBody;
 }
 
 function buildReturnAndCancelControls(
@@ -462,7 +495,7 @@ function renderFormModeView(
   );
   const disambiguation = buildDisambiguationSection(state.availableTargets);
   const body: ViewNode[] = [
-    ...baseView.body,
+    ...addOpenExamplesControls(baseView.body, state),
     ...(disambiguation === null ? [] : [disambiguation]),
     buildDownloadConsequencesSection(
       state.activeTarget,
@@ -473,7 +506,6 @@ function renderFormModeView(
       {},
       el("h3", {}, "Inspect examples without losing your draft"),
       el("p", {}, buildDraftStatusText(state)),
-      buildOpenExamplesForm(state),
     ),
   ];
   return {
@@ -730,7 +762,9 @@ export function handleChoiceExplanationAction(
     return renderPageResult("invalid", nextState, null);
   }
 
-  const action = singleValue(values, "action");
+  const action = Object.hasOwn(values, "choiceAction")
+    ? singleValue(values, "choiceAction")
+    : singleValue(values, "action");
 
   if (action === CHOICE_EXPLANATION_OPEN_ACTION) {
     if (!matchesTargetBinding(values, currentState.activeTarget)) {

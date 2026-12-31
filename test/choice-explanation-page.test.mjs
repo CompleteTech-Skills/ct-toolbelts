@@ -77,8 +77,8 @@ function submitRenderedForm(view, action, selectedSetting, selectedScenario) {
       collectElements(
         candidate,
         (node) =>
-          node.tag === "input" &&
-          node.attrs.name === "action" &&
+          node.tag === "button" &&
+          node.attrs.name === "choiceAction" &&
           node.attrs.value === action,
       ).length > 0,
   );
@@ -107,6 +107,16 @@ function submitRenderedForm(view, action, selectedSetting, selectedScenario) {
       options.find((option) => option.attrs.value === selectedScenario) ??
       options.find((option) => option.attrs.selected === true);
     if (selected) (values[select.attrs.name] ??= []).push(selected.attrs.value);
+  }
+  const submitter = collectElements(
+    form,
+    (node) =>
+      node.tag === "button" &&
+      node.attrs.name === "choiceAction" &&
+      node.attrs.value === action,
+  )[0];
+  if (submitter) {
+    (values[submitter.attrs.name] ??= []).push(submitter.attrs.value);
   }
   return values;
 }
@@ -184,6 +194,8 @@ test("keeps an unsent draft when inspecting scenarios and returning to the form"
   );
   assert.deepEqual(openValues.setting, ["one-time-plus-updates"]);
   assert.deepEqual(openValues.reviewId, [belt.reviewId]);
+  assert.deepEqual(openValues.action, ["set-approval-choice"]);
+  assert.deepEqual(openValues.choiceAction, [CHOICE_EXPLANATION_OPEN_ACTION]);
   const opened = handleChoiceExplanationAction(initial, openValues);
   assertNoPermissionWrites(opened);
   assert.equal(opened.status, "viewing-examples");
