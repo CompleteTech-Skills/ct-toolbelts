@@ -132,6 +132,55 @@ test("keeps root field and item errors separate", () => {
   );
 });
 
+test("refines generic item groups when later fields identify a skill or server", () => {
+  const text = [
+    ...header,
+    "items:",
+    "  - kind: skill",
+    "    extra: true",
+    '    name: "bad name"',
+    "    repo: github.com/example/skills",
+    "    path: skills/example",
+    `    commit: ${"a".repeat(40)}`,
+    "  - kind: tool",
+    "    extra: true",
+    '    server: "bad server"',
+    "    package: npm:@example/tools@1.0.0",
+    "    tools:",
+    "      - name: good_tool",
+    `        fingerprint: ${"sha256:" + "a".repeat(64)}`,
+  ].join("\n");
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, false);
+
+  const grouped = groupBeltProblemsByParent(result);
+  assert.equal(grouped.ok, false);
+  assert.deepEqual(
+    grouped.groups
+      .filter((group) => group.id === "items[0]" || group.id === "items[1]")
+      .map(({ id, kind }) => [id, kind]),
+    [
+      ["items[0]", "skill"],
+      ["items[1]", "server"],
+    ],
+  );
+});
+
+test("groups an invalid item kind as a generic item", () => {
+  const result = readBelt(
+    [...header, "items:", "  - kind: bogus"].join("\n"),
+    "portable",
+  );
+  assert.equal(result.ok, false);
+
+  const grouped = groupBeltProblemsByParent(result);
+  assert.equal(grouped.ok, false);
+  assert.deepEqual(
+    grouped.groups.map(({ id, kind }) => [id, kind]),
+    [["items[0]", "item"]],
+  );
+});
+
 test("groups an unlocated parse failure as document-wide and a corrected document as empty", () => {
   const broken = groupBeltProblemsByParent(readBelt("\tname: x\n", "portable"));
   assert.equal(broken.ok, false);

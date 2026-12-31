@@ -40,7 +40,7 @@ type Parent = {
 const TOOL_FIELD = /^items\[(0|[1-9]\d*)\]\.tools\[(0|[1-9]\d*)\](?:$|\.|\[)/;
 const ITEM_FIELD = /^items\[(0|[1-9]\d*)\](?:$|\.|\[)/;
 const SKILL_FIELDS = new Set(["name", "repo", "path", "commit", "found_on"]);
-const SERVER_FIELDS = new Set(["kind", "server", "package", "url", "tools"]);
+const SERVER_FIELDS = new Set(["server", "package", "url", "tools"]);
 
 function parentFor(field: string): Parent {
   const toolMatch = TOOL_FIELD.exec(field);
@@ -98,6 +98,11 @@ export function groupBeltProblemsByParent(
     if (!bucket) {
       bucket = { parent, problems: [] };
       buckets.set(parent.id, bucket);
+    } else if (
+      bucket.parent.kind === "item" &&
+      (parent.kind === "skill" || parent.kind === "server")
+    ) {
+      bucket.parent.kind = parent.kind;
     }
     bucket.problems.push({ ...problem, ordinal });
   });
