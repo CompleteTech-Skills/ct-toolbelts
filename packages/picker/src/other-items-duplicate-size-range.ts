@@ -25,6 +25,8 @@ export type DuplicateOtherItemSizeRange =
       readonly supported: true;
       readonly previousKnownTokens: number;
       readonly currentKnownTokens: number;
+      readonly previousKnownReadings: number;
+      readonly currentKnownReadings: number;
       readonly previousUnknownSizes: number;
       readonly currentUnknownSizes: number;
       readonly groups: readonly DuplicateOtherItemSizeGroup[];
@@ -65,16 +67,21 @@ function grouped(items: readonly OtherItem[]) {
 
 function totals(items: readonly OtherItem[]): {
   known: number;
+  knownReadings: number;
   unknown: number;
 } {
   let known = 0;
+  let knownReadings = 0;
   let unknown = 0;
   for (const item of items) {
     assertValidTokens(item.tokens);
     if (item.tokens === null) unknown += 1;
-    else known += item.tokens;
+    else {
+      known += item.tokens;
+      knownReadings += 1;
+    }
   }
-  return { known, unknown };
+  return { known, knownReadings, unknown };
 }
 
 /** Compares duplicate labels as multisets; no row is paired by report position. */
@@ -189,6 +196,8 @@ export function compareDuplicateOtherItemSizes(
     supported: true,
     previousKnownTokens: previousTotals.known,
     currentKnownTokens: currentTotals.known,
+    previousKnownReadings: previousTotals.knownReadings,
+    currentKnownReadings: currentTotals.knownReadings,
     previousUnknownSizes: previousTotals.unknown,
     currentUnknownSizes: currentTotals.unknown,
     groups,
@@ -254,8 +263,10 @@ export function duplicateOtherItemSizeRangeSection(
 
   const hasUnknownSizes =
     result.previousUnknownSizes > 0 || result.currentUnknownSizes > 0;
+  const hasKnownSizes =
+    result.previousKnownReadings > 0 || result.currentKnownReadings > 0;
   const totalLine = hasUnknownSizes
-    ? result.previousKnownTokens === 0 && result.currentKnownTokens === 0
+    ? !hasKnownSizes
       ? `No known item sizes are available; unknown item sizes: ${result.previousUnknownSizes} before, ${result.currentUnknownSizes} now.`
       : result.previousKnownTokens === result.currentKnownTokens
         ? `The known-size subtotal is unchanged at about ${result.currentKnownTokens} tokens; unknown item sizes: ${result.previousUnknownSizes} before, ${result.currentUnknownSizes} now.`

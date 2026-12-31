@@ -165,6 +165,21 @@ test("qualifies known subtotals and reports unknown sizes across all items", () 
   assert.doesNotMatch(html(unknownOnly), /total .*0 tokens/);
 });
 
+test("reports known zero-token readings alongside unknown sizes", () => {
+  const result = compareDuplicateOtherItemSizes(
+    report([item("tool", "dupe", 0), item("tool", "dupe", null)]),
+    report([item("tool", "dupe", 0), item("tool", "dupe", null)]),
+  );
+
+  assert.equal(result.previousKnownReadings, 1);
+  assert.equal(result.currentKnownReadings, 1);
+  assert.match(
+    html(result),
+    /known-size subtotal is unchanged at about 0 tokens; unknown item sizes: 1 before, 1 now/,
+  );
+  assert.doesNotMatch(html(result), /No known item sizes are available/);
+});
+
 test("groups by kind and name and distinguishes unsupported reporting", () => {
   const result = compareDuplicateOtherItemSizes(
     report([
