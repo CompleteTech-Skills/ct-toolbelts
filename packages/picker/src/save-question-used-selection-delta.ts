@@ -27,6 +27,7 @@ export type SaveQuestionUsedSelectionDelta = {
 };
 
 type RawDeltaItem = {
+  key: string;
   ref: ItemRef;
   kind: BeltItem["kind"];
   label: string;
@@ -64,9 +65,11 @@ function baseSkillDisplayLabel(label: string, context: string): string {
 function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
   const ref = freezeRef(entry.ref);
   if (entry.item.kind === "skill") {
+    const { name, repo, path, commit } = entry.item;
     const context = skillContext(entry.item);
     return [
       {
+        key: JSON.stringify([refKey(ref), "skill", name, repo, path, commit]),
         ref,
         kind: "skill",
         label: entry.label,
@@ -78,6 +81,13 @@ function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
   }
 
   const toolItem = entry.item;
+  const serverKey = [
+    refKey(ref),
+    "tool",
+    toolItem.server,
+    toolItem.package,
+    toolItem.url,
+  ];
   const sourceDetail = toolItem.package ?? toolItem.url ?? null;
   if (toolItem.tools.length === 0) {
     const context = toolItem.server;
@@ -86,6 +96,7 @@ function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
       : `${entry.label} (${context})`;
     return [
       {
+        key: JSON.stringify(serverKey),
         ref,
         kind: "tool",
         label: entry.label,
@@ -99,6 +110,7 @@ function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
   return toolItem.tools.map((tool) => {
     const context = `${toolItem.server}/${tool.name}`;
     return {
+      key: JSON.stringify([...serverKey, tool.name, tool.fingerprint]),
       ref,
       kind: "tool",
       label: context,
@@ -207,7 +219,7 @@ function buildSummaryText(
 /**
  * Compare the live `selected` references against `question`'s initial checked
  * used items. Matches strictly by typed `ItemRef` (`kind` and `id`), keeps
- * each named tool separate, produces deterministic order independent of
+ * each named tool once per reference, produces deterministic order independent of
  * candidate ordering, and never mutates inputs or writes to storage.
  */
 export function compareSaveQuestionUsedSelection(
@@ -236,6 +248,7 @@ export function compareSaveQuestionUsedSelection(
 
   let initialCheckedCount = 0;
   let currentSelectedCount = 0;
+  const seen = new Set<string>();
   const rawMeta: Array<{
     raw: RawDeltaItem;
     status: "left" | "added" | "same";
@@ -243,8 +256,6 @@ export function compareSaveQuestionUsedSelection(
 
   for (const entry of question.items) {
     const isSelected = selectedKeys.has(refKey(entry.ref));
-    if (entry.checked) initialCheckedCount++;
-    if (isSelected) currentSelectedCount++;
 
     const status: "left" | "added" | "same" =
       entry.checked && !isSelected
@@ -254,6 +265,10 @@ export function compareSaveQuestionUsedSelection(
           : "same";
 
     for (const raw of expandDeltaItems(entry)) {
+      if (seen.has(raw.key)) continue;
+      seen.add(raw.key);
+      if (entry.checked) initialCheckedCount++;
+      if (isSelected) currentSelectedCount++;
       rawMeta.push({ raw, status });
     }
   }
