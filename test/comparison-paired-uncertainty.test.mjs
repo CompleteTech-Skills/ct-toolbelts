@@ -516,6 +516,92 @@ test("integer percentile ranks retain a zero observation in both search directio
   }
 });
 
+for (const swapped of [false, true]) {
+  const bounds = swapped ? [-239, 0] : [0, 239];
+  test(`interpolating across zero gives token bounds [${bounds.join(", ")}] in the report and Markdown`, async () => {
+    const jobs = Array.from({ length: 10 }, (_, i) =>
+      ["original", "paraphrase"].map((wording) => ({
+        id: `${i}-${wording}`,
+        pairId: String(i),
+        wording,
+        query: String(i),
+        acceptableIds: ["target"],
+      })),
+    ).flat();
+    const answer = (tokens) => ({
+      ids: ["target"],
+      text: "x".repeat(4 * tokens),
+    });
+    const variable = async (query) => answer(Number(query) < 3 ? 401 : 1);
+    const constant = async () => answer(2);
+    const report = swapped
+      ? await comparePairedSearches(jobs, constant, variable)
+      : await comparePairedSearches(jobs, variable, constant);
+
+    // Rank 25.025 gives (-1 * 975 + 39 * 25) / 1000, exactly zero.
+    const result = computePairedUncertainty(report, {
+      seed: 11,
+      resamples: 1002,
+      confidenceLevel: 0.95,
+    });
+    assert.deepEqual(result.warnings, []);
+    const { lower, upper } = result.tokenCostDiff.interval;
+    assert.deepEqual([lower, upper], bounds);
+    const row = pairedUncertaintyMarkdown(result)
+      .split("\n")
+      .find((line) => line.startsWith("| Estimated tokens per wording |"));
+    assert.ok(row.endsWith(`| [${bounds.join(", ")}] | ok |`), row);
+  });
+}
+
+function threePairReport(tokenDeltas) {
+  const tie = {
+    indexHit: false,
+    plainHit: false,
+    indexTokens: 1,
+    plainTokens: 1,
+  };
+  const pairs = tokenDeltas.map((delta, i) =>
+    makePair(String(i), {
+      original: {
+        indexHit: delta > 0,
+        plainHit: delta < 0,
+        indexTokens: 1 + Math.max(0, delta),
+        plainTokens: 1 + Math.max(0, -delta),
+      },
+      paraphrase: tie,
+    }),
+  );
+  return makeReport(pairs);
+}
+
+test("fractional draw means cancel before division by the wording count", () => {
+  // Seed 6 draws totals of -2 and 23 across six wordings. With rank 0.08
+  // the lower numerator is -2 * 92 + 23 * 8, exactly zero.
+  const report = threePairReport([-9, 16, 16]);
+  const result = computePairedUncertainty(report, {
+    seed: 6,
+    resamples: 2,
+    confidenceLevel: 0.84,
+  });
+  const { lower, upper } = result.tokenCostDiff.interval;
+  assert.deepEqual([lower, upper], [0, 3.5]);
+});
+
+test("interpolation across zero preserves tiny nonzero bounds for both metrics", () => {
+  // Seed 6 draws totals of -1 and 1 across six wordings.
+  const report = threePairReport([-1, 1, 1]);
+  const result = computePairedUncertainty(report, {
+    seed: 6,
+    resamples: 2,
+    confidenceLevel: 3e-17,
+  });
+  for (const metric of [result.hitRateDiff, result.tokenCostDiff]) {
+    const { lower, upper } = metric.interval;
+    assert.deepEqual([lower, upper], [-5e-18, 5e-18]);
+  }
+});
+
 test("fractional ranks interpolate symmetrically even just past a zero observation", async () => {
   for (const indexWins of [true, false]) {
     const report = await hitsReport(10, 3, indexWins, { bothWordings: true });

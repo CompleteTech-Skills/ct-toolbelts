@@ -217,50 +217,74 @@ function createPrng(seed: number): () => number {
 
 type BootstrapTail = {
   offset: number;
-  outerWeight: number;
-  innerWeight: number;
+  outerWeight: bigint;
+  innerWeight: bigint;
+  places: number;
   tooFewDraws: boolean;
 };
+
+// Express the shortest round-trip decimal as an integer times 10^-places.
+function decimalParts(value: number): { digits: bigint; places: number } {
+  const [coefficient, exponent] = Math.abs(value).toExponential().split("e");
+  const digits = coefficient.replace(".", "");
+  return {
+    digits: BigInt(digits) * (value < 0 ? -1n : 1n),
+    places: digits.length - 1 - Number(exponent),
+  };
+}
 
 function bootstrapTail(
   resamples: number,
   confidenceLevel: number,
 ): BootstrapTail {
-  // Use the shortest decimal representation, including for very small levels.
   // Subtracting 0.95 in binary can push an exact rank of 25 past a tie.
-  const [coefficient, exponent] = confidenceLevel.toExponential().split("e");
-  const digits = coefficient.replace(".", "");
-  const places = digits.length - 1 - Number(exponent);
+  const { digits, places } = decimalParts(confidenceLevel);
   const unit = 10n ** BigInt(places);
 
-  // Divide the remaining probability by two as 5/10. Keep the rank
-  // in decimal units until the whole steps and both weights are separate.
-  const tail = (unit - BigInt(digits)) * 5n;
+  // Divide by two as 5/10 so both weights stay exact through interpolation.
+  const tail = (unit - digits) * 5n;
   const scale = unit * 10n;
   const rank = BigInt(resamples - 1) * tail;
   const remainder = rank % scale;
   return {
     offset: Number(rank / scale),
-    outerWeight: Number(`${scale - remainder}e-${places + 1}`),
-    innerWeight: Number(`${remainder}e-${places + 1}`),
+    outerWeight: scale - remainder,
+    innerWeight: remainder,
+    places: places + 1,
     tooFewDraws: BigInt(resamples) * tail < scale,
   };
 }
 
-function quantile(outer: number, inner: number, tail: BootstrapTail): number {
-  const { outerWeight, innerWeight } = tail;
-  if (innerWeight === 0 || outer === inner) return outer;
-  // Across zero the difference could overflow. For same-sign neighbors,
-  // interpolate from the value closer to zero in both search directions
-  // so rounding cannot reverse nearby percentiles.
-  if ((outer <= 0 && inner >= 0) || (inner <= 0 && outer >= 0)) {
-    return outer * outerWeight + inner * innerWeight;
+function quantile(
+  outerSum: number,
+  innerSum: number,
+  count: number,
+  tail: BootstrapTail,
+): number {
+  const { outerWeight, innerWeight, places } = tail;
+  if (innerWeight === 0n || outerSum === innerSum) return outerSum / count;
+
+  if ((outerSum < 0 && innerSum > 0) || (innerSum < 0 && outerSum > 0)) {
+    // Opposite signs can cancel exactly. Align the draw totals (including
+    // half hits or tokens per pair) before rounding either weighted term.
+    const a = decimalParts(outerSum);
+    const b = decimalParts(innerSum);
+    const common = Math.max(a.places, b.places);
+    const weighted =
+      a.digits * 10n ** BigInt(common - a.places) * outerWeight +
+      b.digits * 10n ** BigInt(common - b.places) * innerWeight;
+    return Number(`${weighted}e${-common - places}`) / count;
   }
+
+  // Interpolate from the value closer to zero in both search directions
+  // so rounding cannot reverse nearby percentiles.
+  const outer = outerSum / count;
+  const inner = innerSum / count;
   const [near, far, weight] =
     Math.abs(outer) < Math.abs(inner)
       ? [outer, inner, innerWeight]
       : [inner, outer, outerWeight];
-  const estimate = near + (far - near) * weight;
+  const estimate = near + (far - near) * Number(`${weight}e-${places}`);
   // A rounded difference can overshoot the far endpoint when weight rounds to one.
   return far > 0 ? Math.min(estimate, far) : Math.max(estimate, far);
 }
@@ -298,27 +322,29 @@ function summarizeMetric(
   const mean = sum / values.length;
 
   const draw = createPrng(seed);
-  const bootstrapMeans = new Array<number>(resamples);
+  const bootstrapSums = new Array<number>(resamples);
   for (let r = 0; r < resamples; r += 1) {
     let sampleSum = 0;
     for (let i = 0; i < values.length; i += 1) {
       const idx = Math.floor(draw() * values.length);
       sampleSum += values[idx]!;
     }
-    bootstrapMeans[r] = sampleSum / values.length;
+    bootstrapSums[r] = sampleSum;
   }
-  bootstrapMeans.sort((a, b) => a - b);
+  bootstrapSums.sort((a, b) => a - b);
 
   const first = tail.offset;
   const last = resamples - 1 - tail.offset;
   const lower = quantile(
-    bootstrapMeans[first]!,
-    bootstrapMeans[first + 1]!,
+    bootstrapSums[first]!,
+    bootstrapSums[first + 1]!,
+    values.length,
     tail,
   );
   const upper = quantile(
-    bootstrapMeans[last]!,
-    bootstrapMeans[last - 1]!,
+    bootstrapSums[last]!,
+    bootstrapSums[last - 1]!,
+    values.length,
     tail,
   );
 
