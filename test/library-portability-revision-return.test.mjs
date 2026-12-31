@@ -256,6 +256,102 @@ async function compareCopies(selected, current) {
   return review(selected, async () => ({ entries: [current], unreadable: [] }));
 }
 
+function assertIncomplete(result, id) {
+  assert.equal(result.status, "incomplete");
+  assert.equal(result.reason, "unreadable-records");
+  assert.deepEqual(result.unreadable, [id]);
+  assert.equal(result.changes, null);
+  assert.ok(!("alternative" in result));
+  const html = renderUpdate(result.view).main;
+  assert.match(html, /incomplete/i);
+  assert.doesNotMatch(html, /<h2>|Review it separately/);
+  return html;
+}
+
+test("a duplicate key in either copy prevents comparing unchecked warnings", async () => {
+  const selected = entry([server("alpha")]);
+  const broken = {
+    ...selected,
+    text: selected.text.replace(
+      '"items":',
+      '"description":"one","description":"two","items":',
+    ),
+  };
+  for (const [before, after, label] of [
+    [selected, broken, "Current"],
+    [broken, selected, "Previous"],
+  ]) {
+    const html = assertIncomplete(
+      await compareCopies(before, after),
+      selected.id,
+    );
+    assert.ok(html.includes(label));
+    assert.match(html, /Duplicate mapping key\./);
+    assert.match(html, /description, line 5/);
+    assert.match(html, /Keep only one value for this key\./);
+  }
+
+  const corrected = broken.text.replace('"description":"two",', "");
+  const result = await compareCopies(selected, {
+    ...selected,
+    text: corrected,
+  });
+  assert.equal(result.changes.continuing[0].current.server, "alpha");
+});
+
+test("reader size and nesting failures are shown for both copies", async () => {
+  const selected = entry([server("alpha")]);
+  const oversized = {
+    ...selected,
+    text: " ".repeat(256 * 1024) + selected.text,
+  };
+  const nested = { ...selected, text: "[".repeat(12) + "0" + "]".repeat(12) };
+  const html = assertIncomplete(
+    await compareCopies(oversized, nested),
+    selected.id,
+  );
+  assert.match(html, /Previous.*Belt exceeds the maximum size\./s);
+  assert.match(html, /Current.*Maximum nesting depth exceeded\./s);
+});
+
+test("malformed alternatives are unreadable even under the old id", async () => {
+  const selected = entry([server("alpha")]);
+  const imported = entry([server("alpha", true)], "imported");
+  for (const candidate of [
+    { ...imported, text: undefined },
+    { ...imported, text: "" },
+    { ...imported, origin: "unknown" },
+    { ...imported, storedAt: null },
+    { ...imported, version: 2 },
+    { ...imported, id: selected.id, text: undefined },
+    { ...selected, name: undefined },
+  ]) {
+    assertIncomplete(await compareCopies(selected, candidate), candidate.id);
+  }
+  assertIncomplete(
+    await compareCopies(selected, { ...imported, id: undefined }),
+    "invalid-library-entry",
+  );
+});
+
+test("a duplicate alternative id is ambiguous across the entire listing in either order", async () => {
+  const selected = entry([server("alpha")]);
+  const imported = entry([server("alpha", true)], "imported");
+  const newer = entry([server("alpha", true)], "imported", "2.0.0");
+  for (const other of [newer, { ...newer, name: "another-belt" }]) {
+    for (const entries of [
+      [imported, other],
+      [other, imported],
+    ]) {
+      const result = await review(selected, async () => ({
+        entries,
+        unreadable: [],
+      }));
+      assertIncomplete(result, imported.id);
+    }
+  }
+});
+
 function fields(issues) {
   return issues.map((issue) => issue.field);
 }
@@ -275,6 +371,119 @@ async function mixedItems() {
   assert.equal(valid.ok, true);
   return valid.belt.items;
 }
+
+function withTasks(tasks) {
+  const copy = entry([server("alpha", true)]);
+  copy.text = JSON.stringify({ ...JSON.parse(copy.text), tasks }, null, 2);
+  return copy;
+}
+
+test("changing the duplicated task at the same position resolves one warning and adds another", async () => {
+  const { changes } = await compareCopies(
+    withTasks(["build", "test", "build"]),
+    withTasks(["build", "test", "test"]),
+  );
+  assert.deepEqual(changes.continuing, []);
+  assert.deepEqual(fields(changes.resolved), ["tasks[2]"]);
+  assert.deepEqual(fields(changes.new), ["tasks[2]"]);
+  assert.match(changes.resolved[0].fix, /tasks\[0\]/);
+  assert.match(changes.new[0].fix, /tasks\[1\]/);
+});
+
+test("moving repeated tasks preserves each occurrence and displays only the current fixes", async () => {
+  const { changes, view } = await compareCopies(
+    withTasks(["build", "build", "test", "build", ""]),
+    withTasks(["", "build", "build", "test", "build"]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.deepEqual(
+    changes.continuing.map(({ previous, current }) => [
+      previous.field,
+      current.field,
+    ]),
+    [
+      ["tasks[1]", "tasks[2]"],
+      ["tasks[3]", "tasks[4]"],
+      ["tasks[4]", "tasks[0]"],
+    ],
+  );
+  const html = renderUpdate(view).main;
+  const { previous, current } = changes.continuing[0];
+  assert.ok(
+    html.includes(`Previously at ${previous.field}, line ${previous.line}`),
+  );
+  assert.ok(html.includes(`Now at ${current.field}, line ${current.line}`));
+  assert.ok(html.includes(current.fix));
+  assert.ok(!html.includes(previous.fix));
+});
+
+test("non-text tasks keep type errors with the same value across a reorder", async () => {
+  const { changes } = await compareCopies(
+    withTasks([false, { a: 1, b: 2 }]),
+    withTasks([{ b: 2, a: 1 }, 0]),
+  );
+  assert.deepEqual(fields(changes.resolved), ["tasks[0]"]);
+  assert.deepEqual(fields(changes.new), ["tasks[1]"]);
+  assert.equal(changes.continuing.length, 1);
+  assert.equal(changes.continuing[0].previous.field, "tasks[1]");
+  assert.equal(changes.continuing[0].current.field, "tasks[0]");
+});
+
+test("a moved found_on warning follows the README skill and its value", async () => {
+  const [skill, tools] = await mixedItems();
+  const { changes, view } = await compareCopies(
+    entry([{ ...skill, found_on: ["Bad Site", "skills.sh"] }, tools]),
+    entry([tools, { ...skill, found_on: ["skills.sh", "Bad Site"] }]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  assert.equal(changes.continuing.length, 1);
+  const [{ previous, current }] = changes.continuing;
+  assert.equal(previous.field, "items[0].found_on[0]");
+  assert.equal(current.field, "items[1].found_on[1]");
+  const html = renderUpdate(view).main;
+  assert.ok(
+    html.includes(`Previously at ${previous.field}, line ${previous.line}`),
+  );
+  assert.ok(html.includes(`Now at ${current.field}, line ${current.line}`));
+  assert.ok(html.includes(current.fix));
+});
+
+test("different sites or skills cannot inherit a found_on warning", async () => {
+  const [skill] = await mixedItems();
+  const broken = { ...skill, found_on: ["Bad Site"] };
+  for (const replacement of [
+    { ...broken, found_on: ["Other Site"] },
+    { ...broken, path: "skills/other" },
+  ]) {
+    const { changes } = await compareCopies(
+      entry([broken]),
+      entry([replacement]),
+    );
+    assert.deepEqual(changes.continuing, []);
+    assert.deepEqual(fields(changes.resolved), ["items[0].found_on[0]"]);
+    assert.deepEqual(fields(changes.new), ["items[0].found_on[0]"]);
+  }
+});
+
+test("a skill missing its path still tracks repeated sites within its own list", async () => {
+  const [skill] = await mixedItems();
+  const broken = { ...skill, path: undefined };
+  const { changes, view } = await compareCopies(
+    entry([{ ...broken, found_on: ["skills.sh", "skills.sh", "skillsmp"] }]),
+    entry([{ ...broken, found_on: ["skillsmp", "skills.sh", "skills.sh"] }]),
+  );
+  assert.deepEqual(changes.resolved, []);
+  assert.deepEqual(changes.new, []);
+  const duplicate = changes.continuing.find(({ current }) =>
+    current.field.includes("found_on"),
+  );
+  assert.equal(duplicate.previous.field, "items[0].found_on[1]");
+  assert.equal(duplicate.current.field, "items[0].found_on[2]");
+  assert.match(duplicate.current.fix, /items\[0\]\.found_on\[1\]/);
+  assert.ok(renderUpdate(view).main.includes(duplicate.current.fix));
+});
 
 test("a bad commit follows the README skill past the server and shows both locations", async () => {
   const [skill, tools] = await mixedItems();

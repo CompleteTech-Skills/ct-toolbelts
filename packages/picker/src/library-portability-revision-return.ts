@@ -1,5 +1,6 @@
 import type { LibraryEntry } from "../../core/src/belt-library.ts";
 import {
+  ensureBeltSourceParseable,
   parseBeltSource,
   type BeltProblem,
 } from "../../core/src/belt-reader.ts";
@@ -57,30 +58,45 @@ function copyEntry({
   return { id, origin, name, version, storedAt, text };
 }
 
-async function snapshot(library: LibraryRevisionReader, selectedId: string) {
+async function snapshot(library: LibraryRevisionReader) {
   const { entries, unreadable } = await library.list();
-  const copies = entries.map(copyEntry);
-  const failures = [...unreadable];
-  // Reject ambiguous IDs before selection can choose the first match.
-  if (
-    !failures.length &&
-    copies.filter((entry) => entry.id === selectedId).length > 1
-  )
-    failures.push(selectedId);
-  return { entries: copies, unreadable: failures };
+  return { entries: entries.map(copyEntry), unreadable: [...unreadable] };
 }
 
 const itemPrefix = /^items\[(\d+)\](?=\.|$)/;
 const toolPrefix = /^\.tools\[(\d+)\](?=\.|$)/;
+const taskField = /^tasks\[(\d+)\]$/;
+const siteField = /^\.found_on\[(\d+)\]$/;
+
+type ListKey = [value: string, occurrence: number];
 
 type Item = {
   key: string;
   server: string | null;
+  foundOn?: ListKey[];
   tools?: { names: (string | null)[]; repeated: Set<string> };
 };
 
 function usableIdentity(value: unknown): value is string {
   return typeof value === "string" && value.trim().length > 0;
+}
+
+function listKeys(values: unknown): ListKey[] {
+  if (!Array.isArray(values)) return [];
+  const counts = new Map<string, number>();
+  return values.map((value: unknown) => {
+    // Even invalid non-text entries can repeat. Match the reader's treatment
+    // of mappings as independent of key order.
+    const key = JSON.stringify(value, (_, part: unknown) => {
+      if (!part || typeof part !== "object" || Array.isArray(part)) return part;
+      return Object.fromEntries(
+        Object.entries(part).sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      );
+    });
+    const occurrence = counts.get(key) ?? 0;
+    counts.set(key, occurrence + 1);
+    return [key, occurrence];
+  });
 }
 
 function describeTools(tools: unknown[]) {
@@ -101,50 +117,32 @@ function describeTools(tools: unknown[]) {
   return { names, repeated };
 }
 
-// Use the reader's source parser for labels even when a schema error prevents
-// readBelt from returning a belt. Use the same identities as its duplicate checks.
-function readItems(text: string): (Item | null)[] {
-  try {
-    const { value } = parseBeltSource(text);
-    if (
-      !value ||
-      typeof value !== "object" ||
-      !("items" in value) ||
-      !Array.isArray(value.items)
-    )
-      return [];
-    return value.items.map((item: unknown, index) => {
-      if (!item || typeof item !== "object" || !("kind" in item)) return null;
-      if (
-        item.kind === "skill" &&
-        "repo" in item &&
-        usableIdentity(item.repo) &&
-        "path" in item &&
-        usableIdentity(item.path)
-      ) {
-        return {
-          key: JSON.stringify(["skill", item.repo, item.path]),
-          server: null,
-        };
-      }
-      if (item.kind !== "tool") return null;
-      const server =
-        "server" in item && usableIdentity(item.server) ? item.server : null;
-      return {
-        key: JSON.stringify(["tool", server ?? index]),
-        server,
-        tools: describeTools(
-          "tools" in item && Array.isArray(item.tools) ? item.tools : [],
-        ),
-      };
-    });
-  } catch {
-    return [];
+function describeItem(item: unknown, index: number): Item | null {
+  if (!item || typeof item !== "object" || !("kind" in item)) return null;
+  if (item.kind === "skill") {
+    const repo = "repo" in item && usableIdentity(item.repo) ? item.repo : null;
+    const path = "path" in item && usableIdentity(item.path) ? item.path : null;
+    return {
+      key: JSON.stringify(["skill", repo, path, repo && path ? null : index]),
+      server: null,
+      foundOn: "found_on" in item ? listKeys(item.found_on) : [],
+    };
   }
+  if (item.kind !== "tool") return null;
+  const server =
+    "server" in item && usableIdentity(item.server) ? item.server : null;
+  return {
+    key: JSON.stringify(["tool", server ?? index]),
+    server,
+    tools: describeTools(
+      "tools" in item && Array.isArray(item.tools) ? item.tools : [],
+    ),
+  };
 }
 
 type Revision = {
   issues: Issue[];
+  tasks: ListKey[];
   items: (Item | null)[];
   // A null value marks a repeated identity. Keep each occurrence in items.
   byKey: Map<string, Item | null>;
@@ -154,16 +152,20 @@ function revisionIssues(
   review: LibraryPortabilityEntryReview,
   text: string,
 ): Revision {
-  let items: (Item | null)[] | undefined;
+  // Both sources parsed, but a schema error can prevent readBelt from
+  // returning the values needed to identify a moved list entry.
+  const value = review.needsEditing ? parseBeltSource(text).value : null;
+  const root = value && typeof value === "object" ? value : {};
+  const tasks = "tasks" in root ? listKeys(root.tasks) : [];
+  const items =
+    "items" in root && Array.isArray(root.items)
+      ? root.items.map(describeItem)
+      : [];
   const result: Issue[] = [];
   function add(scope: Issue["scope"], problems: BeltProblem[]) {
     for (const problem of problems) {
       const match = itemPrefix.exec(problem.field);
-      let server = null;
-      if (match) {
-        items ??= readItems(text);
-        server = items[Number(match[1])]?.server ?? null;
-      }
+      const server = match ? (items[Number(match[1])]?.server ?? null) : null;
       result.push({ ...problem, scope, server });
     }
   }
@@ -171,13 +173,15 @@ function revisionIssues(
   add("local-only", review.localOnlyProblems);
   add("portable-only", review.portableOnlyProblems);
   const byKey = new Map<string, Item | null>();
-  for (const item of items ?? []) {
+  for (const item of items) {
     if (item) byKey.set(item.key, byKey.has(item.key) ? null : item);
   }
-  return { issues: result, items: items ?? [], byKey };
+  return { issues: result, tasks, items, byKey };
 }
 
 function fieldKey(field: string, revision: Revision, other: Revision) {
+  const task = taskField.exec(field);
+  if (task) return ["tasks", revision.tasks[Number(task[1])]];
   const prefix = itemPrefix.exec(field);
   if (!prefix) return field;
   const index = Number(prefix[1]);
@@ -189,6 +193,9 @@ function fieldKey(field: string, revision: Revision, other: Revision) {
   const repeated = revision.byKey.get(item.key) === null || peer === null;
   const itemKey = [item.key, repeated ? index : null];
   const relative = field.slice(prefix[0].length);
+  const site = siteField.exec(relative);
+  const siteKey = site && item.foundOn?.[Number(site[1])];
+  if (siteKey) return [itemKey, "found_on", siteKey];
   const tool = toolPrefix.exec(relative);
   if (!tool || !item.tools) return [itemKey, relative];
   const toolIndex = Number(tool[1]);
@@ -244,8 +251,29 @@ const checks = {
   "portable-only": "Portable check.",
 };
 
-function location(issue: Issue): string {
+function location(issue: BeltProblem): string {
   return `${issue.field}, line ${issue.line}`;
+}
+
+function parseErrors(
+  label: string,
+  text: string,
+  review: LibraryPortabilityEntryReview,
+): ViewNode[] {
+  try {
+    ensureBeltSourceParseable(text);
+    return [];
+  } catch {
+    // Both modes stop at the same parse error, before any schema checks.
+    const [problem] = review.sharedProblems;
+    return [
+      el(
+        "p",
+        {},
+        `${label} copy could not be parsed at ${location(problem)}. ${problem.message} ${problem.fix}`,
+      ),
+    ];
+  }
 }
 
 function section(
@@ -289,7 +317,7 @@ export async function reviewLibraryPortabilityRevisionReturn(
   library: LibraryRevisionReader,
 ): Promise<LibraryPortabilityRevisionReturn> {
   const prior = copyEntry(selected);
-  const listing = snapshot(library, prior.id);
+  const listing = snapshot(library);
   const reader = { list: () => listing };
   const selection = await reconcileLibraryRevisionSelection(prior, reader);
   function screen(message: string, ...details: ViewNode[]): PickerView {
@@ -310,12 +338,32 @@ export async function reviewLibraryPortabilityRevisionReturn(
   }
 
   const unavailable = { changes: null, exportCleared: false } as const;
+  function incomplete(
+    unreadable: readonly string[],
+    ...details: ViewNode[]
+  ): LibraryPortabilityRevisionReturn {
+    return {
+      ...unavailable,
+      status: "incomplete",
+      reason: "unreadable-records",
+      unreadable,
+      view: screen(
+        `The comparison is incomplete. Unreadable records include ${unreadable.join(", ")}.`,
+        ...details,
+      ),
+    };
+  }
+
   if (selection.status === "incomplete") {
-    const message =
-      selection.reason === "read-failed"
-        ? "The library could not be read. The comparison is incomplete."
-        : `The comparison is incomplete. Unreadable records include ${selection.unreadable.join(", ")}.`;
-    return { ...unavailable, ...selection, view: screen(message) };
+    if (selection.reason === "unreadable-records")
+      return incomplete(selection.unreadable);
+    return {
+      ...unavailable,
+      ...selection,
+      view: screen(
+        "The library could not be read. The comparison is incomplete.",
+      ),
+    };
   }
   if (selection.status === "missing") {
     return {
@@ -329,11 +377,26 @@ export async function reviewLibraryPortabilityRevisionReturn(
     selection.status === "alternative"
       ? selection.alternative
       : selection.entry;
+  // Selection takes the first match. Check its ID across the entire snapshot,
+  // including records with a different name or origin.
+  if (!usableIdentity(entry.id)) return incomplete(["invalid-library-entry"]);
+  if (
+    (await listing).entries.filter((candidate) => candidate.id === entry.id)
+      .length !== 1
+  )
+    return incomplete([entry.id]);
+
+  const review = await reviewLibraryPortability(reader);
+  if (review.unreadable.length) return incomplete(review.unreadable);
+  const current = review.entries.find((candidate) => candidate.id === entry.id);
+  if (!current) return incomplete([entry.id]);
   if (
     selection.status === "alternative" ||
     entry.origin !== prior.origin ||
     entry.name !== prior.name
   ) {
+    const errors = parseErrors("Alternative", entry.text, current);
+    if (errors.length) return incomplete([entry.id], ...errors);
     const { id, origin, name, version, storedAt } = entry;
     return {
       ...unavailable,
@@ -345,23 +408,16 @@ export async function reviewLibraryPortabilityRevisionReturn(
     };
   }
 
-  const review = await reviewLibraryPortability(reader);
-  const current = review.entries.find((candidate) => candidate.id === prior.id);
   const previousReview = await reviewLibraryPortability({
     list: async () => ({ entries: [prior], unreadable: [] }),
   });
   const previous = previousReview.entries[0];
-  if (review.unreadable.length || !current || !previous) {
-    return {
-      ...unavailable,
-      status: "incomplete",
-      reason: "unreadable-records",
-      unreadable: review.unreadable.length ? review.unreadable : [prior.id],
-      view: screen(
-        "The comparison is incomplete. The library could not identify both revisions reliably.",
-      ),
-    };
-  }
+  if (!previous) return incomplete([prior.id]);
+  const errors = [
+    ...parseErrors("Previous", prior.text, previous),
+    ...parseErrors("Current", entry.text, current),
+  ];
+  if (errors.length) return incomplete([entry.id], ...errors);
   const changes = compare(
     revisionIssues(previous, prior.text),
     revisionIssues(current, entry.text),
