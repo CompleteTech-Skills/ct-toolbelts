@@ -755,6 +755,32 @@ export function searchIndex(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): IndexSearchResult {
+  return runIndexSearch(entries, query).result;
+}
+
+export type RankedEvidence = Pick<IndexHit, "id" | "matched">;
+
+/** Keep the visible evidence from the same ranking that produced the first page. */
+export function searchIndexWithEvidence(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): { result: IndexSearchResult; evidence: RankedEvidence[] } {
+  const { result, visible } = runIndexSearch(entries, query);
+  // The caller can edit the returned page independently of the session.
+  for (const hit of result.hits) {
+    hit.matched = hit.matched.map((match) => ({ ...match }));
+  }
+  const evidence = visible.map(({ entry, matched }) => ({
+    id: entry.id,
+    matched,
+  }));
+  return { result, evidence };
+}
+
+function runIndexSearch(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): { result: IndexSearchResult; visible: ScoredEntry[] } {
   const parsed = parseQuery(query);
 
   const { limit, offset } = validateIndexPagination(query);
@@ -788,7 +814,7 @@ export function searchIndex(
     result.nextOffset = offset + hits.length;
   }
 
-  return result;
+  return { result, visible };
 }
 
 export function entryDetails(
