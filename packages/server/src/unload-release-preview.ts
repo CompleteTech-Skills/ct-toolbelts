@@ -1,6 +1,7 @@
 import {
   exactLoadScoreRaw,
   type LoadScore,
+  type LoadScoreInput,
 } from "../../core/src/load-score.ts";
 import {
   scoreSession,
@@ -117,6 +118,19 @@ function buildAfterContext(
     ...context,
     capacityOnlyResidents: [...existing, ...extra],
   };
+}
+
+// Context entries keep their tokens across unload. Only the integer estimates
+// for loaded keys without an entry can change. The session scorer has already
+// selected the largest shown size per key among the owners on each side.
+function countedShownTokens(input: LoadScoreInput): bigint {
+  let tokens = 0n;
+  for (const item of input.items) {
+    if (item.loaded && !item.inContext && item.definitionInContext !== false) {
+      tokens += BigInt(item.tokens);
+    }
+  }
+  return tokens;
 }
 
 // Round the signed difference once, even if its numerator and denominator
@@ -315,11 +329,12 @@ export function previewUnloadRelease(
   const afterContext = buildAfterContext(state, plan.removed, context);
   const after = scoreSession(afterState, afterContext);
 
+  // Even finite totals can round to the same number before subtraction.
+  const beforeInput = toSessionScoreInput(state, context);
+  const afterInput = toSessionScoreInput(afterState, afterContext);
+
   function scoreDelta(field: "percentUsed" | "rawScore"): number | null {
-    const from = before[field];
-    const to = after[field];
-    if (from === null || to === null) return null;
-    if (Number.isFinite(from) && Number.isFinite(to)) return to - from;
+    if (before[field] === null || after[field] === null) return null;
 
     // With multiplier 1, percentUsed = 2 * rawScore - itemCount.
     // This also works when the session's actual multiplier is zero.
@@ -327,14 +342,8 @@ export function previewUnloadRelease(
       field === "percentUsed"
         ? 1
         : (context.settings?.multiplier ?? context.multiplier);
-    const start = exactLoadScoreRaw({
-      ...toSessionScoreInput(state, context),
-      multiplier,
-    });
-    const end = exactLoadScoreRaw({
-      ...toSessionScoreInput(afterState, afterContext),
-      multiplier,
-    });
+    const start = exactLoadScoreRaw({ ...beforeInput, multiplier });
+    const end = exactLoadScoreRaw({ ...afterInput, multiplier });
     if (start === null || end === null) return null;
 
     const denominator = start.denominator * end.denominator;
@@ -350,7 +359,9 @@ export function previewUnloadRelease(
 
   const delta: UnloadScoreDelta = {
     itemCount: after.itemCount - before.itemCount,
-    tokensUsed: after.tokensUsed - before.tokensUsed,
+    tokensUsed: Number(
+      countedShownTokens(afterInput) - countedShownTokens(beforeInput),
+    ),
     percentUsed: scoreDelta("percentUsed"),
     rawScore: scoreDelta("rawScore"),
   };

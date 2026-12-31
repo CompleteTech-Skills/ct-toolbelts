@@ -324,21 +324,103 @@ test("unchanged overflowing percentages and scores both give zero deltas", () =>
   assert.equal(delta.rawScore, 0);
 });
 
+const emptyAndFourTokens = deepFreeze({
+  loads: {
+    alpha: [skill("empty", "")],
+    beta: [skill("four", "x".repeat(16))],
+  },
+  inContext: {},
+});
+
 test("an overflowing score preserves a count-only decrease", () => {
-  const state = {
-    loads: {
-      alpha: [skill("empty", "")],
-      beta: [skill("four", "x".repeat(16))],
+  const { before, after, delta } = previewUnloadRelease(
+    emptyAndFourTokens,
+    "alpha",
+    {
+      totalContext: 1e-306,
     },
-    inContext: {},
-  };
-  const { before, after, delta } = previewUnloadRelease(state, "alpha", {
-    totalContext: 1e-306,
-  });
+  );
   assert.equal(before.rawScore, Infinity);
   assert.equal(after.rawScore, Infinity);
   assert.equal(delta.rawScore, -0.5);
   assert.equal(delta.percentUsed, 0);
+});
+
+test("equal rounded finite scores preserve a count-only decrease", () => {
+  const { before, after, delta } = previewUnloadRelease(
+    emptyAndFourTokens,
+    "alpha",
+    {
+      totalContext: 100,
+      multiplier: 1e16,
+    },
+  );
+  assert.equal(before.display, "20000000000000001");
+  assert.equal(after.display, "20000000000000000.5");
+  assert.equal(before.rawScore, after.rawScore);
+  assert.equal(delta.rawScore, -0.5);
+  assert.equal(delta.percentUsed, 0);
+});
+
+const largeRetention = deepFreeze({
+  "skill:prior": { kind: "skill", name: "prior", tokens: 1e16 },
+});
+
+test("equal rounded percentages preserve a one-point decrease", () => {
+  const state = {
+    loads: { solo: [skill("one", "abcd")] },
+    inContext: largeRetention,
+  };
+  const { before, after, delta } = previewUnloadRelease(state, "solo", {
+    totalContext: 100,
+  });
+  assert.equal(before.percentUsed, after.percentUsed);
+  assert.equal(delta.percentUsed, -1);
+  assert.equal(delta.rawScore, -3);
+});
+
+test("a single token leaves even when retained text masks the change in both totals", () => {
+  const state = {
+    loads: { solo: [skill("one", "abcd")] },
+    inContext: largeRetention,
+  };
+  const { before, after, delta } = previewUnloadRelease(state, "skill:one", {
+    totalContext: 2e16,
+  });
+  assert.equal(before.tokensUsed, after.tokensUsed);
+  assert.equal(delta.tokensUsed, -1);
+  assert.equal(delta.percentUsed, -5e-15);
+});
+
+test("unknown capacity still counts the change in the largest shared estimate once per key", () => {
+  const state = deepFreeze({
+    loads: {
+      alpha: [
+        skill("shared", "abcd"),
+        skill("shared", "x".repeat(12)),
+        skill("retained", "abcd"),
+        tool("srv", "hidden", "abcd"),
+      ],
+      beta: [skill("shared", "abcdefgh")],
+      gamma: [skill("shared", "abcd")],
+    },
+    inContext: {
+      ...largeRetention,
+      "skill:retained": { kind: "skill", name: "retained", tokens: 0.5 },
+    },
+  });
+  for (const context of [
+    { definitionAbsentKeys: ["tool:srv/hidden"] },
+    { codeMode: true },
+  ]) {
+    const { delta } = previewUnloadRelease(state, "alpha", context);
+    assert.deepEqual(delta, {
+      itemCount: 0,
+      tokensUsed: -1,
+      percentUsed: null,
+      rawScore: null,
+    });
+  }
 });
 
 test("last owner removes unretained items and keeps in-context items counting", () => {
