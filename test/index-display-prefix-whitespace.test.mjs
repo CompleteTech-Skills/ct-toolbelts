@@ -4,6 +4,10 @@ import {
   checkIndexEntry,
   entryFromListing,
 } from "../packages/core/src/index-entry.ts";
+import {
+  auditIndexEntryRepresentationLoss,
+  auditListingRepresentation,
+} from "../packages/core/src/index-entry-representation-loss.ts";
 
 const listing = {
   name: "File sorter",
@@ -36,6 +40,28 @@ for (const [field, limit] of [
       assert.equal(actual, expected);
       if (field === "provider") assert.equal(entry.provider.origin, "stated");
       assert.deepEqual(checkIndexEntry(entry), entry);
+    }
+  });
+
+  test(`${field} audits only the surrogate adjustment of the retained prefix`, () => {
+    const padding = " ".repeat(limit - 1);
+    const beforePair = "y".repeat(limit - 1);
+    for (const [input, adjusted] of [
+      [padding + " " + beforePair + "🧵tail", true],
+      [padding + "🧵" + "y".repeat(limit - 3), false],
+    ]) {
+      const item = { ...listing, [field]: input };
+      const audit = auditListingRepresentation(item);
+      const report = auditIndexEntryRepresentationLoss([item]);
+      for (const record of [
+        audit.fields.find((row) => row.field === field),
+        report.shortenedFields.find((row) => row.field === field),
+      ]) {
+        assert.equal(record.originalCount, input.length);
+        assert.equal(record.retainedCount, limit - 1);
+        assert.equal(record.droppedCount, input.length - (limit - 1));
+        assert.equal(record.surrogateBoundaryAdjusted, adjusted);
+      }
     }
   });
 

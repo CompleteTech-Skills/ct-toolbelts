@@ -1,4 +1,4 @@
-import { entryFromListing } from "./index-entry.ts";
+import { entryFromListing, listingTextPrefix } from "./index-entry.ts";
 import type { IndexEntry, ListingForIndex } from "./index-entry.ts";
 
 export type RepresentationStatus =
@@ -159,17 +159,6 @@ function readEntryList(
   return entry.sourceCategories;
 }
 
-function isSurrogateBoundaryAdjusted(
-  original: string,
-  retained: string,
-  limit: number,
-): boolean {
-  if (original.length <= limit || retained.length !== limit - 1) return false;
-  const last = original.charCodeAt(limit - 1);
-  const next = original.charCodeAt(limit);
-  return last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
-}
-
 function sameStringList(
   left: readonly string[],
   right: readonly string[],
@@ -317,11 +306,8 @@ function auditConvertedEntry(
       retainedCount: retained.length,
       droppedCount: supplied.length - retained.length,
       limit,
-      surrogateBoundaryAdjusted: isSurrogateBoundaryAdjusted(
-        supplied,
-        retained,
-        limit,
-      ),
+      surrogateBoundaryAdjusted: listingTextPrefix(supplied, limit)
+        .surrogateBoundaryAdjusted,
     });
   }
 

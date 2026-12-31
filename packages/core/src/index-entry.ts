@@ -243,22 +243,35 @@ function booleanValue(value: unknown, field: string): boolean {
 
 function shorten(value: string | undefined, max: number): string | undefined {
   if (value === undefined) return undefined;
-  const prefix = boundedPrefix(value, max);
-  if (prefix.trim().length > 0) return prefix;
-
-  const content = value.trimStart();
-  return content.length === 0 ? undefined : boundedPrefix(content, max);
+  return listingTextPrefix(value, max).text || undefined;
 }
 
-function boundedPrefix(value: string, max: number): string {
-  if (value.length <= max) return value;
+type ListingTextPrefix = {
+  text: string;
+  surrogateBoundaryAdjusted: boolean;
+};
+
+export function listingTextPrefix(
+  value: string,
+  max: number,
+): ListingTextPrefix {
+  const prefix = boundedPrefix(value, max);
+  return prefix.text.trim().length > 0
+    ? prefix
+    : boundedPrefix(value.trimStart(), max);
+}
+
+function boundedPrefix(value: string, max: number): ListingTextPrefix {
+  if (value.length <= max)
+    return { text: value, surrogateBoundaryAdjusted: false };
   const last = value.charCodeAt(max - 1);
   const next = value.charCodeAt(max);
-  const end =
-    last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff
-      ? max - 1
-      : max;
-  return value.slice(0, end);
+  const surrogateBoundaryAdjusted =
+    last >= 0xd800 && last <= 0xdbff && next >= 0xdc00 && next <= 0xdfff;
+  return {
+    text: value.slice(0, surrogateBoundaryAdjusted ? max - 1 : max),
+    surrogateBoundaryAdjusted,
+  };
 }
 
 export function entryFromListing(
