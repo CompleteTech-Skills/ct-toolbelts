@@ -277,6 +277,39 @@ function itemIdentityKey(
     : null;
 }
 
+function itemContextWithoutIdentityKey(
+  root: Record<string, unknown> | null,
+  problem: BeltProblem,
+): string | null {
+  if (!root) return null;
+  const segments = fieldSegments(problem.field);
+  if (!segments) return null;
+  const items = root.items;
+  const itemIndex = segments[1];
+  if (!Array.isArray(items) || typeof itemIndex !== "number") return null;
+  const item: unknown = items[itemIndex];
+  if (item === null || typeof item !== "object" || Array.isArray(item)) {
+    return null;
+  }
+  const record = item as Record<string, unknown>;
+  const identityField = record.kind === "skill" ? "name" : "server";
+  const context = deleteFieldContext(item, segments);
+  if (
+    context === null ||
+    typeof context !== "object" ||
+    Array.isArray(context)
+  ) {
+    return null;
+  }
+  delete (context as Record<string, unknown>)[identityField];
+  return JSON.stringify([
+    normalizedField(problem.field),
+    problem.message,
+    problem.fix,
+    canonicalize(context),
+  ]);
+}
+
 function sameItemContext(
   previousRoot: Record<string, unknown> | null,
   nextRoot: Record<string, unknown> | null,
@@ -286,7 +319,26 @@ function sameItemContext(
   const previousIdentity = itemIdentityKey(previousRoot, previous);
   const nextIdentity = itemIdentityKey(nextRoot, next);
   if (previousIdentity !== null || nextIdentity !== null) {
-    return previousIdentity !== null && previousIdentity === nextIdentity;
+    if (previousIdentity !== null && previousIdentity === nextIdentity) {
+      return true;
+    }
+    const previousSegments = fieldSegments(previous.field);
+    const nextSegments = fieldSegments(next.field);
+    if (
+      previousIdentity !== null &&
+      nextIdentity !== null &&
+      previousSegments?.[1] === nextSegments?.[1]
+    ) {
+      const previousContext = itemContextWithoutIdentityKey(
+        previousRoot,
+        previous,
+      );
+      return (
+        previousContext !== null &&
+        previousContext === itemContextWithoutIdentityKey(nextRoot, next)
+      );
+    }
+    return false;
   }
   const previousContext = itemContextKey(previousRoot, previous);
   return (

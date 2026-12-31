@@ -282,6 +282,36 @@ test("keeps a focused diagnostic after a sibling field is fixed", () => {
   assert.doesNotMatch(state.explanation, /disappeared/);
 });
 
+test("keeps focus when the invalid item's identity field is renamed", () => {
+  const before = [
+    "format_version: 1",
+    "name: rename-focused-item",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: skill",
+    "    name: alpha",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/alpha",
+    "    commit: short",
+    "  - kind: skill",
+    "    name: bravo",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/bravo",
+    "    commit: also-short",
+  ].join("\n");
+  const after = before.replace("name: alpha", "name: alpha-tools");
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[0].commit",
+  });
+
+  const state = nav.update(after);
+
+  assert.equal(state.status, "unchanged");
+  assert.equal(state.current?.field, "items[0].commit");
+  assert.equal(state.current?.line, 9);
+  assert.doesNotMatch(state.explanation, /disappeared/);
+});
+
 test("chooses the next surviving problem by its previous source order after line shifts", () => {
   const before = [
     "format_version: 1",
