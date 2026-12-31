@@ -80,16 +80,19 @@ function cloneNewSession(support: NewSessionSupport): NewSessionSupport {
     : { supported: false, reason: support.reason };
 }
 
+function isUsageIdMap(
+  mapping: ResultToUsageIds,
+): mapping is ReadonlyMap<string, string> {
+  return mapping instanceof Map;
+}
+
 function cloneMapping(mapping: ResultToUsageIds): Map<string, string> {
+  if (isUsageIdMap(mapping)) return new Map(mapping);
+
+  // Badge lookup accepts every own string key, even non-enumerable IDs.
   const copy = new Map<string, string>();
-  if (mapping instanceof Map) {
-    for (const [key, value] of mapping) {
-      copy.set(key, value);
-    }
-    return copy;
-  }
-  for (const [key, value] of Object.entries(mapping)) {
-    copy.set(key, value);
+  for (const key of Object.getOwnPropertyNames(mapping)) {
+    copy.set(key, mapping[key]);
   }
   return copy;
 }
@@ -139,6 +142,13 @@ function announcementItems(
     identities.set(label, ids);
   });
   return [...first.values()].map(({ index, item }) => {
+    // One name can sound like several entries in the comma-separated list.
+    if (/,\s+(?:skill|tool)\s/i.test(item.name)) {
+      return {
+        ...item,
+        name: `${JSON.stringify(item.name)} (result ${index + 1})`,
+      };
+    }
     const ids = identities.get(`${item.kind} ${item.name}`);
     // A literal suffix can sound like another row's generated label. Compare
     // positions even after a badge moves, since aliases can change the name.

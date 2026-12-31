@@ -1,7 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import {
+  renderNodes,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
+import { findRetained } from "../packages/picker/src/retained-items.ts";
 import { createRetainedProgressController } from "../packages/picker/src/retained-progress-refresh.ts";
+import { matchRetainedSearchRows } from "../packages/picker/src/retained-search-badges.ts";
 import { searchWithProgress } from "../packages/picker/src/search-progress-selection.ts";
 
 function deferred() {
@@ -137,7 +142,19 @@ test("marks a matching result arriving late and does not repeat unchanged retain
 
   const lateHtml = renderNodes(afterLate.view.body);
   assert.match(lateHtml, /id="result-retained-1"/);
-  assert.match(lateHtml, /aria-describedby="result-retained-1"/);
+  function descriptionIds(html) {
+    const checkbox = html.match(/<input\b[^>]*\bid="result-item-1"[^>]*>/)?.[0];
+    assert.ok(checkbox);
+    return (
+      checkbox
+        .match(/aria-describedby="([^"]+)"/)?.[1]
+        .trim()
+        .split(/\s+/) ?? []
+    );
+  }
+  const descriptions = descriptionIds(lateHtml);
+  const badgeId = "result-retained-1";
+  assert.equal(descriptions.filter((id) => id === badgeId).length, 1);
   assert.equal(countOccurrences(lateHtml, 'value="new-session"'), 1);
   assert.equal(countOccurrences(lateHtml, "Start a new session"), 1);
   assert.match(lateHtml, /id="result-item-0"[^>]*checked/);
@@ -164,6 +181,14 @@ test("marks a matching result arriving late and does not repeat unchanged retain
   const finalHtml = renderNodes(finalSnapshot.view.body);
   assert.match(finalHtml, /id="result-retained-1"/);
   assert.equal(countOccurrences(finalHtml, 'value="new-session"'), 1);
+
+  const reloaded = controller.updateObservations([
+    { ...retained, loaded: true },
+  ]);
+  assert.deepEqual(
+    descriptions.filter((id) => id !== badgeId),
+    descriptionIds(renderNodes(reloaded.view.body)),
+  );
 });
 
 test("does not mark an unrelated same-name result, mismatched kind, or belt row", async () => {
@@ -528,6 +553,40 @@ function searchOptions(overrides = {}) {
     ...overrides,
   };
 }
+
+test("record mappings match the badge helper for non-enumerable own and inherited IDs", async () => {
+  const item = makeObservation({ id: "a" });
+  const rows = [makeRow({ id: "ra" }), makeRow({ id: "inherited" })];
+  const mapping = Object.create({ inherited: "a" });
+  Object.defineProperty(mapping, "ra", { value: "a", writable: true });
+  const retainedSnapshot = { staying: findRetained([item]) };
+  const expected = matchRetainedSearchRows(rows, retainedSnapshot, mapping);
+  assert.deepEqual(
+    expected.map(({ resultId }) => resultId),
+    ["ra"],
+  );
+
+  const controller = createRetainedProgressController(
+    searchOptions({
+      observations: [item],
+      resultToUsageIds: mapping,
+      sources: [
+        {
+          source: "catalog",
+          search: async () => ({ ok: true, results: rows }),
+        },
+      ],
+    }),
+  );
+  mapping.ra = "changed";
+  const snapshot = await controller.start();
+  assert.deepEqual(snapshot.matched, expected);
+  assert.match(snapshot.retainedAnnouncement, /skill Lint helper/);
+  const html = renderNodes(snapshot.view.body);
+  assert.match(html, /id="result-retained-0"/);
+  assert.doesNotMatch(html, /id="result-retained-1"/);
+  assert.match(html, /value="new-session"/);
+});
 
 test("losing the last match clears the offer without declaring the whole session clear", async () => {
   const other = makeObservation({ id: "other", name: "Format helper" });
@@ -1369,6 +1428,58 @@ test("row methods outside the result contract do not prevent progress updates", 
     assert.match(renderNodes(snapshot.view.body), /skills.sh: match 8/);
   }
 });
+
+for (const kind of ["skill", "tool"]) {
+  test(`one name containing ", ${kind} " sounds distinct from two retained results`, async () => {
+    const first = makeObservation({ id: "a", name: "Lint", tokens: 200 });
+    const second = makeObservation({
+      id: "b",
+      name: "Format",
+      kind,
+      tokens: 100,
+    });
+    const combined = makeObservation({ id: "c", name: `Lint, ${kind} Format` });
+    const rows = [first, second, combined].map(({ id, kind, name }) =>
+      makeRow({ id, kind, name }),
+    );
+    const controller = createRetainedProgressController(
+      searchOptions({
+        observations: [first, second],
+        resultToUsageIds: { a: "a", b: "b", c: "c" },
+        sources: [
+          {
+            source: "catalog",
+            search: async () => ({ ok: true, results: rows }),
+          },
+        ],
+      }),
+    );
+
+    const pair = await controller.start();
+    const single = controller.updateObservations([
+      { ...first, loaded: true },
+      { ...second, loaded: true },
+      combined,
+    ]);
+    assert.deepEqual(
+      pair.matched.map(({ index }) => index),
+      [0, 1],
+    );
+    assert.deepEqual(
+      single.matched.map(({ index }) => index),
+      [2],
+    );
+    const before = renderUpdate(pair.view).announcement;
+    const after = renderUpdate(single.view).announcement;
+    assert.notEqual(after, before);
+    assert.ok(before.includes(`skill Lint, ${kind} Format.`));
+    assert.ok(after.includes(`skill "${combined.name}" (result 3).`));
+    assert.equal(
+      controller.updateObservations([combined]).retainedAnnouncement,
+      null,
+    );
+  });
+}
 
 test("literal names that look like numbered results get distinct announcements on a badge swap", async () => {
   const names = [
