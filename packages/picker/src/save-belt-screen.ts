@@ -60,9 +60,16 @@ export function saveQuestionAnswer(
     const item = question.items[Number(entry)];
     return item === undefined ? [] : [item.ref];
   });
+  const nameEntries = values.name ?? [];
+  const name =
+    nameEntries.length === 0
+      ? question.suggestedName
+      : nameEntries.length === 1
+        ? (nameEntries[0] ?? question.suggestedName)
+        : null;
   return {
     choice,
-    name: one(values, "name") ?? question.suggestedName,
+    name: choice === "save" ? name : (name ?? question.suggestedName),
     selected,
   };
 }
@@ -183,6 +190,7 @@ export function saveQuestionView(
 
 const SAVE_WRITE_FAILURE_MESSAGE =
   "The belt could not be saved because writing to the library failed. Nothing was saved. Please try again.";
+const MULTIPLE_NAMES_MESSAGE = "Only one belt name may be submitted.";
 
 /** Submit a picker action through the existing core answer handler. */
 export async function submitSaveQuestion(
@@ -192,8 +200,15 @@ export async function submitSaveQuestion(
 ): Promise<SaveQuestionSubmission> {
   const action = [...(values.action ?? [])];
   const choice = one(values, "choice");
-  const submittedName = one(values, "name");
-  const name = submittedName ?? question.suggestedName;
+  const nameEntries = [...(values.name ?? [])];
+  const isValidAction = one({ action }, "action") === SAVE_QUESTION_ACTION;
+  const hasMultipleNames =
+    isValidAction && choice === "save" && nameEntries.length > 1;
+  const submittedName =
+    nameEntries.length === 1 ? (nameEntries[0] ?? null) : null;
+  const name = hasMultipleNames
+    ? ""
+    : (submittedName ?? question.suggestedName);
   const selectedEntries = [...(values.selected ?? [])];
   const selected = selectedEntries.flatMap((entry) => {
     if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
@@ -203,7 +218,7 @@ export async function submitSaveQuestion(
   const answer = saveQuestionAnswer(question, {
     action,
     choice: choice === null ? [] : [choice],
-    name: submittedName === null ? [] : [submittedName],
+    name: nameEntries,
     selected: selectedEntries,
   });
   let result: SaveAnswerResult;
@@ -213,6 +228,17 @@ export async function submitSaveQuestion(
     result = {
       status: "invalid",
       problems: [SAVE_WRITE_FAILURE_MESSAGE],
+    };
+  }
+  if (hasMultipleNames && result.status === "invalid") {
+    result = {
+      status: "invalid",
+      problems: [
+        MULTIPLE_NAMES_MESSAGE,
+        ...result.problems.filter(
+          (problem) => problem !== "Invalid belt name.",
+        ),
+      ],
     };
   }
   const shouldKeepForm = choice === "save" && result.status !== "saved";
