@@ -32,9 +32,12 @@ export type UnloadDeps = {
   newSession?: NewSessionSupport;
 };
 
+// Only the outcome remains valid when a later read supersedes this view.
+type UnloadView = PickerView & { outcome: string };
+
 const pendingUnloads = new WeakMap<
   UnloadDeps,
-  Map<string, Promise<PickerView>>
+  Map<string, Promise<UnloadView>>
 >();
 
 export const REFRESH_LOADED_ITEMS_ACTION = "refresh-loaded-items";
@@ -167,10 +170,29 @@ export function loadedItemsView(
   };
 }
 
+function snapshotView(
+  snapshot: LoadedSnapshot,
+  outcome: string,
+  newSession: NewSessionSupport | undefined,
+  includeScore = false,
+): UnloadView {
+  const parts = [outcome];
+  if (includeScore) {
+    parts.push(scoreWarningText(snapshot.warning));
+    if (newSession === undefined) {
+      const stayingNames = sortBySize(snapshot.staying).map((row) => row.name);
+      if (stayingNames.length > 0) {
+        parts.push(`Still counting: ${stayingNames.join(", ")}.`);
+      }
+    }
+  }
+  return { ...loadedItemsView(snapshot, parts.join(" "), newSession), outcome };
+}
+
 async function handleUnloadRequest(
   values: ActionValues,
   deps: UnloadDeps,
-): Promise<PickerView> {
+): Promise<UnloadView> {
   const hasExplicitAction = Object.hasOwn(values, "action");
   const rawActions = hasExplicitAction ? values.action : undefined;
   const rawItems = Object.hasOwn(values, "item") ? values.item : undefined;
@@ -185,17 +207,12 @@ async function handleUnloadRequest(
     } catch {
       return unavailableSnapshotView("Refresh failed.");
     }
-    const parts = [
+    return snapshotView(
+      refreshed,
       "Loaded items and score refreshed.",
-      scoreWarningText(refreshed.warning),
-    ];
-    if (deps.newSession === undefined) {
-      const stayingNames = sortBySize(refreshed.staying).map((row) => row.name);
-      if (stayingNames.length > 0) {
-        parts.push(`Still counting: ${stayingNames.join(", ")}.`);
-      }
-    }
-    return loadedItemsView(refreshed, parts.join(" "), deps.newSession);
+      deps.newSession,
+      true,
+    );
   }
 
   const explicitUnload =
@@ -219,7 +236,7 @@ async function handleUnloadRequest(
     typeof rawItems[0] !== "string" ||
     rawItems[0] === ""
   ) {
-    return loadedItemsView(
+    return snapshotView(
       before,
       "Choose one loaded item to unload.",
       deps.newSession,
@@ -229,7 +246,7 @@ async function handleUnloadRequest(
   const id = rawItems[0];
   const target = before.loaded.find((row) => row.id === id);
   if (target === undefined) {
-    return loadedItemsView(before, "That item is not loaded.", deps.newSession);
+    return snapshotView(before, "That item is not loaded.", deps.newSession);
   }
 
   let result: { ok: true } | { ok: false; message: string } | undefined;
@@ -256,24 +273,13 @@ async function handleUnloadRequest(
   } catch {
     return unavailableSnapshotView(outcome);
   }
-  if (result?.ok !== true) {
-    return loadedItemsView(after, outcome, deps.newSession);
-  }
-
-  const parts = [`${target.name} unloaded.`, scoreWarningText(after.warning)];
-  if (deps.newSession === undefined) {
-    const stayingNames = sortBySize(after.staying).map((row) => row.name);
-    if (stayingNames.length > 0) {
-      parts.push(`Still counting: ${stayingNames.join(", ")}.`);
-    }
-  }
-  return loadedItemsView(after, parts.join(" "), deps.newSession);
+  return snapshotView(after, outcome, deps.newSession, result?.ok === true);
 }
 
 export function handleUnload(
   values: ActionValues,
   deps: UnloadDeps,
-): Promise<PickerView> {
+): Promise<UnloadView> {
   const rawActions = Object.hasOwn(values, "action")
     ? values.action
     : undefined;
@@ -309,7 +315,7 @@ export function handleUnload(
   return request;
 }
 
-function unavailableSnapshotView(outcome: string): PickerView {
+function unavailableSnapshotView(outcome: string): UnloadView {
   const notice = `${outcome} The updated size and score data are unavailable. Refresh to read the current state.`;
   return {
     title: "Loaded items",
@@ -322,5 +328,6 @@ function unavailableSnapshotView(outcome: string): PickerView {
       ),
     ],
     announcement: notice,
+    outcome,
   };
 }

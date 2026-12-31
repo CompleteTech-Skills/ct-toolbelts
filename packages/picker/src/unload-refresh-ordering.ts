@@ -21,10 +21,20 @@ export function createUnloadRefreshCoordinator(
   let currentView = initialView;
   let mutations = Promise.resolve();
   let pendingMutations = 0;
-  let mutationAnnouncement: string | null = null;
+  const pendingOutcomes: string[] = [];
   let committedMutationView: PickerView | null = null;
   let latestRequestSettled = Promise.resolve();
   let settledGeneration = 0;
+
+  function withPendingOutcomes(view: PickerView): PickerView {
+    if (pendingOutcomes.length === 0) return view;
+    return {
+      ...view,
+      announcement: [...pendingOutcomes, view.announcement]
+        .filter(Boolean)
+        .join(" "),
+    };
+  }
 
   return {
     async handle(values) {
@@ -61,42 +71,24 @@ export function createUnloadRefreshCoordinator(
           mutations = completed.then(() => {
             pendingMutations -= 1;
           });
-          nextView = await operation;
-          if (nextView.announcement !== null) {
-            mutationAnnouncement =
-              mutationAnnouncement === null
-                ? nextView.announcement
-                : `${mutationAnnouncement} ${nextView.announcement}`;
-          }
-          nextView = { ...nextView, announcement: mutationAnnouncement };
+          const { outcome, ...view } = await operation;
+          nextView = withPendingOutcomes(view);
+          pendingOutcomes.push(outcome);
           committedMutationView = nextView;
         }
         if (request === generation) {
-          if (isRefresh && mutationAnnouncement !== null) {
-            const announcement = nextView.announcement;
-            nextView = {
-              ...nextView,
-              announcement:
-                announcement === null
-                  ? mutationAnnouncement
-                  : `${mutationAnnouncement} ${announcement}`,
-            };
-            mutationAnnouncement = null;
-          } else if (!isRefresh) {
-            // The unload view already carries this announcement. Keep it only
-            // when a newer request superseded that view and needs the message.
-            mutationAnnouncement = null;
-            committedMutationView = null;
-          }
+          if (isRefresh) nextView = withPendingOutcomes(nextView);
+          pendingOutcomes.length = 0;
+          committedMutationView = null;
           currentView = nextView;
           publish?.(nextView);
         }
       } catch (error) {
         if (request === generation) {
-          if (mutationAnnouncement !== null && committedMutationView !== null) {
+          if (committedMutationView !== null) {
             currentView = committedMutationView;
             publish?.(currentView);
-            mutationAnnouncement = null;
+            pendingOutcomes.length = 0;
             committedMutationView = null;
           }
           throw error;
