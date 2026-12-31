@@ -71,7 +71,10 @@ function dimensions(value: unknown): RequestDimensions {
       url === undefined
         ? undefined
         : firstParameterValues(url, ["q", "query", "text"]),
-    owner: url === undefined ? undefined : firstParameterValues(url, ["owner"]),
+    owner:
+      url === undefined
+        ? undefined
+        : firstParameterValues(url, ["owner", "creator"]),
     limit:
       url === undefined
         ? ["10"]
