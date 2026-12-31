@@ -130,11 +130,15 @@ export function buildTrustOperationDetails(
 }
 
 function quoted(value: string): string {
-  // Keep quotes and escapes visible, including whitespace HTML would collapse.
+  // Make invisible characters and whitespace that HTML collapses explicit.
   return JSON.stringify(value).replace(
-    / (?= )|[^\S ]|\p{Bidi_Control}/gu,
+    / (?= )|[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
     (character) =>
-      "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"),
+      // JSON escapes each UTF-16 code unit, including both halves of a pair.
+      character
+        .split("")
+        .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
+        .join(""),
   );
 }
 

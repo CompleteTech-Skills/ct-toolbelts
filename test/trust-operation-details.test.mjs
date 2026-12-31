@@ -318,3 +318,30 @@ test("quotes and escapes saved text without collapsing distinct values", () => {
   assertField(html, "Setting", '"never-ask"');
   assertField(html, "Saved", '"day &lt;1&gt; &amp; time"');
 });
+
+test("distinguishes an observed version with a zero-width space from plain text and a literal escape", () => {
+  const state = providerState(
+    ...["v1", "v1\u200b", "v1\\u200b"].map((version) => ({
+      observedVersions: [{ itemId: "skill:a", version }],
+    })),
+  );
+  const [plain, invisible, literal] = renderedGrants(state);
+  assertObservation(plain.html, "skill:a", "v1");
+  assertObservation(invisible.html, "skill:a", "v1\\u200b");
+  assertObservation(literal.html, "skill:a", "v1\\\\u200b");
+});
+
+test("shows controls, format characters and full Unicode variation selectors in saved fields", () => {
+  const [{ html }] = renderedGrants(
+    providerState({
+      scopeId: "example\u0085",
+      itemId: "skill:\u200da",
+      approvedVersion: "v1\ufe0f",
+      observedVersions: [{ itemId: "skill:\u{e0100}", version: "v1\u{e0101}" }],
+    }),
+  );
+  assertField(html, "Scope ID", '"example\\u0085"');
+  assertField(html, "Item", '"skill:\\u200da"');
+  assertField(html, "Version", '"v1\\ufe0f"');
+  assertObservation(html, "skill:\\udb40\\udd00", "v1\\udb40\\udd01");
+});
