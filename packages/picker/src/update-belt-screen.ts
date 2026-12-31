@@ -32,6 +32,8 @@ export type UpdateBeltViewState = {
 
 export type UpdateBeltSubmitOptions = {
   requiresFreshOffer?: boolean;
+  /** A completed copy ends the dialog, so no new form needs a freshness check. */
+  closeOnSave?: boolean;
 };
 
 export type UpdateBeltSubmission = {
@@ -472,25 +474,65 @@ export function updateBeltView(
   };
 }
 
+export function entryMatchesReview(
+  reviewed: BeltUpdateOffer["entry"],
+  current: BeltUpdateOffer["entry"] | undefined,
+): boolean {
+  return (
+    current?.id === reviewed.id &&
+    current.origin === reviewed.origin &&
+    current.name === reviewed.name &&
+    current.version === reviewed.version &&
+    current.storedAt === reviewed.storedAt &&
+    current.text === reviewed.text
+  );
+}
+
 export async function originalMatchesReview(
   offer: BeltUpdateOffer,
   library: BeltUpdateLibrary,
 ): Promise<boolean> {
-  const reviewed = offer.entry;
   try {
-    const current = await library.get(reviewed.id);
-    return (
-      current?.id === reviewed.id &&
-      current.origin === reviewed.origin &&
-      current.name === reviewed.name &&
-      current.version === reviewed.version &&
-      current.storedAt === reviewed.storedAt &&
-      current.text === reviewed.text
-    );
+    return entryMatchesReview(offer.entry, await library.get(offer.entry.id));
   } catch {
     // An unreadable original cannot establish that the reviewed offer is current.
     return false;
   }
+}
+
+/** Apply the choice before the caller decides whether another form is valid. */
+export async function submitUpdateBeltChoice(
+  offer: BeltUpdateOffer,
+  belt: Belt,
+  values: ActionValues,
+  library: BeltUpdateLibrary,
+  requiresFreshOffer: boolean,
+): Promise<BeltUpdateResult> {
+  if (
+    requiresFreshOffer &&
+    one(values, "action") === UPDATE_BELT_ACTION &&
+    one(values, "choice") === "update"
+  ) {
+    return { status: "changed" };
+  }
+  const answer = updateBeltAnswer(offer, values);
+  return answerBeltUpdate({ offer, belt, answer, library });
+}
+
+export function updateBeltFollowupView(
+  offer: BeltUpdateOffer,
+  values: ActionValues,
+  result: BeltUpdateResult,
+  requiresFreshOffer: boolean,
+): PickerView {
+  const shouldKeepName =
+    result.status === "changed" ||
+    (one(values, "choice") === "save-as-new" && result.status !== "saved");
+  return updateBeltView(offer, {
+    name: shouldKeepName ? (one(values, "name") ?? "") : "",
+    message: messageFor(result),
+    requiresFreshOffer,
+  });
 }
 
 /** Submit a picker action through the existing core belt update handler. */
@@ -501,26 +543,18 @@ export async function submitUpdateBelt(
   library: BeltUpdateLibrary,
   options: UpdateBeltSubmitOptions = {},
 ): Promise<UpdateBeltSubmission> {
-  const answer = updateBeltAnswer(offer, values);
-  const enteredName = one(values, "name") ?? "";
-  const isUpdate =
-    one(values, "action") === UPDATE_BELT_ACTION &&
-    one(values, "choice") === "update";
-
-  if (options.requiresFreshOffer === true && isUpdate) {
-    return {
-      result: { status: "changed" },
-      requiresFreshOffer: true,
-      view: updateBeltView(offer, {
-        name: enteredName,
-        message: CHANGED_MESSAGE,
-        requiresFreshOffer: true,
-      }),
-    };
-  }
-
-  const result = await answerBeltUpdate({ offer, belt, answer, library });
-  if (result.status === "updated" || result.status === "not-saved") {
+  const result = await submitUpdateBeltChoice(
+    offer,
+    belt,
+    values,
+    library,
+    options.requiresFreshOffer === true,
+  );
+  if (
+    result.status === "updated" ||
+    result.status === "not-saved" ||
+    (result.status === "saved" && options.closeOnSave)
+  ) {
     return {
       result,
       requiresFreshOffer: options.requiresFreshOffer === true,
@@ -532,17 +566,9 @@ export async function submitUpdateBelt(
     options.requiresFreshOffer === true ||
     result.status === "changed" ||
     !(await originalMatchesReview(offer, library));
-  const shouldKeepName =
-    result.status === "changed" ||
-    (one(values, "choice") === "save-as-new" && result.status !== "saved");
-
   return {
     result,
     requiresFreshOffer,
-    view: updateBeltView(offer, {
-      name: shouldKeepName ? enteredName : "",
-      message: messageFor(result),
-      requiresFreshOffer,
-    }),
+    view: updateBeltFollowupView(offer, values, result, requiresFreshOffer),
   };
 }

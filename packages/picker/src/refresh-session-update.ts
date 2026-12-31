@@ -13,7 +13,9 @@ import type { ItemRef, SessionEvent } from "../../core/src/session-events.ts";
 import { readBelt, type Belt } from "../../core/src/belt-reader.ts";
 import type { ActionValues, PickerView } from "./picker-view.ts";
 import {
-  submitUpdateBelt,
+  entryMatchesReview,
+  submitUpdateBeltChoice,
+  updateBeltFollowupView,
   updateBeltStatusView,
   updateBeltView,
 } from "./update-belt-screen.ts";
@@ -84,21 +86,27 @@ function additionsSnapshot(
 
 /** Present a session based offer and refresh it before every submitted choice. */
 export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
+  async function readOffer() {
+    const session = await options.getSession();
+    const state = await offerUpdateFromSession({
+      library: options.library,
+      loaded: options.loaded,
+      beltItems: options.beltItems,
+      events: session.events,
+      candidates: session.candidates,
+    });
+    if (state.status !== "offered") return state;
+    return {
+      ...state,
+      snapshot: additionsSnapshot(session, options.beltItems),
+    };
+  }
+
   return {
     async present(): Promise<SessionUpdateDialogResult> {
-      let session = await options.getSession();
-      let state = await offerUpdateFromSession({
-        library: options.library,
-        loaded: options.loaded,
-        beltItems: options.beltItems,
-        events: session.events,
-        candidates: session.candidates,
-      });
+      const state = await readOffer();
       if (state.status !== "offered") {
-        return {
-          status: state.status,
-          view: null,
-        } as SessionUpdateDialogResult;
+        return { status: state.status, view: null };
       }
 
       let offer = state.offer;
@@ -113,7 +121,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
       };
       let belt = parseOfferBelt(offer);
       if (!belt) return { status: "missing-belt", view: null };
-      let snapshot = additionsSnapshot(session, options.beltItems);
+      let snapshot = state.snapshot;
       let requiresFreshOffer = false;
       let view = updateBeltView(offer);
 
@@ -126,15 +134,42 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
           };
         }
 
-        session = await options.getSession();
-        const refreshed = await offerUpdateFromSession({
-          library: options.library,
-          loaded: options.loaded,
-          beltItems: options.beltItems,
-          events: session.events,
-          candidates: session.candidates,
-        });
-        const nextSnapshot = additionsSnapshot(session, options.beltItems);
+        let refreshed = await readOffer();
+        if (refreshed.status === "offered" && refreshed.snapshot === snapshot) {
+          const result = await submitUpdateBeltChoice(
+            offer,
+            belt,
+            values,
+            options.library,
+            requiresFreshOffer,
+          );
+          if (result.status !== "name-taken" && result.status !== "invalid") {
+            return {
+              status: result.status,
+              view: updateBeltStatusView(result),
+            };
+          }
+
+          // A failed write can outlive the loaded version or the session gains.
+          // Keep the reviewed copy only while this session can still save it.
+          refreshed = await readOffer();
+          if (
+            refreshed.status === "offered" &&
+            refreshed.snapshot === snapshot
+          ) {
+            requiresFreshOffer ||= !entryMatchesReview(
+              offer.entry,
+              refreshed.offer.entry,
+            );
+            view = updateBeltFollowupView(
+              offer,
+              values,
+              result,
+              requiresFreshOffer,
+            );
+            continue;
+          }
+        }
 
         if (refreshed.status === "missing-metadata") {
           return {
@@ -159,38 +194,15 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
           };
         }
 
-        if (nextSnapshot !== snapshot) {
-          offer = refreshed.offer;
-          requiresFreshOffer = false;
-          snapshot = nextSnapshot;
-          belt = parseOfferBelt(offer);
-          if (!belt) return { status: "missing-belt", view: null };
-          view = updateBeltView(offer, {
-            message:
-              "Session additions changed. Review this revised offer and choose again.",
-          });
-          continue;
-        }
-
-        const submitted = await submitUpdateBelt(
-          offer,
-          belt,
-          values,
-          options.library,
-          { requiresFreshOffer },
-        );
-        requiresFreshOffer = submitted.requiresFreshOffer;
-        if (
-          submitted.result.status === "name-taken" ||
-          submitted.result.status === "invalid"
-        ) {
-          view = submitted.view;
-          continue;
-        }
-        return {
-          status: submitted.result.status,
-          view: updateBeltStatusView(submitted.result),
-        };
+        offer = refreshed.offer;
+        requiresFreshOffer = false;
+        snapshot = refreshed.snapshot;
+        belt = parseOfferBelt(offer);
+        if (!belt) return { status: "missing-belt", view: null };
+        view = updateBeltView(offer, {
+          message:
+            "Session additions changed. Review this revised offer and choose again.",
+        });
       }
     },
   };

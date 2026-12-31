@@ -107,13 +107,10 @@ async function withTempLibrary(run) {
 }
 
 async function waitForOffer(lifecycle) {
-  for (let attempt = 0; attempt < 100; attempt += 1) {
-    const html = await lifecycle.page();
-    if (html.includes(`value="${UPDATE_BELT_ACTION}"`)) return;
-    // The bridge reads the library before showing an update.
-    await new Promise((resolve) => setTimeout(resolve, 10));
-  }
-  assert.fail("update offer did not become visible");
+  assert.match(
+    await lifecycle.page(),
+    new RegExp(`value="${UPDATE_BELT_ACTION}"`),
+  );
 }
 
 test("updating raises the version, keeps the name, shows stored details, and returns to a queued save question", async () => {
@@ -219,6 +216,83 @@ function pendingSavePage(library, offer) {
   });
   return { lifecycle, shown: shown.promise };
 }
+
+function pageWithPendingRead(library, offer) {
+  const reading = deferred();
+  const release = deferred();
+  const page = pendingSavePage(
+    {
+      ...library,
+      get() {
+        reading.resolve();
+        return release.promise;
+      },
+    },
+    offer,
+  );
+  return { ...page, reading: reading.promise, release: release.resolve };
+}
+
+test("one page request waits for the reviewed entry before showing the offer", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    const { lifecycle, reading, release } = pageWithPendingRead(library, offer);
+    const update = lifecycle.presentUpdate();
+    await reading;
+    const page = lifecycle.page();
+    const newer = JSON.stringify({ ...originalBelt, version: "4.0.0" });
+    await library.put(newer, entry.origin, { replace: true });
+    release(await library.get(entry.id));
+    const html = await page;
+    assert.match(html, /update-belt-answer/);
+    assert.match(html, /value="update"[^>]*disabled/);
+    assert.doesNotMatch(html, /1\.3\.0|Waiting for/);
+    await lifecycle.actions[UPDATE_BELT_ACTION](action("not-now"));
+    assert.deepEqual(await update, { status: "not-saved" });
+  });
+});
+
+test("closing releases all page requests while the first read is pending", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    const { lifecycle, reading, release } = pageWithPendingRead(library, offer);
+    const update = lifecycle.presentUpdate();
+    await reading;
+    const pages = Promise.all([lifecycle.page(), lifecycle.page()]);
+    lifecycle.close();
+    for (const html of await pages) {
+      assert.match(html, /Nothing was saved/);
+      assert.doesNotMatch(html, /<form|Waiting for/);
+    }
+    release(entry);
+    assert.deepEqual(await update, { status: "not-saved" });
+  });
+});
+
+test("a page request and a submitted save question both reach the queued offer", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    const { lifecycle, shown, reading, release } = pageWithPendingRead(
+      library,
+      offer,
+    );
+    const question = lifecycle.prompt(
+      saveQuestionView(ordinaryQuestion),
+      ordinaryQuestion,
+      ordinaryEligibleItems,
+    );
+    await shown;
+    const update = lifecycle.presentUpdate();
+    assert.match(await lifecycle.page(), /save-question-answer/);
+    const answer = { action: [SAVE_QUESTION_ACTION], choice: ["not-now"] };
+    const response = lifecycle.actions[SAVE_QUESTION_ACTION](answer);
+    await reading;
+    const page = lifecycle.page();
+    release(entry);
+    assert.match(await page, /update-belt-answer/);
+    assert.match((await response).main, /update-belt-answer/);
+    assert.deepEqual(await question, answer);
+    lifecycle.close();
+    assert.deepEqual(await update, { status: "not-saved" });
+  });
+});
 
 function ordinarySave(name) {
   return {
@@ -661,6 +735,115 @@ test("save as new preserves the original copy and stores the new copy in tempora
     assert.deepEqual(await queuedSave, { choice: ["not-now"] });
   });
 });
+
+test("closing after a committed copy cannot turn its confirmation into a failure", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const stored = deferred();
+    const release = deferred();
+    let committed = false;
+    let readsAfterSave = 0;
+    const { lifecycle } = pendingSavePage(
+      {
+        ...library,
+        async put(...args) {
+          const result = await library.put(...args);
+          committed = result.status === "stored";
+          stored.resolve(result);
+          return result;
+        },
+        async get(id) {
+          if (committed) {
+            readsAfterSave++;
+            await release.promise;
+          }
+          return library.get(id);
+        },
+      },
+      offer,
+    );
+    const update = lifecycle.presentUpdate();
+    await waitForOffer(lifecycle);
+    const response = lifecycle.actions[UPDATE_BELT_ACTION](
+      action("save-as-new", "new"),
+    );
+    const result = await stored.promise;
+    assert.equal(result.status, "stored");
+    const copy = await library.get(result.entry.id);
+    assert.equal(copy.name, "new");
+    assert.equal(copy.version, "1.0.0");
+    lifecycle.close();
+    release.resolve();
+    const confirmation = await response;
+    assert.deepEqual(await update, {
+      status: "saved",
+      name: copy.name,
+      version: copy.version,
+    });
+    assert.match(confirmation.main, /new&quot; was saved as version 1\.0\.0/);
+    assert.match(
+      confirmation.announcement,
+      /"new" was saved as version 1\.0\.0/,
+    );
+    assert.equal(readsAfterSave, 0);
+    assert.match(
+      await lifecycle.page(),
+      /new&quot; was saved as version 1\.0\.0/,
+    );
+  });
+});
+
+test("closing before the bridge starts a write leaves the library unchanged", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const { lifecycle } = pendingSavePage(library, offer);
+    const update = lifecycle.presentUpdate();
+    await waitForOffer(lifecycle);
+    const response = lifecycle.actions[UPDATE_BELT_ACTION](
+      action("save-as-new", "new"),
+    );
+    lifecycle.close();
+    assert.equal((await update).status, "not-saved");
+    assert.match((await response).main, /Nothing was saved/);
+    assert.equal((await library.list()).entries.length, 1);
+  });
+});
+
+for (const [method, choice, status, message] of [
+  ["put", "save-as-new", "saved", /"new" was saved as version 1\.0\.0/],
+  [
+    "replaceIfUnchanged",
+    "update",
+    "updated",
+    /"sample-belt" was updated to version 1\.3\.0/,
+  ],
+]) {
+  test(`closing as ${method} returns a stored result confirms the pending action`, async () => {
+    await withTempLibrary(async ({ library, offer }) => {
+      const committed = deferred();
+      const { lifecycle } = pendingSavePage(
+        {
+          ...library,
+          async [method](...args) {
+            const result = await library[method](...args);
+            committed.resolve(result);
+            return result;
+          },
+        },
+        offer,
+      );
+      const update = lifecycle.presentUpdate();
+      await waitForOffer(lifecycle);
+      const response = lifecycle.actions[UPDATE_BELT_ACTION](
+        action(choice, "new"),
+      );
+      assert.equal((await committed.promise).status, "stored");
+      lifecycle.close();
+      const confirmation = await response;
+      assert.equal((await update).status, status);
+      assert.match(confirmation.announcement, message);
+      assert.doesNotMatch(confirmation.main, /Nothing was saved/);
+    });
+  });
+}
 
 test("conflict returns to the queued save question without overwriting a newer base", async () => {
   await withTempLibrary(async ({ library, entry, offer, initialText }) => {

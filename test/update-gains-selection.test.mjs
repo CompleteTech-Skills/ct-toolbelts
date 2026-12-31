@@ -146,6 +146,12 @@ test("review just one new tool, then update the same name and keep every origina
 
 test("save as new retries a taken name with the same selection and leaves the original intact", async () => {
   const f = fixture();
+  const get = f.library.get;
+  const readsAfterSave = [];
+  f.library.get = (id) => {
+    if (f.entries.has("copy")) readsAfterSave.push(id);
+    return get(id);
+  };
   f.entries.set("taken", { ...f.entry, id: "taken", name: "busy" });
   const original = structuredClone(f.entry);
   const result = await run(
@@ -159,6 +165,7 @@ test("save as new retries a taken name with the same selection and leaves the or
     },
   );
   assert.equal(result.status, "saved");
+  assert.deepEqual(readsAfterSave, []);
   assert.deepEqual(f.calls, ["put", "put"]);
   assert.deepEqual(f.entries.get("original"), original);
   assert.equal(f.entries.get("copy").origin, "saved");

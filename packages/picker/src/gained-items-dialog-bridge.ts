@@ -111,13 +111,13 @@ export function createGainedItemsDialogBridge(
         let view = updateBeltView(options.offer, { requiresFreshOffer });
         while (!closed) {
           const values = await waitForAction(view);
-          if (values === null) return { status: "not-saved" };
+          if (closed || values === null) return { status: "not-saved" };
           const submitted = await submitUpdateBelt(
             options.offer,
             options.belt,
             values,
             options.library,
-            { requiresFreshOffer },
+            { requiresFreshOffer, closeOnSave: true },
           );
           const result: BeltUpdateResult = submitted.result;
           requiresFreshOffer =

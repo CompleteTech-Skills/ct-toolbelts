@@ -328,10 +328,17 @@ test("an unchanged update confirms the conditional replacement", async () => {
 
 test("Save as new confirms the stored copy without inviting another write", async () => {
   const saveNew = fixture();
+  const get = saveNew.library.get;
+  const readsAfterSave = [];
+  saveNew.library.get = (id) => {
+    if (saveNew.writes) readsAfterSave.push(id);
+    return get(id);
+  };
   const savedResult = await dialogFor(saveNew, async () =>
     promptChoice("save-as-new", "sample-copy"),
   ).present();
   assert.equal(savedResult.status, "saved");
+  assert.deepEqual(readsAfterSave, []);
   assertStatusOnly(savedResult.view);
   assert.match(
     renderPage(savedResult.view),
@@ -453,6 +460,115 @@ test("tool server origin changes even with the same server and tool names", asyn
   }).present();
   assert.equal(result.status, "cancelled");
   assert.equal(prompts, 2);
+  assert.equal(f.replaceCalls, 0);
+});
+
+for (const status of [
+  "changed",
+  "missing-belt",
+  "no-gains",
+  "missing-metadata",
+]) {
+  test(`a copy collision ends the session offer before another prompt for ${status}`, async () => {
+    const f = fixture();
+    f.entries.set("reserved", {
+      ...f.original,
+      id: "reserved",
+      name: "taken",
+      text: JSON.stringify({ ...base, name: "taken" }),
+    });
+    const put = f.library.put;
+    f.library.put = async (...args) => {
+      const result = await put(...args);
+      assert.equal(result.status, "exists");
+      if (status === "changed") {
+        const version = "4.0.0";
+        f.entries.set(f.original.id, {
+          ...f.original,
+          version,
+          text: JSON.stringify({ ...base, version }),
+        });
+      } else if (status === "missing-belt") {
+        f.entries.delete(f.original.id);
+      } else if (status === "no-gains") {
+        f.session = { ...f.session, events: [] };
+      } else {
+        f.session = { ...f.session, candidates: [] };
+      }
+      return result;
+    };
+    let prompts = 0;
+    const result = await dialogFor(f, () => {
+      assert.equal(
+        ++prompts,
+        1,
+        "the expired offer must not ask for another name",
+      );
+      return promptChoice("save-as-new", "taken");
+    }).present();
+    assert.equal(result.status, status);
+    assertExpiredOffer(result.view);
+    assert.equal(f.writes, 1);
+    assert.equal(f.replaceCalls, 0);
+  });
+}
+
+test("a same-version edit allows a copy of the reviewed items under a corrected name", async () => {
+  const f = fixture();
+  const put = f.library.put;
+  const edited = {
+    ...f.original,
+    text: JSON.stringify({ ...base, description: "Revised" }),
+  };
+  f.library.put = async (...args) => {
+    f.entries.set(f.original.id, edited);
+    f.library.put = put;
+    return { status: "exists" };
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    if (++prompts === 1) return promptChoice("save-as-new", "taken");
+    assert.equal(prompts, 2);
+    const html = renderPage(view);
+    assert.match(html, /value="update"[^>]*disabled/);
+    assert.match(html, /name="name" value="taken"/);
+    assert.match(html, /copy at version 1\.0\.0/);
+    assert.doesNotMatch(html, /value="save-as-new"[^>]*disabled|1\.3\.0/);
+    return promptChoice("save-as-new", "free");
+  }).present();
+  assert.equal(result.status, "saved");
+  assertStatusOnly(result.view);
+  assert.deepEqual(f.entries.get(f.original.id), edited);
+  const copy = [...f.entries.values()].find((entry) => entry.name === "free");
+  assert.equal(copy.version, "1.0.0");
+  assert.equal(JSON.parse(copy.text).description, base.description);
+  assert.equal(f.replaceCalls, 0);
+});
+
+test("a later collision detects removal even when Update is already disabled", async () => {
+  const f = fixture();
+  let attempts = 0;
+  f.library.put = async () => {
+    if (++attempts === 1) {
+      f.entries.set(f.original.id, {
+        ...f.original,
+        text: JSON.stringify({ ...base, description: "Revised" }),
+      });
+    } else {
+      f.entries.delete(f.original.id);
+    }
+    return { status: "exists" };
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    if (++prompts === 1) return promptChoice("save-as-new", "taken");
+    assert.equal(prompts, 2);
+    assert.match(renderPage(view), /value="update"[^>]*disabled/);
+    return promptChoice("save-as-new", "also-taken");
+  }).present();
+  assert.equal(result.status, "missing-belt");
+  assertExpiredOffer(result.view);
+  assert.equal(attempts, 2);
   assert.equal(f.replaceCalls, 0);
 });
 

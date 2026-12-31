@@ -266,6 +266,7 @@ export async function reviewUpdateGains(
       if (!answer) return cancelled;
       const submission = await submitUpdateBelt(offer, belt, answer, library, {
         requiresFreshOffer,
+        closeOnSave: true,
       });
       requiresFreshOffer = submission.requiresFreshOffer;
       const { result } = submission;
