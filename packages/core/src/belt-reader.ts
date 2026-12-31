@@ -1080,6 +1080,19 @@ function assertDataDepth(
       );
 }
 
+/** Run the reader's parse, size, and nesting stages without schema validation. */
+export function ensureBeltSourceParseable(text: string): void {
+  if (new TextEncoder().encode(text).length > 256 * 1024)
+    fail(
+      1,
+      "$",
+      "Belt exceeds the maximum size.",
+      "Keep the file at or below 256 KiB.",
+    );
+  const result = parseBeltSource(text);
+  assertDataDepth(result.value, "$", 1, result.line);
+}
+
 function canonical(value: unknown): string {
   if (Array.isArray(value)) return `[${value.map(canonical).join(",")}]`;
   if (value && typeof value === "object")
