@@ -155,12 +155,11 @@ test("distinguishes same-round load-and-remove from carried item and replays ide
       cause: "user",
       loadedRound: 1,
       unloadedRound: 1,
-      firstUseRound: 1,
+      usedInSession: true,
       repeatedLoadCount: 0,
       loadedAndRemovedInSameRound: true,
       carriedFromPreviousRound: false,
       carriedToNextRound: false,
-      usedInLifetime: true,
     },
   ]);
   assert.deepEqual(round1.carriedOut, [
@@ -170,12 +169,11 @@ test("distinguishes same-round load-and-remove from carried item and replays ide
       cause: "user",
       loadedRound: 1,
       unloadedRound: null,
-      firstUseRound: null,
+      usedInSession: false,
       repeatedLoadCount: 0,
       loadedAndRemovedInSameRound: false,
       carriedFromPreviousRound: false,
       carriedToNextRound: true,
-      usedInLifetime: false,
     },
   ]);
 
@@ -200,12 +198,11 @@ test("distinguishes same-round load-and-remove from carried item and replays ide
       cause: "user",
       loadedRound: 1,
       unloadedRound: null,
-      firstUseRound: 2,
+      usedInSession: true,
       repeatedLoadCount: 0,
       loadedAndRemovedInSameRound: false,
       carriedFromPreviousRound: true,
       carriedToNextRound: true,
-      usedInLifetime: true,
     },
   ]);
 });
@@ -260,12 +257,11 @@ test("separates unload followed by automatic reload of same identity in the same
       cause: "user",
       loadedRound: 1,
       unloadedRound: 2,
-      firstUseRound: 1,
+      usedInSession: true,
       repeatedLoadCount: 0,
       loadedAndRemovedInSameRound: false,
       carriedFromPreviousRound: true,
       carriedToNextRound: false,
-      usedInLifetime: true,
     },
   ]);
   assert.deepEqual(round2.arrived, [
@@ -275,12 +271,11 @@ test("separates unload followed by automatic reload of same identity in the same
       cause: "automatic",
       loadedRound: 2,
       unloadedRound: null,
-      firstUseRound: null,
+      usedInSession: true,
       repeatedLoadCount: 0,
       loadedAndRemovedInSameRound: false,
       carriedFromPreviousRound: false,
       carriedToNextRound: true,
-      usedInLifetime: false,
     },
   ]);
   assert.deepEqual(round2.loadedAndRemoved, []);
@@ -331,7 +326,7 @@ test("tracks repeated loads in active lifetime and keeps equal IDs of different 
       cause: entry.cause,
       repeatedLoadCount: entry.repeatedLoadCount,
       loadedAndRemovedInSameRound: entry.loadedAndRemovedInSameRound,
-      usedInLifetime: entry.usedInLifetime,
+      usedInSession: entry.usedInSession,
     })),
     [
       {
@@ -340,7 +335,7 @@ test("tracks repeated loads in active lifetime and keeps equal IDs of different 
         cause: "user",
         repeatedLoadCount: 1,
         loadedAndRemovedInSameRound: false,
-        usedInLifetime: true,
+        usedInSession: true,
       },
       {
         kind: "tool",
@@ -348,7 +343,7 @@ test("tracks repeated loads in active lifetime and keeps equal IDs of different 
         cause: "automatic",
         repeatedLoadCount: 0,
         loadedAndRemovedInSameRound: true,
-        usedInLifetime: false,
+        usedInSession: false,
       },
       {
         kind: "belt",
@@ -356,7 +351,7 @@ test("tracks repeated loads in active lifetime and keeps equal IDs of different 
         cause: "user",
         repeatedLoadCount: 0,
         loadedAndRemovedInSameRound: false,
-        usedInLifetime: false,
+        usedInSession: false,
       },
     ],
   );
@@ -464,37 +459,6 @@ test("handles consecutive empty rounds and separates an unfinished suffix", asyn
   );
 });
 
-test("keeps first use scoped to the active lifetime when a validated log has multiple uses across reloads", () => {
-  const skill = { kind: "skill", id: "reused-skill" };
-  const t1 = "2026-12-30T12:00:00.000Z";
-  const t2 = "2026-12-30T12:00:01.000Z";
-  const t3 = "2026-12-30T12:00:02.000Z";
-  const t4 = "2026-12-30T12:00:03.000Z";
-  const events = [
-    { type: "load", item: skill, cause: "user", time: t1, round: 1 },
-    { type: "use", item: skill, time: t2, round: 1 },
-    { type: "use", item: skill, time: t3, round: 1 },
-    { type: "unload", item: skill, time: t3, round: 1 },
-    { type: "load", item: skill, cause: "automatic", time: t4, round: 1 },
-    { type: "round-end", time: t4, round: 1 },
-    { type: "use", item: skill, time: t4, round: 2 },
-    { type: "round-end", time: t4, round: 2 },
-  ];
-  const snapshotBefore = structuredClone(events);
-  const summary = summarizeRoundItemTurnover(events);
-  assert.deepEqual(events, snapshotBefore);
-
-  assert.equal(summary.rounds[0].counts.firstUses, 1);
-  assert.equal(summary.rounds[0].departed[0].lifetime, 1);
-  assert.equal(summary.rounds[0].departed[0].firstUseRound, 1);
-  assert.equal(summary.rounds[0].arrived[1].lifetime, 2);
-  assert.equal(summary.rounds[0].arrived[1].firstUseRound, null);
-  assert.equal(summary.rounds[1].counts.firstUses, 1);
-  assert.equal(summary.rounds[1].carriedOut[0].lifetime, 2);
-  assert.equal(summary.rounds[1].carriedOut[0].firstUseRound, 2);
-  assert.equal(summary.rounds[1].carriedOut[0].usedInLifetime, true);
-});
-
 test("exposes only identifiers and counts and rejects invalid records without echoing content", () => {
   const marker = "synthetic-private-text-marker";
   const skill = { kind: "skill", id: "valid-skill" };
@@ -508,14 +472,13 @@ test("exposes only identifiers and counts and rejects invalid records without ec
     "carriedFromPreviousRound",
     "carriedToNextRound",
     "cause",
-    "firstUseRound",
     "item",
     "lifetime",
     "loadedAndRemovedInSameRound",
     "loadedRound",
     "repeatedLoadCount",
     "unloadedRound",
-    "usedInLifetime",
+    "usedInSession",
   ]);
 
   assert.throws(() => summarizeRoundItemTurnover("not-an-array"), TypeError);

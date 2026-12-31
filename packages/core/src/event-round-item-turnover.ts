@@ -6,12 +6,11 @@ export type RoundItemTurnoverEntry = {
   readonly cause: LoadCause;
   readonly loadedRound: number;
   readonly unloadedRound: number | null;
-  readonly firstUseRound: number | null;
+  readonly usedInSession: boolean;
   readonly repeatedLoadCount: number;
   readonly loadedAndRemovedInSameRound: boolean;
   readonly carriedFromPreviousRound: boolean;
   readonly carriedToNextRound: boolean;
-  readonly usedInLifetime: boolean;
 };
 
 export type RoundTurnoverCounts = {
@@ -113,7 +112,7 @@ type MutableLifetime = {
   cause: LoadCause;
   loadedRound: number;
   unloadedRound: number | null;
-  firstUseRound: number | null;
+  usedInSession: boolean;
   repeatedLoadCount: number;
 };
 
@@ -153,13 +152,12 @@ function snapshotEntry(
     cause: entry.cause,
     loadedRound: entry.loadedRound,
     unloadedRound: entry.unloadedRound,
-    firstUseRound: entry.firstUseRound,
+    usedInSession: entry.usedInSession,
     repeatedLoadCount: entry.repeatedLoadCount,
     loadedAndRemovedInSameRound:
       entry.unloadedRound !== null && entry.unloadedRound === entry.loadedRound,
     carriedFromPreviousRound: entry.loadedRound < round,
     carriedToNextRound: completed && isOpen,
-    usedInLifetime: entry.firstUseRound !== null,
   });
 }
 
@@ -212,9 +210,10 @@ function finalizeRound(
  *
  * Each unload ends the active lifetime for that item identity (`kind` + `id`).
  * A later load of the same identity, including an automatic reload within the
- * same round, starts a distinct lifetime with its own cause and first-use
- * state. Any events after the last `round-end` are reported separately in
- * `unfinished`.
+ * same round, starts a distinct lifetime with its own cause. Use events are
+ * recorded once per item identity for the session, so usage is reported at
+ * session scope rather than attributed to an individual lifetime. Any events
+ * after the last `round-end` are reported separately in `unfinished`.
  */
 export function summarizeRoundItemTurnover(
   events: readonly SessionEvent[],
@@ -223,6 +222,7 @@ export function summarizeRoundItemTurnover(
 
   const active = new Map<string, MutableLifetime>();
   const lifetimeCounts = new Map<string, number>();
+  const usedItems = new Set<string>();
   const completedRoundsList: RoundItemTurnover[] = [];
 
   let nextRound = 1;
@@ -252,7 +252,7 @@ export function summarizeRoundItemTurnover(
           cause: event.cause,
           loadedRound: event.round,
           unloadedRound: null,
-          firstUseRound: null,
+          usedInSession: usedItems.has(key),
           repeatedLoadCount: 0,
         };
         active.set(key, entry);
@@ -262,8 +262,9 @@ export function summarizeRoundItemTurnover(
       const key = itemKey(event.item);
       const existing = active.get(key);
       if (!existing) invalid();
-      if (existing.firstUseRound === null) {
-        existing.firstUseRound = event.round;
+      if (!usedItems.has(key)) {
+        usedItems.add(key);
+        existing.usedInSession = true;
         current.firstUses += 1;
       }
     } else if (event.type === "unload") {
