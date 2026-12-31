@@ -804,7 +804,7 @@ test("stale lock recovery serializes competing child processes", async (t) => {
             ],
             { timeout: 30_000 },
           );
-        // Keep child stderr and let all writers finish before removing the root.
+        // Keep child output for failure details and finish all writers before cleanup.
         const results = await Promise.allSettled([run(), run(), run(), run()]);
         for (const [index, result] of results.entries()) {
           if (result.status === "rejected") {
