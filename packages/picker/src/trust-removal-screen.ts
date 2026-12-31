@@ -292,7 +292,11 @@ function trustRemovalView(
   };
 }
 
-/** Build a user-only settings screen over listTrust and removeTrust. */
+/**
+ * Build a user-only settings screen over listTrust and removeTrust.
+ * The live region announces "List refreshed." on every successful refresh.
+ * When all groups are empty, only the page paragraph adds "No saved entries."
+ */
 export function createTrustRemovalScreen(
   store: TrustSettingsStore,
 ): PickerHandlers {

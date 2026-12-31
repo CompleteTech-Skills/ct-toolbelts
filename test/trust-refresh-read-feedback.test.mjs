@@ -60,21 +60,49 @@ test("refresh reports read failures and shows empty-list details only on the pag
   assert.match(failed.announcement ?? "", /could not be refreshed/i);
   assert.doesNotMatch(failed.main, /list refreshed\./i);
   assert.doesNotMatch(failed.announcement ?? "", /list refreshed\./i);
+  assert.doesNotMatch(failed.main, /No saved entries/);
+  assert.doesNotMatch(failed.announcement ?? "", /No saved entries/);
   assert.doesNotMatch(failed.main, /trust-remove/);
   assert.match(failed.main, /Refresh/);
 
   const empty = await screen.actions[TRUST_REFRESH_ACTION]({});
   assert.match(empty.main, /No saved approvals\./);
-  assert.match(empty.main, /List refreshed\. No saved entries\./);
+  assert.match(empty.main, /<p>List refreshed\. No saved entries\.<\/p>/);
   assert.equal(empty.announcement, "List refreshed.");
   assert.doesNotMatch(empty.main, /trust-remove/);
 
   const recovered = await screen.actions[TRUST_REFRESH_ACTION]({});
   assert.match(recovered.main, /Alpha/);
+  assert.match(recovered.main, /<p>List refreshed\.<\/p>/);
   assert.equal(recovered.announcement, "List refreshed.");
   assert.doesNotMatch(recovered.main, /No saved entries/);
   assert.match(recovered.main, /trust-remove/);
   assert.equal(updates, 0);
+});
+
+test("refresh keeps the same announcement when the last marked organization disappears", async () => {
+  let state = checkTrustState({
+    grants: [],
+    organizations: [{ login: "example-org", membership: "confirmed" }],
+  });
+  const screen = createTrustRemovalScreen({
+    async read() {
+      return state;
+    },
+    async update() {
+      throw new Error("refresh must not update trust settings");
+    },
+  });
+
+  const marked = await screen.actions[TRUST_REFRESH_ACTION]({});
+  assert.match(marked.main, /example-org/);
+  assert.doesNotMatch(marked.main, /No saved entries/);
+  assert.equal(marked.announcement, "List refreshed.");
+
+  state = emptyTrustState;
+  const empty = await screen.actions[TRUST_REFRESH_ACTION]({});
+  assert.match(empty.main, /<p>List refreshed\. No saved entries\.<\/p>/);
+  assert.equal(empty.announcement, marked.announcement);
 });
 
 test("missing-row feedback does not claim refresh succeeded when its read fails", async () => {
