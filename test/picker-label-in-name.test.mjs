@@ -262,3 +262,106 @@ test("skips controls whose visible text or accessible name cannot be determined"
   assert.deepEqual(audit.controls, []);
   assert.deepEqual(audit.problems, []);
 });
+
+test("a self-reference contributes the button's aria-label once", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { id: "b", "aria-labelledby": "b file", "aria-label": "Delete" },
+      "Remove",
+    ),
+    el("span", { id: "file" }, "Draft"),
+  ]);
+
+  assert.equal(audit.problems.length, 1);
+  assert.equal(audit.problems[0].source, "aria-labelledby");
+  assert.equal(audit.problems[0].visibleText, "Remove");
+  assert.equal(audit.problems[0].accessibleName, "Delete Draft");
+});
+
+test("referenced headings use nonblank aria-labels and fall back to content", () => {
+  const audit = pickerLabelInNameAudit([
+    el("h2", { id: "verb", "aria-label": "  Move \n to  " }, "Save"),
+    el("h3", { id: "place", "aria-label": " \t" }, "Trash"),
+    el("button", { "aria-labelledby": "verb place" }, "Save"),
+  ]);
+
+  assert.equal(audit.problems.length, 1);
+  assert.equal(audit.problems[0].accessibleName, "Move to Trash");
+});
+
+test("skips a control if any referenced label is empty", () => {
+  const audit = pickerLabelInNameAudit([
+    el("span", { id: "blank" }, " \n "),
+    el("span", { id: "empty" }),
+    el("span", { id: "other" }, "Edit"),
+    el("button", { "aria-labelledby": "blank other" }, "Save"),
+    el("button", { "aria-labelledby": "other empty" }, "Save"),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("skips repeated references to the same label within one control", () => {
+  const audit = pickerLabelInNameAudit([
+    el("span", { id: "a" }, "Save"),
+    el("button", { "aria-labelledby": "a a" }, "Save Save"),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("visible line breaks separate words in controls and referenced labels", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Save changes" },
+      "Save",
+      el("br", {}),
+      "changes",
+    ),
+    el("span", { id: "label" }, "View", el("BR", {}), "details"),
+    el("button", { "aria-labelledby": "label" }, "View details"),
+    el(
+      "button",
+      { "aria-label": "Undo" },
+      "Un",
+      el("br", { hidden: true }),
+      el("strong", {}, "do"),
+    ),
+  ]);
+
+  assert.deepEqual(audit.problems, []);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [
+      ["Save changes", "Save changes"],
+      ["View details", "View details"],
+      ["Undo", "Undo"],
+    ],
+  );
+});
+
+test("only anchors with a string href are audited as links", () => {
+  const audit = pickerLabelInNameAudit([
+    el("a", { "aria-label": "Other" }, "Placeholder"),
+    el("a", { href: true, "aria-label": "Other" }, "Invalid"),
+    el(
+      "a",
+      { href: "https://example.com/docs", "aria-label": "Other" },
+      "Docs",
+    ),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Docs"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["Docs"],
+  );
+});

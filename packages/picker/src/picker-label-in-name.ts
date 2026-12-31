@@ -68,7 +68,8 @@ function visibleText(nodes: readonly ViewNode[]): string {
     if (typeof node === "string") {
       text += node;
     } else if (!isHidden(node)) {
-      text += visibleText(node.children);
+      text +=
+        node.tag.toLowerCase() === "br" ? " " : visibleText(node.children);
     }
   }
   return text;
@@ -104,6 +105,10 @@ function controlLocation(
   return id === undefined ? `${tag} at ${path}` : `${tag}#${id} at ${path}`;
 }
 
+function normalizedAriaLabel(node: ViewElement): string {
+  return normalizeText(attribute(node, "aria-label") ?? "");
+}
+
 function resolveAccessibleName(
   node: ViewElement,
   visibleLabel: string,
@@ -112,7 +117,7 @@ function resolveAccessibleName(
   const labelledBy = attribute(node, "aria-labelledby");
   if (labelledBy !== undefined) {
     const ids = labelledBy.trim().split(/\s+/).filter(Boolean);
-    if (ids.length === 0) {
+    if (ids.length === 0 || new Set(ids).size !== ids.length) {
       return null;
     }
     const parts: string[] = [];
@@ -125,24 +130,21 @@ function resolveAccessibleName(
       if (target.hiddenByAncestor || isHidden(target.node)) {
         return null;
       }
-      const text = visibleText(target.node.children);
-      if (text !== "") {
-        parts.push(text);
+      // A reference can point to the control itself. Do not follow aria-labelledby again.
+      const part =
+        normalizedAriaLabel(target.node) ||
+        normalizeText(visibleText(target.node.children));
+      if (part === "") {
+        return null;
       }
+      parts.push(part);
     }
-    const name = normalizeText(parts.join(" "));
-    if (name === "") {
-      return null;
-    }
-    return { name, source: "aria-labelledby" };
+    return { name: parts.join(" "), source: "aria-labelledby" };
   }
 
-  const ariaLabel = attribute(node, "aria-label");
-  if (ariaLabel !== undefined) {
-    const name = normalizeText(ariaLabel);
-    if (name !== "") {
-      return { name, source: "aria-label" };
-    }
+  const ariaLabel = normalizedAriaLabel(node);
+  if (ariaLabel !== "") {
+    return { name: ariaLabel, source: "aria-label" };
   }
 
   return { name: visibleLabel, source: "text" };
@@ -171,6 +173,7 @@ export function pickerLabelInNameAudit(
   for (const element of elements) {
     const tag = element.node.tag.toLowerCase();
     if (tag !== "button" && tag !== "a") continue;
+    if (tag === "a" && attribute(element.node, "href") === undefined) continue;
     if (element.hiddenByAncestor || isHidden(element.node)) continue;
 
     const visibleLabel = normalizeText(visibleText(element.node.children));
