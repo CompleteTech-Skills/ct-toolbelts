@@ -144,11 +144,15 @@ test("reports invalid public licenses as rejected files and keeps valid belts", 
 });
 
 test("reports rejected belt files separately from task metadata conversion", () => {
+  const broken = {
+    name: "broken.yaml",
+    text: beltYaml({ name: "another-name", tasks: ["audit reports"] }),
+  };
+  const built = buildBeltList([broken]);
+  assert.equal(built.ok, false);
+  assert.match(built.problems[0].message, /name.*match.*file name/i);
   const result = diagnosePublicListTaskRoundtrip([
-    {
-      name: "broken.yaml",
-      text: beltYaml({ name: "another-name", tasks: ["audit reports"] }),
-    },
+    broken,
     {
       name: "valid.yaml",
       text: beltYaml({ name: "valid", tasks: ["audit reports"] }),
@@ -163,7 +167,7 @@ test("reports rejected belt files separately from task metadata conversion", () 
     {
       kind: "file-rejected",
       file: "belts/broken.yaml",
-      messages: ['Belt name "another-name" does not match file name "broken".'],
+      messages: built.problems.map(({ message }) => message),
     },
   ]);
 });
