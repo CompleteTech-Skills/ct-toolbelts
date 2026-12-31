@@ -151,6 +151,32 @@ function explicitSpelling(task: string): string {
   });
 }
 
+// An example or spelling can match part of another task's original label.
+// Check the complete set both as displayed and as read in keyboard order,
+// where U+FEFF counts as whitespace instead of disappearing.
+function distinguishFinalLabels(labels: Map<string, string>): void {
+  const keyboardText = (label: string) => label.replace(/\s+/gu, " ").trim();
+  const duplicates = new Set<string>();
+  for (const normalize of [visibleText, keyboardText]) {
+    const first = new Map<string, string>();
+    for (const [key, label] of labels) {
+      const text = normalize(label);
+      const previous = first.get(text);
+      if (previous === undefined) first.set(text, key);
+      else {
+        duplicates.add(previous);
+        duplicates.add(key);
+      }
+    }
+  }
+
+  // Sort by task key for stable numbering. Unprefixed labels always start
+  // with "Switch task to", so task text cannot imitate this prefix.
+  [...duplicates].sort().forEach((key, index) => {
+    labels.set(key, `Choice ${index + 1} — ${labels.get(key)!}`);
+  });
+}
+
 function switchLabels(
   entries: readonly IndexEntry[],
   options: readonly TaskCooccurrenceOption[],
@@ -194,6 +220,7 @@ function switchLabels(
       labels.set(option.key, `${optionButtonLabel(option)} — ${detail}`);
     }
   }
+  distinguishFinalLabels(labels);
   return labels;
 }
 

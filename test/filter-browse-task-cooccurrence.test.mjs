@@ -293,6 +293,78 @@ function renderedSwitches(view) {
   ];
 }
 
+function renderedLabelsByTask(objects, names) {
+  const entries = objects.map((object, i) =>
+    checkIndexEntry({
+      ...makeEntry("belt-" + i, { tasks: [["check", object]] }),
+      name: names[i],
+    }),
+  );
+  const filters = { category: "testing-and-quality" };
+  const view = browseTaskCooccurrenceView(entries, filters);
+  assert.deepEqual(findKeyboardActionAmbiguities(view), []);
+  return renderedSwitches(view).map((html) => {
+    const labels = new Map();
+    for (const [form] of html.matchAll(/<form\b[^>]*>.*?<\/form>/gs)) {
+      const submitted = readRenderedSwitch(form);
+      assert.equal(submitted.ok, true);
+      const task = submitted.filters.task;
+      const i = objects.findIndex((object) => task === "check " + object);
+      assert.notEqual(i, -1);
+      assert.deepEqual(submitted.filters, { ...filters, task });
+      assert.deepEqual(applyIndexFilters(entries, submitted.filters), [
+        entries[i],
+      ]);
+      const [, label] = form.match(/<button\b[^>]*>(.*?)<\/button>/s);
+      labels.set(task, label);
+    }
+    const visible = [...labels.values()].map((label) =>
+      label.replace(/[\u200b\u2060]/gu, "").replace(/\s+/g, " "),
+    );
+    assert.equal(new Set(visible).size, objects.length);
+    return labels;
+  });
+}
+
+for (const [scenario, result] of [
+  ["identical", "A"],
+  ["visually identical", "A\u200b"],
+]) {
+  test(`page and update distinguish ${scenario} labels after adding result names`, () => {
+    const suffix = " (stated by the source) — 1 stays, 0 added, 1 total";
+    const objects = [
+      "page links",
+      "page  links",
+      "page links" + suffix + " — includes A",
+    ];
+    const names = [result + suffix, "B", "C"];
+    for (const labels of renderedLabelsByTask(objects, names)) {
+      assert.match(
+        labels.get("check page links"),
+        /^Choice 1 — Switch task .* — includes A/,
+      );
+      assert.match(
+        labels.get("check " + objects[2]),
+        /^Choice 2 — Switch task /,
+      );
+      assert.match(
+        labels.get("check page  links"),
+        /^Switch task .* — includes B$/,
+      );
+    }
+  });
+}
+
+test("keyboard labels stay distinct when a zero-width no-break space is read as whitespace", () => {
+  const entries = ["page links", "page\ufefflinks"].map((object, i) =>
+    checkIndexEntry(makeEntry("belt-" + i, { tasks: [["check", object]] })),
+  );
+  const view = browseTaskCooccurrenceView(entries, {
+    category: "testing-and-quality",
+  });
+  assert.deepEqual(findKeyboardActionAmbiguities(view), []);
+});
+
 for (const [scenario, names] of [
   ["distinct", ["Alpha", "Beta", "Gamma"]],
   ["identical", ["Shared", "Shared", "Shared"]],
@@ -300,33 +372,7 @@ for (const [scenario, names] of [
 ]) {
   test("zero-width task differences with " + scenario + " result names", () => {
     const objects = ["links", "li\u200bnks", "li\u2060nks"];
-    const entries = objects.map((object, i) =>
-      checkIndexEntry({
-        ...makeEntry("belt-" + i, { tasks: [["check", object]] }),
-        name: names[i],
-      }),
-    );
-    const filters = { category: "testing-and-quality" };
-    const view = browseTaskCooccurrenceView(entries, filters);
-    for (const html of renderedSwitches(view)) {
-      const labels = new Map();
-      for (const [form] of html.matchAll(/<form\b[^>]*>.*?<\/form>/gs)) {
-        const submitted = readRenderedSwitch(form);
-        assert.equal(submitted.ok, true);
-        const task = submitted.filters.task;
-        const i = objects.findIndex((object) => task === "check " + object);
-        assert.notEqual(i, -1);
-        assert.deepEqual(submitted.filters, { ...filters, task });
-        assert.deepEqual(
-          applyIndexFilters(entries, submitted.filters).map(
-            (entry) => entry.id,
-          ),
-          ["belt-" + i],
-        );
-        const [, label] = form.match(/<button\b[^>]*>(.*?)<\/button>/s);
-        labels.set(task, label.replace(/[\u200b\u2060]/gu, ""));
-      }
-      assert.equal(new Set(labels.values()).size, objects.length);
+    for (const labels of renderedLabelsByTask(objects, names)) {
       if (scenario === "distinct") {
         for (const [i, object] of objects.entries()) {
           assert.ok(
