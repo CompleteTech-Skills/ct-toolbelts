@@ -231,6 +231,12 @@ test("composes suggestRemoval and applyIndexFilters, preserves other filters, ca
     const parsed = readIndexFilters(formValues(forms[index]));
     assert.equal(parsed.ok, true);
     assert.deepEqual(parsed.filters, suggestion.preservedFilters);
+    assert.deepEqual(
+      keptFilterItems(section, suggestion.filter).map(visibleText),
+      Object.entries(parsed.filters).map(([name, value]) =>
+        name === "task" ? `task: "${value}"` : `${name}: ${value}`,
+      ),
+    );
     const submittedMatches = applyIndexFilters(entries, parsed.filters);
     assert.equal(submittedMatches.length, suggestion.found);
     assert.deepEqual(
@@ -255,6 +261,71 @@ test("composes suggestRemoval and applyIndexFilters, preserves other filters, ca
         `Remove the ${s.filter} filter (${s.found} ${s.found === 1 ? "result" : "results"})`,
     ),
   );
+});
+
+function keptFilterItems(section, removed) {
+  const lists = findElements(
+    [section],
+    (node) =>
+      node.tag === "ul" &&
+      node.attrs["aria-labelledby"] ===
+        "filter-recovery-examples-kept-" + removed,
+  );
+  assert.equal(lists.length, 1);
+  const items = lists[0].children;
+  assert.ok(items.every((item) => item.tag === "li"));
+  return items;
+}
+
+test("removing category keeps a category-like phrase inside the submitted task", () => {
+  const object = "logs, category: security";
+  const task = "review " + object;
+  const entries = Array.from({ length: 4 }, (_, index) =>
+    checkIndexEntry(
+      makeEntry(String(index), "Review " + index, {
+        category: { value: "other", origin: "stated" },
+        tasks: { value: [{ verb: "review", object }], origin: "stated" },
+      }),
+    ),
+  );
+  const filters = { task, category: "security", kind: "skill" };
+  assert.deepEqual(applyIndexFilters(entries, filters), []);
+  const section = filterRecoveryExamplesSection(entries, filters);
+  const forms = findElements([section], (node) => node.tag === "form");
+  assert.equal(forms.length, 1);
+  assert.equal(visibleText(forms[0]), "Remove the category filter (4 results)");
+  const submitted = readIndexFilters(formValues(forms[0]));
+  assert.deepEqual(submitted, { ok: true, filters: { task, kind: "skill" } });
+  assert.deepEqual(applyIndexFilters(entries, submitted.filters), entries);
+  assert.deepEqual(keptFilterItems(section, "category").map(visibleText), [
+    'task: "' + submitted.filters.task + '"',
+    "kind: " + submitted.filters.kind,
+  ]);
+});
+
+test("quotes inside a kept task cannot end its label before a kind-like phrase", () => {
+  const object = 'logs", kind: "belt';
+  const task = "review " + object;
+  const entry = checkIndexEntry(
+    makeEntry("logs", "Review", {
+      category: { value: "other", origin: "stated" },
+      tasks: { value: [{ verb: "review", object }], origin: "stated" },
+    }),
+  );
+  const section = filterRecoveryExamplesSection([entry], {
+    task,
+    category: "other",
+    kind: "belt",
+  });
+  const [form] = findElements([section], (node) => node.tag === "form");
+  assert.deepEqual(readIndexFilters(formValues(form)), {
+    ok: true,
+    filters: { task, category: "other" },
+  });
+  assert.deepEqual(keptFilterItems(section, "kind").map(visibleText), [
+    'task: "review logs\\", kind: \\"belt"',
+    "category: other",
+  ]);
 });
 
 test("submitting a rendered removal form preserves the exact task and previewed ID", () => {
@@ -397,6 +468,7 @@ test("rejects tasks that would change during HTML or form submission before prev
 function visibleText(node) {
   return renderNodes([node])
     .replace(/<[^>]*>/g, "")
+    .replaceAll("&quot;", '"')
     .replace(/[ \t\n\f\r]+/g, " ")
     .trim();
 }
@@ -560,6 +632,16 @@ test("ID escapes preserve controls, both halves of supplementary characters and 
   );
 });
 
+function sampleTaskItems(section) {
+  const examples = findElements([section], (node) =>
+    node.attrs.id?.startsWith("filter-recovery-examples-item-"),
+  );
+  return findElements(
+    examples.flatMap((example) => example.children),
+    (node) => node.tag === "li",
+  );
+}
+
 test("shows nulls and unpaired surrogates in recovered task text without losing them", () => {
   const objects = ["a\0b", "a\udc00b", "a\uFFFDb", "a\\u0000b"];
   const entry = checkIndexEntry(
@@ -574,10 +656,7 @@ test("shows nulls and unpaired surrogates in recovered task text without losing 
     task: "review other",
   });
   assert.doesNotMatch(renderNodes([section]), /[\0\p{Surrogate}]/u);
-  const tasks = findElements(
-    [section],
-    (node) => node.tag === "li" && !node.attrs.id,
-  );
+  const tasks = sampleTaskItems(section);
   assert.equal(new Set(tasks.map(visibleText)).size, objects.length);
 });
 
@@ -596,12 +675,10 @@ test("distinguishes exact task labels and kept filters despite whitespace collap
     }),
   );
   const tasks = sections.map((section) =>
-    visibleText(
-      findElements([section], (node) => node.tag === "li" && !node.attrs.id)[0],
-    ),
+    visibleText(sampleTaskItems(section)[0]),
   );
   const summaries = sections.map((section) =>
-    visibleText(findElements([section], (node) => node.tag === "p")[1]),
+    visibleText(keptFilterItems(section, "kind")[0]),
   );
   assert.notEqual(tasks[0], tasks[1]);
   assert.notEqual(summaries[0], summaries[1]);
@@ -652,18 +729,15 @@ for (const [difference, objects, escape] of [
         ["0", String(index + 1)],
       );
 
-      const tasks = findElements(
-        [section],
-        (node) => node.tag === "li" && !node.attrs.id,
-      ).map((node) => visible(node).replace(/ \(stated by the source\)$/, ""));
+      const tasks = sampleTaskItems(section).map((node) =>
+        visible(node).replace(/ \(stated by the source\)$/, ""),
+      );
       assert.equal(new Set(tasks).size, objects.length);
       assert.ok(tasks[1].includes(escape));
       assert.doesNotMatch(visibleText(section), /[\p{Bidi_Control}\p{Cc}]/u);
-      const summary = findElements([section], (node) => node.tag === "p")
-        .map(visible)
-        .find((text) => text.startsWith("Keeps active filter:"));
-      assert.equal(summary, "Keeps active filter: task: " + tasks[index] + ".");
-      return summary;
+      const summary = keptFilterItems(section, "kind").map(visible);
+      assert.deepEqual(summary, [`task: "${tasks[index]}"`]);
+      return summary[0];
     });
     assert.equal(new Set(labels).size, objects.length);
   });
@@ -840,6 +914,7 @@ test("handles entries without tasks or category cleanly", () => {
   const section = filterRecoveryExamplesSection(entries, filters);
   assert.ok(section);
   const html = renderNodes([section]);
+  assert.match(html, /No other filters remain active\./);
   assert.match(html, /Minimal Tool/);
   assert.match(html, /tasks: none listed/);
   assert.doesNotMatch(html, /inferred/);

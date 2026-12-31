@@ -144,21 +144,34 @@ function originLabel(origin: FieldOrigin): string {
     : "stated by the source";
 }
 
-function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
-  const parts: string[] = [];
+function preservedFilterSummary({
+  filter,
+  preservedFilters,
+}: FilterRecoverySuggestion): ViewElement[] {
+  const items: ViewElement[] = [];
   for (const name of FILTER_NAMES) {
-    const value = preserved[name];
-    if (value !== undefined) {
-      const label = name === "task" ? displayTask(value) : displayValue(value);
-      parts.push(`${name}: ${label}`);
+    const value = preservedFilters[name];
+    if (value === undefined) continue;
+    if (name === "task") {
+      // displayTask already escapes backslashes. Escape the quote delimiter too.
+      const task = displayTask(value).replaceAll('"', '\\"');
+      items.push(el("li", {}, "task: ", el("code", {}, `"${task}"`)));
+    } else {
+      items.push(el("li", {}, `${name}: ${displayValue(value)}`));
     }
   }
-  if (parts.length === 0) {
-    return "No other filters remain active.";
+  if (items.length === 0) {
+    return [el("p", {}, "No other filters remain active.")];
   }
-  return parts.length === 1
-    ? `Keeps active filter: ${parts[0]}.`
-    : `Keeps active filters: ${parts.join(", ")}.`;
+  const id = `filter-recovery-examples-kept-${filter}`;
+  return [
+    el(
+      "p",
+      { id },
+      items.length === 1 ? "Keeps active filter:" : "Keeps active filters:",
+    ),
+    el("ul", { "aria-labelledby": id }, ...items),
+  ];
 }
 
 function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
@@ -362,7 +375,7 @@ export function filterRecoveryExamplesSection(
         { id: groupHeadingId },
         `Remove the ${suggestion.filter} filter (${resultsText})`,
       ),
-      el("p", {}, preservedFilterSummary(suggestion.preservedFilters)),
+      ...preservedFilterSummary(suggestion),
       el(
         "ul",
         {
