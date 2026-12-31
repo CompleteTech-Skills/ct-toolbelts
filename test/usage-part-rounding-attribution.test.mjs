@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
+import { estimateItemsSize } from "../packages/core/src/item-size.ts";
 import { usagePartRoundingAttribution } from "../packages/core/src/usage-part-rounding-attribution.ts";
 
 const tokens = (text) => Math.ceil([...text].length / 4);
@@ -93,6 +94,111 @@ test("attributes marginal estimates across every reading order against contextUs
       const increases = observed.get(part.name);
       assert.equal(part.minimumMarginalEstimatedTokens, Math.min(...increases));
       assert.equal(part.maximumMarginalEstimatedTokens, Math.max(...increases));
+    }
+  }
+});
+
+test("replays extrema from per-item delivery histories for every summary residue", () => {
+  const parts = [
+    { name: "same-a", text: "😀x" },
+    { name: "same-b", text: "😀x" },
+    { name: "empty", text: "" },
+    { name: "unicode", text: "🛰️ab" },
+  ];
+  const otherText = "second item 🧭";
+
+  for (let residue = 0; residue < 4; residue += 1) {
+    const summary = "s".repeat(residue);
+    const attribution = usagePartRoundingAttribution({ summary, parts });
+    const observed = new Map(parts.map(({ name }) => [name, []]));
+
+    for (const order of allOrders(parts)) {
+      const events = [
+        {
+          kind: "skill",
+          name: "fixture",
+          event: "instructions-read",
+          part: "summary",
+          text: summary,
+        },
+        {
+          kind: "skill",
+          name: "other",
+          event: "instructions-read",
+          part: "other-summary",
+          text: otherText,
+        },
+      ];
+      let previous = contextUsage({ events }).items.find(
+        ({ name }) => name === "fixture",
+      ).tokens;
+
+      for (const part of order) {
+        events.push({
+          kind: "skill",
+          name: "fixture",
+          event: "instructions-read",
+          part: part.name,
+          text: part.text,
+        });
+        // Keep the other item interleaved in the history; its estimate must not
+        // change the fixture item's marginal increase.
+        events.push({
+          kind: "skill",
+          name: "other",
+          event: "instructions-read",
+          part: "other-summary",
+          text: otherText,
+        });
+        let usage = contextUsage({ events });
+        let current = usage.items.find(({ name }) => name === "fixture").tokens;
+        observed.get(part.name).push(current - previous);
+        previous = current;
+
+        // Re-reading the same named file is not a new delivery.
+        events.push({
+          kind: "skill",
+          name: "fixture",
+          event: "instructions-read",
+          part: part.name,
+          text: part.text,
+        });
+        usage = contextUsage({ events });
+        current = usage.items.find(({ name }) => name === "fixture").tokens;
+        assert.equal(current - previous, 0, `repeat ${part.name}`);
+        previous = current;
+      }
+
+      const finalUsage = contextUsage({ events });
+      const expectedTotal = estimateItemsSize([
+        {
+          id: "fixture",
+          context: summary + order.map(({ text }) => text).join(""),
+        },
+        { id: "other", context: otherText },
+      ]);
+      assert.equal(
+        finalUsage.items.reduce((total, item) => total + item.tokens, 0),
+        expectedTotal,
+      );
+      assert.equal(
+        finalUsage.items.find(({ name }) => name === "fixture").tokens,
+        tokens(summary + order.map(({ text }) => text).join("")),
+      );
+    }
+
+    for (const part of attribution.parts) {
+      const increases = observed.get(part.name);
+      assert.equal(
+        part.minimumMarginalEstimatedTokens,
+        Math.min(...increases),
+        `${part.name} minimum at summary residue ${residue}`,
+      );
+      assert.equal(
+        part.maximumMarginalEstimatedTokens,
+        Math.max(...increases),
+        `${part.name} maximum at summary residue ${residue}`,
+      );
     }
   }
 });
