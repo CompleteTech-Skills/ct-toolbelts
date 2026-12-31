@@ -470,6 +470,48 @@ test("tracks multiple separate gaps including leading, middle, and trailing in o
   assert.equal(summary.latest?.label, "Unknown");
 });
 
+test("includes the latest warning after the final gap and scopes gap confirmation wording", () => {
+  const cases = [
+    {
+      previews: [
+        unknownPreview(),
+        { score: scoreAt("10"), options: presentOptions },
+        { score: scoreAt("80"), options: presentOptions },
+      ],
+      confirm: "click",
+      confirmation: "A person must confirm before loading.",
+    },
+    {
+      previews: [
+        { score: scoreAt("10"), options: absentOptions },
+        unknownPreview({ estimate: true, personPresent: false }),
+        { score: scoreAt("30"), options: absentOptions },
+        { score: scoreAt("80"), options: absentOptions },
+      ],
+      confirm: "waiting",
+      confirmation: "Waiting for a person to confirm before loading.",
+    },
+  ];
+
+  for (const { previews, confirm, confirmation } of cases) {
+    const summary = summarizeWarningUnknownIntervals(previews);
+
+    assert.equal(summary.latest?.score, "80");
+    assert.equal(summary.latest?.level, "strong-warning");
+    assert.equal(summary.latest?.confirm, confirm);
+    for (const text of [summary.visibleText, summary.announcement]) {
+      assert.match(text, /Latest preview:.*80 Strong warning/);
+      assert.match(
+        text,
+        /Hey bro, slow down\. This may not perform as well as you think\./,
+      );
+      assert.match(text, new RegExp(confirmation));
+      assert.match(text, /At the first known score after this gap:/);
+      assert.doesNotMatch(text, /No confirmation click is required\.$/);
+    }
+  }
+});
+
 test("does not mutate input array or entries and freezes returned structure", () => {
   const previews = [
     { score: scoreAt("10"), options: { ...presentOptions } },

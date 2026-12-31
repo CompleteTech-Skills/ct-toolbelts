@@ -120,7 +120,9 @@ function buildIntervalText(
         "Context size was unavailable, and it is not known when this level began.",
       );
     }
-    parts.push(confirmationNote(after));
+    parts.push(
+      `At the first known score after this gap: ${confirmationNote(after)}`,
+    );
   } else {
     parts.push("No known score after gap yet.");
     parts.push("Context size was unavailable; status remains unknown.");
@@ -234,7 +236,17 @@ export function summarizeWarningUnknownIntervals(
   if (warnings.length === 0) {
     text = "No previews to summarize.";
   } else if (hasUnknowns) {
-    text = frozenIntervals.map((interval) => interval.summaryText).join(" ");
+    const intervalText = frozenIntervals
+      .map((interval) => interval.summaryText)
+      .join(" ");
+    const lastInterval = frozenIntervals[frozenIntervals.length - 1];
+    const latestIndex = warnings.length - 1;
+    const latestFollowsLastGap =
+      latestIndex > (lastInterval.afterIndex ?? latestIndex);
+    text =
+      latestFollowsLastGap && latestChange !== null
+        ? `${intervalText} Latest preview: ${latestChange.visibleText}`
+        : intervalText;
   } else if (latestChange !== null) {
     text = latestChange.visibleText;
   } else {
