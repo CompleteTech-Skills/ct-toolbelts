@@ -1,0 +1,435 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  SERVER_OFFER_REVIEW_ACTION,
+  serverOfferFieldName,
+} from "../packages/picker/src/server-offer-details.ts";
+import {
+  SERVER_OFFER_INSPECT_ACTION,
+  SERVER_OFFER_RETURN_ACTION,
+  inspectServerOfferTools,
+  openServerOfferChoiceScreen,
+  returnToServerOfferChoices,
+} from "../packages/picker/src/server-offer-choice-return.ts";
+
+const fingerprint = `sha256:${"b".repeat(64)}`;
+
+function skill(name) {
+  return {
+    kind: "skill",
+    name,
+    repo: "github.com/example-org/sample-skills",
+    path: `skills/${name}`,
+    commit: "0123456789abcdef0123456789abcdef01234567",
+  };
+}
+
+function packageServer(server, pkg, tools) {
+  return {
+    kind: "tool",
+    server,
+    package: pkg,
+    tools: tools.map((name) => ({ name, fingerprint })),
+  };
+}
+
+function urlServer(server, url, tools) {
+  return {
+    kind: "tool",
+    server,
+    url,
+    tools: tools.map((name) => ({ name, fingerprint })),
+  };
+}
+
+function makeBelt(items, name = "sample-belt") {
+  return {
+    format_version: 1,
+    name,
+    version: "1.0.0",
+    description: "In-memory test belt",
+    items,
+  };
+}
+
+function formValues(action, entries = []) {
+  return {
+    action: [action],
+    ...Object.fromEntries(
+      entries.map(([index, decision]) => [
+        serverOfferFieldName(index),
+        [decision],
+      ]),
+    ),
+  };
+}
+
+test("leaves an unanswered proposal to inspect affected tools and returns to the same unanswered choice", () => {
+  const belt = makeBelt([
+    skill("site-check"),
+    packageServer("docs-server", "npm:@example-org/docs@1.0.0", [
+      "read_docs",
+      "search_docs",
+    ]),
+  ]);
+  const original = structuredClone(belt);
+
+  const initial = openServerOfferChoiceScreen({ belt, known: [] });
+  assert.equal(initial.screen, "choice");
+  assert.equal(initial.proposedOnly, true);
+  assert.equal(initial.hasUnanswered, true);
+  assert.equal(initial.choices[0].decision, "unanswered");
+
+  const initialHtml = renderPage(initial.view);
+  assert.match(initialHtml, /Inspect affected tools for Offer 1: docs-server/);
+  assert.match(
+    initialHtml,
+    new RegExp(`value="${SERVER_OFFER_INSPECT_ACTION}"`),
+  );
+
+  const inspected = inspectServerOfferTools({
+    belt,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION),
+    offerIndex: 0,
+    state: initial.state,
+  });
+  assert.equal(inspected.screen, "inspect-tools");
+  assert.equal(inspected.status, "proposed");
+  assert.equal(inspected.proposedOnly, true);
+  assert.equal(inspected.inspectedServer, "docs-server");
+  assert.equal(inspected.inspectedDecision, "unanswered");
+  assert.deepEqual(inspected.inspectedTools, ["read_docs", "search_docs"]);
+  assert.equal(
+    inspected.returnLabel,
+    "Return to Offer 1: docs-server (unanswered)",
+  );
+
+  const inspectHtml = renderPage(inspected.view);
+  assert.match(inspectHtml, /read_docs/);
+  assert.match(inspectHtml, /search_docs/);
+  assert.match(
+    inspectHtml,
+    new RegExp(`value="${SERVER_OFFER_RETURN_ACTION}"`),
+  );
+  assert.match(
+    inspectHtml,
+    /aria-label="Return to Offer 1: docs-server \(unanswered\)"/,
+  );
+  assert.match(inspectHtml, /id="offer-0-return"/);
+  assert.match(inspectHtml, /does not grant consent/i);
+  assert.equal(inspected.preview.needsSetup.length, 0);
+  assert.equal(inspected.preview.pending.length, 1);
+
+  const returned = returnToServerOfferChoices({
+    belt,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.screen, "choice");
+  assert.equal(returned.proposedOnly, true);
+  assert.equal(returned.carriedCount, 1);
+  assert.equal(returned.needsReview.length, 0);
+  assert.equal(returned.removed.length, 0);
+  assert.equal(returned.choices[0].decision, "unanswered");
+  assert.equal(returned.hasUnanswered, true);
+  assert.deepEqual(returned.returnTarget, {
+    index: 0,
+    server: "docs-server",
+    fieldName: "offer-0",
+    decision: "unanswered",
+  });
+  assert.match(
+    returned.view.announcement,
+    /Returned to Offer 1: docs-server \(unanswered\)/,
+  );
+  assert.deepEqual(belt, original);
+});
+
+test("keeps two offers sharing the same package separate across inspect and return", () => {
+  const sharedPackage = "npm:@example-org/shared@2.0.0";
+  const belt = makeBelt([
+    packageServer("shared-alpha", sharedPackage, ["alpha_tool"]),
+    packageServer("shared-beta", sharedPackage, ["beta_tool"]),
+  ]);
+
+  const inspected = inspectServerOfferTools({
+    belt,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "refuse"]]),
+    offerIndex: 1,
+  });
+  assert.equal(inspected.status, "proposed");
+  assert.equal(inspected.inspectedServer, "shared-beta");
+  assert.equal(inspected.inspectedDecision, "unanswered");
+  assert.deepEqual(inspected.inspectedTools, ["beta_tool"]);
+  assert.equal(
+    inspected.returnLabel,
+    "Return to Offer 2: shared-beta (unanswered)",
+  );
+
+  const returned = returnToServerOfferChoices({
+    belt,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.carriedCount, 2);
+  assert.equal(returned.needsReview.length, 0);
+  assert.deepEqual(
+    returned.choices.map((entry) => ({
+      server: entry.server,
+      decision: entry.decision,
+    })),
+    [
+      { server: "shared-alpha", decision: "refuse" },
+      { server: "shared-beta", decision: "unanswered" },
+    ],
+  );
+  assert.equal(returned.returnTarget.server, "shared-beta");
+  assert.equal(returned.returnTarget.index, 1);
+
+  const html = renderPage(returned.view);
+  assert.match(html, /shared-alpha/);
+  assert.match(html, /shared-beta/);
+  assert.match(html, /alpha_tool/);
+  assert.match(html, /beta_tool/);
+});
+
+test("clears carried choice and flags a changed version as needing another look", () => {
+  const initialBelt = makeBelt([
+    packageServer("builder", "npm:@example-org/builder@1.0.0", ["build_app"]),
+  ]);
+  const updatedBelt = makeBelt([
+    packageServer("builder", "npm:@example-org/builder@1.1.0", ["build_app"]),
+  ]);
+
+  const inspected = inspectServerOfferTools({
+    belt: initialBelt,
+    known: [],
+    values: formValues(SERVER_OFFER_REVIEW_ACTION, [[0, "add"]]),
+    offerIndex: 0,
+  });
+  assert.equal(inspected.status, "proposed");
+
+  const returned = returnToServerOfferChoices({
+    belt: updatedBelt,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.carriedCount, 0);
+  assert.equal(returned.choices[0].decision, "unanswered");
+  assert.equal(returned.hasUnanswered, true);
+  assert.equal(returned.needsReview.length, 1);
+  assert.equal(returned.needsReview[0].server, "builder");
+  assert.equal(returned.needsReview[0].reason, "version-changed");
+  assert.equal(returned.needsReview[0].previousDecision, "add");
+  assert.equal(
+    returned.needsReview[0].previousDestination,
+    "npm:@example-org/builder@1.0.0",
+  );
+  assert.equal(
+    returned.needsReview[0].currentDestination,
+    "npm:@example-org/builder@1.1.0",
+  );
+
+  const html = renderPage(returned.view);
+  assert.match(html, /Proposals that need another look/);
+  assert.match(html, /Version changed/);
+  assert.match(html, /npm:@example-org\/builder@1\.0\.0/);
+  assert.match(html, /npm:@example-org\/builder@1\.1\.0/);
+  assert.match(html, /Current proposed choice: Unanswered/);
+});
+
+test("carries choices across a reordered plan by server, destination, and tools", () => {
+  const firstBelt = makeBelt([
+    packageServer("first", "npm:@example-org/first@1.0.0", ["one"]),
+    urlServer("second", "https://second.example.test/mcp", ["two"]),
+  ]);
+  const reorderedBelt = makeBelt([
+    urlServer("second", "https://second.example.test/mcp", ["two"]),
+    packageServer("first", "npm:@example-org/first@1.0.0", ["one"]),
+  ]);
+
+  const inspected = inspectServerOfferTools({
+    belt: firstBelt,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "refuse"]]),
+    offerIndex: 1,
+  });
+  assert.equal(inspected.status, "proposed");
+
+  const returned = returnToServerOfferChoices({
+    belt: reorderedBelt,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.carriedCount, 2);
+  assert.equal(returned.needsReview.length, 0);
+  assert.equal(returned.removed.length, 0);
+  assert.deepEqual(
+    returned.choices.map((entry) => ({
+      index: entry.index,
+      server: entry.server,
+      decision: entry.decision,
+    })),
+    [
+      { index: 0, server: "second", decision: "unanswered" },
+      { index: 1, server: "first", decision: "refuse" },
+    ],
+  );
+  assert.deepEqual(returned.returnTarget, {
+    index: 0,
+    server: "second",
+    fieldName: "offer-0",
+    decision: "unanswered",
+  });
+});
+
+test("identifies a removed server without carrying its choice onto remaining offers", () => {
+  const initialBelt = makeBelt([
+    packageServer("removed-one", "npm:@example-org/old@1.0.0", ["old_tool"]),
+    packageServer("kept-one", "npm:@example-org/kept@1.0.0", ["kept_tool"]),
+  ]);
+  const smallerBelt = makeBelt([
+    packageServer("kept-one", "npm:@example-org/kept@1.0.0", ["kept_tool"]),
+  ]);
+
+  const inspected = inspectServerOfferTools({
+    belt: initialBelt,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "add"]]),
+    offerIndex: 1,
+  });
+  assert.equal(inspected.status, "proposed");
+
+  const returned = returnToServerOfferChoices({
+    belt: smallerBelt,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.carriedCount, 1);
+  assert.equal(returned.choices.length, 1);
+  assert.equal(returned.choices[0].server, "kept-one");
+  assert.equal(returned.choices[0].decision, "unanswered");
+  assert.equal(returned.removed.length, 1);
+  assert.equal(returned.removed[0].server, "removed-one");
+  assert.equal(returned.removed[0].previousDecision, "add");
+
+  const html = renderPage(returned.view);
+  assert.match(html, /Proposals that need another look/);
+  assert.match(html, /removed-one/);
+  assert.match(html, /Removed from this plan/);
+  assert.match(html, /was not carried over/i);
+});
+
+test("refusal leaves skills and present servers available in remainder preview and return", () => {
+  const belt = makeBelt([
+    skill("site-check"),
+    packageServer("existing", "npm:@example-org/existing@1.0.0", ["read_file"]),
+    packageServer("declined", "npm:@example-org/declined@1.0.0", [
+      "write_note",
+    ]),
+    urlServer("pending", "https://pending.example.test/mcp", ["fetch_status"]),
+  ]);
+  const known = [
+    { server: "existing", package: "npm:@example-org/existing@1.0.0" },
+  ];
+
+  const inspected = inspectServerOfferTools({
+    belt,
+    known,
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "refuse"]]),
+    offerIndex: 0,
+  });
+  assert.equal(inspected.status, "proposed");
+  assert.equal(inspected.inspectedDecision, "refuse");
+  assert.equal(
+    inspected.returnLabel,
+    "Return to Offer 1: declined (proposed: do not add)",
+  );
+  assert.deepEqual(
+    inspected.preview.remainder.items.map((item) =>
+      item.kind === "skill" ? `skill:${item.name}` : `server:${item.server}`,
+    ),
+    ["skill:site-check", "server:existing"],
+  );
+  assert.equal(inspected.preview.excluded.length, 1);
+  assert.equal(inspected.preview.excluded[0].server, "declined");
+  assert.equal(inspected.preview.pending.length, 1);
+  assert.equal(inspected.preview.pending[0].server, "pending");
+
+  const returned = returnToServerOfferChoices({
+    belt,
+    known,
+    state: inspected.state,
+  });
+  assert.equal(returned.hasRefused, true);
+  assert.equal(returned.hasUnanswered, true);
+  assert.equal(returned.choices[0].decision, "refuse");
+  assert.equal(returned.choices[1].decision, "unanswered");
+});
+
+test("clears carried choice when tools change for the same server and destination", () => {
+  const initialBelt = makeBelt([
+    urlServer("api", "https://api.example.test/mcp", ["list_items"]),
+  ]);
+  const changedToolsBelt = makeBelt([
+    urlServer("api", "https://api.example.test/mcp", [
+      "list_items",
+      "delete_item",
+    ]),
+  ]);
+
+  const inspected = inspectServerOfferTools({
+    belt: initialBelt,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "add"]]),
+    offerIndex: 0,
+  });
+  assert.equal(inspected.status, "proposed");
+
+  const returned = returnToServerOfferChoices({
+    belt: changedToolsBelt,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.carriedCount, 0);
+  assert.equal(returned.choices[0].decision, "unanswered");
+  assert.equal(returned.needsReview.length, 1);
+  assert.equal(returned.needsReview[0].reason, "tools-changed");
+  assert.match(renderPage(returned.view), /Affected tools changed/);
+});
+
+test("rejects wrong action, out-of-range offer index, and invalid choice without granting consent", () => {
+  const belt = makeBelt([
+    packageServer("alpha", "npm:@example-org/alpha@1.0.0", ["tool_a"]),
+  ]);
+
+  const badAction = inspectServerOfferTools({
+    belt,
+    known: [],
+    values: formValues("unknown-action"),
+    offerIndex: 0,
+  });
+  assert.equal(badAction.status, "invalid");
+  assert.equal(badAction.choices[0].decision, "unanswered");
+
+  const badIndex = inspectServerOfferTools({
+    belt,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION),
+    offerIndex: 3,
+  });
+  assert.equal(badIndex.status, "invalid");
+  assert.equal(badIndex.choices[0].decision, "unanswered");
+
+  const badChoice = inspectServerOfferTools({
+    belt,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "yes-please"]]),
+    offerIndex: 0,
+  });
+  assert.equal(badChoice.status, "invalid");
+  assert.equal(badChoice.choices[0].decision, "unanswered");
+});
