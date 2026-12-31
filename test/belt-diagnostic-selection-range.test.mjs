@@ -359,6 +359,49 @@ test("selects exact keys and values in JSON belts and handles leading BOM", () =
   );
 });
 
+test("tracks flow collections across lines and excludes closing delimiters", () => {
+  const json = [
+    "{",
+    '  "format_version": 1,',
+    '  "name": "multiline-json",',
+    '  "version": 1.0,',
+    '  "items": []',
+    "}",
+  ].join("\n");
+
+  const jsonResult = assertPreservesDiagnostics(json, "portable");
+  const version = jsonResult.problems.find(
+    (problem) => problem.field === "version",
+  );
+  assert.ok(version);
+  assert.equal(version.selection?.kind, "value");
+  assert.equal(
+    json.slice(version.selection.start, version.selection.end),
+    "1.0",
+  );
+
+  const yaml = [
+    "format_version: 1",
+    "name: multiline-flow",
+    "version: 1.0.0",
+    "items:",
+    "  - {",
+    "      kind: skill,",
+    "      name: sample-skill,",
+    "      repo: github.com/example-org/sample-skills,",
+    "      path: skills/sample-skill,",
+    "      commit: bad}",
+  ].join("\n");
+
+  const yamlResult = assertPreservesDiagnostics(yaml, "portable");
+  const commit = yamlResult.problems.find(
+    (problem) => problem.field === "items[0].commit",
+  );
+  assert.ok(commit);
+  assert.equal(commit.selection?.kind, "value");
+  assert.equal(yaml.slice(commit.selection.start, commit.selection.end), "bad");
+});
+
 test("selects exact duplicate entry in a YAML block list", () => {
   const yaml = [
     "format_version: 1",

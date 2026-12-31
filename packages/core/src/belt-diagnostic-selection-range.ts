@@ -139,7 +139,60 @@ function isFlowBeforeColumn(
   text: string,
   contentStart: number,
   colOffset: number,
-): boolean {
+): boolean | undefined {
+  const delimiters: string[] = [];
+  let quote: "'" | '"' | undefined;
+  let lineStart = 0;
+
+  for (let i = 0; i < colOffset; i++) {
+    const ch = text[i]!;
+    if (quote !== undefined) {
+      if (quote === '"' && ch === "\\") {
+        i++;
+        if (i >= colOffset) return undefined;
+      } else if (ch === quote) {
+        if (quote === "'" && text[i + 1] === "'" && i + 1 < colOffset) {
+          i++;
+        } else {
+          quote = undefined;
+        }
+      }
+      continue;
+    }
+
+    if (ch === "\n" || ch === "\r") {
+      if (ch === "\r" && text[i + 1] === "\n") i++;
+      lineStart = i + 1;
+      continue;
+    }
+    if (
+      ch === "#" &&
+      (i === lineStart || text[i - 1] === " " || text[i - 1] === "\t")
+    ) {
+      while (i < colOffset && text[i] !== "\n" && text[i] !== "\r") i++;
+      if (i < colOffset) {
+        if (text[i] === "\r" && text[i + 1] === "\n") i++;
+        lineStart = i + 1;
+      }
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      quote = ch;
+      continue;
+    }
+    if (ch === "[" || ch === "{") {
+      delimiters.push(ch);
+      continue;
+    }
+    if (ch === "]" || ch === "}") {
+      const expected = ch === "]" ? "[" : "{";
+      if (delimiters.pop() !== expected) return undefined;
+    }
+  }
+
+  if (quote !== undefined) return undefined;
+  if (delimiters.length > 0) return true;
+
   const before = text.slice(contentStart, colOffset);
   if (/^[ \t]*$/.test(before)) return false;
   if (/^[ \t]*-[ \t]+$/.test(before)) return false;
@@ -285,6 +338,7 @@ function resolveSelection(
   }
 
   const inFlow = isFlowBeforeColumn(text, line.contentStart, colOffset);
+  if (inFlow === undefined) return lineFallback;
 
   if (KEY_MESSAGES.has(problem.message)) {
     const entry = readKeyAndColon(text, colOffset, line.end, inFlow);
