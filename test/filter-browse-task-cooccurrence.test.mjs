@@ -11,6 +11,7 @@ import {
   readIndexFilters,
 } from "../packages/picker/src/index-filters.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
+import { checkKeyboardReadingOrder } from "../packages/picker/src/picker-keyboard-reading-order.ts";
 import { findKeyboardActionAmbiguities } from "../packages/picker/src/picker-keyboard-action-equivalence.ts";
 import {
   renderNodes,
@@ -292,6 +293,108 @@ function renderedSwitches(view) {
     JSON.parse(JSON.stringify(renderUpdate(view))).main,
   ];
 }
+
+for (const [difference, first, second, firstDetail, secondDetail] of [
+  [
+    "spaces",
+    "page links",
+    "page  links",
+    "page [1 space] links",
+    "page [2 spaces] links",
+  ],
+  [
+    "keyboard whitespace",
+    "page links",
+    "page\ufefflinks",
+    "page [1 space] links",
+    "page[U+FEFF]links",
+  ],
+  ["invisible characters", "links", "li\u200bnks", "links", "li[U+200B]nks"],
+  ["Unicode composition", "café", "cafe\u0301", "caf[U+00E9]", "cafe[U+0301]"],
+]) {
+  test(
+    "page and update distinguish the active task from its only switch in both directions for " +
+      difference,
+    () => {
+      const a = ["check", first];
+      const b = ["check", second];
+      const entries = [
+        makeEntry("belt-a", { tasks: [a, b] }),
+        makeEntry("belt-b", { tasks: [a] }),
+        makeEntry("belt-c", { tasks: [b] }),
+      ].map(checkIndexEntry);
+      const initial = { category: "testing-and-quality", task: a.join(" ") };
+      let filters = initial;
+      for (const [current, target, currentId, targetId, next] of [
+        [firstDetail, secondDetail, "belt-b", "belt-c", b],
+        [secondDetail, firstDetail, "belt-c", "belt-b", a],
+      ]) {
+        const summary = buildBrowseTaskCooccurrence(entries, filters);
+        assert.deepEqual(summary.currentIds, ["belt-a", currentId]);
+        assert.deepEqual(summary.options[0].matchedIds, ["belt-a", targetId]);
+        const view = browseTaskCooccurrenceView(entries, filters);
+        assert.deepEqual(accessibilityProblems(view), []);
+        const { keyboardOrder } = checkKeyboardReadingOrder(view);
+        assert.equal(keyboardOrder.length, 1);
+        const activeSpelling = "spelled check [1 space] " + current;
+        const targetSpelling = "spelled check [1 space] " + target;
+        assert.ok(keyboardOrder[0].label.includes(targetSpelling));
+        assert.ok(renderUpdate(view).announcement.includes(activeSpelling));
+        assert.ok(
+          renderPage(view)
+            .match(/<div id="announcement"[^>]*>(.*?)<\/div>/s)[1]
+            .includes(activeSpelling),
+        );
+        assert.deepEqual(
+          browseTaskCooccurrenceSection(entries, filters),
+          view.body[0],
+        );
+        const expected = { ...filters, task: next.join(" ") };
+        for (const html of renderedSwitches(view)) {
+          const [, text] = html.match(
+            /<p id="task-cooccurrence-summary">(.*?)<\/p>/s,
+          );
+          assert.ok(text.includes(activeSpelling));
+          const [, label] = html.match(/<button\b[^>]*>(.*?)<\/button>/s);
+          assert.ok(label.includes(targetSpelling));
+          const submitted = readRenderedSwitch(html);
+          assert.deepEqual(submitted, { ok: true, filters: expected });
+          assert.deepEqual(
+            applyIndexFilters(entries, submitted.filters).map(({ id }) => id),
+            ["belt-a", targetId],
+          );
+          filters = submitted.filters;
+        }
+      }
+      assert.deepEqual(filters, initial);
+    },
+  );
+}
+
+test("multiple lookalikes spell out the task even with distinct result names and counts", () => {
+  const single = ["check", "page links"];
+  const double = ["check", "page  links"];
+  const tab = ["check", "page\tlinks"];
+  const entries = [
+    makeEntry("belt-a", { tasks: [single, double, tab, ["audit", "images"]] }),
+    makeEntry("belt-b", { tasks: [double] }),
+    makeEntry("belt-c", { tasks: [tab] }),
+  ].map(checkIndexEntry);
+  const view = browseTaskCooccurrenceView(entries, {
+    category: "testing-and-quality",
+    task: "CHECK PAGE LINKS",
+  });
+  assert.deepEqual(findKeyboardActionAmbiguities(view), []);
+  const labels = checkKeyboardReadingOrder(view).keyboardOrder.map(
+    (control) => control.label,
+  );
+  assert.ok(labels.some((label) => label.includes("page [2 spaces] links")));
+  assert.ok(labels.some((label) => label.includes("page [tab] links")));
+  assert.doesNotMatch(
+    labels.find((label) => label.includes("audit images")),
+    /spelled/,
+  );
+});
 
 function renderedLabelsByTask(objects, names) {
   const entries = objects.map((object, i) =>

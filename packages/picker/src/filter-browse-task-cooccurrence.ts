@@ -140,7 +140,12 @@ function visibleText(text: string): string {
     .toLowerCase();
 }
 
-// A result name cannot distinguish spellings if even the results look alike.
+function keyboardText(label: string): string {
+  return label.replace(/\s+/gu, " ").trim();
+}
+
+const labelNormalizers = [visibleText, keyboardText];
+
 function explicitSpelling(task: string): string {
   // Escape literal brackets too, so a task cannot mimic the annotations.
   return task.replace(/ +|[^!-~]|[\[\]]/gu, (part) => {
@@ -155,9 +160,8 @@ function explicitSpelling(task: string): string {
 // Check the complete set both as displayed and as read in keyboard order,
 // where U+FEFF counts as whitespace instead of disappearing.
 function distinguishFinalLabels(labels: Map<string, string>): void {
-  const keyboardText = (label: string) => label.replace(/\s+/gu, " ").trim();
   const duplicates = new Set<string>();
-  for (const normalize of [visibleText, keyboardText]) {
+  for (const normalize of labelNormalizers) {
     const first = new Map<string, string>();
     for (const [key, label] of labels) {
       const text = normalize(label);
@@ -177,15 +181,37 @@ function distinguishFinalLabels(labels: Map<string, string>): void {
   });
 }
 
+type SwitchLabels = {
+  buttons: ReadonlyMap<string, string>;
+  activeSpelling: string | undefined;
+};
+
 function switchLabels(
   entries: readonly IndexEntry[],
-  options: readonly TaskCooccurrenceOption[],
-): Map<string, string> {
+  { activeFilters, options }: BrowseTaskCooccurrence,
+): SwitchLabels {
+  const active = activeFilters.task;
+  let activeSpelling: string | undefined;
   const labels = new Map<string, string>();
   const groups = new Map<string, TaskCooccurrenceOption[]>();
   for (const option of options) {
     if (option.task.search(unrepresentable) !== -1) continue;
     const label = optionButtonLabel(option);
+    // The active key is never an option. Compare the task text itself before
+    // counts, origins or example results can mask an ambiguous switch.
+    if (
+      active !== undefined &&
+      labelNormalizers.some(
+        (normalize) => normalize(active) === normalize(option.task),
+      )
+    ) {
+      activeSpelling ??= explicitSpelling(active);
+      labels.set(
+        option.key,
+        label + " — spelled " + explicitSpelling(option.task),
+      );
+      continue;
+    }
     labels.set(option.key, label);
     const key = visibleText(label);
     const group = groups.get(key);
@@ -221,7 +247,7 @@ function switchLabels(
     }
   }
   distinguishFinalLabels(labels);
-  return labels;
+  return { buttons: labels, activeSpelling };
 }
 
 /**
@@ -356,12 +382,12 @@ export function browseTaskCooccurrenceSection(
   filters: IndexFilters,
 ): ViewElement | null {
   const summary = buildBrowseTaskCooccurrence(entries, filters);
-  return renderSection(summary, switchLabels(entries, summary.options));
+  return renderSection(summary, switchLabels(entries, summary));
 }
 
 function renderSection(
   summary: BrowseTaskCooccurrence,
-  labels: ReadonlyMap<string, string>,
+  { buttons, activeSpelling }: SwitchLabels,
 ): ViewElement | null {
   if (!summary.hasCategory) return null;
 
@@ -371,7 +397,9 @@ function renderSection(
     scopeParts.push(`type ${activeFilters.kind}`);
   }
   if (activeFilters.task !== undefined) {
-    scopeParts.push(`task "${activeFilters.task}"`);
+    const detail =
+      activeSpelling === undefined ? "" : " spelled " + activeSpelling;
+    scopeParts.push(`task "${activeFilters.task}"${detail}`);
   }
 
   const content: ViewElement[] = [
@@ -427,7 +455,7 @@ function renderSection(
       ),
     );
   } else {
-    if (labels.size > 0) {
+    if (buttons.size > 0) {
       content.push(
         el(
           "p",
@@ -441,7 +469,7 @@ function renderSection(
         "ul",
         { "aria-label": "Other tasks attached to current results" },
         ...summary.options.map((option, index) => {
-          const label = labels.get(option.key);
+          const label = buttons.get(option.key);
           if (label === undefined) {
             const spelling = option.task.replace(
               unrepresentable,
@@ -497,7 +525,7 @@ export function browseTaskCooccurrenceView(
   filters: IndexFilters,
 ): PickerView {
   const summary = buildBrowseTaskCooccurrence(entries, filters);
-  const labels = switchLabels(entries, summary.options);
+  const labels = switchLabels(entries, summary);
   const section = renderSection(summary, labels);
   if (section === null) {
     return {
@@ -518,13 +546,17 @@ export function browseTaskCooccurrenceView(
     };
   }
 
+  const { buttons, activeSpelling } = labels;
   const announcement = summary.activeTaskMissing
     ? `Active task no longer available; ${summary.currentTotal} matching ${entryWord(summary.currentTotal)}`
-    : `${labels.size} other ${labels.size === 1 ? "task" : "tasks"} available for ${summary.currentTotal} matching ${entryWord(summary.currentTotal)}`;
+    : `${buttons.size} other ${buttons.size === 1 ? "task" : "tasks"} available for ${summary.currentTotal} matching ${entryWord(summary.currentTotal)}`;
 
   return {
     title: "Switch tasks",
     body: [section],
-    announcement,
+    announcement:
+      activeSpelling === undefined
+        ? announcement
+        : `Active task spelled ${activeSpelling}. ${announcement}`,
   };
 }
