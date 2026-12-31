@@ -58,3 +58,18 @@ test("rejects invalid profile sizes without creating a profile", async () => {
     /entryCount must be at least scopeCount/,
   );
 });
+
+test("uses the same replacement count when the balanced scope is smaller", async () => {
+  let tick = 0;
+  const result = await runIndexSkewedScopeProfile({
+    entryCount: 100,
+    scopeCount: 20,
+    now: () => tick++,
+  });
+
+  assert.equal(result.replacementCount, 5);
+  assert.deepEqual(
+    result.layouts.map(({ replacedEntries }) => replacedEntries),
+    [5, 5],
+  );
+});

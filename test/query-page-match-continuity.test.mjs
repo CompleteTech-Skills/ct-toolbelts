@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compareQueryPageMatchContinuity } from "../packages/core/src/query-page-match-continuity.ts";
+import { searchIndex } from "../packages/core/src/index-search.ts";
 
 const marked = (value, origin = "stated") => ({ value, origin });
 const snapshot = {};
@@ -9,7 +10,7 @@ function page({
   offset,
   hits,
   entries,
-  query = { text: "draft tasks" },
+  query = { text: "draft security" },
   indexSnapshot = snapshot,
 }) {
   return { query, snapshot: indexSnapshot, offset, hits, entries };
@@ -19,7 +20,11 @@ function hit(id, ...matchedFields) {
   return {
     id,
     line: id,
-    matched: matchedFields.map((field) => ({ field, word: field })),
+    matched: matchedFields.map((field) => ({
+      field,
+      word:
+        field === "task" ? "draft" : field === "category" ? "security" : field,
+    })),
   };
 }
 
@@ -43,7 +48,7 @@ test("separates new and repeated task and category values across consecutive pag
     entries: [
       entry("a", {
         tasks: marked([{ verb: "draft", object: "reports" }], "stated"),
-        category: marked("writing-and-content", "worked-out"),
+        category: marked("security", "worked-out"),
       }),
     ],
   });
@@ -59,20 +64,14 @@ test("separates new and repeated task and category values across consecutive pag
           ],
           "worked-out",
         ),
-        category: marked("writing-and-content", "stated"),
+        category: marked("security", "stated"),
       }),
     ],
   });
 
   assert.deepEqual(compareQueryPageMatchContinuity(previous, current), {
     tasks: {
-      new: [
-        {
-          id: "b",
-          value: { verb: "edit", object: "articles" },
-          origin: "worked-out",
-        },
-      ],
+      new: [],
       repeated: [
         {
           id: "b",
@@ -83,9 +82,68 @@ test("separates new and repeated task and category values across consecutive pag
     },
     categories: {
       new: [],
-      repeated: [{ id: "b", value: "writing-and-content", origin: "stated" }],
+      repeated: [{ id: "b", value: "security", origin: "stated" }],
     },
   });
+});
+
+test("retains only task values that individually match the hit evidence", () => {
+  const currentEntry = entry("b", {
+    tasks: marked([
+      { verb: "draft", object: "reports" },
+      { verb: "rotate", object: "keys" },
+    ]),
+  });
+  const search = searchIndex([currentEntry], { text: "draft" });
+  const previous = page({
+    offset: 0,
+    hits: [],
+    entries: [],
+    query: { text: "draft" },
+  });
+  const current = page({
+    offset: 0,
+    hits: search.hits,
+    entries: [currentEntry],
+    query: { text: "draft" },
+  });
+  assert.deepEqual(
+    compareQueryPageMatchContinuity(previous, current).tasks.new,
+    [
+      {
+        id: "b",
+        value: { verb: "draft", object: "reports" },
+        origin: "stated",
+      },
+    ],
+  );
+});
+
+test("does not report a stored category when only a source category matched", () => {
+  const currentEntry = {
+    ...entry("b", { category: marked("security") }),
+    sourceCategories: ["testing"],
+  };
+  const search = searchIndex([currentEntry], { text: "testing" });
+  const previous = page({
+    offset: 0,
+    hits: [],
+    entries: [],
+    query: { text: "testing" },
+  });
+  const current = page({
+    offset: 0,
+    hits: search.hits,
+    entries: [currentEntry],
+    query: { text: "testing" },
+  });
+  assert.deepEqual(
+    compareQueryPageMatchContinuity(previous, current).categories,
+    {
+      new: [],
+      repeated: [],
+    },
+  );
 });
 
 test("ignores task and category details when the page hit matched only the name", () => {

@@ -1,5 +1,11 @@
 import type { IndexEntry } from "./index-entry.ts";
-import type { FieldMatch, IndexHit, IndexQuery } from "./index-search.ts";
+import {
+  searchValueMatchesQueryWord,
+  type FieldMatch,
+  type IndexHit,
+  type IndexQuery,
+} from "./index-search.ts";
+import { taskText } from "./index-entry.ts";
 
 export type QueryMatchPage = {
   readonly query: Omit<IndexQuery, "offset">;
@@ -101,11 +107,15 @@ function fieldValues(page: QueryMatchPage): PageFieldValues {
     const entry = entries.get(hit.id);
     if (entry === undefined)
       throw new TypeError(`No entry corresponds to hit ${hit.id}`);
-    const matched = new Set<FieldMatch["field"]>(
-      hit.matched.map((item) => item.field),
-    );
-    if (matched.has("task") && entry.tasks !== undefined) {
+    const matchedTasks = hit.matched.filter((item) => item.field === "task");
+    if (matchedTasks.length > 0 && entry.tasks !== undefined) {
       for (const value of entry.tasks.value) {
+        if (
+          !matchedTasks.some((item) =>
+            searchValueMatchesQueryWord(taskText(value), item.word),
+          )
+        )
+          continue;
         tasks.push({
           id: entry.id,
           value: { verb: value.verb, object: value.object },
@@ -113,7 +123,15 @@ function fieldValues(page: QueryMatchPage): PageFieldValues {
         });
       }
     }
-    if (matched.has("category") && entry.category !== undefined) {
+    const matchedCategories = hit.matched.filter(
+      (item) => item.field === "category",
+    );
+    if (
+      entry.category !== undefined &&
+      matchedCategories.some((item) =>
+        searchValueMatchesQueryWord(entry.category!.value, item.word),
+      )
+    ) {
       categories.push({
         id: entry.id,
         value: entry.category.value,

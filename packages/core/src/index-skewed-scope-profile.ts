@@ -261,9 +261,10 @@ export async function runIndexSkewedScopeProfile(
   }
   if (typeof now !== "function") throw new TypeError("now must be a function");
   const largestConcentratedScope = Math.ceil(entryCount * 0.7);
+  const largestBalancedScope = Math.ceil(entryCount / scopeCount);
   const replacementCount = Math.max(
     1,
-    Math.floor(largestConcentratedScope * 0.1),
+    Math.min(largestBalancedScope, Math.floor(largestConcentratedScope * 0.1)),
   );
   const layouts = [];
   for (const layout of ["balanced", "concentrated"] as const) {
