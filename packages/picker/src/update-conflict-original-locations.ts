@@ -111,19 +111,20 @@ export function updateConflictOriginalLocations(
     indicesByLabel.set(label, indices);
   }
 
-  // Distinct offers qualify all skill conflicts of a given name together.
+  // Distinct offers qualify gains and conflicts of a given skill name together.
   // Its bare label then belongs to the server, even with missing additions.
+  const labels = new Set([...offer.gained, ...offer.conflicts]);
   const qualifiedNames = new Set<string>();
   for (const item of offer.items) {
-    if (
-      item.kind === "skill" &&
-      indicesByLabel.has(qualifiedSkillLabel(item))
-    ) {
+    if (item.kind === "skill" && labels.has(qualifiedSkillLabel(item))) {
       qualifiedNames.add(item.name);
     }
   }
 
   const rows: UpdateConflictLocation[] = [];
+  const repeated = new Map<string, Match[]>();
+  const lower = Array<number>(offer.conflicts.length).fill(0);
+  const upper = Array<number>(offer.conflicts.length).fill(Infinity);
   for (const [label, indices] of indicesByLabel) {
     const matches: Match[] = [];
     for (const item of offer.items) {
@@ -152,6 +153,20 @@ export function updateConflictOriginalLocations(
       });
     }
     const confirmed = matches.filter((match) => match.incoming.length > 0);
+    // First conflicts must follow offer order. With one of two namesakes
+    // missing, the observed position bounds the pair without picking a row.
+    const ordered = confirmed.toSorted(
+      (a, b) => a.incoming[0].itemPosition - b.incoming[0].itemPosition,
+    );
+    const missing = indices.length - ordered.length;
+    if (missing >= 0) {
+      for (const [offset, match] of ordered.entries()) {
+        const position = match.incoming[0].itemPosition;
+        upper[indices[offset]] = position;
+        lower[indices[offset + missing]] = position;
+      }
+    }
+
     if (indices.length === 1) {
       // Plain offers group all conflicts with the same display label.
       rows[indices[0]] = {
@@ -171,12 +186,26 @@ export function updateConflictOriginalLocations(
         rows[index] = { label, matches, ambiguous: true };
       continue;
     }
-    // Only the first conflicting addition determines the identity's row.
-    confirmed.sort(
-      (a, b) => a.incoming[0].itemPosition - b.incoming[0].itemPosition,
-    );
+    repeated.set(label, confirmed);
     for (const [offset, index] of indices.entries()) {
-      rows[index] = { label, matches: [confirmed[offset]] };
+      rows[index] = { label, matches: [ordered[offset]] };
+    }
+  }
+
+  if (!repeated.size) return rows;
+  // Earlier rows set a minimum position and later rows set a maximum.
+  // A contradiction at either occurrence invalidates the whole assignment.
+  for (let i = 1; i < rows.length; i++) {
+    lower[i] = Math.max(lower[i], lower[i - 1]);
+  }
+  for (let i = rows.length - 2; i >= 0; i--) {
+    upper[i] = Math.min(upper[i], upper[i + 1]);
+  }
+  for (const [label, indices] of indicesByLabel) {
+    const matches = repeated.get(label);
+    if (matches && indices.some((i) => lower[i] > upper[i])) {
+      for (const index of indices)
+        rows[index] = { label, matches, ambiguous: true };
     }
   }
   return rows;

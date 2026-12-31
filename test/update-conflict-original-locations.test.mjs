@@ -253,6 +253,37 @@ test("excludes newly gained namesakes when the server addition is missing", () =
   });
 });
 
+test("a qualified gain rules out skills on a bare server row even without its addition", () => {
+  const items = [skill("guide"), server("guide", [tool("read")])];
+  const gain = skill("guide", "beta");
+  const additions = [gain, server("guide", [], "2.0.0")];
+  const distinct = proposal(items, additions, offerDistinctBeltUpdate);
+  assert.deepEqual(distinct.gained, [
+    "guide (github.com/example-org/beta/skills/guide)",
+  ]);
+  assert.deepEqual(updateConflictOriginalLocations(distinct, [gain]), [
+    {
+      label: "guide",
+      matches: [
+        {
+          kind: "tool-server",
+          identity: "guide",
+          original: position(2),
+          incoming: [],
+        },
+      ],
+    },
+  ]);
+
+  const plain = proposal(items, additions);
+  assert.deepEqual(plain.gained, ["guide"]);
+  const [row] = updateConflictOriginalLocations(plain, [gain]);
+  assert.deepEqual(
+    row.matches.map((match) => match.original),
+    [position(1), position(2), position(null)],
+  );
+});
+
 test("orders repeated labels by first conflict and keeps later occurrences with their identity", () => {
   const items = [
     server("guide", [tool("read")]),
@@ -286,6 +317,114 @@ test("orders repeated labels by first conflict and keeps later occurrences with 
       ["guide", ["tool-server", position(1), [position(6), position(7)]]],
     ],
   );
+});
+
+test("warns when a missing first conflict puts both namesakes after the intervening tool", () => {
+  const items = [skill("guide"), server("guide", [tool("read")])];
+  const additions = [
+    skill("guide", "alpha", "b"),
+    server("guide", [tool("read", "b")]),
+    server("guide", [], "2.0.0"),
+    skill("guide", "alpha", "c"),
+    skill("extra"),
+  ];
+  const offer = proposal(items, additions, offerDistinctBeltUpdate);
+  assert.deepEqual(
+    updateConflictOriginalLocations(offer, additions).map(
+      (row) => row.matches[0].kind,
+    ),
+    ["skill", "tool", "tool-server"],
+  );
+
+  const partial = additions.slice(1);
+  const [first, toolRow, last] = updateConflictOriginalLocations(
+    offer,
+    partial,
+  );
+  assert.equal(first.ambiguous, true);
+  assert.deepEqual(last, first);
+  assert.deepEqual(
+    first.matches.map(({ kind, incoming }) => [kind, incoming]),
+    [
+      ["skill", [position(3)]],
+      ["tool-server", [position(2)]],
+    ],
+  );
+  assert.deepEqual(toolRow, {
+    label: "guide/read",
+    matches: [
+      {
+        kind: "tool",
+        identity: "guide/read",
+        original: position(2, 1),
+        incoming: [position(1, 1)],
+      },
+    ],
+  });
+  const html = renderPage(updateConflictOriginalLocationsView(offer, partial));
+  assert.equal(html.match(/Possible originals/g)?.length, 2);
+});
+
+test("only warns for namesakes whose order contradicts an earlier row", () => {
+  const items = [
+    skill("guide"),
+    server("guide", [tool("read")]),
+    skill("other"),
+    server("other", [tool("run")]),
+  ];
+  const additions = [
+    server("guide", [], "2.0.0"),
+    server("guide", [tool("read", "b")]),
+    skill("guide", "alpha", "b"),
+    server("guide", [tool("read", "c")]),
+    skill("other", "alpha", "b"),
+    server("other", [], "2.0.0"),
+    skill("extra"),
+  ];
+  const offer = proposal(items, additions, offerDistinctBeltUpdate);
+  const partial = additions.filter((_, index) => index !== 1);
+  const rows = updateConflictOriginalLocations(offer, partial);
+  assert.deepEqual(
+    rows.map(({ label, ambiguous, matches }) => [
+      label,
+      ambiguous ?? false,
+      ...matches.map((match) => match.kind),
+    ]),
+    [
+      ["guide", true, "skill", "tool-server"],
+      ["guide/read", false, "tool"],
+      ["guide", true, "skill", "tool-server"],
+      ["other", false, "skill"],
+      ["other", false, "tool-server"],
+    ],
+  );
+});
+
+test("a partially matched pair still constrains the surrounding conflicts", () => {
+  const items = [
+    skill("guide"),
+    server("guide", [tool("read")]),
+    skill("other"),
+    server("other", [tool("run")]),
+  ];
+  const additions = [
+    skill("guide", "alpha", "b"),
+    skill("other", "alpha", "b"),
+    server("other", [], "2.0.0"),
+    server("guide", [], "2.0.0"),
+    skill("guide", "alpha", "c"),
+    skill("extra"),
+  ];
+  const offer = proposal(items, additions, offerDistinctBeltUpdate);
+  assert.deepEqual(offer.conflicts, ["guide", "other", "other", "guide"]);
+  // Either "other" row fits between the guide conflicts with only one omission.
+  const consistent = additions.filter((_, index) => index !== 1);
+  const warnings = (partial) =>
+    updateConflictOriginalLocations(offer, partial).map(
+      (row) => row.ambiguous ?? false,
+    );
+  assert.deepEqual(warnings(consistent), [false, true, true, false]);
+  assert.deepEqual(warnings(additions.slice(2)), [true, true, true, true]);
 });
 
 test("warns when supplied additions cannot distinguish repeated conflict rows", () => {
