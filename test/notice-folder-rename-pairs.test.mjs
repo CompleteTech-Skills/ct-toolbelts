@@ -109,6 +109,31 @@ test("leaves identical candidate copies as additions and removals", async (t) =>
   assert.deepEqual(result.removed, ["old/source.md"]);
 });
 
+test("unchanged identical files make candidate bytes ambiguous", async () => {
+  const evidence = await evidenceFor({
+    added: ["c.md"],
+    removed: ["a.md"],
+    byteChanged: [],
+    executableOnly: [],
+    executableChanged: [],
+  });
+  const same = bytes("same");
+  const result = pairNoticeFolderRenames({
+    evidence,
+    previousFiles: new Map([
+      ["a.md", same],
+      ["b.md", same],
+    ]),
+    currentFiles: new Map([
+      ["b.md", same],
+      ["c.md", same],
+    ]),
+  });
+  assert.deepEqual(result.possibleMoves, []);
+  assert.deepEqual(result.added, ["c.md"]);
+  assert.deepEqual(result.removed, ["a.md"]);
+});
+
 test("does not pair an edited replacement or paths without supplied cache bytes", async (t) => {
   const evidence = await evidenceFor({
     added: ["replacement.md", "uncached-new.md"],

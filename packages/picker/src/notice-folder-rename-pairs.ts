@@ -38,35 +38,45 @@ export function pairNoticeFolderRenames(
   input: NoticeFolderRenamePairsInput,
 ): NoticeFolderRenamePairs {
   const { evidence, previousFiles, currentFiles } = input;
-  const removedByBytes = new Map<string, string[]>();
-  const addedByBytes = new Map<string, string[]>();
+  const previousCounts = new Map<string, number>();
+  const currentCounts = new Map<string, number>();
+  for (const bytes of previousFiles.values()) {
+    const key = bytesKey(bytes);
+    previousCounts.set(key, (previousCounts.get(key) ?? 0) + 1);
+  }
+  for (const bytes of currentFiles.values()) {
+    const key = bytesKey(bytes);
+    currentCounts.set(key, (currentCounts.get(key) ?? 0) + 1);
+  }
   const hasCompleteCandidateBytes =
     evidence.removed.every((path) => previousFiles.has(path)) &&
     evidence.added.every((path) => currentFiles.has(path));
-  for (const path of hasCompleteCandidateBytes ? evidence.removed : []) {
-    const bytes = previousFiles.get(path)!;
-    const key = bytesKey(bytes);
-    const paths = removedByBytes.get(key) ?? [];
-    paths.push(path);
-    removedByBytes.set(key, paths);
-  }
-  for (const path of hasCompleteCandidateBytes ? evidence.added : []) {
-    const bytes = currentFiles.get(path)!;
-    const key = bytesKey(bytes);
-    const paths = addedByBytes.get(key) ?? [];
-    paths.push(path);
-    addedByBytes.set(key, paths);
-  }
 
   const pairedRemoved = new Set<string>();
   const pairedAdded = new Set<string>();
   const possibleMoves: NoticeFolderPossibleMove[] = [];
-  for (const [key, oldPaths] of removedByBytes) {
-    const newPaths = addedByBytes.get(key);
-    if (oldPaths.length !== 1 || newPaths?.length !== 1) continue;
-    pairedRemoved.add(oldPaths[0]!);
-    pairedAdded.add(newPaths[0]!);
-    possibleMoves.push(Object.freeze({ from: oldPaths[0]!, to: newPaths[0]! }));
+  if (hasCompleteCandidateBytes) {
+    const addedByBytes = new Map<string, string[]>();
+    for (const path of evidence.added) {
+      const key = bytesKey(currentFiles.get(path)!);
+      const paths = addedByBytes.get(key) ?? [];
+      paths.push(path);
+      addedByBytes.set(key, paths);
+    }
+    for (const path of evidence.removed) {
+      const key = bytesKey(previousFiles.get(path)!);
+      const newPaths = addedByBytes.get(key);
+      if (
+        previousCounts.get(key) !== 1 ||
+        currentCounts.get(key) !== 1 ||
+        newPaths?.length !== 1
+      ) {
+        continue;
+      }
+      pairedRemoved.add(path);
+      pairedAdded.add(newPaths[0]!);
+      possibleMoves.push(Object.freeze({ from: path, to: newPaths[0]! }));
+    }
   }
   possibleMoves.sort((left, right) => compareText(left.from, right.from));
 
