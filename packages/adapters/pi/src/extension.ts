@@ -109,7 +109,14 @@ export function startPiSession(o: {
     adapter,
     settled() {
       if (stopped) return;
-      for (const listener of [...listeners]) listener({ sessionId });
+      for (const listener of [...listeners]) {
+        try {
+          const result: unknown = listener({ sessionId });
+          void Promise.resolve(result).catch(() => {});
+        } catch {
+          // One throwing listener must not stop the others.
+        }
+      }
     },
     stop() {
       if (stopped) return;
