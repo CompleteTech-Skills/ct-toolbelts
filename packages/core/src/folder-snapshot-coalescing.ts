@@ -124,7 +124,7 @@ export function createCoalescedSnapshotReader(
 
   const inFlight = new Map<string, Promise<SkillFolderSnapshot>>();
 
-  return (
+  return async (
     identity: SkillFolderIdentity,
     options?: SnapshotReadOptions,
   ): Promise<SkillFolderSnapshot> => {

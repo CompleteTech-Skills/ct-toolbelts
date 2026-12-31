@@ -62,9 +62,7 @@ export function readScoreSettings(values: ActionValues): SettingsCheck {
       raw.includes(".") &&
       /[1-9]/.test(raw.slice(raw.indexOf(".") + 2))
     ) {
-      problems.push(
-        `${field.label} must have at most one decimal place (trailing zeros are allowed).`,
-      );
+      problems.push(`${field.label} must have at most one decimal place.`);
       continue;
     }
     parsed[field.key] = Number(raw);

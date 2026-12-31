@@ -59,8 +59,8 @@ test("limit text precision is checked before Number conversion", () => {
   assert.equal(Number("25.00000000000000002"), 25);
   assert.equal(precise.ok, false);
   assert.deepEqual(precise.problems, [
-    "Warning limit must have at most one decimal place (trailing zeros are allowed).",
-    "Slow down limit must have at most one decimal place (trailing zeros are allowed).",
+    "Warning limit must have at most one decimal place.",
+    "Slow down limit must have at most one decimal place.",
   ]);
 });
 
