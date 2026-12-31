@@ -45,12 +45,18 @@ type QueryWord = {
   substring: boolean;
 };
 
-type ScoredEntry = {
+export type ScoredEntry = {
   entry: IndexEntry;
   distinctWords: number;
   weightSum: number;
   matched: FieldMatch[];
   hiddenBy: (keyof IndexFilters)[];
+};
+
+export type RankedIndexEntries = {
+  hasText: boolean;
+  visible: ScoredEntry[];
+  hidden: ScoredEntry[];
 };
 
 const MAX_LINE_LENGTH = 160;
@@ -243,7 +249,7 @@ function truncateLine(text: string, maxLength: number): string {
   return `${safePrefix(text, maxLength - 1).trimEnd()}…`;
 }
 
-function formatLine(entry: IndexEntry): string {
+export function formatIndexLine(entry: IndexEntry): string {
   const kind = cleanOneLine(entry.kind.value);
   const category = entry.category
     ? entry.category.origin === "worked-out"
@@ -283,14 +289,9 @@ function addMatch(
   matched.push({ field, word });
 }
 
-export function searchIndex(
-  entries: readonly IndexEntry[],
-  query: IndexQuery,
-): IndexSearchResult {
-  if (query === null || typeof query !== "object" || Array.isArray(query)) {
-    throw new TypeError("query must be an object");
-  }
-
+export function validateIndexPagination(
+  query: Pick<IndexQuery, "limit" | "offset">,
+): { limit: number; offset: number } {
   const limit = query.limit === undefined ? DEFAULT_LIMIT : query.limit;
   if (
     typeof limit !== "number" ||
@@ -304,6 +305,17 @@ export function searchIndex(
   const offset = query.offset === undefined ? 0 : query.offset;
   if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
     throw new RangeError("offset must be a non-negative integer");
+  }
+
+  return { limit, offset };
+}
+
+export function rankIndexEntries(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): RankedIndexEntries {
+  if (query === null || typeof query !== "object" || Array.isArray(query)) {
+    throw new TypeError("query must be an object");
   }
 
   const queryWords = toQueryWords(query.text);
@@ -470,11 +482,25 @@ export function searchIndex(
     visible.sort((a, b) => compareCodeUnits(a.entry.id, b.entry.id));
   }
 
+  return { hasText, visible, hidden };
+}
+
+export function searchIndex(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): IndexSearchResult {
+  if (query === null || typeof query !== "object" || Array.isArray(query)) {
+    throw new TypeError("query must be an object");
+  }
+
+  const { limit, offset } = validateIndexPagination(query);
+  const { hasText, visible, hidden } = rankIndexEntries(entries, query);
+
   const total = visible.length;
   const page = visible.slice(offset, offset + limit);
   const hits: IndexHit[] = page.map((item) => ({
     id: item.entry.id,
-    line: formatLine(item.entry),
+    line: formatIndexLine(item.entry),
     matched: item.matched,
   }));
 
@@ -486,7 +512,7 @@ export function searchIndex(
           total: hidden.length,
           best: hidden.slice(0, MAX_HIDDEN_BEST).map((item) => ({
             id: item.entry.id,
-            line: formatLine(item.entry),
+            line: formatIndexLine(item.entry),
             hiddenBy: item.hiddenBy,
           })),
         }
