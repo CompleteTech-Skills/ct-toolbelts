@@ -359,6 +359,35 @@ test("selects exact keys and values in JSON belts and handles leading BOM", () =
   );
 });
 
+test("plain-text brackets do not truncate a later block value", () => {
+  for (const description of ["x,[1", "x:[1"]) {
+    const yaml = [
+      "format_version: 1",
+      "name: probe-belt",
+      "version: 1.0.0",
+      `description: ${description}`,
+      "items:",
+      "  - kind: skill",
+      "    name: sample-skill",
+      "    repo: github.com/example-org/sample-skills",
+      "    path: skills/sample-skill",
+      "    commit: bad, extra",
+    ].join("\n");
+
+    const result = assertPreservesDiagnostics(yaml, "portable");
+    assert.equal(result.ok, false);
+    const commit = result.problems.find((problem) =>
+      problem.field.endsWith(".commit"),
+    );
+    assert.ok(commit);
+    assert.equal(commit.selection?.kind, "value");
+    assert.equal(
+      yaml.slice(commit.selection.start, commit.selection.end),
+      "bad, extra",
+    );
+  }
+});
+
 test("tracks flow collections across lines and excludes closing delimiters", () => {
   const json = [
     "{",

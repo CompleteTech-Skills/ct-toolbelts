@@ -123,7 +123,13 @@ function startsFlowValue(
 
   if (previous < lineStart) return true;
   const ch = text[previous]!;
-  if (ch === ":" || ch === "," || ch === "[" || ch === "{") return true;
+  if (ch === "[" || ch === "{") return true;
+  if (
+    ch === ":" &&
+    (text[previous + 1] === " " || text[previous + 1] === "\t")
+  ) {
+    return true;
+  }
   return (
     ch === "-" && (previous === lineStart || /[ \t]/.test(text[previous - 1]!))
   );
