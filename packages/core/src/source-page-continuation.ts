@@ -93,7 +93,10 @@ export async function continueSourcePages<I extends { page?: number }, R>(
     if (skippedByName.has(previous.source)) {
       lastSuccessfulMoreBySource[previous.source] =
         lastSuccessfulMoreBySource[previous.source] ?? previous.more;
-      return { ...previous, more: false };
+      return {
+        ...previous,
+        more: false,
+      };
     }
     return { ...previous, results: [...previous.results] };
   });
