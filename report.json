@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Targets with the same scope and subject ID in different reviews were collapsed, preventing promised same-name disambiguation and selecting the wrong example target.",
+      "done": "Deduplicated by review ID, scope, and subject ID throughout the explanation page and scenario reader. Added a regression that lists both same-ID Acme targets from separate reviews and selects the second one. The choice-explanation-page and choice-scenario-reading-view tests pass."
+    }
+  ],
+  "tests": "Node v24.24.0; installed pinned TypeScript 5.9.3 and Prettier 3.10.3. npm run typecheck passed. node --experimental-strip-types --test --test-concurrency=1 test/choice-explanation-page.test.mjs test/choice-scenario-reading-view.test.mjs test/search-comparison-query-length.test.mjs passed (26 tests). The existing tests cover rendered approval selection, stale example overrides, and Markdown regression ID escaping. ./check is the required final gate.",
+  "left": []
+}

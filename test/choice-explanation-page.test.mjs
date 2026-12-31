@@ -445,6 +445,41 @@ test("distinguishes two subjects with identical display names and clears drafts 
   );
 });
 
+test("keeps same-ID subjects from separate reviews available for example reading", () => {
+  const first = target("provider", "provider:acme", "Acme", null, "rev-1");
+  const second = target("provider", "provider:acme", "Acme", null, "rev-2");
+  const initial = createChoiceExplanationState(first, {
+    availableTargets: [first, second],
+  });
+
+  assert.equal(initial.availableTargets.length, 2);
+  const html = renderNodes(renderChoiceExplanationPage(initial).view.body);
+  assert.match(html, /Subjects sharing the same display name/);
+  assert.match(html, /review: rev-1/);
+  assert.match(html, /review: rev-2/);
+
+  const opened = handleChoiceExplanationAction(initial, {
+    action: [CHOICE_EXPLANATION_OPEN_ACTION],
+    ...binding(first),
+  });
+  const selectorHtml = renderNodes(opened.view.body);
+  assert.match(selectorHtml, /review rev-1/);
+  assert.match(selectorHtml, /review rev-2/);
+
+  const selectedSecond = handleChoiceExplanationAction(opened.state, {
+    action: [CHOICE_SCENARIO_READING_ACTION],
+    subject: [
+      JSON.stringify([second.reviewId, second.scope, second.subjectId]),
+    ],
+    scenario: ["same-version"],
+  });
+  assert.equal(
+    selectedSecond.state.exampleTargetId,
+    JSON.stringify([second.reviewId, second.scope, second.subjectId]),
+  );
+  assert.match(selectedSecond.view.announcement, /Showing.*Acme/);
+});
+
 test("cancellation from form or examples clears draft with no permission writes", () => {
   const belt = target("belt", "belt:cancel", "Cancel belt", null);
   const initial = createChoiceExplanationState(belt, {

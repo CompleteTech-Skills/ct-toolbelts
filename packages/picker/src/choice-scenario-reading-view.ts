@@ -20,6 +20,7 @@ export type ChoiceScenarioReadingAction =
   | {
       readonly ok: true;
       readonly subjectId: string;
+      readonly reviewId?: string;
       readonly scenario: ApprovalScenarioName;
     }
   | { readonly ok: false; readonly message: string };
@@ -33,12 +34,18 @@ function uniqueTargets(
   const ids = new Set<string>();
   for (const target of targets) {
     const example = buildApprovalChoiceExamples(target);
-    if (ids.has(example.subjectId)) {
+    const key = targetKey(target);
+    if (ids.has(key)) {
       throw new TypeError("Approval example subject IDs must be unique");
     }
-    ids.add(example.subjectId);
+    ids.add(key);
   }
   return targets;
+}
+
+function targetKey(target: ApprovalChoiceExampleTarget): string {
+  if (target.reviewId === undefined) return target.subjectId;
+  return JSON.stringify([target.reviewId, target.scope, target.subjectId]);
 }
 
 function selectedScenario(
@@ -52,21 +59,21 @@ function selectedScenario(
 
 function scenarioControl(
   targets: readonly ApprovalChoiceExampleTarget[],
-  subjectId: string,
+  selectedTargetKey: string,
   scenario: ApprovalScenarioExample,
 ): ViewElement {
   const targetOptions = targets.map((target) =>
     el(
       "option",
       {
-        value: target.subjectId,
-        ...(target.subjectId === subjectId ? { selected: true } : {}),
+        value: targetKey(target),
+        ...(targetKey(target) === selectedTargetKey ? { selected: true } : {}),
       },
-      target.subjectName,
+      `${target.subjectName}${target.reviewId ? ` — ${target.scope}, ${target.subjectId}, review ${target.reviewId}` : ""}`,
     ),
   );
   const activeExample = buildApprovalChoiceExamples(
-    targets.find((target) => target.subjectId === subjectId)!,
+    targets.find((target) => targetKey(target) === selectedTargetKey)!,
   );
   const scenarioOptions = activeExample.rows[0]!.scenarios.map((entry) =>
     el(
@@ -109,11 +116,11 @@ function scenarioControl(
 /** Render one next-use scenario with all approval choices side by side. */
 export function choiceScenarioReadingView(
   inputTargets: readonly ApprovalChoiceExampleTarget[],
-  subjectId: string,
+  subjectKey: string,
   requestedScenario: ApprovalScenarioName = "same-version",
 ): PickerView {
   const targets = uniqueTargets(inputTargets);
-  const target = targets.find((entry) => entry.subjectId === subjectId);
+  const target = targets.find((entry) => targetKey(entry) === subjectKey);
   if (!target) throw new TypeError("Unknown approval example subject");
 
   const examples = buildApprovalChoiceExamples(target);
@@ -145,7 +152,7 @@ export function choiceScenarioReadingView(
     title: "Read approval choices",
     body: [
       el("h2", {}, "Approval choices, one scenario at a time"),
-      scenarioControl(targets, subjectId, scenario),
+      scenarioControl(targets, subjectKey, scenario),
       el(
         "section",
         {},
@@ -193,9 +200,14 @@ export function readChoiceScenarioReadingAction(
   if (one("action") !== CHOICE_SCENARIO_READING_ACTION) {
     return { ok: false, message: "Choose an example to read." };
   }
-  const subjectId = one("subject");
+  const subjectKey = one("subject");
   const requested = one("scenario");
-  const target = targets.find((entry) => entry.subjectId === subjectId);
+  const keyedTarget = targets.find((entry) => targetKey(entry) === subjectKey);
+  const legacyMatches = targets.filter(
+    (entry) => entry.subjectId === subjectKey,
+  );
+  const target =
+    keyedTarget ?? (legacyMatches.length === 1 ? legacyMatches[0] : undefined);
   if (!target || requested === null) {
     return { ok: false, message: "Choose one available example and scenario." };
   }
@@ -211,6 +223,7 @@ export function readChoiceScenarioReadingAction(
   return {
     ok: true,
     subjectId: target.subjectId,
+    ...(target.reviewId !== undefined ? { reviewId: target.reviewId } : {}),
     // A new-item scenario does not apply to a single skill; show its first example.
     scenario: scenario?.scenario ?? available[0]!.scenario,
   };

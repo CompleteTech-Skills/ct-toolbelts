@@ -133,6 +133,14 @@ function isSameTarget(a: ApprovalScopeTarget, b: ApprovalScopeTarget): boolean {
   );
 }
 
+function targetKey(target: {
+  readonly reviewId: string;
+  readonly scope: ApprovalScope;
+  readonly subjectId: string;
+}): string {
+  return JSON.stringify([target.reviewId, target.scope, target.subjectId]);
+}
+
 function assertNonBlank(
   value: unknown,
   field: string,
@@ -241,8 +249,9 @@ function uniqueTargets(
   const byId = new Map<string, ApprovalScopeTarget>();
   for (const target of [activeTarget, previousTarget, ...extra]) {
     assertTarget(target);
-    if (!byId.has(target.subjectId)) {
-      byId.set(target.subjectId, Object.freeze({ ...target }));
+    const key = targetKey(target);
+    if (!byId.has(key)) {
+      byId.set(key, Object.freeze({ ...target }));
     }
   }
   return Object.freeze([...byId.values()]);
@@ -250,14 +259,15 @@ function uniqueTargets(
 
 function toExampleTargets(
   targets: readonly ApprovalScopeTarget[],
-  activeSubjectId: string,
+  activeTargetKey: string,
   examples?: ApprovalChoiceExampleOverrides,
 ): readonly ApprovalChoiceExampleTarget[] {
   return targets.map((target) => ({
+    reviewId: target.reviewId,
     scope: target.scope,
     subjectId: target.subjectId,
     subjectName: cleanText(target.subjectName),
-    ...(target.subjectId === activeSubjectId && examples !== undefined
+    ...(targetKey(target) === activeTargetKey && examples !== undefined
       ? examples
       : {}),
   }));
@@ -524,19 +534,25 @@ function renderExamplesModeView(
 ): PickerView {
   const exampleTargets = toExampleTargets(
     state.availableTargets,
-    state.activeTarget.subjectId,
+    targetKey(state.activeTarget),
     state.examples,
   );
   const activeExampleTarget =
-    exampleTargets.find((entry) => entry.subjectId === state.exampleTargetId) ??
-    exampleTargets[0]!;
+    exampleTargets.find(
+      (entry) =>
+        targetKey({ ...entry, reviewId: entry.reviewId ?? "" }) ===
+        state.exampleTargetId,
+    ) ?? exampleTargets[0]!;
   const scenario = normalizeScenarioForScope(
     activeExampleTarget.scope,
     state.scenario,
   );
   const readingView = choiceScenarioReadingView(
     exampleTargets,
-    activeExampleTarget.subjectId,
+    targetKey({
+      ...activeExampleTarget,
+      reviewId: activeExampleTarget.reviewId ?? "",
+    }),
     scenario,
   );
   const { downloadConsequencesForNewMembers } = downloadConsequencesText(
@@ -657,12 +673,12 @@ export function createChoiceExplanationState(
   const exampleTargetId =
     options.exampleTargetId !== undefined &&
     availableTargets.some(
-      (entry) => entry.subjectId === options.exampleTargetId,
+      (entry) => targetKey(entry) === options.exampleTargetId,
     )
       ? options.exampleTargetId
-      : target.subjectId;
+      : targetKey(target);
   const exampleTarget = availableTargets.find(
-    (entry) => entry.subjectId === exampleTargetId,
+    (entry) => targetKey(entry) === exampleTargetId,
   )!;
   const scenario = normalizeScenarioForScope(
     exampleTarget.scope,
@@ -742,7 +758,7 @@ export function handleChoiceExplanationAction(
       activeTarget: nextTarget,
       draft: transition.activeDraft,
       scenario: nextScenario,
-      exampleTargetId: nextTarget.subjectId,
+      exampleTargetId: targetKey(nextTarget),
       availableTargets: nextAvailableTargets,
       returningAfterCancel: false,
       subjectChangedWhileOpen,
@@ -842,7 +858,7 @@ export function handleChoiceExplanationAction(
       mode: "examples",
       draft,
       scenario,
-      exampleTargetId: currentState.activeTarget.subjectId,
+      exampleTargetId: targetKey(currentState.activeTarget),
       returningAfterCancel: false,
       subjectChangedWhileOpen: false,
       ...(examples !== undefined ? { examples } : {}),
@@ -855,7 +871,7 @@ export function handleChoiceExplanationAction(
   if (action === CHOICE_SCENARIO_READING_ACTION) {
     const exampleTargets = toExampleTargets(
       currentState.availableTargets,
-      currentState.activeTarget.subjectId,
+      targetKey(currentState.activeTarget),
       examples,
     );
     const readingAction = readChoiceScenarioReadingAction(
@@ -875,7 +891,16 @@ export function handleChoiceExplanationAction(
     const nextState: ChoiceExplanationPageState = Object.freeze({
       ...currentState,
       mode: "examples",
-      exampleTargetId: readingAction.subjectId,
+      exampleTargetId: targetKey({
+        reviewId: readingAction.reviewId ?? currentState.activeTarget.reviewId,
+        scope: currentState.availableTargets.find(
+          (entry) =>
+            entry.subjectId === readingAction.subjectId &&
+            (readingAction.reviewId === undefined ||
+              entry.reviewId === readingAction.reviewId),
+        )!.scope,
+        subjectId: readingAction.subjectId,
+      }),
       scenario: readingAction.scenario,
       ...(examples !== undefined ? { examples } : {}),
       message: null,
