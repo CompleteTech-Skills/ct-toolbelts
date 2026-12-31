@@ -2,12 +2,10 @@
   "points": [
     {
       "i": 0,
-      "point": "The long session operation test used one fixed 5.5-second heartbeat check and could skip lock cleanup if it failed.",
-      "done": "The test now polls heartbeatAt for up to 15 seconds and releases the session, then awaits both operations in finally. The focused test file passed all 33 tests, including this regression."
+      "point": "The mixed cache replay regression test uses locale-sensitive ordering for its preserved listing comparison.",
+      "done": "Replaced localeCompare with a code-unit comparator so the membership assertion has the same ordering on each platform. test/merge-after-cache-replay.test.mjs passed on Node 24.24.0."
     }
   ],
-  "tests": "Linux, Node 24.24.0: npm run format:check passed; npm run typecheck passed; node --experimental-strip-types --test test/mcp-server.test.mjs passed (33/33). The required tools Prettier 3.10.3 and TypeScript 5.9.3 match their pins. Installed yaml 2.8.1, @types/node 22.19.0, and ajv 8.20.0 differ from pins 2.9.1, 22.20.8, and 8.21.0. An initial Node version probe without the required tools PATH failed because system Node is unavailable; all test and typecheck commands used Node 24.24.0 from the specified tools PATH. The final ./check result is recorded after it runs.",
-  "left": [
-    "Node 22.19, macOS, and Windows checks remain for CI. The installed yaml, @types/node, and ajv versions do not match package-lock.json, so checks needing those exact pins remain unverified locally."
-  ]
+  "tests": "Node 24.24.0: npm run format:check (passed); npm run typecheck (passed); node --experimental-strip-types --test --test-concurrency=1 test/merge-after-cache-replay.test.mjs (1 passed). The initial direct test invocation used the system Node, which does not support --experimental-strip-types; rerunning with the installed Node 24 passed. The full ./check gate is the final required gate.",
+  "left": []
 }
