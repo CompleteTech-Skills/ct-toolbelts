@@ -105,13 +105,15 @@ export function compareImportReviewTaskChanges(
   };
 }
 
-// Preserve spaces and line breaks. Make other control and direction marks visible.
+// Escape literal backslashes first so they stay distinct from control and direction escapes.
 function wording(value: string): ViewNode {
-  const text = value.replace(
-    /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu,
-    (c) =>
-      c === "\n" ? c : "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
-  );
+  const text = value
+    .replaceAll("\\", "\\\\")
+    .replace(
+      /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu,
+      (c) =>
+        c === "\n" ? c : "\\u" + c.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
   return el("pre", {}, el("span", {}, text));
 }
 

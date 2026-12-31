@@ -210,6 +210,29 @@ test("distinguishes omitted fields from an empty task list and unchanged wording
   );
 });
 
+test("distinguishes controls and direction marks from literal Unicode escapes", async () => {
+  const previous = await preview({
+    tasks: ["Read\u202enotes"],
+    category: "Site\tQA",
+    description: "A\tB",
+  });
+  const current = await preview({
+    tasks: [String.raw`Read\u202enotes`],
+    category: String.raw`Site\u0009QA`,
+    description: String.raw`A\u0009B`,
+  });
+  const html = render(compareImportReviewTaskChanges(previous, current));
+  assert.match(
+    html,
+    /Description changed.*Previous.*A\\u0009B.*Current.*A\\\\u0009B/s,
+  );
+  assert.match(html, /Category changed.*Site\\u0009QA.*Site\\\\u0009QA/s);
+  assert.match(
+    html,
+    /Added tasks.*Read\\\\u202enotes.*Removed tasks.*Read\\u202enotes/s,
+  );
+});
+
 test("shows supplied wording as picker text, including punctuation and markup", async () => {
   const current = await preview({
     tasks: ["Read <notes> & compare"],
