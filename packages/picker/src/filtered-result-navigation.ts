@@ -223,6 +223,44 @@ function formatCategoryProvenancePreview(
   return `${workedOutSummary} Returning categories: ${counts.stated} stated by the source, ${counts.workedOut} worked out by Tool Belts, ${absentLabel}.`;
 }
 
+function categoryRemovalPreview(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): string | undefined {
+  const without = cloneFilters(filters);
+  delete without.category;
+  const matches = matchingEntriesForFilters(entries, text, without);
+  if (matches.length === 0) return undefined;
+  return formatCategoryProvenancePreview(categoryProvenanceCounts(matches));
+}
+
+function filterRemovalForm(
+  text: string,
+  filters: IndexFilters,
+  filter: FilterName,
+  id: string,
+  label: string,
+  categoryPreview: string | undefined,
+): ViewNode {
+  const preview = filter === "category" ? categoryPreview : undefined;
+  const descriptionId = "remove-filter-category-provenance";
+  return actionForm(
+    "filter-index",
+    hiddenStateFields(text, filters, filter),
+    el(
+      "button",
+      {
+        type: "submit",
+        id,
+        ...(preview === undefined ? {} : { "aria-describedby": descriptionId }),
+      },
+      label,
+    ),
+    ...(preview === undefined ? [] : [el("p", { id: descriptionId }, preview)]),
+  );
+}
+
 function suggestFilterRemoval(
   entries: readonly IndexEntry[],
   text: string,
@@ -458,7 +496,7 @@ function renderHiddenSection(
   result: IndexSearchResult,
   text: string,
   filters: IndexFilters,
-): { nodes: ViewNode[]; summaryText: string } {
+): { nodes: ViewNode[]; announcement: string } {
   const hiddenTotal = result.hidden.total;
   const obscuring = obscuringFiltersForAll(entries, text, filters);
   const filterPhrase =
@@ -482,15 +520,18 @@ function renderHiddenSection(
     return el("li", {}, `${hit.line} (hidden by ${by})`);
   });
 
+  const categoryPreview =
+    result.total === 0 && obscuring.includes("category")
+      ? categoryRemovalPreview(entries, text, filters)
+      : undefined;
   const clearForms = obscuring.map((filter) =>
-    actionForm(
-      "filter-index",
-      hiddenStateFields(text, filters, filter),
-      el(
-        "button",
-        { type: "submit", id: `clear-hidden-${filter}` },
-        `Clear the ${filterLabel(filter)} filter`,
-      ),
+    filterRemovalForm(
+      text,
+      filters,
+      filter,
+      `clear-hidden-${filter}`,
+      `Clear the ${filterLabel(filter)} filter`,
+      categoryPreview,
     ),
   );
 
@@ -505,7 +546,14 @@ function renderHiddenSection(
     ),
   ];
 
-  return { nodes, summaryText };
+  let announcement = summaryText;
+  if (result.total === 0 && obscuring.length === 1) {
+    announcement += ` Clear the ${filterLabel(obscuring[0]!)} filter to view it.`;
+  }
+  if (obscuring[0] === "category" && categoryPreview !== undefined) {
+    announcement += ` ${categoryPreview}`;
+  }
+  return { nodes, announcement };
 }
 
 function renderPagination(
@@ -626,15 +674,10 @@ function renderViewForState(
       filters,
     );
     body.push(...hiddenSection.nodes);
-    const obscuring = obscuringFiltersForAll(allEntries, text, filters);
-    const clearHint =
-      obscuring.length === 1
-        ? ` Clear the ${filterLabel(obscuring[0]!)} filter to view it.`
-        : "";
     announcement =
       result.hits.length === 0
-        ? `0 results; ${hiddenSection.summaryText}${clearHint}`
-        : `${announcement} ${hiddenSection.summaryText}`;
+        ? `0 results; ${hiddenSection.announcement}`
+        : `${announcement} ${hiddenSection.announcement}`;
   } else if (result.hits.length === 0) {
     const suggestions = suggestFilterRemoval(allEntries, text, filters);
     const first = suggestions[0];
@@ -696,55 +739,27 @@ function renderViewForState(
             : "0 results match these filters.";
       }
     } else {
-      let categoryPreviewText: string | undefined;
-      for (const suggestion of suggestions) {
-        if (suggestion.filter === "category") {
-          const without = cloneFilters(filters);
-          delete without.category;
-          const previewEntries = matchingEntriesForFilters(
-            allEntries,
+      const categoryPreview = suggestions.some(
+        ({ filter }) => filter === "category",
+      )
+        ? categoryRemovalPreview(allEntries, text, filters)
+        : undefined;
+      for (const { filter, found } of suggestions) {
+        body.push(
+          filterRemovalForm(
             text,
-            without,
-          );
-          const previewText = formatCategoryProvenancePreview(
-            categoryProvenanceCounts(previewEntries),
-          );
-          categoryPreviewText = previewText;
-          const descriptionId = "remove-filter-category-provenance";
-          body.push(
-            actionForm(
-              "filter-index",
-              hiddenStateFields(text, filters, suggestion.filter),
-              el(
-                "button",
-                {
-                  type: "submit",
-                  id: `remove-filter-${suggestion.filter}`,
-                  "aria-describedby": descriptionId,
-                },
-                `Remove the ${filterLabel(suggestion.filter)} filter (${resultCountText(suggestion.found)})`,
-              ),
-              el("p", { id: descriptionId }, previewText),
-            ),
-          );
-        } else {
-          body.push(
-            actionForm(
-              "filter-index",
-              hiddenStateFields(text, filters, suggestion.filter),
-              el(
-                "button",
-                { type: "submit", id: `remove-filter-${suggestion.filter}` },
-                `Remove the ${filterLabel(suggestion.filter)} filter (${resultCountText(suggestion.found)})`,
-              ),
-            ),
-          );
-        }
+            filters,
+            filter,
+            `remove-filter-${filter}`,
+            `Remove the ${filterLabel(filter)} filter (${resultCountText(found)})`,
+            categoryPreview,
+          ),
+        );
       }
-      announcement =
-        first.filter === "category" && categoryPreviewText !== undefined
-          ? `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}). ${categoryPreviewText}`
-          : `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}).`;
+      announcement = `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}).`;
+      if (first.filter === "category" && categoryPreview !== undefined) {
+        announcement += ` ${categoryPreview}`;
+      }
     }
   }
 

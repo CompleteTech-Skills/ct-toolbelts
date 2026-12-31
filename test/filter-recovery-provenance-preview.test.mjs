@@ -479,3 +479,154 @@ test("browse-only empty category filter previews all entries including stated an
   assert.equal(backToBrowse.ok, true);
   assert.equal(backToBrowse.kind, "browse");
 });
+
+test("clearing a hidden category preserves the search, task and type and previews every page", async () => {
+  const index = await openLocalIndex(memoryFile());
+  const belt = {
+    kind: marked("belt"),
+    tasks: marked([{ verb: "sort", object: "invoices" }]),
+  };
+  const guides = Array.from({ length: 55 }, (_, i) =>
+    makeEntry(`belt:guide-${i}`, `Guide ${i}`, {
+      ...belt,
+      category: i < 54 ? marked("documents-and-files") : undefined,
+    }),
+  );
+  await index.add("saved", [
+    ...guides,
+    makeEntry("belt:manual", "Manual", { ...belt, category: marked("other") }),
+  ]);
+
+  const query = {
+    action: ["filter-index"],
+    text: ["Guide"],
+    task: ["sort invoices"],
+    kind: ["belt"],
+  };
+  const empty = handleFilteredNavigation(
+    index,
+    { ...query, category: ["security"] },
+    { limit: 50 },
+  );
+  assert.equal(empty.ok, true);
+  assert.equal(empty.state.result.total, 0);
+  assert.equal(empty.state.result.hidden.total, 55);
+  assert.deepEqual(accessibilityProblems(empty.view), []);
+
+  const button = findButtonById(empty.view, "clear-hidden-category");
+  assert.equal(textOf(button), "Clear the category filter");
+  const descriptionId = button.attrs["aria-describedby"];
+  assert.ok(descriptionId);
+  const preview = textOf(findById(empty.view, descriptionId));
+  assert.match(preview, /Includes worked-out categories\./);
+  assert.equal(
+    empty.view.announcement,
+    `0 results; 55 text matches are hidden by the category filter. Clear the category filter to view it. ${preview}`,
+  );
+
+  const form = findFormByButtonId(empty.view, button.attrs.id);
+  const values = formValuesOf(form);
+  assert.deepEqual(values, query);
+  const firstPage = handleFilteredNavigation(index, values, {
+    previous: empty.state,
+  });
+  assert.equal(firstPage.ok, true);
+  assert.equal(firstPage.state.result.hits.length, 50);
+  const returned = collectAllPages(index, firstPage);
+  assert.deepEqual(
+    returned.map((entry) => entry.id).sort(),
+    guides.map((entry) => entry.id).sort(),
+  );
+  const counts = parsePreviewCounts(preview);
+  assert.deepEqual(counts, { stated: 54, workedOut: 1, absent: 0 });
+  assert.deepEqual(countCategoryOrigins(returned), { total: 55, ...counts });
+});
+
+test("hidden category counts exclude other filters and are announced only for the first clear button", async () => {
+  const index = await openLocalIndex(memoryFile());
+  const tasks = marked([{ verb: "sort", object: "invoices" }]);
+  await index.add("saved", [
+    makeEntry("skill:guide", "Guide", { tasks }),
+    makeEntry("belt:guide", "Guide Belt", {
+      tasks,
+      kind: marked("belt"),
+      category: marked("security"),
+    }),
+  ]);
+  const query = { text: ["Guide"], category: ["security"], kind: ["skill"] };
+  const first = handleFilteredNavigation(index, query);
+  assert.equal(first.ok, true);
+  assert.equal(first.state.result.total, 0);
+  const category = findButtonById(first.view, "clear-hidden-category");
+  const preview = textOf(
+    findById(first.view, category.attrs["aria-describedby"]),
+  );
+  assert.deepEqual(parsePreviewCounts(preview), {
+    stated: 0,
+    workedOut: 1,
+    absent: 0,
+  });
+  assert.equal(
+    findButtonById(first.view, "clear-hidden-kind").attrs["aria-describedby"],
+    undefined,
+  );
+  assert.equal(
+    first.view.announcement,
+    `0 results; 2 text matches are hidden by the category and type filters. ${preview}`,
+  );
+
+  await index.add("saved", [
+    makeEntry("skill:audit", "Guide Audit", {
+      tasks: marked([{ verb: "audit", object: "code" }]),
+      category: marked("security"),
+    }),
+  ]);
+  const later = handleFilteredNavigation(index, {
+    ...query,
+    task: ["sort invoices"],
+  });
+  assert.equal(later.ok, true);
+  assert.equal(later.state.result.total, 0);
+  const buttons = findElements(
+    later.view.body,
+    (node) =>
+      node.tag === "button" && node.attrs.id?.startsWith("clear-hidden-"),
+  );
+  assert.deepEqual(
+    buttons.map((button) => button.attrs.id),
+    ["clear-hidden-task", "clear-hidden-category", "clear-hidden-kind"],
+  );
+  assert.equal(buttons[0].attrs["aria-describedby"], undefined);
+  assert.equal(
+    textOf(findById(later.view, buttons[1].attrs["aria-describedby"])),
+    preview,
+  );
+  assert.equal(
+    later.view.announcement,
+    "0 results; 3 text matches are hidden by the task and category and type filters.",
+  );
+});
+
+test("skips hidden category previews when results are visible or clearing category alone cannot help", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("saved", [
+    makeEntry("skill:guide", "Guide"),
+    makeEntry("skill:secure", "Secure Guide", { category: marked("security") }),
+  ]);
+  for (const [kind, total] of [
+    ["skill", 1],
+    ["belt", 0],
+  ]) {
+    const outcome = handleFilteredNavigation(index, {
+      text: ["Guide"],
+      category: ["security"],
+      kind: [kind],
+    });
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.state.result.total, total);
+    const button = findButtonById(outcome.view, "clear-hidden-category");
+    assert.equal(button.attrs["aria-describedby"], undefined);
+    assert.doesNotMatch(renderNodes(outcome.view.body), /Returning categories/);
+    assert.doesNotMatch(outcome.view.announcement, /Returning categories/);
+  }
+});
