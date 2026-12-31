@@ -432,11 +432,7 @@ export function saveSelectionRepositoryReviewView(
             el("small", {}, ` (${item.ref.kind}: ${item.ref.id})`),
           ),
           " ",
-          el(
-            "small",
-            { id: statusId },
-            `${checkedStatusText(item.checked)}; ${usedStatusText(item.initialChecked)}`,
-          ),
+          el("small", { id: statusId }, usedStatusText(item.initialChecked)),
         );
       }),
     ),
@@ -487,19 +483,19 @@ export function openSaveSelectionRepositoryReview(
   const repo = one(values, SAVE_SELECTION_REPO_OPEN_FIELD);
   if (repo === null) return null;
 
+  // The overview has no editable draft fields. Its snapshot only fills gaps.
   const hasSubmittedForm =
     one(values, "draft") === "1" ||
     Object.hasOwn(values, "selected") ||
     Object.hasOwn(values, "name");
-  const selected = hasSubmittedForm
-    ? resolveRefs(question, values.selected ?? [])
-    : refsInQuestionOrder(
-        question,
-        currentSelection(question, state).selectedKeys,
-      );
-  const name = Object.hasOwn(values, "name")
-    ? (values.name?.[0] ?? "")
-    : state.name;
+  const selected =
+    state.selected === undefined && hasSubmittedForm
+      ? resolveRefs(question, values.selected ?? [])
+      : refsInQuestionOrder(
+          question,
+          currentSelection(question, state).selectedKeys,
+        );
+  const name = state.name ?? one(values, "name") ?? undefined;
   const nextState: SaveQuestionViewState = {
     ...state,
     ...(name === undefined ? {} : { name }),

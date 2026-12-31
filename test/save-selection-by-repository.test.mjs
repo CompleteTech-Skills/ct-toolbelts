@@ -267,6 +267,26 @@ test("reviews one repository and returns with edits while keeping draft name and
   assert.deepEqual(tampered.state.selected, [q.items[0].ref, q.items[3].ref]);
 });
 
+test("review checkboxes expose current selection and describe only original usage", () => {
+  const q = makeQuestion();
+  const repo = q.items[0].item.repo;
+  for (const selected of [[q.items[0].ref], [q.items[1].ref]]) {
+    const view = saveSelectionRepositoryReviewView(q, repo, { selected });
+    assert.deepEqual(formValues(view, "apply").selected, selected.map(wireRef));
+    const html = renderPage(view);
+    assert.match(html, /aria-describedby="save-repo-item-status-0"/);
+    assert.match(
+      html,
+      /id="save-repo-item-status-0">Used in this session<\/small>/,
+    );
+    assert.match(html, /aria-describedby="save-repo-item-status-1"/);
+    assert.match(
+      html,
+      /id="save-repo-item-status-1">Unused in this session<\/small>/,
+    );
+  }
+});
+
 test("keeps unrelated typed refs when candidates reorder between review and apply", () => {
   const q = makeQuestion();
   const chosenTool = q.items[3];
@@ -361,6 +381,55 @@ test("opening a cleared overview with the suggested name needs no separate draft
   assert.deepEqual(opened.state.selected, []);
   assert.doesNotMatch(renderPage(opened.view), / checked/);
   assert.match(renderPage(opened.view), /lint-check/);
+});
+
+test("opening a stale overview keeps a newer cleared draft through cancel and apply", () => {
+  const q = makeQuestion();
+  const overview = saveSelectionByRepositoryOverviewView(q, {
+    name: "old",
+    selected: [q.items[0].ref, q.items[3].ref],
+  });
+  const current = { name: "new", selected: [] };
+  const opened = openSaveSelectionRepositoryReview(
+    q,
+    formValues(overview, q.items[0].item.repo),
+    current,
+  );
+  assert.deepEqual(opened.state, current);
+  assert.equal(formValues(opened.view, "apply").selected, undefined);
+  for (const choice of ["cancel", "apply"]) {
+    const edited = q.items[1].ref;
+    const result = applySaveSelectionRepositoryReview(
+      q,
+      { ...formValues(opened.view, choice), selected: [wireRef(edited)] },
+      opened.state,
+    );
+    assert.equal(result.state.name, current.name);
+    assert.deepEqual(result.state.selected, choice === "apply" ? [edited] : []);
+  }
+});
+
+test("opening uses overview fields only for missing state and drops removed references", () => {
+  const q = makeQuestion();
+  const overview = saveSelectionByRepositoryOverviewView(q, {
+    name: "original",
+    selected: [q.items[2].ref, q.items[3].ref],
+  });
+  const values = formValues(overview, q.items[0].item.repo);
+  const changed = {
+    ...q,
+    items: q.items.filter((item) => item !== q.items[2]),
+  };
+  assert.deepEqual(
+    openSaveSelectionRepositoryReview(changed, values, { name: "" }).state,
+    { name: "", selected: [q.items[3].ref] },
+  );
+  assert.deepEqual(
+    openSaveSelectionRepositoryReview(changed, values, {
+      selected: [q.items[4].ref, q.items[2].ref, q.items[1].ref],
+    }).state,
+    { name: "original", selected: [q.items[1].ref, q.items[4].ref] },
+  );
 });
 
 test("applying or cancelling a review without separate state preserves an empty draft", () => {
