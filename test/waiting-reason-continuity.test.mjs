@@ -324,6 +324,26 @@ for (const status of ["waiting", "approved", "refused"]) {
   });
 }
 
+for (const [field, value] of [
+  ["itemId", "item-beta"],
+  ["askedAt", "2026-12-01T10:00:00.001Z"],
+]) {
+  test(`history identifies the original question when only ${field} changes`, () => {
+    const original = makeRequest();
+    const replacement = makeRequest({ [field]: value });
+    const continuity = buildWaitingReasonContinuity([replacement], {
+      previous: [original],
+    });
+    const html = renderPage(waitingReasonContinuityView(continuity));
+    assert.ok(html.includes(value));
+    assert.ok(
+      html.includes(
+        `<li>Approval question for download of ${original.itemId} version ${original.version} (request ${original.id}, asked at ${original.askedAt}) is no longer present after reopen; outcome unknown`,
+      ),
+    );
+  });
+}
+
 test("recognizes approval of the same question when only its display text changes", () => {
   const approved = makeRequest({
     itemName: "Renamed skill",
@@ -338,6 +358,11 @@ test("recognizes approval of the same question when only its display text change
   assert.equal(continuity.noLongerWaiting.length, 1);
   assert.equal(continuity.noLongerWaiting[0].outcome, "approved");
   assert.deepEqual(continuity.noLongerWaiting[0].request, approved);
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.match(
+    html,
+    /item-alpha[^<]*2026-12-01T10:00:00\.000Z[^<]*now marked approved/,
+  );
 });
 
 test("reports an earlier question disappearing after reopen without treating it as approved or dismissed", () => {
@@ -400,7 +425,10 @@ test("reports an earlier question disappearing after reopen without treating it 
   assert.match(html, /no longer waiting after reopen/i);
   assert.match(html, /old-missing/);
   assert.match(html, /outcome unknown/i);
-  assert.match(html, /now marked refused/i);
+  assert.match(
+    html,
+    /item-alpha[^<]*2026-12-01T07:05:00\.000Z[^<]*now marked refused/,
+  );
 });
 
 test("keeps exact itemId distinct, does not mutate inputs, and rejects malformed snapshots", () => {

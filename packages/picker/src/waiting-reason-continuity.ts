@@ -211,15 +211,15 @@ function changeMessage(
 ): string {
   const kind = kindLabel(request.kind);
   const op = operationLabel(request.operation).toLowerCase();
+  const itemId = cleanText(request.itemId);
   const version = cleanText(request.version);
   const id = cleanText(request.id);
-  if (outcome === "approved") {
-    return `${kind} for ${op} ${version} (${id}) is now marked approved.`;
+  const askedAt = cleanText(request.askedAt);
+  const question = `${kind} for ${op} of ${itemId} version ${version} (request ${id}, asked at ${askedAt})`;
+  if (outcome === "disappeared") {
+    return `${question} is no longer present after reopen; outcome unknown (not treated as approved or dismissed).`;
   }
-  if (outcome === "refused") {
-    return `${kind} for ${op} ${version} (${id}) is now marked refused.`;
-  }
-  return `${kind} for ${op} ${version} (${id}) is no longer present after reopen; outcome unknown (not treated as approved or dismissed).`;
+  return `${question} is now marked ${outcome}.`;
 }
 
 /**
