@@ -1,5 +1,6 @@
 import type { IndexEntry } from "../../core/src/index-entry.ts";
 import {
+  cleanOneLine,
   hasEffectiveQueryText,
   rankIndexEntries,
   type ScoredEntry,
@@ -54,14 +55,16 @@ export function buildFilterInferredOnlyRecovery(
   // Index IDs can contain a full listing URL. Only read them for namesakes.
   const names = new Map<string, number>();
   for (const { entry } of matches) {
-    names.set(entry.name, (names.get(entry.name) ?? 0) + 1);
+    const name = cleanOneLine(entry.name);
+    names.set(name, (names.get(name) ?? 0) + 1);
   }
   const rows = matches.map(({ entry, hiddenBy }) => {
-    const identity = names.get(entry.name) === 1 ? "" : ` (${entry.id})`;
+    const name = cleanOneLine(entry.name);
+    const identity = names.get(name) === 1 ? "" : ` (${entry.id})`;
     return el(
       "li",
       {},
-      el("h3", {}, `${entry.name} — ${entry.kind.value}${identity}`),
+      el("h3", {}, `${name} — ${entry.kind.value}${identity}`),
       el("p", {}, categoryExplanation(entry)),
       el("p", {}, recoveryText(hiddenBy, filters)),
     );

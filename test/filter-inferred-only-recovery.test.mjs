@@ -140,6 +140,28 @@ test("a guessed belt category hides a namesake beside a correctly labelled skill
   assert.equal(stored, corrected);
 });
 
+test("hidden matches show IDs only for names that look alike after spacing collapses", () => {
+  const entries = [
+    entry("a"),
+    entry("b", { name: "Workbook  Converter" }),
+    entry("c", { name: "Workbook  Viewer" }),
+  ];
+  const state = startFilteredNavigation(
+    { all: () => entries },
+    { text: "Workbook", filters: { category } },
+  );
+  const view = filterInferredOnlyRecoveryView(state, entries);
+  const headings = nodes(explanation(view).children, "h3");
+  assert.deepEqual(
+    headings.map((heading) => renderNodes(heading.children)),
+    [
+      "Workbook Converter — belt (a)",
+      "Workbook Converter — belt (b)",
+      "Workbook Viewer — belt",
+    ],
+  );
+});
+
 test("all category exclusions follow search rank, with missing, stated and inferred other kept distinct", () => {
   const entries = [
     entry("e", { category: inferred("other"), name: "Workbook & Notes" }),
