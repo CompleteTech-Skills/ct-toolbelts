@@ -180,3 +180,63 @@ test("post-unload snapshot read failure preserves the outcome and offers refresh
   assert.match(html, /name="action" value="refresh-loaded-items"/);
   assert.equal(result.total, 0);
 });
+
+test("refresh remains a recovery view while reads keep failing", async () => {
+  const result = await handleLoadedItemsSizeNavigation(
+    { action: ["refresh-loaded-items"] },
+    {
+      async read() {
+        throw new Error("snapshot unavailable");
+      },
+      async unload() {
+        throw new Error("not expected");
+      },
+    },
+  );
+  assert.match(result.view.announcement, /Refresh failed/);
+  assert.match(
+    renderNodes(result.view.body),
+    /name="action" value="refresh-loaded-items"/,
+  );
+});
+
+test("unavailable post-unload reads keep the recovery sentence once", async () => {
+  let reads = 0;
+  const before = snapshot([row("a", "a", 10)]);
+  const result = await handleLoadedItemsSizeNavigation(
+    { action: ["unload"], item: ["a"], anchor: ["a"] },
+    {
+      async read() {
+        reads += 1;
+        if (reads >= 3) throw new Error("snapshot unavailable");
+        return before;
+      },
+      async unload() {
+        return { ok: true };
+      },
+    },
+  );
+  const sentence =
+    "The updated size and score data are unavailable. Refresh to read the current state.";
+  assert.equal(result.view.announcement.split(sentence).length - 1, 1);
+});
+
+test("unload announcement includes the retained note only once", async () => {
+  const staying = [row("kept", "kept", 42)];
+  const current = snapshot([row("a", "a", 10)], staying);
+  const result = await handleLoadedItemsSizeNavigation(
+    { action: ["unload"], item: ["a"], anchor: ["a"] },
+    {
+      newSession: { supported: true },
+      async read() {
+        return current;
+      },
+      async unload() {
+        return { ok: true };
+      },
+    },
+  );
+  const sentence =
+    "Still in the conversation: skill kept. These unloaded items still use context and count in the load score.";
+  assert.equal(result.view.announcement.split(sentence).length - 1, 1);
+});

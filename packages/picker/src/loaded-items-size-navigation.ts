@@ -146,7 +146,9 @@ function makePage(
     const retained = retainedSection(snapshot.staying, newSession);
     if (retained !== null) body.push(retained);
     const retainedNote = retainedAnnouncement(snapshot.staying);
-    if (retainedNote !== null) announcement = `${announcement} ${retainedNote}`;
+    if (retainedNote !== null && !announcement.includes(retainedNote)) {
+      announcement = `${announcement} ${retainedNote}`;
+    }
   } else if (snapshot.staying.length > 0) {
     body.push(
       el(
@@ -206,6 +208,43 @@ export async function handleLoadedItemsSizeNavigation(
   const size = pageSize(deps.pageSize);
   const action = readValue(values, "action");
   const requestedAnchor = readValue(values, "anchor");
+  if (action === REFRESH_LOADED_ITEMS_ACTION) {
+    try {
+      const refreshed = await deps.read();
+      return makePage(
+        refreshed,
+        requestedAnchor,
+        size,
+        `Loaded items and score refreshed. ${scoreWarningText(refreshed.warning)}`,
+        deps.newSession,
+      );
+    } catch {
+      const notice =
+        "Refresh failed. The updated size and score data are unavailable. Refresh to read the current state.";
+      return {
+        view: {
+          title: "Loaded items",
+          body: [
+            el("p", { role: "status" }, notice),
+            actionForm(
+              REFRESH_LOADED_ITEMS_ACTION,
+              {},
+              el(
+                "button",
+                { type: "submit" },
+                "Refresh loaded items and score",
+              ),
+            ),
+          ],
+          announcement: notice,
+        },
+        anchorId: null,
+        first: 0,
+        last: 0,
+        total: 0,
+      };
+    }
+  }
   if (action === LOADED_ITEMS_SIZE_PAGE_ACTION) {
     const snapshot = await deps.read();
     return makePage(
@@ -226,6 +265,17 @@ export async function handleLoadedItemsSizeNavigation(
   try {
     after = await deps.read();
   } catch {
+    const unavailable =
+      "The updated size and score data are unavailable. Refresh to read the current state.";
+    if (outcome.announcement?.includes(unavailable)) {
+      return {
+        view: outcome,
+        anchorId: null,
+        first: 0,
+        last: 0,
+        total: 0,
+      };
+    }
     const notice = `${outcome.announcement ?? "The unload outcome could not be confirmed."} The updated size and score data are unavailable. Refresh to read the current state.`;
     return {
       view: {
