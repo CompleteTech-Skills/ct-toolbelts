@@ -480,9 +480,45 @@ test("unreadable saved state with a successful unchanged built-in refresh is rep
   assert.doesNotMatch(html, /Update failed|The source list was not refreshed/);
   assert.match(
     view.announcement,
-    /Saved source list could not be read; refresh succeeded\. Active source list: built-in list \(revision 1\), 5 active sources\./,
+    /Saved source list could not be read; Refresh succeeded\. Active source list: built-in list \(revision 1\), 5 active sources\./,
   );
   assert.doesNotMatch(view.announcement, /Update failed/);
+});
+
+test("unreadable saved state warning stays in unchanged and reverted announcements", async () => {
+  const current = await loadSources({
+    readSaved: async () => {
+      throw new Error("disk unreadable");
+    },
+    save: async () => {},
+    fetchText: async () => JSON.stringify(BUILT_IN_SOURCES),
+  });
+  const atRevision1 = {
+    state: { list: BUILT_IN_SOURCES, waiting: [] },
+    notices: [],
+  };
+  const atRevision2 = {
+    state: { list: revision2List, waiting: [] },
+    notices: [],
+  };
+
+  const unchangedView = sourceFallbackReviewView({
+    previous: atRevision1,
+    current,
+  });
+  assert.match(
+    unchangedView.announcement,
+    /^Saved source list could not be read; Source list refreshed\. Active revision stayed at 1 with 5 active sources\./,
+  );
+
+  const revertedView = sourceFallbackReviewView({
+    previous: atRevision2,
+    current,
+  });
+  assert.match(
+    revertedView.announcement,
+    /^Saved source list could not be read; Active revision changed from 2 to 1 \(built-in list\) with 5 active sources\./,
+  );
 });
 
 test("unreadable saved state with a successful newer refresh does not claim the built-in list was confirmed", async () => {

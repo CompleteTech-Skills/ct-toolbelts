@@ -245,20 +245,26 @@ function buildAnnouncement(summary: SourceFallbackSummary): string {
       : "";
   const { refreshTransition } = summary;
 
-  switch (refreshTransition.kind) {
-    case "failed-built-in":
-      return `Update failed. Built-in fallback (revision ${summary.revision}) is in effect with ${activeCount}${pendingSuffix}.`;
-    case "failed-retained":
-      return `Update failed. Retained last good list (revision ${summary.revision}) is in effect with ${activeCount}${pendingSuffix}.`;
-    case "refreshed-changed":
-      return `Source list refreshed. Active revision changed from ${refreshTransition.previousRevision} to ${summary.revision} with ${activeCount}${pendingSuffix}.`;
-    case "refreshed-unchanged":
-      return `Source list refreshed. Active revision stayed at ${summary.revision} with ${activeCount}${pendingSuffix}.`;
-    case "reverted":
-      return `Active revision changed from ${refreshTransition.previousRevision} to ${summary.revision} (${summary.origin === "built-in-fallback" || summary.origin === "built-in-initial" ? "built-in list" : "active list"}) with ${activeCount}${pendingSuffix}.`;
-    case "initial":
-      return `${summary.savedReadFailed ? "Saved source list could not be read; refresh succeeded. " : ""}Active source list: ${summary.origin === "built-in-initial" || summary.origin === "built-in-fallback" ? "built-in list" : "source list"} (revision ${summary.revision}), ${activeCount}${pendingSuffix}.`;
-  }
+  const announcement = (() => {
+    switch (refreshTransition.kind) {
+      case "failed-built-in":
+        return `Update failed. Built-in fallback (revision ${summary.revision}) is in effect with ${activeCount}${pendingSuffix}.`;
+      case "failed-retained":
+        return `Update failed. Retained last good list (revision ${summary.revision}) is in effect with ${activeCount}${pendingSuffix}.`;
+      case "refreshed-changed":
+        return `Source list refreshed. Active revision changed from ${refreshTransition.previousRevision} to ${summary.revision} with ${activeCount}${pendingSuffix}.`;
+      case "refreshed-unchanged":
+        return `Source list refreshed. Active revision stayed at ${summary.revision} with ${activeCount}${pendingSuffix}.`;
+      case "reverted":
+        return `Active revision changed from ${refreshTransition.previousRevision} to ${summary.revision} (${summary.origin === "built-in-fallback" || summary.origin === "built-in-initial" ? "built-in list" : "active list"}) with ${activeCount}${pendingSuffix}.`;
+      case "initial":
+        return `${summary.savedReadFailed ? "Refresh succeeded. " : ""}Active source list: ${summary.origin === "built-in-initial" || summary.origin === "built-in-fallback" ? "built-in list" : "source list"} (revision ${summary.revision}), ${activeCount}${pendingSuffix}.`;
+    }
+  })();
+
+  return summary.savedReadFailed
+    ? `Saved source list could not be read; ${announcement}`
+    : announcement;
 }
 
 /**
