@@ -106,6 +106,10 @@ test("batch return routes overview pagination and cancel to the matching page", 
     renderUpdate(returned.view).main,
     /showing 6-6 of 6 organizations/i,
   );
+  assert.doesNotMatch(
+    returned.explanation,
+    /was removed from the organization list/i,
+  );
 });
 
 test("cancel announces when the requested return organization was removed", () => {
