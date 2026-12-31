@@ -183,6 +183,58 @@ test("ignores fieldset text associated with a different control", () => {
   assert.deepEqual(requiredFieldCueProblems(plainControlContainer), []);
 });
 
+test("ignores unrelated optional instructions before a required radio group", () => {
+  const fieldset = (beforeRadios) =>
+    el(
+      "fieldset",
+      {},
+      el("legend", {}, "Approval"),
+      ...beforeRadios,
+      el(
+        "label",
+        {},
+        el("input", { type: "radio", name: "choice", required: true }),
+        "Yes",
+      ),
+      el("label", {}, el("input", { type: "radio", name: "choice" }), "No"),
+    );
+
+  const cases = [
+    ["bare text", ["Comment (optional)"]],
+    ["paragraph", [el("p", {}, "Comment (optional)")]],
+    [
+      "label for a separate input",
+      [
+        el("label", { for: "comment" }, "Comment (optional)"),
+        el("input", { id: "comment", name: "comment" }),
+      ],
+    ],
+    [
+      "help text described by a separate input",
+      [
+        el("p", { id: "comment-help" }, "Optional: explain your choice."),
+        el(
+          "label",
+          {},
+          "Comment",
+          el("input", {
+            name: "comment",
+            "aria-describedby": "comment-help",
+          }),
+        ),
+      ],
+    ],
+  ];
+
+  for (const [name, beforeRadios] of cases) {
+    assert.deepEqual(
+      requiredFieldCueProblems(view(fieldset(beforeRadios))),
+      [],
+      name,
+    );
+  }
+});
+
 test("ignores bare and paragraph text after the first radio in its fieldset", () => {
   const makeFieldset = (instruction) =>
     el(

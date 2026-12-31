@@ -47,6 +47,8 @@ function containsNonGroupControl(
 function groupInstructions(
   nodes: readonly ViewNode[],
   radioNodes: ReadonlySet<ViewElement>,
+  otherControlIds: ReadonlySet<string>,
+  otherDescriptionIds: ReadonlySet<string>,
 ): string {
   const text: string[] = [];
   let reachedRadio = false;
@@ -54,7 +56,7 @@ function groupInstructions(
     for (const item of items) {
       if (reachedRadio) return;
       if (typeof item === "string") {
-        text.push(item);
+        if (cue(item) !== "optional") text.push(item);
       } else {
         if (radioNodes.has(item)) {
           reachedRadio = true;
@@ -68,6 +70,19 @@ function groupInstructions(
         ) {
           continue;
         }
+        const id = attribute(item, "id");
+        const target = attribute(item, "for");
+        if (
+          (id !== undefined && otherDescriptionIds.has(id)) ||
+          (item.tag.toLowerCase() === "label" &&
+            target !== undefined &&
+            otherControlIds.has(target))
+        ) {
+          continue;
+        }
+        // An unassociated optional field note is not an instruction for the
+        // radio group. Required group instructions remain useful here.
+        if (cue(textOf([item])) === "optional") continue;
         visit(item.children);
       }
     }
@@ -239,12 +254,34 @@ export function requiredFieldCueProblems(
       const legend = groupLegend(entry.ancestors);
       group = legend?.label ?? null;
       const radioNodes = new Set(related.map((item) => item.node));
+      const otherControls = controls.filter(
+        (candidate) => !related.includes(candidate),
+      );
+      const otherControlIds = new Set(
+        otherControls
+          .map((item) => attribute(item.node, "id"))
+          .filter((id): id is string => id !== undefined),
+      );
+      const otherDescriptionIds = new Set(
+        otherControls.flatMap((item) =>
+          (attribute(item.node, "aria-describedby") ?? "")
+            .split(/\s+/)
+            .filter(Boolean),
+        ),
+      );
       cueText = [
         label,
         group ?? "",
         ...(legend === null
           ? []
-          : [groupInstructions(legend.fieldset.children, radioNodes)]),
+          : [
+              groupInstructions(
+                legend.fieldset.children,
+                radioNodes,
+                otherControlIds,
+                otherDescriptionIds,
+              ),
+            ]),
         ...related.flatMap((item) => [
           labelFor(item, elements),
           ...describedText(item, elements),
