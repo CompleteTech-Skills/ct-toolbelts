@@ -59,7 +59,8 @@ export type ImportLibraryNameReview = PickerHandlers & {
 // forward extra properties from a supplied preview or from a library record.
 function snapshot(result: ImportResult): ImportResult {
   if (result.status !== "preview") return result;
-  const parsed = readBelt(result.text, "local");
+  const { text } = result;
+  const parsed = readBelt(text, "local");
   if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
   const rows = projectImportRows(parsed.belt);
   if (
@@ -72,12 +73,17 @@ function snapshot(result: ImportResult): ImportResult {
       message: "The preview does not match the belt file.",
     };
   }
+  // Match previewImport's single-line description, including empty results.
+  const description = parsed.belt.description?.replace(
+    /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu,
+    "",
+  );
   return {
     status: "preview",
     belt: parsed.belt,
     rows,
-    text: result.text,
-    description: result.description,
+    text,
+    description: description || null,
   };
 }
 
@@ -91,12 +97,24 @@ function comparisonNote(
     return "This copy has a different version.";
   if (isDeepStrictEqual(preview.belt, copy.belt))
     return "The belt contents are identical, but the files differ.";
-  const changedPins = comparison.changed.some((change) =>
-    change.kind === "skill"
-      ? change.commitChanged
-      : change.addressChanged || change.fingerprintChanged,
+  // A server can keep its name while replacing every tool in the row diff.
+  const servers = new Map(
+    copy.belt.items
+      .filter((item) => item.kind === "tool")
+      .map((item) => [item.server, item]),
   );
-  if (changedPins) return "The same version has different pins.";
+  const changedAddress = preview.belt.items.some((item) => {
+    if (item.kind !== "tool") return false;
+    const server = servers.get(item.server);
+    return (
+      server && (server.package !== item.package || server.url !== item.url)
+    );
+  });
+  const changedPins = comparison.changed.some((change) =>
+    change.kind === "skill" ? change.commitChanged : change.fingerprintChanged,
+  );
+  if (changedAddress || changedPins)
+    return "The same version has different pins.";
   if (comparison.libraryOnly.length || comparison.previewOnly.length)
     return "The same version lists different items.";
   return "The same version has other changes. The pins match.";
@@ -105,6 +123,7 @@ function comparisonNote(
 function describeCopy(
   preview: ImportPreviewResult,
   copy: LibraryOriginCopyState,
+  comparison: ImportLibraryPinDiffResult | undefined,
 ): Copy {
   const { origin } = copy;
   const label = origin === "saved" ? "Saved copy" : "Imported copy";
@@ -120,9 +139,8 @@ function describeCopy(
     status: "unavailable",
     message: `${label} information is unavailable. The library entry could not be read.`,
   };
-  if (copy.status !== "present") return unavailable;
-  const comparison = compareImportPreviewWithLibraryBelt(preview, copy);
-  if (comparison.status !== "compared") return unavailable;
+  if (copy.status !== "present" || comparison?.status !== "compared")
+    return unavailable;
 
   const note = comparisonNote(preview, copy, comparison);
   const separate =
@@ -163,7 +181,7 @@ export async function createImportLibraryNameReview(
   let outcome: ImportReviewLoopOutcome = { status: "pending" };
   let copies: Copy[] = [];
   let detail: Compared | undefined;
-  let reading = false;
+  let reading: { action: string; done: Promise<void> } | undefined;
   let revision = 0;
   let previewId = "";
 
@@ -171,16 +189,30 @@ export async function createImportLibraryNameReview(
     if (preview.status !== "preview") return;
     // Retire the previous details immediately. Only cancellation is available
     // while the two origins are being checked again.
-    reading = true;
     detail = undefined;
     copies = [];
+    // Check the original name and version before the origin reader derives
+    // those fields from text. Keep each comparison tied to its requested ID.
+    const comparisons = new Map<string, ImportLibraryPinDiffResult>();
     const { imported, saved } = await compareLibraryOriginCopies(
-      library,
+      {
+        async get(id) {
+          const entry = await library.get(id);
+          if (entry)
+            comparisons.set(
+              id,
+              compareImportPreviewWithLibraryBelt(preview, entry),
+            );
+          return entry;
+        },
+        listDetailed: library.listDetailed?.bind(library),
+      },
       preview.belt.name,
     );
-    reading = false;
     if (outcome.status !== "pending") return;
-    copies = [describeCopy(preview, imported), describeCopy(preview, saved)];
+    copies = [imported, saved].map((copy) =>
+      describeCopy(preview, copy, comparisons.get(copy.id)),
+    );
     previewId = `${++revision}:${importPreviewBinding(preview)}`;
   }
   await refresh();
@@ -269,24 +301,36 @@ export async function createImportLibraryNameReview(
         outcome = { status: "cancelled", message: cancelled.message };
       return;
     }
-    if (
-      preview.status !== "preview" ||
-      reading ||
-      one(values, "previewId") !== previewId
-    )
+    if (preview.status !== "preview" || one(values, "previewId") !== previewId)
       return;
-    if (detail) {
-      if (action === IMPORT_LIBRARY_NAME_BACK_ACTION) await refresh();
+    // Only the latest response is displayed. Wait for the same refresh on
+    // double submissions and on forms still visible alongside Retry. Never
+    // apply an old form to the new review.
+    if (reading) {
+      if (
+        reading.action === action ||
+        reading.action === IMPORT_LIBRARY_NAME_RETRY_ACTION
+      )
+        return reading.done;
+      return;
+    }
+    if (detail && action !== IMPORT_LIBRARY_NAME_BACK_ACTION) return;
+    if (
+      (detail && action === IMPORT_LIBRARY_NAME_BACK_ACTION) ||
+      (action === IMPORT_LIBRARY_NAME_RETRY_ACTION &&
+        copies.some((copy) => copy.status === "unavailable"))
+    ) {
+      reading = { action, done: refresh() };
+      try {
+        await reading.done;
+      } finally {
+        reading = undefined;
+      }
       return;
     }
     if (action === IMPORT_LIBRARY_NAME_DETAILS_ACTION) {
       const copy = copies.find((copy) => copy.origin === one(values, "origin"));
       if (copy?.status === "present") detail = copy.comparison;
-    } else if (
-      action === IMPORT_LIBRARY_NAME_RETRY_ACTION &&
-      copies.some((copy) => copy.status === "unavailable")
-    ) {
-      await refresh();
     } else if (action === IMPORT_REVIEW_CONTINUE_ACTION) {
       const selection = readImportReviewAction(values, preview, { previewId });
       if (selection.status === "continue")
@@ -309,7 +353,10 @@ export async function createImportLibraryNameReview(
   }
 
   return {
-    page: async () => renderPage(currentView()),
+    page: async () => {
+      if (outcome.status === "pending" && reading) await reading.done;
+      return renderPage(currentView());
+    },
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     actions,

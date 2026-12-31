@@ -1,7 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { Readable } from "node:stream";
 import test from "node:test";
-import { projectImportRows } from "../packages/core/src/import-preview.ts";
+import {
+  previewImport,
+  projectImportRows,
+} from "../packages/core/src/import-preview.ts";
 import {
   createImportLibraryNameReview,
   IMPORT_LIBRARY_NAME_DETAILS_ACTION as details,
@@ -43,8 +47,7 @@ function belt() {
   };
 }
 
-function preview() {
-  const value = belt();
+function preview(value = belt()) {
   return {
     status: "preview",
     belt: value,
@@ -142,6 +145,37 @@ test("both origins appear before the ordinary complete review, with no permissio
   assert.equal(fetch.mock.callCount(), 0);
 });
 
+test("Continue uses the parsed description with the same cleaning as previewImport", async () => {
+  for (const description of [
+    "Check a site",
+    "Check\r\nlinks and\nimages",
+    undefined,
+    "\n",
+  ]) {
+    const value = belt();
+    if (description === undefined) delete value.description;
+    else value.description = description;
+    const supplied = preview(value);
+    const expected = await previewImport(
+      { kind: "file", path: "website.json" },
+      {
+        async openFile() {
+          return {
+            isFile: true,
+            chunks: Readable.from([Buffer.from(supplied.text)]),
+          };
+        },
+      },
+    );
+    assert.equal(expected.status, "preview");
+    supplied.description = "Check spelling only";
+    const review = await createImportLibraryNameReview(supplied, library());
+    assert.doesNotMatch(await review.page(), /Check spelling only/);
+    await submit(review, proceed);
+    assert.deepEqual(review.getOutcome().preview, expected);
+  }
+});
+
 test("different pins under one version have side-by-side details and a fresh return", async () => {
   const other = belt();
   other.items[0].commit = "b".repeat(40);
@@ -232,6 +266,38 @@ test("exact name matching, metadata changes and individual pin changes", async (
   assert.match(review.currentView().announcement, /same version.*pins match/i);
   assert.doesNotMatch(review.currentView().announcement, /identical/i);
 });
+
+for (const [field, before, after] of [
+  ["package", "npm:@example-org/web@1.4.2", "npm:@example-org/web@2.0.0"],
+  ["url", "https://example.org/tools", "https://example.org/other"],
+]) {
+  test(`a changed server ${field} is a pin change even when every tool is replaced`, async () => {
+    const value = belt();
+    delete value.items[1].url;
+    value.items[1][field] = before;
+    const changed = structuredClone(value);
+    changed.items[1].tools = [
+      { name: "another", fingerprint: "sha256:" + "3".repeat(64) },
+    ];
+    const sameAddress = entry("saved", changed);
+    changed.items[1][field] = after;
+    const review = await createImportLibraryNameReview(
+      preview(value),
+      library(entry("imported", changed), sameAddress),
+    );
+    assert.match(
+      review.currentView().announcement,
+      /Imported copy of website, version 1\.0\.0\. The same version has different pins\./,
+    );
+    assert.match(
+      review.currentView().announcement,
+      /Saved copy of website, version 1\.0\.0\. The same version lists different items\./,
+    );
+    const comparison = await submit(review, details, "imported");
+    assert.ok(comparison.main.includes(before));
+    assert.ok(comparison.main.includes(after));
+  });
+}
 
 test("formatting, item changes and local-only servers stay distinct", async () => {
   const local = belt();
@@ -328,6 +394,29 @@ test("invalid or mismatched library records cannot count as an identical copy", 
   }
 });
 
+for (const [origin, field, wrong] of [
+  ["imported", "version", "2.0.0"],
+  ["saved", "name", "other"],
+]) {
+  test(`mismatched ${field} makes only the ${origin} copy unavailable until corrected`, async () => {
+    const other = origin === "imported" ? "saved" : "imported";
+    const original = entry(origin);
+    const source = library({ ...original, [field]: wrong }, entry(other));
+    const review = await createImportLibraryNameReview(preview(), source);
+    const page = await review.page();
+    assert.match(
+      page,
+      new RegExp(`${origin} copy information is unavailable`, "i"),
+    );
+    assert.doesNotMatch(page, new RegExp(`Compare ${origin} copy`));
+    assert.match(page, new RegExp(`Compare ${other} copy`));
+    source.records[0] = original;
+    const refreshed = await submit(review, retry);
+    assert.match(refreshed.main, new RegExp(`Compare ${origin} copy`));
+    assert.doesNotMatch(refreshed.main, /unavailable/);
+  });
+}
+
 test("invalid inputs never consult the library or offer continuation", async () => {
   const source = library();
   for (const input of [
@@ -378,6 +467,61 @@ test("refused actions have no effects and cancellation in details is terminal", 
   assert.equal(source.reads.length, 2);
 });
 
+for (const action of [back, retry]) {
+  test(`double ${action} gives the latest request the refreshed preview after one pair of reads`, async () => {
+    const source = library(entry("imported"));
+    if (action === retry) source.records[0].text = "invalid";
+    const review = await createImportLibraryNameReview(preview(), source);
+    if (action === back) await submit(review, details, "imported");
+    const fields = form(review, action);
+    const { promise, resolve } = Promise.withResolvers();
+    const get = source.get.bind(source);
+    source.records = [entry("saved")];
+    source.get = async (id) => {
+      await promise;
+      return get(id);
+    };
+    const first = review.actions[action](fields);
+    const second = review.actions[action](fields);
+    assert.match(
+      review.currentView().announcement,
+      /Checking the library again/,
+    );
+    resolve();
+    // PICKER_SCRIPT applies only the last submission, regardless of response order.
+    const [, latest] = await Promise.all([first, second]);
+    assert.equal(source.reads.length, 4);
+    assert.match(latest.main, /No imported copy/);
+    assert.match(latest.main, /Compare saved copy/);
+    assert.match(latest.main, /Continue to review/);
+    assert.deepEqual(latest, renderUpdate(review.currentView()));
+    assert.notDeepEqual(form(review, proceed).previewId, fields.previewId);
+  });
+}
+
+test("a reload and actions still visible during Retry return the new review without acting on stale data", async () => {
+  const source = library(entry("saved"), {
+    ...entry("imported"),
+    text: "invalid",
+  });
+  const review = await createImportLibraryNameReview(preview(), source);
+  const compare = form(review, details, "saved");
+  const next = form(review, proceed);
+  const { promise, resolve } = Promise.withResolvers();
+  source.get = () => promise;
+  const refresh = submit(review, retry);
+  const reload = review.page();
+  const staleDetails = review.actions[details](compare);
+  const staleContinue = review.actions[proceed](next);
+  resolve(undefined);
+  const updated = await refresh;
+  assert.match(updated.main, /No saved copy/);
+  assert.deepEqual(await staleDetails, updated);
+  assert.deepEqual(await staleContinue, updated);
+  assert.match(await reload, /No saved copy/);
+  assert.equal(review.getOutcome().status, "pending");
+});
+
 test("a late library read cannot undo cancellation or accept a previous continue", async () => {
   const source = library(entry("imported"));
   const review = await createImportLibraryNameReview(preview(), source);
@@ -385,13 +529,16 @@ test("a late library read cannot undo cancellation or accept a previous continue
   await submit(review, details, "imported");
   const { promise, resolve } = Promise.withResolvers();
   source.get = () => promise;
-  const pending = submit(review, back);
+  const fields = form(review, back);
+  const pending = review.actions[back](fields);
+  const duplicate = review.actions[back](fields);
   await review.actions[proceed](next);
   assert.equal(review.getOutcome().status, "pending");
   await submit(review, cancel);
   resolve(undefined);
-  const late = await pending;
-  assert.match(late.main, /Import cancelled/);
-  assert.doesNotMatch(late.main, /<form/);
+  for (const late of await Promise.all([pending, duplicate])) {
+    assert.match(late.main, /Import cancelled/);
+    assert.doesNotMatch(late.main, /<form/);
+  }
   assert.equal(review.getOutcome().status, "cancelled");
 });
