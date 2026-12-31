@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Never-reached thresholds labeled every revision after the crossing, including corrections needed to establish no warning.",
+      "done": "crossingExtent now uses the full delivery count when any result is never-reached. The new regression test asserts relevance when both readings never reach the threshold and when a correction at delivery 3 removes a crossing."
+    }
+  ],
+  "tests": "In repo/, npm run format:check passed, npm run typecheck passed with TypeScript 5.9.3, and node --experimental-strip-types --test --test-concurrency=1 test/estimate-warning-evidence-revisions.test.mjs passed (4 tests). Prettier 3.10.3 was available. The required ./check result will be recorded after the commit.",
+  "left": []
+}

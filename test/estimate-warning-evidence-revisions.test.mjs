@@ -144,3 +144,77 @@ test("labels lost, newly known absent, and newly appeared crossings", () => {
     assert.equal(result.thresholds[0].change, change);
   }
 });
+
+test("keeps never-reached revisions relevant through the full delivery sequence", () => {
+  const shortDeliveries = [
+    delivery("source", "a", "x"),
+    delivery("source", "b", "x"),
+    delivery("source", "c", "x"),
+  ];
+  const neverReached = analyzeEstimateWarningEvidenceRevisions({
+    deliveries: shortDeliveries,
+    previousReadings: [
+      reading("source", "a", 0),
+      reading("source", "b", 0),
+      reading("source", "c", 0),
+    ],
+    nextReadings: [
+      reading("source", "a", 1),
+      reading("source", "b", 0),
+      reading("source", "c", 0),
+    ],
+    score,
+    thresholds: [25],
+  });
+  assert.equal(
+    neverReached.thresholds[0].measuredBefore.status,
+    "never-reached",
+  );
+  assert.equal(
+    neverReached.thresholds[0].measuredAfter.status,
+    "never-reached",
+  );
+  assert.deepEqual(
+    neverReached.thresholds[0].revisions.map(({ deliveryIndex, relevance }) => [
+      deliveryIndex,
+      relevance,
+    ]),
+    [[1, "up-to-crossing"]],
+  );
+
+  const longDeliveries = [
+    delivery("source", "a", "x".repeat(40)),
+    delivery("source", "b", "x".repeat(40)),
+    delivery("source", "c", "x".repeat(40)),
+  ];
+  const lostCrossing = analyzeEstimateWarningEvidenceRevisions({
+    deliveries: longDeliveries,
+    previousReadings: [
+      reading("source", "a", 100),
+      reading("source", "b", 0),
+      reading("source", "c", 100),
+    ],
+    nextReadings: [
+      reading("source", "a", 0),
+      reading("source", "b", 0),
+      reading("source", "c", 0),
+    ],
+    score: { totalContext: 1000 },
+    thresholds: [25],
+  });
+  assert.equal(lostCrossing.thresholds[0].change, "crossing-lost");
+  assert.equal(
+    lostCrossing.thresholds[0].measuredAfter.status,
+    "never-reached",
+  );
+  assert.deepEqual(
+    lostCrossing.thresholds[0].revisions.map(({ deliveryIndex, relevance }) => [
+      deliveryIndex,
+      relevance,
+    ]),
+    [
+      [1, "up-to-crossing"],
+      [3, "up-to-crossing"],
+    ],
+  );
+});

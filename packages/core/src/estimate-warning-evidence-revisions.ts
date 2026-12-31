@@ -95,12 +95,16 @@ function measuredChange(
   return "unchanged";
 }
 
-function crossingExtent(...results: WarningPrefixResult[]): number {
+function crossingExtent(
+  deliveryCount: number,
+  ...results: WarningPrefixResult[]
+): number {
   return results.reduce((extent, result) => {
     if (result.status === "reached") return Math.max(extent, result.firstStep);
     if (result.status === "incomplete-prefix") {
       return Math.max(extent, result.incompleteAtStep);
     }
+    if (result.status === "never-reached") return deliveryCount;
     return extent;
   }, 0);
 }
@@ -155,7 +159,12 @@ export function analyzeEstimateWarningEvidenceRevisions(
   const thresholds = before.thresholds.map((item, index) => {
     const measuredBefore = item.measured;
     const measuredAfter = after.thresholds[index].measured;
-    const extent = crossingExtent(item.estimate, measuredBefore, measuredAfter);
+    const extent = crossingExtent(
+      input.deliveries.length,
+      item.estimate,
+      measuredBefore,
+      measuredAfter,
+    );
     return {
       threshold: item.threshold,
       estimate: item.estimate,
