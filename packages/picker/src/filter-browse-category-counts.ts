@@ -94,7 +94,7 @@ export function categoryBrowseCountsView(
         { ...hidden, category: item.category },
         el(
           "button",
-          { type: "submit" },
+          { type: "submit", id: `browse-category-${item.category}` },
           `${item.category} (${item.total}; ${item.stated} stated, ${item.workedOut} worked out by Tool Belts)`,
         ),
       ),
