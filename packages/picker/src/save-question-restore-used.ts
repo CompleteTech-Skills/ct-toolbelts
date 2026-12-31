@@ -22,6 +22,8 @@ import {
 
 /** Distinct submit choice used to restore the question's original used-item checks. */
 export const RESTORE_USED_CHOICE = "restore-used";
+/** Distinct non-saving submit choice used to refresh the preview after edits. */
+export const PREVIEW_USED_CHOICE = "preview-used";
 
 export type RestoreUsedItemChange = {
   readonly ref: ItemRef;
@@ -38,7 +40,7 @@ export type RestoreUsedSummary = {
 };
 
 export type RestoreUsedSubmission = {
-  readonly action: "restored" | "answered";
+  readonly action: "previewed" | "restored" | "answered";
   readonly restored: boolean;
   readonly result: SaveAnswerResult | null;
   readonly summary: RestoreUsedSummary;
@@ -207,6 +209,17 @@ function restoreUsedSection(summary: RestoreUsedSummary): ViewElement {
       {
         type: "submit",
         name: "choice",
+        value: PREVIEW_USED_CHOICE,
+        formnovalidate: true,
+        "aria-describedby": summaryId,
+      },
+      "Preview current selection",
+    ),
+    el(
+      "button",
+      {
+        type: "submit",
+        name: "choice",
         value: RESTORE_USED_CHOICE,
         formnovalidate: true,
         "aria-describedby": summaryId,
@@ -256,6 +269,22 @@ export async function submitSaveQuestionWithRestoreUsed(
   const action = one(values, "action");
   const choice = one(values, "choice");
   const name = one(values, "name") ?? question.suggestedName;
+
+  if (action === SAVE_QUESTION_ACTION && choice === PREVIEW_USED_CHOICE) {
+    const selected = selectedRefsFromValues(question, values);
+    const summary = summarizeRestoreUsed(question, selected);
+    return {
+      action: "previewed",
+      restored: false,
+      result: null,
+      summary,
+      view: saveQuestionWithRestoreUsedView(question, {
+        name,
+        selected,
+        message: "Preview updated. Nothing was saved.",
+      }),
+    };
+  }
 
   if (action === SAVE_QUESTION_ACTION && choice === RESTORE_USED_CHOICE) {
     const currentSelected = selectedRefsFromValues(question, values);

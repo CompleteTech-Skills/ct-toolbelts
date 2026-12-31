@@ -9,6 +9,7 @@ import {
 } from "../packages/picker/src/save-belt-screen.ts";
 import {
   RESTORE_USED_CHOICE,
+  PREVIEW_USED_CHOICE,
   originalUsedItemRefs,
   saveQuestionWithRestoreUsedView,
   submitSaveQuestionWithRestoreUsed,
@@ -212,6 +213,46 @@ test("restore button is distinct from save, decline, and opt-out and bypasses fo
     }),
     { choice: "invalid-action" },
   );
+});
+
+test("preview submit refreshes the summary from edited checkboxes without saving", async () => {
+  const q = buildLongQuestion();
+  const store = storingPut();
+  const initialHtml = renderPage(saveQuestionWithRestoreUsedView(q));
+  assert.match(
+    initialHtml,
+    /Selection already matches the original used items\./,
+  );
+
+  const preview = await submitSaveQuestionWithRestoreUsed(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: [PREVIEW_USED_CHOICE],
+      name: ["edited-name"],
+      selected: ["0", "2", "3"],
+    },
+    store.put,
+  );
+
+  assert.equal(preview.action, "previewed");
+  assert.equal(preview.restored, false);
+  assert.equal(preview.result, null);
+  assert.equal(store.writes, 0);
+  assert.deepEqual(preview.summary.willReCheck, [
+    { ref: q.items[5].ref, label: "release-check" },
+  ]);
+  assert.deepEqual(preview.summary.willUncheck, [
+    { ref: q.items[2].ref, label: "docs-tools/search_docs" },
+  ]);
+
+  const html = renderPage(preview.view);
+  assert.match(html, /re-check 1 used item/);
+  assert.match(html, /uncheck 1 unused item/);
+  assert.match(html, /release-check/);
+  assert.match(html, /docs-tools\/search_docs/);
+  assert.match(html, /name="name" value="edited-name"/);
+  assert.deepEqual(checkedIndexes(html), ["0", "2", "3"]);
 });
 
 test("restores original used items after manually checking an unused tool and keeps edited name", async () => {
