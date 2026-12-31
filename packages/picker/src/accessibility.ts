@@ -15,7 +15,8 @@ export type AccessibilityProblem = {
     | "heading"
     | "duplicate-id"
     | "group"
-    | "reference";
+    | "reference"
+    | "live-region";
   message: string;
 };
 
@@ -153,6 +154,17 @@ function collect(
   return { elements, paths };
 }
 
+function isHiddenFromAssistiveTechnology(node: ElementNode): boolean {
+  return (
+    hasAttribute(node, "hidden") ||
+    (attribute(node, "aria-hidden") ?? "").trim().toLowerCase() === "true"
+  );
+}
+
+function hiddenReason(node: ElementNode): string {
+  return hasAttribute(node, "hidden") ? "hidden" : 'aria-hidden="true"';
+}
+
 function fieldsetWithLegend(
   ancestors: readonly ElementNode[],
 ): ElementNode | undefined {
@@ -248,7 +260,7 @@ export function accessibilityProblems(
       }
     }
 
-    const role = (attribute(node, "role") ?? "").toLowerCase();
+    const role = (attribute(node, "role") ?? "").trim().toLowerCase();
     const tabindexValue = parseTabindex(attribute(node, "tabindex"));
     const hasPositiveTabindex =
       tabindexValue !== undefined && tabindexValue > 0;
@@ -374,6 +386,33 @@ export function accessibilityProblems(
             message: `label for must target a labelable control; id "${reference}" targets ${targetDescription}.`,
           });
         }
+      }
+    }
+
+    if (role === "status" || role === "alert") {
+      const reasons: string[] = [];
+      if ((attribute(node, "aria-live") ?? "").trim().toLowerCase() === "off") {
+        reasons.push('aria-live="off"');
+      }
+      if (isHiddenFromAssistiveTechnology(node)) {
+        reasons.push(hiddenReason(node));
+      } else {
+        const hiddenAncestor = ancestors.find(isHiddenFromAssistiveTechnology);
+        if (hiddenAncestor !== undefined) {
+          reasons.push(
+            `hidden ancestor ${hiddenAncestor.tag.toLowerCase()} (${hiddenReason(hiddenAncestor)})`,
+          );
+        }
+      }
+      if (reasons.length > 0) {
+        const regionLabel =
+          id !== undefined && id.trim() !== ""
+            ? `Live region "${id.trim()}" (${tag} role="${role}")`
+            : `Live region ${tag} (role="${role}")`;
+        problems.push({
+          rule: "live-region",
+          message: `${regionLabel} contradicts live announcements because it has ${reasons.join(" and ")}.`,
+        });
       }
     }
 

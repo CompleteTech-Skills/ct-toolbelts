@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { startSearchPageLifecycle } from "../packages/core/src/search-page-lifecycle.ts";
+import { compareLostSourcePages } from "../packages/core/src/parallel-deadline-lost-pages.ts";
 
 function deferred() {
   let resolve;
@@ -292,6 +293,68 @@ test("keeps a stable snapshot while pending and coalesces concurrent next calls"
     { source: "alpha", results: ["a1", "a2", "a3"], more: false },
   ]);
   assert.deepEqual(pageCalls, [1, 2, 3]);
+});
+
+test("retains the last successful pagination advertisement across lifecycle rounds", async () => {
+  const sources = [
+    {
+      source: "failed",
+      async search(input) {
+        return input.page === 1
+          ? { ok: true, results: ["f1"], more: true }
+          : { ok: false, kind: "offline", message: "unavailable" };
+      },
+    },
+    {
+      source: "continuing",
+      async search(input) {
+        return {
+          ok: true,
+          results: [`c${input.page}`],
+          more: input.page < 3,
+        };
+      },
+    },
+  ];
+  const lifecycle = await startSearchPageLifecycle(
+    sources,
+    { text: "query" },
+    { timeLimitMs: 100 },
+  );
+  const first = lifecycle.snapshot();
+  const second = await lifecycle.next();
+  const third = await lifecycle.next();
+
+  assert.equal(
+    compareLostSourcePages(
+      second,
+      third,
+      lifecycle.lastSuccessfulMoreBySource(),
+    ).skipped[0].moreAdvertised,
+    true,
+  );
+  assert.deepEqual(second.progress[0], {
+    source: "failed",
+    page: 1,
+    results: ["f1"],
+    more: false,
+  });
+  assert.deepEqual(Object.keys(second).sort(), [
+    "found",
+    "hasMore",
+    "progress",
+    "round",
+    "skipped",
+  ]);
+  assert.equal(lifecycle.lastSuccessfulMoreBySource().failed, true);
+  assert.equal(
+    compareLostSourcePages(
+      first,
+      second,
+      lifecycle.lastSuccessfulMoreBySource(),
+    ).skipped[0].moreAdvertised,
+    true,
+  );
 });
 
 test("handles timeout followed by a late answer using controllable timers", async () => {
