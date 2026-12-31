@@ -217,6 +217,7 @@ export function indexFilterView(
   entries: readonly IndexEntry[],
   filters: IndexFilters,
 ): PickerView {
+  const isEmptyIndex = entries.length === 0;
   const matches = applyIndexFilters(entries, filters);
   const tasks = taskOptions(entries);
   const form = actionForm(
@@ -227,6 +228,31 @@ export function indexFilterView(
     selectField("kind", "Type", filters.kind, kinds),
     el("button", { type: "submit" }, "Show results"),
   );
+
+  if (isEmptyIndex) {
+    const hasActiveFilters = filterNames.some(
+      (name) => filters[name] !== undefined,
+    );
+    return {
+      title: "Browse index",
+      body: [
+        form,
+        el(
+          "section",
+          {},
+          el("h2", {}, "Empty index"),
+          el(
+            "p",
+            {},
+            hasActiveFilters
+              ? "There are no indexed items to browse. Removing filters will not show results until items are indexed."
+              : "There are no indexed items to browse.",
+          ),
+        ),
+      ],
+      announcement: "0 results; there are no indexed items to browse",
+    };
+  }
 
   const withoutCategory: IndexFilters = {};
   if (filters.task !== undefined) withoutCategory.task = filters.task;
