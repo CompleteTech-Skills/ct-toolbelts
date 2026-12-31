@@ -1,5 +1,5 @@
 import {
-  checkPublicBelt,
+  checkPublicBeltForSubmission,
   checkPublicBeltIndex,
   isPublicBeltFileName,
 } from "./public-belt-file.ts";
@@ -243,7 +243,7 @@ export async function checkPullRequestBelts(o: {
       );
       continue;
     }
-    const result = checkPublicBelt(entry.name, text);
+    const result = checkPublicBeltForSubmission(entry.name, text);
     if (!result.ok) {
       ok = false;
       for (const problem of result.problems) {

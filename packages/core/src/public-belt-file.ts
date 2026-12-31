@@ -49,9 +49,10 @@ export function isPublicBeltDirectoryEntry(name: string): boolean {
   );
 }
 
-export function checkPublicBelt(
+function checkPublicBeltFile(
   fileName: string,
   text: string,
+  checkCategory: boolean,
 ): PublicBeltResult {
   const result = readBelt(text, "portable");
   if (!result.ok) return result;
@@ -75,6 +76,7 @@ export function checkPublicBelt(
       fix: "Set name to the file name without the .yaml extension.",
     });
   if (
+    checkCategory &&
     result.belt.category !== undefined &&
     !PUBLIC_BELT_CATEGORIES.has(result.belt.category)
   )
@@ -84,6 +86,21 @@ export function checkPublicBelt(
       message: "Public belts must use a supported category.",
       fix: `Set category to one of: ${CATEGORIES.join(", ")}.`,
     });
-
   return problems.length ? { ok: false, problems } : result;
+}
+
+/** Check the portable public belt shape and identity. */
+export function checkPublicBelt(
+  fileName: string,
+  text: string,
+): PublicBeltResult {
+  return checkPublicBeltFile(fileName, text, false);
+}
+
+/** Check a belt submitted for the public repository, including its category. */
+export function checkPublicBeltForSubmission(
+  fileName: string,
+  text: string,
+): PublicBeltResult {
+  return checkPublicBeltFile(fileName, text, true);
 }

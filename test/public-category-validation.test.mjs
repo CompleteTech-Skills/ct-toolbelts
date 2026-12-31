@@ -2,7 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { CATEGORIES } from "../packages/core/src/index-entry.ts";
-import { checkPublicBelt } from "../packages/core/src/public-belt-file.ts";
+import {
+  checkPublicBelt,
+  checkPublicBeltForSubmission,
+} from "../packages/core/src/public-belt-file.ts";
 
 const FINGERPRINT = `sha256:${"a".repeat(64)}`;
 const COMMIT = "0123456789abcdef0123456789abcdef01234567";
@@ -57,13 +60,16 @@ function makeMixedBelt(category) {
 }
 
 test("accepts omitted category and every supported category including other", () => {
-  const omitted = checkPublicBelt("example.yaml", makeToolBelt());
+  const omitted = checkPublicBeltForSubmission("example.yaml", makeToolBelt());
   assert.equal(omitted.ok, true);
   if (omitted.ok) assert.equal(omitted.belt.category, undefined);
 
   assert.ok(CATEGORIES.includes("other"));
   for (const category of CATEGORIES) {
-    const result = checkPublicBelt("example.yaml", makeToolBelt({ category }));
+    const result = checkPublicBeltForSubmission(
+      "example.yaml",
+      makeToolBelt({ category }),
+    );
     assert.equal(result.ok, true, `expected ${category} to be accepted`);
     if (result.ok) assert.equal(result.belt.category, category);
   }
@@ -71,7 +77,10 @@ test("accepts omitted category and every supported category including other", ()
 
 test("accepts a valid mixed belt with omitted, explicit other, and supported category", () => {
   for (const category of [undefined, "other", "testing-and-quality"]) {
-    const result = checkPublicBelt("mixed-belt.yaml", makeMixedBelt(category));
+    const result = checkPublicBeltForSubmission(
+      "mixed-belt.yaml",
+      makeMixedBelt(category),
+    );
     assert.equal(result.ok, true, `expected ${String(category)} to pass`);
     if (result.ok) assert.equal(result.belt.category, category);
   }
@@ -94,7 +103,10 @@ test("refuses unrecognized categories including spelling, case, and whitespace m
   ];
 
   for (const category of invalid) {
-    const result = checkPublicBelt("example.yaml", makeToolBelt({ category }));
+    const result = checkPublicBeltForSubmission(
+      "example.yaml",
+      makeToolBelt({ category }),
+    );
     assert.equal(result.ok, false, `expected ${category} to be refused`);
     if (!result.ok) {
       assert.equal(result.problems.length, 1);
@@ -113,7 +125,7 @@ test("refuses unrecognized categories including spelling, case, and whitespace m
 });
 
 test("refuses an unrecognized category on a mixed belt", () => {
-  const result = checkPublicBelt(
+  const result = checkPublicBeltForSubmission(
     "mixed-belt.yaml",
     makeMixedBelt("web-development"),
   );
@@ -127,7 +139,7 @@ test("refuses an unrecognized category on a mixed belt", () => {
 });
 
 test("preserves simultaneous license, name, and category errors", () => {
-  const badCategoryAndLicense = checkPublicBelt(
+  const badCategoryAndLicense = checkPublicBeltForSubmission(
     "example.yaml",
     makeToolBelt({ license: "MIT", category: "web-development" }),
   );
@@ -139,7 +151,7 @@ test("preserves simultaneous license, name, and category errors", () => {
     );
   }
 
-  const badCategoryAndName = checkPublicBelt(
+  const badCategoryAndName = checkPublicBeltForSubmission(
     "different.yaml",
     makeToolBelt({ category: "web-development" }),
   );
@@ -151,7 +163,7 @@ test("preserves simultaneous license, name, and category errors", () => {
     );
   }
 
-  const allThreeBad = checkPublicBelt(
+  const allThreeBad = checkPublicBeltForSubmission(
     "different.yaml",
     makeToolBelt({ license: null, category: "Security" }),
   );
@@ -189,6 +201,8 @@ test("returns portable reader problems unchanged for already invalid portable in
 
 test("leaves local and portable belt parsing accepting non-vocabulary category strings", () => {
   const text = makeToolBelt({ category: "web-development" });
+  const publicBelt = checkPublicBelt("example.yaml", text);
+  assert.equal(publicBelt.ok, true);
   for (const mode of ["local", "portable"]) {
     const result = readBelt(text, mode);
     assert.equal(result.ok, true, `expected ${mode} mode to accept string`);
@@ -212,7 +226,7 @@ test("handles JSON input and CRLF line endings through checkPublicBelt", () => {
       },
     ],
   });
-  const jsonResult = checkPublicBelt("example.yaml", jsonText);
+  const jsonResult = checkPublicBeltForSubmission("example.yaml", jsonText);
   assert.equal(jsonResult.ok, false);
   if (!jsonResult.ok) {
     assert.deepEqual(
@@ -225,13 +239,16 @@ test("handles JSON input and CRLF line endings through checkPublicBelt", () => {
     /\n/g,
     "\r\n",
   );
-  assert.equal(checkPublicBelt("example.yaml", crlfValid).ok, true);
+  assert.equal(
+    checkPublicBeltForSubmission("example.yaml", crlfValid).ok,
+    true,
+  );
 
   const crlfInvalid = makeToolBelt({ category: "Security" }).replace(
     /\n/g,
     "\r\n",
   );
-  const crlfResult = checkPublicBelt("example.yaml", crlfInvalid);
+  const crlfResult = checkPublicBeltForSubmission("example.yaml", crlfInvalid);
   assert.equal(crlfResult.ok, false);
   if (!crlfResult.ok) {
     assert.deepEqual(
