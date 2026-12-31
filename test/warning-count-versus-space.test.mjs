@@ -327,3 +327,167 @@ test("uses the score's own display and level for the headline", () => {
   assert.match(renderUpdate(result.view).main, /&gt; Slow down: 56\.9/);
   assert.equal(result.warning.confirm, "click");
 });
+
+function expandedWarning(count, tokens, totalContext, multiplier) {
+  const score = calculateLoadScore({
+    items: Array.from({ length: count }, () => ({
+      kind: "tool",
+      tokens,
+      loaded: true,
+    })),
+    totalContext,
+    multiplier,
+  });
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  return explainWarningCountVersusSpace(score, warning, {
+    multiplier,
+    includeExplanation: true,
+  });
+}
+
+function renderings(result) {
+  return [result.text, renderUpdate(result.view).main];
+}
+
+test("reports equal contributions despite rounding in either direction", () => {
+  for (const count of [28, 11]) {
+    const result = expandedWarning(count, 200, 100_000, 5);
+    assert.equal(result.itemCountContribution, count / 2);
+    assert.equal(result.spaceContribution, count / 2);
+    for (const output of renderings(result)) {
+      assert.match(output, /Item count and occupied space contribute equally/);
+      assert.doesNotMatch(output, /More of the score/);
+      assert.ok(
+        output.includes(`Item count: ${count} (contribution: ${count / 2})`),
+      );
+      assert.ok(output.includes(`multiplier 5 (contribution: ${count / 2})`));
+    }
+  }
+});
+
+test("distinguishes real differences even within a hundredth of a point", () => {
+  for (const [tokens, points, leader] of [
+    [199.999, /contribution: (?:about )?0\.4999975\)/, "item count"],
+    [200.001, /contribution: (?:about )?0\.5000025\)/, "occupied space"],
+  ]) {
+    const result = expandedWarning(1, tokens, 100_000, 5);
+    for (const output of renderings(result)) {
+      assert.match(output, points);
+      assert.ok(output.includes(`More of the score comes from ${leader}`));
+    }
+  }
+});
+
+test("preserves a small multiplier alongside its nonzero contribution", () => {
+  const result = expandedWarning(50, 1_000, 100_000, 0.004);
+  assert.equal(result.score.display, "25.1");
+  for (const output of renderings(result)) {
+    assert.match(
+      output,
+      /50% of capacity with multiplier 0\.004 \(contribution: 0\.1\)/,
+    );
+  }
+});
+
+test("preserves small percentages even with a large multiplier", () => {
+  const result = expandedWarning(1, 40, 1_000_000, 12_500);
+  for (const output of renderings(result)) {
+    assert.match(
+      output,
+      /0\.004% of capacity with multiplier 12,500 \(contribution: 25\)/,
+    );
+  }
+});
+
+test("marks rounded percentages and contributions while retaining the supplied multiplier", () => {
+  const result = expandedWarning(1, 0.001, 0.003, 0.000123456789);
+  for (const output of renderings(result)) {
+    assert.match(output, /Occupied tokens: 0\.001\./);
+    assert.match(output, /Available capacity: 0\.003 tokens/);
+    assert.match(
+      output,
+      /about 33\.33\d*% of capacity with multiplier 0\.000123456789/,
+    );
+    assert.match(output, /contribution: about 0\.00205\d*/);
+  }
+});
+
+for (const [multiplier, contribution, leader] of [
+  [1e-308, 50, "occupied space"],
+  [0, 0, "item count"],
+]) {
+  test(`keeps the space contribution when percentage overflows with multiplier ${multiplier}`, () => {
+    const result = expandedWarning(1, 1e308, 1, multiplier);
+    assert.equal(result.score.rawScore, 0.5 + contribution);
+    assert.equal(result.spaceContribution, contribution);
+    assert.equal(result.percentUsed, null);
+    for (const output of renderings(result)) {
+      assert.match(output, /percentage unavailable/i);
+      assert.ok(
+        output.includes(
+          `multiplier ${multiplier} (contribution: ${contribution})`,
+        ),
+      );
+      assert.ok(output.includes(`More of the score comes from ${leader}`));
+      assert.doesNotMatch(output, /NaN|Infinity|∞|%|contribute equally/);
+    }
+  });
+}
+
+test("counts resident and newly loaded items once in a tie", () => {
+  const score = calculateLoadScore({
+    items: [
+      { kind: "skill", tokens: 1_200, resident: true, loaded: false },
+      ...Array.from({ length: 10 }, () => ({
+        kind: "tool",
+        tokens: 100,
+        loaded: true,
+      })),
+    ],
+    freeContext: 98_800,
+  });
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  const result = explainWarningCountVersusSpace(score, warning, {
+    includeExplanation: true,
+  });
+  assert.equal(result.itemCountContribution, 5.5);
+  assert.equal(result.spaceContribution, 5.5);
+  for (const output of renderings(result)) {
+    assert.match(output, /Item count: 11 \(contribution: 5\.5\)/);
+    assert.match(output, /Occupied tokens: 2,200/);
+    assert.match(output, /Available capacity: 100,000 tokens/);
+    assert.match(output, /contribute equally/);
+  }
+});
+
+test("distinguishes product overflow from an unrepresentable contribution", () => {
+  const finite = expandedWarning(1, 2, 100, Number.MAX_VALUE);
+  assert.equal(finite.spaceContribution, Number.MAX_VALUE);
+  const overflow = expandedWarning(1, 3, 100, Number.MAX_VALUE);
+  assert.equal(overflow.spaceContribution, null);
+  for (const output of renderings(overflow)) {
+    assert.match(output, /3% of capacity/);
+    assert.match(output, /contribution: unavailable/);
+    assert.doesNotMatch(
+      output,
+      /NaN|Infinity|∞|contribute equally|More of the score/,
+    );
+  }
+});
+
+test("retains a small contribution when a positive percentage underflows", () => {
+  const result = expandedWarning(1, 1e-30, 1e300, 1e308);
+  assert.equal(result.percentUsed, null);
+  assert.ok(Math.abs(result.spaceContribution - 5e-21) < 1e-35);
+  for (const output of renderings(result)) {
+    assert.match(output, /percentage unavailable/);
+    assert.match(output, /contribution: (?:about )?5e-21/);
+    assert.doesNotMatch(output, /0%/);
+  }
+});

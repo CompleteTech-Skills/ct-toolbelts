@@ -17,7 +17,9 @@ export type WarningCountVersusSpace = {
   readonly multiplier: number;
   readonly headline: string;
   readonly itemCountContribution: number;
+  /** Null if the contribution is unavailable or outside the number range. */
   readonly spaceContribution: number | null;
+  /** Null if the percentage is unavailable, even if the score is finite. */
   readonly percentUsed: number | null;
   readonly estimateLabel: string | null;
   readonly includeExplanation: boolean;
@@ -44,7 +46,7 @@ const levelSymbols: Record<LoadScoreLevel, string> = {
 };
 
 const numberFormat = new Intl.NumberFormat("en-US", {
-  maximumFractionDigits: 2,
+  maximumSignificantDigits: 17,
 });
 
 function validateMultiplier(value: number | undefined): number {
@@ -56,7 +58,18 @@ function validateMultiplier(value: number | undefined): number {
 }
 
 function formatNumber(value: number): string {
-  return numberFormat.format(value);
+  // Keep scientific notation for extreme inputs and group ordinary numbers.
+  const decimal = String(value);
+  return decimal.includes("e") ? decimal : numberFormat.format(value);
+}
+
+function formatCalculated(value: number, compareWith?: number): string {
+  const rounded = Number(value.toPrecision(8));
+  // Never round a difference away or make equal contributions look different.
+  if (rounded === value || rounded === compareWith || value === compareWith) {
+    return formatNumber(value);
+  }
+  return `about ${formatNumber(rounded)}`;
 }
 
 function formatHeadline(score: LoadScore): string {
@@ -76,27 +89,64 @@ function confirmationLine(confirm: ScoreWarning["confirm"]): string | null {
   return null;
 }
 
-function computeSpaceContribution(
-  percentUsed: number | null,
-  contextCapacity: number | null,
+type SpaceBreakdown = Pick<
+  WarningCountVersusSpace,
+  "percentUsed" | "spaceContribution"
+>;
+
+function computeSpaceBreakdown(
+  score: LoadScore,
   multiplier: number,
-): number | null {
+  itemCountContribution: number,
+): SpaceBreakdown {
+  const { contextCapacity, rawScore } = score;
   if (
-    percentUsed === null ||
+    score.percentUsed === null ||
     contextCapacity === null ||
     contextCapacity === 0
   ) {
-    return null;
+    return { percentUsed: null, spaceContribution: null };
   }
-  const scaled = multiplier * percentUsed;
-  return Number.isFinite(scaled) ? scaled / 2 : (multiplier / 2) * percentUsed;
+  if (score.percentUsed === 0 && score.tokensUsed > 0) {
+    // The percentage underflowed. Scale the tiny token total before dividing.
+    return {
+      percentUsed: null,
+      spaceContribution: (score.tokensUsed * multiplier * 50) / contextCapacity,
+    };
+  }
+  const percentUsed = Number.isFinite(score.percentUsed)
+    ? score.percentUsed
+    : null;
+  if (multiplier === 0) return { percentUsed, spaceContribution: 0 };
+
+  // Core can still compute a finite score when the percentage or product
+  // overflows. Only subtract in that case, to preserve small contributions.
+  const scaled = multiplier * score.percentUsed;
+  if (!Number.isFinite(scaled)) {
+    return {
+      percentUsed,
+      spaceContribution:
+        rawScore !== null && Number.isFinite(rawScore)
+          ? rawScore - itemCountContribution
+          : null,
+    };
+  }
+
+  const contribution = scaled / 2;
+  // Division and scaling can move an exact tie a few floating-point steps.
+  const tolerance = 4 * Number.EPSILON * itemCountContribution;
+  const spaceContribution =
+    Math.abs(contribution - itemCountContribution) <= tolerance
+      ? itemCountContribution
+      : contribution;
+  return { percentUsed, spaceContribution };
 }
 
 function buildExplanationLines(
   score: LoadScore,
   multiplier: number,
   itemCountContribution: number,
-  spaceContribution: number | null,
+  { percentUsed, spaceContribution }: SpaceBreakdown,
   estimateLabel: string | null,
 ): string[] {
   const lines: string[] = [
@@ -116,10 +166,18 @@ function buildExplanationLines(
     lines.push(
       `Available capacity: ${formatNumber(score.contextCapacity)} tokens.`,
     );
-    if (score.percentUsed !== null && spaceContribution !== null) {
-      lines.push(
-        `Occupied space: ${formatNumber(score.percentUsed)}% of capacity with multiplier ${formatNumber(multiplier)} (contribution: ${formatNumber(spaceContribution)}).`,
-      );
+    const usage =
+      percentUsed === null
+        ? "percentage unavailable"
+        : `${formatCalculated(percentUsed)}% of capacity`;
+    const contribution =
+      spaceContribution === null
+        ? "unavailable"
+        : formatCalculated(spaceContribution, itemCountContribution);
+    lines.push(
+      `Occupied space: ${usage} with multiplier ${formatNumber(multiplier)} (contribution: ${contribution}).`,
+    );
+    if (spaceContribution !== null) {
       if (itemCountContribution > spaceContribution) {
         lines.push("More of the score comes from item count.");
       } else if (spaceContribution > itemCountContribution) {
@@ -127,10 +185,6 @@ function buildExplanationLines(
       } else {
         lines.push("Item count and occupied space contribute equally.");
       }
-    } else {
-      lines.push(
-        "Space contribution: unavailable because percentage used is unknown.",
-      );
     }
   }
 
@@ -205,10 +259,10 @@ export function explainWarningCountVersusSpace(
   const includeExplanation = options.includeExplanation === true;
 
   const itemCountContribution = frozenScore.itemCount / 2;
-  const spaceContribution = computeSpaceContribution(
-    frozenScore.percentUsed,
-    frozenScore.contextCapacity,
+  const space = computeSpaceBreakdown(
+    frozenScore,
     multiplier,
+    itemCountContribution,
   );
   const headline = formatHeadline(frozenScore);
   const explanationLines = Object.freeze(
@@ -216,7 +270,7 @@ export function explainWarningCountVersusSpace(
       frozenScore,
       multiplier,
       itemCountContribution,
-      spaceContribution,
+      space,
       estimateLabel,
     ),
   );
@@ -237,8 +291,7 @@ export function explainWarningCountVersusSpace(
     multiplier,
     headline,
     itemCountContribution,
-    spaceContribution,
-    percentUsed: frozenScore.percentUsed,
+    ...space,
     estimateLabel,
     includeExplanation,
     explanation,
