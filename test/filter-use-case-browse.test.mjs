@@ -144,6 +144,20 @@ test("10,000 distinct options do not rescan the entries for each label", () => {
   }
 });
 
+test("the selector includes all 20 distinct use cases per entry across 10,000 entries", () => {
+  const labelsPerEntry = 20;
+  const entries = Array.from({ length: 10_000 }, (_, id) => {
+    const labels = Array.from(
+      { length: labelsPerEntry },
+      (_, index) => `Review article ${id * labelsPerEntry + index}`,
+    );
+    return checkIndexEntry(entry(String(id), labels));
+  });
+  const options = choices(useCaseBrowseView(entries));
+  assert.equal(options.length, entries.length * labelsPerEntry + 1);
+  assert.equal(text(options[0]), "Any use case (10000 results)");
+});
+
 test("wordings with the same search terms share their origin counts", () => {
   let reads = 0;
   const entries = Array.from({ length: 100 }, (_, id) => {

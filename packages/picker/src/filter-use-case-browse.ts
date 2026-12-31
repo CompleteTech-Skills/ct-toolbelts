@@ -212,12 +212,11 @@ function useCaseField(
   }
   return {
     note,
-    field: el(
-      "label",
-      { for: "filter-use-case" },
-      "Use case",
-      el("select", { id: "filter-use-case", name: "useCase" }, ...options),
-    ),
+    field: el("label", { for: "filter-use-case" }, "Use case", {
+      ...el("select", { id: "filter-use-case", name: "useCase" }),
+      // Large indexes can exceed the argument limit if spread into el.
+      children: options,
+    }),
   };
 }
 
