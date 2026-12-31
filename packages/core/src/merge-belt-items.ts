@@ -8,6 +8,7 @@ import type {
 export type MergeBeltItemsResult = {
   items: BeltItem[];
   gained: string[];
+  gainedItems: BeltItem[];
   conflicts: string[];
 };
 
@@ -50,35 +51,148 @@ function sameOrigin(a: ToolServerItem, b: ToolServerItem): boolean {
   return a.package === b.package && a.url === b.url;
 }
 
-type SummaryEntry =
-  { kind: "skill"; skill: SkillItem } | { kind: "label"; label: string };
-
-function skillId(item: SkillItem): string {
-  return `skill\0${skillKey(item)}`;
+export function qualifiedSkillLabel(skill: SkillItem): string {
+  return `${skill.name} (${skill.repo}/${skill.path})`;
 }
 
-function toolId(server: string, toolName: string): string {
-  return `tool\0${server}\0${toolName}`;
-}
-
-function serverId(server: string): string {
-  return `server\0${server}`;
-}
-
-function addSummary(
-  list: SummaryEntry[],
-  seen: Set<string>,
-  id: string,
-  entry: SummaryEntry,
-): void {
-  if (!seen.has(id)) {
-    seen.add(id);
-    list.push(entry);
+function addUnique(list: string[], seen: Set<string>, label: string): void {
+  if (!seen.has(label)) {
+    seen.add(label);
+    list.push(label);
   }
 }
 
-export function qualifiedSkillLabel(skill: SkillItem): string {
-  return `${skill.name} (${skill.repo}/${skill.path})`;
+type SummaryEntry =
+  { kind: "skill"; skill: SkillItem } | { kind: "label"; label: string };
+
+type DistinctSummary = { gained: string[]; conflicts: string[] };
+
+function summarizeDistinctItems(
+  existing: readonly BeltItem[],
+  added: readonly BeltItem[],
+  mergedSkills: readonly SkillItem[],
+): DistinctSummary {
+  const gainedEntries: SummaryEntry[] = [];
+  const conflictEntries: SummaryEntry[] = [];
+  const gainedSet = new Set<string>();
+  const conflictSet = new Set<string>();
+  const skillByKey = new Map<string, SkillItem>();
+  const serverByName = new Map<string, ToolServerItem>();
+
+  const add = (
+    entries: SummaryEntry[],
+    seen: Set<string>,
+    id: string,
+    entry: SummaryEntry,
+  ): void => {
+    if (!seen.has(id)) {
+      seen.add(id);
+      entries.push(entry);
+    }
+  };
+
+  const addItem = (source: BeltItem, trackGained: boolean): void => {
+    if (source.kind === "skill") {
+      const key = skillKey(source);
+      const current = skillByKey.get(key);
+      if (current === undefined) {
+        const copy = cloneSkill(source);
+        skillByKey.set(key, copy);
+        if (trackGained) {
+          add(gainedEntries, gainedSet, `skill\0${key}`, {
+            kind: "skill",
+            skill: copy,
+          });
+        }
+      } else if (current.commit !== source.commit) {
+        add(conflictEntries, conflictSet, `skill\0${key}`, {
+          kind: "skill",
+          skill: current,
+        });
+      }
+      return;
+    }
+
+    let currentServer = serverByName.get(source.server);
+    if (currentServer === undefined) {
+      currentServer = cloneToolServer({ ...source, tools: [] });
+      serverByName.set(currentServer.server, currentServer);
+    } else if (!sameOrigin(currentServer, source)) {
+      if (source.tools.length === 0) {
+        add(conflictEntries, conflictSet, `server\0${currentServer.server}`, {
+          kind: "label",
+          label: currentServer.server,
+        });
+      } else {
+        for (const tool of source.tools) {
+          const id = `tool\0${currentServer.server}\0${tool.name}`;
+          add(conflictEntries, conflictSet, id, {
+            kind: "label",
+            label: toolLabel(currentServer.server, tool.name),
+          });
+        }
+      }
+      return;
+    }
+
+    for (const tool of source.tools) {
+      const found = currentServer.tools.find((item) => item.name === tool.name);
+      if (found === undefined) {
+        currentServer.tools.push(cloneTool(tool));
+        if (trackGained) {
+          const id = `tool\0${currentServer.server}\0${tool.name}`;
+          add(gainedEntries, gainedSet, id, {
+            kind: "label",
+            label: toolLabel(currentServer.server, tool.name),
+          });
+        }
+      } else if (found.fingerprint !== tool.fingerprint) {
+        const id = `tool\0${currentServer.server}\0${tool.name}`;
+        add(conflictEntries, conflictSet, id, {
+          kind: "label",
+          label: toolLabel(currentServer.server, tool.name),
+        });
+      }
+    }
+  };
+
+  for (const item of existing) addItem(item, false);
+  for (const item of added) addItem(item, true);
+
+  const countSkills = (
+    entries: readonly SummaryEntry[],
+  ): Map<string, number> => {
+    const counts = new Map<string, number>();
+    for (const entry of entries) {
+      if (entry.kind === "skill") {
+        counts.set(entry.skill.name, (counts.get(entry.skill.name) ?? 0) + 1);
+      }
+    }
+    return counts;
+  };
+  const gainedCounts = countSkills(gainedEntries);
+  const conflictCounts = countSkills(conflictEntries);
+  const mergedCounts = new Map<string, number>();
+  for (const skill of mergedSkills) {
+    mergedCounts.set(skill.name, (mergedCounts.get(skill.name) ?? 0) + 1);
+  }
+  const format = (entry: SummaryEntry): string => {
+    if (entry.kind === "label") return entry.label;
+    const gains = gainedCounts.get(entry.skill.name) ?? 0;
+    const conflicts = conflictCounts.get(entry.skill.name) ?? 0;
+    return gains > 1 ||
+      conflicts > 1 ||
+      (gains > 0 &&
+        conflicts === 0 &&
+        (mergedCounts.get(entry.skill.name) ?? 0) > 1)
+      ? qualifiedSkillLabel(entry.skill)
+      : entry.skill.name;
+  };
+
+  return {
+    gained: gainedEntries.map(format),
+    conflicts: conflictEntries.map(format),
+  };
 }
 
 export function mergeBeltItems(
@@ -86,8 +200,9 @@ export function mergeBeltItems(
   added: readonly BeltItem[],
 ): MergeBeltItemsResult {
   const items: BeltItem[] = [];
-  const gainedEntries: SummaryEntry[] = [];
-  const conflictEntries: SummaryEntry[] = [];
+  const gained: string[] = [];
+  const gainedItems: BeltItem[] = [];
+  const conflicts: string[] = [];
   const gainedSet = new Set<string>();
   const conflictSet = new Set<string>();
   const skillByKey = new Map<string, SkillItem>();
@@ -96,25 +211,19 @@ export function mergeBeltItems(
   const apply = (source: BeltItem, trackGained: boolean): void => {
     if (source.kind === "skill") {
       const key = skillKey(source);
-      const id = skillId(source);
       const current = skillByKey.get(key);
       if (!current) {
         const copy = cloneSkill(source);
         skillByKey.set(key, copy);
         items.push(copy);
         if (trackGained) {
-          addSummary(gainedEntries, gainedSet, id, {
-            kind: "skill",
-            skill: copy,
-          });
+          addUnique(gained, gainedSet, copy.name);
+          gainedItems.push(copy);
         }
         return;
       }
       if (current.commit !== source.commit) {
-        addSummary(conflictEntries, conflictSet, id, {
-          kind: "skill",
-          skill: current,
-        });
+        addUnique(conflicts, conflictSet, current.name);
       }
       return;
     }
@@ -132,26 +241,15 @@ export function mergeBeltItems(
         if (!existingTool) {
           copy.tools.push(cloneTool(tool));
           if (trackGained) {
-            addSummary(
-              gainedEntries,
-              gainedSet,
-              toolId(copy.server, tool.name),
-              {
-                kind: "label",
-                label: toolLabel(copy.server, tool.name),
-              },
-            );
+            addUnique(gained, gainedSet, toolLabel(copy.server, tool.name));
+            gainedItems.push({
+              kind: "tool",
+              server: copy.server,
+              tools: [cloneTool(tool)],
+            });
           }
         } else if (existingTool.fingerprint !== tool.fingerprint) {
-          addSummary(
-            conflictEntries,
-            conflictSet,
-            toolId(copy.server, tool.name),
-            {
-              kind: "label",
-              label: toolLabel(copy.server, tool.name),
-            },
-          );
+          addUnique(conflicts, conflictSet, toolLabel(copy.server, tool.name));
         }
       }
       return;
@@ -159,25 +257,13 @@ export function mergeBeltItems(
 
     if (!sameOrigin(currentServer, source)) {
       if (source.tools.length === 0) {
-        addSummary(
-          conflictEntries,
-          conflictSet,
-          serverId(currentServer.server),
-          {
-            kind: "label",
-            label: currentServer.server,
-          },
-        );
+        addUnique(conflicts, conflictSet, currentServer.server);
       } else {
         for (const tool of source.tools) {
-          addSummary(
-            conflictEntries,
+          addUnique(
+            conflicts,
             conflictSet,
-            toolId(currentServer.server, tool.name),
-            {
-              kind: "label",
-              label: toolLabel(currentServer.server, tool.name),
-            },
+            toolLabel(currentServer.server, tool.name),
           );
         }
       }
@@ -191,25 +277,22 @@ export function mergeBeltItems(
       if (!existingTool) {
         currentServer.tools.push(cloneTool(tool));
         if (trackGained) {
-          addSummary(
-            gainedEntries,
+          addUnique(
+            gained,
             gainedSet,
-            toolId(currentServer.server, tool.name),
-            {
-              kind: "label",
-              label: toolLabel(currentServer.server, tool.name),
-            },
+            toolLabel(currentServer.server, tool.name),
           );
+          gainedItems.push({
+            kind: "tool",
+            server: currentServer.server,
+            tools: [cloneTool(tool)],
+          });
         }
       } else if (existingTool.fingerprint !== tool.fingerprint) {
-        addSummary(
-          conflictEntries,
+        addUnique(
+          conflicts,
           conflictSet,
-          toolId(currentServer.server, tool.name),
-          {
-            kind: "label",
-            label: toolLabel(currentServer.server, tool.name),
-          },
+          toolLabel(currentServer.server, tool.name),
         );
       }
     }
@@ -218,42 +301,12 @@ export function mergeBeltItems(
   for (const item of existing) apply(item, false);
   for (const item of added) apply(item, true);
 
-  // Qualify labels when multiple gains or conflicts share a name. A single
-  // gain and conflict keep plain labels so the picker can flag ambiguity.
-  const summaryCounts = (entries: SummaryEntry[]): Map<string, number> => {
-    const counts = new Map<string, number>();
-    for (const entry of entries) {
-      if (entry.kind !== "skill") continue;
-      counts.set(entry.skill.name, (counts.get(entry.skill.name) ?? 0) + 1);
-    }
-    return counts;
-  };
-  const gainedSkillCounts = summaryCounts(gainedEntries);
-  const conflictSkillCounts = summaryCounts(conflictEntries);
-  const mergedSkillCounts = new Map<string, number>();
-  for (const skill of skillByKey.values()) {
-    mergedSkillCounts.set(
-      skill.name,
-      (mergedSkillCounts.get(skill.name) ?? 0) + 1,
-    );
-  }
-
-  const formatEntry = (entry: SummaryEntry): string => {
-    if (entry.kind === "label") return entry.label;
-    const gainedCount = gainedSkillCounts.get(entry.skill.name) ?? 0;
-    const conflictCount = conflictSkillCounts.get(entry.skill.name) ?? 0;
-    return gainedCount > 1 ||
-      conflictCount > 1 ||
-      (gainedCount > 0 &&
-        conflictCount === 0 &&
-        (mergedSkillCounts.get(entry.skill.name) ?? 0) > 1)
-      ? qualifiedSkillLabel(entry.skill)
-      : entry.skill.name;
-  };
-
-  return {
-    items,
-    gained: gainedEntries.map(formatEntry),
-    conflicts: conflictEntries.map(formatEntry),
-  };
+  const summary = summarizeDistinctItems(
+    existing,
+    added,
+    items.filter((item): item is SkillItem => item.kind === "skill"),
+  );
+  gained.splice(0, gained.length, ...summary.gained);
+  conflicts.splice(0, conflicts.length, ...summary.conflicts);
+  return { items, gained, gainedItems, conflicts };
 }
