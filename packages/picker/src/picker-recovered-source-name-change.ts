@@ -400,8 +400,9 @@ export function compareRecoveredSourceNameChanges<
     const formerName = previousEntry.name;
     const currentName = currentEntry.name;
     const nameChanged = formerName !== currentName;
+    const normalizedCurrentName = currentName.trim();
     const nameChangingRecoveredSites = newlyContributingSites.filter((site) =>
-      site.aliases.some((alias) => alias !== formerName),
+      site.aliases.includes(normalizedCurrentName),
     );
 
     if (nameChanged && nameChangingRecoveredSites.length > 0) {

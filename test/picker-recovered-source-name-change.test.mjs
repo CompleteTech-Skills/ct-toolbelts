@@ -254,7 +254,7 @@ test("does not attribute a rename to a recovered site that still lists the forme
   );
 });
 
-test("names only recovered sites that list a different name as causes of a rename", () => {
+test("names only recovered sites that list the merged current name as causes of a rename", () => {
   const previousListings = merge([
     {
       source: "site-z",
@@ -313,8 +313,59 @@ test("names only recovered sites that list a different name as causes of a renam
   assert.deepEqual(item.addedSources, ["site-a", "site-b", "site-c"]);
   assert.deepEqual(item.newlyContributingSites, [
     { source: "site-a", previousReason: "timeout", aliases: ["alpha-tool"] },
-    { source: "site-c", previousReason: "error", aliases: ["beta-tool"] },
   ]);
+});
+
+test("does not blame a recovered third-name alias for a non-recovered winning name", () => {
+  const previousListings = merge([
+    {
+      source: "site-z",
+      name: "mid-tool",
+      listingUrl: "https://site-z.example/mid-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+  const currentListings = merge([
+    {
+      source: "site-z",
+      name: "mid-tool",
+      listingUrl: "https://site-z.example/mid-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-b",
+      name: "zeta-tool",
+      listingUrl: "https://site-b.example/zeta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-a",
+      name: "alpha-tool",
+      listingUrl: "https://site-a.example/alpha-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+
+  const comparison = compareRecoveredSourceNameChanges({
+    previous: {
+      query: "tool",
+      listings: previousListings,
+      skipped: [{ source: "site-b", reason: "timeout" }],
+    },
+    current: { query: "tool", listings: currentListings, skipped: [] },
+    selectedIds: [previousListings[0].id],
+  });
+
+  const item = comparison.items[0];
+  assert.equal(item.status, "name-changed-without-new-source");
+  assert.equal(item.formerName, "mid-tool");
+  assert.equal(item.currentName, "alpha-tool");
+  assert.deepEqual(item.addedSources, ["site-a", "site-b"]);
+  assert.deepEqual(item.newlyContributingSites, []);
 });
 
 test("handles a second failure of a previously unavailable source", () => {
