@@ -1,0 +1,444 @@
+import assert from "node:assert/strict";
+import { mkdtemp, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { offerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
+import { saveQuestionView } from "../packages/picker/src/save-belt-screen.ts";
+import { UPDATE_BELT_ACTION } from "../packages/picker/src/update-belt-screen.ts";
+import { createUpdateOfferPageLifecycle } from "../packages/picker/src/update-offer-page-lifecycle.ts";
+
+const originalBelt = {
+  format_version: 1,
+  name: "sample-belt",
+  version: "1.2.3",
+  description: "A small fixture.",
+  license: "CC-BY-4.0",
+  items: [
+    {
+      kind: "skill",
+      name: "site-check",
+      repo: "github.com/example/skills",
+      path: "skills/site-check",
+      commit: "a".repeat(40),
+    },
+  ],
+};
+
+const addedSkill = {
+  kind: "skill",
+  name: "link-audit",
+  repo: "github.com/example/skills",
+  path: "skills/link-audit",
+  commit: "b".repeat(40),
+};
+
+const newerSkill = {
+  kind: "skill",
+  name: "header-check",
+  repo: "github.com/example/skills",
+  path: "skills/header-check",
+  commit: "c".repeat(40),
+};
+
+const ordinaryQuestion = {
+  suggestedName: "ordinary-belt",
+  items: [
+    {
+      ref: { kind: "skill", id: "skill:link-audit" },
+      label: "link-audit",
+      checked: true,
+      item: addedSkill,
+    },
+  ],
+  choices: ["save", "not-now", "never-in-project"],
+};
+
+const ordinaryEligibleItems = [{ kind: "skill", id: "skill:link-audit" }];
+
+function action(choice, name) {
+  return {
+    action: [UPDATE_BELT_ACTION],
+    choice: [choice],
+    ...(name !== undefined ? { name: [name] } : {}),
+  };
+}
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((res) => {
+    resolve = res;
+  });
+  return { promise, resolve };
+}
+
+async function withTempLibrary(run) {
+  const raw = await mkdtemp(join(tmpdir(), "update-offer-page-"));
+  const root = await realpath(raw);
+  let tick = 0;
+  const library = openBeltLibrary({
+    root,
+    read: (text, origin) =>
+      readBelt(text, origin === "imported" ? "portable" : "local"),
+    now: () => new Date(Date.UTC(2026, 11, 30, 12, 0, tick++)),
+  });
+  try {
+    const initialText = JSON.stringify(originalBelt, null, 2);
+    const stored = await library.put(initialText, "imported");
+    assert.equal(stored.status, "stored");
+    const offer = offerBeltUpdate(stored.entry, originalBelt, [addedSkill]);
+    assert.ok(offer);
+    await run({
+      root,
+      library,
+      entry: stored.entry,
+      offer,
+      initialText,
+    });
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+}
+
+function nextTick() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+test("updating raises the version, keeps the name, shows stored details, and returns to a queued save question", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    const promptShown = deferred();
+    const promptAnswer = deferred();
+    const receivedPrompts = [];
+
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      async savePrompt(view, question, eligibleItems) {
+        receivedPrompts.push({ view, question, eligibleItems });
+        promptShown.resolve();
+        return promptAnswer.promise;
+      },
+    });
+
+    const updatePromise = lifecycle.presentUpdate();
+    await nextTick();
+
+    const offerHtml = await lifecycle.page();
+    assert.match(offerHtml, new RegExp(`value="${UPDATE_BELT_ACTION}"`));
+    assert.match(offerHtml, /sample-belt/);
+    assert.match(offerHtml, /1\.2\.3/);
+    assert.match(offerHtml, /1\.3\.0/);
+    assert.match(offerHtml, /link-audit/);
+
+    const saveView = saveQuestionView(ordinaryQuestion);
+    const queuedSave = lifecycle.prompt(
+      saveView,
+      ordinaryQuestion,
+      ordinaryEligibleItems,
+    );
+
+    const submitted = await lifecycle.actions[UPDATE_BELT_ACTION](
+      action("update"),
+    );
+    const outcome = await updatePromise;
+    assert.deepEqual(outcome, {
+      status: "updated",
+      name: "sample-belt",
+      version: "1.3.0",
+    });
+    assert.match(submitted.main, /sample-belt/);
+    assert.match(submitted.main, /1\.3\.0/);
+
+    await promptShown.promise;
+    const nextHtml = await lifecycle.page();
+    assert.match(nextHtml, /sample-belt/);
+    assert.match(nextHtml, /1\.3\.0/);
+    assert.match(nextHtml, /save-question-answer/);
+    assert.equal(receivedPrompts.length, 1);
+    assert.equal(
+      receivedPrompts[0].question.suggestedName,
+      ordinaryQuestion.suggestedName,
+    );
+
+    // Late repeated click while the next form is visible must not answer it.
+    assert.equal(lifecycle.handleAction(action("not-now")), false);
+    const lateUpdate = await lifecycle.actions[UPDATE_BELT_ACTION](
+      action("update"),
+    );
+    assert.match(lateUpdate.main, /save-question-answer/);
+    assert.match(lateUpdate.main, /1\.3\.0/);
+
+    const storedAfter = await library.get(entry.id);
+    assert.ok(storedAfter);
+    assert.equal(storedAfter.name, "sample-belt");
+    assert.equal(storedAfter.version, "1.3.0");
+    const parsed = readBelt(storedAfter.text, "portable");
+    assert.equal(parsed.ok, true);
+    assert.equal(parsed.belt.name, "sample-belt");
+    assert.equal(parsed.belt.version, "1.3.0");
+    assert.equal(parsed.belt.items.length, 2);
+
+    const expectedAnswer = {
+      action: ["save-question-answer"],
+      choice: ["save"],
+      name: ["ordinary-belt"],
+    };
+    promptAnswer.resolve(expectedAnswer);
+    assert.deepEqual(await queuedSave, expectedAnswer);
+  });
+});
+
+test("save as new preserves the original copy and stores the new copy in temporary storage", async () => {
+  await withTempLibrary(async ({ library, entry, offer, initialText }) => {
+    const promptShown = deferred();
+    const promptAnswer = deferred();
+
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      async savePrompt() {
+        promptShown.resolve();
+        return promptAnswer.promise;
+      },
+    });
+
+    const updatePromise = lifecycle.presentUpdate();
+    await nextTick();
+    const queuedSave = lifecycle.prompt(
+      saveQuestionView(ordinaryQuestion),
+      ordinaryQuestion,
+      ordinaryEligibleItems,
+    );
+
+    const submit = lifecycle.actions[UPDATE_BELT_ACTION];
+    const invalid = await submit(action("save-as-new", "invalid/name"));
+    assert.match(invalid.main, /invalid\/name/);
+    assert.match(invalid.main, new RegExp(`value="${UPDATE_BELT_ACTION}"`));
+
+    const savedView = await submit(action("save-as-new", "sample-copy"));
+    const outcome = await updatePromise;
+    assert.deepEqual(outcome, {
+      status: "saved",
+      name: "sample-copy",
+      version: "1.0.0",
+    });
+    assert.match(savedView.main, /sample-copy/);
+    assert.match(savedView.main, /1\.0\.0/);
+
+    await promptShown.promise;
+    const nextHtml = await lifecycle.page();
+    assert.match(nextHtml, /sample-copy/);
+    assert.match(nextHtml, /1\.0\.0/);
+    assert.match(nextHtml, /save-question-answer/);
+
+    // Late repeated click while the next form is visible has no effect.
+    assert.equal(
+      lifecycle.handleAction(action("save-as-new", "second-copy")),
+      false,
+    );
+    const late = await submit(action("save-as-new", "second-copy"));
+    assert.match(late.main, /save-question-answer/);
+
+    // Inspect both library copies in temporary storage.
+    const listing = await library.list();
+    assert.equal(listing.unreadable.length, 0);
+    assert.equal(listing.entries.length, 2);
+
+    const originalCopy = await library.get(entry.id);
+    assert.ok(originalCopy);
+    assert.equal(originalCopy.name, "sample-belt");
+    assert.equal(originalCopy.version, "1.2.3");
+    assert.equal(originalCopy.text, initialText);
+
+    const copyMeta = listing.entries.find(
+      (item) => item.name === "sample-copy",
+    );
+    assert.ok(copyMeta);
+    const newCopy = await library.get(copyMeta.id);
+    assert.ok(newCopy);
+    assert.equal(newCopy.name, "sample-copy");
+    assert.equal(newCopy.version, "1.0.0");
+    assert.equal(newCopy.origin, "saved");
+    const parsedCopy = readBelt(newCopy.text, "local");
+    assert.equal(parsedCopy.ok, true);
+    assert.equal(parsedCopy.belt.items.length, 2);
+
+    promptAnswer.resolve({ choice: ["not-now"] });
+    assert.deepEqual(await queuedSave, { choice: ["not-now"] });
+  });
+});
+
+test("conflict returns to the queued save question without overwriting a newer base", async () => {
+  await withTempLibrary(async ({ library, entry, offer, initialText }) => {
+    const newerBelt = {
+      ...originalBelt,
+      version: "2.0.0",
+      items: [...originalBelt.items, newerSkill],
+    };
+    const newerText = JSON.stringify(newerBelt, null, 2);
+    const replaced = await library.replaceIfUnchanged(
+      entry.id,
+      initialText,
+      newerText,
+      entry.origin,
+    );
+    assert.equal(replaced.status, "stored");
+
+    const promptShown = deferred();
+    const promptAnswer = deferred();
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      async savePrompt() {
+        promptShown.resolve();
+        return promptAnswer.promise;
+      },
+    });
+
+    const updatePromise = lifecycle.presentUpdate();
+    await nextTick();
+    const queuedSave = lifecycle.prompt(
+      saveQuestionView(ordinaryQuestion),
+      ordinaryQuestion,
+      ordinaryEligibleItems,
+    );
+
+    const conflictView = await lifecycle.actions[UPDATE_BELT_ACTION](
+      action("update"),
+    );
+    const outcome = await updatePromise;
+    assert.deepEqual(outcome, { status: "changed" });
+    assert.match(conflictView.main, /changed during review/i);
+
+    await promptShown.promise;
+    const nextHtml = await lifecycle.page();
+    assert.match(nextHtml, /changed during review/i);
+    assert.match(nextHtml, /save-question-answer/);
+
+    // Late repeated update click does not overwrite the newer base or answer the next prompt.
+    assert.equal(lifecycle.handleAction(action("update")), false);
+    const late = await lifecycle.actions[UPDATE_BELT_ACTION](action("update"));
+    assert.match(late.main, /save-question-answer/);
+
+    const storedAfter = await library.get(entry.id);
+    assert.ok(storedAfter);
+    assert.equal(storedAfter.text, newerText);
+    assert.equal(storedAfter.version, "2.0.0");
+
+    promptAnswer.resolve({ choice: ["save"] });
+    assert.deepEqual(await queuedSave, { choice: ["save"] });
+  });
+});
+
+test("cancelling with not-now and closing skip unwanted writes", async (t) => {
+  await t.test(
+    "not-now releases the page to the queued save prompt",
+    async () => {
+      await withTempLibrary(async ({ library, entry, offer, initialText }) => {
+        const promptShown = deferred();
+        const promptAnswer = deferred();
+
+        const lifecycle = createUpdateOfferPageLifecycle({
+          offer,
+          belt: originalBelt,
+          library,
+          async savePrompt() {
+            promptShown.resolve();
+            return promptAnswer.promise;
+          },
+        });
+
+        const updatePromise = lifecycle.presentUpdate();
+        await nextTick();
+        const queuedSave = lifecycle.prompt(
+          saveQuestionView(ordinaryQuestion),
+          ordinaryQuestion,
+          ordinaryEligibleItems,
+        );
+
+        const cancelled = await lifecycle.actions[UPDATE_BELT_ACTION](
+          action("not-now"),
+        );
+        assert.deepEqual(await updatePromise, { status: "not-saved" });
+        assert.match(cancelled.main, /Nothing was saved/);
+
+        await promptShown.promise;
+        assert.equal(lifecycle.handleAction(action("update")), false);
+        const stored = await library.get(entry.id);
+        assert.ok(stored);
+        assert.equal(stored.text, initialText);
+
+        promptAnswer.resolve({ choice: ["not-now"] });
+        assert.deepEqual(await queuedSave, { choice: ["not-now"] });
+      });
+    },
+  );
+
+  await t.test(
+    "close skips queued prompts and rejects late actions",
+    async () => {
+      await withTempLibrary(async ({ library, entry, offer, initialText }) => {
+        let savePromptCalls = 0;
+        const lifecycle = createUpdateOfferPageLifecycle({
+          offer,
+          belt: originalBelt,
+          library,
+          savePrompt() {
+            savePromptCalls += 1;
+            return null;
+          },
+        });
+
+        const updatePromise = lifecycle.presentUpdate();
+        await nextTick();
+        const queuedSave = lifecycle.prompt(
+          saveQuestionView(ordinaryQuestion),
+          ordinaryQuestion,
+          ordinaryEligibleItems,
+        );
+
+        lifecycle.close();
+        assert.deepEqual(await updatePromise, { status: "not-saved" });
+        assert.equal(await queuedSave, null);
+        assert.equal(savePromptCalls, 0);
+        assert.equal(lifecycle.handleAction(action("update")), false);
+        assert.match(await lifecycle.page(), /Nothing was saved/);
+        assert.equal((await library.get(entry.id))?.text, initialText);
+      });
+    },
+  );
+});
+
+test("simultaneous update clicks only deliver one action", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      savePrompt: () => null,
+    });
+
+    const updatePromise = lifecycle.presentUpdate();
+    await nextTick();
+    const submit = lifecycle.actions[UPDATE_BELT_ACTION];
+    const [first, second] = await Promise.all([
+      submit(action("update")),
+      submit(action("save-as-new", "should-not-exist")),
+    ]);
+    assert.equal(second.main, first.main);
+    assert.deepEqual(await updatePromise, {
+      status: "updated",
+      name: "sample-belt",
+      version: "1.3.0",
+    });
+
+    const listing = await library.list();
+    assert.equal(listing.entries.length, 1);
+    assert.equal((await library.get(entry.id))?.version, "1.3.0");
+  });
+});
