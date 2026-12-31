@@ -21,6 +21,16 @@ export type UsageTokenMismatch = {
   reportedTokens: number;
 };
 
+export type UsagePresenceField =
+  "loaded" | "resident" | "inContext" | "definitionInContext";
+
+export type UsagePresenceMismatch = {
+  identity: UsageIdentity;
+  field: UsagePresenceField;
+  estimated: boolean;
+  reported: boolean;
+};
+
 export type UsageEstimateSnapshot = {
   afterEvent: number;
   status: "unknown" | "match" | "diverged";
@@ -29,6 +39,8 @@ export type UsageEstimateSnapshot = {
   estimatedOnly: UsageIdentity[];
   reportedOnly: UsageIdentity[];
   tokenMismatches: UsageTokenMismatch[];
+  presenceStatus: "unknown" | "match" | "diverged";
+  presenceMismatches: UsagePresenceMismatch[];
 };
 
 export type UsageEstimateReplay = {
@@ -129,8 +141,10 @@ export function replayUsageEstimate(input: {
     const estimatedOnly: UsageIdentity[] = [];
     const reportedOnly: UsageIdentity[] = [];
     const tokenMismatches: UsageTokenMismatch[] = [];
+    const presenceMismatches: UsagePresenceMismatch[] = [];
     let status: UsageEstimateSnapshot["status"] = "unknown";
     let reportedItems: number | null = null;
+    let presenceStatus: UsageEstimateSnapshot["presenceStatus"] = "unknown";
 
     if (reported !== undefined && reported !== null) {
       if (!Array.isArray(reported)) {
@@ -144,18 +158,42 @@ export function replayUsageEstimate(input: {
         const observed = reportedById.get(key);
         if (observed === undefined) {
           estimatedOnly.push(identityOf(estimate));
-        } else if (estimate.tokens !== observed.tokens) {
-          tokenMismatches.push({
-            identity: identityOf(estimate),
-            estimatedTokens: estimate.tokens,
-            reportedTokens: observed.tokens,
-          });
+        } else {
+          if (estimate.tokens !== observed.tokens) {
+            tokenMismatches.push({
+              identity: identityOf(estimate),
+              estimatedTokens: estimate.tokens,
+              reportedTokens: observed.tokens,
+            });
+          }
+          const fields: UsagePresenceField[] = ["loaded", "resident"];
+          if (observed.inContext !== undefined) fields.push("inContext");
+          if (observed.definitionInContext !== undefined) {
+            fields.push("definitionInContext");
+          }
+          for (const field of fields) {
+            const reportedValue = observed[field];
+            const estimatedValue = estimate[field];
+            if (
+              typeof reportedValue === "boolean" &&
+              typeof estimatedValue === "boolean" &&
+              reportedValue !== estimatedValue
+            ) {
+              presenceMismatches.push({
+                identity: identityOf(estimate),
+                field,
+                estimated: estimatedValue,
+                reported: reportedValue,
+              });
+            }
+          }
         }
       }
       for (const [key, observed] of reportedById) {
         if (!estimatedById.has(key)) reportedOnly.push(identityOf(observed));
       }
       reportedItems = reported.length;
+      presenceStatus = presenceMismatches.length === 0 ? "match" : "diverged";
       status =
         estimatedOnly.length === 0 &&
         reportedOnly.length === 0 &&
@@ -172,6 +210,8 @@ export function replayUsageEstimate(input: {
       estimatedOnly,
       reportedOnly,
       tokenMismatches,
+      presenceStatus,
+      presenceMismatches,
     };
     snapshots.push(snapshot);
     if (firstDivergence === null && status === "diverged") {
