@@ -198,6 +198,39 @@ test("smaller selection below custom limit goes ahead, carries limit in omission
   );
 });
 
+test("scores the omitted full load with custom settings and reports the effective limit", () => {
+  const requested = [
+    item("large", "Large Tool", 12_000),
+    item("small", "Small Skill", 2_000, "skill"),
+  ];
+  const context = {
+    totalContext: 100_000,
+    alreadyLoaded: [],
+    settings: {
+      warning: 20,
+      slowDown: 40,
+      strongWarning: 60,
+      multiplier: 10,
+    },
+  };
+
+  const subset = planUnattendedLoad(requested, context, ["small"]);
+  assert.equal(subset.status, "go-ahead");
+  assert.equal(subset.leftOut[0].requiredByWarning, true);
+  assert.equal(
+    subset.leftOut[0].reason,
+    "Left out because the full load scored 71 (limit 60).",
+  );
+  assert.equal(
+    whatWasLeftOut(subset.score, subset.leftOut, 60),
+    [
+      "Items left out so the load could go ahead (score 10.5, limit 60):",
+      "- Large Tool (12000 tokens): Left out because the full load scored 71 (limit 60).",
+      "You can still load them.",
+    ].join("\n"),
+  );
+});
+
 test("rejects conflicting settings and multiplier inputs without queue side effects", () => {
   const waitingRequests = makeQueue();
   const requested = [item("a", "Tool A", 25_000)];
