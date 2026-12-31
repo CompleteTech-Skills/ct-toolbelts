@@ -100,6 +100,8 @@ const READ_ONLY_NOTE =
 const CROSS_SITE_NOTE =
   "A matching version on one listing site is never treated as evidence for another site.";
 
+const fullCommitId = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
+
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
 
@@ -198,7 +200,7 @@ function buildVersionSummaries(
       Object.freeze({
         version,
         listingCount: versionRows.length,
-        sharedCommit: versionRows.length > 1,
+        sharedCommit: versionRows.length > 1 && fullCommitId.test(version),
         sources: uniqueSortedPreserve(allSources),
         coveredListingIds: Object.freeze(coveredListingIds),
         pausedListingIds: Object.freeze(pausedListingIds),
@@ -279,7 +281,7 @@ export function groupTrustPreviewByVersion(
   for (const entry of preview.items) {
     const repo = entry.listing.repo;
     const path = normalizeFolderPath(entry.listing.path);
-    const key = makeGroupKey(repo, path);
+    const key = makeGroupKey(repo, entry.listing.path);
     const row: TrustVersionSplitRow = Object.freeze({
       listingId: entry.listing.listingId,
       status: rowStatusOf(entry),
@@ -393,6 +395,81 @@ function sameStringList(a: readonly string[], b: readonly string[]): boolean {
   return true;
 }
 
+function sameListing(
+  a: TrustCoverageListing,
+  b: TrustCoverageListing,
+): boolean {
+  return (
+    a.listingId === b.listingId &&
+    a.skillId === b.skillId &&
+    a.skillName === b.skillName &&
+    makeGroupKey(a.repo, a.path) === makeGroupKey(b.repo, b.path) &&
+    a.version === b.version &&
+    a.scan === b.scan &&
+    a.commitOnDefaultBranch === b.commitOnDefaultBranch &&
+    sameStringList(a.sources, b.sources) &&
+    a.publisher.status === b.publisher.status &&
+    (a.publisher.status !== "official" ||
+      (b.publisher.status === "official" &&
+        a.publisher.providerId === b.publisher.providerId &&
+        a.publisher.name === b.publisher.name))
+  );
+}
+
+function sameEntry(a: TrustCoverageEntry, b: TrustCoverageEntry): boolean {
+  return (
+    sameListing(a.listing, b.listing) &&
+    a.withinScope === b.withinScope &&
+    a.paused === b.paused &&
+    a.providerIdentity === b.providerIdentity &&
+    a.sourceAttribution === b.sourceAttribution &&
+    sameStringList(a.matchedSources, b.matchedSources) &&
+    sameStringList(a.otherSources, b.otherSources) &&
+    a.explanation === b.explanation &&
+    a.decision?.outcome === b.decision?.outcome &&
+    a.decision?.reason === b.decision?.reason &&
+    a.decision?.requiresHumanApproval === b.decision?.requiresHumanApproval
+  );
+}
+
+function verifyRows(
+  section: string,
+  rows: readonly TrustVersionSplitRow[],
+  entries: readonly TrustCoverageEntry[],
+  mismatches: string[],
+): void {
+  const remaining = new Map(
+    entries.map((entry) => [entry.listing.listingId, entry]),
+  );
+  for (const row of rows) {
+    const expected = remaining.get(row.listingId);
+    if (!expected) {
+      mismatches.push(
+        `Unexpected or duplicate listingId in ${section}: ${row.listingId}.`,
+      );
+      continue;
+    }
+    remaining.delete(row.listingId);
+    if (
+      row.status !== rowStatusOf(expected) ||
+      row.withinScope !== expected.withinScope ||
+      row.paused !== expected.paused ||
+      row.version !== expected.listing.version ||
+      row.providerIdentity !== expected.providerIdentity ||
+      !sameStringList(row.sources, expected.listing.sources) ||
+      !sameStringList(row.matchedSources, expected.matchedSources) ||
+      !sameEntry(row.entry, expected)
+    ) {
+      mismatches.push(
+        `Listing ${row.listingId} in ${section} differs from the preview.`,
+      );
+    }
+  }
+  for (const id of remaining.keys()) {
+    mismatches.push(`Missing listingId in ${section}: ${id}.`);
+  }
+}
+
 /**
  * Verify that every row displayed in a version-split result matches the
  * original previewTrustCoverage output with no missing, duplicated, or altered outcomes.
@@ -402,86 +479,60 @@ export function verifyVersionSplitAgainstPreview(
   preview: TrustCoveragePreview = split.preview,
 ): TrustVersionSplitVerification {
   const mismatches: string[] = [];
-  const expectedById = new Map<string, TrustCoverageEntry>();
+  const expectedGroups = new Map<string, TrustCoverageEntry[]>();
   for (const entry of preview.items) {
-    expectedById.set(entry.listing.listingId, entry);
+    const key = makeGroupKey(entry.listing.repo, entry.listing.path);
+    const entries = expectedGroups.get(key);
+    if (entries) entries.push(entry);
+    else expectedGroups.set(key, [entry]);
   }
 
-  const seenIds = new Set<string>();
   for (const group of split.groups) {
-    const bucketTotal =
-      group.coveredRows.length +
-      group.pausedRows.length +
-      group.uncoveredRows.length;
-    if (bucketTotal !== group.rows.length) {
-      mismatches.push(
-        `Group ${group.groupKey} bucket totals (${bucketTotal}) do not equal row count (${group.rows.length}).`,
+    const entries = expectedGroups.get(group.groupKey);
+    if (!entries) {
+      mismatches.push(`Unexpected or duplicate group: ${group.groupKey}.`);
+      continue;
+    }
+    expectedGroups.delete(group.groupKey);
+    const { repo, path } = entries[0].listing;
+    if (
+      group.repo.trim().toLowerCase() !== repo.trim().toLowerCase() ||
+      group.path !== normalizeFolderPath(path)
+    ) {
+      mismatches.push(`Heading mismatch for group ${group.groupKey}.`);
+    }
+
+    verifyRows("rows", group.rows, entries, mismatches);
+    for (const status of ["covered", "paused", "uncovered"] as const) {
+      const section = `${status}Rows` as const;
+      verifyRows(
+        section,
+        group[section],
+        entries.filter((entry) => rowStatusOf(entry) === status),
+        mismatches,
       );
     }
 
-    for (const row of group.rows) {
-      if (seenIds.has(row.listingId)) {
-        mismatches.push(`Duplicate listingId in groups: ${row.listingId}.`);
-        continue;
-      }
-      seenIds.add(row.listingId);
-
-      const expected = expectedById.get(row.listingId);
-      if (!expected) {
-        mismatches.push(
-          `Unexpected listingId not present in preview: ${row.listingId}.`,
-        );
-        continue;
-      }
-
-      const expectedStatus = rowStatusOf(expected);
-      if (row.status !== expectedStatus) {
-        mismatches.push(
-          `Listing ${row.listingId} status mismatch: got ${row.status}, expected ${expectedStatus}.`,
-        );
-      }
-      if (row.withinScope !== expected.withinScope) {
-        mismatches.push(
-          `Listing ${row.listingId} withinScope mismatch: got ${row.withinScope}, expected ${expected.withinScope}.`,
-        );
-      }
-      if (row.paused !== expected.paused) {
-        mismatches.push(
-          `Listing ${row.listingId} paused mismatch: got ${row.paused}, expected ${expected.paused}.`,
-        );
-      }
-      if (row.version !== expected.listing.version) {
-        mismatches.push(
-          `Listing ${row.listingId} version mismatch: got ${row.version}, expected ${expected.listing.version}.`,
-        );
-      }
-      if (row.providerIdentity !== expected.providerIdentity) {
-        mismatches.push(
-          `Listing ${row.listingId} providerIdentity mismatch: got ${row.providerIdentity}, expected ${expected.providerIdentity}.`,
-        );
-      }
-      if (!sameStringList(row.sources, expected.listing.sources)) {
-        mismatches.push(`Listing ${row.listingId} sources mismatch.`);
-      }
-      if (!sameStringList(row.matchedSources, expected.matchedSources)) {
-        mismatches.push(`Listing ${row.listingId} matchedSources mismatch.`);
-      }
-      if (row.entry.explanation !== expected.explanation) {
-        mismatches.push(`Listing ${row.listingId} explanation mismatch.`);
-      }
-      if (
-        (row.entry.decision?.outcome ?? null) !==
-        (expected.decision?.outcome ?? null)
-      ) {
-        mismatches.push(`Listing ${row.listingId} decision outcome mismatch.`);
-      }
+    // Unknown providers overlap the status buckets and have their own membership.
+    const unknown = entries.filter(
+      (entry) => entry.providerIdentity === "unknown",
+    );
+    verifyRows(
+      "unknownProviderRows",
+      group.unknownProviderRows,
+      unknown,
+      mismatches,
+    );
+    if (group.hasUnknownProvider !== unknown.length > 0) {
+      mismatches.push(
+        `Unknown provider badge mismatch for group ${group.groupKey}.`,
+      );
     }
   }
-
-  for (const id of expectedById.keys()) {
-    if (!seenIds.has(id)) {
-      mismatches.push(`Missing listingId from preview: ${id}.`);
-    }
+  for (const [key, entries] of expectedGroups) {
+    mismatches.push(
+      `Missing group ${key} for listings ${entries.map((entry) => entry.listing.listingId).join(", ")}.`,
+    );
   }
 
   return Object.freeze({
@@ -569,7 +620,7 @@ function renderVersionSummary(
   summary: TrustVersionSplitVersionSummary,
 ): ViewNode {
   const tags: string[] = [];
-  if (summary.sharedCommit) {
+  if (summary.listingCount > 1) {
     tags.push(
       `shared by ${summary.listingCount} listings (separate by source)`,
     );
@@ -614,6 +665,13 @@ function renderGroup(group: TrustVersionSplitGroup): ViewNode {
   const label = `${cleanText(group.repo)} / ${cleanText(group.path)}`;
   const badges: string[] = [];
   if (group.hasVersionSplit) badges.push("Version split");
+  if (
+    group.versions.some(
+      (version) => version.listingCount > 1 && !version.sharedCommit,
+    )
+  ) {
+    badges.push("Shared version");
+  }
   if (group.hasSharedCommit) badges.push("Shared commit");
   if (group.hasUnknownProvider) badges.push("Unknown provider");
 

@@ -319,6 +319,239 @@ test("keeps two listings sharing one commit separate by site attribution", () =>
   assert.deepEqual(accessibilityProblems(view), []);
 });
 
+const sourceProposal = {
+  reviewId: "rev-verify",
+  scope: "source",
+  subjectId: "site-alpha",
+  subjectName: "site-alpha",
+};
+
+test("repeated version labels stay separate by site without claiming a shared commit", () => {
+  for (const version of ["1.0.0", "abcdef0", "z".repeat(40)]) {
+    const listings = [
+      listing({ listingId: "alpha", version }),
+      listing({ listingId: "beta", version, sources: ["site-beta"] }),
+    ];
+    const split = groupTrustPreviewByVersion(sourceProposal, listings);
+    const [group] = split.groups;
+    const [summary] = group.versions;
+    assert.equal(summary.sharedCommit, false);
+    assert.equal(group.hasSharedCommit, false);
+    assert.equal(split.counts.sharedCommitGroups, 0);
+    assert.deepEqual(summary.coveredListingIds, ["alpha"]);
+    assert.deepEqual(summary.uncoveredListingIds, ["beta"]);
+
+    const html = renderNodes(
+      trustPreviewVersionSplitView(sourceProposal, listings).body,
+    );
+    assert.match(html, /Shared version/);
+    assert.match(html, /shared by 2 listings \(separate by source\)/);
+    assert.doesNotMatch(html, /Shared commit/);
+    assert.match(html, /Groups with shared commits: 0/);
+  }
+});
+
+test("a folder can have both a repeated label and a shared full 64-digit commit", () => {
+  const listings = ["1.0.0", "ab".repeat(32)].flatMap((version) =>
+    ["site-alpha", "site-beta"].map((site) =>
+      listing({ listingId: version + site, version, sources: [site] }),
+    ),
+  );
+  const split = groupTrustPreviewByVersion(sourceProposal, listings);
+  assert.deepEqual(
+    split.groups[0].versions.map((v) => v.sharedCommit),
+    [false, true],
+  );
+  assert.equal(split.counts.sharedCommitGroups, 1);
+  const html = renderNodes(
+    trustPreviewVersionSplitView(sourceProposal, listings).body,
+  );
+  assert.match(html, /Shared version/);
+  assert.match(html, /Shared commit/);
+});
+
+function verificationFixture() {
+  const listings = [
+    listing({ listingId: "covered" }),
+    listing({
+      listingId: "paused",
+      scan: "failed",
+      publisher: { status: "unknown" },
+    }),
+    listing({ listingId: "uncovered", sources: ["site-beta"] }),
+  ];
+  const split = groupTrustPreviewByVersion(sourceProposal, listings);
+  const [group] = split.groups;
+  const [covered, paused, uncovered] = group.rows;
+  return { split, group, covered, paused, uncovered };
+}
+
+test("the displayed buckets must contain each preview listing once under its own status", () => {
+  const { split, group, covered, paused, uncovered } = verificationFixture();
+  for (const [reason, changes] of [
+    ["moved failed scan", { coveredRows: [covered, paused], pausedRows: [] }],
+    ["swapped statuses", { coveredRows: [paused], pausedRows: [covered] }],
+    [
+      "duplicate replacing a failed scan",
+      { coveredRows: [covered, covered], pausedRows: [] },
+    ],
+    ["missing failed scan", { pausedRows: [] }],
+    ["uncovered replaced", { uncoveredRows: [covered] }],
+    ["duplicate in all rows", { rows: [paused, paused, uncovered] }],
+  ]) {
+    const check = verifyVersionSplitAgainstPreview({
+      ...split,
+      groups: [{ ...group, ...changes }],
+    });
+    assert.equal(check.ok, false, reason);
+    assert.ok(check.mismatches.length > 0, reason);
+  }
+});
+
+test("a duplicate cannot hide a missing listing within the same status bucket", () => {
+  const split = groupTrustPreviewByVersion(sourceProposal, [
+    listing({ listingId: "first" }),
+    listing({ listingId: "second" }),
+  ]);
+  const [group] = split.groups;
+  const [first] = group.coveredRows;
+  const check = verifyVersionSplitAgainstPreview({
+    ...split,
+    groups: [{ ...group, coveredRows: [first, first] }],
+  });
+  assert.equal(check.ok, false);
+  assert.match(check.mismatches.join(" "), /first/);
+  assert.match(check.mismatches.join(" "), /second/);
+});
+
+test("unknown providers must also appear exactly once in their own overlapping set", () => {
+  const { split, group, covered, paused } = verificationFixture();
+  assert.deepEqual(group.unknownProviderRows, [paused]);
+  assert.equal(
+    verifyVersionSplitAgainstPreview(structuredClone(split), split.preview).ok,
+    true,
+  );
+  for (const changes of [
+    { unknownProviderRows: [] },
+    { unknownProviderRows: [covered] },
+    { unknownProviderRows: [paused, paused] },
+    { unknownProviderRows: [{ ...paused, paused: false }] },
+    { hasUnknownProvider: false },
+  ]) {
+    assert.equal(
+      verifyVersionSplitAgainstPreview({
+        ...split,
+        groups: [{ ...group, ...changes }],
+      }).ok,
+      false,
+    );
+  }
+});
+
+test("verifies displayed fields even when the original group rows are unchanged", () => {
+  const { split, group, covered } = verificationFixture();
+  const { entry } = covered;
+  for (const changes of [
+    { status: "paused" },
+    { withinScope: false },
+    { paused: true },
+    { version: "2.0.0" },
+    { sources: ["site-beta"] },
+    { matchedSources: [] },
+    { providerIdentity: "unknown" },
+    { entry: { ...entry, explanation: "Different explanation" } },
+    { entry: { ...entry, decision: null } },
+  ]) {
+    const coveredRows = [{ ...covered, ...changes }];
+    const check = verifyVersionSplitAgainstPreview({
+      ...split,
+      groups: [{ ...group, coveredRows }],
+    });
+    assert.equal(check.ok, false, JSON.stringify(changes));
+    assert.match(check.mismatches.join(" "), /covered/);
+  }
+});
+
+test("reusing a listing ID and outcome cannot substitute another skill or publisher", () => {
+  const split = groupTrustPreviewByVersion(sourceProposal, [listing()]);
+  for (const changes of [
+    {
+      path: "skills/format",
+      skillId: "github.com/acme/tools:skills/format/SKILL.md",
+    },
+    { skillId: "github.com/acme/tools:skills/lint/ALT.md" },
+    { repo: "github.com/acme/other" },
+    { skillName: "Another helper" },
+    { publisher: { status: "official", providerId: "other", name: "Other" } },
+  ]) {
+    const preview = previewTrustCoverage(sourceProposal, [listing(changes)]);
+    assert.equal(
+      verifyVersionSplitAgainstPreview(split, preview).ok,
+      false,
+      JSON.stringify(changes),
+    );
+  }
+});
+
+test("each displayed entry must identify the listing and skill from the preview", () => {
+  const { split, group, covered } = verificationFixture();
+  for (const changes of [
+    { listingId: "other" },
+    { skillId: "different-skill" },
+    { skillName: "Different name" },
+    { repo: "github.com/acme/other" },
+    { path: "skills/format" },
+    { publisher: { ...covered.entry.listing.publisher, name: "Other" } },
+  ]) {
+    const entry = {
+      ...covered.entry,
+      listing: { ...covered.entry.listing, ...changes },
+    };
+    const coveredRows = [{ ...covered, entry }];
+    assert.equal(
+      verifyVersionSplitAgainstPreview({
+        ...split,
+        groups: [{ ...group, coveredRows }],
+      }).ok,
+      false,
+      JSON.stringify(changes),
+    );
+  }
+});
+
+test("group keys, headings and bucket membership must agree with the preview folder", () => {
+  const split = groupTrustPreviewByVersion(sourceProposal, [
+    listing(),
+    listing({
+      listingId: "other",
+      path: "skills/format",
+      skillId: "github.com/acme/tools:skills/format/SKILL.md",
+    }),
+  ]);
+  const [lint, format] = split.groups;
+  for (const changes of [
+    { groupKey: format.groupKey },
+    { repo: "github.com/acme/other" },
+    { path: format.path },
+    { groupKey: format.groupKey, path: format.path },
+  ]) {
+    const groups = [{ ...lint, ...changes }, format];
+    assert.equal(
+      verifyVersionSplitAgainstPreview({ ...split, groups }).ok,
+      false,
+      JSON.stringify(changes),
+    );
+  }
+  const groups = [
+    { ...lint, coveredRows: format.coveredRows },
+    { ...format, coveredRows: lint.coveredRows },
+  ];
+  assert.equal(
+    verifyVersionSplitAgainstPreview({ ...split, groups }).ok,
+    false,
+  );
+});
+
 test("detects mismatched outcomes when verifying against an original preview", () => {
   const proposal = {
     reviewId: "rev-mismatch",
@@ -381,6 +614,7 @@ test("groups separate repository/folder pairs independently and normalizes trail
     folderANoSlash,
     folderB,
   ]);
+  assert.equal(verifyVersionSplitAgainstPreview(split).ok, true);
   assert.equal(split.counts.groups, 2);
   assert.equal(split.counts.splitGroups, 1);
   assert.equal(split.groups[0].rows.length, 2);
