@@ -34,10 +34,13 @@ export type LimitReached = {
 
 type SavedFailure = Extract<SavedAnswer, { ok: false }>;
 
-// Only the failure contract is guaranteed to survive copying connector metadata.
-type CopiedAnswer<A> = A extends SavedFailure
-  ? Pick<A, keyof A & keyof SavedFailure>
-  : A;
+// A connector deadline can be unreadable even when declared as required.
+type CopiedFailure<A> = A extends SavedFailure
+  ? SavedFailure & Pick<A, "kind" | "message">
+  : never;
+
+// Split a widened boolean before discarding optional failure details.
+type CopiedAnswer<A> = (A & { ok: true }) | CopiedFailure<A & { ok: false }>;
 
 export type CachedAnswer<A> = (CopiedAnswer<A> | LimitReached) & {
   fetchedAt?: number;
@@ -109,11 +112,38 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// structuredClone reads enumerable getters, including those in collection entries.
+// Check each optional detail as a unit before giving it to the cloner.
+function isDataOnly(value: unknown, seen = new Set<object>()): boolean {
+  if (typeof value !== "object" || value === null || seen.has(value))
+    return true;
+  seen.add(value);
+  // Error cloning can also read inherited names and non-enumerable stacks.
+  if (types.isNativeError(value) || types.isProxy(value)) return false;
+  if (ArrayBuffer.isView(value)) return true;
+  if (types.isMap(value)) {
+    for (const [key, item] of Map.prototype.entries.call(value)) {
+      if (!isDataOnly(key, seen) || !isDataOnly(item, seen)) return false;
+    }
+    return true;
+  }
+  if (types.isSet(value)) {
+    for (const item of Set.prototype.values.call(value)) {
+      if (!isDataOnly(item, seen)) return false;
+    }
+    return true;
+  }
+  return Object.keys(value).every((key) => {
+    const property = Object.getOwnPropertyDescriptor(value, key);
+    return property && "value" in property && isDataOnly(property.value, seen);
+  });
+}
+
 function copyFailureDetail(value: unknown): unknown {
   const copy = structuredClone(value);
   if (typeof copy === "object" && copy !== null) {
     // structuredClone retains shared bytes. V8's base serializer rejects shared
-    // buffers even behind nested views. Check the copy to avoid rereading getters.
+    // buffers even behind nested views.
     new Serializer().writeValue(copy);
   }
   return copy;
@@ -135,22 +165,29 @@ function normalizeAnswer(answer: SavedAnswer): SavedAnswer {
     // An unreadable optional deadline still leaves a usable failure.
   }
 
-  const fields: Record<string, unknown> = answer;
   let keys: string[];
   try {
-    keys = Object.keys(fields);
+    keys = Object.keys(answer);
   } catch {
     return failure;
   }
   for (const key of keys) {
-    if (key === "retryAt" || Object.hasOwn(failure, key)) continue;
+    if (
+      key === "retryAt" ||
+      key === "fetchedAt" ||
+      key === "fromCache" ||
+      Object.hasOwn(failure, key)
+    )
+      continue;
     try {
+      const field = Object.getOwnPropertyDescriptor(answer, key);
+      if (!field || !("value" in field) || !isDataOnly(field.value)) continue;
       Object.defineProperty(failure, key, {
         enumerable: true,
-        value: copyFailureDetail(fields[key]),
+        value: copyFailureDetail(field.value),
       });
     } catch {
-      // A throwing getter or uncloneable detail must not hide the source failure.
+      // An unreadable or uncloneable detail must not hide the source failure.
     }
   }
   return failure;
@@ -501,4 +538,5 @@ const { createHash, randomUUID } = process.getBuiltinModule("node:crypto");
 const { mkdir, open, readFile, rename, rm } =
   process.getBuiltinModule("node:fs/promises");
 const { dirname } = process.getBuiltinModule("node:path");
+const { types } = process.getBuiltinModule("node:util");
 const { Serializer } = process.getBuiltinModule("node:v8");

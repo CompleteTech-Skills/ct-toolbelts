@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { dirname, join, normalize } from "node:path";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import ts from "typescript";
 import { createCachedSourceSearch } from "../packages/core/src/cached-source-search.ts";
 import { searchAllSources } from "../packages/core/src/parallel-search.ts";
@@ -139,6 +140,65 @@ test("unreadable metadata leaves the parallel search reason and retry deadline i
   });
 });
 
+for (const location of ["direct", "nested"]) {
+  test(`joined searches skip a ${location} getter that would start rejected work`, async () => {
+    let reads = 0;
+    const extra = {
+      get diagnostics() {
+        reads++;
+        return Promise.reject(new Error("Unavailable diagnostics"));
+      },
+    };
+    const failure = location === "direct" ? extra : { details: [extra] };
+    await assertJoinedLimit(Object.assign(failure, limit, { retryAt: 50 }));
+    await setImmediate();
+    assert.equal(reads, 0);
+  });
+}
+
+test("joined failures keep plain details without reading getters inside collections", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1 });
+  let reads = 0;
+  const detail = {
+    get trace() {
+      reads++;
+      return "unavailable";
+    },
+  };
+  const safe = new Map([["attempts", new Set([1])]]);
+  safe.set("self", safe);
+  const failure = {
+    ...limit,
+    retryAt: 50,
+    safe,
+    diagnostics: new Map([[detail, "key"]]),
+    nested: new Map([["values", new Set([detail])]]),
+    cause: new Error("Wait", { cause: detail }),
+  };
+  const search = () =>
+    cache.search("alpha", input, policy, async () => failure);
+  const [first, second] = await Promise.all([search(), search()]);
+  assert.equal(reads, 0);
+  assert.equal(first.safe.get("self"), first.safe);
+  first.safe.get("attempts").add(2);
+  assert.deepEqual(second.safe, safe);
+  assert.deepEqual([...safe.get("attempts")], [1]);
+});
+
+test("connector failures cannot supply cache timestamps or hit flags", async () => {
+  const cache = createSearchCache({ file: memoryFile(), now: () => 1 });
+  const offline = { ok: false, kind: "offline", message: "Down" };
+  const failure = {
+    ...offline,
+    fetchedAt: "2026-01-01T00:00:00Z",
+    fromCache: "yes",
+  };
+  const search = () =>
+    cache.search("alpha", input, policy, async () => failure);
+  const joined = await Promise.all([search(), search()]);
+  assert.deepEqual(joined, [offline, offline]);
+});
+
 test("joined searches keep the source limit when listing extra fields throws", async () => {
   const failure = new Proxy(
     { ...limit, retryAt: 50 },
@@ -231,12 +291,28 @@ test("the search type preserves success fields and only guarantees the failure c
       | { ok: true; results: string[]; more: boolean }
       | { ok: false; kind: "offline"; message: string; retryAt: number; toJSON(): string; details: object }
     >;
-    const answer = await cache.search("alpha", { text: "q" }, { saveToDisk: false, keepMs: 1 }, ask);
+    const policy = { saveToDisk: false, keepMs: 1 };
+    const answer = await cache.search("alpha", { text: "q" }, policy, ask);
     if (answer.ok) {
       const more: boolean = answer.more;
     } else if (answer.kind === "offline") {
+      const failure: typeof answer = { ok: false, kind: "offline", message: "Unavailable" };
+      if (answer.retryAt !== undefined) answer.retryAt.toFixed();
+      answer.retryAt.toFixed();
+    } else {
       const retryAt: number = answer.retryAt;
-      const failure: typeof answer = { ok: false, kind: "offline", message: "Unavailable", retryAt };
+    }
+
+    const askInferred = async () => ({
+      ok: false, kind: "offline", message: "Down", results: [],
+      toJSON() { return "offline"; }
+    });
+    const inferred = await cache.search("alpha", { text: "q" }, policy, askInferred);
+    if (inferred.ok) {
+      const results: string[] = inferred.results;
+    } else if (inferred.kind === "offline") {
+      const failure: typeof inferred = { ok: false, kind: "offline", message: "Down" };
+      inferred.toJSON();
     }
   `;
   const root = dirname(import.meta.dirname);
@@ -257,11 +333,19 @@ test("the search type preserves success fields and only guarantees the failure c
       ? ts.createSourceFile(name, caller, args[0])
       : read(name, ...args);
   const program = ts.createProgram([file], options, host);
+  const diagnostics = ts.getPreEmitDiagnostics(program);
   assert.deepEqual(
-    ts
-      .getPreEmitDiagnostics(program)
-      .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n")),
-    [],
+    diagnostics.map((d) => [
+      d.code,
+      d.file?.text.slice(d.start, d.start + d.length),
+    ]),
+    [
+      [18048, "answer.retryAt"], // Possibly undefined on a connector failure.
+      [2339, "toJSON"], // Not part of the copied failure contract.
+    ],
+    diagnostics
+      .map((d) => ts.flattenDiagnosticMessageText(d.messageText, "\n"))
+      .join("\n"),
   );
 });
 
