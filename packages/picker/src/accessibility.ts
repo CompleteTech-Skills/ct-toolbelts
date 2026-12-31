@@ -45,6 +45,15 @@ function isHiddenInput(node: ElementNode, tag: string): boolean {
   );
 }
 
+function isLabelableControl(node: ElementNode): boolean {
+  const tag = node.tag.toLowerCase();
+  return (
+    tag === "select" ||
+    tag === "button" ||
+    (tag === "input" && !isHiddenInput(node, tag))
+  );
+}
+
 function isDisabledControl(
   node: ElementNode,
   tag: string,
@@ -189,11 +198,11 @@ export function accessibilityProblems(
       const wrappingLabel = ancestors.some((ancestor) => {
         if (
           ancestor.tag.toLowerCase() !== "label" ||
-          textOf(ancestor.children) === ""
+          textOf(ancestor.children) === "" ||
+          hasAttribute(ancestor, "for")
         )
           return false;
-        const target = attribute(ancestor, "for");
-        return target === undefined || (id !== undefined && target === id);
+        return true;
       });
       const matchingLabel =
         id !== undefined &&
@@ -298,6 +307,21 @@ export function accessibilityProblems(
               ? `${referenceName} refers to missing id "${missingTargets[0]}".`
               : `${referenceName} refers to missing ids: ${missingTargets.map((target) => `"${target}"`).join(", ")}.`,
         });
+      }
+      if (referenceName === "for") {
+        const target = elements.find(
+          (candidate) => attribute(candidate, "id") === reference,
+        );
+        if (target !== undefined && !isLabelableControl(target)) {
+          const targetTag = target.tag.toLowerCase();
+          const targetDescription = isHiddenInput(target, targetTag)
+            ? 'input[type="hidden"]'
+            : targetTag;
+          problems.push({
+            rule: "label",
+            message: `label for must target a labelable control; id "${reference}" targets ${targetDescription}.`,
+          });
+        }
       }
     }
 
