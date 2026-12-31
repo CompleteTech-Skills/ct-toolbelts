@@ -10,6 +10,10 @@ import {
   type Category,
   type IndexEntry,
 } from "../../core/src/index-entry.ts";
+import {
+  hasEffectiveQueryText,
+  searchAllIndexHits,
+} from "../../core/src/index-search.ts";
 
 export type IndexFilters = {
   task?: string;
@@ -74,25 +78,27 @@ export function applyIndexFilters(
   entries: readonly IndexEntry[],
   filters: IndexFilters,
 ): IndexEntry[] {
-  const task = filters.task?.toLowerCase();
-  return entries.filter((entry) => {
-    if (
-      task !== undefined &&
-      !entry.tasks?.value.some((item) => taskText(item).toLowerCase() === task)
-    ) {
-      return false;
-    }
-    if (
-      filters.category !== undefined &&
-      entry.category?.value !== filters.category
-    ) {
-      return false;
-    }
-    if (filters.kind !== undefined && entry.kind.value !== filters.kind) {
-      return false;
-    }
-    return true;
-  });
+  const effectiveFilters: IndexFilters = {};
+  if (filters.task !== undefined && hasEffectiveQueryText(filters.task)) {
+    effectiveFilters.task = filters.task;
+  }
+  if (filters.category !== undefined) {
+    effectiveFilters.category = filters.category;
+  }
+  if (filters.kind !== undefined) {
+    effectiveFilters.kind = filters.kind;
+  }
+  if (
+    effectiveFilters.task === undefined &&
+    effectiveFilters.category === undefined &&
+    effectiveFilters.kind === undefined
+  ) {
+    return entries.slice();
+  }
+  const matchedIds = new Set(
+    searchAllIndexHits(entries, "", effectiveFilters).hits.map((hit) => hit.id),
+  );
+  return entries.filter((entry) => matchedIds.has(entry.id));
 }
 
 export function suggestRemoval(
