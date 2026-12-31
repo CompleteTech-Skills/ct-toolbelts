@@ -91,6 +91,31 @@ test("ignores a change in the unfinished round and describes automatic, belt, an
   });
 });
 
+test("keeps candidate and automatic groups separate and clears unloads on automatic reload", async () => {
+  const memory = openSaveMemory(memoryFile(undefined));
+  const events = [
+    load("candidate", "user"),
+    load("candidate", "automatic"),
+    load("reloaded", "user"),
+    unload("reloaded"),
+    load("reloaded", "automatic"),
+    end(1),
+    end(2),
+  ];
+  const explanation = await explainSaveQuestionRound({
+    memory,
+    project: "synthetic-project",
+    events,
+    beltItems: [],
+  });
+  assert.deepEqual(explanation.breakdown, {
+    candidates: [item("candidate")],
+    automatic: [item("reloaded")],
+    belt: [],
+    unloaded: [],
+  });
+});
+
 test("returns already-asked for a set that comes back", async () => {
   const memory = openSaveMemory(memoryFile(undefined));
   const events = [load("a"), load("b"), end(1), end(2)];

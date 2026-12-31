@@ -47,25 +47,29 @@ export async function explainSaveQuestionRound(o: {
   const beltKeys = new Set(o.beltItems.map(key));
   const automatic = new Map<string, ItemRef>();
   const unloaded = new Map<string, ItemRef>();
-  const activeCause = new Map<string, "user" | "automatic">();
   const userSeen = new Map<string, ItemRef>();
+  const candidates = addedItems(events, o.beltItems);
+  const candidateKeys = new Set(candidates.map(key));
 
   for (const event of events) {
     if (event.type === "load") {
       const itemKey = key(event.item);
       if (event.cause === "user") {
         userSeen.set(itemKey, event.item);
-        activeCause.set(itemKey, "user");
         automatic.delete(itemKey);
         unloaded.delete(itemKey);
       } else {
-        activeCause.set(itemKey, "automatic");
-        if (!beltKeys.has(itemKey)) automatic.set(itemKey, event.item);
+        unloaded.delete(itemKey);
+        if (
+          (event.item.kind === "skill" || event.item.kind === "tool") &&
+          !beltKeys.has(itemKey)
+        ) {
+          automatic.set(itemKey, event.item);
+        }
       }
     } else if (event.type === "unload") {
       const itemKey = key(event.item);
       if (userSeen.has(itemKey)) unloaded.set(itemKey, event.item);
-      activeCause.delete(itemKey);
       automatic.delete(itemKey);
     }
   }
@@ -82,8 +86,12 @@ export async function explainSaveQuestionRound(o: {
       0,
     ),
     breakdown: {
-      candidates: addedItems(events, o.beltItems),
-      automatic: sorted(automatic),
+      candidates,
+      automatic: sorted(
+        new Map(
+          [...automatic].filter(([itemKey]) => !candidateKeys.has(itemKey)),
+        ),
+      ),
       belt: sorted(belt),
       unloaded: sorted(unloaded),
     },
