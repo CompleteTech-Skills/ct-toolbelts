@@ -587,6 +587,7 @@ export function createPiKeyboardHelpScreen(
     query: () => screen.query(),
     update,
     focusQuery: () => {
+      pendingConfirmActionId = null;
       part = "query";
       screen.focusQuery();
     },

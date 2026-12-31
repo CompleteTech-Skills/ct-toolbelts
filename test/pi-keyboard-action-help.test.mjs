@@ -432,3 +432,32 @@ test("programmatic help controls and focusQuery stay synchronized", () => {
   assert.equal(screen.query(), "hi");
   assert.deepEqual(events, []);
 });
+
+test("focusQuery clears a pending confirmation and advertises query keys", () => {
+  const events = [];
+  const screen = createPiKeyboardHelpScreen(
+    makeView({ query: "abc" }),
+    (event) => events.push(event),
+  );
+
+  sendKeys(screen, ["\x1b[Z", "\x1b[B", "\r"]);
+  assert.equal(screen.help().pendingAction?.id, "remove");
+
+  screen.focusQuery();
+  const help = screen.help();
+  assert.equal(help.focus, "query");
+  assert.equal(help.underlyingFocus, "query");
+  assert.equal(help.pendingAction, undefined);
+  assert.ok(help.items.some((item) => item.description === "Search query"));
+  assert.ok(!help.items.some((item) => item.description === "Confirm Remove"));
+
+  const closedRender = screen.render(80).join("\n");
+  assert.match(closedRender, /F1: help/);
+  assert.doesNotMatch(closedRender, /F1\/?\?: help \(confirm pending\)/);
+
+  screen.handleInput("?");
+  assert.equal(screen.isHelpOpen(), false);
+  assert.equal(screen.query(), "abc?");
+  screen.handleInput("\r");
+  assert.deepEqual(events, [{ type: "query", text: "abc?" }]);
+});
