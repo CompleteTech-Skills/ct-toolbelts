@@ -70,27 +70,142 @@ function assignIdentifiers(values: readonly string[]): Map<string, string> {
   return result;
 }
 
+const maxSchemaDepth = 8;
+const maxSchemaNodes = 200;
+const maxRefExpansions = 32;
+const maxPointerSegments = 64;
+
+const refMetadataKeys = new Set([
+  "$ref",
+  "$defs",
+  "definitions",
+  "$schema",
+  "title",
+  "description",
+  "$comment",
+  "default",
+  "examples",
+  "deprecated",
+  "readOnly",
+  "writeOnly",
+]);
+
+type SchemaState = {
+  root: unknown;
+  ancestors: Set<object>;
+  remainingNodes: number;
+  remainingRefExpansions: number;
+};
+
 function unknown(): string {
   return "unknown";
+}
+
+function decodePointerToken(token: string): string | undefined {
+  let result = "";
+  for (let index = 0; index < token.length; index += 1) {
+    const character = token[index];
+    if (character !== "~") {
+      result += character;
+      continue;
+    }
+    const next = token[index + 1];
+    if (next === "0") {
+      result += "~";
+      index += 1;
+    } else if (next === "1") {
+      result += "/";
+      index += 1;
+    } else {
+      return undefined;
+    }
+  }
+  return result;
+}
+
+function resolveLocalRef(
+  ref: unknown,
+  root: unknown,
+): { found: true; target: unknown } | { found: false } {
+  if (typeof ref !== "string") return { found: false };
+  if (ref === "#") return { found: true, target: root };
+  if (!ref.startsWith("#/")) return { found: false };
+  let fragment = ref.slice(1);
+  if (fragment.includes("%")) {
+    try {
+      fragment = decodeURIComponent(fragment);
+    } catch {
+      return { found: false };
+    }
+    if (!fragment.startsWith("/")) return { found: false };
+  }
+  const rawSegments = fragment.slice(1).split("/");
+  if (rawSegments.length > maxPointerSegments) return { found: false };
+  let current: unknown = root;
+  for (const rawSegment of rawSegments) {
+    const segment = decodePointerToken(rawSegment);
+    if (segment === undefined) return { found: false };
+    if (current === null || typeof current !== "object")
+      return { found: false };
+    if (Array.isArray(current)) {
+      if (!/^(?:0|[1-9]\d*)$/.test(segment)) return { found: false };
+      const index = Number(segment);
+      if (
+        !Number.isSafeInteger(index) ||
+        index >= current.length ||
+        !Object.hasOwn(current, index)
+      )
+        return { found: false };
+      current = current[index];
+    } else {
+      if (!Object.hasOwn(current, segment)) return { found: false };
+      current = (current as Record<string, unknown>)[segment];
+    }
+    if (
+      current !== root &&
+      current !== null &&
+      typeof current === "object" &&
+      !Array.isArray(current) &&
+      Object.hasOwn(current, "$id")
+    )
+      return { found: false };
+  }
+  return { found: true, target: current };
 }
 
 function schemaType(
   schema: unknown,
   depth: number,
-  ancestors: Set<object>,
+  state: SchemaState,
+  countNodeBudget = false,
+  insideNestedResource = false,
 ): string {
   if (
-    depth > 8 ||
+    depth > maxSchemaDepth ||
+    (countNodeBudget && state.remainingNodes <= 0) ||
     schema === null ||
     typeof schema !== "object" ||
     Array.isArray(schema)
   )
     return unknown();
-  if (ancestors.has(schema)) return unknown();
-  ancestors.add(schema);
+  if (state.ancestors.has(schema)) return unknown();
+  if (countNodeBudget) state.remainingNodes -= 1;
+  state.ancestors.add(schema);
   try {
     const value = schema as Record<string, unknown>;
-    if (Object.hasOwn(value, "$ref")) return unknown();
+    const hasNestedResource =
+      insideNestedResource ||
+      (schema !== state.root && Object.hasOwn(value, "$id"));
+    if (Object.hasOwn(value, "$ref")) {
+      if (hasNestedResource) return unknown();
+      if (state.remainingRefExpansions <= 0) return unknown();
+      if (Object.keys(value).some((key) => !refMetadataKeys.has(key)))
+        return unknown();
+      const resolved = resolveLocalRef(value.$ref, state.root);
+      if (!resolved.found) return unknown();
+      state.remainingRefExpansions -= 1;
+      return schemaType(resolved.target, depth + 1, state, true);
+    }
     if (Object.hasOwn(value, "const"))
       return JSON.stringify(value.const) ?? unknown();
     if (Array.isArray(value.enum)) {
@@ -111,7 +226,15 @@ function schemaType(
           return unknown();
         return [
           ...new Set(
-            options.map((item) => schemaType(item, depth + 1, ancestors)),
+            options.map((item) =>
+              schemaType(
+                item,
+                depth + 1,
+                state,
+                countNodeBudget,
+                hasNestedResource,
+              ),
+            ),
           ),
         ].join(" | ");
       }
@@ -121,7 +244,13 @@ function schemaType(
       return [
         ...new Set(
           value.type.map((kind) =>
-            schemaType({ ...value, type: kind }, depth + 1, ancestors),
+            schemaType(
+              { ...value, type: kind },
+              depth + 1,
+              state,
+              countNodeBudget,
+              hasNestedResource,
+            ),
           ),
         ),
       ].join(" | ");
@@ -137,7 +266,7 @@ function schemaType(
       case "null":
         return "null";
       case "array":
-        return `Array<${schemaType(value.items, depth + 1, ancestors)}>`;
+        return `Array<${schemaType(value.items, depth + 1, state, countNodeBudget, hasNestedResource)}>`;
       case "object": {
         const properties =
           value.properties === undefined ? {} : value.properties;
@@ -165,7 +294,7 @@ function schemaType(
         );
         const fields = entries.map(([name, child]) => {
           const key = identifier.test(name) ? name : JSON.stringify(name);
-          return `${key}${required.has(name) ? "" : "?"}: ${schemaType(child, depth + 1, ancestors)}`;
+          return `${key}${required.has(name) ? "" : "?"}: ${schemaType(child, depth + 1, state, countNodeBudget, hasNestedResource)}`;
         });
         if (value.additionalProperties !== false) {
           if (
@@ -175,7 +304,7 @@ function schemaType(
             fields.push("[key: string]: unknown");
           else
             fields.push(
-              `[key: string]: ${schemaType(value.additionalProperties, depth + 1, ancestors)}`,
+              `[key: string]: ${schemaType(value.additionalProperties, depth + 1, state, countNodeBudget, hasNestedResource)}`,
             );
         }
         return fields.length
@@ -188,13 +317,18 @@ function schemaType(
   } catch {
     return unknown();
   } finally {
-    ancestors.delete(schema);
+    state.ancestors.delete(schema);
   }
 }
 
 export function schemaToType(schema: unknown): string {
   try {
-    return schemaType(schema, 0, new Set());
+    return schemaType(schema, 0, {
+      root: schema,
+      ancestors: new Set(),
+      remainingNodes: maxSchemaNodes,
+      remainingRefExpansions: maxRefExpansions,
+    });
   } catch {
     return unknown();
   }
