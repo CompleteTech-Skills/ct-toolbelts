@@ -394,6 +394,44 @@ test("filter-only task and useCase matches include only values satisfying every 
   );
 });
 
+test("task and useCase filter locations use searchIndex stop-word handling", () => {
+  const entry = makeEntry({
+    id: "belt:convert/pdf",
+    tasks: marked([{ verb: "convert", object: "PDF files" }], "stated"),
+    useCases: marked(["convert PDF documents"], "worked-out"),
+  });
+  const query = {
+    filters: {
+      task: "convert the PDF",
+      useCase: "convert the PDF",
+    },
+  };
+
+  const result = searchIndex([entry], query);
+  assert.equal(result.hits.length, 1);
+  assert.deepEqual(
+    result.hits[0].matched.filter(
+      (match) => match.field === "task" || match.field === "useCase",
+    ),
+    [
+      { field: "task", word: "convert" },
+      { field: "task", word: "pdf" },
+      { field: "useCase", word: "convert" },
+      { field: "useCase", word: "pdf" },
+    ],
+  );
+
+  const located = locateQueryMatches(result.hits[0], entry, query);
+  assert.deepEqual(
+    located.matches.find((match) => match.field === "task")?.locations,
+    [{ index: 0, value: "convert PDF files", origin: "stated" }],
+  );
+  assert.deepEqual(
+    located.matches.find((match) => match.field === "useCase")?.locations,
+    [{ index: 0, value: "convert PDF documents", origin: "worked-out" }],
+  );
+});
+
 test("does not attribute source categories to a category filter-only match", () => {
   const entry = makeEntry({
     id: "belt:security/audit",

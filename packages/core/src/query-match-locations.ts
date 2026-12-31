@@ -1,5 +1,10 @@
 import { taskText, type FieldOrigin, type IndexEntry } from "./index-entry.ts";
-import type { FieldMatch, IndexHit, IndexQuery } from "./index-search.ts";
+import {
+  splitSearchWords,
+  type FieldMatch,
+  type IndexHit,
+  type IndexQuery,
+} from "./index-search.ts";
 
 export type MatchLocation = {
   index: number;
@@ -265,9 +270,9 @@ export function locateQueryMatches(
         entry,
         match,
         match.field === "task" && query?.filters?.task !== undefined
-          ? (query.filters.task.match(WORD_RE) ?? []).map(toQueryWord)
+          ? splitSearchWords(query.filters.task).map(toQueryWord)
           : match.field === "useCase" && query?.filters?.useCase !== undefined
-            ? (query.filters.useCase.match(WORD_RE) ?? []).map(toQueryWord)
+            ? splitSearchWords(query.filters.useCase).map(toQueryWord)
             : [],
         match.field === "category" &&
           query?.filters?.category === match.word &&

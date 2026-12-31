@@ -106,7 +106,7 @@ function stemPluralS(word: string): string {
   return word;
 }
 
-function splitWords(text: string): string[] {
+export function splitSearchWords(text: string): string[] {
   const normalized = normalizeText(text);
   const raw = normalized.match(WORD_RE) ?? [];
   if (raw.length === 0) return [];
@@ -116,7 +116,7 @@ function splitWords(text: string): string[] {
 
 function toQueryWords(text: string | undefined): QueryWord[] {
   if (typeof text !== "string") return [];
-  const words = splitWords(text);
+  const words = splitSearchWords(text);
   const seen = new Set<string>();
   const result: QueryWord[] = [];
   for (const raw of words) {
