@@ -32,6 +32,10 @@ export type SearchPageSnapshot<R> = SearchAllResult<R> & {
 
 export type SearchPageLifecycle<R> = {
   snapshot(): SearchPageSnapshot<R>;
+  /**
+   * Concurrent calls share one promise and one frozen snapshot. Its found,
+   * skipped and progress collections are copied on each read.
+   */
   next(options?: SearchPageNextOptions): Promise<SearchPageSnapshot<R>>;
   readonly hasMore: boolean;
 };
@@ -74,19 +78,29 @@ function hasContinuingSources<R>(state: SourcePageState<R>): boolean {
 function buildSnapshot<R>(
   state: SourcePageState<R>,
   round: number,
+  shared = false,
 ): SearchPageSnapshot<R> {
-  const cloned = cloneState(state);
-  return {
-    found: cloned.progress.map(({ source, results, more }) => ({
-      source,
-      results: cloneResults(results),
-      more,
-    })),
-    skipped: cloned.skipped,
-    progress: cloned.progress,
-    hasMore: hasContinuingSources(cloned),
+  const snapshot = {
+    get found() {
+      return state.progress.map(({ source, results, more }) => ({
+        source,
+        results: cloneResults(results),
+        more,
+      }));
+    },
+    get skipped() {
+      return state.skipped.map((entry) => ({ ...entry }));
+    },
+    get progress() {
+      return structuredClone(state.progress);
+    },
+    hasMore: hasContinuingSources(state),
     round,
   };
+
+  // A shared promise has one fulfillment value. Keep the getters for joined
+  // callers, but materialize ordinary snapshots once for a single reader.
+  return shared ? Object.freeze(snapshot) : { ...snapshot };
 }
 
 /**
@@ -113,7 +127,7 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
     skipped: initial.skipped.map((entry) => ({ ...entry })),
   };
   let round = 1;
-  let inFlight: Promise<void> | undefined;
+  let joinInFlight: (() => Promise<SearchPageSnapshot<R>>) | undefined;
 
   return {
     snapshot(): SearchPageSnapshot<R> {
@@ -130,15 +144,14 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
         return Promise.reject(nextOptions.signal.reason);
       }
 
-      if (inFlight !== undefined) {
-        return inFlight.then(() => buildSnapshot(current, round));
-      }
+      if (joinInFlight !== undefined) return joinInFlight();
 
       if (!hasContinuingSources(current)) {
         return Promise.resolve(buildSnapshot(current, round));
       }
 
       const startTimer = nextOptions?.startTimer ?? options.startTimer;
+      let joined = false;
       const run = continueSourcePages(
         sourceList,
         baseInput,
@@ -152,26 +165,22 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
         },
       ).then(
         (result) => {
-          current = {
-            progress: result.progress.map((entry) => ({
-              source: entry.source,
-              page: entry.page,
-              results: cloneResults(entry.results),
-              more: entry.more,
-            })),
-            skipped: result.skipped.map((entry) => ({ ...entry })),
-          };
+          joinInFlight = undefined;
+          current = cloneState(result);
           round += 1;
-          inFlight = undefined;
+          return buildSnapshot(current, round, joined);
         },
         (error) => {
-          inFlight = undefined;
+          joinInFlight = undefined;
           throw error;
         },
       );
 
-      inFlight = run;
-      return run.then(() => buildSnapshot(current, round));
+      joinInFlight = () => {
+        joined = true;
+        return run;
+      };
+      return run;
     },
   };
 }
