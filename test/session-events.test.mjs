@@ -804,6 +804,7 @@ test("stale lock recovery serializes competing child processes", async (t) => {
         const results = await Promise.allSettled([run(), run(), run(), run()]);
         for (const [index, result] of results.entries()) {
           if (result.status === "rejected") {
+            // Include a stable OS-level cause without printing temporary paths.
             throw new Error(
               `lock contender ${index + 1} failed on ${platform} (${result.reason?.code ?? result.reason?.name ?? "unknown error"})`,
               {
