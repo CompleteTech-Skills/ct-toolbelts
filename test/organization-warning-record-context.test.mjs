@@ -1,6 +1,9 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { noOrganizations } from "../packages/core/src/own-organization.ts";
+import {
+  markOrganization,
+  noOrganizations,
+} from "../packages/core/src/own-organization.ts";
 import {
   ORGANIZATION_WARNING_ACTION,
   organizationWarningView,
@@ -118,6 +121,37 @@ test("previously marked organization distinguishes prior membership from current
   assert.match(uncheckedMain, /previously marked/i);
   assert.match(uncheckedMain, /prior recorded membership.*unchecked/i);
   assert.match(uncheckedMain, /current check.*unavailable/i);
+});
+
+test("retained confirmed membership does not report an unavailable check as confirmed", async () => {
+  const saved = Object.freeze([
+    Object.freeze({ login: "acme", membership: "confirmed" }),
+  ]);
+  const outcome = await markOrganization(
+    saved,
+    "acme",
+    async () => "unavailable",
+    true,
+  );
+  assert.equal(outcome.status, "marked");
+  if (outcome.status !== "marked") return;
+  assert.match(outcome.warning ?? "", /could not be checked/i);
+
+  const context = organizationWarningRecordContext("acme", outcome, saved, [
+    { login: "acme", membership: "unavailable" },
+  ]);
+
+  assert.equal(context.recordedMembership, "confirmed");
+  assert.equal(context.currentCheck, "unavailable");
+  assert.equal(context.resolvedFactMembership, "unavailable");
+  const main = renderUpdate(context.view).main;
+  assert.match(main, /current check: unavailable/i);
+  assert.doesNotMatch(main, /current check: confirmed/i);
+  assert.match(context.view.announcement ?? "", /current check: unavailable/i);
+  assert.doesNotMatch(
+    context.view.announcement ?? "",
+    /current check: confirmed/i,
+  );
 });
 
 test("case-only spelling change matches exact normalized login", () => {

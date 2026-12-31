@@ -250,6 +250,7 @@ function currentCheckFor(
 ): OrganizationCurrentCheck {
   if (login === null || outcome.status === "refused") return "refused";
   if (outcome.status === "needs-confirmation") return "unavailable";
+  if (outcome.warning !== null) return "unavailable";
   const matched = outcome.organizations.find(
     (entry) => normalizedLogin(entry.login) === login,
   );
