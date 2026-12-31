@@ -25,8 +25,12 @@ function deferred() {
   return { promise, resolve };
 }
 
-function flush() {
-  return new Promise((resolve) => setImmediate(resolve));
+async function waitForReminder(controller) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    if (controller.isReminderVisible()) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail("idle reminder did not become visible");
 }
 
 function fakeAdapter() {
@@ -74,7 +78,7 @@ test("work resumption hides a reminder, ignores stale answers, and permits a lat
   });
 
   fake.emit();
-  await flush();
+  await waitForReminder(controller);
   assert.equal(controller.isReminderVisible(), true);
 
   controller.updateView(view("Refreshed work", "new selection"));
@@ -102,7 +106,7 @@ test("work resumption hides a reminder, ignores stale answers, and permits a lat
 
   currentMessage = { ...message, id: "reminder-2" };
   fake.emit();
-  await flush();
+  await waitForReminder(controller);
   assert.equal(controller.isReminderVisible(), true);
   assert.equal(controller.currentView().title, "Star on GitHub");
 
@@ -115,7 +119,7 @@ test("work resumption hides a reminder, ignores stale answers, and permits a lat
     null,
   );
   fake.emit();
-  await flush();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controller.isReminderVisible(), false);
   assert.equal(events.length, 3);
 });
@@ -139,7 +143,7 @@ test("work resumption clears a reminder while its presentation callback is pendi
   });
 
   fake.emit();
-  await flush();
+  await waitForReminder(controller);
   assert.equal(controller.isReminderVisible(), true);
   controller.markWorkStarted();
   assert.equal(controller.currentView().title, "Underlying");
@@ -148,7 +152,7 @@ test("work resumption clears a reminder while its presentation callback is pendi
   assert.equal(events[1].reason, "reminder-dismissed");
 
   presentation.resolve();
-  await flush();
+  await new Promise((resolve) => setImmediate(resolve));
   assert.equal(controller.isReminderVisible(), false);
   assert.equal(controller.currentView().title, "Underlying");
   assert.equal(events.length, 2);

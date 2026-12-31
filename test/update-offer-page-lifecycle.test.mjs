@@ -102,8 +102,13 @@ async function withTempLibrary(run) {
   }
 }
 
-function nextTick() {
-  return new Promise((resolve) => setImmediate(resolve));
+async function waitForOffer(lifecycle) {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const html = await lifecycle.page();
+    if (html.includes(`value="${UPDATE_BELT_ACTION}"`)) return;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+  assert.fail("update offer did not become visible");
 }
 
 test("updating raises the version, keeps the name, shows stored details, and returns to a queued save question", async () => {
@@ -124,7 +129,7 @@ test("updating raises the version, keeps the name, shows stored details, and ret
     });
 
     const updatePromise = lifecycle.presentUpdate();
-    await nextTick();
+    await waitForOffer(lifecycle);
 
     const offerHtml = await lifecycle.page();
     assert.match(offerHtml, new RegExp(`value="${UPDATE_BELT_ACTION}"`));
@@ -207,7 +212,7 @@ test("save as new preserves the original copy and stores the new copy in tempora
     });
 
     const updatePromise = lifecycle.presentUpdate();
-    await nextTick();
+    await waitForOffer(lifecycle);
     const queuedSave = lifecycle.prompt(
       saveQuestionView(ordinaryQuestion),
       ordinaryQuestion,
@@ -301,7 +306,7 @@ test("conflict returns to the queued save question without overwriting a newer b
     });
 
     const updatePromise = lifecycle.presentUpdate();
-    await nextTick();
+    await waitForOffer(lifecycle);
     const queuedSave = lifecycle.prompt(
       saveQuestionView(ordinaryQuestion),
       ordinaryQuestion,
@@ -354,7 +359,7 @@ test("cancelling with not-now and closing skip unwanted writes", async (t) => {
         });
 
         const updatePromise = lifecycle.presentUpdate();
-        await nextTick();
+        await waitForOffer(lifecycle);
         const queuedSave = lifecycle.prompt(
           saveQuestionView(ordinaryQuestion),
           ordinaryQuestion,
@@ -395,7 +400,7 @@ test("cancelling with not-now and closing skip unwanted writes", async (t) => {
         });
 
         const updatePromise = lifecycle.presentUpdate();
-        await nextTick();
+        await waitForOffer(lifecycle);
         const queuedSave = lifecycle.prompt(
           saveQuestionView(ordinaryQuestion),
           ordinaryQuestion,
@@ -424,7 +429,7 @@ test("simultaneous update clicks only deliver one action", async () => {
     });
 
     const updatePromise = lifecycle.presentUpdate();
-    await nextTick();
+    await waitForOffer(lifecycle);
     const submit = lifecycle.actions[UPDATE_BELT_ACTION];
     const [first, second] = await Promise.all([
       submit(action("update")),
