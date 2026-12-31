@@ -6,6 +6,7 @@ import {
   type SaveQuestion,
 } from "../../core/src/save-question.ts";
 import type { PutResult } from "../../core/src/belt-library.ts";
+import type { ToolServerItem } from "../../core/src/belt-reader.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
 import { saveQuestionSiteAttributionView } from "./save-question-site-attribution.ts";
 import {
@@ -117,6 +118,20 @@ function problemText(problem: unknown): string {
   return String(problem);
 }
 
+function serversWithMultipleOrigins(question: SaveQuestion): Set<string> {
+  const firstByServer = new Map<string, ToolServerItem>();
+  const servers = new Set<string>();
+  for (const { item } of question.items) {
+    if (item.kind !== "tool") continue;
+    const first = firstByServer.get(item.server);
+    if (!first) firstByServer.set(item.server, item);
+    else if (first.package !== item.package || first.url !== item.url) {
+      servers.add(item.server);
+    }
+  }
+  return servers;
+}
+
 /** Render the suggested name and each candidate as a separately labelled checkbox. */
 export function saveQuestionView(
   question: SaveQuestion,
@@ -132,9 +147,15 @@ export function saveQuestionView(
   const selectedRefs =
     state.selected ??
     question.items.filter((item) => item.checked).map((item) => item.ref);
+  const multipleOrigins = serversWithMultipleOrigins(question);
   const children: ViewNode[] = [el("h2", {}, "Save a belt?")];
   if (state.message !== undefined && state.message.length > 0) {
     children.push(el("p", { class: "error", role: "status" }, state.message));
+  }
+  if (multipleOrigins.size > 0) {
+    children.push(
+      el("p", {}, "For each server, select tools from only one origin."),
+    );
   }
   children.push(
     el(
@@ -153,9 +174,13 @@ export function saveQuestionView(
       "fieldset",
       {},
       el("legend", {}, "Items to include"),
-      ...question.items.map((item, index) => {
+      ...question.items.map(({ item, label, ref, checked }, index) => {
+        const displayLabel =
+          item.kind === "tool" && multipleOrigins.has(item.server)
+            ? `${label} — ${item.package ?? item.url ?? "Local only"}`
+            : label;
         const statusId = `save-item-status-${index}`;
-        const originalStatus = item.checked
+        const originalStatus = checked
           ? "Used in this session"
           : "Unused in this session";
         return el(
@@ -168,11 +193,11 @@ export function saveQuestionView(
               type: "checkbox",
               name: "selected",
               value: String(index),
-              ...(selected.has(refKey(item.ref)) ? { checked: true } : {}),
+              ...(selected.has(refKey(ref)) ? { checked: true } : {}),
               "aria-describedby": statusId,
             }),
-            item.label,
-            el("small", {}, ` (${item.ref.kind}: ${item.ref.id})`),
+            displayLabel,
+            el("small", {}, ` (${ref.kind}: ${ref.id})`),
           ),
           " ",
           el("small", { id: statusId }, originalStatus),

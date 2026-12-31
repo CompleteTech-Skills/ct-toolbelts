@@ -267,11 +267,11 @@ test("groups repeated tool names by server and exact fingerprint", () => {
   const html = renderPage(saveReviewPinCollisionsView(q));
   assert.match(
     html,
-    /site-tools\/check_links<small> \(tool: tool:v1\)<\/small>/,
+    /site-tools\/check_links — npm:@example\/site-tools@1\.0\.0<small> \(tool: tool:v1\)<\/small><\/label>/,
   );
   assert.match(
     html,
-    /site-tools\/check_links<small> \(tool: tool:v2\)<\/small>/,
+    /site-tools\/check_links — npm:@example\/site-tools@1\.1\.0<small> \(tool: tool:v2\)<\/small><\/label>/,
   );
   assert.ok(html.includes(FP_1));
   assert.ok(html.includes(FP_2));
