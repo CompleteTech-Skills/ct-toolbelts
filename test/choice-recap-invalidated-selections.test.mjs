@@ -91,6 +91,34 @@ test("separates a provider and source with identical names by explicit ID and sc
   assert.match(unanswered, /No choice yet\. This entry is unanswered\./);
 });
 
+test("removing the only unanswered belt leaves no pending choice", () => {
+  const previous = [
+    {
+      reviewId: "r1",
+      scope: "belt",
+      subjectId: "launch",
+      subjectName: "Launch",
+    },
+  ];
+  const comparison = compareInvalidatedChoiceRecaps(previous, []);
+  assert.equal(comparison.needsReconsiderationCount, 0);
+  assert.equal(comparison.removed.length, 1);
+
+  const view = invalidatedChoicesRecapView(previous, []);
+  assert.equal(
+    view.announcement,
+    "No approval choices need reconsideration. 1 subject was removed from the review.",
+  );
+  const html = renderNodes(view.body);
+  assert.doesNotMatch(
+    html,
+    /Choices that need reconsideration|These subjects need an answer/,
+  );
+  const removed = sectionHtml(html, "Removed choices");
+  assert.match(removed, /Belt: Launch \(launch\), review ID r1/);
+  assert.match(removed, /No choice yet/);
+});
+
 test("removed answers and notes identify the scope even with a shared custom label", () => {
   const acme = {
     subjectId: "acme",
@@ -101,10 +129,12 @@ test("removed answers and notes identify the scope even with a shared custom lab
     { ...acme, scope: "source", setting: "one-time-plus-updates" },
     { ...acme, scope: "provider" },
   ];
-  const removed = sectionHtml(
-    renderNodes(invalidatedChoicesRecapView(previous, []).body),
-    "Removed choices",
+  const view = invalidatedChoicesRecapView(previous, []);
+  assert.equal(
+    view.announcement,
+    "No approval choices need reconsideration. 2 subjects were removed from the review.",
   );
+  const removed = sectionHtml(renderNodes(view.body), "Removed choices");
   for (const [scope, answer] of [
     ["Source", "One time plus updates."],
     ["Provider", "No choice yet. This entry is unanswered."],
@@ -140,6 +170,7 @@ test("never carries a former belt choice onto an individual skill with the same 
   const comparison = compareInvalidatedChoiceRecaps(previous, current);
   assert.equal(comparison.removed.length, 1);
   assert.equal(comparison.removed[0].scope, "belt");
+  assert.equal(comparison.needsReconsiderationCount, 1);
   assert.equal(comparison.newlyUnanswered.length, 1);
   assert.equal(comparison.newlyUnanswered[0].scope, "skill");
   assert.equal(comparison.newlyUnanswered[0].displayedSetting, null);
@@ -147,7 +178,10 @@ test("never carries a former belt choice onto an individual skill with the same 
   assert.equal(comparison.newlyUnanswered[0].neverAskPreselected, false);
   assert.equal(comparison.unchanged.length, 0);
 
-  const html = renderNodes([invalidatedChoicesRecapSection(comparison)]);
+  const view = invalidatedChoicesRecapView(previous, current);
+  assert.match(view.announcement, /^1 approval choice needs reconsideration\./);
+  assert.match(view.announcement, /1 subject was removed from the review\./);
+  const html = renderNodes(view.body);
   const unanswered = sectionHtml(html, "Newly unanswered choices");
   const removed = sectionHtml(html, "Removed choices");
 
@@ -160,6 +194,44 @@ test("never carries a former belt choice onto an individual skill with the same 
   assert.doesNotMatch(unanswered, /downloads and loads new items/);
   assert.match(removed, /Belt: Launch \(launch\)/);
   assert.match(removed, /not applied to an individual skill/);
+});
+
+test("removed stale choices stay visible without asking for action on them", () => {
+  const previous = [
+    {
+      scope: "skill",
+      subjectId: "old",
+      subjectName: "Old",
+      setting: "never-ask",
+    },
+    {
+      scope: "belt",
+      subjectId: "past",
+      subjectName: "Past",
+      setting: "legacy",
+    },
+  ];
+  const current = [
+    { scope: "skill", subjectId: "new", subjectName: "New" },
+    {
+      scope: "belt",
+      subjectId: "active",
+      subjectName: "Active",
+      setting: "legacy",
+    },
+  ];
+  const view = invalidatedChoicesRecapView(previous, current);
+  const html = renderNodes(view.body);
+  const removed = sectionHtml(html, "Removed choices");
+  assert.match(removed, /Never ask is unavailable for an individual skill/);
+  assert.match(removed, /Unavailable choice: legacy\./);
+  assert.doesNotMatch(removed, /Review this entry before continuing/);
+  assert.match(
+    sectionHtml(html, "Unavailable choices"),
+    /Review this entry before continuing/,
+  );
+  assert.match(view.announcement, /^2 approval choices need reconsideration\./);
+  assert.match(view.announcement, /2 subjects were removed from the review\./);
 });
 
 test("groups stale values and unavailable skill choices separately from unchanged proposals", () => {

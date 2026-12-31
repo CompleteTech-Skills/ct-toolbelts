@@ -422,8 +422,7 @@ export function compareInvalidatedChoiceRecaps(
     );
   }
 
-  const needsReconsiderationCount =
-    newlyUnanswered.length + removed.length + unavailable.length;
+  const needsReconsiderationCount = newlyUnanswered.length + unavailable.length;
 
   return Object.freeze({
     readOnly: true as const,
@@ -456,26 +455,56 @@ function toRecapEntries(
   }));
 }
 
+// The current-choice renderer asks people to review stale settings before continuing.
+// Removed subjects only show what was recorded in the previous review.
+function removedChoiceRow(item: InvalidatedChoiceItem): ViewElement {
+  const setting = item.displayedSetting;
+  const choice = approvalChoices(item.scope).find(
+    (candidate) => candidate.setting === setting,
+  );
+  let detail: string;
+  if (setting === null) {
+    detail = "No choice yet. This entry is unanswered.";
+  } else if (choice) {
+    detail = `${choice.label}. ${choice.sentence}`;
+  } else if (item.scope === "skill" && setting === "never-ask") {
+    detail = "Never ask is unavailable for an individual skill.";
+  } else {
+    detail = `Unavailable choice: ${setting}.`;
+  }
+  return el(
+    "li",
+    {},
+    el("strong", {}, `${item.scopeLabel}: ${subjectLabel(item)}`),
+    el("p", {}, detail),
+  );
+}
+
 function renderGroup(
   id: string,
   heading: string,
   intro: string,
   items: readonly InvalidatedChoiceItem[],
 ): ViewElement {
-  const children: ViewNode[] = [el("h3", { id }, heading), el("p", {}, intro)];
+  const children: ViewNode[] = [el("h3", { id }, heading)];
 
   if (items.length === 0) {
     children.push(el("p", {}, "None."));
     return el("section", { "aria-labelledby": id }, ...children);
   }
 
-  // Each group already has a heading. Repeating the standalone recap heading would duplicate its ID.
-  const recap = approvalChoiceRecapSection(toRecapEntries(items));
-  children.push(
-    ...recap.children.filter(
-      (child) => typeof child === "string" || child.tag !== "h2",
-    ),
-  );
+  children.push(el("p", {}, intro));
+  if (items[0]?.kind === "removed") {
+    children.push(el("ul", {}, ...items.map(removedChoiceRow)));
+  } else {
+    // Each group already has a heading. Repeating the standalone recap heading would duplicate its ID.
+    const recap = approvalChoiceRecapSection(toRecapEntries(items));
+    children.push(
+      ...recap.children.filter(
+        (child) => typeof child === "string" || child.tag !== "h2",
+      ),
+    );
+  }
 
   const notes: ViewElement[] = [];
   for (const item of items) {
@@ -517,7 +546,7 @@ export function invalidatedChoicesRecapSection(
     el(
       "h2",
       { id: "invalidated-choices-heading" },
-      "Choices that need reconsideration",
+      "Approval choices in the reopened review",
     ),
     el(
       "p",
@@ -533,7 +562,7 @@ export function invalidatedChoicesRecapSection(
     renderGroup(
       "invalidated-removed-heading",
       "Removed choices",
-      "These previous proposals no longer match a subject in the reopened review.",
+      "These subjects are shown for reference. No answer is needed.",
       comparison.removed,
     ),
     renderGroup(
@@ -560,14 +589,20 @@ export function invalidatedChoicesRecapView(
     previousEntries,
     currentEntries,
   );
+  const pending = comparison.needsReconsiderationCount;
+  const removed = comparison.removed.length;
   const summary =
-    comparison.needsReconsiderationCount === 0
+    pending === 0
       ? "No approval choices need reconsideration."
-      : `${comparison.needsReconsiderationCount} approval ${comparison.needsReconsiderationCount === 1 ? "choice needs" : "choices need"} reconsideration. Never ask is not selected by default.`;
+      : `${pending} approval ${pending === 1 ? "choice needs" : "choices need"} reconsideration. Never ask is not selected by default.`;
+  const removalSummary =
+    removed === 0
+      ? ""
+      : ` ${removed} ${removed === 1 ? "subject was" : "subjects were"} removed from the review.`;
 
   return {
     title: "Reopened review choice recap",
     body: [invalidatedChoicesRecapSection(comparison)],
-    announcement: summary,
+    announcement: summary + removalSummary,
   };
 }
