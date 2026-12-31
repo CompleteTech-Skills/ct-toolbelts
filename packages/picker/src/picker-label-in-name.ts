@@ -1,4 +1,9 @@
-import type { ViewElement, ViewNode } from "./picker-view.ts";
+import {
+  PICKER_ANNOUNCEMENT_ID,
+  PICKER_MAIN_ID,
+  type ViewElement,
+  type ViewNode,
+} from "./picker-view.ts";
 
 export type PickerLabelInNameSource = "aria-labelledby" | "aria-label" | "text";
 
@@ -75,8 +80,14 @@ function isHidden(
   );
 }
 
-function comparisonText(value: string): string {
-  return value.normalize("NFC").toLowerCase();
+function includesLabel(name: string, label: string): boolean {
+  const normalizedName = name.normalize("NFC");
+  const normalizedLabel = label.normalize("NFC");
+  if (normalizedName.includes(normalizedLabel)) return true;
+
+  // Unicode simple case folding is independent of surrounding letters (e.g. Σ).
+  const literal = normalizedLabel.replace(/[.*+?^$()|[\]{}\\]/g, "\\$&");
+  return new RegExp(literal, "iu").test(normalizedName);
 }
 
 function normalizeText(value: string): string {
@@ -115,23 +126,47 @@ const textBoundaries = new Set([
   "legend",
 ]);
 
-// A digit becomes a keycap only with the enclosing mark (optionally after VS16).
-const iconOnly =
-  /^(?:[0-9#*]\ufe0f?\u20e3|[\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d\s])+$/u;
+// Match complete flag tag sequences and keycaps before individual symbols.
+const emojiSequence =
+  /\u{1f3f4}[\u{e0020}-\u{e007e}]+\u{e007f}|[0-9#*]\ufe0f?\u20e3/u;
+const standaloneIcons = new RegExp(
+  String.raw`${emojiSequence.source}|[\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d]`,
+  "gu",
+);
+const iconOnly = new RegExp(
+  String.raw`^(?:${standaloneIcons.source}|\s)+$`,
+  "u",
+);
 
 // In mixed text, strip pictograms and arrows but keep symbols that can be
-// part of a word or amount (for example, C++ or $2).
-const inlineIcons =
-  /[0-9#*]\ufe0f?\u20e3|[\p{Other_Symbol}\p{Extended_Pictographic}\u2190-\u21ff×]\p{Variation_Selector}*\p{Emoji_Modifier}?\u200d?/gu;
+// part of a word or amount (for example, C++, $2 or 2×4).
+const pictogram =
+  /(?:(?<!\p{Nd})×|×(?!\p{Nd})|[\p{Other_Symbol}\p{Extended_Pictographic}\u2190-\u21ff])\p{Variation_Selector}*\p{Emoji_Modifier}?\u200d?/u;
+const inlineIcons = new RegExp(
+  `${emojiSequence.source}|${pictogram.source}`,
+  "gu",
+);
 
-function withoutDecorations(text: string): string {
-  return text.replace(/\S+/gu, (word) =>
-    iconOnly.test(word) ? "" : word.replace(inlineIcons, ""),
-  );
-}
+type TextRange = { start: number; end: number };
 
-function isImage(node: ViewElement): boolean {
-  return attribute(node, "role")?.trim().toLowerCase() === "img";
+function withoutDecorations(
+  text: string,
+  hidden: readonly TextRange[],
+): string {
+  if (hidden.length === 0) return text;
+  // Classify whole words across inline boundaries, but remove only symbols
+  // in aria-hidden text. Both the ranges and the matches are in reading order.
+  let range = 0;
+  return text.replace(/\S+/gu, (word, start: number) => {
+    const icons = iconOnly.test(word) ? standaloneIcons : inlineIcons;
+    return word.replace(icons, (icon, index: number) => {
+      const position = start + index;
+      while (range < hidden.length && hidden[range].end <= position) range++;
+      return range < hidden.length && hidden[range].start <= position
+        ? ""
+        : icon;
+    });
+  });
 }
 
 // The static tree cannot tell us the current value of an embedded control.
@@ -145,29 +180,58 @@ const valueRoles = new Set([
   "scrollbar",
 ]);
 
-function isValueControl(node: ViewElement): boolean {
+// A supported role stops fallback even when it has no special text handling.
+// These are the concrete WAI-ARIA 1.2 roles other than img and the value roles.
+const otherRoles = new Set(
+  `alert alertdialog application article banner blockquote button caption cell
+   checkbox code columnheader complementary contentinfo definition deletion dialog
+   directory document emphasis feed figure form generic grid gridcell group heading
+   insertion link list listitem log main marquee math menu menubar menuitem
+   menuitemcheckbox menuitemradio meter navigation none note option paragraph
+   presentation progressbar radio radiogroup region row rowgroup rowheader search
+   separator status strong subscript superscript switch tab table tablist tabpanel
+   term time timer toolbar tooltip tree treegrid treeitem`.split(/\s+/),
+);
+
+function textRole(node: ViewElement): "image" | "value" | "text" {
   const tag = node.tag.toLowerCase();
-  return (
-    tag === "select" ||
-    tag === "input" ||
-    valueRoles.has(attribute(node, "role")?.trim().toLowerCase() ?? "")
-  );
+  if (tag === "select" || tag === "input") return "value";
+  const roles = attribute(node, "role")
+    ?.toLowerCase()
+    .split(/[ \t\n\f\r]+/);
+  for (const role of roles ?? []) {
+    if (role === "img") return "image";
+    if (valueRoles.has(role)) return "value";
+    if (otherRoles.has(role)) break;
+  }
+  return "text";
 }
 
 function nameFromContent(element: LocatedElement): string | null {
   // A native label can precede button content. Its text alternative is
   // outside this audit's supported naming sources.
   if (element.hasNativeLabel) return null;
+  if (element.node.tag.toLowerCase() === "fieldset") {
+    // Only the first direct legend names the group. Other children may
+    // describe unrelated options, even when the legend cannot be evaluated.
+    const legend = element.children.find(
+      (child) =>
+        typeof child !== "string" && child.node.tag.toLowerCase() === "legend",
+    );
+    if (!legend) return null;
+    return contentText([legend], "name")?.trim() || null;
+  }
   return contentText(element.children, "name");
 }
 
 function textAlternative(element: LocatedElement): string | null {
   const { node } = element;
-  if (isValueControl(node)) return null;
+  const role = textRole(node);
+  if (role === "value") return null;
   const label = normalizedAriaLabel(node);
   if (label !== "") return label;
   // Image descendants are presentational, so their glyphs cannot name it.
-  if (isImage(node)) return null;
+  if (role === "image") return null;
   return nameFromContent(element);
 }
 
@@ -176,29 +240,42 @@ function contentText(
   mode: "visible" | "name",
 ): string | null {
   let text = "";
-  for (const child of nodes) {
-    if (typeof child === "string") {
-      text += child;
-      continue;
+  const hidden: TextRange[] = [];
+  function append(
+    children: readonly LocatedNode[],
+    ariaHidden: boolean,
+  ): boolean {
+    for (const child of children) {
+      if (typeof child === "string") {
+        const start = text.length;
+        text += child;
+        if (ariaHidden) hidden.push({ start, end: text.length });
+        continue;
+      }
+      const { node } = child;
+      if (isHidden(node, mode)) continue;
+      const boundary = textBoundaries.has(node.tag.toLowerCase());
+      if (boundary) text += " ";
+      if (mode === "visible") {
+        const role = textRole(node);
+        if (role === "value") return false;
+        if (
+          role !== "image" &&
+          !append(child.children, ariaHidden || isAriaHidden(node))
+        )
+          return false;
+      } else {
+        // Only direct references are supported. Do not guess a partial name.
+        if (hasAttribute(node, "aria-labelledby")) return false;
+        const part = textAlternative(child);
+        if (part === null) return false;
+        text += part;
+      }
+      if (boundary) text += " ";
     }
-    const { node } = child;
-    if (isHidden(node, mode)) continue;
-
-    let part: string | null;
-    if (mode === "visible") {
-      if (isValueControl(node)) return null;
-      part = isImage(node) ? "" : contentText(child.children, mode);
-      // Flatten first so a keycap or other icon can span text fragments.
-      if (part !== null && isAriaHidden(node)) part = withoutDecorations(part);
-    } else {
-      // Only direct references are supported. Do not guess a partial name.
-      if (hasAttribute(node, "aria-labelledby")) return null;
-      part = textAlternative(child);
-    }
-    if (part === null) return null;
-    text += textBoundaries.has(node.tag.toLowerCase()) ? ` ${part} ` : part;
+    return true;
   }
-  return text;
+  return append(nodes, false) ? withoutDecorations(text, hidden) : null;
 }
 
 function collect(nodes: readonly ViewNode[]): LocatedElement[] {
@@ -283,6 +360,8 @@ function resolveAccessibleName(
     }
     const parts: string[] = [];
     for (const id of ids) {
+      // renderPage already supplies both IDs outside the view body.
+      if (id === PICKER_MAIN_ID || id === PICKER_ANNOUNCEMENT_ID) return null;
       const matches = byId.get(id) ?? [];
       if (matches.length !== 1) {
         return null;
@@ -367,7 +446,7 @@ export function pickerLabelInNameAudit(
     };
     controls.push(control);
 
-    if (!comparisonText(resolved.name).includes(comparisonText(visibleLabel))) {
+    if (!includesLabel(resolved.name, visibleLabel)) {
       problems.push({
         ...control,
         rule: "label-in-name",

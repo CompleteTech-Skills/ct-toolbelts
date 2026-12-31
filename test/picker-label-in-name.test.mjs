@@ -973,3 +973,286 @@ test("a wrapping label applies only where a reused button is wrapped", () => {
     ["button at view/button[2]"],
   );
 });
+
+test("inline markup does not turn parts of words and amounts into decorations", () => {
+  const hidden = (...children) =>
+    el("span", { "aria-hidden": "true" }, ...children);
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "C" }, "C", hidden("++")),
+    el("button", { "aria-label": "C" }, hidden("C", hidden("+"), "+")),
+    el(
+      "button",
+      { "aria-label": "Pay 2" },
+      "Pay ",
+      hidden("$"),
+      el("b", {}, "2"),
+    ),
+    el("button", { "aria-label": "3" }, el("em", {}, "3"), hidden("€")),
+    el("button", { "aria-label": "Save" }, hidden("+"), el("br", {}), "Save"),
+    el("button", { "aria-label": "★Save★" }, "★", hidden("→"), "Save★"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["C++", "C++", "Pay $2", "3€", "Save", "★Save★"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["C++", "C++", "Pay $2", "3€"],
+  );
+});
+
+test("multiplication signs between digits survive decoration filtering", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "24" },
+      el("span", { "aria-hidden": "true" }, "2×4"),
+    ),
+    el(
+      "button",
+      { "aria-label": "24" },
+      "2",
+      el("span", { "aria-hidden": "true" }, "×"),
+      el("strong", {}, "4"),
+    ),
+    el(
+      "button",
+      { "aria-label": "Close" },
+      el("span", { "aria-hidden": "true" }, "×"),
+      "Close",
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["2×4", "2×4", "Close"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["2×4", "2×4"],
+  );
+});
+
+test("direct and nested fieldset references use only the first legend", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "fieldset",
+      { id: "group" },
+      el("legend", {}, "Delete"),
+      el("p", {}, "Save"),
+    ),
+    el("button", { "aria-labelledby": "group" }, "Save"),
+    el(
+      "div",
+      { id: "container" },
+      "Action",
+      el(
+        "fieldset",
+        {},
+        el("LEGEND", {}, el("h2", { "aria-label": "Move" }, "Save")),
+        el("legend", {}, "Save"),
+        el("p", {}, "Save"),
+      ),
+    ),
+    el("button", { "aria-labelledby": "container" }, "Save"),
+    el(
+      "fieldset",
+      { id: "named", "aria-label": "Save" },
+      el("legend", {}, "Delete"),
+    ),
+    el("button", { "aria-labelledby": "named" }, "Save"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Delete", "Action Move", "Save"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Delete", "Action Move"],
+  );
+});
+
+test("an indeterminate legend cannot be replaced by other fieldset content", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "fieldset",
+      { id: "hidden" },
+      el("legend", { hidden: true }, "Delete"),
+      el("legend", {}, "Keep"),
+    ),
+    el("button", { "aria-labelledby": "hidden" }, "Save"),
+    el(
+      "div",
+      { id: "outer" },
+      "Action",
+      el(
+        "fieldset",
+        {},
+        el("legend", { "aria-labelledby": "missing" }, "Delete"),
+        el("p", {}, "Keep"),
+      ),
+    ),
+    el("button", { "aria-labelledby": "outer" }, "Save"),
+    el("fieldset", { id: "missing-legend" }, el("p", {}, "Keep")),
+    el("button", { "aria-labelledby": "missing-legend" }, "Save"),
+  ]);
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("IDs already used by the picker page make a reference ambiguous", () => {
+  const audit = pickerLabelInNameAudit([
+    el("span", { id: "main" }, "Delete"),
+    el("span", { id: "announcement" }, "Archive"),
+    el("span", { id: "item" }, "item"),
+    el("button", { "aria-labelledby": "main" }, "Save"),
+    el("button", { "aria-labelledby": "announcement" }, "Save"),
+    el(
+      "button",
+      { "aria-labelledby": "item main", "aria-label": "Delete" },
+      "Save",
+    ),
+  ]);
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("a filename suffix cannot change how Greek sigma matches", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "ΠΙΝΑΚΑΣ.csv" }, "ΠΙΝΑΚΑΣ"),
+    el("button", { "aria-label": "ΠΙΝΑΚΑΣ.csv" }, "πινακας"),
+    el("button", { "aria-label": "πινακασ.csv" }, "ΠΙΝΑΚΑΣ"),
+    el("button", { "aria-label": "ΠΙΝΑΚΑ.csv" }, "ΠΙΝΑΚΑΣ"),
+  ]);
+  assert.equal(audit.controls.length, 4);
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["ΠΙΝΑΚΑ.csv"],
+  );
+});
+
+test("case-insensitive comparisons treat punctuation as literal text", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "ΠΙΝΑΚΑΣ [A]+.CSV" }, "πινακασ [A]+.csv"),
+    el("button", { "aria-label": "File AAAxcsv" }, "file [A]+.csv"),
+    el("button", { "aria-label": "Save" }, "Save ("),
+  ]);
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["file [A]+.csv", "Save ("],
+  );
+});
+
+test("image role fallbacks preserve icon-only controls and named images", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Close" },
+      el("span", { role: "img presentation", "aria-label": "Close" }, "X"),
+    ),
+    el(
+      "button",
+      {},
+      el(
+        "span",
+        { role: "unknown\tIMG  presentation", "aria-label": "Star" },
+        "X",
+      ),
+      " Save",
+    ),
+    el(
+      "button",
+      { "aria-label": "Save" },
+      el("span", { role: "presentation img" }, "Delete"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [
+      ["Save", "Star Save"],
+      ["Delete", "Save"],
+    ],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["Delete"],
+  );
+});
+
+test("only the first recognized role determines whether a value is required", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Page 2" },
+      "Page ",
+      el(
+        "span",
+        { role: "spinbutton presentation", "aria-valuenow": "2" },
+        "Number",
+      ),
+    ),
+    el(
+      "div",
+      { id: "page" },
+      "Page ",
+      el(
+        "span",
+        { role: "unknown spinbutton img", "aria-valuenow": "2" },
+        "Number",
+      ),
+    ),
+    el("button", { "aria-labelledby": "page" }, "Page 2"),
+    el(
+      "button",
+      { "aria-label": "Page 2" },
+      "Page ",
+      el("span", { role: "note spinbutton" }, "Number"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Page Number"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["Page Number"],
+  );
+});
+
+test("complete flag emoji tag sequences are icons alone or next to words", () => {
+  const flag = String.fromCodePoint(0x1f3f4);
+  const tags = String.fromCodePoint(
+    0xe0067,
+    0xe0062,
+    0xe0065,
+    0xe006e,
+    0xe0067,
+    0xe007f,
+  );
+  const england = flag + tags;
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "England" }, england),
+    el(
+      "button",
+      { "aria-label": "England" },
+      el("span", { "aria-hidden": "true" }, flag),
+      tags,
+    ),
+    el(
+      "button",
+      { "aria-label": "Save" },
+      el("span", { "aria-hidden": "true" }, england),
+      "Save",
+    ),
+    el(
+      "button",
+      { "aria-label": "Open" },
+      el("span", { "aria-hidden": "true" }, england, "Open"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Save", "Open"],
+  );
+  assert.deepEqual(audit.problems, []);
+});
