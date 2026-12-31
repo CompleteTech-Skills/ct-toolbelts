@@ -124,17 +124,19 @@ function renderRow(
   const children: ViewNode[] = [
     el("h3", { id: `result-name-${index}` }, row.name),
   ];
+  const detailsId = `result-${index}-details`;
+  const descriptionIds = [detailsId];
 
   if (row.description !== undefined && row.description !== "") {
-    children.push(
-      el("p", { id: `result-description-${index}` }, row.description),
-    );
+    const id = `result-description-${index}`;
+    children.push(el("p", { id }, row.description));
+    descriptionIds.push(id);
   }
 
   children.push(
     el(
       "dl",
-      {},
+      { id: detailsId },
       el("dt", {}, "Kind"),
       el("dd", {}, row.kind),
       el("dt", {}, "Provider"),
@@ -147,15 +149,19 @@ function renderRow(
   );
 
   if (row.scores.length > 0) {
+    const id = `result-scores-${index}`;
+    // A list label would replace the site scores in the control's description.
     children.push(
       el(
         "ul",
-        { id: `result-scores-${index}`, "aria-label": "Scores" },
+        { id },
         ...row.scores.map((score) => el("li", {}, renderScore(score))),
       ),
     );
+    descriptionIds.push(id);
   }
 
+  const describedBy = descriptionIds.join(" ");
   if (row.kind === "belt") {
     if (row.beltMatch !== undefined && !row.beltMatch.covers) {
       children.push(
@@ -173,7 +179,11 @@ function renderRow(
         { belt: row.id },
         el(
           "button",
-          { type: "submit", id: `view-belt-${index}` },
+          {
+            type: "submit",
+            id: `view-belt-${index}`,
+            "aria-describedby": describedBy,
+          },
           "View belt: ",
           row.name,
         ),
@@ -191,6 +201,7 @@ function renderRow(
           name: "item",
           value: row.id,
           form: PICK_ITEMS_FORM_ID,
+          "aria-describedby": describedBy,
           ...(selectedIds.has(row.id) ? { checked: true } : {}),
         }),
         el("label", { for: checkboxId }, "Select ", row.name),
