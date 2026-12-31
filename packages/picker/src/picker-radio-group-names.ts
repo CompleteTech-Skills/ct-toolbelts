@@ -177,8 +177,7 @@ function questionFor(
   const fieldset = [...item.ancestors]
     .reverse()
     .find((ancestor) => ancestor.tag.toLowerCase() === "fieldset");
-  if (!fieldset) return { legend: "", questionText: "" };
-  const legendNode = fieldset.children.find(
+  const legendNode = fieldset?.children.find(
     (child) =>
       typeof child !== "string" && child.tag.toLowerCase() === "legend",
   );
@@ -187,7 +186,7 @@ function questionFor(
       ? textOf(legendNode.children)
       : "";
   const description = [
-    ...referencedText(fieldset, byId),
+    ...(fieldset ? referencedText(fieldset, byId) : []),
     ...(legendNode && typeof legendNode !== "string"
       ? referencedText(legendNode, byId)
       : []),

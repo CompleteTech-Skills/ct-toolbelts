@@ -367,3 +367,33 @@ test("radio-level descriptions distinguish otherwise identical groups", () => {
 
   assert.deepEqual(report.indistinguishableGroups, []);
 });
+
+test("radio-level descriptions distinguish groups without fieldsets", () => {
+  const describedQuestion = (name, id, context) => [
+    el("p", { id }, context),
+    el(
+      "label",
+      {},
+      "Yes",
+      el("input", { type: "radio", name, "aria-describedby": id }),
+    ),
+    el(
+      "label",
+      {},
+      "No",
+      el("input", { type: "radio", name, "aria-describedby": id }),
+    ),
+  ];
+  const report = checkRadioGroupNames(
+    view(
+      el(
+        "form",
+        {},
+        ...describedQuestion("one", "work-context", "For work"),
+        ...describedQuestion("two", "home-context", "For home"),
+      ),
+    ),
+  );
+
+  assert.deepEqual(report.indistinguishableGroups, []);
+});
