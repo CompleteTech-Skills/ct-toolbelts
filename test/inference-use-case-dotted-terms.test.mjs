@@ -105,3 +105,21 @@ test("use case filter finds the complete dotted phrase", () => {
     ["skill:dotted-use-case-example"],
   );
 });
+
+test("keeps a sentence boundary before a closing quote", () => {
+  const inferred = inferFields(
+    entry({
+      description:
+        "“Use when converting files.” Never use when deleting backups.’",
+    }),
+  );
+  assert.deepEqual(
+    inferred.useCases,
+    marked(["converting files"], "worked-out"),
+  );
+
+  const result = searchIndex([inferred], {
+    filters: { useCase: "deleting backups" },
+  });
+  assert.equal(result.total, 0);
+});
