@@ -1,11 +1,5 @@
 import { taskText, type FieldOrigin, type IndexEntry } from "./index-entry.ts";
-import {
-  toQueryWords,
-  type FieldMatch,
-  type IndexHit,
-  type IndexQuery,
-  type QueryWord,
-} from "./index-search.ts";
+import type { FieldMatch, IndexHit, IndexQuery } from "./index-search.ts";
 
 export type MatchLocation = {
   index: number;
@@ -28,6 +22,31 @@ export type QueryMatchLocations = {
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const CJK_OR_THAI_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+type QueryWord = { raw: string; key: string; substring: boolean };
+
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "by",
+  "for",
+  "from",
+  "in",
+  "is",
+  "it",
+  "of",
+  "on",
+  "or",
+  "that",
+  "the",
+  "to",
+  "with",
+]);
+
 const VALID_FIELDS = new Set<FieldMatch["field"]>([
   "name",
   "task",
@@ -47,6 +66,23 @@ function stemPluralS(word: string): string {
     return word.slice(0, -1);
   }
   return word;
+}
+
+function toQueryWords(text: string | undefined): QueryWord[] {
+  if (typeof text !== "string") return [];
+  const raw = normalizeText(text).match(WORD_RE) ?? [];
+  const words = raw.filter((word) => !STOP_WORDS.has(word));
+  const selected = words.length > 0 ? words : raw;
+  const seen = new Set<string>();
+  const result: QueryWord[] = [];
+  for (const word of selected) {
+    const substring = CJK_OR_THAI_RE.test(word);
+    const key = substring ? word : stemPluralS(word);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    result.push({ raw: word, key, substring });
+  }
+  return result;
 }
 
 function toQueryWord(rawWord: string): QueryWord {
