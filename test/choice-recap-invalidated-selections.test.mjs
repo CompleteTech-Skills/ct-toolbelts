@@ -1,0 +1,300 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { approvalChoices } from "../packages/picker/src/approval-choices.ts";
+import {
+  compareInvalidatedChoiceRecaps,
+  invalidatedChoicesRecapSection,
+  invalidatedChoicesRecapView,
+} from "../packages/picker/src/choice-recap-invalidated-selections.ts";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+
+function sectionHtml(html, heading) {
+  const index = html.indexOf(heading);
+  assert.notEqual(index, -1, `Expected heading "${heading}" in rendered HTML`);
+  const sectionStart = html.lastIndexOf("<section", index);
+  assert.notEqual(
+    sectionStart,
+    -1,
+    `Expected opening section before "${heading}"`,
+  );
+  let depth = 0;
+  let pos = sectionStart;
+  while (pos < html.length) {
+    const nextOpen = html.indexOf("<section", pos);
+    const nextClose = html.indexOf("</section>", pos);
+    if (nextClose === -1) break;
+    if (nextOpen !== -1 && nextOpen < nextClose) {
+      depth += 1;
+      pos = nextOpen + "<section".length;
+    } else {
+      depth -= 1;
+      pos = nextClose + "</section>".length;
+      if (depth === 0) {
+        return html.slice(sectionStart, pos);
+      }
+    }
+  }
+  assert.fail(`Expected matching closing section for "${heading}"`);
+}
+
+test("separates a provider and source with identical names by explicit ID and scope", () => {
+  const previous = [
+    {
+      scope: "provider",
+      subjectId: "provider:acme",
+      subjectName: "Acme",
+      setting: "one-time",
+    },
+    {
+      scope: "source",
+      subjectId: "source:acme",
+      subjectName: "Acme",
+      setting: "one-time-plus-updates",
+    },
+  ];
+  const current = [
+    {
+      scope: "source",
+      subjectId: "source:acme",
+      subjectName: "Acme",
+      setting: "one-time-plus-updates",
+    },
+    {
+      scope: "provider",
+      subjectId: "provider:acme",
+      subjectName: "Acme",
+      setting: null,
+    },
+  ];
+
+  const comparison = compareInvalidatedChoiceRecaps(previous, current);
+  assert.equal(comparison.unchanged.length, 1);
+  assert.equal(comparison.unchanged[0].scope, "source");
+  assert.equal(comparison.unchanged[0].subjectId, "source:acme");
+  assert.equal(comparison.newlyUnanswered.length, 1);
+  assert.equal(comparison.newlyUnanswered[0].scope, "provider");
+  assert.equal(comparison.newlyUnanswered[0].subjectId, "provider:acme");
+  assert.equal(comparison.newlyUnanswered[0].displayedSetting, null);
+  assert.equal(comparison.removed.length, 0);
+  assert.equal(comparison.unavailable.length, 0);
+
+  const html = renderNodes([invalidatedChoicesRecapSection(comparison)]);
+  const unchanged = sectionHtml(html, "Unchanged proposals");
+  const unanswered = sectionHtml(html, "Newly unanswered choices");
+  assert.match(unchanged, /Source: Acme \(source:acme\)/);
+  assert.match(unchanged, /One time plus updates\./);
+  assert.match(unanswered, /Provider: Acme \(provider:acme\)/);
+  assert.match(unanswered, /No choice yet\. This entry is unanswered\./);
+});
+
+test("never carries a former belt choice onto an individual skill with the same label and ID", () => {
+  const previous = [
+    {
+      scope: "belt",
+      subjectId: "launch",
+      subjectName: "Launch",
+      setting: "never-ask",
+    },
+  ];
+  const current = [
+    {
+      scope: "skill",
+      subjectId: "launch",
+      subjectName: "Launch",
+    },
+  ];
+
+  const comparison = compareInvalidatedChoiceRecaps(previous, current);
+  assert.equal(comparison.removed.length, 1);
+  assert.equal(comparison.removed[0].scope, "belt");
+  assert.equal(comparison.newlyUnanswered.length, 1);
+  assert.equal(comparison.newlyUnanswered[0].scope, "skill");
+  assert.equal(comparison.newlyUnanswered[0].displayedSetting, null);
+  assert.equal(comparison.newlyUnanswered[0].neverAskAvailable, false);
+  assert.equal(comparison.newlyUnanswered[0].neverAskPreselected, false);
+  assert.equal(comparison.unchanged.length, 0);
+
+  const html = renderNodes([invalidatedChoicesRecapSection(comparison)]);
+  const unanswered = sectionHtml(html, "Newly unanswered choices");
+  const removed = sectionHtml(html, "Removed choices");
+
+  assert.match(unanswered, /Skill: Launch \(launch\)/);
+  assert.match(unanswered, /No choice yet\. This entry is unanswered\./);
+  assert.match(
+    unanswered,
+    /former belt choice does not carry over to an individual skill/,
+  );
+  assert.doesNotMatch(unanswered, /downloads and loads new items/);
+  assert.match(removed, /Belt: Launch \(launch\)/);
+  assert.match(removed, /not applied to an individual skill/);
+});
+
+test("groups stale values and unavailable skill choices separately from unchanged proposals", () => {
+  const previous = [
+    {
+      scope: "skill",
+      subjectId: "skills/check/SKILL.md",
+      subjectName: "Check",
+      setting: "one-time",
+    },
+    {
+      scope: "belt",
+      subjectId: "belt:old",
+      subjectName: "Old belt",
+      setting: "legacy-allow",
+    },
+    {
+      scope: "organization",
+      subjectId: "org:kept",
+      subjectName: "Kept org",
+      setting: "one-time",
+    },
+  ];
+  const current = [
+    {
+      scope: "skill",
+      subjectId: "skills/check/SKILL.md",
+      subjectName: "Check",
+      setting: "never-ask",
+    },
+    {
+      scope: "belt",
+      subjectId: "belt:old",
+      subjectName: "Old belt",
+      setting: "legacy-allow",
+    },
+    {
+      scope: "organization",
+      subjectId: "org:kept",
+      subjectName: "Kept org",
+    },
+  ];
+
+  const comparison = compareInvalidatedChoiceRecaps(previous, current);
+  assert.equal(comparison.unavailable.length, 2);
+  assert.equal(comparison.unchanged.length, 1);
+  assert.equal(comparison.unchanged[0].subjectId, "org:kept");
+  assert.equal(comparison.needsReconsiderationCount, 2);
+
+  const html = renderNodes([invalidatedChoicesRecapSection(comparison)]);
+  const unavailable = sectionHtml(html, "Unavailable choices");
+  const unchanged = sectionHtml(html, "Unchanged proposals");
+
+  assert.match(
+    unavailable,
+    /Never ask is unavailable for an individual skill\. Review this entry before continuing\./,
+  );
+  assert.match(
+    unavailable,
+    /Unavailable choice: legacy-allow\. Review this entry before continuing\./,
+  );
+  assert.match(unchanged, /Organization: Kept org \(org:kept\)/);
+  assert.doesNotMatch(unchanged, /legacy-allow/);
+  assert.doesNotMatch(unchanged, /skills\/check\/SKILL\.md/);
+});
+
+test("newly added belt is unanswered with no default Never ask and shows download explanation", () => {
+  const beltNeverAsk = approvalChoices("belt").find(
+    (choice) => choice.setting === "never-ask",
+  );
+  assert.ok(beltNeverAsk);
+
+  const view = invalidatedChoicesRecapView(
+    [],
+    [
+      {
+        scope: "belt",
+        subjectId: "belt:new-release",
+        subjectName: "New release",
+      },
+    ],
+  );
+  const html = renderNodes(view.body);
+  const unanswered = sectionHtml(html, "Newly unanswered choices");
+
+  assert.match(unanswered, /Belt: New release \(belt:new-release\)/);
+  assert.match(unanswered, /No choice yet\. This entry is unanswered\./);
+  assert.match(unanswered, /Never ask is never selected by default/);
+  assert.ok(
+    unanswered.includes(beltNeverAsk.sentence),
+    "Expected existing belt Never ask download sentence",
+  );
+  assert.doesNotMatch(html, /checked/);
+  assert.doesNotMatch(html, /<input\b/);
+  assert.doesNotMatch(html, /<form\b/);
+  assert.match(
+    view.announcement ?? "",
+    /1 approval choice needs reconsideration/,
+  );
+});
+
+test("enforces read-only contract and matches optional reviewId explicitly", () => {
+  const previous = [
+    {
+      reviewId: "review-1",
+      scope: "belt",
+      subjectId: "belt:alpha",
+      subjectName: "Alpha",
+      setting: "one-time",
+    },
+  ];
+  const current = [
+    {
+      reviewId: "review-2",
+      scope: "belt",
+      subjectId: "belt:alpha",
+      subjectName: "Alpha",
+      setting: null,
+    },
+  ];
+
+  const comparison = compareInvalidatedChoiceRecaps(previous, current);
+  assert.equal(comparison.readOnly, true);
+  assert.equal(comparison.neverAskPreselected, false);
+  assert.equal(comparison.persistsChoices, false);
+  assert.equal(comparison.changesPermissions, false);
+  assert.equal(comparison.removed.length, 1);
+  assert.equal(comparison.newlyUnanswered.length, 1);
+  assert.equal(comparison.unchanged.length, 0);
+});
+
+test("rejects duplicate entries and invalid input shapes", () => {
+  const dup = {
+    scope: "belt",
+    subjectId: "belt:dup",
+    subjectName: "Dup",
+    setting: "one-time",
+  };
+  assert.throws(
+    () => compareInvalidatedChoiceRecaps([dup, dup], []),
+    TypeError,
+  );
+  assert.throws(
+    () => compareInvalidatedChoiceRecaps([], [dup, dup]),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      compareInvalidatedChoiceRecaps(
+        [
+          {
+            scope: "invalid",
+            subjectId: "x",
+            subjectName: "X",
+            setting: null,
+          },
+        ],
+        [],
+      ),
+    TypeError,
+  );
+  assert.throws(
+    () =>
+      compareInvalidatedChoiceRecaps(
+        [{ scope: "belt", subjectId: " ", subjectName: "X", setting: null }],
+        [],
+      ),
+    TypeError,
+  );
+  assert.throws(() => invalidatedChoicesRecapSection(null), TypeError);
+});

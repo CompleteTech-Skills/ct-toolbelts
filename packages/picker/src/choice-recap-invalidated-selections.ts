@@ -1,0 +1,541 @@
+/** Compare previous and current review subjects to explain invalidated approval choices. */
+
+import type {
+  ApprovalScope,
+  ApprovalSetting,
+} from "../../core/src/approval-decisions.ts";
+import {
+  approvalChoiceRecapSection,
+  type ApprovalChoiceRecapEntry,
+} from "./approval-choice-recap.ts";
+import { approvalChoices } from "./approval-choices.ts";
+import {
+  el,
+  type PickerView,
+  type ViewElement,
+  type ViewNode,
+} from "./picker-view.ts";
+
+export type RecapSubjectEntry = {
+  readonly reviewId?: string;
+  readonly scope: ApprovalScope;
+  readonly scopeLabel?: string;
+  readonly subjectId: string;
+  readonly subjectName: string;
+  /** `null` or omitted means unanswered; unknown strings are stale values. */
+  readonly setting?: ApprovalSetting | string | null;
+};
+
+export type InvalidatedChoiceKind =
+  "newly-unanswered" | "removed" | "unavailable" | "unchanged";
+
+export type InvalidatedChoiceItem = {
+  readonly matchKey: string;
+  readonly reviewId: string | null;
+  readonly scope: ApprovalScope;
+  readonly scopeLabel: string;
+  readonly subjectId: string;
+  readonly subjectName: string;
+  readonly kind: InvalidatedChoiceKind;
+  readonly previousSetting: ApprovalSetting | string | null;
+  readonly currentSetting: ApprovalSetting | string | null;
+  /** Setting passed to the existing recap renderer (never carries a belt choice to a skill). */
+  readonly displayedSetting: ApprovalSetting | string | null;
+  readonly reason: string;
+  readonly neverAskAvailable: boolean;
+  readonly neverAskPreselected: false;
+  readonly downloadNote: string | null;
+  readonly sharedIdentityNote: string | null;
+};
+
+export type InvalidatedChoicesComparison = {
+  readonly readOnly: true;
+  readonly neverAskPreselected: false;
+  readonly persistsChoices: false;
+  readonly changesPermissions: false;
+  readonly newlyUnanswered: readonly InvalidatedChoiceItem[];
+  readonly removed: readonly InvalidatedChoiceItem[];
+  readonly unavailable: readonly InvalidatedChoiceItem[];
+  readonly unchanged: readonly InvalidatedChoiceItem[];
+  readonly needsReconsiderationCount: number;
+};
+
+const scopeLabels: Readonly<Record<ApprovalScope, string>> = Object.freeze({
+  skill: "Skill",
+  belt: "Belt",
+  provider: "Provider",
+  source: "Source",
+  organization: "Organization",
+});
+
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function cleanText(value: string): string {
+  return value.replace(unsafeTextPattern, "");
+}
+
+function normalizeName(value: string): string {
+  return cleanText(value).trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function assertNonBlank(
+  value: unknown,
+  field: string,
+): asserts value is string {
+  if (typeof value !== "string" || value.trim().length === 0) {
+    throw new TypeError(`Recap subject ${field} must be a non-empty string`);
+  }
+}
+
+type NormalizedEntry = {
+  readonly matchKey: string;
+  readonly reviewId: string | null;
+  readonly scope: ApprovalScope;
+  readonly scopeLabel: string;
+  readonly subjectId: string;
+  readonly subjectName: string;
+  readonly setting: ApprovalSetting | string | null | undefined;
+};
+
+function normalizeEntry(entry: RecapSubjectEntry): NormalizedEntry {
+  if (entry === null || typeof entry !== "object" || Array.isArray(entry)) {
+    throw new TypeError("Recap subject entry must be an object");
+  }
+  approvalChoices(entry.scope);
+  if (entry.reviewId !== undefined) {
+    assertNonBlank(entry.reviewId, "reviewId");
+  }
+  assertNonBlank(entry.subjectId, "subjectId");
+  assertNonBlank(entry.subjectName, "subjectName");
+  if (entry.scopeLabel !== undefined) {
+    assertNonBlank(entry.scopeLabel, "scopeLabel");
+  }
+  if (
+    entry.setting !== undefined &&
+    entry.setting !== null &&
+    typeof entry.setting !== "string"
+  ) {
+    throw new TypeError("Recap subject setting must be a string or null");
+  }
+  const reviewId = entry.reviewId ?? null;
+  const matchKey = JSON.stringify([reviewId, entry.scope, entry.subjectId]);
+  return {
+    matchKey,
+    reviewId,
+    scope: entry.scope,
+    scopeLabel:
+      entry.scopeLabel !== undefined
+        ? cleanText(entry.scopeLabel.trim())
+        : scopeLabels[entry.scope],
+    subjectId: cleanText(entry.subjectId.trim()),
+    subjectName: cleanText(entry.subjectName.trim()),
+    setting: entry.setting,
+  };
+}
+
+function indexEntries(
+  entries: readonly RecapSubjectEntry[],
+  side: string,
+): Map<string, NormalizedEntry> {
+  if (!Array.isArray(entries)) {
+    throw new TypeError(`${side} recap entries must be an array`);
+  }
+  const byKey = new Map<string, NormalizedEntry>();
+  for (const raw of entries) {
+    const entry = normalizeEntry(raw);
+    if (byKey.has(entry.matchKey)) {
+      throw new TypeError(
+        `Duplicate ${side} recap subject: ${entry.scope}:${entry.subjectId}`,
+      );
+    }
+    byKey.set(entry.matchKey, entry);
+  }
+  return byKey;
+}
+
+function isOfferedSetting(
+  scope: ApprovalScope,
+  setting: ApprovalSetting | string,
+): boolean {
+  return approvalChoices(scope).some((choice) => choice.setting === setting);
+}
+
+function neverAskDownloadNote(scope: ApprovalScope): string | null {
+  if (scope === "skill") return null;
+  const neverAsk = approvalChoices(scope).find(
+    (choice) => choice.setting === "never-ask",
+  );
+  if (!neverAsk) return null;
+  return `${neverAsk.label}: ${neverAsk.sentence}`;
+}
+
+function findOtherScopeMatches(
+  entry: NormalizedEntry,
+  candidates: Iterable<NormalizedEntry>,
+): readonly NormalizedEntry[] {
+  const nameKey = normalizeName(entry.subjectName);
+  const matches: NormalizedEntry[] = [];
+  for (const candidate of candidates) {
+    if (candidate.matchKey === entry.matchKey) continue;
+    if (candidate.scope === entry.scope) continue;
+    if (
+      candidate.subjectId === entry.subjectId ||
+      normalizeName(candidate.subjectName) === nameKey
+    ) {
+      matches.push(candidate);
+    }
+  }
+  return matches;
+}
+
+function sharedIdentityNoteForCurrent(
+  entry: NormalizedEntry,
+  previousByKey: Map<string, NormalizedEntry>,
+): string | null {
+  const matches = findOtherScopeMatches(entry, previousByKey.values());
+  if (matches.length === 0) return null;
+  const hadBelt = matches.some((match) => match.scope === "belt");
+  if (entry.scope === "skill" && hadBelt) {
+    return "A former belt choice does not carry over to an individual skill, even when the label or ID matches. Never ask is unavailable for a single skill.";
+  }
+  const scopes = [...new Set(matches.map((match) => match.scopeLabel))].join(
+    ", ",
+  );
+  return `A previous ${scopes} entry shares this label or ID, but choices match only by explicit subject ID and scope.`;
+}
+
+function sharedIdentityNoteForRemoved(
+  entry: NormalizedEntry,
+  currentByKey: Map<string, NormalizedEntry>,
+): string | null {
+  const matches = findOtherScopeMatches(entry, currentByKey.values());
+  if (matches.length === 0) return null;
+  const hasSkill = matches.some((match) => match.scope === "skill");
+  if (entry.scope === "belt" && hasSkill) {
+    return "This former belt choice is not applied to an individual skill, even when the label or ID matches.";
+  }
+  const scopes = [...new Set(matches.map((match) => match.scopeLabel))].join(
+    ", ",
+  );
+  return `A current ${scopes} entry shares this label or ID, so this former choice was not moved to it.`;
+}
+
+function toItem(
+  entry: NormalizedEntry,
+  kind: InvalidatedChoiceKind,
+  previousSetting: ApprovalSetting | string | null,
+  currentSetting: ApprovalSetting | string | null,
+  displayedSetting: ApprovalSetting | string | null,
+  reason: string,
+  sharedIdentityNote: string | null,
+): InvalidatedChoiceItem {
+  return Object.freeze({
+    matchKey: entry.matchKey,
+    reviewId: entry.reviewId,
+    scope: entry.scope,
+    scopeLabel: entry.scopeLabel,
+    subjectId: entry.subjectId,
+    subjectName: entry.subjectName,
+    kind,
+    previousSetting,
+    currentSetting,
+    displayedSetting,
+    reason,
+    neverAskAvailable: entry.scope !== "skill",
+    neverAskPreselected: false as const,
+    downloadNote: neverAskDownloadNote(entry.scope),
+    sharedIdentityNote,
+  });
+}
+
+/**
+ * Compare previous and current review subjects by explicit reviewId, scope, and subjectId.
+ * Never carries a belt choice onto an individual skill and never selects Never ask by default.
+ */
+export function compareInvalidatedChoiceRecaps(
+  previousEntries: readonly RecapSubjectEntry[],
+  currentEntries: readonly RecapSubjectEntry[],
+): InvalidatedChoicesComparison {
+  const previousByKey = indexEntries(previousEntries, "previous");
+  const currentByKey = indexEntries(currentEntries, "current");
+
+  const newlyUnanswered: InvalidatedChoiceItem[] = [];
+  const removed: InvalidatedChoiceItem[] = [];
+  const unavailable: InvalidatedChoiceItem[] = [];
+  const unchanged: InvalidatedChoiceItem[] = [];
+
+  for (const current of currentByKey.values()) {
+    const previous = previousByKey.get(current.matchKey);
+    const sharedNote = sharedIdentityNoteForCurrent(current, previousByKey);
+
+    if (previous === undefined) {
+      const currentSetting =
+        current.setting === undefined ? null : current.setting;
+      if (
+        currentSetting !== null &&
+        !isOfferedSetting(current.scope, currentSetting)
+      ) {
+        const reason =
+          current.scope === "skill" && currentSetting === "never-ask"
+            ? "Never ask is unavailable for an individual skill. Choose One time or One time plus updates."
+            : `Choice "${cleanText(currentSetting)}" is unavailable for this ${current.scope}. Choose an offered setting.`;
+        unavailable.push(
+          toItem(
+            current,
+            "unavailable",
+            null,
+            currentSetting,
+            currentSetting,
+            reason,
+            sharedNote,
+          ),
+        );
+      } else {
+        const reason =
+          currentSetting === null
+            ? `New ${current.scope} in this review. Choose an approval setting; Never ask is never selected by default.`
+            : `New ${current.scope} in this review. Confirm this proposal before continuing.`;
+        newlyUnanswered.push(
+          toItem(
+            current,
+            "newly-unanswered",
+            null,
+            currentSetting,
+            currentSetting,
+            reason,
+            sharedNote,
+          ),
+        );
+      }
+      continue;
+    }
+
+    const previousSetting =
+      previous.setting === undefined ? null : previous.setting;
+    const effectiveSetting =
+      current.setting !== undefined ? current.setting : previousSetting;
+
+    if (effectiveSetting === null) {
+      const reason =
+        previousSetting !== null
+          ? "This choice was cleared when the review reopened. Choose again before continuing."
+          : "No choice was recorded yet. Choose an approval setting before continuing.";
+      newlyUnanswered.push(
+        toItem(
+          current,
+          "newly-unanswered",
+          previousSetting,
+          null,
+          null,
+          reason,
+          sharedNote,
+        ),
+      );
+      continue;
+    }
+
+    if (!isOfferedSetting(current.scope, effectiveSetting)) {
+      const reason =
+        current.scope === "skill" && effectiveSetting === "never-ask"
+          ? "Never ask is unavailable for an individual skill. Review this entry before continuing."
+          : `Stale or unavailable choice "${cleanText(effectiveSetting)}" cannot be used for this ${current.scope}. Choose an offered setting.`;
+      unavailable.push(
+        toItem(
+          current,
+          "unavailable",
+          previousSetting,
+          effectiveSetting,
+          effectiveSetting,
+          reason,
+          sharedNote,
+        ),
+      );
+      continue;
+    }
+
+    if (previousSetting === effectiveSetting) {
+      unchanged.push(
+        toItem(
+          current,
+          "unchanged",
+          previousSetting,
+          effectiveSetting,
+          effectiveSetting,
+          "This subject identity, scope, and valid proposal match the previous review.",
+          sharedNote,
+        ),
+      );
+      continue;
+    }
+
+    const reason =
+      previousSetting === null
+        ? "Previously unanswered in the last review. Confirm this new proposal before continuing."
+        : "Proposal differs from the previous review. Confirm the updated choice before continuing.";
+    newlyUnanswered.push(
+      toItem(
+        current,
+        "newly-unanswered",
+        previousSetting,
+        effectiveSetting,
+        effectiveSetting,
+        reason,
+        sharedNote,
+      ),
+    );
+  }
+
+  for (const previous of previousByKey.values()) {
+    if (currentByKey.has(previous.matchKey)) continue;
+    const previousSetting =
+      previous.setting === undefined ? null : previous.setting;
+    removed.push(
+      toItem(
+        previous,
+        "removed",
+        previousSetting,
+        null,
+        previousSetting,
+        `This ${previous.scope} is no longer in the reopened review. Its previous choice does not carry over to any other subject.`,
+        sharedIdentityNoteForRemoved(previous, currentByKey),
+      ),
+    );
+  }
+
+  const needsReconsiderationCount =
+    newlyUnanswered.length + removed.length + unavailable.length;
+
+  return Object.freeze({
+    readOnly: true as const,
+    neverAskPreselected: false as const,
+    persistsChoices: false as const,
+    changesPermissions: false as const,
+    newlyUnanswered: Object.freeze(newlyUnanswered),
+    removed: Object.freeze(removed),
+    unavailable: Object.freeze(unavailable),
+    unchanged: Object.freeze(unchanged),
+    needsReconsiderationCount,
+  });
+}
+
+function toRecapEntries(
+  items: readonly InvalidatedChoiceItem[],
+): ApprovalChoiceRecapEntry[] {
+  return items.map((item) => ({
+    scope: item.scope,
+    scopeLabel: item.scopeLabel,
+    subjectName: `${item.subjectName} (${item.subjectId})`,
+    setting: item.displayedSetting,
+  }));
+}
+
+function renderGroup(
+  id: string,
+  heading: string,
+  intro: string,
+  items: readonly InvalidatedChoiceItem[],
+): ViewElement {
+  const children: ViewNode[] = [el("h3", { id }, heading), el("p", {}, intro)];
+
+  if (items.length === 0) {
+    children.push(el("p", {}, "None."));
+    return el("section", { "aria-labelledby": id }, ...children);
+  }
+
+  children.push(approvalChoiceRecapSection(toRecapEntries(items)));
+
+  const notes: ViewElement[] = [];
+  for (const item of items) {
+    const parts = [
+      `${item.scopeLabel}: ${item.subjectName} (${item.subjectId}) — ${item.reason}`,
+    ];
+    if (item.sharedIdentityNote !== null) {
+      parts.push(item.sharedIdentityNote);
+    }
+    if (item.kind !== "removed" && item.downloadNote !== null) {
+      parts.push(`If you choose ${item.downloadNote}`);
+    }
+    notes.push(el("li", {}, cleanText(parts.join(" "))));
+  }
+
+  children.push(el("ul", {}, ...notes));
+
+  return el("section", { "aria-labelledby": id }, ...children);
+}
+
+/** Render a read-only section explaining invalidated choices separately from unchanged proposals. */
+export function invalidatedChoicesRecapSection(
+  comparison: InvalidatedChoicesComparison,
+): ViewElement {
+  if (
+    comparison === null ||
+    typeof comparison !== "object" ||
+    !Array.isArray(comparison.newlyUnanswered) ||
+    !Array.isArray(comparison.removed) ||
+    !Array.isArray(comparison.unavailable) ||
+    !Array.isArray(comparison.unchanged)
+  ) {
+    throw new TypeError("Invalidated choices comparison is required");
+  }
+
+  return el(
+    "section",
+    { "aria-labelledby": "invalidated-choices-heading" },
+    el(
+      "h2",
+      { id: "invalidated-choices-heading" },
+      "Choices that need reconsideration",
+    ),
+    el(
+      "p",
+      {},
+      "Read-only review recap. Previous and current entries match only by explicit subject ID and scope. Never ask is never selected by default, and nothing is saved or approved here.",
+    ),
+    renderGroup(
+      "invalidated-newly-unanswered-heading",
+      "Newly unanswered choices",
+      "These subjects need an answer before continuing.",
+      comparison.newlyUnanswered,
+    ),
+    renderGroup(
+      "invalidated-removed-heading",
+      "Removed choices",
+      "These previous proposals no longer match a subject in the reopened review.",
+      comparison.removed,
+    ),
+    renderGroup(
+      "invalidated-unavailable-heading",
+      "Unavailable choices",
+      "These saved or supplied values cannot be offered for the subject's scope.",
+      comparison.unavailable,
+    ),
+    renderGroup(
+      "invalidated-unchanged-heading",
+      "Unchanged proposals",
+      "These matched subjects keep the same valid proposal.",
+      comparison.unchanged,
+    ),
+  );
+}
+
+/** Build the comparison and return a full read-only PickerView. */
+export function invalidatedChoicesRecapView(
+  previousEntries: readonly RecapSubjectEntry[],
+  currentEntries: readonly RecapSubjectEntry[],
+): PickerView {
+  const comparison = compareInvalidatedChoiceRecaps(
+    previousEntries,
+    currentEntries,
+  );
+  const summary =
+    comparison.needsReconsiderationCount === 0
+      ? "No approval choices need reconsideration."
+      : `${comparison.needsReconsiderationCount} approval ${comparison.needsReconsiderationCount === 1 ? "choice needs" : "choices need"} reconsideration. Never ask is not selected by default.`;
+
+  return {
+    title: "Reopened review choice recap",
+    body: [invalidatedChoicesRecapSection(comparison)],
+    announcement: summary,
+  };
+}
