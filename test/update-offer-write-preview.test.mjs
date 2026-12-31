@@ -91,7 +91,7 @@ test("saved original shows original, in-place update, and save-as-new destinatio
     const listing = await library.list();
     const preview = buildUpdateWritePreview(
       offer,
-      listing.entries,
+      listing,
       "release-belt-plus",
     );
 
@@ -118,7 +118,7 @@ test("saved original shows original, in-place update, and save-as-new destinatio
     assert.equal(preview.saveAsNew.canSubmit, true);
 
     const html = renderPage(
-      updateWritePreviewView(offer, listing.entries, {
+      updateWritePreviewView(offer, listing, {
         name: "release-belt-plus",
       }),
     );
@@ -145,7 +145,7 @@ test("imported original keeps imported origin for in-place update and leaves it 
     const listing = await library.list();
     const preview = buildUpdateWritePreview(
       offer,
-      listing.entries,
+      listing,
       "imported-belt-fork",
     );
 
@@ -164,7 +164,7 @@ test("imported original keeps imported origin for in-place update and leaves it 
     );
 
     const html = renderPage(
-      updateWritePreviewView(offer, listing.entries, {
+      updateWritePreviewView(offer, listing, {
         name: "imported-belt-fork",
       }),
     );
@@ -203,11 +203,7 @@ test("distinguishes a real saved-origin collision from a same-name imported entr
     const listing = await library.list();
 
     // Same name in imported origin is NOT a collision for save-as-new (which writes to saved).
-    const crossOrigin = buildUpdateWritePreview(
-      offer,
-      listing.entries,
-      "shared-name",
-    );
+    const crossOrigin = buildUpdateWritePreview(offer, listing, "shared-name");
     assert.equal(crossOrigin.saveAsNew.status, "available");
     assert.equal(crossOrigin.saveAsNew.collision, null);
     assert.equal(crossOrigin.saveAsNew.canSubmit, true);
@@ -219,24 +215,20 @@ test("distinguishes a real saved-origin collision from a same-name imported entr
     assert.equal(crossOrigin.saveAsNew.sameNameOtherOrigin[0].version, "3.0.0");
 
     const crossOriginHtml = renderPage(
-      updateWritePreviewView(offer, listing.entries, { name: "shared-name" }),
+      updateWritePreviewView(offer, listing, { name: "shared-name" }),
     );
     assert.match(crossOriginHtml, /not a collision/i);
     assert.match(crossOriginHtml, /Available:/i);
 
     // Same name in saved origin IS a real collision.
-    const collision = buildUpdateWritePreview(
-      offer,
-      listing.entries,
-      "taken-name",
-    );
+    const collision = buildUpdateWritePreview(offer, listing, "taken-name");
     assert.equal(collision.saveAsNew.status, "collision");
     assert.equal(collision.saveAsNew.canSubmit, false);
     assert.ok(collision.saveAsNew.collision);
     assert.equal(collision.saveAsNew.collision.origin, "saved");
     assert.equal(collision.saveAsNew.collision.version, "4.1.0");
 
-    const collisionView = updateWritePreviewView(offer, listing.entries, {
+    const collisionView = updateWritePreviewView(offer, listing, {
       name: "taken-name",
     });
     assert.match(collisionView.announcement ?? "", /Destination collision/i);
@@ -264,7 +256,7 @@ test("reports both a real saved collision and a same-name imported entry when bo
     assert.ok(offer);
 
     const listing = await library.list();
-    const preview = buildUpdateWritePreview(offer, listing.entries, "dup-name");
+    const preview = buildUpdateWritePreview(offer, listing, "dup-name");
     assert.equal(preview.saveAsNew.status, "collision");
     assert.equal(preview.saveAsNew.collision?.origin, "saved");
     assert.equal(preview.saveAsNew.collision?.version, "2.0.0");
@@ -470,6 +462,109 @@ test("refresh after rejection checks a saved claim missing from the same lagging
     }
   });
 });
+
+function assertBlockedInitialSave(offer, source, name, reason) {
+  const preview = buildUpdateWritePreview(offer, source, name);
+  assert.equal(preview.saveAsNew.status, "unavailable");
+  assert.equal(preview.saveAsNew.canSubmit, false);
+  assert.equal(preview.saveAsNew.collision, null);
+  assert.match(preview.saveAsNew.problem, reason);
+  const html = renderPage(updateWritePreviewView(offer, source, { name }));
+  assert.match(html, reason);
+  assert.match(html, /value="save-as-new"[^>]*disabled/);
+  assert.doesNotMatch(html, /no saved belt currently uses/i);
+  return preview;
+}
+
+test("readable entries alone cannot establish that a saved destination is free", async () => {
+  await withTempLibrary(async ({ root, library }) => {
+    const submit = await reviewBelt(library);
+    const [original] = (await library.list()).entries;
+    const offer = offerBeltUpdate(original, JSON.parse(original.text), [
+      skill("new-skill", "skills/new-skill", COMMIT_B),
+    ]);
+    const copy = await library.put(
+      JSON.stringify(makeBelt({ name: "copy" })),
+      "saved",
+    );
+    await writeFile(join(root, copy.entry.id + ".json"), "{");
+    const { entries } = await library.list();
+    const initial = assertBlockedInitialSave(
+      offer,
+      entries,
+      "copy",
+      /refresh/i,
+    );
+    assert.equal(initial.inPlace.available, true);
+    assertBlockedInitialSave(offer, entries, "free", /refresh/i);
+    const refreshed = await submit(
+      PREVIEW_DESTINATION_CHOICE,
+      "free",
+      undefined,
+      spyNoWriteLibrary(library),
+    );
+    assert.equal(refreshed.preview.saveAsNew.canSubmit, true);
+  });
+});
+
+for (const method of ["list", "listDetailed"]) {
+  test(`${method} initial preview blocks unreadable and rejected saved IDs only`, async () => {
+    await withTempLibrary(async ({ root, library }) => {
+      const belt = makeBelt();
+      const original = await library.put(JSON.stringify(belt), "saved");
+      const offer = offerBeltUpdate(original.entry, belt, [
+        skill("new-skill", "skills/new-skill", COMMIT_B),
+      ]);
+      const put = async (name, origin) => {
+        const stored = await library.put(
+          JSON.stringify(makeBelt({ name })),
+          origin,
+        );
+        assert.equal(stored.status, "stored");
+        return stored.entry.id + ".json";
+      };
+      await put("copy", "imported");
+      const unreadable = await put("copy", "saved");
+      const rejected = await put("rejected", "saved");
+      const imported = await put("other", "imported");
+      await writeFile(join(root, unreadable), "{");
+      await writeFile(join(root, imported), "{");
+      await writeFile(
+        join(root, rejected),
+        JSON.stringify({
+          format: 1,
+          origin: "saved",
+          storedAt: NOW.toISOString(),
+          text: "{}",
+        }),
+      );
+      const listing = await library[method]();
+      if (method === "listDetailed") {
+        assert.deepEqual(
+          listing.rejected.map(({ file }) => file),
+          [rejected],
+        );
+      }
+      const initial = assertBlockedInitialSave(
+        offer,
+        listing,
+        "copy",
+        /could not be read/i,
+      );
+      assert.equal(initial.saveAsNew.sameNameOtherOrigin[0].origin, "imported");
+      assert.equal(initial.inPlace.available, method === "list");
+      assertBlockedInitialSave(
+        offer,
+        listing,
+        "rejected",
+        /could not be read/i,
+      );
+      const other = buildUpdateWritePreview(offer, listing, "other");
+      assert.equal(other.saveAsNew.status, "available");
+      assert.equal(other.saveAsNew.canSubmit, true);
+    });
+  });
+}
 
 for (const listed of [false, true]) {
   test(`an unreadable saved destination is unavailable ${listed ? "with" : "without"} a listing`, async () => {
@@ -838,7 +933,7 @@ test("preserves submit-time conflict check on concurrent name claim", async () =
     ]);
     assert.ok(offer);
 
-    const snapshot = (await library.list()).entries;
+    const snapshot = await library.list();
     const preview = buildUpdateWritePreview(offer, snapshot, "claimed-name");
     assert.equal(preview.saveAsNew.status, "available");
 
@@ -921,6 +1016,56 @@ test("preserves submit-time conflict check when original changes before update",
   });
 });
 
+test("cancelling after the original changes retires the comparison even with a stale listing", async () => {
+  await withTempLibrary(async ({ library }) => {
+    const submit = await reviewBelt(library);
+    const { entries } = await library.list();
+    const replacement = await library.put(
+      JSON.stringify(makeBelt({ version: "2.0.0" })),
+      "saved",
+      { replace: true },
+    );
+    assert.equal(replacement.status, "stored");
+    let listings = 0;
+    for (const options of [
+      undefined,
+      {
+        listEntries: async () => {
+          listings++;
+          return entries;
+        },
+        requiresFreshOffer: true,
+      },
+    ]) {
+      const cancelled = await submit(
+        "not-now",
+        "copy",
+        options,
+        spyNoWriteLibrary(library),
+      );
+      assert.equal(cancelled.result.status, "not-saved");
+      assert.equal(cancelled.preview, null);
+      assert.equal(cancelled.refreshWarning, null);
+      assert.equal(
+        cancelled.requiresFreshOffer,
+        options?.requiresFreshOffer ?? false,
+      );
+      assert.equal(cancelled.view.announcement, "Nothing was saved.");
+      const html = renderPage(cancelled.view);
+      assert.match(html, /Nothing was saved\./);
+      assert.doesNotMatch(
+        html,
+        /<form|Compare destinations|Replaces original|1\.0\.0/,
+      );
+    }
+    assert.equal(listings, 0);
+    assert.deepEqual(
+      await library.get(replacement.entry.id),
+      replacement.entry,
+    );
+  });
+});
+
 test("cancellation makes no writes and leaves library unchanged", async () => {
   await withTempLibrary(async ({ library }) => {
     const belt = makeBelt({ name: "cancel-belt", version: "1.0.0" });
@@ -974,7 +1119,7 @@ test("reflects unavailable in-place update without hiding save-as-new destinatio
     const listing = await library.list();
     const preview = buildUpdateWritePreview(
       offer,
-      listing.entries,
+      listing,
       "fresh-version-belt",
     );
     assert.equal(preview.inPlace.available, false);
@@ -984,7 +1129,7 @@ test("reflects unavailable in-place update without hiding save-as-new destinatio
     assert.equal(preview.saveAsNew.canSubmit, true);
 
     const html = renderPage(
-      updateWritePreviewView(offer, listing.entries, {
+      updateWritePreviewView(offer, listing, {
         name: "fresh-version-belt",
       }),
     );
@@ -1015,17 +1160,17 @@ test("a local-only server blocks imported replacement but still allows a saved c
     assert.equal(stored.status, "stored");
     const added = { kind: "tool", server: "local", tools };
     const offer = offerBeltUpdate(stored.entry, belt, [added]);
-    const { entries } = await library.list();
+    const listing = await library.list();
     const name = "local-copy";
     const submit = (choice) =>
       submitUpdateWithPreview(
         offer,
         belt,
         { action: [UPDATE_BELT_ACTION], choice: [choice], name: [name] },
-        entries,
+        listing,
         library,
       );
-    const initial = buildUpdateWritePreview(offer, entries, name);
+    const initial = buildUpdateWritePreview(offer, listing, name);
     const refreshed = await submit(PREVIEW_DESTINATION_CHOICE);
     const rejected = await submit("update");
     assert.equal(rejected.result.status, "invalid");
@@ -1071,7 +1216,11 @@ test("a merged belt over the item limit is unavailable for either destination", 
     const offer = offerBeltUpdate(stored.entry, belt, [
       skill("extra", "skills/extra"),
     ]);
-    const preview = buildUpdateWritePreview(offer, [stored.entry], "copy");
+    const preview = buildUpdateWritePreview(
+      offer,
+      await library.list(),
+      "copy",
+    );
     assert.equal(preview.inPlace.available, false);
     assert.ok(preview.inPlace.unavailableReason);
     assert.equal(preview.saveAsNew.status, "unavailable");
@@ -1094,7 +1243,7 @@ test("escapes untrusted characters in previewed names and renders valid picker H
     const listing = await library.list();
     const xss = '<script>alert("x")</script>';
     const html = renderPage(
-      updateWritePreviewView(offer, listing.entries, { name: xss }),
+      updateWritePreviewView(offer, listing, { name: xss }),
     );
     assert.doesNotMatch(html, /<script>alert\(/);
     assert.match(html, /&lt;script&gt;alert/);

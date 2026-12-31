@@ -1,7 +1,11 @@
 /** Read-only destination preview for answering a BeltUpdateOffer. */
 
 import { createHash } from "node:crypto";
-import type { BeltOrigin, LibraryEntry } from "../../core/src/belt-library.ts";
+import type {
+  BeltOrigin,
+  DetailedLibraryListing,
+  LibraryEntry,
+} from "../../core/src/belt-library.ts";
 import { readBelt, type Belt } from "../../core/src/belt-reader.ts";
 import type { LibraryIndividualReader } from "../../core/src/library-individual-read-reconciliation.ts";
 import type {
@@ -34,6 +38,15 @@ export type LibraryEntrySummary = Pick<
   LibraryEntry,
   "id" | "origin" | "storedAt" | "name" | "version"
 >;
+
+type PreviewListing =
+  | DetailedLibraryListing
+  | {
+      readonly entries: readonly LibraryEntrySummary[];
+      readonly unreadable: readonly string[] | undefined;
+    };
+
+type PreviewSource = PreviewListing | readonly LibraryEntrySummary[];
 
 export type UpdateOriginalDestination = {
   readonly id: string;
@@ -102,7 +115,7 @@ export type UpdateWritePreviewSubmitOptions = UpdateBeltSubmitOptions & {
 
 export type UpdateWritePreviewSubmission = {
   result: BeltUpdateResult | { status: "preview" };
-  /** Completed writes retire the offer and return a confirmation instead. */
+  /** Completed writes and cancellations retire the offer and return a confirmation instead. */
   preview: UpdateWritePreview | null;
   refreshWarning: string | null;
   view: PickerView;
@@ -168,7 +181,7 @@ type PreviewState = {
 
 function evaluateSaveAsNew(
   offer: BeltUpdateOffer,
-  entries: readonly LibraryEntrySummary[],
+  listing: PreviewListing,
   proposedName: string,
   nameIssue: PreviewState["nameIssue"],
 ): SaveAsNewDestination {
@@ -207,6 +220,7 @@ function evaluateSaveAsNew(
   }
 
   const destinationId = beltId(SAVE_AS_NEW_ORIGIN, proposedName);
+  const { entries } = listing;
   const matchingSameOrigin = entries.find(
     (entry) =>
       entry.id === destinationId ||
@@ -231,20 +245,38 @@ function evaluateSaveAsNew(
     };
   }
 
-  if (matchingSameOrigin || nameIssue) {
+  if (matchingSameOrigin || nameIssue === "name-taken") {
     return {
       ...base,
-      status:
-        matchingSameOrigin || nameIssue === "name-taken"
-          ? "collision"
-          : "unavailable",
+      status: "collision",
       problem: matchingSameOrigin
         ? `Destination collision: a ${SAVE_AS_NEW_ORIGIN} belt named "${proposedName}" (version ${matchingSameOrigin.version}) already exists.`
-        : nameIssue === "name-taken"
-          ? "That name was taken at submission. Entry details are unavailable."
-          : "Could not check whether this name is available.",
+        : "That name was taken at submission. Entry details are unavailable.",
       destinationId,
       collision: matchingSameOrigin ? summarizeEntry(matchingSameOrigin) : null,
+      sameNameOtherOrigin,
+      canSubmit: false,
+    };
+  }
+
+  // Both listing formats omit unreadable files from entries. Detailed
+  // listings also separate records whose belt failed validation.
+  const file = `${destinationId}.json`;
+  const unreadable =
+    listing.unreadable?.some(
+      (item) => (typeof item === "string" ? item : item.file) === file,
+    ) ||
+    ("rejected" in listing &&
+      listing.rejected.some((item) => item.file === file));
+  if (unreadable || !listing.unreadable || nameIssue === "unavailable") {
+    return {
+      ...base,
+      status: "unavailable",
+      problem: unreadable
+        ? "The saved destination could not be read. Choose another name or refresh the preview."
+        : "Could not check whether this name is available. Refresh the preview to check the saved destination.",
+      destinationId,
+      collision: null,
       sameNameOtherOrigin,
       canSubmit: false,
     };
@@ -272,10 +304,13 @@ function differsFromReview(
   );
 }
 
-/** Build a read-only comparison of the update and save-as-new destinations. */
+/**
+ * Pass the full result of list() or listDetailed() to check a new name.
+ * Readable entries alone can establish collisions but cannot prove absence.
+ */
 export function buildUpdateWritePreview(
   offer: BeltUpdateOffer,
-  entries: readonly LibraryEntrySummary[],
+  source: PreviewSource,
   proposedName = "",
   state: PreviewState = {},
 ): UpdateWritePreview {
@@ -286,7 +321,11 @@ export function buildUpdateWritePreview(
     version: offer.entry.version,
     storedAt: offer.entry.storedAt,
   };
-  const current = entries.find((entry) => entry.id === original.id);
+  const listing =
+    "unreadable" in source
+      ? source
+      : { entries: source, unreadable: undefined };
+  const current = listing.entries.find((entry) => entry.id === original.id);
   const requiresFreshOffer =
     state.requiresFreshOffer === true ||
     !current ||
@@ -341,7 +380,7 @@ export function buildUpdateWritePreview(
 
   let saveAsNew = evaluateSaveAsNew(
     offer,
-    entries,
+    listing,
     proposedName,
     state.nameIssue,
   );
@@ -558,10 +597,10 @@ export function updateWritePreviewNodes(
 /** Render the update offer screen together with a live destination write preview. */
 export function updateWritePreviewView(
   offer: BeltUpdateOffer,
-  entries: readonly LibraryEntrySummary[],
+  source: PreviewSource,
   state: UpdateWritePreviewViewState = {},
 ): PickerView {
-  const preview = buildUpdateWritePreview(offer, entries, state.name, state);
+  const preview = buildUpdateWritePreview(offer, source, state.name, state);
   return renderPreview(offer, preview, state.message);
 }
 
@@ -665,7 +704,7 @@ export async function submitUpdateWithPreview(
   offer: BeltUpdateOffer,
   belt: Belt,
   values: ActionValues,
-  entries: readonly LibraryEntrySummary[],
+  _snapshot: PreviewSource,
   library: BeltUpdateLibrary & LibraryIndividualReader,
   options: UpdateWritePreviewSubmitOptions = {},
 ): Promise<UpdateWritePreviewSubmission> {
@@ -687,7 +726,7 @@ export async function submitUpdateWithPreview(
   // A read after submission cannot change the outcome of the write.
   let listing: readonly LibraryEntrySummary[] | undefined;
   let refreshWarning: string | null = null;
-  if (options.listEntries) {
+  if (result.status !== "not-saved" && options.listEntries) {
     try {
       listing = await options.listEntries();
     } catch {
@@ -696,12 +735,18 @@ export async function submitUpdateWithPreview(
     }
   }
 
-  if (result.status === "updated" || result.status === "saved") {
+  if (
+    result.status === "updated" ||
+    result.status === "saved" ||
+    result.status === "not-saved"
+  ) {
     const message = messageFor(result);
-    const current = listing?.find((entry) => entry.id === result.entry.id);
-    if (listing && current?.version !== result.entry.version) {
-      refreshWarning =
-        "The refreshed library listing does not show the written version.";
+    if (listing && result.status !== "not-saved") {
+      const current = listing.find((entry) => entry.id === result.entry.id);
+      if (current?.version !== result.entry.version) {
+        refreshWarning =
+          "The refreshed library listing does not show the written version.";
+      }
     }
     return {
       result,
@@ -748,27 +793,25 @@ export async function submitUpdateWithPreview(
     }
   }
 
-  if (result.status !== "not-saved") {
-    // A change already observed in the listing also retires this offer.
-    const original = listing?.find((entry) => entry.id === offer.entry.id);
-    if (original && differsFromReview(original, offer.entry)) {
-      state.requiresFreshOffer = true;
-    }
-    await refreshEntry(offer.entry.id, "original library entry");
+  // A change already observed in the listing also retires this offer.
+  const original = listing?.find((entry) => entry.id === offer.entry.id);
+  if (original && differsFromReview(original, offer.entry)) {
+    state.requiresFreshOffer = true;
+  }
+  await refreshEntry(offer.entry.id, "original library entry");
 
-    if (VALID_NAME.test(name) && name !== offer.entry.name) {
-      const savedId = beltId(SAVE_AS_NEW_ORIGIN, name);
-      // Even if the claimant disappears, keep a conflict reported by put.
-      if (!(await refreshEntry(savedId, "saved destination"))) {
-        state.nameIssue ??= "unavailable";
-      }
-      await refreshEntry(beltId("imported", name), "same-name imported entry");
+  if (VALID_NAME.test(name) && name !== offer.entry.name) {
+    const savedId = beltId(SAVE_AS_NEW_ORIGIN, name);
+    // Even if the claimant disappears, keep a conflict reported by put.
+    if (!(await refreshEntry(savedId, "saved destination"))) {
+      state.nameIssue ??= "unavailable";
     }
+    await refreshEntry(beltId("imported", name), "same-name imported entry");
   }
 
   const preview = buildUpdateWritePreview(
     offer,
-    result.status === "not-saved" ? (listing ?? entries) : latest,
+    { entries: latest, unreadable: [] },
     name,
     state,
   );
