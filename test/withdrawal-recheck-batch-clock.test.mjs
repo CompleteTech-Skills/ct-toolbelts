@@ -180,6 +180,7 @@ test("batch straddling cache expiry keeps last successful check date, version sc
   assert.equal(supplierCalls, 1);
   assert.equal(freshAlpha2.refreshed, false);
   assert.equal(freshAlpha2.source, "cache");
+  assert.deepEqual(freshAlpha2.saved, initialAlpha1.saved);
   assert.equal(freshAlpha2.noticeCheck.status, "clear");
   assert.equal(freshAlpha2.noticeCheck.notice, null);
   assert.equal(freshAlpha2.noticeCheck.stale, false);
@@ -191,6 +192,7 @@ test("batch straddling cache expiry keeps last successful check date, version sc
   assert.equal(supplierCalls, 1);
   assert.equal(boundaryBeta.refreshed, false);
   assert.equal(boundaryBeta.source, "cache");
+  assert.deepEqual(boundaryBeta.saved, initialAlpha1.saved);
   assert.equal(boundaryBeta.noticeCheck.status, "warn");
   assert.equal(boundaryBeta.noticeCheck.stale, false);
   assert.equal(boundaryBeta.noticeCheck.lastChecked, T0);
@@ -224,7 +226,7 @@ test("batch straddling cache expiry keeps last successful check date, version sc
   ]) {
     assert.equal(result.refreshed, false);
     assert.equal(result.source, "cache");
-    assert.equal(result.saved.checkedAt, T0);
+    assert.deepEqual(result.saved, initialAlpha1.saved);
     assert.equal(result.noticeCheck.stale, true);
     assert.equal(result.noticeCheck.lastChecked, T0);
     const screen = withdrawalReviewScreen(
@@ -236,7 +238,9 @@ test("batch straddling cache expiry keeps last successful check date, version sc
       ),
     );
     const html = renderNodes(screen.body);
-    assertDisplayedCheckDate(html, T0, result.noticeCheck.needsPerson);
+    const withdrawn = result.noticeCheck.status === "warn";
+    assert.equal(screen.stage, withdrawn ? "notice-review" : "belt");
+    assertDisplayedCheckDate(html, T0, withdrawn);
     assert.doesNotMatch(html, new RegExp(escapeRegExp(T_EXPIRED)));
     assert.doesNotMatch(html, new RegExp(escapeRegExp(T_FAILED_LATER)));
   }
@@ -319,6 +323,7 @@ test("batch straddling cache expiry keeps last successful check date, version sc
     [entries[3], reusedGamma],
   ]) {
     assert.equal(result.saved.checkedAt, T_REFRESHED);
+    assert.deepEqual(result.saved.list, refreshedAlpha1.saved.list);
     assert.equal(result.noticeCheck.stale, false);
     assert.equal(result.noticeCheck.lastChecked, T_REFRESHED);
     const screen = withdrawalReviewScreen(
@@ -330,6 +335,10 @@ test("batch straddling cache expiry keeps last successful check date, version sc
       ),
     );
     const html = renderNodes(screen.body);
+    assert.equal(
+      screen.stage,
+      result.noticeCheck.status === "warn" ? "notice-review" : "belt",
+    );
     assertDisplayedCheckDate(html, T_REFRESHED, false);
   }
 
@@ -339,6 +348,7 @@ test("batch straddling cache expiry keeps last successful check date, version sc
     now: clock.now(),
     maxAgeMs: DAY,
   });
+  assert.equal(freshScope.rows[0].noticeCheck.notice.reason, ALPHA_REASON_2);
   assert.deepEqual(
     freshScope.rows.map((row) => [
       row.id,
@@ -364,7 +374,7 @@ test("batch straddling cache expiry keeps last successful check date, version sc
   );
   const alphaGate = readWithdrawalReviewAction({}, alphaInput);
   assert.equal(alphaGate.stage, "notice-review");
-  assert.match(renderNodes(alphaGate.body), new RegExp(ALPHA_REASON_2));
+  assert.ok(renderNodes(alphaGate.body).includes(ALPHA_REASON_2));
 
   const alphaCancelled = readWithdrawalReviewAction(
     { action: ["cancel-notice"], request: ["req-choice-alpha"] },
@@ -379,6 +389,9 @@ test("batch straddling cache expiry keeps last successful check date, version sc
     "3.1.0",
     "req-choice-beta",
   );
+  const betaGate = readWithdrawalReviewAction({}, betaInput);
+  assert.equal(betaGate.stage, "notice-review");
+  assert.ok(renderNodes(betaGate.body).includes(BETA_REASON));
   const betaContinued = readWithdrawalReviewAction(
     { action: ["review-notice"], request: ["req-choice-beta"] },
     betaInput,
