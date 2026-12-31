@@ -163,9 +163,12 @@ test("corrections and simultaneous submissions resolve one visible answer", asyn
     const { waiting } = await openQuestion(lifecycle);
     const submit = lifecycle.actions[SAVE_QUESTION_ACTION];
     const first = submit(values("invalid/name"));
-    const concurrent = await submit(values("must-not-be-delivered"));
-    assert.match(concurrent.main, /check-web-links/);
-    const correction = await first;
+    const concurrent = submit(values("must-not-be-delivered"));
+    const [correction, concurrentCorrection] = await Promise.all([
+      first,
+      concurrent,
+    ]);
+    assert.equal(concurrentCorrection.main, correction.main);
     assert.match(correction.main, /invalid\/name/);
     assert.equal(library.writes.length, 0);
 
@@ -176,6 +179,23 @@ test("corrections and simultaneous submissions resolve one visible answer", asyn
       ["corrected-belt"],
     );
     assert.equal(library.writes[0].belt.items.length, 1);
+  });
+});
+
+test("simultaneous save submissions both return the saved view", async () => {
+  await withTempLibrary(async (library) => {
+    const lifecycle = createSaveQuestionPageLifecycle({ library });
+    const { waiting } = await openQuestion(lifecycle);
+    const submit = lifecycle.actions[SAVE_QUESTION_ACTION];
+    const first = submit(values("double-click-belt"));
+    const concurrent = submit(values("must-not-be-delivered"));
+    const [saved, concurrentSaved] = await Promise.all([first, concurrent]);
+
+    assert.equal(concurrentSaved.main, saved.main);
+    assert.match(saved.main, /The belt was saved/);
+    await waiting;
+    assert.equal(library.writes.length, 1);
+    assert.equal(library.writes[0].belt.name, "double-click-belt");
   });
 });
 

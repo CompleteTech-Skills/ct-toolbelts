@@ -37,7 +37,7 @@ export function createSaveQuestionPageLifecycle(
 ): SaveQuestionPageLifecycle {
   let currentView: PickerView = terminalView("Waiting for a save question.");
   let state: "idle" | "pending" | "complete" | "closed" = "idle";
-  let actionInFlight = false;
+  let actionInFlight: Promise<ReturnType<typeof renderUpdate>> | null = null;
   let transition: (() => void) | null = null;
 
   const changed = (): void => {
@@ -91,11 +91,12 @@ export function createSaveQuestionPageLifecycle(
     style: PICKER_STYLE,
     actions: {
       [SAVE_QUESTION_ACTION]: async (values) => {
-        if (state !== "pending" || actionInFlight) {
+        if (state !== "pending") {
           return renderUpdate(currentView);
         }
-        actionInFlight = true;
-        try {
+        if (actionInFlight) return actionInFlight;
+
+        const action = (async () => {
           if (!bridge.handleAction(values as ActionValues)) {
             return renderUpdate(currentView);
           }
@@ -103,8 +104,12 @@ export function createSaveQuestionPageLifecycle(
             transition = resolve;
           });
           return renderUpdate(currentView);
+        })();
+        actionInFlight = action;
+        try {
+          return await action;
         } finally {
-          actionInFlight = false;
+          if (actionInFlight === action) actionInFlight = null;
         }
       },
     },
