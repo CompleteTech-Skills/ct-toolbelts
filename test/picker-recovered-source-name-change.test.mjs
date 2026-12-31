@@ -194,6 +194,129 @@ test("distinguishes a changed name with no new source from a recovery name chang
   assert.match(html, /new-name/);
 });
 
+test("does not attribute a rename to a recovered site that still lists the former name", () => {
+  const previousListings = merge([
+    {
+      source: "site-z",
+      name: "zeta-tool",
+      listingUrl: "https://site-z.example/zeta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+  const currentListings = merge([
+    {
+      source: "site-z",
+      name: "zeta-tool",
+      listingUrl: "https://site-z.example/zeta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-b",
+      name: "zeta-tool",
+      listingUrl: "https://site-b.example/zeta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-a",
+      name: "alpha-tool",
+      listingUrl: "https://site-a.example/alpha-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+  const input = {
+    previous: {
+      query: "tool",
+      listings: previousListings,
+      skipped: [{ source: "site-b", reason: "timeout" }],
+    },
+    current: { query: "tool", listings: currentListings, skipped: [] },
+    selectedIds: [previousListings[0].id],
+  };
+
+  const view = recoveredSourceNameChangeView(input);
+  const item = view.comparison.items[0];
+  assert.equal(item.status, "name-changed-without-new-source");
+  assert.equal(item.formerName, "zeta-tool");
+  assert.equal(item.currentName, "alpha-tool");
+  assert.deepEqual(item.addedSources, ["site-a", "site-b"]);
+  assert.deepEqual(item.newlyContributingSites, []);
+  assert.match(
+    renderNodes([view.section]),
+    /no newly contributing recovered site/i,
+  );
+  assert.equal(
+    view.announcement,
+    "No selected skills changed name after a source recovered.",
+  );
+});
+
+test("names only recovered sites that list a different name as causes of a rename", () => {
+  const previousListings = merge([
+    {
+      source: "site-z",
+      name: "zeta-tool",
+      listingUrl: "https://site-z.example/zeta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+  const currentListings = merge([
+    {
+      source: "site-z",
+      name: "zeta-tool",
+      listingUrl: "https://site-z.example/zeta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-b",
+      name: "zeta-tool",
+      listingUrl: "https://site-b.example/zeta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-a",
+      name: "alpha-tool",
+      listingUrl: "https://site-a.example/alpha-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-c",
+      name: "beta-tool",
+      listingUrl: "https://site-c.example/beta-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+  const comparison = compareRecoveredSourceNameChanges({
+    previous: {
+      query: "tool",
+      listings: previousListings,
+      skipped: [
+        { source: "site-a", reason: "timeout" },
+        { source: "site-b", reason: "offline" },
+        { source: "site-c", reason: "error" },
+      ],
+    },
+    current: { query: "tool", listings: currentListings, skipped: [] },
+    selectedIds: [previousListings[0].id],
+  });
+
+  const item = comparison.items[0];
+  assert.equal(item.status, "name-changed-on-recovery");
+  assert.deepEqual(item.addedSources, ["site-a", "site-b", "site-c"]);
+  assert.deepEqual(item.newlyContributingSites, [
+    { source: "site-a", previousReason: "timeout", aliases: ["alpha-tool"] },
+    { source: "site-c", previousReason: "error", aliases: ["beta-tool"] },
+  ]);
+});
+
 test("handles a second failure of a previously unavailable source", () => {
   const previousListings = merge([
     {

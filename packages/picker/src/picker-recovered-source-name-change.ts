@@ -400,8 +400,11 @@ export function compareRecoveredSourceNameChanges<
     const formerName = previousEntry.name;
     const currentName = currentEntry.name;
     const nameChanged = formerName !== currentName;
+    const nameChangingRecoveredSites = newlyContributingSites.filter((site) =>
+      site.aliases.some((alias) => alias !== formerName),
+    );
 
-    if (nameChanged && newlyContributingSites.length > 0) {
+    if (nameChanged && nameChangingRecoveredSites.length > 0) {
       items.push({
         status: "name-changed-on-recovery",
         selectedId,
@@ -413,7 +416,7 @@ export function compareRecoveredSourceNameChanges<
         previousSources,
         currentSources,
         addedSources,
-        newlyContributingSites,
+        newlyContributingSites: nameChangingRecoveredSites,
       });
     } else if (nameChanged) {
       items.push({
