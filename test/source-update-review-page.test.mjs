@@ -667,6 +667,44 @@ test("returning from inspection reopens it when the reader changes content at th
   );
 });
 
+test("returning from inspection reopens it after proposeSnapshot changes content at the same revision", () => {
+  const activeEntry = makeEntry();
+  const active = makeSnapshot(1, [activeEntry]);
+  const initialProposed = makeSnapshot(
+    2,
+    [activeEntry],
+    [makeEntry({ baseUrl: "https://mirror-a.example" })],
+  );
+  const changedProposed = makeSnapshot(
+    2,
+    [activeEntry],
+    [makeEntry({ baseUrl: "https://mirror-b.example" })],
+  );
+  const page = createSourceUpdateReviewPage({
+    activeSnapshot: active,
+    proposedSnapshot: initialProposed,
+  });
+
+  page.open();
+  const inspected = page.submit({ action: [INSPECT_LATEST_CHANGE_ACTION] });
+  const heldReturnForm = findForm(inspected.view, RETURN_TO_INBOX_ACTION);
+  assert.ok(heldReturnForm);
+
+  page.proposeSnapshot(changedProposed);
+  const refreshedInspection = page.submit(heldReturnForm.fields);
+  assert.equal(refreshedInspection.status, "inspecting-change");
+  assert.equal(refreshedInspection.revision, 2);
+  assert.equal(refreshedInspection.proposalChangedDuringReview, true);
+  assert.match(
+    renderNodes(refreshedInspection.view.body),
+    /Proposal changed during review/i,
+  );
+  assert.match(
+    renderNodes(refreshedInspection.view.body),
+    /Differs in: baseUrl/,
+  );
+});
+
 test("cancels review and records cancellation intention only in memory", () => {
   const active = makeSnapshot(1, [makeEntry()]);
   const proposed = makeSnapshot(2, active.state.list.sources, [
@@ -811,6 +849,36 @@ test("falls back to previous good snapshot and preserves pending notices when ne
       step.preservedNotices.some((notice) => notice.kind === "update-failed"),
       true,
     );
+  });
+
+  await t.test("when Inspect action refresh throws", () => {
+    const { active, good } = createFixture();
+    let broken = false;
+    const page = createSourceUpdateReviewPage({
+      activeSnapshot: active,
+      proposedSnapshot: good,
+      readProposedSnapshot: () => {
+        if (broken) throw new Error("unreadable during inspect");
+        return good;
+      },
+    });
+
+    page.open();
+    broken = true;
+    const step = page.submit({ action: [INSPECT_LATEST_CHANGE_ACTION] });
+    assert.equal(step.status, "fallback");
+    assert.equal(step.fallbackActive, true);
+    assert.match(step.message, /unreadable during inspect/);
+    assert.ok(
+      step.preservedNotices.some((notice) => notice.kind === "new-source"),
+    );
+    assert.ok(
+      step.preservedNotices.some((notice) => notice.kind === "update-failed"),
+    );
+    const html = renderNodes(step.view.body);
+    assert.match(html, /previous good snapshot/i);
+    assert.match(html, /unreadable during inspect/);
+    assert.match(html, /New source available: Example Catalog\./);
   });
 
   await t.test("when reportUnreadableUpdate is called explicitly", () => {

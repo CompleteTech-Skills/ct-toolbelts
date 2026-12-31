@@ -414,6 +414,7 @@ export function createSourceUpdateReviewPage(
 
   let fallbackNotice: SourceNotice | null = null;
   let proposalChangedDuringReview = false;
+  let inspectedSnapshotFingerprint: string | null = null;
   let lastRecordedCount = 0;
 
   function currentSnapshot(): SourceReviewSnapshot {
@@ -569,6 +570,7 @@ export function createSourceUpdateReviewPage(
 
   function buildInspectChangeStep(): SourceUpdateReviewPageStep {
     const snapshot = currentSnapshot();
+    inspectedSnapshotFingerprint = snapshotFingerprint(lastGoodSnapshot);
     const optIns = mergedOptIns(snapshot, explicitOptIns);
     const comparedFrom = previousGoodSnapshot ?? activeSnapshot;
     const catchupView = sourceReviewRevisionCatchupView({
@@ -633,6 +635,9 @@ export function createSourceUpdateReviewPage(
     const action = singleValue(values, "action");
 
     if (action === INSPECT_LATEST_CHANGE_ACTION) {
+      if (refresh.failed && refresh.message !== null) {
+        return buildFallbackStep(refresh.message);
+      }
       return buildInspectChangeStep();
     }
 
@@ -643,7 +648,8 @@ export function createSourceUpdateReviewPage(
       const submittedRevision = singleValue(values, "revision");
       if (
         refresh.changed ||
-        submittedRevision !== String(lastGoodSnapshot.state.list.revision)
+        submittedRevision !== String(lastGoodSnapshot.state.list.revision) ||
+        inspectedSnapshotFingerprint !== lastGoodFingerprint
       ) {
         proposalChangedDuringReview = true;
         return buildInspectChangeStep();
