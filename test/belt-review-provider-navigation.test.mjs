@@ -438,8 +438,9 @@ test("refresh skips earlier removed groups when choosing the next remaining grou
   navigation.handle({
     action: [BELT_REVIEW_PROVIDER_FOCUS_ACTION],
     request: ["req-ordered-1"],
-    group: [initialGroups[1].key],
+    group: [initialGroups[1].targetId],
   });
+  assert.equal(navigation.state().focusedKey, initialGroups[1].key);
 
   navigation.refresh({
     requestId: "req-ordered-2",
