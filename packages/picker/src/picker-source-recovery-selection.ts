@@ -19,6 +19,7 @@ export type StillUnavailableSourceEntry = {
 export type RecoveredSourceStatus =
   | "recovered-with-additions"
   | "recovered-without-additions"
+  | "recovered-with-uncertain-results"
   | "recovered-empty";
 
 export type RecoveredSourceSummary = {
@@ -40,6 +41,15 @@ export type RecoveryNewResult = {
   readonly trust: string;
   readonly scores: readonly AttributedScore[];
   readonly addedByRecoveredSources: readonly string[];
+};
+
+export type RecoveryUnsureResult = {
+  readonly id: string;
+  readonly kind: ResultRow["kind"];
+  readonly name: string;
+  readonly provider: string | null;
+  readonly sources: readonly string[];
+  readonly selectedCandidate: boolean;
 };
 
 export type RecoveryExistingRowUpdate = {
@@ -84,6 +94,7 @@ export type SourceRecoveryComparison =
       readonly stillUnavailableSources: readonly StillUnavailableSourceEntry[];
       readonly newlySkippedSources: readonly SkippedSourceEntry[];
       readonly newResults: readonly RecoveryNewResult[];
+      readonly unsureResults: readonly RecoveryUnsureResult[];
       readonly updatedExistingRows: readonly RecoveryExistingRowUpdate[];
       readonly selectedItemsWithNewScores: readonly RecoveryExistingRowUpdate[];
     };
@@ -146,10 +157,11 @@ function sameRecoveryCandidate(left: ResultRow, right: ResultRow): boolean {
 function matchPreviousRows(
   previousRows: readonly ResultRow[],
   currentRows: readonly ResultRow[],
-): Map<string, ResultRow> {
+): { matched: Map<string, ResultRow>; unsureCurrentIds: Set<string> } {
   const previousById = indexFirstById(previousRows);
   const matched = new Map<string, ResultRow>();
   const claimedPreviousIds = new Set<string>();
+  const unsureCurrentIds = new Set<string>();
 
   for (const row of currentRows) {
     const exact = previousById.get(row.id);
@@ -172,9 +184,11 @@ function matchPreviousRows(
     if (candidates.length === 1 && reverseCandidates.length === 1) {
       matched.set(row.id, candidates[0]!);
       claimedPreviousIds.add(candidates[0]!.id);
+    } else if (candidates.length > 0) {
+      unsureCurrentIds.add(row.id);
     }
   }
-  return matched;
+  return { matched, unsureCurrentIds };
 }
 
 function skippedBySourceMap(
@@ -303,10 +317,14 @@ export function compareSourceRecoverySelection(
     }
   }
 
-  const previousByCurrentId = matchPreviousRows(previous.rows, current.rows);
+  const { matched: previousByCurrentId, unsureCurrentIds } = matchPreviousRows(
+    previous.rows,
+    current.rows,
+  );
   const seenCurrentIds = new Set<string>();
 
   const newResults: RecoveryNewResult[] = [];
+  const unsureResults: RecoveryUnsureResult[] = [];
   const updatedExistingRows: RecoveryExistingRowUpdate[] = [];
   const selectedItemsWithNewScores: RecoveryExistingRowUpdate[] = [];
 
@@ -334,6 +352,24 @@ export function compareSourceRecoverySelection(
     const prevRow = previousByCurrentId.get(row.id);
 
     if (prevRow === undefined) {
+      if (unsureCurrentIds.has(row.id)) {
+        const possiblePreviousRows = previous.rows.filter((candidate) =>
+          sameRecoveryCandidate(candidate, row),
+        );
+        unsureResults.push({
+          id: row.id,
+          kind: row.kind,
+          name: row.name,
+          provider: row.provider,
+          sources: currentSources,
+          selectedCandidate:
+            selectedSet.has(row.id) ||
+            possiblePreviousRows.some((candidate) =>
+              selectedSet.has(candidate.id),
+            ),
+        });
+        continue;
+      }
       const addedByRecoveredSources = currentSources.filter((source) =>
         recoveredReasonBySource.has(source),
       );
@@ -428,6 +464,9 @@ export function compareSourceRecoverySelection(
       counts.newResultCount > 0 ||
       counts.updatedExistingCount > 0 ||
       counts.addedScoreCount > 0;
+    const uncertainResultCount = unsureResults.filter((row) =>
+      row.sources.includes(source),
+    ).length;
     const hasRecoveredListings = current.rows.some((row) =>
       row.sources.includes(source),
     );
@@ -436,9 +475,11 @@ export function compareSourceRecoverySelection(
       previousReason,
       status: hasAdditions
         ? "recovered-with-additions"
-        : hasRecoveredListings
-          ? "recovered-without-additions"
-          : "recovered-empty",
+        : uncertainResultCount > 0
+          ? "recovered-with-uncertain-results"
+          : hasRecoveredListings
+            ? "recovered-without-additions"
+            : "recovered-empty",
       newResultCount: counts.newResultCount,
       updatedExistingCount: counts.updatedExistingCount,
       addedScoreCount: counts.addedScoreCount,
@@ -458,6 +499,7 @@ export function compareSourceRecoverySelection(
     stillUnavailableSources,
     newlySkippedSources,
     newResults,
+    unsureResults,
     updatedExistingRows,
     selectedItemsWithNewScores,
   };
@@ -484,6 +526,20 @@ function renderSourceStatusList(
           "li",
           {},
           `${entry.source}: Recovered; its existing listings added no new results or scores (was ${prevLabel}).`,
+        ),
+      );
+    } else if (entry.status === "recovered-with-uncertain-results") {
+      items.push(
+        el(
+          "li",
+          {},
+          `${entry.source}: Recovered; ${countLabel(
+            summary.unsureResults.filter((row) =>
+              row.sources.includes(entry.source),
+            ).length,
+            "result",
+            "results",
+          )} could not be matched to earlier rows (was ${prevLabel}).`,
         ),
       );
     } else {
@@ -545,6 +601,51 @@ function renderSourceStatusList(
     return [el("p", {}, "No skipped sources changed status.")];
   }
   return [el("ul", { "aria-label": "Source recovery status" }, ...items)];
+}
+
+function renderUnsureResults(
+  rows: readonly RecoveryUnsureResult[],
+): ViewNode[] {
+  if (rows.length === 0) {
+    return [el("p", {}, "No results need an uncertain match.")];
+  }
+  return [
+    el(
+      "ul",
+      { "aria-label": "Results with uncertain matches" },
+      ...rows.map((row) =>
+        el(
+          "li",
+          {},
+          el("h4", {}, row.name),
+          el(
+            "dl",
+            {},
+            el("dt", {}, "Result ID"),
+            el("dd", {}, row.id),
+            el("dt", {}, "Kind"),
+            el("dd", {}, row.kind),
+            el("dt", {}, "Provider"),
+            el("dd", {}, row.provider ?? "Provider not known"),
+            el("dt", {}, "Sources"),
+            el(
+              "dd",
+              {},
+              row.sources.length > 0 ? row.sources.join(", ") : "None",
+            ),
+            el("dt", {}, "Selection"),
+            el(
+              "dd",
+              {},
+              row.selectedCandidate
+                ? "May match a selected item"
+                : "No selected match known",
+            ),
+          ),
+        ),
+      ),
+    ),
+  ];
 }
 
 function renderNewResults(rows: readonly RecoveryNewResult[]): ViewNode[] {
@@ -765,6 +866,8 @@ export function sourceRecoverySelectionView(
     ...renderSourceStatusList(summary),
     el("h3", {}, "New results"),
     ...renderNewResults(summary.newResults),
+    el("h3", {}, "Results with uncertain matches"),
+    ...renderUnsureResults(summary.unsureResults),
     el("h3", {}, "Existing results with new listings"),
     ...renderExistingUpdates(summary.updatedExistingRows),
     el("h3", {}, "Selected items with additional scores"),

@@ -338,6 +338,48 @@ test("keeps duplicate names with distinct stable row identities separate", () =>
   );
 });
 
+test("keeps ambiguous same-name merged rows out of new results and marks selection as possible", () => {
+  const previous = offlineState(
+    "format",
+    [
+      row("skill-m1", "Format helper", ["site-a"]),
+      row("skill-m2", "Format helper", ["site-a"]),
+    ],
+    [{ source: "site-b", reason: "offline", message: "offline" }],
+    ["skill-m1"],
+  );
+  const current = resultsState("format", [
+    row("skill-m1-merged", "Format helper", ["site-a", "site-b"]),
+    row("skill-m2", "Format helper", ["site-a"]),
+  ]);
+
+  const result = sourceRecoverySelectionView({ previous, current });
+  assert.deepEqual(result.summary.newResults, []);
+  assert.deepEqual(result.summary.updatedExistingRows, []);
+  assert.deepEqual(result.summary.unsureResults, [
+    {
+      id: "skill-m1-merged",
+      kind: "skill",
+      name: "Format helper",
+      provider: "example-org",
+      sources: ["site-a", "site-b"],
+      selectedCandidate: true,
+    },
+  ]);
+  assert.deepEqual(result.summary.recoveredSources[0], {
+    source: "site-b",
+    previousReason: "offline",
+    status: "recovered-with-uncertain-results",
+    newResultCount: 0,
+    updatedExistingCount: 0,
+    addedScoreCount: 0,
+  });
+  const html = renderNodes([result.section]);
+  assert.match(html, /Results with uncertain matches/);
+  assert.match(html, /May match a selected item/);
+  assert.match(html, /could not be matched to earlier rows/);
+});
+
 test("reports a second source failing during recovery", () => {
   const previous = resultsState(
     "deploy",
