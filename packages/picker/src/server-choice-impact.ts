@@ -50,7 +50,8 @@ export type ToolNameCoverage = {
   readonly pendingEntries: readonly ToolCoverageEntry[];
   readonly needsSetupEntries: readonly ToolCoverageEntry[];
   readonly distinctServers: readonly string[];
-  readonly distinctAddresses: readonly (string | null)[];
+  /** Valid package specifications and normalized HTTPS URLs in first-seen order. */
+  readonly distinctAddresses: readonly string[];
   readonly distinctFingerprints: readonly string[];
   readonly hasDistinctFingerprints: boolean;
   readonly hasSeparateAddresses: boolean;
@@ -140,21 +141,29 @@ function uniqueValues<T>(values: readonly T[]): T[] {
   return out;
 }
 
-function hasMatchingFingerprintOnSeparateAddresses(
-  entries: readonly ToolCoverageEntry[],
-): boolean {
-  const locationsByFingerprint = new Map<string, Set<string>>();
+function summarizeAddresses(entries: readonly ToolCoverageEntry[]) {
+  const addresses = new Set<string>();
+  const firstAddressByFingerprint = new Map<string, string>();
+  let matchingFingerprintOnSeparateAddresses = false;
   for (const entry of entries) {
-    const location = `${entry.addressKind}:${entry.address ?? ""}`;
-    let locations = locationsByFingerprint.get(entry.fingerprint);
-    if (locations === undefined) {
-      locations = new Set<string>();
-      locationsByFingerprint.set(entry.fingerprint, locations);
+    // The planner validates supplied addresses before checking for name conflicts.
+    if (entry.address === null || entry.excludedReason === "bad-address")
+      continue;
+    const address =
+      entry.addressKind === "url" ? new URL(entry.address).href : entry.address;
+    addresses.add(address);
+    const first = firstAddressByFingerprint.get(entry.fingerprint);
+    if (first === undefined) {
+      firstAddressByFingerprint.set(entry.fingerprint, address);
+    } else if (first !== address) {
+      matchingFingerprintOnSeparateAddresses = true;
     }
-    locations.add(location);
-    if (locations.size > 1) return true;
   }
-  return false;
+  return {
+    distinctAddresses: [...addresses],
+    hasSeparateAddresses: addresses.size > 1,
+    matchingFingerprintOnSeparateAddresses,
+  };
 }
 
 function buildEntryStatusMap(remainderResult: ServerRefusalRemainder): Map<
@@ -282,16 +291,15 @@ function classifyToolName(
   const distinctServers = uniqueValues(
     originalEntries.map((entry) => entry.server),
   );
-  const distinctAddresses = uniqueValues(
-    originalEntries.map((entry) => entry.address),
-  );
+  const {
+    distinctAddresses,
+    hasSeparateAddresses,
+    matchingFingerprintOnSeparateAddresses,
+  } = summarizeAddresses(originalEntries);
   const distinctFingerprints = uniqueValues(
     originalEntries.map((entry) => entry.fingerprint),
   );
   const hasDistinctFingerprints = distinctFingerprints.length > 1;
-  const hasSeparateAddresses = distinctAddresses.length > 1;
-  const matchingFingerprintOnSeparateAddresses =
-    hasMatchingFingerprintOnSeparateAddresses(originalEntries);
 
   const hasExplicitRefusal = refusedEntries.length > 0;
   const hasBlockedEntry = blockedEntries.length > 0;

@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
 import { explainServerChoiceImpact } from "../packages/picker/src/server-choice-impact.ts";
 
@@ -168,6 +169,134 @@ test("matching definitions at separate addresses remain distinct entries when on
   assert.match(html, /https:\/\/primary\.example\.test\/mcp/);
   assert.match(html, /https:\/\/mirror\.example\.test\/mcp/);
   assert.match(html, /distinct/i);
+});
+
+test("a local server with no address stays visible without adding a location", () => {
+  const url = "https://example.test/mcp";
+  const tools = [{ name: "lookup", fingerprint: hash("a") }];
+  const source = JSON.stringify(
+    makeBelt([
+      urlServer("alpha", url, tools),
+      { kind: "tool", server: "beta", tools },
+    ]),
+  );
+  const parsed = readBelt(source, "local");
+  assert.equal(parsed.ok, true);
+  const known = [{ server: "alpha", url }];
+  const impact = explainServerChoiceImpact({ belt: parsed.belt, known });
+  const [lookup] = impact.stillPresentTools;
+  assert.equal(lookup.blockedEntries[0].server, "beta");
+  assert.equal(lookup.blockedEntries[0].excludedReason, "no-address");
+  assert.equal(lookup.blockedEntries[0].address, null);
+  assert.equal(lookup.hasSeparateAddresses, false);
+  assert.equal(lookup.matchingFingerprintOnSeparateAddresses, false);
+  assert.deepEqual(lookup.distinctAddresses, [url]);
+  const html = renderPage(impact.view);
+  assert.match(html, /beta \(no address, .*blocked \(no-address\)/);
+  assert.doesNotMatch(html, /separate addresses/i);
+
+  const present = explainServerChoiceImpact({
+    belt: parsed.belt,
+    known: [...known, { server: "beta" }],
+  });
+  const [available] = present.unaffectedTools;
+  assert.equal(available.remainingEntries.length, 2);
+  assert.equal(available.hasSeparateAddresses, false);
+  assert.equal(available.matchingFingerprintOnSeparateAddresses, false);
+});
+
+test("equivalent HTTPS URLs count once while each server keeps its original URL", () => {
+  const url = "https://example.test/mcp";
+  const alias = "https://EXAMPLE.test:443/mcp";
+  const tools = [{ name: "lookup", fingerprint: hash("a") }];
+  const parsed = readBelt(
+    JSON.stringify(
+      makeBelt([
+        urlServer("alpha", url, tools),
+        urlServer("beta", alias, tools),
+      ]),
+    ),
+    "portable",
+  );
+  assert.equal(parsed.ok, true);
+  const impact = explainServerChoiceImpact({
+    belt: parsed.belt,
+    known: [{ server: "alpha", url }],
+    answers: { beta: "refuse" },
+  });
+  assert.equal(impact.remainderResult.plan.offers[0].url, url);
+  const [lookup] = impact.stillPresentTools;
+  assert.deepEqual(
+    lookup.originalEntries.map(({ server, address, status }) => [
+      server,
+      address,
+      status,
+    ]),
+    [
+      ["alpha", url, "present"],
+      ["beta", alias, "refused"],
+    ],
+  );
+  assert.equal(lookup.hasSeparateAddresses, false);
+  assert.equal(lookup.matchingFingerprintOnSeparateAddresses, false);
+  assert.deepEqual(lookup.distinctAddresses, [url]);
+  const html = renderPage(impact.view);
+  assert.ok(html.includes(url));
+  assert.ok(html.includes(alias));
+  assert.doesNotMatch(html, /separate addresses/i);
+});
+
+test("invalid and ambiguous addresses do not count, but a valid conflicting URL does", () => {
+  const url = "https://example.test/mcp";
+  const other = "https://example.test/other";
+  const tools = [{ name: "lookup", fingerprint: hash("a") }];
+  const items = [
+    urlServer("alpha", url, tools),
+    urlServer("invalid", "not a URL", tools),
+    npmServer("unpinned", "npm:lookup@latest", tools),
+    { ...urlServer("ambiguous", other, tools), package: "npm:lookup@1.0.0" },
+  ];
+  const known = [
+    { server: "alpha", url },
+    { server: "conflict", url },
+  ];
+  const impact = explainServerChoiceImpact({ belt: makeBelt(items), known });
+  const [lookup] = impact.stillPresentTools;
+  assert.deepEqual(
+    lookup.blockedEntries.map((entry) => entry.excludedReason),
+    ["bad-address", "bad-address", "bad-address"],
+  );
+  assert.equal(lookup.hasSeparateAddresses, false);
+  assert.equal(lookup.matchingFingerprintOnSeparateAddresses, false);
+  assert.deepEqual(lookup.distinctAddresses, [url]);
+
+  const conflict = explainServerChoiceImpact({
+    belt: makeBelt([...items, urlServer("conflict", other, tools)]),
+    known,
+  });
+  const [split] = conflict.stillPresentTools;
+  assert.equal(split.blockedEntries.at(-1).excludedReason, "name-in-use");
+  assert.deepEqual(split.distinctAddresses, [url, other]);
+  assert.equal(split.hasSeparateAddresses, true);
+  assert.equal(split.matchingFingerprintOnSeparateAddresses, true);
+});
+
+test("package locations use the exact specification including version", () => {
+  const pkg = "npm:lookup@1.0.0";
+  const tools = [{ name: "lookup", fingerprint: hash("a") }];
+  for (const other of [pkg, "npm:lookup@1.0.1", "oci:lookup@1.0.0"]) {
+    const impact = explainServerChoiceImpact({
+      belt: makeBelt([
+        npmServer("alpha", pkg, tools),
+        npmServer("beta", other, tools),
+      ]),
+      known: [{ server: "alpha", package: pkg }],
+      answers: { beta: "refuse" },
+    });
+    const [lookup] = impact.stillPresentTools;
+    assert.equal(lookup.hasSeparateAddresses, other !== pkg);
+    assert.equal(lookup.matchingFingerprintOnSeparateAddresses, other !== pkg);
+  }
 });
 
 test("reversing a choice updates coverage without mutating previous inputs or results", () => {
