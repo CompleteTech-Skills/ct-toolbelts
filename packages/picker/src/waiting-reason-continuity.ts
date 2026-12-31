@@ -11,6 +11,7 @@ import {
 
 export type WaitingReasonContinuityEntry = {
   readonly request: WaitingRequest;
+  /** One-based position of the distinct request time within the group. */
   readonly requestOrder: number;
   readonly askedAtMs: number;
   readonly isMostRecentlyRequested: boolean;
@@ -70,6 +71,23 @@ const UNSAFE_TEXT_PATTERN =
 
 function cleanText(value: string): string {
   return value.replace(UNSAFE_TEXT_PATTERN, "");
+}
+
+// Follow waiting-belt-progress for exact keys. Escape literal backslashes too,
+// so a typed escape stays distinct from the character it represents.
+const RTL_TEXT =
+  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+function displayIdentifier(value: string): string {
+  const toEscape =
+    RTL_TEXT.test(value) || value !== value.normalize("NFC")
+      ? /[\\\p{White_Space}\p{Cc}\P{ASCII}]/gu
+      : /[\\\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu;
+  return value.replace(toEscape, (character) =>
+    character === "\\"
+      ? "\\\\"
+      : `\\u{${character.codePointAt(0)!.toString(16)}}`,
+  );
 }
 
 function compareCodeUnits(left: string, right: string): number {
@@ -188,21 +206,15 @@ function questionKey(request: WaitingRequest): string {
   ]);
 }
 
-function entryLabel(
-  isMostRecentlyRequested: boolean,
-  tiesLatestTimestamp: boolean,
-  predatesMostRecentlyRequested: boolean,
-): string {
-  if (isMostRecentlyRequested && tiesLatestTimestamp) {
-    return "Tied for most recently requested time (does not mean newest release)";
-  }
+function entryLabel(isMostRecentlyRequested: boolean, tied: boolean): string {
   if (isMostRecentlyRequested) {
-    return "Most recently requested version (does not mean newest release)";
+    return tied
+      ? "Tied for most recently requested time (does not mean newest release)"
+      : "Most recently requested version (does not mean newest release)";
   }
-  if (predatesMostRecentlyRequested) {
-    return "Earlier unanswered question (predates most recently requested)";
-  }
-  return "Unanswered question";
+  return tied
+    ? "Earlier unanswered question (tied with another request at this time)"
+    : "Earlier unanswered question (predates most recently requested)";
 }
 
 function changeMessage(
@@ -211,9 +223,9 @@ function changeMessage(
 ): string {
   const kind = kindLabel(request.kind);
   const op = operationLabel(request.operation).toLowerCase();
-  const itemId = cleanText(request.itemId);
-  const version = cleanText(request.version);
-  const id = cleanText(request.id);
+  const itemId = displayIdentifier(request.itemId);
+  const version = displayIdentifier(request.version);
+  const id = displayIdentifier(request.id);
   const askedAt = cleanText(request.askedAt);
   const question = `${kind} for ${op} of ${itemId} version ${version} (request ${id}, asked at ${askedAt})`;
   if (outcome === "disappeared") {
@@ -281,43 +293,37 @@ export function buildWaitingReasonContinuity(
     const latestAskedAt = latestItem.request.askedAt;
 
     const latestVersionSet = new Set<string>();
-    let latestRequestCount = 0;
-    for (const item of ordered) {
-      if (item.askedAtMs === latestAskedAtMs) {
-        latestRequestCount += 1;
-        latestVersionSet.add(item.request.version);
-      }
-    }
-    const mostRecentlyRequestedVersions = Object.freeze(
-      [...latestVersionSet].sort(compareCodeUnits),
-    );
-    const tiesLatestTimestamp = latestRequestCount > 1;
-
     const counts = { approval: 0, score: 0, flagged: 0 };
     let earlierCount = 0;
+    let requestOrder = 0;
 
     const entries: WaitingReasonContinuityEntry[] = ordered.map(
       (item, index) => {
         counts[item.request.kind] += 1;
+        // IDs stabilize display within a tie but cannot establish chronology.
+        const tiesPrevious = ordered[index - 1]?.askedAtMs === item.askedAtMs;
+        const tied =
+          tiesPrevious || ordered[index + 1]?.askedAtMs === item.askedAtMs;
+        if (!tiesPrevious) requestOrder += 1;
+
         const isMostRecentlyRequested = item.askedAtMs === latestAskedAtMs;
-        const predatesMostRecentlyRequested = item.askedAtMs < latestAskedAtMs;
-        if (predatesMostRecentlyRequested) earlierCount += 1;
+        if (isMostRecentlyRequested) latestVersionSet.add(item.request.version);
+        else earlierCount += 1;
         return Object.freeze({
           request: item.request,
-          requestOrder: index + 1,
+          requestOrder,
           askedAtMs: item.askedAtMs,
           isMostRecentlyRequested,
-          tiesLatestTimestamp: isMostRecentlyRequested && tiesLatestTimestamp,
-          predatesMostRecentlyRequested,
-          label: entryLabel(
-            isMostRecentlyRequested,
-            tiesLatestTimestamp,
-            predatesMostRecentlyRequested,
-          ),
+          tiesLatestTimestamp: isMostRecentlyRequested && tied,
+          predatesMostRecentlyRequested: !isMostRecentlyRequested,
+          label: entryLabel(isMostRecentlyRequested, tied),
         });
       },
     );
 
+    const mostRecentlyRequestedVersions = Object.freeze(
+      [...latestVersionSet].sort(compareCodeUnits),
+    );
     totalWaiting += entries.length;
     totalEarlier += earlierCount;
 
@@ -329,7 +335,7 @@ export function buildWaitingReasonContinuity(
         entries: Object.freeze(entries),
         mostRecentlyRequestedVersions,
         latestAskedAt,
-        tiesLatestTimestamp,
+        tiesLatestTimestamp: entries[entries.length - 1]!.tiesLatestTimestamp,
         earlierCount,
         countsByKind: Object.freeze(counts),
       }),
@@ -383,19 +389,20 @@ export function buildWaitingReasonContinuity(
 
 function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
   const { request } = entry;
+  const id = displayIdentifier(request.id);
   return el(
     "li",
-    {},
+    { value: String(entry.requestOrder) },
     el(
       "p",
       {},
-      `${entry.requestOrder}. ${kindLabel(request.kind)} · Version ${cleanText(request.version)} · ${entry.label}`,
+      `${kindLabel(request.kind)} · Version ${displayIdentifier(request.version)} · ${entry.label}`,
     ),
     el(
       "dl",
       {},
       el("dt", {}, "Request ID"),
-      el("dd", {}, cleanText(request.id)),
+      el("dd", {}, id),
       el("dt", {}, "Question type"),
       el("dd", {}, kindLabel(request.kind)),
       el("dt", {}, "Requested at"),
@@ -409,7 +416,7 @@ function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
       el(
         "button",
         { type: "submit" },
-        `Open ${kindLabel(request.kind).toLowerCase()} ${cleanText(request.id)}`,
+        `Open ${kindLabel(request.kind).toLowerCase()} ${id}`,
       ),
     ),
   );
@@ -436,9 +443,12 @@ export function waitingReasonContinuityView(
   } else {
     for (const group of continuity.groups) {
       const op = operationLabel(group.operation);
+      const versions = group.mostRecentlyRequestedVersions
+        .map(displayIdentifier)
+        .join(", ");
       const latestText = group.tiesLatestTimestamp
-        ? `Tied for most recently requested time (${cleanText(group.latestAskedAt)}): ${group.mostRecentlyRequestedVersions.map(cleanText).join(", ")} — does not mean newest release.`
-        : `Most recently requested version: ${cleanText(group.mostRecentlyRequestedVersions[0] ?? "")} at ${cleanText(group.latestAskedAt)} — does not mean newest release.`;
+        ? `Tied for most recently requested time (${cleanText(group.latestAskedAt)}): ${versions} — does not mean newest release.`
+        : `Most recently requested version: ${versions} at ${cleanText(group.latestAskedAt)} — does not mean newest release.`;
       body.push(
         el(
           "section",
@@ -446,7 +456,7 @@ export function waitingReasonContinuityView(
           el(
             "h3",
             {},
-            `${cleanText(group.itemName)} (${cleanText(group.itemId)}) · ${op}`,
+            `${cleanText(group.itemName)} (${displayIdentifier(group.itemId)}) · ${op}`,
           ),
           el("p", {}, latestText),
           el(

@@ -175,10 +175,59 @@ test("handles equal timestamps without picking one version as strictly newer", (
     ["eq-a", "eq-b", "eq-c"],
   );
   for (const entry of group.entries) {
+    assert.equal(entry.requestOrder, 1);
     assert.equal(entry.isMostRecentlyRequested, true);
     assert.equal(entry.tiesLatestTimestamp, true);
     assert.equal(entry.predatesMostRecentlyRequested, false);
     assert.match(entry.label, /Tied for most recently requested time/i);
+  }
+});
+
+test("earlier simultaneous requests keep a shared position and tie label after a later request", () => {
+  const later = makeRequest({
+    id: "c",
+    version: "3",
+    askedAt: "2026-12-01T10:05:00.000Z",
+  });
+  for (const [firstId, secondId] of [
+    ["a", "b"],
+    ["b", "a"],
+  ]) {
+    const continuity = buildWaitingReasonContinuity([
+      later,
+      makeRequest({ id: firstId, version: "1" }),
+      makeRequest({ id: secondId, version: "2" }),
+    ]);
+    const [group] = continuity.groups;
+    assert.equal(continuity.totalEarlier, 2);
+    assert.equal(group.earlierCount, 2);
+    assert.equal(group.tiesLatestTimestamp, false);
+    assert.deepEqual(group.mostRecentlyRequestedVersions, ["3"]);
+    assert.deepEqual(
+      group.entries.map((entry) => entry.requestOrder),
+      [1, 1, 2],
+    );
+    for (const entry of group.entries.slice(0, 2)) {
+      assert.equal(entry.predatesMostRecentlyRequested, true);
+      assert.equal(entry.isMostRecentlyRequested, false);
+      assert.equal(entry.tiesLatestTimestamp, false);
+      assert.match(entry.label, /earlier.*tied/i);
+    }
+    assert.equal(group.entries[2].isMostRecentlyRequested, true);
+    assert.doesNotMatch(group.entries[2].label, /tied/i);
+    const html = renderPage(waitingReasonContinuityView(continuity));
+    assert.match(
+      html,
+      /<li value="1"><p>Approval question · Version 1 · Earlier[^<]*tied/i,
+    );
+    assert.match(
+      html,
+      /<li value="1"><p>Approval question · Version 2 · Earlier[^<]*tied/i,
+    );
+    assert.match(
+      html,
+      /<li value="2"><p>Approval question · Version 3 · Most recently/i,
+    );
   }
 });
 
@@ -343,6 +392,77 @@ for (const [field, value] of [
     );
   });
 }
+
+function checkItemLabels(first, second, firstLabel, secondLabel) {
+  for (const [current, previous, heading, history] of [
+    [first, second, firstLabel, secondLabel],
+    [second, first, secondLabel, firstLabel],
+  ]) {
+    const continuity = buildWaitingReasonContinuity(
+      [makeRequest({ itemId: current })],
+      {
+        previous: [makeRequest({ itemId: previous })],
+      },
+    );
+    assert.equal(continuity.groups[0].itemId, current);
+    assert.equal(continuity.disappearedAfterReopen[0].request.itemId, previous);
+    const html = renderPage(waitingReasonContinuityView(continuity))
+      .normalize("NFC")
+      .replace(/[ \t\r\n\f]+/g, " ");
+    assert.ok(
+      html.includes("<h3>Alpha Skill (" + heading + ") · Download</h3>"),
+      heading,
+    );
+    assert.ok(
+      html.includes(
+        "<li>Approval question for download of " + history + " version 1.0.0 ",
+      ),
+      history,
+    );
+  }
+}
+
+test("current and missing item IDs distinguish tabs and literal escapes in either snapshot order", () => {
+  checkItemLabels("alpha", "al\tpha", "alpha", "al\\u{9}pha");
+  checkItemLabels("al\tpha", "al\\u{9}pha", "al\\u{9}pha", "al\\\\u{9}pha");
+});
+
+test("current and missing item IDs stay distinct after whitespace collapse and normalization", () => {
+  checkItemLabels("al pha", "al  pha", "al\\u{20}pha", "al\\u{20}\\u{20}pha");
+  checkItemLabels("é", "e\u0301", "é", "e\\u{301}");
+  checkItemLabels("alpha", "al\u202epha", "alpha", "al\\u{202e}pha");
+});
+
+test("version labels distinguish invisible differences in summaries, rows and history", () => {
+  const current = makeRequest({ version: "1\u200b" });
+  const previous = [makeRequest({ version: "1\n" })];
+  const continuity = buildWaitingReasonContinuity([current], { previous });
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.ok(html.includes("Most recently requested version: 1\\u{200b} at "));
+  assert.ok(html.includes("Version 1\\u{200b} · "));
+  assert.ok(html.includes("version 1\\u{a} (request req-1,"));
+
+  const tied = buildWaitingReasonContinuity([
+    current,
+    makeRequest({ id: "req-2", version: "1 " }),
+  ]);
+  const tiedHtml = renderPage(waitingReasonContinuityView(tied));
+  assert.ok(tiedHtml.includes("): 1\\u{20}, 1\\u{200b} —"));
+});
+
+test("request ID labels preserve spacing differences while the open action keeps the raw ID", () => {
+  const continuity = buildWaitingReasonContinuity(
+    [makeRequest({ id: "r  1" })],
+    {
+      previous: [makeRequest({ id: "r 1" })],
+    },
+  );
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.ok(html.includes("<dd>r\\u{20}\\u{20}1</dd>"));
+  assert.ok(html.includes("Open approval question r\\u{20}\\u{20}1</button>"));
+  assert.ok(html.includes('name="requestId" value="r  1"'));
+  assert.ok(html.includes("(request r\\u{20}1, asked at "));
+});
 
 test("recognizes approval of the same question when only its display text changes", () => {
   const approved = makeRequest({
