@@ -3,7 +3,7 @@
     {
       "i": 0,
       "point": "macOS reports a contender failure in the stale lock recovery test.",
-      "done": "The failure is in test/session-events.test.mjs, which is unchanged from base; its parent already awaits each child test, and the focused test passes on Linux here."
+      "done": "The implementation and test are unchanged from base; the parent already awaits each child test, and the focused test passes on Linux here."
     },
     {
       "i": 1,
