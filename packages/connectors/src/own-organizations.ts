@@ -456,20 +456,21 @@ export function createOwnOrganizationConnector(o: {
 
             const treeFetch: FetchLike = async (url, init) => {
               const response = await githubFetch(url, init);
-              if (response.status === 409) {
-                return {
-                  ...response,
-                  status: 200,
-                  text: async () => JSON.stringify({ tree: [] }),
-                };
-              }
-              const raw = await response.text();
-              if (new TextEncoder().encode(raw).byteLength <= 2 * 1024 * 1024) {
-                return { ...response, text: async () => raw };
-              }
+              const empty = response.status === 409;
               return {
-                ...response,
-                text: async () => JSON.stringify({ truncated: true, tree: [] }),
+                status: empty ? 200 : response.status,
+                headers: response.headers,
+                async text() {
+                  if (empty) return JSON.stringify({ tree: [] });
+                  const raw = await response.text();
+                  if (
+                    new TextEncoder().encode(raw).byteLength >
+                    2 * 1024 * 1024
+                  ) {
+                    return JSON.stringify({ truncated: true, tree: [] });
+                  }
+                  return raw;
+                },
               };
             };
             const treeResponse = await requestJson(treeFetch, treeUrl.href, {
