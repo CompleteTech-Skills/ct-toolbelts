@@ -550,6 +550,50 @@ test("supports keyboard selection of a suggestion while preserving word query an
   assert.equal(outcome.state.result.total, 3);
 });
 
+for (const { field, text, filters } of [
+  { field: "text", text: "㎏", filters: { kind: "skill" } },
+  { field: "task", text: "", filters: { kind: "skill", task: "㎏" } },
+]) {
+  test(`removing category preserves ㎏ in ${field} and returns the advertised match`, () => {
+    const category = { value: "other", origin: "stated" };
+    const entries = [
+      makeEntry("converter", "KG converter", {
+        category,
+        tasks: { value: [{ verb: "convert", object: "kg" }], origin: "stated" },
+      }),
+      makeEntry("paint", "Paint", {
+        category,
+        tasks: { value: [{ verb: "mix", object: "colors" }], origin: "stated" },
+      }),
+    ];
+    const view = filterRecoveryPreserveStatedView(entries, {
+      text,
+      filters: { ...filters, category: "security" },
+    });
+    const forms = findElements(view.body, (node) => node.tag === "form");
+    assert.equal(forms.length, 1);
+    assert.equal(textOf(forms[0]), "Remove the category filter (1 result)");
+    assert.match(textOf(view.body[0]), /0 inferred, 1 stated, 0 absent/);
+
+    const submitted = formValues(forms[0]);
+    assert.deepEqual(submitted, {
+      action: ["filter-index"],
+      [field]: ["㎏"],
+      kind: ["skill"],
+    });
+    const outcome = handleFilteredNavigation({ all: () => entries }, submitted);
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.kind, "results");
+    assert.equal(outcome.state.text, text);
+    assert.deepEqual(outcome.state.filters, filters);
+    assert.equal(outcome.state.result.total, 1);
+    assert.deepEqual(
+      outcome.state.result.hits.map((hit) => hit.id),
+      ["converter"],
+    );
+  });
+}
+
 test("escapes hostile text query values and does not mutate caller inputs", () => {
   const entries = [
     makeEntry("skill-1", "Check", {
