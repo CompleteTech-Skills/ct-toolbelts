@@ -37,7 +37,7 @@ function historySkill(input) {
   return { notice, folder: input.folder };
 }
 
-function inspect(state, index = 0, historyLengthAtOpen = null) {
+function inspect(state, index = 0, historyLengthAtOpen = 0) {
   return applyNoticeUnreadChangeReturnAction(
     state,
     {
@@ -47,6 +47,27 @@ function inspect(state, index = 0, historyLengthAtOpen = null) {
     historyLengthAtOpen,
   );
 }
+
+test("a repeated return is detected when opening without a history length", () => {
+  const first = skill("sample", A, B);
+  const initial = createNoticeUnreadChangeReturn([first]);
+  const state = applyNoticeUnreadChangeReturnAction(initial, {
+    action: [OPEN_CHANGE_COMPARISON_ACTION],
+    change: [initial.entries[0].changeKey],
+  });
+  const refreshed = refreshRevertedNoticeComparisonReturn(
+    state,
+    [first],
+    [
+      historySkill(first),
+      historySkill(skill("sample", B, A)),
+      historySkill(first),
+    ],
+  );
+  assert.equal(refreshed.mode, "overview");
+  assert.equal(refreshed.lastOutcome, "superseded");
+  assert.equal(refreshed.replacementIndex, 0);
+});
 
 test("a repeated A to B return updates the matching unread row and keeps its comparison", () => {
   const first = skill("sample", A, B);
