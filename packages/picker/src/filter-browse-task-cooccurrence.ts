@@ -11,7 +11,16 @@ import {
   type ViewElement,
 } from "./picker-view.ts";
 
-export type TaskCooccurrenceOption = {
+type TaskOrigins = {
+  /** Unique matching entries whose tasks field is stated by the source. */
+  readonly stated: number;
+  /** Unique matching entries whose tasks field is worked out by Tool Belts. */
+  readonly workedOut: number;
+  /** Combined origin across matching entries. */
+  readonly labelOrigin: FieldOrigin | "mixed";
+};
+
+export type TaskCooccurrenceOption = TaskOrigins & {
   /** First encountered spelling of the task label. */
   readonly task: string;
   /** Lower-case canonical key used for case-insensitive matching. */
@@ -30,18 +39,12 @@ export type TaskCooccurrenceOption = {
   readonly remainingIds: readonly string[];
   /** Sorted unique entry IDs newly added by switching to this task. */
   readonly additionalIds: readonly string[];
-  /** Unique matching entries whose tasks field is stated by the source. */
-  readonly stated: number;
-  /** Unique matching entries whose tasks field is worked out by Tool Belts. */
-  readonly workedOut: number;
   /** Unique current matching entries carrying this task with stated origin. */
   readonly currentStated: number;
   /** Unique current matching entries carrying this task with worked-out origin. */
   readonly currentWorkedOut: number;
   /** True when at least one matching entry has worked-out tasks. */
   readonly hasWorkedOutLabel: boolean;
-  /** Combined origin summary across entries matching the replacement filters. */
-  readonly labelOrigin: FieldOrigin | "mixed";
 };
 
 export type BrowseTaskCooccurrence = {
@@ -51,6 +54,8 @@ export type BrowseTaskCooccurrence = {
   readonly hasCategory: boolean;
   /** True when filters.task is set but matches no entry in the snapshot. */
   readonly activeTaskMissing: boolean;
+  /** Origins of the active task, only when it has current matches. */
+  readonly activeOrigins: TaskOrigins | undefined;
   /** Unique entry count for the current matching set. */
   readonly currentTotal: number;
   /** Sorted unique entry IDs for the current matching set. */
@@ -84,8 +89,7 @@ function hiddenFilterValues(filters: IndexFilters): Record<string, string> {
 
 function countByIdAndOrigin(entries: readonly IndexEntry[]): {
   ids: Set<string>;
-  stated: number;
-  workedOut: number;
+  origins: TaskOrigins;
 } {
   const ids = new Set<string>();
   let stated = 0;
@@ -96,14 +100,26 @@ function countByIdAndOrigin(entries: readonly IndexEntry[]): {
     if (entry.tasks?.origin === "worked-out") workedOut += 1;
     else if (entry.tasks?.origin === "stated") stated += 1;
   }
-  return { ids, stated, workedOut };
+  return {
+    ids,
+    origins: {
+      stated,
+      workedOut,
+      labelOrigin:
+        stated > 0 && workedOut > 0
+          ? "mixed"
+          : workedOut > 0
+            ? "worked-out"
+            : "stated",
+    },
+  };
 }
 
 function entryWord(count: number): string {
   return count === 1 ? "entry" : "entries";
 }
 
-function originSummary(option: TaskCooccurrenceOption): string {
+function originSummary(option: TaskOrigins): string {
   if (option.labelOrigin === "worked-out") {
     return "worked out by Tool Belts";
   }
@@ -181,8 +197,52 @@ function distinguishFinalLabels(labels: Map<string, string>): void {
   });
 }
 
+function displayedTask(task: string): string {
+  return task.replace(unrepresentable, codePointLabel);
+}
+
+// Compare names before origins or counts can mask a collision. Two buttons
+// can use result names to distinguish themselves, but active and unavailable
+// tasks have no button, so spell out both sides of those collisions.
+function tasksToSpell(
+  active: string | undefined,
+  options: readonly TaskCooccurrenceOption[],
+): Set<string> {
+  const spell = new Set<string>();
+  for (const normalize of labelNormalizers) {
+    // One representative per name suffices because the second pass marks
+    // both that representative and every other task sharing the name.
+    const nonButtons = new Map<string, string>();
+    for (const { task } of options) {
+      const displayed = displayedTask(task);
+      if (displayed !== task) nonButtons.set(normalize(displayed), task);
+    }
+    if (active !== undefined) {
+      const displayed = displayedTask(active);
+      nonButtons.set(normalize(displayed), active);
+      if (displayed !== active) {
+        spell.add(active);
+        // Also distinguish the name produced by UTF-8 or HTML replacement.
+        nonButtons.set(
+          normalize(active.replace(unrepresentable, "\uFFFD")),
+          active,
+        );
+      }
+    }
+    for (const { task } of options) {
+      const other = nonButtons.get(normalize(displayedTask(task)));
+      if (other !== undefined && other !== task) {
+        spell.add(task);
+        spell.add(other);
+      }
+    }
+  }
+  return spell;
+}
+
 type SwitchLabels = {
   buttons: ReadonlyMap<string, string>;
+  spell: ReadonlySet<string>;
   activeSpelling: string | undefined;
 };
 
@@ -191,21 +251,17 @@ function switchLabels(
   { activeFilters, options }: BrowseTaskCooccurrence,
 ): SwitchLabels {
   const active = activeFilters.task;
-  let activeSpelling: string | undefined;
+  const spell = tasksToSpell(active, options);
+  const activeSpelling =
+    active !== undefined && spell.has(active)
+      ? explicitSpelling(active)
+      : undefined;
   const labels = new Map<string, string>();
   const groups = new Map<string, TaskCooccurrenceOption[]>();
   for (const option of options) {
     if (option.task.search(unrepresentable) !== -1) continue;
     const label = optionButtonLabel(option);
-    // The active key is never an option. Compare the task text itself before
-    // counts, origins or example results can mask an ambiguous switch.
-    if (
-      active !== undefined &&
-      labelNormalizers.some(
-        (normalize) => normalize(active) === normalize(option.task),
-      )
-    ) {
-      activeSpelling ??= explicitSpelling(active);
+    if (spell.has(option.task)) {
       labels.set(
         option.key,
         label + " — spelled " + explicitSpelling(option.task),
@@ -247,7 +303,7 @@ function switchLabels(
     }
   }
   distinguishFinalLabels(labels);
-  return { buttons: labels, activeSpelling };
+  return { buttons: labels, spell, activeSpelling };
 }
 
 /**
@@ -262,7 +318,7 @@ export function buildBrowseTaskCooccurrence(
 ): BrowseTaskCooccurrence {
   const activeFilters = copyFilters(filters);
   const currentMatches = applyIndexFilters(entries, activeFilters);
-  const currentIdSet = new Set(currentMatches.map((entry) => entry.id));
+  const { ids: currentIdSet, origins } = countByIdAndOrigin(currentMatches);
   const currentIds = [...currentIdSet].sort();
   const activeTaskKey = activeFilters.task?.toLowerCase();
   const activeTaskMissing =
@@ -320,22 +376,12 @@ export function buildBrowseTaskCooccurrence(
       task: candidate.task,
     };
     const proposedMatches = applyIndexFilters(entries, proposedFilters);
-    const {
-      ids: matchedIdSet,
-      stated,
-      workedOut,
-    } = countByIdAndOrigin(proposedMatches);
+    const { ids: matchedIdSet, origins: proposedOrigins } =
+      countByIdAndOrigin(proposedMatches);
 
     const matchedIds = [...matchedIdSet].sort();
     const remainingIds = matchedIds.filter((id) => currentIdSet.has(id));
     const additionalIds = matchedIds.filter((id) => !currentIdSet.has(id));
-
-    const labelOrigin: FieldOrigin | "mixed" =
-      stated > 0 && workedOut > 0
-        ? "mixed"
-        : workedOut > 0
-          ? "worked-out"
-          : "stated";
 
     options.push({
       task: candidate.task,
@@ -347,12 +393,10 @@ export function buildBrowseTaskCooccurrence(
       matchedIds,
       remainingIds,
       additionalIds,
-      stated,
-      workedOut,
+      ...proposedOrigins,
       currentStated: candidate.currentStated,
       currentWorkedOut: candidate.currentWorkedOut,
-      hasWorkedOutLabel: workedOut > 0,
-      labelOrigin,
+      hasWorkedOutLabel: proposedOrigins.workedOut > 0,
     });
   }
 
@@ -367,6 +411,10 @@ export function buildBrowseTaskCooccurrence(
     activeFilters,
     hasCategory: activeFilters.category !== undefined,
     activeTaskMissing,
+    activeOrigins:
+      activeTaskKey !== undefined && currentIds.length > 0
+        ? origins
+        : undefined,
     currentTotal: currentIds.length,
     currentIds,
     options,
@@ -387,7 +435,7 @@ export function browseTaskCooccurrenceSection(
 
 function renderSection(
   summary: BrowseTaskCooccurrence,
-  { buttons, activeSpelling }: SwitchLabels,
+  { buttons, spell, activeSpelling }: SwitchLabels,
 ): ViewElement | null {
   if (!summary.hasCategory) return null;
 
@@ -396,10 +444,17 @@ function renderSection(
   if (activeFilters.kind !== undefined) {
     scopeParts.push(`type ${activeFilters.kind}`);
   }
-  if (activeFilters.task !== undefined) {
-    const detail =
-      activeSpelling === undefined ? "" : " spelled " + activeSpelling;
-    scopeParts.push(`task "${activeFilters.task}"${detail}`);
+  const activeLabel =
+    activeFilters.task === undefined
+      ? undefined
+      : `"${displayedTask(activeFilters.task)}"` +
+        (activeSpelling === undefined ? "" : " spelled " + activeSpelling);
+  if (activeLabel !== undefined) {
+    const origin =
+      summary.activeOrigins === undefined
+        ? ""
+        : ` (${originSummary(summary.activeOrigins)})`;
+    scopeParts.push(`task ${activeLabel}${origin}`);
   }
 
   const content: ViewElement[] = [
@@ -415,12 +470,12 @@ function renderSection(
     ),
   ];
 
-  if (summary.activeTaskMissing && activeFilters.task !== undefined) {
+  if (summary.activeTaskMissing && activeLabel !== undefined) {
     content.push(
       el(
         "p",
         {},
-        `The active task "${activeFilters.task}" is no longer available after refresh. Filters are never changed without your choice.`,
+        `The active task ${activeLabel} is no longer available after refresh. Filters are never changed without your choice.`,
       ),
       actionForm(
         "filter-index",
@@ -432,7 +487,7 @@ function renderSection(
             id: "clear-missing-task",
             "aria-describedby": "task-cooccurrence-summary",
           },
-          `Clear missing task filter ("${activeFilters.task}")`,
+          `Clear missing task filter (${activeLabel})`,
         ),
       ),
     );
@@ -450,7 +505,7 @@ function renderSection(
         "p",
         {},
         activeFilters.task !== undefined
-          ? `These ${summary.currentTotal} ${entryWord(summary.currentTotal)} only list "${activeFilters.task}". No other tasks to switch to.`
+          ? "No other tasks to switch to."
           : "No tasks are listed for the current matching entries.",
       ),
     );
@@ -471,14 +526,15 @@ function renderSection(
         ...summary.options.map((option, index) => {
           const label = buttons.get(option.key);
           if (label === undefined) {
-            const spelling = option.task.replace(
-              unrepresentable,
-              codePointLabel,
-            );
+            // Keep the spelling after the fixed explanation so another
+            // task name cannot imitate the entire annotated row.
+            const detail = spell.has(option.task)
+              ? ` Task spelled ${explicitSpelling(option.task)}.`
+              : "";
             return el(
               "li",
               {},
-              `${spelling} (${originSummary(option)}) — unavailable because the form cannot preserve every character in this task.`,
+              `${displayedTask(option.task)} (${originSummary(option)}) — unavailable because the form cannot preserve every character in this task.${detail}`,
             );
           }
           const detailId = `task-cooccurrence-detail-${index}`;

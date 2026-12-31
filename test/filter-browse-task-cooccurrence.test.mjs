@@ -491,6 +491,174 @@ for (const [scenario, names] of [
   });
 }
 
+function renderedSummary(html) {
+  return html.match(/<p id="task-cooccurrence-summary">(.*?)<\/p>/s)[1];
+}
+
+for (const [code, character] of [
+  ["0000", "\0"],
+  ["D800", "\ud800"],
+  ["DFFF", "\udfff"],
+]) {
+  test(
+    "a supplied active U+" + code + " is distinct from switching to U+FFFD",
+    () => {
+      const active = ["check", "li" + character + "nks"];
+      const next = ["check", "li\uFFFDnks"];
+      const entries = [
+        makeEntry("belt-a", { tasks: [active, next] }),
+        makeEntry("belt-b", { tasks: [active] }),
+        makeEntry("belt-c", { tasks: [next] }),
+      ].map(checkIndexEntry);
+      const supplied = readIndexFilters({
+        category: ["testing-and-quality"],
+        task: [active.join(" ")],
+      });
+      assert.equal(supplied.ok, true);
+      const { filters } = supplied;
+      const summary = buildBrowseTaskCooccurrence(entries, filters);
+      assert.deepEqual(summary.currentIds, ["belt-a", "belt-b"]);
+      const view = browseTaskCooccurrenceView(entries, filters);
+      const spelling = "spelled check [1 space] li[U+" + code + "]nks";
+      const target = "spelled check [1 space] li[U+FFFD]nks";
+      assert.ok(
+        checkKeyboardReadingOrder(view).keyboardOrder[0].label.includes(target),
+      );
+      assert.ok(renderUpdate(view).announcement.includes(spelling));
+      assert.ok(
+        renderPage(view)
+          .match(/<div id="announcement"[^>]*>(.*?)<\/div>/s)[1]
+          .includes(spelling),
+      );
+      for (const html of renderedSwitches(view)) {
+        assert.ok(renderedSummary(html).includes(spelling));
+        assert.ok(
+          html.match(/<button\b[^>]*>(.*?)<\/button>/s)[1].includes(target),
+        );
+        const submitted = readRenderedSwitch(html);
+        assert.deepEqual(submitted, {
+          ok: true,
+          filters: { ...filters, task: next.join(" ") },
+        });
+        assert.deepEqual(
+          applyIndexFilters(entries, submitted.filters).map(({ id }) => id),
+          ["belt-a", "belt-c"],
+        );
+      }
+    },
+  );
+}
+
+test("unrepresentable active text stays explicit alone and after refresh", () => {
+  const task = ["check", "li\ud800nks"];
+  const filters = { category: "testing-and-quality", task: task.join(" ") };
+  const entry = checkIndexEntry(makeEntry("belt", { tasks: [task] }));
+  for (const entries of [[entry], []]) {
+    const view = browseTaskCooccurrenceView(entries, filters);
+    const spelling = "spelled check [1 space] li[U+D800]nks";
+    assert.ok(view.announcement.includes(spelling));
+    for (const html of renderedSwitches(view)) {
+      assert.doesNotMatch(html, /[\ud800\ufffd]/u);
+      assert.ok(renderedSummary(html).includes(spelling));
+      if (entries.length === 0) {
+        assert.ok(
+          html.match(/<p>(.*?)no longer available/s)[1].includes(spelling),
+        );
+        assert.ok(
+          html.match(/<button\b[^>]*>(.*?)<\/button>/s)[1].includes(spelling),
+        );
+        assert.deepEqual(readRenderedSwitch(html), {
+          ok: true,
+          filters: { category: filters.category },
+        });
+      }
+    }
+  }
+});
+
+test("unavailable character annotations and literal brackets stay distinct before and after switching", () => {
+  const nul = ["check", "li\0nks"];
+  const literal = ["check", "li[U+0000]nks"];
+  const entries = [
+    makeEntry("belt-a", { tasks: [nul] }),
+    makeEntry("belt-b", { tasks: [literal] }),
+  ].map(checkIndexEntry);
+  const filters = { category: "testing-and-quality" };
+  const view = browseTaskCooccurrenceView(entries, filters);
+  const annotated = "spelled check [1 space] li[U+0000]nks";
+  const bracketed = "spelled check [1 space] li[U+005B]U+0000[U+005D]nks";
+  for (const html of renderedSwitches(view)) {
+    const unavailable = html.match(/<li>(?!<form)(.*?)<\/li>/s)[1];
+    assert.ok(unavailable.includes(annotated));
+    assert.ok(
+      html.match(/<button\b[^>]*>(.*?)<\/button>/s)[1].includes(bracketed),
+    );
+    const submitted = readRenderedSwitch(html);
+    assert.deepEqual(submitted, {
+      ok: true,
+      filters: { ...filters, task: literal.join(" ") },
+    });
+    assert.deepEqual(applyIndexFilters(entries, submitted.filters), [
+      entries[1],
+    ]);
+  }
+
+  const shared = checkIndexEntry(makeEntry("both", { tasks: [literal, nul] }));
+  const active = browseTaskCooccurrenceView([shared], {
+    ...filters,
+    task: literal.join(" "),
+  });
+  assert.ok(active.announcement.includes(bracketed));
+  for (const html of renderedSwitches(active)) {
+    assert.ok(renderedSummary(html).includes(bracketed));
+    assert.ok(html.match(/<li>(.*?)<\/li>/s)[1].includes(annotated));
+    assert.doesNotMatch(html, /<form\b/);
+  }
+});
+
+test("two unavailable rows distinguish literal brackets even across invisible differences", () => {
+  const entries = ["li\0[U+D800]nks", "li[U+0000]\u200b\ud800nks"].map(
+    (object, i) =>
+      checkIndexEntry(makeEntry("belt-" + i, { tasks: [["check", object]] })),
+  );
+  const view = browseTaskCooccurrenceView(entries, {
+    category: "testing-and-quality",
+  });
+  for (const html of renderedSwitches(view)) {
+    assert.ok(
+      html.includes(
+        "spelled check [1 space] li[U+0000][U+005B]U+D800[U+005D]nks",
+      ),
+    );
+    assert.ok(
+      html.includes(
+        "spelled check [1 space] li[U+005B]U+0000[U+005D][U+200B][U+D800]nks",
+      ),
+    );
+    assert.doesNotMatch(html, /<form\b/);
+  }
+});
+
+test("an unavailable name containing a spelling hint cannot duplicate a completed row", () => {
+  const entries = [
+    "li\0nks",
+    "li[U+0000]nks",
+    "li\0nks — spelled check [1 space] li[U+0000]nks",
+  ].map((object, i) =>
+    checkIndexEntry(makeEntry("belt-" + i, { tasks: [["check", object]] })),
+  );
+  const view = browseTaskCooccurrenceView(entries, {
+    category: "testing-and-quality",
+  });
+  for (const html of renderedSwitches(view)) {
+    const rows = [...html.matchAll(/<li>(.*?)<\/li>/gs)].map(
+      ([, text]) => text,
+    );
+    assert.equal(new Set(rows).size, entries.length);
+    assert.ok(rows.some((row) => row.includes("li[U+005B]U+0000[U+005D]nks")));
+  }
+});
+
 for (const [label, character] of [
   ["NUL", "\0"],
   ["lone high surrogate", "\ud800"],
@@ -587,6 +755,52 @@ for (const [label, object, other] of [
         .sort();
       assert.deepEqual(ids, preview.matchedIds);
       assert.deepEqual(submitted.filters, preview.filters);
+    }
+  });
+}
+
+for (const [origins, expected] of [
+  [
+    ["stated", "worked-out"],
+    "mixed origins: 1 stated, 1 worked out by Tool Belts",
+  ],
+  [["worked-out"], "worked out by Tool Belts"],
+  [["stated"], "stated by the source"],
+]) {
+  test("single-task summary keeps " + expected + " after submission", () => {
+    const tasks = [
+      ["check", "links"],
+      ["check", "LINKS"],
+    ];
+    const entries = origins.map((taskOrigin, i) =>
+      checkIndexEntry(makeEntry("belt-" + i, { tasks, taskOrigin })),
+    );
+    entries.push(
+      entries[0],
+      checkIndexEntry(makeEntry("other-kind", { tasks, kind: "skill" })),
+      checkIndexEntry(
+        makeEntry("other-category", {
+          tasks,
+          category: "security",
+          taskOrigin: "worked-out",
+        }),
+      ),
+    );
+    const scope = { category: "testing-and-quality", kind: "belt" };
+    const initial = browseTaskCooccurrenceView(entries, scope);
+    for (const html of renderedSwitches(initial)) {
+      const submitted = readRenderedSwitch(html);
+      assert.deepEqual(submitted, {
+        ok: true,
+        filters: { ...scope, task: "check links" },
+      });
+      const selected = browseTaskCooccurrenceView(entries, submitted.filters);
+      for (const result of renderedSwitches(selected)) {
+        const summary = renderedSummary(result);
+        assert.ok(summary.includes(expected), summary);
+        assert.match(result, /No other tasks to switch to/);
+        assert.doesNotMatch(result, /<form\b/);
+      }
     }
   });
 }
