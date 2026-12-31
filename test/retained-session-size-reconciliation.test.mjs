@@ -328,6 +328,40 @@ test("kind-changed item hidden or outside context remains confirmed absent", () 
   }
 });
 
+test("active-again summary does not imply a partial prior total after a kind change", () => {
+  const result = reconcileRetainedSessionSizes({
+    previousSessionId: "session-1",
+    previousItems: [
+      item("item:changed", "helper", { tokens: 100 }),
+      item("skill:same", "formatter", { tokens: 50 }),
+    ],
+    request: "requested",
+    observation: {
+      sessionId: "session-2",
+      items: [
+        item("item:changed", "helper", {
+          kind: "tool",
+          tokens: 300,
+          loaded: true,
+        }),
+        item("skill:same", "formatter", { tokens: 80, loaded: true }),
+      ],
+    },
+    newSession: supported,
+  });
+
+  assert.equal(result.activeAgain.length, 2);
+  assert.equal(result.totals.activeAgainPreviousTokens, null);
+  assert.match(
+    renderNodes(result.body),
+    /previous size is unavailable for items whose kind changed/,
+  );
+  assert.match(
+    result.announcement ?? "",
+    /previous size unavailable for items whose kind changed/,
+  );
+});
+
 test("declined, unavailable, and stale observations never claim anything was cleared", () => {
   const cases = [
     {
