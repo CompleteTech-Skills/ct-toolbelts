@@ -79,13 +79,9 @@ function checkSaveSet(completion, ...expected) {
   );
 }
 
-test("a shared choice stays visible for other missing needs without covering them", async () => {
-  const results = page("skills.sh", "a", "b", "c");
-  const [shared, second, third] = results.results;
-  const needs = ["links", "layout", "contrast", "speed", "forms"];
-  const missing = needs.slice(1);
-  const completion = startPartialBeltCompletion({
-    needs,
+function startWithBelt(missing, items, results) {
+  return startPartialBeltCompletion({
+    needs: ["links", ...missing],
     discovery: {
       next: "offer-partial",
       matches: [
@@ -106,12 +102,117 @@ test("a shared choice stays visible for other missing needs without covering the
           format_version: 1,
           name: "site",
           version: "1.0.0",
-          items: [skill(page("skills.sh", "links").results[0]).item],
+          items,
         },
       ],
     ]),
     searchResults: results,
   });
+}
+
+test("a starting skill matches its exact folder and resolved aliases without covering another need", async () => {
+  const results = page("skills.sh", "links", "other", undefined);
+  const [links, other, alias] = results.results;
+  const original = skill(links).item;
+  const completion = startWithBelt(["layout"], [original], results);
+  const repeated = skill(links, "session-links");
+  const ids = new Map([["layout", [links.id, other.id, alias.id]]]);
+  const refs = new Map([[links.id, repeated.ref]]);
+  const folders = new Map([[alias.id, repeated.item]]);
+  const expected = [
+    {
+      need: "layout",
+      alreadyAdded: [links.id, alias.id],
+      remaining: [other.id],
+      stale: [],
+    },
+  ];
+  assert.deepEqual(
+    draftRemainingOptions(completion, ids, refs, folders),
+    expected,
+  );
+  // Neither the input belt nor a returned snapshot can change membership.
+  original.path = "other";
+  completion.startingItems()[0].path = "other";
+  assert.deepEqual(
+    await completion.addSelected({
+      need: "layout",
+      resultId: links.id,
+      draftItem: repeated,
+      load: async () => assert.fail("the starting belt already contains links"),
+    }),
+    { status: "already-there" },
+  );
+  assert.deepEqual(
+    draftRemainingOptions(completion, ids, refs, folders),
+    expected,
+  );
+  assert.deepEqual(completion.missing(), ["layout"]);
+  checkSaveSet(completion);
+});
+
+test("every starting server tool is already added and only new tools can be saved", async () => {
+  const results = page("skills.sh", "a", "b", "c", "d");
+  const [check, publish, other, extra] = results.results;
+  const server = siteTool("check").item;
+  const repeated = siteTool("second", "publish");
+  server.tools.push({ ...repeated.item.tools[0] });
+  const completion = startWithBelt(["layout", "review"], [server], results);
+  const ids = new Map([["layout", [publish.id, check.id, other.id, extra.id]]]);
+  const refs = new Map([[publish.id, repeated.ref]]);
+  const tools = new Map([
+    [check.id, { server: "site", name: "check" }],
+    [publish.id, { server: "site", name: "publish" }],
+    [other.id, { server: "other", name: "publish" }],
+    [extra.id, { server: "site", name: "audit" }],
+  ]);
+  const layout = () =>
+    draftRemainingOptions(completion, ids, refs, undefined, tools)[0];
+  const expected = {
+    need: "layout",
+    alreadyAdded: [publish.id, check.id],
+    remaining: [other.id, extra.id],
+    stale: [],
+  };
+  assert.deepEqual(layout(), expected);
+  server.tools[1].name = "audit";
+  assert.deepEqual(
+    await completion.addSelected({
+      need: "layout",
+      resultId: publish.id,
+      draftItem: repeated,
+      load: async () =>
+        assert.fail("the starting belt already contains site/publish"),
+    }),
+    { status: "already-there" },
+  );
+  assert.deepEqual(completion.missing(), ["layout", "review"]);
+  assert.deepEqual(layout(), expected);
+  checkSaveSet(completion);
+
+  const audit = siteTool(extra.id, "audit");
+  await completion.addSelected({
+    need: "review",
+    resultId: extra.id,
+    draftItem: audit,
+    load: async () => ({ status: "loaded" }),
+  });
+  assert.deepEqual(layout().alreadyAdded, [publish.id, check.id, extra.id]);
+  checkSaveSet(completion, audit);
+  assert.equal(completion.remove(audit.ref), true);
+  assert.deepEqual(layout(), expected);
+  checkSaveSet(completion);
+});
+
+test("a shared choice stays visible for other missing needs without covering them", async () => {
+  const results = page("skills.sh", "a", "b", "c");
+  const [shared, second, third] = results.results;
+  const missing = ["layout", "contrast", "speed", "forms"];
+  const completion = startWithBelt(
+    missing,
+    [skill(page("skills.sh", "links").results[0]).item],
+    results,
+  );
   const ids = new Map([
     [
       "contrast",

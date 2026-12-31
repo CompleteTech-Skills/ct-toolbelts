@@ -38,13 +38,17 @@ function toolKey(server: string, name: string): string {
  * additions remain loaded. A mapped kind and ID only match explicit references.
  *
  * Supply each known tool's server and name and each pathless skill's resolved
- * folder, even after removal or refusal. These identities match live additions
- * independently of IDs. References alone cannot distinguish different tools
+ * folder, even after removal or refusal. These identities match starting items
+ * and live additions independently of IDs. Starting items have no session
+ * references. References alone cannot distinguish different tools
  * or folders sharing an ID. If an unresolved listing aliases a listed tool or
  * folder, map its reference explicitly even when the IDs are equal.
  */
 export function draftRemainingOptions(
-  completion: Pick<PartialBeltCompletion, "missing" | "added" | "candidates">,
+  completion: Pick<
+    PartialBeltCompletion,
+    "missing" | "startingItems" | "added" | "candidates"
+  >,
   resultIdsByNeed: ReadonlyMap<string, readonly string[]>,
   refsByResultId?: ReadonlyMap<string, ItemRef>,
   resolvedSkillFolders?: ReadonlyMap<string, Pick<SkillItem, "repo" | "path">>,
@@ -82,15 +86,19 @@ export function draftRemainingOptions(
   const listedFolders = new Set(foldersByResult.values());
 
   const toolRefs = new Set<string>();
-  const addedTools = new Set<string>();
+  const draftTools = new Set<string>();
   const skillReposByRef = new Map<string, Set<string>>();
   const skillFolders = new Set<string>();
+  for (const item of completion.startingItems()) {
+    if (item.kind === "tool") draftTools.add(toolKey(item.server, item.name));
+    else skillFolders.add(skillKey(item.repo, item.path));
+  }
   for (const { ref, item } of completion.added()) {
     // Once a listing identifies an addition, only explicit references can
     // also match it by ID. Other additions may still share the same ID.
     if (item.kind === "tool") {
       const key = toolKey(item.server, item.tools[0]!.name);
-      addedTools.add(key);
+      draftTools.add(key);
       if (listedTools.has(key) && !mapped.tool.has(ref.id)) continue;
       toolRefs.add(ref.id);
     } else {
@@ -108,7 +116,7 @@ export function draftRemainingOptions(
     const ref = refsByResultId?.get(id);
     const tool = toolsByResult.get(id);
     if (tool !== undefined) {
-      current.set(id, addedTools.has(tool) ? "alreadyAdded" : "remaining");
+      current.set(id, draftTools.has(tool) ? "alreadyAdded" : "remaining");
       continue;
     }
     const refId = ref?.id ?? id;
