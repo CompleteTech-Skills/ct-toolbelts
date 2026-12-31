@@ -354,10 +354,15 @@ export function nodeEventFiles(
       throw error;
     }
   }
-  const readOwner = (path: string) =>
-    platform === "win32" || platform === "darwin"
-      ? readLockFile(path, "utf8")
-      : readlink(path);
+  const readOwner = async (path: string) => {
+    if (platform === "darwin") {
+      const info = await lstat(path);
+      return info.isSymbolicLink()
+        ? readlink(path)
+        : readLockFile(path, "utf8");
+    }
+    return platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+  };
 
   async function currentOwner(path: string) {
     try {
