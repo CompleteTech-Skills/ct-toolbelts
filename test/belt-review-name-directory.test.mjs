@@ -116,11 +116,11 @@ test("indexes equal displayed names split across providers and navigates between
   assert.equal(directory.state().focusedOccurrence.id, "skill-acme");
 });
 
-function threeProviders() {
+function threeProviders(middleProvider = "Beta") {
   return createBeltReviewNameDirectory(
     makeRequest(
-      ["Acme", "Beta", "Gamma"].map((provider) =>
-        makeItem({ id: provider, provider }),
+      ["Acme", middleProvider, "Gamma"].map((provider, index) =>
+        makeItem({ id: `row-${index}`, provider }),
       ),
     ),
   );
@@ -147,7 +147,16 @@ test("directory actions have unique IDs alongside the complete approval form", (
 });
 
 test("the picker restores keyboard focus inside the selected occurrence, even at group boundaries", async () => {
-  const directory = threeProviders();
+  await checkKeyboardFocus("Beta");
+});
+
+test("picker focus survives line breaks in rendered provider labels", async () => {
+  await checkKeyboardFocus("Beta\r\nTools");
+  await checkKeyboardFocus("Beta\nTools");
+});
+
+async function checkKeyboardFocus(middleProvider) {
+  const directory = threeProviders(middleProvider);
   // Run the actual submit listener against the focusable elements in each rendered update.
   class Element {
     constructor(id) {
@@ -203,7 +212,7 @@ test("the picker restores keyboard focus inside the selected occurrence, even at
   main.innerHTML = renderUpdate(directory.view()).main;
 
   async function activate(label, expectedProvider) {
-    const form = [...main.html.matchAll(/<form\b[^>]*>(.*?)<\/form>/g)].find(
+    const form = [...main.html.matchAll(/<form\b[^>]*>(.*?)<\/form>/gs)].find(
       ([, content]) => content.includes(">" + label),
     )?.[1];
     assert.ok(form, label);
@@ -224,20 +233,21 @@ test("the picker restores keyboard focus inside the selected occurrence, even at
     });
     const { focusedOccurrence, focusedTargetId } = directory.state();
     assert.equal(focusedOccurrence.provider, expectedProvider);
-    const current = [...main.html.matchAll(/<li\b[^>]*>.*?<\/li>/g)].find(
+    const current = [...main.html.matchAll(/<li\b[^>]*>.*?<\/li>/gs)].find(
       ([row]) => row.includes('aria-current="true"'),
     )?.[0];
+    assert.ok(current, "Expected a row marked as current");
     assert.ok(current.includes(`id="${focusedTargetId}"`));
     assert.notEqual(document.activeElement, heading);
     assert.ok(current.includes(`id="${document.activeElement.id}"`));
   }
 
-  await activate("Focus skill search (2 of 3)", "Beta");
+  await activate("Focus skill search (2 of 3)", middleProvider);
   await activate("Next occurrence", "Gamma");
-  await activate("Previous occurrence", "Beta");
+  await activate("Previous occurrence", middleProvider);
   await activate("Previous occurrence", "Acme");
-  await activate("Next occurrence", "Beta");
-});
+  await activate("Next occurrence", middleProvider);
+}
 
 test("keeps a skill and a tool with matching displayed labels distinct with full identities", () => {
   const skillItem = makeItem({
