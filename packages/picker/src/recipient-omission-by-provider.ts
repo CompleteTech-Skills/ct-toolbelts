@@ -198,7 +198,7 @@ function countLabel(count: number, singular: string, plural: string): string {
 
 function buildProviderLabels(
   groups: readonly MutableSkillProviderGroup[],
-): Map<string, string> {
+): Map<string | null, string> {
   const displayNameCounts = new Map<string, number>();
   for (const group of groups) {
     if (group.providerId === null) continue;
@@ -206,10 +206,10 @@ function buildProviderLabels(
     displayNameCounts.set(group.displayName, current + 1);
   }
 
-  const labels = new Map<string, string>();
+  const labels = new Map<string | null, string>();
   for (const group of groups) {
     if (group.providerId === null) {
-      labels.set("unknown", UNKNOWN_PROVIDER_LABEL);
+      labels.set(null, UNKNOWN_PROVIDER_LABEL);
       continue;
     }
     const count = displayNameCounts.get(group.displayName) ?? 0;
@@ -236,6 +236,7 @@ export function summarizeRecipientOmissionsByProvider<
 ): RecipientOmissionByProviderSummary {
   const factIndex = indexProviderFacts(providerFacts);
   const providerGroups = new Map<string, MutableSkillProviderGroup>();
+  let unknownProviderGroup: MutableSkillProviderGroup | undefined;
   const serverGroups = new Map<string, MutableToolServerGroup>();
 
   let availableSkillCount = 0;
@@ -248,13 +249,23 @@ export function summarizeRecipientOmissionsByProvider<
   function getProviderGroup(
     resolved: ResolvedProvider | null,
   ): MutableSkillProviderGroup {
-    const key =
-      resolved === null || resolved.id === null ? "unknown" : resolved.id;
+    if (resolved === null || resolved.id === null) {
+      unknownProviderGroup ??= {
+        providerId: null,
+        displayName: UNKNOWN_PROVIDER_LABEL,
+        availableCount: 0,
+        unavailableCount: 0,
+        omissions: [],
+      };
+      return unknownProviderGroup;
+    }
+
+    const key = resolved.id;
     let group = providerGroups.get(key);
     if (group === undefined) {
       group = {
-        providerId: resolved?.id ?? null,
-        displayName: resolved?.displayName ?? UNKNOWN_PROVIDER_LABEL,
+        providerId: resolved.id,
+        displayName: resolved.displayName,
         availableCount: 0,
         unavailableCount: 0,
         omissions: [],
@@ -351,7 +362,10 @@ export function summarizeRecipientOmissionsByProvider<
     }
   }
 
-  const orderedProviders = [...providerGroups.values()].sort((left, right) => {
+  const orderedProviders = [
+    ...providerGroups.values(),
+    ...(unknownProviderGroup === undefined ? [] : [unknownProviderGroup]),
+  ].sort((left, right) => {
     if (left.providerId === null) return right.providerId === null ? 0 : 1;
     if (right.providerId === null) return -1;
     const nameOrder = compareCodeUnits(left.displayName, right.displayName);

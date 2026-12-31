@@ -259,6 +259,63 @@ test("keeps unknown providers explicit and requires exact skill identity matches
   assert.ok(unknown.omissions.every((o) => o.reason === "repo-not-checked"));
 });
 
+test("keeps provider id unknown separate from skills with no provider fact", () => {
+  const plainSkill = skillItem(
+    "plain",
+    "github.com/example/plain-skills",
+    "skills/plain",
+  );
+  const vendorSkill = skillItem(
+    "vendor",
+    "github.com/example/vendor-skills",
+    "skills/vendor",
+  );
+  const providerFacts = [
+    {
+      skill: skillIdentity(vendorSkill),
+      provider: { id: "unknown", displayName: "Acme Vendor" },
+    },
+  ];
+
+  for (const items of [
+    [plainSkill, vendorSkill],
+    [vendorSkill, plainSkill],
+  ]) {
+    const belt = { name: "provider-id-unknown", version: "1.0.0", items };
+    const review = reviewRecipientAvailability(belt, {
+      repoAccess: (repo) =>
+        repo === "github.com/example/plain-skills" ? "readable" : "no-access",
+      serverPresent: () => false,
+    });
+
+    const summary = summarizeRecipientOmissionsByProvider(
+      review,
+      providerFacts,
+    );
+    assert.equal(summary.skillProviders.length, 2);
+
+    const vendor = summary.skillProviders.find(
+      (group) => group.providerId === "unknown",
+    );
+    const noProvider = summary.skillProviders.find(
+      (group) => group.providerId === null,
+    );
+    assert.ok(vendor);
+    assert.ok(noProvider);
+    assert.equal(vendor.label, "Acme Vendor");
+    assert.equal(vendor.availableCount, 0);
+    assert.equal(vendor.unavailableCount, 1);
+    assert.deepEqual(
+      vendor.omissions.map((omission) => omission.name),
+      ["vendor"],
+    );
+    assert.equal(noProvider.label, UNKNOWN_PROVIDER_LABEL);
+    assert.equal(noProvider.availableCount, 1);
+    assert.equal(noProvider.unavailableCount, 0);
+    assert.deepEqual(noProvider.omissions, []);
+  }
+});
+
 test("lists addressless and addressed tool servers separately from skill providers", () => {
   const skill = skillItem("doc-lint", "github.com/docs/skills", "skills/lint");
   const missingServer = toolServerItem("local-helper", [
