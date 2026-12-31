@@ -203,14 +203,12 @@ export function calculateLoadScoreSequence(
     }
     // These are additions after the measurement, so they cannot increase the
     // measured resident portion of freeContext.
-    const additions = [];
     for (let itemIndex = 0; itemIndex < group.length; itemIndex += 1) {
       if (!(itemIndex in group) || group[itemIndex] === undefined) {
         throw new TypeError(`groups[${index}][${itemIndex}] is missing`);
       }
-      additions.push({ ...group[itemIndex], resident: false });
+      items.push({ ...group[itemIndex], resident: false });
     }
-    items.push(...additions);
     const score = calculateLoadScore({ ...input.initial, items });
     recordReached(score.level, index + 1);
     steps.push({ step: index + 1, score });
