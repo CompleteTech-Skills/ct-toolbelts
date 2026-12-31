@@ -489,8 +489,10 @@ test("countRecordedCommand keeps waiting completion local with no network or out
   const originalWarn = console.warn;
   const originalError = console.error;
   const output = [];
+  let fetchCalls = 0;
 
   globalThis.fetch = async () => {
+    fetchCalls += 1;
     throw new Error("Unexpected network call");
   };
   console.log = (...args) => output.push(["log", ...args]);
@@ -592,6 +594,7 @@ test("countRecordedCommand keeps waiting completion local with no network or out
     assert.equal(nextAction.state.uses, 6);
     assert.equal(nextAction.message, null);
     assert.equal(store.replaces, 2);
+    assert.equal(fetchCalls, 0, "Unexpected fetch calls");
     assert.deepEqual(output, []);
   } finally {
     globalThis.fetch = originalFetch;
