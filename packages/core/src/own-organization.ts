@@ -165,7 +165,6 @@ export function decideForOwnOrganization(
     scope: "organization",
     scopeId: normalizedOwner,
     setting: item.setting,
-    tableRowDisclosed: true,
     evidence: item.evidence,
     itemId: item.itemId,
     currentVersion: item.version,

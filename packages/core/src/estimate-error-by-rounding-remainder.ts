@@ -20,9 +20,36 @@ export type RoundingRemainderErrorGroup = {
   totalUnderlyingRatioError: number;
 };
 
+/** Delivery identity retained in a source/remainder bucket without its text. */
+export type RoundingRemainderObservation = {
+  id: string;
+  revision: string;
+  observationId: string;
+  status: EstimateMeasurementPairingSummary["items"][number]["status"];
+};
+
+/** Per-source breakdown, with the same accounting fields as an overall group. */
+export type SourceRoundingRemainderReport = {
+  source: string;
+  groups: Array<
+    RoundingRemainderErrorGroup & {
+      observations: RoundingRemainderObservation[];
+    }
+  >;
+  pairedSampleCount: number;
+  missingMeasurementCount: number;
+  unmatchedDeliveryCount: number;
+  conflictingDeliveryCount: number;
+  totalSignedError: number;
+  totalAbsoluteError: number;
+  totalRoundingContribution: number;
+  totalUnderlyingRatioError: number;
+};
+
 /** Rounding error report over delivery and measurement pairing results. */
 export type EstimateErrorByRoundingRemainderReport = {
   groups: RoundingRemainderErrorGroup[];
+  sources: SourceRoundingRemainderReport[];
   deliveryCount: number;
   pairedSampleCount: number;
   missingMeasurementCount: number;
@@ -98,6 +125,13 @@ export function reportEstimateErrorByRoundingRemainder(
 
   const groups = [createGroup(), createGroup(), createGroup(), createGroup()];
   const totals = createGroup();
+  const bySource = new Map<
+    string,
+    {
+      groups: MutableGroup[];
+      observations: RoundingRemainderObservation[][];
+    }
+  >();
 
   for (let index = 0; index < deliveries.length; index += 1) {
     const delivery = deliveries[index];
@@ -115,14 +149,30 @@ export function reportEstimateErrorByRoundingRemainder(
 
     const remainder = (codePointCount(delivery.context) % 4) as 0 | 1 | 2 | 3;
     const group = groups[remainder];
+    let source = bySource.get(delivery.source);
+    if (source === undefined) {
+      source = {
+        groups: [createGroup(), createGroup(), createGroup(), createGroup()],
+        observations: [[], [], [], []],
+      };
+      bySource.set(delivery.source, source);
+    }
+    const sourceGroup = source.groups[remainder];
     group.observationCount += 1;
     totals.observationCount += 1;
+    sourceGroup.observationCount += 1;
+    source.observations[remainder].push({
+      id: delivery.id,
+      revision: delivery.revision,
+      observationId: delivery.observationId,
+      status: item.status,
+    });
 
     if (item.status === "paired") {
       const exactRatioEstimate = codePointCount(delivery.context) / 4;
       const roundingContribution = item.estimatedTokens - exactRatioEstimate;
       const underlyingRatioError = exactRatioEstimate - item.measuredTokens;
-      for (const target of [group, totals]) {
+      for (const target of [group, totals, sourceGroup]) {
         target.sampleCount += 1;
         target.totalSignedError += item.signedError;
         target.totalAbsoluteError += item.absoluteError;
@@ -132,12 +182,15 @@ export function reportEstimateErrorByRoundingRemainder(
     } else if (item.status === "missing-measurement") {
       group.missingMeasurementCount += 1;
       totals.missingMeasurementCount += 1;
+      sourceGroup.missingMeasurementCount += 1;
     } else if (item.status === "unmatched-delivery") {
       group.unmatchedDeliveryCount += 1;
       totals.unmatchedDeliveryCount += 1;
+      sourceGroup.unmatchedDeliveryCount += 1;
     } else {
       group.conflictingDeliveryCount += 1;
       totals.conflictingDeliveryCount += 1;
+      sourceGroup.conflictingDeliveryCount += 1;
     }
   }
 
@@ -154,11 +207,55 @@ export function reportEstimateErrorByRoundingRemainder(
     totalUnderlyingRatioError: normalizeZero(value.totalUnderlyingRatioError),
   });
 
-  return {
-    groups: groups.map((group, remainder) => ({
+  const finalizedGroups = (values: MutableGroup[]) =>
+    values.map((value, remainder) => ({
       remainder: remainder as 0 | 1 | 2 | 3,
-      ...finalize(group),
-    })),
+      ...finalize(value),
+    }));
+
+  return {
+    groups: finalizedGroups(groups),
+    sources: [...bySource.entries()]
+      .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+      .map(([source, value]) => {
+        const sourceGroups = finalizedGroups(value.groups).map(
+          (group, remainder) => ({
+            ...group,
+            observations: value.observations[remainder],
+          }),
+        );
+        const sourceTotals = createGroup();
+        for (const group of value.groups) {
+          for (const field of [
+            "observationCount",
+            "sampleCount",
+            "missingMeasurementCount",
+            "unmatchedDeliveryCount",
+            "conflictingDeliveryCount",
+            "totalSignedError",
+            "totalAbsoluteError",
+            "totalRoundingContribution",
+            "totalUnderlyingRatioError",
+          ] as const)
+            sourceTotals[field] += group[field];
+        }
+        return {
+          source,
+          groups: sourceGroups,
+          pairedSampleCount: sourceTotals.sampleCount,
+          missingMeasurementCount: sourceTotals.missingMeasurementCount,
+          unmatchedDeliveryCount: sourceTotals.unmatchedDeliveryCount,
+          conflictingDeliveryCount: sourceTotals.conflictingDeliveryCount,
+          totalSignedError: normalizeZero(sourceTotals.totalSignedError),
+          totalAbsoluteError: normalizeZero(sourceTotals.totalAbsoluteError),
+          totalRoundingContribution: normalizeZero(
+            sourceTotals.totalRoundingContribution,
+          ),
+          totalUnderlyingRatioError: normalizeZero(
+            sourceTotals.totalUnderlyingRatioError,
+          ),
+        };
+      }),
     deliveryCount: deliveries.length,
     pairedSampleCount: totals.sampleCount,
     missingMeasurementCount: totals.missingMeasurementCount,

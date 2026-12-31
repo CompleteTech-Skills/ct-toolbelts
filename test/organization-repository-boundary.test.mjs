@@ -39,7 +39,6 @@ function directOrganizationDecision(owner, operation, scan = "passed") {
     scope: "organization",
     scopeId: owner,
     setting: "never-ask",
-    tableRowDisclosed: true,
     evidence: operationEvidence(owner, operation),
     itemId: "skill:sample",
     currentVersion: "v1",

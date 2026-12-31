@@ -393,7 +393,8 @@ export async function submitUpdateBelt(
   const requiresFreshOffer =
     options.requiresFreshOffer === true || result.status === "changed";
   const shouldKeepName =
-    one(values, "choice") === "save-as-new" && result.status !== "saved";
+    result.status === "changed" ||
+    (one(values, "choice") === "save-as-new" && result.status !== "saved");
 
   return {
     result,

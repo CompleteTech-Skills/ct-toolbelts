@@ -24,9 +24,16 @@ type LibraryListing = {
   unreadable: readonly string[];
 };
 
+type LibraryEntrySnapshot = Pick<
+  LibraryEntry,
+  "id" | "origin" | "name" | "version" | "text"
+>;
+
 const entryIdPattern = /^[a-f0-9]{64}$/;
 
-function metadata(entry: LibraryEntry): LibraryOriginVersionMetadata {
+function metadata(
+  entry: LibraryOriginVersionMetadata,
+): LibraryOriginVersionMetadata {
   return {
     id: entry.id,
     origin: entry.origin,
@@ -47,7 +54,7 @@ function unreadableEntryIds(names: readonly string[]): Set<string> {
 
 /** Compare successful library reads while preserving the last readable view of failures. */
 export function createLibraryOriginVersionHistory() {
-  let known = new Map<string, LibraryEntry>();
+  let known = new Map<string, LibraryEntrySnapshot>();
   let initialized = false;
 
   function observe(listing: LibraryListing): LibraryOriginVersionHistoryChange {
@@ -81,7 +88,9 @@ export function createLibraryOriginVersionHistory() {
       }
     }
 
-    const nextKnown = new Map(nextEntries);
+    const nextKnown = new Map(
+      [...nextEntries].map(([id, entry]) => [id, snapshot(entry)]),
+    );
     for (const [id, previous] of known) {
       if (!initialized || nextEntries.has(id)) continue;
       if (unresolvedIds.has(id)) nextKnown.set(id, previous);
@@ -105,4 +114,14 @@ export function createLibraryOriginVersionHistory() {
   }
 
   return { observe };
+}
+
+function snapshot(entry: LibraryEntry): LibraryEntrySnapshot {
+  return {
+    id: entry.id,
+    origin: entry.origin,
+    name: entry.name,
+    version: entry.version,
+    text: entry.text,
+  };
 }

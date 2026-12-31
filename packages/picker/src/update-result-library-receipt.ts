@@ -32,6 +32,7 @@ export type UpdateResultLibraryReceipt =
       original: Pick<LibraryEntry, "name" | "version">;
       current: LibraryEntry;
       originalMatchesReviewedCopy: boolean;
+      originalMissing: boolean;
     }
   | {
       status: "changed-after-write";
@@ -39,6 +40,7 @@ export type UpdateResultLibraryReceipt =
       original: Pick<LibraryEntry, "name" | "version">;
       current: LibraryEntry;
       originalMatchesReviewedCopy: boolean;
+      originalMissing: boolean;
     };
 
 async function read(
@@ -82,14 +84,14 @@ export async function readUpdateResultLibraryReceipt(
   }
   if (
     target.entry.text !== result.entry.text ||
-    (result.status === "saved" && original.failed !== null)
+    (result.status === "saved" && original.failed === "error")
   ) {
-    if (result.status === "saved" && !original.entry) {
+    if (result.status === "saved" && original.failed === "error") {
       return {
         status: "read-failed",
         result,
         original: originalIdentity,
-        read: original.failed ?? "missing",
+        read: "error",
       };
     }
     return {
@@ -98,6 +100,8 @@ export async function readUpdateResultLibraryReceipt(
       original: originalIdentity,
       current: target.entry,
       originalMatchesReviewedCopy,
+      originalMissing:
+        result.status === "saved" && original.failed === "missing",
     };
   }
   return {
@@ -106,6 +110,7 @@ export async function readUpdateResultLibraryReceipt(
     original: originalIdentity,
     current: target.entry,
     originalMatchesReviewedCopy,
+    originalMissing: result.status === "saved" && original.failed === "missing",
   };
 }
 

@@ -1,4 +1,8 @@
 import type { ContextItem, ContextState } from "./available-context.ts";
+import {
+  addDecimalNumbers,
+  calculateResidentTokenTotal,
+} from "./load-score.ts";
 
 export type ContextCapacityKindTotals = Record<ContextItem["kind"], number>;
 
@@ -37,8 +41,15 @@ function sumByKind(
   return totals;
 }
 
-function sum(totals: ContextCapacityKindTotals): number {
-  return totals.skill + totals.tool;
+function residentTotal(items: readonly ContextItem[]): number {
+  return calculateResidentTokenTotal({
+    items: items.map(({ kind, tokens }) => ({
+      kind,
+      tokens,
+      loaded: false,
+      resident: true,
+    })),
+  });
 }
 
 /** Explain measured capacity and current resident usage without changing either. */
@@ -48,7 +59,7 @@ export function breakdownContextCapacity(
   const currentItems = state.items.filter(isResident);
   const currentByKind = sumByKind(currentItems);
   const current = {
-    residentTokens: sum(currentByKind),
+    residentTokens: residentTotal(currentItems),
     byKind: currentByKind,
   };
 
@@ -95,12 +106,15 @@ export function breakdownContextCapacity(
   }
 
   const measured = {
-    residentTokens: sum(measuredByKind),
+    residentTokens: residentTotal(state.measurement.residentItems),
     byKind: measuredByKind,
   };
   return {
     basis: "measurement",
-    availableTokens: state.measurement.freeSpace + measured.residentTokens,
+    availableTokens: addDecimalNumbers(
+      state.measurement.freeSpace,
+      measured.residentTokens,
+    ),
     freeSpaceTokens: state.measurement.freeSpace,
     measured,
     current,

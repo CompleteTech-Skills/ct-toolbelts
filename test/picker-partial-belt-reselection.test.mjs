@@ -278,7 +278,14 @@ test("partial belt and skills can be reselected without leaking preview state", 
   const noResults = makeSnapshot("nothing matches", false).snapshot;
   assert.equal(noResults.rows.length, 0);
   assert.equal(noResults.state.state, "results");
-  assert.match(renderNodes(noResults.view.body), /No .*results/);
+  assert.match(
+    renderNodes(noResults.view.body),
+    /<h2>All sources failed<\/h2>/,
+  );
+  assert.match(
+    renderNodes(noResults.view.body),
+    /Every attempted source failed\. No sources responded\./,
+  );
   assert.match(
     renderNodes(noResults.view.body),
     /agentskill\.sh: Rate limit reached/,
