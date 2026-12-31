@@ -57,6 +57,20 @@ export type StepComparisonRow = {
   readonly levelChanged: boolean;
 };
 
+export type ConfirmationStatus = "required" | "not-required" | "unavailable";
+
+export type ConfirmationComparison = {
+  readonly saved: ConfirmationStatus;
+  readonly draft: ConfirmationStatus;
+  readonly comparison:
+    "both" | "saved-only" | "draft-only" | "neither" | "unavailable";
+};
+
+export type ConfirmationRange = ConfirmationComparison & {
+  readonly firstStep: number;
+  readonly lastStep: number;
+};
+
 export type ScoreSettingsSequencePreview =
   | {
       readonly valid: true;
@@ -65,6 +79,8 @@ export type ScoreSettingsSequencePreview =
       readonly draft: SequenceSettingsResult;
       readonly levels: readonly LevelComparisonRow[];
       readonly steps: readonly StepComparisonRow[];
+      readonly initialConfirmation: ConfirmationComparison;
+      readonly confirmationRanges: readonly ConfirmationRange[];
       readonly problems: [];
     }
   | {
@@ -74,6 +90,8 @@ export type ScoreSettingsSequencePreview =
       readonly draft: null;
       readonly levels: [];
       readonly steps: [];
+      readonly initialConfirmation: null;
+      readonly confirmationRanges: [];
       readonly problems: string[];
     };
 
@@ -181,6 +199,53 @@ function firstPointForLevel(
   };
 }
 
+function confirmationStatus(level: LoadScoreLevel | null): ConfirmationStatus {
+  if (level === null) return "unavailable";
+  return level === "strong-warning" ? "required" : "not-required";
+}
+
+function confirmationComparison(
+  savedLevel: LoadScoreLevel | null,
+  draftLevel: LoadScoreLevel | null,
+): ConfirmationComparison {
+  const saved = confirmationStatus(savedLevel);
+  const draft = confirmationStatus(draftLevel);
+  let comparison: ConfirmationComparison["comparison"];
+  if (saved === "unavailable" || draft === "unavailable") {
+    comparison = "unavailable";
+  } else if (saved === "required" && draft === "required") {
+    comparison = "both";
+  } else if (saved === "required") {
+    comparison = "saved-only";
+  } else if (draft === "required") {
+    comparison = "draft-only";
+  } else {
+    comparison = "neither";
+  }
+  return { saved, draft, comparison };
+}
+
+function confirmationRanges(
+  steps: readonly StepComparisonRow[],
+): ConfirmationRange[] {
+  const ranges: ConfirmationRange[] = [];
+  for (const step of steps) {
+    const current = confirmationComparison(step.saved.level, step.draft.level);
+    const previous = ranges.at(-1);
+    if (
+      previous &&
+      previous.lastStep + 1 === step.step &&
+      previous.saved === current.saved &&
+      previous.draft === current.draft
+    ) {
+      ranges[ranges.length - 1] = { ...previous, lastStep: step.step };
+    } else {
+      ranges.push({ firstStep: step.step, lastStep: step.step, ...current });
+    }
+  }
+  return ranges;
+}
+
 export function previewScoreSettingsSequence(
   saved: unknown,
   draft: unknown,
@@ -197,6 +262,8 @@ export function previewScoreSettingsSequence(
       draft: null,
       levels: [],
       steps: [],
+      initialConfirmation: null,
+      confirmationRanges: [],
       problems: [
         ...(savedCheck.ok ? [] : savedCheck.problems),
         ...(draftCheck.ok ? [] : draftCheck.problems),
@@ -249,6 +316,11 @@ export function previewScoreSettingsSequence(
     draft: draftResult,
     levels,
     steps,
+    initialConfirmation: confirmationComparison(
+      savedResult.initial.level,
+      draftResult.initial.level,
+    ),
+    confirmationRanges: confirmationRanges(steps),
     problems: [],
   };
 }
@@ -316,6 +388,50 @@ export function scoreSettingsSequencePreviewSection(
   }
 
   body.push(
+    el("h3", {}, "Starting state"),
+    el(
+      "p",
+      {},
+      `Saved settings: ${preview.initialConfirmation.saved}. Draft settings: ${preview.initialConfirmation.draft}. Comparison: ${preview.initialConfirmation.comparison}.`,
+    ),
+    el("h3", {}, "Proposed steps"),
+    el(
+      "table",
+      {},
+      el(
+        "thead",
+        {},
+        el(
+          "tr",
+          {},
+          el("th", { scope: "col" }, "Confirmation range"),
+          el("th", { scope: "col" }, "Saved settings"),
+          el("th", { scope: "col" }, "Draft settings"),
+          el("th", { scope: "col" }, "Comparison"),
+        ),
+      ),
+      el(
+        "tbody",
+        {},
+        ...preview.confirmationRanges.map((range) =>
+          el(
+            "tr",
+            {},
+            el(
+              "th",
+              { scope: "row" },
+              range.firstStep === range.lastStep
+                ? `Group ${range.firstStep}`
+                : `Groups ${range.firstStep}–${range.lastStep}`,
+            ),
+            el("td", {}, range.saved),
+            el("td", {}, range.draft),
+            el("td", {}, range.comparison),
+          ),
+        ),
+      ),
+    ),
+    el("h3", {}, "First warning point by level"),
     el(
       "table",
       {},
