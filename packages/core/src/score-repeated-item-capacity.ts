@@ -32,26 +32,30 @@ export function calculateRepeatedItemCapacities(
       continue;
     }
 
-    let additionalItems = 0;
-    while (true) {
-      const candidateCount = additionalItems + 1;
+    // Even with zero-token additions, each whole item adds at least 0.5 to
+    // the score. This gives a failing upper bound without rescoring prefixes.
+    let low = 0;
+    let high = threshold * 2 - baseline.itemCount;
+    while (high - low > 1) {
+      const additionalItems = low + Math.floor((high - low) / 2);
       const score = calculateLoadScore({
         ...input,
         items: [
           ...input.items,
-          ...Array.from({ length: candidateCount }, () => ({
+          ...Array.from({ length: additionalItems }, () => ({
             kind: "tool" as const,
             tokens: tokensEach,
             loaded: true,
           })),
         ],
       });
-      if (score.display === "unknown" || Number(score.display) >= threshold) {
-        break;
+      if (score.display !== "unknown" && Number(score.display) < threshold) {
+        low = additionalItems;
+      } else {
+        high = additionalItems;
       }
-      additionalItems = candidateCount;
     }
-    results.push({ threshold, status: "possible", additionalItems });
+    results.push({ threshold, status: "possible", additionalItems: low });
   }
   return results;
 }
