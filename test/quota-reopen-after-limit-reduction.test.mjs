@@ -124,6 +124,16 @@ test("reopened cache preserves requests when a source limit drops and rises", as
   assert.deepEqual(cachedAtLowerLimit.results, ["saved"]);
   assert.equal(calls.count, 3);
 
+  const cachedEmptyPage = await cache.search(
+    "source-a",
+    { text: "empty page", page: 2 },
+    policy(1),
+    callback(calls, ["unexpected empty-page cache miss"]),
+  );
+  assert.equal(cachedEmptyPage.fromCache, true);
+  assert.deepEqual(cachedEmptyPage.results, []);
+  assert.equal(calls.count, 3);
+
   // A separate source keeps its own allowance while source-a is blocked.
   const sourceB = await cache.search(
     "source-b",
