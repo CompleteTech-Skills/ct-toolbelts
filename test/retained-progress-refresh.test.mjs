@@ -1189,3 +1189,284 @@ test("an alias can share a name with a different retained result", async () => {
     /skill Check, skill Lint helper \(result 3\)/,
   );
 });
+
+test("a restart cannot transfer a checked skill to a tool with the same ID", async () => {
+  let row = makeRow();
+  const controller = createRetainedProgressController(
+    searchOptions({
+      sources: [
+        {
+          source: "catalog",
+          search: async () => ({ ok: true, results: [row] }),
+        },
+      ],
+    }),
+  );
+  await controller.start();
+  const picked = controller.setSelectedIds([row.id]);
+  assert.match(renderNodes(picked.view.body), /value="res-1"[^>]*checked/);
+
+  row = makeRow({ kind: "tool", name: "Deploy" });
+  const replacement = await controller.start();
+  assert.deepEqual(replacement.matched, []);
+  assert.doesNotMatch(
+    renderNodes(replacement.view.body),
+    /checked|data-selected-id/,
+  );
+  assert.deepEqual(replacement.selectedIds, [row.id]);
+  assert.deepEqual(replacement.unresolvedSelectionIds, [row.id]);
+  assert.match(
+    replacement.view.announcement,
+    /1 selected item no longer available/,
+  );
+
+  const edited = controller.setSelectedIds([row.id, "another"]);
+  assert.deepEqual(edited.unresolvedSelectionIds, [row.id, "another"]);
+  row = makeRow({ name: "Renamed" });
+  const restored = await controller.start();
+  assert.match(renderNodes(restored.view.body), /value="res-1"[^>]*checked/);
+  assert.deepEqual(restored.unresolvedSelectionIds, ["another"]);
+
+  controller.setSelectedIds([]);
+  row = makeRow({ kind: "tool" });
+  await controller.start();
+  const repicked = controller.setSelectedIds([row.id]);
+  assert.deepEqual(repicked.unresolvedSelectionIds, []);
+  assert.match(renderNodes(repicked.view.body), /value="res-1"[^>]*checked/);
+});
+
+test("an initial pick keeps its kind through partial searches with a replacement", async () => {
+  let row = makeRow({ id: "other", kind: "tool" });
+  let more = false;
+  let skip = false;
+  const updates = [];
+  const controller = createRetainedProgressController(
+    searchOptions({
+      selectedIds: ["other", "res-1"],
+      sources: [
+        {
+          source: "catalog",
+          search: async () => ({ ok: true, results: [row, makeRow()], more }),
+        },
+        {
+          source: "extra",
+          search: async () =>
+            skip
+              ? { ok: false, kind: "offline", message: "offline" }
+              : { ok: true, results: [] },
+        },
+      ],
+      onUpdate: (snapshot) => updates.push(snapshot),
+    }),
+  );
+  await controller.start();
+  row = makeRow({ id: "other" });
+  more = true;
+  const paged = await controller.start();
+  const pending = updates.at(-2);
+  assert.deepEqual(pending.pendingSources, ["extra"]);
+  more = false;
+  skip = true;
+  const skipped = await controller.start();
+  for (const snapshot of [pending, paged, skipped]) {
+    assert.deepEqual(snapshot.unresolvedSelectionIds, []);
+    const html = renderNodes(snapshot.view.body);
+    assert.doesNotMatch(
+      html,
+      /value="other"[^>]*checked|data-selected-id="other"/,
+    );
+    assert.match(html, /value="res-1"[^>]*checked/);
+    assert.match(html, /result-retained-1/);
+  }
+  assert.match(
+    skipped.view.announcement,
+    /1 selected item could not be checked/,
+  );
+  assert.match(
+    renderNodes(skipped.view.body),
+    /1 selected item could not be checked/,
+  );
+});
+
+test("a belt cannot resolve a checkbox selection in either progress view", async () => {
+  const options = searchOptions({
+    selectedIds: ["res-1"],
+    rowFromResult: () => makeRow({ kind: "belt" }),
+  });
+  for (const snapshot of [
+    await createRetainedProgressController(options).start(),
+    await searchWithProgress(options),
+  ]) {
+    assert.deepEqual(snapshot.unresolvedSelectionIds, ["res-1"]);
+    assert.match(
+      renderNodes(snapshot.view.body),
+      /Selected items no longer available: res-1/,
+    );
+  }
+});
+
+test("progress snapshots render getter-backed scores in both views", async () => {
+  class Score {
+    source = "catalog";
+    label = "match";
+    get value() {
+      return 8;
+    }
+    get max() {
+      return 10;
+    }
+  }
+  const options = searchOptions({
+    rowFromResult: () => makeRow({ scores: [new Score()] }),
+  });
+  for (const snapshot of [
+    await searchWithProgress(options),
+    await createRetainedProgressController(options).start(),
+  ]) {
+    assert.match(renderNodes(snapshot.view.body), /catalog: match 8 \/ 10/);
+    assert.equal(snapshot.rows[0].scores[0].value, 8);
+  }
+});
+
+test("progress views read getter-backed belt matches", async () => {
+  class Match {
+    covers = false;
+    matched = ["lint"];
+    get missing() {
+      return ["test"];
+    }
+  }
+  const options = searchOptions({
+    rowFromResult: () => makeRow({ kind: "belt", beltMatch: new Match() }),
+  });
+  for (const snapshot of [
+    await searchWithProgress(options),
+    await createRetainedProgressController(options).start(),
+  ]) {
+    assert.match(renderNodes(snapshot.view.body), /Does not cover: test/);
+    assert.deepEqual(snapshot.rows[0].beltMatch.missing, ["test"]);
+  }
+});
+
+test("row methods outside the result contract do not prevent progress updates", async () => {
+  const updates = [];
+  const options = searchOptions({
+    rowFromResult: () =>
+      makeRow({
+        format() {
+          return this.name;
+        },
+      }),
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+  const plain = await searchWithProgress(options);
+  const controller = createRetainedProgressController(options);
+  const retained = await controller.start();
+  const picked = controller.setSelectedIds(["res-1"]);
+  assert.equal(updates.length, 3);
+  for (const snapshot of [plain, retained, picked, ...updates]) {
+    assert.equal(snapshot.rows[0].name, "Lint helper");
+    assert.match(renderNodes(snapshot.view.body), /skills.sh: match 8/);
+  }
+});
+
+test("literal names that look like numbered results get distinct announcements on a badge swap", async () => {
+  const names = [
+    "Lint",
+    "Lint",
+    "Lint (result 1)",
+    "Lint (result 1) (result 3)",
+  ];
+  const rows = names.map((name, index) => makeRow({ id: String(index), name }));
+  const first = makeObservation({ id: "a", name: names[0] });
+  const third = makeObservation({ id: "b", name: names[2] });
+  const fourth = makeObservation({ id: "c", name: names[3] });
+  const controller = createRetainedProgressController(
+    searchOptions({
+      observations: [first],
+      resultToUsageIds: { 0: "a", 2: "b", 3: "c" },
+      sources: [
+        {
+          source: "catalog",
+          search: async () => ({ ok: true, results: rows }),
+        },
+      ],
+    }),
+  );
+  const initial = await controller.start();
+  assert.match(initial.retainedAnnouncement, /skill Lint \(result 1\)\./);
+  const swapped = controller.updateObservations([
+    { ...first, loaded: true },
+    third,
+  ]);
+  assert.equal(swapped.matched[0].index, 2);
+  assert.notEqual(swapped.view.announcement, initial.view.announcement);
+  assert.match(
+    swapped.retainedAnnouncement,
+    /skill Lint \(result 1\) \(result 3\)\./,
+  );
+  const next = controller.updateObservations([
+    { ...third, loaded: true },
+    fourth,
+  ]);
+  assert.match(next.retainedAnnouncement, /\(result 3\) \(result 4\)\./);
+  assert.equal(
+    controller.updateObservations([fourth]).retainedAnnouncement,
+    null,
+  );
+});
+
+test("retained snapshots copy declared item fields before notifying listeners", async () => {
+  const updates = [];
+  const controller = createRetainedProgressController(
+    searchOptions({
+      onUpdate: (snapshot) => updates.push(snapshot),
+    }),
+  );
+  await controller.start();
+  class Item {
+    id = makeObservation().id;
+    kind = "skill";
+    get name() {
+      return "Lint helper";
+    }
+    tokens = 450;
+    format = () => this.name;
+  }
+  const changed = controller.updateRetainedSnapshot({ staying: [new Item()] });
+  for (const snapshot of [changed, updates.at(-1)]) {
+    assert.equal(snapshot.retainedItems[0].name, "Lint helper");
+    assert.match(snapshot.retainedAnnouncement, /skill Lint helper/);
+    assert.match(renderNodes(snapshot.view.body), /450 tokens/);
+  }
+});
+
+test("a literal result number cannot impersonate a retained alias", async () => {
+  const original = makeObservation({ id: "a", name: "Lint" });
+  const literal = makeObservation({ id: "b", name: "Lint (result 1)" });
+  const controller = createRetainedProgressController(
+    searchOptions({
+      observations: [original],
+      resultToUsageIds: { alias: "a", literal: "b" },
+      sources: [
+        {
+          source: "catalog",
+          search: async () => ({
+            ok: true,
+            results: [
+              makeRow({ id: "alias", name: "Check" }),
+              makeRow({ id: "literal", name: literal.name }),
+            ],
+          }),
+        },
+      ],
+    }),
+  );
+  const initial = await controller.start();
+  const swapped = controller.updateRetainedSnapshot({ staying: [literal] });
+  assert.notEqual(swapped.view.announcement, initial.view.announcement);
+  assert.match(
+    swapped.retainedAnnouncement,
+    /skill Lint \(result 1\) \(result 2\)\./,
+  );
+});

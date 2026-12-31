@@ -18,11 +18,13 @@ import {
   type RetainedSearchSnapshot,
 } from "./retained-search-badges.ts";
 import {
-  progressSearchView,
+  cloneProgressRow,
+  progressSearchState,
   searchWithProgress,
+  withUncheckedWarning,
   type SearchProgressSnapshot,
 } from "./search-progress-selection.ts";
-import type { ResultRow } from "./search-view.ts";
+import { searchView, type ResultRow } from "./search-view.ts";
 
 export type RetainedProgressSnapshot = {
   readonly text: string;
@@ -95,7 +97,12 @@ function cloneMapping(mapping: ResultToUsageIds): Map<string, string> {
 function cloneRetainedSnapshot(
   snapshot: RetainedSearchSnapshot,
 ): RetainedSearchSnapshot {
-  const staying = snapshot.staying.map((item) => ({ ...item }));
+  const staying = snapshot.staying.map(({ id, kind, name, tokens }) => ({
+    id,
+    kind,
+    name,
+    tokens,
+  }));
   const ids = new Set<string>();
   for (const item of staying) {
     if (!Number.isFinite(item.tokens) || item.tokens < 0) {
@@ -133,7 +140,13 @@ function announcementItems(
   });
   return [...first.values()].map(({ index, item }) => {
     const ids = identities.get(`${item.kind} ${item.name}`);
-    if (ids?.size === 1 && ids.has(item.id)) return item;
+    // A literal suffix can sound like another row's generated label. Compare
+    // positions even after a badge moves, since aliases can change the name.
+    const suffix = / \(result ([1-9]\d*)\)$/.exec(item.name);
+    const namedIndex = suffix ? Number(suffix[1]) - 1 : index;
+    const pointsElsewhere =
+      namedIndex !== index && rows[namedIndex]?.kind === item.kind;
+    if (ids?.size === 1 && ids.has(item.id) && !pointsElsewhere) return item;
     return { ...item, name: `${item.name} (result ${index + 1})` };
   });
 }
@@ -208,7 +221,11 @@ export function createRetainedProgressController<I, R>(
   }
 
   const resultToUsageIds = cloneMapping(options.resultToUsageIds);
-  let currentSelectedIds = [...new Set(options.selectedIds ?? [])];
+  // A pick may precede its row. Bind its kind on first resolution and keep
+  // it through restarts until the caller removes the pick.
+  let selectedKinds = new Map<string, "skill" | "tool" | undefined>(
+    options.selectedIds?.map((id) => [id, undefined]),
+  );
   let currentRetained: RetainedSearchSnapshot =
     options.observations !== undefined
       ? { staying: findRetained(options.observations) }
@@ -247,22 +264,27 @@ export function createRetainedProgressController<I, R>(
   let lastRetainedSig: string | null = null;
   let lastNewSessionSig: string | null = null;
 
-  const computeUnresolved = (): string[] => {
-    if (!latestProgress.exhaustive) return [];
-    const rowIds = new Set(latestProgress.rows.map((row) => row.id));
-    return currentSelectedIds.filter((id) => !rowIds.has(id));
+  const rememberSelectedKinds = () => {
+    for (const { id, kind } of latestProgress.rows) {
+      if (
+        kind !== "belt" &&
+        selectedKinds.has(id) &&
+        selectedKinds.get(id) === undefined
+      ) {
+        selectedKinds.set(id, kind);
+      }
+    }
   };
 
   const buildSnapshot = (
     advanceAnnouncement: boolean,
   ): RetainedProgressSnapshot => {
-    const unresolvedSelectionIds = computeUnresolved();
-    const { state: searchState, view: baseView } = progressSearchView({
-      ...latestProgress,
-      selectedIds: currentSelectedIds,
+    const selectedIds = [...selectedKinds.keys()];
+    const {
+      state: searchState,
       unresolvedSelectionIds,
-    });
-
+      uncheckedCount,
+    } = progressSearchState({ ...latestProgress, selectedIds }, selectedKinds);
     const composed = composeRetainedSearchView({
       searchState,
       retainedSnapshot: currentRetained,
@@ -298,22 +320,27 @@ export function createRetainedProgressController<I, R>(
       lastNewSessionSig = currentNewSessionSig;
     }
 
-    const view: PickerView = {
-      ...(composed.matched.length ? composed.view : baseView),
-      announcement: joinAnnouncements(baseView.announcement, note),
-    };
+    // Keep the decorated body, but only announce changes to retained items.
+    const view = withUncheckedWarning(
+      { ...composed.view, announcement: searchView(searchState).announcement },
+      latestProgress.skipped,
+      uncheckedCount,
+    );
 
     return {
       text: latestProgress.text,
-      rows: structuredClone(latestProgress.rows),
+      rows: latestProgress.rows.map(cloneProgressRow),
       pendingSources: [...latestProgress.pendingSources],
       skipped: latestProgress.skipped.map((entry) => ({ ...entry })),
-      selectedIds: [...currentSelectedIds],
+      selectedIds,
       unresolvedSelectionIds,
       matched: composed.matched,
       retainedItems: composed.retainedItems,
       newSession: cloneNewSession(currentNewSession),
-      view,
+      view: {
+        ...view,
+        announcement: joinAnnouncements(view.announcement, note),
+      },
       retainedAnnouncement: note,
     };
   };
@@ -359,11 +386,13 @@ export function createRetainedProgressController<I, R>(
         onUpdate(progress) {
           if (run !== latestRun) return;
           latestProgress = progress;
+          rememberSelectedKinds();
           options.onUpdate?.(buildSnapshot(true));
         },
       }).then((finalProgress) => {
         if (run !== latestRun) return buildSnapshot(false);
         latestProgress = finalProgress;
+        rememberSelectedKinds();
         return buildSnapshot(true);
       });
     },
@@ -384,7 +413,10 @@ export function createRetainedProgressController<I, R>(
       return emit();
     },
     setSelectedIds(selectedIds) {
-      currentSelectedIds = [...new Set(selectedIds)];
+      selectedKinds = new Map(
+        selectedIds.map((id) => [id, selectedKinds.get(id)]),
+      );
+      rememberSelectedKinds();
       return emit();
     },
   };
