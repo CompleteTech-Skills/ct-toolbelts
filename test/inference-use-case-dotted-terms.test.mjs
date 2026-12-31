@@ -150,3 +150,30 @@ test("stops before unspaced positive and negated use-when clauses", () => {
   });
   assert.equal(result.total, 0);
 });
+
+test("stops before unspaced capitalized sentences", () => {
+  const positive = inferFields(
+    entry({
+      description: "Use when reviewing changes.Do not delete backups.",
+    }),
+  );
+  assert.deepEqual(
+    positive.useCases,
+    marked(["reviewing changes"], "worked-out"),
+  );
+
+  const negated = inferFields(
+    entry({
+      description:
+        "Use when reviewing changes.Never use this skill when deleting backups.",
+    }),
+  );
+  assert.deepEqual(
+    negated.useCases,
+    marked(["reviewing changes"], "worked-out"),
+  );
+  const result = searchIndex([negated], {
+    filters: { useCase: "deleting backups" },
+  });
+  assert.equal(result.total, 0);
+});

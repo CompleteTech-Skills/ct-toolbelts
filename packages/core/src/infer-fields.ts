@@ -455,7 +455,13 @@ function inferUseCases(description: string | undefined): string[] | undefined {
       )
     )
       continue;
-    const value = (match[1] ?? "").trim().slice(0, 120);
+    const captured = match[1] ?? "";
+    const sentenceBoundary = captured.search(/\.(?=\p{Lu}\p{Ll})/u);
+    const value = (
+      sentenceBoundary < 0 ? captured : captured.slice(0, sentenceBoundary)
+    )
+      .trim()
+      .slice(0, 120);
     if (value && !result.includes(value)) result.push(value);
     if (result.length === 5) break;
   }
