@@ -514,6 +514,97 @@ test("a missing refresh does not call absent or renamed skill gains incorporated
   assert.deepEqual(result.stillOutstanding, ["link-check (conflict)", "other"]);
 });
 
+test("a missing refresh verifies each proposed tool against the latest belt", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, [
+    toolServer("docs-mcp", [
+      ["search", FP_1],
+      ["read", FP_2],
+      ["list", FP_3],
+    ]),
+    toolServer("other-mcp", [["read", FP_2]]),
+  ]);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    items: [
+      ...initial.belt.items,
+      toolServer("docs-mcp", [
+        ["inspect", FP_1],
+        ["read", FP_2],
+        ["list", FP_4],
+      ]),
+    ],
+  });
+  const fresh = offerBeltUpdate(initial.entry, latestBelt, []);
+  assert.equal(fresh, null);
+  const result = reconcileUpdateOffers(rejected, fresh, { latestBelt });
+  assert.deepEqual(result.alreadyIncorporated, ["docs-mcp/read"]);
+  assert.deepEqual(result.stillOutstanding, [
+    "docs-mcp/search",
+    "other-mcp/read",
+  ]);
+  assert.deepEqual(result.newConflicts, ["docs-mcp/list"]);
+  assert.equal(result.hasRemainingGains, false);
+
+  const html = renderPage(updateOfferRefreshView(result, fresh));
+  assert.match(html, /docs-mcp\/search/);
+  assert.match(html, /No refreshed update available/);
+  assert.match(html, /value="update"[^>]*disabled/);
+});
+
+test("a version and an empty conflict list cannot confirm missing gains", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, [
+    toolServer("docs-mcp", [["search", FP_1]]),
+    skill("link-check", "skills/link-check", COMMIT_B),
+  ]);
+  assert.ok(rejected);
+
+  for (const options of [{}, { latestVersion: "1.0.0", conflicts: [] }]) {
+    const result = reconcileUpdateOffers(rejected, null, options);
+    assert.deepEqual(result.alreadyIncorporated, []);
+    assert.deepEqual(result.stillOutstanding, [
+      "docs-mcp/search",
+      "link-check",
+    ]);
+    assert.deepEqual(result.newConflicts, []);
+    assert.equal(result.hasRemainingGains, false);
+  }
+});
+
+test("dropped gains remain visible when another item is still offered", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const additions = [
+    toolServer("docs-mcp", [
+      ["search", FP_1],
+      ["list", FP_2],
+    ]),
+    skill("link-check", "skills/link-check", COMMIT_B),
+    skill("other", "skills/other", COMMIT_C),
+  ];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  const latestBelt = baseBelt({
+    items: [...initial.belt.items, toolServer("docs-mcp", [["list", FP_3]])],
+  });
+  const fresh = offerBeltUpdate(initial.entry, latestBelt, [additions[2]]);
+  assert.ok(rejected);
+  assert.ok(fresh);
+
+  const result = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(result.alreadyIncorporated, []);
+  assert.deepEqual(result.stillOutstanding, [
+    "docs-mcp/search",
+    "link-check",
+    "other",
+  ]);
+  assert.deepEqual(result.newConflicts, ["docs-mcp/list"]);
+  assert.equal(result.hasRemainingGains, true);
+});
+
 test("a conflict is found from the latest belt when no refreshed offer remains", async (t) => {
   const library = await createTempLibrary(t);
   const startBelt = baseBelt({
@@ -637,6 +728,7 @@ test("no remaining gain disables update and refuses write attempts", async (t) =
 
   const merged = mergeBeltItems(concurrentBelt.items, additions);
   const reconciliation = reconcileUpdateOffers(rejected, null, {
+    latestBelt: concurrentBelt,
     latestVersion: stored.entry.version,
     conflicts: merged.conflicts,
   });

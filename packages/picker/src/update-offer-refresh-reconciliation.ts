@@ -21,7 +21,7 @@ export const UPDATE_OFFER_REFRESH_ACTION = "update-offer-refresh-answer";
 export type ReconcileUpdateOffersOptions = {
   /** Latest library entry version when no fresh offer exists (no remaining gains). */
   latestVersion?: string;
-  /** Latest belt used to identify conflicts when no fresh offer remains. */
+  /** Latest belt used to verify gains and conflicts when no fresh offer remains. */
   latestBelt?: Belt;
   /** Conflicts detected against the latest entry when no fresh offer exists. */
   conflicts?: readonly string[];
@@ -287,40 +287,49 @@ export function reconcileUpdateOffers(
   const rejectedConflictSet = new Set(rejectedConflicts);
 
   const freshGained = fresh ? unique(fresh.gained) : [];
-  const latestConflicts =
-    fresh === null && options.latestBelt
-      ? mergeBeltItems(
-          options.latestBelt.items,
-          rejected.gainedItems.map((item): BeltItem => {
-            if (item.kind !== "tool") return item;
-            const server = rejected.items.find(
-              (candidate) =>
-                candidate.kind === "tool" && candidate.server === item.server,
-            );
-            if (server?.kind !== "tool") return item;
-            return {
-              ...item,
-              ...(server.package === undefined
-                ? {}
-                : { package: server.package }),
-              ...(server.url === undefined ? {} : { url: server.url }),
-            };
-          }),
-        ).conflicts
-      : [];
-  const freshConflicts = fresh
-    ? unique(fresh.conflicts)
-    : unique([...latestConflicts, ...(options.conflicts ?? [])]);
-  const freshConflictSet = new Set(freshConflicts);
-
-  const alreadyIncorporated: string[] = [];
-  const stillOutstanding: string[] = [];
-
   const rejectedGainedItems =
     rejected.gainedItems ??
     rejectedGained
       .map((label) => gainedItemForLabel(rejected, label))
       .filter((item): item is BeltItem => item !== undefined);
+
+  // A source can drop a tool even when other gains keep the offer open.
+  // Recheck only tools absent from the proposal, so a new proposed fingerprint
+  // is never mistaken for one already stored in the belt.
+  const latestItems = fresh?.items ?? options.latestBelt?.items;
+  const gainsToCheck = fresh
+    ? rejectedGainedItems.filter(
+        (item) =>
+          item.kind === "tool" && !freshGained.includes(gainedLabel(item)),
+      )
+    : rejectedGainedItems;
+  const latestMerge =
+    latestItems && gainsToCheck.length > 0
+      ? mergeBeltItems(
+          latestItems,
+          gainsToCheck.map((item): BeltItem => {
+            if (item.kind !== "tool") return item;
+            const server = rejected.items.find(
+              (candidate) =>
+                candidate.kind === "tool" && candidate.server === item.server,
+            );
+            // Restore the server origin without rechecking its base tools.
+            return server?.kind === "tool"
+              ? { ...server, tools: item.tools }
+              : item;
+          }),
+        )
+      : null;
+  const freshConflicts = unique([
+    ...(fresh?.conflicts ?? []),
+    ...(latestMerge?.conflicts ?? []),
+    ...(fresh ? [] : (options.conflicts ?? [])),
+  ]);
+  const freshConflictSet = new Set(freshConflicts);
+
+  const alreadyIncorporated: string[] = [];
+  const stillOutstanding: string[] = [];
+
   const duplicateSkillNames = new Set(
     rejectedGainedItems
       .filter(
@@ -350,25 +359,15 @@ export function reconcileUpdateOffers(
         rejectedItem.commit
     ) {
       alreadyIncorporated.push(label);
-    } else if (
-      fresh &&
-      rejectedItem?.kind === "tool" &&
-      !freshGained.includes(label) &&
-      fresh.items.some(
-        (item) =>
-          item.kind === "tool" &&
-          item.server === rejectedItem.server &&
-          item.tools.some((tool) =>
-            rejectedItem.tools.some(
-              (rejectedTool) =>
-                rejectedTool.name === tool.name &&
-                rejectedTool.fingerprint === tool.fingerprint &&
-                label === `${item.server}/${tool.name}`,
-            ),
-          ),
-      )
-    ) {
-      alreadyIncorporated.push(label);
+    } else if (rejectedItem.kind === "tool" && !freshGained.includes(label)) {
+      if (freshConflictSet.has(label)) continue;
+      // The merge adds missing tools and flags origin or fingerprint changes.
+      // Only an exact server, name and fingerprint match leaves it unchanged.
+      if (!latestMerge || latestMerge.gained.includes(label)) {
+        stillOutstanding.push(label);
+      } else {
+        alreadyIncorporated.push(label);
+      }
     } else if (
       fresh &&
       (rejectedItem?.kind === "skill" ||
@@ -416,8 +415,8 @@ export function reconcileUpdateOffers(
       } else {
         stillOutstanding.push(label);
       }
-    } else if (!fresh && !freshConflictSet.has(label)) {
-      alreadyIncorporated.push(label);
+    } else if (!freshConflictSet.has(label)) {
+      stillOutstanding.push(label);
     }
   }
 
@@ -486,7 +485,10 @@ export function updateOfferRefreshView(
       "dd",
       {},
       reconciliation.newProposedVersion ??
-        "No update needed (no remaining gains)",
+        (reconciliation.stillOutstanding.length > 0 ||
+        reconciliation.newConflicts.length > 0
+          ? "No refreshed update available"
+          : "No update needed (no remaining gains)"),
     ),
   ];
 
