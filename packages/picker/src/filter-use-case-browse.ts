@@ -101,6 +101,23 @@ function fieldWords(value: string) {
   );
 }
 
+function useCaseKeys(value: string) {
+  let queryKey = searchTermKey(value);
+  if (SUBSTRING_WORD.test(queryKey)) {
+    // The index keeps a trailing "s" on substring queries only. Replace
+    // those stems without bringing back ignored words or other plurals.
+    const stems = queryKey
+      .split(" ")
+      .filter((word) => !SUBSTRING_WORD.test(word));
+    const substrings = fieldWords(value).filter((word) =>
+      SUBSTRING_WORD.test(word),
+    );
+    queryKey = [...stems, ...new Set(substrings)].sort().join(" ");
+  }
+  // Lowercase wording alone can hide differences introduced by NFKC.
+  return { labelKey: `${value.toLowerCase()}\0${queryKey}`, queryKey };
+}
+
 function indexUseCases(scope: readonly IndexEntry[]) {
   const phrases = new Map<string, Phrase>();
   const labels = new Map<string, Label>();
@@ -114,11 +131,9 @@ function indexUseCases(scope: readonly IndexEntry[]) {
       }
       phrases.set(raw, { raw, entries: [entry] });
       const value = cleanOneLine(raw);
-      const key = value.toLowerCase();
-      if (labels.has(key)) continue;
-      const terms = searchTermKey(value);
-      if (!terms) continue;
-      const candidates = terms.split(" ").map((term) => {
+      const { labelKey, queryKey } = useCaseKeys(value);
+      if (!queryKey || labels.has(labelKey)) continue;
+      const candidates = queryKey.split(" ").map((term) => {
         let bucket = byTerm.get(term);
         if (!bucket) {
           bucket = new Set<Phrase>();
@@ -126,12 +141,7 @@ function indexUseCases(scope: readonly IndexEntry[]) {
         }
         return bucket;
       });
-      // Substring searches keep trailing "s" in mixed-script words.
-      // Use the full words for caching when stems could conflate queries.
-      const queryKey = SUBSTRING_WORD.test(terms)
-        ? [...new Set(fieldWords(value))].sort().join(" ")
-        : terms;
-      labels.set(key, { value, queryKey, candidates });
+      labels.set(labelKey, { value, queryKey, candidates });
     }
   }
 
@@ -185,7 +195,7 @@ function useCaseField(
   // The old wording may disappear on refresh while the same words
   // still match another label. Keep the submitted filter in both cases.
   const activeKey =
-    active === undefined ? "" : cleanOneLine(active).toLowerCase();
+    active === undefined ? "" : useCaseKeys(cleanOneLine(active)).labelKey;
   let note: string | undefined;
   if (active !== undefined && !labels.has(activeKey)) {
     if (scope.length > 0) {

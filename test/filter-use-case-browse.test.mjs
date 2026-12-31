@@ -118,6 +118,46 @@ test("counts distinct matching items per wording within the query, task, categor
   });
 });
 
+test("lowercase lookalikes with distinct index queries stay selectable after refresh", () => {
+  const upper = "Edit J\u030c";
+  const lower = "Edit j\u030c";
+  const entries = [
+    checkIndexEntry(entry("upper", [upper])),
+    checkIndexEntry(entry("lower", [lower])),
+  ];
+  for (const [current, remaining] of [entries, entries.toReversed()]) {
+    const useCase = current.useCases.value[0];
+    const other = remaining.useCases.value[0];
+    const index = searchIndex(entries, { filters: { useCase } });
+    assert.deepEqual(
+      index.hits.map((hit) => hit.id),
+      [current.id],
+    );
+
+    const initial = useCaseBrowseView([current, remaining]);
+    assert.deepEqual(
+      choices(initial)
+        .slice(1)
+        .map((node) => node.attrs.value)
+        .sort(),
+      [upper, lower],
+    );
+    const selected = submit(initial, /^Show results$/, { useCase: [useCase] });
+    const view = useCaseBrowseView(entries, selected.filters);
+    assert.deepEqual(elements(view.body, "h3").map(text), [current.name]);
+    assert.deepEqual(submit(view, /^Show results$/), selected);
+
+    const refreshed = useCaseBrowseView([remaining], selected.filters);
+    assert.match(refreshed.announcement, /^0 results.*no longer available/);
+    assert.deepEqual(choices(refreshed).map(text), [
+      "Any use case (1 result)",
+      `${useCase} (0 results, no longer available for these filters)`,
+      `${other} (1 result, 1 stated by the source)`,
+    ]);
+    assert.deepEqual(submit(refreshed, /^Show results$/), selected);
+  }
+});
+
 test("10,000 distinct options do not rescan the entries for each label", () => {
   const size = 10_000;
   let reads = 0;
@@ -160,9 +200,28 @@ test("the selector includes all 20 distinct use cases per entry across 10,000 en
 
 test("wordings with the same search terms share their origin counts", () => {
   let reads = 0;
-  const entries = Array.from({ length: 100 }, (_, id) => {
+  const nouns = [
+    "title",
+    "author",
+    "date",
+    "tag",
+    "link",
+    "image",
+    "quote",
+    "note",
+  ];
+  const ignored = ["the", "a", "an", "and", "for", "in", "of", "to"];
+  const entries = Array.from({ length: 2 ** nouns.length }, (_, id) => {
     const separator = id.toString(2).replaceAll("0", "-").replaceAll("1", "/");
-    const uses = stated([`Check${separator}quotes`, `Check${separator}記事`]);
+    const words = nouns.map((noun, bit) =>
+      id & (1 << bit) ? noun + "s" : noun,
+    );
+    const stopWords = ignored.filter((_, bit) => id & (1 << bit));
+    const uses = stated([
+      `Check${separator}quotes`,
+      `Check${separator}記事`,
+      ["Check", "記事", ...words, ...stopWords].join(" "),
+    ]);
     return {
       ...entry(String(id)),
       get useCases() {
@@ -172,10 +231,10 @@ test("wordings with the same search terms share their origin counts", () => {
     };
   });
   const options = choices(useCaseBrowseView(entries));
-  assert.equal(options.length, entries.length * 2 + 1);
-  assert.ok(reads < entries.length * 10);
+  assert.equal(options.length, entries.length * 3 + 1);
+  assert.ok(reads < entries.length * 10, reads + " useCases reads");
   for (const option of options.slice(1)) {
-    assert.match(text(option), /100 results, 100 stated by the source/);
+    assert.match(text(option), /256 results, 256 stated by the source/);
   }
 });
 
