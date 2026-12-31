@@ -259,7 +259,7 @@ export function organizationMembershipOverview(
   return {
     title: "Organization membership overview",
     body,
-    announcement: `Showing organizations ${start + 1} through ${end} of ${organizations.length}.`,
+    announcement: `Showing organizations ${start + 1} through ${end} of ${organizations.length}; ${organizations.length} organizations total.`,
   };
 }
 

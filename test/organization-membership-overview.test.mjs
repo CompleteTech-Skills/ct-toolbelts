@@ -201,6 +201,7 @@ test("overview pages navigate and return from review to the organization's page"
   );
   assert.equal(next.status, "list");
   assert.match(renderUpdate(next.view).main, /showing 6-6 of 6 organizations/i);
+  assert.match(next.view.announcement, /6 organizations total/i);
   const previous = readOrganizationMembershipOverview(
     { action: [ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION], page: ["1"] },
     organizations,
