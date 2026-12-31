@@ -33,6 +33,7 @@ function identity(item: ApprovalStageItem): string {
 function outcomeCounts(
   items: readonly ApprovalStageItem[],
   unmatched: number | null,
+  everyAttemptUnmatched = false,
 ): readonly RepeatedAttemptOutcomeCount[] {
   const counts = new Map<ApprovalOutcome, number>();
   for (const item of items) {
@@ -51,9 +52,11 @@ function outcomeCounts(
           unmatchedAttempts:
             unmatched === null
               ? null
-              : attempts === items.length
-                ? unmatched
-                : 0,
+              : everyAttemptUnmatched
+                ? attempts
+                : attempts === items.length
+                  ? unmatched
+                  : 0,
         }),
       ),
   );
@@ -125,6 +128,7 @@ export function summarizeApprovalRepeatedAttemptAmbiguity(
               : downloadCount > loadCount
                 ? unmatchedAttempts
                 : 0,
+          loadCount === 0,
         ),
         load: outcomeCounts(
           group.load,
@@ -135,6 +139,7 @@ export function summarizeApprovalRepeatedAttemptAmbiguity(
               : loadCount > downloadCount
                 ? unmatchedAttempts
                 : 0,
+          downloadCount === 0,
         ),
         unmatchedAttempts:
           classification === "unmatched"

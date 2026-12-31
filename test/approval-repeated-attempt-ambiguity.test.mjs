@@ -94,6 +94,32 @@ test("two downloads and one load reports one unassigned download attempt", () =>
   assert.equal(group.load[0].unmatchedAttempts, 0);
 });
 
+test("one-sided attempts report every outcome as unmatched", () => {
+  const group = find(
+    summarizeApprovalRepeatedAttemptAmbiguity({
+      download: [
+        attempt("download", VERSION_A),
+        attempt("download", VERSION_A, "failed"),
+      ],
+      load: [],
+    }),
+  );
+
+  assert.equal(group.classification, "unmatched");
+  assert.equal(group.unmatchedAttempts, 2);
+  assert.deepEqual(
+    group.download.map(({ outcome, attempts, unmatchedAttempts }) => ({
+      outcome,
+      attempts,
+      unmatchedAttempts,
+    })),
+    [
+      { outcome: "allowed", attempts: 1, unmatchedAttempts: 1 },
+      { outcome: "paused", attempts: 1, unmatchedAttempts: 1 },
+    ],
+  );
+});
+
 test("identical retries are interchangeable and single attempts form a unique pair", () => {
   const groups = summarizeApprovalRepeatedAttemptAmbiguity({
     download: [

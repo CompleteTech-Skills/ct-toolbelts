@@ -142,6 +142,33 @@ test("flags duplicate addresses even when they become unique, without assigning 
   ]);
 });
 
+test("uses the latest unique row after a duplicate before a later return", () => {
+  const first = listing("returning", { name: "A" });
+  const duplicate = listing("returning", { name: "A2" });
+  const latestUnique = listing("returning", { name: "A" });
+  const returned = listing("returning", { name: "B" });
+  const report = analyzeConnectorReplayPageReplacements([
+    attempt(ok([first])),
+    attempt(ok([first, duplicate])),
+    attempt(ok([latestUnique])),
+    attempt(ok([])),
+    attempt(ok([returned])),
+  ]);
+
+  assert.deepEqual(report.groups[0].returns, [
+    {
+      source: "synthetic-source",
+      listingUrl: first.listingUrl,
+      absentAttempts: [4],
+      lastObserved: { attempt: 3, position: 1, listing: latestUnique },
+      returnedAt: { attempt: 5, position: 1 },
+      changedWhileAbsent: true,
+      changedFields: ["name"],
+      ambiguous: false,
+    },
+  ]);
+});
+
 test("composes adjacent successful relocation and multiplicity comparisons", () => {
   const row = listing("a");
   const report = analyzeConnectorReplayPageReplacements([
