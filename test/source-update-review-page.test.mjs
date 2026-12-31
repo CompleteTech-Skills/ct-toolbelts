@@ -389,6 +389,38 @@ test("shows currently used destination when an address changes during review and
       ],
     },
   );
+  const rev4 = makeSnapshot(
+    4,
+    [activeEntry],
+    [
+      makeEntry({
+        id: "skillsmp",
+        name: "SkillsMP",
+        baseUrl: "https://mirror-three.example",
+      }),
+      makeEntry({
+        id: "catalog",
+        name: "Example Catalog",
+        connector: "skills-directory",
+        baseUrl: "https://catalog.example",
+        dailyLimit: undefined,
+      }),
+    ],
+    {
+      notices: [
+        {
+          kind: "address-changed",
+          id: "skillsmp",
+          message: "SkillsMP address proposed to change to mirror-three.",
+        },
+        {
+          kind: "new-source",
+          id: "catalog",
+          message: "New source available: Example Catalog.",
+        },
+      ],
+    },
+  );
 
   let currentProposed = rev2;
   const recorder = createInMemoryReviewRecorder();
@@ -439,13 +471,25 @@ test("shows currently used destination when an address changes during review and
   assert.match(inspectHtml, /https:\/\/mirror-two\.example/);
   assert.match(inspectHtml, /https:\/\/skillsmp\.example/);
 
-  // Return to the remaining inbox and review at revision 3.
+  // A new revision after Inspect must be surfaced before returning to the inbox.
   const returnForm = findForm(inspected.view, RETURN_TO_INBOX_ACTION);
   assert.ok(returnForm);
 
-  const resumed = page.submit(returnForm.fields);
+  currentProposed = rev4;
+  const changedAgain = page.submit(returnForm.fields);
+  assert.equal(changedAgain.status, "inspecting-change");
+  assert.equal(changedAgain.revision, 4);
+  assert.equal(changedAgain.proposalChangedDuringReview, true);
+  const changedAgainHtml = renderNodes(changedAgain.view.body);
+  assert.match(changedAgainHtml, /Proposal changed during review/i);
+  assert.match(changedAgainHtml, /https:\/\/mirror-two\.example/);
+  assert.match(changedAgainHtml, /https:\/\/mirror-three\.example/);
+
+  const currentReturnForm = findForm(changedAgain.view, RETURN_TO_INBOX_ACTION);
+  assert.ok(currentReturnForm);
+  const resumed = page.submit(currentReturnForm.fields);
   assert.equal(resumed.status, "reviewing");
-  assert.equal(resumed.revision, 3);
+  assert.equal(resumed.revision, 4);
   assert.equal(resumed.proposalChangedDuringReview, false);
   assert.equal(resumed.focusedSourceId, "skillsmp");
 
@@ -453,7 +497,7 @@ test("shows currently used destination when an address changes during review and
   assert.ok(overviewForm);
   const backToOverview = page.submit(overviewForm.fields);
   assert.equal(backToOverview.status, "overview");
-  assert.equal(backToOverview.revision, 3);
+  assert.equal(backToOverview.revision, 4);
 });
 
 test("detects same-revision waiting entry address change during review without recording stale intention", () => {

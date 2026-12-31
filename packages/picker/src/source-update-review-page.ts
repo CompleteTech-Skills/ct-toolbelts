@@ -583,6 +583,15 @@ export function createSourceUpdateReviewPage(
     const body: ViewNode[] = [
       renderCurrentlyUsedDestinations(activeSnapshot.state),
       ...renderSharedDestinationNotice(snapshot.state, optIns),
+      ...(proposalChangedDuringReview
+        ? [
+            el(
+              "p",
+              { role: "status" },
+              "Proposal changed during review. Inspect the latest change before returning to the remaining inbox.",
+            ),
+          ]
+        : []),
       ...catchupView.body.slice(0, 1),
       el(
         "section",
@@ -632,6 +641,11 @@ export function createSourceUpdateReviewPage(
     if (action === RETURN_TO_INBOX_ACTION) {
       if (refresh.failed && refresh.message !== null) {
         return buildFallbackStep(refresh.message);
+      }
+      const submittedRevision = singleValue(values, "revision");
+      if (submittedRevision !== String(lastGoodSnapshot.state.list.revision)) {
+        proposalChangedDuringReview = true;
+        return buildInspectChangeStep();
       }
       proposalChangedDuringReview = false;
       const revision = String(lastGoodSnapshot.state.list.revision);
