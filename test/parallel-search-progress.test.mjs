@@ -122,7 +122,7 @@ test("keeps existing final result and ordering when onSource is omitted", async 
   });
 });
 
-test("notifies reported failures, malformed responses, async rejections, and sync throws once", async () => {
+test("notifies reported failures, malformed responses, source rejections, and sync throws once", async () => {
   const events = [];
   const rejected = deferred();
   const reported = deferred();
@@ -521,6 +521,57 @@ test("leaves the deadline and remaining sources intact when the observer throws"
       },
       {
         source: "stalled-2",
+        reason: "timeout",
+        message: "Source search timed out.",
+      },
+    ],
+  });
+});
+
+test("catches rejected async observer promises and keeps remaining sources running", async () => {
+  const timers = createFakeTimers();
+  const fast = deferred();
+  const pending = deferred();
+  const events = [];
+  let pendingSignal;
+
+  const resultPromise = searchAllSources(
+    [
+      { source: "fast", search: () => fast.promise },
+      {
+        source: "pending",
+        search(_input, signal) {
+          pendingSignal = signal;
+          return pending.promise;
+        },
+      },
+    ],
+    "q",
+    {
+      timeLimitMs: 100,
+      startTimer: timers.startTimer,
+      async onSource(outcome) {
+        events.push(outcome.source);
+        throw new Error(`observer rejected for ${outcome.source}`);
+      },
+    },
+  );
+
+  fast.resolve({ ok: true, results: ["a"] });
+  await flush();
+  assert.equal(timers.activeCount(), 1);
+  assert.deepEqual(events, ["fast"]);
+
+  timers.advanceBy(100);
+  const result = await resultPromise;
+  assert.equal(pendingSignal.aborted, true);
+  assert.equal(timers.activeCount(), 0);
+  assert.deepEqual(events, ["fast", "pending"]);
+  assert.deepEqual(result, {
+    found: [{ source: "fast", results: ["a"], more: false }],
+    skipped: [
+      {
+        source: "pending",
         reason: "timeout",
         message: "Source search timed out.",
       },
