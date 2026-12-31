@@ -179,6 +179,43 @@ test("explains a skipped source returning under a different provider label and p
   assert.deepEqual(accessibilityProblems(result.view), []);
 });
 
+test("keeps identical sites unchanged when that earlier site is skipped", () => {
+  const previous = resultsState(
+    "helper",
+    [row("skill-skipped", { sources: ["site-a"] })],
+    [],
+    ["skill-skipped"],
+  );
+  const current = resultsState(
+    "helper",
+    [row("skill-skipped", { sources: ["site-a"] })],
+    [{ source: "site-a", reason: "timeout", message: "internal timeout" }],
+    ["skill-skipped"],
+  );
+
+  const result = pickerSelectionProviderSourceReconciliationView({
+    previous,
+    current,
+  });
+  const item = result.summary.items[0];
+
+  assert.equal(item.status, "unchanged");
+  assert.equal(item.sourcesChanged, false);
+  assert.deepEqual(item.addedSources, []);
+  assert.deepEqual(item.removedSources, []);
+  assert.equal(item.availability, "unresolved");
+  assert.deepEqual(item.skippedPreviousSources, [
+    { source: "site-a", reason: "timeout" },
+  ]);
+  assert.match(item.explanation, /reporting sites unchanged \(site-a/);
+  assert.match(item.explanation, /site-a: Timed out/);
+  assert.match(item.explanation, /availability is unresolved/);
+  assert.doesNotMatch(item.explanation, /reporting sites changed/);
+  assert.match(result.announcement, /1 unchanged/);
+  assert.match(result.announcement, /availability unresolved at skipped sites/);
+  assert.doesNotMatch(result.announcement, /changed sites/);
+});
+
 test("handles duplicate display names by ID and avoids attributing a replacement row to the old selection", () => {
   const previous = resultsState(
     "check",

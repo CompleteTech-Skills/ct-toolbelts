@@ -197,6 +197,7 @@ function buildItemExplanation(
   previousSources: readonly string[],
   currentSources: readonly string[],
   skippedPreviousSources: readonly SkippedSourceReasonEntry[],
+  availability: SelectionCoverageAvailability,
   foundElsewhere: boolean,
   replacementKind: ResultRow["kind"] | null,
 ): string {
@@ -220,7 +221,7 @@ function buildItemExplanation(
     case "sources-changed":
       return `Provider unchanged (${currProvider}); reporting sites changed (previous: ${prevSrc}; current: ${currSrc}${skippedSuffix}${foundElsewhereSuffix}).`;
     case "unchanged":
-      return `Provider unchanged (${currProvider}) and reporting sites unchanged (${currSrc}).`;
+      return `Provider unchanged (${currProvider}) and reporting sites unchanged (${currSrc}${skippedSuffix})${availability === "unresolved" ? "; availability is unresolved." : "."}`;
     case "replaced-by-different-kind":
       return `A different ${replacementKind ?? "result"} now uses ID ${handoffItem.id}. Previous ${handoffItem.kind} (${prevProvider}) from ${prevSrc} was not returned${skippedSuffix}; the replacement row's provider and sites are not attributed to it. Deletion is not confirmed.`;
     case "missing-source-skipped":
@@ -288,10 +289,7 @@ function reconcileItem(
       (source) => !currentSet.has(source),
     );
     providerChanged = handoffItem.status === "changed";
-    sourcesChanged =
-      addedSources.length > 0 ||
-      removedSources.length > 0 ||
-      skippedPreviousSources.length > 0;
+    sourcesChanged = addedSources.length > 0 || removedSources.length > 0;
     foundElsewhere = coverageItem.foundElsewhere;
     availability = coverageItem.availability;
     selectedForLoading = true;
@@ -329,6 +327,7 @@ function reconcileItem(
     previousSources,
     currentSources,
     skippedPreviousSources,
+    availability,
     foundElsewhere,
     replacedByDifferentKind && currentRow !== undefined
       ? currentRow.kind
@@ -486,6 +485,12 @@ function buildAnnouncement(
   const unresolved = count("missing-unresolved");
   const unavailable = count("unavailable");
   const unchanged = count("unchanged");
+  const unresolvedAtSkippedSites = summary.items.filter(
+    (item) =>
+      item.availability === "unresolved" &&
+      item.skippedPreviousSources.length > 0 &&
+      (item.status === "unchanged" || item.status === "provider-changed"),
+  ).length;
 
   const parts: string[] = [];
   if (bothChanged > 0) {
@@ -514,6 +519,11 @@ function buildAnnouncement(
   }
   if (unchanged > 0 || parts.length === 0) {
     parts.push(`${unchanged} unchanged`);
+  }
+  if (unresolvedAtSkippedSites > 0) {
+    parts.push(
+      `${unresolvedAtSkippedSites} with availability unresolved at skipped sites`,
+    );
   }
 
   const core = `Selection updates: ${parts.join(", ")}.`;
