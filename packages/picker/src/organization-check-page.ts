@@ -1,0 +1,269 @@
+/** Read-only page for revisiting marked organizations after a local refresh. */
+
+import type {
+  Membership,
+  OwnOrganization,
+} from "../../core/src/own-organization.ts";
+import { noOrganizations } from "../../core/src/own-organization.ts";
+import {
+  organizationMembershipOverview,
+  readOrganizationMembershipOverview,
+  ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
+  type OrganizationMembershipFact,
+} from "./organization-membership-overview.ts";
+import {
+  refreshOrganizationReview,
+  type OrganizationReviewRefreshResult,
+} from "./organization-review-refresh.ts";
+import {
+  el,
+  type ActionValues,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
+
+export type OrganizationCheckSnapshot = {
+  readonly organizations: readonly OwnOrganization[];
+  readonly facts: readonly OrganizationMembershipFact[];
+};
+
+export type OrganizationCheckPageInput = {
+  readonly previous: OrganizationCheckSnapshot;
+  readonly current?: OrganizationCheckSnapshot;
+  readonly reviewing?: string;
+};
+
+export type OrganizationCheckPageResult = {
+  readonly view: PickerView;
+  readonly refresh: OrganizationReviewRefreshResult | null;
+  readonly reviewedOrganization: string | null;
+};
+
+const REVIEW_ACTION = "organization-check-page-review";
+
+function normalizedLogin(value: unknown): string | null {
+  if (
+    typeof value !== "string" ||
+    value.length < 1 ||
+    value.length > 39 ||
+    !/^[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*$/.test(value)
+  )
+    return null;
+  return value.toLowerCase();
+}
+
+function singleValue(values: ActionValues, key: string): string | null {
+  const entries = Object.hasOwn(values, key) ? values[key] : undefined;
+  return Array.isArray(entries) && entries.length === 1 ? entries[0] : null;
+}
+
+function factsFor(
+  facts: readonly OrganizationMembershipFact[],
+  login: string,
+): readonly string[] {
+  return facts
+    .filter((fact) => normalizedLogin(fact.login) === login)
+    .map((fact) => `${normalizedLogin(fact.login)}:${fact.membership}`)
+    .sort();
+}
+
+function pageView(
+  snapshot: OrganizationCheckSnapshot,
+  current: OrganizationCheckSnapshot,
+  reviewing: string | null,
+  refresh: OrganizationReviewRefreshResult | null,
+): PickerView {
+  const overview = organizationMembershipOverview(
+    snapshot.organizations,
+    snapshot.facts,
+  );
+  const body: ViewNode[] = [
+    el(
+      "p",
+      {},
+      "This read-only page uses only the supplied marked organization list and local membership snapshots. It does not sign in, look up membership, mark organizations, or change trust.",
+    ),
+    ...overview.body,
+  ];
+  const previousByLogin = new Map(
+    snapshot.organizations.map((entry) => [
+      normalizedLogin(entry.login),
+      entry,
+    ]),
+  );
+  const currentByLogin = new Map(
+    current.organizations.map((entry) => [normalizedLogin(entry.login), entry]),
+  );
+  const unchecked = snapshot.organizations.filter(
+    (entry) => entry.membership === "unchecked",
+  );
+
+  if (unchecked.length > 0) {
+    body.push(
+      el(
+        "section",
+        {},
+        el("h2", {}, "Unchecked organizations"),
+        el(
+          "p",
+          {},
+          "These marked entries still need membership evidence. Choose one to revisit after a local snapshot refresh.",
+        ),
+        ...unchecked.map((entry) =>
+          el(
+            "p",
+            {},
+            el("strong", {}, entry.login),
+            " — membership evidence is still needed.",
+            el(
+              "form",
+              {},
+              el("input", {
+                type: "hidden",
+                name: "action",
+                value: REVIEW_ACTION,
+              }),
+              el("input", {
+                type: "hidden",
+                name: "organization",
+                value: entry.login,
+              }),
+              el("button", { type: "submit" }, `Review ${entry.login}`),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  const arrivals = current.organizations.filter(
+    (entry) => !previousByLogin.has(normalizedLogin(entry.login)),
+  );
+  if (arrivals.length > 0) {
+    body.push(
+      el(
+        "section",
+        {},
+        el("h2", {}, "Newly arriving marked entries"),
+        el(
+          "p",
+          {},
+          "These entries are in the fresh supplied list and are separate from the row under review.",
+        ),
+        el(
+          "ul",
+          {},
+          ...arrivals.map((entry) =>
+            el("li", {}, `${entry.login} — ${entry.membership}.`),
+          ),
+        ),
+      ),
+    );
+  }
+
+  if (reviewing !== null) {
+    const before = previousByLogin.get(reviewing);
+    const after = currentByLogin.get(reviewing);
+    const changed =
+      JSON.stringify(factsFor(snapshot.facts, reviewing)) !==
+      JSON.stringify(factsFor(current.facts, reviewing));
+    const presentMessage =
+      after === undefined
+        ? `${reviewing} is no longer present in the fresh marked organization list.`
+        : `${reviewing} is still present in the fresh marked organization list.`;
+    const evidenceMessage = changed
+      ? `The supplied membership evidence for ${reviewing} changed since the previous snapshot.`
+      : `The supplied membership evidence for ${reviewing} did not change since the previous snapshot.`;
+    body.push(
+      el(
+        "section",
+        {},
+        el("h2", {}, `Reviewing ${before?.login ?? reviewing}`),
+        el("p", {}, presentMessage),
+        el("p", {}, evidenceMessage),
+        ...(refresh === null ? [] : refresh.view.body),
+      ),
+    );
+  }
+
+  return {
+    title: "Organization membership check",
+    body,
+    announcement:
+      reviewing === null
+        ? `Showing ${snapshot.organizations.length} supplied marked organizations; ${unchecked.length} still need membership evidence.`
+        : `Refreshed review for ${reviewing}.`,
+  };
+}
+
+/** Build the overview, unchecked navigation, and optional refreshed row review. */
+export function organizationCheckPage(
+  input: OrganizationCheckPageInput,
+): OrganizationCheckPageResult {
+  const current = input.current ?? input.previous;
+  const reviewing = normalizedLogin(input.reviewing);
+  const before =
+    reviewing === null
+      ? undefined
+      : input.previous.organizations.find(
+          (entry) => normalizedLogin(entry.login) === reviewing,
+        );
+  const after =
+    reviewing === null
+      ? undefined
+      : current.organizations.find(
+          (entry) => normalizedLogin(entry.login) === reviewing,
+        );
+  let refresh: OrganizationReviewRefreshResult | null = null;
+  if (reviewing !== null && before !== undefined && after !== undefined) {
+    const opened = readOrganizationMembershipOverview(
+      {
+        action: [ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION],
+        organization: [before.login],
+      },
+      input.previous.organizations,
+      input.previous.facts,
+    );
+    if (opened.status === "review") {
+      refresh = refreshOrganizationReview(
+        {
+          action: ["organization-warning"],
+          organization: [reviewing],
+          confirm: ["yes"],
+        },
+        opened.review,
+        after.login,
+        current.facts,
+        { organizations: current.organizations },
+      );
+    }
+  }
+  const view = pageView(input.previous, current, reviewing, refresh);
+  return Object.freeze({ view, refresh, reviewedOrganization: reviewing });
+}
+
+/** Handle a page navigation request against the supplied marked list. */
+export function readOrganizationCheckPage(
+  values: ActionValues,
+  input: OrganizationCheckPageInput,
+): OrganizationCheckPageResult {
+  if (singleValue(values, "action") !== REVIEW_ACTION)
+    return organizationCheckPage(input);
+  const login = normalizedLogin(singleValue(values, "organization"));
+  const exists =
+    login !== null &&
+    input.previous.organizations.some(
+      (entry) => normalizedLogin(entry.login) === login,
+    );
+  return organizationCheckPage({
+    ...input,
+    reviewing: exists ? login : undefined,
+  });
+}
+
+/** Membership outcomes accepted by the page are local facts only. */
+export type OrganizationCheckMembership = Membership;
+export const noOrganizationCheckSnapshot: OrganizationCheckSnapshot = {
+  organizations: noOrganizations,
+  facts: [],
+};
