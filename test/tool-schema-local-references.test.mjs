@@ -231,6 +231,44 @@ test("does not resolve references against an outer root inside a nested schema r
   assert.equal(schemaToType(schema), "{ nested?: { value: unknown } }");
 });
 
+test("does not resolve references when a pointer walks into a nested resource", () => {
+  const direct = {
+    $defs: {
+      Value: { type: "string" },
+      A: {
+        $id: "nested",
+        $defs: { Value: { type: "number" } },
+        properties: { x: { $ref: "#/$defs/Value" } },
+      },
+    },
+    type: "object",
+    properties: { p: { $ref: "#/$defs/A/properties/x" } },
+    required: ["p"],
+  };
+  assert.equal(schemaToType(direct), "{ p: unknown; [key: string]: unknown }");
+
+  const deeper = {
+    $defs: {
+      Value: { type: "string" },
+      A: {
+        $id: "nested",
+        $defs: { Value: { type: "number" } },
+        properties: {
+          y: {
+            type: "object",
+            properties: { x: { $ref: "#/$defs/Value" } },
+            required: ["x"],
+          },
+        },
+      },
+    },
+    type: "object",
+    properties: { p: { $ref: "#/$defs/A/properties/y" } },
+    required: ["p"],
+  };
+  assert.equal(schemaToType(deeper), "{ p: unknown; [key: string]: unknown }");
+});
+
 test("keeps two tools with different definitions under the same pointer distinct and updates on change", async () => {
   const api = createToolCodeApi();
   const makeTool = (name, field, fieldType) => ({

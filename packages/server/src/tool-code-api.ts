@@ -161,6 +161,14 @@ function resolveLocalRef(
       if (!Object.hasOwn(current, segment)) return { found: false };
       current = (current as Record<string, unknown>)[segment];
     }
+    if (
+      current !== root &&
+      current !== null &&
+      typeof current === "object" &&
+      !Array.isArray(current) &&
+      Object.hasOwn(current, "$id")
+    )
+      return { found: false };
   }
   return { found: true, target: current };
 }
