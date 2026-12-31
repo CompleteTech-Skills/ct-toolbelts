@@ -253,6 +253,82 @@ test("groups nested unions correctly when intersecting overlapping fields", () =
   );
 });
 
+test("falls back for fields containing nested closed objects and closed array items", () => {
+  const schema = {
+    $defs: {
+      ClosedItem: {
+        type: "object",
+        properties: { a: { type: "string" } },
+        additionalProperties: false,
+      },
+    },
+    allOf: [
+      {
+        type: "object",
+        properties: {
+          n: {
+            type: "object",
+            properties: {
+              deep: {
+                type: "object",
+                properties: { a: { type: "string" } },
+                additionalProperties: false,
+              },
+            },
+          },
+          list: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { a: { type: "string" } },
+              additionalProperties: false,
+            },
+          },
+          tuple: {
+            type: "array",
+            prefixItems: [{ $ref: "#/$defs/ClosedItem" }],
+          },
+        },
+      },
+      {
+        type: "object",
+        properties: {
+          n: {
+            type: "object",
+            properties: {
+              deep: {
+                type: "object",
+                properties: { b: { type: "string" } },
+              },
+            },
+          },
+          list: {
+            type: "array",
+            items: {
+              type: "object",
+              properties: { b: { type: "string" } },
+            },
+          },
+          tuple: {
+            type: "array",
+            prefixItems: [
+              {
+                type: "object",
+                properties: { b: { type: "string" } },
+              },
+            ],
+          },
+        },
+      },
+    ],
+  };
+
+  assert.equal(
+    schemaToType(schema),
+    "{ n?: unknown; list?: unknown; tuple?: unknown; [key: string]: unknown }",
+  );
+});
+
 test("falls back conservatively to unknown for conflicting closed shapes and unsupported combinations", () => {
   const unsupported = [
     { allOf: [] },

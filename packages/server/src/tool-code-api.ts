@@ -326,44 +326,70 @@ function hasClosedObjectConstraint(
   insideNestedResource = false,
   depth = 0,
   visited = new Set<object>(),
+  remainingNodes = { value: maxSchemaNodes },
 ): boolean {
-  if (
-    depth > maxSchemaDepth ||
-    schema === null ||
-    typeof schema !== "object" ||
-    Array.isArray(schema) ||
-    visited.has(schema)
-  )
-    return false;
+  if (schema === null || typeof schema !== "object") return false;
+  if (Array.isArray(schema)) {
+    if (depth > maxSchemaDepth) return true;
+    if (visited.has(schema)) return false;
+    if (remainingNodes.value <= 0) return true;
+    remainingNodes.value -= 1;
+    visited.add(schema);
+    return schema.some((item) =>
+      hasClosedObjectConstraint(
+        item,
+        root,
+        insideNestedResource,
+        depth + 1,
+        visited,
+        remainingNodes,
+      ),
+    );
+  }
+  if (depth > maxSchemaDepth) return true;
+  if (visited.has(schema)) return false;
+  if (remainingNodes.value <= 0) return true;
+  remainingNodes.value -= 1;
   visited.add(schema);
   const value = schema as Record<string, unknown>;
   const hasNestedResource =
     insideNestedResource || (schema !== root && Object.hasOwn(value, "$id"));
   if (value.type === "object" && value.additionalProperties === false)
     return true;
+  let hasClosedChild = false;
   if (Object.hasOwn(value, "$ref")) {
-    if (hasNestedResource) return false;
-    const resolved = resolveLocalRef(value.$ref, root);
-    return (
-      resolved.found &&
-      hasClosedObjectConstraint(
-        resolved.target,
-        root,
-        false,
-        depth + 1,
-        visited,
-      )
-    );
+    if (!hasNestedResource) {
+      const resolved = resolveLocalRef(value.$ref, root);
+      hasClosedChild =
+        resolved.found &&
+        hasClosedObjectConstraint(
+          resolved.target,
+          root,
+          false,
+          depth + 1,
+          visited,
+          remainingNodes,
+        );
+    }
   }
+  const children = [
+    ...(value.properties !== null && typeof value.properties === "object"
+      ? Object.values(value.properties)
+      : []),
+    ...(Object.hasOwn(value, "items") ? [value.items] : []),
+    ...(Array.isArray(value.prefixItems) ? value.prefixItems : []),
+    ...(Array.isArray(value.allOf) ? value.allOf : []),
+  ];
   return (
-    Array.isArray(value.allOf) &&
-    value.allOf.some((branch) =>
+    hasClosedChild ||
+    children.some((child) =>
       hasClosedObjectConstraint(
-        branch,
+        child,
         root,
         hasNestedResource,
         depth + 1,
         visited,
+        remainingNodes,
       ),
     )
   );
