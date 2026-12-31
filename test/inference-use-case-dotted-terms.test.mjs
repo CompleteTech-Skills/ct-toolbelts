@@ -222,3 +222,40 @@ test("stops before unspaced capitalized sentences", () => {
   });
   assert.equal(result.total, 0);
 });
+
+test("stops before unspaced lowercase, acronym, and single-letter sentences", () => {
+  const descriptions = [
+    "Use when reviewing changes.do not delete backups.",
+    "Use when reviewing changes.AI models should not delete backups.",
+    "Use when reviewing changes.I never delete backups.",
+  ];
+
+  for (const description of descriptions) {
+    const inferred = inferFields(entry({ description }));
+    assert.deepEqual(
+      inferred.useCases,
+      marked(["reviewing changes"], "worked-out"),
+      description,
+    );
+    const result = searchIndex([inferred], {
+      filters: { useCase: "delete backups" },
+    });
+    assert.equal(result.total, 0, description);
+  }
+});
+
+test("keeps dotted terms and resumes matching after quoted sentence punctuation", () => {
+  const inferred = inferFields(
+    entry({
+      description:
+        "Use when converting report.csv to JSON.” Use when checking Node.js 22.19 apps.",
+    }),
+  );
+  assert.deepEqual(
+    inferred.useCases,
+    marked(
+      ["converting report.csv to JSON", "checking Node.js 22.19 apps"],
+      "worked-out",
+    ),
+  );
+});
