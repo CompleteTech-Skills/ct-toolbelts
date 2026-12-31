@@ -288,6 +288,107 @@ test("returning to a partially answered group keeps unsent answers for identical
   assert.equal(lookupEntry?.proposedAnswer, null);
 });
 
+test("rendered group form submits answer controls with inspect and summary actions", () => {
+  const page = createBeltReviewQuestionPage({
+    belt: mixedBelt,
+    requestId: "req-rendered-form",
+    readFacts: mixedFacts,
+  });
+  const helperId = beltReviewIdentityKey(
+    skillId("github.com/example/one", "skills/helper"),
+  );
+  const field = answerFieldName(helperId);
+  const html = page.renderHtml();
+  const form = html
+    .match(/<form[\s\S]*?<\/form>/g)
+    ?.find((candidate) => candidate.includes(`name="${field}"`));
+  assert.ok(form, "answer select is inside a rendered form");
+  assert.match(form, /name="page-action" value="summarize-questions"/);
+  assert.match(form, /name="page-action" value="inspect-provider:/);
+  assert.match(form, /Summarize proposed answers/);
+  assert.doesNotMatch(form, /Approve these/);
+
+  const group = page.state().groups[0];
+  assert.ok(group);
+  page.handle({
+    request: ["req-rendered-form"],
+    action: [BELT_REVIEW_SUMMARIZE_ACTION],
+    "page-action": [`${BELT_REVIEW_INSPECT_PROVIDER_ACTION}:${group.targetId}`],
+    [field]: ["approve"],
+  });
+  assert.equal(page.state().mode, "evidence");
+  assert.equal(page.state().draftAnswers[0]?.answer, "approve");
+});
+
+test("submitting Not answered removes a saved draft from the summary", () => {
+  const page = createBeltReviewQuestionPage({
+    belt: mixedBelt,
+    requestId: "req-clear-draft",
+    readFacts: mixedFacts,
+  });
+  const helperId = beltReviewIdentityKey(
+    skillId("github.com/example/one", "skills/helper"),
+  );
+  const field = answerFieldName(helperId);
+  page.handle({
+    request: ["req-clear-draft"],
+    action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    [field]: ["approve"],
+  });
+  assert.equal(page.state().draftAnswers.length, 1);
+
+  page.handle({
+    request: ["req-clear-draft"],
+    action: [BELT_REVIEW_SUMMARIZE_ACTION],
+    "page-action": [BELT_REVIEW_SUMMARIZE_ACTION],
+    [field]: [""],
+  });
+  assert.equal(page.state().draftAnswers.length, 0);
+  assert.equal(page.state().lastSummary?.answeredCount, 0);
+  assert.equal(
+    page
+      .state()
+      .lastSummary?.proposedAnswers.find((entry) => entry.itemId === helperId)
+      ?.proposedAnswer,
+    null,
+  );
+});
+
+test("invalid submitted answers do not partially clear saved drafts", () => {
+  const page = createBeltReviewQuestionPage({
+    belt: mixedBelt,
+    requestId: "req-atomic-clear",
+    readFacts: mixedFacts,
+  });
+  const helperId = beltReviewIdentityKey(
+    skillId("github.com/example/one", "skills/helper"),
+  );
+  const lookupId = beltReviewIdentityKey(toolId("server-one", "lookup"));
+  const helperField = answerFieldName(helperId);
+  const lookupField = answerFieldName(lookupId);
+  page.handle({
+    request: ["req-atomic-clear"],
+    action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    [helperField]: ["approve"],
+    [lookupField]: ["defer"],
+  });
+
+  page.handle({
+    request: ["req-atomic-clear"],
+    action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    [helperField]: [""],
+    [lookupField]: ["invalid"],
+  });
+  assert.deepEqual(
+    page.state().draftAnswers.map(({ itemId, answer }) => ({ itemId, answer })),
+    [
+      { itemId: helperId, answer: "approve" },
+      { itemId: lookupId, answer: "defer" },
+    ].sort((left, right) => left.itemId.localeCompare(right.itemId)),
+  );
+  assert.match(page.state().notice ?? "", /must be approve, defer, or refuse/);
+});
+
 test("updated flags during inspection drop only the changed item's answer and show why it needs review", () => {
   let facts = mixedFacts();
   const page = createBeltReviewQuestionPage({

@@ -477,7 +477,7 @@ function applySubmittedDrafts(
   drafts: Map<string, ProposedAnswerDraft>,
 ): { ok: true } | { ok: false; message: string } {
   const { ask } = sortForApproval(request.items);
-  const pending = new Map<string, ProposedAnswerDraft>();
+  const pending = new Map<string, ProposedAnswerDraft | null>();
 
   for (const item of ask) {
     const field = answerFieldName(item.id);
@@ -491,7 +491,7 @@ function applySubmittedDrafts(
     }
     const answer = raw[0];
     if (answer === "") {
-      pending.delete(item.id);
+      pending.set(item.id, null);
       continue;
     }
     if (!VALID_PROPOSED_ANSWERS.has(answer)) {
@@ -511,7 +511,8 @@ function applySubmittedDrafts(
   }
 
   for (const [itemId, draft] of pending) {
-    drafts.set(itemId, draft);
+    if (draft === null) drafts.delete(itemId);
+    else drafts.set(itemId, draft);
   }
   return { ok: true };
 }
@@ -729,54 +730,43 @@ export function createBeltReviewQuestionPage(
       );
     }
 
-    const baseView = beltApprovalView(request, choices);
-    const navSection: ViewNode[] =
-      groups.length === 0
-        ? [el("p", {}, "No open approval questions remain.")]
-        : [
-            el(
-              "section",
-              { "aria-label": "Inspect publisher evidence" },
-              el("h2", {}, `Publisher groups (${groups.length})`),
-              el(
-                "ul",
-                {},
-                ...groups.map((group) => {
-                  const isReturn = group.key === returnGroupKey;
-                  return el(
-                    "li",
-                    {},
-                    actionForm(
-                      BELT_REVIEW_INSPECT_PROVIDER_ACTION,
-                      { request: request.requestId, group: group.targetId },
-                      el(
-                        "button",
-                        {
-                          type: "submit",
-                          id: group.targetId,
-                          ...(isReturn ? { "aria-current": "true" } : {}),
-                        },
-                        `Inspect publisher evidence: ${group.label} (${group.items.length})`,
-                      ),
-                    ),
-                  );
-                }),
-              ),
-            ),
-          ];
+    const navButtons: ViewNode[] = groups.map((group) => {
+      const isReturn = group.key === returnGroupKey;
+      return el(
+        "button",
+        {
+          type: "submit",
+          name: "page-action",
+          value: `${BELT_REVIEW_INSPECT_PROVIDER_ACTION}:${group.targetId}`,
+          id: group.targetId,
+          ...(isReturn ? { "aria-current": "true" } : {}),
+        },
+        `Inspect publisher evidence: ${group.label} (${group.items.length})`,
+      );
+    });
+    if (groups.length > 0) {
+      choices.push(
+        el(
+          "section",
+          { "aria-label": "Inspect publisher evidence" },
+          el("h2", {}, `Publisher groups (${groups.length})`),
+          el("ul", {}, ...navButtons.map((button) => el("li", {}, button))),
+        ),
+      );
+    }
 
-    const summarizeForm = actionForm(
-      BELT_REVIEW_SUMMARIZE_ACTION,
-      { request: request.requestId },
-      el("button", { type: "submit" }, "Summarize proposed answers"),
-    );
+    const baseView = beltApprovalView(request, choices, new Map(), {
+      submitAction: BELT_REVIEW_SUMMARIZE_ACTION,
+      submitLabel: "Summarize proposed answers",
+    });
 
     const body: ViewNode[] = [
       ...(notice === null ? [] : [el("p", { class: "error" }, notice)]),
       ...renderDiffSection(lastDiff),
-      ...navSection,
+      ...(groups.length === 0
+        ? [el("p", {}, "No open approval questions remain.")]
+        : []),
       ...baseView.body,
-      summarizeForm,
     ];
 
     return {
@@ -981,9 +971,20 @@ export function createBeltReviewQuestionPage(
       return view();
     }
 
-    const action = singleValue(values, "action");
+    const submittedPageAction = singleValue(values, "page-action");
+    const action = submittedPageAction?.startsWith(
+      `${BELT_REVIEW_INSPECT_PROVIDER_ACTION}:`,
+    )
+      ? BELT_REVIEW_INSPECT_PROVIDER_ACTION
+      : (submittedPageAction ?? singleValue(values, "action"));
     if (action === BELT_REVIEW_INSPECT_PROVIDER_ACTION) {
-      const targetId = singleValue(values, "group");
+      const targetId = submittedPageAction?.startsWith(
+        `${BELT_REVIEW_INSPECT_PROVIDER_ACTION}:`,
+      )
+        ? submittedPageAction.slice(
+            BELT_REVIEW_INSPECT_PROVIDER_ACTION.length + 1,
+          )
+        : singleValue(values, "group");
       const groups = deriveGroups(request);
       const targetGroup =
         targetId === null
@@ -1030,7 +1031,7 @@ export function createBeltReviewQuestionPage(
       return view();
     }
 
-    if (action === BELT_REVIEW_SUMMARIZE_ACTION || action === "approve-belt") {
+    if (action === BELT_REVIEW_SUMMARIZE_ACTION) {
       summarize(values);
       return view();
     }
