@@ -68,7 +68,7 @@ function rowText(row: LoadedRow): string {
   return `${row.kind}: ${row.name} — about ${row.tokens} tokens (estimate)`;
 }
 
-function unloadControlId(itemId: string): string {
+export function unloadControlId(itemId: string): string {
   const digest = createHash("sha256").update(itemId, "utf8").digest("hex");
   return `unload-item-${digest}`;
 }
