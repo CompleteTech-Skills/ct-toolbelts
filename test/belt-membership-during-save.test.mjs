@@ -258,7 +258,7 @@ test("belt arriving during preparation narrows the offer while keeping question,
   ]);
 });
 
-test("belt removal does not claim candidates omitted by the lookup", async () => {
+test("belt removal skips when refreshed candidates still omit an eligible item", async () => {
   const file = createMemoryFile(undefined);
   const memory = openSaveMemory(file);
   const events = createFakeEventStore();
@@ -267,6 +267,7 @@ test("belt removal does not claim candidates omitted by the lookup", async () =>
   const takenNamesEntered = deferred();
   const resumeTakenNames = deferred();
   let currentBeltItems = [REF_CHECK];
+  let candidateCalls = 0;
   const presented = [];
   const available = CANDIDATES.filter(
     (candidate) => candidate.ref !== REF_CHECK,
@@ -277,7 +278,10 @@ test("belt removal does not claim candidates omitted by the lookup", async () =>
     events,
     memory,
     beltItems: () => currentBeltItems,
-    candidates: () => available,
+    candidates: () => {
+      candidateCalls++;
+      return available;
+    },
     async takenNames() {
       takenNamesEntered.resolve();
       await resumeTakenNames.promise;
@@ -295,12 +299,70 @@ test("belt removal does not claim candidates omitted by the lookup", async () =>
   resumeTakenNames.resolve();
 
   const outcome = await pending;
-  const refsInQuestion = presented[0].question.items.map((item) => item.ref);
-  assert.equal(outcome.status, "presented");
-  assert.deepEqual(outcome.items, refsInQuestion);
-  assert.deepEqual(presented[0].eligibleItems, refsInQuestion);
-  assert.deepEqual(readAskedKeys(file), [setKey(refsInQuestion)]);
-  assert.deepEqual(refsInQuestion, [REF_ALPHA, REF_BETA]);
+  assert.deepEqual(outcome, { status: "skipped", reason: "too-few" });
+  assert.equal(candidateCalls, 2);
+  assert.equal(presented.length, 0);
+  assert.deepEqual(readAskedKeys(file), []);
+});
+
+test("belt removal refreshes candidates before offering the expanded eligible set", async () => {
+  const file = createMemoryFile(undefined);
+  const memory = openSaveMemory(file);
+  const events = createFakeEventStore();
+  await seedTwoRounds(events, [REF_ALPHA, REF_BETA, REF_CHECK]);
+
+  const takenNamesEntered = deferred();
+  const resumeTakenNames = deferred();
+  let currentBeltItems = [REF_CHECK];
+  let candidateCalls = 0;
+  const presented = [];
+
+  const coordinator = createRoundSaveCoordinator({
+    project: "/projects/alpha",
+    events,
+    memory,
+    beltItems: () => currentBeltItems,
+    candidates: () => {
+      candidateCalls++;
+      return candidateCalls === 1
+        ? CANDIDATES.filter((candidate) => candidate.ref !== REF_CHECK)
+        : CANDIDATES;
+    },
+    async takenNames() {
+      takenNamesEntered.resolve();
+      await resumeTakenNames.promise;
+      return [];
+    },
+    present(question, eligibleItems) {
+      presented.push({ question, eligibleItems });
+      return { choice: "not-now" };
+    },
+  });
+
+  const pending = coordinator.check();
+  await takenNamesEntered.promise;
+  currentBeltItems = [];
+  resumeTakenNames.resolve();
+
+  const outcome = await pending;
+  assert.deepEqual(outcome, {
+    status: "presented",
+    items: [REF_ALPHA, REF_BETA, REF_CHECK],
+    optedOut: false,
+  });
+  assert.equal(candidateCalls, 2);
+  assert.deepEqual(presented[0].eligibleItems, [
+    REF_ALPHA,
+    REF_BETA,
+    REF_CHECK,
+  ]);
+  assert.deepEqual(
+    presented[0].question.items.map((item) => item.ref),
+    [REF_ALPHA, REF_BETA, REF_CHECK],
+  );
+  assert.deepEqual(readAskedKeys(file), [
+    setKey([REF_ALPHA, REF_BETA, REF_CHECK]),
+  ]);
 });
 
 test("belt arriving during takenNames or job lookup is also rechecked before claiming", async (t) => {

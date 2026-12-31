@@ -120,7 +120,7 @@ export function createRoundSaveCoordinator(
 
     const available = await options.candidates();
     const matched = matchCandidates(decision.items, available);
-    if (matched.length < 2) {
+    if (matched.length < 2 || matched.length !== decision.items.length) {
       return { status: "skipped", reason: "too-few" };
     }
 
@@ -145,8 +145,15 @@ export function createRoundSaveCoordinator(
       if (!currentDecision.ask) {
         return { status: "skipped", reason: currentDecision.reason };
       }
-      currentMatched = matchCandidates(currentDecision.items, available);
-      if (currentMatched.length < 2) {
+      const refreshedCandidates = await options.candidates();
+      currentMatched = matchCandidates(
+        currentDecision.items,
+        refreshedCandidates,
+      );
+      if (
+        currentMatched.length < 2 ||
+        currentMatched.length !== currentDecision.items.length
+      ) {
         return { status: "skipped", reason: "too-few" };
       }
     }
