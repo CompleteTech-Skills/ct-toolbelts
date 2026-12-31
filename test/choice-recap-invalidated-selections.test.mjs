@@ -305,6 +305,50 @@ test("enforces read-only contract and matches optional reviewId explicitly", () 
   }
 });
 
+for (const field of ["reviewId", "subjectId"]) {
+  test(`recap rows and notes distinguish whitespace in ${field}`, () => {
+    const belt = {
+      reviewId: "r1",
+      scope: "belt",
+      subjectId: "launch",
+      subjectName: "Launch",
+    };
+    const id = belt[field];
+    const cases = [
+      [id, id, "never-ask", "Never ask"],
+      [id + " ", id + "%20", "one-time", "One time"],
+      [id + "%20", id + "%2520", "never-ask", "Never ask"],
+      [" " + id + "  x", "%20" + id + "%20%20x", "one-time", "One time"],
+      [id + "\t\n\u00a0", id + "%09%0A%C2%A0", "one-time", "One time"],
+    ];
+    const entries = cases.map(([value, , setting]) => ({
+      ...belt,
+      [field]: value,
+      setting,
+    }));
+    const comparison = compareInvalidatedChoiceRecaps(entries, entries);
+    const html = sectionHtml(
+      renderNodes([invalidatedChoicesRecapSection(comparison)]),
+      "Unchanged proposals",
+    );
+    for (const [index, [value, escaped, , choice]] of cases.entries()) {
+      const { subjectId, reviewId } = { ...belt, [field]: escaped };
+      const label = `Belt: Launch (${subjectId}), review ID ${reviewId}`;
+      assert.ok(html.includes(`<strong>${label}</strong><p>${choice}.`), label);
+      assert.ok(html.includes(`<li>${label} — `), label);
+      assert.equal(comparison.unchanged[index][field], value);
+    }
+  });
+}
+
+test("cross-scope notes compare exact subject IDs when names differ", () => {
+  const belt = { scope: "belt", subjectId: "launch", subjectName: "Launch" };
+  const skill = { scope: "skill", subjectId: "launch ", subjectName: "Deploy" };
+  const comparison = compareInvalidatedChoiceRecaps([belt], [skill]);
+  assert.equal(comparison.newlyUnanswered[0].sharedIdentityNote, null);
+  assert.equal(comparison.removed[0].sharedIdentityNote, null);
+});
+
 test("each recap group has a distinct heading when only the review ID changes", () => {
   const belt = {
     scope: "belt",
@@ -322,6 +366,14 @@ test("each recap group has a distinct heading when only the review ID changes", 
   assert.match(sectionHtml(html, "Newly unanswered choices"), /review ID r2/);
   assert.match(sectionHtml(html, "Removed choices"), /review ID r1/);
   assert.doesNotMatch(sectionHtml(html, "Unchanged proposals"), /Launch/);
+});
+
+test("duplicate errors preserve visible escapes for the exact subject ID", () => {
+  const belt = { scope: "belt", subjectId: "launch \t", subjectName: "Launch" };
+  assert.throws(
+    () => compareInvalidatedChoiceRecaps([], [belt, belt]),
+    /Duplicate current recap subject: belt:launch%20%09$/,
+  );
 });
 
 test("rejects duplicate entries and invalid input shapes", () => {

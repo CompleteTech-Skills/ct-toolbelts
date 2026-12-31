@@ -75,6 +75,11 @@ function cleanText(value: string): string {
   return value.replace(unsafeTextPattern, "");
 }
 
+function displayId(id: string): string {
+  // Escape literal percent signs too, so a space and the text "%20" stay distinct.
+  return id.replace(/[%\s\p{Cc}\p{Cf}]/gu, encodeURIComponent);
+}
+
 function normalizeName(value: string): string {
   return cleanText(value).trim().replace(/\s+/g, " ").toLowerCase();
 }
@@ -128,7 +133,7 @@ function normalizeEntry(entry: RecapSubjectEntry): NormalizedEntry {
       entry.scopeLabel !== undefined
         ? cleanText(entry.scopeLabel.trim())
         : scopeLabels[entry.scope],
-    subjectId: cleanText(entry.subjectId.trim()),
+    subjectId: entry.subjectId,
     subjectName: cleanText(entry.subjectName.trim()),
     setting: entry.setting ?? null,
   };
@@ -146,7 +151,7 @@ function indexEntries(
     const entry = normalizeEntry(raw);
     if (byKey.has(entry.matchKey)) {
       throw new TypeError(
-        `Duplicate ${side} recap subject: ${entry.scope}:${entry.subjectId}`,
+        `Duplicate ${side} recap subject: ${entry.scope}:${displayId(entry.subjectId)}`,
       );
     }
     byKey.set(entry.matchKey, entry);
@@ -419,10 +424,10 @@ export function compareInvalidatedChoiceRecaps(
 }
 
 function subjectLabel(item: InvalidatedChoiceItem): string {
-  const subject = `${item.subjectName} (${item.subjectId})`;
+  const subject = `${item.subjectName} (${displayId(item.subjectId)})`;
   return item.reviewId === null
     ? subject
-    : `${subject}, review ID ${item.reviewId}`;
+    : `${subject}, review ID ${displayId(item.reviewId)}`;
 }
 
 function toRecapEntries(
