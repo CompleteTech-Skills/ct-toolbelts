@@ -299,6 +299,76 @@ test("excludes radios hidden on the control or any ancestor", () => {
   assert.deepEqual(hiddenRadios.indistinguishableGroups, []);
 });
 
+test("includes disabled options in indistinguishable question comparisons", () => {
+  const disabledOption = checkRadioGroupNames(
+    view(
+      el(
+        "form",
+        {},
+        question("first", "Keep this pin?", null, "", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]),
+        el(
+          "fieldset",
+          {},
+          el("legend", {}, "Keep this pin?"),
+          option("second", "yes", "Yes"),
+          el(
+            "label",
+            {},
+            "No",
+            el("input", {
+              type: "radio",
+              name: "second",
+              value: "no",
+              disabled: true,
+            }),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  assert.equal(disabledOption.indistinguishableGroups.length, 1);
+  assert.deepEqual(
+    disabledOption.indistinguishableGroups[0].groups.map(
+      (group) => group.optionNames,
+    ),
+    [
+      ["Yes", "No"],
+      ["Yes", "No"],
+    ],
+  );
+  assert.deepEqual(
+    disabledOption.indistinguishableGroups[0].groups.map(
+      (group) => group.keyboardPositions,
+    ),
+    [[0, 1], [2]],
+  );
+
+  const disabledFieldset = checkRadioGroupNames(
+    view(
+      el(
+        "form",
+        {},
+        question("first", "Keep this pin?", null, "", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]),
+        el(
+          "fieldset",
+          { disabled: true },
+          el("legend", {}, "Keep this pin?"),
+          option("second", "yes", "Yes"),
+          option("second", "no", "No"),
+        ),
+      ),
+    ),
+  );
+  assert.equal(disabledFieldset.indistinguishableGroups.length, 1);
+});
+
 test("internal ids and values do not name otherwise unnamed options", () => {
   const unnamed = (name, id, value) =>
     el("input", { type: "radio", name, id, value });

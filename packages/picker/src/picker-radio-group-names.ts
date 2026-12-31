@@ -83,12 +83,11 @@ function collect(
   return elements;
 }
 
-function hiddenOrDisabled(item: CollectedElement): boolean {
+function excludedFromNameComparison(item: CollectedElement): boolean {
   if (hasAttribute(item.node, "hidden") || hasAttribute(item.node, "inert"))
     return true;
   if (attribute(item.node, "aria-hidden")?.toLowerCase() === "true")
     return true;
-  if (hasAttribute(item.node, "disabled")) return true;
   if (
     item.ancestors.some(
       (ancestor) =>
@@ -98,21 +97,7 @@ function hiddenOrDisabled(item: CollectedElement): boolean {
     )
   )
     return true;
-  return item.ancestors.some((ancestor, index) => {
-    if (
-      ancestor.tag.toLowerCase() !== "fieldset" ||
-      !hasAttribute(ancestor, "disabled")
-    ) {
-      return false;
-    }
-    const firstLegend = ancestor.children.find(
-      (child) =>
-        typeof child !== "string" && child.tag.toLowerCase() === "legend",
-    );
-    return (
-      firstLegend === undefined || item.ancestors[index + 1] !== firstLegend
-    );
-  });
+  return false;
 }
 
 function optionName(
@@ -289,7 +274,7 @@ export function checkRadioGroupNames(view: PickerView): RadioGroupNamesReport {
     )
       continue;
     const name = attribute(item.node, "name");
-    if (name === undefined || hiddenOrDisabled(item)) continue;
+    if (name === undefined || excludedFromNameComparison(item)) continue;
     const explicitForm = attribute(item.node, "form");
     const owner =
       explicitForm === undefined
