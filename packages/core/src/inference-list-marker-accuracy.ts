@@ -1,5 +1,5 @@
 import type { Category, IndexEntry, Task } from "./index-entry.ts";
-import { inferFields, measureInference } from "./infer-fields.ts";
+import { inferFields, measureInference, sameValue } from "./infer-fields.ts";
 
 export type ListMarkerPair = {
   id: string;
@@ -51,16 +51,15 @@ function fieldOutcome(
 ): ListMarkerOutcome {
   if (actual === undefined) return "abstained";
   if (!labelled) return "incorrect";
-  const equal = JSON.stringify(actual) === JSON.stringify(expected);
-  return equal ? "correct" : "incorrect";
+  return sameValue(actual, expected) ? "correct" : "incorrect";
 }
 
 function value(entry: IndexEntry, field: Field): unknown {
   return entry[field]?.value;
 }
 
-function equal(a: unknown, b: unknown): boolean {
-  return JSON.stringify(a) === JSON.stringify(b);
+function sameField(a: IndexEntry[Field], b: IndexEntry[Field]): boolean {
+  return a?.origin === b?.origin && sameValue(a?.value, b?.value);
 }
 
 /** Measures paired synthetic descriptions with and without numbered markers. */
@@ -134,23 +133,26 @@ export function measureListMarkerAccuracy(
         fixture: pair.id,
         from,
         to,
-        changed: !equal(plainValue, numberedValue),
+        changed: !sameValue(plainValue, numberedValue),
         ...(plainValue === undefined ? {} : { plainValue }),
         ...(numberedValue === undefined ? {} : { numberedValue }),
       });
     }
 
-    const stated = FIELDS.filter(
-      (field) =>
-        pair.plain[field]?.origin === "stated" ||
-        pair.numbered[field]?.origin === "stated",
+    const statedPlain = FIELDS.filter(
+      (field) => pair.plain[field]?.origin === "stated",
     );
-    if (stated.length > 0) {
+    const statedNumbered = FIELDS.filter(
+      (field) => pair.numbered[field]?.origin === "stated",
+    );
+    const stated = new Set([...statedPlain, ...statedNumbered]);
+    if (stated.size > 0) {
       if (
-        stated.every(
-          (field) =>
-            equal(plainWithStatedFields[field], plainBefore[field]) &&
-            equal(numberedWithStatedFields[field], numberedBefore[field]),
+        statedPlain.every((field) =>
+          sameField(plainWithStatedFields[field], plainBefore[field]),
+        ) &&
+        statedNumbered.every((field) =>
+          sameField(numberedWithStatedFields[field], numberedBefore[field]),
         )
       )
         statedFieldsPreserved.push(pair.id);
@@ -166,8 +168,8 @@ export function measureListMarkerAccuracy(
     if (
       provenanceKeys.every(
         (key) =>
-          equal(plain[key], plainBefore[key]) &&
-          equal(numbered[key], numberedBefore[key]),
+          JSON.stringify(plain[key]) === JSON.stringify(plainBefore[key]) &&
+          JSON.stringify(numbered[key]) === JSON.stringify(numberedBefore[key]),
       )
     )
       provenancePreserved.push(pair.id);

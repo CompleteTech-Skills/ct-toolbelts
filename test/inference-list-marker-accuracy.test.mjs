@@ -230,3 +230,45 @@ test("reported outcome totals agree with the existing evaluator", () => {
     );
   }
 });
+
+test("matches evaluator equality for task and use case labels", () => {
+  const pair = {
+    id: "syn-order-independent-labels",
+    plain: entry(
+      "syn-order-independent-labels",
+      "Draft release notes. Check deployment status. Use when preparing a release. Use when reviewing a deployment.",
+    ),
+    numbered: entry(
+      "syn-order-independent-labels",
+      "1. Draft release notes. 2. Check deployment status. Use when preparing a release. Use when reviewing a deployment.",
+    ),
+    category: "writing-and-content",
+    tasks: [
+      { verb: "check", object: "deployment status" },
+      { object: "release notes", verb: "draft" },
+    ],
+    useCases: ["reviewing a deployment", "preparing a release"],
+  };
+
+  const report = measureListMarkerAccuracy([pair]);
+  assert.equal(report.fields.tasks.correct, 1);
+  assert.equal(report.fields.useCases.correct, 1);
+});
+
+test("checks only the stated fields on each side", () => {
+  const id = "syn-one-sided-stated-category";
+  const pair = {
+    id,
+    plain: entry(id, "Write documentation.", {
+      category: { value: "writing-and-content", origin: "stated" },
+    }),
+    numbered: entry(id, "15. Write documentation."),
+    category: "writing-and-content",
+    tasks: [{ verb: "write", object: "documentation" }],
+    useCases: [],
+  };
+
+  const report = measureListMarkerAccuracy([pair]);
+  assert.deepEqual(report.controls.statedFieldsPreserved, [id]);
+  assert.deepEqual(report.controls.statedFieldsChanged, []);
+});

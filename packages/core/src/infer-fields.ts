@@ -483,7 +483,7 @@ export function inferFields(entry: IndexEntry): IndexEntry {
   return result;
 }
 
-function sameValue(actual: unknown, expected: unknown): boolean {
+export function sameValue(actual: unknown, expected: unknown): boolean {
   if (Array.isArray(actual) && Array.isArray(expected)) {
     if (actual.length !== expected.length) return false;
     const canonical = (value: unknown): string => {

@@ -39,6 +39,8 @@ export function createCachedSourceSearch(
       if (signal?.aborted) throw signal.reason;
       const cacheInput: SearchInput = {
         ...input,
+        text: input.text,
+        owner: input.owner,
         limit: input.limit ?? DEFAULT_LIMIT,
         page: input.page ?? DEFAULT_PAGE,
       };
