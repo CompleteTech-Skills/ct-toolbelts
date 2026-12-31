@@ -160,10 +160,31 @@ function findSubstringSpans(text: string, needle: string): ExcerptWindow[] {
   const normalizedNeedle = normalizeText(needle);
   if (normalizedNeedle.length === 0) return [];
 
+  const mapped = normalizeWithOffsets(text);
+  const normalizedText = mapped.text;
+  const spans: ExcerptWindow[] = [];
+  let from = 0;
+  while (from <= normalizedText.length - normalizedNeedle.length) {
+    const pos = normalizedText.indexOf(normalizedNeedle, from);
+    if (pos === -1) break;
+    const start = mapped.origStarts[pos];
+    const end = mapped.origEnds[pos + normalizedNeedle.length - 1];
+    if (start !== undefined && end !== undefined) {
+      spans.push({ start, end });
+    }
+    from = pos + 1;
+  }
+  return spans;
+}
+
+function normalizeWithOffsets(text: string): {
+  text: string;
+  origStarts: number[];
+  origEnds: number[];
+} {
   const normalizedParts: string[] = [];
   const origStarts: number[] = [];
   const origEnds: number[] = [];
-
   let index = 0;
   while (index < text.length) {
     const cp = text.codePointAt(index)!;
@@ -183,21 +204,7 @@ function findSubstringSpans(text: string, needle: string): ExcerptWindow[] {
     normalizedParts.push(norm);
     index = end;
   }
-
-  const normalizedText = normalizedParts.join("");
-  const spans: ExcerptWindow[] = [];
-  let from = 0;
-  while (from <= normalizedText.length - normalizedNeedle.length) {
-    const pos = normalizedText.indexOf(normalizedNeedle, from);
-    if (pos === -1) break;
-    const start = origStarts[pos];
-    const end = origEnds[pos + normalizedNeedle.length - 1];
-    if (start !== undefined && end !== undefined) {
-      spans.push({ start, end });
-    }
-    from = pos + 1;
-  }
-  return spans;
+  return { text: normalizedParts.join(""), origStarts, origEnds };
 }
 
 function findWordSpans(text: string, rawWord: string): ExcerptWindow[] {
@@ -209,13 +216,16 @@ function findWordSpans(text: string, rawWord: string): ExcerptWindow[] {
   }
 
   const targetStem = stemPluralS(normalizedWord);
+  const normalized = normalizeWithOffsets(text);
   const spans: ExcerptWindow[] = [];
   WORD_RE.lastIndex = 0;
   let match: RegExpExecArray | null;
-  while ((match = WORD_RE.exec(text)) !== null) {
+  while ((match = WORD_RE.exec(normalized.text)) !== null) {
     const token = match[0];
     if (stemPluralS(normalizeText(token)) === targetStem) {
-      spans.push({ start: match.index, end: match.index + token.length });
+      const start = normalized.origStarts[match.index];
+      const end = normalized.origEnds[match.index + token.length - 1];
+      if (start !== undefined && end !== undefined) spans.push({ start, end });
     }
   }
   return spans;
@@ -358,10 +368,7 @@ function selectWindows(
   for (const extra of extras) {
     const candidate = mergeWindows(text, [...selected, extra]);
     const estimatedLength = formatWindows(text, candidate).length;
-    if (
-      candidate.length <= selected.length ||
-      (candidate.length <= maxWindows && estimatedLength <= maxLength)
-    ) {
+    if (candidate.length <= maxWindows && estimatedLength <= maxLength) {
       selected = candidate;
     }
   }

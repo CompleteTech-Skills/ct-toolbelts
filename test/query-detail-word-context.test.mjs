@@ -92,6 +92,30 @@ test("combines overlapping windows for repeated words without duplicating text",
   assert.ok(detail.excerpt.endsWith("…"));
 });
 
+test("keeps repeated nearby matches within the excerpt length budget", () => {
+  const description = `${"routine background details ".repeat(10)}${"audit ".repeat(2000)}end`;
+  const entries = [makeEntry("repeated-long", { description })];
+  const result = searchIndex(entries, { text: "audit" });
+  const detail = explainHitWordContext(result.hits[0], entries[0]);
+
+  assert.equal(detail.status, "excerpt");
+  assert.ok(detail.excerpt !== undefined);
+  assert.ok(detail.excerpt.length <= 220);
+  assert.match(detail.excerpt, /audit/);
+});
+
+test("locates compatibility characters after whole-field NFKC normalization", () => {
+  const prefix = "routine background details ".repeat(10);
+  const description = `${prefix}Accept weights in ㎏ and more text here to clip it.`;
+  const entries = [makeEntry("compatibility-unit", { description })];
+  const result = searchIndex(entries, { text: "kg" });
+  const detail = explainHitWordContext(result.hits[0], entries[0]);
+
+  assert.equal(detail.status, "excerpt");
+  assert.match(detail.excerpt ?? "", /㎏/);
+  assert.equal(detail.unlocatedDescriptionWords, undefined);
+});
+
 test("respects maxWindows for repeated words spread far apart", () => {
   const gap = "filler text between sections ".repeat(10);
   const description = `${gap}beacon one ${gap}beacon two ${gap}beacon three ${gap}beacon four`;
