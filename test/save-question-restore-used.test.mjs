@@ -396,10 +396,16 @@ test("repeated labels are disambiguated by item ref on summary, restore, and exp
   const swapped = [q.items[1].ref, q.items[3].ref, q.items[5].ref];
   const summary = summarizeRestoreUsed(q, swapped);
   assert.deepEqual(summary.willReCheck, [
-    { ref: { kind: "skill", id: "skill:used-a" }, label: "same-label" },
+    {
+      ref: { kind: "skill", id: "skill:used-a" },
+      label: "same-label — github.com/example/skills/skills/used-a",
+    },
   ]);
   assert.deepEqual(summary.willUncheck, [
-    { ref: { kind: "skill", id: "skill:unused-b" }, label: "same-label" },
+    {
+      ref: { kind: "skill", id: "skill:unused-b" },
+      label: "same-label — github.com/example/skills/skills/unused-b",
+    },
   ]);
 
   const viewHtml = renderPage(
