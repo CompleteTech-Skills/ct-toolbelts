@@ -6,6 +6,7 @@ import type {
   IndexQuery,
   IndexSearchResult,
 } from "./index-search.ts";
+import { searchTermKey } from "./index-search.ts";
 import type { LocalIndex } from "./local-index.ts";
 import {
   queryHiddenMatchDetail,
@@ -329,6 +330,12 @@ function formatFilterEvidence(entry: IndexEntry, query: IndexQuery): string[] {
   for (const field of fields) {
     const requested = filters?.[field];
     if (requested === undefined) continue;
+    if (
+      (field === "task" || field === "useCase") &&
+      searchTermKey(requested) === ""
+    ) {
+      continue;
+    }
     const failure = failed.get(field);
     if (failure !== undefined) {
       lines.push(

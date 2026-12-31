@@ -131,3 +131,22 @@ test("details work when the query has no searchable text", async () => {
     assert.doesNotMatch(detail, /Filter comparison:/);
   }
 });
+
+test("details omit task and useCase filters that searchIndex ignores", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("synthetic", [
+    entry("skill:target", {
+      tasks: marked([{ verb: "write", object: "release guide" }]),
+    }),
+  ]);
+
+  const session = startAgentQuery(index, {
+    text: "quartz",
+    filters: { kind: "belt", task: "!!!", useCase: "" },
+  });
+  const detail = session.details("skill:target", "raw");
+
+  assert.match(detail, /- kind: requested "belt"; actual "skill" \(stated\)/);
+  assert.doesNotMatch(detail, /- task:/);
+  assert.doesNotMatch(detail, /- useCase:/);
+});
