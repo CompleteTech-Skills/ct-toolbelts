@@ -26,6 +26,7 @@ import {
 import {
   cancelExportPortabilityReview,
   reviewExportPortability,
+  verifyExportPreflightRevision,
   type ExportPortabilityPreflightResult,
   type ExportPortabilityWarning,
   type RepositoryVisibility,
@@ -219,6 +220,18 @@ export type ExportWarningRevisionReturnResult =
   | ExportWarningRevisionReturnInvalid
   | ExportWarningRevisionReturnCancelled;
 
+// Read every library field, including values supplied by accessors.
+function snapshotEntry({
+  id,
+  origin,
+  name,
+  version,
+  storedAt,
+  text,
+}: LibraryEntry): Readonly<LibraryEntry> {
+  return Object.freeze({ id, origin, name, version, storedAt, text });
+}
+
 function parseEntryBelt(entry: LibraryEntry) {
   const mode = entry.origin === "saved" ? "local" : "portable";
   return readBelt(entry.text, mode);
@@ -261,15 +274,29 @@ function normalizeVisibilityValue(raw: unknown): RepositoryVisibility {
 function snapshotVisibilityFacts(
   facts: RepositoryVisibilityFacts | undefined,
 ): VisibilitySnapshot {
+  if (!facts) return Object.freeze({});
   const entries = new Map<string, RepositoryVisibility>();
-  const supplied = facts instanceof Map ? facts : Object.entries(facts ?? {});
-  for (const [key, value] of supplied) {
+  const keys =
+    facts instanceof Map ? facts.keys() : Object.getOwnPropertyNames(facts);
+  for (const key of keys) {
     if (typeof key !== "string") continue;
     const repo = key.trim().toLowerCase();
-    // Belt repositories are canonical. Match the preflight's exact-key
-    // priority, falling back to the first matching alias.
-    if (key === repo || !entries.has(repo)) {
-      entries.set(repo, normalizeVisibilityValue(value));
+    if (entries.has(repo)) continue;
+
+    // Preflight reads an exact own key even if it is non-enumerable.
+    // Only the fallback search for aliases is limited to enumerable keys.
+    if (facts instanceof Map) {
+      entries.set(
+        repo,
+        normalizeVisibilityValue(facts.get(facts.has(repo) ? repo : key)),
+      );
+    } else {
+      const record = facts as VisibilitySnapshot;
+      if (Object.hasOwn(record, repo)) {
+        entries.set(repo, normalizeVisibilityValue(record[repo]));
+      } else if (Object.prototype.propertyIsEnumerable.call(record, key)) {
+        entries.set(repo, normalizeVisibilityValue(record[key]));
+      }
     }
   }
   return Object.freeze(Object.fromEntries(entries));
@@ -327,10 +354,31 @@ function stringsEqual(
   return true;
 }
 
-function parsedItems(preflight: ExportPortabilityPreflightResult) {
+// Retained text can help explain changes after a review is restored. Never
+// register it as a snapshot or use it to authorize completion.
+function recoverComparisonBelt(
+  selected: LibraryEntry,
+  previous: ExportPortabilityPreflightResult,
+): Belt | undefined {
+  if (
+    previous.status === "cancelled" ||
+    selected.name !== previous.entryName ||
+    selected.version !== previous.entryVersion
+  )
+    return undefined;
+  const parsed = parseEntryBelt(selected);
+  if (!parsed.ok) return undefined;
+  const check = verifyExportPreflightRevision(previous, {
+    ...selected,
+    belt: parsed.belt,
+  });
+  return check.ok ? parsed.belt : undefined;
+}
+
+function parsedItems(belt: Belt | undefined) {
   const skills = new Map<string, SkillItem>();
   const servers = new Map<string, ToolServerItem>();
-  for (const item of snapshots.get(preflight)?.belt.items ?? []) {
+  for (const item of belt?.items ?? []) {
     if (item.kind === "skill") skills.set(skillKey(item.repo, item.path), item);
     else servers.set(serverKey(item.server), item);
   }
@@ -340,10 +388,12 @@ function parsedItems(preflight: ExportPortabilityPreflightResult) {
 function findAffectedItems(
   previous: ExportPortabilityPreflightResult,
   current: ExportPortabilityPreflightResult,
+  previousBelt: Belt | undefined,
+  currentBelt: Belt,
 ): readonly AffectedExportWarningItem[] {
   if (previous.status === "cancelled") return Object.freeze([]);
-  const before = parsedItems(previous);
-  const after = parsedItems(current);
+  const before = parsedItems(previousBelt);
+  const after = parsedItems(currentBelt);
   const affected: AffectedExportWarningItem[] = [];
 
   const prevSkills = new Map<string, ReviewedSkillEntry>();
@@ -516,7 +566,7 @@ export function startExportWarningRevisionReview(
   repositoryVisibility?: RepositoryVisibilityFacts,
   signal?: AbortSignal,
 ): StartExportWarningRevisionReviewResult {
-  const entry = Object.freeze({ ...selected });
+  const entry = snapshotEntry(selected);
   const parsed = parseEntryBelt(entry);
   if (!parsed.ok) {
     return Object.freeze({
@@ -569,7 +619,7 @@ export async function returnReviewedExportSelection(
 
   const previousPreflight = review.preflight;
   const snapshot = snapshots.get(previousPreflight);
-  const selected = Object.freeze({ ...review.selected });
+  const selected = snapshotEntry(review.selected);
   const reconciliation = await reconcileLibraryRevisionSelection(
     selected,
     library,
@@ -617,9 +667,9 @@ export async function returnReviewedExportSelection(
   }
 
   const isAlternative = reconciliation.status === "alternative";
-  const currentEntry = Object.freeze({
-    ...(isAlternative ? reconciliation.alternative : reconciliation.entry),
-  });
+  const currentEntry = snapshotEntry(
+    isAlternative ? reconciliation.alternative : reconciliation.entry,
+  );
   const parsed = parseEntryBelt(currentEntry);
   if (!parsed.ok) {
     return Object.freeze({
@@ -640,7 +690,7 @@ export async function returnReviewedExportSelection(
   }
 
   const currentVisibility = snapshotVisibilityFacts(
-    Object.hasOwn(options, "repositoryVisibility")
+    "repositoryVisibility" in options
       ? options.repositoryVisibility
       : review.repositoryVisibility,
   );
@@ -654,7 +704,14 @@ export async function returnReviewedExportSelection(
     return makeCancelledReturn(review);
   }
 
-  const affectedItems = findAffectedItems(previousPreflight, currentPreflight);
+  const previousBelt =
+    snapshot?.belt ?? recoverComparisonBelt(selected, previousPreflight);
+  const affectedItems = findAffectedItems(
+    previousPreflight,
+    currentPreflight,
+    previousBelt,
+    parsed.belt,
+  );
   const changes = freezeChanges({
     version:
       currentEntry.version !== selected.version ||
@@ -673,15 +730,27 @@ export async function returnReviewedExportSelection(
           item.kind === "skill" && item.reasons.includes("visibility_changed"),
       ),
     revision:
+      currentEntry.id !== selected.id ||
+      currentEntry.name !== selected.name ||
+      currentEntry.storedAt !== selected.storedAt ||
       previousPreflight.entryRevision !== currentPreflight.entryRevision,
   });
 
   const cancelled = previousPreflight.status === "cancelled";
-  const reviewNote = cancelled
-    ? "The previous export warning review was cancelled. "
-    : !snapshot
-      ? "The original review snapshot is unavailable. "
-      : "";
+  let reviewNote = "";
+  if (cancelled) {
+    reviewNote = "The previous export warning review was cancelled. ";
+  } else if (!snapshot) {
+    reviewNote = "The original review snapshot is unavailable. ";
+    if (!previousBelt) {
+      reviewNote +=
+        "The retained selection could not be verified. The item comparison may be incomplete. ";
+    } else if (previousPreflight.skills.length > 0) {
+      // The preflight revision does not cover found_on.
+      reviewNote +=
+        "Discovery sources cannot be verified against the original review. Their comparison uses the retained text. ";
+    }
+  }
 
   if (isAlternative) {
     return Object.freeze({
