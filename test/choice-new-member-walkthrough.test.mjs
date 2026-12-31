@@ -93,6 +93,16 @@ test("single skill offers two choices and has no member-addition stage", () => {
     walkthrough.rows.map((row) => row.newMember),
     [[], []],
   );
+  assert.equal(
+    walkthrough.rows.find((row) => row.setting === "one-time").updatedMember
+      .decision.outcome,
+    "approval-required",
+  );
+  assert.equal(
+    walkthrough.rows.find((row) => row.setting === "one-time-plus-updates")
+      .updatedMember.decision.outcome,
+    "soft-warning",
+  );
   assert.equal(walkthrough.failedCheck.outcome, "paused");
   assert.throws(
     () =>

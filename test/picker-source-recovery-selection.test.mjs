@@ -207,6 +207,85 @@ test("distinguishes a successful empty response from a still-unavailable source"
   );
 });
 
+test("matches recovered merged listings whose IDs changed and retains prior selection", () => {
+  const previous = offlineState(
+    "lint",
+    [
+      row(
+        "merged-before",
+        "Lint helper",
+        ["site-a"],
+        [{ source: "site-a", label: "rating", value: 4.2, max: 5 }],
+        { provider: "example-org" },
+      ),
+    ],
+    [{ source: "site-b", reason: "offline", message: "offline" }],
+    ["merged-before"],
+  );
+  const current = resultsState("lint", [
+    row(
+      "merged-after",
+      "Lint helper",
+      ["site-a", "site-b"],
+      [
+        { source: "site-a", label: "rating", value: 4.2, max: 5 },
+        { source: "site-b", label: "coverage", value: "94%" },
+      ],
+      { provider: "example-org" },
+    ),
+  ]);
+
+  const result = compareSourceRecoverySelection({ previous, current });
+  assert.deepEqual(result.newResults, []);
+  assert.equal(result.updatedExistingRows.length, 1);
+  assert.equal(result.updatedExistingRows[0].id, "merged-after");
+  assert.deepEqual(result.updatedExistingRows[0].addedSources, ["site-b"]);
+  assert.equal(result.updatedExistingRows[0].selected, true);
+  assert.deepEqual(
+    result.selectedItemsWithNewScores.map((item) => item.id),
+    ["merged-after"],
+  );
+  assert.deepEqual(result.recoveredSources[0], {
+    source: "site-b",
+    previousReason: "offline",
+    status: "recovered-with-additions",
+    newResultCount: 0,
+    updatedExistingCount: 1,
+    addedScoreCount: 1,
+  });
+});
+
+test("distinguishes a recovered source with unchanged listings from an empty response", () => {
+  const snapshotRows = [
+    row(
+      "saved-row",
+      "Saved helper",
+      ["site-a", "site-b"],
+      [{ source: "site-b", label: "rating", value: 4 }],
+    ),
+  ];
+  const previous = offlineState("lint", snapshotRows, [
+    { source: "site-b", reason: "offline", message: "offline" },
+  ]);
+  const current = resultsState("lint", snapshotRows);
+
+  const result = sourceRecoverySelectionView({ previous, current });
+  assert.deepEqual(result.summary.recoveredSources, [
+    {
+      source: "site-b",
+      previousReason: "offline",
+      status: "recovered-without-additions",
+      newResultCount: 0,
+      updatedExistingCount: 0,
+      addedScoreCount: 0,
+    },
+  ]);
+  assert.match(
+    renderNodes([result.section]),
+    /Recovered; its existing listings added no new results or scores/,
+  );
+});
+
 test("keeps duplicate names with distinct stable row identities separate", () => {
   const previous = resultsState(
     "format",

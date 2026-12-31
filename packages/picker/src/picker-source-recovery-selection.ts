@@ -17,7 +17,9 @@ export type StillUnavailableSourceEntry = {
 };
 
 export type RecoveredSourceStatus =
-  "recovered-with-additions" | "recovered-empty";
+  | "recovered-with-additions"
+  | "recovered-without-additions"
+  | "recovered-empty";
 
 export type RecoveredSourceSummary = {
   readonly source: string;
@@ -127,6 +129,52 @@ function indexFirstById(rows: readonly ResultRow[]): Map<string, ResultRow> {
     }
   }
   return byId;
+}
+
+function sameRecoveryCandidate(left: ResultRow, right: ResultRow): boolean {
+  if (
+    left.kind !== right.kind ||
+    left.name !== right.name ||
+    left.provider !== right.provider
+  ) {
+    return false;
+  }
+  const rightSources = new Set(right.sources);
+  return left.sources.some((source) => rightSources.has(source));
+}
+
+function matchPreviousRows(
+  previousRows: readonly ResultRow[],
+  currentRows: readonly ResultRow[],
+): Map<string, ResultRow> {
+  const previousById = indexFirstById(previousRows);
+  const matched = new Map<string, ResultRow>();
+  const claimedPreviousIds = new Set<string>();
+
+  for (const row of currentRows) {
+    const exact = previousById.get(row.id);
+    if (exact !== undefined) {
+      matched.set(row.id, exact);
+      claimedPreviousIds.add(exact.id);
+      continue;
+    }
+    const candidates = previousRows.filter(
+      (candidate) =>
+        !claimedPreviousIds.has(candidate.id) &&
+        sameRecoveryCandidate(candidate, row),
+    );
+    const reverseCandidates = candidates.filter(
+      (candidate) =>
+        currentRows.filter((current) =>
+          sameRecoveryCandidate(candidate, current),
+        ).length === 1,
+    );
+    if (candidates.length === 1 && reverseCandidates.length === 1) {
+      matched.set(row.id, candidates[0]!);
+      claimedPreviousIds.add(candidates[0]!.id);
+    }
+  }
+  return matched;
 }
 
 function skippedBySourceMap(
@@ -255,7 +303,7 @@ export function compareSourceRecoverySelection(
     }
   }
 
-  const previousById = indexFirstById(previous.rows);
+  const previousByCurrentId = matchPreviousRows(previous.rows, current.rows);
   const seenCurrentIds = new Set<string>();
 
   const newResults: RecoveryNewResult[] = [];
@@ -283,7 +331,7 @@ export function compareSourceRecoverySelection(
     seenCurrentIds.add(row.id);
 
     const currentSources = uniqueStrings(row.sources);
-    const prevRow = previousById.get(row.id);
+    const prevRow = previousByCurrentId.get(row.id);
 
     if (prevRow === undefined) {
       const addedByRecoveredSources = currentSources.filter((source) =>
@@ -356,7 +404,7 @@ export function compareSourceRecoverySelection(
       kind: row.kind,
       name: row.name,
       provider: row.provider,
-      selected: selectedSet.has(row.id),
+      selected: selectedSet.has(row.id) || selectedSet.has(prevRow.id),
       previousSources,
       currentSources,
       addedSources,
@@ -380,10 +428,17 @@ export function compareSourceRecoverySelection(
       counts.newResultCount > 0 ||
       counts.updatedExistingCount > 0 ||
       counts.addedScoreCount > 0;
+    const hasRecoveredListings = current.rows.some((row) =>
+      row.sources.includes(source),
+    );
     recoveredSources.push({
       source,
       previousReason,
-      status: hasAdditions ? "recovered-with-additions" : "recovered-empty",
+      status: hasAdditions
+        ? "recovered-with-additions"
+        : hasRecoveredListings
+          ? "recovered-without-additions"
+          : "recovered-empty",
       newResultCount: counts.newResultCount,
       updatedExistingCount: counts.updatedExistingCount,
       addedScoreCount: counts.addedScoreCount,
@@ -421,6 +476,14 @@ function renderSourceStatusList(
           "li",
           {},
           `${entry.source}: Recovered with empty response (was ${prevLabel}). No results added.`,
+        ),
+      );
+    } else if (entry.status === "recovered-without-additions") {
+      items.push(
+        el(
+          "li",
+          {},
+          `${entry.source}: Recovered; its existing listings added no new results or scores (was ${prevLabel}).`,
         ),
       );
     } else {

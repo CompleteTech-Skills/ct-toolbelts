@@ -116,7 +116,7 @@ function decide(
     currentVersion: version,
     isNewItem,
     scan,
-    evidence: evidence(scope, setting, PRIOR_MEMBER_ID),
+    evidence: evidence(scope, setting, itemId),
   });
 }
 
