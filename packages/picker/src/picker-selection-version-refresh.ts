@@ -7,6 +7,7 @@ export type SelectionVersionRefreshStatus =
   | "unchanged"
   | "missing-information"
   | "added-listing"
+  | "unavailable"
   | "disappeared-source";
 
 export type SelectionVersionRefreshItem = {
@@ -35,6 +36,7 @@ export type SelectionVersionRefreshSummary = {
   readonly unchanged: readonly SelectionVersionRefreshItem[];
   readonly missingInformation: readonly SelectionVersionRefreshItem[];
   readonly addedListings: readonly SelectionVersionRefreshItem[];
+  readonly unavailableSources: readonly SelectionVersionRefreshItem[];
   readonly disappearedSources: readonly SelectionVersionRefreshItem[];
   readonly selectionChanged: false;
   readonly loadInvoked: false;
@@ -87,6 +89,11 @@ export function compareSelectionVersionRefresh(
   input: CompareSelectionVersionRefreshInput,
 ): SelectionVersionRefreshSummary {
   const currentRows = rowsById(input.current);
+  const skippedSources = new Set(
+    "skipped" in input.current
+      ? input.current.skipped.map((entry) => entry.source)
+      : [],
+  );
   const items: SelectionVersionRefreshItem[] = [];
 
   for (const previousRow of selectedRows(
@@ -112,6 +119,7 @@ export function compareSelectionVersionRefresh(
       const representative = after ?? before!;
       let status: SelectionVersionRefreshStatus;
       if (before === undefined) status = "added-listing";
+      else if (skippedSources.has(source)) status = "unavailable";
       else if (
         after === undefined ||
         currentRow === undefined ||
@@ -150,6 +158,9 @@ export function compareSelectionVersionRefresh(
     (item) => item.status === "missing-information",
   );
   const addedListings = items.filter((item) => item.status === "added-listing");
+  const unavailableSources = items.filter(
+    (item) => item.status === "unavailable",
+  );
   const disappearedSources = items.filter(
     (item) => item.status === "disappeared-source",
   );
@@ -159,6 +170,7 @@ export function compareSelectionVersionRefresh(
     unchanged,
     missingInformation,
     addedListings,
+    unavailableSources,
     disappearedSources,
     selectionChanged: false,
     loadInvoked: false,
@@ -185,7 +197,9 @@ export function pickerSelectionVersionRefreshView(
             ? `Version comparison unavailable: previous ${versionText(item.previousVersion)}; current ${versionText(item.currentVersion)}.`
             : item.status === "added-listing"
               ? `Listing added with current version ${versionText(item.currentVersion)}.`
-              : `Source listing disappeared; previous version ${versionText(item.previousVersion)}.`;
+              : item.status === "unavailable"
+                ? `Source unavailable; previous version ${versionText(item.previousVersion)}.`
+                : `Source listing disappeared; previous version ${versionText(item.previousVersion)}.`;
     return el(
       "li",
       {},

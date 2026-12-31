@@ -127,6 +127,39 @@ test("keeps missing versions, added listings, and disappeared sources distinct",
   );
 });
 
+test("reports a skipped source as unavailable instead of disappeared", () => {
+  const previous = state([row("selected")], ["selected"]);
+  const current = {
+    ...state([row("selected")]),
+    skipped: [{ source: "site-b", reason: "offline" }],
+  };
+  const view = pickerSelectionVersionRefreshView({
+    previous,
+    current,
+    previousListings: new Map([
+      ["selected", [listing("site-a", "a1"), listing("site-b", "b1")]],
+    ]),
+    currentListings: new Map([["selected", [listing("site-a", "a1")]]]),
+  });
+
+  assert.deepEqual(
+    view.summary.unavailableSources.map((item) => [
+      item.source,
+      item.currentVersion,
+      item.status,
+    ]),
+    [["site-b", null, "unavailable"]],
+  );
+  assert.deepEqual(
+    view.summary.disappearedSources.map((item) => item.source),
+    [],
+  );
+  assert.match(
+    renderNodes([view.section]),
+    /Source unavailable; previous version b1/,
+  );
+});
+
 test("ignores a version change for an unselected result", () => {
   const previous = state([row("selected"), row("other")], ["selected"]);
   const current = state([row("selected"), row("other")]);
