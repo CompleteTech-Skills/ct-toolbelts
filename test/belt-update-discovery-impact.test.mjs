@@ -1,8 +1,16 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import {
+  link,
+  lstat,
+  mkdtemp,
+  readdir,
+  readFile,
+  rm,
+  writeFile,
+} from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import test from "node:test";
 import {
   LibraryClaimReadError,
@@ -77,7 +85,32 @@ async function sessionOffer(base, localOnly = false) {
   return result.offer;
 }
 
-async function fileLibrary(t, current) {
+// Adapt the case-insensitive filesystem from library-case-distinct-names.test.mjs
+// for the create-only save and its subsequent read.
+function caseInsensitiveFs(root) {
+  async function existingPath(filename) {
+    if (dirname(filename) !== root) return filename;
+    const target = basename(filename).toLowerCase();
+    const match = (await readdir(root)).find(
+      (name) => name.toLowerCase() === target,
+    );
+    return match ? join(root, match) : filename;
+  }
+
+  return {
+    async lstat(filename) {
+      return lstat(await existingPath(filename));
+    },
+    async readFile(filename, encoding) {
+      return readFile(await existingPath(filename), encoding);
+    },
+    async link(source, target) {
+      return link(source, await existingPath(target));
+    },
+  };
+}
+
+async function fileLibrary(t, current, filesystem = () => ({})) {
   const root = await mkdtemp(join(tmpdir(), "belt-discovery-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const library = openBeltLibrary({
@@ -85,7 +118,7 @@ async function fileLibrary(t, current) {
     read: (text, origin) =>
       readBelt(text, origin === "imported" ? "portable" : "local"),
     now: () => new Date(time),
-    fs: { async chmod() {} },
+    fs: { ...filesystem(root), async chmod() {} },
   });
   assert.equal(
     (await library.put(current.text, current.origin)).status,
@@ -217,6 +250,73 @@ test("only an unreadable file at the saved destination blocks the copy", async (
   );
   assert.equal(other.saveAsNew.status, "saved");
   assert.deepEqual(await library.list(), listing);
+});
+
+test("a case-insensitive save cannot claim a differently cased unreadable file", async (t) => {
+  const base = entry("imported", curated);
+  const offer = await sessionOffer(base);
+  const { library, root } = await fileLibrary(t, base, caseInsensitiveFs);
+  const destination = entry("saved", { name: proposedName });
+  const file = `${destination.id.toUpperCase()}.json`;
+  await writeFile(join(root, file), "{}");
+  const listing = await library.list();
+  assert.deepEqual(listing.unreadable, [file]);
+  await assert.rejects(
+    answerBeltUpdate({
+      offer,
+      belt: JSON.parse(base.text),
+      library,
+      answer: { choice: "save-as-new", name: proposedName },
+    }),
+    LibraryClaimReadError,
+  );
+
+  const impact = await previewBeltUpdateDiscovery({
+    offer,
+    ...listing,
+    proposedName,
+    caseSensitiveFilenames: false,
+  });
+  assert.equal(impact.saveAsNew.status, "unavailable");
+  assert.equal(impact.saveAsNew.result, null);
+  assert.equal(impact.saveAsNew.original.version, base.version);
+  assert.equal(impact.update.status, "updated");
+  const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+  assert.match(html, /unreadable.*no copy/i);
+  assert.doesNotMatch(html, /1\.0\.0|[a-f0-9]{64}/i);
+  assert.deepEqual(await library.list(), listing);
+});
+
+test("a case-only filename match needs known storage rules, and belt names stay distinct", async () => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  const other = entry("saved", { name: "Release-Copy" });
+  const { id } = entry("saved", { name: proposedName });
+  const input = {
+    offer,
+    entries: [base, other],
+    proposedName,
+    unreadable: [`${id.slice(0, 8).toUpperCase()}${id.slice(8)}.json`],
+  };
+  const unknown = await previewBeltUpdateDiscovery(input);
+  assert.equal(unknown.saveAsNew.status, "unavailable");
+  assert.equal(unknown.saveAsNew.result, null);
+  assert.match(unknown.saveAsNew.problem, /could not be confirmed/i);
+
+  const sensitive = await previewBeltUpdateDiscovery({
+    ...input,
+    caseSensitiveFilenames: true,
+  });
+  assert.equal(sensitive.saveAsNew.status, "saved");
+  assert.equal(sensitive.saveAsNew.result.name, proposedName);
+
+  const distinct = await previewBeltUpdateDiscovery({
+    ...input,
+    caseSensitiveFilenames: false,
+    proposedName: "RELEASE-COPY",
+  });
+  assert.equal(distinct.saveAsNew.status, "saved");
+  assert.equal(distinct.saveAsNew.result.name, "RELEASE-COPY");
 });
 
 test("readable entries alone cannot confirm that a saved destination is free", async () => {

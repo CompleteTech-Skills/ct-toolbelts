@@ -1,9 +1,8 @@
 import { createHash } from "node:crypto";
-import {
-  LibraryClaimReadError,
-  type BeltOrigin,
-  type LibraryEntry,
-  type PutResult,
+import type {
+  BeltOrigin,
+  LibraryEntry,
+  PutResult,
 } from "../../core/src/belt-library.ts";
 import { readBelt } from "../../core/src/belt-reader.ts";
 import {
@@ -56,14 +55,49 @@ function matchesReview(
   );
 }
 
+type DiscoveryListing = {
+  entries: readonly LibraryEntry[];
+  /** Pass the filenames from list() to confirm a new name is available. */
+  unreadable?: readonly string[];
+  /** Omit if the library directory's filename comparison rules are unknown. */
+  caseSensitiveFilenames?: boolean;
+};
+
+class DestinationUnavailable extends Error {}
+
+function checkDestination(
+  file: string,
+  { unreadable, caseSensitiveFilenames }: DiscoveryListing,
+): void {
+  if (!unreadable) {
+    throw new DestinationUnavailable(
+      "The saved destination could not be checked. Refresh the library listing.",
+    );
+  }
+  // Only the generated filename is canonical lowercase. Belt names retain case.
+  const match = unreadable.some((name) =>
+    caseSensitiveFilenames ? name === file : name.toLowerCase() === file,
+  );
+  if (!match) return;
+  if (caseSensitiveFilenames === undefined && !unreadable.includes(file)) {
+    throw new DestinationUnavailable(
+      "The saved destination could not be confirmed. An unreadable filename differs only in case.",
+    );
+  }
+  throw new DestinationUnavailable(
+    "The saved destination is unreadable. No copy would be added.",
+  );
+}
+
 // Each answer gets its own store. Compare the exact reviewed text, including
 // formatting edits, and reserve new names only within the destination origin.
 function projectionLibrary(
-  entries: readonly LibraryEntry[],
-  unreadable: readonly string[] | undefined,
+  listing: DiscoveryListing,
   reviewed: LibraryEntry,
 ): BeltUpdateLibrary {
-  const store = new Map(entries.map((entry) => [entry.id, { ...entry }]));
+  const store = new Map(
+    listing.entries.map((entry) => [entry.id, { ...entry }]),
+  );
 
   function prepare(
     text: string,
@@ -106,9 +140,7 @@ function projectionLibrary(
           return { status: "exists", entry: existing };
         }
       }
-      if (!unreadable || unreadable.includes(`${next.id}.json`)) {
-        throw new LibraryClaimReadError();
-      }
+      checkDestination(`${next.id}.json`, listing);
       return write(next);
     },
     async replaceIfUnchanged(id, expectedText, text, origin) {
@@ -155,14 +187,13 @@ async function discoveryBelt(
 }
 
 /** Compare both answers against the same library listing, without a writable handle. */
-export async function previewBeltUpdateDiscovery(input: {
-  offer: BeltUpdateOffer;
-  entries: readonly LibraryEntry[];
-  /** Pass the filenames from list() to confirm a new name is available. */
-  unreadable?: readonly string[];
-  proposedName: string;
-}): Promise<BeltUpdateDiscoveryImpact> {
-  const { offer, entries, unreadable, proposedName } = input;
+export async function previewBeltUpdateDiscovery(
+  input: DiscoveryListing & {
+    offer: BeltUpdateOffer;
+    proposedName: string;
+  },
+): Promise<BeltUpdateDiscoveryImpact> {
+  const { offer, entries, proposedName } = input;
   const { name, version, origin, id, text } = offer.entry;
   const reviewed = parse(text, origin);
   const current = entries.find((entry) => entry.id === id);
@@ -171,7 +202,7 @@ export async function previewBeltUpdateDiscovery(input: {
   async function project(
     choice: "update" | "save-as-new",
   ): Promise<DiscoveryChoice> {
-    const library = projectionLibrary(entries, unreadable, offer.entry);
+    const library = projectionLibrary(input, offer.entry);
     const answer =
       choice === "update" ? { choice } : { choice, name: proposedName };
     const outcome:
@@ -185,14 +216,10 @@ export async function previewBeltUpdateDiscovery(input: {
             answer,
             library,
           }).catch((error: unknown) => {
-            if (!(error instanceof LibraryClaimReadError)) throw error;
+            if (!(error instanceof DestinationUnavailable)) throw error;
             return {
               status: "unavailable" as const,
-              problems: [
-                unreadable
-                  ? "The saved destination is unreadable. No copy would be added."
-                  : "The saved destination could not be checked. Refresh the library listing.",
-              ],
+              problems: [error.message],
             };
           })
         : {
