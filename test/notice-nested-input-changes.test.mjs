@@ -171,6 +171,43 @@ test("keeps literal dots, slashes, and tildes unambiguous in paths", async () =>
   assert.notEqual(result.changedDefinitions[0], result.becameRequired[0]);
 });
 
+test("keeps escaped control characters distinct from literal escape text", async () => {
+  const newlineName = "a\nb";
+  const literalEscapeName = String.raw`a\u000ab`;
+  const newlinePath = String.raw`/a\u000ab`;
+  const literalEscapePath = String.raw`/a\\u000ab`;
+
+  assert.equal(formatInputPath([newlineName]), newlinePath);
+  assert.equal(formatInputPath([literalEscapeName]), literalEscapePath);
+  assert.notEqual(newlinePath, literalEscapePath);
+
+  const before = {
+    name: "lookup",
+    inputSchema: {
+      type: "object",
+      properties: {
+        [newlineName]: { type: "string" },
+        [literalEscapeName]: { type: "string" },
+      },
+    },
+  };
+  const after = {
+    name: "lookup",
+    inputSchema: {
+      type: "object",
+      properties: {
+        [newlineName]: { type: "number" },
+        [literalEscapeName]: { type: "number" },
+      },
+    },
+  };
+  const itemNotice = await makeNotice(before, after);
+  const result = await compareNestedInputChanges(itemNotice, before, after);
+
+  assert.equal(result.status, "detailed");
+  assert.deepEqual(result.changedDefinitions, [literalEscapePath, newlinePath]);
+});
+
 test("reports required-only edits without marking the property definition changed", async () => {
   const before = {
     name: "lookup",

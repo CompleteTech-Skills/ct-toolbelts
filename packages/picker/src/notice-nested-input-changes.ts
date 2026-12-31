@@ -55,10 +55,12 @@ function record(value: unknown): Record<string, unknown> | null {
 }
 
 function escapeUnsafe(value: string): string {
-  return value.replace(
-    unsafeTextPattern,
-    (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
-  );
+  return value
+    .replace(/\\/g, "\\\\")
+    .replace(
+      unsafeTextPattern,
+      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    );
 }
 
 /**
