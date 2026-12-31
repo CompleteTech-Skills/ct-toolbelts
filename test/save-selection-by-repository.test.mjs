@@ -48,7 +48,8 @@ function formValues(view, submitValue) {
     if (typeof node === "string") return;
     const { name, value, type, checked } = node.attrs;
     if (
-      (node.tag === "input" && (type === "hidden" || checked)) ||
+      (node.tag === "input" &&
+        (type === "hidden" || type === "text" || checked)) ||
       (node.tag === "button" && value === submitValue)
     ) {
       (values[name] ??= []).push(value);
@@ -386,7 +387,7 @@ test("opening a stale overview keeps a newer cleared draft through cancel and ap
     formValues(overview, q.items[0].item.repo),
     current,
   );
-  assert.deepEqual(opened.state, current);
+  assert.deepEqual(opened.state, { ...current, selectedDefinitions: {} });
   assert.equal(formValues(opened.view, "apply").selected, undefined);
   for (const choice of ["cancel", "apply"]) {
     const edited = q.items[1].ref;
@@ -411,15 +412,22 @@ test("opening uses overview fields only for missing state and drops removed refe
     ...q,
     items: q.items.filter((item) => item !== q.items[2]),
   };
+  const restored = openSaveSelectionRepositoryReview(changed, values, {
+    name: "",
+  });
+  assert.equal(restored.state.name, "");
+  assert.deepEqual(restored.state.selected, [q.items[3].ref]);
+  assert.deepEqual(restored.state.selectedDefinitions, {
+    [wireRef(q.items[3].ref)]: [values.selected[1]],
+  });
+  const current = openSaveSelectionRepositoryReview(changed, values, {
+    selected: [q.items[4].ref, q.items[2].ref, q.items[1].ref],
+  });
+  assert.equal(current.state.name, "original");
+  assert.deepEqual(current.state.selected, [q.items[1].ref, q.items[4].ref]);
   assert.deepEqual(
-    openSaveSelectionRepositoryReview(changed, values, { name: "" }).state,
-    { name: "", selected: [q.items[3].ref] },
-  );
-  assert.deepEqual(
-    openSaveSelectionRepositoryReview(changed, values, {
-      selected: [q.items[4].ref, q.items[2].ref, q.items[1].ref],
-    }).state,
-    { name: "original", selected: [q.items[1].ref, q.items[4].ref] },
+    Object.keys(current.state.selectedDefinitions).sort(),
+    current.state.selected.map(wireRef).sort(),
   );
 });
 
@@ -913,4 +921,153 @@ test("one matching tool does not restore a changed multi-row server reference", 
   );
   assert.equal(result.status, "applied");
   assert.deepEqual(result.state.selected, []);
+});
+
+async function saveRenderedDraft(question, state) {
+  const writes = [];
+  const { result } = await submitSaveQuestion(
+    question,
+    formValues(saveQuestionView(question, state), "save"),
+    async (text) => {
+      writes.push(JSON.parse(text).items);
+      return { status: "stored", entry: { id: "saved" } };
+    },
+  );
+  assert.equal(result.status, writes.length ? "saved" : "invalid");
+  return writes;
+}
+
+for (const choice of ["apply", "cancel"]) {
+  test(`${choice} checks opened selections against the current definitions before final save`, async () => {
+    const q = makeQuestion();
+    const repo = q.items[0].item.repo;
+    const overview = saveSelectionByRepositoryOverviewView(q, {
+      selected: [q.items[3].ref],
+    });
+    const opened = openSaveSelectionRepositoryReview(
+      q,
+      formValues(overview, repo),
+    );
+    const values = formValues(opened.view, choice);
+    const latest = structuredClone(q);
+    latest.items[3].item.tools[0].fingerprint = FP_2;
+    for (const state of [opened.state, structuredClone(opened.state)]) {
+      const result = applySaveSelectionRepositoryReview(latest, values, state);
+      assert.deepEqual(await saveRenderedDraft(latest, result.state), []);
+      assert.deepEqual(result.state.selected, []);
+      assert.match(result.announcement, /review/i);
+      assert.doesNotMatch(result.announcement, /draft unchanged/i);
+    }
+
+    // A separate draft can have deliberately selected the replacement.
+    const current = { name: "fresh", selected: [latest.items[3].ref] };
+    const updated = applySaveSelectionRepositoryReview(latest, values, current);
+    assert.equal(updated.state.name, current.name);
+    assert.deepEqual(await saveRenderedDraft(latest, updated.state), [
+      [latest.items[3].item],
+    ]);
+  });
+
+  test(`${choice} cannot transfer a selection from B through B plus A to A using forms alone`, async () => {
+    const q = makeQuestion();
+    const [alpha, , beta, tool] = q.items;
+    const review = saveSelectionRepositoryReviewView(q, alpha.item.repo, {
+      selected: [beta.ref, tool.ref],
+    });
+    const replacement = { ...beta, item: { ...beta.item, commit: COMMIT_A } };
+    const latest = { ...q, items: [alpha, replacement, tool] };
+    for (const pair of [
+      [beta, replacement],
+      [replacement, beta],
+    ]) {
+      const ambiguous = { ...q, items: [alpha, ...pair, tool] };
+      const result = applySaveSelectionRepositoryReview(
+        ambiguous,
+        formValues(review, choice),
+      );
+      const fields = formValues(result.view, alpha.item.repo);
+      const reopened = openSaveSelectionRepositoryReview(latest, fields);
+      assert.deepEqual(await saveRenderedDraft(latest, reopened.state), [
+        [tool.item],
+      ]);
+      assert.deepEqual(reopened.state.selected, [tool.ref]);
+      assert.deepEqual(await saveRenderedDraft(ambiguous, result.state), [
+        [tool.item],
+      ]);
+    }
+  });
+}
+
+test("bound drafts drop changed skills when rendered or reopened and preserve unmodified tools", async () => {
+  const q = makeQuestion();
+  const [alpha, , beta, tool] = q.items;
+  const repo = alpha.item.repo;
+  const opened = openSaveSelectionRepositoryReview(
+    q,
+    formValues(saveSelectionByRepositoryOverviewView(q), repo),
+  );
+  const applied = applySaveSelectionRepositoryReview(
+    q,
+    formValues(opened.view, "apply"),
+    opened.state,
+  );
+  const latest = structuredClone(q);
+  latest.items[0].item.commit = COMMIT_B;
+  latest.items[2].item.path = "plugins/other";
+  for (const state of [opened.state, applied.state]) {
+    const stale = applySaveSelectionRepositoryReview(
+      latest,
+      formValues(opened.view, "apply"),
+      state,
+    );
+    assert.equal(stale.status, "review-required");
+    assert.deepEqual(await saveRenderedDraft(latest, stale.state), [
+      [tool.item],
+    ]);
+    const overview = saveSelectionByRepositoryOverviewView(latest, state);
+    const fields = formValues(overview, repo);
+    for (const supplied of [state, undefined]) {
+      const reopened = openSaveSelectionRepositoryReview(
+        latest,
+        fields,
+        supplied,
+      );
+      assert.deepEqual(reopened.state.selected, [tool.ref]);
+    }
+    assert.equal(
+      summarizeSaveSelectionByRepository(latest, state).droppedRefCount,
+      2,
+    );
+    assert.deepEqual(state.selected, [alpha.ref, beta.ref, tool.ref]);
+  }
+});
+
+test("a blocked edit preserves the original definition without authorizing a conflicting row", async () => {
+  const q = makeQuestion();
+  const [first, , , tool] = q.items;
+  const repo = first.item.repo;
+  const draft = { selected: [first.ref, tool.ref] };
+  const opened = openSaveSelectionRepositoryReview(
+    q,
+    formValues(saveSelectionByRepositoryOverviewView(q, draft), repo),
+  );
+  const replacement = { ...first, item: { ...first.item, commit: COMMIT_B } };
+  const ambiguous = { ...q, items: [first, replacement, tool] };
+  const latest = { ...q, items: [replacement, tool] };
+  for (const supplied of [undefined, opened.state]) {
+    const blocked = applySaveSelectionRepositoryReview(
+      ambiguous,
+      { ...formValues(opened.view, "apply"), selected: [] },
+      supplied,
+    );
+    assert.equal(blocked.status, "review-required");
+    assert.deepEqual(blocked.state.selected, draft.selected);
+    const fields = formValues(blocked.view, repo);
+    for (const state of [undefined, blocked.state]) {
+      const reopened = openSaveSelectionRepositoryReview(latest, fields, state);
+      assert.deepEqual(await saveRenderedDraft(latest, reopened.state), [
+        [tool.item],
+      ]);
+    }
+  }
 });

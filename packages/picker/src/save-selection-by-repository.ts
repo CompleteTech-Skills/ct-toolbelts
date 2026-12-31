@@ -53,16 +53,22 @@ export type SaveSelectionRepositorySummary = {
   readonly droppedRefCount: number;
 };
 
+// A plain SaveQuestionViewState is a fresh choice. Drafts returned by these
+// transitions also remember the definitions behind each selected reference.
+type RepositoryDraft = SaveQuestionViewState & {
+  readonly selectedDefinitions?: Readonly<Record<string, readonly string[]>>;
+};
+
 export type SaveSelectionRepositoryOpenResult = {
   readonly repo: string;
-  readonly state: SaveQuestionViewState;
+  readonly state: RepositoryDraft;
   readonly view: PickerView;
 };
 
 export type SaveSelectionRepositoryApplyResult = {
   readonly status: "applied" | "cancelled" | "review-required";
   readonly repo: string;
-  readonly state: SaveQuestionViewState;
+  readonly state: RepositoryDraft;
   readonly selectedCount: number;
   readonly totalCount: number;
   readonly announcement: string;
@@ -81,6 +87,9 @@ function one(values: ActionValues, key: string): string | null {
   const entries = values[key];
   return entries?.length === 1 ? (entries[0] ?? null) : null;
 }
+
+const CLEARED_MESSAGE =
+  "Some selected items changed or disappeared. Their selections were cleared. Please review before saving.";
 
 const CONFLICT_MESSAGE =
   "A reference matches conflicting candidates. Refresh the list and review unambiguous candidates before applying changes.";
@@ -150,84 +159,113 @@ function repositoryBinding(
   return { snapshot: JSON.stringify(definitions.sort()), conflicting };
 }
 
-function restoreDraft(
-  question: SaveQuestion,
-  bindings: ReadonlyMap<string, CandidateBinding>,
-  entries: readonly string[],
-): ItemRef[] {
-  const submitted = new Set(entries);
-  const keys = new Set<string>();
-  for (const [key, binding] of bindings) {
-    // If a selected skill now also matches a conflicting row, retain its
-    // reference for conflict resolution. Never transfer it to a replacement.
-    const definitions = [...binding.definitions];
-    if (
-      definitions.every((value) => submitted.has(value)) ||
-      (binding.skillIdentities.size > 1 &&
-        definitions.some((value) => submitted.has(value)))
-    ) {
-      keys.add(key);
+// Group the original wire values by typed reference. Only an exact match
+// against current candidate definitions can restore a submitted selection.
+function submittedDefinitions(entries: readonly string[]) {
+  const byRef = new Map<string, string[]>();
+  for (const value of entries) {
+    let fields: unknown;
+    try {
+      fields = JSON.parse(value);
+    } catch {
+      continue;
     }
+    if (
+      !Array.isArray(fields) ||
+      typeof fields[0] !== "string" ||
+      typeof fields[1] !== "string"
+    )
+      continue;
+    const key = JSON.stringify([fields[0], fields[1]]);
+    const definitions = byRef.get(key) ?? [];
+    definitions.push(value);
+    byRef.set(key, definitions);
   }
-  return refsInQuestionOrder(question, keys);
+  return byRef;
 }
 
 function currentSelection(
   question: SaveQuestion,
-  state: SaveQuestionViewState,
-): { selectedKeys: Set<string>; droppedRefCount: number } {
-  const knownKeys = new Set(question.items.map((item) => refKey(item.ref)));
-  const selectedKeys = new Set<string>();
+  state: RepositoryDraft,
+  bindings = candidateBindings(question),
+  fallback?: readonly string[],
+  blockedKeys?: ReadonlySet<string>,
+) {
+  const selected = new Map<string, readonly string[]>();
   let droppedRefCount = 0;
 
-  if (state.selected === undefined) {
-    for (const item of question.items) {
-      if (item.checked) selectedKeys.add(refKey(item.ref));
-    }
-    return { selectedKeys, droppedRefCount };
-  }
-
-  for (const ref of state.selected) {
-    if (
-      !ref ||
-      typeof ref !== "object" ||
-      typeof ref.kind !== "string" ||
-      typeof ref.id !== "string"
-    ) {
+  function include(key: string, previous?: readonly string[]) {
+    const binding = bindings.get(key);
+    if (!binding) {
       droppedRefCount++;
-      continue;
+      return;
     }
-    const key = refKey(ref);
-    if (knownKeys.has(key)) {
-      selectedKeys.add(key);
+    const current = [...binding.definitions];
+    const original = previous && new Set(previous);
+    if (
+      !original ||
+      (original.size === current.length &&
+        current.every((value) => original.has(value)))
+    ) {
+      selected.set(key, current);
+      return;
+    }
+
+    // A blocked edit must leave the original draft intact. Keep only
+    // its old definitions, never the conflicting additions.
+    if (
+      blockedKeys?.has(key) &&
+      binding.skillIdentities.size > 1 &&
+      current.some((value) => original.has(value))
+    ) {
+      selected.set(key, [...original]);
     } else {
       droppedRefCount++;
     }
   }
-  return { selectedKeys, droppedRefCount };
-}
 
-function refsInQuestionOrder(
-  question: SaveQuestion,
-  selectedKeys: ReadonlySet<string>,
-): ItemRef[] {
-  const refs: ItemRef[] = [];
-  const remaining = new Set(selectedKeys);
-  for (const item of question.items) {
-    if (remaining.delete(refKey(item.ref))) {
-      refs.push({ kind: item.ref.kind, id: item.ref.id });
+  if (state.selected !== undefined) {
+    for (const ref of state.selected) {
+      if (!ref || typeof ref.kind !== "string" || typeof ref.id !== "string") {
+        droppedRefCount++;
+        continue;
+      }
+      const key = refKey(ref);
+      include(key, state.selectedDefinitions?.[key]);
+    }
+  } else if (fallback !== undefined) {
+    for (const [key, definitions] of submittedDefinitions(fallback)) {
+      include(key, definitions);
+    }
+  } else {
+    for (const item of question.items) {
+      if (item.checked) include(refKey(item.ref));
     }
   }
-  return refs;
+  return { selected, droppedRefCount };
+}
+
+function draftSelection(
+  question: SaveQuestion,
+  definitions: ReadonlyMap<string, readonly string[]>,
+) {
+  const selected: ItemRef[] = [];
+  const remaining = new Set(definitions.keys());
+  for (const { ref } of question.items) {
+    if (remaining.delete(refKey(ref))) {
+      selected.push({ kind: ref.kind, id: ref.id });
+    }
+  }
+  return { selected, selectedDefinitions: Object.fromEntries(definitions) };
 }
 
 function draftFields(
   question: SaveQuestion,
-  state: SaveQuestionViewState,
+  state: RepositoryDraft,
   selectionField: "selected" | "draft-selected",
   bindings = candidateBindings(question),
 ): ViewNode[] {
-  const { selectedKeys } = currentSelection(question, state);
+  const { selected } = currentSelection(question, state, bindings);
   // Mark even an empty selection with the suggested name as a submitted draft.
   const fields = [el("input", { type: "hidden", name: "draft", value: "1" })];
   if (state.name !== undefined) {
@@ -235,9 +273,8 @@ function draftFields(
       el("input", { type: "hidden", name: "name", value: state.name }),
     );
   }
-  for (const [key, binding] of bindings) {
-    if (!selectedKeys.has(key)) continue;
-    for (const value of binding.definitions) {
+  for (const definitions of selected.values()) {
+    for (const value of definitions) {
       fields.push(el("input", { type: "hidden", name: selectionField, value }));
     }
   }
@@ -259,16 +296,16 @@ function formatCount(count: number, singular: string, plural: string): string {
 /**
  * Summarize skill candidates grouped by repository against the current draft.
  *
- * Uses typed `ItemRef` identity strictly, never display name or folder path,
- * and distinguishes an explicitly cleared selection (`selected: []`) from an
+ * Uses typed `ItemRef` identity and checks any saved candidate definitions.
+ * Distinguishes an explicitly cleared selection (`selected: []`) from an
  * omitted selection (`selected: undefined`). Never mutates `question` or
  * `state`.
  */
 export function summarizeSaveSelectionByRepository(
   question: SaveQuestion,
-  state: SaveQuestionViewState = {},
+  state: RepositoryDraft = {},
 ): SaveSelectionRepositorySummary {
-  const { selectedKeys, droppedRefCount } = currentSelection(question, state);
+  const { selected, droppedRefCount } = currentSelection(question, state);
   const byRepo = new Map<string, SaveSelectionRepositoryItem[]>();
   let totalCount = 0;
   let selectedCount = 0;
@@ -278,7 +315,7 @@ export function summarizeSaveSelectionByRepository(
 
   question.items.forEach((entry, index) => {
     totalCount++;
-    const checked = selectedKeys.has(refKey(entry.ref));
+    const checked = selected.has(refKey(entry.ref));
     if (checked) selectedCount++;
     if (entry.checked) initialCheckedCount++;
 
@@ -352,7 +389,7 @@ export function summarizeSaveSelectionByRepository(
  */
 export function saveSelectionByRepositoryOverviewView(
   question: SaveQuestion,
-  state: SaveQuestionViewState = {},
+  state: RepositoryDraft = {},
 ): PickerView {
   const summary = summarizeSaveSelectionByRepository(question, state);
 
@@ -446,7 +483,7 @@ export function saveSelectionByRepositoryOverviewView(
 export function saveSelectionRepositoryReviewView(
   question: SaveQuestion,
   repo: string,
-  state: SaveQuestionViewState = {},
+  state: RepositoryDraft = {},
 ): PickerView | null {
   const summary = summarizeSaveSelectionByRepository(question, state);
   const group = summary.repositories.find((entry) => entry.repo === repo);
@@ -548,7 +585,7 @@ export function saveSelectionRepositoryReviewView(
 export function openSaveSelectionRepositoryReview(
   question: SaveQuestion,
   values: ActionValues,
-  state: SaveQuestionViewState = {},
+  state: RepositoryDraft = {},
 ): SaveSelectionRepositoryOpenResult | null {
   if (one(values, "action") !== SAVE_SELECTION_REPO_ACTION) return null;
   const repo = one(values, SAVE_SELECTION_REPO_OPEN_FIELD);
@@ -559,22 +596,18 @@ export function openSaveSelectionRepositoryReview(
     one(values, "draft") === "1" ||
     Object.hasOwn(values, "selected") ||
     Object.hasOwn(values, "name");
-  const selected =
-    state.selected === undefined && hasSubmittedForm
-      ? restoreDraft(
-          question,
-          candidateBindings(question),
-          values.selected ?? [],
-        )
-      : refsInQuestionOrder(
-          question,
-          currentSelection(question, state).selectedKeys,
-        );
+  const { selected, droppedRefCount } = currentSelection(
+    question,
+    state,
+    candidateBindings(question),
+    hasSubmittedForm ? (values.selected ?? []) : undefined,
+  );
   const name = state.name ?? one(values, "name") ?? undefined;
-  const nextState: SaveQuestionViewState = {
+  const nextState: RepositoryDraft = {
     ...state,
     ...(name === undefined ? {} : { name }),
-    selected,
+    ...draftSelection(question, selected),
+    ...(droppedRefCount ? { message: CLEARED_MESSAGE } : {}),
   };
   const view = saveSelectionRepositoryReviewView(question, repo, nextState);
   if (!view) return null;
@@ -585,15 +618,16 @@ export function openSaveSelectionRepositoryReview(
  * Apply or cancel edits from one repository review form.
  *
  * On `apply`, only items belonging to the reviewed repository are updated from
- * `values.selected`; the draft name and every unrelated selection (including
- * other repositories and server tools) are preserved. On `cancel`, the draft
- * state is returned without applying any checkbox changes from the form.
+ * `values.selected`. On `cancel`, checkbox edits are discarded. Both preserve
+ * the draft name and unrelated selections whose definitions still match.
+ * Pass the returned state through unchanged, or supply a fresh
+ * `SaveQuestionViewState` for selections made against the current question.
  * A missing, changed or ambiguous review requires a fresh form before edits.
  */
 export function applySaveSelectionRepositoryReview(
   question: SaveQuestion,
   values: ActionValues,
-  state: SaveQuestionViewState = {},
+  state: RepositoryDraft = {},
 ): SaveSelectionRepositoryApplyResult | null {
   if (one(values, "action") !== SAVE_SELECTION_REPO_ACTION) return null;
   const repo = one(values, SAVE_SELECTION_REPO_FIELD);
@@ -612,18 +646,15 @@ export function applySaveSelectionRepositoryReview(
   const reviewed = repositoryBinding(bindings, repoKeys);
 
   // Only fill gaps from the original draft, never from edited checkboxes.
-  const draft = { ...state };
-  if (one(values, "draft") === "1") {
-    draft.selected ??= restoreDraft(
-      question,
-      bindings,
-      values["draft-selected"] ?? [],
-    );
-    const name = one(values, "name");
-    if (name !== null) draft.name ??= name;
-  }
-
-  const { selectedKeys } = currentSelection(question, draft);
+  const hasDraft = one(values, "draft") === "1";
+  const name = state.name ?? (hasDraft ? one(values, "name") : null);
+  const { selected, droppedRefCount } = currentSelection(
+    question,
+    state,
+    bindings,
+    hasDraft ? (values["draft-selected"] ?? []) : undefined,
+    choice === "apply" && reviewed.conflicting ? repoKeys : undefined,
+  );
   let status: SaveSelectionRepositoryApplyResult["status"];
   if (choice === "cancel") {
     status = "cancelled";
@@ -636,14 +667,15 @@ export function applySaveSelectionRepositoryReview(
     status = "applied";
     const submitted = new Set(values.selected ?? []);
     for (const key of repoKeys) {
-      if (submitted.has(key)) selectedKeys.add(key);
-      else selectedKeys.delete(key);
+      const binding = bindings.get(key);
+      if (submitted.has(key) && binding)
+        selected.set(key, [...binding.definitions]);
+      else selected.delete(key);
     }
   }
 
-  const selected = refsInQuestionOrder(question, selectedKeys);
   const isSelected = (entry: SaveQuestionItem) =>
-    selectedKeys.has(refKey(entry.ref));
+    selected.has(refKey(entry.ref));
   const selectedCount = repoItems.filter(isSelected).length;
   const counts = `${selectedCount} of ${repoItems.length} selected`;
   let announcement: string;
@@ -652,13 +684,19 @@ export function applySaveSelectionRepositoryReview(
       ? CONFLICT_MESSAGE
       : `${repo}: The skills have changed or the review is missing. Please review again before applying changes.`;
   } else if (status === "cancelled") {
-    announcement = `${repo}: review cancelled. ${counts}; draft unchanged.`;
+    announcement = droppedRefCount
+      ? `${repo}: review cancelled. ${counts}.`
+      : `${repo}: review cancelled. ${counts}; draft unchanged.`;
   } else {
     announcement = `${repo}: ${counts}. ${question.items.filter(isSelected).length} of ${question.items.length} items selected overall.`;
   }
-  const nextState: SaveQuestionViewState = {
-    ...draft,
-    selected,
+  if (droppedRefCount > 0) {
+    announcement += ` ${CLEARED_MESSAGE}`;
+  }
+  const nextState: RepositoryDraft = {
+    ...state,
+    ...(name === null ? {} : { name }),
+    ...draftSelection(question, selected),
     message: announcement,
   };
 
