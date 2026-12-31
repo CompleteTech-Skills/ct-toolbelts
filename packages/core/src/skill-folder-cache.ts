@@ -225,10 +225,22 @@ function verifyGitFolder(
   if (!/^tree [0-9a-f]+\n$/.test(header) || header.length !== 6 + commit.length)
     throw new Error("Invalid Git commit tree header");
   const git: GitEvidence = { commit: body.toString("base64"), trees: {} };
+  const parsedTrees = new Map<
+    string,
+    { raw: string; entries: Map<string, { mode: string; id: string }> }
+  >();
 
   function tree(id: string, wanted?: string) {
+    if (wanted === undefined) {
+      const parsed = parsedTrees.get(id);
+      if (parsed) {
+        git.trees[id] = parsed.raw;
+        return parsed.entries;
+      }
+    }
     const raw = object("tree", id, evidence.trees?.[id]);
-    git.trees[id] = raw.toString("base64");
+    const encoded = raw.toString("base64");
+    git.trees[id] = encoded;
     const entries = new Map<string, { mode: string; id: string }>();
     // Git encodes each entry as mode SP name NUL followed by a binary ID.
     for (let offset = 0; offset < raw.length;) {
@@ -254,6 +266,7 @@ function verifyGitFolder(
         id: raw.toString("hex", end + 1, next),
       });
     }
+    if (wanted === undefined) parsedTrees.set(id, { raw: encoded, entries });
     return entries;
   }
 
