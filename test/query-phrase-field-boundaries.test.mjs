@@ -91,6 +91,27 @@ test("deduplicates repeated query words and lists every equally good value in so
   });
 });
 
+test("does not count task filter words as text query words", () => {
+  const entries = [
+    entry("filtered", {
+      tasks: marked([
+        { verb: "audit", object: "alpha files" },
+        { verb: "review", object: "beta records" },
+      ]),
+    }),
+  ];
+  const detail = explainQueryPhraseFieldBoundaries(entries, "filtered", {
+    text: "records",
+    filters: { task: "audit" },
+  });
+
+  assert.deepEqual(detail, {
+    status: "available",
+    id: "filtered",
+    fields: [],
+  });
+});
+
 test("handles mixed-script terms and omits fields when words match only the description", () => {
   const mixed = entry("mixed", {
     useCases: marked(["東京の記録", "資料を整理"], "worked-out"),

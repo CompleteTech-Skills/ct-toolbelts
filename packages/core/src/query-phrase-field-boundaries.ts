@@ -88,7 +88,11 @@ export function explainQueryPhraseFieldBoundaries(
   const fields: QueryPhraseFieldBoundary[] = [];
   for (const field of ["task", "useCase"] as const) {
     const words = uniqueWords(
-      hit.matched.filter((match) => match.field === field),
+      hit.matched.filter(
+        (match) =>
+          match.field === field &&
+          indexFieldValueMatchesWord(query.text ?? "", match.word),
+      ),
     );
     if (words.length < 2) continue;
     const boundary = fieldBoundary(entry, field, words);
