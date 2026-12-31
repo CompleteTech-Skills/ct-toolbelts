@@ -68,12 +68,50 @@ function fallback(notice: UpdateNotice): ViewElement {
   );
 }
 
+// JavaScript lacks Bidi_Class. Match the same right-to-left ranges as waiting-belt-progress.
+const rtlText =
+  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+function propertyEscapes(name: string): RegExp {
+  // Normalization and bidirectional layout can make distinct keys look alike.
+  return rtlText.test(name) || name !== name.normalize("NFC")
+    ? / {2,}|[\p{Cc}\P{ASCII}]/gu
+    : / {2,}|[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu;
+}
+
+function quoteProperty(name: string): string {
+  // Quote first so literal backslashes stay distinct from Unicode escapes.
+  return JSON.stringify(name).replace(propertyEscapes(name), (text) => {
+    // HTML collapses runs of spaces even inside quotes.
+    if (text.startsWith(" ")) return "\\u0020".repeat(text.length);
+    // JSON needs a separate escape for each UTF-16 code unit.
+    return text
+      .split("")
+      .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
+      .join("");
+  });
+}
+
+function propertyRow(label: string, names: string[], group = names): string[] {
+  if (names.length === 0) return [];
+  const quote = group.some(
+    (name) =>
+      name === "" ||
+      name.trim() !== name ||
+      /[,"'\\]/.test(name) ||
+      name.search(propertyEscapes(name)) !== -1,
+  );
+  const displayed = quote ? names.map(quoteProperty) : names;
+  return [`${label}: ${displayed.join(", ")}.`];
+}
+
 function schemaRows(prior: ObjectSchema, current: ObjectSchema): string[] {
   const priorNames = Object.keys(prior.properties).sort();
   const currentNames = Object.keys(current.properties).sort();
   const added = currentNames.filter(
     (name) => !Object.hasOwn(prior.properties, name),
   );
+  const addedRequired = added.filter((name) => current.required.has(name));
   const removed = priorNames.filter(
     (name) => !Object.hasOwn(current.properties, name),
   );
@@ -92,15 +130,12 @@ function schemaRows(prior: ObjectSchema, current: ObjectSchema): string[] {
   );
 
   return [
-    ...(added.length ? [`Added: ${added.join(", ")}.`] : []),
-    ...(removed.length ? [`Removed: ${removed.join(", ")}.`] : []),
-    ...(becameRequired.length
-      ? [`Now required: ${becameRequired.join(", ")}.`]
-      : []),
-    ...(becameOptional.length
-      ? [`Now optional: ${becameOptional.join(", ")}.`]
-      : []),
-    ...(changed.length ? [`Changed definition: ${changed.join(", ")}.`] : []),
+    ...propertyRow("Added", added),
+    ...propertyRow("Added required", addedRequired, added),
+    ...propertyRow("Removed", removed),
+    ...propertyRow("Now required", becameRequired),
+    ...propertyRow("Now optional", becameOptional),
+    ...propertyRow("Changed definition", changed),
   ];
 }
 
