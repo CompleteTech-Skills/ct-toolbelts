@@ -42,7 +42,14 @@ function hasAttribute(node: ViewElement, name: string): boolean {
   return Object.keys(node.attrs).some((key) => key.toLowerCase() === name);
 }
 
-function isHidden(node: ViewElement): boolean {
+function isAriaHidden(node: ViewElement): boolean {
+  return attribute(node, "aria-hidden")?.trim().toLowerCase() === "true";
+}
+
+function isHidden(
+  node: ViewElement,
+  mode: "visible" | "name" = "name",
+): boolean {
   if (
     hasAttribute(node, "hidden") ||
     hasAttribute(node, "inert") ||
@@ -51,9 +58,7 @@ function isHidden(node: ViewElement): boolean {
   ) {
     return true;
   }
-  if ((attribute(node, "aria-hidden") ?? "").trim().toLowerCase() === "true") {
-    return true;
-  }
+  if (mode === "name" && isAriaHidden(node)) return true;
   const style = (attribute(node, "style") ?? "")
     .replace(/\s+/g, "")
     .toLowerCase();
@@ -99,15 +104,36 @@ const textBoundaries = new Set([
   "legend",
 ]);
 
-// Include joined pictograms without treating ordinary digits as emoji.
+// A digit becomes a keycap only with the enclosing mark (optionally after VS16).
 const iconOnly =
-  /^[\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d\s]+$/u;
+  /^(?:[0-9#*]\ufe0f?\u20e3|[\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d\s])+$/u;
 
 function isImage(node: ViewElement): boolean {
   return attribute(node, "role")?.trim().toLowerCase() === "img";
 }
 
+// The static tree cannot tell us the current value of an embedded control.
+const valueRoles = new Set([
+  "textbox",
+  "searchbox",
+  "combobox",
+  "listbox",
+  "slider",
+  "spinbutton",
+  "scrollbar",
+]);
+
+function isValueControl(node: ViewElement): boolean {
+  const tag = node.tag.toLowerCase();
+  return (
+    tag === "select" ||
+    tag === "input" ||
+    valueRoles.has(attribute(node, "role")?.trim().toLowerCase() ?? "")
+  );
+}
+
 function textAlternative(node: ViewElement): string | null {
+  if (isValueControl(node)) return null;
   const label = normalizedAriaLabel(node);
   if (label !== "") return label;
   // Image descendants are presentational, so their glyphs cannot name it.
@@ -125,11 +151,19 @@ function contentText(
       text += node;
       continue;
     }
-    if (isHidden(node)) continue;
+    if (isHidden(node, mode)) continue;
 
     let part: string | null;
     if (mode === "visible") {
+      if (isValueControl(node)) return null;
       part = isImage(node) ? "" : contentText(node.children, mode);
+      // aria-hidden words still appear on screen. Drop decorative glyphs
+      // without joining words separated by whitespace around the glyph.
+      if (part !== null && isAriaHidden(node)) {
+        part = part.replace(/\S+/gu, (word) =>
+          iconOnly.test(word) ? "" : word,
+        );
+      }
     } else {
       // Only direct references are supported. Do not guess a partial name.
       if (hasAttribute(node, "aria-labelledby")) return null;
@@ -179,8 +213,9 @@ function resolveAccessibleName(
   node: ViewElement,
   byId: ReadonlyMap<string, readonly LocatedElement[]>,
 ): { name: string; source: PickerLabelInNameSource } | null {
-  const labelledBy = attribute(node, "aria-labelledby");
-  if (labelledBy !== undefined) {
+  if (hasAttribute(node, "aria-labelledby")) {
+    const labelledBy = attribute(node, "aria-labelledby");
+    if (labelledBy === undefined) return null;
     const ids = labelledBy.trim().split(/\s+/).filter(Boolean);
     if (ids.length === 0 || new Set(ids).size !== ids.length) {
       return null;

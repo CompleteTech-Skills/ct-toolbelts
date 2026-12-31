@@ -559,3 +559,163 @@ test("inert content is ignored inside visible controls and labels", () => {
     [["Save", "Save"]],
   );
 });
+
+test("aria-hidden words remain visible but contribute nothing to names", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Save" },
+      "Save",
+      el("span", { "aria-hidden": "true" }, " draft"),
+    ),
+    el(
+      "a",
+      { href: "https://example.com" },
+      "Page ",
+      el("span", { "aria-hidden": "TRUE" }, el("strong", {}, "2")),
+    ),
+    el(
+      "span",
+      { id: "label" },
+      "Open",
+      el("span", { "aria-hidden": "true" }, " file"),
+    ),
+    el("button", { "aria-labelledby": "label" }, "Open file"),
+  ]);
+
+  assert.deepEqual(
+    audit.problems.map(({ visibleText, accessibleName, source }) => [
+      visibleText,
+      accessibleName,
+      source,
+    ]),
+    [
+      ["Save draft", "Save", "aria-label"],
+      ["Page 2", "Page", "text"],
+      ["Open file", "Open", "aria-labelledby"],
+    ],
+  );
+});
+
+test("aria-hidden decorations preserve visible spacing and line breaks", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Save draft" },
+      "Save",
+      el("span", { "aria-hidden": "true" }, " → "),
+      "draft",
+    ),
+    el(
+      "button",
+      { "aria-label": "Read more" },
+      "Read",
+      el("br", { "aria-hidden": "true" }),
+      "more",
+    ),
+    el(
+      "button",
+      { "aria-label": "Page 2" },
+      "Page",
+      el("span", { "aria-hidden": "true" }, " → 2"),
+    ),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Save draft", "Read more", "Page 2"],
+  );
+  assert.deepEqual(audit.problems, []);
+});
+
+test("skips names that depend on a selection instead of reading every option", () => {
+  const select = el(
+    "select",
+    { id: "choice" },
+    el("option", {}, "copy"),
+    el("option", { selected: true }, "draft"),
+  );
+  const audit = pickerLabelInNameAudit([
+    el("div", { id: "label" }, "Save ", select),
+    el("button", { "aria-labelledby": "label" }, "Save draft"),
+    el("button", { "aria-labelledby": "choice" }, "draft"),
+    el("button", { "aria-labelledby": "label", "aria-label": "Save" }, "Save"),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("embedded values cannot supply partial names or visible labels", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "div",
+      { id: "label" },
+      "Page ",
+      el("input", { value: "2", "aria-label": "Number" }),
+    ),
+    el("button", { "aria-labelledby": "label" }, "Page 2"),
+    el(
+      "button",
+      {},
+      "Page ",
+      el("span", { role: "spinbutton", "aria-valuenow": "2" }, "Number"),
+    ),
+    el(
+      "button",
+      { "aria-label": "Save draft" },
+      "Save ",
+      el(
+        "SELECT",
+        {},
+        el("option", {}, "copy"),
+        el("option", { selected: true }, "draft"),
+      ),
+    ),
+  ]);
+
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("keycap icons are skipped while plain digits remain auditable", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "One" }, "1️⃣"),
+    el(
+      "a",
+      { href: "https://example.com", "aria-label": "Keys" },
+      "#️⃣ *️⃣ 2\u20e3 🔍",
+    ),
+    el("button", { "aria-label": "One" }, "1"),
+    el(
+      "button",
+      { "aria-label": "Page" },
+      "Page ",
+      el("span", { "aria-hidden": "true" }, "1️⃣"),
+    ),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["1", "Page"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["1"],
+  );
+});
+
+test("bare and empty aria-labelledby both prevent fallback to aria-label", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-labelledby": true, "aria-label": "Delete" }, "Save"),
+    el("button", { "aria-labelledby": "", "aria-label": "Delete" }, "Save"),
+    el("button", { "aria-label": "Delete" }, "Keep"),
+  ]);
+
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Keep"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["Keep"],
+  );
+});
