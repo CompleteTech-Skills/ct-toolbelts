@@ -140,6 +140,7 @@ for (const answer of ["not-now", "never"]) {
     assert.equal(await secondAnswer, answer);
     if (answer === "never") {
       // The completed opt out suppresses delivery on later rounds.
+      messages.push(reminder(`${answer}-third`));
       fake.emitRoundEnd();
       await flush();
       assert.deepEqual(
