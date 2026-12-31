@@ -117,6 +117,7 @@ const parseFailureMessages = new Set([
   "Duplicate mapping key.",
   "Malformed flow collection.",
   "Malformed quoted scalar.",
+  "Maximum nesting depth exceeded.",
   "Mapping keys must be safe strings.",
   "Multiline scalars are not supported.",
   "Tab indentation is not supported.",

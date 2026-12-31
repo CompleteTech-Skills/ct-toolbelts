@@ -519,6 +519,47 @@ test("treats a field-specific parse failure as an interruption", () => {
   );
 });
 
+test("treats block and flow nesting-depth failures as interruptions", () => {
+  const before = beltYaml("nesting-parse-interruption", [
+    skillYaml("alpha", { includeCommit: false }),
+    skillYaml("beta", { includeCommit: false }),
+  ]);
+  const blockNesting = Array.from(
+    { length: 14 },
+    (_, index) => `${"  ".repeat(index)}x${index}:`,
+  ).join("\n");
+  const flowNesting = `${"[".repeat(13)}0${"]".repeat(13)}`;
+  const malformedSamples = [
+    ["block nesting", `${before}\nextra:\n${blockNesting}`],
+    ["flow nesting", `${before}\nextra: ${flowNesting}`],
+  ];
+  const previous = readBelt(before, "portable");
+  assert.equal(previous.ok, false);
+
+  for (const [label, malformed] of malformedSamples) {
+    const current = readBelt(malformed, "portable");
+    assert.equal(current.ok, false, `${label} should fail readBelt`);
+    assert.ok(
+      current.problems.some(
+        (problem) => problem.message === "Maximum nesting depth exceeded.",
+      ),
+      `${label} should report the nesting-depth failure`,
+    );
+
+    const progress = summarizeBeltRepeatFixProgress(previous, current);
+    assert.equal(progress.interrupted, true, `${label} should be interrupted`);
+    assert.equal(progress.allResolved, false, `${label} must not be resolved`);
+    assert.equal(progress.groups.length, 1);
+    assert.equal(progress.groups[0].status, "interrupted");
+    assert.equal(progress.groups[0].resolvedCount, 0);
+    assert.deepEqual(progress.groups[0].resolvedLocations, []);
+    assert.match(
+      formatBeltRepeatFixProgress(progress),
+      /No repairs are confirmed/,
+    );
+  }
+});
+
 test("does not mutate inputs, leak a forged belt property, or drift across CRLF", () => {
   const before = beltYaml("immutable-crlf", [
     skillYaml("alpha", { includeCommit: false }),
