@@ -25,7 +25,9 @@ function makeBeltYaml({
     ...(tasks.length > 0
       ? ["tasks:", ...tasks.map((task) => `  - ${task}`)]
       : []),
-    ...(category !== undefined ? [`category: ${category}`] : []),
+    ...(category !== undefined
+      ? [`category: ${JSON.stringify(category)}`]
+      : []),
     "items:",
     "  - kind: skill",
     `    name: ${name}-skill`,
@@ -288,10 +290,50 @@ test("keeps free-text category labels distinct from missing fields", () => {
   const summary = formatPublicListCategoryCoverage(coverage);
   assert.match(
     summary,
-    /belts\/known-to-free\.yaml: category label changed from security to web-development/,
+    /belts\/known-to-free\.yaml: category label changed from security to "web-development"/,
   );
   assert.doesNotMatch(summary, /category field missing/);
   assert.doesNotMatch(summary, /Without stated category:/);
+});
+
+test("quotes and escapes free-text labels in every transition line", () => {
+  function changedLabelSummary(beforeCategory, afterCategory) {
+    const before = buildListOrThrow([
+      {
+        name: "label.yaml",
+        text: makeBeltYaml({ name: "label", category: beforeCategory }),
+      },
+    ]);
+    const after = buildListOrThrow([
+      {
+        name: "label.yaml",
+        text: makeBeltYaml({ name: "label", category: afterCategory }),
+      },
+    ]);
+    return formatPublicListCategoryCoverage(
+      comparePublicBeltListCategories(before, after),
+    );
+  }
+
+  const first = changedLabelSummary("web", "mobile to desktop");
+  const second = changedLabelSummary("web to mobile", "desktop");
+  assert.notEqual(first, second);
+  assert.match(
+    first,
+    /category label changed from "web" to "mobile to desktop"/,
+  );
+  assert.match(
+    second,
+    /category label changed from "web to mobile" to "desktop"/,
+  );
+
+  const multiline = changedLabelSummary("web", "mobile\ndesign");
+  assert.match(
+    multiline,
+    /category label changed from "web" to "mobile\\ndesign"/,
+  );
+  assert.equal(multiline.split("\n").length, 4);
+  assert.doesNotMatch(multiline, /^design$/m);
 });
 
 test("keeps explicit other category separate from missing category and distinguishes newly missing field", () => {

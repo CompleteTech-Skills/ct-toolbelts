@@ -281,6 +281,11 @@ function formatMembershipDelta(
   return parts.join("; ");
 }
 
+function formatTransitionCategory(value: PublicListCategory): string {
+  if (value === null) return "missing";
+  return isFixedCategory(value) ? value : JSON.stringify(value);
+}
+
 function formatCategorySection(
   heading: string,
   changes: readonly CategoryCoverageChange[],
@@ -298,17 +303,17 @@ function formatCategorySection(
 function formatTransitionLine(transition: FileCategoryTransition): string {
   switch (transition.kind) {
     case "moved-category":
-      return `- ${transition.file}: moved from ${transition.beforeCategory} to ${transition.afterCategory}`;
+      return `- ${transition.file}: moved from ${formatTransitionCategory(transition.beforeCategory)} to ${formatTransitionCategory(transition.afterCategory)}`;
     case "changed-label":
-      return `- ${transition.file}: category label changed from ${transition.beforeCategory} to ${transition.afterCategory}`;
+      return `- ${transition.file}: category label changed from ${formatTransitionCategory(transition.beforeCategory)} to ${formatTransitionCategory(transition.afterCategory)}`;
     case "became-missing":
-      return `- ${transition.file}: category field missing (was ${transition.beforeCategory})`;
+      return `- ${transition.file}: category field missing (was ${formatTransitionCategory(transition.beforeCategory)})`;
     case "assigned-category":
-      return `- ${transition.file}: assigned ${transition.afterCategory} (was missing)`;
+      return `- ${transition.file}: assigned ${formatTransitionCategory(transition.afterCategory)} (was missing)`;
     case "added":
-      return `- ${transition.file}: added (${transition.afterCategory === null ? "category missing" : transition.afterCategory})`;
+      return `- ${transition.file}: added (${transition.afterCategory === null ? "category missing" : formatTransitionCategory(transition.afterCategory)})`;
     case "removed":
-      return `- ${transition.file}: removed (was ${transition.beforeCategory === null ? "missing" : transition.beforeCategory})`;
+      return `- ${transition.file}: removed (was ${formatTransitionCategory(transition.beforeCategory)})`;
   }
 }
 
