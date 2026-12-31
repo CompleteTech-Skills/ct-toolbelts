@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { DEFAULT_SCORE_SETTINGS } from "../packages/core/src/score-settings.ts";
 import {
   REFRESH_LOADED_ITEMS_ACTION,
   loadedItemsView,
@@ -105,7 +106,7 @@ test("other-items line across failed unload read, unsupported recovery, empty li
     ],
     staying: [makeRow("stay-1", "skill", "legacy-lint", 200)],
     warning: makeWarning(
-      "75",
+      "45",
       "warning",
       "Warning",
       "!",
@@ -134,19 +135,19 @@ test("other-items line across failed unload read, unsupported recovery, empty li
   const unsupportedSnapshot = {
     loaded: [makeRow("keep-1", "tool", "repo-search", 150)],
     staying: [makeRow("stay-1", "skill", "legacy-lint", 200)],
-    warning: makeWarning("35", "good", "Good", "+"),
+    warning: makeWarning("20", "good", "Good", "+"),
   };
 
   const emptyReportSnapshot = {
     loaded: [makeRow("keep-1", "tool", "repo-search", 150)],
     staying: [makeRow("stay-1", "skill", "legacy-lint", 200)],
-    warning: makeWarning("35", "good", "Good", "+"),
+    warning: makeWarning("20", "good", "Good", "+"),
   };
 
   const recoveredSnapshot = {
     loaded: [makeRow("keep-1", "tool", "repo-search", 150)],
     staying: [makeRow("stay-1", "skill", "legacy-lint", 200)],
-    warning: makeWarning("35", "good", "Good", "+"),
+    warning: makeWarning("20", "good", "Good", "+"),
   };
 
   const recoveredReport = {
@@ -211,6 +212,34 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       return { ok: true };
     },
   };
+
+  await t.test(
+    "initial and recovered snapshots match the default Warning and Good ranges",
+    () => {
+      const { warning, slowDown } = DEFAULT_SCORE_SETTINGS;
+      const initial = initialSnapshot.warning;
+      assert.equal(initial.level, "warning");
+      assert.equal(initial.label, "Warning");
+      assert.ok(
+        Number(initial.score) >= warning && Number(initial.score) < slowDown,
+        `Expected ${initial.score} to be in the Warning range`,
+      );
+
+      for (const snapshot of [
+        unsupportedSnapshot,
+        emptyReportSnapshot,
+        recoveredSnapshot,
+      ]) {
+        const recovered = snapshot.warning;
+        assert.equal(recovered.level, "good");
+        assert.equal(recovered.label, "Good");
+        assert.ok(
+          Number(recovered.score) < warning,
+          `Expected ${recovered.score} to be in the Good range`,
+        );
+      }
+    },
+  );
 
   await t.test(
     "starts with reported other items including unknown size and filters retained item",
@@ -304,7 +333,7 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       assertMatchesToolBeltsSnapshot(
         unsupportedView,
         unsupportedSnapshot,
-        "Loaded items and score refreshed. 35 Good",
+        "Loaded items and score refreshed. 20 Good",
         newSession,
       );
     },
@@ -329,7 +358,7 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       assertMatchesToolBeltsSnapshot(
         emptyView,
         emptyReportSnapshot,
-        "Loaded items and score refreshed. 35 Good",
+        "Loaded items and score refreshed. 20 Good",
         newSession,
       );
     },
@@ -365,7 +394,7 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       assertMatchesToolBeltsSnapshot(
         recoveredView,
         recoveredSnapshot,
-        "Loaded items and score refreshed. 35 Good",
+        "Loaded items and score refreshed. 20 Good",
         newSession,
       );
     },
