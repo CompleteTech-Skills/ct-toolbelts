@@ -131,3 +131,57 @@ test("run without hits and missing timing evidence are explicit", () => {
   assert.equal(result.noHits, true);
   assert.deepEqual(result.missingTimingSources, ["skipped"]);
 });
+
+test("untimed hits prevent a first result claim but still count as hits", () => {
+  const untimedOnly = summarizeParallelFirstResultDelay(
+    receipts([
+      source("a", [{ page: 1, newResultCount: 2 }]),
+      source("b", [{ page: 1, newResultCount: 0 }]),
+    ]),
+    [
+      {
+        source: "b",
+        arrivals: [{ page: 1, at: 3 }],
+        terminalAt: 5,
+        terminalStatus: "completed",
+      },
+    ],
+  );
+  assert.equal(untimedOnly.firstNonemptySuccess, null);
+  assert.equal(untimedOnly.waitingAfterFirstResultMs, null);
+  assert.equal(untimedOnly.interveningUsablePageCount, 0);
+  assert.equal(untimedOnly.noHits, false);
+  assert.deepEqual(untimedOnly.missingTimingSources, ["a"]);
+
+  const earlierCouldBeUntimed = summarizeParallelFirstResultDelay(
+    receipts([
+      source("a", [{ page: 1, newResultCount: 2 }]),
+      source("b", [{ page: 1, newResultCount: 1 }]),
+    ]),
+    [
+      {
+        source: "b",
+        arrivals: [{ page: 1, at: 20 }],
+        terminalAt: 25,
+        terminalStatus: "completed",
+      },
+    ],
+  );
+  assert.equal(earlierCouldBeUntimed.firstNonemptySuccess, null);
+  assert.equal(earlierCouldBeUntimed.waitingAfterFirstResultMs, null);
+  assert.equal(earlierCouldBeUntimed.interveningUsablePageCount, 0);
+  assert.equal(earlierCouldBeUntimed.noHits, false);
+});
+
+test("non-skipped source without terminal timing is listed as missing", () => {
+  const result = summarizeParallelFirstResultDelay(
+    receipts([source("a", [{ page: 1, newResultCount: 1 }])]),
+    [{ source: "a", arrivals: [{ page: 1, at: 5 }] }],
+  );
+  assert.equal(result.finalCompletionAt, null);
+  assert.equal(result.waitingAfterFirstResultMs, null);
+  assert.deepEqual(result.sourceTerminals, [
+    { source: "a", status: "unknown", at: null },
+  ]);
+  assert.deepEqual(result.missingTimingSources, ["a"]);
+});

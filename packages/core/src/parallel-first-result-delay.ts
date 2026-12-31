@@ -99,10 +99,17 @@ export function summarizeParallelFirstResultDelay<R>(
 
   const missingTimingSources: string[] = [];
   const usable: { source: string; page: number; at: number }[] = [];
+  let hasUntimedHit = false;
+  const noHits = !receipts.sources.some((source) =>
+    source.steps.some((step) => step.newResultCount > 0),
+  );
   for (const source of receipts.sources) {
     const timing = timingBySource.get(source.source);
     if (!timing) {
       missingTimingSources.push(source.source);
+      if (source.steps.some((step) => step.newResultCount > 0)) {
+        hasUntimedHit = true;
+      }
       continue;
     }
     const arrivals = new Map(
@@ -112,6 +119,7 @@ export function summarizeParallelFirstResultDelay<R>(
       const at = arrivals.get(step.page);
       if (at === undefined) {
         missingTimingSources.push(source.source);
+        if (step.newResultCount > 0) hasUntimedHit = true;
         continue;
       }
       if (timing.terminalAt !== undefined && at > timing.terminalAt) {
@@ -122,7 +130,7 @@ export function summarizeParallelFirstResultDelay<R>(
       if (step.newResultCount > 0)
         usable.push({ source: source.source, page: step.page, at });
     }
-    if (source.skipReason !== undefined && timing.terminalAt === undefined) {
+    if (timing.terminalAt === undefined) {
       if (!missingTimingSources.includes(source.source))
         missingTimingSources.push(source.source);
     }
@@ -139,7 +147,7 @@ export function summarizeParallelFirstResultDelay<R>(
       left.source.localeCompare(right.source) ||
       left.page - right.page,
   );
-  const first = usable[0] ?? null;
+  const first = hasUntimedHit ? null : (usable[0] ?? null);
   const terminalTimes = receipts.sources.map(
     (source) => timingBySource.get(source.source)?.terminalAt,
   );
@@ -190,6 +198,6 @@ export function summarizeParallelFirstResultDelay<R>(
     missingTimingSources: Object.freeze(
       [...new Set(missingTimingSources)].sort(),
     ),
-    noHits: first === null,
+    noHits,
   });
 }
