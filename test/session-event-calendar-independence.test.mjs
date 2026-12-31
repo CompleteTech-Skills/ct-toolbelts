@@ -1,12 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
-import {
-  nodeEventFiles,
-  openSessionEvents,
-} from "../packages/core/src/session-events.ts";
+import { openSessionEvents } from "../packages/core/src/session-events.ts";
 
 const writer = { kind: "skill", id: "writer" };
 const search = { kind: "tool", id: "search" };
@@ -32,13 +27,58 @@ function eventShape(event) {
   };
 }
 
-async function recordTimeline({ root, sessionId, timestamps, reopenAt }) {
+function createEventFiles() {
+  const contents = new Map();
+  const locks = new Map();
+  return {
+    async mkdir() {},
+    async read(path) {
+      return contents.get(path) ?? null;
+    },
+    async append(path, text) {
+      contents.set(path, (contents.get(path) ?? "") + text);
+    },
+    async truncate(path, byteLength) {
+      contents.set(
+        path,
+        Buffer.from(contents.get(path) ?? "")
+          .subarray(0, byteLength)
+          .toString(),
+      );
+    },
+    async withLock(path, action) {
+      const previous = locks.get(path) ?? Promise.resolve();
+      let release;
+      const current = new Promise((resolve) => {
+        release = resolve;
+      });
+      locks.set(
+        path,
+        previous.then(() => current),
+      );
+      await previous;
+      try {
+        return await action();
+      } finally {
+        release();
+      }
+    },
+  };
+}
+
+async function recordTimeline({
+  root,
+  files,
+  sessionId,
+  timestamps,
+  reopenAt,
+}) {
   let timeIndex = 0;
   const open = () =>
     openSessionEvents({
       root,
       sessionId,
-      files: nodeEventFiles(),
+      files,
       now: () => new Date(timestamps[timeIndex++]),
     });
   let events = await open();
@@ -66,10 +106,9 @@ async function recordTimeline({ root, sessionId, timestamps, reopenAt }) {
   return { events: events.list().map(eventShape), decisions };
 }
 
-test("session event order and first use do not depend on local DST transitions", async (t) => {
-  const rawRoot = await mkdtemp(join(tmpdir(), "session-event-calendar-"));
-  const root = await realpath(rawRoot);
-  t.after(() => rm(root, { recursive: true, force: true }));
+test("session event order and first use do not depend on local DST transitions", async () => {
+  const root = tmpdir();
+  const files = createEventFiles();
 
   const timelines = {
     ordinary: [
@@ -122,16 +161,19 @@ test("session event order and first use do not depend on local DST transitions",
 
   const ordinary = await recordTimeline({
     root,
+    files,
     sessionId: "ordinary",
     timestamps: timelines.ordinary,
   });
   const springForward = await recordTimeline({
     root,
+    files,
     sessionId: "spring-forward",
     timestamps: timelines.springForward,
   });
   const fallBack = await recordTimeline({
     root,
+    files,
     sessionId: "fall-back",
     timestamps: timelines.fallBack,
     reopenAt: 5,
