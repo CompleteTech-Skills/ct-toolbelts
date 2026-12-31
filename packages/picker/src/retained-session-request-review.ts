@@ -21,6 +21,7 @@ import {
   type RetainedItem,
 } from "./retained-items.ts";
 import type { SearchPickerActionLoop } from "./search-picker-action-loop.ts";
+import { readPicks, searchView, type SearchState } from "./search-view.ts";
 
 export type RetainedSessionSnapshot = {
   readonly items: readonly ItemInSession[];
@@ -28,7 +29,10 @@ export type RetainedSessionSnapshot = {
 };
 
 export type RetainedSessionRequestOptions = {
-  search: Pick<SearchPickerActionLoop, "actions" | "currentView">;
+  search: Pick<
+    SearchPickerActionLoop,
+    "actions" | "currentView" | "currentSnapshot"
+  >;
   initial: RetainedSessionSnapshot;
   readSnapshot(): RetainedSessionSnapshot | Promise<RetainedSessionSnapshot>;
   onRequest(intent: {
@@ -46,7 +50,18 @@ const OPEN = "new-session";
 const REQUEST = "request-new-session";
 const BACK = "cancel-new-session";
 
-type Review = { id: string; pending?: Promise<PickerUpdate> };
+// Only the offer needs the other form's live choices. Mark even an empty
+// selection so it can be distinguished from opening outside search results.
+const REVIEW_SCRIPT = `${PICKER_SCRIPT}
+document.addEventListener("formdata", ({ formData }) => {
+  if (formData.get("action") !== "${OPEN}") return;
+  const picks = document.getElementById("pick-items-form");
+  if (!picks) return;
+  formData.set("selection", "present");
+  for (const id of new FormData(picks).getAll("item")) formData.append("item", id);
+});`;
+
+type Review = { id: string };
 
 function matches(values: ActionValues, key: string, expected: string): boolean {
   const field = Object.hasOwn(values, key) ? values[key] : undefined;
@@ -108,13 +123,47 @@ export function createRetainedSessionRequestReview(
   let retained = findRetained(options.initial.items);
   let support = { ...options.initial.newSession };
   let review: Review | null = null;
+  const pending = new Map<string, Promise<PickerUpdate>>();
+  let selection: { state: SearchState; nodes: ViewNode[] } | null = null;
   let revision = 0;
   let notice: string | null = null;
 
+  function captureSelection(values: ActionValues) {
+    if (!matches(values, "selection", "present")) return;
+    const state = search.currentSnapshot()?.state;
+    if (state?.state !== "results" && state?.state !== "offline") return;
+    const picks = values.item?.length
+      ? readPicks(values, state.rows)
+      : { ok: true as const, ids: [] };
+    if (!picks.ok) return;
+    const { body } = searchView({ ...state, selectedIds: picks.ids });
+    selection = {
+      state,
+      nodes: body.filter(
+        (node) =>
+          typeof node !== "string" &&
+          (node.attrs.id === "search-results" ||
+            node.attrs.id === "selection-summary"),
+      ),
+    };
+  }
+
+  // Keep notices and newer searches under the search controller's control.
+  function currentSearch(): PickerView {
+    const view = search.currentView();
+    const saved = selection;
+    if (!saved || search.currentSnapshot()?.state !== saved.state) return view;
+    const body = view.body.flatMap((node) => {
+      if (typeof node === "string") return [node];
+      if (node.attrs.id === "search-results") return saved.nodes;
+      if (node.attrs.id === "selection-summary") return [];
+      return [node];
+    });
+    return { ...view, body };
+  }
+
   function currentView(): PickerView {
-    const base = review
-      ? reviewView(retained, review.id)
-      : search.currentView();
+    const base = review ? reviewView(retained, review.id) : currentSearch();
     const body: ViewNode[] = [...base.body];
     const messages = [base.announcement];
     if (!review) {
@@ -156,7 +205,17 @@ export function createRetainedSessionRequestReview(
       const snapshot = await options.readSnapshot();
       // Back or a newer observation invalidates even an in-flight confirmation.
       if (active !== review) return update();
+      const reviewed = new Map(retained.map(({ id, kind }) => [id, kind]));
       applySnapshot(snapshot);
+      if (
+        review &&
+        retained.some(({ id, kind }) => reviewed.get(id) !== kind)
+      ) {
+        review = { id: String(++revision) };
+        notice =
+          "Retained items changed. Review the updated list before requesting a new session.";
+        return update();
+      }
     } catch {
       if (active === review) {
         notice =
@@ -190,6 +249,7 @@ export function createRetainedSessionRequestReview(
       if (review) return update();
       revision++;
       notice = null;
+      selection = null;
       await handle(values);
       return update();
     };
@@ -201,6 +261,7 @@ export function createRetainedSessionRequestReview(
       retained.length &&
       confirmed(values, OPEN)
     ) {
+      captureSelection(values);
       review = { id: String(++revision) };
       notice = null;
     }
@@ -217,24 +278,23 @@ export function createRetainedSessionRequestReview(
     }
     return update();
   };
-  actions[REQUEST] = async (values) => {
-    if (
-      !review ||
-      !confirmed(values, REQUEST) ||
-      !matches(values, "review", review.id)
-    ) {
-      return update();
+  actions[REQUEST] = (values) => {
+    const id = values.review?.[0];
+    if (!confirmed(values, REQUEST) || !id || !matches(values, "review", id)) {
+      return Promise.resolve(update());
     }
-    const active = review;
-    active.pending ??= request(active).finally(() => {
-      active.pending = undefined;
-    });
-    return active.pending;
+    // Delivery consumes the review, but repeat clicks still need its outcome.
+    const existing = pending.get(id);
+    if (existing) return existing;
+    if (review?.id !== id) return Promise.resolve(update());
+    const result = request(review).finally(() => pending.delete(id));
+    pending.set(id, result);
+    return result;
   };
 
   return {
     page: async () => renderPage(currentView()),
-    script: PICKER_SCRIPT,
+    script: REVIEW_SCRIPT,
     style: PICKER_STYLE,
     actions,
     currentView,

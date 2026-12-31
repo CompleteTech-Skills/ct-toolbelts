@@ -42,6 +42,7 @@ async function setup(
           scores: [],
         },
       ];
+      rows.push({ ...rows[0], id: "other", kind: "tool", name: "Scan pages" });
       return {
         text,
         rows,
@@ -104,6 +105,55 @@ function form(picker, action) {
   assert.fail(`Missing form for ${action}`);
 }
 
+// FormData includes controls linked to a form by ID, even outside the form.
+// Reproduce its formdata event so the picker script sees the live checkbox edits.
+function editedOffer(picker, edits) {
+  const fields = form(picker, "new-session");
+  const nodes = picker.currentView().body;
+  const picks = nodes.find((node) => node.attrs?.id === "pick-items-form");
+  assert.ok(picks);
+  const controls = [];
+  function collect(node) {
+    if (typeof node === "string") return;
+    if (node.attrs.form === picks.attrs.id && node.attrs.type === "checkbox") {
+      controls.push({ ...node.attrs });
+    }
+    node.children.forEach(collect);
+  }
+  nodes.forEach(collect);
+  for (const [id, checked] of Object.entries(edits)) {
+    controls.find((control) => control.value === id).checked = checked;
+  }
+
+  const listeners = {};
+  const document = {
+    addEventListener(type, listener) {
+      listeners[type] = listener;
+    },
+    getElementById: (id) => (id === picks.attrs.id ? picks : null),
+  };
+  class PickerFormData extends FormData {
+    constructor(target) {
+      super();
+      const values = target === picks ? form(picker, "pick-items") : fields;
+      for (const [name, entries] of Object.entries(values)) {
+        for (const entry of entries) this.append(name, entry);
+      }
+      if (target === picks) {
+        for (const { name, value, checked } of controls) {
+          if (checked) this.append(name, value);
+        }
+      }
+      listeners.formdata?.({ formData: this, target });
+    }
+  }
+  new Function("document", "FormData", picker.script)(document, PickerFormData);
+  const data = new PickerFormData(fields);
+  return Object.fromEntries(
+    [...data.keys()].map((key) => [key, data.getAll(key)]),
+  );
+}
+
 test("a partial unload opens a read-only review of only the retained items", async () => {
   const initial = snapshot([
     skill,
@@ -150,6 +200,56 @@ test("cancel restores the same results and an old confirmation cannot submit a l
   assert.deepEqual(requests, []);
 });
 
+test("Back keeps an explicitly empty selection without running a preview", async () => {
+  const { picker, submit, queries, requests } = await setup();
+  const review = await submit(editedOffer(picker, { result: false }));
+  assert.match(review.main, /Request a new session/);
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.doesNotMatch(back.main, /<input[^>]* checked/);
+  assert.match(back.main, /No individual results selected/);
+  assert.deepEqual(queries, ["pages & links"]);
+  assert.deepEqual(requests, []);
+});
+
+test("checked results and the summary survive review and reset on a new search", async () => {
+  const { picker, submit, queries } = await setup();
+  await submit(editedOffer(picker, { other: true }));
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.match(back.main, /value="other"[^>]* checked/);
+  assert.match(back.main, /2 selected results: 1 skill, 1 tool/);
+  await submit(editedOffer(picker, { result: false }));
+  const returned = await submit(form(picker, "request-new-session"));
+  assert.doesNotMatch(returned.main, /value="result"[^>]* checked/);
+  assert.match(returned.main, /value="other"[^>]* checked/);
+  assert.match(returned.main, /1 selected result: 0 skills, 1 tool/);
+  assert.deepEqual(queries, ["pages & links"]);
+  const next = await submit({ action: ["search"], text: ["another"] });
+  assert.doesNotMatch(next.main, /value="other"[^>]* checked/);
+  assert.match(next.main, /value="result"[^>]* checked/);
+});
+
+test("restoring edits keeps the search controller's notice", async () => {
+  const { picker, submit } = await setup();
+  const message = await submit({ action: ["pick-items"], item: ["other"] });
+  assert.match(message.announcement, /no longer available/);
+  await submit(editedOffer(picker, { result: true }));
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.equal(back.announcement, message.announcement);
+  assert.match(back.main, /no longer available/);
+  assert.match(back.main, /2 selected results/);
+});
+
+test("a review opened during another search cannot restore the old results over it", async () => {
+  const { picker, submit } = await setup();
+  const offer = editedOffer(picker, { other: true });
+  const next = submit({ action: ["search"], text: ["another"] });
+  await submit(offer);
+  await next;
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.match(back.main, /value="another"/);
+  assert.doesNotMatch(back.main, /value="other"[^>]* checked/);
+});
+
 test("request refreshes before reporting intent and returns to the same selected search", async () => {
   const latest = snapshot([
     { ...tool, loaded: true },
@@ -191,6 +291,45 @@ test("request refreshes before reporting intent and returns to the same selected
       .main,
     /value="another"/,
   );
+});
+
+test("new retained identities require a fresh confirmation even if the whole list changes", async () => {
+  for (const items of [
+    [{ ...skill, loaded: true }, tool],
+    [skill, tool],
+    [{ ...skill, id: "another-guide" }],
+    [{ ...skill, kind: "tool" }],
+  ]) {
+    let reads = 0;
+    const { picker, open, submit, requests } = await setup(
+      snapshot([skill]),
+      () => {
+        reads++;
+        return snapshot(items);
+      },
+    );
+    await open();
+    const old = form(picker, "request-new-session");
+    const refreshed = await submit(old);
+    assert.deepEqual(requests, []);
+    assert.match(refreshed.announcement, /changed/i);
+    if (items.includes(tool)) assert.match(refreshed.main, /Check links/);
+    if (items[0].loaded) assert.doesNotMatch(refreshed.main, /Layout/);
+    const current = form(picker, "request-new-session");
+    assert.notDeepEqual(current.review, old.review);
+    assert.deepEqual(await submit(old), refreshed);
+    assert.equal(reads, 1);
+    await submit(current);
+    assert.equal(reads, 2);
+    assert.equal(requests.length, 1);
+    assert.deepEqual(
+      requests[0].retained.map((item) => item.id).sort(),
+      items
+        .filter((item) => !item.loaded)
+        .map((item) => item.id)
+        .sort(),
+    );
+  }
 });
 
 test("losing the last retained item during review withdraws the offer without reporting a request", async () => {
@@ -368,4 +507,37 @@ test("a caller that cannot receive the intent leaves the current search and reta
   );
   assert.match(result.announcement, /could not confirm/i);
   assert.doesNotMatch(result.main, /callback failed|session requested/i);
+});
+
+test("a second confirmation during delivery gets the same delayed failure or success", async () => {
+  for (const fails of [true, false]) {
+    const entered = Promise.withResolvers();
+    const delivery = Promise.withResolvers();
+    let calls = 0;
+    const { picker, open, submit } = await setup(
+      snapshot([skill]),
+      undefined,
+      () => {
+        calls++;
+        entered.resolve();
+        return delivery.promise;
+      },
+    );
+    await open();
+    const confirm = form(picker, "request-new-session");
+    const first = submit(confirm);
+    await entered.promise;
+    const second = submit(confirm);
+    if (fails) delivery.reject(new Error("not delivered"));
+    else delivery.resolve();
+    const result = await first;
+    assert.match(
+      result.announcement,
+      fails ? /could not confirm/i : /session requested/i,
+    );
+    assert.deepEqual(await second, result);
+    assert.equal(calls, 1);
+    assert.deepEqual(await submit(confirm), result);
+    assert.equal(calls, 1);
+  }
 });
