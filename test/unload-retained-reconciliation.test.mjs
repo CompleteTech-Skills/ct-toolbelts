@@ -75,6 +75,8 @@ test("tracks partial release: some left context, some remain, ordered largest fi
     ["s-beta"],
   );
   assert.deepEqual(result.reloaded, []);
+  assert.deepEqual(result.unrelated.removed, []);
+  assert.deepEqual(result.unrelated.resized, []);
   assert.equal(result.requested?.status, "removed");
   assert.deepEqual(result.warning, latestWarning);
 
@@ -160,6 +162,8 @@ test("reports a returning item whose size changed and keeps largest-first order"
   );
   assert.equal(result.requested?.status, "reloaded");
   assert.equal(result.requested?.tokenDelta, 630);
+  assert.deepEqual(result.unrelated.resized, []);
+  assert.deepEqual(result.unrelated.removed, []);
 
   const html = renderNodes([result.summarySection]);
   assert.ok(html.indexOf("id ret-small") < html.indexOf("id ret-big"));

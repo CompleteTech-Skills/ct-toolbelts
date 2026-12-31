@@ -302,9 +302,14 @@ export function reconcileUnloadRetained(
   const unrelatedAddedRaw: LoadedRow[] = [];
   const unrelatedRemovedRaw: LoadedRow[] = [];
   const unrelatedResizedRaw: ReconciledItem[] = [];
+  const classifiedKeys = new Set(
+    [...leftContext, ...stillStaying, ...reloaded].map((item) =>
+      itemKey(item.row),
+    ),
+  );
 
   for (const [key, entry] of refreshed.byKey) {
-    if (key === requestedKey) continue;
+    if (key === requestedKey || classifiedKeys.has(key)) continue;
     const prev = before.byKey.get(key);
     if (prev === undefined) {
       unrelatedAddedRaw.push({ ...entry.row });
@@ -313,7 +318,7 @@ export function reconcileUnloadRetained(
     }
   }
   for (const [key, entry] of before.byKey) {
-    if (key === requestedKey) continue;
+    if (key === requestedKey || classifiedKeys.has(key)) continue;
     if (!refreshed.byKey.has(key)) {
       unrelatedRemovedRaw.push({ ...entry.row });
     }

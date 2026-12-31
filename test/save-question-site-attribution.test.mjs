@@ -2,11 +2,15 @@ import assert from "node:assert/strict";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { runInNewContext } from "node:vm";
 import test from "node:test";
 import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { buildSaveQuestion } from "../packages/core/src/save-question.ts";
-import { renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  PICKER_SCRIPT,
+  renderPage,
+} from "../packages/picker/src/picker-view.ts";
 import {
   SAVE_QUESTION_ACTION,
   saveQuestionView,
@@ -106,22 +110,49 @@ test("site attribution follows selected skills and saved file; cancellation writ
     {
       site: "skills.sh",
       folders: [
-        { name: "same-label", path: "skills/alpha" },
-        { name: "same-label", path: "skills/beta" },
+        {
+          name: "same-label",
+          path: "skills/alpha",
+          repo: "github.com/example/skills",
+          index: 0,
+        },
+        {
+          name: "same-label",
+          path: "skills/beta",
+          repo: "github.com/example/skills",
+          index: 1,
+        },
       ],
     },
     {
       site: "skillsmp",
       folders: [
-        { name: "same-label", path: "skills/alpha" },
-        { name: "same-label", path: "other/alpha" },
+        {
+          name: "same-label",
+          path: "skills/alpha",
+          repo: "github.com/example/skills",
+          index: 0,
+        },
+        {
+          name: "same-label",
+          path: "other/alpha",
+          repo: "github.com/example/skills",
+          index: 2,
+        },
       ],
     },
   ]);
   assert.deepEqual(attribution.unspecifiedSkills, [
-    { name: "no-source", path: "skills/no-source" },
+    {
+      name: "no-source",
+      path: "skills/no-source",
+      repo: "github.com/example/skills",
+      index: 3,
+    },
   ]);
-  assert.deepEqual(attribution.selectedTools, ["same-label (lookup)"]);
+  assert.deepEqual(attribution.selectedTools, [
+    { text: "same-label (lookup)", index: 4 },
+  ]);
 
   const withUsedOnly = describeSaveQuestionSiteAttribution(question);
   assert.deepEqual(
@@ -147,9 +178,38 @@ test("site attribution follows selected skills and saved file; cancellation writ
   assert.deepEqual(afterIncludeUnused.sites, [
     {
       site: "skills.sh",
-      folders: [{ name: "same-label", path: "skills/beta" }],
+      folders: [
+        {
+          name: "same-label",
+          path: "skills/beta",
+          repo: "github.com/example/skills",
+          index: 1,
+        },
+      ],
     },
   ]);
+
+  const secondRepo = structuredClone(question);
+  secondRepo.items.push({
+    ...secondRepo.items[1],
+    ref: { kind: "skill", id: "skill:other-repo" },
+    item: {
+      ...secondRepo.items[1].item,
+      repo: "github.com/another/skills",
+      path: "skills/beta",
+    },
+  });
+  const acrossRepos = describeSaveQuestionSiteAttribution(secondRepo, [
+    secondRepo.items[1].ref,
+    secondRepo.items[5].ref,
+  ]);
+  assert.deepEqual(
+    acrossRepos.sites[0].folders.map(({ repo, path }) => `${repo}:${path}`),
+    [
+      "github.com/example/skills:skills/beta",
+      "github.com/another/skills:skills/beta",
+    ],
+  );
 
   const preview = renderPage(saveQuestionView(question, { selected }));
   assert.match(preview, /Discovery sites recorded for selected skills/);
@@ -159,6 +219,9 @@ test("site attribution follows selected skills and saved file; cancellation writ
   );
   assert.match(preview, /Selected skills without found_on/);
   assert.match(preview, /Selected tools \(no skill discovery sites\)/);
+  assert.match(preview, /data-save-attribution-item="0"/);
+  assert.match(PICKER_SCRIPT, /document\.addEventListener\("change"/);
+  assert.match(PICKER_SCRIPT, /updateSaveAttribution\(input\.form\)/);
 
   const library = await tempLibrary(t);
   const cancel = await submitSaveQuestion(
@@ -192,4 +255,53 @@ test("site attribution follows selected skills and saved file; cancellation writ
   const parsed = readBelt(stored.text, "local");
   assert.equal(parsed.ok, true);
   assert.deepEqual(parsed.belt.items, items);
+});
+
+test("picker script updates attribution rows when selected checkboxes change", () => {
+  const listeners = new Map();
+  const firstItem = {
+    hidden: false,
+    getAttribute: () => "0",
+  };
+  const secondItem = {
+    hidden: true,
+    getAttribute: () => "1",
+  };
+  const group = {
+    hidden: false,
+    querySelector: () =>
+      [firstItem, secondItem].some((item) => !item.hidden) ? {} : null,
+  };
+  class Form {}
+  class Input {}
+  const form = new Form();
+  form.querySelectorAll = (selector) => {
+    if (selector === 'input[name="selected"]:checked') {
+      return [{ value: "1" }];
+    }
+    if (selector === "[data-save-attribution-item]") {
+      return [firstItem, secondItem];
+    }
+    if (selector === "[data-save-attribution-group]") return [group];
+    return [];
+  };
+  const document = {
+    addEventListener: (type, listener) => listeners.set(type, listener),
+    querySelectorAll: () => [],
+  };
+  runInNewContext(PICKER_SCRIPT, {
+    document,
+    HTMLFormElement: Form,
+    HTMLInputElement: Input,
+    Set,
+    Array,
+  });
+
+  const changed = new Input();
+  changed.name = "selected";
+  changed.form = form;
+  listeners.get("change")({ target: changed });
+  assert.equal(firstItem.hidden, true);
+  assert.equal(secondItem.hidden, false);
+  assert.equal(group.hidden, false);
 });

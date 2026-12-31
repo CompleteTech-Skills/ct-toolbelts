@@ -10,13 +10,20 @@ export type SaveQuestionSiteAttribution = {
     readonly folders: readonly {
       readonly name: string;
       readonly path: string;
+      readonly repo: string;
+      readonly index: number;
     }[];
   }[];
   readonly unspecifiedSkills: readonly {
     readonly name: string;
     readonly path: string;
+    readonly repo: string;
+    readonly index: number;
   }[];
-  readonly selectedTools: readonly string[];
+  readonly selectedTools: readonly {
+    readonly text: string;
+    readonly index: number;
+  }[];
 };
 
 function refKey(ref: ItemRef): string {
@@ -34,19 +41,33 @@ export function describeSaveQuestionSiteAttribution(
       question.items.filter((item) => item.checked).map((item) => item.ref)
     ).map(refKey),
   );
-  const sites = new Map<string, Map<string, { name: string; path: string }>>();
-  const unspecifiedSkills: { name: string; path: string }[] = [];
-  const selectedTools: string[] = [];
+  const sites = new Map<
+    string,
+    Map<string, { name: string; path: string; repo: string; index: number }>
+  >();
+  const unspecifiedSkills: {
+    name: string;
+    path: string;
+    repo: string;
+    index: number;
+  }[] = [];
+  const selectedTools: { text: string; index: number }[] = [];
 
-  for (const entry of question.items) {
+  for (const [index, entry] of question.items.entries()) {
     if (!selection.has(refKey(entry.ref))) continue;
     if (entry.item.kind === "tool") {
-      selectedTools.push(
-        `${entry.item.server} (${entry.item.tools.map((tool) => tool.name).join(", ")})`,
-      );
+      selectedTools.push({
+        text: `${entry.item.server} (${entry.item.tools.map((tool) => tool.name).join(", ")})`,
+        index,
+      });
       continue;
     }
-    const folder = { name: entry.item.name, path: entry.item.path };
+    const folder = {
+      name: entry.item.name,
+      path: entry.item.path,
+      repo: entry.item.repo,
+      index,
+    };
     const foundOn = entry.item.found_on ?? [];
     if (foundOn.length === 0) {
       unspecifiedSkills.push(folder);
@@ -58,7 +79,7 @@ export function describeSaveQuestionSiteAttribution(
         folders = new Map();
         sites.set(site, folders);
       }
-      folders.set(folder.path, folder);
+      folders.set(`${folder.repo}\0${folder.path}`, folder);
     }
   }
 
@@ -80,8 +101,27 @@ export function describeSaveQuestionSiteAttribution(
   });
 }
 
-function folderNode(folder: { name: string; path: string }): ViewNode {
-  return el("li", {}, folder.name, " — ", el("code", {}, folder.path));
+function folderNode(
+  folder: {
+    name: string;
+    path: string;
+    repo: string;
+    index: number;
+  },
+  selected: ReadonlySet<number>,
+): ViewNode {
+  return el(
+    "li",
+    {
+      "data-save-attribution-item": String(folder.index),
+      ...(selected.has(folder.index) ? {} : { hidden: "" }),
+    },
+    folder.name,
+    " — ",
+    el("code", {}, folder.repo),
+    " / ",
+    el("code", {}, folder.path),
+  );
 }
 
 /** Render the attribution as informational context; it does not imply trust. */
@@ -89,7 +129,18 @@ export function saveQuestionSiteAttributionView(
   question: SaveQuestion,
   selected?: readonly ItemRef[],
 ): ViewNode {
-  const attribution = describeSaveQuestionSiteAttribution(question, selected);
+  const selectedIndexes = new Set(
+    (
+      selected ??
+      question.items.filter((item) => item.checked).map((item) => item.ref)
+    ).map((ref) =>
+      question.items.findIndex((item) => refKey(item.ref) === refKey(ref)),
+    ),
+  );
+  const attribution = describeSaveQuestionSiteAttribution(
+    question,
+    question.items.map((entry) => entry.ref),
+  );
   const content: ViewNode[] = [
     el("h3", {}, "Discovery sites recorded for selected skills"),
   ];
@@ -102,26 +153,53 @@ export function saveQuestionSiteAttributionView(
       content.push(
         el(
           "section",
-          {},
+          { "data-save-attribution-group": "" },
           el("h4", {}, el("code", {}, site)),
-          el("ul", {}, ...folders.map(folderNode)),
+          el(
+            "ul",
+            {},
+            ...folders.map((folder) => folderNode(folder, selectedIndexes)),
+          ),
         ),
       );
     }
   }
   if (attribution.unspecifiedSkills.length > 0) {
     content.push(
-      el("h4", {}, "Selected skills without found_on"),
-      el("ul", {}, ...attribution.unspecifiedSkills.map(folderNode)),
+      el(
+        "section",
+        { "data-save-attribution-group": "" },
+        el("h4", {}, "Selected skills without found_on"),
+        el(
+          "ul",
+          {},
+          ...attribution.unspecifiedSkills.map((folder) =>
+            folderNode(folder, selectedIndexes),
+          ),
+        ),
+      ),
     );
   }
   if (attribution.selectedTools.length > 0) {
     content.push(
-      el("h4", {}, "Selected tools (no skill discovery sites)"),
       el(
-        "ul",
-        {},
-        ...attribution.selectedTools.map((tool) => el("li", {}, tool)),
+        "section",
+        { "data-save-attribution-group": "" },
+        el("h4", {}, "Selected tools (no skill discovery sites)"),
+        el(
+          "ul",
+          {},
+          ...attribution.selectedTools.map((tool) =>
+            el(
+              "li",
+              {
+                "data-save-attribution-item": String(tool.index),
+                ...(selectedIndexes.has(tool.index) ? {} : { hidden: "" }),
+              },
+              tool.text,
+            ),
+          ),
+        ),
       ),
     );
   }
