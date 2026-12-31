@@ -108,6 +108,13 @@ function normalizedField(field: string): string {
   return field.replace(/\[\d+\]/g, "[]");
 }
 
+function isAncestorField(ancestor: string, field: string): boolean {
+  if (ancestor === "$") return true;
+  if (!field.startsWith(ancestor)) return false;
+  const boundary = field[ancestor.length];
+  return boundary === "." || boundary === "[";
+}
+
 function hasSyntaxError(text: string): boolean {
   try {
     return (
@@ -367,16 +374,20 @@ export function updateCorrectedFieldReviewFocus(
     }
   }
 
-  // Item fields are validated only after their discriminator selects a
-  // schema branch. An invalid kind therefore hides every sibling diagnostic.
+  // A parent validation error can prevent the reader from reporting a child
+  // error, so its absence does not prove that the focused value was fixed.
+  const unavailableAncestor = nextReview.result.problems.find((problem) =>
+    isAncestorField(problem.field, previousFocus.field),
+  );
   const itemField = /^(items\[\d+\])\.(.+)$/.exec(previousFocus.field);
-  if (
+  const invalidDiscriminator =
     itemField &&
     itemField[2] !== "kind" &&
-    nextReview.result.problems.some(
+    nextReview.result.problems.find(
       (problem) => problem.field === `${itemField[1]}.kind`,
-    )
-  ) {
+    );
+  const unavailableField = unavailableAncestor ?? invalidDiscriminator;
+  if (unavailableField) {
     return {
       review: nextReview,
       focus: null,
@@ -384,7 +395,7 @@ export function updateCorrectedFieldReviewFocus(
         kind: "lost",
         previous: previousFocus,
         reason: "unavailable",
-        message: `Previous error at ${previousFocus.field} (${formatPosition(previousFocus)}) cannot be checked because its item kind is invalid.`,
+        message: `Previous error at ${previousFocus.field} (${formatPosition(previousFocus)}) cannot be checked because its parent field ${unavailableField.field} is invalid.`,
       },
     };
   }

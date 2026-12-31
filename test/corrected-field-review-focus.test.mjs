@@ -324,6 +324,60 @@ test("reports a child focus unavailable when an invalid item kind hides it", () 
   assert.doesNotMatch(updated.notice.message, /fixed/i);
 });
 
+test("reports focus unavailable when any invalid ancestor hides its diagnostic", () => {
+  const cases = [
+    {
+      field: "items[0].commit",
+      initialText: belt([...skill("one", badCommit)]),
+      update: (text) => "- just\n- a list\n",
+    },
+    {
+      field: "items[0].commit",
+      initialText: belt([...skill("one", badCommit)]),
+      update: (text) => text.replace(/items:[\s\S]*/, "items: 5\n"),
+    },
+    {
+      field: "items[0].commit",
+      initialText: belt([...skill("one", badCommit)]),
+      update: (text) => text.replace("  - kind: skill\n", ""),
+    },
+    {
+      field: "items[0].tools[0].fingerprint",
+      initialText: belt([...server("alpha", "tool_name", badFingerprint)]),
+      update: (text) => text.replace(/    tools:[\s\S]*/, "    tools: []\n"),
+    },
+  ];
+
+  for (const scenario of cases) {
+    const initial = createCorrectedFieldReviewFocus(
+      scenario.initialText,
+      "portable",
+    );
+    const focusForm = parseForms(correctedFieldReviewFocusView(initial)).find(
+      (form) => form.label.includes(scenario.field),
+    );
+    assert.ok(focusForm, `missing action for ${scenario.field}`);
+    const focused = readCorrectedFieldReviewFocusAction(
+      focusForm.values,
+      initial,
+    ).state;
+    const updated = updateCorrectedFieldReviewFocus(
+      focused,
+      scenario.update(scenario.initialText),
+    );
+
+    assert.equal(updated.review.result.ok, false);
+    assert.equal(updated.focus, null);
+    assert.equal(updated.notice.kind, "lost");
+    assert.equal(
+      updated.notice.reason,
+      "unavailable",
+      `${scenario.field}: ${updated.notice.message}`,
+    );
+    assert.doesNotMatch(updated.notice.message, /fixed/i);
+  }
+});
+
 test("does not label a root mapping validation error as a syntax error", () => {
   const initialText = belt([...server("alpha", "bad tool", badFingerprint)]);
   const initial = createCorrectedFieldReviewFocus(initialText, "portable");
