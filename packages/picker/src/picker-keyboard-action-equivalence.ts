@@ -50,6 +50,8 @@ function disabled(
   element: ViewElement,
   ancestors: readonly ViewElement[],
 ): boolean {
+  const tag = element.tag.toLowerCase();
+  if (tag !== "button" && tag !== "input" && tag !== "select") return false;
   if (hasAttr(element, "disabled")) return true;
   return ancestors.some((ancestor, index) => {
     if (
@@ -76,13 +78,16 @@ function reachableCandidates(
       return false;
     }
     const tabindexText = attr(element, "tabindex");
-    const tabindex = tabindexText === undefined ? null : Number(tabindexText);
-    if (tabindex !== null && Number.isFinite(tabindex) && tabindex < 0) {
+    const match = tabindexText?.trim().match(/^[+-]?\d+/);
+    const parsed = match ? Number(match[0]) : null;
+    const tabindex =
+      parsed !== null && Number.isSafeInteger(parsed) ? parsed : null;
+    if (tabindex !== null && tabindex < 0) {
       return false;
     }
     if (tag === "button" || tag === "select" || tag === "input") return true;
     if (tag === "a" && attr(element, "href") !== undefined) return true;
-    return tabindex !== null && Number.isFinite(tabindex) && tabindex >= 0;
+    return tabindex !== null && tabindex >= 0;
   });
 }
 
@@ -104,12 +109,23 @@ function groupContext(ancestors: readonly ViewElement[]): string {
 function text(nodes: readonly ViewNode[]): string {
   return nodes
     .map((node) => (typeof node === "string" ? node : text(node.children)))
-    .join(" ")
+    .join("")
     .replace(/\s+/g, " ")
     .trim();
 }
 
-function formOf(ancestors: readonly ViewElement[]): ViewElement | undefined {
+function formOf(
+  submitter: ViewElement,
+  ancestors: readonly ViewElement[],
+  elements: readonly LocatedElement[],
+): ViewElement | undefined {
+  const formId = attr(submitter, "form");
+  if (formId !== undefined) {
+    return elements.find(
+      ({ element }) =>
+        element.tag.toLowerCase() === "form" && attr(element, "id") === formId,
+    )?.element;
+  }
   return [...ancestors]
     .reverse()
     .find((ancestor) => ancestor.tag.toLowerCase() === "form");
@@ -117,6 +133,7 @@ function formOf(ancestors: readonly ViewElement[]): ViewElement | undefined {
 
 function targetFor(form: ViewElement, submitter: ViewElement): string {
   const fields: Field[] = [];
+  let includedSubmitter = false;
   const visit = (
     nodes: readonly ViewNode[],
     ancestors: readonly ViewElement[],
@@ -130,6 +147,7 @@ function targetFor(form: ViewElement, submitter: ViewElement): string {
           if (name) fields.push([name, attr(node, "value") ?? ""]);
         }
         if (node === submitter) {
+          includedSubmitter = true;
           const name = attr(node, "name");
           if (name) fields.push([name, attr(node, "value") ?? ""]);
         }
@@ -138,7 +156,25 @@ function targetFor(form: ViewElement, submitter: ViewElement): string {
     }
   };
   visit(form.children, [form]);
-  return JSON.stringify(fields);
+  if (!includedSubmitter) {
+    // The submitter can be owned by this form while sitting outside its subtree.
+    if (attr(submitter, "form") !== undefined) {
+      const name = attr(submitter, "name");
+      if (name) fields.push([name, attr(submitter, "value") ?? ""]);
+    }
+  }
+  return JSON.stringify(
+    fields
+      .map((field, index) => ({ field, index }))
+      .sort((left, right) =>
+        left.field[0] < right.field[0]
+          ? -1
+          : left.field[0] > right.field[0]
+            ? 1
+            : left.index - right.index,
+      )
+      .map(({ field }) => field),
+  );
 }
 
 function isSubmitter(element: ViewElement): boolean {
@@ -158,7 +194,8 @@ export function findKeyboardActionAmbiguities(
   view: PickerView,
 ): KeyboardActionAmbiguity[] {
   const order = checkKeyboardReadingOrder(view);
-  const candidates = reachableCandidates(allElements(view.body));
+  const elements = allElements(view.body);
+  const candidates = reachableCandidates(elements);
   const byDocumentIndex = new Map<number, LocatedElement>();
   candidates.forEach((located, index) => byDocumentIndex.set(index, located));
 
@@ -172,14 +209,14 @@ export function findKeyboardActionAmbiguities(
   for (let first = 0; first < reachable.length; first += 1) {
     const a = reachable[first]!;
     if (!isSubmitter(a.located.element)) continue;
-    const formA = formOf(a.located.ancestors);
+    const formA = formOf(a.located.element, a.located.ancestors, elements);
     if (!formA) continue;
     const contextA = groupContext(a.located.ancestors);
     const targetA = targetFor(formA, a.located.element);
     for (let second = first + 1; second < reachable.length; second += 1) {
       const b = reachable[second]!;
       if (!isSubmitter(b.located.element)) continue;
-      const formB = formOf(b.located.ancestors);
+      const formB = formOf(b.located.element, b.located.ancestors, elements);
       if (!formB) continue;
       const contextB = groupContext(b.located.ancestors);
       if (a.control.label !== b.control.label || contextA !== contextB)
