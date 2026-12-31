@@ -208,6 +208,118 @@ test("a delayed dismissal finishes before the next reminder mounts", async (t) =
   assert.deepEqual(actions, [["not-now", state.message]]);
 });
 
+async function queueBehindClear(t) {
+  const clear = Promise.withResolvers();
+  const session = setup(t, {
+    onScreenChange(screen) {
+      session.screens.push(screen);
+      if (!screen) return clear.promise;
+    },
+  });
+  await session.round();
+  session.controller.markWorkStarted();
+  session.state.message = { ...reminder, id: "queued" };
+  await session.round();
+  assert.deepEqual(session.screens, [session.screens[0], null]);
+  return { ...session, clear };
+}
+
+for (const [field, value] of [
+  ["off", true],
+  ["presence", "absent"],
+  ["presence", "unknown"],
+  ["busy", true],
+]) {
+  test(`a queued reminder is retired when ${field} becomes ${value} during a clear`, async (t) => {
+    const { state, screens, clear, errors } = await queueBehindClear(t);
+    state[field] = value;
+    clear.resolve();
+    await tick();
+    assert.deepEqual(screens, [screens[0], null]);
+    assert.deepEqual(errors, []);
+  });
+}
+
+test("a queued reminder checks opt-out again after waiting for presence", async (t) => {
+  const { state, screens, clear } = await queueBehindClear(t);
+  const presence = Promise.withResolvers();
+  state.presence = presence.promise;
+  clear.resolve();
+  await tick();
+  state.off = true;
+  presence.resolve("present");
+  await tick();
+  assert.deepEqual(screens, [screens[0], null]);
+});
+
+test("a replacement survives a stale presence check after a clear", async (t) => {
+  const { state, screens, clear, round, actions } = await queueBehindClear(t);
+  const presence = Promise.withResolvers();
+  state.presence = presence.promise;
+  clear.resolve();
+  await tick();
+  state.presence = "present";
+  state.message = { ...reminder, id: "replacement" };
+  await round();
+  presence.resolve("absent");
+  await tick();
+  assert.equal(screens.length, 3);
+  keys(screens[2], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
+test("disposal during a queued opt-out check prevents mounting", async (t) => {
+  const { state, screens, clear, controller } = await queueBehindClear(t);
+  const off = Promise.withResolvers();
+  state.off = off.promise;
+  clear.resolve();
+  await tick();
+  await controller.dispose();
+  off.resolve(false);
+  await tick();
+  assert.deepEqual(screens, [screens[0], null]);
+});
+
+test("work starting during the final opt-out check prevents mounting", async (t) => {
+  const { state, screens, clear } = await queueBehindClear(t);
+  const presence = Promise.withResolvers();
+  const off = Promise.withResolvers();
+  state.presence = presence.promise;
+  clear.resolve();
+  await tick();
+  state.off = off.promise;
+  presence.resolve("present");
+  await tick();
+  state.busy = true;
+  off.resolve(false);
+  await tick();
+  assert.deepEqual(screens, [screens[0], null]);
+});
+
+test("a rejected opt-out recheck retires the replacement and clears the old mount", async (t) => {
+  const mount = Promise.withResolvers();
+  const failure = new Error("preferences unavailable");
+  let fail = false;
+  const { state, screens, round, errors } = setup(t, {
+    async isTurnedOff() {
+      if (fail) throw failure;
+      return false;
+    },
+    onScreenChange(screen) {
+      screens.push(screen);
+      if (screen) return mount.promise;
+    },
+  });
+  await round();
+  state.message = { ...reminder, id: "queued" };
+  await round();
+  fail = true;
+  mount.resolve();
+  await tick();
+  assert.deepEqual(screens, [screens[0], null]);
+  assert.deepEqual(errors, [failure]);
+});
+
 test("a slow mount cannot overwrite a replacement or show a superseded reminder", async (t) => {
   const mount = Promise.withResolvers();
   let visible;
@@ -347,6 +459,58 @@ test("the host can dispose on dismissal without losing the selected answer", asy
   keys(shown, "\t", "\t", down, enter);
   await tick();
   assert.deepEqual(actions, [["not-now", reminder]]);
+});
+
+test("a second session can wait for the first session's clear before reusing the terminal", async (t) => {
+  const clear = Promise.withResolvers();
+  let visible;
+  async function onScreenChange(screen) {
+    if (!screen) await clear.promise;
+    visible = screen;
+  }
+  const first = setup(t, { onScreenChange });
+  await first.round();
+  const original = visible;
+  await first.controller.dispose();
+  const handoff = first.controller.waitForScreenUpdates().then(async () => {
+    const second = setup(t, { onScreenChange });
+    await second.round();
+    return second;
+  });
+  await tick();
+  assert.equal(visible, original);
+  clear.resolve();
+  const second = await handoff;
+  assert.ok(visible && visible !== original);
+  keys(visible, "\t", "\t", down, enter);
+  assert.deepEqual(second.actions, [["not-now", reminder]]);
+});
+
+test("teardown waits through a pending mount and a reentrant clear", async (t) => {
+  const mount = Promise.withResolvers();
+  const clear = Promise.withResolvers();
+  const { controller, round, screens } = setup(t, {
+    async onScreenChange(screen) {
+      screens.push(screen);
+      if (screen) return mount.promise;
+      await controller.dispose();
+      await clear.promise;
+    },
+  });
+  await round();
+  await controller.dispose();
+  let settled = false;
+  const done = controller.waitForScreenUpdates().then(() => {
+    settled = true;
+  });
+  mount.resolve();
+  await tick();
+  assert.deepEqual(screens, [screens[0], null]);
+  assert.equal(settled, false);
+  clear.resolve();
+  await done;
+  assert.equal(settled, true);
+  await controller.waitForScreenUpdates();
 });
 
 test("a screen that failed to mount cannot act", async (t) => {

@@ -1,3 +1,4 @@
+import { personIsPresent } from "../../src/adapter-contract.ts";
 import type { ActionValues } from "../../../picker/src/picker-view.ts";
 import {
   startReminderIdleDelivery,
@@ -52,7 +53,15 @@ function reminderView(title: string, message: ReminderMessage): ScreenView {
 
 /** The host signals work resumption with markWorkStarted and disposes on exit. */
 export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
-  const { onScreenChange, openDestination, getMessage, onError } = options;
+  const {
+    onScreenChange,
+    openDestination,
+    getMessage,
+    onError,
+    adapter,
+    isAgentWorking,
+    isTurnedOff,
+  } = options;
   let active: PiIdleReminderScreen | null = null;
 
   function report(error: unknown): void {
@@ -67,20 +76,42 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   let hostScreen: PiIdleReminderScreen | null = null;
   let changing = false;
   const waiting: (() => void)[] = [];
+  const settled: (() => void)[] = [];
+
+  // The picker's checks preceded the wait for the previous host update.
+  async function recheck(screen: PiIdleReminderScreen): Promise<boolean> {
+    const idle = () =>
+      active === screen && (!isAgentWorking || isAgentWorking() === false);
+    if (!idle() || (await isTurnedOff()) !== false) return false;
+    if (!idle() || !(await personIsPresent(adapter))) return false;
+    return idle() && (await isTurnedOff()) === false;
+  }
 
   async function changeScreen(
     next: PiIdleReminderScreen | null,
   ): Promise<void> {
-    if (changing) await new Promise<void>((resume) => waiting.push(resume));
+    const queued = changing;
+    if (queued) await new Promise<void>((resume) => waiting.push(resume));
     changing = true;
     try {
       if (next === hostScreen || (next && next !== active)) return;
+      if (queued && next) {
+        const eligible = await recheck(next);
+        if (next !== active) return;
+        if (!eligible || (isAgentWorking && isAgentWorking() !== false)) {
+          dismiss();
+          return;
+        }
+      }
       hostScreen = next;
       await onScreenChange(next);
     } finally {
       const resume = waiting.shift();
       if (resume) resume();
-      else changing = false;
+      else {
+        changing = false;
+        for (const resolve of settled.splice(0)) resolve();
+      }
     }
   }
 
@@ -163,10 +194,16 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       delivery.markWorkStarted();
       dismiss();
     },
+    /** Safe to await inside onScreenChange, even during dismissal. */
     dispose() {
       const disposed = delivery.dispose();
       dismiss();
       return disposed;
+    },
+    /** After dispose(), await this outside onScreenChange before reusing the terminal. */
+    waitForScreenUpdates(): Promise<void> {
+      if (!changing) return Promise.resolve();
+      return new Promise((resolve) => settled.push(resolve));
     },
   };
 }
