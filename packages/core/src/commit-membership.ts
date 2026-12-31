@@ -75,6 +75,7 @@ export function createMembershipCheck({
   commit: string,
 ) => Promise<CommitMembership> {
   const tips = new Map<string, Tip>();
+  const refreshSequences = new Map<string, number>();
 
   async function request(url: string): Promise<RequestResult> {
     const controller = new AbortController();
@@ -160,6 +161,19 @@ export function createMembershipCheck({
     return { branch, tip: branchData.commit.sha.toLowerCase(), savedAt: now() };
   }
 
+  async function refreshTip(
+    repository: string,
+  ): Promise<Tip | Extract<CommitMembership, { status: "unknown" }>> {
+    const sequence = (refreshSequences.get(repository) ?? 0) + 1;
+    refreshSequences.set(repository, sequence);
+    const refreshed = await readTip(repository);
+    if ("status" in refreshed) return refreshed;
+    if (refreshSequences.get(repository) === sequence) {
+      tips.set(repository, refreshed);
+    }
+    return refreshed;
+  }
+
   return async (repositoryInput, commitInput) => {
     const repository = parseRepository(repositoryInput);
     if (typeof commitInput !== "string" || !FULL_SHA.test(commitInput))
@@ -169,10 +183,9 @@ export function createMembershipCheck({
     const age = remembered ? now() - remembered.savedAt : Number.NaN;
     if (!remembered || !Number.isFinite(age) || age < 0 || age > tipMaxAgeMs) {
       tips.delete(repository);
-      const loaded = await readTip(repository);
+      const loaded = await refreshTip(repository);
       if ("status" in loaded) return loaded;
       remembered = loaded;
-      tips.set(repository, remembered);
     }
 
     if (commit === remembered.tip)
@@ -233,9 +246,8 @@ export function createMembershipCheck({
     const first = await compare(remembered);
     if (first.status !== "not-member") return first;
 
-    const refreshed = await readTip(repository);
+    const refreshed = await refreshTip(repository);
     if ("status" in refreshed) return refreshed;
-    tips.set(repository, refreshed);
     if (commit === refreshed.tip)
       return { status: "member", branch: refreshed.branch, tip: refreshed.tip };
     return compare(refreshed);
