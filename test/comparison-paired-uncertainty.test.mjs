@@ -304,7 +304,8 @@ test("synthetic mixed wins and losses keeps wordings paired and records regressi
 });
 
 test("no complete pairs omits intervals and reports incomplete pairs separately", () => {
-  const empty = computePairedUncertainty(makeReport([]));
+  const empty = computePairedUncertainty(makeReport([]), { resamples: 2 });
+  assert.doesNotMatch(empty.warnings.join("\n"), /Too few bootstrap resamples/);
   assert.equal(empty.completePairCount, 0);
   assert.equal(empty.completeWordingCount, 0);
   assert.equal(empty.incompletePairCount, 0);
@@ -390,27 +391,71 @@ test("single complete pair produces degenerate interval and explicit warning", (
   assert.ok(result.warnings.some((w) => w.includes("degenerate interval")));
 });
 
-test("one resample cannot define an interval for ten balanced pairs", () => {
-  const pairs = Array.from({ length: 10 }, (_, i) => {
-    const wording = {
-      indexHit: i < 5,
-      plainHit: i >= 5,
-      indexTokens: 1,
-      plainTokens: 1,
-    };
-    return makePair(String(i), { original: wording, paraphrase: wording });
-  });
-  const report = makeReport(pairs);
-  const result = computePairedUncertainty(report, { resamples: 2 });
-  assert.equal(result.sampleStatus, "ok");
-  assert.equal(result.hitRateDiff.mean, 0);
-  assert.equal(result.hitRateDiff.interval.resamples, 2);
+function balancedReport() {
+  const jobs = Array.from({ length: 10 }, (_, i) =>
+    ["original", "paraphrase"].map((wording) => ({
+      id: `${i}-${wording}`,
+      pairId: String(i),
+      wording,
+      query: `${i}-${wording}`,
+      acceptableIds: [i < 5 ? "index" : "plain"],
+    })),
+  ).flat();
+  return comparePairedSearches(
+    jobs,
+    async () => ({ ids: ["index"], text: "hit" }),
+    async () => ({ ids: ["plain"], text: "hit" }),
+  );
+}
 
+test("one resample cannot define an interval for ten balanced pairs", async () => {
+  const report = await balancedReport();
   for (const seed of [1, 3]) {
     assert.throws(
       () => computePairedUncertainty(report, { resamples: 1, seed }),
       { name: "RangeError", message: /resamples.*at least 2/ },
     );
+  }
+});
+
+test("two draws warn in the report and Markdown even for ten balanced pairs", async () => {
+  const report = await balancedReport();
+  for (const seed of [undefined, 3, 5]) {
+    const result = computePairedUncertainty(report, { resamples: 2, seed });
+    assert.equal(result.sampleStatus, "ok");
+    assert.equal(result.hitRateDiff.mean, 0);
+    const { lower, upper, resamples } = result.hitRateDiff.interval;
+    assert.equal(resamples, 2);
+    // Preserve the actual percentiles, even when both fall on one side of zero.
+    assert.ok(seed === 3 ? lower > 0 : upper < 0);
+    assert.equal(result.warnings.length, 1);
+    assert.match(
+      result.warnings[0],
+      /Too few bootstrap resamples.*2.*95%.*tail/,
+    );
+    const markdown = pairedUncertaintyMarkdown(result);
+    assert.ok(markdown.includes(`- ${result.warnings[0]}`));
+    assert.match(markdown, /\| Interval \| Sample status \|/);
+  }
+});
+
+test("the warning threshold is one expected draw per tail at the requested confidence", async () => {
+  const report = await balancedReport();
+  for (const [confidenceLevel, minimum] of [
+    [0.9, 20],
+    [0.95, 40],
+    [0.99, 200],
+  ]) {
+    const below = computePairedUncertainty(report, {
+      confidenceLevel,
+      resamples: minimum - 1,
+    });
+    assert.match(below.warnings.join("\n"), /Too few bootstrap resamples/);
+    const at = computePairedUncertainty(report, {
+      confidenceLevel,
+      resamples: minimum,
+    });
+    assert.deepEqual(at.warnings, []);
   }
 });
 
@@ -431,6 +476,8 @@ test("tied bootstrap means preserve exact token bounds at 90% confidence", () =>
   // This seed draws each extreme twice, so both quantiles fall on ties.
   const other = makePair("b", { original: wording(6), paraphrase: wording(7) });
   const mixed = computePairedUncertainty(makeReport([pair, other]), options);
+  assert.match(mixed.warnings.join("\n"), /Small sample/);
+  assert.match(mixed.warnings.join("\n"), /Too few bootstrap resamples/);
   assert.equal(mixed.tokenCostDiff.interval.lower, 3.5);
   assert.equal(mixed.tokenCostDiff.interval.upper, 5.5);
 });

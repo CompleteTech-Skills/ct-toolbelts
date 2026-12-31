@@ -395,6 +395,13 @@ export function computePairedUncertainty(
       `Small sample (${pairs.length} complete pairs < ${smallSampleThreshold}); bootstrap interval is unstable and should not be read as conclusive evidence.`,
     );
   }
+  // Expect resamples * (1 - confidenceLevel) / 2 draws per tail. Compare
+  // confidence levels to avoid rounding below one at boundaries like 90% with 20 draws.
+  if (pairs.length > 0 && confidenceLevel > 1 - 2 / resamples) {
+    warnings.push(
+      `Too few bootstrap resamples (${resamples}) for ${confidencePercent.format(confidenceLevel)} intervals. Expect fewer than one draw per tail, so both intervals may be misleading.`,
+    );
+  }
   if (incompletePairs.length > 0) {
     warnings.push(
       `${incompletePairs.length} incomplete pair(s) excluded from paired estimates and resampling.`,
@@ -486,7 +493,7 @@ export function pairedUncertaintyMarkdown(
     `- Sample status: ${report.sampleStatus}${report.isSmallSample ? ` (small sample threshold: ${report.smallSampleThreshold})` : ""}`,
     `- Resampling: paired-cluster bootstrap percentile, ${report.resamples} resamples, ${confidencePercent.format(report.confidenceLevel)} interval, seed ${report.seed}`,
     "",
-    "| Metric (indexed - plain) | Mean | Pair range | Interval | Status |",
+    "| Metric (indexed - plain) | Mean | Pair range | Interval | Sample status |",
     "| --- | ---: | ---: | ---: | --- |",
     `| Hit rate | ${formatNumber(report.hitRateDiff.mean)} | ${formatRange(report.hitRateDiff)} | ${formatInterval(report.hitRateDiff)} | ${report.hitRateDiff.status} |`,
     `| Estimated tokens per wording | ${formatNumber(report.tokenCostDiff.mean)} | ${formatRange(report.tokenCostDiff)} | ${formatInterval(report.tokenCostDiff)} | ${report.tokenCostDiff.status} |`,
