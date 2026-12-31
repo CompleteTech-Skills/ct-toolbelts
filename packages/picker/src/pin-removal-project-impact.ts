@@ -235,8 +235,8 @@ export async function previewPinRemovalProjectImpact(
         );
         return {
           ...project,
-          before: beforeProject?.belts.includes(input.belt) ?? false,
-          after: afterProject?.belts.includes(input.belt) ?? false,
+          before: beforeProject?.belts.includes(request.belt) ?? false,
+          after: afterProject?.belts.includes(request.belt) ?? false,
           beforeSource: coverageSource(
             originalPins,
             agent,

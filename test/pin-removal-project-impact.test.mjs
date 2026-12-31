@@ -148,21 +148,23 @@ test("snapshots the request before the store read and retains it for navigation"
     agents: ["codex"],
     projects: [{ name: "First project", path: first }],
     removals: [projectPin],
+    store: null,
   };
   const source = fixture([projectPin]);
   const delayedStore = {
     async list() {
+      input.belt = "other";
       input.agents.splice(0);
       input.projects[0].name = "Changed during read";
       input.removals.splice(0);
       return source.store.list();
     },
   };
-  const impact = await previewPinRemovalProjectImpact({
-    store: delayedStore,
-    ...input,
-  });
+  input.store = delayedStore;
+  const impact = await previewPinRemovalProjectImpact(input);
 
+  assert.equal(impact.agents[0].projects[0].before, true);
+  assert.equal(impact.agents[0].projects[0].after, false);
   input.projects[0].name = "Changed after preview";
   input.removals.splice(0);
   assert.equal(impact.inspectProject("First project").project.path, first);
