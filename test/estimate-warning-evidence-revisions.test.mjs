@@ -218,3 +218,37 @@ test("keeps never-reached revisions relevant through the full delivery sequence"
     ],
   );
 });
+
+test("uses measured crossings when an estimate never reaches the threshold", () => {
+  const deliveries = [
+    delivery("source", "a", "x"),
+    delivery("source", "b", "x"),
+    delivery("source", "c", "x"),
+  ];
+  const result = analyzeEstimateWarningEvidenceRevisions({
+    deliveries,
+    previousReadings: [
+      reading("source", "a", 100),
+      reading("source", "b", 0),
+      reading("source", "c", 0),
+    ],
+    nextReadings: [
+      reading("source", "a", 100),
+      reading("source", "b", 0),
+      reading("source", "c", 50),
+    ],
+    score,
+    thresholds: [25],
+  });
+
+  assert.equal(result.thresholds[0].estimate.status, "never-reached");
+  assert.equal(result.thresholds[0].measuredBefore.firstStep, 1);
+  assert.equal(result.thresholds[0].measuredAfter.firstStep, 1);
+  assert.deepEqual(
+    result.thresholds[0].revisions.map(({ deliveryIndex, relevance }) => [
+      deliveryIndex,
+      relevance,
+    ]),
+    [[3, "after-crossing"]],
+  );
+});

@@ -161,7 +161,6 @@ export function analyzeEstimateWarningEvidenceRevisions(
     const measuredAfter = after.thresholds[index].measured;
     const extent = crossingExtent(
       input.deliveries.length,
-      item.estimate,
       measuredBefore,
       measuredAfter,
     );
