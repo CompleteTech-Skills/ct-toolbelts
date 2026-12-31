@@ -83,6 +83,7 @@ const defaultFs: LibraryFs = {
   rm,
 };
 const validId = /^[a-f0-9]{64}$/;
+const LIST_READ_CONCURRENCY = 8;
 
 export function libraryRoot(
   platform: string,
@@ -131,18 +132,7 @@ export function openBeltLibrary(o: {
   const fs: LibraryFs = { ...defaultFs, ...o.fs };
   const filePath = (id: string) => join(root, `${id}.json`);
 
-  async function readEntry(id: string): Promise<LibraryEntry | undefined> {
-    if (!validId.test(id)) return undefined;
-    const path = filePath(id);
-    let content: string;
-    try {
-      const info = await fs.lstat(path);
-      if (!info.isFile() || info.isSymbolicLink()) return undefined;
-      content = await fs.readFile(path, "utf8");
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
-      throw error;
-    }
+  function parseEntry(id: string, content: string): LibraryEntry | undefined {
     try {
       const raw: unknown = JSON.parse(content);
       if (!raw || typeof raw !== "object") return undefined;
@@ -175,6 +165,21 @@ export function openBeltLibrary(o: {
     } catch {
       return undefined;
     }
+  }
+
+  async function readEntry(id: string): Promise<LibraryEntry | undefined> {
+    if (!validId.test(id)) return undefined;
+    const path = filePath(id);
+    let content: string;
+    try {
+      const info = await fs.lstat(path);
+      if (!info.isFile() || info.isSymbolicLink()) return undefined;
+      content = await fs.readFile(path, "utf8");
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
+      throw error;
+    }
+    return parseEntry(id, content);
   }
 
   async function ensureRoot() {
@@ -296,17 +301,42 @@ export function openBeltLibrary(o: {
         return { entries: [], unreadable: [] };
       throw error;
     }
+    const jsonNames = names.filter((name) => name.endsWith(".json"));
     const entries: LibraryEntry[] = [];
     const unreadable: string[] = [];
-    for (const name of names) {
-      if (!name.endsWith(".json")) continue;
+    const readable = new Array<boolean>(jsonNames.length).fill(false);
+    let nextIndex = 0;
+    const workerCount = Math.min(LIST_READ_CONCURRENCY, jsonNames.length);
+    async function worker() {
+      while (nextIndex < jsonNames.length) {
+        const index = nextIndex;
+        nextIndex += 1;
+        const name = jsonNames[index];
+        if (name === undefined) break;
+        const id = name.slice(0, -5);
+        try {
+          if (!validId.test(id)) continue;
+          const info = await fs.lstat(filePath(id));
+          readable[index] = info.isFile() && !info.isSymbolicLink();
+        } catch {
+          readable[index] = false;
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: workerCount }, () => worker()));
+    for (let index = 0; index < jsonNames.length; index += 1) {
+      const name = jsonNames[index];
+      if (name === undefined) continue;
       const id = name.slice(0, -5);
-      let entry: LibraryEntry | undefined;
-      try {
-        entry = await readEntry(id);
-      } catch {
+      if (!readable[index]) {
         unreadable.push(name);
         continue;
+      }
+      let entry: LibraryEntry | undefined;
+      try {
+        entry = parseEntry(id, await fs.readFile(filePath(id), "utf8"));
+      } catch {
+        entry = undefined;
       }
       if (entry) entries.push(entry);
       else unreadable.push(name);
