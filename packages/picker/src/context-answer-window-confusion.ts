@@ -32,7 +32,7 @@ export function contextAnswerWindowConfusion(
     draft === free
       ? "The numbers happen to be equal, but they describe different things."
       : draft < free
-        ? "Your draft is smaller than the free space currently reported. That can happen because free space is what remains in this conversation, not the model's full capacity."
+        ? "Your draft is smaller than the free space currently reported. These numbers cannot both describe this model's context window, so check the reading and your draft."
         : "Your draft is larger than the free space currently reported. That can happen because free space is what remains in this conversation, not the model's full capacity.";
 
   return {

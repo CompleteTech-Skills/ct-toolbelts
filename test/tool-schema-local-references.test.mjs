@@ -192,6 +192,45 @@ test("resolves escaped property names, percent-encoded fragments, and nested arr
   checkDeclarationWithTypeScript(`declare const value: ${type};`);
 });
 
+test("keeps large ref-free schemas fully typed without spending the reference budget", () => {
+  const properties = Object.fromEntries(
+    Array.from({ length: 120 }, (_, index) => [
+      `field_${index}`,
+      {
+        type: "object",
+        properties: { x: { type: "string" } },
+        additionalProperties: false,
+      },
+    ]),
+  );
+  const type = schemaToType({
+    type: "object",
+    properties,
+    additionalProperties: false,
+  });
+  assert.equal(type.match(/: \{ x\?: string \}/g)?.length, 120);
+  assert.ok(!type.includes("unknown"));
+});
+
+test("does not resolve references against an outer root inside a nested schema resource", () => {
+  const schema = {
+    $defs: { Value: { type: "string" } },
+    type: "object",
+    properties: {
+      nested: {
+        $id: "nested-resource",
+        $defs: { Value: { type: "number" } },
+        type: "object",
+        properties: { value: { $ref: "#/$defs/Value" } },
+        required: ["value"],
+        additionalProperties: false,
+      },
+    },
+    additionalProperties: false,
+  };
+  assert.equal(schemaToType(schema), "{ nested?: { value: unknown } }");
+});
+
 test("keeps two tools with different definitions under the same pointer distinct and updates on change", async () => {
   const api = createToolCodeApi();
   const makeTool = (name, field, fieldType) => ({

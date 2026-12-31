@@ -29,6 +29,11 @@ test("explains a draft smaller than the observed free space", () => {
   assert.match(text, /Current free space: 160000 tokens/);
   assert.match(text, /Draft full context window: 96000 tokens/);
   assert.match(text, /draft is smaller than the free space/);
+  assert.match(
+    text,
+    /These numbers cannot both describe this model&#39;s context window, so check the reading and your draft\./,
+  );
+  assert.doesNotMatch(text, /That can happen because free space/);
 });
 
 test("does not compare without a free-space reading", () => {

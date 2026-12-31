@@ -169,28 +169,34 @@ function schemaType(
   schema: unknown,
   depth: number,
   state: SchemaState,
+  countNodeBudget = false,
+  insideNestedResource = false,
 ): string {
   if (
     depth > maxSchemaDepth ||
-    state.remainingNodes <= 0 ||
+    (countNodeBudget && state.remainingNodes <= 0) ||
     schema === null ||
     typeof schema !== "object" ||
     Array.isArray(schema)
   )
     return unknown();
   if (state.ancestors.has(schema)) return unknown();
-  state.remainingNodes -= 1;
+  if (countNodeBudget) state.remainingNodes -= 1;
   state.ancestors.add(schema);
   try {
     const value = schema as Record<string, unknown>;
+    const hasNestedResource =
+      insideNestedResource ||
+      (schema !== state.root && Object.hasOwn(value, "$id"));
     if (Object.hasOwn(value, "$ref")) {
+      if (hasNestedResource) return unknown();
       if (state.remainingRefExpansions <= 0) return unknown();
       if (Object.keys(value).some((key) => !refMetadataKeys.has(key)))
         return unknown();
       const resolved = resolveLocalRef(value.$ref, state.root);
       if (!resolved.found) return unknown();
       state.remainingRefExpansions -= 1;
-      return schemaType(resolved.target, depth + 1, state);
+      return schemaType(resolved.target, depth + 1, state, true);
     }
     if (Object.hasOwn(value, "const"))
       return JSON.stringify(value.const) ?? unknown();
@@ -211,7 +217,17 @@ function schemaType(
         )
           return unknown();
         return [
-          ...new Set(options.map((item) => schemaType(item, depth + 1, state))),
+          ...new Set(
+            options.map((item) =>
+              schemaType(
+                item,
+                depth + 1,
+                state,
+                countNodeBudget,
+                hasNestedResource,
+              ),
+            ),
+          ),
         ].join(" | ");
       }
     }
@@ -220,7 +236,13 @@ function schemaType(
       return [
         ...new Set(
           value.type.map((kind) =>
-            schemaType({ ...value, type: kind }, depth + 1, state),
+            schemaType(
+              { ...value, type: kind },
+              depth + 1,
+              state,
+              countNodeBudget,
+              hasNestedResource,
+            ),
           ),
         ),
       ].join(" | ");
@@ -236,7 +258,7 @@ function schemaType(
       case "null":
         return "null";
       case "array":
-        return `Array<${schemaType(value.items, depth + 1, state)}>`;
+        return `Array<${schemaType(value.items, depth + 1, state, countNodeBudget, hasNestedResource)}>`;
       case "object": {
         const properties =
           value.properties === undefined ? {} : value.properties;
@@ -264,7 +286,7 @@ function schemaType(
         );
         const fields = entries.map(([name, child]) => {
           const key = identifier.test(name) ? name : JSON.stringify(name);
-          return `${key}${required.has(name) ? "" : "?"}: ${schemaType(child, depth + 1, state)}`;
+          return `${key}${required.has(name) ? "" : "?"}: ${schemaType(child, depth + 1, state, countNodeBudget, hasNestedResource)}`;
         });
         if (value.additionalProperties !== false) {
           if (
@@ -274,7 +296,7 @@ function schemaType(
             fields.push("[key: string]: unknown");
           else
             fields.push(
-              `[key: string]: ${schemaType(value.additionalProperties, depth + 1, state)}`,
+              `[key: string]: ${schemaType(value.additionalProperties, depth + 1, state, countNodeBudget, hasNestedResource)}`,
             );
         }
         return fields.length
