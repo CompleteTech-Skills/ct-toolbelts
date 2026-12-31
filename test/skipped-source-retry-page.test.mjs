@@ -600,6 +600,7 @@ test("parseSkippedSourceRetryAction and handleAction refuse stale or malformed f
       action: ["retry-source"],
       query: ["tools"],
       page: ["0"],
+      generation: ["1"],
       source: ["beta"],
     }),
     null,
@@ -609,9 +610,16 @@ test("parseSkippedSourceRetryAction and handleAction refuse stale or malformed f
       action: ["retry-source"],
       query: ["tools"],
       page: ["2"],
+      generation: ["1"],
       source: ["beta"],
     }),
-    { type: "retry-source", query: "tools", page: 2, source: "beta" },
+    {
+      type: "retry-source",
+      query: "tools",
+      page: 2,
+      generation: 1,
+      source: "beta",
+    },
   );
 
   // Stale page in form action is refused.
@@ -619,6 +627,7 @@ test("parseSkippedSourceRetryAction and handleAction refuse stale or malformed f
     action: ["retry-source"],
     query: ["tools"],
     page: ["1"],
+    generation: ["1"],
     source: ["beta"],
   });
   assert.equal(stalePageResult.status, "stale");
@@ -629,6 +638,7 @@ test("parseSkippedSourceRetryAction and handleAction refuse stale or malformed f
     action: ["retry-source"],
     query: ["other"],
     page: ["2"],
+    generation: ["1"],
     source: ["beta"],
   });
   assert.equal(staleQueryResult.status, "stale");
@@ -644,12 +654,74 @@ test("parseSkippedSourceRetryAction and handleAction refuse stale or malformed f
     action: ["retry-source"],
     query: ["tools"],
     page: ["2"],
+    generation: ["1"],
     source: ["beta"],
   });
   assert.equal(applied.status, "applied");
   assert.equal(betaCalls, 1);
   assert.deepEqual(applied.state.lastReturn?.answeredWithoutMatches, ["beta"]);
   assert.deepEqual(applied.state.outcome.skipped, []);
+});
+
+test("retry forms include generation and stale forms cannot retry a replacement snapshot", async () => {
+  let betaCalls = 0;
+  const alpha = {
+    source: "alpha",
+    async search() {
+      return { ok: true, results: [] };
+    },
+  };
+  const beta = {
+    source: "beta",
+    async search() {
+      betaCalls += 1;
+      return { ok: true, results: [{ id: "new-beta" }] };
+    },
+  };
+  const initial = {
+    query: "lint",
+    page: 1,
+    input: { query: "lint", page: 1 },
+    sources: [alpha, beta],
+    outcome: {
+      found: [{ source: "alpha", results: [], more: false }],
+      skipped: [{ source: "beta", reason: "offline", message: "offline" }],
+    },
+    timeLimitMs: 100,
+  };
+  const page = createSkippedSourceRetryPage(initial, {
+    now: () => 2_000,
+    startTimer: createManualTimer().startTimer,
+  });
+
+  const oldForm = findForms(page.view().body[0]).find(
+    (form) => formHiddenValues(form).source === "beta",
+  );
+  assert.ok(oldForm);
+  const oldValues = formHiddenValues(oldForm);
+  assert.equal(oldValues.generation, "1");
+
+  page.setSnapshot({
+    ...initial,
+    input: { query: "lint", page: 1, refreshed: true },
+    outcome: {
+      found: [{ source: "alpha", results: [], more: false }],
+      skipped: [
+        { source: "beta", reason: "offline", message: "still offline" },
+      ],
+    },
+  });
+  assert.equal(page.state().generation, 2);
+
+  const result = await page.handleAction({
+    action: ["retry-source"],
+    query: [oldValues.query],
+    page: [oldValues.page],
+    generation: [oldValues.generation],
+    source: [oldValues.source],
+  });
+  assert.equal(result.status, "stale");
+  assert.equal(betaCalls, 0);
 });
 
 test("duplicate pending retry for the same source is refused without issuing a second call", async () => {

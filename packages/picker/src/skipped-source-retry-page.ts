@@ -71,6 +71,7 @@ export type SkippedSourceRetryAction = {
   readonly type: "retry-source";
   readonly query: string;
   readonly page: number;
+  readonly generation: number;
   readonly source: string;
 };
 
@@ -221,21 +222,25 @@ export function parseSkippedSourceRetryAction(
   if (readSingleValue(values, "action") !== "retry-source") return null;
   const query = readSingleValue(values, "query");
   const pageRaw = readSingleValue(values, "page");
+  const generationRaw = readSingleValue(values, "generation");
   const source = readSingleValue(values, "source");
   if (
     query === undefined ||
     pageRaw === undefined ||
+    generationRaw === undefined ||
     source === undefined ||
     source.length === 0
   ) {
     return null;
   }
   const page = parsePositiveInteger(pageRaw);
-  if (page === undefined) return null;
+  const generation = parsePositiveInteger(generationRaw);
+  if (page === undefined || generation === undefined) return null;
   return {
     type: "retry-source",
     query,
     page,
+    generation,
     source,
   };
 }
@@ -508,8 +513,13 @@ export function createSkippedSourceRetryPage<I, R>(
       notice = reason;
       return { status: "refused", source: null, reason, state: buildState() };
     }
-    if (action.query !== activeQuery || action.page !== activePage) {
-      const reason = "Retry action belongs to a previous query or page.";
+    if (
+      action.query !== activeQuery ||
+      action.page !== activePage ||
+      action.generation !== generation
+    ) {
+      const reason =
+        "Retry action belongs to a previous query, page, or generation.";
       notice = reason;
       return {
         status: "stale",
@@ -596,6 +606,7 @@ function renderSkippedSection<R>(
                 {
                   query: state.query,
                   page: String(state.page),
+                  generation: String(state.generation),
                   source: entry.source,
                 },
                 el(
