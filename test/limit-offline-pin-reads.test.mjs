@@ -318,6 +318,7 @@ test("rejects invalid maxConcurrency values without invoking the reader", async 
   };
 
   for (const maxConcurrency of [
+    null,
     0,
     -1,
     1.5,
