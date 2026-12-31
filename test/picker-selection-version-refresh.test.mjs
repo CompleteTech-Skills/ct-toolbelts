@@ -123,6 +123,32 @@ test("compares every listing from one source by listing URL", () => {
   );
 });
 
+test("retains duplicate listing identities instead of dropping entries", () => {
+  const previous = state([row("selected")], ["selected"]);
+  const current = state([row("selected")]);
+  const duplicate = listing("site-a", "1");
+  const summary = compareSelectionVersionRefresh({
+    previous,
+    current,
+    previousListings: new Map([["selected", [duplicate, duplicate]]]),
+    currentListings: new Map([
+      ["selected", [duplicate, { ...duplicate, sourceVersion: "2" }]],
+    ]),
+  });
+
+  assert.deepEqual(
+    summary.items.map((item) => [
+      item.previousVersion,
+      item.currentVersion,
+      item.status,
+    ]),
+    [
+      ["1", "1", "unchanged"],
+      ["1", "2", "changed"],
+    ],
+  );
+});
+
 test("matches reordered same-name results by stable ID", () => {
   const previous = state([row("first"), row("second")], ["second", "first"]);
   const current = state([row("first"), row("second")]);
