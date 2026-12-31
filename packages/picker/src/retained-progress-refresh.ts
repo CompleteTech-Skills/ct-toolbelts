@@ -108,6 +108,10 @@ function cloneRetainedSnapshot(
   return { staying };
 }
 
+function retainedIdentity(item: RetainedItem): string {
+  return JSON.stringify([item.kind, item.id]);
+}
+
 function retainedSignature(items: readonly RetainedItem[]): string {
   const sorted = [...items].sort((left, right) =>
     left.id < right.id ? -1 : left.id > right.id ? 1 : 0,
@@ -161,7 +165,9 @@ function joinAnnouncements(
  * selections can each change independently without resetting one another.
  *
  * Announcements identify which matched retained items still count without
- * repeating an unchanged list on every source update. Never starts a session.
+ * repeating an unchanged list on every source update. Only the latest search
+ * publishes updates. Superseded starts resolve with a read-only snapshot of
+ * the current search. Never starts a session.
  */
 export function createRetainedProgressController<I, R>(
   options: RetainedProgressOptions<I, R>,
@@ -184,19 +190,29 @@ export function createRetainedProgressController<I, R>(
         ? cloneRetainedSnapshot(options.retainedSnapshot)
         : { staying: [] };
   let currentNewSession = cloneNewSession(options.newSession);
-  let latestProgress: Pick<
+  // Omitted items lose their badges, but only an explicit observation of
+  // the same kind and ID can confirm that they no longer count.
+  const outstanding = new Set(currentRetained.staying.map(retainedIdentity));
+  const sessionStatus = () => {
+    if (currentRetained.staying.length > 0) return "retained";
+    return outstanding.size > 0 ? "unknown" : "clear";
+  };
+
+  let latestRun = 0;
+  const initialProgress = (): Pick<
     SearchProgressSnapshot,
     "text" | "rows" | "pendingSources" | "skipped" | "exhaustive"
-  > = {
+  > => ({
     text: options.text,
     rows: [],
     pendingSources: options.sources.map((source) => source.source),
     skipped: [],
     exhaustive: false,
-  };
+  });
+  let latestProgress = initialProgress();
 
+  let lastSessionStatus = sessionStatus();
   let lastRetainedSig: string | null = null;
-  let lastHadRetained = false;
   let lastNewSessionSig: string | null = null;
 
   const computeUnresolved = (): string[] => {
@@ -227,31 +243,34 @@ export function createRetainedProgressController<I, R>(
     });
 
     const baseAnnouncement = searchView(searchState).announcement;
-    const currentSig = retainedSignature(composed.retainedItems);
-    const currentNewSessionSig = newSessionSignature(currentNewSession);
-    const hasRetained = composed.retainedItems.length > 0;
-    const retainedChanged = currentSig !== lastRetainedSig;
-    const newSessionChanged = currentNewSessionSig !== lastNewSessionSig;
-
     let note: string | null = null;
     if (advanceAnnouncement) {
-      if (hasRetained && (retainedChanged || newSessionChanged)) {
-        note = buildRetainedNote(composed.retainedItems, currentNewSession);
-        lastRetainedSig = currentSig;
-        lastHadRetained = true;
-        lastNewSessionSig = currentNewSessionSig;
-      } else if (!hasRetained && lastHadRetained) {
+      const status = sessionStatus();
+      const currentSig =
+        composed.retainedItems.length > 0
+          ? retainedSignature(composed.retainedItems)
+          : null;
+      const currentNewSessionSig = newSessionSignature(currentNewSession);
+      if (currentSig !== null) {
+        if (
+          currentSig !== lastRetainedSig ||
+          currentNewSessionSig !== lastNewSessionSig
+        ) {
+          note = buildRetainedNote(composed.retainedItems, currentNewSession);
+        }
+      } else if (status === "retained") {
+        if (lastRetainedSig !== null || lastSessionStatus === "unknown") {
+          note = "No current results match unloaded items still in context.";
+        }
+      } else if (status !== lastSessionStatus) {
         note =
-          currentRetained.staying.length === 0
+          status === "clear"
             ? CLEARED_ANNOUNCEMENT
-            : "No current results match unloaded items still in context.";
-        lastRetainedSig = currentSig;
-        lastHadRetained = false;
-        lastNewSessionSig = currentNewSessionSig;
-      } else if (!hasRetained) {
-        lastRetainedSig = currentSig;
-        lastNewSessionSig = currentNewSessionSig;
+            : "The context status of previously unloaded items is unknown.";
       }
+      lastSessionStatus = status;
+      lastRetainedSig = currentSig;
+      lastNewSessionSig = currentNewSessionSig;
     }
 
     const view: PickerView = {
@@ -281,8 +300,29 @@ export function createRetainedProgressController<I, R>(
     return next;
   };
 
+  const updateRetained = (
+    snapshot: RetainedSearchSnapshot,
+    observations: readonly ItemInSession[] = [],
+  ): RetainedProgressSnapshot => {
+    for (const item of observations) {
+      if (
+        item.loaded === true ||
+        item.inContext === false ||
+        (item.kind === "tool" && item.definitionInContext === false)
+      ) {
+        outstanding.delete(retainedIdentity(item));
+      }
+    }
+    for (const item of snapshot.staying)
+      outstanding.add(retainedIdentity(item));
+    currentRetained = snapshot;
+    return emit();
+  };
+
   return {
     start() {
+      const run = ++latestRun;
+      latestProgress = initialProgress();
       return searchWithProgress({
         text: options.text,
         sources: options.sources,
@@ -293,10 +333,12 @@ export function createRetainedProgressController<I, R>(
           ? {}
           : { startTimer: options.startTimer }),
         onUpdate(progress) {
+          if (run !== latestRun) return;
           latestProgress = progress;
           if (options.onUpdate !== undefined) emit();
         },
       }).then((finalProgress) => {
+        if (run !== latestRun) return buildSnapshot(false);
         latestProgress = finalProgress;
         return buildSnapshot(true);
       });
@@ -305,12 +347,13 @@ export function createRetainedProgressController<I, R>(
       return buildSnapshot(false);
     },
     updateObservations(observations) {
-      currentRetained = { staying: findRetained(observations) };
-      return emit();
+      return updateRetained(
+        { staying: findRetained(observations) },
+        observations,
+      );
     },
     updateRetainedSnapshot(retainedSnapshot) {
-      currentRetained = cloneRetainedSnapshot(retainedSnapshot);
-      return emit();
+      return updateRetained(cloneRetainedSnapshot(retainedSnapshot));
     },
     updateNewSession(newSession) {
       currentNewSession = cloneNewSession(newSession);

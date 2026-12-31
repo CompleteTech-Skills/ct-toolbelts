@@ -557,6 +557,171 @@ test("losing the last match clears the offer without declaring the whole session
     controller.updateObservations([other]).retainedAnnouncement,
     null,
   );
+
+  const gone = [
+    makeObservation({ loaded: true }),
+    { ...other, inContext: false },
+  ];
+  const cleared = controller.updateObservations(gone);
+  assert.equal(
+    cleared.retainedAnnouncement,
+    "No unloaded items remain in context.",
+  );
+  assert.ok(cleared.view.announcement.includes(cleared.retainedAnnouncement));
+  assert.equal(controller.updateObservations(gone).retainedAnnouncement, null);
+});
+
+test("missing evidence removes the offer but only a matching observation confirms clearance", async () => {
+  for (const omit of [
+    (controller) => controller.updateObservations([]),
+    (controller) =>
+      controller.updateObservations([
+        makeObservation({ kind: "tool", loaded: true }),
+      ]),
+    (controller) =>
+      controller.updateObservations([
+        makeObservation({ id: "other", inContext: false }),
+      ]),
+    (controller) => controller.updateRetainedSnapshot({ staying: [] }),
+  ]) {
+    const controller = createRetainedProgressController(searchOptions());
+    assert.equal((await controller.start()).matched.length, 1);
+    const missing = omit(controller);
+    assert.deepEqual(missing.matched, []);
+    assert.doesNotMatch(
+      renderNodes(missing.view.body),
+      /result-retained-|value="new-session"/,
+    );
+    assert.match(missing.retainedAnnouncement, /unknown/i);
+    assert.ok(missing.view.announcement.includes(missing.retainedAnnouncement));
+    assert.doesNotMatch(missing.view.announcement, /No unloaded items remain/);
+    assert.equal(omit(controller).retainedAnnouncement, null);
+    assert.equal(
+      controller.setSelectedIds(["res-1"]).retainedAnnouncement,
+      null,
+    );
+
+    const reloaded = [makeObservation({ loaded: true })];
+    assert.equal(
+      controller.updateObservations(reloaded).retainedAnnouncement,
+      "No unloaded items remain in context.",
+    );
+    assert.equal(controller.updateObservations([]).retainedAnnouncement, null);
+  }
+});
+
+test("clearance waits for evidence about an omitted unmatched tool across updates", async () => {
+  const tool = makeObservation({ id: "other", kind: "tool", name: "Format" });
+  const controller = createRetainedProgressController(
+    searchOptions({ observations: [makeObservation(), tool] }),
+  );
+  await controller.start();
+  assert.equal(
+    controller.updateObservations([makeObservation()]).retainedAnnouncement,
+    null,
+  );
+  const partial = controller.updateObservations([
+    makeObservation({ loaded: true }),
+  ]);
+  assert.match(partial.retainedAnnouncement, /unknown/i);
+  const gone = controller.updateObservations([
+    { ...tool, definitionInContext: false },
+  ]);
+  assert.equal(
+    gone.retainedAnnouncement,
+    "No unloaded items remain in context.",
+  );
+});
+
+for (const olderFirst of [true, false]) {
+  test(`only the latest search publishes progress when the ${olderFirst ? "older" : "newer"} search finishes first`, async () => {
+    const older = deferred();
+    const newer = deferred();
+    const searches = [older, newer];
+    const updates = [];
+    const controller = createRetainedProgressController(
+      searchOptions({
+        sources: [
+          { source: "catalog", search: () => searches.shift().promise },
+        ],
+        onUpdate: (snapshot) => updates.push(snapshot),
+      }),
+    );
+    const first = controller.start();
+    const second = controller.start();
+
+    const finishOlder = async () => {
+      const before = controller.snapshot();
+      const count = updates.length;
+      older.resolve({ ok: true, results: [makeRow()] });
+      assert.deepEqual(await first, before);
+      assert.equal(updates.length, count);
+      assert.deepEqual(controller.snapshot(), before);
+    };
+    if (olderFirst) await finishOlder();
+    newer.resolve({ ok: true, results: [] });
+    const final = await second;
+    if (!olderFirst) await finishOlder();
+
+    assert.equal(updates.length, 1);
+    assert.deepEqual(final.rows, []);
+    assert.equal(final.retainedAnnouncement, null);
+    assert.deepEqual(controller.snapshot(), final);
+    assert.doesNotMatch(
+      renderNodes(final.view.body),
+      /result-retained-|value="new-session"/,
+    );
+  });
+}
+
+test("a superseded start cannot consume the latest announcement without a listener", async () => {
+  const older = deferred();
+  const newer = deferred();
+  const searches = [older, newer];
+  const controller = createRetainedProgressController(
+    searchOptions({
+      sources: [
+        {
+          source: "catalog",
+          search: async () => ({ ok: true, results: [makeRow()] }),
+        },
+        { source: "slow", search: () => searches.shift().promise },
+      ],
+    }),
+  );
+  const first = controller.start();
+  const second = controller.start();
+  await flush();
+  assert.equal(controller.snapshot().matched.length, 1);
+  older.resolve({ ok: true, results: [] });
+  const stale = await first;
+  newer.resolve({ ok: true, results: [] });
+  const current = await second;
+  assert.equal(stale.retainedAnnouncement, null);
+  assert.deepEqual(stale.pendingSources, ["slow"]);
+  assert.match(current.retainedAnnouncement, /skill Lint helper/);
+});
+
+test("restarting clears earlier progress and defers selection warnings while sources are pending", async () => {
+  const next = deferred();
+  const answers = [
+    Promise.resolve({ ok: true, results: [makeRow()] }),
+    next.promise,
+  ];
+  const controller = createRetainedProgressController(
+    searchOptions({
+      sources: [{ source: "catalog", search: () => answers.shift() }],
+    }),
+  );
+  assert.equal((await controller.start()).matched.length, 1);
+  const running = controller.start();
+  const pending = controller.setSelectedIds(["missing"]);
+  next.resolve({ ok: true, results: [] });
+  const final = await running;
+  assert.deepEqual(pending.pendingSources, ["catalog"]);
+  assert.deepEqual(pending.matched, []);
+  assert.deepEqual(pending.unresolvedSelectionIds, []);
+  assert.deepEqual(final.unresolvedSelectionIds, ["missing"]);
 });
 
 test("start delivers the retained announcement exactly once with or without a listener", async () => {
