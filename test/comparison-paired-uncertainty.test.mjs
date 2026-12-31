@@ -442,6 +442,7 @@ test("two draws warn in the report and Markdown even for ten balanced pairs", as
 test("the warning threshold is one expected draw per tail at the requested confidence", async () => {
   const report = await balancedReport();
   for (const [confidenceLevel, minimum] of [
+    [0.33333333333333337, 4], // Three draws fall just short of one per tail.
     [0.9, 20],
     [0.95, 40],
     [0.99, 200],
@@ -459,27 +460,85 @@ test("the warning threshold is one expected draw per tail at the requested confi
   }
 });
 
-function originalHitsReport(pairCount, hits, indexWins, idWidth = 1) {
+function hitsReport(
+  pairCount,
+  hits,
+  indexWins,
+  { idWidth = 1, bothWordings = false } = {},
+) {
   const jobs = Array.from({ length: pairCount }, (_, i) => {
     const pairId = String(i).padStart(idWidth, "0");
     return ["original", "paraphrase"].map((wording) => ({
       id: `${pairId}-${wording}`,
       pairId,
       wording,
-      query: i < hits && wording === "original" ? "target" : "miss",
+      query:
+        i < hits && (bothWordings || wording === "original")
+          ? "target"
+          : "miss",
       acceptableIds: ["target"],
     }));
   }).flat();
-  const search = async (query) => ({ ids: [query], text: "text" });
+  // Make the token difference track the hit difference for both metrics.
+  const search = async (query) => ({
+    ids: [query],
+    text: query === "target" ? "two hits" : "text",
+  });
   const miss = async () => ({ ids: [], text: "text" });
   return indexWins
     ? comparePairedSearches(jobs, search, miss)
     : comparePairedSearches(jobs, miss, search);
 }
 
+test("integer percentile ranks retain a zero observation in both search directions", async () => {
+  for (const indexWins of [true, false]) {
+    const report = await hitsReport(10, 3, indexWins, { bothWordings: true });
+    // In order from the tie end, draws 0 through 25 are zero and draw 26 has magnitude 0.1.
+    const result = computePairedUncertainty(report, {
+      seed: 11,
+      resamples: 1001,
+      confidenceLevel: 0.95,
+    });
+    assert.deepEqual(result.warnings, []);
+    const bounds = indexWins ? [0, 0.6] : [-0.6, 0];
+    const markdown = pairedUncertaintyMarkdown(result);
+    for (const [label, metric] of [
+      ["Hit rate", result.hitRateDiff],
+      ["Estimated tokens per wording", result.tokenCostDiff],
+    ]) {
+      const { lower, upper } = metric.interval;
+      assert.deepEqual([lower, upper], bounds);
+      const row = markdown
+        .split("\n")
+        .find((line) => line.startsWith(`| ${label} |`));
+      assert.ok(row.endsWith(`| [${bounds.join(", ")}] | ok |`), row);
+    }
+  }
+});
+
+test("fractional ranks interpolate symmetrically even just past a zero observation", async () => {
+  for (const indexWins of [true, false]) {
+    const report = await hitsReport(10, 3, indexWins, { bothWordings: true });
+    for (const [confidenceLevel, weight] of [
+      [0.949, 0.5], // Rank 25.5
+      [0.9499999999999998, 1e-13], // Rank 25.0000000000001
+    ]) {
+      const result = computePairedUncertainty(report, {
+        seed: 11,
+        resamples: 1001,
+        confidenceLevel,
+      });
+      for (const metric of [result.hitRateDiff, result.tokenCostDiff]) {
+        const { lower, upper } = metric.interval;
+        assert.equal(indexWins ? lower : -upper, 0.1 * weight);
+      }
+    }
+  }
+});
+
 test("Markdown preserves hit-rate intervals just above and below zero", async () => {
   for (const indexWins of [true, false]) {
-    const report = await originalHitsReport(100, 5, indexWins, 4);
+    const report = await hitsReport(100, 5, indexWins, { idWidth: 4 });
     const result = computePairedUncertainty(report, {
       resamples: 202,
       confidenceLevel: 0.99,
@@ -516,7 +575,7 @@ test("Markdown preserves small nonzero token means, ranges and bounds", () => {
 
 test("nearby percentiles stay ordered between distinct bootstrap means", async () => {
   for (const indexWins of [false, true]) {
-    const report = await originalHitsReport(10, 2, indexWins);
+    const report = await hitsReport(10, 2, indexWins);
     const result = computePairedUncertainty(report, {
       resamples: 2,
       confidenceLevel: 1e-16,
@@ -527,6 +586,21 @@ test("nearby percentiles stay ordered between distinct bootstrap means", async (
     assert.ok(Math.abs(lower - midpoint) < 1e-15);
     assert.ok(Math.abs(upper - midpoint) < 1e-15);
     assert.ok(lower <= upper, `${lower} > ${upper}`);
+  }
+});
+
+test("percentiles approaching the middle draw stay on their own side of it", async () => {
+  for (const indexWins of [true, false]) {
+    const report = await hitsReport(9, 4, indexWins, { bothWordings: true });
+    const result = computePairedUncertainty(report, {
+      resamples: 3,
+      seed: 449,
+      confidenceLevel: 1e-17,
+    });
+    // The median has six hits. Interpolation from one hit must not overshoot it.
+    const median = (indexWins ? 6 : -6) / 9;
+    const { lower, upper } = result.hitRateDiff.interval;
+    assert.ok(lower <= median && median <= upper, `[${lower}, ${upper}]`);
   }
 });
 

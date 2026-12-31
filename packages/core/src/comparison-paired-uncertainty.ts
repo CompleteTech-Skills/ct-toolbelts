@@ -215,20 +215,54 @@ function createPrng(seed: number): () => number {
   };
 }
 
-function quantile(sortedValues: readonly number[], p: number): number {
-  const index = (sortedValues.length - 1) * p;
-  const low = Math.floor(index);
-  const lower = sortedValues[low]!;
-  const upper = sortedValues[Math.ceil(index)]!;
-  if (lower === upper) return lower;
-  const weight = index - low;
-  // Across zero both terms increase with weight, and subtracting the
-  // endpoints could overflow. Otherwise interpolate a single nonnegative
-  // difference so separate rounding cannot reverse nearby percentiles.
-  if (lower <= 0 && upper >= 0) {
-    return lower * (1 - weight) + upper * weight;
+type BootstrapTail = {
+  offset: number;
+  outerWeight: number;
+  innerWeight: number;
+  tooFewDraws: boolean;
+};
+
+function bootstrapTail(
+  resamples: number,
+  confidenceLevel: number,
+): BootstrapTail {
+  // Use the shortest decimal representation, including for very small levels.
+  // Subtracting 0.95 in binary can push an exact rank of 25 past a tie.
+  const [coefficient, exponent] = confidenceLevel.toExponential().split("e");
+  const digits = coefficient.replace(".", "");
+  const places = digits.length - 1 - Number(exponent);
+  const unit = 10n ** BigInt(places);
+
+  // Divide the remaining probability by two as 5/10. Keep the rank
+  // in decimal units until the whole steps and both weights are separate.
+  const tail = (unit - BigInt(digits)) * 5n;
+  const scale = unit * 10n;
+  const rank = BigInt(resamples - 1) * tail;
+  const remainder = rank % scale;
+  return {
+    offset: Number(rank / scale),
+    outerWeight: Number(`${scale - remainder}e-${places + 1}`),
+    innerWeight: Number(`${remainder}e-${places + 1}`),
+    tooFewDraws: BigInt(resamples) * tail < scale,
+  };
+}
+
+function quantile(outer: number, inner: number, tail: BootstrapTail): number {
+  const { outerWeight, innerWeight } = tail;
+  if (innerWeight === 0 || outer === inner) return outer;
+  // Across zero the difference could overflow. For same-sign neighbors,
+  // interpolate from the value closer to zero in both search directions
+  // so rounding cannot reverse nearby percentiles.
+  if ((outer <= 0 && inner >= 0) || (inner <= 0 && outer >= 0)) {
+    return outer * outerWeight + inner * innerWeight;
   }
-  return lower + (upper - lower) * weight;
+  const [near, far, weight] =
+    Math.abs(outer) < Math.abs(inner)
+      ? [outer, inner, innerWeight]
+      : [inner, outer, outerWeight];
+  const estimate = near + (far - near) * weight;
+  // A rounded difference can overshoot the far endpoint when weight rounds to one.
+  return far > 0 ? Math.min(estimate, far) : Math.max(estimate, far);
 }
 
 function sampleStatusFor(
@@ -247,6 +281,7 @@ function summarizeMetric(
   resamples: number,
   confidenceLevel: number,
   seed: number,
+  tail: BootstrapTail,
 ): PairedUncertaintyMetric {
   if (values.length === 0) {
     return { status, mean: null, min: null, max: null, interval: null };
@@ -274,9 +309,18 @@ function summarizeMetric(
   }
   bootstrapMeans.sort((a, b) => a - b);
 
-  const alpha = 1 - confidenceLevel;
-  const lower = quantile(bootstrapMeans, alpha / 2);
-  const upper = quantile(bootstrapMeans, 1 - alpha / 2);
+  const first = tail.offset;
+  const last = resamples - 1 - tail.offset;
+  const lower = quantile(
+    bootstrapMeans[first]!,
+    bootstrapMeans[first + 1]!,
+    tail,
+  );
+  const upper = quantile(
+    bootstrapMeans[last]!,
+    bootstrapMeans[last - 1]!,
+    tail,
+  );
 
   return {
     status,
@@ -372,12 +416,14 @@ export function computePairedUncertainty(
   const sampleStatus = sampleStatusFor(pairs.length, smallSampleThreshold);
   const isSmallSample = pairs.length < smallSampleThreshold;
 
+  const tail = bootstrapTail(resamples, confidenceLevel);
   const hitRateDiff = summarizeMetric(
     pairs.map((pair) => pair.hitRateDiff),
     sampleStatus,
     resamples,
     confidenceLevel,
     seed,
+    tail,
   );
   const tokenCostDiff = summarizeMetric(
     pairs.map((pair) => pair.tokenCostDiff),
@@ -385,6 +431,7 @@ export function computePairedUncertainty(
     resamples,
     confidenceLevel,
     seed,
+    tail,
   );
 
   const warnings: string[] = [];
@@ -401,9 +448,7 @@ export function computePairedUncertainty(
       `Small sample (${pairs.length} complete pairs < ${smallSampleThreshold}); bootstrap interval is unstable and should not be read as conclusive evidence.`,
     );
   }
-  // Expect resamples * (1 - confidenceLevel) / 2 draws per tail. Compare
-  // confidence levels to avoid rounding below one at boundaries like 90% with 20 draws.
-  if (pairs.length > 0 && confidenceLevel > 1 - 2 / resamples) {
+  if (pairs.length > 0 && tail.tooFewDraws) {
     warnings.push(
       `Too few bootstrap resamples (${resamples}) for ${confidencePercent.format(confidenceLevel)} intervals. Expect fewer than one draw per tail, so both intervals may be misleading.`,
     );
