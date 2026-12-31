@@ -125,8 +125,18 @@ export function compareIndexTaskObjectAgreement(
       compareCodeUnits(left.object, right.object),
   );
 
-  const reviewer1Verbs = groupBy(reviewer1, (task) => task.verb);
-  const reviewer2Verbs = groupBy(reviewer2, (task) => task.verb);
+  const exactKeys = new Set(
+    exactMatches.map(({ verb, object }) => JSON.stringify([verb, object])),
+  );
+  const reviewer1Disagreements = reviewer1.filter(
+    ({ task }) => !exactKeys.has(JSON.stringify([task.verb, task.object])),
+  );
+  const reviewer2Disagreements = reviewer2.filter(
+    ({ task }) => !exactKeys.has(JSON.stringify([task.verb, task.object])),
+  );
+
+  const reviewer1Verbs = groupBy(reviewer1Disagreements, (task) => task.verb);
+  const reviewer2Verbs = groupBy(reviewer2Disagreements, (task) => task.verb);
   const sharedVerbsDifferentObjects: IndexTaskSharedVerbGroup[] = [];
   for (const [verb, left] of reviewer1Verbs) {
     const right = reviewer2Verbs.get(verb);
@@ -146,8 +156,14 @@ export function compareIndexTaskObjectAgreement(
     compareCodeUnits(left.verb, right.verb),
   );
 
-  const reviewer1Objects = groupBy(reviewer1, (task) => task.object);
-  const reviewer2Objects = groupBy(reviewer2, (task) => task.object);
+  const reviewer1Objects = groupBy(
+    reviewer1Disagreements,
+    (task) => task.object,
+  );
+  const reviewer2Objects = groupBy(
+    reviewer2Disagreements,
+    (task) => task.object,
+  );
   const sharedObjectsDifferentVerbs: IndexTaskSharedObjectGroup[] = [];
   for (const [object, left] of reviewer1Objects) {
     const right = reviewer2Objects.get(object);

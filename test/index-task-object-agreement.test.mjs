@@ -74,6 +74,51 @@ test("keeps many-to-many shared verb disagreements grouped without pairing", () 
   ]);
 });
 
+test("does not report repeated exact verbs as disagreements on self-comparison", () => {
+  const listing = entry("listing", [
+    { verb: "check", object: "links" },
+    { verb: "check", object: "pages" },
+  ]);
+
+  const result = compareIndexTaskObjectAgreement(listing, listing);
+
+  assert.equal(result.exactMatches.length, 2);
+  assert.deepEqual(result.sharedVerbsDifferentObjects, []);
+});
+
+test("does not report repeated exact objects as disagreements on self-comparison", () => {
+  const listing = entry("listing", [
+    { verb: "audit", object: "records" },
+    { verb: "review", object: "records" },
+  ]);
+
+  const result = compareIndexTaskObjectAgreement(listing, listing);
+
+  assert.equal(result.exactMatches.length, 2);
+  assert.deepEqual(result.sharedObjectsDifferentVerbs, []);
+});
+
+test("keeps genuine disagreement tasks when the lists also have exact matches", () => {
+  const result = compareIndexTaskObjectAgreement(
+    entry("listing", [
+      { verb: "check", object: "links" },
+      { verb: "check", object: "files" },
+    ]),
+    entry("listing", [
+      { verb: "check", object: "links" },
+      { verb: "check", object: "pages" },
+    ]),
+  );
+
+  assert.deepEqual(result.sharedVerbsDifferentObjects, [
+    {
+      verb: "check",
+      reviewer1: [{ position: 1, origin: "stated" }],
+      reviewer2: [{ position: 1, origin: "stated" }],
+    },
+  ]);
+});
+
 test("reports shared object with different verbs and unrelated tasks", () => {
   const result = compareIndexTaskObjectAgreement(
     entry("listing", [
