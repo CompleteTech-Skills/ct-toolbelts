@@ -1,0 +1,259 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { buildBeltRepairUndoHistory } from "../packages/core/src/belt-repair-undo-history.ts";
+
+const GOOD_COMMIT = "0123456789abcdef0123456789abcdef01234567";
+const BAD_COMMIT = "0123456789abcdef";
+const GOOD_FINGERPRINT = `sha256:${"a".repeat(64)}`;
+const BAD_FINGERPRINT = "sha256:bad";
+
+function makeBelt(items, { name = "undo-history", version = "1.0.0" } = {}) {
+  return [
+    "format_version: 1",
+    `name: ${name}`,
+    `version: "${version}"`,
+    'description: "A belt for undo and redo diagnostic tests."',
+    "items:",
+    ...items,
+    "",
+  ].join("\n");
+}
+
+function skill(name, commit = GOOD_COMMIT) {
+  return [
+    "  - kind: skill",
+    `    name: ${name}`,
+    "    repo: github.com/example-org/sample-skills",
+    `    path: skills/${name}`,
+    `    commit: ${commit}`,
+  ];
+}
+
+function server(name, tools) {
+  const lines = [
+    "  - kind: tool",
+    `    server: ${name}`,
+    `    package: npm:@example-org/${name}@1.0.0`,
+    "    tools:",
+  ];
+  for (const tool of tools) {
+    lines.push(`      - name: ${tool.name}`);
+    lines.push(`        fingerprint: ${tool.fingerprint}`);
+  }
+  return lines;
+}
+
+test("distinguishes first report from returned problem across A to B to A", () => {
+  const revA = makeBelt([...skill("site-check", BAD_COMMIT)]);
+  const revB = makeBelt([...skill("site-check", GOOD_COMMIT)]);
+
+  const history = buildBeltRepairUndoHistory([revA, revB, revA]);
+
+  assert.equal(history.revisionCount, 3);
+  assert.equal(history.currentRevision, 2);
+  assert.equal(history.currentOk, false);
+  assert.equal(Object.hasOwn(history, "belt"), false);
+
+  // Revision 0: first report
+  const r0 = history.revisions[0];
+  assert.equal(r0.ok, false);
+  assert.equal(r0.syntaxFailure, false);
+  assert.equal(r0.diagnostics.length, 1);
+  assert.equal(r0.diagnostics[0].status, "first-report");
+  assert.equal(r0.diagnostics[0].earlierRevision, undefined);
+  assert.equal(r0.diagnostics[0].field, "items[0].commit");
+  assert.equal(r0.diagnostics[0].line, 10);
+  assert.match(r0.diagnostics[0].fix, /40 or 64 lowercase hexadecimal/i);
+  assert.equal(r0.resolved.length, 0);
+
+  // Revision 1: valid, resolves revision 0's error
+  const r1 = history.revisions[1];
+  assert.equal(r1.ok, true);
+  assert.equal(r1.syntaxFailure, false);
+  assert.equal(r1.diagnostics.length, 0);
+  assert.equal(r1.resolved.length, 1);
+  assert.equal(r1.resolved[0].field, "items[0].commit");
+  assert.equal(Object.hasOwn(r1, "belt"), false);
+
+  // Revision 2: undone back to A, problem returns with earlier revision reference
+  const r2 = history.revisions[2];
+  assert.equal(r2.ok, false);
+  assert.equal(r2.syntaxFailure, false);
+  assert.equal(r2.diagnostics.length, 1);
+  assert.equal(r2.diagnostics[0].status, "returned");
+  assert.equal(r2.diagnostics[0].earlierRevision, 0);
+  assert.equal(r2.diagnostics[0].resolvedAtRevision, 1);
+  assert.equal(r2.diagnostics[0].field, "items[0].commit");
+  assert.equal(r2.diagnostics[0].line, 10);
+  assert.match(r2.diagnostics[0].fix, /40 or 64 lowercase hexadecimal/i);
+
+  assert.deepEqual(history.diagnostics, r2.diagnostics);
+});
+
+test("tracks a deleted and restored tool after rearranging servers", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [
+      { name: "check_links", fingerprint: BAD_FINGERPRINT },
+      { name: "check_images", fingerprint: GOOD_FINGERPRINT },
+    ]),
+    ...server("beta", [{ name: "run_scan", fingerprint: GOOD_FINGERPRINT }]),
+  ]);
+
+  // Rearrange servers (beta first, alpha second) and delete check_links
+  const rev1 = makeBelt([
+    ...server("beta", [{ name: "run_scan", fingerprint: GOOD_FINGERPRINT }]),
+    ...server("alpha", [
+      { name: "check_images", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+
+  // Restore check_links with the same bad fingerprint under rearranged alpha
+  const rev2 = makeBelt([
+    ...server("beta", [{ name: "run_scan", fingerprint: GOOD_FINGERPRINT }]),
+    ...server("alpha", [
+      { name: "check_links", fingerprint: BAD_FINGERPRINT },
+      { name: "check_images", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+
+  const history = buildBeltRepairUndoHistory([rev0, rev1, rev2]);
+
+  assert.equal(history.revisions[0].diagnostics.length, 1);
+  assert.equal(history.revisions[0].diagnostics[0].status, "first-report");
+  assert.equal(
+    history.revisions[0].diagnostics[0].field,
+    "items[0].tools[0].fingerprint",
+  );
+
+  assert.equal(history.revisions[1].ok, true);
+  assert.equal(history.revisions[1].resolved.length, 1);
+  assert.equal(
+    history.revisions[1].resolved[0].field,
+    "items[0].tools[0].fingerprint",
+  );
+
+  const restored = history.revisions[2].diagnostics;
+  assert.equal(restored.length, 1);
+  assert.equal(restored[0].status, "returned");
+  assert.equal(restored[0].earlierRevision, 0);
+  assert.equal(restored[0].resolvedAtRevision, 1);
+  assert.equal(restored[0].field, "items[1].tools[0].fingerprint");
+  assert.equal(restored[0].line, 17);
+  assert.match(restored[0].fix, /sha256:/i);
+});
+
+test("temporary syntax failure does not mark field errors fixed and final valid revision resolves all", () => {
+  const rev0 = makeBelt([...skill("broken", BAD_COMMIT)], {
+    version: "not-semver",
+  });
+  const rev1Malformed = [
+    "format_version: 1",
+    "name: undo-history",
+    'version: "not-semver"',
+    "items:",
+    "\t- kind: skill",
+    "\t  name: broken",
+    "\t  repo: github.com/example-org/sample-skills",
+    "\t  path: skills/broken",
+    `\t  commit: ${BAD_COMMIT}`,
+  ].join("\n");
+  const rev2Valid = makeBelt([...skill("broken", GOOD_COMMIT)], {
+    version: "1.0.0",
+  });
+
+  // Also test returning to the field errors right after the syntax failure
+  const historyWithReturn = buildBeltRepairUndoHistory([
+    rev0,
+    rev1Malformed,
+    rev0,
+    rev2Valid,
+  ]);
+
+  // Revision 0: two first-report field errors
+  assert.equal(historyWithReturn.revisions[0].syntaxFailure, false);
+  assert.equal(historyWithReturn.revisions[0].diagnostics.length, 2);
+  assert.ok(
+    historyWithReturn.revisions[0].diagnostics.every(
+      (d) => d.status === "first-report",
+    ),
+  );
+
+  // Revision 1: syntax failure defers field errors instead of resolving them
+  const r1 = historyWithReturn.revisions[1];
+  assert.equal(r1.ok, false);
+  assert.equal(r1.syntaxFailure, true);
+  assert.equal(r1.resolved.length, 0);
+  assert.equal(r1.deferred.length, 2);
+  assert.equal(r1.diagnostics.length, 1);
+  assert.equal(r1.diagnostics[0].status, "first-report");
+  assert.equal(r1.diagnostics[0].field, "$");
+  assert.match(r1.diagnostics[0].message, /Tab indentation/);
+
+  // Revision 2: syntax failure clears, prior field errors continue (NOT returned)
+  const r2 = historyWithReturn.revisions[2];
+  assert.equal(r2.ok, false);
+  assert.equal(r2.syntaxFailure, false);
+  assert.equal(r2.deferred.length, 0);
+  assert.equal(r2.resolved.length, 1);
+  assert.equal(r2.resolved[0].field, "$");
+  assert.equal(r2.diagnostics.length, 2);
+  for (const diag of r2.diagnostics) {
+    assert.equal(diag.status, "continuing");
+    assert.equal(diag.earlierRevision, 0);
+    assert.equal(diag.resolvedAtRevision, undefined);
+  }
+
+  // Revision 3: valid final revision resolves remaining field errors
+  const r3 = historyWithReturn.revisions[3];
+  assert.equal(r3.ok, true);
+  assert.equal(r3.syntaxFailure, false);
+  assert.equal(r3.diagnostics.length, 0);
+  assert.equal(r3.deferred.length, 0);
+  assert.equal(r3.resolved.length, 2);
+  assert.equal(historyWithReturn.currentOk, true);
+  assert.equal(Object.hasOwn(historyWithReturn, "belt"), false);
+  assert.equal(Object.hasOwn(r3, "belt"), false);
+});
+
+test("avoids guessing when repeated sibling items are indistinguishable", () => {
+  const repeated = makeBelt([
+    ...skill("same", BAD_COMMIT),
+    ...skill("same", BAD_COMMIT),
+  ]);
+
+  const history = buildBeltRepairUndoHistory([repeated, repeated]);
+
+  const r1CommitDiags = history.revisions[1].diagnostics.filter((d) =>
+    d.field.endsWith(".commit"),
+  );
+  assert.equal(r1CommitDiags.length, 2);
+  for (const diag of r1CommitDiags) {
+    assert.equal(diag.status, "ambiguous");
+    assert.equal(diag.earlierRevision, undefined);
+    assert.equal(diag.resolvedAtRevision, undefined);
+    assert.deepEqual(diag.candidateRevisions, [0]);
+    assert.ok(Number.isInteger(diag.line) && diag.line >= 1);
+    assert.match(diag.fix, /40 or 64 lowercase hexadecimal/i);
+  }
+});
+
+test("handles empty history, CRLF line endings, and never mutates or leaks a belt", () => {
+  const empty = buildBeltRepairUndoHistory([]);
+  assert.equal(empty.revisionCount, 0);
+  assert.equal(empty.currentRevision, -1);
+  assert.equal(empty.currentOk, false);
+  assert.deepEqual(empty.diagnostics, []);
+  assert.deepEqual(empty.revisions, []);
+  assert.equal(Object.hasOwn(empty, "belt"), false);
+
+  const revA = makeBelt([...skill("site-check", BAD_COMMIT)]);
+  const revB = makeBelt([...skill("site-check", GOOD_COMMIT)]);
+  const lf = buildBeltRepairUndoHistory([revA, revB, revA]);
+  const crlf = buildBeltRepairUndoHistory([
+    revA.replaceAll("\n", "\r\n"),
+    revB.replaceAll("\n", "\r\n"),
+    revA.replaceAll("\n", "\r\n"),
+  ]);
+
+  assert.deepEqual(crlf, lf);
+});
