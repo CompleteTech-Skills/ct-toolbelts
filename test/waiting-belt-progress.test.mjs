@@ -303,6 +303,19 @@ test("canonically equivalent retry IDs remain distinct after NFC in both decisio
   checkRetryDecisions("ré", "re\u0301", "ré", "re\\u{301}");
 });
 
+test("right-to-left letters cannot reorder retry IDs in either decision order", () => {
+  checkRetryDecisions("r\u{5d0}1", "r1\u{5d0}", "r\\u{5d0}1", "r1\\u{5d0}");
+});
+
+test("a supplementary right-to-left letter triggers ASCII spelling for the whole ID", () => {
+  checkRetryDecisions(
+    "é\u{1e900}1",
+    "é1\u{1e900}",
+    "\\u{e9}\\u{1e900}1",
+    "\\u{e9}1\\u{1e900}",
+  );
+});
+
 test("request labels distinguish literal escapes, whitespace and invisible characters", () => {
   const ids = ["r1\n", "r1\\u{a}", " <&>\t\u00a0\u0085\u202e\u200b\ufeff "];
   const progress = summarizeWaitingBeltProgress({
@@ -357,4 +370,19 @@ test("non-NFC headings and announcements escape each original non-ASCII code poi
     html.includes("<h3>skill:\\u{1100}\\u{1161} · \\u{e9}-e\\u{301}</h3>"),
   );
   assert.ok(view.announcement.includes("A\\u{30a} revision rev-\\u{212b}."));
+});
+
+test("right-to-left identifiers keep their logical order in headings and announcements", () => {
+  const scope = { beltName: "b\u{627}1", revision: "b1\u{627}" };
+  const progress = summarizeWaitingBeltProgress({
+    ...scope,
+    keys: [key("r1", "skill:\u{5d0}1", "1\u{5d0}", "approval", "load", scope)],
+    requests: [],
+  });
+  const view = waitingBeltProgressView(progress);
+  const html = renderNodes(view.body);
+  assert.ok(html.includes("<h2>Pending progress for b\\u{627}1</h2>"));
+  assert.ok(html.includes("<p>Revision b1\\u{627}.</p>"));
+  assert.ok(html.includes("<h3>skill:\\u{5d0}1 · 1\\u{5d0}</h3>"));
+  assert.ok(view.announcement.includes("b\\u{627}1 revision b1\\u{627}."));
 });

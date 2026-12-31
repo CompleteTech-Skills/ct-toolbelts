@@ -62,14 +62,18 @@ function keyOf(
   ]);
 }
 
-// The queue compares identifiers exactly. If NFC would change an identifier,
-// show its original non-ASCII code points. Double backslashes in either case
-// so literal escape text stays distinct.
+// JavaScript regexes lack Bidi_Class. Cover the Unicode ranges reserved for
+// right-to-left scripts, including presentation forms and supplementary blocks.
+const rtlText =
+  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
+// The queue compares identifiers exactly. Use ASCII escapes if normalization
+// or bidirectional layout could hide a difference in the original code points.
 function displayIdentifier(value: string): string {
   const toEscape =
-    value === value.normalize("NFC")
-      ? /[\\\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu
-      : /[\\\p{White_Space}\p{Cc}\P{ASCII}]/gu;
+    rtlText.test(value) || value !== value.normalize("NFC")
+      ? /[\\\p{White_Space}\p{Cc}\P{ASCII}]/gu
+      : /[\\\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu;
   return value.replace(toEscape, (character) =>
     character === "\\"
       ? "\\\\"
