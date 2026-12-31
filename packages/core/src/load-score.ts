@@ -116,15 +116,57 @@ function measuredResidentTokens(input: LoadScoreInput): Fraction {
 
 /** Returns the resident tokens included in the score's available capacity. */
 export function calculateResidentTokenTotal(input: LoadScoreInput): number {
-  return fractionToNumber(measuredResidentTokens(input));
+  return finiteFractionToNumber(
+    "residentTokens",
+    measuredResidentTokens(input),
+  );
 }
 
+const MIN_NORMAL_NUMBER = 2 ** -1022;
+
 function fractionToNumber(fraction: Fraction): number {
-  const whole = fraction.num / fraction.den;
-  const remainder = fraction.num % fraction.den;
-  if (remainder === 0n) return Number(whole);
-  const scale = fraction.den.toString().length - 1;
-  return Number(`${whole}.${remainder.toString().padStart(scale, "0")}`);
+  if (fraction.num === 0n) return 0;
+
+  let exp = fraction.num.toString(2).length - fraction.den.toString(2).length;
+  const scaledLess =
+    exp >= 0
+      ? fraction.num < fraction.den << BigInt(exp)
+      : fraction.num << BigInt(-exp) < fraction.den;
+  if (scaledLess) exp -= 1;
+
+  if (exp > 1023) return Infinity;
+  if (exp < -1075) return 0;
+
+  const shift = exp >= -1022 ? exp - 52 : -1074;
+  const dividend = shift >= 0 ? fraction.num : fraction.num << BigInt(-shift);
+  const divisor = shift >= 0 ? fraction.den << BigInt(shift) : fraction.den;
+
+  let mantissa = dividend / divisor;
+  const twiceRemainder = (dividend % divisor) << 1n;
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && (mantissa & 1n) === 1n)
+  ) {
+    mantissa += 1n;
+  }
+
+  if (exp >= -1022 && mantissa === 1n << 53n) {
+    mantissa >>= 1n;
+    exp += 1;
+    if (exp > 1023) return Infinity;
+    return Number(mantissa) * 2 ** (exp - 52);
+  }
+
+  if (mantissa === 0n) return 0;
+  return Number(mantissa) * 2 ** shift;
+}
+
+function finiteFractionToNumber(name: string, fraction: Fraction): number {
+  const value = fractionToNumber(fraction);
+  if (!Number.isFinite(value)) {
+    throw new RangeError(`${name} exceeds the representable number range`);
+  }
+  return value;
 }
 
 /** Adds finite decimal inputs without an intermediate binary floating-point sum. */
@@ -132,19 +174,31 @@ export function addDecimalNumbers(a: number, b: number): number {
   return fractionToNumber(add(decimalFraction(a), decimalFraction(b)));
 }
 
-function displayScore(
+function exactScoreFractions(
   count: number,
   tokens: Fraction,
   capacity: Fraction,
   multiplier: number,
-): { display: string; tenths: bigint } {
+): { percent: Fraction; rawScore: Fraction } {
   const factor = decimalFraction(multiplier);
+  const percent: Fraction = {
+    num: 100n * tokens.num * capacity.den,
+    den: tokens.den * capacity.num,
+  };
   // score = (count + multiplier * tokens / capacity * 100) / 2
-  const den = 2n * factor.den * tokens.den * capacity.num;
-  const num =
-    BigInt(count) * factor.den * tokens.den * capacity.num +
-    100n * factor.num * tokens.num * capacity.den;
-  const tenths = (20n * num + den) / (2n * den);
+  const scale = factor.den * tokens.den * capacity.num;
+  const rawScore: Fraction = {
+    num: BigInt(count) * scale + 100n * factor.num * tokens.num * capacity.den,
+    den: 2n * scale,
+  };
+  return { percent, rawScore };
+}
+
+function displayFromRawScore(rawScore: Fraction): {
+  display: string;
+  tenths: bigint;
+} {
+  const tenths = (20n * rawScore.num + rawScore.den) / (2n * rawScore.den);
   const fractional = tenths % 10n;
   return {
     display: `${tenths / 10n}${fractional ? `.${fractional}` : ""}`,
@@ -215,7 +269,10 @@ export function calculateLoadScore(
   if (input.freeContext !== undefined) {
     const free = nonNegativeFinite("freeContext", input.freeContext);
     capacityFraction = add(decimalFraction(free), residentTokens);
-    contextCapacity = fractionToNumber(capacityFraction);
+    contextCapacity = finiteFractionToNumber(
+      "contextCapacity",
+      capacityFraction,
+    );
   } else if (input.totalContext !== undefined) {
     contextCapacity = nonNegativeFinite("totalContext", input.totalContext);
     capacityFraction = decimalFraction(contextCapacity);
@@ -230,7 +287,7 @@ export function calculateLoadScore(
     throw new RangeError("item count must be a safe integer");
   }
   const scoredItemCount = Number(exactItemCount);
-  const tokensUsed = fractionToNumber(exactTokens);
+  const tokensUsed = finiteFractionToNumber("tokensUsed", exactTokens);
   if (contextCapacity === null || contextCapacity === 0 || !capacityFraction) {
     return {
       itemCount: scoredItemCount,
@@ -243,14 +300,33 @@ export function calculateLoadScore(
     };
   }
 
-  const percentUsed = (tokensUsed / contextCapacity) * 100;
-  const rawScore = (scoredItemCount + multiplier * percentUsed) / 2;
-  const { display, tenths } = displayScore(
-    scoredItemCount,
-    exactTokens,
-    capacityFraction,
-    multiplier,
-  );
+  const { percent: percentFraction, rawScore: rawScoreFraction } =
+    exactScoreFractions(
+      scoredItemCount,
+      exactTokens,
+      capacityFraction,
+      multiplier,
+    );
+  const quotient = tokensUsed / contextCapacity;
+  const rawPercentUsed = quotient * 100;
+  const percentUsed =
+    exactTokens.num === 0n
+      ? 0
+      : Number.isFinite(rawPercentUsed) && quotient >= MIN_NORMAL_NUMBER
+        ? rawPercentUsed
+        : fractionToNumber(percentFraction);
+  const product = multiplier * percentUsed;
+  const rawFloat = (scoredItemCount + product) / 2;
+  const rawScore =
+    multiplier === 0 || exactTokens.num === 0n
+      ? scoredItemCount / 2
+      : Number.isFinite(rawFloat) &&
+          Number.isFinite(product) &&
+          quotient >= MIN_NORMAL_NUMBER &&
+          product >= MIN_NORMAL_NUMBER
+        ? rawFloat
+        : fractionToNumber(rawScoreFraction);
+  const { display, tenths } = displayFromRawScore(rawScoreFraction);
   const level: LoadScoreLevel =
     tenths >= 750n
       ? "strong-warning"
