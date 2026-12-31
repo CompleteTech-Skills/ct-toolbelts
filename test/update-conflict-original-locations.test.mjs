@@ -170,6 +170,74 @@ test("retains both conflicting namesakes under a plain label and separates quali
   );
 });
 
+test("warns when two identities compete for a single distinct conflict at review", () => {
+  const alpha = skill("guide", "alpha", "b");
+  const gain = skill("docs", "beta");
+  for (const [namesake, change] of [
+    [skill("guide", "beta"), skill("guide", "beta", "c")],
+    [server("guide", [tool("read")]), server("guide", [], "2.0.0")],
+  ]) {
+    const items = [skill("guide"), namesake, skill("docs")];
+    const offer = proposal(items, [alpha, gain], offerDistinctBeltUpdate);
+    assert.deepEqual(offer.gained, [
+      "docs (github.com/example-org/beta/skills/docs)",
+    ]);
+    assert.deepEqual(offer.conflicts, ["guide"]);
+    assert.deepEqual(
+      proposal(items, [change, gain], offerDistinctBeltUpdate),
+      offer,
+    );
+
+    const supplied = [change, gain, alpha];
+    assert.equal(
+      proposal(items, supplied, offerDistinctBeltUpdate).conflicts.length,
+      2,
+    );
+    const [row] = updateConflictOriginalLocations(offer, supplied);
+    assert.equal(row.ambiguous, true);
+    assert.deepEqual(
+      row.matches.map(({ original, incoming }) => [original, incoming]),
+      [
+        [position(1), [position(3)]],
+        [position(2), [position(1)]],
+      ],
+    );
+    const html = renderPage(
+      updateConflictOriginalLocationsView(offer, supplied),
+    );
+    assert.match(
+      html,
+      /Possible originals.*Original item 1.*Addition 3.*Original item 2.*Addition 1/s,
+    );
+
+    const [missing] = updateConflictOriginalLocations(offer, [gain]);
+    assert.equal(missing.ambiguous, true);
+    assert.deepEqual(
+      missing.matches.map((match) => match.incoming),
+      [[], []],
+    );
+    const [repeated] = updateConflictOriginalLocations(offer, [
+      alpha,
+      gain,
+      alpha,
+    ]);
+    assert.deepEqual(resolvedItemPositions(repeated), [1, 1, 3]);
+
+    const recorded = locatedProposal(items, [alpha, gain]);
+    assert.deepEqual(updateConflictOriginalLocations(recorded, supplied), [
+      { label: "guide", matches: [row.matches[0]] },
+    ]);
+    const plain = proposal(items, supplied);
+    assert.deepEqual(updateConflictOriginalLocations(plain, supplied), [
+      { label: "guide", matches: row.matches },
+    ]);
+    assert.doesNotMatch(
+      renderPage(updateConflictOriginalLocationsView(plain, supplied)),
+      /Possible originals/,
+    );
+  }
+});
+
 test("separates a namesake server and skill in distinct offers and groups them in plain offers", () => {
   const items = [skill("guide"), server("guide", [tool("read")])];
   const additions = [
@@ -330,6 +398,10 @@ test("a bare gain and single conflict in a distinct offer rule out the server am
     updateConflictOriginalLocations(candidate, gains)[0].matches.map(
       ({ kind, original, incoming }) => [kind, original, incoming],
     );
+  assert.equal(
+    updateConflictOriginalLocations(offer, gains)[0].ambiguous,
+    true,
+  );
   assert.deepEqual(possible(offer), [
     ["skill", position(1), []],
     ["skill", position(null), []],
@@ -917,6 +989,7 @@ test("identifies possible originals when a plain label lacks candidate evidence"
     [skill("guide", "beta", "b"), skill("extra")],
   );
   const [row] = updateConflictOriginalLocations(offer, []);
+  assert.equal(row.ambiguous, true);
   assert.deepEqual(
     row.matches.map((match) => match.original),
     [position(1), position(2)],

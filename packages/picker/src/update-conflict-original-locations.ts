@@ -216,10 +216,14 @@ export function updateConflictOriginalLocations(
 
     const confirmed = matches.filter((match) => match.incoming.length > 0);
     if (indices.length === 1) {
-      // Plain offers group all conflicts with the same display label.
+      // Only a plain offer can group several confirmed identities in one row.
+      const candidates = confirmed.length ? confirmed : matches;
+      const ambiguous =
+        candidates.length > 1 && (distinct || confirmed.length === 0);
       rows[indices[0]] = {
         label,
-        matches: confirmed.length ? confirmed : matches,
+        matches: candidates,
+        ...(ambiguous ? { ambiguous: true } : {}),
       };
       continue;
     }
@@ -265,10 +269,7 @@ function renderConflict({
   ambiguous,
 }: UpdateConflictLocation): ViewNode {
   const details: ViewNode[] = [];
-  if (
-    ambiguous ||
-    (matches.length > 1 && matches.every((match) => !match.incoming.length))
-  ) {
+  if (ambiguous) {
     details.push(
       el(
         "p",
