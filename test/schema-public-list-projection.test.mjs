@@ -46,6 +46,7 @@ function makeFixtures() {
     format_version: 1,
     name: "minimal-omitted",
     version: "0.1.0-alpha.1+build.4",
+    license: "CC-BY-4.0",
     items: [
       {
         kind: "skill",
@@ -125,6 +126,7 @@ function makeFixtures() {
     format_version: 1,
     name: "unscoped-and-oci",
     version: "1.0.0+meta.9",
+    license: "CC-BY-4.0",
     tasks: ["verify outputs"],
     items: [
       {

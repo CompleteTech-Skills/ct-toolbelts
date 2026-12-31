@@ -22,6 +22,8 @@ const repoRoot = fileURLToPath(new URL("../", import.meta.url));
 const STAGED_MODULES = [
   "belt-list-cli.ts",
   "belt-list.ts",
+  "public-belt-file.ts",
+  "index-entry.ts",
   "belt-reader.ts",
   "belt.schema.json",
   "public-list-limit.ts",

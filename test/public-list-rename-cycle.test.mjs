@@ -221,10 +221,10 @@ test("public list handles a coordinated three-belt rename cycle", async (t) => {
   );
   assert.match(
     incomplete.problems[0].message,
-    /Belt name "bravo" does not match file name "alpha"/,
+    /Belt name must match its file name\./,
   );
   assert.match(
     incomplete.problems[1].message,
-    /Belt name "charlie" does not match file name "bravo"/,
+    /Belt name must match its file name\./,
   );
 });

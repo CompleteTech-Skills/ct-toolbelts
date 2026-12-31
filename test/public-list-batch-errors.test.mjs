@@ -7,6 +7,7 @@ function skillBelt(name) {
     "format_version: 1",
     `name: ${name}`,
     "version: 1.0.0",
+    "license: CC-BY-4.0",
     "items:",
     "  - kind: skill",
     `    name: ${name}-skill`,
@@ -38,6 +39,7 @@ const localOnlyServer = {
     "format_version: 1",
     "name: server",
     "version: 1.0.0",
+    "license: CC-BY-4.0",
     "items:",
     "  - kind: tool",
     "    server: local-only",
@@ -56,24 +58,27 @@ test("reports every batch error in stable order and succeeds as files are correc
   assert.deepEqual(failed.problems, [
     {
       file: "belts/fields.yaml",
-      message: "line 1 (format_version): Value is not allowed.",
+      message: "line 1 (format_version): Value is not allowed. Use 1.",
     },
     {
       file: "belts/fields.yaml",
       message:
-        "line 3 (version): Text does not match the belt format or its limits.",
+        "line 3 (version): Text does not match the belt format or its limits. Use a SemVer version such as 1.2.3, with optional prerelease or build metadata.",
     },
     {
       file: "belts/fields.yaml",
-      message: "line 4 (items): List length is outside the allowed limit.",
+      message:
+        "line 4 (items): List length is outside the allowed limit. Use between 1 and 50 entries.",
     },
     {
       file: "belts/renamed.yaml",
-      message: 'Belt name "other-name" does not match file name "renamed".',
+      message:
+        "line 2 (name): Belt name must match its file name. Set name to the file name without the .yaml extension.",
     },
     {
       file: "belts/server.yaml",
-      message: "line 5 (items[0]): Portable tool servers require an origin.",
+      message:
+        "line 6 (items[0]): Portable tool servers require an origin. Add exactly one package or URL origin.",
     },
   ]);
   assert.equal("list" in failed, false);

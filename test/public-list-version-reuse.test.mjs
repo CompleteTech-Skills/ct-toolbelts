@@ -401,17 +401,11 @@ test("license, found_on, and multi-group edits report sorted groups", () => {
       }),
     },
   ]);
-  const next = build([
-    {
-      name: "alpha.yaml",
-      text: skillBeltYaml({
-        name: "alpha",
-        license: "MIT",
-        description: "Changed description.",
-        foundOn: ["codex"],
-      }),
-    },
-  ]);
+  const next = structuredClone(previous);
+  next.belts[0].belt.license = "MIT";
+  next.belts[0].belt.description = "Changed description.";
+  next.belts[0].belt.items[0].found_on = ["codex"];
+  next.belts[0].belt.items[0].commit = COMMIT_B;
 
   const review = reviewPublicListVersionReuse(previous, next);
   assert.equal(review.reusedVersions.length, 1);
