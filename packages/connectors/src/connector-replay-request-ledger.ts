@@ -36,6 +36,17 @@ function firstParameterValues(
   return undefined;
 }
 
+function firstNamedParameterValues(
+  url: URL,
+  names: readonly string[],
+): string[] | undefined {
+  for (const name of names) {
+    const values = url.searchParams.getAll(name);
+    if (values.length > 0) return [name, ...values];
+  }
+  return undefined;
+}
+
 function normalizedNumber(
   value: string[] | undefined,
   fallback: string,
@@ -74,7 +85,7 @@ function dimensions(value: unknown): RequestDimensions {
     owner:
       url === undefined
         ? undefined
-        : firstParameterValues(url, ["owner", "creator"]),
+        : firstNamedParameterValues(url, ["owner", "creator"]),
     limit:
       url === undefined
         ? ["10"]

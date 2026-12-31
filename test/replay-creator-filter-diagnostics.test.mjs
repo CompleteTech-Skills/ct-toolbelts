@@ -142,3 +142,35 @@ test("keeps ordinary owner requests and creator presence and multiplicity distin
     },
   });
 });
+
+test("reports owner and creator parameter renames that replay rejects", async () => {
+  for (const [recorded, observed] of [
+    ["owner=alice", "creator=alice"],
+    ["creator=", "owner="],
+  ]) {
+    const ledger = createConnectorReplayRequestLedger({
+      exchanges: [
+        exchange(
+          `https://skillsmp.com/api/v1/skills/search?q=widgets&${recorded}`,
+          "recorded",
+        ),
+      ],
+    });
+
+    await assert.rejects(
+      ledger.fetch(
+        `https://skillsmp.com/api/v1/skills/search?q=widgets&${observed}`,
+        fetchOptions,
+      ),
+      UnexpectedRequestError,
+    );
+    assert.deepEqual(ledger.compare(), {
+      equal: false,
+      difference: {
+        position: 1,
+        kind: "request-mismatch",
+        dimensions: ["owner"],
+      },
+    });
+  }
+});
