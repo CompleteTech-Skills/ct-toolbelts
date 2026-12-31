@@ -293,6 +293,55 @@ function renderedSwitches(view) {
   ];
 }
 
+for (const [scenario, names] of [
+  ["distinct", ["Alpha", "Beta", "Gamma"]],
+  ["identical", ["Shared", "Shared", "Shared"]],
+  ["visually identical", ["Shared", "Sha\u200bred", "Shar\u2060ed"]],
+]) {
+  test("zero-width task differences with " + scenario + " result names", () => {
+    const objects = ["links", "li\u200bnks", "li\u2060nks"];
+    const entries = objects.map((object, i) =>
+      checkIndexEntry({
+        ...makeEntry("belt-" + i, { tasks: [["check", object]] }),
+        name: names[i],
+      }),
+    );
+    const filters = { category: "testing-and-quality" };
+    const view = browseTaskCooccurrenceView(entries, filters);
+    for (const html of renderedSwitches(view)) {
+      const labels = new Map();
+      for (const [form] of html.matchAll(/<form\b[^>]*>.*?<\/form>/gs)) {
+        const submitted = readRenderedSwitch(form);
+        assert.equal(submitted.ok, true);
+        const task = submitted.filters.task;
+        const i = objects.findIndex((object) => task === "check " + object);
+        assert.notEqual(i, -1);
+        assert.deepEqual(submitted.filters, { ...filters, task });
+        assert.deepEqual(
+          applyIndexFilters(entries, submitted.filters).map(
+            (entry) => entry.id,
+          ),
+          ["belt-" + i],
+        );
+        const [, label] = form.match(/<button\b[^>]*>(.*?)<\/button>/s);
+        labels.set(task, label.replace(/[\u200b\u2060]/gu, ""));
+      }
+      assert.equal(new Set(labels.values()).size, objects.length);
+      if (scenario === "distinct") {
+        for (const [i, object] of objects.entries()) {
+          assert.ok(
+            labels.get("check " + object).endsWith("includes " + names[i]),
+          );
+        }
+      } else {
+        assert.match(labels.get("check links"), /spelled .*links$/);
+        assert.match(labels.get("check li\u200bnks"), /li\[U\+200B\]nks$/);
+        assert.match(labels.get("check li\u2060nks"), /li\[U\+2060\]nks$/);
+      }
+    }
+  });
+}
+
 for (const [label, character] of [
   ["NUL", "\0"],
   ["lone high surrogate", "\ud800"],

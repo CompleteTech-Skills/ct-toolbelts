@@ -130,7 +130,14 @@ function codePointLabel(character: string): string {
 }
 
 function visibleText(text: string): string {
-  return text.normalize("NFC").replace(/\s+/gu, " ").trim().toLowerCase();
+  // Ignore invisible distinctions only for display comparisons. Remove them
+  // before NFC so they cannot separate a letter from a combining mark.
+  return text
+    .replace(/\p{Default_Ignorable_Code_Point}/gu, "")
+    .normalize("NFC")
+    .replace(/\s+/gu, " ")
+    .trim()
+    .toLowerCase();
 }
 
 // A result name cannot distinguish spellings if even the results look alike.
