@@ -313,6 +313,9 @@ test("cancellation and not-now never write; unchanged update uses conditional re
     promptChoice("update"),
   ).present();
   assert.equal(updateResult.status, "updated");
+  const confirmation = renderPage(updateResult.view);
+  assert.match(confirmation, /sample-belt&quot; updated to version 1\.3\.0\./);
+  assert.doesNotMatch(confirmation, /<form\b|in place to version/);
   assert.equal(unchanged.replaceCalls, 1);
   assert.equal(unchanged.writes, 0);
 

@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { offerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
-import { renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 import {
   UPDATE_BELT_ACTION,
   submitUpdateBelt,
@@ -140,6 +143,16 @@ for (const [version, next] of [
     assert.equal(
       view.announcement,
       `Belt "${receipt.current.name}" updated to version ${receipt.current.version}.`,
+    );
+    const { main } = renderUpdate(view);
+    assert.ok(
+      main.includes(
+        `Belt &quot;${receipt.current.name}&quot; updated to version ${receipt.current.version}.`,
+      ),
+    );
+    assert.doesNotMatch(
+      main,
+      /<form\b|<button\b|belt-update-outcome|in place to version/,
     );
     assert.equal(receipt.originalMatchesReviewedCopy, false);
     assert.equal(entries.size, 1);

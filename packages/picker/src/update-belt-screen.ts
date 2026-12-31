@@ -449,6 +449,19 @@ export async function submitUpdateBelt(
   }
 
   const result = await answerBeltUpdate({ offer, belt, answer, library });
+  const message = messageFor(result);
+  if (result.status === "updated") {
+    return {
+      result,
+      requiresFreshOffer: false,
+      view: {
+        title: "Update belt",
+        body: [el("p", { role: "status" }, message)],
+        announcement: message,
+      },
+    };
+  }
+
   const requiresFreshOffer =
     options.requiresFreshOffer === true || result.status === "changed";
   const shouldKeepName =
@@ -460,7 +473,7 @@ export async function submitUpdateBelt(
     requiresFreshOffer,
     view: updateBeltView(offer, {
       name: shouldKeepName ? enteredName : "",
-      message: messageFor(result),
+      message,
       requiresFreshOffer,
     }),
   };
