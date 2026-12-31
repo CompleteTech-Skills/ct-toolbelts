@@ -788,18 +788,24 @@ function hasControl(nodes: readonly ViewNode[], id: string): boolean {
   );
 }
 
+// Callers can reuse mutable search rows and source lists between updates.
+function snapshotOptions(input: PagedSelectionOptions): PagedSelectionOptions {
+  return {
+    ...input,
+    rows: structuredClone(input.rows),
+    skipped: structuredClone(input.skipped ?? []),
+    pendingSources: input.pendingSources?.slice(),
+    unresolvedSelectionIds: input.unresolvedSelectionIds?.slice(),
+  };
+}
+
 /**
  * Manage paged search selection feedback, off-page name review, return
  * navigation without losing checked rows, and score-preview reconciliation.
  */
 export function createPagedSelectionController(initial: PagedSelectionOptions) {
-  let options: PagedSelectionOptions = {
-    ...initial,
-    rows: [...initial.rows],
-    skipped: [...(initial.skipped ?? [])],
-    selectedIds: uniqueIds(initial.selectedIds),
-    pageSize: normalizePageSize(initial.pageSize),
-  };
+  let options = snapshotOptions(initial);
+  let lastResults: PagedSelectionSnapshot | undefined;
   // Retain identity evidence while a requested row is temporarily absent.
   const requested = new Map<string, SelectionItemDetail>();
   let revision = 0;
@@ -811,7 +817,7 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
     announcementOverride?: string | null,
     summary = summarizePagedSelection(nextOptions),
   ): PagedSelectionState {
-    const version = String(++revision);
+    const version = String(revision + 1);
     const effectiveMode =
       nextMode === "off-page-review" && summary.offPageSelectedCount === 0
         ? "results"
@@ -839,7 +845,16 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
       if (!selected.has(id)) requested.delete(id);
     }
     for (const item of resolvedItems(summary)) requested.set(item.id, item);
+    lastResults = summary;
+    return present(effectiveMode, view, summary, focusTarget);
+  }
 
+  function present(
+    mode: PagedSelectionState["mode"],
+    view: PickerView,
+    summary: PagedSelectionSnapshot,
+    focusTarget: PagedSelectionFocusTarget,
+  ): PagedSelectionState {
     if (
       focusTarget.kind === "control" &&
       !hasControl(view.body, focusTarget.id)
@@ -852,16 +867,17 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
     }
 
     return {
-      mode: effectiveMode,
+      mode,
       text: options.text,
       page: summary.page,
       pageSize: summary.pageSize,
       view,
       update: renderUpdate(view),
       pageHtml: renderPage(view),
-      summary,
+      // Keep page rows and identity evidence private across navigation.
+      summary: structuredClone(summary),
       focusTarget,
-      version,
+      version: String(++revision),
     };
   }
 
@@ -872,7 +888,7 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
   });
 
   function update(next: PagedSelectionOptions): PagedSelectionState {
-    const summary = summarize(next, current.summary);
+    const summary = summarize(next, lastResults);
     current = render(
       next,
       current.mode,
@@ -1021,6 +1037,7 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
     },
 
     updateSelection(nextSelectedIds: readonly string[]): PagedSelectionState {
+      if (!lastResults) return current;
       const selected = new Set(nextSelectedIds);
       return update({
         ...options,
@@ -1041,9 +1058,7 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
           return !old || !row || sameIdentity(old, row);
         });
       return update({
-        ...next,
-        rows: [...next.rows],
-        skipped: [...(next.skipped ?? [])],
+        ...snapshotOptions(next),
         page: next.page ?? options.page,
         pageSize: next.pageSize ?? options.pageSize,
         selectedIds,
@@ -1054,23 +1069,40 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
       snapshot: SearchSelectionSnapshot,
       previewReturn: SearchPreviewReturnState,
     ): PagedSelectionState {
-      const returnedState = returnToSearchResults(snapshot, previewReturn);
-      const results =
-        returnedState.state === "results" || returnedState.state === "offline"
-          ? returnedState
-          : undefined;
-      const nextOptions: PagedSelectionOptions = {
-        text: snapshot.text,
-        rows: snapshot.rows,
-        skipped: snapshot.skipped,
+      const results = returnToSearchResults(snapshot, previewReturn);
+      if (results.state !== "results" && results.state !== "offline") {
+        // There are no pages or editable checks until a result set arrives.
+        options = { text: snapshot.text, rows: [], pageSize: options.pageSize };
+        requested.clear();
+        lastResults = undefined;
+        const view = searchView(results);
+        const pageRangeSummary = summarizeSelectionRowRanges(results);
+        current = present(
+          "results",
+          view,
+          {
+            ...summarizePagedSelection(options),
+            pageRangeSummary,
+            summaryText: view.announcement ?? pageRangeSummary.spoken,
+            announcement: view.announcement,
+          },
+          {
+            id: HEADING_FOCUS_TARGET_ID,
+            kind: "heading",
+            reason: "Returned from score preview to search.",
+          },
+        );
+        return current;
+      }
+      const nextOptions = snapshotOptions({
         ...results,
-        stateKind: results?.state,
+        stateKind: results.state,
         page: options.page,
         pageSize: options.pageSize,
-      };
+      });
       const nextSummary = summarize(
         nextOptions,
-        current.summary,
+        lastResults,
         previewReturn.text === snapshot.text
           ? previewReturn.picks.map((pick) => pick.id)
           : [],
@@ -1080,7 +1112,7 @@ export function createPagedSelectionController(initial: PagedSelectionOptions) {
           ? `Returned from score preview to page ${nextSummary.page} of ${nextSummary.totalPages}. ${nextSummary.summaryText}`
           : `Returned from score preview. ${nextSummary.announcement}`;
       const accountedFor = new Set([
-        ...(results?.selectedIds ?? []),
+        ...(results.selectedIds ?? []),
         ...nextSummary.removedDuringRefresh.map((item) => item.id),
       ]);
       const discarded = previewReturn.picks.filter(

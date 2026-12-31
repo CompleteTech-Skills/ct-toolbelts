@@ -16,7 +16,7 @@ import {
   updateSearchPreviewReturn,
 } from "../packages/picker/src/search-preview-return.ts";
 import { buildSearchSelection } from "../packages/picker/src/search-result-selection.ts";
-import { readPicks } from "../packages/picker/src/search-view.ts";
+import { readPicks, searchView } from "../packages/picker/src/search-view.ts";
 import { searchWithProgress } from "../packages/picker/src/search-progress-selection.ts";
 
 function makeRow(id, name, overrides = {}) {
@@ -1037,3 +1037,130 @@ test("identifies both sides when two selected rows exchange names", () => {
     /Added Beta.*id a.*Alpha.*id b.*Removed Alpha.*id a.*Beta.*id b/,
   );
 });
+
+for (const source of ["initialization", "refresh", "preview return"]) {
+  test(`paging retains the checked identity when rows from ${source} are reused`, () => {
+    const snapshot = searchSnapshot(sampleRows.slice(0, 2));
+    const { rows } = snapshot;
+    const options = {
+      text: snapshot.text,
+      rows,
+      pageSize: 1,
+      selectedIds: ["b"],
+    };
+    const controller = createPagedSelectionController(options);
+    if (source === "refresh") controller.refresh({ text: snapshot.text, rows });
+    if (source === "preview return") {
+      const preview = submitPreview(controller.state, snapshot, ["b"]);
+      controller.returnFromScorePreview(snapshot, preview);
+    }
+
+    const original = structuredClone(rows[1]);
+    rows[1].name = "Replacement";
+    rows[1].sources[0] = "another source";
+    const next = act(controller, SELECTION_PAGE_NEXT_ACTION);
+    assert.deepEqual(next.summary.pageRows, [original]);
+    assert.match(next.update.main, /value="b"[^>]*checked/);
+    assert.doesNotMatch(next.update.main, /Replacement/);
+
+    const changed = controller.refresh({ text: snapshot.text, rows });
+    assert.equal(changed.summary.totalSelectedCount, 0);
+    assert.match(changed.update.announcement, /No longer in results: Beta/);
+    assert.doesNotMatch(changed.update.main, /value="b"[^>]*checked/);
+  });
+}
+
+test("editing a published page cannot change the row or sources used for review and refresh", () => {
+  const rows = [makeRow("a", "Alpha"), makeRow("b", "Beta")];
+  const controller = createPagedSelectionController({
+    ...page,
+    rows,
+    pageSize: 1,
+    selectedIds: ["a"],
+  });
+  const [published] = controller.state.summary.pageRows;
+  published.name = "Replacement";
+  published.sources[0] = "another source";
+  act(controller, SELECTION_PAGE_NEXT_ACTION);
+  const review = act(controller, OFF_PAGE_REVIEW_ACTION);
+  assert.match(review.update.main, /Alpha/);
+  assert.deepEqual(review.summary.offPageSelected[0].sources, ["skills.sh"]);
+  assert.deepEqual(rows[0], makeRow("a", "Alpha"));
+  review.summary.offPageSelected[0].sources[0] = "another source";
+  rows[0].sources[0] = "another source";
+  const changed = controller.refresh({ text: page.text, rows });
+  assert.equal(changed.summary.totalSelectedCount, 0);
+  assert.match(changed.update.announcement, /No longer in results: Alpha/);
+});
+
+test("paging keeps source status and unresolved picks from the last refresh", () => {
+  const controller = createPagedSelectionController(page);
+  const skipped = [{ ...timeout }];
+  const pendingSources = ["pending"];
+  const unresolvedSelectionIds = ["lost"];
+  controller.refresh({
+    ...page,
+    selectedIds: ["lost", "unverified"],
+    skipped,
+    pendingSources,
+    unresolvedSelectionIds,
+  });
+  skipped[0].source = "changed";
+  pendingSources.length = 0;
+  unresolvedSelectionIds.length = 0;
+  const next = act(controller, SELECTION_PAGE_NEXT_ACTION);
+  assert.deepEqual(next.summary.missingSelectedIds, ["lost"]);
+  assert.match(next.update.announcement, /could not be checked: unverified/);
+  assert.match(next.update.announcement, /Still searching: pending/);
+  assert.match(next.update.announcement, /Skipped sources: slow/);
+});
+
+for (const state of [
+  { state: "error", text: page.text, message: "Index unavailable" },
+  { state: "loading", text: page.text },
+  { state: "empty" },
+]) {
+  test(`preview return preserves the ${state.state} search view until results arrive`, () => {
+    const snapshot = searchSnapshot();
+    const controller = createPagedSelectionController({
+      ...page,
+      rows: snapshot.rows,
+      selectedIds: ["a", "c"],
+    });
+    const preview = submitPreview(controller.state, snapshot, ["a", "c"]);
+    const returned = controller.returnFromScorePreview(
+      { ...searchSnapshot([]), state },
+      preview,
+    );
+    const expected = searchView(state);
+    assert.deepEqual(returned.view, expected);
+    assert.equal(returned.update.announcement, expected.announcement);
+    assert.equal(returned.summary.announcement, expected.announcement);
+    assert.equal(returned.summary.pageRangeSummary.state, state.state);
+    assert.deepEqual(returned.summary.pageRows, []);
+    assert.equal(returned.summary.totalSelectedCount, 0);
+    assert.doesNotMatch(
+      returned.update.main,
+      /No results|paged-selection-summary|pick-items/,
+    );
+    assertFocusTargetValid(returned);
+    assert.equal(returned.focusTarget.kind, "heading");
+    assert.equal(
+      controller.handle({
+        action: [SELECTION_PAGE_NEXT_ACTION],
+        version: [returned.version],
+      }).handled,
+      false,
+    );
+    assert.deepEqual(controller.updateSelection(["a"]).view, expected);
+
+    const refreshed = controller.refresh({
+      text: page.text,
+      rows: snapshot.rows,
+    });
+    assert.equal(refreshed.summary.pageRangeSummary.state, "results");
+    assert.equal(refreshed.summary.totalSelectedCount, 0);
+    assert.match(refreshed.update.announcement, /Page 1 of 2/);
+    assert.match(refreshed.update.main, /Alpha/);
+  });
+}
