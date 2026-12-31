@@ -91,6 +91,42 @@ export async function compareCachedSkillFolderRevisionSequence(
   const gaps: CachedSkillFolderRevisionSequence["gaps"] = [];
   const pathChanges = new Map<string, IntermediateFolderPathChange[]>();
 
+  if (identities.length === 1) {
+    const identity = identities[0]!;
+    const result = await compare(identity, identity, options.cacheRoot);
+    if (!result.complete) {
+      const gap = {
+        step: 1,
+        from: identity,
+        to: identity,
+        missing: [
+          ...new Map(
+            result.missing.map((item) => [item.commit, item]),
+          ).values(),
+        ],
+      };
+      gaps.push(gap);
+      steps.push({ ...gap, diff: null });
+    } else {
+      steps.push({
+        step: 1,
+        from: identity,
+        to: identity,
+        diff: result,
+        missing: [],
+      });
+    }
+    return {
+      complete: result.complete,
+      identities,
+      netChanges: result.complete ? result : null,
+      steps,
+      gaps,
+      intermediateOnly: [],
+      endpointGap: result.complete ? null : result,
+    };
+  }
+
   for (let index = 0; index + 1 < identities.length; index += 1) {
     const from = identities[index]!;
     const to = identities[index + 1]!;

@@ -208,3 +208,22 @@ test("reports endpoint changes and intermediate only edits with step evidence an
   assert.deepEqual(withGap.netChanges.added, ["endpoint"]);
   assert.deepEqual(withGap.intermediateOnly, []);
 });
+
+test("reports a missing lone pin as a gap", async (t) => {
+  const temporary = await mkdtemp(join(tmpdir(), "folder-single-pin-"));
+  t.after(() => rm(temporary, { recursive: true, force: true }));
+  const identity = {
+    repository: "example-org/synthetic",
+    folder: "skills/demo",
+    commit: "a".repeat(40),
+  };
+  const result = await compareCachedSkillFolderRevisionSequence({
+    identities: [identity],
+    cacheRoot: join(temporary, "cache"),
+  });
+  assert.equal(result.complete, false);
+  assert.deepEqual(result.gaps, [
+    { step: 1, from: identity, to: identity, missing: [identity] },
+  ]);
+  assert.equal(result.steps[0].diff, null);
+});

@@ -99,6 +99,21 @@ test("kind-only filtering has a zero gain when no text match is hidden", () => {
   assert.deepEqual(result.filterCounterfactuals.additionalMatches, { kind: 0 });
 });
 
+test("uses normalized effective words when deciding whether text remains", () => {
+  const entries = [
+    entry("tm", { name: "TM", kind: marked("skill") }),
+    entry("paint", { name: "paint", kind: marked("tool") }),
+  ];
+  const query = { text: "™", filters: { kind: "skill" } };
+  const result = searchIndexWithCounterfactuals(entries, query);
+  assert.equal(result.total, 1);
+  assert.deepEqual(result.filterCounterfactuals.additionalMatches, { kind: 0 });
+  assert.deepEqual(
+    result.filterCounterfactuals.additionalMatches,
+    independentGains(entries, query),
+  );
+});
+
 test("filter-only queries count every entry when the only filter is removed", () => {
   for (const entries of [
     [

@@ -43,7 +43,58 @@ function keyboardSubmitSearch(view, text) {
   )[0];
   assert.ok(searchInput, "search text control exists");
   assert.ok(submit, "native submit button exists");
-  return { action: "search", text };
+  assert.notEqual(searchInput.attrs.disabled, true, "search input is enabled");
+  assert.notEqual(submit.attrs.disabled, true, "search submit is enabled");
+  const action = findElements(
+    form.children,
+    (node) =>
+      node.tag.toLowerCase() === "input" && node.attrs.name === "action",
+  )[0];
+  assert.ok(action, "search action is rendered in the form");
+  searchInput.attrs.value = text;
+  return { action: action.attrs.value, text: searchInput.attrs.value };
+}
+
+function submittedPickValues(view) {
+  const pickForm = findElements(
+    view.body,
+    (node) =>
+      node.tag.toLowerCase() === "form" && node.attrs.id === "pick-items-form",
+  )[0];
+  assert.ok(pickForm, "pick submission form is rendered");
+  const labels = findElements(
+    view.body,
+    (node) => node.tag.toLowerCase() === "label",
+  );
+  const replacementLabel = labels.find((label) =>
+    textOf(label).includes("Gamma Diagrammer"),
+  );
+  assert.ok(replacementLabel, "replacement checkbox has its visible label");
+  const checkbox = findElements(
+    view.body,
+    (node) =>
+      node.tag.toLowerCase() === "input" &&
+      node.attrs.id === replacementLabel.attrs.for,
+  )[0];
+  assert.ok(checkbox, "replacement label resolves to a checkbox");
+  assert.equal(checkbox.attrs.type, "checkbox");
+  assert.equal(checkbox.attrs.name, "item");
+  assert.equal(checkbox.attrs.form, pickForm.attrs.id);
+  assert.notEqual(
+    checkbox.attrs.disabled,
+    true,
+    "replacement checkbox is enabled",
+  );
+  const checked = findElements(
+    view.body,
+    (node) =>
+      node.tag.toLowerCase() === "input" &&
+      node.attrs.type === "checkbox" &&
+      node.attrs.name === checkbox.attrs.name &&
+      node.attrs.form === pickForm.attrs.id &&
+      node.attrs.checked === true,
+  );
+  return { item: checked.map((node) => node.attrs.value) };
 }
 
 function assertRenderedState(state, expectedAnnouncement) {
@@ -163,6 +214,7 @@ test("keyboard search reentry replaces same-count results and announces each sta
       state: "results",
       text: "diagram",
       rows: replacements,
+      selectedIds: ["new-gamma"],
       skipped: [{ source: "Epsilon", reason: "offline", message: "Offline" }],
     },
     "2 results, 1 skipped source.",
@@ -174,6 +226,9 @@ test("keyboard search reentry replaces same-count results and announces each sta
     assert.doesNotMatch(control.attrs.value ?? "", /^old-/);
   }
 
-  const replacementChoice = readPicks({ item: ["new-gamma"] }, replacements);
+  const replacementChoice = readPicks(
+    submittedPickValues(recovered.view),
+    replacements,
+  );
   assert.deepEqual(replacementChoice, { ok: true, ids: ["new-gamma"] });
 });

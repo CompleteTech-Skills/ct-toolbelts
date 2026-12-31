@@ -1,6 +1,7 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
   searchIndex,
+  hasEffectiveQueryText,
   type IndexFilters,
   type IndexQuery,
   type IndexSearchResult,
@@ -29,15 +30,15 @@ const FILTER_KEYS: readonly (keyof IndexFilters)[] = [
 ];
 
 function hasText(text: string | undefined): boolean {
-  return /[\p{L}\p{M}\p{N}]/u.test(text ?? "");
+  return hasEffectiveQueryText(text);
 }
 
 function hasFilters(filters: IndexFilters): boolean {
   return (
     filters.kind !== undefined ||
     filters.category !== undefined ||
-    /[\p{L}\p{M}\p{N}]/u.test(filters.task ?? "") ||
-    /[\p{L}\p{M}\p{N}]/u.test(filters.useCase ?? "")
+    hasEffectiveQueryText(filters.task) ||
+    hasEffectiveQueryText(filters.useCase)
   );
 }
 
@@ -53,9 +54,12 @@ export function searchIndexWithCounterfactuals(
   const result = searchIndex(entries, query);
   if (options.includeExplanation === false) return result;
 
-  const activeFilters = FILTER_KEYS.filter(
-    (key) => query.filters?.[key] !== undefined,
-  );
+  const activeFilters = FILTER_KEYS.filter((key) => {
+    const value = query.filters?.[key];
+    return key === "task" || key === "useCase"
+      ? hasEffectiveQueryText(value)
+      : value !== undefined;
+  });
   const additionalMatches: Partial<Record<keyof IndexFilters, number>> = {};
   for (const key of activeFilters) {
     const filters = { ...query.filters };

@@ -129,6 +129,11 @@ function toQueryWords(text: string | undefined): QueryWord[] {
   return result;
 }
 
+/** Whether text produces any words under the same normalization as search. */
+export function hasEffectiveQueryText(text: string | undefined): boolean {
+  return toQueryWords(text).length > 0;
+}
+
 function toFieldTokens(text: string): {
   normalized: string;
   stems: Set<string>;
