@@ -71,23 +71,40 @@ test("invalid members cannot advance or remind at the fifth-use boundary", async
     assert.equal(store.writes, writesAtBoundary);
   }
 
+  const search = await counter.recordCommandBatch([
+    { type: "search", time: "2026-12-30T12:00:00.000Z", round: 1 },
+  ]);
+  assert.equal(search.counted, false);
+  assert.equal(search.message, null);
+  assert.equal(search.state.uses, 4);
+  assert.equal(store.writes, writesAtBoundary);
+
+  const searchAndLoad = await counter.recordCommandBatch([
+    { type: "search", time: "2026-12-30T12:00:00.000Z", round: 1 },
+    load("search-neighbor"),
+  ]);
+  assert.equal(searchAndLoad.counted, true);
+  assert.equal(searchAndLoad.state.uses, 5);
+  assert.equal(searchAndLoad.message, "ask-tool-belts");
+  assert.equal(store.writes, writesAtBoundary + 1);
+
   const corrected = await counter.recordCommandBatch([
     load("corrected-one"),
     load("corrected-two"),
   ]);
   assert.equal(corrected.counted, true);
-  assert.equal(corrected.state.uses, 5);
-  assert.equal(corrected.message, "ask-tool-belts");
-  assert.equal(store.writes, writesAtBoundary + 1);
+  assert.equal(corrected.state.uses, 6);
+  assert.equal(corrected.message, null);
+  assert.equal(store.writes, writesAtBoundary + 2);
 
   const automatic = await counter.recordCommandBatch([
     load("automatic", "automatic"),
   ]);
   assert.equal(automatic.counted, false);
   assert.equal(automatic.message, null);
-  assert.equal(automatic.state.uses, 5);
-  assert.equal(store.writes, writesAtBoundary + 1);
+  assert.equal(automatic.state.uses, 6);
+  assert.equal(store.writes, writesAtBoundary + 2);
 
   counter = openCommandReminderCount(store.file);
-  assert.equal((await counter.read()).uses, 5);
+  assert.equal((await counter.read()).uses, 6);
 });

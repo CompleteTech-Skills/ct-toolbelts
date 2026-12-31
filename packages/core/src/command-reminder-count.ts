@@ -47,7 +47,7 @@ function copyItem(value: unknown): ItemRef {
   return { kind: item.kind as "skill" | "tool" | "belt", id: item.id };
 }
 
-function copyCommandEvent(value: unknown): SessionEvent {
+function copyCommandEvent(value: unknown): SessionEvent | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new TypeError("Invalid session event");
   }
@@ -57,7 +57,7 @@ function copyCommandEvent(value: unknown): SessionEvent {
   }
 
   const expected =
-    event.type === "round-end"
+    event.type === "search" || event.type === "round-end"
       ? ["type", "time", "round"]
       : event.type === "load"
         ? ["type", "item", "cause", "time", "round"]
@@ -77,6 +77,8 @@ function copyCommandEvent(value: unknown): SessionEvent {
     throw new TypeError("Invalid session event");
   }
 
+  if (event.type === "search") return null;
+
   const base = { time: event.time, round: event.round as number };
   if (event.type === "round-end") return { type: "round-end", ...base };
   const item = copyItem(event.item);
@@ -94,7 +96,10 @@ function copyCommandBatch(events: readonly SessionEvent[]): SessionEvent[] {
     throw new TypeError("Command event batch must be an array");
   }
   const batch: SessionEvent[] = [];
-  for (const event of events) batch.push(copyCommandEvent(event));
+  for (const event of events) {
+    const copied = copyCommandEvent(event);
+    if (copied !== null) batch.push(copied);
+  }
   return batch;
 }
 
