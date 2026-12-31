@@ -70,9 +70,9 @@ test("replays compound expand and retained unload across a missing free-space re
   // Stage 1: start with reported window and load two measured resident skills.
   const start = startUsageContext(totalStart(100_000, userSetting));
   assert.equal(start.contextBasis, "total-window");
-  assert.equal(start.contextEstimate, false);
+  assert.equal(start.contextEstimate, true);
   assert.equal(start.usageEstimate, false);
-  assert.equal(start.estimate, false);
+  assert.equal(start.estimate, true);
 
   const initialResidents = reported([
     skillItem("alpha", 1_000, { loaded: true, resident: true }),

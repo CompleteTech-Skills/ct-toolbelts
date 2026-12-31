@@ -101,7 +101,7 @@ test("Antigravity app manual context estimate survives terminal handoff", async 
   assert.equal(reported.userSetting, 64_000);
   assert.equal(reported.context.available.tokens, 128_000);
   assert.equal(reported.context.available.basis, "total-window");
-  assert.equal(reported.context.available.estimate, false);
+  assert.equal(reported.context.available.estimate, true);
 
   const returnedToApp = await flow.open({
     key,

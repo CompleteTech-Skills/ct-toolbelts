@@ -245,8 +245,11 @@ test("switching to a reporting model hides the prompt and follows estimate wordi
   assert.equal(reportedStart.view, null);
   assert.deepEqual(reportedStart.chosen, { tokens: 200_000, estimate: false });
   assert.equal(reportedStart.context.available.basis, "total-window");
-  assert.equal(reportedStart.estimate, false);
-  assert.equal(reportedStart.freeSpaceLabel, "Free space: 200000 tokens");
+  assert.equal(reportedStart.estimate, true);
+  assert.equal(
+    reportedStart.freeSpaceLabel,
+    "Free space: 200000 tokens (estimate)",
+  );
 
   // Stale submission from the previous unreported model is rejected with no writes.
   const stale = await flow.handle({
@@ -306,7 +309,10 @@ test("switching to a reporting model hides the prompt and follows estimate wordi
   });
   assert.equal(reopenedReported.shouldPrompt, false);
   assert.equal(reopenedReported.view, null);
-  assert.equal(reopenedReported.freeSpaceLabel, "Free space: 200000 tokens");
+  assert.equal(
+    reopenedReported.freeSpaceLabel,
+    "Free space: 200000 tokens (estimate)",
+  );
 
   const reopenedUnanswered = await reopenedFlow.open({
     key: modelA,

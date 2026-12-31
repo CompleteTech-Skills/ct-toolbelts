@@ -18,7 +18,7 @@ test("starts with the total window and matches start and mid-session examples", 
   assert.deepEqual(start.available, {
     tokens: 200_000,
     basis: "total-window",
-    estimate: false,
+    estimate: true,
   });
   const loadedAtStart = changeContext(
     start,
@@ -251,7 +251,7 @@ test("labels fallback estimates and distinguishes zero from unknown", () => {
   assert.deepEqual(zero.available, {
     tokens: 0,
     basis: "total-window",
-    estimate: false,
+    estimate: true,
   });
   const unknown = startContext(
     measured({ totalWindow: null, freeSpace: null }),

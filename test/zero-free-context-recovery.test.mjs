@@ -44,7 +44,7 @@ test("exhausted context recovers across partial unload and next measured load", 
   assert.deepEqual(initial.available, {
     tokens: FALLBACK_WINDOW,
     basis: "total-window",
-    estimate: false,
+    estimate: true,
   });
 
   const loaded = changeContext(

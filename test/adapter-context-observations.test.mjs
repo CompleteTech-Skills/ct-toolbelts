@@ -65,14 +65,14 @@ test("start uses initial totalWindow with explicit start phase", async () => {
   });
   assert.equal(started.state.context.available.tokens, 200_000);
   assert.equal(started.state.context.available.basis, "total-window");
-  assert.equal(started.state.context.available.estimate, false);
+  assert.equal(started.state.context.available.estimate, true);
   assert.deepEqual(started.score.input, { items: [], totalContext: 200_000 });
   assert.deepEqual(started.estimates, {
     usageBasis: "reported",
     usageEstimate: false,
     capacityBasis: "total-window",
-    capacityEstimate: false,
-    anyEstimate: false,
+    capacityEstimate: true,
+    anyEstimate: true,
   });
 });
 

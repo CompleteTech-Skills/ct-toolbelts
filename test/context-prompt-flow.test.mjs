@@ -46,12 +46,12 @@ test("resolves supplied total window first and skips prompting", async () => {
   assert.equal(state.view, null);
   assert.deepEqual(state.chosen, { tokens: 200_000, estimate: false });
   assert.equal(state.userSetting, null);
-  assert.equal(state.estimate, false);
+  assert.equal(state.estimate, true);
   assert.equal(state.context.available.tokens, 200_000);
   assert.equal(state.context.available.basis, "total-window");
-  assert.equal(state.context.available.estimate, false);
+  assert.equal(state.context.available.estimate, true);
   assert.equal(state.scoreInput.totalContext, 200_000);
-  assert.equal(state.freeSpaceLabel, "Free space: 200000 tokens");
+  assert.equal(state.freeSpaceLabel, "Free space: 200000 tokens (estimate)");
   assert.equal(file.writes.length, 0);
 });
 
@@ -561,8 +561,8 @@ test("recovers when real reporting resumes and preserves mid-session estimate la
   assert.deepEqual(resumed.chosen, { tokens: 150_000, estimate: false });
   assert.equal(resumed.context.available.tokens, 150_000);
   assert.equal(resumed.context.available.basis, "total-window");
-  assert.equal(resumed.estimate, false);
-  assert.equal(resumed.freeSpaceLabel, "Free space: 150000 tokens");
+  assert.equal(resumed.estimate, true);
+  assert.equal(resumed.freeSpaceLabel, "Free space: 150000 tokens (estimate)");
   // Saved setting is preserved in store.
   assert.deepEqual(resumed.saved, { state: "set", tokens: 32_000 });
 

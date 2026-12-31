@@ -48,19 +48,25 @@ test("fully reported usage and context produce no estimate note", () => {
   );
 
   const report = getScoreInput(state);
-  assert.equal(report.estimate, false);
+  assert.equal(report.estimate, true);
   assert.equal(report.usageEstimate, false);
   assert.equal(report.usageBasis, "reported");
   assert.equal(report.contextBasis, "total-window");
-  assert.equal(report.contextEstimate, false);
+  assert.equal(report.contextEstimate, true);
 
   const snapshot = buildLoadedSnapshot(state);
-  assert.equal(snapshot.warning.note, null);
+  assert.equal(
+    snapshot.warning.note,
+    "Estimate: free space is estimated from the reported window.",
+  );
   assert.equal(
     scoreWarningText(snapshot.warning),
-    `${snapshot.warning.score} ${snapshot.warning.label} ${snapshot.warning.message}`,
+    `${snapshot.warning.score} ${snapshot.warning.label} ${snapshot.warning.message} Estimate: free space is estimated from the reported window.`,
   );
-  assert.doesNotMatch(scoreWarningText(snapshot.warning), /Estimate:/);
+  assert.match(
+    scoreWarningText(snapshot.warning),
+    /Estimate: free space is estimated from the reported window\./,
+  );
 });
 
 test("estimated usage with reported total window blames item sizes, not missing context", () => {
@@ -82,13 +88,16 @@ test("estimated usage with reported total window blames item sizes, not missing 
   assert.equal(report.estimate, true);
   assert.equal(report.usageBasis, "estimated");
   assert.equal(report.contextBasis, "total-window");
-  assert.equal(report.contextEstimate, false);
+  assert.equal(report.contextEstimate, true);
 
   const snapshot = buildLoadedSnapshot(state);
-  assert.equal(snapshot.warning.note, "Estimate: item sizes are estimated.");
+  assert.equal(
+    snapshot.warning.note,
+    "Estimate: item sizes are estimated and free space is estimated from the reported window.",
+  );
   assert.equal(
     scoreWarningText(snapshot.warning),
-    `${snapshot.warning.score} ${snapshot.warning.label} ${snapshot.warning.message} Estimate: item sizes are estimated.`,
+    `${snapshot.warning.score} ${snapshot.warning.label} ${snapshot.warning.message} Estimate: item sizes are estimated and free space is estimated from the reported window.`,
   );
   assert.doesNotMatch(
     scoreWarningText(snapshot.warning),
@@ -177,10 +186,13 @@ test("mixed reported batch with prior estimated item still explains estimated it
   assert.equal(report.estimate, true);
   assert.equal(report.usageBasis, "reported");
   assert.equal(report.contextBasis, "total-window");
-  assert.equal(report.contextEstimate, false);
+  assert.equal(report.contextEstimate, true);
 
   const snapshot = buildLoadedSnapshot(state);
-  assert.equal(snapshot.warning.note, "Estimate: item sizes are estimated.");
+  assert.equal(
+    snapshot.warning.note,
+    "Estimate: item sizes are estimated and free space is estimated from the reported window.",
+  );
   assert.doesNotMatch(
     scoreWarningText(snapshot.warning),
     /did not report its context size/,

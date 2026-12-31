@@ -84,8 +84,11 @@ test("matching reported total window and saved answer", async () => {
   assert.equal(explanation.chosenTokens, 64_000);
   assert.equal(explanation.chosenEstimate, false);
   assert.equal(explanation.contextBasis, "total-window");
-  assert.equal(explanation.estimate, false);
-  assert.equal(explanation.freeSpaceLabel, "Free space: 64000 tokens");
+  assert.equal(explanation.estimate, true);
+  assert.equal(
+    explanation.freeSpaceLabel,
+    "Free space: 64000 tokens (estimate)",
+  );
   assert.match(explanation.headline, /64000 tokens.*matches.*64000 tokens/i);
   assert.ok(Object.isFrozen(explanation));
   assert.ok(Object.isFrozen(explanation.key));
@@ -120,8 +123,8 @@ test("differing reported total window shows both values, active source, and esti
   assert.equal(startExp.reportedTotalWindow, 128_000);
   assert.equal(startExp.usedSource, "reported-total-window");
   assert.equal(startExp.usedTokens, 128_000);
-  assert.equal(startExp.estimate, false);
-  assert.equal(startExp.freeSpaceLabel, "Free space: 128000 tokens");
+  assert.equal(startExp.estimate, true);
+  assert.equal(startExp.freeSpaceLabel, "Free space: 128000 tokens (estimate)");
   assert.match(startExp.headline, /128000 tokens.*differs.*64000 tokens/i);
 
   const decorated = decorateContextEditorView(startState);

@@ -142,7 +142,10 @@ test("same model name keeps manual, skipped, and unasked agent answers independe
   assert.equal(secondMeasured.chosen.tokens, 200_000);
   assert.equal(secondMeasured.chosen.estimate, false);
   assert.equal(secondMeasured.context.available.basis, "total-window");
-  assert.equal(secondMeasured.freeSpaceLabel, "Free space: 200000 tokens");
+  assert.equal(
+    secondMeasured.freeSpaceLabel,
+    "Free space: 200000 tokens (estimate)",
+  );
   assert.equal(secondMeasured.scoreInput.totalContext, 200_000);
   assert.deepEqual(await reopenedStore.get(second), { state: "skipped" });
 

@@ -65,7 +65,7 @@ test("keeps tools from different servers and same-named skills distinct", () => 
   assert.equal(next.usageBasis, "estimated");
   assert.equal(next.contextBasis, "total-window");
   assert.equal(next.estimate, true);
-  assert.equal(next.contextEstimate, false);
+  assert.equal(next.contextEstimate, true);
 });
 
 test("handles prototype-like and separator-containing names safely", () => {
@@ -828,8 +828,8 @@ test("accepts pre-computed contextUsage output and preserves reported precedence
 
   const next = applyUsageContext(start, usage);
   assert.equal(next.usageBasis, "reported");
-  assert.equal(next.contextEstimate, false);
-  assert.equal(next.estimate, false);
+  assert.equal(next.contextEstimate, true);
+  assert.equal(next.estimate, true);
   assert.equal(calculateLoadScore(next.scoreInput).itemCount, 1);
   assert.equal(calculateLoadScore(next.scoreInput).tokensUsed, 12);
 });
