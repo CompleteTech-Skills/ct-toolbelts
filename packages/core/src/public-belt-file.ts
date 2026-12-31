@@ -27,14 +27,18 @@ export function checkPublicBeltIndex(
     return false;
   const index = entries as { list_version?: unknown; belts?: unknown };
   if (index.list_version !== 1 || !Array.isArray(index.belts)) return false;
-  return index.belts.every((entry) => {
+  const seen = new Set<string>();
+  for (const entry of index.belts) {
     if (typeof entry !== "object" || entry === null || Array.isArray(entry))
       return false;
     const file = (entry as { file?: unknown }).file;
     if (typeof file !== "string" || !file.startsWith("belts/")) return false;
     const name = file.slice("belts/".length);
-    return isPublicBeltFileName(name) && beltFiles.has(name);
-  });
+    if (!isPublicBeltFileName(name) || !beltFiles.has(name) || seen.has(name))
+      return false;
+    seen.add(name);
+  }
+  return seen.size === beltFiles.size;
 }
 
 export function isPublicBeltDirectoryEntry(name: string): boolean {

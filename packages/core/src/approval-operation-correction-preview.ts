@@ -25,6 +25,13 @@ export interface ApprovalOperationCorrectionChange {
   readonly proposedRequiresHumanApproval: boolean;
 }
 
+export interface ApprovalOperationCorrectionDetailedChange extends ApprovalOperationCorrectionChange {
+  /** Zero-based position in the supplied facts array. */
+  readonly inputIndex: number;
+  /** Current row version; undefined for an unversioned search. */
+  readonly currentVersion: string | undefined;
+}
+
 /**
  * Evaluate the same ordered facts before and after substituting evidence for
  * the exact scope, scope id, and item identity. No decisions are persisted.
@@ -32,6 +39,21 @@ export interface ApprovalOperationCorrectionChange {
 export function previewApprovalOperationCorrection(
   input: ApprovalOperationCorrectionPreviewInput,
 ): readonly ApprovalOperationCorrectionChange[] {
+  return Object.freeze(
+    previewApprovalOperationCorrectionDetailed(input).map(
+      ({
+        inputIndex: _inputIndex,
+        currentVersion: _currentVersion,
+        ...change
+      }) => change,
+    ),
+  );
+}
+
+/** Evaluate a correction and retain each changed row's input identity. */
+export function previewApprovalOperationCorrectionDetailed(
+  input: ApprovalOperationCorrectionPreviewInput,
+): readonly ApprovalOperationCorrectionDetailedChange[] {
   if (
     input === null ||
     typeof input !== "object" ||
@@ -91,8 +113,8 @@ export function previewApprovalOperationCorrection(
     throw new TypeError("Replacement evidence contains an invalid operation.");
   }
 
-  const changes: ApprovalOperationCorrectionChange[] = [];
-  for (const facts of input.facts) {
+  const changes: ApprovalOperationCorrectionDetailedChange[] = [];
+  for (const [inputIndex, facts] of input.facts.entries()) {
     if (facts === null || typeof facts !== "object") {
       throw new TypeError("Approval facts must be objects.");
     }
@@ -116,6 +138,8 @@ export function previewApprovalOperationCorrection(
     ) {
       changes.push(
         Object.freeze({
+          inputIndex,
+          currentVersion: facts.currentVersion,
           operation: facts.operation,
           itemId: facts.itemId ?? input.identity,
           previousOutcome: previous.outcome,
