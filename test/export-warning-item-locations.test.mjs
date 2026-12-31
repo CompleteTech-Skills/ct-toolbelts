@@ -165,6 +165,22 @@ test("matches missing origins when package or url contains only whitespace", () 
   );
 });
 
+test("treats a blank package beside a real URL as one usable origin", () => {
+  const selected = entry([
+    {
+      kind: "tool",
+      server: "url-with-blank-package",
+      package: "  ",
+      url: "https://tools.example.test/mcp",
+      tools: [{ name: "one", fingerprint: FP }],
+    },
+  ]);
+  const result = locateExportWarningsInSelectedBelt(review(selected), selected);
+
+  assert.equal(result.status, "matched");
+  assert.deepEqual(result.locations, []);
+});
+
 test("changed belt order makes the review stale and returns no previous positions", () => {
   const original = entry(items);
   const priorReview = review(original);
