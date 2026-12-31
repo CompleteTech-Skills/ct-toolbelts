@@ -19,8 +19,12 @@ import {
 } from "./save-selection-portability-impact.ts";
 
 export type SaveGroupPortabilityState = SaveQuestionViewState & {
-  /** The readonly selection to which the group message applies. */
-  readonly feedbackFor?: SaveQuestionViewState["selected"];
+  /** A refreshed question may give the same selection different server origins. */
+  readonly feedbackFor?: {
+    readonly question: SaveQuestion;
+    readonly selected: SaveQuestionViewState["selected"];
+    readonly snapshot: string;
+  };
 };
 
 export type SaveGroupPortabilityChange = SaveSelectionGroupChange & {
@@ -29,10 +33,26 @@ export type SaveGroupPortabilityChange = SaveSelectionGroupChange & {
   readonly portabilityRestored: boolean;
 };
 
-function portabilityText(impact: SaveSelectionPortabilityImpact): string {
+function portabilityText(
+  selectedCount: number,
+  impact: SaveSelectionPortabilityImpact,
+): string {
+  if (selectedCount === 0) return "Select at least one item to save.";
   if (!impact.hasAddresslessTools) return "The selection is portable.";
   const names = impact.addresslessServers.map(({ server }) => server);
   return `Local only. No address for ${names.join(", ")}.`;
+}
+
+function summarizeDraft(question: SaveQuestion, state: SaveQuestionViewState) {
+  const counts = summarizeSaveSelectionMixedGroups(question, state);
+  const impact = summarizeSaveSelectionPortabilityImpact(
+    question,
+    state.selected,
+  );
+  const status = portabilityText(counts.selectedCount, impact);
+  // Capture group counts too. The question can change in place without changing the total.
+  const snapshot = JSON.stringify([counts, status]);
+  return { counts, impact, status, snapshot };
 }
 
 /** A posted name with no checkboxes means the user unchecked every item. */
@@ -65,20 +85,18 @@ export function applySaveGroupPortabilityFeedback(
   const change = applySaveSelectionMixedGroupState(question, values, state);
   if (!change) return null;
 
-  const impact = summarizeSaveSelectionPortabilityImpact(
+  const { counts, impact, status, snapshot } = summarizeDraft(
     question,
-    change.state.selected,
+    change.state,
   );
   const portabilityRestored =
+    counts.selectedCount > 0 &&
     !impact.hasAddresslessTools &&
     summarizeSaveSelectionPortabilityImpact(
       question,
       selectionBeforeEdit(question, values, state),
     ).hasAddresslessTools;
-  const status = portabilityRestored
-    ? "Portability restored."
-    : portabilityText(impact);
-  const announcement = `${change.announcement} ${status}`;
+  const announcement = `${change.announcement} ${portabilityRestored ? "Portability restored." : status}`;
   return {
     ...change,
     impact,
@@ -87,7 +105,7 @@ export function applySaveGroupPortabilityFeedback(
     state: {
       ...change.state,
       message: announcement,
-      feedbackFor: change.state.selected,
+      feedbackFor: { question, selected: change.state.selected, snapshot },
     },
   };
 }
@@ -98,23 +116,23 @@ export function saveGroupPortabilityFeedbackView(
   state: SaveGroupPortabilityState = {},
 ): PickerView {
   const { feedbackFor, message, ...draft } = state;
-  // A manual checkbox edit replaces the selection, even if its size stays the same.
+  const { counts, status, snapshot } = summarizeDraft(question, draft);
   const groupMessage =
-    feedbackFor && feedbackFor === draft.selected ? message : undefined;
+    feedbackFor?.question === question &&
+    feedbackFor.selected === draft.selected &&
+    feedbackFor.snapshot === snapshot
+      ? message
+      : undefined;
+  const feedback =
+    groupMessage ??
+    `${counts.selectedCount} of ${counts.totalCount} items selected overall. ${status}`;
   const view = saveSelectionMixedGroupStateView(
     question,
     feedbackFor ? draft : state,
   );
-  const { selectedCount, totalCount } = summarizeSaveSelectionMixedGroups(
-    question,
-    draft,
-  );
-  const feedback =
-    groupMessage ??
-    `${selectedCount} of ${totalCount} items selected overall. ${portabilityText(summarizeSaveSelectionPortabilityImpact(question, draft.selected))}`;
   const announcement = [view.announcement, feedback].filter(Boolean).join(" ");
   const body = [el("p", {}, feedback), ...view.body];
-  if (selectedCount > 0)
+  if (counts.selectedCount > 0)
     body.push(saveSelectionPortabilityImpact(question, draft.selected));
   return { ...view, body, announcement };
 }

@@ -222,3 +222,79 @@ test("a manual replacement of equal size refreshes the previous group feedback",
   assert.match(update.announcement, /portable/i);
   assert.doesNotMatch(update.main, /local only/i);
 });
+
+for (const refresh of ["rebuilt", "updated in place"]) {
+  test(`a question ${refresh} can remove the address of a selected tool`, () => {
+    const q = question();
+    const edited = edit(q, "server:remote:select", { selected: [] });
+    assert.match(edited.announcement, /The selection is portable/);
+
+    const refreshed = refresh === "rebuilt" ? question() : q;
+    delete refreshed.items[6].item.url;
+    const { main, announcement } = renderUpdate(
+      saveGroupPortabilityFeedbackView(refreshed, edited.state),
+    );
+    assert.match(announcement, /1 of 7 items selected overall/);
+    assert.match(announcement, /Local only\. No address for remote\./);
+    assert.ok(main.includes(announcement));
+    assert.match(main, /1 addressless local server is selected/);
+    assert.doesNotMatch(main, /portable|restored/i);
+  });
+}
+
+test("clearing the only selected local tool prompts for an item", () => {
+  const cleared = edit(
+    question(),
+    "server:alpha:clear",
+    {},
+    { selected: ["1"] },
+  );
+  assert.equal(cleared.portabilityRestored, false);
+  assert.match(
+    cleared.announcement,
+    /0 of 7 items selected overall\. Select at least one item to save\./,
+  );
+  assert.doesNotMatch(
+    cleared.html,
+    /portable|restored|local only|still save this selection/i,
+  );
+});
+
+test("an empty draft prompts for an item even when a previous selection disappeared", () => {
+  const q = question();
+  const edited = edit(q, "server:remote:select", { selected: [] });
+  const refreshed = question();
+  refreshed.items.pop();
+  for (const state of [{ selected: [] }, edited.state]) {
+    const { main, announcement } = renderUpdate(
+      saveGroupPortabilityFeedbackView(refreshed, state),
+    );
+    assert.match(
+      announcement,
+      /0 of 6 items selected overall\. Select at least one item to save\./,
+    );
+    assert.ok(main.includes(announcement));
+    assert.doesNotMatch(
+      main,
+      /portable|restored|local only|still save this selection/i,
+    );
+  }
+});
+
+test("updated group counts invalidate feedback even when the overall count stays the same", () => {
+  const q = question();
+  const edited = edit(q, "server:alpha:clear");
+  assert.match(edited.announcement, /1 used member is unchecked/);
+
+  q.items[1].checked = false;
+  const { main, announcement } = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, edited.state),
+  );
+  assert.match(
+    main,
+    /alpha tools: 0 of 2 selected; 0 used members are unchecked/,
+  );
+  assert.match(announcement, /1 of 7 items selected overall/);
+  assert.doesNotMatch(announcement, /1 used member is unchecked/);
+  assert.doesNotMatch(main, /1 used member is unchecked/);
+});
