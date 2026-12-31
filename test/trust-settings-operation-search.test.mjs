@@ -469,6 +469,12 @@ test("serves read-only search safely over startPicker and strips unsafe control 
     organizations: [{ login: "http-org", membership: "unchecked" }],
   });
 
+  for (const query of ["HTTPSkill", "HTTP\u0007Skill", "httpskill"]) {
+    const matches = buildTrustOperationSearch(state, { query });
+    assert.equal(matches.counts.matching, 1, `query ${JSON.stringify(query)}`);
+    assert.equal(matches.matchingEntries[0].row.label, "HTTP\u0007Skill");
+  }
+
   const controller = new AbortController();
   const picker = await startPicker(
     createTrustOperationSearchScreen(memoryReader(state)),

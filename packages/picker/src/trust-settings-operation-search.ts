@@ -335,7 +335,9 @@ function matchesQuery(entry: TrustSearchEntry, needle: string): boolean {
   for (const observed of entry.observedVersions) {
     haystacks.push(observed.itemId, observed.version);
   }
-  return haystacks.some((value) => value.toLowerCase().includes(needle));
+  return haystacks.some((value) =>
+    cleanText(value).toLowerCase().includes(needle),
+  );
 }
 
 function matchesOperation(
