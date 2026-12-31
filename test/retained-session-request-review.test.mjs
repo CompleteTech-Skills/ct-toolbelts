@@ -269,6 +269,36 @@ test("Back and delivery restore unsent search edits without changing the submitt
   }
 });
 
+for (const [reason, withdrawn] of [
+  ["empty list", snapshot([])],
+  [
+    "unsupported session",
+    {
+      items: [skill],
+      newSession: { supported: false, reason: "Session unavailable" },
+    },
+  ],
+]) {
+  test(`an offer withdrawn in transit preserves the draft and checks for an ${reason}`, async () => {
+    const { picker, submit, requests, queries } = await setup();
+    const browser = pickerBrowser(picker, { result: false, other: true });
+    browser.input.value = "new draft";
+    const offer = browser.serialize(form(picker, "new-session"));
+    picker.receiveSnapshot(withdrawn);
+    const result = await submit(offer);
+
+    assert.match(result.main, /name="text" value="new draft"/);
+    assert.doesNotMatch(result.main, /value="result"[^>]* checked/);
+    assert.match(result.main, /value="other"[^>]* checked/);
+    assert.match(result.main, /1 selected result: 0 skills, 1 tool/);
+    assert.doesNotMatch(result.main, /value="(?:request-)?new-session"/);
+    if (!withdrawn.newSession.supported)
+      assert.match(result.announcement, /Session unavailable/);
+    assert.deepEqual(queries, ["pages & links"]);
+    assert.deepEqual(requests, []);
+  });
+}
+
 test("a draft survives review even when a search error leaves no checkboxes", async () => {
   const { picker, submit } = await setup();
   await submit({ action: ["search"], text: [""] });
@@ -397,6 +427,55 @@ test("confirmation returns the completed search with its delivery notice", async
   assert.match(browser.main.innerHTML, /value="slow".*Check pages/);
   assert.match(browser.announcement.textContent, /New session requested/);
 });
+
+for (const action of ["cancel-new-session", "request-new-session", "search"]) {
+  for (const firstDone of ["older", "newer"]) {
+    test(`${action} follows a superseding direct search when the ${firstDone} query finishes first`, async () => {
+      const { picker, search, delays, requests } = await setup();
+      const browser = pickerBrowser(picker);
+      const older = Promise.withResolvers();
+      const newer = Promise.withResolvers();
+      delays.set("older", older.promise);
+      delays.set("newer", newer.promise);
+      const query = { action: ["search"], text: ["older"] };
+      let oldSearch;
+      let submission;
+      if (action === "search") {
+        submission = browser.submit(query);
+      } else {
+        await browser.submit(form(picker, "new-session"));
+        oldSearch = search.actions.search(query);
+        submission = browser.submit(form(picker, action));
+      }
+      let finished = false;
+      submission.then(() => {
+        finished = true;
+      });
+      await new Promise(setImmediate);
+      assert.equal(requests.length, action === "request-new-session" ? 1 : 0);
+      const newSearch = search.actions.search({
+        action: ["search"],
+        text: ["newer"],
+      });
+      if (firstDone === "older") older.resolve();
+      else newer.resolve();
+      await new Promise(setImmediate);
+      const finishedAfterFirst = finished;
+      older.resolve();
+      newer.resolve();
+      await Promise.all([oldSearch, newSearch, submission]);
+
+      assert.equal(finishedAfterFirst, firstDone === "newer");
+      assert.match(
+        browser.main.innerHTML,
+        /value="newer".*Check pages.*Scan pages/,
+      );
+      assert.match(browser.announcement.textContent, /Offline\. 2 results/);
+      if (action === "request-new-session")
+        assert.match(browser.announcement.textContent, /New session requested/);
+    });
+  }
+}
 
 test("an old offer cannot change a completed search with overlapping result IDs", async () => {
   for (const text of ["another", "pages & links"]) {
@@ -719,6 +798,104 @@ test("a synchronous read failure can be retried and concurrent confirmations rep
     fresh.main + fresh.announcement,
     /requested|still in the conversation|new-session/i,
   );
+});
+
+test("repeated equivalent observations keep one confirmation and one delivery", async () => {
+  const read = Promise.withResolvers();
+  let reads = 0;
+  const { picker, open, submit, requests } = await setup(
+    snapshot([skill, tool]),
+    () => {
+      reads++;
+      return read.promise;
+    },
+  );
+  const review = await open();
+  const confirm = form(picker, "request-new-session");
+  const first = submit(confirm);
+  for (let i = 0; i < 3; i++) {
+    const observed = picker.receiveSnapshot(
+      snapshot([
+        { ...tool },
+        { ...skill, id: "loaded", loaded: true },
+        { ...skill },
+      ]),
+    );
+    assert.deepEqual(observed, review);
+  }
+  const second = submit(confirm);
+  read.resolve(snapshot([skill, tool]));
+  const result = await first;
+  assert.deepEqual(await second, result);
+  assert.match(result.announcement, /New session requested/);
+  assert.equal(reads, 1);
+  assert.equal(requests.length, 1);
+});
+
+test("a late read cannot replace a newer equivalent observation with different items", async () => {
+  const read = Promise.withResolvers();
+  const { picker, open, submit, requests } = await setup(
+    snapshot([skill]),
+    () => read.promise,
+  );
+  await open();
+  const confirmation = submit(form(picker, "request-new-session"));
+  picker.receiveSnapshot(snapshot([{ ...skill }]));
+  read.resolve(snapshot([tool]));
+  const result = await confirmation;
+  assert.match(result.main, /Layout &lt;guide&gt;/);
+  assert.doesNotMatch(result.main, /Check links/);
+  assert.match(result.announcement, /New session requested/);
+  assert.deepEqual(
+    requests.map(({ retained }) => retained.map((item) => item.id)),
+    [["guide"]],
+  );
+});
+
+test("an unchanged observation keeps Back and refresh errors on the same review", async () => {
+  const { picker, open, submit, requests } = await setup(
+    snapshot([skill]),
+    () => {
+      throw new Error("unavailable");
+    },
+  );
+  await open();
+  const back = form(picker, "cancel-new-session");
+  const failed = await submit(form(picker, "request-new-session"));
+  assert.deepEqual(picker.receiveSnapshot(snapshot([skill])), failed);
+  assert.match((await submit(back)).main, /pages &amp; links/);
+  assert.deepEqual(requests, []);
+});
+
+test("changes to a reviewed row or support still cancel a pending confirmation", async () => {
+  for (const changed of [
+    snapshot([{ ...skill, id: "replacement" }]),
+    snapshot([{ ...skill, kind: "tool" }]),
+    snapshot([{ ...skill, name: "Renamed" }]),
+    snapshot([{ ...skill, tokens: 31 }]),
+    { items: [skill], newSession: { supported: false, reason: "Unavailable" } },
+  ]) {
+    const read = Promise.withResolvers();
+    const { picker, open, submit, requests } = await setup(
+      snapshot([skill]),
+      () => read.promise,
+    );
+    await open();
+    const confirm = form(picker, "request-new-session");
+    const first = submit(confirm);
+    picker.receiveSnapshot(snapshot([skill]));
+    const latest = picker.receiveSnapshot(changed);
+    if (changed.newSession.supported)
+      assert.notDeepEqual(
+        form(picker, "request-new-session").review,
+        confirm.review,
+      );
+    else assert.match(latest.announcement, /Unavailable/);
+    read.resolve(snapshot([skill]));
+    assert.deepEqual(await first, latest);
+    assert.deepEqual(await submit(confirm), latest);
+    assert.deepEqual(requests, []);
+  }
 });
 
 test("a newer observation replaces an open review and supersedes a late refresh", async () => {

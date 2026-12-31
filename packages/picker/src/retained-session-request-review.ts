@@ -36,7 +36,15 @@ export type RetainedSessionSnapshot = {
 type SearchRevision = {
   readonly id: number;
   readonly pending?: Promise<PickerUpdate>;
+  readonly superseded?: Promise<void>;
 };
+
+function waitForAction(
+  result: Promise<PickerUpdate>,
+  { superseded }: SearchRevision,
+) {
+  return superseded ? Promise.race([result, superseded]) : result;
+}
 
 type RetainedSessionSearch = SearchPickerActionLoop & {
   currentRevision(): SearchRevision;
@@ -52,19 +60,31 @@ export function createRetainedSessionSearch(
   const search = createSearchPickerActionLoop(options);
   let revision: SearchRevision = { id: 0 };
   let pendingSearch: Promise<PickerUpdate> | undefined;
+  let supersede: (() => void) | undefined;
   const actions: Record<string, PickerHandlers["actions"][string]> = {};
   for (const [action, handle] of Object.entries(search.actions)) {
     actions[action] = async (values) => {
       const result = handle(values);
       // Only another query can supersede an outstanding search.
       if (action === "search") pendingSearch = result;
-      revision = { id: revision.id + 1, pending: pendingSearch ?? result };
+      // Wake waiters even if the previous action never settles.
+      supersede?.();
+      revision = {
+        id: revision.id + 1,
+        pending: pendingSearch ?? result,
+        superseded: new Promise<void>((resolve) => {
+          supersede = resolve;
+        }),
+      };
       try {
         return await result;
       } finally {
         if (pendingSearch === result) pendingSearch = undefined;
         // Offers rendered during loading expire when the action settles.
-        if (revision.pending === result) revision = { id: revision.id + 1 };
+        if (revision.pending === result) {
+          supersede = undefined;
+          revision = { id: revision.id + 1 };
+        }
       }
     };
   }
@@ -105,6 +125,25 @@ document.addEventListener("formdata", ({ formData }) => {
   formData.set("selection", "present");
   for (const id of new FormData(picks).getAll("item")) formData.append("item", id);
 });`;
+
+function sameRetained(
+  previous: readonly RetainedItem[],
+  current: readonly RetainedItem[],
+): boolean {
+  // findRetained sorts the rows and excludes unrelated session data.
+  return (
+    previous.length === current.length &&
+    previous.every((item, index) => {
+      const next = current[index];
+      return (
+        item.id === next.id &&
+        item.kind === next.kind &&
+        item.name === next.name &&
+        item.tokens === next.tokens
+      );
+    })
+  );
+}
 
 type Review = { id: string };
 type SearchOffer = {
@@ -196,6 +235,7 @@ export function createRetainedSessionRequestReview(
   const pending = new Map<string, Promise<PickerUpdate>>();
   let offer: SearchOffer | undefined;
   let reviewSequence = 0;
+  let observation = 0;
   let notice: string | null = null;
 
   function captureEdits(values: ActionValues) {
@@ -288,17 +328,20 @@ export function createRetainedSessionRequestReview(
     id: string;
     message: string;
   }): Promise<PickerUpdate> {
-    const pendingSearchAction = search.currentRevision().pending;
-    if (!review && pendingSearchAction) await pendingSearchAction;
+    while (!review) {
+      const revision = search.currentRevision();
+      if (!revision.pending) break;
+      await waitForAction(revision.pending, revision);
+    }
     // Observations can replace the rows while we wait. Only a newer user
     // interaction supersedes a request already handed to the caller.
     if (delivery && pending.has(delivery.id)) notice = delivery.message;
     return renderUpdate(currentView());
   }
 
-  function applySnapshot(snapshot: RetainedSessionSnapshot) {
-    retained = findRetained(snapshot.items);
-    support = { ...snapshot.newSession };
+  function applySnapshot(next: RetainedItem[], newSession: NewSessionSupport) {
+    retained = next;
+    support = { ...newSession };
     notice = null;
     if (retained.length === 0) {
       if (review)
@@ -310,20 +353,23 @@ export function createRetainedSessionRequestReview(
   }
 
   async function request(active: Review): Promise<PickerUpdate> {
+    const startedAt = observation;
     try {
       const snapshot = await options.readSnapshot();
-      // Back or a newer observation invalidates even an in-flight confirmation.
       if (active !== review) return update();
-      const reviewed = new Map(retained.map(({ id, kind }) => [id, kind]));
-      applySnapshot(snapshot);
-      if (
-        review &&
-        retained.some(({ id, kind }) => reviewed.get(id) !== kind)
-      ) {
-        review = { id: String(++reviewSequence) };
-        notice =
-          "Retained items changed. Review the updated list before requesting a new session.";
-        return update();
+      // Even an unchanged observation takes precedence over an older read.
+      if (startedAt === observation) {
+        const reviewed = new Map(retained.map(({ id, kind }) => [id, kind]));
+        applySnapshot(findRetained(snapshot.items), snapshot.newSession);
+        if (
+          review &&
+          retained.some(({ id, kind }) => reviewed.get(id) !== kind)
+        ) {
+          review = { id: String(++reviewSequence) };
+          notice =
+            "Retained items changed. Review the updated list before requesting a new session.";
+          return update();
+        }
       }
     } catch {
       if (active === review) {
@@ -356,21 +402,19 @@ export function createRetainedSessionRequestReview(
       if (review) return update();
       pending.clear();
       notice = null;
-      await handle(values);
-      return renderUpdate(currentView());
+      const result = handle(values);
+      await waitForAction(result, search.currentRevision());
+      return update();
     };
   }
   actions[OPEN] = async (values) => {
-    if (
-      !review &&
-      support.supported &&
-      retained.length &&
-      confirmed(values, OPEN)
-    ) {
-      pending.clear();
+    if (!review && confirmed(values, OPEN)) {
       captureEdits(values);
-      review = { id: String(++reviewSequence) };
-      notice = null;
+      if (support.supported && retained.length) {
+        pending.clear();
+        review = { id: String(++reviewSequence) };
+        notice = null;
+      }
     }
     return update();
   };
@@ -413,9 +457,17 @@ export function createRetainedSessionRequestReview(
     actions,
     currentView,
     receiveSnapshot(snapshot) {
-      const previous = review;
-      applySnapshot(snapshot);
-      if (previous) pending.delete(previous.id);
+      const next = findRetained(snapshot.items);
+      observation++;
+      if (
+        review &&
+        snapshot.newSession.supported &&
+        sameRetained(retained, next)
+      )
+        return renderUpdate(currentView());
+
+      if (review) pending.delete(review.id);
+      applySnapshot(next, snapshot.newSession);
       if (review) review = { id: String(++reviewSequence) };
       return renderUpdate(currentView());
     },
