@@ -34,6 +34,105 @@ const LEVEL_RANK: Record<NonNullable<LoadScore["level"]>, number> = {
   "strong-warning": 3,
 };
 
+function wholeTokenItemValue(item: LoadItem): number | null {
+  const tokens = item.tokens;
+  if (
+    !Object.keys(item).every(
+      (key) =>
+        key === "kind" ||
+        key === "tokens" ||
+        key === "loaded" ||
+        key === "resident",
+    ) ||
+    (item.kind !== "skill" && item.kind !== "tool") ||
+    !Number.isSafeInteger(tokens) ||
+    tokens < 0 ||
+    typeof item.loaded !== "boolean" ||
+    (item.resident !== undefined && typeof item.resident !== "boolean")
+  ) {
+    return null;
+  }
+  return tokens;
+}
+
+/** Returns null when aggregation could change the original scorer's behavior. */
+function scoreWholeTokenSequence(
+  input: LoadScoreSequenceInput,
+): LoadScoreSequence["steps"] | null {
+  if (
+    input.initial.residentTokens !== undefined ||
+    input.initial.residentCount !== undefined
+  ) {
+    return null;
+  }
+  const startingItems = input.initial.items;
+  let itemCount = 0;
+  let tokens = 0;
+  let residentTokens = 0;
+
+  for (const item of startingItems) {
+    const itemTokens = wholeTokenItemValue(item);
+    if (itemTokens === null) return null;
+    if (!item.loaded && !item.resident) continue;
+    itemCount += 1;
+    tokens += itemTokens;
+    if (item.resident) residentTokens += itemTokens;
+  }
+
+  if (
+    !Number.isSafeInteger(itemCount) ||
+    !Number.isSafeInteger(tokens) ||
+    !Number.isSafeInteger(residentTokens)
+  ) {
+    return null;
+  }
+
+  const totals: { count: number; tokens: number }[] = [];
+  for (const group of input.groups) {
+    let groupCount = 0;
+    let groupTokens = 0;
+    for (const item of group) {
+      const itemTokens = wholeTokenItemValue(item);
+      if (itemTokens === null) return null;
+      // Sequence additions are copied with resident:false before scoring.
+      if (!item.loaded) continue;
+      groupCount += 1;
+      groupTokens += itemTokens;
+    }
+    itemCount += groupCount;
+    tokens += groupTokens;
+    if (
+      !Number.isSafeInteger(itemCount) ||
+      !Number.isSafeInteger(tokens) ||
+      !Number.isSafeInteger(groupCount) ||
+      !Number.isSafeInteger(groupTokens)
+    ) {
+      return null;
+    }
+    totals.push({ count: itemCount, tokens });
+  }
+
+  return totals.map(({ count, tokens: tokenTotal }, index) => {
+    const nonresidentTokens = tokenTotal - residentTokens;
+    const scoreInput: LoadScoreInput = {
+      items:
+        count === 0
+          ? []
+          : [{ kind: "tool", tokens: nonresidentTokens, loaded: true }],
+      freeContext: input.initial.freeContext,
+      totalContext: input.initial.totalContext,
+      multiplier: input.initial.multiplier,
+      ...(count === 0 ? {} : { residentCount: count, residentTokens }),
+    };
+    // The synthetic item carries the nonresident token total. The adjustment
+    // cancels its item count so residentCount supplies the complete count.
+    return {
+      step: index + 1,
+      score: calculateLoadScore(scoreInput, count === 0 ? 0 : -1),
+    };
+  });
+}
+
 /**
  * Scores ordered additions against one fixed context measurement. New groups
  * never become measured residents, even when the measurement uses free space.
@@ -59,6 +158,14 @@ export function calculateLoadScoreSequence(
   };
 
   recordReached(initial.level, 0);
+  const linearSteps = scoreWholeTokenSequence(input);
+  if (linearSteps !== null) {
+    for (const { step, score } of linearSteps) {
+      recordReached(score.level, step);
+    }
+    return { initial, steps: linearSteps, firstReached };
+  }
+
   const items = [...input.initial.items];
   const steps = input.groups.map((group, index) => {
     // These are additions after the measurement, so they cannot increase the
