@@ -4,6 +4,7 @@ import {
   rankIndexEntries,
   type IndexQuery,
 } from "../../core/src/index-search.ts";
+import { inferFields } from "../../core/src/infer-fields.ts";
 import type { FilterName, IndexFilters } from "./index-filters.ts";
 import {
   actionForm,
@@ -236,25 +237,28 @@ function originCountsText(
 }
 
 /**
- * Render an accessible section showing each single-filter removal action in
- * its original order beside text counts of newly visible entries whose removed
- * field was inferred, stated, or absent. Returns null when results are not empty.
+ * Render removal actions and origin counts for already prepared entries.
+ * This skips inference and returns null when results are not empty.
  */
 export function filterRecoveryPreserveStatedSection(
   entries: readonly IndexEntry[],
   query: FilterRecoveryQuery,
 ): ViewElement | null {
   const snapshot = entries.slice();
-  const { text, hasText, filters } = normalizeQuery(query);
-  const result = buildFilterRecoveryPreserveStated(snapshot, {
-    text,
-    filters,
-  });
+  const result = buildFilterRecoveryPreserveStated(snapshot, query);
+  return renderRecoverySection(snapshot, query, result);
+}
 
+function renderRecoverySection(
+  snapshot: readonly IndexEntry[],
+  query: FilterRecoveryQuery,
+  result: FilterRecoveryPreserveStatedResult,
+): ViewElement | null {
   if (!result.hasEmptyResults) {
     return null;
   }
 
+  const { text, hasText, filters } = normalizeQuery(query);
   const heading = el(
     "h2",
     { id: "filter-recovery-preserve-stated-heading" },
@@ -339,15 +343,17 @@ export function filterRecoveryPreserveStatedSection(
 }
 
 /**
- * Render a standalone picker view for empty-result filter recovery showing
- * inferred, stated, and absent counts beside each single-filter removal action.
+ * Prepare raw local entries as navigation does, then render recovery actions
+ * and announce the first suggestion using the same origin counts.
  */
 export function filterRecoveryPreserveStatedView(
   entries: readonly IndexEntry[],
   query: FilterRecoveryQuery,
 ): PickerView {
-  const result = buildFilterRecoveryPreserveStated(entries, query);
-  const section = filterRecoveryPreserveStatedSection(entries, query);
+  // Match startLocalQuery so submitting a suggestion searches the same fields.
+  const snapshot = entries.map((entry) => inferFields(structuredClone(entry)));
+  const result = buildFilterRecoveryPreserveStated(snapshot, query);
+  const section = renderRecoverySection(snapshot, query, result);
   const first = result.suggestions[0];
   const announcement = !result.hasEmptyResults
     ? `${result.currentCount} ${result.currentCount === 1 ? "result" : "results"}.`

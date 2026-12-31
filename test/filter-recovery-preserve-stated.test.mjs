@@ -107,6 +107,79 @@ test("returns no suggestions when current word query and filters already match",
   assert.deepEqual(accessibilityProblems(view), []);
 });
 
+function documentSkills() {
+  return [
+    makeEntry("pdf", "PDF Toolkit"),
+    makeEntry("helper", "Helper", {
+      category: { value: "documents-and-files", origin: "stated" },
+    }),
+  ];
+}
+
+test("removing type previews the same stated skills as navigation with an inferred category", () => {
+  const entries = documentSkills();
+  const view = filterRecoveryPreserveStatedView(entries, {
+    filters: { category: "documents-and-files", kind: "tool" },
+  });
+  const forms = findElements(view.body, (node) => node.tag === "form");
+  assert.equal(forms.length, 1);
+  const submitted = formValues(forms[0]);
+  assert.deepEqual(submitted, {
+    action: ["filter-index"],
+    category: ["documents-and-files"],
+  });
+
+  const outcome = handleFilteredNavigation({ all: () => entries }, submitted);
+  assert.equal(outcome.ok, true);
+  assert.equal(outcome.kind, "results");
+  const { result, session } = outcome.state;
+  const matches = result.hits.map(({ id }) => session.details(id));
+  assert.deepEqual(
+    matches.map(({ id, kind, category }) => [
+      id,
+      kind.value,
+      kind.origin,
+      category.origin,
+    ]),
+    [
+      ["helper", "skill", "stated", "stated"],
+      ["pdf", "skill", "stated", "worked-out"],
+    ],
+  );
+  assert.equal(
+    textOf(forms[0]),
+    `Remove the type filter (${result.total} results)`,
+  );
+  assert.match(
+    textOf(view.body[0]),
+    /Removed type field: 0 inferred, 2 stated, 0 absent\./,
+  );
+  assert.equal(
+    view.announcement,
+    "0 results; remove the type filter (2 results: 0 inferred, 2 stated, 0 absent).",
+  );
+  assert.deepEqual(entries, documentSkills());
+});
+
+test("the current count includes local skills matching only by inferred category", () => {
+  const view = filterRecoveryPreserveStatedView(documentSkills(), {
+    filters: { category: "documents-and-files" },
+  });
+  assert.equal(view.announcement, "2 results.");
+  assert.deepEqual(view.body, []);
+});
+
+test("an inferred task match suppresses recovery in both the announcement and section", () => {
+  const entries = [
+    makeEntry("helper", "Helper", { description: "Check links." }),
+  ];
+  const view = filterRecoveryPreserveStatedView(entries, {
+    filters: { task: "check links" },
+  });
+  assert.deepEqual(view.body, []);
+  assert.equal(view.announcement, "1 result.");
+});
+
 test("reveals an entry hidden by an incorrectly inferred category while reusing word query", () => {
   const entries = [
     makeEntry("wrong-inferred", "Release Guard", {
@@ -229,12 +302,18 @@ test("counts absent category separately from stated other category", () => {
     1,
   );
 
+  const section = filterRecoveryPreserveStatedSection(entries, query);
+  assert.match(
+    textOf(section),
+    /Removed category field: 1 inferred, 1 stated, 2 absent\./,
+  );
+
+  // Local search fills both missing categories with inferred "other".
   const view = filterRecoveryPreserveStatedView(entries, query);
   assert.deepEqual(accessibilityProblems(view), []);
-  const html = renderNodes(view.body);
   assert.match(
-    html,
-    /Removed category field: 1 inferred, 1 stated, 2 absent\./,
+    renderNodes(view.body),
+    /Removed category field: 3 inferred, 1 stated, 0 absent\./,
   );
 });
 
@@ -272,7 +351,7 @@ test("keeps original suggestion order with multiple remaining filters and matche
     }),
     // Dropping task reveals 2 entries: 1 inferred task, 1 absent task.
     makeEntry("task-inf-1", "Doc Checker 6", {
-      description: "audit docs",
+      description: "Check links. Notes on audit docs.",
       kind: { value: "skill", origin: "stated" },
       category: { value: "testing-and-quality", origin: "stated" },
       tasks: {
@@ -281,7 +360,7 @@ test("keeps original suggestion order with multiple remaining filters and matche
       },
     }),
     makeEntry("task-abs-1", "Doc Checker 7", {
-      description: "audit docs",
+      description: "Notes on audit docs.",
       kind: { value: "skill", origin: "stated" },
       category: { value: "testing-and-quality", origin: "stated" },
     }),
@@ -369,7 +448,7 @@ test("keeps original suggestion order with multiple remaining filters and matche
   const view = filterRecoveryPreserveStatedView(entries, query);
   assert.deepEqual(accessibilityProblems(view), []);
 
-  // Verify order and adjacent accessible text in rendered DOM.
+  // Local search also infers a category for cat-abs-1.
   const listItems = findElements(view.body, (node) => node.tag === "li");
   assert.deepEqual(
     listItems.map((item) => item.attrs.id),
@@ -381,7 +460,7 @@ test("keeps original suggestion order with multiple remaining filters and matche
   );
   assert.match(
     textOf(listItems[0]),
-    /Remove the category filter \(5 results\).*Removed category field: 2 inferred, 2 stated, 1 absent\./,
+    /Remove the category filter \(5 results\).*Removed category field: 3 inferred, 2 stated, 0 absent\./,
   );
   assert.match(
     textOf(listItems[1]),
