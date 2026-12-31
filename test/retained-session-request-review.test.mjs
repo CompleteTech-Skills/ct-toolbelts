@@ -1,8 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { renderUpdate } from "../packages/picker/src/picker-view.ts";
-import { createRetainedSessionRequestReview } from "../packages/picker/src/retained-session-request-review.ts";
-import { createSearchPickerActionLoop } from "../packages/picker/src/search-picker-action-loop.ts";
+import {
+  createRetainedSessionRequestReview,
+  createRetainedSessionSearch,
+} from "../packages/picker/src/retained-session-request-review.ts";
 
 const skill = {
   id: "guide",
@@ -29,7 +31,7 @@ async function setup(
   const requests = [];
   const queries = [];
   const delays = new Map();
-  const search = createSearchPickerActionLoop({
+  const search = createRetainedSessionSearch({
     async search(text) {
       queries.push(text);
       if (delays.has(text)) await delays.get(text);
@@ -423,6 +425,80 @@ test("an offer cannot attach an empty selection to a replacement snapshot from t
   assert.match(back.main, /value="another"/);
   assert.match(back.main, /value="result"[^>]* checked/);
   assert.match(back.main, /1 selected result: 1 skill, 0 tools/);
+});
+
+for (const timing of ["before", "during"]) {
+  test(`a direct selection ${timing} review keeps the controller's checks, summary and notice`, async () => {
+    const { picker, search, submit } = await setup();
+    const offer = editedOffer(picker, {});
+    if (timing === "during") await submit(offer);
+    const latest = await search.actions["pick-items"]({
+      action: ["pick-items"],
+      item: ["other"],
+    });
+    if (timing === "before") await submit(offer);
+
+    const back = await submit(form(picker, "cancel-new-session"));
+    assert.match(back.announcement, /no longer available/);
+    assert.ok(back.main.startsWith(latest.main));
+    assert.doesNotMatch(back.main, /value="result"[^>]* checked/);
+    assert.match(back.main, /value="other"[^>]* checked/);
+    assert.match(back.main, /1 selected result: 0 skills, 1 tool/);
+  });
+
+  test(`a direct failed retry ${timing} review replaces the draft even for the same query`, async () => {
+    const { picker, search, submit, delays } = await setup();
+    const browser = pickerBrowser(picker);
+    browser.input.value = "unsubmitted draft";
+    const offer = browser.serialize(form(picker, "new-session"));
+    if (timing === "during") await submit(offer);
+    const text = "pages & links";
+    delays.set(text, Promise.reject(new Error("Source unavailable")));
+    await search.actions.search({ action: ["search"], text: [text] });
+    if (timing === "before") await submit(offer);
+
+    const back = await submit(form(picker, "cancel-new-session"));
+    assert.match(
+      back.main,
+      /name="text" value="pages &amp; links".*Search failed: Source unavailable/,
+    );
+    assert.doesNotMatch(back.main, /unsubmitted draft/);
+  });
+}
+
+test("a repeated controller error invalidates edits even when the rendered search is identical", async () => {
+  const { picker, search, submit, delays } = await setup();
+  const query = { action: ["search"], text: ["pages & links"] };
+  delays.set(query.text[0], Promise.reject(new Error("Source unavailable")));
+  const first = await search.actions.search(query);
+  const browser = pickerBrowser(picker);
+  browser.input.value = "unsubmitted draft";
+  await browser.submit(form(picker, "new-session"));
+  assert.deepEqual(await search.actions.search(query), first);
+
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.match(
+    back.main,
+    /name="text" value="pages &amp; links".*Source unavailable/,
+  );
+});
+
+test("Back waits for a direct retry and drops edits made while the search was loading", async () => {
+  const { picker, search, submit, delays } = await setup();
+  const text = "pages & links";
+  const retry = Promise.withResolvers();
+  delays.set(text, retry.promise);
+  const searching = search.actions.search({ action: ["search"], text: [text] });
+  const browser = pickerBrowser(picker);
+  browser.input.value = "unsubmitted draft";
+  await browser.submit(form(picker, "new-session"));
+  const back = submit(form(picker, "cancel-new-session"));
+  retry.reject(new Error("Source unavailable"));
+  await searching;
+  assert.match(
+    (await back).main,
+    /name="text" value="pages &amp; links".*Search failed: Source unavailable/,
+  );
 });
 
 test("request refreshes before reporting intent and returns to the same selected search", async () => {

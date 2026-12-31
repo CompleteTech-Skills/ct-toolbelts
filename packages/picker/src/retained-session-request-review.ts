@@ -21,7 +21,11 @@ import {
   type NewSessionSupport,
   type RetainedItem,
 } from "./retained-items.ts";
-import type { SearchPickerActionLoop } from "./search-picker-action-loop.ts";
+import {
+  createSearchPickerActionLoop,
+  type SearchPickerActionLoop,
+  type SearchPickerActionLoopOptions,
+} from "./search-picker-action-loop.ts";
 import { readPicks, searchView, type SearchState } from "./search-view.ts";
 
 export type RetainedSessionSnapshot = {
@@ -29,10 +33,48 @@ export type RetainedSessionSnapshot = {
   readonly newSession: NewSessionSupport;
 };
 
+type SearchRevision = {
+  readonly id: number;
+  readonly pending?: Promise<PickerUpdate>;
+};
+
+type RetainedSessionSearch = SearchPickerActionLoop & {
+  currentRevision(): SearchRevision;
+};
+
+/**
+ * Use the same controller for direct actions and the session review. Its
+ * snapshot can survive both a selection change and a failed search retry.
+ */
+export function createRetainedSessionSearch(
+  options: SearchPickerActionLoopOptions,
+): RetainedSessionSearch {
+  const search = createSearchPickerActionLoop(options);
+  let revision: SearchRevision = { id: 0 };
+  let pendingSearch: Promise<PickerUpdate> | undefined;
+  const actions: Record<string, PickerHandlers["actions"][string]> = {};
+  for (const [action, handle] of Object.entries(search.actions)) {
+    actions[action] = async (values) => {
+      const result = handle(values);
+      // Only another query can supersede an outstanding search.
+      if (action === "search") pendingSearch = result;
+      revision = { id: revision.id + 1, pending: pendingSearch ?? result };
+      try {
+        return await result;
+      } finally {
+        if (pendingSearch === result) pendingSearch = undefined;
+        // Offers rendered during loading expire when the action settles.
+        if (revision.pending === result) revision = { id: revision.id + 1 };
+      }
+    };
+  }
+  return { ...search, actions, currentRevision: () => revision };
+}
+
 export type RetainedSessionRequestOptions = {
   search: Pick<
-    SearchPickerActionLoop,
-    "actions" | "currentView" | "currentSnapshot"
+    RetainedSessionSearch,
+    "actions" | "currentView" | "currentSnapshot" | "currentRevision"
   >;
   initial: RetainedSessionSnapshot;
   readSnapshot(): RetainedSessionSnapshot | Promise<RetainedSessionSnapshot>;
@@ -67,7 +109,7 @@ document.addEventListener("formdata", ({ formData }) => {
 type Review = { id: string };
 type SearchOffer = {
   state: SearchState | undefined;
-  text: string | undefined;
+  revision: number;
   draft?: string;
   selection?: ViewNode[];
 };
@@ -84,20 +126,6 @@ function confirmed(values: ActionValues, action: string): boolean {
     Array.isArray(values.confirm) &&
     isNewSessionRequest(values)
   );
-}
-
-function searchText(view: PickerView): string | undefined {
-  for (const node of view.body) {
-    if (typeof node === "string" || node.tag !== "form") continue;
-    for (const child of node.children) {
-      if (
-        typeof child !== "string" &&
-        child.attrs.id === "search-text" &&
-        typeof child.attrs.value === "string"
-      )
-        return child.attrs.value;
-    }
-  }
 }
 
 function withSearchGeneration(
@@ -166,16 +194,15 @@ export function createRetainedSessionRequestReview(
   let support = { ...options.initial.newSession };
   let review: Review | null = null;
   const pending = new Map<string, Promise<PickerUpdate>>();
-  let pendingSearchAction: Promise<PickerUpdate> | undefined;
   let offer: SearchOffer | undefined;
-  let searchGeneration = 0;
   let reviewSequence = 0;
   let notice: string | null = null;
 
   function captureEdits(values: ActionValues) {
     if (
       !offer ||
-      !matches(values, "searchGeneration", String(searchGeneration))
+      offer.revision !== search.currentRevision().id ||
+      !matches(values, "searchGeneration", String(offer.revision))
     )
       return;
     const { state } = offer;
@@ -208,11 +235,9 @@ export function createRetainedSessionRequestReview(
   function currentSearch(): PickerView {
     const view = search.currentView();
     const state = search.currentSnapshot()?.state;
-    // A failed search can change the form but leave the last results snapshot.
-    const text = searchText(view);
-    if (!offer || state !== offer.state || text !== offer.text) {
-      offer = { state, text };
-      searchGeneration++;
+    const revision = search.currentRevision().id;
+    if (!offer || revision !== offer.revision || state !== offer.state) {
+      offer = { state, revision };
       return view;
     }
     const { draft, selection } = offer;
@@ -241,7 +266,7 @@ export function createRetainedSessionRequestReview(
     if (!review) {
       const section = retainedSection(retained, support);
       if (section) {
-        body.push(withSearchGeneration(section, searchGeneration));
+        body.push(withSearchGeneration(section, search.currentRevision().id));
         messages.push(retainedAnnouncement(retained));
         if (!support.supported) messages.push(support.reason);
       }
@@ -263,6 +288,7 @@ export function createRetainedSessionRequestReview(
     id: string;
     message: string;
   }): Promise<PickerUpdate> {
+    const pendingSearchAction = search.currentRevision().pending;
     if (!review && pendingSearchAction) await pendingSearchAction;
     // Observations can replace the rows while we wait. Only a newer user
     // interaction supersedes a request already handed to the caller.
@@ -328,17 +354,9 @@ export function createRetainedSessionRequestReview(
   for (const [action, handle] of Object.entries(search.actions)) {
     actions[action] = async (values) => {
       if (review) return update();
-      // Invalidate the offer even if the next search reuses a cached state.
-      offer = undefined;
       pending.clear();
       notice = null;
-      const result = handle(values);
-      pendingSearchAction = result;
-      try {
-        await result;
-      } finally {
-        if (pendingSearchAction === result) pendingSearchAction = undefined;
-      }
+      await handle(values);
       return renderUpdate(currentView());
     };
   }
