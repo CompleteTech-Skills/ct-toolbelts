@@ -32,9 +32,11 @@ export function updateReceiptRecoveryView(
         el(
           "p",
           {},
-          receipt.originalMatchesReviewedCopy
-            ? `Original \"${receipt.original.name}\" version ${receipt.original.version} still matches the reviewed copy.`
-            : `Original \"${receipt.original.name}\" version ${receipt.original.version} changed after review.`,
+          receipt.originalMissing
+            ? `Original \"${receipt.original.name}\" version ${receipt.original.version} is no longer in the library.`
+            : receipt.originalMatchesReviewedCopy
+              ? `Original \"${receipt.original.name}\" version ${receipt.original.version} still matches the reviewed copy.`
+              : `Original \"${receipt.original.name}\" version ${receipt.original.version} changed after review.`,
         ),
       );
     }
@@ -47,9 +49,11 @@ export function updateReceiptRecoveryView(
         el(
           "p",
           {},
-          receipt.originalMatchesReviewedCopy
-            ? `Original \"${receipt.original.name}\" version ${receipt.original.version} still matches the reviewed copy.`
-            : `Original \"${receipt.original.name}\" version ${receipt.original.version} changed after review.`,
+          receipt.originalMissing
+            ? `Original \"${receipt.original.name}\" version ${receipt.original.version} is no longer in the library.`
+            : receipt.originalMatchesReviewedCopy
+              ? `Original \"${receipt.original.name}\" version ${receipt.original.version} still matches the reviewed copy.`
+              : `Original \"${receipt.original.name}\" version ${receipt.original.version} changed after review.`,
         ),
       );
     }

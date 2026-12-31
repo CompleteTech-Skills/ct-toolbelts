@@ -69,6 +69,24 @@ test("fork feedback reports a concurrent original edit separately", async () => 
   );
 });
 
+test("verified saved copy stays confirmed when its original is missing", async () => {
+  const result = savedResult();
+  const receipt = await readUpdateResultLibraryReceipt(offer, result, {
+    get: async (id) => (id === "copy-id" ? result.entry : undefined),
+  });
+  const html = renderPage(updateReceiptRecoveryView(receipt));
+
+  assert.equal(receipt.status, "confirmed");
+  assert.equal(receipt.originalMissing, true);
+  assert.match(html, /Saved &quot;original-copy&quot; version 1\.0\.0/);
+  assert.match(
+    html,
+    /Original &quot;original&quot; version 1\.2\.3 is no longer in the library/,
+  );
+  assert.doesNotMatch(html, /Could not confirm belt write/);
+  assert.doesNotMatch(html, /Refresh library status/);
+});
+
 test("missing target offers refresh and restoration confirms the existing write", async () => {
   const result = updatedResult();
   let present = false;
