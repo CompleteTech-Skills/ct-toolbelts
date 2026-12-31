@@ -167,8 +167,16 @@ test("reads descriptions separately from names on real save and approval choice 
         ref: { kind: "skill", id: "skill:sample" },
         label: "sample-skill",
         checked: true,
+        item: {
+          kind: "skill",
+          name: "sample-skill",
+          repo: "github.com/example/sample-skills",
+          path: "skills/sample-skill",
+          commit: "0123456789abcdef0123456789abcdef01234567",
+        },
       },
     ],
+    choices: ["save", "not-now", "never-in-project"],
   });
   const saveRoot = el("main", {}, ...saveView.body);
   const saveItem = namedControl(
