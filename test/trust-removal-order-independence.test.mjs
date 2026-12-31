@@ -442,6 +442,13 @@ async function renderHtmlForState(state) {
 }
 
 async function assertMatchesExpectedFixture(actualState, expectedState, label) {
+  // listTrust collapses duplicate keys, so compare the saved records directly.
+  assert.deepEqual(
+    actualState,
+    expectedState,
+    `${label}: saved records differ`,
+  );
+
   const actualRows = listTrust(actualState);
   const expectedRows = listTrust(expectedState);
   assert.deepEqual(actualRows, expectedRows, `${label}: surviving rows differ`);
@@ -576,10 +583,20 @@ test("two orders reaching the same remaining set have the same effect when provi
   const snapshotA = createInMemorySnapshot(fixtureFor(ALL_IDS));
   await snapshotA.reset(fixtureFor(ALL_IDS));
   const afterA1 = await reopenAndRemove(snapshotA, "provider");
+  await assertMatchesExpectedFixture(
+    afterA1,
+    fixtureFor(survivorsAfter(["provider"])),
+    "order A after provider removal",
+  );
 
   const snapshotB = createInMemorySnapshot(fixtureFor(ALL_IDS));
   await snapshotB.reset(fixtureFor(ALL_IDS));
   const afterB1 = await reopenAndRemove(snapshotB, "skill");
+  await assertMatchesExpectedFixture(
+    afterB1,
+    fixtureFor(survivorsAfter(["skill"])),
+    "order B after skill removal",
+  );
 
   // Intermediate prefixes differ while removing in opposite order.
   assert.notDeepEqual(listTrust(afterA1), listTrust(afterB1));
@@ -610,7 +627,12 @@ test("cancellation midway leaves snapshot, surviving records, and next-load deci
   const snapshot = createInMemorySnapshot(fixtureFor(ALL_IDS));
   await snapshot.reset(fixtureFor(ALL_IDS));
 
-  await reopenAndRemove(snapshot, "provider");
+  const afterProvider = await reopenAndRemove(snapshot, "provider");
+  await assertMatchesExpectedFixture(
+    afterProvider,
+    fixtureFor(survivorsAfter(["provider"])),
+    "after provider removal before cancel",
+  );
   const beforeCancel = await reopenAndRemove(snapshot, "skill");
   const expectedAtCancel = fixtureFor(survivorsAfter(["provider", "skill"]));
   await assertMatchesExpectedFixture(
