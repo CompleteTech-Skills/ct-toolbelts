@@ -402,6 +402,54 @@ test("tracks flow collections across lines and excludes closing delimiters", () 
   assert.equal(yaml.slice(commit.selection.start, commit.selection.end), "bad");
 });
 
+test("ignores flow delimiters in plain text before a block value", () => {
+  for (const bracket of ["[", "{"]) {
+    const yaml = [
+      "format_version: 1",
+      "name: probe",
+      "version: 1.0.0",
+      `description: Use ${bracket}docs`,
+      "items:",
+      "  - kind: skill",
+      "    name: s",
+      "    repo: github.com/a/b",
+      "    path: skills/s",
+      `    commit: ${VALID_COMMIT}, extra`,
+    ].join("\n");
+
+    const result = assertPreservesDiagnostics(yaml, "portable");
+    const commit = result.problems.find(
+      (problem) => problem.field === "items[0].commit",
+    );
+    assert.ok(commit);
+    assert.equal(commit.selection?.kind, "value");
+    assert.equal(
+      yaml.slice(commit.selection.start, commit.selection.end),
+      `${VALID_COMMIT}, extra`,
+    );
+  }
+});
+
+test("falls back for a block sequence item that is a mapping", () => {
+  const yaml = [
+    "format_version: 1",
+    "name: mapping-task",
+    "version: 1.0.0",
+    "tasks:",
+    "  - name: nested",
+    "items: []",
+  ].join("\n");
+
+  const result = assertPreservesDiagnostics(yaml, "portable");
+  const task = result.problems.find((problem) => problem.field === "tasks[0]");
+  assert.ok(task);
+  assert.equal(task.selection?.kind, "line");
+  assert.equal(
+    yaml.slice(task.selection.start, task.selection.end),
+    "  - name: nested",
+  );
+});
+
 test("selects exact duplicate entry in a YAML block list", () => {
   const yaml = [
     "format_version: 1",

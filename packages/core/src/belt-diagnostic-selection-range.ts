@@ -108,6 +108,27 @@ function trimTrailingHorizontalWhitespace(
   return i;
 }
 
+function startsFlowValue(
+  text: string,
+  lineStart: number,
+  offset: number,
+): boolean {
+  let previous = offset - 1;
+  while (
+    previous >= lineStart &&
+    (text[previous] === " " || text[previous] === "\t")
+  ) {
+    previous--;
+  }
+
+  if (previous < lineStart) return true;
+  const ch = text[previous]!;
+  if (ch === ":" || ch === "," || ch === "[" || ch === "{") return true;
+  return (
+    ch === "-" && (previous === lineStart || /[ \t]/.test(text[previous - 1]!))
+  );
+}
+
 function readQuotedSpan(
   text: string,
   start: number,
@@ -181,7 +202,7 @@ function isFlowBeforeColumn(
       continue;
     }
     if (ch === "[" || ch === "{") {
-      delimiters.push(ch);
+      if (startsFlowValue(text, lineStart, i)) delimiters.push(ch);
       continue;
     }
     if (ch === "]" || ch === "}") {
