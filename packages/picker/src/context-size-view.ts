@@ -39,6 +39,7 @@ export function contextSizeView(
   problem?: string,
   attempted?: ContextSizeDraft,
   currentValue?: string,
+  canCancel = false,
 ): ContextSizeView {
   const draft =
     problem !== undefined &&
@@ -50,6 +51,7 @@ export function contextSizeView(
     currentValue ??
     draft?.value ??
     (saved.state === "set" ? String(saved.tokens) : "");
+  const pair = { agent: key.agent, model: key.model };
   const body = [
     el("p", {}, "Tell Tool Belts the context size for this agent and model."),
     ...(saved.state === "skipped"
@@ -81,7 +83,7 @@ export function contextSizeView(
         ]),
     actionForm(
       "save-context-size",
-      { agent: key.agent, model: key.model },
+      pair,
       el(
         "label",
         { for: "context-size" },
@@ -110,10 +112,19 @@ export function contextSizeView(
     ),
     actionForm(
       "skip-context-size",
-      { agent: key.agent, model: key.model },
+      pair,
       el("button", { type: "submit" }, "Not sure"),
     ),
   ];
+  if (canCancel) {
+    body.push(
+      actionForm(
+        "cancel-context-size",
+        pair,
+        el("button", { type: "submit" }, "Cancel"),
+      ),
+    );
+  }
   return {
     title: "Set context size",
     ...(draft === undefined ? {} : { attempted: { ...draft } }),

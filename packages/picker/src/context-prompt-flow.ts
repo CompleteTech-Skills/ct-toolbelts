@@ -145,6 +145,10 @@ function buildContext(
   return startContext({ report, userSetting });
 }
 
+function canCancelEdit(editing: boolean, saved: ContextSizeAnswer): boolean {
+  return editing && saved.state !== "unasked";
+}
+
 function buildState(
   request: ContextPromptRequest,
   saved: ContextSizeAnswer,
@@ -187,7 +191,14 @@ function buildState(
   const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
   const showView = editing || shouldPrompt;
   const view = showView
-    ? contextSizeView(key, answer, problem ?? undefined, draft)
+    ? contextSizeView(
+        key,
+        answer,
+        problem ?? undefined,
+        draft,
+        undefined,
+        canCancelEdit(editing, answer),
+      )
     : null;
 
   return {
@@ -256,8 +267,9 @@ export function createContextPromptFlow(
     async handle(values: ActionValues): Promise<ContextPromptState> {
       const { request, saved } = requireCurrent();
       const owner = activeId;
+      const wasEditing = editing;
       const displayed =
-        editing ||
+        wasEditing ||
         shouldAskContextSize(
           request.report.totalWindow,
           saved,
@@ -273,27 +285,39 @@ export function createContextPromptFlow(
         );
       }
 
+      function showProblem(message: string, draft?: ContextSizeDraft) {
+        return buildState(request, saved, wasEditing, message, draft);
+      }
+
       const action = singleValue(values, "action");
-      if (action !== "save-context-size" && action !== "skip-context-size") {
-        return buildState(request, saved, true, "Unknown context size action.");
+      const cancel =
+        action === "cancel-context-size" && canCancelEdit(wasEditing, saved);
+      if (
+        action !== "save-context-size" &&
+        action !== "skip-context-size" &&
+        !cancel
+      ) {
+        return showProblem("Unknown context size action.");
       }
 
       const agent = singleValue(values, "agent");
       const model = singleValue(values, "model");
       if (agent !== request.key.agent || model !== request.key.model) {
-        return buildState(
-          request,
-          saved,
-          true,
+        return showProblem(
           "This answer does not match the displayed agent and model.",
         );
+      }
+
+      if (cancel) {
+        editing = false;
+        return buildState(request, saved, false, null);
       }
 
       if (action === "skip-context-size") {
         try {
           await store.skip(request.key);
         } catch {
-          return buildState(request, saved, true, saveError());
+          return showProblem(saveError());
         }
         const nextSaved: ContextSizeAnswer = { state: "skipped" };
         if (activeId === owner) {
@@ -306,7 +330,7 @@ export function createContextPromptFlow(
       const attempted = singleValue(values, "tokens") ?? "";
       const checked = readContextSize({ tokens: [attempted] });
       if (!checked.ok) {
-        return buildState(request, saved, true, checked.message, {
+        return showProblem(checked.message, {
           value: attempted,
           status: "unsaved",
         });
@@ -315,7 +339,7 @@ export function createContextPromptFlow(
       try {
         await store.set(request.key, checked.tokens);
       } catch {
-        return buildState(request, saved, true, saveError(attempted), {
+        return showProblem(saveError(attempted), {
           value: attempted,
           status: "save unconfirmed",
         });
