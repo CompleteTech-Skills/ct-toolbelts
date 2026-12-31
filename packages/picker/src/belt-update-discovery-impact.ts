@@ -11,9 +11,12 @@ import {
   type BeltUpdateOffer,
   type BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
-import { taskText } from "../../core/src/index-entry.ts";
+import { taskText, type IndexEntry } from "../../core/src/index-entry.ts";
 import type { LibraryIndividualReader } from "../../core/src/library-individual-read-reconciliation.ts";
-import { readLibrarySearchSnapshot } from "../../core/src/library-search-snapshot.ts";
+import {
+  readLibrarySearchSnapshot,
+  type BeltLibraryReader,
+} from "../../core/src/library-search-snapshot.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
 type DiscoveryBelt = Pick<LibraryEntry, "name" | "origin" | "version"> & {
@@ -27,8 +30,12 @@ type DiscoveryChoice = {
   status: BeltUpdateResult["status"] | "unavailable";
   problem: string | null;
   result: DiscoveryBelt | null;
-  /** The current original if this choice leaves it available separately. */
+  /** Whether the projected search listing includes the write. */
+  resultListed: boolean;
+  /** Details of the original retained separately, subject to searchBasis. */
   original: DiscoveryBelt | null;
+  /** Projected outcome of refreshing the picker from the whole library. */
+  pickerRefresh: "refreshed" | "preserved" | "unconfirmed";
 };
 
 export type BeltUpdateDiscoveryImpact = {
@@ -36,6 +43,8 @@ export type BeltUpdateDiscoveryImpact = {
   proposedName: string;
   /** Null when the reviewed text could not be checked. */
   baseChanged: boolean | null;
+  /** ID reads without a matching live listing cannot establish visibility. */
+  searchBasis: "live" | "supplied" | "unconfirmed";
   update: DiscoveryChoice;
   saveAsNew: DiscoveryChoice;
 };
@@ -45,12 +54,11 @@ function parse(text: string, origin: BeltOrigin) {
 }
 
 function matchesReview(
-  current: LibraryEntry | undefined,
+  current: LibraryEntry | undefined | null,
   reviewed: LibraryEntry,
 ): boolean {
   return (
-    current !== undefined &&
-    current.id === reviewed.id &&
+    current?.id === reviewed.id &&
     current.origin === reviewed.origin &&
     current.name === reviewed.name &&
     current.version === reviewed.version &&
@@ -64,13 +72,24 @@ type DiscoveryListing = {
   unreadable?: readonly string[];
   /** Omit if the library directory's filename comparison rules are unknown. */
   caseSensitiveFilenames?: boolean;
-  /** Canonical reads from the same library, including files omitted by list(). */
-  reader?: Pick<BeltUpdateLibrary, "get"> & LibraryIndividualReader;
+  /** Canonical reads and, when available, a fresh listing of the same library. */
+  reader?: Pick<BeltUpdateLibrary, "get"> &
+    LibraryIndividualReader &
+    Partial<BeltLibraryReader>;
 };
 
 class DestinationUnavailable extends Error {}
 
 const validId = /^[a-f0-9]{64}$/;
+
+async function refreshListing(reader: DiscoveryListing["reader"]) {
+  try {
+    return await reader?.list?.();
+  } catch {
+    // A failed directory read need not prevent either canonical ID check.
+    return undefined;
+  }
+}
 
 // list() only considers the literal ".json" suffix. A negative listing
 // cannot rule out aliases such as ".JSON" on case-insensitive storage.
@@ -140,14 +159,15 @@ async function checkDestination(
   return undefined;
 }
 
-// Each answer gets its own store seeded with the same canonical read.
+// Canonical reads can see files absent from search. Apply writes to the
+// listing separately so replacing a hidden original doesn't add it to search.
 function projectionLibrary(
   listing: DiscoveryListing,
   reviewed: LibraryEntry,
   current: LibraryEntry | undefined | null,
-): BeltUpdateLibrary {
-  const store = new Map<string, LibraryEntry>();
-  if (current) store.set(current.id, current);
+): BeltUpdateLibrary & BeltLibraryReader {
+  const entries = [...listing.entries];
+  let original = current ?? undefined;
 
   function prepare(
     text: string,
@@ -171,13 +191,22 @@ function projectionLibrary(
   }
 
   function write(entry: LibraryEntry): PutResult {
-    store.set(entry.id, entry);
+    const replacingOriginal = entry.id === reviewed.id;
+    if (replacingOriginal) original = entry;
+    const index = entries.findIndex((item) => item.id === entry.id);
+    if (index !== -1) entries[index] = entry;
+    else if (!replacingOriginal) entries.push(entry);
     return { status: "stored", entry };
   }
 
   return {
+    async list() {
+      return { entries, unreadable: listing.unreadable ?? [] };
+    },
     async get(id) {
-      return store.get(id);
+      return id === reviewed.id
+        ? original
+        : entries.find((entry) => entry.id === id);
     },
     async put(text, origin) {
       const next = prepare(text, origin);
@@ -203,7 +232,7 @@ function projectionLibrary(
           "The original belt could not be confirmed for an update.",
         );
       }
-      if (!matchesReview(store.get(id), reviewed)) return { status: "changed" };
+      if (!matchesReview(original, reviewed)) return { status: "changed" };
       return write(next);
     },
   };
@@ -213,17 +242,22 @@ function projectionLibrary(
 // label into a structured task or a recognized category.
 async function discoveryBelt(
   entry: LibraryEntry | undefined,
+  indexed?: IndexEntry,
 ): Promise<DiscoveryBelt | null> {
   if (!entry) return null;
   const parsed = parse(entry.text, entry.origin);
   if (!parsed.ok) return null;
-  const { candidates } = await readLibrarySearchSnapshot({
-    async list() {
-      return { entries: [entry], unreadable: [] };
-    },
-  });
-  const indexed = candidates[0]?.entry;
-  if (!indexed) return null;
+  // A hidden write or a newer ID read still has potential filter labels.
+  // This lookup describes the belt only, never visibility or refresh status.
+  if (!indexed) {
+    const { candidates } = await readLibrarySearchSnapshot({
+      async list() {
+        return { entries: [entry], unreadable: [] };
+      },
+    });
+    indexed = candidates[0]?.entry;
+    if (!indexed) return null;
+  }
   return {
     name: entry.name,
     origin: entry.origin,
@@ -242,18 +276,25 @@ export async function previewBeltUpdateDiscovery(
     proposedName: string;
   },
 ): Promise<BeltUpdateDiscoveryImpact> {
-  const { offer, entries, proposedName } = input;
+  const { offer, proposedName } = input;
   const { name, version, origin, id, text } = offer.entry;
   const reviewed = parse(text, origin);
-  const listed = entries.find((entry) => entry.id === id);
-  const current = await readOriginal(id, listed, input);
+  const fresh = await refreshListing(input.reader);
+  const listing = fresh ? { ...input, ...fresh } : input;
+  const listed = listing.entries.find((entry) => entry.id === id);
+  const current = await readOriginal(id, listed, listing);
+  const searchBasis = !input.reader
+    ? "supplied"
+    : !fresh || (listed && !matchesReview(current, listed))
+      ? "unconfirmed"
+      : "live";
   const baseChanged =
     current === null ? null : !matchesReview(current, offer.entry);
 
   async function project(
     choice: "update" | "save-as-new",
   ): Promise<DiscoveryChoice> {
-    const library = projectionLibrary(input, offer.entry, current);
+    const library = projectionLibrary(listing, offer.entry, current);
     const answer =
       choice === "update" ? { choice } : { choice, name: proposedName };
     const outcome:
@@ -277,18 +318,31 @@ export async function previewBeltUpdateDiscovery(
             status: "invalid",
             problems: ["The reviewed belt could not be verified."],
           };
+    const snapshot = await readLibrarySearchSnapshot(library);
+    const indexed = (entryId: string) =>
+      snapshot.candidates.find(({ entry }) => entry.id === entryId)?.entry;
+    const written = "entry" in outcome ? outcome.entry : undefined;
+    const resultIndex = written && indexed(written.id);
+    const originalIndex =
+      outcome.status === "updated" ? undefined : indexed(id);
+    const original = originalIndex ? await library.get(id) : undefined;
     return {
       status: outcome.status,
       problem:
         "problems" in outcome && typeof outcome.problems[0] === "string"
           ? outcome.problems[0]
           : null,
-      result: "entry" in outcome ? await discoveryBelt(outcome.entry) : null,
-      // A canonical read can verify an update without making a hidden file searchable.
-      original:
-        outcome.status === "updated" || !listed
-          ? null
-          : await discoveryBelt(await library.get(id)),
+      result: await discoveryBelt(written, resultIndex),
+      resultListed: resultIndex !== undefined,
+      original: await discoveryBelt(
+        original,
+        listed && matchesReview(original, listed) ? originalIndex : undefined,
+      ),
+      pickerRefresh: snapshot.unreadable.length
+        ? "preserved"
+        : listing.unreadable && searchBasis !== "unconfirmed"
+          ? "refreshed"
+          : "unconfirmed",
     };
   }
 
@@ -300,6 +354,7 @@ export async function previewBeltUpdateDiscovery(
     reviewed: { name, version, origin },
     proposedName,
     baseChanged,
+    searchBasis,
     update,
     saveAsNew,
   };
@@ -347,6 +402,23 @@ function choiceDetails(
   impact: BeltUpdateDiscoveryImpact,
 ): ViewNode[] {
   const nodes: ViewNode[] = [];
+  const search =
+    impact.searchBasis === "supplied"
+      ? "the supplied listing"
+      : "direct library search";
+  if (choice.pickerRefresh === "preserved") {
+    nodes.push(
+      el(
+        "p",
+        {},
+        "The listing contains unreadable files or records. Direct library search can still find readable belts. Picker filters will keep showing the previous results until a complete refresh.",
+      ),
+    );
+  } else if (choice.pickerRefresh === "unconfirmed") {
+    nodes.push(
+      el("p", {}, "A complete picker refresh could not be confirmed."),
+    );
+  }
   if (choice.result) {
     nodes.push(...beltDetails(choice.result));
     if (choice.status === "updated") {
@@ -354,8 +426,8 @@ function choiceDetails(
         el(
           "p",
           {},
-          impact.saveAsNew.original
-            ? `This version replaces ${identity(impact.reviewed)} in local search.`
+          impact.searchBasis !== "unconfirmed" && choice.resultListed
+            ? `This version replaces ${identity(impact.reviewed)} in ${search}.`
             : "The original can be updated by ID. Visibility of the new version in local search could not be confirmed.",
         ),
       );
@@ -389,22 +461,22 @@ function choiceDetails(
   } else {
     nodes.push(el("p", {}, choice.problem ?? "This choice is unavailable."));
   }
-  if (choice.original) {
-    nodes.push(
-      el("p", {}, "The current original remains available unchanged."),
-      ...beltDetails(choice.original),
-    );
-  } else if (impact.baseChanged === null) {
+  if (impact.searchBasis === "unconfirmed" || impact.baseChanged === null) {
     nodes.push(
       el(
         "p",
         {},
-        "The original's availability in local search could not be confirmed.",
+        "The original's visibility in local search could not be confirmed.",
       ),
     );
+  } else if (choice.original) {
+    nodes.push(
+      el("p", {}, `The original remains available unchanged in ${search}.`),
+    );
   } else {
-    nodes.push(el("p", {}, "The original is unavailable in local search."));
+    nodes.push(el("p", {}, `The original is unavailable in ${search}.`));
   }
+  if (choice.original) nodes.push(...beltDetails(choice.original));
   return nodes;
 }
 
@@ -419,8 +491,17 @@ export function beltUpdateDiscoveryView(
       el(
         "p",
         {},
-        "This preview leaves your library unchanged. Adding tools does not automatically add stated tasks. Local filters match the stated fields unless shown separately.",
+        "This preview leaves your library unchanged. Adding tools does not automatically add stated tasks. Filter labels show how each belt would be indexed after a complete refresh.",
       ),
+      ...(impact.searchBasis === "live"
+        ? []
+        : [
+            el(
+              "p",
+              {},
+              "The supplied listing may be out of date. Current search results and picker filters may differ.",
+            ),
+          ]),
       el(
         "section",
         {},
