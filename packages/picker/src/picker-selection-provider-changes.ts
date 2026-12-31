@@ -24,6 +24,7 @@ export type SelectionProviderChangeItem = {
   readonly previousSources: readonly string[];
   readonly currentSources: readonly string[];
   readonly status: SelectionProviderChangeStatus;
+  /** Null means refreshed rows were unavailable, so selection cannot be determined. */
   readonly selectedInCurrent: boolean | null;
   readonly missingFromCurrent: boolean;
   /** Always false: absence from partial or offline results never confirms deletion. */
