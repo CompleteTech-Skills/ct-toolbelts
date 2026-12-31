@@ -10,6 +10,20 @@ const filterNames: readonly FilterName[] = ["task", "category", "kind"];
 // Filtered navigation drops punctuation-only text and tasks before searching.
 const searchable = /[\p{L}\p{M}\p{N}]/u;
 
+// Core search accepts extra filters that the picker cannot display or clear.
+function pickerFilters(
+  { task, category, kind }: IndexFilters,
+  omit?: FilterName,
+): IndexFilters {
+  const active: IndexFilters = {};
+  if (omit !== "task" && task !== undefined && searchable.test(task)) {
+    active.task = task;
+  }
+  if (omit !== "category" && category !== undefined) active.category = category;
+  if (omit !== "kind" && kind !== undefined) active.kind = kind;
+  return active;
+}
+
 function label(name: FilterName): string {
   return name === "kind" ? "type" : name;
 }
@@ -48,15 +62,13 @@ export function applyFiltersWithFocus(
   },
 ): FilterRecoveryPage {
   const text = options.text?.trim() ?? "";
-  const active = { ...filters };
-  if (!searchable.test(active.task ?? "")) delete active.task;
   return currentPage(
     entries,
     {
       rememberedId: options.focusedId,
       selectedIds: [...options.selectedIds],
       text: searchable.test(text) ? text : "",
-      filters: active,
+      filters: pickerFilters(filters),
       pageSize: options.pageSize,
     },
     false,
@@ -73,15 +85,13 @@ export function removeFilterAndRecover(
   if (!filterNames.includes(filter) || previous.filters[filter] === undefined) {
     throw new RangeError("Choose an active filter to remove");
   }
-  const filters = { ...previous.filters };
-  delete filters[filter];
   return currentPage(
     entries,
     {
       rememberedId: previous.rememberedId,
       selectedIds: [...previous.selectedIds],
       text: previous.text,
-      filters,
+      filters: pickerFilters(previous.filters, filter),
       pageSize,
     },
     true,
@@ -112,8 +122,7 @@ function suggestRemoval(
   let most = 0;
   for (const name of filterNames) {
     if (filters[name] === undefined) continue;
-    const remaining = { ...filters };
-    delete remaining[name];
+    const remaining = pickerFilters(filters, name);
     const count = hasQuery(text, remaining)
       ? searchIndex(entries, { text, filters: remaining, limit: 1 }).total
       : entries.length;

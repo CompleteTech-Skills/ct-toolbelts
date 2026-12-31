@@ -72,6 +72,45 @@ test("returns to the exact namesake in the refreshed order using the new page si
   assert.equal(applied.pageSize, 2);
 });
 
+/** @type {import("../packages/core/src/index-search.ts").IndexFilters} */
+const coreFilters = { kind: "tool", useCase: "calendar" };
+
+test("capture ignores core-only filters when finding results and suggesting removals", () => {
+  const entries = [entry("skill:pdf")];
+  const options = { ...focus, focusedId: null, text: "PDF", pageSize: 1 };
+  const applied = applyFiltersWithFocus(entries, coreFilters, options);
+  assert.equal(applied.focusTarget, "filter-kind");
+  assert.deepEqual(applied.filters, { kind: "tool" });
+
+  const visible = applyFiltersWithFocus(
+    entries,
+    { ...coreFilters, kind: "skill" },
+    {
+      ...options,
+      focusedId: entries[0].id,
+    },
+  );
+  assert.deepEqual(visible.entries, entries);
+  assert.equal(visible.focusTarget, "filter-submit");
+});
+
+test("removing kind from wider saved filters restores the remembered native button", () => {
+  const entries = [entry("skill:pdf")];
+  const applied = applyFiltersWithFocus(entries, coreFilters, {
+    ...focus,
+    focusedId: entries[0].id,
+    text: "PDF",
+    pageSize: 1,
+  });
+  // A caller can also supply core filters directly in FilterRecoveryState.
+  for (const previous of [applied, { ...applied, filters: coreFilters }]) {
+    const restored = removeFilterAndRecover(entries, previous, "kind");
+    assert.equal(restored.focusTarget, "select-result-0");
+    assertNativeResult(entries, restored, entries[0].id);
+    assert.deepEqual(restored.filters, {});
+  }
+});
+
 test("remembers focus through two explicit removals, even with no results", () => {
   const entries = [entry("skill:other"), entry(focus.focusedId)];
   const applied = applyFiltersWithFocus(
