@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkIndexEntry } from "../packages/core/src/index-entry.ts";
+import { formatLine } from "../packages/core/src/index-search.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { filterCategoryProvenanceReviewView } from "../packages/picker/src/filter-category-provenance-review.ts";
 import {
@@ -78,6 +80,7 @@ test("groups only the current page by category origin and keeps original ranks f
   const view = filterCategoryProvenanceReviewView({
     ...state,
     session: {
+      ...state.session,
       details(id) {
         lookedUp.push(id);
         return state.session.details(id);
@@ -205,7 +208,7 @@ test("missing, replaced or changed details are unavailable, never borrowed from 
   ]);
   const view = filterCategoryProvenanceReviewView({
     ...state,
-    session: { details: (id) => refreshed.get(id) },
+    session: { ...state.session, details: (id) => refreshed.get(id) },
   });
   assert.deepEqual(accessibilityProblems(view), []);
   assert.match(
@@ -240,6 +243,84 @@ test("the filter action retains search text and the review stays off the selecte
   );
   assert.equal(selected.kind, "selected");
   assert.equal(filterCategoryProvenanceReviewView(selected.state), null);
+});
+
+for (const field of ["name", "description"]) {
+  test(`a refreshed session cannot supply a result that lost its search match beyond the truncated ${field}`, () => {
+    function page(word) {
+      const item = checkIndexEntry(
+        entry("a", {
+          category: stated("other"),
+          [field]: `${"A".repeat(150)} ${word}`,
+        }),
+      );
+      return startFilteredNavigation(
+        { all: () => [item] },
+        { text: "alpha", filters: { category: "other" } },
+      );
+    }
+    const original = page("alpha");
+    const refreshed = page("beta");
+    assert.equal(original.result.total, 1);
+    assert.equal(refreshed.result.total, 0);
+    assert.equal(
+      original.result.hits[0].line,
+      formatLine(refreshed.session.details("a")),
+    );
+    const current = filterCategoryProvenanceReviewView(original);
+    assert.equal(
+      elements(current.body, "li")[0].children[0],
+      `Result 1. ${original.session.details("a").name} (skill)`,
+    );
+
+    const stale = filterCategoryProvenanceReviewView({
+      ...original,
+      session: refreshed.session,
+    });
+    assert.match(
+      stale.announcement,
+      /0 stated by the source, 0 worked out by Tool Belts, 1 unavailable/,
+    );
+    assert.deepEqual(
+      elements(stale.body, "li").map((row) => row.children),
+      [["Result 1"]],
+    );
+  });
+}
+
+test("checks each full result heading even when the lookup retains the page and the summary", () => {
+  const long = "A".repeat(150);
+  const items = [
+    entry("a", { name: `${long} alpha`, category: stated(category) }),
+    entry("b", { name: "PDF  reader", category: stated(category) }),
+    entry("c"),
+  ];
+  const state = startFilteredNavigation(
+    { all: () => items },
+    { filters: { category } },
+  );
+  const changed = new Map([
+    ["a", `${long} beta`],
+    ["b", "PDF reader"],
+  ]);
+  const view = filterCategoryProvenanceReviewView({
+    ...state,
+    session: {
+      ...state.session,
+      details(id) {
+        const item = state.session.details(id);
+        return changed.has(id) ? { ...item, name: changed.get(id) } : item;
+      },
+    },
+  });
+  assert.match(
+    view.announcement,
+    /0 stated by the source, 1 worked out by Tool Belts, 2 unavailable/,
+  );
+  assert.deepEqual(
+    elements(view.body, "li").map((row) => row.children),
+    [["Result 3. PDF reader (skill)"], ["Result 1"], ["Result 2"]],
+  );
 });
 
 test("a source correction changes the group only when the page and details agree", () => {

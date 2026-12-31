@@ -19,6 +19,27 @@ function group(label: string, rows: string[]): ViewNode[] {
   ];
 }
 
+// Filtered navigation keeps the full names in the result headings. The
+// search lines can truncate them or collapse distinct whitespace.
+function displayedNames(view: PickerView) {
+  for (const section of view.body) {
+    if (typeof section === "string" || section.tag !== "section") continue;
+    const list = section.children.find(
+      (node) =>
+        typeof node !== "string" && node.attrs.id === "filtered-results",
+    );
+    if (!list || typeof list === "string") continue;
+    return list.children.map((item) => {
+      if (typeof item === "string") return undefined;
+      const heading = item.children[0];
+      if (typeof heading === "string" || heading?.tag !== "h3")
+        return undefined;
+      return heading.children.length === 1 ? heading.children[0] : undefined;
+    });
+  }
+  return [];
+}
+
 /** A standalone section for the visible hits of a category browse page. */
 export function filterCategoryProvenanceReviewView(
   state: FilteredNavigationState,
@@ -30,14 +51,16 @@ export function filterCategoryProvenanceReviewView(
   const stated: string[] = [];
   const workedOut: string[] = [];
   const unavailable: string[] = [];
+  const names = displayedNames(state.view);
+  // A refreshed session can still resolve IDs that no longer match the query.
+  const pageSession = session?.result === result ? session : null;
   for (const [index, hit] of result.hits.entries()) {
     const rank = `Result ${offset + index + 1}`;
-    const entry = session?.details(hit.id);
-    // A refresh can pair the displayed hit with newer details. Check the
-    // identity and displayed summary before attributing an origin to it.
+    const entry = pageSession?.details(hit.id);
     if (
       !entry ||
       entry.id !== hit.id ||
+      entry.name !== names[index] ||
       entry.category?.value !== category ||
       (kind !== undefined && entry.kind.value !== kind) ||
       (task !== undefined &&
