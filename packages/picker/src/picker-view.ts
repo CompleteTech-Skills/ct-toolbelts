@@ -326,13 +326,21 @@ document.addEventListener("submit", async (event) => {
 });`;
 
 export const PICKER_STYLE = `:root { color: #1b1b1b; background: #ffffff; font-family: system-ui, sans-serif; }
-body { max-width: 64rem; margin: 0 auto; padding: 1rem; }
+body { max-width: 64rem; margin: 0 auto; padding: 1rem; overflow-wrap: anywhere; }
+pre { white-space: pre-wrap; }
+fieldset { min-width: 0; }
+legend { box-sizing: border-box; max-width: 100%; }
 a { color: #0b4fa8; }
-button, input, select { color: #1b1b1b; background: #ffffff; border: 1px solid #767676; padding: 0.45rem 0.7rem; }
-button { color: #ffffff; background: #0b4fa8; cursor: pointer; }
+button, input, select {
+  color: #1b1b1b; background: #ffffff; border: 1px solid #767676; padding: 0.45rem 0.7rem;
+  box-sizing: border-box; min-width: 0;
+  /* Reserve the 3px outline and its 2px offset on each side. */
+  margin: 5px; max-width: calc(100% - 10px);
+}
+button { color: #ffffff; background: #0b4fa8; cursor: pointer; white-space: normal; overflow-wrap: anywhere; }
 [aria-live] { color: #555555; }
 [dir="auto"] { unicode-bidi: isolate; }
 #announcement { unicode-bidi: isolate; }
 h1, h2, h3, h4, h5, h6, li, dt, dd, th, td, code { unicode-bidi: isolate; }
 .error { color: #a11616; }
-:focus-visible { outline: 3px solid #0b4fa8; outline-offset: 2px; }`;
+:focus-visible { outline: 3px solid #0b4fa8; outline-offset: 2px; scroll-margin: 5px; }`;

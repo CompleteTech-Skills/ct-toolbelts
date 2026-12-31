@@ -39,7 +39,8 @@ const slowMessage =
 
 function buildEstimateNote(
   options: DescribeScoreOptions,
-  contextUnknown: boolean,
+  contextUnavailable: boolean,
+  knownZeroCapacity: boolean,
 ): string | null {
   const hasBreakdown =
     options.usageBasis !== undefined ||
@@ -47,7 +48,7 @@ function buildEstimateNote(
     options.usageEstimate !== undefined ||
     options.contextEstimate !== undefined;
 
-  if (!hasBreakdown) {
+  if (!hasBreakdown && !knownZeroCapacity) {
     return options.estimate
       ? "Estimate: the agent did not report its context size."
       : null;
@@ -55,7 +56,7 @@ function buildEstimateNote(
 
   const contextEstimated =
     options.contextEstimate ??
-    (contextUnknown ||
+    (contextUnavailable ||
       options.contextBasis === "user-setting" ||
       options.contextBasis === "unknown" ||
       (options.contextBasis !== "free-space" &&
@@ -74,15 +75,17 @@ function buildEstimateNote(
       reasons.push("context size uses your setting");
     } else if (options.contextBasis === "total-window") {
       reasons.push("free space is estimated from the reported window");
-    } else if (options.contextBasis === "unknown") {
-      reasons.push("context capacity is unknown");
-    } else {
-      reasons.push("the agent did not report its context size");
+    } else if (!knownZeroCapacity) {
+      reasons.push(
+        options.contextBasis === "unknown"
+          ? "context capacity is unknown"
+          : "the agent did not report its context size",
+      );
     }
   }
 
   if (reasons.length === 0) {
-    return options.estimate
+    return options.estimate || options.contextEstimate
       ? "Estimate: some score inputs are estimated."
       : null;
   }
@@ -93,11 +96,19 @@ export function describeScore(
   score: LoadScore,
   options: DescribeScoreOptions,
 ): ScoreWarning {
-  const estimateNote = buildEstimateNote(options, score.level === null);
+  const knownZeroCapacity = score.contextCapacity === 0;
+  const estimateNote = buildEstimateNote(
+    options,
+    score.contextCapacity === null ||
+      (score.contextCapacity === undefined && score.level === null),
+    knownZeroCapacity,
+  );
 
   if (score.level === null) {
     const notes = [
-      "The context size is not known, so there is no score.",
+      knownZeroCapacity
+        ? "No context space remains, so there is no score."
+        : "The context size is not known, so there is no score.",
       estimateNote,
     ].filter((note): note is string => note !== null);
     return {
