@@ -1,0 +1,163 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { contextUsage } from "../packages/core/src/estimated-usage.ts";
+import { estimateItemSize } from "../packages/core/src/item-size.ts";
+
+function distances(text) {
+  const count = [...text].length;
+  const tokens = estimateItemSize(text);
+  return {
+    tokens,
+    charactersUntilNextToken: 4 - (count % 4),
+    trailingCharactersToRemoveForOneToken:
+      tokens === 0 ? null : ((count - 1) % 4) + 1,
+  };
+}
+
+function item(usage, name, serverId) {
+  const found = usage.items.find(
+    (candidate) =>
+      candidate.name === name &&
+      (serverId === undefined || candidate.serverId === serverId),
+  );
+  assert.ok(found, `missing ${name}${serverId ? ` on ${serverId}` : ""}`);
+  return found;
+}
+
+test("reports per-item next-token distances for expanded and retained text", () => {
+  const summary = "short summary";
+  const read = "file contents here";
+  const replacement = "replacement text with emoji 😀";
+  const events = [
+    {
+      kind: "skill",
+      name: "guide",
+      event: "loaded",
+      text: summary,
+      textMode: "current",
+    },
+    {
+      kind: "skill",
+      name: "guide",
+      event: "instructions-read",
+      part: "file-a",
+      text: read,
+      textMode: "additional",
+    },
+    {
+      kind: "skill",
+      name: "guide",
+      event: "instructions-read",
+      part: "file-a",
+      text: read,
+      textMode: "additional",
+    },
+    {
+      kind: "tool",
+      serverId: "one",
+      name: "lookup",
+      event: "definition-shown",
+      text: "abc😀",
+      textMode: "current",
+    },
+    {
+      kind: "tool",
+      serverId: "two",
+      name: "lookup",
+      event: "definition-shown",
+      text: "another tool definition",
+      textMode: "current",
+    },
+    {
+      kind: "skill",
+      name: "guide",
+      event: "instructions-read",
+      text: replacement,
+      textMode: "current",
+    },
+    { kind: "skill", name: "guide", event: "unloaded" },
+  ];
+  const usage = contextUsage({ events });
+
+  assert.deepEqual(
+    (({
+      tokens,
+      charactersUntilNextToken,
+      trailingCharactersToRemoveForOneToken,
+    }) => ({
+      tokens,
+      charactersUntilNextToken,
+      trailingCharactersToRemoveForOneToken,
+    }))(item(usage, "guide")),
+    distances(replacement),
+  );
+  for (const [serverId, text] of [
+    ["one", "abc😀"],
+    ["two", "another tool definition"],
+  ]) {
+    const actual = item(usage, "lookup", serverId);
+    assert.equal(actual.tokens, estimateItemSize(text));
+    assert.equal(
+      actual.charactersUntilNextToken,
+      distances(text).charactersUntilNextToken,
+    );
+    assert.equal(
+      actual.trailingCharactersToRemoveForOneToken,
+      distances(text).trailingCharactersToRemoveForOneToken,
+    );
+  }
+  assert.equal(item(usage, "guide").loaded, false);
+  assert.equal(item(usage, "guide").tokens, estimateItemSize(replacement));
+});
+
+test("distinguishes hidden tools, visible empty text, and reported totals", () => {
+  const usage = contextUsage({
+    events: [
+      {
+        kind: "tool",
+        serverId: "s",
+        name: "hidden",
+        event: "loaded",
+        codeMode: true,
+      },
+      {
+        kind: "tool",
+        serverId: "s",
+        name: "empty",
+        event: "definition-shown",
+        text: "",
+        textMode: "current",
+      },
+    ],
+  });
+  assert.equal(item(usage, "hidden").definitionInContext, false);
+  assert.equal(item(usage, "hidden").charactersUntilNextToken, null);
+  assert.equal(
+    item(usage, "hidden").trailingCharactersToRemoveForOneToken,
+    null,
+  );
+  assert.equal(item(usage, "empty").definitionInContext, true);
+  assert.equal(item(usage, "empty").charactersUntilNextToken, 4);
+  assert.equal(
+    item(usage, "empty").trailingCharactersToRemoveForOneToken,
+    null,
+  );
+
+  const reported = contextUsage({
+    reported: [
+      {
+        kind: "skill",
+        name: "from-agent",
+        tokens: 2,
+        loaded: true,
+        resident: true,
+      },
+    ],
+    events: [],
+  });
+  assert.equal(item(reported, "from-agent").charactersUntilNextToken, null);
+  assert.equal(
+    item(reported, "from-agent").trailingCharactersToRemoveForOneToken,
+    null,
+  );
+});

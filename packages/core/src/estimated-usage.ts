@@ -27,6 +27,10 @@ export type UsageItem = (
   /** Observed context can remain after an item is unloaded. */
   inContext?: boolean;
   definitionInContext?: boolean;
+  /** Code points that can be added before the estimate gains one token. */
+  charactersUntilNextToken?: number | null;
+  /** Trailing code points that must be removed to lose one estimated token. */
+  trailingCharactersToRemoveForOneToken?: number | null;
 };
 
 export type Usage = {
@@ -64,6 +68,7 @@ type EstimatedItem = {
   represented: Set<string>;
   parts: Map<string, Set<string>>;
   codeMode: boolean;
+  hasText: boolean;
 };
 
 function countCodePoints(text: string): number {
@@ -114,7 +119,11 @@ export function contextUsage(input: {
   if (input.reported !== undefined) {
     return {
       basis: "reported",
-      items: input.reported.map((item) => ({ ...item })),
+      items: input.reported.map((item) => ({
+        ...item,
+        charactersUntilNextToken: null,
+        trailingCharactersToRemoveForOneToken: null,
+      })),
       ...(input.trace ? { eventTrace: [] } : {}),
     };
   }
@@ -159,6 +168,7 @@ export function contextUsage(input: {
         represented: new Set(),
         parts: new Map(),
         codeMode: event.codeMode ?? false,
+        hasText: false,
       };
       byServer.set(event.name, estimate);
       items.push(estimate);
@@ -191,6 +201,7 @@ export function contextUsage(input: {
 
     if (event.text !== undefined) {
       const text = event.text;
+      estimate.hasText = true;
       if (event.textMode === "current") {
         contentEffect = "replaced";
         estimate.codePoints = countCodePoints(text);
@@ -209,8 +220,14 @@ export function contextUsage(input: {
           else estimate.parts.set(part, retained);
         }
         estimate.represented.add(text);
-        estimate.item.inContext = text.length > 0;
-        if (event.kind === "tool" && text.length === 0) {
+        estimate.item.inContext =
+          text.length > 0 ||
+          (event.kind === "tool" && event.event === "definition-shown");
+        if (
+          event.kind === "tool" &&
+          text.length === 0 &&
+          event.event !== "definition-shown"
+        ) {
           estimate.item.definitionInContext = false;
         }
       } else if (event.part !== undefined) {
@@ -232,6 +249,16 @@ export function contextUsage(input: {
       } else contentEffect = "repeated";
       estimate.item.tokens = Math.ceil(estimate.codePoints / 4);
     }
+    const distancesKnown =
+      estimate.hasText &&
+      !(event.kind === "tool" && estimate.item.definitionInContext === false);
+    estimate.item.charactersUntilNextToken = distancesKnown
+      ? 4 - (estimate.codePoints % 4)
+      : null;
+    estimate.item.trailingCharactersToRemoveForOneToken =
+      distancesKnown && estimate.item.tokens > 0
+        ? ((estimate.codePoints - 1) % 4) + 1
+        : null;
     if (event.resident === true) {
       estimate.item.residentTokens = estimate.item.tokens;
     } else if (event.resident === false) {
