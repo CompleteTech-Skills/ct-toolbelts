@@ -28,10 +28,20 @@ function isHidden({ attrs }) {
   return Object.hasOwn(attrs, "hidden") || attrs["aria-hidden"] === "true";
 }
 
+function isVisible({ node, ancestors }) {
+  return !isHidden(node) && !ancestors.some(isHidden);
+}
+
 function visibleText(node) {
   if (typeof node === "string") return node;
   if (isHidden(node)) return "";
   return node.children.map(visibleText).join("");
+}
+
+function visibleTexts(nodes, tag) {
+  return [...elements(nodes)]
+    .filter((entry) => entry.node.tag === tag && isVisible(entry))
+    .map(({ node }) => visibleText(node));
 }
 
 function isEnabled({ node, ancestors }) {
@@ -104,8 +114,11 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
   const page = [...elements(body)];
   const items = assertPickForm(page, rows, selectedId);
   const { node: list } = byId(page, "search-results");
-  const { node: summary } = byId(page, "selection-summary");
-  assert.match(renderNodes([summary]), /1 selected result: 1 skill, 0 tools\./);
+  const summary = byId(page, "selection-summary");
+  assert.ok(isVisible(summary), "selection summary must be visible");
+  assert.deepEqual(visibleTexts(summary.node.children, "p"), [
+    "1 selected result: 1 skill, 0 tools.",
+  ]);
 
   const badges = page.filter(({ node }) =>
     node.attrs.id?.startsWith("result-retained-"),
@@ -138,7 +151,7 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
       badge.ancestors.includes(row),
       `${description} belongs in the row for ${id}`,
     );
-    assert.ok(!badge.ancestors.some(isHidden), `hidden row for ${id}`);
+    assert.ok(isVisible(badge), `hidden retained badge for ${id}`);
     assert.ok(
       visibleText(badge.node).includes(retainedMessage),
       `missing visible retained message for ${id}`,
@@ -148,6 +161,12 @@ function assertRestoredResults(body, rows, selectedId, retainedIds) {
 
 function countOccurrences(text, needle) {
   return text.split(needle).length - 1;
+}
+
+function assertNewSessionOffer(body, html) {
+  assert.equal(countOccurrences(html, 'value="new-session"'), 1);
+  assert.equal(countOccurrences(html, "Start a new session"), 1);
+  assert.ok(visibleTexts(body, "button").includes("Start a new session"));
 }
 
 function makeFixture() {
@@ -255,8 +274,7 @@ test("retained badges and restored preview selections coexist across retention c
   );
   assert.match(htmlSkill, /id="result-retained-0"/);
   assert.doesNotMatch(htmlSkill, /id="result-retained-1"/);
-  assert.equal(countOccurrences(htmlSkill, 'value="new-session"'), 1);
-  assert.equal(countOccurrences(htmlSkill, "Start a new session"), 1);
+  assertNewSessionOffer(viewWithSkill.view.body, htmlSkill);
   assert.match(
     viewWithSkill.view.announcement ?? "",
     /Still in the conversation: skill Lint helper\./,
@@ -287,8 +305,7 @@ test("retained badges and restored preview selections coexist across retention c
   );
   assert.doesNotMatch(htmlTool, /id="result-retained-0"/);
   assert.match(htmlTool, /id="result-retained-1"/);
-  assert.equal(countOccurrences(htmlTool, 'value="new-session"'), 1);
-  assert.equal(countOccurrences(htmlTool, "Start a new session"), 1);
+  assertNewSessionOffer(viewWithTool.view.body, htmlTool);
   assert.match(
     viewWithTool.view.announcement ?? "",
     /Still in the conversation: tool JSON formatter\./,
@@ -317,7 +334,7 @@ test("retained badges and restored preview selections coexist across retention c
   );
   assert.match(htmlBoth, /id="result-retained-0"/);
   assert.match(htmlBoth, /id="result-retained-1"/);
-  assert.equal(countOccurrences(htmlBoth, 'value="new-session"'), 1);
+  assertNewSessionOffer(viewWithBoth.view.body, htmlBoth);
 
   // 4. Retention clears: badges and new-session offer disappear, selection stays.
   const clearedRetained = findRetained([
@@ -375,11 +392,9 @@ test("unsupported new-session guidance clears while restored selection remains",
 
   assert.doesNotMatch(htmlWith, /id="result-retained-0"/);
   assert.match(htmlWith, /id="result-retained-1"/);
-  assert.match(
-    htmlWith,
-    /This agent cannot start a new session from the picker\./,
-  );
-  assert.match(htmlWith, /Start a new session in your agent\./);
+  const guidance = visibleTexts(withRetained.view.body, "p");
+  assert.ok(guidance.includes(newSession.reason));
+  assert.ok(guidance.includes("Start a new session in your agent."));
   assert.equal(countOccurrences(htmlWith, 'value="new-session"'), 0);
 
   const cleared = composeRetainedSearchView({
