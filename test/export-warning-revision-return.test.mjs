@@ -182,6 +182,11 @@ test("replacement at the same version requires re-review and identifies affected
   assert.ok(skillItem);
   assert.equal(skillItem.reasons.includes("commit_changed"), true);
 
+  assert.deepEqual(
+    result.affectedItems.find((item) => item.server === "local-only")?.reasons,
+    ["tools_changed"],
+  );
+
   // Both private repo and addressless server warnings are still preserved.
   assert.equal(
     result.warnings.some((w) => w.code === "private_repository_skill"),
@@ -193,6 +198,99 @@ test("replacement at the same version requires re-review and identifies affected
         w.code === "non_portable_server_origin" && w.server === "local-only",
     ),
     true,
+  );
+});
+
+function entryWithItems(edit, origin = "saved") {
+  const { items } = JSON.parse(beltJson());
+  edit(items);
+  return makeEntry({ origin, text: beltJson({ items }) });
+}
+
+for (const [field, before, after, reason] of [
+  [
+    "tools",
+    [{ name: "local_run", fingerprint: FINGERPRINT_A }],
+    [{ name: "local_run", fingerprint: FINGERPRINT_B }],
+    "tools_changed",
+  ],
+  ["package", "npm:local-only@1.0.0", "npm:local-only@1.1.0", "origin_changed"],
+  [
+    "url",
+    "https://example.org/first",
+    "https://example.org/second",
+    "origin_changed",
+  ],
+]) {
+  test(`a change only to server ${field} identifies the server without exposing addresses`, async () => {
+    const withValue = (value) =>
+      entryWithItems((items) => {
+        items[2][field] = value;
+      });
+    const started = startExportWarningRevisionReview(
+      withValue(before),
+      defaultVisibility(),
+    );
+    const result = await returnReviewedExportSelection(
+      started.review,
+      makeLibrary([withValue(after)]),
+    );
+    assert.equal(result.status, "re-review-required");
+    assert.equal(result.affectedItems.length, 1);
+    const [server] = result.affectedItems;
+    assert.equal(server.server, "local-only");
+    assert.deepEqual(server.reasons, [reason]);
+    assert.deepEqual(server.affectedTools, ["local_run"]);
+    assert.doesNotMatch(
+      JSON.stringify([result.affectedItems, result.summary, result.warnings]),
+      /https:/,
+    );
+  });
+}
+
+test("a discovery source change alone identifies the matching skill", async () => {
+  const started = startExportWarningRevisionReview(
+    makeEntry(),
+    defaultVisibility(),
+  );
+  const current = entryWithItems((items) => {
+    items[0].found_on = ["skills.sh"];
+  });
+  const result = await returnReviewedExportSelection(
+    started.review,
+    makeLibrary([current]),
+  );
+  assert.equal(result.status, "re-review-required");
+  assert.equal(result.changes.revision, false);
+  assert.equal(result.affectedItems.length, 1);
+  assert.equal(result.affectedItems[0].name, "private-audit");
+  assert.deepEqual(result.affectedItems[0].reasons, ["found_on_changed"]);
+});
+
+test("alternative copies match parsed items by identity across a reorder", async () => {
+  const original = entryWithItems((items) => {
+    items[2].package = "npm:local-only@1.0.0";
+    items.push({ ...items[2], server: "other-server" });
+  });
+  const { items } = JSON.parse(original.text);
+  items[2].tools[0].fingerprint = FINGERPRINT_B;
+  items[1].found_on = ["skills.sh"];
+  const alternative = makeEntry({
+    origin: "imported",
+    text: beltJson({ items: items.reverse() }),
+  });
+  const started = startExportWarningRevisionReview(
+    original,
+    defaultVisibility(),
+  );
+  const result = await returnReviewedExportSelection(
+    started.review,
+    makeLibrary([alternative]),
+  );
+  assert.equal(result.status, "alternative");
+  assert.deepEqual(
+    result.affectedItems.map((item) => item.name ?? item.server),
+    ["public-check", "local-only"],
   );
 });
 
@@ -502,34 +600,200 @@ test("previously cancelled preflight review cannot return a completed selection"
     true,
   );
 
+  assert.equal(result.changes.revision, false);
+  assert.deepEqual(result.affectedItems, []);
+  assert.match(result.summary, /cancelled/i);
+  assert.doesNotMatch(result.summary, /saved revision changed/i);
+
+  const replaced = makeEntry({ storedAt: "2026-12-30T11:00:00.000Z" });
+  const retry = await returnReviewedExportSelection(
+    started.review,
+    makeLibrary([replaced]),
+  );
+  assert.equal(retry.status, "re-review-required");
+  assert.equal(retry.changes.revision, true);
+  assert.deepEqual(retry.affectedItems, []);
+  assert.match(retry.summary, /cancelled/i);
+
+  const alternative = entryWithItems((items) => {
+    items[2].package = "npm:local-only@1.0.0";
+  }, "imported");
+  const other = await returnReviewedExportSelection(
+    started.review,
+    makeLibrary([alternative]),
+  );
+  assert.equal(other.status, "alternative");
+  assert.deepEqual(other.affectedItems, []);
+  assert.match(other.summary, /cancelled/i);
+
   const directCancel = cancelExportWarningRevisionReturn(started.review);
   assert.equal(directCancel.status, "cancelled");
   assert.equal(directCancel.completed, false);
   assert.equal(directCancel.selection, null);
 });
 
-test("accepts an externally constructed preflight review result directly", async () => {
-  const entry = makeEntry();
+function externalReview(entry, repositoryVisibility) {
   const preflight = reviewExportPortability({
-    entry: {
-      id: entry.id,
-      origin: entry.origin,
-      name: entry.name,
-      version: entry.version,
-      storedAt: entry.storedAt,
-      belt: JSON.parse(entry.text),
-    },
-    repositoryVisibility: defaultVisibility(),
+    entry: { ...entry, belt: JSON.parse(entry.text) },
+    repositoryVisibility,
   });
+  return { selected: entry, preflight, repositoryVisibility };
+}
 
+test("a standalone preflight without its original snapshot requires review", async () => {
+  const entry = makeEntry();
+  const review = externalReview(entry, defaultVisibility());
   const result = await returnReviewedExportSelection(
-    { selected: entry, preflight, repositoryVisibility: defaultVisibility() },
+    review,
     makeLibrary([entry]),
   );
-  assert.equal(result.status, "completed");
-  assert.equal(result.completed, true);
-  assert.equal(result.exported, false);
+  assert.equal(result.status, "re-review-required");
+  assert.equal(result.selection, null);
+  assert.match(result.summary, /snapshot/i);
+  assert.deepEqual(result.affectedItems, []);
 });
+
+const publicRepo = "github.com/example-org/public-skills";
+
+for (const source of ["standalone", "started"]) {
+  function wrapReview(entry, facts) {
+    if (source === "standalone") return externalReview(entry, facts);
+    const { review } = startExportWarningRevisionReview(entry, facts);
+    return {
+      selected: entry,
+      preflight: review.preflight,
+      repositoryVisibility: facts,
+    };
+  }
+
+  test(`${source} preflight detects a new private warning from a shared map`, async () => {
+    const entry = makeEntry();
+    const facts = new Map(Object.entries(defaultVisibility()));
+    const review = wrapReview(entry, facts);
+    facts.set(publicRepo, "private");
+    const result = await returnReviewedExportSelection(
+      review,
+      makeLibrary([entry]),
+      { repositoryVisibility: facts },
+    );
+    assert.equal(result.status, "re-review-required");
+    assert.equal(result.selection, null);
+    assert.equal(result.changes.visibility, true);
+    assert.deepEqual(
+      result.affectedItems.map((item) => item.name),
+      ["public-check"],
+    );
+    assert.ok(
+      result.warnings.some(
+        (warning) =>
+          warning.code === "private_repository_skill" &&
+          warning.skillName === "public-check",
+      ),
+    );
+  });
+
+  test(`${source} preflight cannot complete after an in-place line ending edit`, async () => {
+    const entry = makeEntry();
+    const review = wrapReview(entry, defaultVisibility());
+    entry.text = entry.text.replaceAll("\n", "\r\n");
+    const result = await returnReviewedExportSelection(
+      review,
+      makeLibrary([entry]),
+    );
+    assert.equal(result.status, "re-review-required");
+    assert.equal(result.selection, null);
+    assert.equal(result.changes.revision, false);
+    if (source === "started") assert.equal(result.changes.text, true);
+    else assert.match(result.summary, /snapshot/i);
+  });
+}
+
+test("a preflight paired with a different selection cannot substitute the old copy", async () => {
+  const original = makeEntry();
+  const selected = makeEntry({ name: "other-belt" });
+  const { review } = startExportWarningRevisionReview(
+    original,
+    defaultVisibility(),
+  );
+  const result = await returnReviewedExportSelection(
+    { ...review, selected },
+    makeLibrary([original, selected]),
+  );
+  assert.equal(result.status, "re-review-required");
+  assert.equal(result.selection, null);
+  assert.equal(result.entry.id, selected.id);
+  assert.equal(result.changes.revision, true);
+});
+
+test("a rewrapped preflight retains facts even for repositories outside the belt", async () => {
+  const entry = makeEntry();
+  const facts = defaultVisibility();
+  const { review } = startExportWarningRevisionReview(entry, facts);
+  const wrapped = {
+    selected: entry,
+    preflight: review.preflight,
+    repositoryVisibility: facts,
+  };
+  const stable = await returnReviewedExportSelection(
+    wrapped,
+    makeLibrary([entry]),
+  );
+  assert.equal(stable.status, "completed");
+  facts["github.com/example-org/other"] = "private";
+  const result = await returnReviewedExportSelection(
+    wrapped,
+    makeLibrary([entry]),
+  );
+  assert.equal(result.status, "re-review-required");
+  assert.equal(result.changes.visibility, true);
+  assert.deepEqual(result.affectedItems, []);
+});
+
+for (const format of ["map", "record"]) {
+  test(`${format} uses the first matching alias when there is no exact key`, () => {
+    const entry = makeEntry();
+    const pairs = [
+      [publicRepo.toUpperCase(), "private"],
+      [` ${publicRepo} `, "public"],
+    ];
+    const facts = format === "map" ? new Map(pairs) : Object.fromEntries(pairs);
+    const started = startExportWarningRevisionReview(entry, facts);
+    assert.deepEqual(
+      started.review.preflight.warnings,
+      externalReview(entry, facts).preflight.warnings,
+    );
+  });
+
+  for (const exactFirst of [true, false]) {
+    test(`${format} prefers the exact visibility key when it comes ${exactFirst ? "first" : "last"}`, async () => {
+      const entry = makeEntry();
+      function facts(visibility) {
+        const pairs = [
+          [publicRepo, visibility],
+          [publicRepo.toUpperCase(), "public"],
+        ];
+        if (!exactFirst) pairs.reverse();
+        return format === "map" ? new Map(pairs) : Object.fromEntries(pairs);
+      }
+      const started = startExportWarningRevisionReview(entry, facts("public"));
+      const current = facts("private");
+      const result = await returnReviewedExportSelection(
+        started.review,
+        makeLibrary([entry]),
+        { repositoryVisibility: current },
+      );
+      assert.equal(result.status, "re-review-required");
+      assert.equal(result.changes.visibility, true);
+      assert.deepEqual(
+        result.warnings,
+        externalReview(entry, current).preflight.warnings,
+      );
+      assert.equal(result.affectedItems[0].currentVisibility, "private");
+      const restarted = startExportWarningRevisionReview(entry, current);
+      assert.deepEqual(restarted.review.preflight.warnings, result.warnings);
+    });
+  }
+}
 
 test("handles CRLF line endings and flags text difference when line endings change", async () => {
   const lfText = beltJson();

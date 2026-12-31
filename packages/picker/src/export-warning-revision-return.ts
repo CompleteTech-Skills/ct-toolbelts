@@ -12,7 +12,13 @@
  */
 
 import type { LibraryEntry } from "../../core/src/belt-library.ts";
-import { readBelt, type BeltProblem } from "../../core/src/belt-reader.ts";
+import {
+  readBelt,
+  type Belt,
+  type BeltProblem,
+  type SkillItem,
+  type ToolServerItem,
+} from "../../core/src/belt-reader.ts";
 import {
   reconcileLibraryRevisionSelection,
   type LibraryRevisionReader,
@@ -20,14 +26,12 @@ import {
 import {
   cancelExportPortabilityReview,
   reviewExportPortability,
-  verifyExportPreflightRevision,
   type ExportPortabilityPreflightResult,
   type ExportPortabilityWarning,
   type RepositoryVisibility,
   type RepositoryVisibilityFacts,
   type ReviewedServerEntry,
   type ReviewedSkillEntry,
-  type SelectedLibraryEntry,
   type ServerOriginKind,
 } from "./export-portability-preflight.ts";
 
@@ -44,6 +48,7 @@ export type ExportWarningAffectedSkillReason =
   | "removed"
   | "name_changed"
   | "commit_changed"
+  | "found_on_changed"
   | "visibility_changed";
 
 export type ExportWarningAffectedServerReason =
@@ -219,18 +224,34 @@ function parseEntryBelt(entry: LibraryEntry) {
   return readBelt(entry.text, mode);
 }
 
-function toSelectedLibraryEntry(
-  entry: LibraryEntry,
-  belt: SelectedLibraryEntry["belt"],
-): SelectedLibraryEntry {
-  return {
-    id: entry.id,
-    origin: entry.origin,
-    name: entry.name,
-    version: entry.version,
-    storedAt: entry.storedAt,
-    belt,
-  };
+type VisibilitySnapshot = Readonly<Record<string, RepositoryVisibility>>;
+
+// The preflight digest omits raw text, discovery sources and visibility.
+// Keep those inputs private and tied to the frozen preflight, even if a caller
+// puts it in a new review object. A standalone preflight has no such evidence.
+const snapshots = new WeakMap<
+  ExportPortabilityPreflightResult,
+  {
+    text: string;
+    belt: Belt;
+    visibility: VisibilitySnapshot;
+  }
+>();
+
+function reviewWithSnapshot(
+  selected: Readonly<LibraryEntry>,
+  belt: Belt,
+  visibility: VisibilitySnapshot,
+  signal?: AbortSignal,
+): ExportPortabilityPreflightResult {
+  const { id, origin, name, version, storedAt } = selected;
+  const preflight = reviewExportPortability({
+    entry: { id, origin, name, version, storedAt, belt },
+    repositoryVisibility: visibility,
+    signal,
+  });
+  snapshots.set(preflight, { text: selected.text, belt, visibility });
+  return preflight;
 }
 
 function normalizeVisibilityValue(raw: unknown): RepositoryVisibility {
@@ -239,44 +260,30 @@ function normalizeVisibilityValue(raw: unknown): RepositoryVisibility {
 
 function snapshotVisibilityFacts(
   facts: RepositoryVisibilityFacts | undefined,
-): Readonly<Record<string, RepositoryVisibility>> {
+): VisibilitySnapshot {
   const entries = new Map<string, RepositoryVisibility>();
-  if (facts instanceof Map) {
-    for (const [key, value] of facts.entries()) {
-      if (typeof key === "string") {
-        entries.set(key.trim().toLowerCase(), normalizeVisibilityValue(value));
-      }
-    }
-  } else if (facts) {
-    const record = facts as Readonly<Record<string, unknown>>;
-    for (const key of Object.keys(record)) {
-      entries.set(
-        key.trim().toLowerCase(),
-        normalizeVisibilityValue(record[key]),
-      );
+  const supplied = facts instanceof Map ? facts : Object.entries(facts ?? {});
+  for (const [key, value] of supplied) {
+    if (typeof key !== "string") continue;
+    const repo = key.trim().toLowerCase();
+    // Belt repositories are canonical. Match the preflight's exact-key
+    // priority, falling back to the first matching alias.
+    if (key === repo || !entries.has(repo)) {
+      entries.set(repo, normalizeVisibilityValue(value));
     }
   }
-  const sorted: Record<string, RepositoryVisibility> = {};
-  for (const key of [...entries.keys()].sort()) {
-    sorted[key] = entries.get(key)!;
-  }
-  return Object.freeze(sorted);
+  return Object.freeze(Object.fromEntries(entries));
 }
 
 function visibilitySnapshotsEqual(
-  left: Readonly<Record<string, RepositoryVisibility>>,
-  right: Readonly<Record<string, RepositoryVisibility>>,
+  left: VisibilitySnapshot,
+  right: VisibilitySnapshot,
 ): boolean {
-  const leftKeys = Object.keys(left);
-  const rightKeys = Object.keys(right);
-  if (leftKeys.length !== rightKeys.length) return false;
-  for (let i = 0; i < leftKeys.length; i += 1) {
-    const key = leftKeys[i]!;
-    if (key !== rightKeys[i] || left[key] !== right[key]) {
-      return false;
-    }
-  }
-  return true;
+  const keys = Object.keys(left);
+  return (
+    keys.length === Object.keys(right).length &&
+    keys.every((key) => Object.hasOwn(right, key) && left[key] === right[key])
+  );
 }
 
 function skillKey(repo: string, path: string): string {
@@ -308,10 +315,11 @@ function serverWarningCodesFor(
   return Object.freeze([] as const);
 }
 
-function toolsEqual(
-  left: readonly string[],
-  right: readonly string[],
+function stringsEqual(
+  left: readonly string[] | undefined,
+  right: readonly string[] | undefined,
 ): boolean {
+  if (!left || !right) return left === right;
   if (left.length !== right.length) return false;
   for (let i = 0; i < left.length; i += 1) {
     if (left[i] !== right[i]) return false;
@@ -319,10 +327,23 @@ function toolsEqual(
   return true;
 }
 
+function parsedItems(preflight: ExportPortabilityPreflightResult) {
+  const skills = new Map<string, SkillItem>();
+  const servers = new Map<string, ToolServerItem>();
+  for (const item of snapshots.get(preflight)?.belt.items ?? []) {
+    if (item.kind === "skill") skills.set(skillKey(item.repo, item.path), item);
+    else servers.set(serverKey(item.server), item);
+  }
+  return { skills, servers };
+}
+
 function findAffectedItems(
   previous: ExportPortabilityPreflightResult,
   current: ExportPortabilityPreflightResult,
 ): readonly AffectedExportWarningItem[] {
+  if (previous.status === "cancelled") return Object.freeze([]);
+  const before = parsedItems(previous);
+  const after = parsedItems(current);
   const affected: AffectedExportWarningItem[] = [];
 
   const prevSkills = new Map<string, ReviewedSkillEntry>();
@@ -349,6 +370,15 @@ function findAffectedItems(
     } else if (prev && curr) {
       if (prev.name !== curr.name) reasons.push("name_changed");
       if (prev.commit !== curr.commit) reasons.push("commit_changed");
+      const original = before.skills.get(key);
+      const updated = after.skills.get(key);
+      if (
+        original &&
+        updated &&
+        !stringsEqual(original.found_on, updated.found_on)
+      ) {
+        reasons.push("found_on_changed");
+      }
       if (prev.visibility !== curr.visibility) {
         reasons.push("visibility_changed");
       }
@@ -394,8 +424,25 @@ function findAffectedItems(
     } else if (prev && !curr) {
       reasons.push("removed");
     } else if (prev && curr) {
-      if (prev.originKind !== curr.originKind) reasons.push("origin_changed");
-      if (!toolsEqual(prev.affectedTools, curr.affectedTools)) {
+      const original = before.servers.get(key);
+      const updated = after.servers.get(key);
+      if (
+        prev.originKind !== curr.originKind ||
+        (original &&
+          updated &&
+          (original.package !== updated.package ||
+            original.url !== updated.url))
+      ) {
+        reasons.push("origin_changed");
+      }
+      if (
+        !stringsEqual(prev.affectedTools, curr.affectedTools) ||
+        (original &&
+          updated &&
+          original.tools.some(
+            (tool, i) => tool.fingerprint !== updated.tools[i]?.fingerprint,
+          ))
+      ) {
         reasons.push("tools_changed");
       }
     }
@@ -469,7 +516,8 @@ export function startExportWarningRevisionReview(
   repositoryVisibility?: RepositoryVisibilityFacts,
   signal?: AbortSignal,
 ): StartExportWarningRevisionReviewResult {
-  const parsed = parseEntryBelt(selected);
+  const entry = Object.freeze({ ...selected });
+  const parsed = parseEntryBelt(entry);
   if (!parsed.ok) {
     return Object.freeze({
       ok: false,
@@ -478,16 +526,17 @@ export function startExportWarningRevisionReview(
   }
 
   const visibilitySnapshot = snapshotVisibilityFacts(repositoryVisibility);
-  const preflight = reviewExportPortability({
-    entry: toSelectedLibraryEntry(selected, parsed.belt),
-    repositoryVisibility: visibilitySnapshot,
+  const preflight = reviewWithSnapshot(
+    entry,
+    parsed.belt,
+    visibilitySnapshot,
     signal,
-  });
+  );
 
   return Object.freeze({
     ok: true,
     review: Object.freeze({
-      selected: Object.freeze({ ...selected }),
+      selected: entry,
       preflight,
       repositoryVisibility: visibilitySnapshot,
     }),
@@ -506,6 +555,8 @@ export function cancelExportWarningRevisionReturn(
 /**
  * Reconcile a previously reviewed library copy against one read-only library
  * snapshot and current visibility facts before returning a reviewed selection.
+ * Only preflights created here have a snapshot. Standalone or deserialized
+ * preflights require a fresh review even when the parsed revision matches.
  */
 export async function returnReviewedExportSelection(
   review: ExportWarningRevisionReview,
@@ -516,8 +567,11 @@ export async function returnReviewedExportSelection(
     return makeCancelledReturn(review);
   }
 
+  const previousPreflight = review.preflight;
+  const snapshot = snapshots.get(previousPreflight);
+  const selected = Object.freeze({ ...review.selected });
   const reconciliation = await reconcileLibraryRevisionSelection(
-    review.selected,
+    selected,
     library,
   );
 
@@ -536,9 +590,9 @@ export async function returnReviewedExportSelection(
       selection: null,
       reason: reconciliation.reason,
       unreadable: Object.freeze([...reconciliation.unreadable]),
-      previousPreflight: review.preflight,
+      previousPreflight,
       currentPreflight: null,
-      warnings: review.preflight.warnings,
+      warnings: previousPreflight.warnings,
       affectedItems: Object.freeze([] as const),
       actions: Object.freeze(["cancel", "retry"] as const),
       exported: false,
@@ -551,9 +605,9 @@ export async function returnReviewedExportSelection(
       status: "missing",
       completed: false,
       selection: null,
-      previousPreflight: review.preflight,
+      previousPreflight,
       currentPreflight: null,
-      warnings: review.preflight.warnings,
+      warnings: previousPreflight.warnings,
       affectedItems: Object.freeze([] as const),
       actions: Object.freeze(["cancel", "retry"] as const),
       exported: false,
@@ -562,133 +616,95 @@ export async function returnReviewedExportSelection(
     });
   }
 
-  const previousVisibility = snapshotVisibilityFacts(
-    review.repositoryVisibility,
-  );
-  const currentVisibilityInput = Object.hasOwn(options, "repositoryVisibility")
-    ? options.repositoryVisibility
-    : review.repositoryVisibility;
-  const currentVisibility = snapshotVisibilityFacts(currentVisibilityInput);
-  const visibilityChanged = !visibilitySnapshotsEqual(
-    previousVisibility,
-    currentVisibility,
-  );
-
-  if (reconciliation.status === "alternative") {
-    const alternative = reconciliation.alternative;
-    const parsedAlt = parseEntryBelt(alternative);
-    if (!parsedAlt.ok) {
-      return Object.freeze({
-        status: "invalid",
-        completed: false,
-        selection: null,
-        problems: Object.freeze([...parsedAlt.problems]),
-        previousPreflight: review.preflight,
-        currentPreflight: null,
-        warnings: review.preflight.warnings,
-        affectedItems: Object.freeze([] as const),
-        actions: Object.freeze(["cancel", "retry"] as const),
-        exported: false,
-        summary:
-          "The selected copy is missing and an alternative copy could not be parsed. Cancel or run another review.",
-      });
-    }
-
-    const altPreflight = reviewExportPortability({
-      entry: toSelectedLibraryEntry(alternative, parsedAlt.belt),
-      repositoryVisibility: currentVisibility,
-      signal: options.signal,
-    });
-    if (altPreflight.status === "cancelled") {
-      return makeCancelledReturn(review);
-    }
-
-    const changes = freezeChanges({
-      version: alternative.version !== review.selected.version,
-      origin: alternative.origin !== review.selected.origin,
-      text: alternative.text !== review.selected.text,
-      visibility: visibilityChanged,
-      revision: true,
-    });
-    const affectedItems = findAffectedItems(review.preflight, altPreflight);
-
-    return Object.freeze({
-      status: "alternative",
-      completed: false,
-      selection: null,
-      alternative: Object.freeze({ ...alternative }),
-      previousPreflight: review.preflight,
-      currentPreflight: altPreflight,
-      warnings: altPreflight.warnings,
-      changes,
-      affectedItems,
-      actions: Object.freeze(["review-again", "cancel"] as const),
-      exported: false,
-      summary: `The selected ${review.selected.origin} copy is missing, and a separate ${alternative.origin} copy exists. Review the current warnings again before proceeding.`,
-    });
-  }
-
-  const currentEntry = reconciliation.entry;
-  const parsedCurrent = parseEntryBelt(currentEntry);
-  if (!parsedCurrent.ok) {
+  const isAlternative = reconciliation.status === "alternative";
+  const currentEntry = Object.freeze({
+    ...(isAlternative ? reconciliation.alternative : reconciliation.entry),
+  });
+  const parsed = parseEntryBelt(currentEntry);
+  if (!parsed.ok) {
     return Object.freeze({
       status: "invalid",
       completed: false,
       selection: null,
-      problems: Object.freeze([...parsedCurrent.problems]),
-      previousPreflight: review.preflight,
+      problems: Object.freeze([...parsed.problems]),
+      previousPreflight,
       currentPreflight: null,
-      warnings: review.preflight.warnings,
+      warnings: previousPreflight.warnings,
       affectedItems: Object.freeze([] as const),
       actions: Object.freeze(["cancel", "retry"] as const),
       exported: false,
-      summary:
-        "The current library copy could not be parsed. Cancel or run another review before returning a selection.",
+      summary: isAlternative
+        ? "The selected copy is missing and an alternative copy could not be parsed. Cancel or run another review."
+        : "The current library copy could not be parsed. Cancel or run another review before returning a selection.",
     });
   }
 
-  const currentSelected = toSelectedLibraryEntry(
-    currentEntry,
-    parsedCurrent.belt,
+  const currentVisibility = snapshotVisibilityFacts(
+    Object.hasOwn(options, "repositoryVisibility")
+      ? options.repositoryVisibility
+      : review.repositoryVisibility,
   );
-  const currentPreflight = reviewExportPortability({
-    entry: currentSelected,
-    repositoryVisibility: currentVisibility,
-    signal: options.signal,
-  });
+  const currentPreflight = reviewWithSnapshot(
+    currentEntry,
+    parsed.belt,
+    currentVisibility,
+    options.signal,
+  );
   if (currentPreflight.status === "cancelled") {
     return makeCancelledReturn(review);
   }
 
-  const revisionCheck = verifyExportPreflightRevision(
-    review.preflight,
-    currentSelected,
-  );
+  const affectedItems = findAffectedItems(previousPreflight, currentPreflight);
   const changes = freezeChanges({
     version:
-      reconciliation.differences.version ||
-      currentEntry.version !== review.selected.version,
+      currentEntry.version !== selected.version ||
+      currentEntry.version !== previousPreflight.entryVersion,
     origin:
-      reconciliation.differences.origin ||
-      currentEntry.origin !== review.selected.origin,
+      currentEntry.origin !== selected.origin ||
+      currentEntry.origin !== previousPreflight.entryOrigin,
     text:
-      reconciliation.differences.text ||
-      currentEntry.text !== review.selected.text,
-    visibility: visibilityChanged,
-    revision: !revisionCheck.ok,
+      currentEntry.text !== selected.text ||
+      (snapshot !== undefined && currentEntry.text !== snapshot.text),
+    visibility:
+      (snapshot !== undefined &&
+        !visibilitySnapshotsEqual(snapshot.visibility, currentVisibility)) ||
+      affectedItems.some(
+        (item) =>
+          item.kind === "skill" && item.reasons.includes("visibility_changed"),
+      ),
+    revision:
+      previousPreflight.entryRevision !== currentPreflight.entryRevision,
   });
 
-  const needsReReview =
-    changes.version ||
-    changes.origin ||
-    changes.text ||
-    changes.visibility ||
-    changes.revision ||
-    review.preflight.status === "cancelled";
+  const cancelled = previousPreflight.status === "cancelled";
+  const reviewNote = cancelled
+    ? "The previous export warning review was cancelled. "
+    : !snapshot
+      ? "The original review snapshot is unavailable. "
+      : "";
 
-  if (needsReReview) {
-    const affectedItems = findAffectedItems(review.preflight, currentPreflight);
-    const whatChanged = describeChanges(changes);
+  if (isAlternative) {
+    return Object.freeze({
+      status: "alternative",
+      completed: false,
+      selection: null,
+      alternative: currentEntry,
+      previousPreflight,
+      currentPreflight,
+      warnings: currentPreflight.warnings,
+      changes,
+      affectedItems,
+      actions: Object.freeze(["review-again", "cancel"] as const),
+      exported: false,
+      summary: `${reviewNote}The selected ${selected.origin} copy is missing, and a separate ${currentEntry.origin} copy exists. Review the current warnings again before proceeding.`,
+    });
+  }
+
+  const changed = Object.values(changes).some(Boolean);
+  if (!snapshot || cancelled || changed) {
+    const reason = changed
+      ? ` because ${describeChanges(changes)} changed`
+      : "";
     const warningNote =
       currentPreflight.warnings.length > 0
         ? ` Showing ${currentPreflight.warnings.length} current warning(s).`
@@ -697,15 +713,15 @@ export async function returnReviewedExportSelection(
       status: "re-review-required",
       completed: false,
       selection: null,
-      entry: Object.freeze({ ...currentEntry }),
-      previousPreflight: review.preflight,
+      entry: currentEntry,
+      previousPreflight,
       currentPreflight,
       warnings: currentPreflight.warnings,
       changes,
       affectedItems,
       actions: Object.freeze(["review-again", "cancel"] as const),
       exported: false,
-      summary: `The export review must be repeated because ${whatChanged} changed.${warningNote}`,
+      summary: `${reviewNote}The export review must be repeated${reason}.${warningNote}`,
     });
   }
 
@@ -713,11 +729,11 @@ export async function returnReviewedExportSelection(
     status: "completed",
     completed: true,
     selection: Object.freeze({
-      entry: Object.freeze({ ...currentEntry }),
+      entry: currentEntry,
       preflight: currentPreflight,
       exported: false,
     }),
-    previousPreflight: review.preflight,
+    previousPreflight,
     currentPreflight,
     warnings: currentPreflight.warnings,
     changes,
