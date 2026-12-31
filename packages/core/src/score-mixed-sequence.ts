@@ -58,6 +58,14 @@ function checkedItem(item: LoadItem): LoadItem {
   return { ...item };
 }
 
+function isPresent(item: LoadItem): boolean {
+  return (
+    item.inContext !== false &&
+    (item.loaded || item.resident || item.inContext === true) &&
+    !(item.kind === "tool" && item.definitionInContext === false)
+  );
+}
+
 function score(
   initial: Omit<LoadScoreInput, "items">,
   items: Map<string, LoadItem>,
@@ -86,7 +94,7 @@ export function calculateLoadScoreMixedSequence(
     const item = checkedItem(entry.item);
     items.set(entry.key, {
       ...item,
-      ...(item.resident && item.residentTokens === undefined
+      ...(item.resident && item.residentTokens === undefined && isPresent(item)
         ? { residentTokens: item.tokens }
         : {}),
     });
@@ -144,6 +152,9 @@ export function calculateLoadScoreMixedSequence(
             entry.key,
             {
               ...item,
+              inContext: item.inContext ?? current.inContext,
+              definitionInContext:
+                item.definitionInContext ?? current.definitionInContext,
               resident: current.resident,
               residentTokens: current.residentTokens,
             },
@@ -177,7 +188,7 @@ export function calculateLoadScoreMixedSequence(
       next.set(key, {
         ...current,
         loaded: false,
-        inContext: current.inContext === false ? false : true,
+        ...(isPresent(current) ? { inContext: true } : {}),
       });
     }
     for (const key of clears) {

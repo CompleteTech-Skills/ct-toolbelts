@@ -171,3 +171,86 @@ test("handles unknown capacity, key reuse after removal, and invalid edits", () 
     /finite non-negative/,
   );
 });
+
+test("preserves context state when a retained item changes size", () => {
+  const afterRemoval = calculateLoadScoreMixedSequence({
+    initial: { totalContext: 10_000 },
+    items: [{ key: "a", item: tool(400) }],
+    batches: [
+      { removals: ["a"] },
+      { changes: [{ key: "a", item: tool(500, { loaded: false }) }] },
+    ],
+  });
+  assert.equal(afterRemoval.steps[0].score.itemCount, 1);
+  assert.equal(afterRemoval.steps[0].score.tokensUsed, 400);
+  assert.equal(afterRemoval.steps[1].score.itemCount, 1);
+  assert.equal(afterRemoval.steps[1].score.tokensUsed, 500);
+
+  const afterClear = calculateLoadScoreMixedSequence({
+    initial: { freeContext: 10_000 },
+    items: [{ key: "r", item: tool(400, { resident: true }) }],
+    batches: [{ clears: ["r"] }, { changes: [{ key: "r", item: tool(500) }] }],
+  });
+  assert.equal(afterClear.steps[0].score.itemCount, 0);
+  assert.equal(afterClear.steps[0].score.tokensUsed, 0);
+  assert.equal(afterClear.steps[1].score.itemCount, 0);
+  assert.equal(afterClear.steps[1].score.tokensUsed, 0);
+  assert.equal(afterClear.steps[1].score.contextCapacity, 10_400);
+
+  const hiddenDefinition = calculateLoadScoreMixedSequence({
+    initial: { totalContext: 10_000 },
+    items: [
+      {
+        key: "hidden",
+        item: tool(400, { definitionInContext: false }),
+      },
+    ],
+    batches: [
+      {
+        changes: [
+          {
+            key: "hidden",
+            item: { kind: "tool", tokens: 460, loaded: true },
+          },
+        ],
+      },
+    ],
+  });
+  assert.equal(hiddenDefinition.steps[0].score.itemCount, 0);
+  assert.equal(hiddenDefinition.steps[0].score.tokensUsed, 0);
+});
+
+test("freezes only resident tokens present at the initial measurement", () => {
+  for (const resident of [
+    tool(400, { resident: true, loaded: false, inContext: false }),
+    tool(400, {
+      resident: true,
+      definitionInContext: false,
+    }),
+  ]) {
+    const added = tool(1_000);
+    const result = calculateLoadScoreMixedSequence({
+      initial: { freeContext: 10_000 },
+      items: [{ key: "resident", item: resident }],
+      batches: [{ additions: [{ key: "new", item: added }] }],
+    });
+    assert.deepEqual(
+      result.steps[0].score,
+      calculateLoadScore({ freeContext: 10_000, items: [resident, added] }),
+    );
+    assert.equal(result.steps[0].score.contextCapacity, 10_000);
+    assert.equal(result.steps[0].score.itemCount, 1);
+  }
+});
+
+test("removing an item that was already absent does not add its text", () => {
+  const result = calculateLoadScoreMixedSequence({
+    initial: { totalContext: 10_000 },
+    items: [{ key: "absent", item: tool(900, { loaded: false }) }],
+    batches: [{ removals: ["absent"] }],
+  });
+  assert.equal(result.initial.itemCount, 0);
+  assert.equal(result.initial.tokensUsed, 0);
+  assert.equal(result.steps[0].score.itemCount, 0);
+  assert.equal(result.steps[0].score.tokensUsed, 0);
+});
