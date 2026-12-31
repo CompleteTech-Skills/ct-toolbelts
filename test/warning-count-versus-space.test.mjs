@@ -1060,6 +1060,72 @@ test("reads a prototype capacity getter once for validation and calculation", ()
   assertContribution(result, 75, "75", "occupied space");
 });
 
+test("uses the validated token count in both renderings when a getter changes", () => {
+  let reads = 0;
+  const tool = Object.create({
+    kind: "tool",
+    loaded: true,
+    get tokens() {
+      // Allow both passes of initial scoring and validation, then change.
+      return ++reads <= 4 ? 3_000 : 0;
+    },
+  });
+  const input = { items: [tool], totalContext: 10_000 };
+  const score = calculateLoadScore(input);
+  const initialReads = reads;
+  const result = explainWithInput(input, score);
+
+  assert.equal(result.itemCountContribution, 0.5);
+  assertContribution(result, 75, "75", "occupied space");
+  assert.equal(result.percentUsed, 30);
+  for (const output of renderings(result)) {
+    assert.match(output, /!! Strong warning: 75\.5/);
+    assert.match(output, /Occupied tokens: 3,000/);
+    assert.match(output, /30% of capacity with multiplier 5/);
+  }
+  assert.equal(reads - initialReads, 1);
+});
+
+test("reads each inherited item field once in a mixed load", () => {
+  const resident = {
+    kind: "tool",
+    loaded: false,
+    tokens: 1_200,
+    definitionInContext: true,
+    inContext: true,
+    resident: true,
+    residentTokens: 1_000,
+  };
+  const skill = { kind: "skill", loaded: true, tokens: 800 };
+  const score = calculateLoadScore({
+    items: [resident, skill],
+    freeContext: 9_000,
+  });
+  const prototype = {};
+  const reads = [];
+  for (const [field, value] of Object.entries(resident)) {
+    Object.defineProperty(prototype, field, {
+      get() {
+        reads.push(field);
+        return value;
+      },
+    });
+  }
+  const result = explainWithInput(
+    { items: [Object.create(prototype), skill], freeContext: 9_000 },
+    score,
+  );
+
+  assert.deepEqual(reads.sort(), Object.keys(resident).sort());
+  assert.equal(result.itemCountContribution, 1);
+  assertContribution(result, 50, "50", "occupied space");
+  for (const output of renderings(result)) {
+    assert.match(output, /Occupied tokens: 2,000/);
+    assert.match(output, /Available capacity: 10,000 tokens/);
+    assert.match(output, /20% of capacity with multiplier 5/);
+  }
+});
+
 test("snapshots inherited resident and new load fields once, including the multiplier", () => {
   let reads = 0;
   const input = Object.create({

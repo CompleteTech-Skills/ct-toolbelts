@@ -201,7 +201,17 @@ function computeSpaceBreakdown(
       : 0;
   const source: LoadScoreInput = input
     ? {
-        items: input.items,
+        // Validation and exact scoring must see the same values, even
+        // when an item exposes its fields through inherited getters.
+        items: Array.from(input.items, (item) => ({
+          kind: item.kind,
+          tokens: item.tokens,
+          loaded: item.loaded,
+          definitionInContext: item.definitionInContext,
+          inContext: item.inContext,
+          resident: item.resident,
+          residentTokens: item.residentTokens,
+        })),
         totalContext: input.totalContext,
         freeContext: input.freeContext,
         residentCount: input.residentCount,
