@@ -190,7 +190,7 @@ export function chooseSuggestion(
         canLoadLater: [],
       };
     }
-    if (Object.hasOwn(s, "originalOrder") && s.originalOrder !== undefined) {
+    if (Object.hasOwn(s, "originalOrder")) {
       const ordered = reconstructOriginalOrder(s);
       if (ordered === null) return { status: "needs-choice" };
       return {

@@ -171,6 +171,7 @@ test("malformed originalOrder refuses full load without scrambling while cancel 
   });
 
   const malformedValues = [
+    ["undefined", undefined],
     ["null", null],
     ["string", "a,b,c"],
     ["number", 42],
@@ -183,8 +184,8 @@ test("malformed originalOrder refuses full load without scrambling while cancel 
   ];
 
   for (const [label, badOrder] of malformedValues) {
-    const copied = structuredClone(base);
-    copied.originalOrder = badOrder;
+    const copied = structuredClone({ ...base, originalOrder: badOrder });
+    assert.ok(Object.hasOwn(copied, "originalOrder"));
 
     assert.deepEqual(
       chooseSuggestion(copied, "full"),
