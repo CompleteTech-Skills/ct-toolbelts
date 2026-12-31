@@ -161,6 +161,28 @@ test("initial startup without fetch shows built-in source list clearly", async (
   );
 });
 
+test("saved revision with an unchanged first fetch is not labeled updated", async () => {
+  const current = await loadSources({
+    readSaved: async () => JSON.stringify({ list: revision2List, waiting: [] }),
+    save: async () => {},
+    fetchText: async () => JSON.stringify(revision2List),
+  });
+
+  const summary = summarizeSourceFallback({ current });
+  assert.equal(summary.origin, "active-current");
+  assert.equal(summary.refreshTransition.kind, "initial");
+
+  const view = sourceFallbackReviewView({ current });
+  const html = renderNodes(view.body);
+  assert.match(html, /Active source list in effect \(revision 2\)/);
+  assert.doesNotMatch(html, /Active source list updated/);
+  assert.match(html, /No later refresh was compared\. Revision 2 is active\./);
+  assert.equal(
+    view.announcement,
+    "Active source list: source list (revision 2), 2 active sources.",
+  );
+});
+
 test("damaged replacement after a valid update retains last good revision and rejects built-in fallback label", async () => {
   let savedText = JSON.stringify({ list: revision2List, waiting: [] });
   const validUpdate = await loadSources({

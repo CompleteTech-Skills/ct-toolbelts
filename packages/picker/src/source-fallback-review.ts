@@ -295,7 +295,7 @@ export function summarizeSourceFallback(
     origin = "updated";
   } else if (previousRevision === null && builtIn) {
     origin = "built-in-initial";
-  } else if (previousRevision === null && !builtIn) {
+  } else if (previousRevision === null && readFailed && !builtIn) {
     origin = "updated";
   } else {
     origin = "active-current";
