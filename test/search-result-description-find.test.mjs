@@ -180,7 +180,7 @@ test("finds multiple matches inside one description and steps next and previous"
 });
 
 test("matches context-sensitive Unicode casing and preserves original offsets", () => {
-  const description = "Code ΟΣ works";
+  const description = "Code ΟΣΑ works";
   const state = findInResultDescriptions(
     {
       state: "results",
@@ -193,6 +193,8 @@ test("matches context-sensitive Unicode casing and preserves original offsets", 
   );
   assert.equal(state.matches.length, 1);
   assert.equal(state.matches[0].match, "ΟΣ");
+  assert.equal(state.matches[0].startOffset, 5);
+  assert.equal(state.matches[0].endOffset, 7);
   assert.equal(
     description.slice(state.matches[0].startOffset, state.matches[0].endOffset),
     "ΟΣ",

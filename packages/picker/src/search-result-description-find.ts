@@ -21,6 +21,7 @@ const DEFAULT_CONTEXT_GRAPHEMES = 24;
 const UNSAFE_TEXT =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
 const INVALID_VALUE = Symbol("invalid action value");
+const FINAL_SIGMA = /\u03c2/gu;
 
 const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
   granularity: "grapheme",
@@ -90,6 +91,10 @@ function clean(value: string): string {
   return value.replace(UNSAFE_TEXT, "");
 }
 
+function foldCase(value: string): string {
+  return value.toLocaleLowerCase().replace(FINAL_SIGMA, "\u03c3");
+}
+
 function hasReturnedResults(
   searchState: SearchState,
 ): searchState is Extract<SearchState, { state: "results" | "offline" }> {
@@ -108,14 +113,14 @@ function segmentGraphemes(text: string): {
   lowered: string;
 } {
   const entries: GraphemeEntry[] = [];
-  const lowered = text.toLocaleLowerCase();
+  const lowered = foldCase(text);
   let lowerOffset = 0;
   for (const part of GRAPHEME_SEGMENTER.segment(text)) {
     const lowerStart = lowerOffset;
     // Context can change a lowercase code point without changing its length.
     // The complete lowered string above is used for matching; per-grapheme
     // lowercase lengths only map its positions back to original graphemes.
-    lowerOffset += part.segment.toLocaleLowerCase().length;
+    lowerOffset += foldCase(part.segment).length;
     entries.push({
       segment: part.segment,
       origStart: part.index,
@@ -241,7 +246,7 @@ function buildMatches(
   if (!hasReturnedResults(searchState) || query.length === 0) {
     return Object.freeze([]);
   }
-  const needleLower = query.toLocaleLowerCase();
+  const needleLower = foldCase(query);
   const matches: DescriptionFindMatch[] = [];
   for (let i = 0; i < searchState.rows.length; i++) {
     const row = searchState.rows[i];
