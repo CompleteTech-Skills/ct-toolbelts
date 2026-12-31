@@ -528,35 +528,30 @@ test("stale lock recovery keeps the lock path gated until recovery finishes", as
 });
 
 for (const platform of new Set([process.platform, "win32"])) {
-  test(`stale recovery gates fail closed without moving the lock (${platform})`, async () => {
-    const root = await mkdtemp(join(tmpdir(), "events-stale-gate-"));
-    try {
-      const path = join(root, "session");
-      const recovery = `${path}.lock.recovery`;
-      await seedLock(recovery, "0:stale", platform);
-      let renames = 0;
-      let entered = false;
-      const files = nodeEventFiles(open, platform, async (...args) => {
-        renames++;
-        return import("node:fs/promises").then(({ rename }) => rename(...args));
-      });
-      const attempt = () =>
-        files.withLock(path, async () => {
-          entered = true;
-        });
-      await assert.rejects(attempt(), /stale session recovery lock/i);
-      await assert.rejects(attempt(), /stale session recovery lock/i);
-      assert.equal(entered, false);
-      assert.equal(renames, 0);
-      assert.equal(
-        platform === "win32"
-          ? await readFile(recovery, "utf8")
-          : await readlink(recovery),
-        "0:stale",
-      );
-    } finally {
-      await removeTempRoot(root);
-    }
+  test(`stale recovery gates fail closed (${platform})`, async (t) => {
+    await t.test(
+      "preserves the gate and does not acquire the lock",
+      async () => {
+        const root = await mkdtemp(join(tmpdir(), "events-stale-gate-"));
+        try {
+          const path = join(root, "session");
+          const recovery = `${path}.lock.recovery`;
+          await seedLock(recovery, "0:stale", platform);
+          const files = nodeEventFiles(open, platform);
+          await assert.rejects(
+            files.withLock(path, async () => assert.fail("lock was acquired")),
+            /Stale session recovery lock requires manual removal/,
+          );
+          if (platform === "win32")
+            assert.equal(await readFile(recovery, "utf8"), "0:stale");
+          else assert.equal(await readlink(recovery), "0:stale");
+          await assert.rejects(readFile(`${path}.lock`), { code: "ENOENT" });
+          assert.deepEqual(await readdir(root), ["session.lock.recovery"]);
+        } finally {
+          await removeTempRoot(root);
+        }
+      },
+    );
   });
 }
 
