@@ -98,12 +98,15 @@ export async function compareCachedSkillFolderRevisions(
 ): Promise<
   CachedSkillFolderRevisionDiff | IncompleteCachedSkillFolderRevisionDiff
 > {
-  const fromCached = await openExactPin(options.from, options.cacheRoot);
-  const toCached = await openExactPin(options.to, options.cacheRoot);
-  const identities = { from: options.from, to: options.to };
+  const fromIdentity = { ...options.from };
+  const toIdentity = { ...options.to };
+  const cacheRoot = options.cacheRoot;
+  const identities = { from: fromIdentity, to: toIdentity };
+  const fromCached = await openExactPin(fromIdentity, cacheRoot);
+  const toCached = await openExactPin(toIdentity, cacheRoot);
   const missing = [
-    ...(fromCached ? [] : [options.from]),
-    ...(toCached ? [] : [options.to]),
+    ...(fromCached ? [] : [fromIdentity]),
+    ...(toCached ? [] : [toIdentity]),
   ];
   if (missing.length) return { complete: false, identities, missing };
 
