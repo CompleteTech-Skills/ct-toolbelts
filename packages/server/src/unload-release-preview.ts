@@ -59,6 +59,23 @@ const displayName = (item: LoadedItem): string =>
 const formatTokens = (tokens: number): string =>
   `${tokens} ${tokens === 1 ? "token" : "tokens"}`;
 
+// Preserve the distinction between enumerating a map and looking up an own
+// key. Cache on first access so unrelated non-enumerable getters stay unread.
+function snapshotRows<T>(
+  rows: Record<string, T>,
+  copy: (row: T) => T,
+): Record<string, T> {
+  const snapshot: Record<string, T> = {};
+  for (const key of Object.getOwnPropertyNames(rows)) {
+    let value: T | undefined;
+    Object.defineProperty(snapshot, key, {
+      enumerable: Object.prototype.propertyIsEnumerable.call(rows, key),
+      get: () => (value ??= copy(rows[key]!)),
+    });
+  }
+  return snapshot;
+}
+
 // Planning, classification and scoring must see the same text. Distinct
 // copies of one key can have different sizes, so cache by object identity.
 function snapshotSession({ loads, inContext }: SessionState): SessionState {
@@ -82,18 +99,12 @@ function snapshotSession({ loads, inContext }: SessionState): SessionState {
   }
 
   return {
-    loads: Object.fromEntries(
-      Object.entries(loads).map(([owner, items]) => [
-        owner,
-        items.map(copyItem),
-      ]),
-    ),
-    inContext: Object.fromEntries(
-      Object.entries(inContext).map(([key, { kind, name, tokens }]) => [
-        key,
-        { kind, name, tokens },
-      ]),
-    ),
+    loads: snapshotRows(loads, (items) => items.map(copyItem)),
+    inContext: snapshotRows(inContext, ({ kind, name, tokens }) => ({
+      kind,
+      name,
+      tokens,
+    })),
   };
 }
 
@@ -328,11 +339,12 @@ export function previewUnloadRelease(
   // Keep the original rows for planning and measured capacity, even when
   // a tool definition no longer counts as current text.
   const definitionAbsentKeys = new Set(context.definitionAbsentKeys);
-  const currentContext = new Map(
-    Object.entries(state.inContext).filter(
-      ([key, entry]) => entry.kind !== "tool" || !definitionAbsentKeys.has(key),
-    ),
-  );
+  function currentEntry(key: string) {
+    if (!Object.hasOwn(state.inContext, key)) return;
+    const entry = state.inContext[key]!;
+    if (entry.kind === "tool" && definitionAbsentKeys.has(key)) return;
+    return entry;
+  }
 
   const leavesCompletely: PreviewMember[] = [];
   const sharedWithRemainingLoads: PreviewSharedMember[] = [];
@@ -342,7 +354,7 @@ export function previewUnloadRelease(
     const item = candidateByKey.get(key)!;
     const name = displayName(item);
     const remainingOwners = remainingOwnersByKey.get(key) ?? [];
-    const entry = currentContext.get(key);
+    const entry = currentEntry(key);
 
     if (remainingOwners.length > 0) {
       sharedWithRemainingLoads.push({
@@ -369,8 +381,17 @@ export function previewUnloadRelease(
     }
   }
 
-  const previouslyRetained: PreviewRetainedMember[] = [...currentContext]
-    .filter(([key]) => !beforeLoadedKeys.has(key))
+  // A directly named non-enumerable load can supply candidates that were
+  // absent from the scorer's enumeration of loaded keys.
+  const previouslyRetained: PreviewRetainedMember[] = Object.entries(
+    state.inContext,
+  )
+    .filter(
+      ([key]) =>
+        !beforeLoadedKeys.has(key) &&
+        !candidateByKey.has(key) &&
+        currentEntry(key),
+    )
     .sort(([a], [b]) => comparePlain(a, b))
     .map(([key, entry]) => ({
       key,
@@ -380,7 +401,16 @@ export function previewUnloadRelease(
     }));
 
   const before = scoreSession(state, context);
-  const afterState = { loads: plan.loads, inContext: state.inContext };
+
+  // Once a key loses its last owner, the scorer finds its retained text
+  // only by enumeration. Carry forward every row it counted by direct lookup.
+  const inContext = { ...state.inContext };
+  for (const key of beforeLoadedKeys) {
+    if (Object.hasOwn(state.inContext, key)) {
+      inContext[key] = state.inContext[key]!;
+    }
+  }
+  const afterState = { loads: plan.loads, inContext };
   const afterContext = buildAfterContext(state, plan.removed, context);
   const after = scoreSession(afterState, afterContext);
 
