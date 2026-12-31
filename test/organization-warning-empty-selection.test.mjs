@@ -394,3 +394,105 @@ test("stale select form submission on unchecked view explains why requested logi
     /acme is no longer in the unchecked list because it was removed from the supplied snapshot\. Selection moved to acme-team\./i,
   );
 });
+
+const uncheckedRows = [
+  { login: "Alpha", membership: "unchecked" },
+  { login: "Beta", membership: "unchecked" },
+  { login: "Gamma", membership: "unchecked" },
+];
+
+test("a stale button for another row explains both departures and only one move", () => {
+  const previous = startOrganizationWarningNavigation(uncheckedRows, {
+    filter: "unchecked",
+  });
+  const next = submitButton(previous, "select-beta", [
+    { login: "ALPHA", membership: "confirmed" },
+    uncheckedRows[2],
+  ]);
+
+  assert.equal(next.selectedLogin, "gamma");
+  for (const output of [mainHtml(next), next.view.announcement]) {
+    assert.match(
+      output,
+      /alpha is no longer in the unchecked list because GitHub membership is confirmed in the supplied snapshot\. Select All \(2\) to view alpha\. Selection moved to gamma\./i,
+    );
+    assert.match(
+      output,
+      /beta is no longer in the unchecked list because it was removed from the supplied snapshot\./i,
+    );
+    assert.equal(output.match(/Selection moved to/gi)?.length, 1);
+  }
+});
+
+test("a successful button selection still explains the loss of the previous row", () => {
+  const previous = startOrganizationWarningNavigation(uncheckedRows, {
+    filter: "unchecked",
+  });
+  const next = submitButton(previous, "select-gamma", uncheckedRows.slice(1));
+
+  assert.equal(next.selectedLogin, "gamma");
+  for (const output of [mainHtml(next), next.view.announcement]) {
+    assert.match(
+      output,
+      /alpha is no longer in the unchecked list because it was removed from the supplied snapshot\. Selection moved to gamma\./i,
+    );
+    assert.doesNotMatch(output, /gamma is no longer/i);
+  }
+});
+
+for (const reordered of [false, true]) {
+  test(`a stale button keeps the current row without announcing a move (reordered: ${reordered})`, () => {
+    const previous = startOrganizationWarningNavigation(uncheckedRows, {
+      filter: "unchecked",
+    });
+    const next = submitButton(
+      previous,
+      "select-beta",
+      reordered
+        ? [
+            uncheckedRows[2],
+            { login: "ALPHA", membership: "unchecked" },
+            { login: "BETA", membership: "confirmed" },
+          ]
+        : [uncheckedRows[0], uncheckedRows[2]],
+    );
+
+    assert.equal(next.selectedLogin, "alpha");
+    assert.match(mainHtml(next), /Current: alpha/i);
+    for (const output of [mainHtml(next), next.view.announcement]) {
+      assert.match(
+        output,
+        reordered
+          ? /beta is no longer in the unchecked list because GitHub membership is confirmed in the supplied snapshot\. Select All \(3\) to view beta\./i
+          : /beta is no longer in the unchecked list because it was removed from the supplied snapshot\./i,
+      );
+      assert.doesNotMatch(output, /Selection moved to|alpha is no longer/i);
+    }
+  });
+}
+
+test("only a previously unchecked row can be reported as leaving Unchecked", () => {
+  const alpha = [uncheckedRows[0]];
+  const confirmed = [...alpha, { login: "Delta", membership: "confirmed" }];
+  for (const [before, after] of [
+    [alpha, alpha],
+    [confirmed, alpha],
+    [confirmed, confirmed],
+  ]) {
+    const previous = startOrganizationWarningNavigation(before, {
+      filter: "unchecked",
+    });
+    const next = startOrganizationWarningNavigation(after, {
+      previous,
+      selectedLogin: "delta",
+    });
+
+    assert.equal(next.selectedLogin, "alpha");
+    for (const output of [mainHtml(next), next.view.announcement]) {
+      assert.doesNotMatch(
+        output,
+        /is no longer|was removed|Select All .* to view|Selection moved to/i,
+      );
+    }
+  }
+});
