@@ -189,6 +189,35 @@ test("offline sources leave absent picks unchecked and name the skipped sources"
   assert.doesNotMatch(textOf(result.view.body), /no longer available/);
 });
 
+test("keeps absent selections unconfirmed while a source has another page", async () => {
+  const updates = [];
+  const result = await searchWithProgress({
+    text: "paged query",
+    input: "paged query",
+    timeLimitMs: 10,
+    selectedIds: ["later-page"],
+    sources: [
+      {
+        source: "paged",
+        search: async () => ({
+          ok: true,
+          results: [{ id: "first-page", name: "First page", score: 1 }],
+          more: true,
+        }),
+      },
+    ],
+    rowFromResult,
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+
+  assert.deepEqual(result.pendingSources, []);
+  assert.deepEqual(result.unresolvedSelectionIds, []);
+  assert.doesNotMatch(textOf(result.view.body), /no longer available/);
+  assert.doesNotMatch(result.view.announcement, /no longer available/);
+  assert.equal(updates.length, 1);
+  assert.deepEqual(updates[0].unresolvedSelectionIds, []);
+});
+
 test("timed out sources leave absent picks unchecked and name the skipped source", async () => {
   const delayed = deferred();
   const timers = fakeTimers();

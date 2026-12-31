@@ -101,9 +101,12 @@ export function searchWithProgress<I, R>(
     const pendingSources = sourceNames.filter(
       (source) => !outcomes.has(source),
     );
+    const sourcesWithMore = [...outcomes.values()].some(
+      (outcome) => outcome.status === "found" && outcome.more,
+    );
     const rowIds = new Set(rows.map((row) => row.id));
     const unresolvedSelectionIds =
-      pendingSources.length === 0 && skipped.length === 0
+      pendingSources.length === 0 && skipped.length === 0 && !sourcesWithMore
         ? selectedIds.filter((id) => !rowIds.has(id))
         : [];
     const state: SearchState = {

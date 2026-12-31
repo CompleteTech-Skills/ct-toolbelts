@@ -28,6 +28,7 @@ export type SearchState =
       rows: readonly ResultRow[];
       skipped: readonly SkippedSource[];
       selectedIds?: readonly string[];
+      allSourcesFailed?: boolean;
       pendingSources?: readonly string[];
       unresolvedSelectionIds?: readonly string[];
     }
@@ -215,12 +216,11 @@ export function searchStateFrom(
   skipped: readonly SkippedSource[],
   respondingSources: number,
 ): SearchState {
-  if (
-    respondingSources === 0 &&
-    skipped.length > 0 &&
-    skipped.every((entry) => entry.reason === "offline")
-  ) {
-    return { state: "offline", text, rows, skipped };
+  if (respondingSources === 0 && skipped.length > 0) {
+    if (skipped.every((entry) => entry.reason === "offline")) {
+      return { state: "offline", text, rows, skipped };
+    }
+    return { state: "results", text, rows, skipped, allSourcesFailed: true };
   }
   return { state: "results", text, rows, skipped };
 }
@@ -274,6 +274,7 @@ export function searchView(s: SearchState): PickerView {
     }
     case "results": {
       const body: ViewNode[] = [searchForm(s.text)];
+      const allFailed = s.allSourcesFailed === true && s.skipped.length > 0;
       if (s.pendingSources && s.pendingSources.length > 0) {
         body.push(
           el(
@@ -284,20 +285,34 @@ export function searchView(s: SearchState): PickerView {
           ),
         );
       }
-      if (s.skipped.length > 0) {
+      if (allFailed) {
+        body.push(el("h2", {}, "All sources failed"));
+        body.push(
+          el(
+            "p",
+            { class: "error" },
+            s.rows.length > 0
+              ? "Every attempted source failed. Showing available local results."
+              : "Every attempted source failed. No sources responded.",
+          ),
+        );
+        body.push(renderSkipped(s.skipped));
+      } else if (s.skipped.length > 0) {
         body.push(el("h2", {}, "Partial results"));
         body.push(renderSkipped(s.skipped));
       }
       if (s.rows.length === 0) {
-        body.push(
-          el(
-            "p",
-            {},
-            s.skipped.length > 0
-              ? "No results from the sources that responded."
-              : "No results",
-          ),
-        );
+        if (!allFailed) {
+          body.push(
+            el(
+              "p",
+              {},
+              s.skipped.length > 0
+                ? "No results from the sources that responded."
+                : "No results",
+            ),
+          );
+        }
       } else {
         body.push(...renderRows(s.rows, s.selectedIds));
       }
@@ -328,10 +343,11 @@ export function searchView(s: SearchState): PickerView {
           ),
         );
       }
+      const counts = `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.`;
       return {
         title: TITLE,
         body,
-        announcement: `${countLabel(s.rows.length, "result", "results")}${s.pendingSources && s.pendingSources.length > 0 ? `, ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}` : ""}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${(!s.pendingSources || s.pendingSources.length === 0) && s.skipped.length > 0 && uncheckedSelectionIds.length > 0 ? ` ${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
+        announcement: `${allFailed ? "All sources failed. " : ""}${counts}${s.pendingSources && s.pendingSources.length > 0 ? ` ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}.` : ""}${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${(!s.pendingSources || s.pendingSources.length === 0) && s.skipped.length > 0 && uncheckedSelectionIds.length > 0 ? ` ${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
       };
     }
   }
