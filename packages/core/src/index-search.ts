@@ -39,6 +39,31 @@ export type IndexSearchResult = {
   hidden: { total: number; best: HiddenHit[] };
 };
 
+export type RankingReason = "distinctWords" | "weightSum" | "id" | "sameEntry";
+
+export type WordContribution = {
+  word: string;
+  field: Exclude<FieldMatch["field"], "kind">;
+  weight: number;
+};
+
+export type RankingEntryExplanation = {
+  id: string;
+  distinctWords: number;
+  weightSum: number;
+  wordContributions: WordContribution[];
+  filterMatches: FieldMatch[];
+};
+
+export type RankingComparison = {
+  mode: "text" | "filter-only";
+  first: RankingEntryExplanation;
+  second: RankingEntryExplanation;
+  ordered: [string, string];
+  decidedBy: RankingReason;
+  comparison: number;
+};
+
 type QueryWord = {
   raw: string;
   key: string;
@@ -49,6 +74,8 @@ export type ScoredEntry = {
   entry: IndexEntry;
   distinctWords: number;
   weightSum: number;
+  wordContributions: WordContribution[];
+  filterMatches: FieldMatch[];
   matched: FieldMatch[];
   hiddenBy: (keyof IndexFilters)[];
 };
@@ -57,6 +84,19 @@ export type RankedIndexEntries = {
   hasText: boolean;
   visible: ScoredEntry[];
   hidden: ScoredEntry[];
+};
+
+type ParsedQuery = {
+  queryWords: QueryWord[];
+  hasText: boolean;
+  kindFilter: IndexFilters["kind"];
+  categoryFilter: IndexFilters["category"];
+  taskFilterWords: QueryWord[];
+  useCaseFilterWords: QueryWord[];
+  hasKindFilter: boolean;
+  hasCategoryFilter: boolean;
+  hasTaskFilter: boolean;
+  hasUseCaseFilter: boolean;
 };
 
 const MAX_LINE_LENGTH = 160;
@@ -289,6 +329,249 @@ function addMatch(
   matched.push({ field, word });
 }
 
+function parseQuery(query: IndexQuery): ParsedQuery {
+  if (query === null || typeof query !== "object" || Array.isArray(query)) {
+    throw new TypeError("query must be an object");
+  }
+
+  const queryWords = toQueryWords(query.text);
+  const hasText = queryWords.length > 0;
+
+  const filters = query.filters ?? {};
+  const kindFilter = filters.kind;
+  const categoryFilter = filters.category;
+  const taskFilterWords = toQueryWords(filters.task);
+  const useCaseFilterWords = toQueryWords(filters.useCase);
+
+  const hasKindFilter = kindFilter !== undefined;
+  const hasCategoryFilter = categoryFilter !== undefined;
+  const hasTaskFilter = taskFilterWords.length > 0;
+  const hasUseCaseFilter = useCaseFilterWords.length > 0;
+  const hasFilters =
+    hasKindFilter || hasCategoryFilter || hasTaskFilter || hasUseCaseFilter;
+
+  if (!hasText && !hasFilters) {
+    throw new TypeError("query must include text or at least one filter");
+  }
+
+  return {
+    queryWords,
+    hasText,
+    kindFilter,
+    categoryFilter,
+    taskFilterWords,
+    useCaseFilterWords,
+    hasKindFilter,
+    hasCategoryFilter,
+    hasTaskFilter,
+    hasUseCaseFilter,
+  };
+}
+
+function scoreIndexEntries(
+  entries: readonly IndexEntry[],
+  parsed: ParsedQuery,
+): { visible: ScoredEntry[]; hidden: ScoredEntry[] } {
+  const visible: ScoredEntry[] = [];
+  const hidden: ScoredEntry[] = [];
+
+  for (const entry of entries) {
+    const matched: FieldMatch[] = [];
+    const filterMatches: FieldMatch[] = [];
+    const seenMatches = new Set<string>();
+    const seenFilterMatches = new Set<string>();
+    const hiddenBy: (keyof IndexFilters)[] = [];
+
+    if (parsed.hasKindFilter && parsed.kindFilter !== undefined) {
+      if (entry.kind.value === parsed.kindFilter) {
+        addMatch(matched, seenMatches, "kind", parsed.kindFilter);
+        addMatch(filterMatches, seenFilterMatches, "kind", parsed.kindFilter);
+      } else {
+        hiddenBy.push("kind");
+      }
+    }
+
+    if (parsed.hasCategoryFilter && parsed.categoryFilter !== undefined) {
+      if (entry.category?.value === parsed.categoryFilter) {
+        addMatch(matched, seenMatches, "category", parsed.categoryFilter);
+        addMatch(
+          filterMatches,
+          seenFilterMatches,
+          "category",
+          parsed.categoryFilter,
+        );
+      } else {
+        hiddenBy.push("category");
+      }
+    }
+
+    const taskTexts = entry.tasks?.value.map(taskText) ?? [];
+    if (parsed.hasTaskFilter) {
+      if (
+        taskTexts.some((text) =>
+          valueMatchesAllWords(text, parsed.taskFilterWords),
+        )
+      ) {
+        for (const word of parsed.taskFilterWords) {
+          addMatch(matched, seenMatches, "task", word.raw);
+          addMatch(filterMatches, seenFilterMatches, "task", word.raw);
+        }
+      } else {
+        hiddenBy.push("task");
+      }
+    }
+
+    const useCases = entry.useCases?.value ?? [];
+    if (parsed.hasUseCaseFilter) {
+      if (
+        useCases.some((text) =>
+          valueMatchesAllWords(text, parsed.useCaseFilterWords),
+        )
+      ) {
+        for (const word of parsed.useCaseFilterWords) {
+          addMatch(matched, seenMatches, "useCase", word.raw);
+          addMatch(filterMatches, seenFilterMatches, "useCase", word.raw);
+        }
+      } else {
+        hiddenBy.push("useCase");
+      }
+    }
+
+    if (!parsed.hasText) {
+      if (hiddenBy.length === 0) {
+        visible.push({
+          entry,
+          distinctWords: 0,
+          weightSum: 0,
+          wordContributions: [],
+          filterMatches,
+          matched,
+          hiddenBy,
+        });
+      }
+      continue;
+    }
+
+    const tokenCache = new Map<
+      string,
+      { normalized: string; stems: Set<string> }
+    >();
+    const categories: string[] = [];
+    if (entry.category !== undefined) categories.push(entry.category.value);
+    if (entry.sourceCategories !== undefined) {
+      categories.push(...entry.sourceCategories);
+    }
+    const tags = entry.sourceTags ?? [];
+    const descriptions =
+      entry.description !== undefined ? [entry.description] : [];
+    const names = [entry.name];
+
+    let distinctWords = 0;
+    let weightSum = 0;
+    const wordContributions: WordContribution[] = [];
+
+    for (const word of parsed.queryWords) {
+      let bestWeight = 0;
+      let bestField: WordContribution["field"] | undefined;
+
+      if (listMatchesWord(names, word, tokenCache)) {
+        addMatch(matched, seenMatches, "name", word.raw);
+        if (FIELD_WEIGHTS.name > bestWeight) {
+          bestWeight = FIELD_WEIGHTS.name;
+          bestField = "name";
+        }
+      }
+      if (
+        taskTexts.length > 0 &&
+        listMatchesWord(taskTexts, word, tokenCache)
+      ) {
+        addMatch(matched, seenMatches, "task", word.raw);
+        if (FIELD_WEIGHTS.task > bestWeight) {
+          bestWeight = FIELD_WEIGHTS.task;
+          bestField = "task";
+        }
+      }
+      if (useCases.length > 0 && listMatchesWord(useCases, word, tokenCache)) {
+        addMatch(matched, seenMatches, "useCase", word.raw);
+        if (FIELD_WEIGHTS.useCase > bestWeight) {
+          bestWeight = FIELD_WEIGHTS.useCase;
+          bestField = "useCase";
+        }
+      }
+      if (
+        categories.length > 0 &&
+        listMatchesWord(categories, word, tokenCache)
+      ) {
+        addMatch(matched, seenMatches, "category", word.raw);
+        if (FIELD_WEIGHTS.category > bestWeight) {
+          bestWeight = FIELD_WEIGHTS.category;
+          bestField = "category";
+        }
+      }
+      if (tags.length > 0 && listMatchesWord(tags, word, tokenCache)) {
+        addMatch(matched, seenMatches, "tag", word.raw);
+        if (FIELD_WEIGHTS.tag > bestWeight) {
+          bestWeight = FIELD_WEIGHTS.tag;
+          bestField = "tag";
+        }
+      }
+      if (
+        descriptions.length > 0 &&
+        listMatchesWord(descriptions, word, tokenCache)
+      ) {
+        addMatch(matched, seenMatches, "description", word.raw);
+        if (FIELD_WEIGHTS.description > bestWeight) {
+          bestWeight = FIELD_WEIGHTS.description;
+          bestField = "description";
+        }
+      }
+
+      if (bestWeight > 0 && bestField !== undefined) {
+        distinctWords += 1;
+        weightSum += bestWeight;
+        wordContributions.push({
+          word: word.raw,
+          field: bestField,
+          weight: bestWeight,
+        });
+      }
+    }
+
+    if (distinctWords === 0) continue;
+
+    if (hiddenBy.length === 0) {
+      visible.push({
+        entry,
+        distinctWords,
+        weightSum,
+        wordContributions,
+        filterMatches,
+        matched,
+        hiddenBy,
+      });
+    } else {
+      hidden.push({
+        entry,
+        distinctWords,
+        weightSum,
+        wordContributions,
+        filterMatches,
+        matched,
+        hiddenBy,
+      });
+    }
+  }
+
+  if (parsed.hasText) {
+    visible.sort(compareScored);
+    hidden.sort(compareScored);
+  } else {
+    visible.sort((a, b) => compareCodeUnits(a.entry.id, b.entry.id));
+  }
+
+  return { visible, hidden };
+}
+
 export function validateIndexPagination(
   query: Pick<IndexQuery, "limit" | "offset">,
 ): { limit: number; offset: number } {
@@ -314,187 +597,86 @@ export function rankIndexEntries(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): RankedIndexEntries {
-  if (query === null || typeof query !== "object" || Array.isArray(query)) {
-    throw new TypeError("query must be an object");
+  const parsed = parseQuery(query);
+  const { visible, hidden } = scoreIndexEntries(entries, parsed);
+  return { hasText: parsed.hasText, visible, hidden };
+}
+
+function toRankingEntryExplanation(
+  scored: ScoredEntry,
+): RankingEntryExplanation {
+  return {
+    id: scored.entry.id,
+    distinctWords: scored.distinctWords,
+    weightSum: scored.weightSum,
+    wordContributions: scored.wordContributions.map((item) => ({ ...item })),
+    filterMatches: scored.filterMatches.map((item) => ({ ...item })),
+  };
+}
+
+/**
+ * Explain, on demand, why two visible matching entries appear in a particular
+ * order for the given query without changing searchIndex result shapes.
+ * Returns undefined if either id is not among the visible matching entries.
+ */
+export function explainRankingOrder(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+  firstId: string,
+  secondId: string,
+): RankingComparison | undefined {
+  const parsed = parseQuery(query);
+  if (typeof firstId !== "string" || typeof secondId !== "string") {
+    throw new TypeError("entry ids must be strings");
   }
 
-  const queryWords = toQueryWords(query.text);
-  const hasText = queryWords.length > 0;
+  const { visible } = scoreIndexEntries(entries, parsed);
+  const first = visible.find((item) => item.entry.id === firstId);
+  const second = visible.find((item) => item.entry.id === secondId);
+  if (first === undefined || second === undefined) return undefined;
 
-  const filters = query.filters ?? {};
-  const kindFilter = filters.kind;
-  const categoryFilter = filters.category;
-  const taskFilterWords = toQueryWords(filters.task);
-  const useCaseFilterWords = toQueryWords(filters.useCase);
-
-  const hasKindFilter = kindFilter !== undefined;
-  const hasCategoryFilter = categoryFilter !== undefined;
-  const hasTaskFilter = taskFilterWords.length > 0;
-  const hasUseCaseFilter = useCaseFilterWords.length > 0;
-  const hasFilters =
-    hasKindFilter || hasCategoryFilter || hasTaskFilter || hasUseCaseFilter;
-
-  if (!hasText && !hasFilters) {
-    throw new TypeError("query must include text or at least one filter");
-  }
-
-  const visible: ScoredEntry[] = [];
-  const hidden: ScoredEntry[] = [];
-
-  for (const entry of entries) {
-    const matched: FieldMatch[] = [];
-    const seenMatches = new Set<string>();
-    const hiddenBy: (keyof IndexFilters)[] = [];
-
-    if (hasKindFilter) {
-      if (entry.kind.value === kindFilter) {
-        addMatch(matched, seenMatches, "kind", kindFilter);
-      } else {
-        hiddenBy.push("kind");
-      }
-    }
-
-    if (hasCategoryFilter) {
-      if (entry.category?.value === categoryFilter) {
-        addMatch(matched, seenMatches, "category", categoryFilter);
-      } else {
-        hiddenBy.push("category");
-      }
-    }
-
-    const taskTexts = entry.tasks?.value.map(taskText) ?? [];
-    if (hasTaskFilter) {
-      if (
-        taskTexts.some((text) => valueMatchesAllWords(text, taskFilterWords))
-      ) {
-        for (const word of taskFilterWords) {
-          addMatch(matched, seenMatches, "task", word.raw);
-        }
-      } else {
-        hiddenBy.push("task");
-      }
-    }
-
-    const useCases = entry.useCases?.value ?? [];
-    if (hasUseCaseFilter) {
-      if (
-        useCases.some((text) => valueMatchesAllWords(text, useCaseFilterWords))
-      ) {
-        for (const word of useCaseFilterWords) {
-          addMatch(matched, seenMatches, "useCase", word.raw);
-        }
-      } else {
-        hiddenBy.push("useCase");
-      }
-    }
-
-    if (!hasText) {
-      if (hiddenBy.length === 0) {
-        visible.push({
-          entry,
-          distinctWords: 0,
-          weightSum: 0,
-          matched,
-          hiddenBy,
-        });
-      }
-      continue;
-    }
-
-    const tokenCache = new Map<
-      string,
-      { normalized: string; stems: Set<string> }
-    >();
-    const categories: string[] = [];
-    if (entry.category !== undefined) categories.push(entry.category.value);
-    if (entry.sourceCategories !== undefined) {
-      categories.push(...entry.sourceCategories);
-    }
-    const tags = entry.sourceTags ?? [];
-    const descriptions =
-      entry.description !== undefined ? [entry.description] : [];
-    const names = [entry.name];
-
-    let distinctWords = 0;
-    let weightSum = 0;
-
-    for (const word of queryWords) {
-      let bestWeight = 0;
-
-      if (listMatchesWord(names, word, tokenCache)) {
-        addMatch(matched, seenMatches, "name", word.raw);
-        if (FIELD_WEIGHTS.name > bestWeight) bestWeight = FIELD_WEIGHTS.name;
-      }
-      if (
-        taskTexts.length > 0 &&
-        listMatchesWord(taskTexts, word, tokenCache)
-      ) {
-        addMatch(matched, seenMatches, "task", word.raw);
-        if (FIELD_WEIGHTS.task > bestWeight) bestWeight = FIELD_WEIGHTS.task;
-      }
-      if (useCases.length > 0 && listMatchesWord(useCases, word, tokenCache)) {
-        addMatch(matched, seenMatches, "useCase", word.raw);
-        if (FIELD_WEIGHTS.useCase > bestWeight)
-          bestWeight = FIELD_WEIGHTS.useCase;
-      }
-      if (
-        categories.length > 0 &&
-        listMatchesWord(categories, word, tokenCache)
-      ) {
-        addMatch(matched, seenMatches, "category", word.raw);
-        if (FIELD_WEIGHTS.category > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.category;
-        }
-      }
-      if (tags.length > 0 && listMatchesWord(tags, word, tokenCache)) {
-        addMatch(matched, seenMatches, "tag", word.raw);
-        if (FIELD_WEIGHTS.tag > bestWeight) bestWeight = FIELD_WEIGHTS.tag;
-      }
-      if (
-        descriptions.length > 0 &&
-        listMatchesWord(descriptions, word, tokenCache)
-      ) {
-        addMatch(matched, seenMatches, "description", word.raw);
-        if (FIELD_WEIGHTS.description > bestWeight) {
-          bestWeight = FIELD_WEIGHTS.description;
-        }
-      }
-
-      if (bestWeight > 0) {
-        distinctWords += 1;
-        weightSum += bestWeight;
-      }
-    }
-
-    if (distinctWords === 0) continue;
-
-    if (hiddenBy.length === 0) {
-      visible.push({ entry, distinctWords, weightSum, matched, hiddenBy });
-    } else {
-      hidden.push({ entry, distinctWords, weightSum, matched, hiddenBy });
-    }
-  }
-
-  if (hasText) {
-    visible.sort(compareScored);
-    hidden.sort(compareScored);
+  let comparison: number;
+  let decidedBy: RankingReason;
+  if (!parsed.hasText) {
+    comparison = compareCodeUnits(first.entry.id, second.entry.id);
+    decidedBy = comparison === 0 ? "sameEntry" : "id";
   } else {
-    visible.sort((a, b) => compareCodeUnits(a.entry.id, b.entry.id));
+    comparison = compareScored(first, second);
+    if (first.distinctWords !== second.distinctWords) {
+      decidedBy = "distinctWords";
+    } else if (first.weightSum !== second.weightSum) {
+      decidedBy = "weightSum";
+    } else if (first.entry.id !== second.entry.id) {
+      decidedBy = "id";
+    } else {
+      decidedBy = "sameEntry";
+    }
   }
 
-  return { hasText, visible, hidden };
+  const ordered: [string, string] =
+    comparison <= 0
+      ? [first.entry.id, second.entry.id]
+      : [second.entry.id, first.entry.id];
+
+  return {
+    mode: parsed.hasText ? "text" : "filter-only",
+    first: toRankingEntryExplanation(first),
+    second: toRankingEntryExplanation(second),
+    ordered,
+    decidedBy,
+    comparison,
+  };
 }
 
 export function searchIndex(
   entries: readonly IndexEntry[],
   query: IndexQuery,
 ): IndexSearchResult {
-  if (query === null || typeof query !== "object" || Array.isArray(query)) {
-    throw new TypeError("query must be an object");
-  }
+  const parsed = parseQuery(query);
 
   const { limit, offset } = validateIndexPagination(query);
-  const { hasText, visible, hidden } = rankIndexEntries(entries, query);
+
+  const { visible, hidden } = scoreIndexEntries(entries, parsed);
 
   const total = visible.length;
   const page = visible.slice(offset, offset + limit);
@@ -507,7 +689,7 @@ export function searchIndex(
   const result: IndexSearchResult = {
     hits,
     total,
-    hidden: hasText
+    hidden: parsed.hasText
       ? {
           total: hidden.length,
           best: hidden.slice(0, MAX_HIDDEN_BEST).map((item) => ({
