@@ -208,7 +208,9 @@ function isFlowBeforeColumn(
       continue;
     }
     if (ch === "[" || ch === "{") {
-      if (startsFlowValue(text, lineStart, i)) delimiters.push(ch);
+      if (delimiters.length > 0 || startsFlowValue(text, lineStart, i)) {
+        delimiters.push(ch);
+      }
       continue;
     }
     if (ch === "]" || ch === "}") {

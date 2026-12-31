@@ -497,6 +497,25 @@ test("tracks flow collections across lines and excludes closing delimiters", () 
   assert.equal(yaml.slice(commit.selection.start, commit.selection.end), "bad");
 });
 
+test("keeps nested flow delimiters balanced across lines", () => {
+  const yaml = [
+    "format_version: 1",
+    "name: nested-flow",
+    "version: 1.0.0",
+    "tasks: [",
+    "  [a, [b]],",
+    "  123, 456",
+    "]",
+  ].join("\n");
+
+  const result = assertPreservesDiagnostics(yaml, "portable");
+  const task = result.problems.find((problem) => problem.field === "tasks[1]");
+  assert.ok(task);
+  assert.equal(task.line, 6);
+  assert.equal(task.selection?.kind, "value");
+  assert.equal(yaml.slice(task.selection.start, task.selection.end), "123");
+});
+
 test("ignores flow delimiters in plain text before a block value", () => {
   for (const bracket of ["[", "{"]) {
     const yaml = [
