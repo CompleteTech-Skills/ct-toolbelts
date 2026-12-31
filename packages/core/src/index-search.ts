@@ -158,6 +158,20 @@ function valueMatchesWord(
     : value.stems.has(word.key);
 }
 
+/** Returns whether a query match word also occurs in one field value. */
+export function indexFieldValueMatchesWord(
+  value: string,
+  rawWord: string,
+): boolean {
+  const substring = CJK_OR_THAI_RE.test(rawWord);
+  const word: QueryWord = {
+    raw: rawWord,
+    key: substring ? rawWord : stemPluralS(rawWord),
+    substring,
+  };
+  return valueMatchesWord(toFieldTokens(value), word);
+}
+
 function listMatchesWord(
   values: readonly string[],
   word: QueryWord,

@@ -10,6 +10,7 @@ import {
   type PickerView,
   type ViewNode,
 } from "./picker-view.ts";
+import { importDiscoveryReview } from "./import-discovery-review.ts";
 
 export const IMPORT_REVIEW_CONTINUE_ACTION = "import-review-continue";
 export const IMPORT_REVIEW_CANCEL_ACTION = "import-review-cancel";
@@ -270,6 +271,8 @@ export function importReviewView(
       ),
     );
   }
+
+  body.push(importDiscoveryReview(result));
 
   body.push(
     actionForm(
