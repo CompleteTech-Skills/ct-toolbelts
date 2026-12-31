@@ -77,7 +77,7 @@ test("remembers focus through two explicit removals, even with no results", () =
   const applied = applyFiltersWithFocus(
     entries,
     { task: "print a PDF", kind: "belt" },
-    focus,
+    { ...focus, text: "PDF" },
   );
   assert.equal(applied.total, 0);
   assert.match(applied.announcement, /still hidden.*task and type filters/i);
@@ -105,7 +105,7 @@ test("a source-stated category replaces an inferred one before recovery", () => 
   const applied = applyFiltersWithFocus(
     [original],
     { category: "documents-and-files", kind: "tool" },
-    focus,
+    { ...focus, text: "PDF" },
   );
   assert.equal(applied.focusTarget, "filter-kind");
   const refreshed = entry(original.id, {
@@ -170,7 +170,7 @@ test("only explicit removal of an active filter can request a jump", () => {
     { ...focus, focusedId: null },
   );
   const removed = removeFilterAndRecover(entries, noFocus, "kind");
-  assert.equal(removed.focusTarget, "filter-submit");
+  assert.equal(removed.focusTarget, "filter-text");
   assert.equal(removed.offset, 0);
   assert.deepEqual(removed.selectedIds, focus.selectedIds);
 });
@@ -179,7 +179,7 @@ test("without prior focus an empty page suggests a productive filter removal", (
   const entries = [entry("a")];
   const applied = applyFiltersWithFocus(
     entries,
-    { kind: "belt", task: "edit a PDF" },
+    { kind: "belt", task: "edit PDFs" },
     { ...focus, focusedId: null },
   );
   assert.equal(applied.focusTarget, "filter-kind");
@@ -203,29 +203,127 @@ test("page and control IDs match the native picker without selecting or loading"
     },
   );
   const restored = removeFilterAndRecover(entries, applied, "kind", 5);
-  const outcome = handleFilteredNavigation(
-    { all: () => entries },
-    {
-      action: ["filter-index"],
-      category: [restored.filters.category],
-      offset: [String(restored.offset)],
-    },
-    { limit: restored.pageSize },
-  );
-  assert.equal(outcome.kind, "results");
-  assert.equal(outcome.state.selectedEntry, null);
   assert.equal(restored.pageNumber, 13);
-  assert.deepEqual(
-    outcome.state.result.hits.map((hit) => hit.id),
-    restored.entries.map((row) => row.id),
-  );
-  const html = renderNodes(outcome.view.body);
+  const html = assertNativeResult(entries, restored, "skill:63");
   assert.match(html, new RegExp(`<select id="${applied.focusTarget}"`));
-  assert.match(
-    html,
-    new RegExp(
-      `name="id" value="skill:63"><button type="submit" id="${restored.focusTarget}"`,
-    ),
-  );
+});
+
+function nativePage(entries, page) {
+  const values = {
+    action: ["filter-index"],
+    offset: [String(page.offset)],
+    text: [page.text ?? ""],
+  };
+  for (const [name, value] of Object.entries(page.filters)) {
+    values[name] = [value];
+  }
+  const outcome = handleFilteredNavigation({ all: () => entries }, values, {
+    limit: page.pageSize,
+  });
+  assert.equal(outcome.ok, true, outcome.message);
+  assert.equal(outcome.state.selectedEntry, null);
+  const html = renderNodes(outcome.view.body);
   assert.doesNotMatch(html, /name="action" value="load/);
+  return { ...outcome, html };
+}
+
+function assertNativeResult(entries, page, expectedId) {
+  const { kind, state, html } = nativePage(entries, page);
+  assert.equal(kind, "results");
+  assert.ok(
+    html.includes(
+      `name="id" value="${expectedId}"><button type="submit" id="${page.focusTarget}"`,
+    ),
+    `${page.focusTarget} must point to ${expectedId} on page ${page.pageNumber}`,
+  );
+  assert.equal(page.status, "restored");
+  assert.equal(page.total, state.result.total);
+  assert.deepEqual(
+    page.entries.map((row) => row.id),
+    state.result.hits.map((hit) => hit.id),
+  );
+  return html;
+}
+
+const converters = [
+  entry("skill:a", { tasks: marked([{ verb: "convert", object: "PDFs" }]) }),
+  entry("skill:b", { tasks: marked([{ verb: "convert", object: "PDF" }]) }),
+];
+
+for (const [index, { id }] of converters.entries()) {
+  test(`normalized task matching restores ${id} on native page ${index + 1}`, () => {
+    const applied = applyFiltersWithFocus(
+      converters,
+      { kind: "tool", task: "convert PDF" },
+      { ...focus, focusedId: id, pageSize: 1 },
+    );
+    const restored = removeFilterAndRecover(converters, applied, "kind");
+    assertNativeResult(converters, restored, id);
+    assert.equal(restored.pageNumber, index + 1);
+    assert.match(restored.announcement, new RegExp(`result ${index + 1} of 2`));
+    assert.equal(applied.focusTarget, "filter-kind");
+    assert.doesNotMatch(applied.announcement, /task/i);
+  });
+}
+
+test("clearing the last filter without searchable text focuses the browse input", () => {
+  for (const [text, filters] of [
+    [undefined, { kind: "tool" }],
+    ["  ", { kind: "tool" }],
+    ["?!", { kind: "tool", task: "..." }],
+  ]) {
+    const applied = applyFiltersWithFocus(converters, filters, {
+      ...focus,
+      focusedId: "skill:b",
+      pageSize: 1,
+      text,
+    });
+    const page = removeFilterAndRecover(converters, applied, "kind");
+    const { kind, state, html } = nativePage(converters, page);
+    assert.equal(kind, "browse");
+    assert.equal(page.status, "browsing");
+    assert.equal(page.offset, state.offset);
+    assert.equal(page.total, 0);
+    assert.deepEqual(page.entries, []);
+    assert.deepEqual(page.selectedIds, focus.selectedIds);
+    assert.match(page.announcement, /browse/i);
+    assert.equal(page.focusTarget, "filter-text");
+    assert.match(html, new RegExp(`<input id="${page.focusTarget}"`));
+    assert.doesNotMatch(html, /id="select-result-/);
+  }
+});
+
+test("remaining search text determines which rows count after the last removal", () => {
+  const entries = [
+    entry("skill:0", { name: "Calendar", tasks: undefined }),
+    ...converters,
+  ];
+  const applied = applyFiltersWithFocus(
+    entries,
+    { kind: "tool" },
+    { ...focus, focusedId: "skill:b", pageSize: 1, text: " PDF " },
+  );
+  const page = removeFilterAndRecover(entries, applied, "kind");
+  assert.equal(page.text, "PDF");
+  assert.equal(page.offset, 1);
+  assertNativeResult(entries, page, "skill:b");
+});
+
+test("a search text mismatch cannot be repaired by removing filters", () => {
+  const options = { ...focus, text: "calendar" };
+  const filters = { kind: "tool", task: "convert PDF" };
+  const empty = applyFiltersWithFocus(converters, filters, {
+    ...options,
+    focusedId: null,
+  });
+  assert.doesNotMatch(empty.announcement, /remove/i);
+  const applied = applyFiltersWithFocus(converters, filters, {
+    ...options,
+    focusedId: "skill:b",
+  });
+  const page = removeFilterAndRecover(converters, applied, "kind");
+  assert.equal(page.total, 0);
+  assert.equal(page.focusTarget, "filter-text");
+  assert.match(page.announcement, /search text/i);
+  assert.match(nativePage(converters, page).html, /<input id="filter-text"/);
 });
