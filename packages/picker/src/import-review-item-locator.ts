@@ -69,6 +69,7 @@ export type ImportReviewItemLocatorActionResult =
 
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+const INVALID_STRING_VALUE = Symbol("invalid string form value");
 
 function cleanText(value: string): string {
   return value.replace(unsafeTextPattern, "");
@@ -84,18 +85,22 @@ function formatAddress(address: string | null): string {
 function singleStringValue(
   values: ActionValues,
   key: string,
-): string | null | "invalid" {
+): string | null | typeof INVALID_STRING_VALUE {
   if (!Object.hasOwn(values, key)) return null;
   const entry = values[key];
-  if (!Array.isArray(entry) || entry.length !== 1) return "invalid";
+  if (!Array.isArray(entry) || entry.length !== 1) return INVALID_STRING_VALUE;
   const value = entry[0];
-  if (typeof value !== "string") return "invalid";
+  if (typeof value !== "string") return INVALID_STRING_VALUE;
   return value;
 }
 
 function nonblankSingleValue(values: ActionValues, key: string): string | null {
   const value = singleStringValue(values, key);
-  if (value === null || value === "invalid" || value.trim().length === 0) {
+  if (
+    value === null ||
+    value === INVALID_STRING_VALUE ||
+    value.trim().length === 0
+  ) {
     return null;
   }
   return value;
@@ -480,7 +485,7 @@ export function readImportReviewItemLocatorAction(
   const submittedPreviewId = singleStringValue(values, "previewId");
 
   if (
-    submittedPreviewId === "invalid" ||
+    submittedPreviewId === INVALID_STRING_VALUE ||
     (submittedPreviewId !== null && submittedPreviewId !== currentBinding)
   ) {
     const message =
@@ -498,7 +503,7 @@ export function readImportReviewItemLocatorAction(
 
   if (action === IMPORT_REVIEW_LOCATE_ACTION) {
     const query = singleStringValue(values, "query");
-    if (query === "invalid") {
+    if (query === INVALID_STRING_VALUE) {
       const message = "The search query is not valid.";
       return {
         status: "refreshed",

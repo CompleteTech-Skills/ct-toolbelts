@@ -326,6 +326,37 @@ items:
   assert.match(viewText(view), /No preview items match/);
 });
 
+test("allows the word invalid as a legitimate search query", async () => {
+  const preview = await filePreview(`format_version: 1
+name: invalid-query-sample
+version: 1.0.0
+items:
+  - kind: skill
+    name: invalid-input
+    repo: github.com/example/skills
+    path: skills/invalid-input
+    commit: ${COMMIT_A}
+`);
+  const previewId = importPreviewBinding(preview);
+  const initial = resetImportReviewItemLocator(preview);
+
+  const result = readImportReviewItemLocatorAction(
+    {
+      action: [IMPORT_REVIEW_LOCATE_ACTION],
+      previewId: [previewId],
+      query: ["invalid"],
+    },
+    initial,
+    preview,
+  );
+
+  assert.equal(result.status, "updated");
+  assert.equal(result.state.query, "invalid");
+  assert.equal(result.state.matches.length, 1);
+  assert.equal(result.state.matches[0].row.name, "invalid-input");
+  assert.match(viewText(result.view), /Filtered subset: showing 1 of 1/);
+});
+
 test("returns to the complete importReviewView on clear or blank query", async () => {
   const preview = await filePreview(`format_version: 1
 name: return-full-sample
