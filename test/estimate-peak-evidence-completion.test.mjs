@@ -34,8 +34,9 @@ test("missing growth evidence proves overflow, then completion resolves a differ
       ],
     },
     {
-      label: "lookup-results",
+      label: "after-unload-retained-skill",
       observations: [
+        reading("skill", "desc!", 3), // still resident: 2
         reading("tool", "lookup-schema", 1), // 4
         reading("results", "result-items-longer-xxxxx", undefined), // ceil(25 / 4) = 7
       ],
@@ -56,11 +57,11 @@ test("missing growth evidence proves overflow, then completion resolves a differ
   assert.equal(partialPeak.measuredPeak, null);
   assert.equal(partialPeak.peakComparison, null);
   assert.deepEqual(partialPeak.estimatedPeak, {
-    tokens: 11,
-    firstIndex: 2,
-    firstLabel: "lookup-results",
-    indices: [2, 3],
-    labels: ["lookup-results", "lookup-results"],
+    tokens: 13,
+    firstIndex: 3,
+    firstLabel: "after-unload-retained-skill",
+    indices: [3],
+    labels: ["after-unload-retained-skill"],
   });
   assert.deepEqual(partialBound, {
     name: "expanded-skill-and-tool",
@@ -120,25 +121,24 @@ test("missing growth evidence proves overflow, then completion resolves a differ
 
     assert.equal(completedPeak.coverageStatus, "complete");
     assert.equal(completedPeak.isDefinitivePeakClaim, true);
-    assert.deepEqual(completedPeak.estimatedPeak.indices, [2, 3]);
+    assert.deepEqual(completedPeak.estimatedPeak.indices, [3]);
     assert.deepEqual(completedPeak.estimatedPeak.labels, [
-      "lookup-results",
-      "lookup-results",
+      "after-unload-retained-skill",
     ]);
     assert.deepEqual(completedPeak.measuredPeak.indices, [1]);
     assert.equal(completedPeak.measuredPeak.tokens, 8);
     assert.equal(completedPeak.measuredPeak.errorsAtPeak[0].signedError, 1);
     assert.deepEqual(completedPeak.peakComparison, {
-      peakMagnitudeSignedError: 3,
-      peakMagnitudeAbsoluteError: 3,
+      peakMagnitudeSignedError: 5,
+      peakMagnitudeAbsoluteError: 5,
       positionsMatch: false,
       firstPositionMatches: false,
       positionsOverlap: false,
     });
     assert.equal(completedPeak.snapshots[0].signedError, -1);
     assert.deepEqual(
-      completedPeak.snapshots.slice(2).map(({ signedError }) => signedError),
-      [6, 8],
+      completedPeak.snapshots.map(({ signedError }) => signedError),
+      [-1, 1, 6, 7],
     );
     assert.equal(completedBound.evidence, "fixture");
     assert.equal(completedBound.measuredTokens, 8);
