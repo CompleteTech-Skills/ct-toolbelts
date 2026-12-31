@@ -1,0 +1,382 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import {
+  NEW_SESSION_ACTION,
+  handleNewSessionResponse,
+  respondToNewSessionForm,
+} from "../packages/picker/src/retained-session-response.ts";
+
+const item = (id, kind, tokens, overrides = {}) => ({
+  id,
+  kind,
+  name: id,
+  tokens,
+  loaded: false,
+  inContext: true,
+  ...overrides,
+});
+
+const confirmedForm = () => ({
+  action: [NEW_SESSION_ACTION],
+  confirm: ["yes"],
+});
+
+const mixedState = (
+  sessionId = "session-1",
+  newSession = { supported: true },
+) => ({
+  snapshot: {
+    sessionId,
+    items: [
+      item("alpha-skill", "skill", 120),
+      item("beta-tool", "tool", 340),
+      item("active-tool", "tool", 500, { loaded: true }),
+      item("dropped-tool", "tool", 90, { definitionInContext: false }),
+    ],
+  },
+  newSession,
+});
+
+test("turns a confirmed form into a caller request without erasing retained costs", () => {
+  const fresh = mixedState();
+  const snapshotBefore = structuredClone(fresh);
+  const result = respondToNewSessionForm(confirmedForm(), fresh);
+
+  assert.equal(result.outcome, "requested");
+  assert.deepEqual(result.request, {
+    action: NEW_SESSION_ACTION,
+    previousSessionId: "session-1",
+    retained: [
+      { id: "beta-tool", kind: "tool", name: "beta-tool", tokens: 340 },
+      { id: "alpha-skill", kind: "skill", name: "alpha-skill", tokens: 120 },
+    ],
+  });
+  assert.deepEqual(result.retained, result.request.retained);
+  assert.equal(result.snapshot.sessionId, "session-1");
+
+  const html = renderNodes(result.view.body);
+  assert.match(html, /Still in the conversation/);
+  assert.match(html, /tool: beta-tool/);
+  assert.match(html, /about 340 tokens \(estimate\)/);
+  assert.match(html, /skill: alpha-skill/);
+  assert.match(html, /about 120 tokens \(estimate\)/);
+  assert.doesNotMatch(html, /dropped-tool/);
+  assert.doesNotMatch(html, /active-tool/);
+  assert.match(html, /until a new session is confirmed/i);
+  assert.deepEqual(fresh, snapshotBefore);
+});
+
+test("accepts confirmed form when action field is omitted", () => {
+  const result = respondToNewSessionForm({ confirm: ["yes"] }, mixedState());
+  assert.equal(result.outcome, "requested");
+  assert.equal(result.request?.previousSessionId, "session-1");
+});
+
+test("rejects wrong or repeated action values without clearing retained items", () => {
+  for (const values of [
+    { action: ["unload"], confirm: ["yes"] },
+    { action: [NEW_SESSION_ACTION, NEW_SESSION_ACTION], confirm: ["yes"] },
+    { action: [], confirm: ["yes"] },
+  ]) {
+    const result = respondToNewSessionForm(values, mixedState());
+    assert.equal(result.outcome, "invalid-action");
+    assert.equal(result.request, null);
+    assert.equal(result.retained.length, 2);
+    const html = renderNodes(result.view.body);
+    assert.match(html, /about 340 tokens \(estimate\)/);
+    assert.match(html, /about 120 tokens \(estimate\)/);
+  }
+});
+
+test("missing or invalid confirmation keeps retained skill and tool costs visible", () => {
+  for (const values of [
+    {},
+    { action: [NEW_SESSION_ACTION] },
+    { action: [NEW_SESSION_ACTION], confirm: [] },
+    { action: [NEW_SESSION_ACTION], confirm: ["no"] },
+    { action: [NEW_SESSION_ACTION], confirm: ["yes", "yes"] },
+    { action: [NEW_SESSION_ACTION], confirm: ["YES"] },
+  ]) {
+    const result = respondToNewSessionForm(values, mixedState());
+    assert.equal(result.outcome, "missing-confirmation");
+    assert.equal(result.request, null);
+    assert.equal(result.retained.length, 2);
+    assert.match(result.explanation, /confirmation is required/i);
+    const html = renderNodes(result.view.body);
+    assert.match(html, /Still in the conversation/);
+    assert.match(html, /about 340 tokens \(estimate\)/);
+    assert.match(html, /about 120 tokens \(estimate\)/);
+  }
+});
+
+test("disappeared support returns current view with explanation and no button", () => {
+  const result = respondToNewSessionForm(
+    confirmedForm(),
+    mixedState("session-1", {
+      supported: false,
+      reason: "This agent stopped supporting new sessions.",
+    }),
+  );
+
+  assert.equal(result.outcome, "unsupported");
+  assert.equal(result.request, null);
+  assert.equal(result.retained.length, 2);
+  assert.match(
+    result.explanation,
+    /This agent stopped supporting new sessions\./,
+  );
+  const html = renderNodes(result.view.body);
+  assert.match(html, /This agent stopped supporting new sessions\./);
+  assert.match(html, /Start a new session in your agent\./);
+  assert.match(html, /about 340 tokens \(estimate\)/);
+  assert.match(html, /about 120 tokens \(estimate\)/);
+  assert.doesNotMatch(html, /<button/);
+  assert.doesNotMatch(html, /name="action"/);
+});
+
+test("returns current view with explanation when nothing remains", () => {
+  const result = respondToNewSessionForm(confirmedForm(), {
+    snapshot: {
+      sessionId: "session-1",
+      items: [
+        item("active-tool", "tool", 500, { loaded: true }),
+        item("gone-skill", "skill", 100, { inContext: false }),
+      ],
+    },
+    newSession: { supported: true },
+  });
+
+  assert.equal(result.outcome, "nothing-retained");
+  assert.equal(result.request, null);
+  assert.deepEqual(result.retained, []);
+  assert.match(result.explanation, /no unloaded items remain/i);
+  const html = renderNodes(result.view.body);
+  assert.doesNotMatch(html, /Still in the conversation/);
+  assert.doesNotMatch(html, /<button/);
+});
+
+test("mutating the returned request does not affect the result snapshot", () => {
+  const result = respondToNewSessionForm(confirmedForm(), mixedState());
+  assert.ok(result.request !== null);
+  result.request.retained[0].tokens = 0;
+  assert.equal(result.retained[0].tokens, 340);
+  assert.equal(result.snapshot.items[1].tokens, 340);
+});
+
+test("simulated caller: failed handoff keeps old view and retained costs", async () => {
+  let startCalls = 0;
+  const deps = {
+    readState: async () => mixedState(),
+    startNewSession: async () => {
+      startCalls += 1;
+      return { status: "failed", reason: "Session handoff timed out." };
+    },
+  };
+
+  const result = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(startCalls, 1);
+  assert.equal(result.outcome, "failed");
+  assert.equal(result.requestSent, true);
+  assert.equal(result.snapshot.sessionId, "session-1");
+  assert.equal(result.retained.length, 2);
+  assert.match(result.explanation, /Session handoff timed out\./);
+  const html = renderNodes(result.view.body);
+  assert.match(html, /Still in the conversation/);
+  assert.match(html, /about 340 tokens \(estimate\)/);
+  assert.match(html, /about 120 tokens \(estimate\)/);
+});
+
+test("simulated caller: rejected startNewSession promise keeps old view and retained costs", async () => {
+  const deps = {
+    readState: async () => mixedState(),
+    startNewSession: async () => {
+      throw new Error("transport down");
+    },
+  };
+
+  const result = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(result.outcome, "failed");
+  assert.equal(result.requestSent, true);
+  assert.equal(result.snapshot.sessionId, "session-1");
+  assert.equal(result.retained.length, 2);
+  const html = renderNodes(result.view.body);
+  assert.match(html, /Still in the conversation/);
+  assert.match(html, /about 340 tokens \(estimate\)/);
+  assert.match(html, /about 120 tokens \(estimate\)/);
+});
+
+test("simulated caller: unsuccessful transition with same sessionId keeps old view", async () => {
+  const deps = {
+    readState: async () => mixedState("session-1"),
+    startNewSession: async () => ({
+      status: "started",
+      snapshot: {
+        sessionId: "session-1",
+        items: [],
+      },
+    }),
+  };
+
+  const result = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(result.outcome, "not-transitioned");
+  assert.equal(result.requestSent, true);
+  assert.equal(result.snapshot.sessionId, "session-1");
+  assert.equal(result.retained.length, 2);
+  assert.match(result.explanation, /session did not change/i);
+  const html = renderNodes(result.view.body);
+  assert.match(html, /Still in the conversation/);
+  assert.match(html, /about 340 tokens \(estimate\)/);
+  assert.match(html, /about 120 tokens \(estimate\)/);
+});
+
+test("simulated caller: genuinely fresh snapshot clears the retained section", async () => {
+  const deps = {
+    readState: async () => mixedState("session-1"),
+    startNewSession: async (request) => {
+      assert.equal(request.previousSessionId, "session-1");
+      assert.equal(request.retained.length, 2);
+      return {
+        status: "started",
+        snapshot: {
+          sessionId: "session-2",
+          items: [item("active-tool", "tool", 500, { loaded: true })],
+        },
+      };
+    },
+  };
+
+  const result = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(result.outcome, "started");
+  assert.equal(result.requestSent, true);
+  assert.equal(result.snapshot.sessionId, "session-2");
+  assert.deepEqual(result.retained, []);
+  assert.match(result.explanation, /Started a new session/i);
+  const html = renderNodes(result.view.body);
+  assert.doesNotMatch(html, /Still in the conversation/);
+  assert.doesNotMatch(html, /about 340 tokens/);
+  assert.doesNotMatch(html, /about 120 tokens/);
+  assert.doesNotMatch(html, /<button/);
+});
+
+test("simulated caller: fresh snapshot that still reports retained items keeps them marked", async () => {
+  const deps = {
+    readState: async () => mixedState("session-1"),
+    startNewSession: async () => ({
+      status: "started",
+      snapshot: {
+        sessionId: "session-2",
+        items: [item("alpha-skill", "skill", 120)],
+      },
+    }),
+  };
+
+  const result = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(result.outcome, "started");
+  assert.equal(result.snapshot.sessionId, "session-2");
+  assert.equal(result.retained.length, 1);
+  const html = renderNodes(result.view.body);
+  assert.match(html, /Still in the conversation/);
+  assert.match(html, /skill: alpha-skill/);
+  assert.match(html, /about 120 tokens \(estimate\)/);
+});
+
+test("repeated concurrent clicks coalesce onto one request and allow retry after failure", async () => {
+  let readCalls = 0;
+  let startCalls = 0;
+  let release;
+  let shouldFail = true;
+
+  const deps = {
+    readState: async () => {
+      readCalls += 1;
+      return mixedState("session-1");
+    },
+    startNewSession: async () => {
+      startCalls += 1;
+      if (shouldFail) {
+        await new Promise((resolve) => {
+          release = resolve;
+        });
+        return { status: "failed", reason: "Busy." };
+      }
+      return {
+        status: "started",
+        snapshot: { sessionId: "session-2", items: [] },
+      };
+    },
+  };
+
+  const first = handleNewSessionResponse(confirmedForm(), deps);
+  const second = handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(first, second);
+
+  // Allow readState microtask to finish and startNewSession to pause.
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(readCalls, 1);
+  assert.equal(startCalls, 1);
+
+  release();
+  const [firstResult, secondResult] = await Promise.all([first, second]);
+  assert.equal(firstResult.outcome, "failed");
+  assert.equal(secondResult.outcome, "failed");
+
+  shouldFail = false;
+  const retry = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(readCalls, 2);
+  assert.equal(startCalls, 2);
+  assert.equal(retry.outcome, "started");
+  assert.equal(retry.snapshot.sessionId, "session-2");
+  assert.deepEqual(retry.retained, []);
+});
+
+test("unconfirmed click does not start a session or block a confirmed click", async () => {
+  let startCalls = 0;
+  const deps = {
+    readState: async () => mixedState("session-1"),
+    startNewSession: async () => {
+      startCalls += 1;
+      return {
+        status: "started",
+        snapshot: { sessionId: "session-2", items: [] },
+      };
+    },
+  };
+
+  const unconfirmed = await handleNewSessionResponse(
+    { action: [NEW_SESSION_ACTION], confirm: ["no"] },
+    deps,
+  );
+  assert.equal(unconfirmed.outcome, "missing-confirmation");
+  assert.equal(unconfirmed.requestSent, false);
+  assert.equal(startCalls, 0);
+
+  const confirmed = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(confirmed.outcome, "started");
+  assert.equal(confirmed.requestSent, true);
+  assert.equal(startCalls, 1);
+});
+
+test("unavailable fresh state returns a safe explanation without calling startNewSession", async () => {
+  let startCalls = 0;
+  const deps = {
+    readState: async () => {
+      throw new Error("state offline");
+    },
+    startNewSession: async () => {
+      startCalls += 1;
+      return {
+        status: "started",
+        snapshot: { sessionId: "session-2", items: [] },
+      };
+    },
+  };
+
+  const result = await handleNewSessionResponse(confirmedForm(), deps);
+  assert.equal(result.outcome, "unavailable");
+  assert.equal(result.requestSent, false);
+  assert.equal(result.request, null);
+  assert.equal(startCalls, 0);
+  assert.match(result.explanation, /unavailable/i);
+  assert.match(result.explanation, /not cleared/i);
+});
