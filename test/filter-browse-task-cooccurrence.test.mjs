@@ -1,11 +1,15 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkIndexEntry } from "../packages/core/src/index-entry.ts";
 import {
   browseTaskCooccurrenceSection,
   browseTaskCooccurrenceView,
   buildBrowseTaskCooccurrence,
 } from "../packages/picker/src/filter-browse-task-cooccurrence.ts";
-import { applyIndexFilters } from "../packages/picker/src/index-filters.ts";
+import {
+  applyIndexFilters,
+  readIndexFilters,
+} from "../packages/picker/src/index-filters.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
 
@@ -55,6 +59,34 @@ function hiddenValues(form) {
       (node) => node.tag === "input" && node.attrs.type === "hidden",
     ).map((input) => [input.attrs.name, input.attrs.value]),
   );
+}
+
+function readRenderedSwitch(html) {
+  // HTML normalizes newlines before decoding character references.
+  const source = html.replace(/\r\n?/g, "\n");
+  const forms = [...source.matchAll(/<form\b[^>]*>(.*?)<\/form>/gs)];
+  assert.equal(forms.length, 1);
+  const data = new FormData();
+  for (const [, name, value] of forms[0][1].matchAll(
+    /<input type="hidden" name="([^"]+)" value="([^"]*)">/g,
+  )) {
+    data.append(
+      name,
+      value
+        .replaceAll("&#13;", "\r")
+        .replaceAll("&#39;", "'")
+        .replaceAll("&quot;", '"')
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&amp;", "&"),
+    );
+  }
+  const body = new URLSearchParams(data).toString();
+  const values = {};
+  for (const [name, value] of new URLSearchParams(body)) {
+    (values[name] ??= []).push(value);
+  }
+  return readIndexFilters(values);
 }
 
 function assertCountsMatchFilteredIds(entries, filters, summary) {
@@ -184,6 +216,43 @@ test("tasks shared across multiple belts report exact remaining, additional and 
   assert.match(html, /2 stay, 1 added, 3 total/);
   assert.match(html, /1 stays, 0 added, 1 total/);
 });
+
+for (const [label, object] of [
+  ["CRLF", "page\r\nheadings"],
+  ["lone carriage returns and literal references", 'page\r"headings"\r&#13;'],
+]) {
+  test("rendered task switch preserves " + label, () => {
+    const entries = [
+      makeEntry("current", {
+        tasks: [
+          ["check", "links"],
+          ["audit", object],
+        ],
+      }),
+      makeEntry("additional", { tasks: [["audit", object]] }),
+      makeEntry("lf-only", {
+        tasks: [["audit", object.replace(/\r\n?/g, "\n")]],
+      }),
+    ].map(checkIndexEntry);
+    const filters = {
+      category: "testing-and-quality",
+      kind: "belt",
+      task: "check links",
+    };
+    const [preview] = buildBrowseTaskCooccurrence(entries, filters).options;
+    assert.deepEqual(preview.matchedIds, ["additional", "current"]);
+
+    const html = renderPage(browseTaskCooccurrenceView(entries, filters));
+    assert.match(html, /1 stays, 1 added, 2 total/);
+    const submitted = readRenderedSwitch(html);
+    assert.equal(submitted.ok, true);
+    const ids = applyIndexFilters(entries, submitted.filters)
+      .map((entry) => entry.id)
+      .sort();
+    assert.deepEqual(ids, preview.matchedIds);
+    assert.deepEqual(submitted.filters, preview.filters);
+  });
+}
 
 test("mixed origins mark worked-out labels and count stated vs worked-out entries", () => {
   const entries = [

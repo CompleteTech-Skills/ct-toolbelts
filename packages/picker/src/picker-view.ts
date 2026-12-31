@@ -127,6 +127,11 @@ function escapeHtml(value: string): string {
   });
 }
 
+function escapeAttribute(value: string): string {
+  // HTML parsers normalize literal CR and CRLF to LF before decoding references.
+  return escapeHtml(value).replaceAll("\r", "&#13;");
+}
+
 function checkedHref(value: string): void {
   let url: URL;
   try {
@@ -180,7 +185,7 @@ function renderElement(node: ViewElement): string {
 
   const renderedAttributes = attributes
     .map(([name, value]) =>
-      value === true ? ` ${name}` : ` ${name}="${escapeHtml(value)}"`,
+      value === true ? ` ${name}` : ` ${name}="${escapeAttribute(value)}"`,
     )
     .join("");
   const opening = `<${tag}${renderedAttributes}>`;
