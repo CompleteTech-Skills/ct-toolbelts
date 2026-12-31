@@ -114,3 +114,20 @@ test("details compare hidden filters from the query snapshot and preserve refere
   ]);
   assert.equal(session.details("skill:hidden-target", "raw"), before);
 });
+
+test("details work when the query has no searchable text", async () => {
+  const index = await openLocalIndex(memoryFile());
+  await index.add("synthetic", [entry("skill:target")]);
+
+  for (const query of [
+    { filters: { kind: "belt" } },
+    { text: "", filters: { kind: "belt" } },
+    { text: "   ", filters: { kind: "belt" } },
+    { text: "!?", filters: { kind: "belt" } },
+  ]) {
+    const session = startAgentQuery(index, query);
+    const detail = session.details("skill:target", "raw");
+    assert.match(detail, /^Name: Quartz release guide$/m);
+    assert.doesNotMatch(detail, /Filter comparison:/);
+  }
+});
