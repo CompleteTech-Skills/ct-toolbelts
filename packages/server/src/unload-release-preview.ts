@@ -81,20 +81,25 @@ function snapshotRows<T>(
   return snapshot;
 }
 
-// Planning, classification and scoring must see the same text. Distinct
-// copies of one key can have different sizes, so cache by object identity.
-function snapshotSession({ loads, inContext }: SessionState): SessionState {
-  const copies = new Map<LoadedItem, LoadedItem>();
-  function copyItem(item: LoadedItem): LoadedItem {
-    const existing = copies.get(item);
+function copyOnce<T extends object>(copy: (source: T) => T): (source: T) => T {
+  const copies = new WeakMap<T, T>();
+  return (source) => {
+    const existing = copies.get(source);
     if (existing) return existing;
-    const copy = cloneItem(item);
-    copies.set(item, copy);
-    return copy;
-  }
+    const result = copy(source);
+    copies.set(source, result);
+    return result;
+  };
+}
+
+// Owners can share an array with lazy slots or individual items with getters.
+// Distinct copies of one key can have different sizes, so cache by identity.
+function snapshotSession({ loads, inContext }: SessionState): SessionState {
+  const copyItem = copyOnce(cloneItem);
+  const copyLoad = copyOnce((items: LoadedItem[]) => items.map(copyItem));
 
   return {
-    loads: snapshotRows(loads, (items) => items.map(copyItem)),
+    loads: snapshotRows(loads, copyLoad),
     inContext: snapshotRows(inContext, ({ kind, name, tokens }) => ({
       kind,
       name,
@@ -233,18 +238,18 @@ function formatMessage(preview: {
 
   if (preview.leavesCompletely.length > 0) {
     parts.push(
-      `Would leave completely: ${preview.leavesCompletely.map((m) => m.name).join(", ")}.`,
+      `Would leave completely: ${preview.leavesCompletely.map((m) => m.key).join(", ")}.`,
     );
   }
   if (preview.sharedWithRemainingLoads.length > 0) {
     const list = preview.sharedWithRemainingLoads
-      .map((m) => `${m.name} (${m.remainingOwners.join(", ")})`)
+      .map((m) => `${m.key} (${m.remainingOwners.join(", ")})`)
       .join(", ");
     parts.push(`Would stay loaded via remaining loads: ${list}.`);
   }
   if (preview.retainedInContext.length > 0) {
     const list = preview.retainedInContext
-      .map((m) => `${m.name} (${formatTokens(m.tokens)})`)
+      .map((m) => `${m.key} (${formatTokens(m.tokens)})`)
       .join(", ");
     parts.push(
       `Text would stay in the conversation and keep counting in the load score until a new session: ${list}. Start a new session to clear it.`,
@@ -252,7 +257,7 @@ function formatMessage(preview: {
   }
   if (preview.previouslyRetained.length > 0) {
     const list = preview.previouslyRetained
-      .map((m) => `${m.name} (${formatTokens(m.tokens)})`)
+      .map((m) => `${m.key} (${formatTokens(m.tokens)})`)
       .join(", ");
     parts.push(`Previously retained in the conversation: ${list}.`);
     if (preview.retainedInContext.length === 0) {

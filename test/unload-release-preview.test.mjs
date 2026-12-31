@@ -1158,3 +1158,64 @@ test("tool identity and shown text survive copies for every unload selector", ()
     assert.deepEqual(previewUnloadRelease(state, target).plan, plan);
   }
 });
+
+test("owners sharing a load array read its lazy slot once per preview", () => {
+  let reads = 0;
+  const items = Object.defineProperty([], 0, {
+    get: () => skill("one", ++reads === 1 ? "abcdefgh" : "abcd"),
+  });
+  const state = { loads: { alpha: items, beta: items }, inContext: {} };
+  const preview = previewUnloadRelease(state, "alpha", { totalContext: 100 });
+
+  assert.equal(reads, 1);
+  assert.deepEqual(preview.plan.loads.beta, [skill("one", "abcdefgh")]);
+  assert.equal(preview.before.rawScore, 5.5);
+  assertUnchanged(preview, preview.before);
+});
+
+for (const [leaving, retained] of [
+  ["skill", "tool"],
+  ["tool", "skill"],
+]) {
+  test(`the message identifies the leaving ${leaving} and retained ${retained} with the same display name`, () => {
+    const state = {
+      loads: {
+        alpha: [skill("docs/read", "abcd"), tool("docs", "read", "abcd")],
+      },
+      inContext: {
+        [`${retained}:docs/read`]: {
+          kind: retained,
+          name: "docs/read",
+          tokens: 1,
+        },
+      },
+    };
+    const { message } = previewUnloadRelease(state, "alpha", {
+      totalContext: 100,
+    });
+
+    assert.ok(
+      message.includes(`Would leave completely: ${leaving}:docs/read.`),
+    );
+    assert.ok(
+      message.includes(`until a new session: ${retained}:docs/read (1 token).`),
+    );
+  });
+}
+
+test("the message distinguishes a shared tool from previously retained skill text of the same name", () => {
+  const shared = tool("docs", "read");
+  const state = {
+    loads: { alpha: [shared], beta: [shared] },
+    inContext: {
+      "skill:docs/read": { kind: "skill", name: "docs/read", tokens: 2 },
+    },
+  };
+
+  const { message } = previewUnloadRelease(state, "alpha");
+  assert.match(message, /remaining loads: tool:docs\/read \(beta\)/);
+  assert.match(
+    message,
+    /Previously retained in the conversation: skill:docs\/read \(2 tokens\)/,
+  );
+});
