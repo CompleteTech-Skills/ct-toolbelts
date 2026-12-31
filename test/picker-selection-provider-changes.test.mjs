@@ -117,6 +117,39 @@ test("reports known provider becoming unknown and unknown becoming known", () =>
   );
 });
 
+test("treats different unknown provider values as unchanged", () => {
+  const previous = makeResults(
+    [
+      makeRow("null-to-empty", { provider: null }),
+      makeRow("empty-to-whitespace", { provider: "" }),
+    ],
+    ["null-to-empty", "empty-to-whitespace"],
+  );
+  const current = makeResults([
+    makeRow("null-to-empty", { provider: "" }),
+    makeRow("empty-to-whitespace", { provider: "   " }),
+  ]);
+
+  const result = pickerSelectionProviderChangesView({ previous, current });
+
+  assert.equal(result.summary.hasChanges, false);
+  assert.equal(result.summary.changed.length, 0);
+  assert.deepEqual(
+    result.summary.unchanged.map((item) => ({
+      id: item.id,
+      providerTransition: item.providerTransition,
+    })),
+    [
+      { id: "null-to-empty", providerTransition: "unchanged" },
+      { id: "empty-to-whitespace", providerTransition: "unchanged" },
+    ],
+  );
+  const html = renderNodes(result.view.body);
+  assert.match(html, /No provider label changes/);
+  assert.doesNotMatch(html, /provider-changes-changed/);
+  assert.doesNotMatch(result.view.announcement ?? "", /provider changed/);
+});
+
 test("tracks same-name skills by exact ID without confusing source labels for identity", () => {
   const previous = makeResults(
     [

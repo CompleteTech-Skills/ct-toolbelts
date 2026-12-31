@@ -134,6 +134,7 @@ function classifyProviderTransition(
   if (previousProvider === currentProvider) return "unchanged";
   const prevUnknown = isUnknownProvider(previousProvider);
   const currUnknown = isUnknownProvider(currentProvider);
+  if (prevUnknown && currUnknown) return "unchanged";
   if (!prevUnknown && currUnknown) return "became-unknown";
   if (prevUnknown && !currUnknown) return "became-known";
   return "changed-known";
