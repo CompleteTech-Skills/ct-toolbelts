@@ -122,6 +122,7 @@ test("tracks exact pin bytes, gaps, identical runs, and executable changes", asy
   pins.push(git(repo, "rev-parse", "HEAD"));
   await put("unrelated", "fourth revision");
   git(repo, "add", folder);
+  git(repo, "update-index", "--chmod=-x", `${folder}/mode`);
   git(repo, "commit", "--quiet", "-m", "fourth");
   pins.push(git(repo, "rev-parse", "HEAD"));
 
