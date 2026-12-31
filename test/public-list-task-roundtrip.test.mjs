@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { buildBeltList } from "../packages/core/src/belt-list.ts";
+import { checkPublicBelt } from "../packages/core/src/public-belt-file.ts";
 import { diagnosePublicListTaskRoundtrip } from "../packages/core/src/public-list-task-roundtrip.ts";
 
 function beltYaml({ name, tasks, extra = "" }) {
@@ -164,4 +166,47 @@ test("reports rejected belt files separately from task metadata conversion", () 
       messages: ['Belt name "another-name" does not match file name "broken".'],
     },
   ]);
+});
+
+test("isolates a search entry conversion failure between valid public belts", () => {
+  const file = (name, tasks) => ({
+    name: `${name}.yaml`,
+    text: beltYaml({ name, tasks }),
+  });
+  const emoji = file("emoji", [`write ${"😀".repeat(100)}`]);
+  const ok = file("ok", ["write a summary"]);
+  const alpha = file("alpha", ["review   links"]);
+
+  // This task fits the belt character limit but exceeds the index tag limit.
+  assert.equal(buildBeltList([emoji]).ok, true);
+  assert.equal(checkPublicBelt(emoji.name, emoji.text).ok, true);
+  const result = diagnosePublicListTaskRoundtrip([ok, emoji, alpha]);
+  const valid = diagnosePublicListTaskRoundtrip([ok, alpha]);
+  assert.deepEqual(result.entries, valid.entries);
+  assert.deepEqual(result.diagnostics, [
+    ...valid.diagnostics,
+    {
+      kind: "file-rejected",
+      file: "belts/emoji.yaml",
+      messages: [
+        "sourceTags[0] must be a non-empty string of at most 120 characters",
+      ],
+    },
+  ]);
+  assert.deepEqual(diagnosePublicListTaskRoundtrip([emoji]), {
+    entries: [],
+    diagnostics: [result.diagnostics.at(-1)],
+  });
+});
+
+test("keeps duplicate filenames as a list-level rejection", () => {
+  const file = {
+    name: "same.yaml",
+    text: beltYaml({ name: "same", tasks: ["check links"] }),
+  };
+  const result = diagnosePublicListTaskRoundtrip([file, file]);
+  assert.deepEqual(result.entries, []);
+  assert.equal(result.diagnostics.length, 1);
+  assert.equal(result.diagnostics[0].kind, "list-rejected");
+  assert.match(result.diagnostics[0].messages[0], /clashes/);
 });

@@ -2,7 +2,6 @@
 // entry conversion. This is offline and does not alter publication or ranking.
 
 import { buildBeltList, type BeltListEntry } from "./belt-list.ts";
-import type { Belt } from "./belt-reader.ts";
 import type { IndexEntry } from "./index-entry.ts";
 import { checkPublicBelt } from "./public-belt-file.ts";
 import { parsePublicBeltList } from "./public-list-search-entries.ts";
@@ -43,11 +42,10 @@ export type PublicListTaskRoundtripResult = {
 
 type BeltFile = { name: string; text: string };
 
-function singleTaskEntry(entry: BeltListEntry, task: string): IndexEntry {
-  const belt: Belt = { ...entry.belt, tasks: [task] };
+function convertEntry(entry: BeltListEntry): IndexEntry {
   const text = JSON.stringify({
     list_version: 1,
-    belts: [{ ...entry, belt }],
+    belts: [entry],
   });
   const converted = parsePublicBeltList(text)[0];
   if (converted === undefined) {
@@ -100,16 +98,30 @@ export function diagnosePublicListTaskRoundtrip(
     return { entries: [], diagnostics };
   }
 
-  const entries = parsePublicBeltList(built.text);
-  const parsedByFile = new Map(
-    built.list.belts.map((entry, index) => [entry.file, entries[index]]),
-  );
-
+  const entries: IndexEntry[] = [];
   for (const entry of built.list.belts) {
     const belt = entry.belt;
     const tasks = belt.tasks ?? [];
+    // Finish all conversions before publishing any part of this file's result.
+    let parsed: IndexEntry;
+    let singleTaskEntries: IndexEntry[];
+    try {
+      parsed = convertEntry(entry);
+      singleTaskEntries = tasks.map((task) =>
+        convertEntry({ ...entry, belt: { ...belt, tasks: [task] } }),
+      );
+    } catch (error) {
+      diagnostics.push({
+        kind: "file-rejected",
+        file: entry.file,
+        messages: [error instanceof Error ? error.message : String(error)],
+      });
+      continue;
+    }
+
+    entries.push(parsed);
     const expectedByConverted = new Map<string, number[]>();
-    const parsedTasks = parsedByFile.get(entry.file)?.tasks?.value ?? [];
+    const parsedTasks = parsed.tasks?.value ?? [];
     const remainingParsed = new Map<string, number>();
     for (const task of parsedTasks) {
       const converted = `${task.verb} ${task.object}`;
@@ -118,7 +130,7 @@ export function diagnosePublicListTaskRoundtrip(
 
     for (let index = 0; index < tasks.length; index++) {
       const task = tasks[index]!;
-      const convertedEntry = singleTaskEntry(entry, task);
+      const convertedEntry = singleTaskEntries[index]!;
       const convertedTask = convertedEntry.tasks?.value[0];
       if (convertedTask === undefined) {
         if (convertedEntry.sourceTags?.includes(task)) {
