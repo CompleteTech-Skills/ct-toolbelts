@@ -1,6 +1,30 @@
 import type { LocalQuerySession } from "./local-query-pages.ts";
 import type { FieldMatch, IndexSearchResult } from "./index-search.ts";
 
+const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
+const STOP_WORDS = new Set([
+  "a",
+  "an",
+  "and",
+  "are",
+  "as",
+  "at",
+  "be",
+  "by",
+  "for",
+  "from",
+  "in",
+  "is",
+  "it",
+  "of",
+  "on",
+  "or",
+  "that",
+  "the",
+  "to",
+  "with",
+]);
+
 export type QueryPageTermStatus =
   "first-page" | "later-page" | "no-match" | "incomplete";
 
@@ -39,9 +63,13 @@ function uniqueWords(queryWords: readonly string[]): string[] {
     if (typeof word !== "string") {
       throw new TypeError(`queryWords[${index}] must be a string`);
     }
-    if (seen.has(word)) continue;
-    seen.add(word);
-    words.push(word);
+    const raw = word.normalize("NFKC").toLowerCase().match(WORD_RE) ?? [];
+    const filtered = raw.filter((part) => !STOP_WORDS.has(part));
+    for (const normalized of filtered.length > 0 ? filtered : raw) {
+      if (seen.has(normalized)) continue;
+      seen.add(normalized);
+      words.push(normalized);
+    }
   }
   return words;
 }

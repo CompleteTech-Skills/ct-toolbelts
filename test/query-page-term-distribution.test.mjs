@@ -94,6 +94,25 @@ test("identifies a first match on a later page without changing ranking", () => 
   );
 });
 
+test("normalizes query words like search before matching FieldMatch evidence", () => {
+  const entries = [makeEntry({ id: "a", name: "alpha tools" })];
+  const session = startLocalQuery(
+    { all: () => entries },
+    { text: "Alpha tools", limit: 2 },
+  );
+  const distribution = distributeQueryPageTerms(session, ["ＡLPHA"], 2);
+
+  assert.deepEqual(distribution.words, [
+    {
+      word: "alpha",
+      status: "first-page",
+      firstRank: 1,
+      firstPage: 1,
+      supportByPage: [1],
+    },
+  ]);
+});
+
 test("marks words unseen after a page budget as incomplete and keeps hidden totals separate", () => {
   const entries = [
     makeEntry({
