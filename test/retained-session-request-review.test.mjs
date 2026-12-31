@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 import { renderUpdate } from "../packages/picker/src/picker-view.ts";
 import {
   createRetainedSessionRequestReview,
@@ -197,6 +198,16 @@ function editedOffer(picker, edits) {
   return pickerBrowser(picker, edits).serialize(form(picker, "new-session"));
 }
 
+function assertRenewedOffer(before, after) {
+  const field = /name="offer" value="(\d+)"/;
+  assert.match(after.main, field);
+  assert.notEqual(after.main.match(field)[1], before.main.match(field)[1]);
+  assert.deepEqual(
+    { ...after, main: after.main.replace(field, "") },
+    { ...before, main: before.main.replace(field, "") },
+  );
+}
+
 test("a partial unload opens a read-only review of only the retained items", async () => {
   const initial = snapshot([
     skill,
@@ -235,7 +246,7 @@ test("cancel restores the same results and an old confirmation cannot submit a l
   await open();
   const old = form(picker, "request-new-session");
   const back = await submit(form(picker, "cancel-new-session"));
-  assert.deepEqual(back, results);
+  assertRenewedOffer(results, back);
   await submit(old);
   const again = await open();
   assert.deepEqual(await submit(old), again);
@@ -285,6 +296,7 @@ for (const [reason, withdrawn] of [
     browser.input.value = "new draft";
     const offer = browser.serialize(form(picker, "new-session"));
     picker.receiveSnapshot(withdrawn);
+    picker.receiveSnapshot(withdrawn);
     const result = await submit(offer);
 
     assert.match(result.main, /name="text" value="new draft"/);
@@ -297,6 +309,15 @@ for (const [reason, withdrawn] of [
     assert.deepEqual(queries, ["pages & links"]);
     assert.deepEqual(requests, []);
   });
+
+  test(`an offer withdrawn for an ${reason} expires when the offer returns`, async () => {
+    const { picker, submit, results } = await setup();
+    const stale = editedOffer(picker, { result: false });
+    picker.receiveSnapshot(withdrawn);
+    const latest = picker.receiveSnapshot(snapshot([skill]));
+    assertRenewedOffer(results, latest);
+    assert.deepEqual(await submit(stale), latest);
+  });
 }
 
 test("a draft survives review even when a search error leaves no checkboxes", async () => {
@@ -307,6 +328,19 @@ test("a draft survives review even when a search error leaves no checkboxes", as
   await browser.submit(form(picker, "new-session"));
   await browser.submit(form(picker, "cancel-new-session"));
   assert.match(browser.main.innerHTML, /value="try again".*Search failed/);
+});
+
+test("an offer without a pick form cannot restore rows from a failed search's old snapshot", async () => {
+  const { picker, submit } = await setup();
+  await submit({ action: ["search"], text: [""] });
+  await submit({
+    ...form(picker, "new-session"),
+    selection: ["present"],
+    item: ["other"],
+  });
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.match(back.main, /Search failed/);
+  assert.doesNotMatch(back.main, /Check pages/);
 });
 
 test("a newer failed search replaces the draft even when the controller keeps the old snapshot", async () => {
@@ -489,7 +523,7 @@ test("an old offer cannot change a completed search with overlapping result IDs"
 
     await submit(old);
     const back = await submit(form(picker, "cancel-new-session"));
-    assert.deepEqual(back, latest);
+    assertRenewedOffer(latest, back);
   }
 });
 
@@ -765,14 +799,15 @@ test("cancellation supersedes an outstanding refresh, even with a double submit"
   const first = submit(confirm);
   const second = submit(confirm);
   const back = form(picker, "cancel-new-session");
-  assert.deepEqual(await submit(back), results);
-  assert.deepEqual(await submit(back), results);
+  const cancelled = await submit(back);
+  assertRenewedOffer(results, cancelled);
+  assert.deepEqual(await submit(back), cancelled);
   pending.resolve(snapshot([tool]));
-  assert.deepEqual(await first, results);
-  assert.deepEqual(await second, results);
+  assert.deepEqual(await first, cancelled);
+  assert.deepEqual(await second, cancelled);
   assert.equal(reads, 1);
   assert.deepEqual(requests, []);
-  assert.deepEqual(renderUpdate(picker.currentView()), results);
+  assert.deepEqual(renderUpdate(picker.currentView()), cancelled);
 });
 
 test("a synchronous read failure can be retried and concurrent confirmations report once", async () => {
@@ -832,25 +867,68 @@ test("repeated equivalent observations keep one confirmation and one delivery", 
   assert.equal(requests.length, 1);
 });
 
-test("a late read cannot replace a newer equivalent observation with different items", async () => {
+test("a stale late read conflicting with a push requires a fresh confirmation", async () => {
   const read = Promise.withResolvers();
+  let reads = 0;
   const { picker, open, submit, requests } = await setup(
     snapshot([skill]),
-    () => read.promise,
+    () => (++reads === 1 ? read.promise : snapshot([skill])),
   );
   await open();
-  const confirmation = submit(form(picker, "request-new-session"));
+  const old = form(picker, "request-new-session");
+  const confirmation = submit(old);
   picker.receiveSnapshot(snapshot([{ ...skill }]));
   read.resolve(snapshot([tool]));
   const result = await confirmation;
   assert.match(result.main, /Layout &lt;guide&gt;/);
   assert.doesNotMatch(result.main, /Check links/);
-  assert.match(result.announcement, /New session requested/);
+  assert.match(result.announcement, /try again/i);
+  assert.deepEqual(requests, []);
+  assert.deepEqual(await submit(old), result);
+  assert.equal(reads, 1);
+  const retried = await submit(form(picker, "request-new-session"));
+  assert.match(retried.announcement, /New session requested/);
+  assert.equal(reads, 2);
   assert.deepEqual(
     requests.map(({ retained }) => retained.map((item) => item.id)),
     [["guide"]],
   );
 });
+
+for (const [change, latest] of [
+  ["a reload", snapshot([{ ...skill, loaded: true }])],
+  [
+    "support ending",
+    {
+      items: [skill],
+      newSession: { supported: false, reason: "Session unavailable" },
+    },
+  ],
+]) {
+  test(`a read sampling ${change} after an identical push stops delivery`, async () => {
+    const ready = Promise.withResolvers();
+    let live = snapshot([skill]);
+    const { picker, open, submit, requests } = await setup(live, async () => {
+      await ready.promise;
+      return live;
+    });
+    await open();
+    const confirmation = submit(form(picker, "request-new-session"));
+    picker.receiveSnapshot(live);
+    live = latest;
+    ready.resolve();
+    const result = await confirmation;
+    assert.deepEqual(requests, []);
+    assert.match(result.announcement, /try again/i);
+    const retried = await submit(form(picker, "request-new-session"));
+    assert.doesNotMatch(retried.main, /value="(?:request-)?new-session"/);
+    assert.match(
+      retried.announcement,
+      /no unloaded items|Session unavailable/i,
+    );
+    assert.deepEqual(requests, []);
+  });
+}
 
 test("an unchanged observation keeps Back and refresh errors on the same review", async () => {
   const { picker, open, submit, requests } = await setup(
@@ -1020,4 +1098,214 @@ test("a newer search or review supersedes the pending delivery notice", async ()
     assert.deepEqual(await first, latest);
     assert.deepEqual(renderUpdate(picker.currentView()), latest);
   }
+});
+
+for (const fails of [false, true]) {
+  test(`a delayed duplicate offer cannot hide delivery ${fails ? "failure" : "success"} or overwrite edits`, async () => {
+    const delay = Promise.withResolvers();
+    const delivery = Promise.withResolvers();
+    let calls = 0;
+    const { picker, submit } = await setup(snapshot([skill]), undefined, () => {
+      calls++;
+      return delivery.promise;
+    });
+    let first = true;
+    const browser = pickerBrowser({
+      ...picker,
+      actions: {
+        ...picker.actions,
+        async "new-session"(values) {
+          if (first) {
+            first = false;
+            await delay.promise;
+          }
+          return submit(values);
+        },
+      },
+    });
+    const offer = form(picker, "new-session");
+    browser.input.value = "stale draft";
+    const delayed = browser.submit(offer);
+    browser.input.value = "current draft";
+    await browser.submit(offer);
+    const confirming = browser.submit(form(picker, "request-new-session"));
+    await new Promise(setImmediate);
+    assert.equal(calls, 1);
+    delay.resolve();
+    await new Promise(setImmediate);
+    if (fails) delivery.reject(new Error("delivery failed"));
+    else delivery.resolve();
+    await Promise.all([delayed, confirming]);
+    const outcome = fails ? /could not confirm/i : /session requested/i;
+    assert.match(browser.main.innerHTML, outcome);
+    assert.match(browser.announcement.textContent, outcome);
+    assert.match(browser.main.innerHTML, /current draft/);
+    assert.doesNotMatch(
+      browser.main.innerHTML,
+      /stale draft|Request a new session/,
+    );
+    assert.equal(calls, 1);
+    assert.notDeepEqual(form(picker, "new-session").offer, offer.offer);
+    assert.equal((await submit(offer)).main, browser.main.innerHTML);
+  });
+}
+
+test("only one copy of an offer can open a review, even after Back", async () => {
+  const { picker, submit, results } = await setup();
+  const offer = editedOffer(picker, { result: false });
+  for (const invalid of [undefined, ["old"], [...(offer.offer ?? []), "old"]]) {
+    assert.deepEqual(await submit({ ...offer, offer: invalid }), results);
+  }
+  await submit(offer);
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.deepEqual(await submit({ ...offer, item: ["result"] }), back);
+  assert.match(back.main, /No individual results selected/);
+  assert.match(
+    (await submit(form(picker, "new-session"))).main,
+    /Request a new session/,
+  );
+});
+
+async function setupPreviews(state = "results") {
+  const item = {
+    id: "links",
+    kind: "skill",
+    name: "Link checker",
+    provider: "Example",
+    sources: ["saved"],
+    trust: "Unknown",
+    scores: [],
+  };
+  const belt = { ...item, id: "website", kind: "belt", name: "Website checks" };
+  const rows = [item, belt];
+  const previews = [];
+  const search = createRetainedSessionSearch({
+    search: (text) => ({
+      text,
+      rows,
+      skipped: [],
+      state: { state, text, rows, skipped: [] },
+      skillsById: new Map([[item.id, item]]),
+      beltsById: new Map([[belt.id, belt]]),
+    }),
+    resolveItems(target) {
+      previews.push(target.kind);
+      return {
+        ok: true,
+        value: {
+          name: target.kind === "belt" ? belt.name : item.name,
+          items: [{ ...item, tokens: 40 }],
+        },
+      };
+    },
+    previewScore: () => ({
+      score: calculateLoadScore({
+        items: [{ kind: "skill", tokens: 40, loaded: true }],
+        totalContext: 10000,
+      }),
+      estimate: false,
+      personPresent: true,
+    }),
+  });
+  const picker = createRetainedSessionRequestReview({
+    search,
+    initial: snapshot([skill]),
+    readSnapshot: () => snapshot([skill]),
+    onRequest: () => {},
+  });
+  const submit = (values) => picker.actions[values.action[0]](values);
+  await submit({ action: ["search"], text: ["check websites"] });
+  return { picker, search, submit, previews };
+}
+
+for (const checked of [false, true]) {
+  test(`review saves a ${checked ? "new" : "cleared"} pick through a successful belt preview`, async () => {
+    const { picker, search, submit, previews } = await setupPreviews(
+      checked ? "offline" : "results",
+    );
+    if (!checked) {
+      const preview = await submit({
+        ...form(picker, "pick-items"),
+        item: ["links"],
+      });
+      assert.match(preview.main, /Load score/);
+      await submit(form(picker, "search-picker-back"));
+    }
+    await submit(editedOffer(picker, { links: checked }));
+    const returned = await submit(
+      form(picker, checked ? "request-new-session" : "cancel-new-session"),
+    );
+    const summary = checked
+      ? /1 selected result: 1 skill/
+      : /No individual results selected/;
+    assert.match(returned.main, summary);
+    assert.deepEqual(previews, checked ? [] : ["items"]);
+    const preview = await submit(form(picker, "view-belt"));
+    assert.match(preview.main, /Website checks.*Load score/);
+    const back = await submit(form(picker, "search-picker-back"));
+    assert.match(back.main, summary);
+    assert.equal(/value="links"[^>]* checked/.test(back.main), checked);
+    assert.match(renderUpdate(search.currentView()).main, summary);
+    assert.match(await search.page(), summary);
+    assert.deepEqual(previews, checked ? ["belt"] : ["items", "belt"]);
+  });
+}
+
+for (const action of ["view-belt", "pick-items"]) {
+  test(`an offer arriving while ${action} opens cannot put a review over the preview`, async () => {
+    const { picker, submit } = await setupPreviews();
+    const offer = form(picker, "new-session");
+    const values = form(picker, action);
+    if (action === "pick-items") values.item = ["links"];
+    const preview = submit(values);
+    const late = await submit(offer);
+    assert.match(late.main, /Load score.*Back to search results/);
+    assert.deepEqual(late, await preview);
+  });
+
+  test(`${action} score preview neither offers nor accepts a session review`, async () => {
+    const { picker, submit } = await setupPreviews();
+    const stale = form(picker, "new-session");
+    const values = form(picker, action);
+    if (action === "pick-items") values.item = ["links"];
+    const preview = await submit(values);
+    assert.match(preview.main, /Load score.*Back to search results/);
+    assert.doesNotMatch(
+      preview.main,
+      /Start a new session|value="new-session"/,
+    );
+    assert.deepEqual(await submit(stale), preview);
+    const back = await submit(form(picker, "search-picker-back"));
+    assert.match(back.main, /check websites.*Start a new session/);
+    assert.deepEqual(await submit(stale), back);
+    assert.match(
+      (await submit(form(picker, "new-session"))).main,
+      /Back to search/,
+    );
+  });
+}
+
+test("only valid picks replace the saved selection on the shared controller", async () => {
+  const { picker, search, submit } = await setupPreviews();
+  await submit(editedOffer(picker, { links: true }));
+  await submit(form(picker, "cancel-new-session"));
+  for (const item of [["website"], ["links", "links"], ["missing"]]) {
+    await submit({
+      ...form(picker, "new-session"),
+      selection: ["present"],
+      item,
+    });
+    const back = await submit(form(picker, "cancel-new-session"));
+    assert.match(back.main, /1 selected result: 1 skill/);
+  }
+  await search.actions["view-belt"](form(picker, "view-belt"));
+  const back = await search.actions["search-picker-back"](
+    form(picker, "search-picker-back"),
+  );
+  assert.match(back.main, /value="links"[^>]* checked/);
+  const cleared = await search.actions["pick-items"]({
+    action: ["pick-items"],
+  });
+  assert.match(cleared.main, /No individual results selected/);
+  assert.doesNotMatch(cleared.main, /value="links"[^>]* checked/);
 });

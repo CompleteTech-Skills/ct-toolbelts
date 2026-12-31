@@ -26,6 +26,12 @@ import {
   type SearchPickerActionLoop,
   type SearchPickerActionLoopOptions,
 } from "./search-picker-action-loop.ts";
+import {
+  returnToSearchResults,
+  startSearchPreviewReturn,
+  updateSearchPreviewReturn,
+  type SearchPreviewReturnState,
+} from "./search-preview-return.ts";
 import { readPicks, searchView, type SearchState } from "./search-view.ts";
 
 export type RetainedSessionSnapshot = {
@@ -36,6 +42,7 @@ export type RetainedSessionSnapshot = {
 type SearchRevision = {
   readonly id: number;
   readonly pending?: Promise<PickerUpdate>;
+  readonly previewPending?: boolean;
   readonly superseded?: Promise<void>;
 };
 
@@ -48,7 +55,20 @@ function waitForAction(
 
 type RetainedSessionSearch = SearchPickerActionLoop & {
   currentRevision(): SearchRevision;
+  savePicks(ids: readonly string[]): void;
 };
+
+function searchFormIndex(view: PickerView): number {
+  return view.body.findIndex(
+    (node) =>
+      typeof node !== "string" &&
+      node.tag === "form" &&
+      node.children.some(
+        (child) =>
+          typeof child !== "string" && child.attrs.id === "search-text",
+      ),
+  );
+}
 
 /**
  * Use the same controller for direct actions and the session review. Its
@@ -58,12 +78,42 @@ export function createRetainedSessionSearch(
   options: SearchPickerActionLoopOptions,
 ): RetainedSessionSearch {
   const search = createSearchPickerActionLoop(options);
+  // The underlying loop saves picks only when submitting a preview. Use its
+  // return-state helpers for edits made without submitting one, too.
+  let savedPicks: SearchPreviewReturnState | undefined;
+  function savePicks(ids: readonly string[]) {
+    const snapshot = search.currentSnapshot();
+    if (!snapshot) return;
+    savedPicks = updateSearchPreviewReturn(
+      startSearchPreviewReturn(snapshot),
+      snapshot,
+      { action: ["pick-items"], item: ids },
+    );
+  }
+
+  function currentView(): PickerView {
+    const view = search.currentView();
+    const snapshot = search.currentSnapshot();
+    if (!savedPicks || !snapshot) return view;
+    const index = searchFormIndex(view);
+    if (index < 0) return view;
+    const results = searchView(returnToSearchResults(snapshot, savedPicks));
+    // A selection error prepends a notice and replaces the announcement.
+    if (index === 0) return results;
+    return { ...view, body: [...view.body.slice(0, index), ...results.body] };
+  }
+
   let revision: SearchRevision = { id: 0 };
   let pendingSearch: Promise<PickerUpdate> | undefined;
   let supersede: (() => void) | undefined;
   const actions: Record<string, PickerHandlers["actions"][string]> = {};
   for (const [action, handle] of Object.entries(search.actions)) {
     actions[action] = async (values) => {
+      if (action === "search") savedPicks = undefined;
+      const snapshot = search.currentSnapshot();
+      if (action === "pick-items" && savedPicks && snapshot) {
+        savedPicks = updateSearchPreviewReturn(savedPicks, snapshot, values);
+      }
       const result = handle(values);
       // Only another query can supersede an outstanding search.
       if (action === "search") pendingSearch = result;
@@ -72,12 +122,14 @@ export function createRetainedSessionSearch(
       revision = {
         id: revision.id + 1,
         pending: pendingSearch ?? result,
+        previewPending: action === "view-belt" || action === "pick-items",
         superseded: new Promise<void>((resolve) => {
           supersede = resolve;
         }),
       };
       try {
-        return await result;
+        const update = await result;
+        return savedPicks ? renderUpdate(currentView()) : update;
       } finally {
         if (pendingSearch === result) pendingSearch = undefined;
         // Offers rendered during loading expire when the action settles.
@@ -88,13 +140,24 @@ export function createRetainedSessionSearch(
       }
     };
   }
-  return { ...search, actions, currentRevision: () => revision };
+  return {
+    ...search,
+    actions,
+    currentView,
+    page: async () => renderPage(currentView()),
+    currentRevision: () => revision,
+    savePicks,
+  };
 }
 
 export type RetainedSessionRequestOptions = {
   search: Pick<
     RetainedSessionSearch,
-    "actions" | "currentView" | "currentSnapshot" | "currentRevision"
+    | "actions"
+    | "currentView"
+    | "currentSnapshot"
+    | "currentRevision"
+    | "savePicks"
   >;
   initial: RetainedSessionSnapshot;
   readSnapshot(): RetainedSessionSnapshot | Promise<RetainedSessionSnapshot>;
@@ -150,7 +213,6 @@ type SearchOffer = {
   state: SearchState | undefined;
   revision: number;
   draft?: string;
-  selection?: ViewNode[];
 };
 
 function matches(values: ActionValues, key: string, expected: string): boolean {
@@ -167,10 +229,12 @@ function confirmed(values: ActionValues, action: string): boolean {
   );
 }
 
-function withSearchGeneration(
+function withOfferFields(
   section: ViewElement,
   generation: number,
+  id: string,
 ): ViewElement {
+  const offer = el("input", { type: "hidden", name: "offer", value: id });
   const field = el("input", {
     type: "hidden",
     name: "searchGeneration",
@@ -180,7 +244,7 @@ function withSearchGeneration(
     ...section,
     children: section.children.map((child) =>
       typeof child !== "string" && child.tag === "form"
-        ? { ...child, children: [...child.children, field] }
+        ? { ...child, children: [...child.children, field, offer] }
         : child,
     ),
   };
@@ -234,11 +298,19 @@ export function createRetainedSessionRequestReview(
   let review: Review | null = null;
   const pending = new Map<string, Promise<PickerUpdate>>();
   let offer: SearchOffer | undefined;
+  let offerId: string | undefined;
+  let offerSequence = 0;
   let reviewSequence = 0;
   let observation = 0;
   let notice: string | null = null;
 
-  function captureEdits(values: ActionValues) {
+  function isSearchScreen(view: PickerView): boolean {
+    return (
+      !search.currentRevision().previewPending && searchFormIndex(view) >= 0
+    );
+  }
+
+  function captureEdits(values: ActionValues, view: PickerView) {
     if (
       !offer ||
       offer.revision !== search.currentRevision().id ||
@@ -258,17 +330,18 @@ export function createRetainedSessionRequestReview(
 
     if (!matches(values, "selection", "present")) return;
     if (state?.state !== "results" && state?.state !== "offline") return;
+    // Loading and failed searches can still have the previous snapshot.
+    if (
+      !view.body.some(
+        (node) =>
+          typeof node !== "string" && node.attrs.id === "pick-items-form",
+      )
+    )
+      return;
     const picks = values.item?.length
       ? readPicks(values, state.rows)
       : { ok: true as const, ids: [] };
-    if (!picks.ok) return;
-    const { body } = searchView({ ...state, selectedIds: picks.ids });
-    offer.selection = body.filter(
-      (node) =>
-        typeof node !== "string" &&
-        (node.attrs.id === "search-results" ||
-          node.attrs.id === "selection-summary"),
-    );
+    if (picks.ok) search.savePicks(picks.ids);
   }
 
   // Keep notices and newer searches under the search controller's control.
@@ -280,21 +353,18 @@ export function createRetainedSessionRequestReview(
       offer = { state, revision };
       return view;
     }
-    const { draft, selection } = offer;
-    if (draft === undefined && !selection) return view;
-    const body = view.body.flatMap((node) => {
-      if (typeof node === "string") return [node];
-      if (node.tag === "form" && draft !== undefined) {
+    const { draft } = offer;
+    if (draft === undefined) return view;
+    const body = view.body.map((node) => {
+      if (typeof node !== "string" && node.tag === "form") {
         const children = node.children.map((child) =>
           typeof child !== "string" && child.attrs.id === "search-text"
             ? { ...child, attrs: { ...child.attrs, value: draft } }
             : child,
         );
-        return [{ ...node, children }];
+        return { ...node, children };
       }
-      if (selection && node.attrs.id === "search-results") return selection;
-      if (selection && node.attrs.id === "selection-summary") return [];
-      return [node];
+      return node;
     });
     return { ...view, body };
   }
@@ -303,10 +373,19 @@ export function createRetainedSessionRequestReview(
     const base = review ? reviewView(retained, review.id) : currentSearch();
     const body: ViewNode[] = [...base.body];
     const messages = [base.announcement];
-    if (!review) {
+    if (!review && !isSearchScreen(base)) {
+      offerId = undefined;
+    } else if (!review) {
       const section = retainedSection(retained, support);
       if (section) {
-        body.push(withSearchGeneration(section, search.currentRevision().id));
+        if (support.supported) {
+          offerId ??= String(++offerSequence);
+          body.push(
+            withOfferFields(section, search.currentRevision().id, offerId),
+          );
+        } else {
+          body.push(section);
+        }
         messages.push(retainedAnnouncement(retained));
         if (!support.supported) messages.push(support.reason);
       }
@@ -340,6 +419,14 @@ export function createRetainedSessionRequestReview(
   }
 
   function applySnapshot(next: RetainedItem[], newSession: NewSessionSupport) {
+    // A withdrawn offer can still carry edits in transit, but cannot be
+    // reused if support or retained items return.
+    if (
+      newSession.supported &&
+      next.length &&
+      (!support.supported || !retained.length)
+    )
+      offerId = undefined;
     retained = next;
     support = { ...newSession };
     notice = null;
@@ -357,19 +444,28 @@ export function createRetainedSessionRequestReview(
     try {
       const snapshot = await options.readSnapshot();
       if (active !== review) return update();
-      // Even an unchanged observation takes precedence over an older read.
-      if (startedAt === observation) {
-        const reviewed = new Map(retained.map(({ id, kind }) => [id, kind]));
-        applySnapshot(findRetained(snapshot.items), snapshot.newSession);
-        if (
-          review &&
-          retained.some(({ id, kind }) => reviewed.get(id) !== kind)
-        ) {
-          review = { id: String(++reviewSequence) };
-          notice =
-            "Retained items changed. Review the updated list before requesting a new session.";
-          return update();
-        }
+      const next = findRetained(snapshot.items);
+      // A read that started before a push may have sampled either side of
+      // it. Only agreement lets us proceed without another confirmation.
+      if (
+        startedAt !== observation &&
+        (!snapshot.newSession.supported || !sameRetained(retained, next))
+      ) {
+        review = { id: String(++reviewSequence) };
+        notice =
+          "Session updates disagree. Try again to refresh the list or go back to search.";
+        return update();
+      }
+      const reviewed = new Map(retained.map(({ id, kind }) => [id, kind]));
+      applySnapshot(next, snapshot.newSession);
+      if (
+        review &&
+        retained.some(({ id, kind }) => reviewed.get(id) !== kind)
+      ) {
+        review = { id: String(++reviewSequence) };
+        notice =
+          "Retained items changed. Review the updated list before requesting a new session.";
+        return update();
       }
     } catch {
       if (active === review) {
@@ -408,8 +504,16 @@ export function createRetainedSessionRequestReview(
     };
   }
   actions[OPEN] = async (values) => {
-    if (!review && confirmed(values, OPEN)) {
-      captureEdits(values);
+    if (
+      !review &&
+      offerId &&
+      matches(values, "offer", offerId) &&
+      confirmed(values, OPEN)
+    ) {
+      const view = search.currentView();
+      offerId = undefined;
+      if (!isSearchScreen(view)) return update();
+      captureEdits(values, view);
       if (support.supported && retained.length) {
         pending.clear();
         review = { id: String(++reviewSequence) };
