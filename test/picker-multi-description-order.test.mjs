@@ -99,6 +99,30 @@ test("real identical duplicate item controls include their result positions", ()
   assert.match(renderPage(view), /Result 2 of 2/);
 });
 
+test("real identical duplicate belt buttons include their result positions", () => {
+  const view = pickerView([
+    result("belt", "belt-a", "same-belt", ["same-source"]),
+    result("belt", "belt-b", "same-belt", ["same-source"]),
+  ]);
+  const controls = describedControls(
+    view,
+    (node) =>
+      node.tag === "button" &&
+      node.attrs.type === "submit" &&
+      typeof node.attrs.id === "string" &&
+      node.attrs.id.startsWith("view-belt-"),
+  );
+
+  assert.deepEqual(
+    controls.map(({ ids }) => ids),
+    [["result-0-details"], ["result-1-details"]],
+  );
+  assert.match(controls[0].descriptions[0], /Result 1 of 2/);
+  assert.match(controls[1].descriptions[0], /Result 2 of 2/);
+  assert.match(renderPage(view), /aria-describedby="result-0-details"/);
+  assert.match(renderPage(view), /aria-describedby="result-1-details"/);
+});
+
 test("unique search results stay undescribed while duplicate belt buttons get details", () => {
   const view = pickerView([
     result("skill", "unique", "unique-skill", ["one"]),
