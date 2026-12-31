@@ -74,6 +74,10 @@ test("selected warnings reuse case-insensitive membership facts and conflicts", 
     renderUpdate(resumed.view).main,
     /reports that the user is not a member/i,
   );
+  assert.match(
+    renderUpdate(resumed.view).main,
+    /Latest supplied check: not-member/i,
+  );
   assert.doesNotMatch(renderUpdate(resumed.view).main, /Continue to review/);
   assert.doesNotMatch(renderUpdate(resumed.view).main, /type="checkbox"/);
 
