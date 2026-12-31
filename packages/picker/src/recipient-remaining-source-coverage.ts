@@ -212,7 +212,9 @@ function sourceStatus(
 /**
  * Evaluate item availability with `checkAvailability`, apply the recipient's
  * choice with `chooseItems`, and report which discovery sources (`found_on`)
- * remain represented across retained versus omitted skills.
+ * remain represented across retained versus omitted skills. For cancellation
+ * or an unaccepted choice, coverage is empty. The availability field still
+ * records the results of the access checks.
  *
  * Skills missing discovery metadata are tracked separately under
  * `missingDiscovery`. Tool servers and their omission reasons are preserved
@@ -250,7 +252,7 @@ export function buildRemainingSourceCoverage(
     return group;
   }
 
-  for (const item of availability.available) {
+  for (const item of decision.items) {
     if (item.kind === "tool") {
       const toolNames = Object.freeze(
         item.tools.map((tool) => cleanText(tool.name)),
@@ -280,7 +282,9 @@ export function buildRemainingSourceCoverage(
     }
   }
 
-  for (const unavailable of availability.unavailable) {
+  const omissions =
+    decision.status === "continue" ? availability.unavailable : [];
+  for (const unavailable of omissions) {
     const { item } = unavailable;
     if (item.kind === "tool") {
       const affected =
@@ -401,6 +405,17 @@ function formatSkillLine(entry: RemainingSourceSkillEntry): string {
   return `${entry.name} (${entry.path})${shared}${reason}`;
 }
 
+function noSelectionMessage(
+  report: RemainingSourceCoverageReport,
+): string | undefined {
+  if (report.status === "cancelled") {
+    return "Import cancelled. No items chosen to load.";
+  }
+  if (report.status === "needs-choice") {
+    return `Choice not accepted. Available choices: ${report.availableChoices.join(", ")}. No items chosen to load.`;
+  }
+}
+
 /**
  * Format a `RemainingSourceCoverageReport` as concise plain text suitable for
  * terminal output or accessible live regions.
@@ -408,15 +423,11 @@ function formatSkillLine(entry: RemainingSourceSkillEntry): string {
 export function formatRemainingSourceCoverage(
   report: RemainingSourceCoverageReport,
 ): string {
-  const lines: string[] = [];
+  const message = noSelectionMessage(report);
+  if (message !== undefined) return `${message}\n${report.note}`;
 
-  if (report.status === "cancelled") {
-    lines.push("Import cancelled. No items chosen to load.");
-  } else if (report.status === "needs-choice") {
-    lines.push(
-      `Choice not accepted. Available choices: ${report.availableChoices.join(", ")}. No items chosen to load.`,
-    );
-  } else if (report.toolOnlyRemainder) {
+  const lines: string[] = [];
+  if (report.toolOnlyRemainder) {
     lines.push(
       `Tool-only remainder: ${countLabel(report.totals.retainedToolServers, "tool server", "tool servers")} (${countLabel(report.totals.retainedToolCount, "tool", "tools")}) retained and 0 skills retained.`,
     );
@@ -529,17 +540,12 @@ export function remainingSourceCoverageSection(
     el("p", {}, report.note),
   ];
 
-  if (report.status === "cancelled") {
-    children.push(el("p", {}, "Import cancelled. No items chosen to load."));
-  } else if (report.status === "needs-choice") {
-    children.push(
-      el(
-        "p",
-        {},
-        `Choice not accepted. Available choices: ${report.availableChoices.join(", ")}.`,
-      ),
-    );
-  } else if (report.toolOnlyRemainder) {
+  const message = noSelectionMessage(report);
+  if (message !== undefined) {
+    return el("section", {}, ...children, el("p", {}, message));
+  }
+
+  if (report.toolOnlyRemainder) {
     children.push(
       el(
         "p",

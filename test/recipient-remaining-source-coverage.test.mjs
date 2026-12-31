@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
 import {
   buildRemainingSourceCoverage,
   formatRemainingSourceCoverage,
@@ -271,36 +272,64 @@ test("reports a tool-only remainder when all skills are unavailable", () => {
   assert.equal(section.tag, "section");
 });
 
-test("handles cancellation and unoffered choices without choosing items", () => {
-  const items = [
-    skill("open-skill", "github.com/org/open", "skills/open", ["hub.example"]),
-    skill("closed-skill", "github.com/org/closed", "skills/closed", [
-      "hub.example",
-    ]),
-  ];
-  const facts = makeFacts({
-    "github.com/org/open": "readable",
-    "github.com/org/closed": "no-access",
+for (const [choice, status, message] of [
+  ["cancel", "cancelled", "Import cancelled. No items chosen to load."],
+  [
+    "load-all",
+    "needs-choice",
+    "Choice not accepted. Available choices: load-rest, cancel. No items chosen to load.",
+  ],
+]) {
+  test(`${choice} shows no selection breakdown when the result is ${status}`, () => {
+    const items = [
+      skill(
+        "example-skill",
+        "github.com/example-org/skills",
+        "skills/example-skill",
+        ["skills.sh", "skillsmp"],
+      ),
+      tool("example-mcp-server", ["create_page", "publish_page"], {
+        package: "npm:@example-org/mcp-server@1.4.2",
+      }),
+      skill("closed-skill", "github.com/org/closed", "skills/closed", [
+        "skillsmp",
+      ]),
+      skill("unlisted", "github.com/example-org/skills", "skills/unlisted"),
+      tool("local-missing", ["inspect_local"]),
+    ];
+    const facts = makeFacts({
+      "github.com/example-org/skills": "readable",
+      "github.com/org/closed": "no-access",
+    });
+
+    const report = buildRemainingSourceCoverage(items, facts, choice);
+    assert.equal(report.status, status);
+    assert.deepEqual(report.availableChoices, ["load-rest", "cancel"]);
+    assert.equal(report.availability.available.length, 3);
+    assert.equal(report.availability.unavailable.length, 2);
+    assert.deepEqual(report.chosenItems, []);
+    assert.equal(report.toolOnlyRemainder, false);
+    for (const [name, count] of Object.entries(report.totals)) {
+      assert.equal(count, 0, name);
+    }
+    assert.deepEqual(report.sources, []);
+    assert.equal(report.missingDiscovery.totalCount, 0);
+    assert.deepEqual(report.retainedTools, []);
+    assert.deepEqual(report.omittedTools, []);
+
+    assert.equal(
+      formatRemainingSourceCoverage(report),
+      `${message}\n${report.note}`,
+    );
+    const html = renderNodes([remainingSourceCoverageSection(report)]);
+    assert.ok(html.includes(message));
+    assert.ok(html.includes(report.note));
+    assert.doesNotMatch(
+      html,
+      /retained|omitted|discovery sources recorded|<ul|<h4/i,
+    );
   });
-
-  const cancelled = buildRemainingSourceCoverage(items, facts, "cancel");
-  assert.equal(cancelled.status, "cancelled");
-  assert.deepEqual(cancelled.chosenItems, []);
-  assert.equal(cancelled.toolOnlyRemainder, false);
-  assert.match(
-    formatRemainingSourceCoverage(cancelled),
-    /Import cancelled\. No items chosen to load\./,
-  );
-
-  const invalid = buildRemainingSourceCoverage(items, facts, "load-all");
-  assert.equal(invalid.status, "needs-choice");
-  assert.deepEqual(invalid.chosenItems, []);
-  assert.deepEqual(invalid.availableChoices, ["load-rest", "cancel"]);
-  assert.match(
-    formatRemainingSourceCoverage(invalid),
-    /Choice not accepted\. Available choices: load-rest, cancel\./,
-  );
-});
+}
 
 test("rechecking after access changes updates coverage without mutating inputs", () => {
   const originalFoundOn = ["source-a", "source-b"];
@@ -324,7 +353,11 @@ test("rechecking after access changes updates coverage without mutating inputs",
   );
   assert.equal(before.status, "cancelled");
   assert.deepEqual(before.availableChoices, ["cancel"]);
-  assert.equal(before.totals.lostSourceCount, 2);
+  assert.deepEqual(
+    before.availability.unavailable.map(({ reason }) => reason),
+    ["repo-no-access", "server-without-address"],
+  );
+  assert.equal(before.totals.lostSourceCount, 0);
   assert.equal(before.totals.representedSourceCount, 0);
 
   const after = buildRemainingSourceCoverage(
