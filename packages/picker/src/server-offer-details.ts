@@ -27,6 +27,8 @@ export type ServerOfferChoice = {
 export type ServerOfferDetailsOptions = {
   /** Previous proposed choices to reflect on re-render without locking out other offers. */
   readonly choices?: readonly ServerOfferChoice[];
+  /** Preview binding included in the form when used by a review loop. */
+  readonly previewId?: string;
   /** Optional notice shown above the sections. */
   readonly notice?: string | null;
 };
@@ -326,6 +328,13 @@ export function serverOfferDetailsView(
         {},
         el("h2", {}, "Missing servers"),
         el("p", {}, "No missing servers to offer."),
+        actionForm(
+          SERVER_OFFER_REVIEW_ACTION,
+          options?.previewId === undefined
+            ? {}
+            : { previewId: options.previewId },
+          el("button", { type: "submit" }, "Continue with remainder"),
+        ),
       ),
     );
   } else {
@@ -341,7 +350,9 @@ export function serverOfferDetailsView(
         ),
         actionForm(
           SERVER_OFFER_REVIEW_ACTION,
-          {},
+          options?.previewId === undefined
+            ? {}
+            : { previewId: options.previewId },
           ...plan.offers.map((offer, index) =>
             renderOfferFieldset(
               offer,
