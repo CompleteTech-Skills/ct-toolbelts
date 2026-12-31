@@ -1,11 +1,50 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { planServerOffers } from "../packages/core/src/missing-server-offer.ts";
-import { renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 import { serverOfferSourceIdentity } from "../packages/picker/src/server-offer-details.ts";
 import { serverOfferFingerprintContinuity } from "../packages/picker/src/server-offer-fingerprint-continuity.ts";
 
 const fp = (ch) => `sha256:${ch.repeat(64)}`;
+
+test("reports no offers while announcing a blocked missing server", () => {
+  const result = serverOfferFingerprintContinuity({
+    previousServers: [],
+    currentServers: [
+      { server: "docs", tools: [{ name: "read", fingerprint: fp("a") }] },
+    ],
+    known: [],
+  });
+
+  assert.deepEqual(result.rows, []);
+  const { main, announcement } = renderUpdate(result.view);
+  assert.match(main, /There are no server offers to compare\./);
+  assert.match(main, /docs<\/strong>: Blocked: no package or HTTPS address/);
+  assert.match(announcement, /There are no server offers to compare\./);
+  assert.match(announcement, /1 server is currently blocked\./);
+});
+
+test("counts only current blocks when servers move between blocked and offered", () => {
+  const tools = [{ name: "read", fingerprint: fp("a") }];
+  const docs = { server: "docs", tools };
+  const news = { server: "news", tools };
+  const { view } = serverOfferFingerprintContinuity({
+    previousServers: [{ ...docs, package: "npm:@example/docs@1.2.3" }, news],
+    currentServers: [
+      docs,
+      { ...news, url: "https://news.example.test/mcp" },
+      { server: "archive", tools },
+    ],
+  });
+
+  const { main, announcement } = renderUpdate(view);
+  assert.match(announcement, /2 servers are currently blocked\./);
+  assert.match(main, /Removed server offer/);
+  assert.match(main, /Added server offer/);
+});
 
 test("shows previous and current fingerprints for changed tools at same address and distinguishes added, removed, and unchanged tools", () => {
   const previousServers = [

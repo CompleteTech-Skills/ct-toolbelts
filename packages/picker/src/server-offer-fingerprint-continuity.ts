@@ -363,9 +363,9 @@ function statusLabel(status: ServerFingerprintContinuityStatus): string {
     case "kind-changed":
       return "Execution kind changed";
     case "added":
-      return "Added server";
+      return "Added server offer";
     case "removed":
-      return "Removed server";
+      return "Removed server offer";
     case "ambiguous":
       return "Multiple entries for server name";
   }
@@ -583,12 +583,13 @@ export function serverOfferFingerprintContinuity(
     notice: detailsNotice,
   });
 
+  const offerLabel = rows.length === 1 ? "server offer" : "server offers";
   const summary =
     rows.length === 0
-      ? "No missing servers appear in either offer input."
+      ? "There are no server offers to compare."
       : hasChanges
-        ? `${changedCount} of ${rows.length} ${rows.length === 1 ? "server" : "servers"} changed between the earlier and current offer inputs.`
-        : `No tool or address changes across ${rows.length} ${rows.length === 1 ? "server" : "servers"}.`;
+        ? `${changedCount} of ${rows.length} ${offerLabel} changed.`
+        : `No tool or address changes across ${rows.length} ${offerLabel}.`;
 
   const comparisonBody: ViewNode[] = [
     el(
@@ -616,9 +617,8 @@ export function serverOfferFingerprintContinuity(
     ),
   ];
 
-  const announcement = hasChanges
-    ? `${changedCount} of ${rows.length} ${rows.length === 1 ? "server" : "servers"} changed. Earlier choices were not copied into new controls.`
-    : `${summary} Earlier choices were not copied into new controls.`;
+  const blockedCount = current.plan.blocked.length;
+  const announcement = `${summary} ${blockedCount} ${blockedCount === 1 ? "server is" : "servers are"} currently blocked. Earlier choices were not copied into new controls.`;
 
   return {
     readOnly: true,
