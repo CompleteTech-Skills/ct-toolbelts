@@ -112,6 +112,24 @@ test("does not count task filter words as text query words", () => {
   });
 });
 
+test("handles ineffective text when an active filter matches", () => {
+  const entries = [entry("filtered-empty-text")];
+  for (const text of ["", "   ", "---"]) {
+    assert.deepEqual(
+      explainQueryPhraseFieldBoundaries(entries, "filtered-empty-text", {
+        text,
+        filters: { kind: "skill" },
+      }),
+      {
+        status: "available",
+        id: "filtered-empty-text",
+        fields: [],
+      },
+      `text ${JSON.stringify(text)} should use the filter match without a text-only search`,
+    );
+  }
+});
+
 test("does not count use-case filter words as text query words", () => {
   const entries = [
     entry("filtered-use-case", {

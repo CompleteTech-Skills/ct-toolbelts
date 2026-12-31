@@ -2,6 +2,7 @@ import type { IndexEntry } from "./index-entry.ts";
 import { taskText } from "./index-entry.ts";
 import {
   entryDetails,
+  hasEffectiveQueryText,
   indexFieldValueMatchesWord,
   searchIndex,
   type FieldMatch,
@@ -85,14 +86,13 @@ export function explainQueryPhraseFieldBoundaries(
   if (hit === undefined)
     return { status: "unavailable", reason: "not-matched", id };
 
-  const textHit =
-    typeof query.text === "string"
-      ? searchIndex([entry], {
-          text: query.text,
-          limit: 1,
-          offset: 0,
-        }).hits.find((candidate) => candidate.id === id)
-      : undefined;
+  const textHit = hasEffectiveQueryText(query.text)
+    ? searchIndex([entry], {
+        text: query.text,
+        limit: 1,
+        offset: 0,
+      }).hits.find((candidate) => candidate.id === id)
+    : undefined;
 
   const fields: QueryPhraseFieldBoundary[] = [];
   for (const field of ["task", "useCase"] as const) {
