@@ -609,12 +609,14 @@ test("unload and unknown-action snapshot failures show the unavailable view", as
     { action: ["unknown-action"] },
   ]) {
     let failRead = false;
+    let unloads = 0;
     const nav = createLoadedItemNameNavigation({
       async read() {
         if (failRead) throw new Error("secret snapshot error");
         return snapshot;
       },
       async unload() {
+        unloads += 1;
         return { ok: true };
       },
     });
@@ -625,9 +627,22 @@ test("unload and unknown-action snapshot failures show the unavailable view", as
 
     const state = await nav.handle(values);
     const html = renderPage(state.view);
-    assert.match(html, /failed\./);
+    assert.match(html, /unload was not attempted/i);
+    assert.match(state.view.announcement, /loaded items could not be read/);
     assert.match(html, /updated size and score data are unavailable/);
     assert.match(html, /Refresh loaded items and score/);
-    assert.doesNotMatch(html, /secret snapshot error/);
+    assert.doesNotMatch(
+      html,
+      /secret snapshot error|200 tokens|62 Slow down|<strong>/,
+    );
+    assert.deepEqual(parseUnloadItemIds(html), []);
+
+    failRead = false;
+    const recovered = await nav.handle({
+      action: [REFRESH_LOADED_ITEMS_ACTION],
+    });
+    assert.equal(recovered.currentMatch?.id, "item");
+    assert.ok(parseUnloadItemIds(renderPage(recovered.view)).includes("item"));
+    assert.equal(unloads, 0);
   }
 });

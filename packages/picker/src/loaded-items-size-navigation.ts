@@ -1,5 +1,6 @@
 import {
   handleUnload,
+  initialReadFailureView,
   REFRESH_LOADED_ITEMS_ACTION,
   sortBySize,
   unloadControlId,
@@ -201,6 +202,10 @@ export function loadedItemsSizePage(
   );
 }
 
+function recoveryPage(view: PickerView): LoadedItemsSizePage {
+  return { view, anchorId: null, first: 0, last: 0, total: 0 };
+}
+
 export async function handleLoadedItemsSizeNavigation(
   values: ActionValues,
   deps: LoadedItemsSizeNavigationDeps,
@@ -256,11 +261,17 @@ export async function handleLoadedItemsSizeNavigation(
     );
   }
   const itemId = readValue(values, "item");
-  const before = await deps.read();
+  let before: LoadedSnapshot;
+  try {
+    before = await deps.read();
+  } catch {
+    return recoveryPage(initialReadFailureView());
+  }
   const ordered = sortBySize(before.loaded);
   const index =
     itemId === null ? -1 : ordered.findIndex((row) => row.id === itemId);
   const outcome = await handleUnload(values, deps);
+  if (outcome.initialReadFailed) return recoveryPage(outcome);
   let after: LoadedSnapshot;
   try {
     after = await deps.read();
@@ -268,13 +279,7 @@ export async function handleLoadedItemsSizeNavigation(
     const unavailable =
       "The updated size and score data are unavailable. Refresh to read the current state.";
     if (outcome.announcement?.includes(unavailable)) {
-      return {
-        view: outcome,
-        anchorId: null,
-        first: 0,
-        last: 0,
-        total: 0,
-      };
+      return recoveryPage(outcome);
     }
     const notice = `${outcome.announcement ?? "The unload outcome could not be confirmed."} The updated size and score data are unavailable. Refresh to read the current state.`;
     return {
