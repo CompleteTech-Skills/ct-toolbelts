@@ -7,6 +7,7 @@ import {
 } from "../../core/src/save-question.ts";
 import type { PutResult } from "../../core/src/belt-library.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
+import { saveQuestionSiteAttributionView } from "./save-question-site-attribution.ts";
 import {
   actionForm,
   el,
@@ -111,6 +112,9 @@ export function saveQuestionView(
       question.items.filter((item) => item.checked).map((item) => item.ref)
     ).map(refKey),
   );
+  const selectedRefs =
+    state.selected ??
+    question.items.filter((item) => item.checked).map((item) => item.ref);
   const children: ViewNode[] = [el("h2", {}, "Save a belt?")];
   if (state.message !== undefined && state.message.length > 0) {
     children.push(el("p", { class: "error", role: "status" }, state.message));
@@ -158,6 +162,7 @@ export function saveQuestionView(
         );
       }),
     ),
+    saveQuestionSiteAttributionView(question, selectedRefs),
     el("button", { type: "submit", name: "choice", value: "save" }, "Save"),
     el(
       "button",
