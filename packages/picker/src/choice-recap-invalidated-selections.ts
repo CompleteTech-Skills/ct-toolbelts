@@ -77,7 +77,10 @@ function cleanText(value: string): string {
 
 function escapeForDisplay(value: string): string {
   // Escape literal percent signs too, so a space and the text "%20" stay distinct.
-  return value.replace(/[%\s\p{Cc}\p{Cf}]/gu, encodeURIComponent);
+  return value.replace(
+    /[%\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
+    encodeURIComponent,
+  );
 }
 
 function normalizeName(value: string): string {
@@ -123,6 +126,8 @@ function normalizeEntry(entry: RecapSubjectEntry): NormalizedEntry {
   ) {
     throw new TypeError("Recap subject setting must be a string or null");
   }
+  const canonicalLabel = scopeLabels[entry.scope];
+  const customLabel = cleanText(entry.scopeLabel ?? "").trim();
   const reviewId = entry.reviewId ?? null;
   const matchKey = JSON.stringify([reviewId, entry.scope, entry.subjectId]);
   return {
@@ -130,9 +135,9 @@ function normalizeEntry(entry: RecapSubjectEntry): NormalizedEntry {
     reviewId,
     scope: entry.scope,
     scopeLabel:
-      entry.scopeLabel !== undefined
-        ? cleanText(entry.scopeLabel.trim())
-        : scopeLabels[entry.scope],
+      customLabel && customLabel !== canonicalLabel
+        ? `${canonicalLabel} (${customLabel})`
+        : canonicalLabel,
     subjectId: entry.subjectId,
     subjectName: cleanText(entry.subjectName.trim()),
     setting: entry.setting ?? null,

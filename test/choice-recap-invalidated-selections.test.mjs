@@ -91,6 +91,35 @@ test("separates a provider and source with identical names by explicit ID and sc
   assert.match(unanswered, /No choice yet\. This entry is unanswered\./);
 });
 
+test("removed answers and notes identify the scope even with a shared custom label", () => {
+  const acme = {
+    subjectId: "acme",
+    subjectName: "Acme",
+    scopeLabel: "Publisher",
+  };
+  const previous = [
+    { ...acme, scope: "source", setting: "one-time-plus-updates" },
+    { ...acme, scope: "provider" },
+  ];
+  const removed = sectionHtml(
+    renderNodes(invalidatedChoicesRecapView(previous, []).body),
+    "Removed choices",
+  );
+  for (const [scope, answer] of [
+    ["Source", "One time plus updates."],
+    ["Provider", "No choice yet. This entry is unanswered."],
+  ]) {
+    const label = `${scope} (Publisher): Acme (acme)`;
+    assert.ok(removed.includes(`<strong>${label}</strong><p>${answer}`), label);
+    assert.ok(
+      removed.includes(
+        `<li>${label} — This ${scope.toLowerCase()} is no longer`,
+      ),
+      label,
+    );
+  }
+});
+
 test("never carries a former belt choice onto an individual skill with the same label and ID", () => {
   const previous = [
     {
@@ -201,6 +230,8 @@ test("groups stale values and unavailable skill choices separately from unchange
 for (const origin of ["new", "matched", "removed"]) {
   test(`${origin} recap entries show invisible characters in stale settings`, () => {
     for (const [setting, displayed] of [
+      ["never-ask\u034f", "never-ask%CD%8F"],
+      ["one-time\ufe0f", "one-time%EF%B8%8F"],
       ["never-ask\n", "never-ask%0A"],
       ["never-ask%0A", "never-ask%250A"],
       [" one-time  ", "%20one-time%20%20"],
@@ -344,7 +375,7 @@ test("enforces read-only contract and matches optional reviewId explicitly", () 
 });
 
 for (const field of ["reviewId", "subjectId"]) {
-  test(`recap rows and notes distinguish whitespace in ${field}`, () => {
+  test(`recap rows and notes distinguish whitespace and invisible marks in ${field}`, () => {
     const belt = {
       reviewId: "r1",
       scope: "belt",
@@ -354,6 +385,9 @@ for (const field of ["reviewId", "subjectId"]) {
     const id = belt[field];
     const cases = [
       [id, id, "never-ask", "Never ask"],
+      [id + "\u034f", id + "%CD%8F", "one-time", "One time"],
+      [id + "%CD%8F", id + "%25CD%258F", "never-ask", "Never ask"],
+      [id + "\u3164", id + "%E3%85%A4", "one-time", "One time"],
       [id + " ", id + "%20", "one-time", "One time"],
       [id + "%20", id + "%2520", "never-ask", "Never ask"],
       [" " + id + "  x", "%20" + id + "%20%20x", "one-time", "One time"],
@@ -407,10 +441,14 @@ test("each recap group has a distinct heading when only the review ID changes", 
 });
 
 test("duplicate errors preserve visible escapes for the exact subject ID", () => {
-  const belt = { scope: "belt", subjectId: "launch \t", subjectName: "Launch" };
+  const belt = {
+    scope: "belt",
+    subjectId: "launch \t\u034f",
+    subjectName: "Launch",
+  };
   assert.throws(
     () => compareInvalidatedChoiceRecaps([], [belt, belt]),
-    /Duplicate current recap subject: belt:launch%20%09$/,
+    /Duplicate current recap subject: belt:launch%20%09%CD%8F$/,
   );
 });
 
