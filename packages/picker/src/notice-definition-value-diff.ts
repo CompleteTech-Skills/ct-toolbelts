@@ -118,20 +118,34 @@ function isSoftWarningDecision(decision: unknown): boolean {
   return value.outcome === "soft-warning";
 }
 
-function extractDescription(
-  definition: ToolDefinition,
-):
+function extractDescription(definition: ToolDefinition):
   | { readonly present: false }
-  | { readonly present: true; readonly text: string } {
+  | {
+      readonly present: true;
+      readonly text: string;
+      readonly canonical: string;
+    } {
   if (!Object.hasOwn(definition, "description")) return { present: false };
   const raw = definition.description;
-  if (raw === undefined || raw === null) return { present: false };
-  if (typeof raw === "string") return { present: true, text: raw };
-  try {
-    return { present: true, text: JSON.stringify(raw) };
-  } catch {
-    return { present: true, text: safeLabel(String(raw)) };
+  if (raw === undefined) return { present: false };
+  const canonical = canonicalDescription(raw);
+  return {
+    present: true,
+    text: typeof raw === "string" ? raw : canonical,
+    canonical,
+  };
+}
+
+function canonicalDescription(value: unknown): string {
+  if (value === null || typeof value !== "object") return JSON.stringify(value);
+  if (Array.isArray(value)) {
+    return `[${value.map((item) => canonicalDescription(item)).join(",")}]`;
   }
+  const record = value as Record<string, unknown>;
+  return `{${Object.keys(record)
+    .sort()
+    .map((key) => `${JSON.stringify(key)}:${canonicalDescription(record[key])}`)
+    .join(",")}}`;
 }
 
 function isWhitespaceOnlyChange(previous: string, current: string): boolean {
@@ -565,7 +579,7 @@ export async function compareToolDescriptionDetail(
       );
     }
   } else if (prevDesc.present && currDesc.present) {
-    if (prevDesc.text === currDesc.text) {
+    if (prevDesc.canonical === currDesc.canonical) {
       status = "unchanged";
       summary =
         changedFields.length > 0

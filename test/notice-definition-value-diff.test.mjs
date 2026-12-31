@@ -258,6 +258,50 @@ test("distinguishes missing current evidence without claiming removal", async ()
   assert.equal(result.lines.length, 0);
 });
 
+test("preserves null as a present description when it is removed", async () => {
+  const { notice, before, after } = await makeFixture({
+    beforeDef: { name: "lookup", description: null },
+    afterDef: { name: "lookup" },
+    changedFields: ["description"],
+  });
+
+  const result = await compareToolDescriptionDetail({
+    decision: softWarningDecision,
+    notice,
+    before,
+    after,
+    open: true,
+    fullText: true,
+  });
+
+  assert.equal(result.status, "removed");
+  assert.equal(result.previousDescription, "null");
+  assert.equal(result.currentDescription, null);
+  assert.match(result.summary, /removed/i);
+});
+
+test("compares non-string description values with their JSON types", async () => {
+  const { notice, before, after } = await makeFixture({
+    beforeDef: { name: "lookup", description: 5 },
+    afterDef: { name: "lookup", description: "5" },
+    changedFields: ["description"],
+  });
+
+  const result = await compareToolDescriptionDetail({
+    decision: softWarningDecision,
+    notice,
+    before,
+    after,
+    open: true,
+    fullText: true,
+  });
+
+  assert.equal(result.status, "changed");
+  assert.equal(result.previousDescription, "5");
+  assert.equal(result.currentDescription, "5");
+  assert.match(result.summary, /changed/i);
+});
+
 test("reports added description when historical definition omitted it", async () => {
   const { notice, before, after } = await makeFixture({
     beforeDef: { name: "lookup" },
