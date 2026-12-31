@@ -48,6 +48,16 @@ function refKey(ref: ItemRef): string {
   return `${ref.kind}\0${ref.id}`;
 }
 
+function sameRefSet(a: readonly ItemRef[], b: readonly ItemRef[]): boolean {
+  const left = new Set(a.map(refKey));
+  const right = new Set(b.map(refKey));
+  if (left.size !== right.size) return false;
+  for (const key of left) {
+    if (!right.has(key)) return false;
+  }
+  return true;
+}
+
 function isExplicitOptOut(answer: unknown): boolean {
   if (!answer || typeof answer !== "object" || Array.isArray(answer)) {
     return false;
@@ -114,15 +124,44 @@ export function createRoundSaveCoordinator(
       return { status: "skipped", reason: "too-few" };
     }
 
-    const eligibleItems = decision.items.map((item) => ({
-      kind: item.kind,
-      id: item.id,
-    }));
-
     const takenNames = options.takenNames ? await options.takenNames() : [];
     const job = options.job ? await options.job() : undefined;
+
+    // Recheck eligibility against current belt membership before claiming.
+    // A belt arriving or changing while preparation was pending can cover
+    // previously individual items or alter the remaining eligible set.
+    const currentBeltItems = await options.beltItems();
+    let currentDecision = decision;
+    let currentMatched = matched;
+    if (!sameRefSet(beltItems, currentBeltItems)) {
+      currentDecision = await options.memory.shouldAsk({
+        project: options.project,
+        events,
+        beltItems: currentBeltItems,
+        ...(options.afterRounds !== undefined
+          ? { afterRounds: options.afterRounds }
+          : {}),
+      });
+      if (!currentDecision.ask) {
+        return { status: "skipped", reason: currentDecision.reason };
+      }
+      const refreshedCandidates = await options.candidates();
+      currentMatched = matchCandidates(
+        currentDecision.items,
+        refreshedCandidates,
+      );
+      if (
+        currentMatched.length < 2 ||
+        currentMatched.length !== currentDecision.items.length
+      ) {
+        return { status: "skipped", reason: "too-few" };
+      }
+    }
+
+    const eligibleItems = currentMatched.map((candidate) => candidate.ref);
+
     const question = buildSaveQuestion({
-      candidates: matched,
+      candidates: currentMatched,
       events,
       takenNames,
       ...(job !== undefined ? { job } : {}),
