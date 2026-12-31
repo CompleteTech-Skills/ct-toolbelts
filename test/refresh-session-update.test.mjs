@@ -158,6 +158,38 @@ test("candidate changes are detected when session and offer belt baselines diffe
   assert.equal(stored.belt.items[1].commit, "b".repeat(40));
 });
 
+function assertStaleUpdate(view) {
+  const html = renderPage(view);
+  assert.doesNotMatch(html, /1\.3\.0/);
+  assert.match(html, /<button[^>]*value="update"[^>]* disabled\b/);
+}
+
+for (const status of ["changed", "missing-belt"]) {
+  test(`session refresh hides the target and disables Update for ${status}`, async () => {
+    const f = fixture();
+    const result = await dialogFor(f, (view) => {
+      assert.match(renderPage(view), /in place to version 1\.3\.0/);
+      if (status === "changed") {
+        const version = "4.0.0";
+        f.entries.set(f.original.id, {
+          ...f.original,
+          version,
+          text: JSON.stringify({ ...base, version }),
+        });
+      } else {
+        f.entries.delete(f.original.id);
+      }
+      return promptChoice("update");
+    }).present();
+
+    assert.equal(result.status, status);
+    assert.equal(f.writes, 0);
+    assert.equal(f.replaceCalls, 0);
+    assert.match(result.view.announcement, /fresh update offer/i);
+    assertStaleUpdate(result.view);
+  });
+}
+
 test("removal during review replaces the offer with a no longer available message and saves nothing", async () => {
   const f = fixture();
   let prompts = 0;
@@ -171,6 +203,7 @@ test("removal during review replaces the offer with a no longer available messag
   assert.equal(result.status, "no-gains");
   assert.equal(prompts, 1);
   assert.match(renderPage(result.view), /no longer.*update/i);
+  assertStaleUpdate(result.view);
   assert.equal(f.writes, 0);
   assert.equal(f.replaceCalls, 0);
   assert.equal((await f.library.get(f.original.id)).text, f.original.text);
@@ -254,6 +287,7 @@ test("missing metadata after refresh is explained without saving", async () => {
   const result = await dialog.present();
   assert.equal(result.status, "missing-metadata");
   assert.match(renderPage(result.view), /metadata/i);
+  assertStaleUpdate(result.view);
   assert.equal(prompts, 1);
   assert.equal(f.writes, 0);
   assert.equal(f.replaceCalls, 0);

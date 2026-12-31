@@ -79,7 +79,7 @@ function additionsSnapshot(
 }
 
 function statusView(offer: BeltUpdateOffer, message: string): PickerView {
-  return updateBeltView(offer, { message });
+  return updateBeltView(offer, { message, requiresFreshOffer: true });
 }
 
 /** Present a session based offer and refresh it before every submitted choice. */
