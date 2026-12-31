@@ -49,14 +49,25 @@ function levelForDisplayedScore(
   display: string,
   settings: ScoreSettings,
 ): NonNullable<ReturnType<typeof describeScore>["level"]> {
-  const shown = Number(display);
-  return shown >= settings.strongWarning
+  const shownTenths = decimalTenths(display);
+  return shownTenths >= decimalTenths(settings.strongWarning.toString())
     ? "strong-warning"
-    : shown >= settings.slowDown
+    : shownTenths >= decimalTenths(settings.slowDown.toString())
       ? "slow-down"
-      : shown >= settings.warning
+      : shownTenths >= decimalTenths(settings.warning.toString())
         ? "warning"
         : "good";
+}
+
+function decimalTenths(value: string): bigint {
+  const [mantissa, exponentText] = value.toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0);
+  const shift = exponent + 1 - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return shift >= 0
+    ? digits * 10n ** BigInt(shift)
+    : digits / 10n ** BigInt(-shift);
 }
 
 function thresholdFor(
