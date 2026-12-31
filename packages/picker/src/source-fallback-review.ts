@@ -28,6 +28,8 @@ export type SourceListOutcome = {
 export type SourceFallbackReviewInput = {
   /** Current source-list outcome (never mutated). */
   readonly current: SourceListOutcome;
+  /** Whether the caller supplied a fetch operation for this load. */
+  readonly refreshAttempted?: boolean;
   /** Optional prior outcome used to explain whether a later refresh changed the active revision. */
   readonly previous?: SourceListOutcome;
   /** Optional precomputed source review summary; derived from current.state when omitted. */
@@ -45,6 +47,7 @@ export type EffectiveListOrigin =
 
 export type RefreshTransitionKind =
   | "initial"
+  | "not-attempted"
   | "failed-retained"
   | "failed-built-in"
   | "refreshed-changed"
@@ -68,6 +71,7 @@ export type SourceFallbackSummary = {
   readonly pendingChangedSources: readonly SourceEntry[];
   readonly updateFailureCount: number;
   readonly savedReadFailed: boolean;
+  readonly refreshAttempted: boolean;
   readonly refreshTransition: RefreshTransition;
 };
 
@@ -258,7 +262,9 @@ function buildAnnouncement(summary: SourceFallbackSummary): string {
       case "reverted":
         return `Active revision changed from ${refreshTransition.previousRevision} to ${summary.revision} (${summary.origin === "built-in-fallback" || summary.origin === "built-in-initial" ? "built-in list" : "active list"}) with ${activeCount}${pendingSuffix}.`;
       case "initial":
-        return `${summary.savedReadFailed ? "Refresh succeeded. " : ""}Active source list: ${summary.origin === "built-in-initial" || summary.origin === "built-in-fallback" ? "built-in list" : "source list"} (revision ${summary.revision}), ${activeCount}${pendingSuffix}.`;
+        return `${summary.savedReadFailed ? (summary.refreshAttempted ? "Refresh succeeded. " : "No refresh was attempted. ") : ""}Active source list: ${summary.origin === "built-in-initial" || summary.origin === "built-in-fallback" ? "built-in list" : "source list"} (revision ${summary.revision}), ${activeCount}${pendingSuffix}.`;
+      case "not-attempted":
+        return `No refresh was attempted. Active source list: ${summary.origin === "built-in-initial" || summary.origin === "built-in-fallback" ? "built-in list" : "source list"} (revision ${summary.revision}), ${activeCount}${pendingSuffix}.`;
     }
   })();
 
@@ -285,6 +291,7 @@ export function summarizeSourceFallback(
   ).length;
   const readFailed = hasSavedReadFailure(current.notices);
   const hasFetchFailure = updateFailureCount > (readFailed ? 1 : 0);
+  const refreshAttempted = input.refreshAttempted ?? hasFetchFailure;
   const builtIn = isBuiltInList(current.state);
   const hasUpdateFailure = hasFetchFailure || (readFailed && builtIn);
 
@@ -308,12 +315,25 @@ export function summarizeSourceFallback(
     hasFetchFailure,
   );
   const refreshTransition =
-    readFailed && !hasFetchFailure && previousRevision === null && builtIn
+    readFailed && !refreshAttempted && !hasFetchFailure
       ? {
-          ...computedTransition,
-          summary: `The refresh succeeded and confirmed the built-in list (revision ${revision}).`,
+          kind: "not-attempted" as const,
+          previousRevision,
+          currentRevision: revision,
+          revisionChanged:
+            previousRevision !== null && previousRevision !== revision,
+          summary: `No refresh was attempted. The active list (revision ${revision}) remains in effect.`,
         }
-      : computedTransition;
+      : refreshAttempted &&
+          readFailed &&
+          !hasFetchFailure &&
+          previousRevision === null &&
+          builtIn
+        ? {
+            ...computedTransition,
+            summary: `The refresh succeeded and confirmed the built-in list (revision ${revision}).`,
+          }
+        : computedTransition;
 
   return {
     origin,
@@ -326,6 +346,7 @@ export function summarizeSourceFallback(
     ),
     updateFailureCount,
     savedReadFailed: readFailed,
+    refreshAttempted,
     refreshTransition,
   };
 }

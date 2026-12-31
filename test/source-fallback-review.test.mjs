@@ -340,6 +340,7 @@ test("subsequent recovery explains whether refresh changed the active revision",
   const unchangedSummary = summarizeSourceFallback({
     previous: failed,
     current: sameRevisionRecovery,
+    refreshAttempted: true,
   });
   assert.equal(unchangedSummary.origin, "active-current");
   assert.equal(unchangedSummary.refreshTransition.kind, "refreshed-unchanged");
@@ -350,6 +351,7 @@ test("subsequent recovery explains whether refresh changed the active revision",
   const unchangedView = sourceFallbackReviewView({
     previous: failed,
     current: sameRevisionRecovery,
+    refreshAttempted: true,
   });
   assertInformationalOnly(unchangedView);
   const unchangedHtml = renderNodes(unchangedView.body);
@@ -374,6 +376,7 @@ test("subsequent recovery explains whether refresh changed the active revision",
   const changedSummary = summarizeSourceFallback({
     previous: failed,
     current: newerRevisionRecovery,
+    refreshAttempted: true,
   });
   assert.equal(changedSummary.origin, "updated");
   assert.equal(changedSummary.refreshTransition.kind, "refreshed-changed");
@@ -384,6 +387,7 @@ test("subsequent recovery explains whether refresh changed the active revision",
   const changedView = sourceFallbackReviewView({
     previous: failed,
     current: newerRevisionRecovery,
+    refreshAttempted: true,
   });
   assertInformationalOnly(changedView);
   const changedHtml = renderNodes(changedView.body);
@@ -451,14 +455,22 @@ test("successful refresh after unreadable saved state reports the fetched revisi
     fetchText: async () => JSON.stringify(revision2List),
   });
 
-  const summary = summarizeSourceFallback({ previous, current });
+  const summary = summarizeSourceFallback({
+    previous,
+    current,
+    refreshAttempted: true,
+  });
   assert.equal(summary.origin, "updated");
   assert.equal(summary.revision, 2);
   assert.equal(summary.updateFailureCount, 1);
   assert.equal(summary.refreshTransition.kind, "refreshed-changed");
   assert.equal(summary.refreshTransition.revisionChanged, true);
 
-  const view = sourceFallbackReviewView({ previous, current });
+  const view = sourceFallbackReviewView({
+    previous,
+    current,
+    refreshAttempted: true,
+  });
   assertInformationalOnly(view);
   const html = renderNodes(view.body);
   assert.match(html, /Active source list updated \(revision 2\)/);
@@ -474,6 +486,31 @@ test("successful refresh after unreadable saved state reports the fetched revisi
   assert.doesNotMatch(view.announcement, /Update failed/);
 });
 
+test("unreadable saved state without a fetch says no refresh was attempted", async () => {
+  const current = await loadSources({
+    readSaved: async () => {
+      throw new Error("disk unreadable");
+    },
+    save: async () => {},
+  });
+
+  const summary = summarizeSourceFallback({ current });
+  assert.equal(summary.refreshAttempted, false);
+  assert.match(
+    summary.refreshTransition.summary,
+    /^No refresh was attempted\./,
+  );
+  assert.doesNotMatch(summary.refreshTransition.summary, /succeeded/);
+
+  const view = sourceFallbackReviewView({ current });
+  assert.match(
+    view.announcement,
+    /Saved source list could not be read; No refresh was attempted\./,
+  );
+  assert.doesNotMatch(view.announcement, /Refresh succeeded/);
+  assert.match(renderNodes(view.body), /No refresh was attempted\./);
+});
+
 test("unreadable saved state with a successful unchanged built-in refresh is reported", async () => {
   const current = await loadSources({
     readSaved: async () => {
@@ -483,7 +520,7 @@ test("unreadable saved state with a successful unchanged built-in refresh is rep
     fetchText: async () => JSON.stringify(BUILT_IN_SOURCES),
   });
 
-  const summary = summarizeSourceFallback({ current });
+  const summary = summarizeSourceFallback({ current, refreshAttempted: true });
   assert.equal(summary.origin, "built-in-fallback");
   assert.equal(summary.revision, 1);
   assert.equal(summary.savedReadFailed, true);
@@ -493,7 +530,7 @@ test("unreadable saved state with a successful unchanged built-in refresh is rep
     /The refresh succeeded and confirmed the built-in list \(revision 1\)/,
   );
 
-  const view = sourceFallbackReviewView({ current });
+  const view = sourceFallbackReviewView({ current, refreshAttempted: true });
   const html = renderNodes(view.body);
   assert.match(html, /Built-in fallback in effect \(revision 1\)/);
   assert.match(html, /The refresh succeeded and confirmed the built-in list/);
@@ -527,6 +564,7 @@ test("unreadable saved state warning stays in unchanged and reverted announcemen
   const unchangedView = sourceFallbackReviewView({
     previous: atRevision1,
     current,
+    refreshAttempted: true,
   });
   assert.match(
     unchangedView.announcement,
@@ -536,6 +574,7 @@ test("unreadable saved state warning stays in unchanged and reverted announcemen
   const revertedView = sourceFallbackReviewView({
     previous: atRevision2,
     current,
+    refreshAttempted: true,
   });
   assert.match(
     revertedView.announcement,
@@ -552,7 +591,7 @@ test("unreadable saved state with a successful newer refresh does not claim the 
     fetchText: async () => JSON.stringify(revision2List),
   });
 
-  const summary = summarizeSourceFallback({ current });
+  const summary = summarizeSourceFallback({ current, refreshAttempted: true });
   assert.equal(summary.origin, "updated");
   assert.equal(summary.revision, 2);
   assert.equal(summary.refreshTransition.kind, "initial");
@@ -561,7 +600,7 @@ test("unreadable saved state with a successful newer refresh does not claim the 
     "No later refresh was compared. Revision 2 is active.",
   );
 
-  const view = sourceFallbackReviewView({ current });
+  const view = sourceFallbackReviewView({ current, refreshAttempted: true });
   const html = renderNodes(view.body);
   assert.match(html, /Active source list updated \(revision 2\)/);
   assert.match(html, /No later refresh was compared\. Revision 2 is active\./);
