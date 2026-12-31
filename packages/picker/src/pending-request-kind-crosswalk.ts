@@ -94,21 +94,6 @@ function kindLabel(kind: WaitingRequest["kind"]): string {
   }
 }
 
-function cloneRequest(request: WaitingRequest): WaitingRequest {
-  return Object.freeze({
-    kind: request.kind,
-    itemId: request.itemId,
-    itemName: request.itemName,
-    version: request.version,
-    operation: request.operation,
-    reason: request.reason,
-    id: request.id,
-    askedAt: request.askedAt,
-    status: request.status,
-    answeredAt: request.answeredAt,
-  });
-}
-
 function buildExplanation(
   current: WaitingRequest,
   siblings: readonly PendingRequestKindCrosswalkEntry[],
@@ -128,22 +113,28 @@ function buildExplanation(
 }
 
 /**
- * Build a read-only crosswalk of other waiting requests matching the exact
- * itemId and version of the current request, distinguishing operation and kind.
+ * Resolve the saved ID against the same waiting list used for its siblings.
+ * Return null if the request has been answered or is missing.
  */
 export function buildPendingRequestKindCrosswalk(
   current: WaitingRequest,
   queue: WaitingRequestReader,
-): PendingRequestKindCrosswalk {
-  const frozenCurrent = cloneRequest(current);
+): PendingRequestKindCrosswalk | null {
   const waiting = listPendingRequests(queue);
+  const match = waiting.find((entry) => entry.id === current.id);
+  return match ? buildCrosswalkFromWaiting(match, waiting) : null;
+}
 
+function buildCrosswalkFromWaiting(
+  current: WaitingRequest,
+  waiting: readonly WaitingRequest[],
+): PendingRequestKindCrosswalk {
   const siblings: PendingRequestKindCrosswalkEntry[] = waiting
     .filter(
       (entry) =>
-        entry.itemId === frozenCurrent.itemId &&
-        entry.version === frozenCurrent.version &&
-        entry.id !== frozenCurrent.id,
+        entry.itemId === current.itemId &&
+        entry.version === current.version &&
+        entry.id !== current.id,
     )
     .map((entry) =>
       Object.freeze({
@@ -161,13 +152,8 @@ export function buildPendingRequestKindCrosswalk(
       }),
     );
 
-  const operationsPresent = new Set<WaitingRequest["operation"]>();
-  const kindsPresent = new Set<WaitingRequest["kind"]>();
-
-  if (frozenCurrent.status === "waiting") {
-    operationsPresent.add(frozenCurrent.operation);
-    kindsPresent.add(frozenCurrent.kind);
-  }
+  const operationsPresent = new Set([current.operation]);
+  const kindsPresent = new Set([current.kind]);
   for (const sibling of siblings) {
     operationsPresent.add(sibling.operation);
     kindsPresent.add(sibling.kind);
@@ -179,16 +165,14 @@ export function buildPendingRequestKindCrosswalk(
   const distinctKinds = Object.freeze(
     KIND_ORDER.filter((kind) => kindsPresent.has(kind)),
   );
-  const totalForItemVersion =
-    siblings.length + (frozenCurrent.status === "waiting" ? 1 : 0);
 
   return Object.freeze({
-    current: frozenCurrent,
+    current,
     siblings: Object.freeze(siblings),
-    totalForItemVersion,
+    totalForItemVersion: siblings.length + 1,
     distinctOperations,
     distinctKinds,
-    explanation: buildExplanation(frozenCurrent, siblings),
+    explanation: buildExplanation(current, siblings),
   });
 }
 
@@ -277,15 +261,18 @@ export function renderPendingRequestKindCrosswalkSection(
 
 /**
  * Render a read-only pending request detail view that includes the crosswalk
- * section for sibling waiting requests of the same item and version.
+ * section, or the refreshed list if the request is no longer waiting.
  */
 export function pendingRequestDetailWithCrosswalkView(
   current: WaitingRequest,
   queue: WaitingRequestReader,
   notice?: string | null,
 ): PickerView {
-  const crosswalk = buildPendingRequestKindCrosswalk(current, queue);
-  return renderCrosswalkDetail(crosswalk, notice).view;
+  return readPendingRequestCrosswalkSelection(
+    { requestId: [current.id] },
+    queue,
+    notice,
+  ).view;
 }
 
 function renderCrosswalkDetail(
@@ -358,6 +345,7 @@ function renderCrosswalkDetail(
 export function readPendingRequestCrosswalkSelection(
   values: ActionValues,
   queue: WaitingRequestReader,
+  notice?: string | null,
 ): PendingRequestCrosswalkSelectionResult {
   // A reader can return a new queue state on each call. Refresh once per selection.
   const requests = queue.list();
@@ -367,14 +355,14 @@ export function readPendingRequestCrosswalkSelection(
     return selection;
   }
 
-  const crosswalk = buildPendingRequestKindCrosswalk(
+  const crosswalk = buildCrosswalkFromWaiting(
     selection.request,
-    snapshot,
+    listPendingRequests(snapshot),
   );
 
   return Object.freeze({
     status: "open" as const,
     crosswalk,
-    ...renderCrosswalkDetail(crosswalk),
+    ...renderCrosswalkDetail(crosswalk, notice),
   });
 }

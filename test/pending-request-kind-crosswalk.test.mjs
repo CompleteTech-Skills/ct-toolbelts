@@ -338,7 +338,7 @@ test("refreshing after one sibling is answered elsewhere drops the answered sibl
   assert.ok(remaining.every((entry) => entry.status === "waiting"));
 });
 
-test("one selection uses one queue snapshot and the next selection sees new answers", () => {
+function makeApprovalPair() {
   const input = {
     kind: "approval",
     itemId: "skill:audit",
@@ -347,13 +347,90 @@ test("one selection uses one queue snapshot and the next selection sees new answ
     operation: "download",
     reason: "Download needs approval",
   };
-  const {
-    queue,
-    created: [current, sibling],
-  } = makeQueue([
+  return makeQueue([
     input,
     { ...input, operation: "load", reason: "Load needs approval" },
   ]);
+}
+
+test("a frozen download request cannot be counted after refusal or snapshot reopen", () => {
+  const {
+    queue,
+    created: [download, load],
+  } = makeApprovalPair();
+  queue.answer(download.id, "no", "person");
+  assert.equal(download.status, "waiting");
+  assert.equal(buildPendingRequestKindCrosswalk(download, queue), null);
+
+  const reopened = makeSnapshotReader(queue.snapshot().requests);
+  assert.equal(
+    buildPendingRequestKindCrosswalk(download, reopened.reader),
+    null,
+  );
+  const remaining = buildPendingRequestKindCrosswalk(load, queue);
+  assert.equal(remaining.totalForItemVersion, 1);
+  assert.deepEqual(remaining.distinctOperations, ["load"]);
+});
+
+test("direct details refresh the list from the same snapshot when the request is refused or missing", () => {
+  const {
+    queue,
+    created: [download, load],
+  } = makeApprovalPair();
+  const before = queue.list();
+  queue.answer(download.id, "no", "person");
+  for (const snapshot of [queue.list(), queue.snapshot().requests]) {
+    let reads = 0;
+    const reader = { list: () => (++reads === 1 ? snapshot : before) };
+    const view = pendingRequestDetailWithCrosswalkView(download, reader);
+    assert.equal(reads, 1);
+    assert.equal(view.title, "Pending requests");
+    assert.match(view.announcement, /no longer waiting/i);
+    assert.match(view.announcement, /1 unanswered request waiting/i);
+    const html = renderNodes(view.body);
+    assert.ok(!html.includes(download.id));
+    assert.ok(html.includes(load.id));
+    assert.deepEqual(accessibilityProblems(view), []);
+  }
+});
+
+test("direct helpers use only the saved ID and read current fields and siblings together", () => {
+  const {
+    queue,
+    created: [download, load],
+  } = makeApprovalPair();
+  const outdated = { ...download, version: "1.3.0", reason: "Old reason" };
+  let reads = 0;
+  const reader = { list: () => (++reads === 1 ? queue.list() : []) };
+  const crosswalk = buildPendingRequestKindCrosswalk(outdated, reader);
+  assert.equal(reads, 1);
+  assert.deepEqual(crosswalk.current, download);
+  assert.ok(Object.isFrozen(crosswalk.current));
+  assert.equal(crosswalk.totalForItemVersion, 2);
+  assert.deepEqual(
+    crosswalk.siblings.map((entry) => entry.id),
+    [load.id],
+  );
+
+  reads = 0;
+  const view = pendingRequestDetailWithCrosswalkView(
+    outdated,
+    reader,
+    "Welcome back",
+  );
+  assert.equal(reads, 1);
+  assert.match(view.announcement, /^Welcome back /);
+  const html = renderNodes(view.body);
+  assert.ok(html.includes(download.reason));
+  assert.ok(html.includes(load.id));
+  assert.ok(!html.includes(outdated.reason));
+});
+
+test("one selection uses one queue snapshot and the next selection sees new answers", () => {
+  const {
+    queue,
+    created: [current, sibling],
+  } = makeApprovalPair();
   const before = queue.list();
   queue.answer(sibling.id, "no", "person");
   const after = queue.list();
