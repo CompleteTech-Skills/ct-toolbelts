@@ -144,3 +144,26 @@ test("rebuilds groups from changed inventory before a second review", () => {
     ["refused", "add-later"],
   );
 });
+
+test("does not claim a source match when an existing belt server has no address", () => {
+  const result = review(
+    [{ server: "addressless", package: "npm:@example-org/local@1.4.2" }],
+    { refused: "refuse", "add-later": "add" },
+  );
+
+  assert.deepEqual(result.existing, [
+    {
+      server: "addressless",
+      tools: ["inspect"],
+      source: null,
+      reason:
+        "already configured under this name; the belt gives no address, so the source was not compared.",
+    },
+  ]);
+  const html = renderPage(result.view);
+  assert.match(
+    html,
+    /already configured under this name; the belt gives no address, so the source was not compared\./,
+  );
+  assert.doesNotMatch(html, /already configured with a matching source/);
+});

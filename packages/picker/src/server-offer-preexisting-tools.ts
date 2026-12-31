@@ -87,7 +87,9 @@ export function serverOfferPreexistingTools(
             ? null
             : `${beltItem?.package !== undefined ? "Package" : "HTTPS address"} ${source}`,
         reason:
-          "already configured with a matching source; no new server setup question is needed.",
+          source === null
+            ? "already configured under this name; the belt gives no address, so the source was not compared."
+            : "already configured with a matching source; no new server setup question is needed.",
       });
     }
     return entries;
@@ -151,7 +153,7 @@ export function serverOfferPreexistingTools(
     el(
       "p",
       {},
-      "Existing inventory has no new setup question when the named server is already configured with a matching source. Pending, refused, addressless, and proposed additions remain separate from that inventory.",
+      "Existing inventory has no new setup question when the named server is already configured. A matching source is required only when the belt supplies an address. Pending, refused, addressless, and proposed additions remain separate from that inventory.",
     ),
     renderSection(
       "Already present",
