@@ -64,18 +64,20 @@ const createRecordingLoader = (outcomes) => {
 };
 
 const refKey = ({ kind, id }) => `${kind}\0${id}`;
-const sortRefs = (refs) =>
-  [...refs].sort((a, b) => refKey(a).localeCompare(refKey(b)));
+const savePairs = (rows) =>
+  rows
+    .map(({ ref, item }) => ({ ref, item }))
+    .sort((a, b) => refKey(a.ref).localeCompare(refKey(b.ref)));
 
-const saveQuestionRefs = (completion) =>
-  sortRefs(
-    buildSaveQuestion({
-      candidates: completion.added(),
-      events: [],
-      job: "check website",
-      takenNames: [],
-    }).items.map((entry) => entry.ref),
-  );
+function assertSaveCandidates(completion, expected) {
+  const question = buildSaveQuestion({
+    candidates: completion.added(),
+    events: [],
+    job: "check website",
+    takenNames: [],
+  });
+  assert.deepEqual(savePairs(question.items), savePairs(expected));
+}
 
 const assertOriginalBeltUnchanged = (
   completion,
@@ -88,17 +90,6 @@ const assertOriginalBeltUnchanged = (
     completion
       .added()
       .some(({ item }) => item.kind === "skill" && item.name === "check-links"),
-    false,
-  );
-  assert.equal(
-    buildSaveQuestion({
-      candidates: completion.added(),
-      events: [],
-      job: "check website",
-      takenNames: [],
-    }).items.some(
-      ({ item }) => item.kind === "skill" && item.name === "check-links",
-    ),
     false,
   );
 };
@@ -199,7 +190,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
     "check mobile layout",
   ]);
   assert.deepEqual(completion.added(), []);
-  assert.deepEqual(saveQuestionRefs(completion), []);
+  assertSaveCandidates(completion, []);
 
   const unrelatedSkill = {
     ref: { kind: "skill", id: "session:a11y-audit" },
@@ -238,10 +229,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
     ...uncoveredBase,
     "check mobile layout",
   ]);
-  assert.deepEqual(
-    saveQuestionRefs(completion),
-    sortRefs([unrelatedSkill.ref]),
-  );
+  assertSaveCandidates(completion, [unrelatedSkill]);
   assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
 
   // Add the skill that will later be removed and replaced.
@@ -257,10 +245,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
   );
   assert.deepEqual(oldMobileLoader.calls, ["loaded"]);
   assert.deepEqual(completion.missing(), [...uncoveredBase]);
-  assert.deepEqual(
-    saveQuestionRefs(completion),
-    sortRefs([unrelatedSkill.ref, removedSkill.ref]),
-  );
+  assertSaveCandidates(completion, [unrelatedSkill, removedSkill]);
   assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
 
   // Remove the individually added skill and verify the need reopens.
@@ -273,10 +258,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
   assert.deepEqual(completion.added(), [
     { ref: unrelatedSkill.ref, item: unrelatedSkill.item },
   ]);
-  assert.deepEqual(
-    saveQuestionRefs(completion),
-    sortRefs([unrelatedSkill.ref]),
-  );
+  assertSaveCandidates(completion, [unrelatedSkill]);
   assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
 
   // Later search returns an equivalent result from a different source.
@@ -339,7 +321,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
     assert.deepEqual(completion.added(), [
       { ref: unrelatedSkill.ref, item: unrelatedSkill.item },
     ]);
-    assert.deepEqual(saveQuestionRefs(completion), [unrelatedSkill.ref]);
+    assertSaveCandidates(completion, [unrelatedSkill]);
     assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
   }
   assertStillWaiting();
@@ -407,27 +389,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
   ]);
   assert.equal(completion.remove(removedSkill.ref), false);
 
-  const finalQuestion = buildSaveQuestion({
-    candidates: completion.added(),
-    events: [],
-    job: "check website",
-    takenNames: [],
-  });
-  assert.deepEqual(
-    sortRefs(finalQuestion.items.map((entry) => entry.ref)),
-    sortRefs([unrelatedSkill.ref, replacementSkill.ref]),
-  );
-  assert.equal(
-    finalQuestion.items.some(
-      (entry) =>
-        entry.ref.id === removedSkill.ref.id ||
-        (entry.item.kind === "skill" &&
-          (entry.item.name === "mobile-check" ||
-            ((entry.item.found_on ?? []).includes("skills.sh") &&
-              entry.item.name !== "a11y-audit"))),
-    ),
-    false,
-  );
+  assertSaveCandidates(completion, [unrelatedSkill, replacementSkill]);
   assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
 }
 
