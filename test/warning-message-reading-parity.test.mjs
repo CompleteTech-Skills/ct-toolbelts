@@ -24,23 +24,28 @@ const FRACTIONAL_SETTINGS = {
   multiplier: 5,
 };
 
-function tokensForRawScore(rawScore) {
+function toolForRawScore(rawScore) {
   // With 1 loaded item, totalContext = 1,000,000, multiplier = 5:
   // rawScore = (1 + 5 * tokens / 1_000_000 * 100) / 2 = (1 + tokens / 2000) / 2
   const tokens = Math.round((2 * rawScore - 1) * 2000);
   assert.equal((1 + tokens / 2000) / 2, rawScore);
-  return tokens;
+  return { kind: "tool", tokens, loaded: true };
 }
 
 function textOf(node) {
   if (typeof node === "string") return node;
-  return node.children.map(textOf).join(" ");
+  return node.children.map(textOf).join("");
+}
+
+function paragraphs(section) {
+  return section.children.map((paragraph) =>
+    textOf(paragraph).replace(/\s+/g, " ").trim(),
+  );
 }
 
 function assertAllThreeAgree({
-  score,
+  input,
   options,
-  settings,
   expectedDisplay,
   expectedLevel,
   expectedLabel,
@@ -50,7 +55,8 @@ function assertAllThreeAgree({
   expectedConfirm,
   expectedDistance,
 }) {
-  const settingsSnapshot = structuredClone(settings);
+  const settings = { ...FRACTIONAL_SETTINGS };
+  const score = scoreWithSettings(input, settings);
   const warning = describeScore(score, options);
 
   assert.equal(score.display, expectedDisplay);
@@ -63,134 +69,66 @@ function assertAllThreeAgree({
   assert.equal(warning.note, expectedNote);
   assert.equal(warning.confirm, expectedConfirm);
 
-  // 1. Loaded items view warning section
   const view = loadedItemsView({
-    loaded: [{ id: "tool-a", kind: "tool", name: "Tool A", tokens: 100 }],
+    loaded: input.items.map(({ kind, tokens }, index) => ({
+      id: `item-${index}`,
+      name: `Item ${index}`,
+      kind,
+      tokens,
+    })),
     staying: [],
     warning,
   });
-  const loadedWarningText = textOf(view.body[0]);
-
-  // 2. Plain warning text
   const plainText = scoreWarningText(warning);
-
-  // 3. Distance explanation (section and spokenText)
   const distance = describeWarningLevelDistance(score, options, settings);
-  const distanceSectionText = textOf(distance.section);
-  const distanceSpokenText = distance.spokenText;
-
-  // Settings must not be mutated
-  assert.deepEqual(settings, settingsSnapshot);
+  assert.deepEqual(settings, FRACTIONAL_SETTINGS);
   assert.deepEqual(distance.warning, warning);
 
-  const representations = [
-    ["loaded items", loadedWarningText],
-    ["plain warning text", plainText],
-    ["distance section", distanceSectionText],
-    ["distance spoken text", distanceSpokenText],
-  ];
+  // Keep each heading separate from the boundary lines, which can repeat
+  // both the current level and the displayed score.
+  const details = [expectedMessage, expectedNote].filter(
+    (line) => line !== null,
+  );
+  const expectedPlain = [expectedDisplay, expectedLabel, ...details].join(" ");
+  assert.deepEqual(
+    paragraphs(view.body[0]),
+    [`${expectedSymbol} ${expectedLabel} ${expectedDisplay}`, ...details],
+    "loaded warning",
+  );
+  assert.equal(plainText, expectedPlain, "plain warning");
 
-  for (const [name, text] of representations) {
-    assert.ok(
-      text.includes(expectedDisplay),
-      `${name} missing numeric display "${expectedDisplay}": ${text}`,
-    );
-    assert.ok(
-      text.includes(expectedLabel),
-      `${name} missing level label "${expectedLabel}": ${text}`,
-    );
-    if (expectedMessage !== null) {
-      assert.ok(
-        text.includes(expectedMessage),
-        `${name} missing message "${expectedMessage}": ${text}`,
-      );
-    } else {
-      assert.ok(
-        !text.includes(SLOW_DOWN_SENTENCE),
-        `${name} unexpectedly included slow-down sentence: ${text}`,
-      );
-      assert.ok(
-        !text.includes(WARNING_SENTENCE),
-        `${name} unexpectedly included warning sentence: ${text}`,
-      );
-    }
-    if (expectedNote !== null) {
-      assert.ok(
-        text.includes(expectedNote),
-        `${name} missing note "${expectedNote}": ${text}`,
-      );
-    } else {
-      assert.ok(
-        !text.includes("Estimate:"),
-        `${name} unexpectedly included estimate note: ${text}`,
-      );
-    }
-  }
-
-  // Distance explanation checks
-  if (expectedDistance === null) {
-    assert.doesNotMatch(
-      distanceSectionText,
-      /limit just reached|fall by|stays at/,
-    );
-    assert.doesNotMatch(
-      distanceSpokenText,
-      /limit just reached|fall by|stays at/,
-    );
-  } else {
+  const explanation = [];
+  if (expectedDistance !== null) {
     const { threshold, drop, target, lowerLabel } = expectedDistance;
-    const reachedLine = `${expectedLabel} limit just reached: ${threshold}.`;
-    const dropLine = `The score must fall by ${drop} to ${target} to enter ${lowerLabel}.`;
-    const boundaryLine = `At exactly ${threshold}, the score stays at ${expectedLabel}.`;
-    for (const [name, text] of [
-      ["distance section", distanceSectionText],
-      ["distance spoken text", distanceSpokenText],
-    ]) {
-      assert.ok(
-        text.includes(reachedLine),
-        `${name} missing "${reachedLine}": ${text}`,
-      );
-      assert.ok(
-        text.includes(dropLine),
-        `${name} missing "${dropLine}": ${text}`,
-      );
-      assert.ok(
-        text.includes(boundaryLine),
-        `${name} missing "${boundaryLine}": ${text}`,
-      );
-      // Never suggest landing exactly on the threshold enters the lower level
-      assert.ok(
-        !text.includes(`to ${threshold} to enter ${lowerLabel}`),
-        `${name} wrongly suggests landing on ${threshold} enters ${lowerLabel}: ${text}`,
-      );
-    }
+    explanation.push(
+      `${expectedLabel} limit just reached: ${threshold}.`,
+      `The score must fall by ${drop} to ${target} to enter ${lowerLabel}.`,
+      `At exactly ${threshold}, the score stays at ${expectedLabel}.`,
+    );
+  }
+  if (expectedConfirm === "click") {
+    explanation.push("A confirmation click is required.");
+  } else if (expectedConfirm === "waiting") {
+    explanation.push("Waiting for a person to confirm.");
   }
 
-  // Confirmation text and mayLoad behavior remain unchanged
-  if (expectedConfirm === "click") {
-    assert.equal(mayLoad(warning, false), false);
-    assert.equal(mayLoad(warning, true), true);
-    assert.ok(
-      distanceSectionText.includes("A confirmation click is required."),
-    );
-    assert.ok(distanceSpokenText.includes("A confirmation click is required."));
-  } else if (expectedConfirm === "waiting") {
-    assert.equal(mayLoad(warning, false), false);
-    assert.equal(mayLoad(warning, true), false);
-    assert.ok(distanceSectionText.includes("Waiting for a person to confirm."));
-    assert.ok(distanceSpokenText.includes("Waiting for a person to confirm."));
-  } else {
-    assert.equal(mayLoad(warning, false), true);
-    assert.equal(mayLoad(warning, true), true);
-    assert.doesNotMatch(
-      distanceSectionText,
-      /confirmation click is required|Waiting for a person to confirm/,
-    );
-    assert.doesNotMatch(
-      distanceSpokenText,
-      /confirmation click is required|Waiting for a person to confirm/,
-    );
-  }
+  assert.deepEqual(
+    paragraphs(distance.section),
+    [
+      `${expectedSymbol} ${expectedLabel}: ${expectedDisplay}`,
+      ...details,
+      ...explanation,
+    ],
+    "distance section",
+  );
+  assert.equal(
+    distance.spokenText,
+    [expectedPlain, ...explanation].join(" "),
+    "spoken distance",
+  );
+  assert.equal(mayLoad(warning, false), expectedConfirm === "none");
+  assert.equal(mayLoad(warning, true), expectedConfirm !== "waiting");
+  return score;
 }
 
 test("fractional-tenth scores and fractional thresholds agree across all three representations", () => {
@@ -252,23 +190,12 @@ test("fractional-tenth scores and fractional thresholds agree across all three r
   ];
 
   for (const c of cases) {
-    const score = scoreWithSettings(
-      {
-        items: [
-          {
-            kind: "tool",
-            tokens: tokensForRawScore(c.rawScore),
-            loaded: true,
-          },
-        ],
+    assertAllThreeAgree({
+      input: {
+        items: [toolForRawScore(c.rawScore)],
         totalContext: TOTAL_CONTEXT,
       },
-      FRACTIONAL_SETTINGS,
-    );
-    assertAllThreeAgree({
-      score,
       options: { estimate: c.estimate, personPresent: c.personPresent },
-      settings: FRACTIONAL_SETTINGS,
       ...c,
     });
   }
@@ -367,23 +294,12 @@ test("half-up crossings around fractional thresholds agree across all three repr
   ];
 
   for (const c of cases) {
-    const score = scoreWithSettings(
-      {
-        items: [
-          {
-            kind: "tool",
-            tokens: tokensForRawScore(c.rawScore),
-            loaded: true,
-          },
-        ],
+    assertAllThreeAgree({
+      input: {
+        items: [toolForRawScore(c.rawScore)],
         totalContext: TOTAL_CONTEXT,
       },
-      FRACTIONAL_SETTINGS,
-    );
-    assertAllThreeAgree({
-      score,
       options: { estimate: true, personPresent: true },
-      settings: FRACTIONAL_SETTINGS,
       expectedNote: ESTIMATE_NOTE,
       ...c,
     });
@@ -443,51 +359,52 @@ test("whole-number displays without trailing zeros agree with fractional thresho
   ];
 
   for (const c of cases) {
-    const score = scoreWithSettings(
-      {
-        items: [
-          {
-            kind: "tool",
-            tokens: tokensForRawScore(c.rawScore),
-            loaded: true,
-          },
-        ],
+    assertAllThreeAgree({
+      input: {
+        items: [toolForRawScore(c.rawScore)],
         totalContext: TOTAL_CONTEXT,
       },
-      FRACTIONAL_SETTINGS,
-    );
-    assert.ok(
-      !score.display.includes("."),
-      `expected whole display: ${score.display}`,
-    );
-    assertAllThreeAgree({
-      score,
       options: { estimate: false, personPresent: true },
-      settings: FRACTIONAL_SETTINGS,
       expectedNote: null,
       ...c,
     });
   }
 });
 
-test("strong warning with nobody present stays in waiting confirmation across all representations", () => {
-  const score = scoreWithSettings(
-    {
+test("resident and new items each count once at a fractional warning boundary", () => {
+  // With two items and 97,400 tokens the raw score is 25.35.
+  const score = assertAllThreeAgree({
+    input: {
       items: [
-        {
-          kind: "tool",
-          tokens: tokensForRawScore(75.75),
-          loaded: true,
-        },
+        { kind: "skill", tokens: 40_000, loaded: true, resident: true },
+        { kind: "tool", tokens: 57_400, loaded: true },
       ],
-      totalContext: TOTAL_CONTEXT,
+      freeContext: 960_000,
     },
-    FRACTIONAL_SETTINGS,
-  );
+    options: { estimate: false, personPresent: true },
+    expectedDisplay: "25.4",
+    expectedLevel: "warning",
+    expectedLabel: "Warning",
+    expectedSymbol: "!",
+    expectedMessage: WARNING_SENTENCE,
+    expectedNote: null,
+    expectedConfirm: "none",
+    expectedDistance: {
+      threshold: "25.4",
+      drop: "0.1",
+      target: "25.3",
+      lowerLabel: "Good",
+    },
+  });
+  assert.equal(score.itemCount, 2);
+  assert.equal(score.tokensUsed, 97_400);
+  assert.equal(score.contextCapacity, TOTAL_CONTEXT);
+});
+
+test("strong warning with nobody present stays in waiting confirmation across all representations", () => {
   assertAllThreeAgree({
-    score,
+    input: { items: [toolForRawScore(75.75)], totalContext: TOTAL_CONTEXT },
     options: { estimate: true, personPresent: false },
-    settings: FRACTIONAL_SETTINGS,
     expectedDisplay: "75.8",
     expectedLevel: "strong-warning",
     expectedLabel: "Strong warning",
@@ -505,23 +422,9 @@ test("strong warning with nobody present stays in waiting confirmation across al
 });
 
 test("returning to unknown context clears slow-down text and boundary claims across all representations", () => {
-  const warningScore = scoreWithSettings(
-    {
-      items: [
-        {
-          kind: "tool",
-          tokens: tokensForRawScore(77.1),
-          loaded: true,
-        },
-      ],
-      totalContext: TOTAL_CONTEXT,
-    },
-    FRACTIONAL_SETTINGS,
-  );
   assertAllThreeAgree({
-    score: warningScore,
+    input: { items: [toolForRawScore(77.1)], totalContext: TOTAL_CONTEXT },
     options: { estimate: false, personPresent: false },
-    settings: FRACTIONAL_SETTINGS,
     expectedDisplay: "77.1",
     expectedLevel: "strong-warning",
     expectedLabel: "Strong warning",
@@ -537,22 +440,9 @@ test("returning to unknown context clears slow-down text and boundary claims acr
     },
   });
 
-  const unknownScore = scoreWithSettings(
-    {
-      items: [
-        {
-          kind: "tool",
-          tokens: tokensForRawScore(77.1),
-          loaded: true,
-        },
-      ],
-    },
-    FRACTIONAL_SETTINGS,
-  );
   assertAllThreeAgree({
-    score: unknownScore,
+    input: { items: [toolForRawScore(77.1)] },
     options: { estimate: true, personPresent: false },
-    settings: FRACTIONAL_SETTINGS,
     expectedDisplay: "unknown",
     expectedLevel: null,
     expectedLabel: "Unknown",
