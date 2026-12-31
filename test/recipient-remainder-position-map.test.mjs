@@ -52,7 +52,7 @@ const previewRows = (items) =>
           server: item.server,
           tool: tool.name,
           fingerprint: tool.fingerprint,
-          address: item.package ?? null,
+          address: item.package ?? item.url ?? null,
         })),
   );
 const mapFor = (items, review) =>
@@ -254,6 +254,72 @@ test("a recheck rejects an earlier proposal containing a now excluded row", () =
         earlier.proposedItems,
       ),
     /Remainder row/,
+  );
+});
+
+test("tool origins must match across the preview, reviewed entries and proposal", () => {
+  const local = localServer("primary", ["first", "last"]);
+  const packaged = server("primary", ["first", "last"]);
+  const remote = { ...local, url: "https://example.org/tools" };
+  const reviewFor = (item) =>
+    reviewRecipientRemainderProvenance({
+      items: [item],
+      facts: facts(new Set()),
+      choice: "load-all",
+    });
+  assert.equal(reviewFor(local).excluded[0].reason, "server-without-address");
+  for (const [original, other] of [
+    [packaged, local],
+    [packaged, { ...packaged, package: "npm:@example/primary@2.0.0" }],
+    [packaged, remote],
+    [remote, { ...remote, url: "https://example.org/other" }],
+  ]) {
+    const items = [original];
+    const rows = previewRows(items);
+    const review = reviewFor(original);
+    assert.throws(
+      () => recipientRemainderPositionMap(previewRows([other]), items, review),
+      /Import preview rows/,
+    );
+    assert.throws(
+      () => recipientRemainderPositionMap(rows, items, review, [other]),
+      /Remainder row/,
+    );
+    const remaining = [
+      { ...review.remaining[0], package: other.package, url: other.url },
+    ];
+    assert.throws(
+      () =>
+        recipientRemainderPositionMap(rows, items, { ...review, remaining }),
+      /Remainder row/,
+    );
+  }
+});
+
+test("a URL server keeps its origin when proposed tools are filtered and reordered", () => {
+  const item = {
+    ...localServer("primary", ["first", "middle", "last"]),
+    url: "https://example.org/tools",
+  };
+  const review = reviewRecipientRemainderProvenance({
+    items: [item],
+    facts: facts(new Set()),
+    choice: "load-all",
+  });
+  const result = recipientRemainderPositionMap(
+    previewRows([item]),
+    [item],
+    review,
+    [{ ...item, tools: [item.tools[2], item.tools[0]] }],
+  );
+  assert.equal(result.canLoad, true);
+  assert.deepEqual(
+    result.rows.map((row) => [row.address, row.remainingPosition]),
+    [
+      [item.url, 2],
+      [item.url, null],
+      [item.url, 1],
+    ],
   );
 });
 

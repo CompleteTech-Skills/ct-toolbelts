@@ -19,6 +19,7 @@ type RowIdentity =
   | {
       readonly kind: "tool";
       readonly server: string;
+      readonly address: string | null;
       readonly tool: string;
       readonly fingerprint: string;
     };
@@ -54,6 +55,7 @@ function rowsForItem(item: LoadableItem): RowIdentity[] {
   return item.tools.map((tool) => ({
     kind: "tool",
     server: item.server,
+    address: item.package ?? item.url ?? null,
     tool: tool.name,
     fingerprint: tool.fingerprint,
   }));
@@ -73,6 +75,7 @@ function sameRow(left: RowIdentity, right: RowIdentity): boolean {
     left.kind === "tool" &&
     right.kind === "tool" &&
     left.server === right.server &&
+    left.address === right.address &&
     left.tool === right.tool &&
     left.fingerprint === right.fingerprint
   );
