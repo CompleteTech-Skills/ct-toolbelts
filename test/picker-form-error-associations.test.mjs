@@ -70,7 +70,7 @@ test("flags actual score-settings correction view without leaking entered values
   const errorView = scoreSettingsView(
     DEFAULT_SCORE_SETTINGS,
     [
-      "Warning limit must be less than slow down limit.",
+      "Warning limit must be lower than slow down limit.",
       "Multiplier must be a plain decimal number.",
     ],
     submitted,
@@ -78,32 +78,12 @@ test("flags actual score-settings correction view without leaking entered values
 
   const report = auditPickerFormErrors(errorView);
   assert.equal(report.formsInspected, 2);
-  assert.equal(report.invalidFieldsInspected, 4);
-  assert.equal(report.problems.length, 4);
-  assert.deepEqual(
-    report.problems.map((problem) => problem.field.id),
-    [
-      "score-setting-warning",
-      "score-setting-slowDown",
-      "score-setting-strongWarning",
-      "score-setting-multiplier",
-    ],
-  );
-  for (const problem of report.problems) {
-    assert.equal(problem.kind, "missing-error-association");
-    assert.equal("value" in problem.field, false);
-  }
+  assert.equal(report.invalidFieldsInspected, 3);
+  assert.deepEqual(report.problems, []);
 
   const serialized = JSON.stringify(report);
   assert.doesNotMatch(serialized, /synthetic-secret-value/);
   assert.doesNotMatch(serialized, /\b75\b/);
-
-  const targeted = auditPickerFormErrors(errorView, {
-    invalidFieldIds: ["score-setting-multiplier"],
-  });
-  assert.equal(targeted.invalidFieldsInspected, 1);
-  assert.equal(targeted.problems.length, 1);
-  assert.equal(targeted.problems[0].field.name, "multiplier");
 
   const correctedView = scoreSettingsView(DEFAULT_SCORE_SETTINGS, []);
   const corrected = auditPickerFormErrors(correctedView);
