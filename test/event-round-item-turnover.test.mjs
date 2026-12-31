@@ -280,6 +280,7 @@ test("separates unload followed by automatic reload of same identity in the same
   ]);
   assert.deepEqual(round2.loadedAndRemoved, []);
   assert.deepEqual(round2.carriedOut, round2.arrived);
+  assert.equal(round2.arrived[0].usedInSession, true);
 });
 
 test("tracks repeated loads in active lifetime and keeps equal IDs of different kinds separate", async (t) => {
