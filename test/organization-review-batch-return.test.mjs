@@ -102,6 +102,33 @@ test("batch return routes overview pagination and cancel to the matching page", 
     /showing 6-6 of 6 organizations/i,
   );
   assert.match(renderUpdate(returned.view).main, /cancelled/i);
+  assert.match(
+    renderUpdate(returned.view).main,
+    /showing 6-6 of 6 organizations/i,
+  );
+});
+
+test("cancel announces when the requested return organization was removed", () => {
+  const organizations = [
+    { login: "alpha", membership: "unchecked" },
+    { login: "charlie", membership: "unchecked" },
+  ];
+  const returned = readOrganizationReviewBatchReturn(
+    { action: ["cancel"], returnOrganization: ["bravo"] },
+    organizations,
+    { login: "bravo" },
+  );
+
+  assert.equal(returned.status, "cancelled");
+  assert.match(
+    returned.explanation,
+    /bravo was removed from the organization list/i,
+  );
+  assert.match(
+    renderUpdate(returned.view).main,
+    /bravo was removed from the organization list/i,
+  );
+  assert.equal(returned.granted, false);
 });
 
 test("selected warnings reuse case-insensitive membership facts and conflicts", () => {

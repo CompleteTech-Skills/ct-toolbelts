@@ -50,6 +50,7 @@ export type OrganizationReviewBatchOptions = {
   readonly previousOrganizations?: readonly OwnOrganization[];
   readonly cancelled?: boolean;
   readonly overviewPage?: number;
+  readonly returnOrganization?: string;
 };
 
 export type OrganizationReviewBatchReturnResult = {
@@ -295,6 +296,9 @@ function buildView(params: {
 
   if (status === "cancelled") {
     body.push(
+      el("section", {}, el("h2", {}, overview.title), ...overview.body),
+    );
+    body.push(
       el(
         "p",
         {},
@@ -403,7 +407,12 @@ export function resumeOrganizationReviewBatch(
   if (options?.cancelled === true) {
     const subject =
       cursorLogin === null ? "this organization review" : cursorLogin;
-    const explanation = `Organization membership review for ${subject} was cancelled. No organization was marked, no settings were saved, and no permissions were granted.`;
+    const returnLogin = normalizedLogin(options.returnOrganization);
+    const removedPrefix =
+      returnLogin !== null && !indexed.has(returnLogin)
+        ? `${returnLogin} was removed from the organization list. `
+        : "";
+    const explanation = `${removedPrefix}Organization membership review for ${subject} was cancelled. No organization was marked, no settings were saved, and no permissions were granted.`;
     return Object.freeze({
       status: "cancelled",
       previousOrganization: cursorLogin,
@@ -706,6 +715,7 @@ export function readOrganizationReviewBatchReturn(
     return resumeOrganizationReviewBatch(organizations, cursor, {
       ...options,
       cancelled: true,
+      ...(returnLogin === null ? {} : { returnOrganization: returnLogin }),
       ...(returnIndex >= 0
         ? {
             overviewPage: Math.floor(
