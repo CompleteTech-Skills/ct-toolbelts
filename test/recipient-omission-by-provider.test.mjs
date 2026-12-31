@@ -316,6 +316,105 @@ test("keeps provider id unknown separate from skills with no provider fact", () 
   }
 });
 
+test("uses the provider id when one id has conflicting display names", () => {
+  const alpha = skillItem(
+    "alpha",
+    "github.com/example/alpha-skills",
+    "skills/alpha",
+  );
+  const beta = skillItem(
+    "beta",
+    "github.com/example/beta-skills",
+    "skills/beta",
+  );
+  const providerFacts = [
+    {
+      skill: skillIdentity(alpha),
+      provider: { id: "prov-shared", displayName: "Acme Skills" },
+    },
+    {
+      skill: skillIdentity(beta),
+      provider: { id: "prov-shared", displayName: "Acme Skills Ltd" },
+    },
+  ];
+
+  for (const items of [
+    [alpha, beta],
+    [beta, alpha],
+  ]) {
+    const belt = { name: "conflicting-names", version: "1.0.0", items };
+    const review = reviewRecipientAvailability(belt, {
+      repoAccess: (repo) =>
+        repo === "github.com/example/alpha-skills" ? "readable" : "no-access",
+      serverPresent: () => false,
+    });
+    const summary = summarizeRecipientOmissionsByProvider(
+      review,
+      providerFacts,
+    );
+
+    assert.equal(summary.skillProviders.length, 1);
+    assert.equal(summary.skillProviders[0].providerId, "prov-shared");
+    assert.equal(summary.skillProviders[0].displayName, "prov-shared");
+    assert.equal(summary.skillProviders[0].label, "prov-shared");
+    assert.equal(summary.skillProviders[0].availableCount, 1);
+    assert.equal(summary.skillProviders[0].unavailableCount, 1);
+    assert.deepEqual(
+      summary.skillProviders[0].omissions.map((omission) => omission.name),
+      ["beta"],
+    );
+  }
+});
+
+test("disambiguates a real provider named like the no-fact group", () => {
+  const knownSkill = skillItem(
+    "known",
+    "github.com/example/known-skills",
+    "skills/known",
+  );
+  const noFactSkill = skillItem(
+    "no-fact",
+    "github.com/example/no-fact-skills",
+    "skills/no-fact",
+  );
+  const belt = {
+    name: "provider-label-collision",
+    version: "1.0.0",
+    items: [knownSkill, noFactSkill],
+  };
+  const review = reviewRecipientAvailability(belt, {
+    repoAccess: (repo) =>
+      repo === "github.com/example/known-skills" ? "readable" : "no-access",
+    serverPresent: () => false,
+  });
+  const providerFacts = [
+    {
+      skill: skillIdentity(knownSkill),
+      provider: { id: "prov-no-fact", displayName: UNKNOWN_PROVIDER_LABEL },
+    },
+  ];
+
+  const summary = summarizeRecipientOmissionsByProvider(review, providerFacts);
+  const realProvider = summary.skillProviders.find(
+    (group) => group.providerId === "prov-no-fact",
+  );
+  const noProvider = summary.skillProviders.find(
+    (group) => group.providerId === null,
+  );
+  assert.ok(realProvider);
+  assert.ok(noProvider);
+  assert.equal(realProvider.label, `${UNKNOWN_PROVIDER_LABEL} (prov-no-fact)`);
+  assert.equal(noProvider.label, UNKNOWN_PROVIDER_LABEL);
+  assert.equal(realProvider.availableCount, 1);
+  assert.equal(realProvider.unavailableCount, 0);
+  assert.equal(noProvider.availableCount, 0);
+  assert.equal(noProvider.unavailableCount, 1);
+  assert.deepEqual(
+    noProvider.omissions.map((omission) => omission.name),
+    ["no-fact"],
+  );
+});
+
 test("lists addressless and addressed tool servers separately from skill providers", () => {
   const skill = skillItem("doc-lint", "github.com/docs/skills", "skills/lint");
   const missingServer = toolServerItem("local-helper", [

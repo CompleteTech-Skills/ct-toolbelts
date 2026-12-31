@@ -26,7 +26,7 @@ import {
   type RecipientChoiceScreenOptions,
 } from "./recipient-choice-screen.ts";
 
-export const UNKNOWN_PROVIDER_LABEL = "Unknown provider";
+export const UNKNOWN_PROVIDER_LABEL = "No provider fact";
 
 export type RecipientSkillIdentity = {
   readonly name: string;
@@ -107,6 +107,7 @@ type ResolvedProvider = {
 type MutableSkillProviderGroup = {
   readonly providerId: string | null;
   displayName: string;
+  displayNameConflict: boolean;
   availableCount: number;
   unavailableCount: number;
   readonly omissions: RecipientProviderSkillOmission[];
@@ -183,7 +184,12 @@ function indexProviderFacts(
     if (existing === null && resolved === null) {
       continue;
     }
-    if (existing !== null && resolved !== null && existing.id === resolved.id) {
+    if (
+      existing !== null &&
+      resolved !== null &&
+      existing.id === resolved.id &&
+      existing.displayName === resolved.displayName
+    ) {
       continue;
     }
     // Conflicting provider facts for the same exact skill identity stay unknown.
@@ -202,6 +208,13 @@ function buildProviderLabels(
   const displayNameCounts = new Map<string, number>();
   for (const group of groups) {
     if (group.providerId === null) continue;
+    if (group.displayName === UNKNOWN_PROVIDER_LABEL) {
+      displayNameCounts.set(
+        group.displayName,
+        (displayNameCounts.get(group.displayName) ?? 0) + 1,
+      );
+      continue;
+    }
     const current = displayNameCounts.get(group.displayName) ?? 0;
     displayNameCounts.set(group.displayName, current + 1);
   }
@@ -217,7 +230,9 @@ function buildProviderLabels(
       group.providerId,
       count > 1
         ? `${group.displayName} (${group.providerId})`
-        : group.displayName,
+        : group.displayName === UNKNOWN_PROVIDER_LABEL
+          ? `${group.displayName} (${group.providerId})`
+          : group.displayName,
     );
   }
   return labels;
@@ -250,13 +265,16 @@ export function summarizeRecipientOmissionsByProvider<
     resolved: ResolvedProvider | null,
   ): MutableSkillProviderGroup {
     if (resolved === null || resolved.id === null) {
-      unknownProviderGroup ??= {
-        providerId: null,
-        displayName: UNKNOWN_PROVIDER_LABEL,
-        availableCount: 0,
-        unavailableCount: 0,
-        omissions: [],
-      };
+      if (unknownProviderGroup === undefined) {
+        unknownProviderGroup = {
+          providerId: null,
+          displayName: UNKNOWN_PROVIDER_LABEL,
+          displayNameConflict: false,
+          availableCount: 0,
+          unavailableCount: 0,
+          omissions: [],
+        };
+      }
       return unknownProviderGroup;
     }
 
@@ -266,11 +284,17 @@ export function summarizeRecipientOmissionsByProvider<
       group = {
         providerId: resolved.id,
         displayName: resolved.displayName,
+        displayNameConflict: false,
         availableCount: 0,
         unavailableCount: 0,
         omissions: [],
       };
       providerGroups.set(key, group);
+    } else if (group.displayName !== resolved.displayName) {
+      // A provider ID with inconsistent names has no stable display name.
+      // Use its ID so the heading is independent of item availability/order.
+      group.displayNameConflict = true;
+      group.displayName = resolved.id;
     }
     return group;
   }
@@ -380,7 +404,9 @@ export function summarizeRecipientOmissionsByProvider<
       const label =
         group.providerId === null
           ? UNKNOWN_PROVIDER_LABEL
-          : (providerLabels.get(group.providerId) ?? group.displayName);
+          : group.displayNameConflict
+            ? group.providerId
+            : (providerLabels.get(group.providerId) ?? group.displayName);
       return Object.freeze({
         providerId: group.providerId,
         displayName: group.displayName,
