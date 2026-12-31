@@ -253,8 +253,16 @@ export function accessibilityProblems(
       isEnabledNativeAction(node, tag, ancestors);
     const isSelfAriaHidden = isAriaHidden(node);
     const isAncestorAriaHidden = ancestors.some(isAriaHidden);
+    const isHiddenOrInert =
+      hasAttribute(node, "hidden") ||
+      hasAttribute(node, "inert") ||
+      ancestors.some(
+        (ancestor) =>
+          hasAttribute(ancestor, "hidden") || hasAttribute(ancestor, "inert"),
+      );
     const isKeyboardReachableHiddenAction =
       (isSelfAriaHidden || isAncestorAriaHidden) &&
+      !isHiddenOrInert &&
       (tabindexValue === undefined || tabindexValue >= 0) &&
       isEnabledNativeAction(node, tag, ancestors);
 

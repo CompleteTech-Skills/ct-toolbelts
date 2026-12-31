@@ -269,7 +269,7 @@ function renderAffectedRepo<T extends LoadableItem>(
   return el(
     "section",
     {},
-    el("h4", {}, cleanText(repo.repo)),
+    el("h3", {}, cleanText(repo.repo)),
     el(
       "p",
       {},
@@ -410,7 +410,7 @@ export function recipientRepoPathReviewView<T extends LoadableItem>(
       el(
         "section",
         {},
-        el("h3", {}, "Affected repositories (0)"),
+        el("h2", {}, "Affected repositories (0)"),
         el("p", {}, "No repository access issues remain."),
       ),
     );
@@ -419,7 +419,7 @@ export function recipientRepoPathReviewView<T extends LoadableItem>(
       el(
         "section",
         {},
-        el("h3", {}, `Affected repositories (${review.repositories.length})`),
+        el("h2", {}, `Affected repositories (${review.repositories.length})`),
         ...review.repositories.map(renderAffectedRepo),
       ),
     );
@@ -431,7 +431,7 @@ export function recipientRepoPathReviewView<T extends LoadableItem>(
         "section",
         {},
         el(
-          "h3",
+          "h2",
           {},
           `Other unavailable items (${review.otherUnavailable.length})`,
         ),
@@ -445,7 +445,7 @@ export function recipientRepoPathReviewView<T extends LoadableItem>(
       el(
         "section",
         {},
-        el("h3", {}, "Items that remain (0)"),
+        el("h2", {}, "Items that remain (0)"),
         el("p", {}, "No items remain available to load."),
       ),
     );
@@ -454,7 +454,7 @@ export function recipientRepoPathReviewView<T extends LoadableItem>(
       el(
         "section",
         {},
-        el("h3", {}, `Items that remain (${review.available.length})`),
+        el("h2", {}, `Items that remain (${review.available.length})`),
         el("ul", {}, ...review.available.map(renderAvailableItem)),
       ),
     );
@@ -464,7 +464,7 @@ export function recipientRepoPathReviewView<T extends LoadableItem>(
     el(
       "section",
       {},
-      el("h3", {}, "Available choices"),
+      el("h2", {}, "Available choices"),
       el(
         "ul",
         {},

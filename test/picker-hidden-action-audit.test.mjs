@@ -186,6 +186,32 @@ test("flags descendant setting aria-hidden to false beneath a hidden ancestor", 
   assert.match(problems[1].message, /a "Go".*aria-hidden ancestor/);
 });
 
+test("does not flag aria-hidden controls inside hidden or inert subtrees", () => {
+  const problems = accessibilityProblems(
+    view(
+      el(
+        "div",
+        { hidden: true, "aria-hidden": "true" },
+        el("button", {}, "Hidden ancestor"),
+      ),
+      el(
+        "div",
+        { inert: true, "aria-hidden": "true" },
+        el("button", {}, "Inert ancestor"),
+      ),
+      el("button", { hidden: true, "aria-hidden": "true" }, "Hidden control"),
+      el("button", { inert: true, "aria-hidden": "true" }, "Inert control"),
+    ),
+  );
+
+  assert.deepEqual(
+    problems.filter((problem) =>
+      problem.message.includes("Keyboard-reachable"),
+    ),
+    [],
+  );
+});
+
 test("identifies unnamed controls using id or name attribute when no label or text exists", () => {
   const problems = accessibilityProblems(
     view(

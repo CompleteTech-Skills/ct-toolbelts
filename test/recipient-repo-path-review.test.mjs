@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { checkAvailability } from "../packages/core/src/unavailable-items.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
+import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
   buildRecipientRepoPathReview,
   recipientRepoPathReviewView,
@@ -146,6 +147,10 @@ test("groups affected skills by exact repo with folder, commit, repeated names, 
   );
 
   const view = recipientRepoPathReviewView(availability);
+  assert.equal(
+    accessibilityProblems(view).some((problem) => problem.rule === "heading"),
+    false,
+  );
   const html = renderPage(view);
   assert.equal(view.title, "Repository access details");
   assert.ok(!html.includes("<form"), "read-only view must not emit forms");

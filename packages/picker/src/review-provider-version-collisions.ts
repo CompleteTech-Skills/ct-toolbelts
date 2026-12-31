@@ -1,6 +1,10 @@
 /** Read-only detail for approval questions sharing a provider and visible name. */
 
-import type { ApprovalItem } from "./belt-approval.ts";
+import {
+  providerDisplayLabels,
+  providerGroupKey,
+  type ApprovalItem,
+} from "./belt-approval.ts";
 
 type ReviewRow = Pick<
   ApprovalItem,
@@ -16,10 +20,6 @@ type ReviewRow = Pick<
 
 function groupKey(item: ReviewRow): string {
   return JSON.stringify([item.provider, item.name]);
-}
-
-function providerLabel(provider: string | null): string {
-  return provider ?? "Provider not known";
 }
 
 function itemContext(item: ReviewRow): string {
@@ -68,11 +68,12 @@ export function reviewProviderVersionCollisionDetails(
   }
 
   const details: string[] = [];
+  const labels = providerDisplayLabels(rows);
   for (const group of groups.values()) {
     if (group.length < 2) continue;
     const prefixes = shortestUniquePrefixes(group.map((row) => row.version));
     details.push(
-      `${providerLabel(group[0]!.provider)} / ${group[0]!.name} (${group.length} approval questions)`,
+      `${labels.get(providerGroupKey(group[0]!.provider))} / ${group[0]!.name} (${group.length} approval questions)`,
     );
     group.forEach((row, index) => {
       const sameVersionCount = group.filter(

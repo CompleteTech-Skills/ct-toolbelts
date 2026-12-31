@@ -88,3 +88,21 @@ test("returns null when there is no same-provider same-name question collision",
     null,
   );
 });
+
+test("distinguishes unknown provider from a provider named Provider not known", () => {
+  const detail = reviewProviderVersionCollisionDetails([
+    item("unknown-a", { provider: null, version: "1.0.0" }),
+    item("unknown-b", { provider: null, version: "1.0.0" }),
+    item("named-a", { provider: "Provider not known", version: "1.0.0" }),
+    item("named-b", { provider: "Provider not known", version: "1.0.0" }),
+  ]);
+
+  assert.match(
+    detail,
+    /Provider not known \(unknown publisher\) \/ shared-name \(2 approval questions\)/,
+  );
+  assert.match(
+    detail,
+    /Provider not known \(named provider\) \/ shared-name \(2 approval questions\)/,
+  );
+});
