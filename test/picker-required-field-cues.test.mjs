@@ -146,6 +146,43 @@ test("ignores optional sibling instructions for required radios and keeps radio 
   assert.equal(requiredFieldCueProblems(withoutFieldset).length, 1);
 });
 
+test("ignores fieldset text associated with a different control", () => {
+  const makeFieldset = (otherControl) =>
+    el(
+      "fieldset",
+      {},
+      el("legend", {}, "Approval"),
+      el(
+        "label",
+        {},
+        el("input", { type: "radio", name: "choice", required: true }),
+        "Yes",
+      ),
+      el("label", {}, el("input", { type: "radio", name: "choice" }), "No"),
+      ...otherControl,
+    );
+
+  const describedHint = view(
+    makeFieldset([
+      el("p", { id: "reason-help" }, "Optional: explain your choice."),
+      el(
+        "label",
+        {},
+        "Reason",
+        el("input", { name: "reason", "aria-describedby": "reason-help" }),
+      ),
+    ]),
+  );
+  const plainControlContainer = view(
+    makeFieldset([
+      el("div", {}, "Comment (optional)", el("input", { name: "comment" })),
+    ]),
+  );
+
+  assert.deepEqual(requiredFieldCueProblems(describedHint), []);
+  assert.deepEqual(requiredFieldCueProblems(plainControlContainer), []);
+});
+
 test("ignores disabled controls, optional fields, and unexplained asterisks", () => {
   const candidate = view(
     el(

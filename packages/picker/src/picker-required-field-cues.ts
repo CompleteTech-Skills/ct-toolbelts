@@ -31,7 +31,24 @@ function textOf(nodes: readonly ViewNode[]): string {
     .trim();
 }
 
-function groupInstructions(nodes: readonly ViewNode[]): string {
+function containsNonGroupControl(
+  node: ViewElement,
+  radioNodes: ReadonlySet<ViewElement>,
+): boolean {
+  if (["input", "select", "textarea"].includes(node.tag.toLowerCase())) {
+    return !radioNodes.has(node);
+  }
+  return node.children.some(
+    (child) =>
+      typeof child !== "string" && containsNonGroupControl(child, radioNodes),
+  );
+}
+
+function groupInstructions(
+  nodes: readonly ViewNode[],
+  radioNodes: ReadonlySet<ViewElement>,
+  describedByOtherControls: ReadonlySet<string>,
+): string {
   const text: string[] = [];
   const visit = (items: readonly ViewNode[]) => {
     for (const item of items) {
@@ -40,7 +57,9 @@ function groupInstructions(nodes: readonly ViewNode[]): string {
       } else if (
         !new Set(["label", "input", "select", "textarea"]).has(
           item.tag.toLowerCase(),
-        )
+        ) &&
+        !containsNonGroupControl(item, radioNodes) &&
+        !describedByOtherControls.has(attribute(item, "id") ?? "")
       ) {
         visit(item.children);
       }
@@ -212,12 +231,28 @@ export function requiredFieldCueProblems(
       label = radioName;
       const legend = groupLegend(entry.ancestors);
       group = legend?.label ?? null;
+      const radioNodes = new Set(related.map((item) => item.node));
+      const describedByOtherControls = new Set(
+        controls
+          .filter((item) => !radioNodes.has(item.node))
+          .flatMap((item) =>
+            (attribute(item.node, "aria-describedby") ?? "")
+              .split(/\s+/)
+              .filter(Boolean),
+          ),
+      );
       cueText = [
         label,
         group ?? "",
         ...(legend === null
           ? []
-          : [groupInstructions(legend.fieldset.children)]),
+          : [
+              groupInstructions(
+                legend.fieldset.children,
+                radioNodes,
+                describedByOtherControls,
+              ),
+            ]),
         ...related.flatMap((item) => [
           labelFor(item, elements),
           ...describedText(item, elements),
