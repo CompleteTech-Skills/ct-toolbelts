@@ -199,6 +199,34 @@ test("two tools with the same display name get distinct labels with row identity
   assertKeyboardReady(view, controls);
 });
 
+test("a display name matching a numbered unload label still identifies a separate item", () => {
+  const view = loadedItemsView(
+    makeSnapshot({
+      loaded: [
+        { id: "A", kind: "tool", name: "Search", tokens: 300 },
+        { id: "a", kind: "tool", name: "search", tokens: 200 },
+        {
+          id: "s",
+          kind: "skill",
+          name: "tool search (a) (1 of 2)",
+          tokens: 100,
+        },
+      ],
+    }),
+  );
+  const controls = parseUnloadControls(renderNodes(view.body));
+  assertDistinctNames(controls);
+  assert.deepEqual(
+    controls.map((c) => [c.item, c.accessibleName]),
+    [
+      ["A", "Unload tool Search (A) (1 of 2)"],
+      ["a", "Unload tool search (a) (2 of 2)"],
+      ["s", "Unload skill tool search (a) (1 of 2) (s)"],
+    ],
+  );
+  assertKeyboardReady(view, controls);
+});
+
 test("mixed collision with a skill, two tools, and a similarly named tool stays distinct", () => {
   const view = loadedItemsView(
     makeSnapshot({

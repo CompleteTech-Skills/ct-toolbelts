@@ -82,7 +82,14 @@ function unloadButtonLabels(rows: readonly LoadedRow[]): string[] {
     nameKindCounts.set(nameKindKey, (nameKindCounts.get(nameKindKey) ?? 0) + 1);
   }
 
-  let labels = rows.map((row) => {
+  const qualified = new Set<number>();
+  function labelWithId(index: number): string {
+    qualified.add(index);
+    const row = rows[index];
+    return `Unload ${row.kind} ${row.name} (${row.id})`;
+  }
+
+  const labels = rows.map((row, index) => {
     const nameKey = normalizeLabelKey(row.name);
     if ((nameCounts.get(nameKey) ?? 0) <= 1) {
       return `Unload ${row.name}`;
@@ -91,38 +98,33 @@ function unloadButtonLabels(rows: readonly LoadedRow[]): string[] {
     if ((nameKindCounts.get(nameKindKey) ?? 0) <= 1) {
       return `Unload ${row.kind} ${row.name}`;
     }
-    return `Unload ${row.kind} ${row.name} (${row.id})`;
+    return labelWithId(index);
   });
 
-  const initialCounts = new Map<string, number>();
-  for (const label of labels) {
-    const key = normalizeLabelKey(label);
-    initialCounts.set(key, (initialCounts.get(key) ?? 0) + 1);
-  }
-  labels = labels.map((label, index) => {
-    if ((initialCounts.get(normalizeLabelKey(label)) ?? 0) <= 1) {
-      return label;
+  // A generated label, even a numbered one, can match another item's name.
+  // Qualify each row at most once, then number any remaining ties in list order.
+  while (true) {
+    const groups = new Map<string, number[]>();
+    for (const [index, label] of labels.entries()) {
+      const key = normalizeLabelKey(label);
+      const group = groups.get(key);
+      if (group) group.push(index);
+      else groups.set(key, [index]);
     }
-    const row = rows[index];
-    return `Unload ${row.kind} ${row.name} (${row.id})`;
-  });
+    if (groups.size === labels.length) return labels;
 
-  const finalCounts = new Map<string, number>();
-  for (const label of labels) {
-    const key = normalizeLabelKey(label);
-    finalCounts.set(key, (finalCounts.get(key) ?? 0) + 1);
-  }
-  const seen = new Map<string, number>();
-  return labels.map((label) => {
-    const key = normalizeLabelKey(label);
-    const total = finalCounts.get(key) ?? 1;
-    if (total <= 1) {
-      return label;
+    for (const group of groups.values()) {
+      if (group.length === 1) continue;
+      const unqualified = group.filter((index) => !qualified.has(index));
+      if (unqualified.length > 0) {
+        for (const index of unqualified) labels[index] = labelWithId(index);
+      } else {
+        for (const [position, index] of group.entries()) {
+          labels[index] += ` (${position + 1} of ${group.length})`;
+        }
+      }
     }
-    const occurrence = (seen.get(key) ?? 0) + 1;
-    seen.set(key, occurrence);
-    return `${label} (${occurrence} of ${total})`;
-  });
+  }
 }
 
 export function unloadControlId(itemId: string): string {
