@@ -265,7 +265,9 @@ export function buildSearchRecoveryRowReceipt(
     notPreviouslySkipped,
     unrelatedAddedIds,
     returnedFromOffline:
-      previous.state === "offline" && current.state === "results",
+      previous.state === "offline" &&
+      current.state === "results" &&
+      recoveredSources.length > 0,
   };
 }
 

@@ -102,6 +102,37 @@ test("offline to partial recovery shows new results, retains current skip reason
   assert.match(view.announcement, /1 retried source still unavailable/);
 });
 
+test("does not announce an offline recovery when no retried source recovered", () => {
+  const previous = {
+    state: "offline",
+    text: "lint",
+    rows: [],
+    skipped: [{ source: "npm", reason: "offline", message: "Offline." }],
+  };
+  const current = {
+    state: "results",
+    text: "lint",
+    rows: [],
+    skipped: [],
+  };
+
+  const { receipt, view } = searchViewWithRecoveryReceipt(previous, current, [
+    "github",
+  ]);
+
+  assert.equal(receipt.status, "compared");
+  assert.deepEqual(receipt.recoveredSources, []);
+  assert.deepEqual(receipt.notPreviouslySkipped, ["github"]);
+  assert.equal(receipt.returnedFromOffline, false);
+  assert.doesNotMatch(renderNodes(view.body), /Returned from offline/);
+  assert.doesNotMatch(view.announcement, /Recovered from offline/);
+  assert.equal(
+    view.announcement,
+    "0 results, 0 skipped sources. Retry did not change visible results.",
+  );
+  assert.doesNotMatch(view.announcement, /\.\./);
+});
+
 test("merged duplicate distinguishes existing row that gained another listing from new results", () => {
   const previous = {
     state: "results",
