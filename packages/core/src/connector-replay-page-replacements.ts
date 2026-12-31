@@ -215,6 +215,22 @@ export function analyzeConnectorReplayPageReplacements(
           attempt: attemptNumber,
           positions: entry.rows.map((row) => row.position),
         });
+        if (state.absentAttempts.length > 0) {
+          group.returns.push({
+            source: entry.source,
+            listingUrl: entry.listingUrl,
+            absentAttempts: [...state.absentAttempts],
+            lastObserved: null,
+            returnedAt: {
+              attempt: attemptNumber,
+              position: entry.rows[0].position,
+            },
+            changedWhileAbsent: null,
+            changedFields: null,
+            ambiguous: true,
+          });
+          state.absentAttempts = [];
+        }
         continue;
       }
 

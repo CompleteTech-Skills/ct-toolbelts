@@ -142,6 +142,47 @@ test("flags duplicate addresses even when they become unique, without assigning 
   ]);
 });
 
+test("closes each absence when a duplicate address page shows the row returned", () => {
+  const row = listing("returning", { name: "Original" });
+  const duplicate = listing("returning", { name: "Duplicate" });
+  const report = analyzeConnectorReplayPageReplacements([
+    attempt(ok([row])),
+    attempt(ok([])),
+    attempt(ok([row, duplicate])),
+    attempt(ok([])),
+    attempt(ok([row])),
+  ]);
+
+  assert.deepEqual(
+    report.groups[0].returns.map((entry) => ({
+      absentAttempts: entry.absentAttempts,
+      lastObserved: entry.lastObserved,
+      returnedAt: entry.returnedAt,
+      changedWhileAbsent: entry.changedWhileAbsent,
+      changedFields: entry.changedFields,
+      ambiguous: entry.ambiguous,
+    })),
+    [
+      {
+        absentAttempts: [2],
+        lastObserved: null,
+        returnedAt: { attempt: 3, position: 1 },
+        changedWhileAbsent: null,
+        changedFields: null,
+        ambiguous: true,
+      },
+      {
+        absentAttempts: [4],
+        lastObserved: null,
+        returnedAt: { attempt: 5, position: 1 },
+        changedWhileAbsent: null,
+        changedFields: null,
+        ambiguous: true,
+      },
+    ],
+  );
+});
+
 test("uses the latest unique row after a duplicate before a later return", () => {
   const first = listing("returning", { name: "A" });
   const duplicate = listing("returning", { name: "A2" });
