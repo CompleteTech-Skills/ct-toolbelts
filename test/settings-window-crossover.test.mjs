@@ -63,24 +63,43 @@ test("finds finite integer crossovers and proves the smaller window still warns"
 });
 
 test("explains the resident tokens included in free-space crossovers", () => {
-  const result = settingsWindowCrossover(
-    {
-      items: [
-        { kind: "tool", tokens: 900, loaded: true, resident: true },
-        { kind: "tool", tokens: 900, loaded: true },
-      ],
-    },
-    DEFAULT_SCORE_SETTINGS,
-    DEFAULT_SCORE_SETTINGS,
-  );
+  for (const [unlistedTokens, listedTokens, expectedResidentTokens] of [
+    [0, 900, 900],
+    [1_000, 500, 1_500],
+  ]) {
+    const result = settingsWindowCrossover(
+      {
+        items: [
+          {
+            kind: "tool",
+            tokens: listedTokens,
+            loaded: true,
+            resident: true,
+          },
+          { kind: "tool", tokens: 900, loaded: true },
+        ],
+        ...(unlistedTokens > 0
+          ? { residentTokens: unlistedTokens, residentCount: 1 }
+          : {}),
+      },
+      DEFAULT_SCORE_SETTINGS,
+      DEFAULT_SCORE_SETTINGS,
+    );
 
-  assert.equal(result.valid, true);
-  if (!result.valid) return;
-  assert.match(result.explanation, /with 900 resident tokens/);
-  for (const row of result.thresholds) {
-    for (const side of [row.saved, row.proposed]) {
-      assert.equal(side.status, "finite");
-      assert.equal(side.freeSpaceScore.contextCapacity - side.freeSpace, 900);
+    assert.equal(result.valid, true);
+    if (!result.valid) continue;
+    assert.match(
+      result.explanation,
+      new RegExp(`with ${expectedResidentTokens} resident tokens`),
+    );
+    for (const row of result.thresholds) {
+      for (const side of [row.saved, row.proposed]) {
+        assert.equal(side.status, "finite");
+        assert.equal(
+          side.freeSpaceScore.contextCapacity - side.freeSpace,
+          expectedResidentTokens,
+        );
+      }
     }
   }
 });
