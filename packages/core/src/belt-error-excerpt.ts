@@ -42,13 +42,12 @@ export function formatBeltErrorExcerpt(
 
   const sections = groups.map((group) => {
     const diagnostics = group.problems.map(formatProblem).join("\n");
+    const markedLines = new Set(group.problems.map((problem) => problem.line));
     const source = Array.from(
       { length: group.end - group.start + 1 },
       (_, offset) => {
         const line = group.start + offset;
-        const marker = group.problems.some((problem) => problem.line === line)
-          ? ">"
-          : " ";
+        const marker = markedLines.has(line) ? ">" : " ";
         return `${marker} ${String(line).padStart(4)} | ${lines[line - 1]}`;
       },
     ).join("\n");

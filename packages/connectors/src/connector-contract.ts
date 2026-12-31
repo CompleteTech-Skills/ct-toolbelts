@@ -116,7 +116,9 @@ export function checkSearchInput(input: SearchInput): SearchInput {
 function cleanString(value: unknown, maxLength?: number): string | undefined {
   if (typeof value !== "string") return undefined;
   const clean = stripUnsafe(value).trim();
-  return maxLength === undefined ? clean : clean.slice(0, maxLength);
+  if (maxLength === undefined || clean.length <= maxLength) return clean;
+  const prefix = clean.slice(0, maxLength);
+  return /[\uD800-\uDBFF]$/.test(prefix) ? prefix.slice(0, -1) : prefix;
 }
 
 export function checkListing(value: unknown): SourceListing | null {
