@@ -7,12 +7,13 @@ import {
   repoPage,
   type ReminderMessage,
 } from "../../../picker/src/star-reminder-view.ts";
-import { createScreen, type ScreenView } from "./screen.ts";
+import {
+  createPiBracketedPasteScreen,
+  type PiScreen,
+} from "./pi-bracketed-paste.ts";
+import type { ScreenView } from "./screen.ts";
 
-export type PiIdleReminderScreen = Pick<
-  ReturnType<typeof createScreen>,
-  "render" | "handleInput"
->;
+export type PiIdleReminderScreen = Pick<PiScreen, "render" | "handleInput">;
 
 export type PiIdleReminderOptions = Omit<
   ReminderIdleDeliveryOptions,
@@ -62,16 +63,33 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     }
   }
 
+  // Invalidate input immediately, but give the host only one change at a time.
+  let hostScreen: PiIdleReminderScreen | null = null;
+  let changing = false;
+  const waiting: (() => void)[] = [];
+
+  async function changeScreen(
+    next: PiIdleReminderScreen | null,
+  ): Promise<void> {
+    if (changing) await new Promise<void>((resume) => waiting.push(resume));
+    changing = true;
+    try {
+      if (next === hostScreen || (next && next !== active)) return;
+      hostScreen = next;
+      await onScreenChange(next);
+    } finally {
+      const resume = waiting.shift();
+      if (resume) resume();
+      else changing = false;
+    }
+  }
+
   function dismiss(values?: ActionValues): void {
     if (!active) return;
     active = null;
     // The host may dispose synchronously when it unmounts the screen.
     if (values) void delivery.handleAnswer(values).catch(report);
-    try {
-      void Promise.resolve(onScreenChange(null)).catch(report);
-    } catch (error) {
-      report(error);
-    }
+    void changeScreen(null).catch(report);
   }
 
   const delivery = startReminderIdleDelivery({
@@ -96,9 +114,11 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
         }
       }
 
-      const keyboard = createScreen(
+      const keyboard = createPiBracketedPasteScreen(
         reminderView(view.title, message),
         (event) => {
+          // Escape may arrive after the paste handler's timeout.
+          if (active !== screen) return;
           if (event.type === "close") {
             dismiss();
           } else if (event.type === "action") {
@@ -112,15 +132,23 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       );
 
       // A host may retain an old screen across dismissal or replacement.
+      let pendingEscape = false;
       const screen: PiIdleReminderScreen = {
         render: (width) => (active === screen ? keyboard.render(width) : []),
         handleInput(data) {
-          if (active === screen) keyboard.handleInput(data);
+          if (active !== screen || !data) return;
+          // A separate key after Escape cannot continue a paste marker.
+          if (pendingEscape && !data.startsWith("[")) {
+            dismiss();
+            return;
+          }
+          pendingEscape = data === "\x1b" && !keyboard.hasPendingPaste();
+          keyboard.handleInput(data);
         },
       };
       active = screen;
       try {
-        await onScreenChange(screen);
+        await changeScreen(screen);
       } catch (error) {
         if (active === screen) dismiss();
         throw error;

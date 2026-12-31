@@ -138,6 +138,38 @@ for (const [answer, arrows] of [
   });
 }
 
+test("split bracketed pastes cannot open a link or answer the reminder", async (t) => {
+  const { round, screens, actions } = setup(t);
+  await round();
+  const [screen] = screens;
+  keys(screen, "\t", "\t");
+  for (const move of [[], [down], [down]]) {
+    keys(screen, ...move, "\x1b[200~", enter, "\x1b[201~");
+    keys(screen, escape, "[20", "0~", escape, enter, "\x1b[20", "1~");
+    assert.deepEqual(actions, []);
+    assert.deepEqual(screens, [screen]);
+  }
+  keys(screen, enter);
+  await tick();
+  assert.deepEqual(actions, [["never", reminder]]);
+  assert.deepEqual(screens, [screen, null]);
+});
+
+test("a delayed Escape from a replaced screen cannot close the new one", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const { state, round, screens, actions } = setup(t);
+  await round();
+  const [first] = screens;
+  keys(first, escape);
+  state.message = { ...reminder, id: "next" };
+  await round();
+  t.mock.timers.tick(50);
+  await tick();
+  assert.equal(screens.length, 2);
+  keys(screens[1], "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
 test("Escape dismisses without an answer or a repeat delivery", async (t) => {
   const { round, screens, actions } = setup(t);
   await round();
@@ -147,6 +179,83 @@ test("Escape dismisses without an answer or a repeat delivery", async (t) => {
   assert.deepEqual(screens, [screen, null]);
   assert.deepEqual(actions, []);
 });
+
+test("a delayed dismissal finishes before the next reminder mounts", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const clear = Promise.withResolvers();
+  let visible;
+  const { state, round, screens, actions } = setup(t, {
+    async onScreenChange(screen) {
+      screens.push(screen);
+      if (!screen) await clear.promise;
+      visible = screen;
+    },
+  });
+  await round();
+  const first = visible;
+  keys(first, escape);
+  t.mock.timers.tick(50);
+  assert.deepEqual(first.render(80), []);
+  keys(first, "\t", "\t", down, down, enter);
+  state.message = { ...reminder, id: "next" };
+  await round();
+  assert.deepEqual(screens, [first, null]);
+  clear.resolve();
+  await round();
+  assert.equal(screens.length, 3);
+  assert.equal(visible, screens[2]);
+  keys(visible, "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
+test("a slow mount cannot overwrite a replacement or show a superseded reminder", async (t) => {
+  const mount = Promise.withResolvers();
+  let visible;
+  const { state, round, screens, actions } = setup(t, {
+    async onScreenChange(screen) {
+      screens.push(screen);
+      if (screens.length === 1) await mount.promise;
+      visible = screen;
+    },
+  });
+  await round();
+  const [first] = screens;
+  state.message = { ...reminder, id: "skipped" };
+  await round();
+  state.message = { ...reminder, id: "latest" };
+  await round();
+  assert.deepEqual(first.render(80), []);
+  assert.deepEqual(screens, [first]);
+  mount.resolve();
+  await tick();
+  assert.equal(screens.length, 2);
+  assert.equal(visible, screens[1]);
+  keys(visible, "\t", "\t", down, enter);
+  assert.deepEqual(actions, [["not-now", state.message]]);
+});
+
+for (const retire of ["markWorkStarted", "dispose"]) {
+  test(`${retire} cancels a mount waiting for a failed dismissal`, async (t) => {
+    const clear = Promise.withResolvers();
+    const { controller, state, round, screens, errors } = setup(t, {
+      onScreenChange(screen) {
+        screens.push(screen);
+        if (!screen) return clear.promise;
+      },
+    });
+    await round();
+    const [first] = screens;
+    controller.markWorkStarted();
+    state.message = { ...reminder, id: "next" };
+    await round();
+    await controller[retire]();
+    const failure = new Error("dismissal failed");
+    clear.reject(failure);
+    await tick();
+    assert.deepEqual(errors, [failure]);
+    assert.deepEqual(screens, [first, null]);
+  });
+}
 
 test("resuming work cancels pending presence and retires a visible screen", async (t) => {
   const { controller, state, round, screens, actions } = setup(t);
