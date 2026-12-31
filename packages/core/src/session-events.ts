@@ -470,15 +470,10 @@ export function nodeEventFiles(
               const currentRecovery = await currentOwner(recovery);
               if (currentRecovery === undefined) continue;
               if (!pidIsAlive(currentRecovery)) {
-                // The holder may have released the gate and exited since our read.
-                if ((await currentOwner(recovery)) !== currentRecovery)
-                  continue;
-                // There is no gate protecting recovery-gate reclamation.
-                // Removing it here would let two contenders move a live
-                // replacement out of the way. Fail closed instead.
-                throw new Error(
-                  "Stale session recovery lock requires manual removal",
-                );
+                // Reclaim through an atomic move and owner check. A contender
+                // may publish a replacement gate while this one is inspected;
+                // removeStaleLock restores that owner without replacing it.
+                await removeStaleLock(recovery, currentRecovery);
               } else {
                 await new Promise((resolve) => setTimeout(resolve, 10));
               }

@@ -403,6 +403,59 @@ test("offers only the surviving set after turnover and never marks transient set
   assert.deepEqual(presenter.offers[2].eligibleItems, transientPairTwo);
 });
 
+test("preparation failure does not claim a save set before retry", async (t) => {
+  const harness = await createTempHarness(t);
+  const events = await harness.openEvents("prep-retry");
+  const memory = harness.openMemory();
+  const offers = [];
+  let failJob = true;
+  const coordinator = createRoundSaveCoordinator({
+    project: "project-prep-retry",
+    events,
+    memory,
+    beltItems: () => [],
+    candidates: () => ALL_CANDIDATES,
+    takenNames: () => [],
+    job() {
+      if (failJob) {
+        failJob = false;
+        throw new Error("job description unavailable");
+      }
+      return "Check the site";
+    },
+    present(question, eligibleItems) {
+      offers.push({ question, eligibleItems });
+      return { choice: "not-now" };
+    },
+  });
+
+  await coordinator.record({ type: "load", item: REF_ALPHA, cause: "user" });
+  await coordinator.record({ type: "use", item: REF_ALPHA });
+  await coordinator.record({ type: "load", item: REF_CHECK, cause: "user" });
+  await coordinator.record({ type: "round-end" });
+  await assert.rejects(
+    () => coordinator.record({ type: "round-end" }),
+    /job description unavailable/,
+  );
+  assert.equal(offers.length, 0);
+
+  await coordinator.record({ type: "load", item: REF_BETA, cause: "user" });
+  assert.equal((await coordinator.check()).status, "presented");
+  assert.equal(offers.length, 1);
+  await coordinator.record({ type: "unload", item: REF_BETA });
+
+  const decision = await harness.openMemory().shouldAsk({
+    project: "project-prep-retry",
+    events: events.list(),
+    beltItems: [],
+  });
+  assert.deepEqual(decision, {
+    ask: true,
+    reason: "ask",
+    items: [REF_ALPHA, REF_CHECK],
+  });
+});
+
 test("reopening with one surviving item stays silent and records nothing as asked", async (t) => {
   const harness = await createTempHarness(t);
   const project = "project-single-survivor";

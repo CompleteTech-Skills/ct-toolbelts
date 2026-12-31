@@ -528,7 +528,7 @@ test("stale lock recovery keeps the lock path gated until recovery finishes", as
 });
 
 for (const platform of new Set([process.platform, "win32"])) {
-  test(`stale recovery gates fail closed without moving the lock (${platform})`, async () => {
+  test(`stale recovery gates are reclaimed before locking (${platform})`, async () => {
     const root = await mkdtemp(join(tmpdir(), "events-stale-gate-"));
     try {
       const path = join(root, "session");
@@ -544,16 +544,10 @@ for (const platform of new Set([process.platform, "win32"])) {
         files.withLock(path, async () => {
           entered = true;
         });
-      await assert.rejects(attempt(), /stale session recovery lock/i);
-      await assert.rejects(attempt(), /stale session recovery lock/i);
-      assert.equal(entered, false);
-      assert.equal(renames, 0);
-      assert.equal(
-        platform === "win32"
-          ? await readFile(recovery, "utf8")
-          : await readlink(recovery),
-        "999999999:stale",
-      );
+      await attempt();
+      assert.equal(entered, true);
+      assert.equal(renames, 1);
+      assert.deepEqual(await readdir(root), []);
     } finally {
       await removeTempRoot(root);
     }
