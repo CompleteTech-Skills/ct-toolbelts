@@ -191,9 +191,10 @@ export function distributeQueryPageTerms(
     for (const { word } of words) pageSeen.set(word, new Set());
     for (let hitIndex = 0; hitIndex < result.hits.length; hitIndex += 1) {
       const hit = result.hits[hitIndex]!;
-      const hitWords = new Set<FieldMatch["word"]>();
+      const hitWords = new Set<string>();
       for (const match of hit.matched) {
-        if (wanted.has(match.word)) hitWords.add(match.word);
+        const key = searchWordKey(match.word);
+        if (wanted.has(key)) hitWords.add(key);
       }
       for (const queryWord of words) {
         if (!hitWords.has(queryWord.key)) continue;

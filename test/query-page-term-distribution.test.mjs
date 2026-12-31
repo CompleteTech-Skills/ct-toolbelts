@@ -146,6 +146,24 @@ test("deduplicates singular and plural query words using search keys", () => {
   );
 });
 
+test("matches plural-only query evidence using the search key", () => {
+  const entries = [makeEntry({ id: "tools", name: "tools" })];
+  const session = startLocalQuery(
+    { all: () => entries },
+    { text: "tools", limit: 2 },
+  );
+
+  assert.deepEqual(distributeQueryPageTerms(session, ["tools"], 2).words, [
+    {
+      word: "tools",
+      status: "first-page",
+      firstRank: 1,
+      firstPage: 1,
+      supportByPage: [1],
+    },
+  ]);
+});
+
 test("marks words unseen after a page budget as incomplete and keeps hidden totals separate", () => {
   const entries = [
     makeEntry({
