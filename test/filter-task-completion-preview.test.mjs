@@ -258,6 +258,44 @@ test("a NUL-only example name stays visible in both labels and unavailable tasks
   assert.ok(renderNodes(unavailable.children).includes(expected));
 });
 
+test("invisible example names have a visible fallback in every task label", () => {
+  const common = "a document from the research archive to ";
+  for (const name of ["\u200B", " \u200D\t\u2060\uFE0F "]) {
+    const entries = [entry("one", name, [common + "PDF", common + "P\0DF"])];
+    const view = taskCompletionPreviewView(entries, {}, "convert " + common);
+    const [button] = elements(view.body, "button");
+    const [, unavailable] = elements(view.body, "li");
+    const expected = "For example, Unnamed item (skill)";
+    assert.ok(renderNodes(button.children).includes(expected));
+    assert.ok(renderedAttributes(button)["aria-label"].includes(expected));
+    assert.ok(renderNodes(unavailable.children).includes(expected));
+  }
+});
+
+test("lookalike examples keep their item numbers across buttons and unavailable rows", () => {
+  const common = "a document from the research archive to ";
+  for (const [name, variant] of [
+    ["Doc", "Do\u200Bc"],
+    ["Unnamed item", "\u200B"],
+  ]) {
+    const entries = [
+      entry("one", name, [common + "PDF"]),
+      entry("two", variant, [common + "text", common + "te\0xt"]),
+    ];
+    const view = taskCompletionPreviewView(entries, {}, "convert " + common);
+    const buttons = elements(view.body, "button");
+    const { keyboardOrder } = checkKeyboardReadingOrder(view);
+    const first = name + " (skill, item 1)";
+    const second = name + " (skill, item 2)";
+    for (const [index, expected] of [first, second].entries()) {
+      assert.ok(renderNodes(buttons[index].children).includes(expected));
+      assert.ok(keyboardOrder[index].label.includes(expected));
+    }
+    const unavailable = elements(view.body, "li")[2];
+    assert.ok(renderNodes(unavailable.children).includes(second));
+  }
+});
+
 test("shortening a long shared prefix keeps the suffix, full keyboard label and exact submitted value", () => {
   const common =
     "a collection of research notes & annotations from the archive ";

@@ -71,10 +71,19 @@ export function buildTaskCompletionPreview(
 }
 
 // Reuse the same number when a same-name example appears more than once.
-function exampleNumbers(choices: readonly TaskCompletion[]): string[] {
+function exampleLabels(choices: readonly TaskCompletion[]): string[] {
   const groups = new Map<string, Map<string, number>>();
-  const numbers = choices.map(({ example }) => {
-    const key = displayText(example.name)
+  const labels = choices.map(({ example }) => {
+    const text = displayText(example.name).replaceAll("\u200B", "");
+    // Keep joiners and variation selectors in visible names, but ignore them
+    // when checking for blank names and matching otherwise identical names.
+    const comparable = text.replace(
+      /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
+      "",
+    );
+    const visible = /[^\s\p{Cc}\p{M}]/u.test(comparable);
+    const name = visible ? text : "Unnamed item";
+    const key = (visible ? comparable : name)
       .normalize("NFC")
       .trim()
       .replace(/\s+/gu, " ")
@@ -83,11 +92,12 @@ function exampleNumbers(choices: readonly TaskCompletion[]): string[] {
     groups.set(key, group);
     const number = group.get(example.id) ?? group.size + 1;
     group.set(example.id, number);
-    return { group, number };
+    return { name, kind: example.kind, group, number };
   });
-  return numbers.map(({ group, number }) =>
-    group.size > 1 ? `, item ${number}` : "",
-  );
+  return labels.map(({ name, kind, group, number }) => {
+    const suffix = group.size > 1 ? `, item ${number}` : "";
+    return `${name} (${kind}${suffix})`;
+  });
 }
 
 // HTML replaces NUL and FormData replaces lone surrogates. Unicode mode
@@ -103,12 +113,12 @@ function originText(origin: FieldOrigin): string {
 }
 
 function completionList(choices: readonly TaskCompletion[], prefix: string) {
-  const namesakes = exampleNumbers(choices);
+  const labels = exampleLabels(choices);
   let unavailable = 0;
   const items = choices.map(({ value, count, example }, index) => {
     // A generated suffix could also be the end of a real task.
     const ordinal = `Choice ${index + 1}. `;
-    const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${displayText(example.name)} (${example.kind}${namesakes[index]}), type ${originText(example.kindOrigin)} and task ${originText(example.taskOrigin)}.`;
+    const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${labels[index]}, type ${originText(example.kindOrigin)} and task ${originText(example.taskOrigin)}.`;
     const displayed = displayText(value);
     if (displayed !== value) {
       unavailable++;
