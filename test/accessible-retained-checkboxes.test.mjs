@@ -96,15 +96,15 @@ test("retained badges describe only their matching checkboxes across result upda
   assertBadgeReferencesResolve(reordered, reorderedState);
   assert.equal(
     checkboxFor(reordered, second.id).attrs["aria-describedby"],
-    "result-retained-0",
+    "result-0-details result-retained-0",
   );
   assert.equal(
     checkboxFor(reordered, first.id).attrs["aria-describedby"],
-    "result-retained-2",
+    "result-2-details result-retained-2",
   );
   assert.equal(
     checkboxFor(reordered, unrelated.id).attrs["aria-describedby"],
-    undefined,
+    "result-1-details",
   );
   assert.equal(checkboxFor(reordered, second.id).attrs.checked, true);
   assert.equal(checkboxFor(reordered, second.id).attrs.value, second.id);
@@ -131,11 +131,11 @@ test("retained badges describe only their matching checkboxes across result upda
   assertBadgeReferencesResolve(removed, removedState);
   assert.equal(
     checkboxFor(removed, second.id).attrs["aria-describedby"],
-    undefined,
+    "result-0-details",
   );
   assert.equal(
     checkboxFor(removed, first.id).attrs["aria-describedby"],
-    "result-retained-2",
+    "result-2-details result-retained-2",
   );
   assert.equal(checkboxFor(removed, second.id).attrs.value, second.id);
   assert.equal(
@@ -160,11 +160,11 @@ test("retained badges describe only their matching checkboxes across result upda
   assertBadgeReferencesResolve(offline, offlineState);
   assert.equal(
     checkboxFor(offline, first.id).attrs["aria-describedby"],
-    "result-retained-0",
+    "result-0-details result-retained-0",
   );
   assert.equal(
     checkboxFor(offline, second.id).attrs["aria-describedby"],
-    "result-retained-1",
+    "result-1-details result-retained-1",
   );
   assert.equal(checkboxFor(offline, first.id).attrs.checked, true);
   assert.match(renderPage(offline), /Offline/);

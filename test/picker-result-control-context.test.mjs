@@ -53,7 +53,7 @@ function inspect(view) {
   return { nodes, byId, controls };
 }
 
-test("adds row-specific descriptions to same-name selection controls and repeated belt buttons", () => {
+test("keeps row-specific descriptions for unique and repeated selection controls and belt buttons", () => {
   const rows = [
     row("skill-a", { provider: "A", sources: ["skills.sh"] }),
     row("skill-b", { kind: "tool", provider: "B", sources: ["skillsmp"] }),
@@ -66,8 +66,7 @@ test("adds row-specific descriptions to same-name selection controls and repeate
   const { byId, controls } = inspect(view);
   assert.equal(controls.length, 5);
   const baseControls = inspect(base).controls;
-  for (const index of [0, 1, 2, 3]) {
-    const rowValue = rows[index];
+  for (const [index, rowValue] of rows.entries()) {
     const control = controls[index];
     const targetId = control.attrs["aria-describedby"];
     assert.equal(targetId, `result-${index}-details`);
@@ -85,7 +84,6 @@ test("adds row-specific descriptions to same-name selection controls and repeate
     assert.ok(text.includes(rowValue.provider));
     assert.ok(text.includes(rowValue.sources[0]));
   }
-  assert.equal(controls[4].attrs["aria-describedby"], undefined);
   assert.deepEqual(
     controls.map(({ tag, attrs, children }) => ({
       tag,
@@ -113,7 +111,9 @@ test("adds the current row position only when same-name visible details are iden
     const detail = byId.get(`result-${index}-details`)[0];
     assert.match(renderNodes([detail]), new RegExp(`Result ${index + 1} of 3`));
   }
-  assert.equal(byId.has("result-2-details"), false);
+  const unique = byId.get("result-2-details")?.[0];
+  assert.ok(unique, "the unique row still has its own details");
+  assert.doesNotMatch(renderNodes([unique]), /Result \d+ of \d+/);
 });
 
 test("tracks searchView row identities through reorder, source loss, and recovery without changing tab order", () => {
