@@ -107,12 +107,16 @@ test("Show results retains a task through empty, replaced and restored local ent
   assert.deepEqual(chosen, active);
 
   const empty = await refresh([], chosen);
-  assert.equal(empty.announcement, "0 results");
-  assert.match(renderNodes(empty.body), /Remove all filters/);
+  assert.equal(
+    empty.announcement,
+    "0 results; there are no indexed items to browse",
+  );
+  assert.doesNotMatch(renderNodes(empty.body), /Remove all filters/);
   const kept = submit(empty.body[0]);
   assert.deepEqual(kept, active);
 
   const changed = await refresh(replacement, kept);
+  assert.match(changed.announcement, /0 results; remove the task filter/);
   for (const view of [empty, changed]) {
     assert.match(
       renderNodes([view.body[0]]),
