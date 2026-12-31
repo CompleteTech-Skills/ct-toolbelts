@@ -394,6 +394,30 @@ test("ignores out-of-order inventory completion and applies only the latest requ
   assert.equal(report.counts.error, 0);
 });
 
+test("treats an undefined rejection as an inventory error", async () => {
+  const preview = makePreview([
+    skill("alpha", "github.com/acme/skills", "skills/alpha", COMMIT_NEW),
+  ]);
+  const session = createImportOfflineAvailabilitySession();
+
+  const outcome = await session.start(preview, async () => {
+    throw undefined;
+  });
+
+  assert.equal(outcome.applied, true);
+  assert.equal(outcome.state.status, "error");
+  assert.equal("error" in (outcome.state.inventory ?? {}), true);
+
+  const report = matchImportPreviewOfflineAvailability(preview, {
+    inventory: outcome.state.inventory,
+  });
+  assert.equal(report.inventoryState, "error");
+  assert.equal(report.inventoryError, "Could not read local cache inventory.");
+  assert.equal(report.rows[0].status, "error");
+  assert.equal(report.counts.error, 1);
+  assert.equal(report.counts.notChecked, 0);
+});
+
 test("clears and ignores stale inventory when a preview is replaced", async () => {
   const previewA = makePreview(
     [skill("alpha", "github.com/acme/skills", "skills/alpha", COMMIT_OLD)],

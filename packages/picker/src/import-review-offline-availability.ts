@@ -328,7 +328,7 @@ export function matchImportPreviewOfflineAvailability(
   if (inventory !== null) {
     if (inventory.previewId !== previewId) {
       inventoryState = "stale-preview";
-    } else if (inventory.error !== undefined) {
+    } else if ("error" in inventory) {
       inventoryState = "error";
       inventoryError = formatErrorMessage(inventory.error);
     } else {
