@@ -296,7 +296,7 @@ test("distinguishes newly left in context, reloaded, observed gone, and unknown"
     /A missing report does not prove released context or a restart\./,
   );
 
-  // Default threshold switches to counts + reference to the full section
+  // Default threshold switches to counts + a reference to currently retained items.
   const largeAnnouncement = buildRetainedAnnouncementDelta({
     previous,
     current,
@@ -310,10 +310,26 @@ test("distinguishes newly left in context, reloaded, observed gone, and unknown"
   );
   assert.match(
     largeAnnouncement,
-    /See the Still in the conversation section for the full list\./,
+    /See the Still in the conversation section for the 1 item still in the conversation\./,
   );
   assert.doesNotMatch(largeAnnouncement, /new-arrival/);
   assert.doesNotMatch(largeAnnouncement, /reloaded-item/);
+});
+
+test("omits the section reference when a large update retains nothing", () => {
+  const previous = Array.from({ length: 6 }, (_, index) =>
+    retained(`skill:item-${index}`, 100 + index, { name: `item-${index}` }),
+  );
+  const announcement = buildRetainedAnnouncementDelta({
+    previous,
+    current: [],
+    newSession: { supported: true },
+  });
+
+  assert.ok(announcement !== null);
+  assert.match(announcement, /6 state unknown\./);
+  assert.doesNotMatch(announcement, /Still in the conversation section/);
+  assert.doesNotMatch(announcement, /No unloaded items remain in context\./);
 });
 
 test("does not infer released context from a missing observation report", () => {

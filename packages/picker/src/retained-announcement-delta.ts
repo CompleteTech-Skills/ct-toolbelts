@@ -315,9 +315,12 @@ export function buildRetainedAnnouncementDelta(
     if (delta.unknown.length > 0) {
       counts.push(`${delta.unknown.length} state unknown`);
     }
-    parts.push(
-      `Retained items updated: ${counts.join(", ")}. See the Still in the conversation section for the full list.`,
-    );
+    parts.push(`Retained items updated: ${counts.join(", ")}.`);
+    if (delta.totalRetained > 0) {
+      parts.push(
+        `See the Still in the conversation section for the ${countPlural(delta.totalRetained, "item", "items")} still in the conversation.`,
+      );
+    }
     if (delta.unknown.length > 0) {
       parts.push(
         "A missing report does not prove released context or a restart.",
