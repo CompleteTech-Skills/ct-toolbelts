@@ -354,6 +354,7 @@ export function nodeEventFiles(
       throw error;
     }
   }
+  // macOS may have legacy symlink locks, so inspect the lock before reading it.
   const readOwner = async (path: string) => {
     if (platform === "darwin") {
       const info = await lstat(path);
