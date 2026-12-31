@@ -8,6 +8,15 @@ export type SnapshotReader = (
   identity: SkillFolderIdentity,
 ) => Promise<SkillFolderSnapshot>;
 
+export type SnapshotReadOptions = {
+  signal?: AbortSignal;
+};
+
+export type CoalescedSnapshotReader = (
+  identity: SkillFolderIdentity,
+  options?: SnapshotReadOptions,
+) => Promise<SkillFolderSnapshot>;
+
 function canonicalRepository(repository: string): string {
   // Match skill-folder-cache.ts: fold GitHub's two supported spellings and
   // lowercase owner/repo, without folding any folder path case.
@@ -108,16 +117,24 @@ function cloneSnapshot(snapshot: SkillFolderSnapshot): SkillFolderSnapshot {
  */
 export function createCoalescedSnapshotReader(
   readSnapshot: SnapshotReader,
-): SnapshotReader {
+): CoalescedSnapshotReader {
   if (typeof readSnapshot !== "function") {
     throw new TypeError("readSnapshot must be a function");
   }
 
   const inFlight = new Map<string, Promise<SkillFolderSnapshot>>();
 
-  return async (
+  return (
     identity: SkillFolderIdentity,
+    options?: SnapshotReadOptions,
   ): Promise<SkillFolderSnapshot> => {
+    const signal = options?.signal;
+    if (signal?.aborted) {
+      return Promise.reject(
+        signal.reason ??
+          new DOMException("The operation was aborted", "AbortError"),
+      );
+    }
     const key = snapshotKey(identity);
     let pending = inFlight.get(key);
     if (!pending) {
@@ -134,7 +151,37 @@ export function createCoalescedSnapshotReader(
       });
       inFlight.set(key, pending);
     }
-    const snapshot = await pending;
-    return cloneSnapshot(snapshot);
+    if (!signal) return pending.then(cloneSnapshot);
+
+    return new Promise((resolve, reject) => {
+      let settled = false;
+      const cleanup = () => signal.removeEventListener("abort", onAbort);
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        reject(
+          signal.reason ??
+            new DOMException("The operation was aborted", "AbortError"),
+        );
+      };
+      signal.addEventListener("abort", onAbort, { once: true });
+      pending.then(
+        (snapshot) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          resolve(cloneSnapshot(snapshot));
+        },
+        (error: unknown) => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(error);
+        },
+      );
+      // Cover a signal that became aborted while the listener was registered.
+      if (signal.aborted) onAbort();
+    });
   };
 }
