@@ -79,14 +79,22 @@ export function mergeReusedListingAddresses<L extends MergeableListing>(
     if (candidates.size < 2) continue;
     const results = [...candidates.values()]
       .sort((left, right) => compare(left.merged.id, right.merged.id))
-      .map((candidate) => ({
-        id: candidate.merged.id,
-        names: [...candidate.names].sort(compare),
-        folders: [...candidate.folders.values()].sort(
-          (left, right) =>
-            compare(left.repo, right.repo) || compare(left.path, right.path),
-        ),
-      }));
+      .map((candidate) => {
+        const resolved = resolveMergedSkillOrigin(candidate.merged);
+        const folders = new Map(candidate.folders);
+        if (resolved.status === "resolved") {
+          const folder = { repo: resolved.repo, path: resolved.path };
+          folders.set(JSON.stringify([folder.repo, folder.path]), folder);
+        }
+        return {
+          id: candidate.merged.id,
+          names: [...candidate.names].sort(compare),
+          folders: [...folders.values()].sort(
+            (left, right) =>
+              compare(left.repo, right.repo) || compare(left.path, right.path),
+          ),
+        };
+      });
     const folderKeys = new Set(
       results.flatMap((result) =>
         result.folders.map((folder) =>

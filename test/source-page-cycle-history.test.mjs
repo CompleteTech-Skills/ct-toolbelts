@@ -486,6 +486,27 @@ test("reports exact first repeated span after a prefix and for length-3 loops", 
   assert.equal(threeSource.firstRepeatedSpan.length, 3);
 });
 
+test("rejects a missing middle page instead of treating cumulative results as one page", () => {
+  const snapshot = (round, page, ids) => ({
+    round,
+    hasMore: true,
+    found: [{ source: "s", results: ids.map((id) => ({ id })), more: true }],
+    progress: [
+      { source: "s", page, results: ids.map((id) => ({ id })), more: true },
+    ],
+    skipped: [],
+  });
+
+  assert.throws(
+    () =>
+      analyzeSourcePageCycleHistory(
+        [snapshot(1, 1, ["a", "b"]), snapshot(3, 3, ["a", "b", "a", "b"])],
+        byId,
+      ),
+    /advanced from page 1 to page 3; pages must be consecutive/,
+  );
+});
+
 test("returns frozen reports isolated from caller mutations and rejects invalid input", () => {
   const empty = analyzeSourcePageCycleHistory([], byId);
   assert.equal(empty.snapshotCount, 0);

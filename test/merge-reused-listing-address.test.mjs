@@ -100,6 +100,35 @@ test("reports unresolved reuse without inventing a difference", () => {
   assert.equal(address.results.length, 2);
 });
 
+test("compares resolved folders from every listing in each merged result", () => {
+  const shared = "https://catalog.example/shared";
+  const rows = [
+    listing("catalog", shared, "a", { repo: "github.com/team/skills" }),
+    listing("catalog", shared, "b", { repo: "github.com/team/skills" }),
+    listing("secondary", "https://secondary.example/a", "a", {
+      repo: "github.com/team/skills",
+      path: "a",
+    }),
+    listing("secondary", "https://secondary.example/b", "b", {
+      repo: "github.com/team/skills",
+      path: "b",
+    }),
+  ];
+
+  const address = mergeReusedListingAddresses(rows).get(
+    reusedListingAddressKey("catalog", shared),
+  );
+  assert.ok(address);
+  assert.equal(address.status, "confirmed-differences");
+  assert.deepEqual(
+    address.results.map((result) => result.folders),
+    [
+      [{ repo: "github.com/team/skills", path: "a" }],
+      [{ repo: "github.com/team/skills", path: "b" }],
+    ],
+  );
+});
+
 test("deduplicates a repeated page and is deterministic after input reversal", () => {
   const rows = [
     listing("catalog", "https://catalog.example/reused", "one", {

@@ -481,7 +481,17 @@ export function analyzeSourcePageCycleHistory<R>(
           `Source "${source}" page decreased from ${acc.lastPage} to ${progress.page}.`,
         );
       }
+      if (acc.lastPage === null && progress.page !== 1) {
+        throw new RangeError(
+          `Source "${source}" must start at page 1, got page ${progress.page}.`,
+        );
+      }
       if (acc.lastPage === null || progress.page > acc.lastPage) {
+        if (acc.lastPage !== null && progress.page !== acc.lastPage + 1) {
+          throw new RangeError(
+            `Source "${source}" advanced from page ${acc.lastPage} to page ${progress.page}; pages must be consecutive.`,
+          );
+        }
         if (
           acc.lastPage !== null &&
           progress.results.length < acc.lastResultCount
