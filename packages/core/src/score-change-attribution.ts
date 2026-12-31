@@ -47,15 +47,12 @@ function dimensions(input: LoadScoreInput, score: LoadScore): Dimensions {
 function scoreDimensions(value: Dimensions): LoadScore {
   const countAdjustment =
     value.itemCount === 0 && value.tokensUsed > 0 ? -1 : 0;
-  const itemCount = countAdjustment === -1 ? 1 : value.itemCount;
-  const items = Array.from({ length: itemCount }, (_, index) => ({
-    kind: "skill" as const,
-    tokens: index === 0 ? value.tokensUsed : 0,
-    loaded: true,
-  }));
+  const residentCount = countAdjustment === -1 ? 1 : value.itemCount;
   return calculateLoadScore(
     {
-      items,
+      items: [],
+      residentCount,
+      residentTokens: value.tokensUsed,
       totalContext: value.capacity,
       multiplier: value.multiplier,
     },
