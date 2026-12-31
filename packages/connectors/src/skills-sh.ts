@@ -191,6 +191,7 @@ export function createSkillsShConnector(options: {
         };
       }
 
+      const requestedOwner = checked.owner?.toLowerCase();
       const results = [];
       let dropped = 0;
 
@@ -215,6 +216,14 @@ export function createSkillsShConnector(options: {
 
         const parsed = parseItemSource(rawSource, name);
         if (!parsed) {
+          dropped += 1;
+          continue;
+        }
+        if (
+          requestedOwner !== undefined &&
+          (parsed.kind !== "github" ||
+            parsed.provider.toLowerCase() !== requestedOwner)
+        ) {
           dropped += 1;
           continue;
         }
