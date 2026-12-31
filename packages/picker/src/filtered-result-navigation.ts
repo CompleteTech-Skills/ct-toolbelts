@@ -9,7 +9,10 @@ import type {
   IndexQuery,
   IndexSearchResult,
 } from "../../core/src/index-search.ts";
-import { searchIndex } from "../../core/src/index-search.ts";
+import {
+  searchAllIndexHits,
+  searchIndex,
+} from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
 import type { LocalIndex } from "../../core/src/local-index.ts";
 import {
@@ -164,6 +167,60 @@ function countMatches(
 
 function resultCountText(count: number): string {
   return `${count} ${count === 1 ? "result" : "results"}`;
+}
+
+type CategoryProvenanceCounts = {
+  readonly stated: number;
+  readonly workedOut: number;
+  readonly absent: number;
+};
+
+function matchingEntriesForFilters(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): IndexEntry[] {
+  if (text === "" && !hasAnyFilter(filters)) {
+    return [...entries];
+  }
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const result = searchAllIndexHits(entries, text, filters);
+  return result.hits.flatMap((hit) => {
+    const entry = byId.get(hit.id);
+    return entry === undefined ? [] : [entry];
+  });
+}
+
+function categoryProvenanceCounts(
+  entries: readonly IndexEntry[],
+): CategoryProvenanceCounts {
+  let stated = 0;
+  let workedOut = 0;
+  let absent = 0;
+  for (const entry of entries) {
+    if (entry.category === undefined) {
+      absent += 1;
+    } else if (entry.category.origin === "worked-out") {
+      workedOut += 1;
+    } else {
+      stated += 1;
+    }
+  }
+  return { stated, workedOut, absent };
+}
+
+function formatCategoryProvenancePreview(
+  counts: CategoryProvenanceCounts,
+): string {
+  const workedOutSummary =
+    counts.workedOut > 0
+      ? "Includes worked-out categories."
+      : "No worked-out categories.";
+  const absentLabel =
+    counts.absent === 1
+      ? "1 with no category"
+      : `${counts.absent} with no category`;
+  return `${workedOutSummary} Returning categories: ${counts.stated} stated by the source, ${counts.workedOut} worked out by Tool Belts, ${absentLabel}.`;
 }
 
 function suggestFilterRemoval(
@@ -639,20 +696,55 @@ function renderViewForState(
             : "0 results match these filters.";
       }
     } else {
+      let categoryPreviewText: string | undefined;
       for (const suggestion of suggestions) {
-        body.push(
-          actionForm(
-            "filter-index",
-            hiddenStateFields(text, filters, suggestion.filter),
-            el(
-              "button",
-              { type: "submit", id: `remove-filter-${suggestion.filter}` },
-              `Remove the ${filterLabel(suggestion.filter)} filter (${resultCountText(suggestion.found)})`,
+        if (suggestion.filter === "category") {
+          const without = cloneFilters(filters);
+          delete without.category;
+          const previewEntries = matchingEntriesForFilters(
+            allEntries,
+            text,
+            without,
+          );
+          const previewText = formatCategoryProvenancePreview(
+            categoryProvenanceCounts(previewEntries),
+          );
+          categoryPreviewText = previewText;
+          const descriptionId = "remove-filter-category-provenance";
+          body.push(
+            actionForm(
+              "filter-index",
+              hiddenStateFields(text, filters, suggestion.filter),
+              el(
+                "button",
+                {
+                  type: "submit",
+                  id: `remove-filter-${suggestion.filter}`,
+                  "aria-describedby": descriptionId,
+                },
+                `Remove the ${filterLabel(suggestion.filter)} filter (${resultCountText(suggestion.found)})`,
+              ),
+              el("p", { id: descriptionId }, previewText),
             ),
-          ),
-        );
+          );
+        } else {
+          body.push(
+            actionForm(
+              "filter-index",
+              hiddenStateFields(text, filters, suggestion.filter),
+              el(
+                "button",
+                { type: "submit", id: `remove-filter-${suggestion.filter}` },
+                `Remove the ${filterLabel(suggestion.filter)} filter (${resultCountText(suggestion.found)})`,
+              ),
+            ),
+          );
+        }
       }
-      announcement = `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}).`;
+      announcement =
+        first.filter === "category" && categoryPreviewText !== undefined
+          ? `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}). ${categoryPreviewText}`
+          : `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}).`;
     }
   }
 
