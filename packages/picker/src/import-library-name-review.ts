@@ -181,7 +181,7 @@ export async function createImportLibraryNameReview(
   let outcome: ImportReviewLoopOutcome = { status: "pending" };
   let copies: Copy[] = [];
   let detail: Compared | undefined;
-  let reading: { action: string; done: Promise<void> } | undefined;
+  let reading: Promise<void> | undefined;
   let revision = 0;
   let previewId = "";
 
@@ -292,7 +292,7 @@ export async function createImportLibraryNameReview(
     };
   }
 
-  async function handle(action: string, values: ActionValues) {
+  function handle(action: string, values: ActionValues) {
     if (outcome.status !== "pending" || one(values, "action") !== action)
       return;
     if (action === IMPORT_REVIEW_CANCEL_ACTION) {
@@ -301,31 +301,22 @@ export async function createImportLibraryNameReview(
         outcome = { status: "cancelled", message: cancelled.message };
       return;
     }
-    if (preview.status !== "preview" || one(values, "previewId") !== previewId)
+    // Discard stale actions before waiting so they cannot act on the new preview.
+    if (
+      reading ||
+      preview.status !== "preview" ||
+      one(values, "previewId") !== previewId
+    )
       return;
-    // Only the latest response is displayed. Wait for the same refresh on
-    // double submissions and on forms still visible alongside Retry. Never
-    // apply an old form to the new review.
-    if (reading) {
-      if (
-        reading.action === action ||
-        reading.action === IMPORT_LIBRARY_NAME_RETRY_ACTION
-      )
-        return reading.done;
-      return;
-    }
     if (detail && action !== IMPORT_LIBRARY_NAME_BACK_ACTION) return;
     if (
       (detail && action === IMPORT_LIBRARY_NAME_BACK_ACTION) ||
       (action === IMPORT_LIBRARY_NAME_RETRY_ACTION &&
         copies.some((copy) => copy.status === "unavailable"))
     ) {
-      reading = { action, done: refresh() };
-      try {
-        await reading.done;
-      } finally {
+      reading = refresh().finally(() => {
         reading = undefined;
-      }
+      });
       return;
     }
     if (action === IMPORT_LIBRARY_NAME_DETAILS_ACTION) {
@@ -338,6 +329,13 @@ export async function createImportLibraryNameReview(
     }
   }
 
+  // Each tab displays only its own responses. Even a rejected form needs the
+  // refreshed view, unless the review has already ended.
+  async function responseView(): Promise<PickerView> {
+    while (outcome.status === "pending" && reading) await reading;
+    return currentView();
+  }
+
   const actions: Record<string, PickerHandlers["actions"][string]> = {};
   for (const action of [
     IMPORT_LIBRARY_NAME_DETAILS_ACTION,
@@ -347,16 +345,13 @@ export async function createImportLibraryNameReview(
     IMPORT_REVIEW_CANCEL_ACTION,
   ]) {
     actions[action] = async (values) => {
-      await handle(action, values);
-      return renderUpdate(currentView());
+      handle(action, values);
+      return renderUpdate(await responseView());
     };
   }
 
   return {
-    page: async () => {
-      if (outcome.status === "pending" && reading) await reading.done;
-      return renderPage(currentView());
-    },
+    page: async () => renderPage(await responseView()),
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     actions,

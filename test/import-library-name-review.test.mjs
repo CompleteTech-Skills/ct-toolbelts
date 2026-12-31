@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { Readable } from "node:stream";
 import test from "node:test";
+import { setImmediate } from "node:timers/promises";
 import {
   previewImport,
   projectImportRows,
@@ -82,7 +83,10 @@ function library(...records) {
 
 // Submit the fields from the displayed form, including its current binding.
 function form(review, action, origin) {
-  const { main } = renderUpdate(review.currentView());
+  return formFrom(renderUpdate(review.currentView()).main, action, origin);
+}
+
+function formFrom(main, action, origin) {
   for (const [html] of main.matchAll(/<form\b.*?<\/form>/gs)) {
     const fields = Object.fromEntries(
       Array.from(
@@ -505,21 +509,56 @@ test("a reload and actions still visible during Retry return the new review with
     text: "invalid",
   });
   const review = await createImportLibraryNameReview(preview(), source);
+  const older = form(review, proceed);
+  await submit(review, retry);
   const compare = form(review, details, "saved");
   const next = form(review, proceed);
   const { promise, resolve } = Promise.withResolvers();
   source.get = () => promise;
   const refresh = submit(review, retry);
   const reload = review.page();
+  const olderContinue = review.actions[proceed](older);
   const staleDetails = review.actions[details](compare);
   const staleContinue = review.actions[proceed](next);
   resolve(undefined);
   const updated = await refresh;
   assert.match(updated.main, /No saved copy/);
+  assert.deepEqual(await olderContinue, updated);
   assert.deepEqual(await staleDetails, updated);
   assert.deepEqual(await staleContinue, updated);
   assert.match(await reload, /No saved copy/);
   assert.equal(review.getOutcome().status, "pending");
+});
+
+test("Continue in a second tab during Back returns the refreshed preview without selecting it", async () => {
+  const source = library(entry("imported"));
+  const review = await createImportLibraryNameReview(preview(), source);
+  const firstPage = await review.page();
+  const secondPage = await review.page();
+  const comparison = await review.actions[details](
+    formFrom(firstPage, details, "imported"),
+  );
+  const { promise, resolve } = Promise.withResolvers();
+  source.get = (id) => {
+    source.reads.push(id);
+    return promise;
+  };
+  const returning = review.actions[back](formFrom(comparison.main, back));
+  const previous = formFrom(secondPage, proceed);
+  const continuing = review.actions[proceed](previous);
+  assert.equal(source.reads.length, 4);
+  resolve(undefined);
+
+  const [first, second] = await Promise.all([returning, continuing]);
+  assert.match(second.main, /No imported copy/);
+  assert.match(second.main, /No saved copy/);
+  assert.notDeepEqual(
+    formFrom(second.main, proceed).previewId,
+    previous.previewId,
+  );
+  assert.deepEqual(second, first);
+  assert.equal(review.getOutcome().status, "pending");
+  assert.equal(source.reads.length, 4);
 });
 
 test("a late library read cannot undo cancellation or accept a previous continue", async () => {
@@ -532,11 +571,13 @@ test("a late library read cannot undo cancellation or accept a previous continue
   const fields = form(review, back);
   const pending = review.actions[back](fields);
   const duplicate = review.actions[back](fields);
-  await review.actions[proceed](next);
+  const staleContinue = review.actions[proceed](next);
+  await setImmediate();
   assert.equal(review.getOutcome().status, "pending");
-  await submit(review, cancel);
+  const cancelled = await submit(review, cancel);
+  assert.match(cancelled.main, /Import cancelled/);
   resolve(undefined);
-  for (const late of await Promise.all([pending, duplicate])) {
+  for (const late of await Promise.all([pending, duplicate, staleContinue])) {
     assert.match(late.main, /Import cancelled/);
     assert.doesNotMatch(late.main, /<form/);
   }
