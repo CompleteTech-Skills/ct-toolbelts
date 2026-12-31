@@ -416,6 +416,44 @@ test("plain-text brackets do not truncate a later block value", () => {
   }
 });
 
+test("plain quotes and unmatched closers do not hide later block selections", () => {
+  for (const description of [
+    "Check the project's docs before release.",
+    "Use [docs] and {examples} before release.",
+  ]) {
+    const yaml = [
+      "format_version: 1",
+      "name: punctuation-context",
+      "version: 1.0.0",
+      `description: ${description}`,
+      "items:",
+      "  - kind: skill",
+      "    name: first-skill",
+      "    repo: github.com/example-org/first-skills",
+      "    path: skills/first-skill",
+      "    commit: bad",
+      "  - kind: skill",
+      "    name: second-skill",
+      "    repo: github.com/example-org/second-skills",
+      "    path: skills/second-skill",
+      "    commit: worse",
+    ].join("\n");
+
+    const result = assertPreservesDiagnostics(yaml, "portable");
+    const commits = result.problems.filter((problem) =>
+      problem.field.endsWith(".commit"),
+    );
+    assert.equal(commits.length, 2);
+    assert.deepEqual(
+      commits.map((problem) => {
+        assert.equal(problem.selection?.kind, "value");
+        return yaml.slice(problem.selection.start, problem.selection.end);
+      }),
+      ["bad", "worse"],
+    );
+  }
+});
+
 test("tracks flow collections across lines and excludes closing delimiters", () => {
   const json = [
     "{",

@@ -203,7 +203,7 @@ function isFlowBeforeColumn(
       }
       continue;
     }
-    if (ch === '"' || ch === "'") {
+    if ((ch === '"' || ch === "'") && startsFlowValue(text, lineStart, i)) {
       quote = ch;
       continue;
     }
@@ -213,7 +213,9 @@ function isFlowBeforeColumn(
     }
     if (ch === "]" || ch === "}") {
       const expected = ch === "]" ? "[" : "{";
-      if (delimiters.pop() !== expected) return undefined;
+      if (delimiters.includes(expected)) {
+        if (delimiters.pop() !== expected) return undefined;
+      }
     }
   }
 
