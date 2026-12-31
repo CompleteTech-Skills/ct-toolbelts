@@ -64,6 +64,9 @@ test("pending address and rename keep active name distinct from waiting proposal
   const html = htmlFor(states);
   assert.match(html, /Effective name: Old Catalog/);
   assert.match(html, /Waiting proposal: New Catalog/);
+  assert.match(html, /Names observed by this ID: Old Catalog\./);
+  assert.doesNotMatch(html, /Names observed by this ID: [^<]*New Catalog/);
+  assert.match(html, /Waiting proposals observed: New Catalog\./);
   assert.match(html, /Effective address: https:\/\/old\.example/);
   assert.match(html, /Proposed address: https:\/\/new\.example/);
   assert.match(html, /waiting proposals are shown separately/);

@@ -204,6 +204,55 @@ test("reports membership change when page lengths differ after a shared prefix",
   });
 });
 
+test("reports extra successful pages after the shared trace prefix", () => {
+  assert.deepEqual(
+    compareReplayRankingDifferences([success([listing("A")])], []),
+    {
+      equal: false,
+      comparablePages: 0,
+      skippedPages: 0,
+      difference: {
+        kind: "membership",
+        page: 1,
+        position: 1,
+        first: {
+          source: "catalog",
+          name: "A",
+          listingUrl: "https://items.example.test/a",
+        },
+        second: null,
+        firstPosition: null,
+        secondPosition: null,
+      },
+    },
+  );
+
+  assert.deepEqual(
+    compareReplayRankingDifferences(
+      [success([listing("A")])],
+      [success([listing("A")]), success([listing("B")])],
+    ),
+    {
+      equal: false,
+      comparablePages: 1,
+      skippedPages: 0,
+      difference: {
+        kind: "membership",
+        page: 2,
+        position: 1,
+        first: null,
+        second: {
+          source: "catalog",
+          name: "B",
+          listingUrl: "https://items.example.test/b",
+        },
+        firstPosition: null,
+        secondPosition: null,
+      },
+    },
+  );
+});
+
 test("skips failed requests and compares empty and later successful pages", () => {
   const first = [
     success([]),

@@ -119,6 +119,26 @@ function namesFor(segment: RenameContinuitySegment): string[] {
   ];
 }
 
+function effectiveNamesFor(segment: RenameContinuitySegment): string[] {
+  return [
+    ...new Set(
+      segment.observations.flatMap((item) =>
+        item.effectiveName === null ? [] : [item.effectiveName],
+      ),
+    ),
+  ];
+}
+
+function waitingNamesFor(segment: RenameContinuitySegment): string[] {
+  return [
+    ...new Set(
+      segment.observations.flatMap((item) =>
+        item.waitingName === null ? [] : [item.waitingName],
+      ),
+    ),
+  ];
+}
+
 function renderSegment(
   segment: RenameContinuitySegment,
   idsByName: ReadonlyMap<string, ReadonlySet<string>>,
@@ -126,6 +146,8 @@ function renderSegment(
   totalForId: number,
 ): ViewNode {
   const names = namesFor(segment);
+  const effectiveNames = effectiveNamesFor(segment);
+  const waitingNames = waitingNamesFor(segment);
   const observations = segment.observations.map((item) => {
     const effective =
       item.effectiveName === null
@@ -178,7 +200,16 @@ function renderSegment(
         ? [` (continuity segment ${segmentNumber}; earlier presence ended)`]
         : []),
     ),
-    el("p", {}, `Names observed by this ID: ${names.join(" → ") || "none"}.`),
+    el(
+      "p",
+      {},
+      `Names observed by this ID: ${effectiveNames.join(" → ") || "none"}.`,
+    ),
+    el(
+      "p",
+      {},
+      `Waiting proposals observed: ${waitingNames.join(" → ") || "none"}.`,
+    ),
     ...transferredLabels,
     el("ul", {}, ...observations),
   );

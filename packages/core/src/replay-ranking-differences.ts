@@ -227,6 +227,32 @@ export function compareReplayRankingDifferences(
     };
   }
 
+  if (first.length !== second.length) {
+    const extraTrace = first.length > second.length ? first : second;
+    const extraIndex = extraTrace
+      .slice(sharedPages)
+      .findIndex((page) => page.ok);
+    if (extraIndex !== -1) {
+      const extraPage = extraTrace[sharedPages + extraIndex];
+      const extraIsFirst = first.length > second.length;
+      const listing = extraPage.ok ? extraPage.results[0] : undefined;
+      return {
+        equal: false,
+        comparablePages,
+        skippedPages,
+        difference: {
+          kind: "membership",
+          page: sharedPages + 1,
+          position: 1,
+          first: extraIsFirst ? toListingRef(listing) : null,
+          second: extraIsFirst ? null : toListingRef(listing),
+          firstPosition: null,
+          secondPosition: null,
+        },
+      };
+    }
+  }
+
   return {
     equal: true,
     comparablePages,
