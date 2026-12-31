@@ -116,6 +116,56 @@ test("accepts confirmed form when action field is omitted", () => {
   assert.equal(result.request?.previousSessionId, "session-1");
 });
 
+test("both entry points reject an inherited unload action even with confirmation", async () => {
+  class UnloadForm {
+    get action() {
+      return ["unload"];
+    }
+
+    get confirm() {
+      return ["yes"];
+    }
+  }
+
+  const form = new UnloadForm();
+  const fresh = mixedState();
+  let starts = 0;
+  const response = respondToNewSessionForm(form, fresh);
+  const transition = await handleNewSessionResponse(form, {
+    readState: async () => fresh,
+    startNewSession: async () => {
+      starts += 1;
+      return { status: "failed" };
+    },
+  });
+
+  assert.deepEqual(
+    [response.outcome, transition.outcome, starts],
+    ["invalid-action", "invalid-action", 0],
+  );
+  assert.equal(response.request, null);
+  assert.equal(transition.request, null);
+  assert.equal(transition.requestSent, false);
+});
+
+test("confirmation length and value come from the same getter result", () => {
+  let reads = 0;
+  const form = {
+    get action() {
+      return [NEW_SESSION_ACTION];
+    },
+    get confirm() {
+      reads += 1;
+      return reads === 1 ? ["no"] : ["yes", "no"];
+    },
+  };
+
+  const result = respondToNewSessionForm(form, mixedState());
+  assert.equal(result.outcome, "missing-confirmation");
+  assert.equal(result.request, null);
+  assert.equal(reads, 1);
+});
+
 test("rejects wrong or repeated action values without clearing retained items", () => {
   for (const values of [
     { action: ["unload"], confirm: ["yes"] },

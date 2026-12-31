@@ -137,7 +137,7 @@ function cloneSupport(support: NewSessionSupport): NewSessionSupport {
 }
 
 function hasValidAction(values: ActionValues): boolean {
-  if (!Object.hasOwn(values, "action")) return true;
+  if (!("action" in values)) return true;
   const action = values.action;
   return (
     Array.isArray(action) &&
@@ -150,7 +150,10 @@ type FormDecision = "invalid-action" | "missing-confirmation" | "confirmed";
 
 function validateForm(values: ActionValues): FormDecision {
   if (!hasValidAction(values)) return "invalid-action";
-  return isNewSessionRequest(values) ? "confirmed" : "missing-confirmation";
+  // Read the getter once so the length and value checks use the same array.
+  return isNewSessionRequest({ confirm: values.confirm })
+    ? "confirmed"
+    : "missing-confirmation";
 }
 
 function buildView(
