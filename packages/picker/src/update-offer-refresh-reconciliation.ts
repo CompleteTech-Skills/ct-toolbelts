@@ -93,8 +93,20 @@ function gainedItemForLabel(
     );
     return item;
   }
-  return offer.items.find(
-    (item) => item.kind === "skill" && item.name === label,
+  // mergeBeltItems appends gained items after the existing items. Names are
+  // labels only; the last same-named skill is the item represented by a gain.
+  return [...offer.items]
+    .reverse()
+    .find((item) => item.kind === "skill" && item.name === label);
+}
+
+function skillForIdentity(
+  items: readonly BeltItem[],
+  identity: string,
+): Extract<BeltItem, { kind: "skill" }> | undefined {
+  return items.find(
+    (item): item is Extract<BeltItem, { kind: "skill" }> =>
+      item.kind === "skill" && skillIdentity(item) === identity,
   );
 }
 
@@ -139,12 +151,11 @@ function changedGainDetail(
   fresh: BeltUpdateOffer,
 ): string | null {
   if (rejectedItem?.kind === "skill") {
-    const changed = gainedItemForLabel(fresh, label);
-    return changed &&
-      changed.kind === "skill" &&
-      changed.commit !== rejectedItem.commit
-      ? `${label} (commit ${rejectedItem.commit} → ${changed.commit})`
-      : null;
+    const changed = skillForIdentity(fresh.items, skillIdentity(rejectedItem));
+    if (!changed || changed.commit === rejectedItem.commit) return null;
+    return changed.name !== rejectedItem.name
+      ? `${label} (conflicts with ${changed.name})`
+      : `${label} (commit ${rejectedItem.commit} → ${changed.commit})`;
   }
   if (rejectedItem?.kind === "tool") {
     const [, ...nameParts] = label.split("/");
@@ -285,16 +296,61 @@ export function reconcileUpdateOffers(
     const rejectedItem = gainedItemForLabel(rejected, label);
     if (fresh && matchesFreshGain(rejectedItem, label, fresh)) {
       stillOutstanding.push(label);
-    } else if (fresh && freshGained.includes(label)) {
+    } else if (
+      fresh &&
+      rejectedItem?.kind === "skill" &&
+      skillForIdentity(fresh.items, skillIdentity(rejectedItem))?.commit ===
+        rejectedItem.commit
+    ) {
+      alreadyIncorporated.push(label);
+    } else if (
+      fresh &&
+      (rejectedItem?.kind === "skill" ||
+        (rejectedItem?.kind === "tool" && freshGained.includes(label))) &&
+      changedGainDetail(rejectedItem, label, fresh)
+    ) {
       stillOutstanding.push(
         changedGainDetail(rejectedItem, label, fresh) ?? label,
       );
     } else if (
-      !fresh
-        ? !freshConflictSet.has(label)
-        : !freshConflictSet.has(label) &&
-          !hasChangedIdentityConflict(rejectedItem, label, fresh)
+      fresh &&
+      rejectedItem?.kind === "skill" &&
+      freshGained.includes(label)
     ) {
+      const freshItem = gainedItemForLabel(fresh, label);
+      stillOutstanding.push(
+        freshItem?.kind === "skill" &&
+          skillIdentity(freshItem) !== skillIdentity(rejectedItem)
+          ? freshItem.name === label
+            ? `${label} (conflicts with a different skill identity)`
+            : `${label} (conflicts with ${freshItem.name})`
+          : label,
+      );
+    } else if (
+      fresh &&
+      rejectedItem?.kind === "skill" &&
+      (freshConflictSet.has(label) ||
+        hasChangedIdentityConflict(rejectedItem, label, fresh))
+    ) {
+      const conflict = freshConflicts.find((candidate) => candidate === label);
+      stillOutstanding.push(
+        conflict && conflict !== label
+          ? `${label} (conflicts with ${conflict})`
+          : `${label} (conflict)`,
+      );
+    } else if (!fresh && rejectedItem?.kind === "skill" && options.latestBelt) {
+      const latest = skillForIdentity(
+        options.latestBelt.items,
+        skillIdentity(rejectedItem),
+      );
+      if (latest?.commit === rejectedItem.commit) {
+        alreadyIncorporated.push(label);
+      } else if (latest) {
+        stillOutstanding.push(`${label} (conflict)`);
+      } else {
+        stillOutstanding.push(label);
+      }
+    } else if (!fresh && !freshConflictSet.has(label)) {
       alreadyIncorporated.push(label);
     }
   }

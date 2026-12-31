@@ -252,7 +252,7 @@ test("one changed server tool appears as a new conflict and not as already incor
   assert.match(html, /site-tools\/check_images/);
 });
 
-test("same-label changed skill commits stay outstanding with both identities", async (t) => {
+test("a same-label skill at a different path is reported as a conflict", async (t) => {
   const library = await createTempLibrary(t);
   const initial = await putBelt(library, baseBelt());
   const additions = [skill("link-check", "skills/link-check", COMMIT_B)];
@@ -276,7 +276,7 @@ test("same-label changed skill commits stay outstanding with both identities", a
   const result = reconcileUpdateOffers(rejected, fresh);
   assert.deepEqual(result.alreadyIncorporated, []);
   assert.deepEqual(result.stillOutstanding, [
-    `link-check (commit ${COMMIT_B} → ${COMMIT_C})`,
+    "link-check (conflicts with a different skill identity)",
   ]);
   assert.equal(result.hasRemainingGains, true);
 });
@@ -342,8 +342,92 @@ test("a renamed skill with a changed commit is reported as a conflict by identit
   assert.ok(fresh);
   const reconciliation = reconcileUpdateOffers(rejected, fresh);
   assert.deepEqual(reconciliation.alreadyIncorporated, []);
-  assert.deepEqual(reconciliation.stillOutstanding, ["other"]);
+  assert.deepEqual(reconciliation.stillOutstanding, [
+    "link-check (conflicts with renamed-check)",
+    "other",
+  ]);
   assert.deepEqual(reconciliation.newConflicts, ["renamed-check"]);
+});
+
+test("same-named skills at different paths do not borrow each other's commit", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const additions = [skill("link-check", "skills/link-check", COMMIT_B)];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [skill("link-check", "skills/other-link-check", COMMIT_C)],
+  });
+  const stored = await library.replaceIfUnchanged(
+    initial.entry.id,
+    initial.entry.text,
+    JSON.stringify(latestBelt, null, 2),
+    initial.entry.origin,
+  );
+  assert.equal(stored.status, "stored");
+  const fresh = offerBeltUpdate(stored.entry, latestBelt, additions);
+  assert.ok(fresh);
+
+  const result = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(result.alreadyIncorporated, []);
+  assert.deepEqual(result.stillOutstanding, ["link-check"]);
+});
+
+test("a gain blocked by a renamed-skill conflict remains visible by its own label", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const additions = [
+    skill("link-check", "skills/link-check", COMMIT_B),
+    skill("tool-b", "skills/x", COMMIT_D),
+  ];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [skill("link-check", "skills/x", COMMIT_C)],
+  });
+  const stored = await library.replaceIfUnchanged(
+    initial.entry.id,
+    initial.entry.text,
+    JSON.stringify(latestBelt, null, 2),
+    initial.entry.origin,
+  );
+  assert.equal(stored.status, "stored");
+  const fresh = offerBeltUpdate(stored.entry, latestBelt, additions);
+  assert.ok(fresh);
+
+  const result = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(result.stillOutstanding, [
+    "link-check",
+    "tool-b (conflicts with link-check)",
+  ]);
+  assert.deepEqual(result.alreadyIncorporated, []);
+  assert.deepEqual(result.newConflicts, ["link-check"]);
+});
+
+test("a missing refresh does not call absent or renamed skill gains incorporated", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const additions = [
+    skill("link-check", "skills/link-check", COMMIT_B),
+    skill("other", "skills/other", COMMIT_C),
+  ];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [skill("renamed-check", "skills/link-check", COMMIT_D)],
+  });
+  const result = reconcileUpdateOffers(rejected, null, {
+    latestBelt,
+    latestVersion: "1.1.0",
+  });
+  assert.deepEqual(result.alreadyIncorporated, []);
+  assert.deepEqual(result.stillOutstanding, ["link-check (conflict)", "other"]);
 });
 
 test("a conflict is found from the latest belt when no refreshed offer remains", async (t) => {
