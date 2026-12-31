@@ -51,6 +51,10 @@ const THRESHOLD_TENTHS: Readonly<Record<ScoreWarningLevel, bigint>> = {
 
 type Fraction = { num: bigint; den: bigint };
 
+const MAX_SAFE_BUDGET = BigInt(Number.MAX_SAFE_INTEGER - 1);
+const MAX_REPRESENTABLE_NEXT_TOKENS = Number.MAX_SAFE_INTEGER + 1;
+const MAX_CORRECTION_STEPS = 64;
+
 function decimalFraction(value: number): Fraction {
   const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
   const [whole, decimal = ""] = mantissa.split(".");
@@ -59,6 +63,68 @@ function decimalFraction(value: number): Fraction {
   return exponent >= 0
     ? { num: digits * 10n ** BigInt(exponent), den: 1n }
     : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function addFraction(a: Fraction, b: Fraction): Fraction {
+  // Decimal denominators are powers of ten, so the larger is a common denominator.
+  const den = a.den > b.den ? a.den : b.den;
+  return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
+}
+
+function exactScoreFractions(input: LoadScoreInput): {
+  exactTokens: Fraction;
+  capacityFraction: Fraction;
+} {
+  let exactTokens = decimalFraction(input.residentTokens ?? 0);
+  let residentTokens = decimalFraction(input.residentTokens ?? 0);
+
+  for (const item of input.items) {
+    const present = isItemCounted(item);
+    if (present) {
+      exactTokens = addFraction(exactTokens, decimalFraction(item.tokens));
+    }
+    if (item.resident && (present || item.residentTokens !== undefined)) {
+      residentTokens = addFraction(
+        residentTokens,
+        decimalFraction(item.residentTokens ?? item.tokens),
+      );
+    }
+  }
+
+  const capacityFraction =
+    input.freeContext !== undefined
+      ? addFraction(decimalFraction(input.freeContext), residentTokens)
+      : decimalFraction(input.totalContext ?? 0);
+
+  return { exactTokens, capacityFraction };
+}
+
+function assertRepresentableWholeTokenStep(
+  baseTokens: number,
+  budget: number,
+): void {
+  if (
+    !Number.isSafeInteger(budget) ||
+    budget < 0 ||
+    !Number.isSafeInteger(budget + 1)
+  ) {
+    throw new RangeError(
+      "Expansion budget exceeds safe integer range for distinct whole-token endpoints",
+    );
+  }
+  const tokensAtBudget = baseTokens + budget;
+  const tokensAtNextToken = baseTokens + (budget + 1);
+  if (
+    !Number.isFinite(tokensAtBudget) ||
+    !Number.isFinite(tokensAtNextToken) ||
+    tokensAtNextToken <= tokensAtBudget ||
+    tokensAtBudget > Number.MAX_SAFE_INTEGER ||
+    tokensAtNextToken > MAX_REPRESENTABLE_NEXT_TOKENS
+  ) {
+    throw new RangeError(
+      "Expanded item token count cannot represent distinct whole-token endpoints",
+    );
+  }
 }
 
 function isWarningLevel(value: string): value is ScoreWarningLevel {
@@ -110,14 +176,12 @@ function withExpandedItem(
 
 function estimateBudget(
   count: number,
-  tokensUsed: number,
-  contextCapacity: number,
+  tokens: Fraction,
+  capacity: Fraction,
   multiplier: number,
   targetLevel: ScoreWarningLevel,
 ): number {
   const factor = decimalFraction(multiplier);
-  const tokens = decimalFraction(tokensUsed);
-  const capacity = decimalFraction(contextCapacity);
   const thresholdTenths = THRESHOLD_TENTHS[targetLevel];
 
   // Mirror displayScore() in load-score.ts:
@@ -139,8 +203,10 @@ function estimateBudget(
 
   const crossing = (gap + stepPerToken - 1n) / stepPerToken;
   const budget = crossing - 1n;
-  if (budget > BigInt(Number.MAX_SAFE_INTEGER)) {
-    throw new RangeError("Expansion budget exceeds safe integer range");
+  if (budget > MAX_SAFE_BUDGET) {
+    throw new RangeError(
+      "Expansion budget exceeds safe integer range for distinct whole-token endpoints",
+    );
   }
   return Number(budget);
 }
@@ -204,20 +270,30 @@ export function calculateScoreItemExpansionBudget(
     };
   }
 
+  const { exactTokens, capacityFraction } = exactScoreFractions(input);
   let budget = estimateBudget(
     currentScore.itemCount,
-    currentScore.tokensUsed,
-    currentScore.contextCapacity,
+    exactTokens,
+    capacityFraction,
     multiplier,
     targetLevel,
   );
+  assertRepresentableWholeTokenStep(targetItem.tokens, budget);
 
   // Confirm both sides of the boundary directly with calculateLoadScore.
+  let steps = 0;
   let scoreAtBudget = calculateLoadScore(
     withExpandedItem(input, itemIndex, budget),
   );
   while (budget > 0 && hasReachedLevel(scoreAtBudget, targetLevel)) {
+    if (steps >= MAX_CORRECTION_STEPS) {
+      throw new RangeError(
+        "Expansion budget correction exceeded safe iteration limit",
+      );
+    }
     budget -= 1;
+    steps += 1;
+    assertRepresentableWholeTokenStep(targetItem.tokens, budget);
     scoreAtBudget = calculateLoadScore(
       withExpandedItem(input, itemIndex, budget),
     );
@@ -227,7 +303,14 @@ export function calculateScoreItemExpansionBudget(
     withExpandedItem(input, itemIndex, budget + 1),
   );
   while (!hasReachedLevel(scoreAtNextToken, targetLevel)) {
+    if (steps >= MAX_CORRECTION_STEPS) {
+      throw new RangeError(
+        "Expansion budget correction exceeded safe iteration limit",
+      );
+    }
     budget += 1;
+    steps += 1;
+    assertRepresentableWholeTokenStep(targetItem.tokens, budget);
     scoreAtBudget = scoreAtNextToken;
     scoreAtNextToken = calculateLoadScore(
       withExpandedItem(input, itemIndex, budget + 1),

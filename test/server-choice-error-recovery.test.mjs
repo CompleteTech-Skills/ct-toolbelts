@@ -7,6 +7,7 @@ import {
   readServerOfferChoices,
   serverOfferDetailsView,
   serverOfferFieldName,
+  serverOfferSourceIdentity,
 } from "../packages/picker/src/server-offer-details.ts";
 
 test("recovers one malformed choice while preserving the other server proposals", () => {
@@ -64,23 +65,32 @@ test("recovers one malformed choice while preserving the other server proposals"
   assert.deepEqual(invalid.invalidFields, [malformedField]);
   assert.match(invalid.message, /no invalid choice was treated as adding/i);
   assert.deepEqual(invalid.choices, [
-    { index: 0, server: "package-add", kind: "runs-program", decision: "add" },
+    {
+      index: 0,
+      server: "package-add",
+      kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[0]),
+      decision: "add",
+    },
     {
       index: 1,
       server: "address-corrected",
       kind: "contacts-address",
+      source: serverOfferSourceIdentity(plan.offers[1]),
       decision: "unanswered",
     },
     {
       index: 2,
       server: "package-refused",
       kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[2]),
       decision: "refuse",
     },
     {
       index: 3,
       server: "address-unanswered",
       kind: "contacts-address",
+      source: serverOfferSourceIdentity(plan.offers[3]),
       decision: "unanswered",
     },
   ]);
@@ -116,23 +126,32 @@ test("recovers one malformed choice while preserving the other server proposals"
   assert.equal(corrected.hasRefused, true);
   assert.equal(corrected.hasUnanswered, true);
   assert.deepEqual(corrected.choices, [
-    { index: 0, server: "package-add", kind: "runs-program", decision: "add" },
+    {
+      index: 0,
+      server: "package-add",
+      kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[0]),
+      decision: "add",
+    },
     {
       index: 1,
       server: "address-corrected",
       kind: "contacts-address",
+      source: serverOfferSourceIdentity(plan.offers[1]),
       decision: "refuse",
     },
     {
       index: 2,
       server: "package-refused",
       kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[2]),
       decision: "refuse",
     },
     {
       index: 3,
       server: "address-unanswered",
       kind: "contacts-address",
+      source: serverOfferSourceIdentity(plan.offers[3]),
       decision: "unanswered",
     },
   ]);

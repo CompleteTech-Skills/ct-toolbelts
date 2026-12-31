@@ -32,6 +32,7 @@ export type ApprovalScopeFormState = {
   readonly message?: string | null;
   readonly error?: boolean;
   readonly selected?: ApprovalSetting;
+  readonly formId?: string;
 };
 
 export type ProposedApprovalPreference = {
@@ -188,12 +189,20 @@ export function approvalScopeFormView(
       : target.scope === "skill" && target.current === "never-ask"
         ? `Saved preference: ${settingLabel(target.scope, target.current)}. This choice is unavailable for a single skill; choose an available setting to propose a change.`
         : `Saved preference: ${settingLabel(target.scope, target.current)}.`;
+  const choiceFields =
+    state.formId === undefined
+      ? approvalChoiceFields(target.scope, selected)
+      : approvalChoiceFields(target.scope, selected, {
+          idPrefix: state.formId,
+          subjectName: `${displayName} (${displayId})`,
+        });
+
   body.push(
     el("p", {}, preferenceStatus),
     actionForm(
       APPROVAL_SCOPE_SUBMIT_ACTION,
       binding,
-      approvalChoiceFields(target.scope, selected),
+      choiceFields,
       el("button", { type: "submit" }, "Propose approval preference"),
     ),
     actionForm(
