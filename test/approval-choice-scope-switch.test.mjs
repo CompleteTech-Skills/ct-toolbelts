@@ -314,6 +314,18 @@ test("same provider ID in another review is described without claiming the ID ch
   );
 });
 
+test("same-name belt to provider in one review does not claim another review", () => {
+  const belt = target("belt", "acme", "Acme", null, "review-A");
+  const provider = target("provider", "acme", "Acme", null, "review-A");
+
+  const { transition, view } = approvalChoiceScopeSwitchView(belt, provider);
+
+  assert.equal(transition.sameDisplayNameDifferentSubject, false);
+  assert.match(transition.reason, /now applying to this provider/i);
+  assert.doesNotMatch(transition.reason, /another review/i);
+  assert.doesNotMatch(view.announcement ?? "", /another review/i);
+});
+
 test("returning after cancellation clears draft, announces active target, and keeps Never ask unselected", () => {
   const previous = target("belt", "belt:docs", "Docs", "never-ask");
   const draft = {
@@ -485,6 +497,43 @@ test("renders the retained draft choice as selected when no saved choice exists"
     selected.map((input) => input.attrs.value),
     ["one-time-plus-updates"],
   );
+  assert.match(
+    renderPage(view),
+    /No saved preference\. One time plus updates is selected as a starting point; submit to propose it\./,
+  );
   assert.equal(transition.activeDraft?.setting, "one-time-plus-updates");
   assertNeverAskUnselected(view);
+});
+
+test("invalid submission retry keeps the retained draft selected", () => {
+  const belt = target("belt", "belt:docs", "Docs", null);
+  const draft = {
+    reviewId: belt.reviewId,
+    scope: belt.scope,
+    subjectId: belt.subjectId,
+    subjectName: belt.subjectName,
+    setting: "one-time-plus-updates",
+  };
+  const initial = approvalChoiceScopeSwitchView(belt, belt, { draft }).view;
+  const hidden = formsByAction(initial).get(
+    APPROVAL_SCOPE_SUBMIT_ACTION,
+  ).hidden;
+
+  const result = submitApprovalChoiceAfterScopeSwitch(hidden, belt, belt, {
+    draft,
+  });
+
+  assert.equal(result.submission.status, "invalid");
+  assert.equal(result.transition.activeDraft?.setting, "one-time-plus-updates");
+  assert.deepEqual(
+    radioInputs(result.view)
+      .filter((input) => input.attrs.checked === true)
+      .map((input) => input.attrs.value),
+    ["one-time-plus-updates"],
+  );
+  assert.match(
+    renderPage(result.view),
+    /No saved preference\. One time plus updates is selected as a starting point; submit to propose it\./,
+  );
+  assertNeverAskUnselected(result.view);
 });

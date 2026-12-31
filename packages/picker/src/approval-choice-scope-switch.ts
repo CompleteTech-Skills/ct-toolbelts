@@ -197,6 +197,8 @@ export function describeApprovalScopeSwitch(
   const sameSubject = isSameSubject(previousTarget, nextTarget);
   const sameDisplayNameDifferentSubject =
     !sameSubject &&
+    (previousTarget.scope === nextTarget.scope ||
+      previousTarget.subjectId !== nextTarget.subjectId) &&
     normalizeName(previousTarget.subjectName) ===
       normalizeName(nextTarget.subjectName);
 
@@ -407,6 +409,18 @@ export function submitApprovalChoiceAfterScopeSwitch(
     ...options,
     returningAfterCancel,
   });
+  const submissionView =
+    (submission.status === "invalid" || submission.status === "stale") &&
+    transition.activeDraft !== null
+      ? approvalScopeFormView(nextTarget, {
+          message: submission.message,
+          error: true,
+          selected:
+            transition.activeDraft.setting === "never-ask"
+              ? undefined
+              : transition.activeDraft.setting,
+        })
+      : submission.view;
   const examplesSection = approvalChoiceExamplesView(
     {
       scope: nextTarget.scope,
@@ -418,9 +432,9 @@ export function submitApprovalChoiceAfterScopeSwitch(
   );
 
   const view: PickerView = {
-    title: submission.view.title,
+    title: submissionView.title,
     body: [
-      ...submission.view.body,
+      ...submissionView.body,
       buildSwitchExplanationSection(transition),
       examplesSection,
     ],

@@ -180,9 +180,11 @@ export function approvalScopeFormView(
   }
 
   const binding = bindingFields(target);
+  const selected =
+    state.selected === undefined ? target.current : state.selected;
   const preferenceStatus =
     target.current === null
-      ? `No saved preference. ${settingLabel(target.scope, "one-time")} is selected as a starting point; submit to propose it.`
+      ? `No saved preference. ${settingLabel(target.scope, selected === null || selected === "never-ask" ? "one-time" : selected)} is selected as a starting point; submit to propose it.`
       : target.scope === "skill" && target.current === "never-ask"
         ? `Saved preference: ${settingLabel(target.scope, target.current)}. This choice is unavailable for a single skill; choose an available setting to propose a change.`
         : `Saved preference: ${settingLabel(target.scope, target.current)}.`;
@@ -191,10 +193,7 @@ export function approvalScopeFormView(
     actionForm(
       APPROVAL_SCOPE_SUBMIT_ACTION,
       binding,
-      approvalChoiceFields(
-        target.scope,
-        state.selected === undefined ? target.current : state.selected,
-      ),
+      approvalChoiceFields(target.scope, selected),
       el("button", { type: "submit" }, "Propose approval preference"),
     ),
     actionForm(
