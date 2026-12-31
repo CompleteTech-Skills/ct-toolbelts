@@ -119,8 +119,17 @@ export function createRoundSaveCoordinator(
       id: item.id,
     }));
 
-    // Claim the set under the memory lock before presenting so a dismissed,
-    // interrupted, or concurrent session cannot re-prompt it.
+    const takenNames = options.takenNames ? await options.takenNames() : [];
+    const job = options.job ? await options.job() : undefined;
+    const question = buildSaveQuestion({
+      candidates: matched,
+      events,
+      takenNames,
+      ...(job !== undefined ? { job } : {}),
+    });
+
+    // Claim the set under the memory lock immediately before presenting so a
+    // dismissed, interrupted, or concurrent session cannot re-prompt it.
     if (options.memory.claimAsk) {
       const claim = await options.memory.claimAsk(
         options.project,
@@ -132,15 +141,6 @@ export function createRoundSaveCoordinator(
     } else {
       await options.memory.markAsked(options.project, eligibleItems);
     }
-
-    const takenNames = options.takenNames ? await options.takenNames() : [];
-    const job = options.job ? await options.job() : undefined;
-    const question = buildSaveQuestion({
-      candidates: matched,
-      events,
-      takenNames,
-      ...(job !== undefined ? { job } : {}),
-    });
 
     const answer = await options.present(question, eligibleItems);
     const optedOut = isExplicitOptOut(answer);
