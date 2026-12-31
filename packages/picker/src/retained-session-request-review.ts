@@ -229,24 +229,17 @@ function confirmed(values: ActionValues, action: string): boolean {
   );
 }
 
-function withOfferFields(
-  section: ViewElement,
-  generation: number,
-  id: string,
-): ViewElement {
-  const offer = el("input", { type: "hidden", name: "offer", value: id });
-  const field = el("input", {
-    type: "hidden",
-    name: "searchGeneration",
-    value: String(generation),
-  });
+// Belt forms can be nested inside individual result rows.
+function withFormFields(
+  node: ViewNode,
+  fields: readonly ViewElement[],
+): ViewNode {
+  if (typeof node === "string") return node;
+  if (node.tag === "form")
+    return { ...node, children: [...node.children, ...fields] };
   return {
-    ...section,
-    children: section.children.map((child) =>
-      typeof child !== "string" && child.tag === "form"
-        ? { ...child, children: [...child.children, field, offer] }
-        : child,
-    ),
+    ...node,
+    children: node.children.map((child) => withFormFields(child, fields)),
   };
 }
 
@@ -371,7 +364,16 @@ export function createRetainedSessionRequestReview(
 
   function currentView(): PickerView {
     const base = review ? reviewView(retained, review.id) : currentSearch();
-    const body: ViewNode[] = [...base.body];
+    // Opening a review retires every form on the previous search or preview,
+    // even if the search itself has not changed when delivery starts.
+    const generation = el("input", {
+      type: "hidden",
+      name: "reviewGeneration",
+      value: String(reviewSequence),
+    });
+    const body = review
+      ? [...base.body]
+      : base.body.map((node) => withFormFields(node, [generation]));
     const messages = [base.announcement];
     if (!review && !isSearchScreen(base)) {
       offerId = undefined;
@@ -381,7 +383,14 @@ export function createRetainedSessionRequestReview(
         if (support.supported) {
           offerId ??= String(++offerSequence);
           body.push(
-            withOfferFields(section, search.currentRevision().id, offerId),
+            withFormFields(section, [
+              el("input", {
+                type: "hidden",
+                name: "searchGeneration",
+                value: String(search.currentRevision().id),
+              }),
+              el("input", { type: "hidden", name: "offer", value: offerId }),
+            ]),
           );
         } else {
           body.push(section);
@@ -495,7 +504,13 @@ export function createRetainedSessionRequestReview(
   const actions: Record<string, PickerHandlers["actions"][string]> = {};
   for (const [action, handle] of Object.entries(search.actions)) {
     actions[action] = async (values) => {
-      if (review) return update();
+      // Direct calls can omit the field. Browser forms always carry it.
+      if (
+        review ||
+        (Object.hasOwn(values, "reviewGeneration") &&
+          !matches(values, "reviewGeneration", String(reviewSequence)))
+      )
+        return update();
       pending.clear();
       notice = null;
       const result = handle(values);

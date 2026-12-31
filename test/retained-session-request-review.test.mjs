@@ -198,13 +198,21 @@ function editedOffer(picker, edits) {
   return pickerBrowser(picker, edits).serialize(form(picker, "new-session"));
 }
 
+// Compare search content independently of the review wrapper's hidden fields.
+function searchContent(html) {
+  return html.replaceAll(
+    /<input type="hidden" name="reviewGeneration" value="\d+">/g,
+    "",
+  );
+}
+
 function assertRenewedOffer(before, after) {
   const field = /name="offer" value="(\d+)"/;
   assert.match(after.main, field);
   assert.notEqual(after.main.match(field)[1], before.main.match(field)[1]);
   assert.deepEqual(
-    { ...after, main: after.main.replace(field, "") },
-    { ...before, main: before.main.replace(field, "") },
+    { ...after, main: searchContent(after.main).replace(field, "") },
+    { ...before, main: searchContent(before.main).replace(field, "") },
   );
 }
 
@@ -553,7 +561,7 @@ for (const timing of ["before", "during"]) {
 
     const back = await submit(form(picker, "cancel-new-session"));
     assert.match(back.announcement, /no longer available/);
-    assert.ok(back.main.startsWith(latest.main));
+    assert.ok(searchContent(back.main).startsWith(latest.main));
     assert.doesNotMatch(back.main, /value="result"[^>]* checked/);
     assert.match(back.main, /value="other"[^>]* checked/);
     assert.match(back.main, /1 selected result: 0 skills, 1 tool/);
@@ -1088,12 +1096,23 @@ for (const fails of [true, false]) {
   });
 }
 
+test("Back expires earlier search forms even when the results stay the same", async () => {
+  const { picker, open, submit, queries } = await setup();
+  const earlier = form(picker, "search");
+  await open();
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.deepEqual(await submit({ ...earlier, text: ["earlier"] }), back);
+  await submit({ ...form(picker, "search"), text: ["later"] });
+  assert.deepEqual(queries, ["pages & links", "later"]);
+});
+
 test("a newer search or review supersedes the pending delivery notice", async () => {
   for (const newReview of [true, false]) {
     const { picker, open, submit, first, delivery } = await startDelivery();
     const latest = newReview
       ? await open()
-      : await submit({ action: ["search"], text: ["another"] });
+      : await submit({ ...form(picker, "search"), text: ["another"] });
+    if (!newReview) assert.match(latest.main, /name="text" value="another"/);
     delivery.reject(new Error("not delivered"));
     assert.deepEqual(await first, latest);
     assert.deepEqual(renderUpdate(picker.currentView()), latest);
@@ -1166,7 +1185,7 @@ test("only one copy of an offer can open a review, even after Back", async () =>
   );
 });
 
-async function setupPreviews(state = "results") {
+async function setupPreviews(state = "results", onRequest = () => {}) {
   const item = {
     id: "links",
     kind: "skill",
@@ -1211,12 +1230,74 @@ async function setupPreviews(state = "results") {
     search,
     initial: snapshot([skill]),
     readSnapshot: () => snapshot([skill]),
-    onRequest: () => {},
+    onRequest,
   });
   const submit = (values) => picker.actions[values.action[0]](values);
   await submit({ action: ["search"], text: ["check websites"] });
   return { picker, search, submit, previews };
 }
+
+for (const action of ["search", "pick-items", "view-belt"]) {
+  for (const fails of [false, true]) {
+    test(`a pre-review ${action} arriving during delivery preserves the ${fails ? "failure" : "success"} notice`, async () => {
+      const delay = Promise.withResolvers();
+      const entered = Promise.withResolvers();
+      const delivery = Promise.withResolvers();
+      let calls = 0;
+      const { picker, search, submit, previews } = await setupPreviews(
+        "offline",
+        () => {
+          calls++;
+          entered.resolve();
+          return delivery.promise;
+        },
+      );
+      const browser = pickerBrowser({
+        ...picker,
+        actions: {
+          ...picker.actions,
+          async [action](values) {
+            await delay.promise;
+            return submit(values);
+          },
+        },
+      });
+      const earlier = form(picker, action);
+      if (action === "search") earlier.text = ["earlier"];
+      if (action === "pick-items") earlier.item = ["links"];
+      const revision = search.currentRevision().id;
+      const delayed = browser.submit(earlier);
+      browser.input.value = "current draft";
+      await browser.submit(form(picker, "new-session"));
+      const confirming = browser.submit(form(picker, "request-new-session"));
+      await entered.promise;
+      delay.resolve();
+      await delayed;
+      if (fails) delivery.reject(new Error("not delivered"));
+      else delivery.resolve();
+      await confirming;
+
+      const outcome = fails ? /could not confirm/i : /session requested/i;
+      assert.match(browser.announcement.textContent, outcome);
+      assert.match(browser.main.innerHTML, outcome);
+      assert.match(browser.main.innerHTML, /name="text" value="current draft"/);
+      assert.equal(search.currentRevision().id, revision);
+      assert.deepEqual(previews, []);
+      assert.equal(calls, 1);
+    });
+  }
+}
+
+test("a delayed preview Back cannot erase a completed delivery notice", async () => {
+  const { picker, submit } = await setupPreviews();
+  await submit(form(picker, "view-belt"));
+  const back = form(picker, "search-picker-back");
+  await submit(back);
+  await submit(form(picker, "new-session"));
+  const result = await submit(form(picker, "request-new-session"));
+  assert.match(result.announcement, /session requested/i);
+  assert.deepEqual(await submit(back), result);
+});
 
 for (const checked of [false, true]) {
   test(`review saves a ${checked ? "new" : "cleared"} pick through a successful belt preview`, async () => {
