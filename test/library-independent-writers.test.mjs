@@ -115,6 +115,9 @@ for (const heldOrigin of ["saved", "imported"]) {
       assert.equal(independent.status, "stored");
 
       const thirdReader = openBeltLibrary(options(root));
+      const observed = await thirdReader.list();
+      assert.deepEqual(observed.unreadable, []);
+      assert.equal(observed.entries.length, 2);
       assert.equal(
         (await thirdReader.get(otherEntry.entry.id))?.origin,
         otherOrigin,
