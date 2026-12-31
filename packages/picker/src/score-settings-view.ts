@@ -57,6 +57,14 @@ export function readScoreSettings(values: ActionValues): SettingsCheck {
       problems.push(`${field.label} must be a plain decimal number.`);
       continue;
     }
+    if (
+      field.key !== "multiplier" &&
+      raw.includes(".") &&
+      /[1-9]/.test(raw.slice(raw.indexOf(".") + 2))
+    ) {
+      problems.push(`${field.label} must have at most one decimal place.`);
+      continue;
+    }
     parsed[field.key] = Number(raw);
   }
 
