@@ -1,4 +1,7 @@
-import type { LoadItem } from "../../core/src/load-score.ts";
+import {
+  calculateLoadScore,
+  type LoadItem,
+} from "../../core/src/load-score.ts";
 import type { RetentionUncertaintyInput } from "../../core/src/score-retention-uncertainty.ts";
 import {
   scoreUncertainLoadSequence,
@@ -64,7 +67,64 @@ export type WarningUncertainStepPreview = {
 const INFORMATIONAL_NOTE =
   "This preview is informational only. It does not confirm a warning or initiate a load.";
 
-const numberFormat = new Intl.NumberFormat("en");
+const numberFormat = new Intl.NumberFormat("en", {
+  maximumSignificantDigits: 17,
+});
+
+// Core spreads items when changing retention, so materialize inherited and
+// non-enumerable fields before comparing outcomes or summarizing the selection.
+function snapshotItems(items: readonly LoadItem[], path: string): LoadItem[] {
+  return items.map((item, index) => {
+    if (item === undefined) {
+      throw new TypeError(`${path}[${index}] is missing`);
+    }
+    return {
+      kind: item.kind,
+      tokens: item.tokens,
+      loaded: item.loaded,
+      definitionInContext: item.definitionInContext,
+      inContext: item.inContext,
+      resident: item.resident,
+      residentTokens: item.residentTokens,
+    };
+  });
+}
+
+function snapshotInput({
+  initial,
+  groups,
+  options,
+}: WarningUncertainStepPreviewInput): WarningUncertainStepPreviewInput {
+  return {
+    initial: {
+      items: snapshotItems(initial.items, "initial.items"),
+      totalContext: initial.totalContext,
+      freeContext: initial.freeContext,
+      residentTokens: initial.residentTokens,
+      residentCount: initial.residentCount,
+      multiplier: initial.multiplier,
+      uncertainItemIndexes: [...(initial.uncertainItemIndexes ?? [])],
+    },
+    groups: Array.from(groups, (group, index) => {
+      if (group === undefined) {
+        throw new TypeError(`groups[${index}] is missing`);
+      }
+      const name = group.name;
+      if (typeof name !== "string" || !name.trim()) {
+        throw new TypeError("Each group name must be nonempty text");
+      }
+      return { name, items: snapshotItems(group.items, `groups[${index}]`) };
+    }),
+    options: {
+      estimate: options.estimate,
+      personPresent: options.personPresent,
+      usageBasis: options.usageBasis,
+      contextBasis: options.contextBasis,
+      usageEstimate: options.usageEstimate,
+      contextEstimate: options.contextEstimate,
+    },
+  };
+}
 
 function formatOutcome(warning: ScoreWarning): string {
   const score = warning.level === null ? "unknown" : warning.score;
@@ -88,7 +148,7 @@ function summarizeUncertainItems(input: RetentionUncertaintyInput): {
   let skillCount = 0;
   let toolCount = 0;
   let hiddenToolCount = 0;
-  let tokens = 0;
+  const retained: LoadItem[] = [];
 
   for (const index of indexes) {
     const item = input.items[index];
@@ -96,13 +156,15 @@ function summarizeUncertainItems(input: RetentionUncertaintyInput): {
       hiddenToolCount += 1;
       continue;
     }
-    tokens += item.tokens;
+    retained.push({ ...item, inContext: true });
     if (item.kind === "skill") skillCount += 1;
     else toolCount += 1;
   }
 
+  // Sum just the selected items with the same decimal arithmetic as the scores.
+  const tokens = calculateLoadScore({ items: retained }).tokensUsed;
   const parts: string[] = [];
-  const count = skillCount + toolCount;
+  const count = retained.length;
   if (count > 0) {
     const kinds: string[] = [];
     if (skillCount > 0) {
@@ -207,17 +269,22 @@ function renderOutcomePair(
 function buildAnnouncement(
   explanation: string,
   focus: UncertainWarningStepOutcome,
+  final: UncertainWarningStepOutcome,
   uncertainSummary: string,
 ): string {
-  const parts: string[] = [
-    explanation,
-    uncertainSummary,
-    `Scores at step ${focus.step}.`,
-    `If none remain: ${formatOutcome(focus.noneRetained)}.`,
-    `If all remain: ${formatOutcome(focus.allRetained)}.`,
-  ];
-  const confirmText = confirmationNote(focus);
-  if (confirmText !== null) parts.push(confirmText);
+  const parts = [explanation, uncertainSummary];
+  const confirmationChanged =
+    focus.noneRetained.confirm !== final.noneRetained.confirm ||
+    focus.allRetained.confirm !== final.allRetained.confirm;
+  for (const outcome of confirmationChanged ? [focus, final] : [focus]) {
+    parts.push(
+      `Scores at step ${outcome.step}.`,
+      `If none remain: ${formatOutcome(outcome.noneRetained)}.`,
+      `If all remain: ${formatOutcome(outcome.allRetained)}.`,
+    );
+    const confirmText = confirmationNote(outcome);
+    if (confirmText !== null) parts.push(confirmText);
+  }
   const note = focus.allRetained.note ?? focus.noneRetained.note;
   if (note !== null) parts.push(note);
   return parts.join(" ");
@@ -286,26 +353,13 @@ function buildSection(
  * warning level when previously unloaded items may remain in context.
  * Informational only: never confirms a warning or initiates a load.
  */
-export function previewUncertainWarningStep({
-  initial,
-  groups,
-  options,
-}: WarningUncertainStepPreviewInput): WarningUncertainStepPreview {
-  const sequenceGroups: (readonly LoadItem[])[] = [];
-  for (let index = 0; index < groups.length; index += 1) {
-    if (!(index in groups) || groups[index] === undefined) {
-      throw new TypeError(`groups[${index}] is missing`);
-    }
-    const group = groups[index];
-    if (typeof group.name !== "string" || !group.name.trim()) {
-      throw new TypeError("Each group name must be nonempty text");
-    }
-    sequenceGroups.push(group.items);
-  }
-
+export function previewUncertainWarningStep(
+  input: WarningUncertainStepPreviewInput,
+): WarningUncertainStepPreview {
+  const { initial, groups, options } = snapshotInput(input);
   const sequence = scoreUncertainLoadSequence({
     initial,
-    groups: sequenceGroups,
+    groups: groups.map((group) => group.items),
   });
 
   const initialOutcome: UncertainWarningStepOutcome = Object.freeze({
@@ -376,7 +430,12 @@ export function previewUncertainWarningStep({
   );
 
   const focus = firstDisagreement ?? final;
-  const announcement = buildAnnouncement(explanation, focus, uncertain.summary);
+  const announcement = buildAnnouncement(
+    explanation,
+    focus,
+    final,
+    uncertain.summary,
+  );
   const view: PickerView = {
     title,
     body: [section],

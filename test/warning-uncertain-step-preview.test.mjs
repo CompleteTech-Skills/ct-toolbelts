@@ -152,6 +152,127 @@ test("a hidden tool definition contributes no potentially retained tokens", () =
   }
 });
 
+test("a hidden tool with inherited visibility stays out of both scores and the summary total", () => {
+  class HiddenTool {
+    kind = "tool";
+    loaded = false;
+    tokens = 30_000;
+    get definitionInContext() {
+      return false;
+    }
+  }
+
+  const result = previewUncertainWarningStep({
+    initial: {
+      items: [new HiddenTool()],
+      totalContext: 100_000,
+      uncertainItemIndexes: [0],
+    },
+    groups: [],
+    options: defaultOptions,
+  });
+
+  assert.equal(result.initial.noneRetained.score, "0");
+  assert.equal(result.initial.allRetained.score, "0");
+  assert.equal(result.uncertainTokens, 0);
+  const update = renderUpdate(result.view);
+  for (const text of [update.main, update.announcement]) {
+    assert.match(text, /definition is not in context/);
+    assert.doesNotMatch(text, /Strong warning|Confirm with a click/);
+  }
+});
+
+test("inherited resident fields and hidden additions preserve the fixed measurement", () => {
+  const removed = Object.create({
+    kind: "skill",
+    loaded: false,
+    inContext: false,
+    resident: true,
+    tokens: 2_000,
+  });
+  Object.defineProperty(removed, "residentTokens", { value: 9_000 });
+  const hidden = Object.defineProperty(tool(30_000), "definitionInContext", {
+    value: false,
+    enumerable: false,
+  });
+  const result = previewUncertainWarningStep({
+    initial: {
+      items: [
+        { kind: "tool", loaded: true, resident: true, tokens: 1_000 },
+        removed,
+      ],
+      freeContext: 90_000,
+      uncertainItemIndexes: [1],
+    },
+    groups: [
+      {
+        name: "Additions",
+        items: [hidden, { kind: "tool", loaded: true, tokens: 800 }],
+      },
+    ],
+    options: defaultOptions,
+  });
+
+  // Capacity includes both measured residents. Only the current 2,000 tokens can remain.
+  assert.equal(result.uncertainTokens, 2_000);
+  assert.equal(result.initial.noneRetained.score, "3");
+  assert.equal(result.initial.allRetained.score, "8.5");
+  assert.equal(result.final.noneRetained.score, "5.5");
+  assert.equal(result.final.allRetained.score, "11");
+});
+
+test("selection and item getters supply one snapshot for all scores and the summary", () => {
+  let selections = 0;
+  let sizes = 0;
+  const item = {
+    kind: "tool",
+    loaded: false,
+    get tokens() {
+      return ++sizes === 1 ? 400 : 0;
+    },
+  };
+  const result = previewUncertainWarningStep({
+    initial: {
+      items: [item],
+      totalContext: 100_000,
+      get uncertainItemIndexes() {
+        return ++selections === 1 ? [0] : [];
+      },
+    },
+    groups: [{ name: "New tool", items: [tool(200)] }],
+    options: defaultOptions,
+  });
+  assert.equal(result.initial.allRetained.score, "1.5");
+  assert.equal(result.final.allRetained.score, "2.5");
+  assert.equal(result.uncertainTokens, 400);
+  assert.equal(selections, 1);
+  assert.equal(sizes, 1);
+});
+
+test("fractional totals distinguish the two sides of the confirmation threshold", () => {
+  for (const [second, total, score, confirm] of [
+    [295.6999, 295.7999, "74.9", "none"],
+    [295.7, 295.8, "75", "click"],
+  ]) {
+    const result = preview({
+      initial: {
+        items: [tool(0.1, { loaded: false }), tool(second, { loaded: false })],
+        totalContext: 1_000,
+        uncertainItemIndexes: [0, 1],
+      },
+      groups: [],
+      options: defaultOptions,
+    });
+    assert.equal(result.uncertainTokens, total);
+    assert.equal(result.initial.allRetained.score, score);
+    assert.equal(result.initial.allRetained.confirm, confirm);
+    for (const text of [result.update.main, result.update.announcement]) {
+      assert.ok(text.includes(`(${total} tokens) may remain in context.`));
+      assert.equal(text.includes("Confirm with a click"), confirm === "click");
+    }
+  }
+});
+
 test("mixed selections separate hidden definitions from retained tokens and measured residents", () => {
   const result = preview({
     initial: {
@@ -244,6 +365,34 @@ test("difference already present before the proposal is distinguished from later
   assert.match(result.view.announcement, /converge/i);
 });
 
+for (const [personPresent, instruction] of [
+  [
+    false,
+    "Waiting for a person to confirm before loading, or request fewer items.",
+  ],
+  [true, "Confirm with a click before loading."],
+]) {
+  test(`a later strong warning is announced after the initial difference with personPresent=${personPresent}`, () => {
+    const { update } = preview({
+      initial: {
+        items: [tool(9_580), tool(0, { loaded: false })],
+        totalContext: 100_000,
+        uncertainItemIndexes: [1],
+      },
+      groups: [{ name: "Addition", items: [tool(19_800)] }],
+      options: { estimate: false, personPresent },
+    });
+    assert.ok(update.main.includes(`If all remain: ${instruction}`));
+    assert.ok(
+      update.announcement.endsWith(
+        "Scores at step 0. If none remain: 24.5 (+ Good). If all remain: 25 (! Warning). " +
+          "Scores at step 1. If none remain: 74.5 (> Slow down). If all remain: 75 (!! Strong warning). " +
+          `If all remain: ${instruction}`,
+      ),
+    );
+  });
+}
+
 test("difference introduced at a later step splits across 75 with nobody present", () => {
   // totalContext = 100_000, multiplier = 5 => score = (count + tokens / 200) / 2
   // Uncertain tool: 0 tokens (adds 0.5 when retained)
@@ -299,6 +448,12 @@ test("difference introduced at a later step splits across 75 with nobody present
   assert.match(result.view.announcement, /74\.5/);
   assert.match(result.view.announcement, /75/);
   assert.match(result.view.announcement, /Waiting for a person to confirm/i);
+  assert.ok(
+    result.update.announcement.endsWith(
+      "Scores at step 2. If none remain: 76 (!! Strong warning). If all remain: 76.5 (!! Strong warning). " +
+        "Waiting for a person to confirm before loading, or request fewer items.",
+    ),
+  );
 });
 
 test("agreement before the first difference does not count as convergence", () => {
@@ -362,6 +517,7 @@ test("the first agreement after a split survives a later split", () => {
     split.update.announcement,
     /Scores at step 0[.] If none remain: 24[.]5/,
   );
+  assert.doesNotMatch(split.update.announcement, /Scores at step 2/);
 });
 
 for (const [name, context, reason] of [
@@ -437,6 +593,94 @@ test("estimated usage notes are preserved for both outcomes", () => {
     result.view.announcement,
     /item sizes are estimated and context size uses your setting/,
   );
+});
+
+test("both outcomes and subsequent steps use one reading of each warning option", () => {
+  const values = {
+    personPresent: false,
+    estimate: true,
+    usageBasis: "estimated",
+    contextBasis: "user-setting",
+    usageEstimate: true,
+    contextEstimate: true,
+  };
+  const reads = [];
+  const options = {};
+  for (const [name, value] of Object.entries(values)) {
+    Object.defineProperty(options, name, {
+      get() {
+        const repeated = reads.includes(name);
+        reads.push(name);
+        return name === "personPresent" && repeated ? true : value;
+      },
+    });
+  }
+  const result = previewUncertainWarningStep({
+    initial: { items: [tool(30_000)], totalContext: 100_000 },
+    groups: [{ name: "Extra", items: [tool(200)] }],
+    options,
+  });
+
+  for (const step of [result.initial, result.final]) {
+    assert.equal(step.noneRetained.confirm, "waiting");
+    assert.deepEqual(step.allRetained, step.noneRetained);
+    assert.match(
+      step.noneRetained.note,
+      /item sizes are estimated and context size uses your setting/,
+    );
+  }
+  const update = renderUpdate(result.view);
+  for (const text of [update.main, update.announcement]) {
+    assert.match(text, /Waiting for a person/);
+    assert.doesNotMatch(text, /Confirm with a click/);
+  }
+  assert.deepEqual(reads.sort(), Object.keys(values).sort());
+});
+
+test("the validated group name is used for the step and both renderings", () => {
+  let reads = 0;
+  const result = previewUncertainWarningStep({
+    initial: {
+      items: [tool(0, { loaded: false })],
+      totalContext: 100_000,
+      uncertainItemIndexes: [0],
+    },
+    groups: [
+      {
+        get name() {
+          return ++reads === 1 ? "Search" : "";
+        },
+        items: [tool(9_580)],
+      },
+    ],
+    options: defaultOptions,
+  });
+  assert.equal(reads, 1);
+  assert.equal(result.firstDisagreement.name, "Search");
+  const update = renderUpdate(result.view);
+  assert.match(update.main, /First difference at step 1 \(Search\)/);
+  assert.match(update.announcement, /introduced at step 1 \(Search\)/);
+});
+
+test("a missing item is reported by index without reading the group twice", () => {
+  let reads = 0;
+  const groups = [];
+  Object.defineProperty(groups, 0, {
+    get() {
+      reads += 1;
+      return { name: "Search", items: [tool(100), undefined] };
+    },
+  });
+  assert.throws(
+    () =>
+      previewUncertainWarningStep({
+        initial: { items: [] },
+        groups,
+        options: defaultOptions,
+      }),
+    { name: "TypeError", message: "groups[0][1] is missing" },
+  );
+  assert.equal(reads, 1);
 });
 
 test("rejects invalid group names and invalid uncertain selections without mutating inputs", () => {
