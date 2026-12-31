@@ -268,7 +268,7 @@ test("full local belt match stays selectable and previews exact items during tot
   assert.equal(snapshot.skipped.length, 7);
 
   const searchHtml = renderNodes(snapshot.view.body);
-  assert.match(searchHtml, /Partial results/);
+  assert.match(searchHtml, /All sources failed/);
   assertSkippedExplanationsVisible(searchHtml);
   assert.match(searchHtml, /release-check/);
   assert.match(
@@ -278,7 +278,10 @@ test("full local belt match stays selectable and previews exact items during tot
   assert.match(searchHtml, /value="view-belt"/);
   assert.match(searchHtml, /value="saved-release-check"/);
   assert.match(searchHtml, /View belt/);
-  assert.equal(snapshot.view.announcement, "1 result, 7 skipped sources.");
+  assert.equal(
+    snapshot.view.announcement,
+    "All sources failed. 1 result, 7 skipped sources.",
+  );
 
   const tokenEstimates = {
     "skill:link-audit": 1_800,
@@ -397,14 +400,14 @@ test("partial local belt match remains distinct and selectable during total sour
   assert.equal(snapshot.skipped.length, 7);
 
   const searchHtml = renderNodes(snapshot.view.body);
-  assert.match(searchHtml, /Partial results/);
+  assert.match(searchHtml, /All sources failed/);
   assertSkippedExplanationsVisible(searchHtml);
   assert.match(searchHtml, /link-only/);
   assert.match(searchHtml, /Trust not known/);
   assert.match(searchHtml, /View belt/);
-  assert.doesNotMatch(
+  assert.match(
     searchHtml,
-    /No results from the sources that responded\./,
+    /Every attempted source failed\. Showing available local results\./,
   );
 
   const resolver = resolveFromLibraryEntries(
@@ -475,11 +478,17 @@ test("empty library during total source outage renders empty outage without sele
   assert.equal(snapshot.skipped.length, 7);
 
   const searchHtml = renderNodes(snapshot.view.body);
-  assert.match(searchHtml, /Partial results/);
+  assert.match(searchHtml, /All sources failed/);
   assertSkippedExplanationsVisible(searchHtml);
-  assert.match(searchHtml, /No results from the sources that responded\./);
+  assert.match(
+    searchHtml,
+    /Every attempted source failed\. No sources responded\./,
+  );
   assert.doesNotMatch(searchHtml, /View belt/);
-  assert.equal(snapshot.view.announcement, "0 results, 7 skipped sources.");
+  assert.equal(
+    snapshot.view.announcement,
+    "All sources failed. 0 results, 7 skipped sources.",
+  );
 
   let resolverCalled = false;
   let scorerCalled = false;

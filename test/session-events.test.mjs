@@ -791,29 +791,38 @@ test("stale lock recovery serializes competing child processes", async (t) => {
     `;
         const marker = join(root, "marker");
         const run = () =>
-          promisify(execFile)(process.execPath, [
-            "--experimental-strip-types",
-            "--input-type=module",
-            "-e",
-            script,
-            path,
-            marker,
-            platform,
-          ]);
-        // Keep child stderr and let all writers finish before removing the root.
+          promisify(execFile)(
+            process.execPath,
+            [
+              "--experimental-strip-types",
+              "--input-type=module",
+              "-e",
+              script,
+              path,
+              marker,
+              platform,
+            ],
+            { timeout: 30_000 },
+          );
+        // Keep child output for failure details and finish all writers before cleanup.
         const results = await Promise.allSettled([run(), run(), run(), run()]);
         const failures = results.flatMap((result, index) =>
-          result.status === "rejected"
-            ? [
-                `lock contender ${index + 1}: ${
+          result.status !== "rejected"
+            ? []
+            : [
+                `lock contender ${index + 1} failed on ${platform}: ${
                   result.reason instanceof Error
-                    ? `${result.reason.message}${
-                        result.reason.code ? ` (${result.reason.code})` : ""
-                      }`
+                    ? [
+                        result.reason.message,
+                        result.reason.code,
+                        result.reason.signal,
+                        result.reason.stderr?.trim(),
+                      ]
+                        .filter(Boolean)
+                        .join(": ")
                     : String(result.reason)
                 }`,
-              ]
-            : [],
+              ],
         );
         assert.deepEqual(failures, [], `lock contenders failed on ${platform}`);
         assert.equal(

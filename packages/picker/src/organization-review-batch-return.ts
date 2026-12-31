@@ -11,6 +11,9 @@ import {
   type OwnOrganization,
 } from "../../core/src/own-organization.ts";
 import {
+  ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION,
+  ORGANIZATION_MEMBERSHIP_PAGE_SIZE,
+  ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION,
   ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
   organizationMembershipOverview,
   readOrganizationMembershipOverview,
@@ -46,6 +49,8 @@ export type OrganizationReviewBatchOptions = {
   readonly facts?: readonly OrganizationMembershipFact[];
   readonly previousOrganizations?: readonly OwnOrganization[];
   readonly cancelled?: boolean;
+  readonly overviewPage?: number;
+  readonly returnOrganization?: string;
 };
 
 export type OrganizationReviewBatchReturnResult = {
@@ -291,6 +296,9 @@ function buildView(params: {
 
   if (status === "cancelled") {
     body.push(
+      el("section", {}, el("h2", {}, overview.title), ...overview.body),
+    );
+    body.push(
       el(
         "p",
         {},
@@ -388,14 +396,23 @@ export function resumeOrganizationReviewBatch(
     indexed,
     options?.previousOrganizations,
   );
-  const overview = organizationMembershipOverview(organizations, facts);
+  const overview = organizationMembershipOverview(
+    organizations,
+    facts,
+    options?.overviewPage ?? 0,
+  );
   const { normalized: cursorLogin, invalid: invalidCursor } =
     cursorLoginFrom(cursor);
 
   if (options?.cancelled === true) {
     const subject =
       cursorLogin === null ? "this organization review" : cursorLogin;
-    const explanation = `Organization membership review for ${subject} was cancelled. No organization was marked, no settings were saved, and no permissions were granted.`;
+    const returnLogin = normalizedLogin(options.returnOrganization);
+    const removedPrefix =
+      returnLogin !== null && !indexed.has(returnLogin)
+        ? `${returnLogin} was removed from the organization list. `
+        : "";
+    const explanation = `${removedPrefix}Organization membership review for ${subject} was cancelled. No organization was marked, no settings were saved, and no permissions were granted.`;
     return Object.freeze({
       status: "cancelled",
       previousOrganization: cursorLogin,
@@ -655,10 +672,57 @@ export function readOrganizationReviewBatchReturn(
   cursor: OrganizationReviewCursor | null = null,
   options?: OrganizationReviewBatchOptions,
 ): OrganizationReviewBatchReturnResult {
+  const action = singleValue(values, "action");
+  if (
+    action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION ||
+    action === ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION
+  ) {
+    const rawPage = singleValue(values, "page");
+    const pageCount = Math.max(
+      1,
+      Math.ceil(organizations.length / ORGANIZATION_MEMBERSHIP_PAGE_SIZE),
+    );
+    const currentPage =
+      rawPage !== null &&
+      /^(0|[1-9]\d*)$/.test(rawPage) &&
+      Number.isSafeInteger(Number(rawPage))
+        ? Math.min(Number(rawPage), pageCount - 1)
+        : 0;
+    const overviewPage = Math.min(
+      Math.max(
+        currentPage +
+          (action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION ? 1 : -1),
+        0,
+      ),
+      pageCount - 1,
+    );
+    return resumeOrganizationReviewBatch(organizations, cursor, {
+      ...options,
+      overviewPage,
+    });
+  }
   if (isCancelled(values, options)) {
+    const returnLogin =
+      action === "cancel"
+        ? normalizedLogin(singleValue(values, "returnOrganization"))
+        : null;
+    const returnIndex =
+      returnLogin === null
+        ? -1
+        : organizations.findIndex(
+            (entry) => normalizedLogin(entry.login) === returnLogin,
+          );
     return resumeOrganizationReviewBatch(organizations, cursor, {
       ...options,
       cancelled: true,
+      ...(returnLogin === null ? {} : { returnOrganization: returnLogin }),
+      ...(returnIndex >= 0
+        ? {
+            overviewPage: Math.floor(
+              returnIndex / ORGANIZATION_MEMBERSHIP_PAGE_SIZE,
+            ),
+          }
+        : {}),
     });
   }
 

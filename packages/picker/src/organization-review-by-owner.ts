@@ -6,6 +6,9 @@ import {
 } from "../../core/src/own-organization.ts";
 import {
   ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
+  ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION,
+  ORGANIZATION_MEMBERSHIP_PAGE_SIZE,
+  ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION,
   organizationMembershipOverview,
   readOrganizationMembershipOverview,
   type OrganizationMembershipFact,
@@ -71,6 +74,26 @@ function positionValue(values: ActionValues, maximum: number): number {
   return Number.isSafeInteger(position) ? Math.min(position, maximum) : 0;
 }
 
+function pageValue(values: ActionValues, maximum: number): number {
+  const value = singleValue(values, "page");
+  if (value === null || !/^(0|[1-9]\d*)$/.test(value)) return 0;
+  const page = Number(value);
+  return Number.isSafeInteger(page) ? Math.min(page, maximum) : 0;
+}
+
+function ownerPage(
+  organizations: readonly OwnOrganization[],
+  page: number,
+): number {
+  return Math.min(
+    Math.max(page, 0),
+    Math.max(
+      0,
+      Math.ceil(organizations.length / ORGANIZATION_MEMBERSHIP_PAGE_SIZE) - 1,
+    ),
+  );
+}
+
 function ownerIndex(
   organizations: readonly OwnOrganization[],
   login: string,
@@ -84,6 +107,7 @@ function ownerIndex(
 export function organizationReviewByOwner(
   organizations: readonly OwnOrganization[] = noOrganizations,
   facts: readonly OrganizationMembershipFact[] = [],
+  page = 0,
 ): PickerView {
   if (organizations.length === 0) return organizationListView(organizations);
   const body = [
@@ -93,7 +117,21 @@ export function organizationReviewByOwner(
       "Choose a marked organization to inspect its recorded membership and the latest supplied check. This review is read-only.",
     ),
   ];
-  organizations.forEach((organization, position) => {
+  const currentPage = ownerPage(organizations, page);
+  const start = currentPage * ORGANIZATION_MEMBERSHIP_PAGE_SIZE;
+  const end = Math.min(
+    start + ORGANIZATION_MEMBERSHIP_PAGE_SIZE,
+    organizations.length,
+  );
+  body.push(
+    el(
+      "p",
+      {},
+      `Showing ${start + 1}-${end} of ${organizations.length} organizations.`,
+    ),
+  );
+  organizations.slice(start, end).forEach((organization, offset) => {
+    const position = start + offset;
     body.push(
       el(
         "section",
@@ -101,13 +139,42 @@ export function organizationReviewByOwner(
         el("h2", {}, organization.login),
         actionForm(
           ORGANIZATION_REVIEW_BY_OWNER_ACTION,
-          { organization: organization.login, position: String(position) },
+          {
+            organization: organization.login,
+            position: String(position),
+            page: String(currentPage),
+          },
           el("button", { type: "submit" }, `Review ${organization.login}`),
         ),
       ),
     );
   });
-  const overview = organizationMembershipOverview(organizations, facts);
+  if (currentPage > 0) {
+    body.push(
+      actionForm(
+        ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION,
+        { page: String(currentPage) },
+        el("button", { type: "submit" }, "Previous organizations"),
+      ),
+    );
+  }
+  if (
+    currentPage <
+    Math.ceil(organizations.length / ORGANIZATION_MEMBERSHIP_PAGE_SIZE) - 1
+  ) {
+    body.push(
+      actionForm(
+        ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION,
+        { page: String(currentPage) },
+        el("button", { type: "submit" }, "Next organizations"),
+      ),
+    );
+  }
+  const overview = organizationMembershipOverview(
+    organizations,
+    facts,
+    currentPage,
+  );
   return {
     title: "Organization membership review",
     body,
@@ -122,6 +189,52 @@ export function readOrganizationReviewByOwner(
   facts: readonly OrganizationMembershipFact[] = [],
 ): OrganizationReviewByOwnerResponse {
   const action = singleValue(values, "action");
+  const requestedPage = pageValue(
+    values,
+    Math.max(
+      0,
+      Math.ceil(organizations.length / ORGANIZATION_MEMBERSHIP_PAGE_SIZE) - 1,
+    ),
+  );
+  if (
+    action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION ||
+    action === ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION
+  ) {
+    const target = ownerPage(
+      organizations,
+      requestedPage +
+        (action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION ? 1 : -1),
+    );
+    return {
+      status: "list",
+      position: null,
+      view: organizationReviewByOwner(organizations, facts, target),
+    };
+  }
+  if (action === "cancel") {
+    const returnLogin = normalizedLogin(
+      singleValue(values, "returnOrganization"),
+    );
+    const currentIndex =
+      returnLogin === null ? -1 : ownerIndex(organizations, returnLogin);
+    const target =
+      currentIndex < 0
+        ? requestedPage
+        : Math.floor(currentIndex / ORGANIZATION_MEMBERSHIP_PAGE_SIZE);
+    const view = organizationReviewByOwner(organizations, facts, target);
+    return {
+      status: "list",
+      position: null,
+      view:
+        returnLogin !== null && currentIndex < 0
+          ? {
+              ...view,
+              announcement:
+                `${returnLogin} was removed. ${view.announcement ?? ""}`.trim(),
+            }
+          : view,
+    };
+  }
   const login = normalizedLogin(singleValue(values, "organization"));
   const requestedPosition = positionValue(
     values,
@@ -135,13 +248,13 @@ export function readOrganizationReviewByOwner(
     return {
       status: "list",
       position: null,
-      view: organizationReviewByOwner(organizations, facts),
+      view: organizationReviewByOwner(organizations, facts, requestedPage),
     };
   }
 
   const currentPosition = ownerIndex(organizations, login);
   if (currentPosition < 0) {
-    const view = organizationReviewByOwner(organizations, facts);
+    const view = organizationReviewByOwner(organizations, facts, requestedPage);
     return {
       status: "missing",
       organization: login,
@@ -162,7 +275,11 @@ export function readOrganizationReviewByOwner(
   }
 
   if (action === ORGANIZATION_REVIEW_RETURN_ACTION) {
-    const view = organizationReviewByOwner(organizations, facts);
+    const view = organizationReviewByOwner(
+      organizations,
+      facts,
+      Math.floor(currentPosition / ORGANIZATION_MEMBERSHIP_PAGE_SIZE),
+    );
     const position = currentPosition;
     const message = `Returned to organization ${position + 1} of ${organizations.length}: ${organizations[position].login}.`;
     return {
@@ -181,6 +298,7 @@ export function readOrganizationReviewByOwner(
     {
       action: [ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION],
       organization: [organizations[currentPosition].login],
+      page: [String(requestedPage)],
     },
     organizations,
     facts,
@@ -189,7 +307,7 @@ export function readOrganizationReviewByOwner(
     return {
       status: "list",
       position: null,
-      view: organizationReviewByOwner(organizations, facts),
+      view: organizationReviewByOwner(organizations, facts, requestedPage),
     };
   }
   const view = selected.view;
@@ -208,7 +326,13 @@ export function readOrganizationReviewByOwner(
         ...view.body,
         actionForm(
           ORGANIZATION_REVIEW_RETURN_ACTION,
-          { organization: login, position: String(requestedPosition) },
+          {
+            organization: login,
+            position: String(requestedPosition),
+            page: String(
+              Math.floor(currentPosition / ORGANIZATION_MEMBERSHIP_PAGE_SIZE),
+            ),
+          },
           el("button", { type: "submit" }, "Return to organizations"),
         ),
       ],
