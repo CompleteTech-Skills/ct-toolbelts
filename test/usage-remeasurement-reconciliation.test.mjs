@@ -126,3 +126,57 @@ test("repeated lookups of unchanged text keep the shared estimate unchanged", ()
   assert.equal(result.sizeChanges[0].previousDifferenceTokens, 0);
   assert.equal(result.sizeChanges[0].currentDifferenceTokens, 0);
 });
+
+test("uses the shared estimate after current text replaces earlier context", () => {
+  const result = reconcileUsageRemeasurement({
+    events: [
+      { kind: "skill", name: "guide", event: "loaded", text: "AAAAAAAA" },
+      {
+        kind: "skill",
+        name: "guide",
+        event: "loaded",
+        text: "BBBBBBBB",
+        textMode: "current",
+      },
+    ],
+    previous: [reportItem("skill", "guide", 2)],
+    current: [reportItem("skill", "guide", 3)],
+  });
+
+  assert.deepEqual(result.sizeChanges[0], {
+    identity: { kind: "skill", name: "guide" },
+    previousTokens: 2,
+    currentTokens: 3,
+    changeTokens: 1,
+    estimatedTokens: 2,
+    previousDifferenceTokens: 0,
+    currentDifferenceTokens: 1,
+  });
+});
+
+test("keeps same text in distinct parts in the shared estimate", () => {
+  const result = reconcileUsageRemeasurement({
+    events: [
+      {
+        kind: "skill",
+        name: "guide",
+        event: "loaded",
+        text: "abcd",
+        part: "a.md",
+      },
+      {
+        kind: "skill",
+        name: "guide",
+        event: "instructions-read",
+        text: "abcd",
+        part: "b.md",
+      },
+    ],
+    previous: [reportItem("skill", "guide", 2)],
+    current: [reportItem("skill", "guide", 4)],
+  });
+
+  assert.equal(result.sizeChanges[0].estimatedTokens, 2);
+  assert.equal(result.sizeChanges[0].previousDifferenceTokens, 0);
+  assert.equal(result.sizeChanges[0].currentDifferenceTokens, 2);
+});

@@ -3,7 +3,6 @@ import {
   type SeenEvent,
   type UsageItem,
 } from "./estimated-usage.ts";
-import { estimateItemSize } from "./item-size.ts";
 
 export type RemeasurementIdentity =
   | { kind: "skill"; name: string }
@@ -62,30 +61,6 @@ function usageByIdentity(items: readonly UsageItem[]): Map<string, UsageItem> {
   return result;
 }
 
-function estimateByIdentity(events: readonly SeenEvent[]): Map<string, number> {
-  const texts = new Map<string, Set<string>>();
-  for (const event of events) {
-    if (event.text === undefined) continue;
-    const identity: RemeasurementIdentity =
-      event.kind === "tool"
-        ? { kind: "tool", serverId: event.serverId, name: event.name }
-        : { kind: "skill", name: event.name };
-    const key = identityKey(identity);
-    let fragments = texts.get(key);
-    if (fragments === undefined) {
-      fragments = new Set();
-      texts.set(key, fragments);
-    }
-    fragments.add(event.text);
-  }
-  return new Map(
-    [...texts].map(([key, fragments]) => [
-      key,
-      estimateItemSize([...fragments].join("")),
-    ]),
-  );
-}
-
 /** Compare two reported snapshots for one event history; missing snapshots stay unknown. */
 export function reconcileUsageRemeasurement(input: {
   events: readonly SeenEvent[];
@@ -125,9 +100,6 @@ export function reconcileUsageRemeasurement(input: {
       item.tokens,
     ]),
   );
-  // Use the shared per-item estimator for observed text; contextUsage supplies the
-  // same-history identity set and handles observations without text as zero.
-  const sharedEstimates = estimateByIdentity(input.events);
   let totalSizeChange = 0;
   const sizeChanges: UsageRemeasurementResult["sizeChanges"] = [];
   const newlyReported: RemeasurementIdentity[] = [];
@@ -146,11 +118,9 @@ export function reconcileUsageRemeasurement(input: {
       previousTokens: oldItem.tokens,
       currentTokens: nextItem.tokens,
       changeTokens,
-      estimatedTokens: sharedEstimates.get(key) ?? estimates.get(key) ?? 0,
-      previousDifferenceTokens:
-        oldItem.tokens - (sharedEstimates.get(key) ?? estimates.get(key) ?? 0),
-      currentDifferenceTokens:
-        nextItem.tokens - (sharedEstimates.get(key) ?? estimates.get(key) ?? 0),
+      estimatedTokens: estimates.get(key) ?? 0,
+      previousDifferenceTokens: oldItem.tokens - (estimates.get(key) ?? 0),
+      currentDifferenceTokens: nextItem.tokens - (estimates.get(key) ?? 0),
     });
   }
   for (const [key, item] of currentById) {
