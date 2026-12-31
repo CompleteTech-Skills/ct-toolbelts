@@ -11,6 +11,7 @@ import {
   type OrganizationWarningReview,
 } from "./organization-warning-view.ts";
 import { organizationListView } from "./organization-list-view.ts";
+import { organizationReviewEvidenceCoverage } from "./organization-review-evidence-coverage.ts";
 import {
   actionForm,
   el,
@@ -111,11 +112,42 @@ export function organizationMembershipOverview(
   organizations: readonly OwnOrganization[] = noOrganizations,
   facts: readonly OrganizationMembershipFact[] = [],
 ): PickerView {
+  const coverage = organizationReviewEvidenceCoverage(organizations, facts);
   const body = [
     el(
       "p",
       {},
       "This read-only overview compares each saved organization with the supplied membership facts.",
+    ),
+    el(
+      "section",
+      {},
+      el("h2", {}, "Review batch coverage"),
+      el(
+        "p",
+        {},
+        `Not observed in this batch: ${coverage.notObserved.join(", ") || "none"}.`,
+      ),
+      el(
+        "p",
+        {},
+        `Only unavailable observations: ${coverage.unavailableOnly.join(", ") || "none"}.`,
+      ),
+      el(
+        "p",
+        {},
+        `Definite result observed: ${coverage.definite.join(", ") || "none"}.`,
+      ),
+      el(
+        "p",
+        {},
+        `Conflicting observations resolved as unavailable: ${coverage.conflicted.join(", ") || "none"}.`,
+      ),
+      el(
+        "p",
+        {},
+        "A missing observation does not confirm membership. Coverage describes only this supplied batch.",
+      ),
     ),
   ];
   if (organizations.length === 0) {
