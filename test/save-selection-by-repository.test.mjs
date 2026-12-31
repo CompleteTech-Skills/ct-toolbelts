@@ -14,7 +14,6 @@ import {
   SAVE_SELECTION_REPO_CHOICE_FIELD,
   SAVE_SELECTION_REPO_FIELD,
   SAVE_SELECTION_REPO_OPEN_FIELD,
-  SAVE_SELECTION_REPO_PRESERVED_FIELD,
   saveSelectionByRepositoryOverviewView,
   saveSelectionRepositoryReviewView,
   summarizeSaveSelectionByRepository,
@@ -164,24 +163,12 @@ test("reviews one repository and returns with edits while keeping draft name and
   assert.match(reviewHtml, /name="selected" value="0" checked/);
   assert.match(reviewHtml, /name="selected" value="1"/);
   assert.match(reviewHtml, /1 skill in other repositories and 2 server tools/);
-  // Preserved indexes carry repo-beta (2) and both tools (3, 4).
-  assert.match(
-    reviewHtml,
-    new RegExp(`name="${SAVE_SELECTION_REPO_PRESERVED_FIELD}" value="2"`),
-  );
-  assert.match(
-    reviewHtml,
-    new RegExp(`name="${SAVE_SELECTION_REPO_PRESERVED_FIELD}" value="3"`),
-  );
-  assert.match(
-    reviewHtml,
-    new RegExp(`name="${SAVE_SELECTION_REPO_PRESERVED_FIELD}" value="4"`),
-  );
+  assert.doesNotMatch(reviewHtml, /name="preserved"/);
   // No save button inside repository review.
   assert.doesNotMatch(reviewHtml, /name="choice"\s+value="save"/);
 
   // Swap lint-v1 out for lint-v2, and also try sneaking in an unrelated index (2).
-  // repo-beta (2) and tools (3, 4) come strictly from the preserved unrelated selection.
+  // Unrelated selections come from the typed refs in the current draft.
   const applied = applySaveSelectionRepositoryReview(
     q,
     {
@@ -190,7 +177,6 @@ test("reviews one repository and returns with edits while keeping draft name and
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
       name: ["custom-lint-belt"],
       selected: ["1"],
-      [SAVE_SELECTION_REPO_PRESERVED_FIELD]: ["2", "3", "4"],
     },
     opened.state,
   );
@@ -228,6 +214,44 @@ test("reviews one repository and returns with edits while keeping draft name and
   assert.equal(tampered.state.name, "keep-me");
   // Item 2 (repo-beta) is ignored because it does not belong to repo-alpha.
   assert.deepEqual(tampered.state.selected, [q.items[0].ref, q.items[3].ref]);
+});
+
+test("keeps unrelated typed refs when candidates reorder between review and apply", () => {
+  const q = makeQuestion();
+  const chosenTool = q.items[3];
+  const unchosenTool = q.items[4];
+  const reordered = buildSaveQuestion({
+    candidates: [q.items[0], unchosenTool, chosenTool].map(({ ref, item }) => ({
+      ref,
+      item,
+    })),
+    events: [],
+    job: "lint check",
+    takenNames: [],
+  });
+
+  const applied = applySaveSelectionRepositoryReview(
+    reordered,
+    {
+      action: [SAVE_SELECTION_REPO_ACTION],
+      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
+      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
+      selected: ["0"],
+      // Stale hidden indexes from an older form must not override typed refs.
+      preserved: ["1"],
+    },
+    { selected: [q.items[0].ref, chosenTool.ref] },
+  );
+
+  assert.ok(applied);
+  assert.deepEqual(applied.state.selected, [
+    reordered.items[0].ref,
+    reordered.items[2].ref,
+  ]);
+  assert.equal(
+    applied.state.selected.some((ref) => ref.id === unchosenTool.ref.id),
+    false,
+  );
 });
 
 test("preserves an explicitly cleared selection instead of falling back to defaults", () => {

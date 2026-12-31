@@ -15,7 +15,6 @@ export const SAVE_SELECTION_REPO_ACTION = "save-selection-by-repository";
 export const SAVE_SELECTION_REPO_OPEN_FIELD = "review-repository";
 export const SAVE_SELECTION_REPO_FIELD = "repository";
 export const SAVE_SELECTION_REPO_CHOICE_FIELD = "repo-choice";
-export const SAVE_SELECTION_REPO_PRESERVED_FIELD = "preserved";
 
 export type SaveSelectionRepositoryItem = {
   readonly index: number;
@@ -143,21 +142,6 @@ function refsInQuestionOrder(
     }
   }
   return refs;
-}
-
-function selectedIndexesNotInRepo(
-  question: SaveQuestion,
-  repo: string,
-  selectedKeys: ReadonlySet<string>,
-): string[] {
-  const indexes: string[] = [];
-  question.items.forEach((item, index) => {
-    const inRepo = item.item.kind === "skill" && item.item.repo === repo;
-    if (!inRepo && selectedKeys.has(refKey(item.ref))) {
-      indexes.push(String(index));
-    }
-  });
-  return indexes;
 }
 
 function usedStatusText(initialChecked: boolean): string {
@@ -383,11 +367,6 @@ export function saveSelectionRepositoryReviewView(
   if (!group) return null;
 
   const { selectedKeys } = currentSelection(question, state);
-  const preservedIndexes = selectedIndexesNotInRepo(
-    question,
-    repo,
-    selectedKeys,
-  );
   const unrelatedSkillCount = summary.repositories
     .filter((entry) => entry.repo !== repo)
     .reduce((sum, entry) => sum + entry.selectedCount, 0);
@@ -403,13 +382,6 @@ export function saveSelectionRepositoryReviewView(
     ...(state.name === undefined
       ? []
       : [el("input", { type: "hidden", name: "name", value: state.name })]),
-    ...preservedIndexes.map((value) =>
-      el("input", {
-        type: "hidden",
-        name: SAVE_SELECTION_REPO_PRESERVED_FIELD,
-        value,
-      }),
-    ),
     el(
       "fieldset",
       {},
@@ -564,13 +536,7 @@ export function applySaveSelectionRepositoryReview(
   }
 
   const unrelatedKeys = new Set<string>();
-  const baseRefs = Object.hasOwn(values, SAVE_SELECTION_REPO_PRESERVED_FIELD)
-    ? resolveIndexes(
-        question,
-        values[SAVE_SELECTION_REPO_PRESERVED_FIELD] ?? [],
-      )
-    : refsInQuestionOrder(question, stateSelectedKeys);
-  for (const ref of baseRefs) {
+  for (const ref of refsInQuestionOrder(question, stateSelectedKeys)) {
     const key = refKey(ref);
     if (!repoKeys.has(key)) {
       unrelatedKeys.add(key);
