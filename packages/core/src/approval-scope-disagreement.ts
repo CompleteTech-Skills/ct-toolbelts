@@ -4,6 +4,7 @@ import {
   type ApprovalFacts,
   type ApprovalOperation,
   type ApprovalScope,
+  type ApprovalSetting,
 } from "./approval-decisions.ts";
 
 export interface ScopedApprovalDecision {
@@ -14,12 +15,29 @@ export interface ScopedApprovalDecision {
   readonly requiresHumanApproval: boolean;
 }
 
+export interface DetailedScopedApprovalDecision extends ScopedApprovalDecision {
+  readonly setting: ApprovalSetting;
+  readonly reason: ApprovalDecision["reason"];
+}
+
 export interface ApprovalScopeComparison {
   readonly itemId?: string;
   readonly operation?: ApprovalOperation;
   readonly currentVersion?: string;
   readonly status: "agreement" | "disagreement" | "unresolved";
   readonly records: readonly ScopedApprovalDecision[];
+}
+
+export interface DetailedApprovalScopeComparison extends Omit<
+  ApprovalScopeComparison,
+  "records"
+> {
+  readonly records: readonly DetailedScopedApprovalDecision[];
+}
+
+interface ComparisonRecord extends ScopedApprovalDecision {
+  readonly setting?: ApprovalSetting;
+  readonly reason?: ApprovalDecision["reason"];
 }
 
 const operations: readonly ApprovalOperation[] = [
@@ -37,26 +55,22 @@ function compareText(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
 
-function compareRecords(
-  a: ScopedApprovalDecision,
-  b: ScopedApprovalDecision,
-): number {
+function compareRecords(a: ComparisonRecord, b: ComparisonRecord): number {
   return (
     compareText(a.scope, b.scope) ||
     compareText(a.scopeId, b.scopeId) ||
     compareText(a.operation ?? "", b.operation ?? "") ||
     compareText(a.outcome, b.outcome) ||
-    Number(a.requiresHumanApproval) - Number(b.requiresHumanApproval)
+    Number(a.requiresHumanApproval) - Number(b.requiresHumanApproval) ||
+    compareText(a.setting ?? "", b.setting ?? "") ||
+    compareText(a.reason ?? "", b.reason ?? "")
   );
 }
 
-/**
- * Evaluate each supplied scope independently, then compare decisions for the
- * same item, operation, and current version. This function grants nothing.
- */
-export function compareApprovalScopes(
+function compareScopes(
   supplied: readonly ApprovalFacts[],
-): ApprovalScopeComparison[] {
+  detailed: boolean,
+): (ApprovalScopeComparison | DetailedApprovalScopeComparison)[] {
   const grouped = new Map<string, ApprovalScopeComparison>();
   const incomplete: ApprovalScopeComparison[] = [];
 
@@ -77,12 +91,13 @@ export function compareApprovalScopes(
       ? raw.currentVersion
       : undefined;
     const comparedVersion = operation === "search" ? undefined : currentVersion;
-    const record: ScopedApprovalDecision = {
+    const record: ComparisonRecord = {
       scope: raw.scope,
       scopeId: raw.scopeId,
       operation: raw.operation,
       outcome: decision.outcome,
       requiresHumanApproval: decision.requiresHumanApproval,
+      ...(detailed ? { setting: raw.setting, reason: decision.reason } : {}),
     };
 
     const needsItemAndVersion = operation !== "search";
@@ -108,7 +123,7 @@ export function compareApprovalScopes(
     ]);
     const existing = grouped.get(key);
     if (existing) {
-      (existing.records as ScopedApprovalDecision[]).push(record);
+      (existing.records as ComparisonRecord[]).push(record);
     } else {
       grouped.set(key, {
         ...(itemId === undefined ? {} : { itemId }),
@@ -124,7 +139,7 @@ export function compareApprovalScopes(
 
   const comparisons = [...grouped.values()];
   for (const group of comparisons) {
-    const records = group.records as ScopedApprovalDecision[];
+    const records = group.records as ComparisonRecord[];
     records.sort(compareRecords);
     const first = records[0];
     if (
@@ -156,4 +171,21 @@ export function compareApprovalScopes(
     );
   });
   return [...comparisons, ...incomplete];
+}
+
+/**
+ * Evaluate each supplied scope independently, then compare decisions for the
+ * same item, operation, and current version. This function grants nothing.
+ */
+export function compareApprovalScopes(
+  supplied: readonly ApprovalFacts[],
+): ApprovalScopeComparison[] {
+  return compareScopes(supplied, false) as ApprovalScopeComparison[];
+}
+
+/** Return the summary comparison with each supplied setting and decision reason. */
+export function compareApprovalScopesDetailed(
+  supplied: readonly ApprovalFacts[],
+): DetailedApprovalScopeComparison[] {
+  return compareScopes(supplied, true) as DetailedApprovalScopeComparison[];
 }
