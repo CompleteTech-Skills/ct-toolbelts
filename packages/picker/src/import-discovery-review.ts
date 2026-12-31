@@ -34,10 +34,6 @@ function text(value: string): ViewNode {
 /** Render the preview's source wording beside the filters the library will build. */
 export function importDiscoveryReview(preview: ImportPreviewResult): ViewNode {
   const labels = preview.belt.tasks ?? [];
-  const structured = labels.flatMap((label) => {
-    const task = structuredTask(label);
-    return task === undefined ? [] : [`${task.verb} ${task.object}`];
-  });
   const unstructured = labels.filter(
     (label) => structuredTask(label) === undefined,
   );
@@ -62,12 +58,13 @@ export function importDiscoveryReview(preview: ImportPreviewResult): ViewNode {
       : el(
           "ul",
           {},
-          ...labels.map((label, index) =>
-            el(
+          ...labels.map((label) => {
+            const task = structuredTask(label);
+            return el(
               "li",
               {},
               text(cleanText(label)),
-              structuredTask(label) === undefined
+              task === undefined
                 ? el(
                     "span",
                     {},
@@ -76,10 +73,10 @@ export function importDiscoveryReview(preview: ImportPreviewResult): ViewNode {
                 : el(
                     "span",
                     {},
-                    ` — searchable task: ${cleanText(structured[indexOfStructured(labels, index)]!)}`,
+                    ` — searchable task: ${cleanText(`${task.verb} ${task.object}`)}`,
                   ),
-            ),
-          ),
+            );
+          }),
         ),
     el("h4", {}, "Category"),
     category === undefined
@@ -105,15 +102,4 @@ export function importDiscoveryReview(preview: ImportPreviewResult): ViewNode {
         )
       : el("p", {}, "Every task label becomes a structured task filter."),
   );
-}
-
-function indexOfStructured(
-  labels: readonly string[],
-  sourceIndex: number,
-): number {
-  let structuredIndex = 0;
-  for (let index = 0; index < sourceIndex; index += 1) {
-    if (structuredTask(labels[index]!) !== undefined) structuredIndex += 1;
-  }
-  return structuredIndex;
 }
