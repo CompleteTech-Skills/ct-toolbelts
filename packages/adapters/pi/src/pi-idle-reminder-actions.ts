@@ -80,9 +80,19 @@ function createReminderInput(terminal: object) {
   const end = "\x1b[201~";
   const escape = "\x1b";
   const controlKey = /^\x1b\[[0-?]*[ -/]*[@-~]$/u;
-  const navigation = /\t|\x1b(?:\[[ABCDFHZ]|\[[14]~|O[CDFH])/gu;
+  const navigation = /[\t\b\x7f]|\x1b(?:\[[ABCDFHZ]|\[[134]~|O[ABCDFH])/gu;
   // Escape and ESC [ are already possible paste delimiters.
-  const partialNavigation = /^\x1b(?:\[[14]|O)$/u;
+  const partialNavigation = /^\x1b(?:\[[134]|O)$/u;
+
+  function hasInterruptedKey(segment: string): boolean {
+    // A trailing prefix is buffered before forwarding. Any prefix left here
+    // ended at a control character or the start of another escape sequence.
+    for (const [prefix] of segment.matchAll(/\x1b[^\x00-\x1f\x7f-\x9f]*/gu)) {
+      if (start.startsWith(prefix) || partialNavigation.test(prefix))
+        return true;
+    }
+    return false;
+  }
 
   // Take a copy so even a retained observer or a failed clear from the
   // previous session can no longer change the new session's framing.
@@ -116,7 +126,7 @@ function createReminderInput(terminal: object) {
 
     function forward(segment: string, suffix = "") {
       if (!keyboard) return;
-      // Split only complete runs of navigation keys. Never extract a
+      // Split only complete runs of navigation and editing keys. Never extract a
       // Return or a movement from a chunk of mixed text.
       const moves = segment.match(navigation);
       const onlyMoves = moves && moves.join("") === segment;
@@ -135,14 +145,14 @@ function createReminderInput(terminal: object) {
       if (!segment) return;
       if (onlyMoves) {
         if (key?.mixed) return;
-        for (const move of moves) keyboard.handleInput(move);
+        // The screen expects CSI for Up and Down in either cursor key mode.
+        for (const move of moves)
+          keyboard.handleInput(move.replace("\x1bO", "\x1b["));
         return;
       }
-      // A delimiter or a control character such as Return ends a standalone
-      // Escape. Never forward the pair as a single unknown key.
       const startsWithMove = moves && segment.startsWith(moves[0]);
       if (
-        /\x1b(?:$|[\x00-\x1f\x7f])/u.test(segment) ||
+        hasInterruptedKey(segment) ||
         (key && !startsWithMove && !controlKey.test(segment))
       ) {
         keyboard.handleInput(escape);

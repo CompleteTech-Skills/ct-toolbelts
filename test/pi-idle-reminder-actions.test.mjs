@@ -355,6 +355,10 @@ for (const chunks of [
   [escape, "[2", "0", "text"],
   ["\x1b[20", enter],
   ["typed\x1b[20", enter],
+  ["typed\x1b[20\t"],
+  ["\x1b[2\x7f"],
+  ["\x1b[20\x85"],
+  ["\x1b[200\x1b[200~text\x1b[201~"],
 ]) {
   test(`an invalid paste prefix dismisses before Return ${JSON.stringify(chunks)}`, async (t) => {
     t.mock.timers.enable({ apis: ["setTimeout"] });
@@ -369,9 +373,36 @@ for (const chunks of [
   });
 }
 
+for (const prefix of [
+  "\x1b[",
+  "\x1b[2",
+  "\x1b[20",
+  "\x1b[200",
+  "\x1b[1",
+  "\x1b[3",
+  "\x1b[4",
+  "\x1bO",
+]) {
+  test(`Return interrupting ${JSON.stringify(prefix)} dismisses at every split`, async (t) => {
+    const sequence = prefix + enter;
+    for (let split = 0; split < sequence.length; split++) {
+      const { round, screens, actions } = setup(t);
+      await round();
+      const [screen] = screens;
+      keys(screen, "\t\t", down, down);
+      assert.ok(screen.render(80).includes("> Don't ask again"));
+      keys(screen, sequence.slice(0, split), sequence.slice(split));
+      assert.deepEqual(screens, [screen, null], `split at ${split}`);
+      keys(screen, enter);
+      assert.deepEqual(actions, [], `split at ${split}`);
+    }
+  });
+}
+
 for (const [layout, chunks] of [
   ["separate", ["\t", "\t", down, down]],
   ["grouped", ["\t", "\t", down + down]],
+  ["grouped CSI and SS3", ["\t\t" + down + "\x1bOA\x1bOB\x1bOB"]],
   ["split", ["\t\t\x1b", "[", "B" + down]],
   [
     "split Home and End",
@@ -394,6 +425,9 @@ for (const [layout, chunks] of [
 for (const [name, key] of [
   ["Home", "\x1b[1~"],
   ["End", "\x1b[4~"],
+  ["Delete", "\x1b[3~"],
+  ["Backspace (BS)", "\b"],
+  ["Backspace (DEL)", "\x7f"],
   ["CSI H", "\x1b[H"],
   ["CSI F", "\x1b[F"],
   ["SS3 Home", "\x1bOH"],
@@ -401,14 +435,25 @@ for (const [name, key] of [
   ["SS3 Right", "\x1bOC"],
   ["SS3 Left", "\x1bOD"],
 ]) {
-  test(`every split of ${name} followed by Up selects Not now`, async (t) => {
-    const sequence = key + "\x1b[A";
+  testNotNowAtEverySplit(`${name} followed by Up`, key + "\x1b[A", [
+    down,
+    down,
+  ]);
+}
+testNotNowAtEverySplit("SS3 Up", "\x1bOA", [down, down]);
+testNotNowAtEverySplit("SS3 Down", "\x1bOB", []);
+
+function testNotNowAtEverySplit(name, sequence, initialMoves) {
+  test(`every split of ${name} selects Not now`, async (t) => {
     for (let split = 0; split < sequence.length; split++) {
       const { round, screens, actions } = setup(t);
       await round();
       const [screen] = screens;
-      keys(screen, "\t\t", down, down);
-      assert.ok(screen.render(80).includes("> Don't ask again"));
+      keys(screen, "\t\t", ...initialMoves);
+      const initial = initialMoves.length
+        ? "Don't ask again"
+        : "Star on GitHub";
+      assert.ok(screen.render(80).includes(`> ${initial}`));
       keys(screen, sequence.slice(0, split), sequence.slice(split));
       assert.ok(screen.render(80).includes("> Not now"), `split at ${split}`);
       assert.deepEqual(actions, []);
@@ -442,6 +487,9 @@ test("navigation mixed with text or pasted Returns cannot select or run an actio
     ["text\x1b[", "4~" + down],
     ["\x1b[4", "~text" + down],
     ["\x1bO", "H" + down + enter],
+    ["text\x1b[3", "~\x1bOA"],
+    ["\x1bOB" + enter, "\x1bOAtext"],
+    ["\x1b[200~\x1b[20\r\x1b[3~\x1bOA\r\x1b[201~"],
     ["\x1b[200~", down + down, "\x1b[1", "~" + down, enter, "\x1b[201~"],
   ]) {
     keys(screen, ...chunks);
