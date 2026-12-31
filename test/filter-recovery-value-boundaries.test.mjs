@@ -216,39 +216,91 @@ test("exact stated match returns null and shows no split-task recovery", () => {
   assert.equal(recovery, null);
 });
 
-test("stale candidate after refresh is skipped instead of shown", async () => {
-  const split = entry("skill:stale", {
-    name: "Stale Helper",
-    tasks: stated([
-      { verb: "review", object: "pull requests" },
-      { verb: "update", object: "documentation" },
-    ]),
-  });
-  const index = await makeIndex([split]);
-  const initialState = startFilteredNavigation(index, {
-    text: "review",
-    filters: { task: "review documentation" },
-  });
-  assert.ok(
-    recoverySection(
-      filterRecoveryValueBoundariesView(initialState, index.all()),
-    ),
-  );
+const splitQuery = {
+  text: "review",
+  filters: { task: "review documentation" },
+};
 
-  // Simulate a refreshed session where the old candidate is gone.
-  const staleSession = {
-    ...initialState.session,
-    details() {
-      return undefined;
-    },
-  };
-  const refreshedState = {
-    ...initialState,
-    session: staleSession,
-  };
-  const view = filterRecoveryValueBoundariesView(refreshedState, []);
-  assert.equal(recoverySection(view), undefined);
-  assert.equal(view.announcement, initialState.view.announcement);
+for (const count of [3, 4]) {
+  test(`refresh removes all ${count} hidden matches from recovery even with a retained session`, async () => {
+    const index = await makeIndex(
+      Array.from({ length: count }, (_, i) => entry(`skill:${i}`)),
+    );
+    const state = startFilteredNavigation(index, splitQuery);
+    assert.equal(state.result.hidden.total, count);
+    const section = recoverySection(
+      filterRecoveryValueBoundariesView(state, index.all()),
+    );
+    assert.equal(nodes(section.children, "h3").length, count);
+
+    await index.refresh("saved", []);
+    assert.ok(state.session.details("skill:0"));
+    const view = filterRecoveryValueBoundariesView(state, index.all());
+    assert.equal(recoverySection(view), undefined);
+    assert.equal(view.announcement, state.view.announcement);
+  });
+
+  test(`changed task pairs are skipped with either snapshot out of date at ${count} hidden hits`, async () => {
+    const index = await makeIndex(
+      Array.from({ length: count }, (_, i) => entry(`skill:${i}`)),
+    );
+    const before = index.all();
+    const retained = startFilteredNavigation(index, splitQuery);
+    await index.refresh(
+      "saved",
+      before.map(({ id }) =>
+        entry(id, { tasks: stated([{ verb: "review", object: "code" }]) }),
+      ),
+    );
+    const refreshed = startFilteredNavigation(index, splitQuery);
+    assert.equal(refreshed.result.hidden.total, count);
+    for (const [state, entries] of [
+      [retained, index.all()],
+      [refreshed, before],
+    ]) {
+      const view = filterRecoveryValueBoundariesView(state, entries);
+      assert.equal(recoverySection(view), undefined);
+      assert.equal(view.announcement, state.view.announcement);
+    }
+  });
+}
+
+test("a partial refresh keeps unchanged evidence beyond the top three and previews all current results", async () => {
+  const unchanged = entry("skill:z", { name: "Zinc" });
+  const index = await makeIndex([
+    entry("skill:a"),
+    entry("skill:b"),
+    entry("skill:c"),
+    unchanged,
+  ]);
+  const state = startFilteredNavigation(index, splitQuery);
+  assert.ok(!state.result.hidden.best.some(({ id }) => id === unchanged.id));
+
+  await index.refresh("saved", [
+    unchanged,
+    entry("skill:a", {
+      tasks: stated([
+        { verb: "review", object: "code" },
+        { verb: "write", object: "documentation" },
+      ]),
+    }),
+    entry("skill:new"),
+  ]);
+  const view = filterRecoveryValueBoundariesView(state, index.all());
+  const section = recoverySection(view);
+  assert.ok(section);
+  assert.deepEqual(
+    nodes(section.children, "h3").map(({ children }) => children),
+    [["Zinc — skill"]],
+  );
+  assert.match(view.announcement, /1 hidden match has/);
+  assert.match(renderNodes([section]), /Remove task filter \(3 results\)/);
+  const next = handleFilteredNavigation(
+    index,
+    formValues(view, "remove-task-filter"),
+    { previous: state },
+  );
+  assert.equal(next.state.result.total, 3);
 });
 
 test("namesakes are disambiguated by id and mixed origins are announced accurately", () => {

@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   taskText,
   type FieldOrigin,
@@ -13,6 +14,7 @@ import {
   type ScoredEntry,
 } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
+import type { LocalQuerySession } from "../../core/src/local-query-pages.ts";
 import type { FilteredNavigationState } from "./filtered-result-navigation.ts";
 import type { FilterName, IndexFilters } from "./index-filters.ts";
 import {
@@ -149,9 +151,13 @@ function cloneTask(task: Task): Task {
 function inspectSplitTaskEntry(
   scored: ScoredEntry,
   taskWords: readonly string[],
+  session?: LocalQuerySession,
 ): SplitTaskCandidate | null {
   if (!scored.hiddenBy.includes("task")) return null;
-  const taskField = scored.entry.tasks;
+  // A refresh can replace the metadata under an existing ID.
+  const entry = session ? session.details(scored.entry.id) : scored.entry;
+  if (!entry || !isDeepStrictEqual(entry, scored.entry)) return null;
+  const taskField = entry.tasks;
   if (!taskField || taskField.value.length < 2) return null;
 
   const matchedByWord = new Set<string>();
@@ -178,9 +184,9 @@ function inspectSplitTaskEntry(
   );
 
   return {
-    id: scored.entry.id,
-    name: scored.entry.name,
-    kind: scored.entry.kind.value,
+    id: entry.id,
+    name: entry.name,
+    kind: entry.kind.value,
     taskOrigin: taskField.origin,
     tasks: taskField.value.map(cloneTask),
     matchedTasks,
@@ -276,10 +282,10 @@ function buildSection(
 }
 
 function buildFromEvidence(
-  evidenceEntries: readonly IndexEntry[],
-  previewEntries: readonly IndexEntry[],
+  entries: readonly IndexEntry[],
   text: string,
   filters: IndexFilters,
+  session?: LocalQuerySession,
 ): FilterRecoveryValueBoundaries | null {
   if (
     filters.task === undefined ||
@@ -292,16 +298,16 @@ function buildFromEvidence(
   const taskWords = effectiveTaskWords(filters.task);
   if (taskWords.length < 2) return null;
 
-  const ranked = rankIndexEntries(evidenceEntries, { text, filters });
+  const ranked = rankIndexEntries(entries, { text, filters });
   if (ranked.visible.length > 0) return null;
 
   const candidates = ranked.hidden
-    .map((scored) => inspectSplitTaskEntry(scored, taskWords))
+    .map((scored) => inspectSplitTaskEntry(scored, taskWords, session))
     .filter((item): item is SplitTaskCandidate => item !== null);
   if (candidates.length === 0) return null;
 
   const preservedFilters = copyFiltersWithoutTask(filters);
-  const restoredCount = searchIndex(previewEntries, {
+  const restoredCount = searchIndex(entries, {
     text,
     filters: preservedFilters,
     limit: 1,
@@ -356,13 +362,12 @@ export function buildFilterRecoveryValueBoundaries(
   text: string,
   filters: IndexFilters,
 ): FilterRecoveryValueBoundaries | null {
-  const snapshot = entries.slice();
-  return buildFromEvidence(snapshot, snapshot, text, filters);
+  return buildFromEvidence(entries.slice(), text, filters);
 }
 
 /**
  * Augment a filtered navigation view using the active query session's detail
- * evidence. Stale candidate IDs missing from the refreshed session are skipped.
+ * evidence. Only explain entries unchanged between the session and preview.
  * Never modifies index entries or loads an item.
  */
 export function filterRecoveryValueBoundariesView(
@@ -384,25 +389,7 @@ export function filterRecoveryValueBoundariesView(
   const previewEntries = entries.map((entry) =>
     inferFields(structuredClone(entry)),
   );
-  // Check the current visible total against the real filter logic on the preview snapshot.
-  const currentCheck = searchIndex(previewEntries, { text, filters, limit: 1 });
-  if (currentCheck.total > 0) return view;
-
-  const { best, total } = result.hidden;
-  const evidenceEntries =
-    best.length === total
-      ? best.flatMap(({ id }) => session.details(id) ?? [])
-      : previewEntries.filter(
-          (entry) => session.details(entry.id) !== undefined,
-        );
-  if (evidenceEntries.length === 0) return view;
-
-  const recovery = buildFromEvidence(
-    evidenceEntries,
-    previewEntries,
-    text,
-    filters,
-  );
+  const recovery = buildFromEvidence(previewEntries, text, filters, session);
   if (!recovery) return view;
 
   const body = [...view.body];
