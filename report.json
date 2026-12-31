@@ -3,9 +3,9 @@
     {
       "i": 0,
       "point": "The branch conflicts with main.",
-      "done": "Reconciled SUPPORT.md by retaining main's public issue guidance and examples while keeping the PR's private security advisory route. The wording now clearly forbids public vulnerability reports and directs them to the private route."
+      "done": "Reconciled both merge conflicts. SUPPORT.md keeps main's public issue guidance and examples plus the PR's private security route. folder-batch-retry-selection.ts keeps main's explicit pinned-identity read options and the PR's per-position pending retry sharing. The overlapping retry tests passed (2/2), and the retry selection test passed (1/1)."
     }
   ],
-  "tests": "Ran npm run format:check and npm run typecheck from the repository root; both passed. No code test applies to this documentation-only conflict repair. The required ../check gate is next. The diff preserves both branches' guidance. Verify clean mergeability after committing.",
+  "tests": "Ran npm run format:check and npm run typecheck from the repository root; both passed before the source reconciliation. Ran node --experimental-strip-types --test --test-concurrency=1 test/folder-batch-overlapping-retries.test.mjs (2/2 passed) and test/folder-batch-retry-selection.test.mjs (1/1 passed). The first retry-selection invocation lacked the required Node PATH and failed with node not found; the rerun with Node 24 passed. The first ./check invocation was from repo/ where no script exists; the gate is ../check from repo/ (./check from pya/). Final typecheck and check are next.",
   "left": []
 }

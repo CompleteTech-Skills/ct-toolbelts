@@ -30,6 +30,7 @@ export async function cacheSkillFolderBatch(
   requests: readonly FolderBatchRequest[],
   options: FolderBatchOptions,
 ): Promise<FolderBatch> {
+  const { cacheRoot, readSnapshot } = options;
   const identities = requests.map((request) => ({
     repository: request.repository,
     folder: request.folder,
@@ -48,7 +49,13 @@ export async function cacheSkillFolderBatch(
     const identity = identities[position]!;
     const attempt = (async () => {
       try {
-        const value = await cacheSkillFolder({ ...identity, ...options });
+        const value = await cacheSkillFolder({
+          repository: identity.repository,
+          folder: identity.folder,
+          commit: identity.commit,
+          cacheRoot,
+          readSnapshot,
+        });
         outcomes[position] = {
           status: "cached",
           identity: { ...identity },
