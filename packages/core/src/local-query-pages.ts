@@ -1,8 +1,8 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
   entryDetails,
-  searchIndex,
-  searchIndexWithEvidence,
+  materializeIndexSearchPage,
+  prepareIndexSearch,
   type RankedEvidence,
   type IndexQuery,
   type IndexSearchResult,
@@ -30,8 +30,9 @@ function cloneQuery(query: IndexQuery): IndexQuery {
   }
   const cloned: IndexQuery = {};
   if (query.text !== undefined) cloned.text = query.text;
-  if (query.limit !== undefined) cloned.limit = query.limit;
-  if (query.offset !== undefined) cloned.offset = query.offset;
+  const { limit, offset } = query;
+  if (limit !== undefined) cloned.limit = limit;
+  if (offset !== undefined) cloned.offset = offset;
   if (query.filters !== undefined) {
     if (
       query.filters === null ||
@@ -61,19 +62,24 @@ export function startLocalQuery(
   const snapshot: readonly IndexEntry[] = index
     .all()
     .map((entry) => inferFields(structuredClone(entry)));
-  const { result: firstPage, evidence } = searchIndexWithEvidence(
-    snapshot,
-    baseQuery,
+  const prepared = prepareIndexSearch(snapshot, baseQuery);
+  const evidence: RankedEvidence[] = prepared.visible.map(
+    ({ entry, matched }) => ({
+      id: entry.id,
+      matched,
+    }),
   );
+  const firstPage = materializeIndexSearchPage(prepared, {
+    limit: baseQuery.limit,
+    offset: baseQuery.offset,
+  });
   let lastNextOffset = firstPage.nextOffset;
 
   const readPage = (options?: LocalQueryPageOptions): IndexSearchResult => {
-    const nextQuery: IndexQuery = {
-      ...baseQuery,
+    return materializeIndexSearchPage(prepared, {
       limit: options?.limit ?? baseQuery.limit,
       offset: options?.offset ?? 0,
-    };
-    return searchIndex(snapshot, nextQuery);
+    });
   };
   const page = (options?: LocalQueryPageOptions): IndexSearchResult => {
     const result = readPage(options);
