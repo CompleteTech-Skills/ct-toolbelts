@@ -122,6 +122,21 @@ test("prefix text ending with Escape joins a split paste start in the next chunk
   assert.deepEqual(events, []);
 });
 
+test("trailing Escape closes after normal text or a completed paste", async () => {
+  for (const input of ["foo\x1b", "\x1b[200~hello\x1b[201~\x1b"]) {
+    const events = [];
+    const screen = createPiBracketedPasteScreen(makeView(), (event) =>
+      events.push(event),
+    );
+
+    screen.handleInput(input);
+    assert.equal(screen.hasPendingPaste(), true);
+    await waitForEscapeTimeout();
+    assert.equal(screen.hasPendingPaste(), false);
+    assert.deepEqual(events, [{ type: "close" }]);
+  }
+});
+
 test("multiple pastes and trailing Enter in one chunk work in order", () => {
   const events = [];
   const screen = createPiBracketedPasteScreen(makeView(), (event) =>

@@ -71,6 +71,16 @@ export function createPiBracketedPasteScreen(
     escapeTimer = undefined;
   }
 
+  function bufferEscapePrefix(): void {
+    prefixBuffer = "\x1b";
+    escapeTimer = timers.setTimeout(() => {
+      if (prefixBuffer !== "\x1b" || inPaste) return;
+      prefixBuffer = "";
+      escapeTimer = undefined;
+      forwardNormal("\x1b");
+    }, ESCAPE_DELAY_MS);
+  }
+
   function forwardNormal(chunk: string): void {
     if (chunk.length === 0) {
       return;
@@ -108,13 +118,7 @@ export function createPiBracketedPasteScreen(
 
     if (!inPaste && data === "\x1b") {
       if (prefixBuffer.length === 0) {
-        prefixBuffer = "\x1b";
-        escapeTimer = timers.setTimeout(() => {
-          if (prefixBuffer !== "\x1b" || inPaste) return;
-          prefixBuffer = "";
-          escapeTimer = undefined;
-          forwardNormal("\x1b");
-        }, ESCAPE_DELAY_MS);
+        bufferEscapePrefix();
         return;
       }
       const combined = prefixBuffer + data;
@@ -169,6 +173,9 @@ export function createPiBracketedPasteScreen(
           forwardNormal(before);
         }
         prefixBuffer = remaining.slice(remaining.length - prefixLen);
+        if (prefixBuffer === "\x1b") {
+          bufferEscapePrefix();
+        }
         return;
       }
 
