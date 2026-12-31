@@ -403,7 +403,27 @@ function inferTasks(description: string | undefined): Task[] | undefined {
       if (!match) return false;
       const word = (match[1] ?? "").toLowerCase();
       const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
-      const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
+      const rawObject = match[2] ?? "";
+      const groupedQuantities = [
+        ...rawObject.matchAll(/\b\d{1,3}(?:,\d{3})+\b/gu),
+      ].map(
+        (quantity) =>
+          [quantity.index, quantity.index + quantity[0].length] as const,
+      );
+      let objectEnd = rawObject.length;
+      for (const separator of rawObject.matchAll(/[,;]|\bwhen\b/giu)) {
+        const index = separator.index;
+        const isGroupedComma =
+          separator[0] === "," &&
+          groupedQuantities.some(
+            ([start, end]) => index >= start && index < end,
+          );
+        if (!isGroupedComma) {
+          objectEnd = index;
+          break;
+        }
+      }
+      const object = rawObject.slice(0, objectEnd).trim();
       if (!verb || !object) return false;
       const count = words(object).length;
       if (count < 1 || count > 8 || object.length > 120) return false;
