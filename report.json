@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The invalid score settings test expects only the alert summary in the fieldset description, but the view also describes the rules paragraph.",
+      "done": "Updated the assertion to expect the alert summary and score-setting-rules; test/accessible-size-settings.test.mjs passes both tests."
+    }
+  ],
+  "tests": "In repo/, on Node v24.24.0, ran node --experimental-strip-types --test --test-concurrency=1 test/accessible-size-settings.test.mjs (2/2 passed), node_modules/.bin/tsc --project tsconfig.json --noEmit (passed), and node_modules/.bin/prettier --write test/accessible-size-settings.test.mjs (completed). Portable commands: node --experimental-strip-types --test test/accessible-size-settings.test.mjs, npm run typecheck, and npm run format:check. The full test suite and Node 22.19 were not run locally.",
+  "left": []
+}
