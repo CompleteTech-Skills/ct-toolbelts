@@ -1159,18 +1159,178 @@ test("tool identity and shown text survive copies for every unload selector", ()
   }
 });
 
-test("owners sharing a load array read its lazy slot once per preview", () => {
-  let reads = 0;
-  const items = Object.defineProperty([], 0, {
-    get: () => skill("one", ++reads === 1 ? "abcdefgh" : "abcd"),
-  });
-  const state = { loads: { alpha: items, beta: items }, inContext: {} };
-  const preview = previewUnloadRelease(state, "alpha", { totalContext: 100 });
+test("the planner and preview each read a shared array's lazy slot once", () => {
+  function fixture() {
+    let reads = 0;
+    const items = Object.defineProperty([], 0, {
+      get: () => skill("one", ++reads === 1 ? "abcdefgh" : "abcd"),
+    });
+    return {
+      state: { loads: { alpha: items, beta: items }, inContext: {} },
+      reads: () => reads,
+    };
+  }
 
-  assert.equal(reads, 1);
-  assert.deepEqual(preview.plan.loads.beta, [skill("one", "abcdefgh")]);
-  assert.equal(preview.before.rawScore, 5.5);
+  const context = { totalContext: 100 };
+  const first = fixture();
+  const preview = previewUnloadRelease(first.state, "alpha", context);
+  const second = fixture();
+  const plan = planUnload(second.state, "alpha");
+
+  assert.deepEqual([first.reads(), second.reads()], [1, 1]);
+  assert.deepEqual(preview.plan, plan);
+  assert.deepEqual(plan.loads.beta, [skill("one", "abcdefgh")]);
+  const after = scoreSession({ loads: plan.loads, inContext: {} }, context);
+  assert.equal(after.rawScore, 5.5);
+  assertUnchanged(preview, after);
+});
+
+test("the planner snapshots a shared item's identity before resolving selectors", () => {
+  for (const target of ["alpha", "skill:one", undefined]) {
+    let reads = 0;
+    const item = {
+      ...skill("one"),
+      get name() {
+        return ++reads === 1 ? "one" : "other";
+      },
+    };
+    const state = { loads: { alpha: [item], beta: [item] }, inContext: {} };
+    const plain = {
+      loads: { alpha: [skill("one")], beta: [skill("one")] },
+      inContext: {},
+    };
+    assert.deepEqual(planUnload(state, target), planUnload(plain, target));
+    assert.equal(reads, 1);
+  }
+});
+
+test("a skill serving as its own context row supplies one reading to both plans and scores", () => {
+  function fixture() {
+    let reads = 0;
+    const notes = {
+      ...skill("notes", "abcd"),
+      get tokens() {
+        return 10 * ++reads;
+      },
+    };
+    return {
+      state: { loads: { alpha: [notes] }, inContext: { "skill:notes": notes } },
+      reads: () => reads,
+    };
+  }
+
+  const context = { totalContext: 100 };
+  const expected = scoreSession(fixture().state, context);
+  assert.equal(expected.rawScore, 25.5);
+  assert.equal(expected.level, "warning");
+  const first = fixture();
+  const preview = previewUnloadRelease(first.state, "alpha", context);
+  const second = fixture();
+  const plan = planUnload(second.state, "alpha");
+  assert.deepEqual([first.reads(), second.reads()], [1, 1]);
+  assert.deepEqual(preview.plan, plan);
+  assert.equal(plan.removed[0].tokens, 10);
+  const entry = { kind: "skill", name: "notes", tokens: 10 };
+  assert.deepEqual(plan.staysInContext, [entry]);
+  assert.deepEqual(preview.retainedInContext, [
+    { key: "skill:notes", ...entry },
+  ]);
+  assertUnchanged(preview, expected);
+});
+
+test("an item reused for context keeps inherited tokens and reads hidden identity once", () => {
+  let names = 0;
+  let tokens = 0;
+  const notes = Object.create({
+    kind: "skill",
+    get name() {
+      return ++names === 1 ? "notes" : "other";
+    },
+    get tokens() {
+      return 10 * ++tokens;
+    },
+  });
+  notes.shown = "abcd";
+  const state = {
+    loads: { alpha: [notes], beta: [notes] },
+    inContext: { "skill:notes": notes },
+  };
+  const preview = previewUnloadRelease(state, "alpha", { totalContext: 100 });
+  assert.deepEqual([names, tokens], [1, 1]);
+  assert.deepEqual(preview.plan.loads.beta, [skill("notes", "abcd")]);
+  assert.equal(preview.sharedWithRemainingLoads[0].tokens, 10);
+  assert.equal(preview.before.rawScore, 25.5);
   assertUnchanged(preview, preview.before);
+});
+
+test("repeating one capacity-only resident never restores capacity twice", () => {
+  function previewWith(count) {
+    let reads = 0;
+    const resident = {
+      kind: "skill",
+      get key() {
+        return ++reads === 1 ? "skill:old" : "skill:other";
+      },
+    };
+    const preview = previewUnloadRelease(
+      { loads: { alpha: [skill("one", "abcd")] }, inContext: {} },
+      "alpha",
+      {
+        freeContext: 90,
+        residentTokens: { "skill:old": 10, "skill:other": 100 },
+        capacityOnlyResidents: Array(count).fill(resident),
+      },
+    );
+    assert.equal(reads, 1);
+    return preview;
+  }
+
+  const single = previewWith(1);
+  assert.equal(single.before.contextCapacity, 100);
+  assert.equal(single.after.contextCapacity, 100);
+  assert.equal(single.delta.rawScore, -3);
+  assert.deepEqual(previewWith(2), single);
+});
+
+test("a measured resident also loaded alongside a new item contributes once", () => {
+  let reads = 0;
+  const resident = {
+    ...skill("one", "abcd"),
+    get key() {
+      return ++reads === 1 ? "skill:one" : "skill:other";
+    },
+  };
+  const state = {
+    loads: { alpha: [resident], beta: [skill("two", "abcdefgh")] },
+    inContext: {},
+  };
+  const preview = previewUnloadRelease(state, "alpha", {
+    freeContext: 90,
+    residentTokens: { "skill:one": 10, "skill:other": 100 },
+    capacityOnlyResidents: [resident],
+  });
+  assert.equal(reads, 1);
+  assert.deepEqual(
+    preview.before,
+    scoreSession(
+      {
+        loads: {
+          alpha: [skill("one", "abcd")],
+          beta: [skill("two", "abcdefgh")],
+        },
+        inContext: {},
+      },
+      { totalContext: 100 },
+    ),
+  );
+  assert.deepEqual(
+    preview.after,
+    scoreSession(
+      { loads: { beta: state.loads.beta }, inContext: {} },
+      { totalContext: 100 },
+    ),
+  );
+  assert.equal(preview.delta.rawScore, -3);
 });
 
 for (const [leaving, retained] of [

@@ -11,9 +11,9 @@ import {
 } from "./session-score-input.ts";
 import type { LoadedItem, SessionState } from "./session-state.ts";
 import {
-  cloneItem,
+  copyOnce,
   itemKey,
-  planUnload,
+  planUnloadWithSnapshot,
   type UnloadPlan,
 } from "./unload-plan.ts";
 
@@ -64,54 +64,15 @@ const displayName = (item: LoadedItem): string =>
 const formatTokens = (tokens: number): string =>
   `${tokens} ${tokens === 1 ? "token" : "tokens"}`;
 
-// Preserve the distinction between enumerating a map and looking up an own
-// key. Cache on first access so unrelated non-enumerable getters stay unread.
-function snapshotRows<T>(
-  rows: Record<string, T>,
-  copy: (row: T) => T,
-): Record<string, T> {
-  const snapshot: Record<string, T> = {};
-  for (const key of Object.getOwnPropertyNames(rows)) {
-    let value: T | undefined;
-    Object.defineProperty(snapshot, key, {
-      enumerable: Object.prototype.propertyIsEnumerable.call(rows, key),
-      get: () => (value ??= copy(rows[key]!)),
-    });
-  }
-  return snapshot;
-}
-
-function copyOnce<T extends object>(copy: (source: T) => T): (source: T) => T {
-  const copies = new WeakMap<T, T>();
-  return (source) => {
-    const existing = copies.get(source);
-    if (existing) return existing;
-    const result = copy(source);
-    copies.set(source, result);
-    return result;
-  };
-}
-
-// Owners can share an array with lazy slots or individual items with getters.
-// Distinct copies of one key can have different sizes, so cache by identity.
-function snapshotSession({ loads, inContext }: SessionState): SessionState {
-  const copyItem = copyOnce(cloneItem);
-  const copyLoad = copyOnce((items: LoadedItem[]) => items.map(copyItem));
-
-  return {
-    loads: snapshotRows(loads, copyLoad),
-    inContext: snapshotRows(inContext, ({ kind, name, tokens }) => ({
-      kind,
-      name,
-      tokens,
-    })),
-  };
-}
+type Resident = NonNullable<
+  SessionScoreContext["capacityOnlyResidents"]
+>[number];
 
 function snapshotMeasurement(
   measurement: SessionScoreContext,
   loadedKeys: ReadonlySet<string>,
   inContext: SessionState["inContext"],
+  capturedRow: (source: object) => Partial<Resident> | undefined,
 ): SessionScoreContext {
   const { totalContext, freeContext, codeMode, multiplier, settings } =
     measurement;
@@ -138,7 +99,13 @@ function snapshotMeasurement(
   if (!residents) return context;
   context.capacityOnlyResidents = Array.from(
     measurement.capacityOnlyResidents ?? [],
-    ({ key, kind }) => ({ key, kind }),
+    copyOnce((source: Resident) => {
+      const row = capturedRow(source);
+      return {
+        key: row && Object.hasOwn(row, "key") ? row.key! : source.key,
+        kind: row?.kind ?? source.kind,
+      };
+    }),
   );
   const keys = new Set([...loadedKeys, ...Object.keys(inContext)]);
   for (const { key } of context.capacityOnlyResidents) keys.add(key);
@@ -281,8 +248,7 @@ export function previewUnloadRelease(
   target?: string,
   measurement: SessionScoreContext = {},
 ): UnloadReleasePreview {
-  const state = snapshotSession(session);
-  const plan = planUnload(state, target);
+  const { state, plan, capturedRow } = planUnloadWithSnapshot(session, target);
   const unloadAll = target === undefined;
 
   const beforeLoadedKeys = new Set<string>();
@@ -340,7 +306,12 @@ export function previewUnloadRelease(
       inContext[key] = state.inContext[key]!;
     }
   }
-  const context = snapshotMeasurement(measurement, beforeLoadedKeys, inContext);
+  const context = snapshotMeasurement(
+    measurement,
+    beforeLoadedKeys,
+    inContext,
+    capturedRow,
+  );
 
   // Keep the original rows for planning and measured capacity, even when
   // a tool definition no longer counts as current text.

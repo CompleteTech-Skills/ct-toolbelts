@@ -40,6 +40,76 @@ export function cloneItem(item: LoadedItem): LoadedItem {
     : { ...rest, kind, name, shown };
 }
 
+// Preserve the distinction between enumerating a map and looking up an own
+// key. Cache on first access so unrelated non-enumerable getters stay unread.
+function snapshotRows<T>(
+  rows: Record<string, T>,
+  copy: (row: T) => T,
+): Record<string, T> {
+  const snapshot: Record<string, T> = {};
+  for (const key of Object.getOwnPropertyNames(rows)) {
+    let value: T | undefined;
+    Object.defineProperty(snapshot, key, {
+      enumerable: Object.prototype.propertyIsEnumerable.call(rows, key),
+      get: () => (value ??= copy(rows[key]!)),
+    });
+  }
+  return snapshot;
+}
+
+export function copyOnce<T extends object>(
+  copy: (source: T) => T,
+): (source: T) => T {
+  const copies = new WeakMap<T, T>();
+  return (source) => {
+    const existing = copies.get(source);
+    if (existing) return existing;
+    const result = copy(source);
+    copies.set(source, result);
+    return result;
+  };
+}
+
+// One object can serve as a loaded item, a context entry and a measured
+// resident. Reuse enumerable extras captured by cloneItem in later roles.
+type CapturedRow = {
+  kind: LoadedItem["kind"];
+  name: string;
+  tokens?: number;
+  key?: string;
+};
+
+export function planUnloadWithSnapshot(
+  { loads, inContext }: SessionState,
+  name?: string,
+) {
+  const captured = new WeakMap<object, CapturedRow>();
+  const copyItem = copyOnce((source: LoadedItem) => {
+    const item = cloneItem(source);
+    captured.set(source, item);
+    return item;
+  });
+  const copyLoad = copyOnce((items: LoadedItem[]) => items.map(copyItem));
+  const copyEntry = copyOnce((source: SessionState["inContext"][string]) => {
+    const item = captured.get(source);
+    const { kind, name } = item ?? source;
+    const tokens =
+      item && Object.hasOwn(item, "tokens") ? item.tokens! : source.tokens;
+    const entry = { kind, name, tokens };
+    if (!item) captured.set(source, entry);
+    return entry;
+  });
+
+  // Planning visits the selected and enumerable loads before looking up
+  // context rows. Unrelated non-enumerable rows remain lazy.
+  const state = {
+    loads: snapshotRows(loads, copyLoad),
+    inContext: snapshotRows(inContext, copyEntry),
+  };
+  const plan = buildPlan(state, name);
+  return { state, plan, capturedRow: (source: object) => captured.get(source) };
+}
+
 const copyLoadEntries = (
   entries: [string, LoadedItem[]][],
 ): Record<string, LoadedItem[]> => Object.fromEntries(entries);
@@ -82,6 +152,10 @@ function resolveTargetItem(
 }
 
 export function planUnload(state: SessionState, name?: string): UnloadPlan {
+  return planUnloadWithSnapshot(state, name).plan;
+}
+
+function buildPlan(state: SessionState, name?: string): UnloadPlan {
   const loadEntries = Object.entries(state.loads);
   const allUnique = new Map<string, LoadedItem>();
   for (const [, items] of loadEntries) {
