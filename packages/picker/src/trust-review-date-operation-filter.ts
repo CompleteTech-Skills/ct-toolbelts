@@ -87,13 +87,14 @@ export function buildTrustReviewDateOperationFilter(
     (entry) => operation === "all" || entry.operations.includes(operation),
   );
   const membershipEntries = base.missingOrganizations;
+  const selectableEntries = [...entries, ...membershipEntries];
   const requestedKey = options.selectedKey ?? null;
   const selectedIndex =
     requestedKey === null
       ? -1
-      : entries.findIndex((entry) => entry.row.key === requestedKey);
+      : selectableEntries.findIndex((entry) => entry.row.key === requestedKey);
   const selectedEntry =
-    selectedIndex < 0 ? null : (entries[selectedIndex] ?? null);
+    selectedIndex < 0 ? null : (selectableEntries[selectedIndex] ?? null);
   return {
     mode: options.mode ?? "oldest-first",
     operation,
@@ -181,7 +182,7 @@ export function renderTrustReviewDateOperationFilter(
         el(
           "p",
           {},
-          `Position ${model.selectedIndex + 1} of ${model.entries.length}`,
+          `Position ${model.selectedIndex + 1} of ${model.entries.length + model.membershipEntries.length}`,
         ),
         el("p", {}, describe(model.selectedEntry)),
       ),
@@ -324,7 +325,7 @@ export function createTrustReviewDateOperationFilterScreen(
         if (state === null) return renderUpdate(unavailable());
         const key = singleValue(values, "key");
         const model = buildTrustReviewDateOperationFilter(state, { operation });
-        const entry = model.entries.find(
+        const entry = [...model.entries, ...model.membershipEntries].find(
           (candidate) => candidate.row.key === key,
         );
         if (entry !== undefined) selectedKey = entry.row.key;

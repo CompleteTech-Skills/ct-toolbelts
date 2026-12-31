@@ -165,3 +165,27 @@ test("selected records map to their source row, and refresh clears the operation
     sourceRow.key,
   );
 });
+
+test("Inspect selects membership rows and replaces a previously selected approval", async () => {
+  const state = stateOf(
+    [saved("skill:load", ["load"], "2026-01-01T00:00:00Z")],
+    [{ login: "acme", membership: "confirmed" }],
+  );
+  const model = buildTrustReviewDateOperationFilter(state);
+  const membership = model.membershipEntries[0];
+  assert.ok(membership);
+  const screen = createTrustReviewDateOperationFilterScreen(reader(state));
+  await screen.page();
+
+  const approval = await screen.actions[TRUST_DATE_OPERATION_SELECT_ACTION]({
+    key: [model.entries[0].row.key],
+  });
+  assert.match(JSON.stringify(approval), /skill:load/);
+  const inspected = await screen.actions[TRUST_DATE_OPERATION_SELECT_ACTION]({
+    key: [membership.row.key],
+  });
+  const output = JSON.stringify(inspected);
+  assert.match(output, /Selected record/);
+  assert.match(output, /scope: organization \(acme\).*undated/);
+  assert.doesNotMatch(output, /\[Selected\] skill:load/);
+});
