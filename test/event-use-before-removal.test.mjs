@@ -273,7 +273,7 @@ test("repeated use records keep first use timestamp and round while counting use
   assert.equal(report.totals.usedBeforeRemoval, 1);
 });
 
-test("reload after session first use keeps the prior use separate from this interval", () => {
+test("reloaded intervals retain prior session use without fabricating interval uses", () => {
   const skill = { kind: "skill", id: "used-before-reload" };
   const t1 = "2026-12-30T12:00:00.000Z";
   const t2 = "2026-12-30T12:00:01.000Z";
@@ -284,7 +284,6 @@ test("reload after session first use keeps the prior use separate from this inte
   const t7 = "2026-12-30T12:00:06.000Z";
   const t8 = "2026-12-30T12:00:07.000Z";
   const t9 = "2026-12-30T12:00:08.000Z";
-  const t10 = "2026-12-30T12:00:09.000Z";
 
   const report = summarizeUseBeforeRemoval([
     { type: "load", item: skill, cause: "user", time: t1, round: 1 },
@@ -295,8 +294,7 @@ test("reload after session first use keeps the prior use separate from this inte
     { type: "unload", item: skill, time: t6, round: 2 },
     { type: "round-end", time: t7, round: 2 },
     { type: "load", item: skill, cause: "user", time: t8, round: 3 },
-    { type: "use", item: skill, time: t9, round: 3 },
-    { type: "unload", item: skill, time: t10, round: 3 },
+    { type: "unload", item: skill, time: t9, round: 3 },
   ]);
 
   assert.equal(report.intervals.length, 3);
@@ -305,22 +303,72 @@ test("reload after session first use keeps the prior use separate from this inte
   assert.equal(report.intervals[1].firstUsedTime, null);
   assert.equal(report.intervals[1].priorUseRound, 1);
   assert.equal(report.intervals[1].useCount, 0);
-  assert.equal(report.intervals[1].outcome, "removed-before-first-use");
-  assert.equal(report.intervals[2].firstUsedRound, 3);
-  assert.equal(report.intervals[2].firstUsedTime, t9);
+  assert.equal(report.intervals[1].outcome, "used-before-removal");
+  assert.equal(report.intervals[2].firstUsedRound, null);
+  assert.equal(report.intervals[2].firstUsedTime, null);
   assert.equal(report.intervals[2].priorUseRound, 1);
-  assert.equal(report.intervals[2].useCount, 1);
+  assert.equal(report.intervals[2].useCount, 0);
   assert.equal(report.intervals[2].outcome, "used-before-removal");
-  assert.equal(report.removedBeforeFirstUse.length, 1);
+  assert.equal(report.removedBeforeFirstUse.length, 0);
   assert.equal(report.stillLoadedUnused.length, 0);
-  assert.equal(report.usedBeforeRemoval.length, 2);
+  assert.equal(report.usedBeforeRemoval.length, 3);
   assert.equal(report.totals.intervals, 3);
-  assert.equal(report.totals.usedBeforeRemoval, 2);
-  assert.equal(report.totals.removedBeforeFirstUse, 1);
-  assert.equal(report.totals.byCause.automatic.usedBeforeRemoval, 0);
-  assert.equal(report.totals.byCause.automatic.removedBeforeFirstUse, 1);
+  assert.equal(report.totals.usedBeforeRemoval, 3);
+  assert.equal(report.totals.removedBeforeFirstUse, 0);
+  assert.equal(report.totals.byCause.automatic.usedBeforeRemoval, 1);
+  assert.equal(report.totals.byCause.automatic.removedBeforeFirstUse, 0);
   assert.equal(report.totals.byCause.user.usedBeforeRemoval, 2);
   assert.equal(report.totals.byCause.user.removedBeforeFirstUse, 0);
+});
+
+test("a real session reload after first use is not reported as removed before first use", async (t) => {
+  const root = await createTempRoot(t);
+  const files = createTempEventFiles();
+  const sessionId = "reload-after-recorded-use";
+  const skill = { kind: "skill", id: "alpha" };
+
+  let tick = 0;
+  const clock = () => new Date(Date.UTC(2026, 11, 30, 12, 0, tick++));
+  const session = await openSessionEvents({
+    root,
+    sessionId,
+    files,
+    now: clock,
+  });
+
+  await session.record({ type: "load", item: skill, cause: "user" });
+  await session.record({ type: "use", item: skill });
+  await session.record({ type: "unload", item: skill });
+  await session.record({ type: "round-end" });
+  await session.record({ type: "load", item: skill, cause: "automatic" });
+  assert.equal(await session.record({ type: "use", item: skill }), null);
+  await session.record({ type: "unload", item: skill });
+  await session.record({ type: "round-end" });
+
+  const report = summarizeUseBeforeRemoval(session.list());
+  assert.equal(
+    session.list().filter((event) => event.type === "use").length,
+    1,
+  );
+  assert.equal(report.intervals.length, 2);
+  assert.equal(report.intervals[0].firstUsedRound, 1);
+  assert.equal(report.intervals[0].useCount, 1);
+  assert.equal(report.intervals[0].outcome, "used-before-removal");
+  assert.equal(report.intervals[1].firstUsedRound, null);
+  assert.equal(report.intervals[1].priorUseRound, 1);
+  assert.equal(report.intervals[1].useCount, 0);
+  assert.equal(report.intervals[1].outcome, "used-before-removal");
+  assert.deepEqual(report.removedBeforeFirstUse, []);
+  assert.equal(report.totals.usedBeforeRemoval, 2);
+  assert.equal(report.totals.removedBeforeFirstUse, 0);
+
+  const reopened = await openSessionEvents({
+    root,
+    sessionId,
+    files,
+    now: clock,
+  });
+  assert.deepEqual(summarizeUseBeforeRemoval(reopened.list()), report);
 });
 
 test("repeated load while active stays in the same interval and preserves original cause", () => {

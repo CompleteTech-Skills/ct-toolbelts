@@ -154,7 +154,9 @@ type MutableCauseTotals = {
  * Consume validated session events in order and report which individually
  * loaded items (skills and tools) were removed before first use.
  *
- * Each use is associated with its active load interval. Completed unused
+ * First use is recorded once per item in a session, matching the event store.
+ * Later load intervals retain that prior use and are not counted as unused;
+ * useCount counts only use events present in the interval. Completed unused
  * intervals are kept separate from items still loaded at the end. Load origin
  * ("user" or "automatic") is preserved and item IDs are qualified by kind.
  * Belt references are validated for state integrity but excluded from
@@ -262,7 +264,8 @@ export function summarizeUseBeforeRemoval(
 
   for (const entry of allIntervals) {
     const isRemoved = entry.removedRound !== null;
-    const isUsed = entry.firstUsedRound !== null;
+    const isUsed =
+      entry.firstUsedRound !== null || entry.priorUseRound !== null;
     const outcome: LoadIntervalOutcome = isRemoved
       ? isUsed
         ? "used-before-removal"
