@@ -676,12 +676,14 @@ test("crosswalk sanitizes control and bidi characters in rendered output", () =>
   assert.match(html, /Flagged item/);
 });
 
+function submittedForms(...nodes) {
+  return formsFromHtml(renderNodes(nodes));
+}
+
 // Model HTML input preprocessing and the entities emitted by renderNodes,
 // then use the picker's FormData and URLSearchParams submission path.
-function submittedForms(...nodes) {
-  const html = renderNodes(nodes)
-    .replace(/\r\n?/g, "\n")
-    .replace(/\0/g, "\uFFFD");
+function formsFromHtml(markup) {
+  const html = markup.replace(/\r\n?/g, "\n").replace(/\0/g, "\uFFFD");
   const forms = [];
   for (const [form] of html.matchAll(/<form\b[^>]*>.*?<\/form>/gs)) {
     const data = new FormData();
@@ -716,7 +718,7 @@ function inspectForms(section) {
   return forms;
 }
 
-function reopenWithSimilarIds() {
+function reopenWithSimilarIds(approvalId = "req\r\n2", scoreId = "req\n2") {
   const {
     queue,
     created: [download, load],
@@ -729,8 +731,8 @@ function reopenWithSimilarIds() {
       format: 1,
       requests: [
         download,
-        { ...load, id: "req\r\n2" },
-        { ...score, id: "req\n2" },
+        { ...load, id: approvalId },
+        { ...score, id: scoreId },
       ],
     },
   });
@@ -809,6 +811,26 @@ test("stale, invalid and cancelled selections keep every remaining review form l
   assert.deepEqual(queue.snapshot(), before);
 });
 
+test("NFC normalization of Inspect and refreshed forms cannot redirect a score question to an approval", () => {
+  const queue = reopenWithSimilarIds("req-r\u00e9", "req-re\u0301");
+  const before = queue.snapshot();
+  const [download, approval, score] = before.requests;
+  const detail = pendingRequestDetailWithCrosswalkView(download, queue);
+  const list = readPendingRequestCrosswalkSelection({}, queue).view;
+  for (const [view, expected] of [
+    [detail, [approval, score]],
+    [list, before.requests],
+  ]) {
+    const forms = formsFromHtml(renderNodes(view.body).normalize("NFC"));
+    for (const [index, request] of expected.entries()) {
+      const opened = readPendingRequestCrosswalkSelection(forms[index], queue);
+      assert.equal(opened.status, "open");
+      assert.deepEqual(opened.crosswalk.current, request);
+    }
+  }
+  assert.deepEqual(queue.snapshot(), before);
+});
+
 test("canonically equivalent identifiers stay distinct in normalized labels and announcements", () => {
   const ids = ["req-r\u00e9", "req-re\u0301"];
   const queue = createWaitingRequests({
@@ -867,6 +889,8 @@ test("escaped IDs distinguish invisible characters from literal escape sequences
     "req\0\t\u0085",
     "req\u061c\u200f\u202e\u2066\ufeff",
     "req\u2028\u2029\u200b",
+    "req\r\n\u0301",
+    "req\u200b\u0307",
     "req\u{e0001}",
     "req  2 ",
     "req-re\u0301",

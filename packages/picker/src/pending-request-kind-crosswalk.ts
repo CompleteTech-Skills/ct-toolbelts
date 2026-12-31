@@ -80,22 +80,26 @@ function cleanText(value: string): string {
     .replace(unsafeTextPattern, "");
 }
 
-// JSON escapes literal backslashes, line breaks and lone surrogates.
-// Also escape invisible characters and spaces that HTML would collapse.
+function escapeCodeUnits(character: string): string {
+  // JSON uses one Unicode escape per UTF-16 code unit.
+  let escaped = "";
+  for (let i = 0; i < character.length; i++) {
+    escaped += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
+  }
+  return escaped;
+}
+
 function identifierJson(value: string): string {
-  // Keep canonically equivalent IDs distinct even if the display normalizes text.
-  const toEscape =
-    value === value.normalize("NFC")
-      ? /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu
-      : /[^\x21-\x7e]/gu;
-  return JSON.stringify(value).replace(toEscape, (character) => {
-    // JSON uses one Unicode escape per UTF-16 code unit.
-    let escaped = "";
-    for (let i = 0; i < character.length; i++) {
-      escaped += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
-    }
-    return escaped;
-  });
+  // Also escape invisible characters and spaces that HTML would collapse.
+  const json = JSON.stringify(value).replace(
+    /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu,
+    escapeCodeUnits,
+  );
+  // Check after escaping. A combining mark can attach to the n in a
+  // newline escape even when the original ID was already in NFC.
+  return json === json.normalize("NFC")
+    ? json
+    : json.replace(/[^\x00-\x7f]/gu, escapeCodeUnits);
 }
 
 function displayIdentifier(value: string): string {
@@ -199,10 +203,11 @@ function buildCrosswalkFromWaiting(
   });
 }
 
-// HTML normalizes line breaks and replaces NUL. FormData also replaces
-// unpaired surrogates. A separate field keeps literal JSON-looking IDs distinct.
+// Keep the field lossless through HTML parsing, NFC normalization and FormData.
+// A separate field keeps literal JSON-looking IDs distinct.
 function requestIdField(id: string): Record<string, string> {
-  return /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(id)
+  return /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u.test(id) ||
+    id !== id.normalize("NFC")
     ? { requestIdJson: identifierJson(id) }
     : { requestId: id };
 }
