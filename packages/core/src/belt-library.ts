@@ -10,7 +10,7 @@ import {
   rename,
   rm,
 } from "node:fs/promises";
-import { join, posix, win32 } from "node:path";
+import { join, posix, resolve, win32 } from "node:path";
 import { nodeEventFiles } from "./session-events.ts";
 
 export type BeltOrigin = "saved" | "imported";
@@ -134,7 +134,8 @@ export function openBeltLibrary(o: {
   now: () => Date;
   fs?: Partial<LibraryFs>;
 }) {
-  const { root, read, now } = o;
+  const root = resolve(o.root);
+  const { read, now } = o;
   const fs: LibraryFs = { ...defaultFs, ...o.fs };
   const filePath = (id: string) => join(root, `${id}.json`);
 
@@ -378,7 +379,7 @@ export function openBeltLibrary(o: {
   async function listDetailed(): Promise<DetailedLibraryListing> {
     let names: string[];
     try {
-      names = await fs.readdir(o.root);
+      names = await fs.readdir(root);
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT")
         return { entries: [], unreadable: [], rejected: [] };
@@ -428,7 +429,7 @@ export function openBeltLibrary(o: {
 
       let parsed: ReturnType<ReadLibraryBelt>;
       try {
-        parsed = o.read(record.text, origin);
+        parsed = read(record.text, origin);
       } catch {
         unreadable.push({ file: name, origin });
         continue;
