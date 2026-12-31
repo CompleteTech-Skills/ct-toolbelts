@@ -65,6 +65,34 @@ test("valid belt passes through unchanged", () => {
   assert.equal(result.ok, true);
 });
 
+test("does not treat a dash inside plain text as a sequence indicator", () => {
+  for (const description of ["foo - [bar", "foo - {x", "a -[b"]) {
+    const yaml = [
+      "format_version: 1",
+      "name: plain-dash",
+      "version: 1.0.0",
+      `description: ${description}`,
+      "items:",
+      "  - kind: skill",
+      "    name: sample-skill",
+      "    repo: github.com/example-org/sample-skills",
+      "    path: skills/sample-skill",
+      "    commit: bad, more",
+    ].join("\n");
+
+    const result = assertPreservesDiagnostics(yaml, "portable");
+    assert.equal(result.ok, false);
+    const problem = result.problems.find(
+      (candidate) => candidate.field === "items[0].commit",
+    );
+    assert.equal(problem?.selection?.kind, "value");
+    assert.equal(
+      yaml.slice(problem.selection.start, problem.selection.end),
+      "bad, more",
+    );
+  }
+});
+
 test("selects exact values for nested tool fields in block YAML", () => {
   const yaml = [
     "format_version: 1",

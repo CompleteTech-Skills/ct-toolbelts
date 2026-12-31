@@ -130,9 +130,9 @@ function startsFlowValue(
   ) {
     return true;
   }
-  return (
-    ch === "-" && (previous === lineStart || /[ \t]/.test(text[previous - 1]!))
-  );
+  if (ch !== "-") return false;
+  const first = skipHorizontalWhitespace(text, lineStart, previous + 1);
+  return first === previous;
 }
 
 function readQuotedSpan(
