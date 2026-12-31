@@ -116,11 +116,7 @@ test("ties aggregate across folders and commands, use canonical names, defer, an
       { id: "beta-repeat", repo: "Beta/skills", path: "skills/repeated" },
     ]),
   );
-  assertChoice(
-    choose(history, entries, ["GITHUB.COM/alpha/toolbelt-skills"]),
-    "beta/skills",
-    4,
-  );
+  assertChoice(choose(history, entries), "beta/skills", 4);
 
   // Defer the current choice too. With every eligible name deferred, the
   // selector falls back to the first eligible repo in deferral order.
