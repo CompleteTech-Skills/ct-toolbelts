@@ -109,6 +109,10 @@ export function measureListMarkerAccuracy(
 
     const plainBefore = structuredClone(pair.plain);
     const numberedBefore = structuredClone(pair.numbered);
+    const plainWithStatedFields = inferFields(structuredClone(pair.plain));
+    const numberedWithStatedFields = inferFields(
+      structuredClone(pair.numbered),
+    );
     const plainInput = structuredClone(pair.plain);
     const numberedInput = structuredClone(pair.numbered);
     for (const field of FIELDS) {
@@ -145,8 +149,8 @@ export function measureListMarkerAccuracy(
       if (
         stated.every(
           (field) =>
-            equal(pair.plain[field], plainBefore[field]) &&
-            equal(pair.numbered[field], numberedBefore[field]),
+            equal(plainWithStatedFields[field], plainBefore[field]) &&
+            equal(numberedWithStatedFields[field], numberedBefore[field]),
         )
       )
         statedFieldsPreserved.push(pair.id);

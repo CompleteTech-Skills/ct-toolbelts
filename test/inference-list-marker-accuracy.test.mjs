@@ -184,10 +184,18 @@ test("source-stated labels and provenance remain unchanged after inference", () 
   for (const pair of pairs) {
     const beforePlain = structuredClone(pair.plain);
     const beforeNumbered = structuredClone(pair.numbered);
-    inferFields(pair.plain);
-    inferFields(pair.numbered);
+    const inferredPlain = inferFields(structuredClone(pair.plain));
+    const inferredNumbered = inferFields(structuredClone(pair.numbered));
     assert.deepEqual(pair.plain, beforePlain);
     assert.deepEqual(pair.numbered, beforeNumbered);
+    for (const field of ["category", "tasks", "useCases"]) {
+      if (beforePlain[field]?.origin === "stated")
+        assert.deepEqual(inferredPlain[field], beforePlain[field]);
+      if (beforeNumbered[field]?.origin === "stated")
+        assert.deepEqual(inferredNumbered[field], beforeNumbered[field]);
+    }
+    assert.deepEqual(inferredPlain.sources, beforePlain.sources);
+    assert.deepEqual(inferredNumbered.sources, beforeNumbered.sources);
     assert.deepEqual(pair.plain.sources, {
       value: ["synthetic-fixture-set"],
       origin: "stated",
