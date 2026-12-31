@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkListing } from "../packages/connectors/src/connector-contract.ts";
 import {
   progressSearchState,
   searchWithProgress,
@@ -34,6 +35,14 @@ function single(...scores) {
   return snapshot([row("a", scores)]);
 }
 
+function withReplies(state, idsBySource) {
+  const returnedIdsBySource = new Map();
+  for (const [source, ids] of Object.entries(idsBySource)) {
+    returnedIdsBySource.set(source, new Set(ids));
+  }
+  return { ...state, returnedIdsBySource };
+}
+
 function revisions(before, after) {
   const result = compareScoreScaleRevisions(before, after);
   assert.equal(result.status, "compared");
@@ -47,6 +56,79 @@ function render(before, after) {
 function scoreText(before, after) {
   return render(before, after).replace(/<\/?span\b[^>]*>/g, "");
 }
+
+function collapsedText(before, after) {
+  return render(before, after)
+    .replace(/<[^>]*>/g, "")
+    .replace(/[ \t\n\r\f]+/g, " ");
+}
+
+function listed(...scores) {
+  const listing = checkListing({
+    source: "skills.sh",
+    name: "Lint",
+    listingUrl: "https://example.org/lint",
+    scores,
+  });
+  assert.ok(listing);
+  return single(
+    ...listing.scores.map((s) => ({ ...s, source: listing.source })),
+  );
+}
+
+test("grade spacing and literal escapes stay distinct after HTML collapses spaces", () => {
+  const grade = (value) => listed({ label: "Quality", value, max: 5 });
+  const one = grade("Very good");
+  const two = grade("Very  good");
+  const literal = grade(String.raw`Very\u0020\u0020good`);
+  const text = collapsedText(one, two);
+  assert.ok(text.includes("&quot;Very good&quot; / 5"));
+  assert.ok(text.includes(String.raw`&quot;Very\u0020\u0020good&quot; / 5`));
+  assert.match(text, /Value changed/);
+  assert.ok(
+    collapsedText(two, literal).includes(
+      String.raw`&quot;Very\\u0020\\u0020good&quot;`,
+    ),
+  );
+});
+
+test("the changed label stays identifiable after HTML collapses spaces", () => {
+  const labels = [
+    "Code quality",
+    "Code  quality",
+    String.raw`Code\u0020\u0020quality`,
+  ];
+  const ratings = (changed) =>
+    listed(
+      ...labels.map((label) => ({
+        label,
+        value: 4,
+        max: label === changed ? 10 : 5,
+      })),
+    );
+  const before = ratings();
+  const texts = labels.map((label) => collapsedText(before, ratings(label)));
+  for (const text of texts) assert.match(text, /Maximum changed/);
+  assert.equal(new Set(texts).size, labels.length);
+  assert.ok(texts[0].includes("Code quality"));
+  assert.ok(texts[1].includes(String.raw`Code\u0020\u0020quality`));
+  assert.ok(texts[2].includes(String.raw`Code\\u0020\\u0020quality`));
+});
+
+test("spaces in the result name, ID and source also survive HTML rendering", () => {
+  const result = (max) =>
+    snapshot([
+      {
+        ...row("lint  check", [score(4, max, "North  site")]),
+        name: "Shared  name",
+      },
+    ]);
+  const text = collapsedText(result(5), result(10));
+  assert.ok(
+    text.includes(String.raw`Shared\u0020\u0020name (lint\u0020\u0020check)`),
+  );
+  assert.ok(text.includes(String.raw`North\u0020\u0020site`));
+});
 
 test("separates maximum, value and simultaneous changes without ranking", () => {
   const cases = [
@@ -199,12 +281,15 @@ test("partial results distinguish unavailable sources, absent listings and dropp
     score(3, 5, "West"),
     score(1, 5, "East"),
   );
-  const after = snapshot([row("a", [], ["North", "East"])], {
-    skipped: [
-      { source: "South", reason: "timeout", message: "timeout details" },
-    ],
-    pendingSources: ["East"],
-  });
+  const after = withReplies(
+    snapshot([row("a", [], ["North", "East"])], {
+      skipped: [
+        { source: "South", reason: "timeout", message: "timeout details" },
+      ],
+      pendingSources: ["East"],
+    }),
+    { North: ["a"], West: [] },
+  );
   const changes = revisions(before, after);
   assert.deepEqual(
     changes.map((r) => [r.source, r.kind]),
@@ -224,35 +309,100 @@ test("partial results distinguish unavailable sources, absent listings and dropp
   assert.doesNotMatch(html, /timeout details|Maximum changed/);
 });
 
-function progress(rows, pendingSources, respondingSources, skipped = []) {
-  return progressSearchState({
+function progress(rows, pendingSources, replies, skipped = []) {
+  const { state } = progressSearchState({
     text: "lint",
     rows,
     pendingSources,
-    respondingSources,
+    respondingSources: Object.keys(replies).length,
     skipped,
     exhaustive: !pendingSources.length && !skipped.length,
     selectedIds: [],
-  }).state;
+  });
+  return withReplies(state, replies);
 }
 
 // A null reply means the site was offline. Omitted sites were never queried.
 async function search(replies) {
+  const returnedIdsBySource = new Map();
   const snapshot = await searchWithProgress({
     text: "lint",
     input: "lint",
     timeLimitMs: 1000,
     sources: Object.entries(replies).map(([source, results]) => ({
       source,
-      search: async () =>
-        results === null
-          ? { ok: false, kind: "offline", message: "Offline" }
-          : { ok: true, results },
+      search: async () => {
+        if (results === null)
+          return { ok: false, kind: "offline", message: "Offline" };
+        returnedIdsBySource.set(source, new Set(results.map(({ id }) => id)));
+        return { ok: true, results };
+      },
     })),
     rowFromResult: (result) => result,
   });
-  return progressSearchState(snapshot).state;
+  return { ...progressSearchState(snapshot).state, returnedIdsBySource };
 }
+
+test("a catalog credit cannot establish recovery after skills.sh went offline", async () => {
+  const before = await search({ "skills.sh": null });
+  const match = score(8, 10, "skills.sh", "match");
+  const catalog = [row("res-1", [match], ["skills.sh"])];
+  const onlyCatalog = await search({ catalog });
+  assert.deepEqual(onlyCatalog.rows[0].sources, ["skills.sh", "catalog"]);
+  assert.equal(revisions(before, onlyCatalog)[0].kind, "result-appeared");
+  assert.doesNotMatch(render(before, onlyCatalog), /recovered/i);
+
+  // An empty but successful reply establishes that the site is available.
+  const both = await search({ catalog, "skills.sh": [] });
+  assert.deepEqual(both.rows, onlyCatalog.rows);
+  assert.equal(revisions(before, both)[0].kind, "recovered");
+  assert.match(render(before, both), /Source recovered/);
+});
+
+test("a catalog credit cannot establish that skills.sh dropped a score", async () => {
+  const match = score(8, 10, "skills.sh", "match");
+  const before = await search({ "skills.sh": [row("res-1", [match])] });
+  const catalog = [row("res-1", [], ["skills.sh"])];
+  const onlyCatalog = await search({ catalog });
+  assert.equal(revisions(before, onlyCatalog)[0].kind, "score-absent");
+  assert.match(
+    scoreText(before, onlyCatalog),
+    /Score only in previous results.*8 \/ 10/,
+  );
+  assert.doesNotMatch(
+    render(before, onlyCatalog),
+    /returned this result|did not list/,
+  );
+
+  const otherId = await search({ catalog, "skills.sh": [row("res-2", [])] });
+  assert.equal(revisions(before, otherId)[0].kind, "source-not-listed");
+  const both = await search({ catalog, "skills.sh": [row("res-1", [])] });
+  assert.deepEqual(both.rows, onlyCatalog.rows);
+  assert.equal(revisions(before, both)[0].kind, "dropped-by-source");
+  assert.match(render(before, both), /returned this result without the score/);
+});
+
+test("bare snapshots with credits only describe the presence of scores", () => {
+  const missing = snapshot([row("a", [], ["North"])]);
+  const present = single(score(3, 5), score(4, 5));
+  const skipped = {
+    ...missing,
+    skipped: [{ source: "North", reason: "offline", message: "Offline" }],
+  };
+  assert.deepEqual(
+    revisions(skipped, present).map((r) => r.kind),
+    ["added", "added"],
+  );
+  assert.deepEqual(
+    revisions(present, missing).map((r) => r.kind),
+    ["score-absent", "score-absent"],
+  );
+  assert.doesNotMatch(render(skipped, present), /recovered/i);
+  assert.doesNotMatch(
+    render(present, missing),
+    /returned this result|did not list/,
+  );
+});
 
 for (const kind of ["added", "result-appeared"]) {
   test(`an unlisted North score from South stays ${kind} after North failed`, async () => {
@@ -326,8 +476,8 @@ test("duplicate scores recover on retry only with evidence that the site respond
 });
 
 test("a pending source's first result appears without a recovery", () => {
-  const waiting = progress([], ["North"], 0);
-  const complete = progress([row("a", [score(4, 5)])], [], 1);
+  const waiting = progress([], ["North"], {});
+  const complete = progress([row("a", [score(4, 5)])], [], { North: ["a"] });
   assert.equal(revisions(waiting, complete)[0].kind, "result-appeared");
   assert.match(render(waiting, complete), /Result only in current search/);
   assert.doesNotMatch(render(waiting, complete), /recovered/i);
@@ -336,22 +486,24 @@ test("a pending source's first result appears without a recovery", () => {
 
 test("a pending source can add a score to an existing result without a recovery", () => {
   const south = score(2, 5, "South");
-  const waiting = progress([row("a", [south])], ["North"], 1);
-  const complete = progress([row("a", [south, score(4, 5)])], [], 2);
+  const waiting = progress([row("a", [south])], ["North"], { South: ["a"] });
+  const complete = progress([row("a", [south, score(4, 5)])], [], {
+    North: ["a"],
+    South: ["a"],
+  });
   assert.equal(revisions(waiting, complete)[0].kind, "added");
   assert.match(render(waiting, complete), /Score only in current results/);
   assert.doesNotMatch(render(waiting, complete), /recovered/i);
 });
 
 test("only the source that timed out recovers when another was still searching", () => {
-  const before = progress([], ["North"], 0, [
+  const before = progress([], ["North"], {}, [
     { source: "South", reason: "timeout", message: "Timed out" },
   ]);
-  const after = progress(
-    [row("a", [score(4, 5), score(2, 5, "South")])],
-    [],
-    2,
-  );
+  const after = progress([row("a", [score(4, 5), score(2, 5, "South")])], [], {
+    North: ["a"],
+    South: ["a"],
+  });
   assert.deepEqual(
     revisions(before, after).map((r) => [r.source, r.kind, r.reason]),
     [
@@ -363,10 +515,12 @@ test("only the source that timed out recovers when another was still searching",
 
 for (const reason of ["timeout", "offline"]) {
   test(`North's first result is new when only South failed with ${reason}`, () => {
-    const failed = progress([], [], 0, [
+    const failed = progress([], [], {}, [
       { source: "South", reason, message: "Unavailable" },
     ]);
-    const north = progress([row("a", [score(4, 5)])], [], 1);
+    const north = progress([row("a", [score(4, 5)])], [], {
+      North: ["a"],
+    });
     assert.equal(revisions(failed, north)[0].kind, "result-appeared");
     assert.doesNotMatch(render(failed, north), /recovered/i);
 
@@ -377,7 +531,9 @@ for (const reason of ["timeout", "offline"]) {
       reason === "timeout" ? "all sources failed" : "offline",
     );
 
-    const south = progress([row("a", [score(2, 5, "South")])], [], 1);
+    const south = progress([row("a", [score(2, 5, "South")])], [], {
+      South: ["a"],
+    });
     const [recovery] = revisions(failed, south);
     assert.equal(recovery.kind, "recovered");
     assert.equal(recovery.reason, `skipped (${reason})`);
@@ -389,10 +545,13 @@ test("offline recovery is limited to sites identified in saved rows or skips", (
     state: "offline",
     skipped: [{ source: "South", reason: "offline", message: "Offline" }],
   });
-  const current = snapshot([
-    row("a", [score(2, 5, "West"), score(4, 5), score(3, 5, "South")]),
-    row("b", [score(1, 5, "West"), score(4, 5)]),
-  ]);
+  const current = withReplies(
+    snapshot([
+      row("a", [score(2, 5, "West"), score(4, 5), score(3, 5, "South")]),
+      row("b", [score(1, 5, "West"), score(4, 5)]),
+    ]),
+    { West: ["a", "b"], North: ["a", "b"], South: ["a"] },
+  );
   assert.deepEqual(
     revisions(offline, current).map((r) => [r.id, r.source, r.kind, r.reason]),
     [
@@ -411,10 +570,10 @@ test("an offline refresh can retain a saved score or lose a whole row before rec
     state: "offline",
     skipped: [{ source: "North", reason: "offline", message: "Offline" }],
   });
-  const refreshed = snapshot([
-    row("b", [score(2, 10)]),
-    row("a", [score(4, 10)]),
-  ]);
+  const refreshed = withReplies(
+    snapshot([row("b", [score(2, 10)]), row("a", [score(4, 10)])]),
+    { North: ["a", "b"] },
+  );
   assert.deepEqual(
     revisions(first, offline).map((r) => [r.id, r.kind]),
     [["b", "source-unavailable"]],
@@ -436,12 +595,17 @@ test("an offline refresh can retain a saved score or lose a whole row before rec
     revisions(single(saved), noScores)[0].kind,
     "source-unavailable",
   );
-  assert.equal(revisions(noScores, single(saved))[0].kind, "recovered");
+  assert.equal(
+    revisions(noScores, withReplies(single(saved), { North: ["a"] }))[0].kind,
+    "recovered",
+  );
 });
 
 test("does not pair different labels, IDs or ambiguous duplicates", () => {
   const before = single(score(1, 5));
-  const relabeled = single(score(1, 10, "North", "Stars"));
+  const relabeled = withReplies(single(score(1, 10, "North", "Stars")), {
+    North: ["a"],
+  });
   assert.deepEqual(
     revisions(before, relabeled).map((r) => r.kind),
     ["dropped-by-source", "added"],

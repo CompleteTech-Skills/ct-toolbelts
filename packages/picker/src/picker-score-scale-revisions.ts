@@ -6,6 +6,15 @@ import {
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 import type { SearchState } from "./search-view.ts";
 
+export type ScoreScaleSnapshot = SearchState & {
+  /**
+   * Successful replies to this search, keyed by the responding site. Record
+   * each site's own IDs before merging rows, including an empty set for a
+   * successful reply with no results. Row credits do not establish a reply.
+   */
+  readonly returnedIdsBySource?: ReadonlyMap<string, ReadonlySet<string>>;
+};
+
 type Scale =
   | "changed"
   | "unchanged"
@@ -25,7 +34,11 @@ type Revision =
   | { kind: "source-unavailable"; previous: ResultScore; reason: string }
   | { kind: "recovered"; current: ResultScore; reason: string }
   | {
-      kind: "dropped-by-source" | "source-not-listed" | "result-absent";
+      kind:
+        | "dropped-by-source"
+        | "source-not-listed"
+        | "score-absent"
+        | "result-absent";
       previous: ResultScore;
     }
   | { kind: "added" | "result-appeared"; current: ResultScore }
@@ -101,8 +114,8 @@ function unavailableReason(
  * A missing maximum or a change of value type alone cannot establish a scale change.
  */
 export function compareScoreScaleRevisions(
-  previous: SearchState | null | undefined,
-  current: SearchState,
+  previous: ScoreScaleSnapshot | null | undefined,
+  current: ScoreScaleSnapshot,
 ): ScoreScaleComparison {
   const comparison = compareSourceScoreChanges(previous, current);
   if (comparison.status === "omitted") return comparison;
@@ -111,27 +124,19 @@ export function compareScoreScaleRevisions(
   const nowUnavailable = unavailableReason(current, "current");
   const revisions: ScoreScaleRevision[] = [];
 
-  // A site can be credited for a score on a result listed by another site.
-  // Only live listings provide evidence of a response from the site itself.
-  const listings = new Map<string, Set<string>>();
-  if (current.state === "results") {
-    for (const { id, sources } of current.rows) {
-      for (const source of sources) {
-        const ids = listings.get(source) ?? new Set<string>();
-        ids.add(id);
-        listings.set(source, ids);
-      }
-    }
-  }
+  const replies = current.returnedIdsBySource;
 
-  function previousOnly(
-    score: ResultScore,
-    kind: "dropped-by-source" | "source-not-listed" | "result-absent",
-  ): Revision {
+  function previousOnly(score: ResultScore, currentId?: string): Revision {
     const reason = nowUnavailable(score.source);
-    return reason
-      ? { kind: "source-unavailable", previous: score, reason }
-      : { kind, previous: score };
+    if (reason) return { kind: "source-unavailable", previous: score, reason };
+    if (currentId === undefined)
+      return { kind: "result-absent", previous: score };
+    const ids = replies?.get(score.source);
+    if (!ids) return { kind: "score-absent", previous: score };
+    return {
+      kind: ids.has(currentId) ? "dropped-by-source" : "source-not-listed",
+      previous: score,
+    };
   }
 
   function currentOnly(
@@ -139,7 +144,7 @@ export function compareScoreScaleRevisions(
     kind: "added" | "result-appeared",
   ): Revision {
     const reason = previousFailure(score.source);
-    return reason && listings.has(score.source) && !nowUnavailable(score.source)
+    return reason && replies?.has(score.source) && !nowUnavailable(score.source)
       ? { kind: "recovered", current: score, reason }
       : { kind, current: score };
   }
@@ -173,11 +178,8 @@ export function compareScoreScaleRevisions(
           currentScores,
         });
       } else if (previousScores.length) {
-        const kind = listings.get(source)?.has(id)
-          ? "dropped-by-source"
-          : "source-not-listed";
         for (const score of previousScores) {
-          revisions.push({ ...identity, ...previousOnly(score, kind) });
+          revisions.push({ ...identity, ...previousOnly(score, id) });
         }
       } else {
         for (const score of currentScores) {
@@ -193,7 +195,7 @@ export function compareScoreScaleRevisions(
         name,
         source: score.source,
         label: score.label,
-        ...previousOnly(score, "result-absent"),
+        ...previousOnly(score),
       });
     }
   }
@@ -234,10 +236,18 @@ function scoreNumber(value: number): ViewNode {
   return el("span", { dir: "ltr" }, String(value));
 }
 
+// Escape literal backslashes first so a published escape sequence stays
+// distinct from a run of spaces that HTML would collapse.
+function visibleText(text: string): string {
+  return JSON.stringify(text)
+    .slice(1, -1)
+    .replace(/ {2,}/g, (spaces) => "\\u0020".repeat(spaces.length));
+}
+
 function display({ value, max }: ResultScore): ViewNode {
   const rating =
     typeof value === "string"
-      ? el("span", { dir: "auto" }, JSON.stringify(value))
+      ? el("span", { dir: "auto" }, `"${visibleText(value)}"`)
       : scoreNumber(value);
   const scale = max === undefined ? [] : [" / ", scoreNumber(max)];
   return el("span", { dir: "ltr" }, rating, ...scale);
@@ -269,6 +279,12 @@ function describe(change: Revision): ViewNode[] {
       return [
         `Source recovered. Previous search status was “${change.reason}”. Now `,
         display(change.current),
+        ".",
+      ];
+    case "score-absent":
+      return [
+        "Score only in previous results. Previously ",
+        display(change.previous),
         ".",
       ];
     case "source-not-listed":
@@ -309,8 +325,8 @@ function describe(change: Revision): ViewNode[] {
 }
 
 export function scoreScaleRevisionsView(
-  previous: SearchState | null | undefined,
-  current: SearchState,
+  previous: ScoreScaleSnapshot | null | undefined,
+  current: ScoreScaleSnapshot,
 ): PickerView {
   const comparison = compareScoreScaleRevisions(previous, current);
   const title = "Site score scales";
@@ -347,11 +363,11 @@ export function scoreScaleRevisionsView(
           el(
             "li",
             {},
-            el("strong", {}, r.name, " (", r.id, ")"),
+            el("strong", {}, visibleText(r.name), " (", visibleText(r.id), ")"),
             " — ",
-            r.source,
+            visibleText(r.source),
             " — ",
-            r.label,
+            visibleText(r.label),
             ". ",
             ...describe(r),
           ),
