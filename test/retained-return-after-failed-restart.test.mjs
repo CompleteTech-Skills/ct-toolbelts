@@ -69,7 +69,78 @@ test("unchanged state explains session did not change, keeps retained section, a
   assert.match(view.announcement, /Still in the conversation: skill alpha/);
 });
 
-test("all items released or reloaded removes the new-session action and distinguishes reasons", () => {
+const clearanceMessage =
+  /No unloaded items remain in context|A new session is not needed/;
+
+test("a missing item may still use context after a failed restart", () => {
+  const view = composeRetainedReturnAfterFailedRestart({
+    before: [retained("a", 120, { name: "Alpha" })],
+    outcome: { started: false },
+    latestSnapshot: { ok: true, items: [] },
+    newSession: { supported: true },
+  });
+
+  assert.equal(view.diff.departed[0].reason, "unknown");
+  assert.equal(view.actionOffered, false);
+  for (const text of [renderNodes(view.body), view.announcement]) {
+    assert.match(text, /skill Alpha/);
+    assert.match(text, /unknown/i);
+    assert.doesNotMatch(text, clearanceMessage);
+  }
+});
+
+test("reloading the only retained item makes it active again", () => {
+  const alpha = sessionItem("a", 120, { name: "Alpha" });
+  const view = composeRetainedReturnAfterFailedRestart({
+    before: findRetained([alpha]),
+    outcome: { started: false },
+    latestSnapshot: { ok: true, items: [{ ...alpha, loaded: true }] },
+    newSession: { supported: true },
+  });
+
+  assert.equal(view.actionOffered, false);
+  for (const text of [renderNodes(view.body), view.announcement]) {
+    assert.match(text, /Reloaded: skill Alpha/);
+    assert.match(text, /active again/);
+    assert.doesNotMatch(text, clearanceMessage);
+  }
+});
+
+test("clearance advice requires every previous item to have left context", () => {
+  const alpha = sessionItem("a", 120, { name: "Alpha" });
+  const beta = sessionItem("b", 80, { name: "Beta" });
+  const released = { ...alpha, inContext: false };
+  const options = {
+    before: findRetained([alpha, beta]),
+    outcome: { started: false },
+    newSession: { supported: true },
+  };
+  const partial = composeRetainedReturnAfterFailedRestart({
+    ...options,
+    latestSnapshot: { ok: true, items: [released] },
+  });
+  for (const text of [renderNodes(partial.body), partial.announcement]) {
+    assert.match(text, /Left context: skill Alpha/);
+    assert.match(text, /unknown/i);
+    assert.doesNotMatch(text, clearanceMessage);
+  }
+
+  const complete = composeRetainedReturnAfterFailedRestart({
+    ...options,
+    latestSnapshot: {
+      ok: true,
+      items: [released, { ...beta, inContext: false }],
+    },
+  });
+  for (const text of [renderNodes(complete.body), complete.announcement]) {
+    assert.match(
+      text,
+      /No unloaded items remain in context\. A new session is not needed to clear them\./,
+    );
+  }
+});
+
+test("a mix of releases and reloads removes the new-session action and distinguishes reasons", () => {
   const before = findRetained([
     sessionItem("skill:reloaded", 300, { name: "reloaded-skill" }),
     sessionItem("skill:released", 200, { name: "released-skill" }),
@@ -125,16 +196,13 @@ test("all items released or reloaded removes the new-session action and distingu
   assert.match(html, /Reloaded:.*skill reloaded-skill/);
   assert.match(html, /Left context:.*skill released-skill/);
   assert.match(html, /tool dropped-tool/);
-  assert.match(
-    html,
-    /No unloaded items remain in context\. A new session is not needed to clear them\./,
-  );
+  assert.doesNotMatch(html, clearanceMessage);
   assert.doesNotMatch(html, /<form\b/i);
   assert.doesNotMatch(html, /<button\b/i);
   assert.doesNotMatch(html, /name="action" value="new-session"/);
 
   assert.match(view.announcement, /Reloaded: skill reloaded-skill/);
-  assert.match(view.announcement, /No unloaded items remain in context\./);
+  assert.doesNotMatch(view.announcement, clearanceMessage);
 });
 
 test("support withdrawn omits button and form while keeping retained items and reason", () => {

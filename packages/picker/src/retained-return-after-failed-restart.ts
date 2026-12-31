@@ -149,16 +149,26 @@ export function composeRetainedReturnAfterFailedRestart(
   });
 
   const actionOffered = options.newSession.supported && after.length > 0;
-  const allCleared = options.before.length > 0 && after.length === 0;
-  const noneBeforeOrAfter = options.before.length === 0 && after.length === 0;
-
+  const { departed } = beforeAfter.diff;
   const extraLines: string[] = [];
-  if (allCleared) {
+  if (departed.some(({ reason }) => reason === "unknown")) {
     extraLines.push(
-      "No unloaded items remain in context. A new session is not needed to clear them.",
+      "The state of some previously retained items is unknown. They may still use context.",
     );
-  } else if (noneBeforeOrAfter) {
-    extraLines.push("No unloaded items remain in context.");
+  }
+  if (departed.some(({ reason }) => reason === "reloaded")) {
+    extraLines.push(
+      "Reloaded items are active again and may still use context.",
+    );
+  }
+  if (after.length === 0) {
+    if (departed.length === 0) {
+      extraLines.push("No unloaded items remain in context.");
+    } else if (departed.every(({ reason }) => reason === "left-context")) {
+      extraLines.push(
+        "No unloaded items remain in context. A new session is not needed to clear them.",
+      );
+    }
   }
 
   const statusSection = el(
