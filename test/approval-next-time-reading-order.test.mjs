@@ -43,7 +43,7 @@ function makeForms(currentByScope = {}) {
   });
 }
 
-function readForm(form) {
+function readForm(form, page = form.node) {
   const fieldset = collect(form.node, (node) => node.tag === "fieldset")[0];
   assert.ok(fieldset, `${form.formId} has a fieldset`);
   const legendNode = collect(fieldset, (node) => node.tag === "legend")[0];
@@ -55,12 +55,12 @@ function readForm(form) {
   ).map((radio) => {
     const id = radio.attrs.id;
     const label = collect(
-      fieldset,
+      page,
       (node) => node.tag === "label" && node.attrs.for === id,
     )[0];
     const describedBy = radio.attrs["aria-describedby"];
     const description = collect(
-      fieldset,
+      page,
       (node) => node.attrs.id === describedBy,
     )[0];
     assert.ok(label, `${id} has a matching label`);
@@ -121,13 +121,45 @@ test("independent approval forms expose each choice in label, legend, descriptio
   }
 
   const reordered = [forms[3], forms[1], forms[4], forms[0], forms[2]];
-  const initialByForm = signaturesByForm(forms);
-  const reorderedByForm = signaturesByForm(reordered);
+  const reorderedPage = el("div", {}, ...reordered.map(({ node }) => node));
+  const reorderedMarkup = renderNodes([reorderedPage]);
+  const ids = [...reorderedMarkup.matchAll(/\bid="([^"]+)"/g)].map(
+    ([, id]) => id,
+  );
+  assert.equal(new Set(ids).size, ids.length, "all page ids are unique");
+  const fieldsets = collect(reorderedPage, (node) => node.tag === "fieldset");
+  assert.deepEqual(
+    fieldsets.map((fieldset) =>
+      textOf(collect(fieldset, (node) => node.tag === "legend")[0]),
+    ),
+    reordered.map((form) => `Approval for this ${form.scope}: ${subjectName}`),
+  );
   for (const form of forms) {
-    assert.deepEqual(
-      reorderedByForm.get(form.formId),
-      initialByForm.get(form.formId),
-    );
+    assert.deepEqual(readForm(form, reorderedPage), readForm(form));
+  }
+});
+
+test("same-subject approval forms without form ids keep page-wide labels and descriptions unique", () => {
+  const makeUnprefixedForm = () => ({
+    scope: "skill",
+    node: actionForm(
+      "read-approval-choice",
+      { subject: subjectName, scope: "skill" },
+      approvalChoiceFields("skill", null, { subjectName }),
+    ),
+  });
+  const forms = [makeUnprefixedForm(), makeUnprefixedForm()];
+  const page = el("div", {}, ...forms.map(({ node }) => node));
+  const markup = renderNodes([page]);
+  const ids = [...markup.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => id);
+  assert.equal(new Set(ids).size, ids.length, "all page ids are unique");
+  for (const form of forms) {
+    const read = readForm(form, page);
+    assert.equal(read.legend, `Approval for this skill: ${subjectName}`);
+    assert.deepEqual(read.readingOrder, [
+      read.legend,
+      ...read.radios.map((radio) => radio.accessibleText),
+    ]);
   }
 });
 
@@ -163,12 +195,12 @@ test("updated markup keeps each next-time sentence with its option and Never ask
   }
 
   const reordered = [forms[4], forms[2], forms[0], forms[3], forms[1]];
-  const reorderedMarkup = renderNodes(reordered.map(({ node }) => node));
+  const reorderedPage = el("div", {}, ...reordered.map(({ node }) => node));
+  const reorderedMarkup = renderNodes([reorderedPage]);
   assert.match(reorderedMarkup, /Approval for this belt: Shared subject/);
-  const reorderedByForm = signaturesByForm(reordered);
   for (const form of forms) {
     assert.deepEqual(
-      reorderedByForm.get(form.formId),
+      readForm(form, reorderedPage),
       updatedByForm.get(form.formId),
     );
   }
