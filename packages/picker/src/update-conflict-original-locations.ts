@@ -36,6 +36,8 @@ type LocationOffer = BeltUpdateOffer & {
   readonly conflictIdentities?: readonly string[];
 };
 
+type OfferMode = "plain" | "distinct";
+
 /** Capture conflict order while the complete set of additions is available.
  * The positions themselves always come from the lists supplied at review.
  */
@@ -124,10 +126,14 @@ function incomingPositions(
   return positions;
 }
 
-/** Use the offer for labels and retained identities, never for original offsets. */
+/** Use the offer for labels and retained identities, never for original offsets.
+ * Pass "plain" for offerBeltUpdate or "distinct" for offerDistinctBeltUpdate.
+ * Omit the mode if unknown. Both can produce identical unqualified labels.
+ */
 export function updateConflictOriginalLocations(
   offer: LocationOffer,
   additions: readonly BeltItem[],
+  offerMode?: OfferMode,
 ): readonly UpdateConflictLocation[] {
   if (!offer.conflicts.length) return [];
   const parsed = readBelt(
@@ -156,18 +162,19 @@ export function updateConflictOriginalLocations(
   }
 
   const identities = offer.conflictIdentities;
-  const distinct =
+  const mode =
     identities !== undefined ||
     qualifiedNames.size > 0 ||
-    indicesByLabel.size < offer.conflicts.length;
+    indicesByLabel.size < offer.conflicts.length
+      ? "distinct"
+      : offerMode;
   const gains = new Set(offer.gained);
   const rows: UpdateConflictLocation[] = [];
   for (const [label, indices] of indicesByLabel) {
     // With several merged skills of this name, the distinct summary would
     // qualify a gain unless a skill also conflicted. A single bare row must
     // therefore be that skill, even when its addition is missing.
-    const skillOnly =
-      distinct &&
+    const skillOnlyIfDistinct =
       indices.length === 1 &&
       gains.has(label) &&
       (skillCounts.get(label) ?? 0) > 1;
@@ -180,7 +187,7 @@ export function updateConflictOriginalLocations(
           : item.name;
         if (label !== skillLabel) continue;
       } else if (label === item.server) {
-        if (skillOnly) continue;
+        if (mode === "distinct" && skillOnlyIfDistinct) continue;
       } else {
         if (!label.startsWith(`${item.server}/`)) continue;
         // A changed server origin can block even a previously unseen tool.
@@ -216,10 +223,17 @@ export function updateConflictOriginalLocations(
 
     const confirmed = matches.filter((match) => match.incoming.length > 0);
     if (indices.length === 1) {
+      // With unknown mode a server-only match may explain a plain offer
+      // while a distinct offer would still need a missing skill addition.
+      const serverInconclusive =
+        mode === undefined &&
+        skillOnlyIfDistinct &&
+        !confirmed.some((match) => match.kind === "skill");
+      const candidates =
+        confirmed.length && !serverInconclusive ? confirmed : matches;
       // Only a plain offer can group several confirmed identities in one row.
-      const candidates = confirmed.length ? confirmed : matches;
       const ambiguous =
-        candidates.length > 1 && (distinct || confirmed.length === 0);
+        candidates.length > 1 && (mode !== "plain" || confirmed.length === 0);
       rows[indices[0]] = {
         label,
         matches: candidates,
@@ -295,8 +309,9 @@ function renderConflict({
 export function updateConflictOriginalLocationsView(
   offer: LocationOffer,
   additions: readonly BeltItem[],
+  offerMode?: OfferMode,
 ): PickerView {
-  const rows = updateConflictOriginalLocations(offer, additions);
+  const rows = updateConflictOriginalLocations(offer, additions, offerMode);
   const body: ViewNode[] = [];
   if (rows.length) {
     body.push(
