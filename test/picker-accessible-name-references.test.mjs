@@ -141,6 +141,23 @@ test("reads nested text and preserves reordered references", () => {
   ]);
 });
 
+test("preserves spaces contributed by nested label elements", () => {
+  const audit = pickerAccessibleNameReferenceAudit([
+    el(
+      "span",
+      { id: "label" },
+      el("em", {}, "Choose "),
+      el("strong", {}, "result"),
+    ),
+    el("button", { "aria-labelledby": "label" }),
+  ]);
+
+  assert.deepEqual(audit.problems, []);
+  assert.deepEqual(audit.names, [
+    { control: "button at view/button[2]", name: "Choose result" },
+  ]);
+});
+
 test("visible native labels remain valid without ARIA references", () => {
   assert.deepEqual(
     pickerAccessibleNameReferenceProblems([
@@ -166,6 +183,41 @@ test("reports hidden and non-control references as unsupported", () => {
       [
         "unsupported",
         'input#choice aria-labelledby references hidden id "hidden-label"; hidden referenced text is not evaluated by this check.',
+      ],
+    ],
+  );
+});
+
+test("reports references inside hidden ancestors as unsupported", () => {
+  const problems = pickerAccessibleNameReferenceProblems([
+    el(
+      "div",
+      { hidden: true },
+      el("span", { id: "hidden-parent-label" }, "Hidden text"),
+    ),
+    el(
+      "div",
+      { "aria-hidden": "true" },
+      el(
+        "span",
+        { id: "aria-hidden-parent-label" },
+        el("span", { hidden: true }),
+      ),
+    ),
+    el("button", { "aria-labelledby": "hidden-parent-label" }),
+    el("button", { "aria-labelledby": "aria-hidden-parent-label" }),
+  ]);
+
+  assert.deepEqual(
+    problems.map(({ rule, message }) => [rule, message]),
+    [
+      [
+        "unsupported",
+        'button at view/button[3] aria-labelledby references hidden id "hidden-parent-label"; hidden referenced text is not evaluated by this check.',
+      ],
+      [
+        "unsupported",
+        'button at view/button[4] aria-labelledby references hidden id "aria-hidden-parent-label"; hidden referenced text is not evaluated by this check.',
       ],
     ],
   );

@@ -13,6 +13,7 @@ export type PickerAccessibleNameReferenceName = {
 type LocatedElement = {
   node: ViewElement;
   path: string;
+  hiddenByAncestor: boolean;
 };
 
 const controlTags = new Set(["a", "button", "input", "select"]);
@@ -46,12 +47,16 @@ function visibleText(nodes: readonly ViewNode[]): string {
     if (typeof node === "string") text += node;
     else if (!isHidden(node)) text += visibleText(node.children);
   }
-  return text.replace(/\s+/g, " ").trim();
+  return text;
 }
 
 function collect(nodes: readonly ViewNode[]): LocatedElement[] {
   const result: LocatedElement[] = [];
-  const visit = (items: readonly ViewNode[], parentPath: string): void => {
+  const visit = (
+    items: readonly ViewNode[],
+    parentPath: string,
+    hiddenByAncestor: boolean,
+  ): void => {
     let elementNumber = 0;
     for (const item of items) {
       if (typeof item === "string") continue;
@@ -59,11 +64,11 @@ function collect(nodes: readonly ViewNode[]): LocatedElement[] {
       const tag = item.tag.toLowerCase();
       const id = attribute(item, "id");
       const path = `${parentPath}/${tag}${id === undefined ? `[${elementNumber}]` : `#${id}`}`;
-      result.push({ node: item, path });
-      visit(item.children, path);
+      result.push({ node: item, path, hiddenByAncestor });
+      visit(item.children, path, hiddenByAncestor || isHidden(item));
     }
   };
-  visit(nodes, "view");
+  visit(nodes, "view", false);
   return result;
 }
 
@@ -131,7 +136,7 @@ export function pickerAccessibleNameReferenceAudit(
         continue;
       }
       const target = matches[0]!.node;
-      if (isHidden(target)) {
+      if (matches[0]!.hiddenByAncestor || isHidden(target)) {
         problems.push({
           rule: "unsupported",
           message: `${location} aria-labelledby references hidden id "${id}"; hidden referenced text is not evaluated by this check.`,
