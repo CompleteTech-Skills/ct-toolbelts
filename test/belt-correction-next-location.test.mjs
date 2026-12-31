@@ -282,6 +282,45 @@ test("keeps a focused diagnostic after a sibling field is fixed", () => {
   assert.doesNotMatch(state.explanation, /disappeared/);
 });
 
+test("follows an addressless tool server identity when identical items swap", () => {
+  const item = (server) => [
+    "  - kind: tool",
+    `    server: ${server}`,
+    "    tools:",
+    "      - name: bad tool",
+    "        fingerprint: short",
+  ];
+  const before = [
+    "format_version: 1",
+    "name: local-tool-swap",
+    "version: 1.0.0",
+    "items:",
+    ...item("alpha-local"),
+    ...item("bravo-local"),
+  ].join("\n");
+  const after = [
+    "format_version: 1",
+    "name: local-tool-swap",
+    "version: 1.0.0",
+    "items:",
+    ...item("bravo-local"),
+    ...item("alpha-local"),
+  ].join("\n");
+
+  const nav = createBeltCorrectionNextLocation(before, "local", {
+    initialField: "items[0].tools[0].name",
+  });
+  const moved = nav.update(after);
+
+  assert.equal(moved.status, "moved");
+  assert.equal(moved.current?.field, "items[1].tools[0].name");
+  assert.equal(moved.current?.line, 13);
+  assert.match(
+    moved.explanation,
+    /items\[0\]\.tools\[0\]\.name.*items\[1\]\.tools\[0\]\.name/,
+  );
+});
+
 test("keeps focus when the invalid item's identity field is renamed", () => {
   const before = [
     "format_version: 1",

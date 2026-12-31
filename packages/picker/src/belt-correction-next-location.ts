@@ -324,11 +324,36 @@ function sameItemContext(
     }
     const previousSegments = fieldSegments(previous.field);
     const nextSegments = fieldSegments(next.field);
+    const nextItemIndex = nextSegments?.[1];
     if (
       previousIdentity !== null &&
       nextIdentity !== null &&
-      previousSegments?.[1] === nextSegments?.[1]
+      previousSegments?.[1] === nextItemIndex &&
+      typeof nextItemIndex === "number"
     ) {
+      const nextItems = nextRoot?.items;
+      if (Array.isArray(nextItems)) {
+        const previousIdentityStillExistsElsewhere = nextItems.some(
+          (item, index) => {
+            if (index === nextItemIndex) return false;
+            if (
+              item === null ||
+              typeof item !== "object" ||
+              Array.isArray(item)
+            ) {
+              return false;
+            }
+            const record = item as Record<string, unknown>;
+            const identityField = record.kind === "skill" ? "name" : "server";
+            return (
+              typeof record[identityField] === "string" &&
+              JSON.stringify([record.kind, record[identityField]]) ===
+                previousIdentity
+            );
+          },
+        );
+        if (previousIdentityStillExistsElsewhere) return false;
+      }
       const previousContext = itemContextWithoutIdentityKey(
         previousRoot,
         previous,
