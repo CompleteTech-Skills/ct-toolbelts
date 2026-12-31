@@ -7,7 +7,10 @@ import {
 } from "../../core/src/belt-reader.ts";
 import { mergeBeltItems } from "../../core/src/merge-belt-items.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
-import type { SaveQuestion } from "../../core/src/save-question.ts";
+import type {
+  SaveQuestion,
+  SaveQuestionItem,
+} from "../../core/src/save-question.ts";
 import { el, type ActionValues, type PickerView } from "./picker-view.ts";
 import {
   SAVE_QUESTION_ACTION,
@@ -31,6 +34,7 @@ export type SaveGroupPortabilityState = SaveQuestionViewState & {
   readonly feedbackFor?: {
     readonly question: SaveQuestion;
     readonly selected: SaveQuestionViewState["selected"];
+    readonly selectedRows?: readonly SaveQuestionItem[];
     readonly snapshot: string;
     readonly announcement: string;
   };
@@ -45,6 +49,86 @@ export type SaveGroupPortabilityChange = SaveSelectionGroupChange & {
 function refKey(ref: ItemRef): string {
   return `${ref.kind}\0${ref.id}`;
 }
+
+// Like Save, check the candidates for one reference before merging references.
+// A single reference must identify one folder or server with compatible pins.
+// The merger keys skills by folder, so also check the skill name.
+function conflictingRows(items: readonly BeltItem[]): boolean {
+  const first = items[0];
+  if (first.kind === "skill") {
+    return items.some(
+      (item) =>
+        item.kind !== "skill" ||
+        item.name !== first.name ||
+        item.repo !== first.repo ||
+        item.path !== first.path ||
+        item.commit !== first.commit,
+    );
+  }
+  if (items.length === 1 && first.tools.length < 2) return false;
+  const merged = mergeBeltItems([], items);
+  return merged.items.length !== 1 || merged.conflicts.length > 0;
+}
+
+// The group controls key checkboxes by reference. Give conflicting candidates
+// separate row labels before editing so a clear cannot uncheck a different
+// server. The form posts indexes and the returned draft keeps the real refs.
+function groupDraft(question: SaveQuestion, state: SaveGroupPortabilityState) {
+  const byRef = new Map<string, BeltItem[]>();
+  for (const { ref, item } of question.items) {
+    const key = refKey(ref);
+    const items = byRef.get(key) ?? [];
+    items.push(item);
+    byRef.set(key, items);
+  }
+  const conflicts = new Set<string>();
+  for (const [key, items] of byRef) {
+    if (conflictingRows(items)) conflicts.add(key);
+  }
+
+  const ambiguousRows = new Map<string, SaveQuestionItem>();
+  const original = (ref: ItemRef) => ambiguousRows.get(refKey(ref))?.ref ?? ref;
+  const candidates = { byRef, ambiguousRows, original };
+  if (!conflicts.size) return { question, state, ...candidates };
+
+  // Only reuse row choices from this draft. Newly ambiguous references still
+  // expand to all matching rows until the user posts individual checkboxes.
+  const { feedbackFor } = state;
+  const checked = new Set(
+    feedbackFor?.question === question &&
+      feedbackFor.selected === state.selected
+      ? feedbackFor.selectedRows
+      : undefined,
+  );
+  const tracked = new Set(
+    question.items
+      .filter((row) => checked.has(row))
+      .map((row) => refKey(row.ref)),
+  );
+  const selected = new Set(state.selected?.map(refKey));
+  const formSelection: ItemRef[] = [];
+  const items = question.items.map((row, index) => {
+    const key = refKey(row.ref);
+    if (!conflicts.has(key)) {
+      if (selected.has(key)) formSelection.push(row.ref);
+      return row;
+    }
+    const suffix = `, row ${index + 1}`;
+    const ref = { ...row.ref, id: row.ref.id + suffix };
+    while (byRef.has(refKey(ref))) ref.id += suffix;
+    ambiguousRows.set(refKey(ref), row);
+    if (selected.has(key) && (!tracked.has(key) || checked.has(row)))
+      formSelection.push(ref);
+    return { ...row, ref };
+  });
+  return {
+    question: { ...question, items },
+    state: { ...state, selected: state.selected && formSelection },
+    ...candidates,
+  };
+}
+
+type GroupDraft = ReturnType<typeof groupDraft>;
 
 function formatProblem(
   { field, message, fix }: BeltProblem,
@@ -108,38 +192,16 @@ function explainConflicts(
 }
 
 function selectionProblems(
-  question: SaveQuestion,
+  { question, byRef }: GroupDraft,
   state: SaveQuestionViewState,
   impact: SaveSelectionPortabilityImpact,
+  selected: ReadonlySet<string>,
 ): string[] {
-  const refs =
-    state.selected ??
-    question.items.filter((row) => row.checked).map((row) => row.ref);
-  const selected = new Set(refs.map(refKey));
   // Save expands each checked reference to all matching rows in form order.
-  const byRef = new Map<string, BeltItem[]>();
-  for (const { ref, item } of question.items) {
-    const key = refKey(ref);
-    if (!selected.has(key)) continue;
-    const rows = byRef.get(key) ?? [];
-    const first = rows[0];
-    if (
-      first &&
-      (first.kind === "skill"
-        ? item.kind !== "skill" ||
-          first.name !== item.name ||
-          first.repo !== item.repo ||
-          first.path !== item.path
-        : item.kind !== "tool" || first.server !== item.server)
-    ) {
-      return [
-        `Selected item ${ref.id} matches conflicting candidates. Refresh the list.`,
-      ];
-    }
-    rows.push(item);
-    byRef.set(key, rows);
+  const chosen: BeltItem[] = [];
+  for (const [key, items] of byRef) {
+    if (selected.has(key)) chosen.push(...items);
   }
-  const chosen = [...byRef.values()].flat();
   if (!chosen.length) return ["Select at least one item to save."];
   const merged = mergeBeltItems([], chosen);
   if (merged.conflicts.length) {
@@ -171,13 +233,36 @@ function selectionProblems(
   ];
 }
 
-function summarizeDraft(question: SaveQuestion, state: SaveQuestionViewState) {
+function summarizeDraft(
+  draft: GroupDraft,
+  state: SaveQuestionViewState = draft.state,
+) {
+  const { question, ambiguousRows } = draft;
   const counts = summarizeSaveSelectionMixedGroups(question, state);
   const impact = summarizeSaveSelectionPortabilityImpact(
     question,
     state.selected,
   );
-  const problems = selectionProblems(question, state, impact);
+  const refs =
+    state.selected ??
+    question.items.filter((row) => row.checked).map((row) => row.ref);
+  const selected = new Set(refs.map(refKey));
+  const selectedRows = [...ambiguousRows]
+    .filter(([key]) => selected.has(key))
+    .map(([, row]) => row);
+  const ambiguous = selectedRows[0]?.ref;
+  let problems: string[];
+  if (ambiguous) {
+    const problem =
+      draft.byRef.get(refKey(ambiguous))?.length === 1
+        ? "contains conflicting revisions"
+        : "matches conflicting candidates";
+    problems = [
+      `Selected item ${ambiguous.kind}:${ambiguous.id} ${problem}. Refresh the list.`,
+    ];
+  } else {
+    problems = selectionProblems(draft, state, impact, selected);
+  }
   // The detailed impact view promises the selection can be saved locally.
   const hasCompatibleSelection = problems.length === 0;
   const names = impact.addresslessServers.map(({ server }) => server);
@@ -189,26 +274,35 @@ function summarizeDraft(question: SaveQuestion, state: SaveQuestionViewState) {
       : "The selection is portable.";
   // Capture group counts too. The question can change in place without changing the total.
   const snapshot = JSON.stringify([counts, status]);
-  return { counts, impact, status, snapshot, hasCompatibleSelection };
+  return {
+    counts,
+    impact,
+    status,
+    snapshot,
+    hasCompatibleSelection,
+    selectedRows,
+  };
 }
 
 // Save joins name and selection errors into one string, with the name first.
 // Recheck the selection, but keep independent write and unchanged name errors.
-function messageAfterEdit(
+function currentFormMessage(
   question: SaveQuestion,
   state: SaveQuestionViewState,
-  next: SaveQuestionViewState,
+  next: SaveQuestionViewState = state,
 ) {
   const { message } = state;
   if (!message || message.startsWith("The belt could not be saved"))
     return message;
-  if (
-    (state.name ?? question.suggestedName) !==
-    (next.name ?? question.suggestedName)
-  )
-    return undefined;
+  const name = next.name ?? question.suggestedName;
+  if ((state.name ?? question.suggestedName) !== name) return undefined;
+  // A direct render may already have the corrected name.
+  if (message.startsWith("Invalid belt name.")) {
+    return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(name)
+      ? undefined
+      : "Invalid belt name.";
+  }
   return [
-    "Invalid belt name.",
     "That belt name is already taken.",
     "Only one belt name may be submitted.",
   ].find((error) => message.startsWith(error));
@@ -233,7 +327,7 @@ function selectionBeforeEdit(
 export function applySaveGroupPortabilityFeedback(
   question: SaveQuestion,
   values: ActionValues,
-  state: SaveQuestionViewState = {},
+  state: SaveGroupPortabilityState = {},
 ): SaveGroupPortabilityChange | null {
   if (
     values.choice !== undefined ||
@@ -241,32 +335,39 @@ export function applySaveGroupPortabilityFeedback(
       (values.action.length !== 1 || values.action[0] !== SAVE_QUESTION_ACTION))
   )
     return null;
-  const change = applySaveSelectionMixedGroupState(question, values, state);
+  const draft = groupDraft(question, state);
+  const change = applySaveSelectionMixedGroupState(
+    draft.question,
+    values,
+    draft.state,
+  );
   if (!change) return null;
 
-  const { impact, status, snapshot, hasCompatibleSelection } = summarizeDraft(
-    question,
-    change.state,
-  );
+  const { impact, status, snapshot, hasCompatibleSelection, selectedRows } =
+    summarizeDraft(draft, change.state);
   const portabilityRestored =
     hasCompatibleSelection &&
     !impact.hasAddresslessTools &&
     summarizeSaveSelectionPortabilityImpact(
-      question,
-      selectionBeforeEdit(question, values, state),
+      draft.question,
+      selectionBeforeEdit(draft.question, values, draft.state),
     ).hasAddresslessTools;
   const announcement = `${change.announcement} ${portabilityRestored ? "Portability restored." : status}`;
+  const selected = change.state.selected?.map(draft.original);
   return {
     ...change,
+    group: { ...change.group, refs: change.group.refs.map(draft.original) },
     impact,
     portabilityRestored,
     announcement,
     state: {
       ...change.state,
-      message: messageAfterEdit(question, state, change.state),
+      selected,
+      message: currentFormMessage(question, state, change.state),
       feedbackFor: {
         question,
-        selected: change.state.selected,
+        selected,
+        selectedRows,
         snapshot,
         announcement,
       },
@@ -280,10 +381,9 @@ export function saveGroupPortabilityFeedbackView(
   state: SaveGroupPortabilityState = {},
 ): PickerView {
   const { feedbackFor } = state;
-  const { counts, status, snapshot, hasCompatibleSelection } = summarizeDraft(
-    question,
-    state,
-  );
+  const draft = groupDraft(question, state);
+  const { counts, status, snapshot, hasCompatibleSelection, selectedRows } =
+    summarizeDraft(draft);
   const groupMessage =
     feedbackFor?.question === question &&
     feedbackFor.selected === state.selected &&
@@ -293,9 +393,29 @@ export function saveGroupPortabilityFeedbackView(
   const feedback =
     groupMessage ??
     `${counts.selectedCount} of ${counts.totalCount} items selected overall. ${status}`;
-  const view = saveSelectionMixedGroupStateView(question, state);
+  const view = saveSelectionMixedGroupStateView(draft.question, {
+    ...draft.state,
+    message: currentFormMessage(question, state),
+  });
   const announcement = [view.announcement, feedback].filter(Boolean).join(" ");
-  const body = [el("p", {}, feedback), ...view.body];
+  // The standard form's origin hint assumes each choice has a distinct
+  // reference. Keep the origin labels, but show only the refresh instruction
+  // when Save cannot distinguish the checked candidates.
+  const form = view.body.map((node) => {
+    if (!selectedRows.length || typeof node === "string" || node.tag !== "form")
+      return node;
+    return {
+      ...node,
+      children: node.children.filter(
+        (child) =>
+          typeof child === "string" ||
+          child.tag !== "p" ||
+          child.children[0] !==
+            "For each server, select tools from only one origin.",
+      ),
+    };
+  });
+  const body = [el("p", {}, feedback), ...form];
   if (hasCompatibleSelection)
     body.push(saveSelectionPortabilityImpact(question, state.selected));
   return { ...view, body, announcement };

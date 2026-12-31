@@ -438,6 +438,131 @@ function assertBlocked(change, reason) {
   );
 }
 
+function sharedServerRef() {
+  const q = question();
+  const [, alpha, , beta, , , remote] = q.items;
+  alpha.checked = false;
+  alpha.ref.id = beta.ref.id = "find";
+  beta.item.url = "https://example.org/beta";
+  remote.ref.id = "other";
+  q.items = [alpha, beta, remote];
+  return q;
+}
+
+test("clearing unchecked alpha keeps the checked beta row with the same reference", async () => {
+  const q = sharedServerRef();
+  const fields = { name: ["my-draft"], selected: ["1", "2"] };
+  const before = structuredClone({ q, fields });
+  const change = edit(q, "server:alpha:clear", {}, fields);
+  assert.deepEqual(change.state.selected, [q.items[1].ref, q.items[2].ref]);
+  assert.equal(change.state.name, fields.name[0]);
+  assertBlocked(change, /2 of 3 items selected overall.*refresh/i);
+  assert.equal(change.impact.hasAddresslessTools, false);
+  assert.doesNotMatch(change.html, /value="0" checked|No address for alpha/);
+  assert.match(change.html, /value="1" checked/);
+  assert.match(change.html, /value="2" checked/);
+  assert.match(change.html, /beta tools: 1 of 1 selected/);
+  assert.match(
+    (await trySave(q, fields.selected)).view.announcement,
+    /refresh/i,
+  );
+  assert.deepEqual({ q, fields }, before);
+
+  const next = edit(q, "server:remote:clear", change.state);
+  assertBlocked(next, /1 of 3 items selected overall.*refresh/i);
+  assert.doesNotMatch(next.html, /value="0" checked/);
+  assert.match(next.html, /value="1" checked/);
+});
+
+test("selecting alpha does not check beta through a shared reference", () => {
+  const q = sharedServerRef();
+  const change = edit(q, "server:alpha:select", { selected: [] });
+  assertBlocked(change, /1 of 3 items selected overall.*refresh/i);
+  assert.deepEqual(change.group.refs, [q.items[0].ref]);
+  assert.match(change.html, /value="0" checked/);
+  assert.doesNotMatch(change.html, /value="1" checked/);
+  assert.match(change.announcement, /No address for alpha/);
+});
+
+for (const [field, index, modify] of [
+  ["URL", 6, (item) => (item.url = "https://example.org/v2")],
+  ["package", 4, (item) => (item.package = "npm:@example/public@2.0.0")],
+  ["commit", 0, (item) => (item.commit = "b".repeat(40))],
+  [
+    "fingerprint",
+    4,
+    (item) => (item.tools[0].fingerprint = `sha256:${"b".repeat(64)}`),
+  ],
+]) {
+  test(`a conflicting ${field} under one reference requires a refresh even with one checkbox`, async () => {
+    const q = question();
+    const first = q.items[index];
+    const second = structuredClone(first);
+    modify(second.item);
+    q.items = [first, second];
+    const group =
+      first.item.kind === "skill" ? "skills" : `server:${first.item.server}`;
+    const change = edit(q, `${group}:select`, { selected: [] });
+    assertBlocked(change, /conflicting candidates.*refresh/i);
+    assert.doesNotMatch(change.announcement, /choose one (origin|revision)/i);
+    for (const i of [0, 1]) {
+      const failed = await trySave(q, [String(i)]);
+      assert.match(
+        failed.view.announcement,
+        /conflicting candidates.*refresh/i,
+      );
+      const update = renderUpdate(
+        saveGroupPortabilityFeedbackView(q, {
+          selected: [q.items[i].ref],
+        }),
+      );
+      assert.match(update.announcement, /conflicting candidates.*refresh/i);
+      assert.doesNotMatch(
+        update.main,
+        /(?:choose|only) one (origin|revision)/i,
+      );
+    }
+  });
+}
+
+test("one reference can still expand to compatible tools at the same origin", async () => {
+  const q = question();
+  q.items = q.items.slice(4, 6);
+  q.items[1].ref.id = q.items[0].ref.id;
+  assert.equal((await trySave(q, ["0"])).result.status, "saved");
+  const change = edit(q, "server:public:select");
+  assert.match(change.announcement, /2 of 2 items selected overall.*portable/i);
+  assert.doesNotMatch(change.html, /refresh/i);
+});
+
+test("a selected reference that becomes ambiguous in place still needs review", () => {
+  const q = question();
+  q.items = q.items.slice(4, 6);
+  q.items[1].ref.id = q.items[0].ref.id;
+  const change = edit(q, "server:public:select");
+  q.items[1].item.package = "npm:@example/public@2.0.0";
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, change.state),
+  );
+  assert.match(update.announcement, /2 of 2 items selected overall.*refresh/i);
+  assert.doesNotMatch(update.main, /portable|still save this selection/i);
+});
+
+test("conflicting fingerprints in one checkbox cannot be fixed by choosing a revision", async () => {
+  const q = question();
+  q.items = [q.items[6]];
+  q.items[0].item.tools.push({
+    name: "find",
+    fingerprint: `sha256:${"b".repeat(64)}`,
+  });
+  assert.deepEqual((await trySave(q, ["0"])).result.problems, [
+    "Conflict: remote/find",
+  ]);
+  const change = edit(q, "server:remote:select");
+  assertBlocked(change, /conflicting revisions.*refresh/i);
+  assert.doesNotMatch(change.html, /choose one revision/i);
+});
+
 for (const kind of ["skill", "tool"]) {
   test(`a conflicting ${kind} revision blocks restoration until one revision is removed`, async () => {
     const q = question();
@@ -592,6 +717,41 @@ for (const kind of ["skill", "tool"]) {
 }
 
 for (const name of ["valid", "bad name"]) {
+  test(`rebasing an empty Save onto a used tool rechecks selection errors for "${name}"`, async () => {
+    const q = question();
+    const remote = q.items[6];
+    q.items = [q.items[4]];
+    const failed = await trySave(q, [], name);
+    assert.match(failed.view.announcement, /Select at least one item/);
+    const draft = { name, selected: [], message: failed.view.announcement };
+    const empty = renderUpdate(saveGroupPortabilityFeedbackView(q, draft));
+
+    const refreshed = {
+      ...q,
+      items: [...q.items, { ...remote, checked: true }],
+    };
+    const rebased = rebaseSaveReviewSelection(q, draft, refreshed);
+    const update = renderUpdate(
+      saveGroupPortabilityFeedbackView(refreshed, rebased),
+    );
+    for (const text of [update.main, update.announcement]) {
+      assert.match(
+        text,
+        /1 of 2 items selected overall\. The selection is portable\./,
+      );
+      assert.doesNotMatch(text, /Select at least one item/);
+      assert.equal(text.includes("Invalid belt name."), name === "bad name");
+    }
+    assert.equal(
+      empty.announcement.match(/Select at least one item/g)?.length,
+      1,
+    );
+    assert.equal(
+      (await trySave(refreshed, ["1"], name)).result.status,
+      name === "valid" ? "saved" : "invalid",
+    );
+  });
+
   test(`selecting skills after an empty Save keeps only current errors for "${name}"`, async () => {
     const q = question();
     q.items = [q.items[0]];
@@ -619,7 +779,31 @@ for (const name of ["valid", "bad name"]) {
   });
 }
 
-test("editing a group preserves a write failure and a name conflict for the unchanged suggestion", async () => {
+test("rendering a corrected draft drops both obsolete errors from a failed Save", async () => {
+  const q = question();
+  const failed = await trySave(q, [], "bad name");
+  assert.match(
+    failed.view.announcement,
+    /Invalid belt name.*Select at least one item/,
+  );
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, {
+      name: "corrected",
+      selected: [q.items[0].ref],
+      message: failed.view.announcement,
+    }),
+  );
+  assert.equal(
+    update.announcement,
+    "1 of 7 items selected overall. The selection is portable.",
+  );
+  assert.doesNotMatch(
+    update.main,
+    /Invalid belt name|Select at least one item/,
+  );
+});
+
+test("rebasing and editing preserve a write failure and a name conflict for the unchanged suggestion", async () => {
   const q = question();
   for (const put of [
     async () => {
@@ -636,6 +820,20 @@ test("editing a group preserves a write failure and a name conflict for the unch
       },
       put,
     );
+    const refreshed = question();
+    const rebased = rebaseSaveReviewSelection(
+      q,
+      {
+        selected: [q.items[0].ref],
+        message: failed.view.announcement,
+      },
+      refreshed,
+    );
+    const review = renderUpdate(
+      saveGroupPortabilityFeedbackView(refreshed, rebased),
+    );
+    assert.ok(review.announcement.includes(failed.view.announcement));
+    assert.ok(review.main.includes(failed.view.announcement));
     const change = applySaveGroupPortabilityFeedback(
       q,
       {
