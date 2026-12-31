@@ -68,18 +68,34 @@ function fallback(notice: UpdateNotice): ViewElement {
   );
 }
 
+function propertyEscapes(name: string): RegExp {
+  // Fingerprints distinguish spellings that render alike after normalization.
+  return name === name.normalize("NFC")
+    ? / {2,}|[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu
+    : / {2,}|[\p{Cc}\P{ASCII}]/gu;
+}
+
 function quoteProperty(name: string): string {
-  // HTML collapses runs of spaces even inside quotes.
-  return JSON.stringify(name).replace(/ {2,}/g, (spaces) =>
-    "\\u0020".repeat(spaces.length),
-  );
+  // Quote first so literal backslashes stay distinct from Unicode escapes.
+  return JSON.stringify(name).replace(propertyEscapes(name), (text) => {
+    // HTML collapses runs of spaces even inside quotes.
+    if (text.startsWith(" ")) return "\\u0020".repeat(text.length);
+    // JSON needs a separate escape for each UTF-16 code unit.
+    return text
+      .split("")
+      .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
+      .join("");
+  });
 }
 
 function propertyRow(label: string, names: string[], group = names): string[] {
   if (names.length === 0) return [];
   const quote = group.some(
     (name) =>
-      name === "" || name.trim() !== name || /[,"'\\\p{Cc}]| {2,}/u.test(name),
+      name === "" ||
+      name.trim() !== name ||
+      /[,"'\\]/.test(name) ||
+      name.search(propertyEscapes(name)) !== -1,
   );
   const displayed = quote ? names.map(quoteProperty) : names;
   return [`${label}: ${displayed.join(", ")}.`];

@@ -49,6 +49,15 @@ async function compare(before, after, changedFields = ["inputSchema"]) {
   );
 }
 
+async function addedInputRows(properties, required) {
+  const before = { name: "lookup", inputSchema: { type: "object" } };
+  const after = {
+    name: "lookup",
+    inputSchema: { type: "object", properties, required },
+  };
+  return renderedRows(await compare(before, after));
+}
+
 test("distinguishes newly added required fields from newly added optional fields", async () => {
   const before = {
     name: "lookup",
@@ -97,24 +106,96 @@ test("distinguishes one required key containing a comma from two required keys",
   assert.deepEqual(pair, [added, 'Added required: "city", "state".']);
 });
 
-test("distinguishes required keys after HTML collapses repeated spaces", async () => {
-  const before = { name: "lookup", inputSchema: { type: "object" } };
-  const properties = { "user id": {}, "user  id": {} };
-  async function rows(required) {
-    return renderedRows(
-      await compare(before, {
-        name: "lookup",
-        inputSchema: { type: "object", properties, required },
-      }),
-    );
-  }
+test("quotes both addition rows whether the zero-width space is optional or required", async () => {
+  const properties = { id: {}, "id\u200b": {} };
+  const added = 'Added: "id", "id\\u200b".';
+  assert.deepEqual(
+    [
+      await addedInputRows(properties, ["id"]),
+      await addedInputRows(properties, ["id\u200b"]),
+    ],
+    [
+      [added, 'Added required: "id".'],
+      [added, 'Added required: "id\\u200b".'],
+    ],
+  );
+});
 
+test("distinguishes a zero-width space from a literal escape in quoted additions", async () => {
+  const properties = { "id\u200b": {}, "id\\u200b": {} };
+  const added = 'Added: "id\\\\u200b", "id\\u200b".';
+  assert.deepEqual(await addedInputRows(properties, ["id\u200b"]), [
+    added,
+    'Added required: "id\\u200b".',
+  ]);
+  assert.deepEqual(await addedInputRows(properties, ["id\\u200b"]), [
+    added,
+    'Added required: "id\\\\u200b".',
+  ]);
+});
+
+test("keeps canonically equivalent required keys distinct", async () => {
+  const properties = { "caf\u00e9": {}, "cafe\u0301": {} };
+  const added = 'Added: "cafe\\u0301", "caf\u00e9".';
+  assert.deepEqual(await addedInputRows(properties, ["caf\u00e9"]), [
+    added,
+    'Added required: "caf\u00e9".',
+  ]);
+  assert.deepEqual(await addedInputRows(properties, ["cafe\u0301"]), [
+    added,
+    'Added required: "cafe\\u0301".',
+  ]);
+});
+
+test("distinguishes required keys after HTML collapses repeated spaces", async () => {
+  const properties = { "user id": {}, "user  id": {} };
   const added = 'Added: "user\\u0020\\u0020id", "user id".';
   assert.deepEqual(
-    [await rows(["user id"]), await rows(["user  id"])],
+    [
+      await addedInputRows(properties, ["user id"]),
+      await addedInputRows(properties, ["user  id"]),
+    ],
     [
       [added, 'Added required: "user id".'],
       [added, 'Added required: "user\\u0020\\u0020id".'],
+    ],
+  );
+});
+
+test("shows invisible controls, whitespace and variation selectors in output changes", async () => {
+  const before = {
+    name: "lookup",
+    outputSchema: {
+      type: "object",
+      properties: {
+        "old\u0085\ufff9": {},
+        "user\u00a0id": {},
+        "flag\u202e": {},
+      },
+      required: ["flag\u202e"],
+    },
+  };
+  const after = {
+    name: "lookup",
+    outputSchema: {
+      type: "object",
+      properties: {
+        "tag\u{e0100}": {},
+        "user\u00a0id": { type: "string" },
+        "flag\u202e": {},
+      },
+      required: ["tag\u{e0100}", "user\u00a0id"],
+    },
+  };
+  assert.deepEqual(
+    renderedRows(await compare(before, after, ["outputSchema"])),
+    [
+      'Added: "tag\\udb40\\udd00".',
+      'Added required: "tag\\udb40\\udd00".',
+      'Removed: "old\\u0085\\ufff9".',
+      'Now required: "user\\u00a0id".',
+      'Now optional: "flag\\u202e".',
+      'Changed definition: "user\\u00a0id".',
     ],
   );
 });
