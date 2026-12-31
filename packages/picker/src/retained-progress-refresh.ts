@@ -94,9 +94,18 @@ function cloneMapping(mapping: ResultToUsageIds): Map<string, string> {
 function cloneRetainedSnapshot(
   snapshot: RetainedSearchSnapshot,
 ): RetainedSearchSnapshot {
-  return {
-    staying: snapshot.staying.map((item) => ({ ...item })),
-  };
+  const staying = snapshot.staying.map((item) => ({ ...item }));
+  const ids = new Set<string>();
+  for (const item of staying) {
+    if (!Number.isFinite(item.tokens) || item.tokens < 0) {
+      throw new RangeError("Item tokens must be a finite, non-negative number");
+    }
+    if (ids.has(item.id)) {
+      throw new RangeError(`Repeated item id: ${item.id}`);
+    }
+    ids.add(item.id);
+  }
+  return { staying };
 }
 
 function retainedSignature(items: readonly RetainedItem[]): string {
@@ -146,31 +155,6 @@ function joinAnnouncements(
   return `${base} ${note}`;
 }
 
-function initialProgress<I, R>(
-  options: RetainedProgressOptions<I, R>,
-  selectedIds: readonly string[],
-): SearchProgressSnapshot {
-  const pendingSources = options.sources.map((source) => source.source);
-  const state: SearchState = {
-    state: "results",
-    text: options.text,
-    rows: [],
-    skipped: [],
-    selectedIds: [...selectedIds],
-    pendingSources,
-    unresolvedSelectionIds: [],
-  };
-  return {
-    text: options.text,
-    rows: [],
-    pendingSources,
-    skipped: [],
-    selectedIds: [...selectedIds],
-    unresolvedSelectionIds: [],
-    view: searchView(state),
-  };
-}
-
 /**
  * Compose progressive search updates with retained-item badges and the
  * new-session offer. Session observations, new-session support, and checkbox
@@ -192,8 +176,7 @@ export function createRetainedProgressController<I, R>(
   }
 
   const resultToUsageIds = cloneMapping(options.resultToUsageIds);
-  const initialSelectedIds = [...new Set(options.selectedIds ?? [])];
-  let currentSelectedIds = [...initialSelectedIds];
+  let currentSelectedIds = [...new Set(options.selectedIds ?? [])];
   let currentRetained: RetainedSearchSnapshot =
     options.observations !== undefined
       ? { staying: findRetained(options.observations) }
@@ -201,31 +184,25 @@ export function createRetainedProgressController<I, R>(
         ? cloneRetainedSnapshot(options.retainedSnapshot)
         : { staying: [] };
   let currentNewSession = cloneNewSession(options.newSession);
-  let latestProgress = initialProgress(options, currentSelectedIds);
+  let latestProgress: Pick<
+    SearchProgressSnapshot,
+    "text" | "rows" | "pendingSources" | "skipped" | "exhaustive"
+  > = {
+    text: options.text,
+    rows: [],
+    pendingSources: options.sources.map((source) => source.source),
+    skipped: [],
+    exhaustive: false,
+  };
 
   let lastRetainedSig: string | null = null;
   let lastHadRetained = false;
   let lastNewSessionSig: string | null = null;
 
   const computeUnresolved = (): string[] => {
-    const initialSet = new Set(initialSelectedIds);
-    const sameSelection =
-      currentSelectedIds.length === initialSelectedIds.length &&
-      currentSelectedIds.every((id) => initialSet.has(id));
-    if (sameSelection) {
-      return [...latestProgress.unresolvedSelectionIds];
-    }
-    if (
-      latestProgress.pendingSources.length > 0 ||
-      latestProgress.skipped.length > 0
-    ) {
-      return [];
-    }
+    if (!latestProgress.exhaustive) return [];
     const rowIds = new Set(latestProgress.rows.map((row) => row.id));
-    return currentSelectedIds.filter(
-      (id) =>
-        !rowIds.has(id) && latestProgress.unresolvedSelectionIds.includes(id),
-    );
+    return currentSelectedIds.filter((id) => !rowIds.has(id));
   };
 
   const buildSnapshot = (
@@ -264,7 +241,10 @@ export function createRetainedProgressController<I, R>(
         lastHadRetained = true;
         lastNewSessionSig = currentNewSessionSig;
       } else if (!hasRetained && lastHadRetained) {
-        note = CLEARED_ANNOUNCEMENT;
+        note =
+          currentRetained.staying.length === 0
+            ? CLEARED_ANNOUNCEMENT
+            : "No current results match unloaded items still in context.";
         lastRetainedSig = currentSig;
         lastHadRetained = false;
         lastNewSessionSig = currentNewSessionSig;
@@ -308,14 +288,13 @@ export function createRetainedProgressController<I, R>(
         sources: options.sources,
         input: options.input,
         timeLimitMs: options.timeLimitMs,
-        selectedIds: initialSelectedIds,
         rowFromResult: options.rowFromResult,
         ...(options.startTimer === undefined
           ? {}
           : { startTimer: options.startTimer }),
         onUpdate(progress) {
           latestProgress = progress;
-          emit();
+          if (options.onUpdate !== undefined) emit();
         },
       }).then((finalProgress) => {
         latestProgress = finalProgress;

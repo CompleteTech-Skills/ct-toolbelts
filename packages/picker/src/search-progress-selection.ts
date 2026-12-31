@@ -12,6 +12,8 @@ export type SearchProgressSnapshot = {
   text: string;
   rows: readonly ResultRow[];
   pendingSources: readonly string[];
+  /** All sources succeeded and none reported another page. */
+  exhaustive: boolean;
   skipped: readonly SkippedSource[];
   selectedIds: readonly string[];
   unresolvedSelectionIds: readonly string[];
@@ -104,11 +106,12 @@ export function searchWithProgress<I, R>(
     const sourcesWithMore = [...outcomes.values()].some(
       (outcome) => outcome.status === "found" && outcome.more,
     );
+    const exhaustive =
+      pendingSources.length === 0 && skipped.length === 0 && !sourcesWithMore;
     const rowIds = new Set(rows.map((row) => row.id));
-    const unresolvedSelectionIds =
-      pendingSources.length === 0 && skipped.length === 0 && !sourcesWithMore
-        ? selectedIds.filter((id) => !rowIds.has(id))
-        : [];
+    const unresolvedSelectionIds = exhaustive
+      ? selectedIds.filter((id) => !rowIds.has(id))
+      : [];
     const state: SearchState = {
       state: "results",
       text: options.text,
@@ -122,6 +125,7 @@ export function searchWithProgress<I, R>(
       text: options.text,
       rows,
       pendingSources,
+      exhaustive,
       skipped,
       selectedIds: [...selectedIds],
       unresolvedSelectionIds,

@@ -508,3 +508,217 @@ test("rejects conflicting retained sources and never starts a session", () => {
   });
   assert.equal("startNewSession" in controller, false);
 });
+
+function searchOptions(overrides = {}) {
+  return {
+    text: "lint",
+    input: "lint",
+    timeLimitMs: 1000,
+    observations: [makeObservation()],
+    resultToUsageIds: { "res-1": makeObservation().id },
+    newSession: { supported: true },
+    rowFromResult: (row) => row,
+    sources: [
+      {
+        source: "catalog",
+        search: async () => ({ ok: true, results: [makeRow()] }),
+      },
+    ],
+    ...overrides,
+  };
+}
+
+test("losing the last match clears the offer without declaring the whole session clear", async () => {
+  const other = makeObservation({ id: "other", name: "Format helper" });
+  const controller = createRetainedProgressController(
+    searchOptions({ observations: [makeObservation(), other] }),
+  );
+  const initial = await controller.start();
+  assert.equal(initial.matched.length, 1);
+  assert.match(renderNodes(initial.view.body), /value="new-session"/);
+
+  const noMatch = controller.updateObservations([
+    makeObservation({ loaded: true }),
+    other,
+  ]);
+  assert.deepEqual(noMatch.matched, []);
+  assert.deepEqual(noMatch.retainedItems, []);
+  assert.doesNotMatch(
+    renderNodes(noMatch.view.body),
+    /result-retained-|value="new-session"/,
+  );
+  assert.equal(
+    noMatch.retainedAnnouncement,
+    "No current results match unloaded items still in context.",
+  );
+  assert.ok(noMatch.view.announcement.includes(noMatch.retainedAnnouncement));
+  assert.doesNotMatch(noMatch.view.announcement, /No unloaded items remain/);
+  assert.equal(
+    controller.updateObservations([other]).retainedAnnouncement,
+    null,
+  );
+});
+
+test("start delivers the retained announcement exactly once with or without a listener", async () => {
+  for (const listen of [true, false]) {
+    const updates = [];
+    const controller = createRetainedProgressController(
+      searchOptions(
+        listen ? { onUpdate: (snapshot) => updates.push(snapshot) } : {},
+      ),
+    );
+    const final = await controller.start();
+    assert.equal(final.matched.length, 1);
+    assert.equal(updates.length, listen ? 1 : 0);
+    const delivered = [...updates, final];
+    assert.match(
+      delivered[0].retainedAnnouncement,
+      /Still in the conversation: skill Lint helper\./,
+    );
+    assert.ok(
+      delivered[0].view.announcement.includes(
+        delivered[0].retainedAnnouncement,
+      ),
+    );
+    if (listen) {
+      assert.equal(final.retainedAnnouncement, null);
+      assert.doesNotMatch(final.view.announcement, /Still in the conversation/);
+    }
+    assert.equal(
+      controller.setSelectedIds(["res-1"]).retainedAnnouncement,
+      null,
+    );
+  }
+});
+
+test("checks current selections only after every source and page is exhausted", async () => {
+  const last = deferred();
+  const updates = [];
+  const controller = createRetainedProgressController(
+    searchOptions({
+      sources: [
+        {
+          source: "first",
+          search: async () => ({ ok: true, results: [makeRow()] }),
+        },
+        { source: "last", search: () => last.promise },
+      ],
+      onUpdate: (snapshot) => updates.push(snapshot),
+    }),
+  );
+  const running = controller.start();
+  await flush();
+  const pending = controller.setSelectedIds(["res-1", "missing", "missing"]);
+  assert.equal(pending.rows.length, 1);
+  assert.deepEqual(pending.pendingSources, ["last"]);
+  assert.deepEqual(pending.unresolvedSelectionIds, []);
+  assert.doesNotMatch(pending.view.announcement, /no longer available/);
+
+  last.resolve({ ok: true, results: [] });
+  const final = await running;
+  for (const snapshot of [updates.at(-1), final]) {
+    assert.deepEqual(snapshot.selectedIds, ["res-1", "missing"]);
+    assert.deepEqual(snapshot.unresolvedSelectionIds, ["missing"]);
+    assert.match(
+      renderNodes(snapshot.view.body),
+      /Selected items no longer available: missing/,
+    );
+    assert.match(
+      snapshot.view.announcement,
+      /1 selected item no longer available/,
+    );
+  }
+  const changed = controller.setSelectedIds(["new", "res-1", "another"]);
+  assert.deepEqual(changed.unresolvedSelectionIds, ["new", "another"]);
+  const cleared = controller.setSelectedIds(["res-1"]);
+  assert.deepEqual(cleared.unresolvedSelectionIds, []);
+  assert.doesNotMatch(cleared.view.announcement, /no longer available/);
+});
+
+test("skipped sources and unfinished pages defer warnings for newly selected IDs", async () => {
+  for (const answer of [
+    { ok: false, kind: "offline", message: "offline" },
+    { ok: true, results: [makeRow()], more: true },
+  ]) {
+    const last = deferred();
+    const controller = createRetainedProgressController(
+      searchOptions({
+        sources: [
+          { source: "partial", search: async () => answer },
+          { source: "last", search: () => last.promise },
+        ],
+      }),
+    );
+    const running = controller.start();
+    await flush();
+    const pending = controller.setSelectedIds(["res-1", "missing"]);
+    assert.deepEqual(pending.pendingSources, ["last"]);
+    assert.deepEqual(pending.unresolvedSelectionIds, []);
+    if (answer.ok) {
+      assert.equal(pending.matched.length, 1);
+      assert.match(pending.retainedAnnouncement, /skill Lint helper/);
+    }
+    last.resolve({ ok: true, results: [makeRow()] });
+    const final = await running;
+    assert.deepEqual(final.unresolvedSelectionIds, []);
+    assert.doesNotMatch(renderNodes(final.view.body), /no longer available/);
+    assert.doesNotMatch(final.view.announcement, /no longer available/);
+    if (!answer.ok)
+      assert.match(
+        final.view.announcement,
+        /could not be checked because sources were skipped: partial/,
+      );
+  }
+});
+
+test("rejected retained snapshots leave the previous view and selections usable", async () => {
+  const updates = [];
+  const controller = createRetainedProgressController(
+    searchOptions({ onUpdate: (snapshot) => updates.push(snapshot) }),
+  );
+  await controller.start();
+  const item = makeObservation();
+  for (const staying of [
+    [{ ...item, tokens: -1 }],
+    [{ ...item, tokens: NaN }],
+    [{ ...item, tokens: Infinity }],
+    [item, { ...item, name: "Duplicate" }],
+  ]) {
+    const before = controller.snapshot();
+    const count = updates.length;
+    assert.throws(
+      () => controller.updateRetainedSnapshot({ staying }),
+      RangeError,
+    );
+    assert.equal(updates.length, count);
+    assert.deepEqual(controller.snapshot(), before);
+    const selected = controller.setSelectedIds(["res-1"]);
+    assert.equal(selected.retainedAnnouncement, null);
+    assert.match(
+      renderNodes(selected.view.body),
+      /id="result-item-0"[^>]*checked/,
+    );
+    controller.setSelectedIds([]);
+  }
+});
+
+test("validates retained snapshots at creation and keeps its own copy on update", async () => {
+  const item = makeObservation();
+  assert.throws(
+    () =>
+      createRetainedProgressController(
+        searchOptions({
+          observations: undefined,
+          retainedSnapshot: { staying: [item, item] },
+        }),
+      ),
+    RangeError,
+  );
+
+  const controller = createRetainedProgressController(searchOptions());
+  await controller.start();
+  const replacement = { ...item, tokens: 0 };
+  controller.updateRetainedSnapshot({ staying: [replacement] });
+  replacement.tokens = -1;
+  assert.equal(controller.snapshot().retainedItems[0].tokens, 0);
+});
