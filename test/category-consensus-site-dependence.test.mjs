@@ -93,6 +93,24 @@ test("separates a one-sided label from an empty category and a waiting second la
   );
 });
 
+test("marks categories with both disputed and awaiting listings as mixed", () => {
+  const entries = [entry("pending", ["site-a"]), entry("dispute", ["site-b"])];
+  const worksheets = createCategoryReviewWorksheet(entries);
+  set(worksheets.reviewers.reviewer1, "pending", "security");
+  set(worksheets.reviewers.reviewer1, "dispute", "security");
+  set(worksheets.reviewers.reviewer2, "dispute", "other");
+
+  const report = analyzeCategoryConsensusSiteDependence(worksheets, entries);
+  const security = report.byCategory.find(
+    ({ category }) => category === "security",
+  );
+  assert.equal(security.singleReviewerCount, 2);
+  assert.equal(security.awaitingSecondLabelCount, 1);
+  assert.deepEqual(security.singleReviewerListingIds, ["dispute", "pending"]);
+  assert.deepEqual(security.awaitingSecondLabelListingIds, ["pending"]);
+  assert.equal(security.status, "mixed");
+});
+
 test("rejects duplicate submissions and reconciles all-other agreement", () => {
   const entries = [entry("one", ["site-a"]), entry("two", ["site-b"])];
   const worksheets = createCategoryReviewWorksheet(entries);

@@ -15,6 +15,7 @@ export type CategoryConsensusCoverage = {
     | "available"
     | "disagreements-only"
     | "awaiting-second-label-only"
+    | "mixed"
     | "no-examples";
 };
 
@@ -114,7 +115,9 @@ export function analyzeCategoryConsensusSiteDependence(
       awaitingSecondLabelListingIds.length === singleReviewerListingIds.length
     ) {
       status = "awaiting-second-label-only";
-    } else status = "disagreements-only";
+    } else if (awaitingSecondLabelListingIds.length === 0) {
+      status = "disagreements-only";
+    } else status = "mixed";
     return {
       category,
       agreedCount: agreedListingIds.length,
