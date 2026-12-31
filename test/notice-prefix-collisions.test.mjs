@@ -67,7 +67,6 @@ function makeEvidenceFacts(
     scope,
     scopeId,
     setting,
-    tableRowDisclosed: true,
     itemId,
     currentVersion,
     isNewItem: false,
