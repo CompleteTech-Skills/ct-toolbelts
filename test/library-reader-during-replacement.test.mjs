@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { EventEmitter } from "node:events";
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -135,23 +136,47 @@ function startWorker(root, data = {}) {
       ...data,
     },
   });
-  const waiters = new Map();
-  worker.on("message", (message) => {
-    const queue = waiters.get(message.type);
-    if (queue?.length) queue.shift()(message);
+  return monitorWorker(worker);
+}
+
+function monitorWorker(worker) {
+  const waiters = [];
+  let failure;
+
+  function fail(error) {
+    failure ??= error;
+    for (const waiter of waiters) waiter.reject(failure);
+    waiters.length = 0;
+  }
+
+  function onMessage(message) {
+    const index = waiters.findIndex(({ type }) => type === message.type);
+    if (index !== -1) {
+      const [waiter] = waiters.splice(index, 1);
+      waiter.resolve(message);
+    } else if (message.type === "error" || message.type === "write-error") {
+      fail(new Error(message.error));
+    } else if (message.type === "write-result") {
+      fail(
+        new Error(`Unexpected write-result: ${JSON.stringify(message.result)}`),
+      );
+    }
+  }
+
+  worker.on("message", onMessage);
+  worker.on("error", fail);
+  worker.once("exit", (code) => {
+    worker.off("message", onMessage);
+    worker.off("error", fail);
+    fail(new Error(`Worker exited with code ${code}`));
   });
+
   return {
     worker,
     next(type) {
+      if (failure) return Promise.reject(failure);
       return new Promise((resolve, reject) => {
-        const onError = (error) => reject(error);
-        worker.once("error", onError);
-        const queue = waiters.get(type) ?? [];
-        queue.push((message) => {
-          worker.off("error", onError);
-          resolve(message);
-        });
-        waiters.set(type, queue);
+        waiters.push({ type, resolve, reject });
       });
     },
   };
@@ -242,3 +267,35 @@ test("independent workers read complete old and new revisions around replacement
 test("independent workers recover the prior revision after failed publication", async (t) => {
   await replacementScenario(t, true);
 });
+
+for (const [event, value, expected] of [
+  ["message", { type: "error", error: "reader failed" }, /reader failed/],
+  ["message", { type: "write-error", error: "writer failed" }, /writer failed/],
+  [
+    "message",
+    { type: "write-result", result: { status: "changed" } },
+    /write-result.*changed/,
+  ],
+  ["error", new Error("worker failed"), /worker failed/],
+  ["exit", 0, /exit.*0/],
+]) {
+  const label =
+    event === "message" ? `${value.type} message` : `${event} event`;
+  test(`worker ${label} rejects all pending waits`, async () => {
+    const worker = new EventEmitter();
+    const { next } = monitorWorker(worker);
+    const inspection = next("inspection");
+    const publication = next("at-publication");
+
+    worker.emit(event, value);
+    // Late replies must not turn a failed operation into a success.
+    worker.emit("message", { type: "inspection" });
+    worker.emit("message", { type: "at-publication" });
+
+    await Promise.all([
+      assert.rejects(inspection, expected),
+      assert.rejects(publication, expected),
+      assert.rejects(next("ready"), expected),
+    ]);
+  });
+}
