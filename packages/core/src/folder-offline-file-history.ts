@@ -3,7 +3,7 @@ import type {
   SkillFolderSnapshot,
   SkillFolderIdentity,
 } from "./skill-folder-cache.ts";
-import { compareCachedSkillFolderRevisionSequence } from "./folder-offline-intermediate-changes.ts";
+import { compareCachedSkillFolderRevisions } from "./folder-offline-revision-diff.ts";
 
 export type CompareOfflineSkillFileHistoryOptions = {
   identities: readonly SkillFolderIdentity[];
@@ -60,66 +60,75 @@ export async function compareOfflineSkillFileHistory(
     cacheRoot: options.cacheRoot,
     readSnapshotOnMiss: options.readSnapshotOnMiss,
   });
-  const sequence = await compareCachedSkillFolderRevisionSequence({
-    identities: options.identities,
-    cacheRoot: options.cacheRoot,
-  });
-
-  return options.paths.map((path, fileIndex) => {
-    const observations = options.identities.map((identity, position) => {
-      const result =
-        copied.results[position * options.paths.length + fileIndex]!;
-      return {
-        position: position + 1,
-        identity: { ...identity },
-        status: result.status,
-        ...(result.status === "read" ? { bytes: result.bytes } : {}),
-      } as OfflineSkillFileObservation;
-    });
-    const identicalByteRuns: OfflineSkillFileByteRun[] = [];
-    for (const observation of observations) {
-      if (observation.status !== "read") continue;
-      const previous = identicalByteRuns.at(-1);
-      const previousObservation = previous
-        ? observations[previous.lastPosition - 1]
-        : undefined;
-      if (
-        previous &&
-        previous.lastPosition === observation.position - 1 &&
-        previousObservation?.status === "read" &&
-        sameBytes(previous.bytes, observation.bytes!)
-      ) {
-        previous.lastPosition = observation.position;
-      } else {
-        identicalByteRuns.push({
-          firstPosition: observation.position,
-          lastPosition: observation.position,
-          bytes: observation.bytes!,
-        });
-      }
-    }
-
-    const changes: OfflineSkillFileChange[] = [];
-    for (let index = 0; index + 1 < observations.length; index += 1) {
-      const before = observations[index]!;
-      const after = observations[index + 1]!;
-      if (before.status !== "read" || after.status !== "read") continue;
-      const byteChanged = !sameBytes(before.bytes!, after.bytes!);
-      const diff = sequence.steps[index]?.diff;
-      const executableOnly = diff?.executableOnly.includes(path) ?? false;
-      const executableChanged = diff?.executableChanged.includes(path) ?? false;
-      if (!byteChanged && !executableOnly && !executableChanged) continue;
-      changes.push({
-        fromPosition: before.position,
-        toPosition: after.position,
-        byteChanged,
-        executable: executableOnly
-          ? "only"
-          : executableChanged
-            ? "with-byte-change"
-            : null,
+  return Promise.all(
+    options.paths.map(async (path, fileIndex) => {
+      const observations = options.identities.map((identity, position) => {
+        const result =
+          copied.results[position * options.paths.length + fileIndex]!;
+        return {
+          position: position + 1,
+          identity: { ...identity },
+          status: result.status,
+          ...(result.status === "read" ? { bytes: result.bytes } : {}),
+        } as OfflineSkillFileObservation;
       });
-    }
-    return { path, observations, identicalByteRuns, changes };
-  });
+      const identicalByteRuns: OfflineSkillFileByteRun[] = [];
+      for (const observation of observations) {
+        if (observation.status !== "read") continue;
+        const previous = identicalByteRuns.at(-1);
+        const previousObservation = previous
+          ? observations[previous.lastPosition - 1]
+          : undefined;
+        if (
+          previous &&
+          previous.lastPosition === observation.position - 1 &&
+          previousObservation?.status === "read" &&
+          sameBytes(previous.bytes, observation.bytes!)
+        ) {
+          previous.lastPosition = observation.position;
+        } else {
+          identicalByteRuns.push({
+            firstPosition: observation.position,
+            lastPosition: observation.position,
+            bytes: observation.bytes!,
+          });
+        }
+      }
+
+      const changes: OfflineSkillFileChange[] = [];
+      let previousRead: OfflineSkillFileObservation | undefined;
+      for (const after of observations) {
+        if (after.status !== "read") continue;
+        if (!previousRead) {
+          previousRead = after;
+          continue;
+        }
+        const before = previousRead;
+        const byteChanged = !sameBytes(before.bytes!, after.bytes!);
+        const diff = await compareCachedSkillFolderRevisions({
+          from: before.identity,
+          to: after.identity,
+          cacheRoot: options.cacheRoot,
+        });
+        if (!diff.complete)
+          throw new Error("Read observations must have complete cached pins");
+        const executableOnly = diff.executableOnly.includes(path);
+        const executableChanged = diff.executableChanged.includes(path);
+        if (byteChanged || executableOnly || executableChanged) {
+          changes.push({
+            fromPosition: before.position,
+            toPosition: after.position,
+            byteChanged,
+            executable: executableOnly
+              ? "only"
+              : executableChanged
+                ? "with-byte-change"
+                : null,
+          });
+        }
+        previousRead = after;
+      }
+      return { path, observations, identicalByteRuns, changes };
+    }),
+  );
 }

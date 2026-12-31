@@ -115,9 +115,9 @@ test("tracks exact pin bytes, gaps, identical runs, and executable changes", asy
   git(repo, "commit", "--quiet", "-m", "second");
   pins.push(git(repo, "rev-parse", "HEAD"));
   await put("cycle", "return");
-  await put("edited", "old");
+  await put("edited", "newer");
   git(repo, "add", folder);
-  git(repo, "update-index", "--chmod=-x", `${folder}/mode`);
+  git(repo, "update-index", "--chmod=+x", `${folder}/mode`);
   git(repo, "commit", "--quiet", "-m", "third");
   pins.push(git(repo, "rev-parse", "HEAD"));
   await put("unrelated", "fourth revision");
@@ -139,7 +139,7 @@ test("tracks exact pin bytes, gaps, identical runs, and executable changes", asy
     const value = snapshots.get(identity.commit);
     if (
       !value ||
-      (identity.commit === identities[3].commit && !middleAvailable)
+      (identity.commit === identities[1].commit && !middleAvailable)
     )
       throw new Error("synthetic pin unavailable");
     return value;
@@ -157,11 +157,14 @@ test("tracks exact pin bytes, gaps, identical runs, and executable changes", asy
       firstPosition,
       lastPosition,
     ]),
-    [[1, 3]],
+    [
+      [1, 1],
+      [3, 4],
+    ],
   );
   assert.deepEqual(
     byPath.cycle.observations.map(({ status }) => status),
-    ["read", "missing-file", "read", "missing-pin"],
+    ["read", "missing-pin", "read", "read"],
   );
   assert.deepEqual(
     byPath.cycle.identicalByteRuns.map(({ firstPosition, lastPosition }) => [
@@ -170,7 +173,7 @@ test("tracks exact pin bytes, gaps, identical runs, and executable changes", asy
     ]),
     [
       [1, 1],
-      [3, 3],
+      [3, 4],
     ],
   );
   assert.deepEqual(
@@ -179,10 +182,7 @@ test("tracks exact pin bytes, gaps, identical runs, and executable changes", asy
       toPosition,
       byteChanged,
     ]),
-    [
-      [1, 2, true],
-      [2, 3, true],
-    ],
+    [[1, 3, true]],
   );
   assert.deepEqual(
     byPath.mode.changes.map(({ executable, byteChanged }) => [
@@ -196,7 +196,7 @@ test("tracks exact pin bytes, gaps, identical runs, and executable changes", asy
   );
   assert.deepEqual(
     byPath.absent.observations.map(({ status }) => status),
-    ["missing-file", "missing-file", "missing-file", "missing-pin"],
+    ["missing-file", "missing-pin", "missing-file", "missing-file"],
   );
 
   // Backfill the missing pin and compare every complete step with its direct two-pin result.
