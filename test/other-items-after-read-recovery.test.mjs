@@ -26,18 +26,33 @@ function makeRow(id, kind, name, tokens) {
   return { id, kind, name, tokens };
 }
 
-function findSection(view, heading) {
-  return view.body.find((node) =>
-    node.children?.some(
-      (child) => child.tag === "h2" && child.children[0] === heading,
-    ),
-  );
+const otherHeading = "Not loaded by Tool Belts";
+
+function findSections(nodes, heading) {
+  const sections = [];
+  for (const node of nodes) {
+    if (typeof node === "string") continue;
+    if (
+      node.tag === "section" &&
+      node.children.some(
+        (child) => child.tag === "h2" && child.children[0] === heading,
+      )
+    ) {
+      sections.push(node);
+    }
+    sections.push(...findSections(node.children, heading));
+  }
+  return sections;
 }
 
 function sectionHtml(view, heading) {
-  const section = findSection(view, heading);
-  assert.ok(section, `Expected section: ${heading}`);
-  return renderNodes([section]);
+  const sections = findSections(view.body, heading);
+  assert.equal(sections.length, 1, `Expected exactly one section: ${heading}`);
+  return renderNodes(sections);
+}
+
+function assertNoOtherSection(view) {
+  assert.equal(findSections(view.body, otherHeading).length, 0);
 }
 
 function warningSectionHtml(view) {
@@ -74,9 +89,10 @@ function assertMatchesToolBeltsSnapshot(view, snapshot, notice, newSession) {
   }
 }
 
-function assertNoControlsInOtherSection(view) {
-  const html = sectionHtml(view, "Not loaded by Tool Belts");
+function otherSectionHtml(view) {
+  const html = sectionHtml(view, otherHeading);
   assert.doesNotMatch(html, /<form\b|<button\b|Unload /);
+  return html;
 }
 
 test("other-items line across failed unload read, unsupported recovery, empty list, and new inventory", async (t) => {
@@ -105,6 +121,15 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       { kind: "skill", name: "legacy-lint", tokens: 999 },
     ],
   };
+
+  const staleReport = /existing-helper|mystery-skill|\b(?:320|999)\b/;
+
+  function recoveredOtherSectionHtml(view) {
+    const html = otherSectionHtml(view);
+    assert.doesNotMatch(html, /legacy-lint/);
+    assert.doesNotMatch(renderNodes(view.body), staleReport);
+    return html;
+  }
 
   const unsupportedSnapshot = {
     loaded: [makeRow("keep-1", "tool", "repo-search", 150)],
@@ -194,7 +219,7 @@ test("other-items line across failed unload read, unsupported recovery, empty li
         structuredClone(initialSnapshot),
         initialReport,
       );
-      const otherHtml = sectionHtml(initialView, "Not loaded by Tool Belts");
+      const otherHtml = otherSectionHtml(initialView);
       assert.match(
         otherHtml,
         /2 items: about 320 tokens \(estimate\), plus 1 item of unknown size/,
@@ -205,7 +230,6 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       );
       assert.match(otherHtml, /skill mystery-skill: Size not known/);
       assert.doesNotMatch(otherHtml, /legacy-lint|999/);
-      assertNoControlsInOtherSection(initialView);
       assertMatchesToolBeltsSnapshot(initialView, initialSnapshot);
     },
   );
@@ -224,17 +248,11 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       );
       assert.equal(unloads, 1);
       assert.equal(reads, 2);
-      assert.equal(
-        findSection(afterFailedUnload, "Not loaded by Tool Belts"),
-        undefined,
-      );
+      assertNoOtherSection(afterFailedUnload);
       const html = renderNodes(afterFailedUnload.body);
       assert.match(html, /deploy-guide unloaded\./);
       assert.match(html, /updated size and score data are unavailable/);
-      assert.doesNotMatch(
-        html,
-        /existing-helper|mystery-skill|320|999|about 320 tokens/,
-      );
+      assert.doesNotMatch(html, staleReport);
       assert.equal(unloadForms(afterFailedUnload).length, 0);
     },
   );
@@ -249,16 +267,10 @@ test("other-items line across failed unload read, unsupported recovery, empty li
 
       afterRetryError = await handleUnloadWithOtherView(refreshAction, deps);
       assert.equal(reads, 1);
-      assert.equal(
-        findSection(afterRetryError, "Not loaded by Tool Belts"),
-        undefined,
-      );
+      assertNoOtherSection(afterRetryError);
       const html = renderNodes(afterRetryError.body);
       assert.match(html, /Refresh failed\./);
-      assert.doesNotMatch(
-        html,
-        /existing-helper|mystery-skill|320|999|about 320 tokens/,
-      );
+      assert.doesNotMatch(html, staleReport);
       assert.equal(unloadForms(afterRetryError).length, 0);
     },
   );
@@ -276,20 +288,12 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       );
       assert.equal(reads, 1);
 
-      const otherHtml = sectionHtml(
-        unsupportedView,
-        "Not loaded by Tool Belts",
-      );
+      const otherHtml = recoveredOtherSectionHtml(unsupportedView);
       assert.match(
         otherHtml,
         /This agent does not report them: agent stopped reporting outside items/,
       );
       assert.doesNotMatch(otherHtml, /None reported/);
-      assert.doesNotMatch(
-        otherHtml,
-        /existing-helper|mystery-skill|320|999|legacy-lint/,
-      );
-      assertNoControlsInOtherSection(unsupportedView);
 
       const retainedHtml = sectionHtml(
         unsupportedView,
@@ -318,11 +322,9 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       );
       assert.equal(reads, 1);
 
-      const otherHtml = sectionHtml(emptyView, "Not loaded by Tool Belts");
+      const otherHtml = recoveredOtherSectionHtml(emptyView);
       assert.match(otherHtml, /None reported/);
       assert.doesNotMatch(otherHtml, /This agent does not report them/);
-      assert.doesNotMatch(otherHtml, /existing-helper|mystery-skill|320|999/);
-      assertNoControlsInOtherSection(emptyView);
 
       assertMatchesToolBeltsSnapshot(
         emptyView,
@@ -345,18 +347,14 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       );
       assert.equal(reads, 1);
 
-      const otherHtml = sectionHtml(recoveredView, "Not loaded by Tool Belts");
+      const otherHtml = recoveredOtherSectionHtml(recoveredView);
       assert.match(otherHtml, /2 items: about 120 tokens \(estimate\)/);
       assert.match(
         otherHtml,
         /tool fresh-helper: about 120 tokens \(estimate\)/,
       );
       assert.match(otherHtml, /tool zero-helper: about 0 tokens \(estimate\)/);
-      assert.doesNotMatch(
-        otherHtml,
-        /existing-helper|mystery-skill|320|999|legacy-lint|888|unknown size/,
-      );
-      assertNoControlsInOtherSection(recoveredView);
+      assert.doesNotMatch(otherHtml, /888|unknown size/);
 
       const retainedHtml = sectionHtml(
         recoveredView,
@@ -426,10 +424,10 @@ test("paired read without otherReport never falls back to a stale static report 
     staleStaticReport,
   );
   assert.equal(reads, 2);
-  assert.equal(findSection(failedView, "Not loaded by Tool Belts"), undefined);
+  assertNoOtherSection(failedView);
   assert.doesNotMatch(
     renderNodes(failedView.body),
-    /before-item|stale-static-item|450|600/,
+    /before-item|stale-static-item|stale-unknown|450|600/,
   );
 
   const refreshAction = renderedRefreshAction(failedView);
@@ -442,10 +440,7 @@ test("paired read without otherReport never falls back to a stale static report 
     staleStaticReport,
   );
   assert.equal(reads, 1);
-  assert.equal(
-    findSection(recoveredView, "Not loaded by Tool Belts"),
-    undefined,
-  );
+  assertNoOtherSection(recoveredView);
   assert.doesNotMatch(
     renderNodes(recoveredView.body),
     /before-item|stale-static-item|stale-unknown|450|600/,
