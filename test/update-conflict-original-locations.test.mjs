@@ -188,6 +188,71 @@ test("separates a namesake server and skill in distinct offers and groups them i
   ]);
 });
 
+test("keeps qualified skills off the namesake server row while plain offers group all three", () => {
+  const items = [
+    skill("guide"),
+    skill("guide", "beta"),
+    server("guide", [tool("read")]),
+  ];
+  const additions = [
+    skill("guide", "alpha", "b"),
+    server("guide", [], "2.0.0"),
+    skill("guide", "beta", "c"),
+    skill("extra"),
+  ];
+  const alpha = {
+    kind: "skill",
+    identity: "guide (github.com/example-org/alpha/skills/guide)",
+    original: position(1),
+    incoming: [position(1)],
+  };
+  const beta = {
+    kind: "skill",
+    identity: "guide (github.com/example-org/beta/skills/guide)",
+    original: position(2),
+    incoming: [position(3)],
+  };
+  const serverMatch = {
+    kind: "tool-server",
+    identity: "guide",
+    original: position(3),
+    incoming: [position(2)],
+  };
+  const plain = proposal(items, additions);
+  assert.deepEqual(updateConflictOriginalLocations(plain, additions), [
+    { label: "guide", matches: [alpha, beta, serverMatch] },
+  ]);
+  const distinct = proposal(items, additions, offerDistinctBeltUpdate);
+  assert.deepEqual(updateConflictOriginalLocations(distinct, additions), [
+    { label: alpha.identity, matches: [alpha] },
+    { label: "guide", matches: [serverMatch] },
+    { label: beta.identity, matches: [beta] },
+  ]);
+});
+
+test("excludes newly gained namesakes when the server addition is missing", () => {
+  const items = [skill("guide"), server("guide", [tool("read")])];
+  const additions = [
+    skill("guide", "beta"),
+    skill("guide", "gamma"),
+    skill("guide", "alpha", "b"),
+    server("guide", [], "2.0.0"),
+  ];
+  const offer = proposal(items, additions, offerDistinctBeltUpdate);
+  const rows = updateConflictOriginalLocations(offer, additions.slice(0, 3));
+  assert.deepEqual(rows[1], {
+    label: "guide",
+    matches: [
+      {
+        kind: "tool-server",
+        identity: "guide",
+        original: position(2),
+        incoming: [],
+      },
+    ],
+  });
+});
+
 test("orders repeated labels by first conflict and keeps later occurrences with their identity", () => {
   const items = [
     server("guide", [tool("read")]),

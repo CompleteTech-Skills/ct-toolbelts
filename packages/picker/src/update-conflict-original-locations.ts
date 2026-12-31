@@ -111,14 +111,28 @@ export function updateConflictOriginalLocations(
     indicesByLabel.set(label, indices);
   }
 
+  // Distinct offers qualify all skill conflicts of a given name together.
+  // Its bare label then belongs to the server, even with missing additions.
+  const qualifiedNames = new Set<string>();
+  for (const item of offer.items) {
+    if (
+      item.kind === "skill" &&
+      indicesByLabel.has(qualifiedSkillLabel(item))
+    ) {
+      qualifiedNames.add(item.name);
+    }
+  }
+
   const rows: UpdateConflictLocation[] = [];
   for (const [label, indices] of indicesByLabel) {
     const matches: Match[] = [];
     for (const item of offer.items) {
       let toolName: string | undefined;
       if (item.kind === "skill") {
-        if (label !== item.name && label !== qualifiedSkillLabel(item))
-          continue;
+        const skillLabel = qualifiedNames.has(item.name)
+          ? qualifiedSkillLabel(item)
+          : item.name;
+        if (label !== skillLabel) continue;
       } else if (label !== item.server) {
         if (!label.startsWith(`${item.server}/`)) continue;
         // A changed server origin can block even a previously unseen tool.
