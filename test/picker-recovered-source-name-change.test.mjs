@@ -934,3 +934,51 @@ test("renders hostile names and sites as escaped plain text without mutating inp
   assert.match(html, /&lt;b&gt;alpha&lt;\/b&gt;/);
   assert.match(html, /site-b &amp; co/);
 });
+
+test("renders CRLF in recovered names as a single space", () => {
+  const previousListings = merge([
+    {
+      source: "site-a",
+      name: "old\r\nhelper",
+      listingUrl: "https://site-a.example/old",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/safe",
+    },
+  ]);
+  const currentListings = merge([
+    {
+      source: "site-a",
+      name: "old\r\nhelper",
+      listingUrl: "https://site-a.example/old",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/safe",
+    },
+    {
+      source: "site-b",
+      name: "alpha\r\nhelper",
+      listingUrl: "https://site-b.example/new",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/safe",
+    },
+  ]);
+  const input = {
+    previous: {
+      query: "safe",
+      listings: previousListings,
+      skipped: [{ source: "site-b", reason: "timeout" }],
+    },
+    current: { query: "safe", listings: currentListings, skipped: [] },
+    selectedIds: [previousListings[0].id],
+  };
+
+  const view = recoveredSourceNameChangeView(input);
+  const html = renderNodes([view.section]);
+  const text = renderRecoveredSourceNameChangeText(input);
+
+  assert.match(html, /old helper/);
+  assert.match(html, /alpha helper/);
+  assert.doesNotMatch(html, /[\r\n]/);
+  assert.match(text, /old helper/);
+  assert.match(text, /alpha helper/);
+  assert.doesNotMatch(text, /\r/);
+});
