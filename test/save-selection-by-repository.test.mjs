@@ -218,15 +218,12 @@ test("reviews one repository and returns with edits while keeping draft name and
   // No save button inside repository review.
   assert.doesNotMatch(reviewHtml, /name="choice"\s+value="save"/);
 
-  // Swap lint-v1 out for lint-v2, and also try sneaking in an unrelated index (2).
+  // Swap lint-v1 out for lint-v2.
   // Unrelated selections come from the typed refs in the current draft.
   const applied = applySaveSelectionRepositoryReview(
     q,
     {
-      action: [SAVE_SELECTION_REPO_ACTION],
-      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
-      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-      name: ["custom-lint-belt"],
+      ...formValues(opened.view, "apply"),
       selected: [wireRef(q.items[1].ref)],
     },
     opened.state,
@@ -246,14 +243,11 @@ test("reviews one repository and returns with edits while keeping draft name and
   assert.match(afterHtml, /custom-lint-belt/);
   assert.match(afterHtml, /2 server tools selected/);
 
-  // Tampered apply trying to drop repo-beta via selected=[] without preserved
-  // still keeps unrelated selections from state.
+  // Unrelated values submitted as checkbox edits cannot select repo-beta.
   const tampered = applySaveSelectionRepositoryReview(
     q,
     {
-      action: [SAVE_SELECTION_REPO_ACTION],
-      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
-      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
+      ...formValues(opened.view, "apply"),
       selected: [wireRef(q.items[0].ref), wireRef(q.items[2].ref)],
     },
     {
@@ -301,13 +295,14 @@ test("keeps unrelated typed refs when candidates reorder between review and appl
     takenNames: [],
   });
 
+  const original = { ...q, items: [q.items[0], chosenTool, unchosenTool] };
   const applied = applySaveSelectionRepositoryReview(
     reordered,
     {
-      action: [SAVE_SELECTION_REPO_ACTION],
-      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
-      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-      selected: [wireRef(reordered.items[0].ref)],
+      ...formValues(
+        saveSelectionRepositoryReviewView(original, q.items[0].item.repo),
+        "apply",
+      ),
       // Stale hidden indexes from an older form must not override typed refs.
       preserved: ["1"],
     },
@@ -327,11 +322,10 @@ test("keeps unrelated typed refs when candidates reorder between review and appl
 
 test("repository form values keep item identity when candidates reorder", () => {
   const q = makeQuestion();
-  const rendered = renderPage(
-    saveSelectionRepositoryReviewView(q, "github.com/example/repo-alpha", {
-      selected: [q.items[1].ref],
-    }),
-  );
+  const view = saveSelectionRepositoryReviewView(q, q.items[0].item.repo, {
+    selected: [q.items[1].ref],
+  });
+  const rendered = renderPage(view);
   assert.match(
     rendered,
     /name="selected" value="\[&quot;skill&quot;,&quot;skill:alpha-v2&quot;\]" checked/,
@@ -345,22 +339,19 @@ test("repository form values keep item identity when candidates reorder", () => 
     job: "lint check",
     takenNames: [],
   });
-  const reopened = openSaveSelectionRepositoryReview(reordered, {
-    action: [SAVE_SELECTION_REPO_ACTION],
-    [SAVE_SELECTION_REPO_OPEN_FIELD]: ["github.com/example/repo-alpha"],
-    selected: [wireRef(q.items[1].ref)],
-  });
+  const reopened = openSaveSelectionRepositoryReview(
+    reordered,
+    formValues(
+      saveSelectionByRepositoryOverviewView(q, { selected: [q.items[1].ref] }),
+      q.items[0].item.repo,
+    ),
+  );
   assert.ok(reopened);
   assert.deepEqual(reopened.state.selected, [reordered.items[0].ref]);
 
   const applied = applySaveSelectionRepositoryReview(
     reordered,
-    {
-      action: [SAVE_SELECTION_REPO_ACTION],
-      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
-      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-      selected: [wireRef(q.items[1].ref)],
-    },
+    formValues(view, "apply"),
     { selected: [q.items[0].ref, q.items[3].ref] },
   );
   assert.ok(applied);
@@ -502,11 +493,7 @@ test("preserves an explicitly cleared selection instead of falling back to defau
 
   const applied = applySaveSelectionRepositoryReview(
     q,
-    {
-      action: [SAVE_SELECTION_REPO_ACTION],
-      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
-      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-    },
+    formValues(opened.view, "apply"),
     clearedState,
   );
   assert.ok(applied);
@@ -596,9 +583,14 @@ test("handles a changed candidate set by dropping stale refs and returning null 
   const applied = applySaveSelectionRepositoryReview(
     changedQuestion,
     {
-      action: [SAVE_SELECTION_REPO_ACTION],
-      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
-      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
+      ...formValues(
+        saveSelectionRepositoryReviewView(
+          changedQuestion,
+          changedQuestion.items[0].item.repo,
+          staleDraft,
+        ),
+        "apply",
+      ),
       selected: [wireRef(changedQuestion.items[1].ref)],
     },
     staleDraft,
@@ -683,10 +675,10 @@ test("only the ordinary final save choice can reach the fake writer", async () =
   const edited = applySaveSelectionRepositoryReview(
     q,
     {
-      action: [SAVE_SELECTION_REPO_ACTION],
-      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
-      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-      name: ["final-belt-name"],
+      ...formValues(
+        saveSelectionRepositoryReviewView(q, q.items[0].item.repo),
+        "apply",
+      ),
       selected: [wireRef(q.items[1].ref)],
     },
     { name: "final-belt-name", selected: [q.items[0].ref, q.items[3].ref] },
@@ -713,4 +705,212 @@ test("only the ordinary final save choice can reach the fake writer", async () =
   const parsed = JSON.parse(written[0].text);
   assert.equal(parsed.name, "final-belt-name");
   assert.equal(parsed.items.length, 2);
+});
+
+test("old checkboxes cannot select a replacement skill after a draft refresh", () => {
+  const q = makeQuestion();
+  const [first, sibling, other, server] = q.items;
+  const repo = first.item.repo;
+  const draft = { name: "draft", selected: [first.ref, other.ref, server.ref] };
+  const view = saveSelectionRepositoryReviewView(q, repo, draft);
+  const values = formValues(view, "apply");
+  const current = {
+    name: "new-name",
+    selected: [sibling.ref, other.ref, server.ref],
+  };
+  for (const change of [
+    { path: "skills/other" },
+    { commit: COMMIT_B },
+    { name: "renamed" },
+    { found_on: ["skills.sh"] },
+  ]) {
+    const latest = structuredClone(q);
+    Object.assign(latest.items[0].item, change);
+    for (const selected of [values.selected, []]) {
+      const result = applySaveSelectionRepositoryReview(
+        latest,
+        { ...values, selected },
+        current,
+      );
+      assert.equal(result.status, "review-required");
+      assert.deepEqual(result.state.selected, current.selected);
+      assert.equal(result.state.name, current.name);
+      assert.match(result.view.announcement, /review again/i);
+      assert.deepEqual(
+        formValues(saveQuestionView(latest, result.state), "save").selected,
+        ["1", "2", "3"],
+      );
+    }
+    const fresh = saveSelectionRepositoryReviewView(latest, repo, current);
+    const retried = applySaveSelectionRepositoryReview(
+      latest,
+      { ...formValues(fresh, "apply"), selected: [wireRef(first.ref)] },
+      current,
+    );
+    assert.equal(retried.status, "applied");
+    assert.deepEqual(retried.state.selected, draft.selected);
+  }
+});
+
+test("missing review definitions cannot authorize edits", () => {
+  const q = makeQuestion();
+  const repo = q.items[0].item.repo;
+  const draft = { selected: [q.items[0].ref] };
+  const result = applySaveSelectionRepositoryReview(
+    q,
+    {
+      action: [SAVE_SELECTION_REPO_ACTION],
+      [SAVE_SELECTION_REPO_FIELD]: [repo],
+      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
+      selected: [wireRef(q.items[1].ref)],
+    },
+    draft,
+  );
+  assert.equal(result.status, "review-required");
+  assert.deepEqual(result.state.selected, draft.selected);
+});
+
+test("draft fields cannot restore changed skills or tools when separate state is missing", () => {
+  const q = makeQuestion();
+  const repo = q.items[0].item.repo;
+  const overview = saveSelectionByRepositoryOverviewView(q);
+  const review = saveSelectionRepositoryReviewView(q, repo);
+  const latest = structuredClone(q);
+  latest.items[0].item.commit = COMMIT_B;
+  latest.items[3].item.tools[0].fingerprint = FP_2;
+  const opened = openSaveSelectionRepositoryReview(
+    latest,
+    formValues(overview, repo),
+  );
+  assert.deepEqual(opened.state.selected, [q.items[2].ref]);
+  for (const choice of ["apply", "cancel"]) {
+    const result = applySaveSelectionRepositoryReview(
+      latest,
+      formValues(review, choice),
+    );
+    assert.deepEqual(result.state.selected, [q.items[2].ref]);
+  }
+});
+
+test("conflicting rows for a reviewed reference block edits and keep the whole draft", () => {
+  const [first, sibling, other, server] = makeQuestion().items;
+  const repo = first.item.repo;
+  const draft = { name: "keep", selected: [first.ref, server.ref] };
+  for (const item of [
+    other.item,
+    { ...first.item, repo: other.item.repo },
+    sibling.item,
+    { ...first.item, commit: COMMIT_B },
+    { ...first.item, name: "different" },
+    server.item,
+  ]) {
+    const conflict = { ref: first.ref, item };
+    const q = buildSaveQuestion({
+      candidates: [conflict, first, sibling, server],
+      events: [],
+      takenNames: [],
+    });
+    const view = saveSelectionRepositoryReviewView(q, repo, draft);
+    const values = {
+      ...formValues(view, "apply"),
+      selected: [wireRef(sibling.ref)],
+    };
+    for (const state of [draft, undefined]) {
+      const result = applySaveSelectionRepositoryReview(q, values, state);
+      assert.equal(result.status, "review-required");
+      assert.match(result.announcement, /refresh.*unambiguous/i);
+      assert.equal(result.state.name, draft.name);
+      assert.deepEqual(result.state.selected, draft.selected);
+    }
+    assert.match(renderPage(view), /refresh.*unambiguous/i);
+    assert.match(renderPage(view), /value="apply" disabled/);
+  }
+});
+
+test("identical candidates count as two rows but share one draft reference", () => {
+  const [first] = makeQuestion().items;
+  const repo = first.item.repo;
+  const q = buildSaveQuestion({
+    candidates: [first, first],
+    events: [],
+    takenNames: [],
+  });
+  const draft = { selected: [first.ref] };
+  const view = saveSelectionRepositoryReviewView(q, repo, draft);
+  for (const choice of ["apply", "cancel"]) {
+    const result = applySaveSelectionRepositoryReview(
+      q,
+      formValues(view, choice),
+    );
+    assert.equal(result.selectedCount, 2);
+    assert.equal(result.totalCount, 2);
+    assert.match(result.announcement, /2 of 2 selected/);
+    assert.match(renderPage(result.view), /2 of 2 items selected overall/);
+    assert.deepEqual(result.state.selected, [first.ref]);
+  }
+});
+
+test("a newly shared reference cannot be cleared through an older review", () => {
+  const q = makeQuestion();
+  const [first, , other, server] = q.items;
+  const draft = { selected: [first.ref, server.ref] };
+  const view = saveSelectionRepositoryReviewView(q, first.item.repo, draft);
+  const changed = { ...q, items: [...q.items, { ...other, ref: first.ref }] };
+  for (const state of [draft, undefined]) {
+    const result = applySaveSelectionRepositoryReview(
+      changed,
+      { ...formValues(view, "apply"), selected: [] },
+      state,
+    );
+    assert.equal(result.status, "review-required");
+    assert.deepEqual(result.state.selected, draft.selected);
+  }
+});
+
+test("discovery sites do not make otherwise identical skills conflict", () => {
+  const [first] = makeQuestion().items;
+  const candidates = ["skills.sh", "skillsmp"].map((site) => ({
+    ref: first.ref,
+    item: { ...first.item, found_on: [site] },
+  }));
+  const q = buildSaveQuestion({ candidates, events: [], takenNames: [] });
+  const view = saveSelectionRepositoryReviewView(q, first.item.repo, {
+    selected: [first.ref],
+  });
+  const result = applySaveSelectionRepositoryReview(
+    q,
+    formValues(view, "apply"),
+  );
+  assert.equal(result.status, "applied");
+  assert.equal(result.selectedCount, 2);
+});
+
+test("a fresh review shows the commit that the checkbox will select", () => {
+  const q = makeQuestion();
+  const view = saveSelectionRepositoryReviewView(q, q.items[0].item.repo);
+  assert.ok(renderPage(view).includes(`<code>${COMMIT_A}</code>`));
+});
+
+test("one matching tool does not restore a changed multi-row server reference", () => {
+  const [first, , , server] = makeQuestion().items;
+  const second = {
+    ref: server.ref,
+    item: tool(server.item.server, "publish_page", FP_2),
+  };
+  const q = buildSaveQuestion({
+    candidates: [first, server, second],
+    events: [],
+    takenNames: [],
+  });
+  const view = saveSelectionRepositoryReviewView(q, first.item.repo, {
+    selected: [server.ref],
+  });
+  const latest = structuredClone(q);
+  latest.items[2].item.tools[0].fingerprint = FP_1;
+  const result = applySaveSelectionRepositoryReview(
+    latest,
+    formValues(view, "apply"),
+  );
+  assert.equal(result.status, "applied");
+  assert.deepEqual(result.state.selected, []);
 });

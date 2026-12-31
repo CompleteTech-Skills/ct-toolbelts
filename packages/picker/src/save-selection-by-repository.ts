@@ -1,6 +1,9 @@
 /** Companion view to review and adjust skill selections grouped by repository. */
 
-import type { SaveQuestion } from "../../core/src/save-question.ts";
+import type {
+  SaveQuestion,
+  SaveQuestionItem,
+} from "../../core/src/save-question.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
 import {
   actionForm,
@@ -23,6 +26,7 @@ export type SaveSelectionRepositoryItem = {
   readonly name: string;
   readonly repo: string;
   readonly path: string;
+  readonly commit: string;
   readonly checked: boolean;
   readonly initialChecked: boolean;
   readonly changed: boolean;
@@ -56,7 +60,7 @@ export type SaveSelectionRepositoryOpenResult = {
 };
 
 export type SaveSelectionRepositoryApplyResult = {
-  readonly status: "applied" | "cancelled";
+  readonly status: "applied" | "cancelled" | "review-required";
   readonly repo: string;
   readonly state: SaveQuestionViewState;
   readonly selectedCount: number;
@@ -66,7 +70,7 @@ export type SaveSelectionRepositoryApplyResult = {
 };
 
 function refKey(ref: ItemRef): string {
-  return `${ref.kind}\0${ref.id}`;
+  return JSON.stringify([ref.kind, ref.id]);
 }
 
 function freezeRef(ref: ItemRef): ItemRef {
@@ -78,40 +82,94 @@ function one(values: ActionValues, key: string): string | null {
   return entries?.length === 1 ? (entries[0] ?? null) : null;
 }
 
-function refValue(ref: ItemRef): string {
-  return JSON.stringify([ref.kind, ref.id]);
+const CONFLICT_MESSAGE =
+  "A reference matches conflicting candidates. Refresh the list and review unambiguous candidates before applying changes.";
+
+type CandidateBinding = {
+  readonly definitions: Set<string>;
+  readonly skillIdentities: Set<string | null>;
+};
+
+// Compare definitions in a fixed field order, independent of labels, defaults
+// and candidate order. Discovery sites are part of the reviewed definition,
+// but two listings of the same skill at different sites still identify it.
+function candidateBindings(
+  question: SaveQuestion,
+): Map<string, CandidateBinding> {
+  const byRef = new Map<string, CandidateBinding>();
+  for (const { ref, item } of question.items) {
+    const key = refKey(ref);
+    const binding = byRef.get(key) ?? {
+      definitions: new Set<string>(),
+      skillIdentities: new Set<string | null>(),
+    };
+    if (item.kind === "skill") {
+      const identity = [item.name, item.repo, item.path, item.commit];
+      binding.skillIdentities.add(JSON.stringify(identity));
+      binding.definitions.add(
+        JSON.stringify([
+          ref.kind,
+          ref.id,
+          item.kind,
+          ...identity,
+          item.found_on,
+        ]),
+      );
+    } else {
+      // Several tool rows may share a reference. Only a collision with a
+      // skill makes that reference ambiguous for repository edits.
+      binding.skillIdentities.add(null);
+      binding.definitions.add(
+        JSON.stringify([
+          ref.kind,
+          ref.id,
+          item.kind,
+          item.server,
+          item.package,
+          item.url,
+          item.tools.map((tool) => [tool.name, tool.fingerprint]),
+        ]),
+      );
+    }
+    byRef.set(key, binding);
+  }
+  return byRef;
 }
 
-function resolveRefs(
+function repositoryBinding(
+  bindings: ReadonlyMap<string, CandidateBinding>,
+  keys: ReadonlySet<string>,
+) {
+  const definitions: string[] = [];
+  let conflicting = false;
+  for (const [key, binding] of bindings) {
+    if (!keys.has(key)) continue;
+    definitions.push(...binding.definitions);
+    if (binding.skillIdentities.size > 1) conflicting = true;
+  }
+  return { snapshot: JSON.stringify(definitions.sort()), conflicting };
+}
+
+function restoreDraft(
   question: SaveQuestion,
+  bindings: ReadonlyMap<string, CandidateBinding>,
   entries: readonly string[],
 ): ItemRef[] {
-  const refs: ItemRef[] = [];
-  const seen = new Set<string>();
-  for (const entry of entries) {
-    let parsed: unknown;
-    try {
-      parsed = JSON.parse(entry);
-    } catch {
-      continue;
-    }
+  const submitted = new Set(entries);
+  const keys = new Set<string>();
+  for (const [key, binding] of bindings) {
+    // If a selected skill now also matches a conflicting row, retain its
+    // reference for conflict resolution. Never transfer it to a replacement.
+    const definitions = [...binding.definitions];
     if (
-      !Array.isArray(parsed) ||
-      parsed.length !== 2 ||
-      typeof parsed[0] !== "string" ||
-      typeof parsed[1] !== "string"
-    )
-      continue;
-    const key = `${parsed[0]}\0${parsed[1]}`;
-    const item = question.items.find(
-      (candidate) => refKey(candidate.ref) === key,
-    );
-    if (item === undefined) continue;
-    if (seen.has(key)) continue;
-    seen.add(key);
-    refs.push(item.ref);
+      definitions.every((value) => submitted.has(value)) ||
+      (binding.skillIdentities.size > 1 &&
+        definitions.some((value) => submitted.has(value)))
+    ) {
+      keys.add(key);
+    }
   }
-  return refs;
+  return refsInQuestionOrder(question, keys);
 }
 
 function currentSelection(
@@ -154,8 +212,9 @@ function refsInQuestionOrder(
   selectedKeys: ReadonlySet<string>,
 ): ItemRef[] {
   const refs: ItemRef[] = [];
+  const remaining = new Set(selectedKeys);
   for (const item of question.items) {
-    if (selectedKeys.has(refKey(item.ref))) {
+    if (remaining.delete(refKey(item.ref))) {
       refs.push({ kind: item.ref.kind, id: item.ref.id });
     }
   }
@@ -166,6 +225,7 @@ function draftFields(
   question: SaveQuestion,
   state: SaveQuestionViewState,
   selectionField: "selected" | "draft-selected",
+  bindings = candidateBindings(question),
 ): ViewNode[] {
   const { selectedKeys } = currentSelection(question, state);
   // Mark even an empty selection with the suggested name as a submitted draft.
@@ -175,14 +235,11 @@ function draftFields(
       el("input", { type: "hidden", name: "name", value: state.name }),
     );
   }
-  for (const ref of refsInQuestionOrder(question, selectedKeys)) {
-    fields.push(
-      el("input", {
-        type: "hidden",
-        name: selectionField,
-        value: refValue(ref),
-      }),
-    );
+  for (const [key, binding] of bindings) {
+    if (!selectedKeys.has(key)) continue;
+    for (const value of binding.definitions) {
+      fields.push(el("input", { type: "hidden", name: selectionField, value }));
+    }
   }
   return fields;
 }
@@ -238,6 +295,7 @@ export function summarizeSaveSelectionByRepository(
       name: entry.item.name,
       repo: entry.item.repo,
       path: entry.item.path,
+      commit: entry.item.commit,
       checked,
       initialChecked: entry.checked,
       changed: checked !== entry.checked,
@@ -394,6 +452,11 @@ export function saveSelectionRepositoryReviewView(
   const group = summary.repositories.find((entry) => entry.repo === repo);
   if (!group) return null;
 
+  const bindings = candidateBindings(question);
+  const reviewed = repositoryBinding(
+    bindings,
+    new Set(group.items.map((item) => refKey(item.ref))),
+  );
   const unrelatedSkillCount = summary.repositories
     .filter((entry) => entry.repo !== repo)
     .reduce((sum, entry) => sum + entry.selectedCount, 0);
@@ -406,10 +469,13 @@ export function saveSelectionRepositoryReviewView(
       {},
       `Other selections kept: ${formatCount(unrelatedSkillCount, "skill", "skills")} in other repositories and ${formatCount(summary.selectedToolCount, "server tool", "server tools")}.`,
     ),
-    ...draftFields(question, state, "draft-selected"),
+    ...draftFields(question, state, "draft-selected", bindings),
+    ...(reviewed.conflicting
+      ? [el("p", { role: "status" }, CONFLICT_MESSAGE)]
+      : []),
     el(
       "fieldset",
-      {},
+      reviewed.conflicting ? { disabled: true } : {},
       el("legend", {}, `Skills in ${repo}`),
       ...group.items.map((item) => {
         const statusId = `save-repo-item-status-${item.index}`;
@@ -422,13 +488,15 @@ export function saveSelectionRepositoryReviewView(
             el("input", {
               type: "checkbox",
               name: "selected",
-              value: refValue(item.ref),
+              value: refKey(item.ref),
               ...(item.checked ? { checked: true } : {}),
               "aria-describedby": statusId,
             }),
             item.label,
             " ",
             el("code", {}, item.path),
+            " at ",
+            el("code", {}, item.commit),
             el("small", {}, ` (${item.ref.kind}: ${item.ref.id})`),
           ),
           " ",
@@ -442,6 +510,7 @@ export function saveSelectionRepositoryReviewView(
         type: "submit",
         name: SAVE_SELECTION_REPO_CHOICE_FIELD,
         value: "apply",
+        ...(reviewed.conflicting ? { disabled: true } : {}),
       },
       "Apply changes and return",
     ),
@@ -462,11 +531,13 @@ export function saveSelectionRepositoryReviewView(
     body: [
       actionForm(
         SAVE_SELECTION_REPO_ACTION,
-        { [SAVE_SELECTION_REPO_FIELD]: repo },
+        { [SAVE_SELECTION_REPO_FIELD]: repo, reviewed: reviewed.snapshot },
         ...children,
       ),
     ],
-    announcement: state.message ?? null,
+    announcement: reviewed.conflicting
+      ? CONFLICT_MESSAGE
+      : (state.message ?? null),
   };
 }
 
@@ -490,7 +561,11 @@ export function openSaveSelectionRepositoryReview(
     Object.hasOwn(values, "name");
   const selected =
     state.selected === undefined && hasSubmittedForm
-      ? resolveRefs(question, values.selected ?? [])
+      ? restoreDraft(
+          question,
+          candidateBindings(question),
+          values.selected ?? [],
+        )
       : refsInQuestionOrder(
           question,
           currentSelection(question, state).selectedKeys,
@@ -513,6 +588,7 @@ export function openSaveSelectionRepositoryReview(
  * `values.selected`; the draft name and every unrelated selection (including
  * other repositories and server tools) are preserved. On `cancel`, the draft
  * state is returned without applying any checkbox changes from the form.
+ * A missing, changed or ambiguous review requires a fresh form before edits.
  */
 export function applySaveSelectionRepositoryReview(
   question: SaveQuestion,
@@ -526,71 +602,60 @@ export function applySaveSelectionRepositoryReview(
     return null;
   }
 
-  const repoItems = question.items.flatMap((item, index) =>
-    item.item.kind === "skill" && item.item.repo === repo
-      ? [{ item, index }]
-      : [],
+  const repoItems = question.items.filter(
+    ({ item }) => item.kind === "skill" && item.repo === repo,
   );
   if (repoItems.length === 0) return null;
 
-  // The review's original refs are a fallback when no draft was passed back.
-  // Keep them separate from the edited checkboxes, including on cancel.
+  const bindings = candidateBindings(question);
+  const repoKeys = new Set(repoItems.map((entry) => refKey(entry.ref)));
+  const reviewed = repositoryBinding(bindings, repoKeys);
+
+  // Only fill gaps from the original draft, never from edited checkboxes.
   const draft = { ...state };
-  const hasDraft = one(values, "draft") === "1";
-  if (hasDraft) {
-    draft.selected ??= resolveRefs(question, values["draft-selected"] ?? []);
+  if (one(values, "draft") === "1") {
+    draft.selected ??= restoreDraft(
+      question,
+      bindings,
+      values["draft-selected"] ?? [],
+    );
+    const name = one(values, "name");
+    if (name !== null) draft.name ??= name;
   }
-  const name = one(values, "name");
-  if (name !== null && (hasDraft || choice === "apply")) draft.name ??= name;
 
-  const repoKeys = new Set(repoItems.map((entry) => refKey(entry.item.ref)));
-  const { selectedKeys: stateSelectedKeys } = currentSelection(question, draft);
-
+  const { selectedKeys } = currentSelection(question, draft);
+  let status: SaveSelectionRepositoryApplyResult["status"];
   if (choice === "cancel") {
-    const selected = refsInQuestionOrder(question, stateSelectedKeys);
-    const selectedCount = repoItems.filter((entry) =>
-      stateSelectedKeys.has(refKey(entry.item.ref)),
-    ).length;
-    const announcement = `${repo}: review cancelled. ${selectedCount} of ${repoItems.length} selected; draft unchanged.`;
-    const nextState: SaveQuestionViewState = {
-      ...draft,
-      selected,
-      message: announcement,
-    };
-    return {
-      status: "cancelled",
-      repo,
-      state: nextState,
-      selectedCount,
-      totalCount: repoItems.length,
-      announcement,
-      view: saveSelectionByRepositoryOverviewView(question, nextState),
-    };
-  }
-
-  const unrelatedKeys = new Set<string>();
-  for (const ref of refsInQuestionOrder(question, stateSelectedKeys)) {
-    const key = refKey(ref);
-    if (!repoKeys.has(key)) {
-      unrelatedKeys.add(key);
+    status = "cancelled";
+  } else if (
+    reviewed.conflicting ||
+    one(values, "reviewed") !== reviewed.snapshot
+  ) {
+    status = "review-required";
+  } else {
+    status = "applied";
+    const submitted = new Set(values.selected ?? []);
+    for (const key of repoKeys) {
+      if (submitted.has(key)) selectedKeys.add(key);
+      else selectedKeys.delete(key);
     }
   }
 
-  const submittedRepoKeys = new Set<string>();
-  for (const ref of resolveRefs(question, values.selected ?? [])) {
-    const key = refKey(ref);
-    if (repoKeys.has(key)) {
-      submittedRepoKeys.add(key);
-    }
+  const selected = refsInQuestionOrder(question, selectedKeys);
+  const isSelected = (entry: SaveQuestionItem) =>
+    selectedKeys.has(refKey(entry.ref));
+  const selectedCount = repoItems.filter(isSelected).length;
+  const counts = `${selectedCount} of ${repoItems.length} selected`;
+  let announcement: string;
+  if (status === "review-required") {
+    announcement = reviewed.conflicting
+      ? CONFLICT_MESSAGE
+      : `${repo}: The skills have changed or the review is missing. Please review again before applying changes.`;
+  } else if (status === "cancelled") {
+    announcement = `${repo}: review cancelled. ${counts}; draft unchanged.`;
+  } else {
+    announcement = `${repo}: ${counts}. ${question.items.filter(isSelected).length} of ${question.items.length} items selected overall.`;
   }
-
-  const nextSelectedKeys = new Set<string>([
-    ...unrelatedKeys,
-    ...submittedRepoKeys,
-  ]);
-  const selected = refsInQuestionOrder(question, nextSelectedKeys);
-  const selectedCount = submittedRepoKeys.size;
-  const announcement = `${repo}: ${selectedCount} of ${repoItems.length} selected. ${selected.length} of ${question.items.length} items selected overall.`;
   const nextState: SaveQuestionViewState = {
     ...draft,
     selected,
@@ -598,7 +663,7 @@ export function applySaveSelectionRepositoryReview(
   };
 
   return {
-    status: "applied",
+    status,
     repo,
     state: nextState,
     selectedCount,

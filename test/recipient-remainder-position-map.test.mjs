@@ -362,3 +362,79 @@ test("cancelled and empty remainders have no load action", () => {
   assert.equal(emptyMap.canLoad, false);
   assert.deepEqual(emptyMap.rows, []);
 });
+
+test("an exclusion for a missing local server cannot describe a different server or tool list", () => {
+  const readable = skill(
+    "github.com/example-org/skills",
+    "skills/example-skill",
+    commitA,
+  );
+  const local = localServer("example-mcp-server", [
+    "create_page",
+    "publish_page",
+  ]);
+  const review = reviewRecipientRemainderProvenance({
+    items: [readable, local],
+    facts: facts(new Set([readable.repo])),
+    choice: "load-rest",
+  });
+  const original = mapFor([readable, local], review);
+  assert.equal(original.canLoad, true);
+  assert.equal(original.rows[2].omissionMessage, review.excluded[0].message);
+  for (const replacement of [
+    { ...local, package: "npm:@example-org/mcp-server@1.4.2" },
+    { ...local, url: "https://example.org/tools" },
+    { ...local, server: "other" },
+    { ...local, tools: local.tools.slice(1) },
+    {
+      ...local,
+      tools: [...local.tools, { name: "other", fingerprint: fp("3") }],
+    },
+    { ...local, tools: [local.tools[0], { ...local.tools[1], name: "other" }] },
+    {
+      ...local,
+      tools: [local.tools[0], { ...local.tools[1], fingerprint: fp("3") }],
+    },
+    skill("github.com/example/other", "skills/example-skill", commitB),
+  ]) {
+    assert.throws(() => mapFor([readable, replacement], review), /Exclusion/);
+  }
+  assert.throws(() => mapFor([readable], review), /Exclusion/);
+});
+
+test("excluded skills must still match the name, repository, folder and commit", () => {
+  const hidden = skill("github.com/example/one", "skills/shared", commitA);
+  const available = server("present", ["check"]);
+  const review = reviewRecipientRemainderProvenance({
+    items: [hidden, available],
+    facts: facts(new Set()),
+    choice: "load-rest",
+  });
+  for (const change of [
+    { name: "renamed" },
+    { repo: "github.com/example/two" },
+    { path: "skills/other" },
+    { commit: commitB },
+  ]) {
+    assert.throws(
+      () => mapFor([{ ...hidden, ...change }, available], review),
+      /Exclusion/,
+    );
+  }
+});
+
+test("filtering the proposal cannot hide a mismatch in the reviewed items", () => {
+  const kept = server("kept", ["keep"]);
+  const reviewed = server("primary", ["first", "middle"]);
+  const review = reviewRecipientRemainderProvenance({
+    items: [kept, reviewed],
+    facts: facts(new Set()),
+    choice: "load-all",
+  });
+  const items = [kept, server("primary", ["first", "last"])];
+  assert.throws(
+    () =>
+      recipientRemainderPositionMap(previewRows(items), items, review, [kept]),
+    /Remainder row/,
+  );
+});

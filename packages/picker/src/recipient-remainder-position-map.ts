@@ -2,7 +2,11 @@
 
 import type { ImportRow } from "../../core/src/import-preview.ts";
 import type { BeltItem } from "../../core/src/belt-reader.ts";
-import type { RecipientRemainderProvenanceReview } from "../../core/src/recipient-remainder-provenance.ts";
+import type {
+  ExcludedItemRecord,
+  RemainingItemProvenance,
+  RecipientRemainderProvenanceReview,
+} from "../../core/src/recipient-remainder-provenance.ts";
 import type {
   LoadableItem,
   UnavailableReason,
@@ -81,6 +85,38 @@ function sameRow(left: RowIdentity, right: RowIdentity): boolean {
   );
 }
 
+// Filtering and reordering belong to the proposal. The review itself describes
+// entire original items, including every tool in preview order.
+function matchesItem(
+  original: BeltItem | undefined,
+  entry: ExcludedItemRecord | RemainingItemProvenance,
+): boolean {
+  if (entry.kind === "skill") {
+    return (
+      original?.kind === "skill" &&
+      original.name === ("label" in entry ? entry.label : entry.name) &&
+      original.repo === entry.repo &&
+      original.path === entry.path &&
+      original.commit === entry.commit
+    );
+  }
+
+  if (original?.kind !== "tool" || original.server !== entry.server)
+    return false;
+  // Only addressless servers can be excluded by checkAvailability.
+  const address = "label" in entry ? undefined : entry;
+  return (
+    original.package === address?.package &&
+    original.url === address?.url &&
+    original.tools.length === entry.tools.length &&
+    entry.tools.every(
+      (tool, index) =>
+        original.tools[index].name === tool.name &&
+        original.tools[index].fingerprint === tool.fingerprint,
+    )
+  );
+}
+
 /**
  * Map import preview rows to their exact positions in a recipient remainder.
  * The review is data only: this function does not recheck availability, load,
@@ -92,30 +128,43 @@ export function recipientRemainderPositionMap(
   review: RecipientRemainderProvenanceReview,
   remainderItems: readonly BeltItem[] = review.proposedItems,
 ): RecipientRemainderPositionMap {
-  const omittedByItem = new Map(
-    review.excluded.map((entry) => [entry.itemIndex, entry]),
-  );
-  const remainingByItem = new Map(
-    review.remaining.map((entry) => [entry.itemIndex, entry]),
-  );
+  const omittedByItem = new Map<number, ExcludedItemRecord>();
+  for (const entry of review.excluded) {
+    const index = entry.itemIndex;
+    if (omittedByItem.has(index) || !matchesItem(originalItems[index], entry)) {
+      throw new Error("Exclusion does not match the original item");
+    }
+    omittedByItem.set(index, entry);
+  }
+  const remainingIndexes = new Set<number>();
+  for (const entry of review.remaining) {
+    const index = entry.itemIndex;
+    if (
+      omittedByItem.has(index) ||
+      remainingIndexes.has(index) ||
+      !matchesItem(originalItems[index], entry)
+    ) {
+      throw new Error("Remainder row does not match the original item");
+    }
+    remainingIndexes.add(index);
+  }
+  if (
+    review.status === "proposed" &&
+    remainingIndexes.size + omittedByItem.size !== originalItems.length
+  ) {
+    throw new Error("Remainder rows do not cover the original items");
+  }
   const rows: RecipientRemainderPosition[] = [];
   const eligibleIndexes: number[] = [];
   for (const [itemIndex, item] of originalItems.entries()) {
     const omitted = omittedByItem.get(itemIndex);
-    const remaining = remainingByItem.get(itemIndex);
-    const reviewedRows = remaining ? rowsForItem(remaining) : [];
     for (const identity of rowsForItem(item)) {
       const index = rows.length;
       const row = originalRows[index];
       if (row === undefined || !sameRow(identity, row)) {
         throw new Error("Import preview rows do not match the original items");
       }
-      if (
-        !omitted &&
-        reviewedRows.some((candidate) => sameRow(identity, candidate))
-      ) {
-        eligibleIndexes.push(index);
-      }
+      if (remainingIndexes.has(itemIndex)) eligibleIndexes.push(index);
       rows.push({
         ...identity,
         originalPosition: index + 1,
