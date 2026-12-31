@@ -138,6 +138,13 @@ function emptyFieldReport(): LayoutFieldComparisonReport {
   };
 }
 
+function layoutContent(text: string, layout: DescriptionLayout): string {
+  if (layout === "bullet") {
+    text = text.replace(/^[ \t]*[-*+•][ \t]+/gmu, "");
+  }
+  return text.trim().replace(/\s+/gu, " ");
+}
+
 function validateExample(
   example: LayoutComparisonExample,
   seen: Set<string>,
@@ -166,6 +173,14 @@ function validateExample(
     if (typeof text !== "string" || text.trim() === "") {
       throw new TypeError(
         `descriptions.${layout} must be a non-empty string for ${example.id}`,
+      );
+    }
+  }
+  const plain = layoutContent(example.descriptions.plain, "plain");
+  for (const layout of VARIANT_LAYOUTS) {
+    if (layoutContent(example.descriptions[layout], layout) !== plain) {
+      throw new TypeError(
+        `descriptions.${layout} must match the text of descriptions.plain for ${example.id}`,
       );
     }
   }
@@ -227,8 +242,9 @@ function sameMarkedField(
 
 /**
  * Compares task and use-case inference across plain, wrapped-paragraph, and
- * bullet-list descriptions for supplied examples. Offline only; reports
- * discrepancy metadata without retaining raw descriptions.
+ * bullet-list descriptions. Only whitespace and line-leading bullet markers
+ * may vary. Inference receives the original text for each layout.
+ * Reports contain discrepancy metadata without raw descriptions.
  */
 export function compareInferenceLayouts(
   examples: readonly LayoutComparisonExample[],

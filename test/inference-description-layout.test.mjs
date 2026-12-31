@@ -16,16 +16,25 @@ const base = (id, name, extra = {}) => ({
   ...extra,
 });
 
+// Specify wrap points once and keep the same sentences in every layout.
+function layouts(...wrappedSentences) {
+  const sentences = wrappedSentences.map((text) => text.replaceAll("\n", " "));
+  return {
+    plain: sentences.join(" "),
+    wrapped: wrappedSentences.join(" "),
+    bullet: sentences.map((text) => "- " + text).join("\n"),
+  };
+}
+
 // Explicitly synthetic examples only; not real accuracy evidence.
 const syntheticExamples = [
   {
     id: "syn-layout-task-and-use-case",
     baseEntry: base("syn-layout-task-and-use-case", "metrics helper"),
-    descriptions: {
-      plain: "Analyze usage metrics. Use when reviewing weekly reports.",
-      wrapped: "Analyze usage\nmetrics. Use when reviewing\nweekly reports.",
-      bullet: "- Analyze usage metrics.\n- Use when reviewing weekly reports.",
-    },
+    descriptions: layouts(
+      "Analyze usage\nmetrics.",
+      "Use when reviewing\nweekly reports.",
+    ),
     expected: {
       tasks: [{ verb: "analyze", object: "usage metrics" }],
       useCases: ["reviewing weekly reports"],
@@ -34,11 +43,10 @@ const syntheticExamples = [
   {
     id: "syn-layout-explicit-empty-recovery",
     baseEntry: base("syn-layout-explicit-empty-recovery", "status helper"),
-    descriptions: {
-      plain: "Summarize status updates. Use when checking logs.",
-      wrapped: "Summarize status\nupdates. Use when checking\nlogs.",
-      bullet: "- Summarize status updates.\n- Summarize quarterly trends.",
-    },
+    descriptions: layouts(
+      "Summarize status\nupdates.",
+      "Use when checking\nlogs.",
+    ),
     expected: {
       tasks: [],
       useCases: [],
@@ -47,11 +55,10 @@ const syntheticExamples = [
   {
     id: "syn-layout-missing-labels",
     baseEntry: base("syn-layout-missing-labels", "health helper"),
-    descriptions: {
-      plain: "Check server health. Use when debugging outages.",
-      wrapped: "Check server\nhealth. Use when debugging\noutages.",
-      bullet: "- Check server health.\n- Use when debugging outages.",
-    },
+    descriptions: layouts(
+      "Check server\nhealth.",
+      "Use when debugging\noutages.",
+    ),
   },
   {
     id: "syn-layout-stated-overrides",
@@ -62,11 +69,10 @@ const syntheticExamples = [
         origin: "stated",
       },
     }),
-    descriptions: {
-      plain: "Analyze usage metrics. Use when auditing servers.",
-      wrapped: "Analyze usage\nmetrics. Use when auditing\nservers.",
-      bullet: "- Analyze usage metrics.\n- Use when auditing servers.",
-    },
+    descriptions: layouts(
+      "Analyze usage\nmetrics.",
+      "Use when auditing\nservers.",
+    ),
     expected: {
       tasks: [{ verb: "monitor", object: "cluster nodes" }],
       useCases: ["auditing servers"],
@@ -190,11 +196,10 @@ test("compares plain, wrapped, and bullet layouts against hand-worked totals", (
     recovered: 0,
     unlabelledChanged: 1,
   });
-  // Bullet drops "Use when" only where it was omitted from the bullet example:
-  // - explicit-empty-recovery: false-positive -> correct-empty (recovered)
+  // Bullets preserve every use case, including the false positive for "checking logs".
   assert.deepEqual(report.fields.useCases.byLayout.bullet, {
     comparisons: 4,
-    changedFromPlain: 1,
+    changedFromPlain: 0,
     expectationCounts: {
       "missing-label": 1,
       "explicit-empty": 1,
@@ -203,14 +208,14 @@ test("compares plain, wrapped, and bullet layouts against hand-worked totals", (
     outcomeCounts: {
       unlabelled: 1,
       correct: 2,
-      "correct-empty": 1,
+      "correct-empty": 0,
       missing: 0,
       wrong: 0,
-      "false-positive": 0,
+      "false-positive": 1,
     },
     lost: 0,
     introducedIncorrectly: 0,
-    recovered: 1,
+    recovered: 0,
     unlabelledChanged: 0,
   });
   assert.equal(report.fields.useCases.anyLayoutChangedCount, 4);
@@ -246,7 +251,7 @@ test("omits all raw descriptions from the serialized report", () => {
     }
   }
   assert.equal(serialized.includes("Analyze usage metrics"), false);
-  assert.equal(serialized.includes("Summarize quarterly trends"), false);
+  assert.equal(serialized.includes("checking logs"), false);
   assert.equal(serialized.includes("debugging outages"), false);
 });
 
@@ -255,11 +260,10 @@ test("separates missing labels from explicit empty expectations", () => {
     {
       id: "syn-split-expectations",
       baseEntry: base("syn-split-expectations", "report helper"),
-      descriptions: {
-        plain: "Draft release notes. Use when shipping updates.",
-        wrapped: "Draft release\nnotes. Use when shipping\nupdates.",
-        bullet: "- Draft release notes.\n- Use when shipping updates.",
-      },
+      descriptions: layouts(
+        "Draft release\nnotes.",
+        "Use when shipping\nupdates.",
+      ),
       expected: {
         tasks: undefined,
         useCases: [],
@@ -292,11 +296,7 @@ test("supports custom inference stub for offline decoupling from pending #183", 
     {
       id: "syn-stub-recovery",
       baseEntry: base("syn-stub-recovery", "stub helper"),
-      descriptions: {
-        plain: "Plain text.",
-        wrapped: "Wrapped\ntext.",
-        bullet: "- Bullet text.",
-      },
+      descriptions: layouts("Audit\nconfigs."),
       expected: {
         tasks: [{ verb: "audit", object: "configs" }],
         useCases: [],
@@ -345,6 +345,50 @@ test("supports custom inference stub for offline decoupling from pending #183", 
   );
 });
 
+test("ignores whitespace and bullet markers only during validation", () => {
+  const baseEntry = base("syn-spacing", "spacing helper");
+  const descriptions = layouts(
+    "Check release-notes.",
+    "Use when\nshipping updates.",
+  );
+  descriptions.bullet = descriptions.bullet
+    .replaceAll("- ", "  *\t")
+    .replaceAll("\n", "\r\n");
+  const seen = [];
+  compareInferenceLayouts(
+    [{ id: baseEntry.id, baseEntry, descriptions }],
+    (entry) => {
+      seen.push(entry.description);
+      return entry;
+    },
+  );
+  assert.deepEqual(seen, [
+    descriptions.plain,
+    descriptions.wrapped,
+    descriptions.bullet,
+  ]);
+});
+
+test("rejects content edits before comparing layouts", () => {
+  const example = syntheticExamples.find(
+    (item) => item.id === "syn-layout-explicit-empty-recovery",
+  );
+  for (const [layout, text] of [
+    ["bullet", "- Summarize status updates.\n- Summarize quarterly trends."],
+    ["wrapped", "Summarize status\nupdates. Use when checking alerts."],
+    ["bullet", "- Summarize status updates.\n- Use when checking-logs."],
+  ]) {
+    const descriptions = { ...example.descriptions, [layout]: text };
+    assert.throws(
+      () =>
+        compareInferenceLayouts([{ ...example, descriptions }], () => {
+          assert.fail("inference ran on different content");
+        }),
+      { name: "TypeError", message: new RegExp("descriptions\\." + layout) },
+    );
+  }
+});
+
 test("handles empty input list and rejects malformed pairs without mutation", () => {
   const emptyReport = compareInferenceLayouts([]);
   assert.equal(emptyReport.exampleCount, 0);
@@ -358,11 +402,7 @@ test("handles empty input list and rejects malformed pairs without mutation", ()
     {
       id: "syn-valid",
       baseEntry: entry,
-      descriptions: {
-        plain: "Check files.",
-        wrapped: "Check\nfiles.",
-        bullet: "- Check files.",
-      },
+      descriptions: layouts("Check\nfiles."),
     },
   ]);
   assert.deepEqual(entry, snapshot);
@@ -373,7 +413,7 @@ test("handles empty input list and rejects malformed pairs without mutation", ()
         {
           id: "   ",
           baseEntry: base("   ", "bad"),
-          descriptions: { plain: "a", wrapped: "b", bullet: "c" },
+          descriptions: layouts("Check\nfiles."),
         },
       ]),
     TypeError,
@@ -384,12 +424,12 @@ test("handles empty input list and rejects malformed pairs without mutation", ()
         {
           id: "dup",
           baseEntry: base("dup", "a"),
-          descriptions: { plain: "a", wrapped: "b", bullet: "c" },
+          descriptions: layouts("Check\nfiles."),
         },
         {
           id: "dup",
           baseEntry: base("dup", "b"),
-          descriptions: { plain: "a", wrapped: "b", bullet: "c" },
+          descriptions: layouts("Check\nfiles."),
         },
       ]),
     TypeError,
@@ -400,7 +440,7 @@ test("handles empty input list and rejects malformed pairs without mutation", ()
         {
           id: "mismatch",
           baseEntry: base("other", "a"),
-          descriptions: { plain: "a", wrapped: "b", bullet: "c" },
+          descriptions: layouts("Check\nfiles."),
         },
       ]),
     TypeError,
@@ -411,7 +451,7 @@ test("handles empty input list and rejects malformed pairs without mutation", ()
         {
           id: "blank-layout",
           baseEntry: base("blank-layout", "a"),
-          descriptions: { plain: "a", wrapped: "  ", bullet: "c" },
+          descriptions: { ...layouts("Check\nfiles."), wrapped: "  " },
         },
       ]),
     TypeError,
