@@ -144,6 +144,18 @@ function describe(ordering: TaskStabilityOrdering): string {
   return `${nets} (${direction}, ${effect})`;
 }
 
+function formatOmittedTask(taskId: string | null): string {
+  if (taskId === null) return "None";
+
+  // Keep the JSON string intact inside a Markdown code span and table cell.
+  // Escape extra spaces and line separators that renderers may collapse.
+  const quoted = JSON.stringify(taskId).replace(
+    /[`|\u0085\u2028\u2029]| (?= )/g,
+    (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
+  );
+  return `\`${quoted}\``;
+}
+
 export function formatScoreOutcomeTaskStabilityMarkdown(
   report: ScoreOutcomeTaskStability,
 ): string {
@@ -164,10 +176,7 @@ export function formatScoreOutcomeTaskStabilityMarkdown(
       "| --- | ---: | ---: | ---: | ---: | ---: | --- | --- |",
     );
     for (const scenario of [report.baseline, ...report.leaveOneTaskOut]) {
-      const task =
-        scenario.excludedTaskId
-          ?.replace(/\|/g, "\\|")
-          .replace(/\r\n?|\n/g, " ") ?? "None";
+      const task = formatOmittedTask(scenario.excludedTaskId);
       const c = scenario.comparisons[index];
       lines.push(
         `| ${task} | ${scenario.totalRecords} | ${c.coverage.unknownContextCount} | ${c.contributingAgents} | ${c.contributingTasks} | ${c.comparablePairs} | ${describe(c.score)} | ${describe(c.level)} |`,

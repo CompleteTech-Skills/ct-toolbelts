@@ -155,7 +155,7 @@ test("rechecks distinct scores for each alternative after an omission", () => {
   assert.equal(distinct.score.effect, "unchanged");
   assert.match(
     formatScoreOutcomeTaskStabilityMarkdown(report),
-    /extra .*insufficient/,
+    /`"extra"` .*insufficient/,
   );
 });
 
@@ -197,8 +197,46 @@ test("reports score and level changes separately in Markdown", () => {
   const markdown = formatScoreOutcomeTaskStabilityMarkdown(report);
   assert.match(markdown, /5 vs 10/);
   assert.match(markdown, /Agents \| Tasks \| Pairs/);
-  assert.match(markdown, /switch .*2 \| 1 \| 2 .*became-tied.*unchanged/);
-  assert.ok(markdown.includes("same\\|level row"));
+  assert.match(markdown, /`"switch"` .*2 \| 1 \| 2 .*became-tied.*unchanged/);
+  assert.ok(markdown.includes('`"same\\u007clevel\\r\\nrow"`'));
+});
+
+test("distinguishes omissions with opposite results for space and line-feed IDs", () => {
+  const records = ["a", "b"].flatMap((agent) => [
+    ...pair("build site", agent),
+    ...pair("build\nsite", agent, few, many),
+  ]);
+  const markdown = formatScoreOutcomeTaskStabilityMarkdown(
+    analyzeScoreOutcomeTaskStability(records, options),
+  );
+  assert.match(
+    markdown,
+    /^\| `"build\\nsite"` \| .* -2 vs 2 \(alternative, untied\)/m,
+  );
+  assert.match(
+    markdown,
+    /^\| `"build site"` \| .* 2 vs -2 \(baseline, untied\)/m,
+  );
+});
+
+test("only the full sample uses None and each task ID round-trips in one Markdown cell", () => {
+  const ids = ["None", "build\\nsite", "build  site", 'a"b\\|`c`\r\n\t\u2028d'];
+  const records = ids.flatMap((id) => pair(id, "a"));
+  const markdown = formatScoreOutcomeTaskStabilityMarkdown(
+    analyzeScoreOutcomeTaskStability(records, options),
+  );
+  const rows = markdown
+    .split("\n")
+    .filter((line) => line.startsWith("| "))
+    .slice(2);
+  assert.match(rows[0], /^\| None \|/);
+  const labels = rows.slice(1).map((row) => {
+    const match = /^\| `([^`|\r\n\u2028\u2029]+)` \|/.exec(row);
+    assert.ok(match, row);
+    assert.doesNotMatch(match[1], /  /);
+    return JSON.parse(match[1]);
+  });
+  assert.deepEqual(labels, ids.sort());
 });
 
 test("handles empty input and delegates validation without mutating records", () => {
