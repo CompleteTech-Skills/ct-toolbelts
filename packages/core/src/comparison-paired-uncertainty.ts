@@ -439,9 +439,29 @@ function formatNumber(value: number | null): string {
   return Number(value.toFixed(4)).toString();
 }
 
-function formatIdList(ids: readonly string[]): string {
-  return ids.length === 0 ? "None" : ids.join(", ");
+function formatId(id: string): string {
+  const quoted = JSON.stringify(id).replace(
+    /[\u0085\u2028\u2029]/g,
+    (character) =>
+      "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+  // A longer code span delimiter keeps even embedded backticks literal.
+  let width = 1;
+  for (const [run] of quoted.matchAll(/`+/g)) {
+    width = Math.max(width, run.length + 1);
+  }
+  const delimiter = "`".repeat(width);
+  return delimiter + quoted + delimiter;
 }
+
+function formatIdList(ids: readonly string[]): string {
+  return ids.length === 0 ? "None" : ids.map(formatId).join(", ");
+}
+
+const confidencePercent = new Intl.NumberFormat("en-US", {
+  style: "percent",
+  maximumSignificantDigits: 17,
+});
 
 export function pairedUncertaintyMarkdown(
   report: PairedUncertaintyReport,
@@ -463,7 +483,7 @@ export function pairedUncertaintyMarkdown(
     `- Complete pairs: ${report.completePairCount} (${report.completeWordingCount} wordings)`,
     `- Incomplete pairs (excluded): ${report.incompletePairCount}`,
     `- Sample status: ${report.sampleStatus}${report.isSmallSample ? ` (small sample threshold: ${report.smallSampleThreshold})` : ""}`,
-    `- Resampling: paired-cluster bootstrap percentile, ${report.resamples} resamples, ${(report.confidenceLevel * 100).toFixed(1)}% interval, seed ${report.seed}`,
+    `- Resampling: paired-cluster bootstrap percentile, ${report.resamples} resamples, ${confidencePercent.format(report.confidenceLevel)} interval, seed ${report.seed}`,
     "",
     "| Metric (indexed - plain) | Mean | Pair range | Interval | Status |",
     "| --- | ---: | ---: | ---: | --- |",
@@ -496,7 +516,7 @@ export function pairedUncertaintyMarkdown(
     lines.push("None");
   } else {
     for (const item of report.incompletePairs) {
-      lines.push(`- ${item.pairId}: missing ${item.missing}`);
+      lines.push(`- ${formatId(item.pairId)}: missing ${item.missing}`);
     }
   }
 

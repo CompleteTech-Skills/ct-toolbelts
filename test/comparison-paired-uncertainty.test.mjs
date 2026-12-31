@@ -298,9 +298,9 @@ test("synthetic mixed wins and losses keeps wordings paired and records regressi
   const md = pairedUncertaintyMarkdown(result);
   assert.match(md, /HOLD pending #186, #83/);
   assert.match(md, /Synthetic or small-sample intervals/);
-  assert.match(md, /loss-both, loss-para/);
-  assert.match(md, /l1-p, l2-o, l2-p, t1-p/);
-  assert.match(md, /only-orig: missing paraphrase/);
+  assert.match(md, /`"loss-both"`, `"loss-para"`/);
+  assert.match(md, /`"l1-p"`, `"l2-o"`, `"l2-p"`, `"t1-p"`/);
+  assert.match(md, /`"only-orig"`: missing paraphrase/);
 });
 
 test("no complete pairs omits intervals and reports incomplete pairs separately", () => {
@@ -350,9 +350,9 @@ test("no complete pairs omits intervals and reports incomplete pairs separately"
   assert.deepEqual(onlyIncomplete.regressions.indexWorseThanPlainJobIds, []);
   const md = pairedUncertaintyMarkdown(onlyIncomplete);
   assert.match(md, /no-complete-pairs/);
-  assert.match(md, /miss-both: missing both/);
-  assert.match(md, /miss-orig: missing original/);
-  assert.match(md, /miss-para: missing paraphrase/);
+  assert.match(md, /`"miss-both"`: missing both/);
+  assert.match(md, /`"miss-orig"`: missing original/);
+  assert.match(md, /`"miss-para"`: missing paraphrase/);
 });
 
 test("single complete pair produces degenerate interval and explicit warning", () => {
@@ -543,4 +543,87 @@ test("rejects invalid report shapes and invalid resampling options", () => {
       ),
     RangeError,
   );
+});
+
+test("Markdown distinguishes a pair named None, comma-containing job IDs and empty lists", async () => {
+  const jobs = ["original", "paraphrase"].map((wording, i) => ({
+    id: i === 0 ? "a, b" : "c",
+    pairId: "None",
+    wording,
+    query: wording,
+    acceptableIds: ["target"],
+  }));
+  const paired = await comparePairedSearches(
+    jobs,
+    async () => ({ ids: [], text: "miss" }),
+    async () => ({ ids: ["target"], text: "hit" }),
+  );
+  const result = computePairedUncertainty(paired);
+  assert.equal(result.hitRateDiff.mean, -1);
+  const lines = pairedUncertaintyMarkdown(result).split("\n");
+  assert.ok(
+    lines.includes(
+      '- Pairs where index hit rate is worse than plain: `"None"`',
+    ),
+  );
+  assert.ok(
+    lines.includes(
+      '- Complete-pair wording job IDs where plain hit and index missed: `"a, b"`, `"c"`',
+    ),
+  );
+  assert.ok(
+    lines.includes("- Pairs where index regressed on paraphrase: None"),
+  );
+});
+
+test("Markdown keeps special characters literal and IDs on one line even for incomplete pairs", () => {
+  const id = 'a, "b"\r\n**bold** [x](y) `` | <tag>\u2028end';
+  const loss = {
+    indexHit: false,
+    plainHit: true,
+    indexTokens: 2,
+    plainTokens: 1,
+  };
+  const result = computePairedUncertainty(
+    makeReport([
+      makePair(id, { original: loss, paraphrase: loss }),
+      makePair(id + "?", { original: loss }),
+    ]),
+  );
+  const lines = pairedUncertaintyMarkdown(result).split("\n");
+  assert.ok(
+    lines.includes(
+      '- Pairs where index token cost is higher than plain: ```"a, \\"b\\"\\r\\n**bold** [x](y) `` | <tag>\\u2028end"```',
+    ),
+  );
+  assert.ok(
+    lines.includes(
+      '- ```"a, \\"b\\"\\r\\n**bold** [x](y) `` | <tag>\\u2028end?"```: missing paraphrase',
+    ),
+  );
+});
+
+test("Markdown preserves confidence percentages near both excluded endpoints", () => {
+  const hit = {
+    indexHit: true,
+    plainHit: true,
+    indexTokens: 1,
+    plainTokens: 1,
+  };
+  const report = makeReport([
+    makePair("p", { original: hit, paraphrase: hit }),
+  ]);
+  for (const [confidenceLevel, expected] of [
+    [0.9999, "99.99%"],
+    [0.0001, "0.01%"],
+    [0.9999999999999999, "99.99999999999999%"],
+    [1e-10, "0.00000001%"],
+    [0.29, "29%"],
+  ]) {
+    const result = computePairedUncertainty(report, { confidenceLevel });
+    assert.ok(
+      pairedUncertaintyMarkdown(result).includes(`, ${expected} interval,`),
+      expected,
+    );
+  }
 });
