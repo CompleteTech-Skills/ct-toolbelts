@@ -11,10 +11,12 @@ export type PiUpdateNoticeDetails = {
   refresh(notices: readonly UpdateNotice[]): void;
 };
 
-function changesById(
-  notices: readonly UpdateNotice[],
-): Map<string, UpdateNotice> {
-  const changes = new Map<string, UpdateNotice>();
+type Change = Omit<UpdateNotice, "changedFields" | "text"> & {
+  changedFields: Set<string>;
+};
+
+function changesById(notices: readonly UpdateNotice[]): Map<string, Change> {
+  const changes = new Map<string, Change>();
   for (const notice of notices) {
     // Field evidence can be refreshed without changing the fingerprint pair.
     const id = JSON.stringify([
@@ -25,7 +27,12 @@ function changesById(
       notice.previousVersion,
       notice.currentVersion,
     ]);
-    changes.set(id, { ...notice, changedFields: [...notice.changedFields] });
+    let change = changes.get(id);
+    if (!change) {
+      change = { ...notice, changedFields: new Set<string>() };
+      changes.set(id, change);
+    }
+    for (const field of notice.changedFields) change.changedFields.add(field);
   }
   return changes;
 }
@@ -38,7 +45,7 @@ function compact(value: string): string {
 }
 
 // Show the first differing digits even when both ends of the hashes match.
-function versions(notice: UpdateNotice): string {
+function versions(notice: Change): string {
   const previous = notice.previousVersion.replace(/^sha256:/, "");
   const current = notice.currentVersion.replace(/^sha256:/, "");
   let start = 0;
@@ -54,10 +61,7 @@ function versions(notice: UpdateNotice): string {
   return `${excerpt(previous)} → ${excerpt(current)}`;
 }
 
-function listView(
-  changes: Map<string, UpdateNotice>,
-  removed = false,
-): ScreenView {
+function listView(changes: Map<string, Change>, removed = false): ScreenView {
   const notices = [];
   if (removed) notices.push("That update warning is no longer available.");
   if (!changes.size) notices.push("No update warnings.");
@@ -92,14 +96,14 @@ function listView(
 
 // The inspector displays its row ID in the header. Keep the full key private.
 const DETAIL_ID = "Update";
-function detailView(notice: UpdateNotice): ScreenView {
+function detailView(notice: Change): ScreenView {
   const tool = notice.kind === "tool";
   const text = tool
     ? `Tool: ${notice.name} · Server: ${notice.server ?? "unknown"}`
     : `Skill: ${notice.name}`;
   let comparison = "No comparison is available.";
-  if (tool && notice.changedFields.length) {
-    comparison = `Changed fields: ${notice.changedFields.join(", ")}`;
+  if (tool && notice.changedFields.size) {
+    comparison = `Changed fields: ${[...notice.changedFields].join(", ")}`;
   } else if (!tool && notice.changesUrl) {
     comparison = `Changes: ${notice.changesUrl}`;
   }

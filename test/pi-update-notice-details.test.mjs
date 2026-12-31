@@ -132,6 +132,54 @@ test("tools keep their server, name, full fingerprints and current field evidenc
   assert.match(readDetails(screen), /Server: beta.*No comparison is available/);
 });
 
+test("a matching warning without fields cannot hide a comparison in either order", () => {
+  const item = {
+    kind: "tool",
+    name: "read",
+    server: "alpha",
+    previousFingerprint: "sha256:" + "a".repeat(64),
+    currentFingerprint: "sha256:" + "b".repeat(64),
+  };
+  const missing = createUpdateNotice(warning, item);
+  const supplied = createUpdateNotice(warning, {
+    ...item,
+    changedFields: ["inputSchema"],
+  });
+  const screen = createPiUpdateNoticeDetails([supplied, missing]);
+  assert.equal(
+    render(screen, 80).filter((line) => line.includes("read")).length,
+    1,
+  );
+  press(screen, enter);
+  assert.match(readDetails(screen), /Changed fields: inputSchema$/);
+
+  screen.refresh([missing, supplied]);
+  assert.match(readDetails(screen), /Changed fields: inputSchema$/);
+  screen.refresh([missing]);
+  const details = readDetails(screen);
+  assert.match(details, /No comparison is available/);
+  assert.doesNotMatch(details, /inputSchema/);
+});
+
+test("matching tool warnings show each field once and only for the current change", () => {
+  const first = tool("read", "alpha", ["description", "inputSchema"]);
+  const second = tool("read", "alpha", ["inputSchema", "outputSchema"]);
+  const other = tool("read", "beta", ["title"]);
+  const screen = createPiUpdateNoticeDetails([first, other, second]);
+  press(screen, enter);
+  assert.match(
+    readDetails(screen),
+    /Changed fields: description, inputSchema, outputSchema$/,
+  );
+  screen.refresh([second, other]);
+  assert.match(
+    readDetails(screen),
+    /Changed fields: inputSchema, outputSchema$/,
+  );
+  press(screen, esc, down, enter);
+  assert.match(readDetails(screen), /Server: beta.*Changed fields: title$/);
+});
+
 test("replacement, removal and empty refresh return to a usable list without stale details", () => {
   const events = [];
   const original = skill("example/tools");
