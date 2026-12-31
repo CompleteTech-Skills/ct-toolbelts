@@ -27,14 +27,6 @@ function skillKey(item: SkillItem): string {
   return `${item.repo}\0${item.path}`;
 }
 
-function sameServerOrigin(a: ToolServerItem, b: ToolServerItem): boolean {
-  return a.package === b.package && a.url === b.url;
-}
-
-function serverKey(item: ToolServerItem): string {
-  return `${item.server}\0${item.package ?? ""}\0${item.url ?? ""}`;
-}
-
 /** Compare parsed original members with the complete proposed item list. */
 export function beltUpdateMemberDiff(
   original: Belt,
@@ -73,13 +65,28 @@ export function beltUpdateMemberDiff(
     }
   }
 
-  const originalServerByKey = new Map(
-    originalServers.map((item) => [serverKey(item), item]),
+  const originalServerByName = new Map(
+    originalServers.map((item) => [item.server, item]),
   );
   const addedTools: BeltUpdateToolGroup[] = [];
   let unchangedTools = 0;
+  const allConflicts = [...conflicts];
   for (const server of offeredServers) {
-    const originalServer = originalServerByKey.get(serverKey(server));
+    const originalServer = originalServerByName.get(server.server);
+    if (
+      originalServer &&
+      (originalServer.package !== server.package ||
+        originalServer.url !== server.url)
+    ) {
+      const labels =
+        server.tools.length > 0
+          ? server.tools.map((tool) => `${originalServer.server}/${tool.name}`)
+          : [originalServer.server];
+      for (const label of labels) {
+        if (!allConflicts.includes(label)) allConflicts.push(label);
+      }
+      continue;
+    }
     const existingTools = new Map(
       originalServer?.tools.map((tool) => [tool.name, tool]) ?? [],
     );
@@ -104,6 +111,6 @@ export function beltUpdateMemberDiff(
     unchanged: { skills: unchangedSkills, tools: unchangedTools },
     addedSkills,
     addedTools,
-    conflicts: [...conflicts],
+    conflicts: allConflicts,
   };
 }

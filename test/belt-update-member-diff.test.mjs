@@ -94,7 +94,7 @@ test("keeps same display names from different origins distinct", () => {
   assert.equal(diff.addedSkills[0].location, "new-repository");
 });
 
-test("classifies same-name tool servers with different origins as new servers", () => {
+test("reports same-name tool servers with different origins as conflicts", () => {
   const original = parsed(
     belt([
       server("docs", [tool("search", "1")], "npm:@org-a/docs@1.0.0"),
@@ -116,17 +116,20 @@ test("classifies same-name tool servers with different origins as new servers", 
     },
   ]);
 
-  assert.deepEqual(
-    diff.addedTools.map(({ server: item, location, tools }) => [
-      item.server,
-      location,
-      tools.map(({ name }) => name),
-    ]),
-    [
-      ["docs", "new-server", ["fetch"]],
-      ["remote", "new-server", ["write"]],
-    ],
+  assert.deepEqual(diff.addedTools, []);
+  assert.deepEqual(diff.conflicts, ["docs/fetch", "remote/write"]);
+});
+
+test("labels an empty same-name server origin conflict by server name", () => {
+  const original = parsed(
+    belt([server("docs", [tool("search", "1")], "npm:@org-a/docs@1.0.0")]),
   );
+  const diff = beltUpdateMemberDiff(original, [
+    server("docs", [], "npm:@org-b/docs@1.0.0"),
+  ]);
+
+  assert.deepEqual(diff.addedTools, []);
+  assert.deepEqual(diff.conflicts, ["docs"]);
 });
 
 test("surfaces existing conflicts without resolving them", () => {
@@ -163,9 +166,11 @@ test("conflict-free previews match parsed results for update and save as new", a
     skill("extra", "github.com/example/skills", "skills/extra", "b"),
     server("site-tools", [tool("read_meta", "2")]),
     server("new-tools", [tool("lookup", "3"), tool("search", "4")]),
+    server("site-tools", [tool("fetch", "5")], "npm:@other/site-tools@1.0.0"),
   ];
   const offer = offerBeltUpdate(entry, original, added);
   assert.ok(offer);
+  assert.deepEqual(offer.conflicts, ["site-tools/fetch"]);
   const diff = beltUpdateMemberDiff(
     parsed(original),
     offer.items,
@@ -193,7 +198,11 @@ test("conflict-free previews match parsed results for update and save as new", a
     });
     assert.equal(result.status, choice === "update" ? "updated" : "saved");
     const saved = parsed(JSON.parse(result.entry.text));
-    const actual = beltUpdateMemberDiff(parsed(original), saved.items);
+    const actual = beltUpdateMemberDiff(
+      parsed(original),
+      saved.items,
+      offer.conflicts,
+    );
     assert.deepEqual(actual, diff);
   }
 });
