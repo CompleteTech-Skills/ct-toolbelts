@@ -48,10 +48,7 @@ function buildEstimateNote(
     options.usageEstimate !== undefined ||
     options.contextEstimate !== undefined;
 
-  if (!hasBreakdown) {
-    if (knownZeroCapacity && options.estimate) {
-      return "Estimate: some score inputs are estimated.";
-    }
+  if (!hasBreakdown && !knownZeroCapacity) {
     return options.estimate
       ? "Estimate: the agent did not report its context size."
       : null;
@@ -78,15 +75,17 @@ function buildEstimateNote(
       reasons.push("context size uses your setting");
     } else if (options.contextBasis === "total-window") {
       reasons.push("free space is estimated from the reported window");
-    } else if (options.contextBasis === "unknown") {
-      reasons.push("context capacity is unknown");
-    } else {
-      reasons.push("the agent did not report its context size");
+    } else if (!knownZeroCapacity) {
+      reasons.push(
+        options.contextBasis === "unknown"
+          ? "context capacity is unknown"
+          : "the agent did not report its context size",
+      );
     }
   }
 
   if (reasons.length === 0) {
-    return options.estimate
+    return options.estimate || options.contextEstimate
       ? "Estimate: some score inputs are estimated."
       : null;
   }

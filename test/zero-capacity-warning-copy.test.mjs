@@ -30,6 +30,8 @@ test("warning copy distinguishes missing capacity from a reported zero", () => {
     contextBasis: "free-space",
     contextEstimate: false,
   });
+  assert.equal(zeroScore.itemCount, 1);
+  assert.equal(zeroScore.tokensUsed, 10);
   assert.equal(zeroScore.contextCapacity, 0);
   assert.equal(zero.level, null);
   assert.equal(zero.score, "unknown");
@@ -40,16 +42,73 @@ test("warning copy distinguishes missing capacity from a reported zero", () => {
   assert.equal(mayLoad(zero, false), true);
 });
 
+test("zero capacity keeps only applicable estimate reasons", async (t) => {
+  const neutral = "some score inputs are estimated";
+  const cases = [
+    ["no breakdown", {}, neutral],
+    ["reported items only", { usageBasis: "reported" }, neutral],
+    [
+      "estimated items only",
+      { usageBasis: "estimated" },
+      "item sizes are estimated",
+    ],
+    [
+      "explicit free-space estimate",
+      { contextBasis: "free-space", contextEstimate: true, estimate: false },
+      neutral,
+    ],
+    [
+      "estimated items with unknown context basis",
+      { contextBasis: "unknown", usageEstimate: true },
+      "item sizes are estimated",
+    ],
+    [
+      "manual capacity",
+      { contextBasis: "user-setting" },
+      "context size uses your setting",
+    ],
+    [
+      "estimated items and reported window",
+      {
+        contextBasis: "total-window",
+        contextEstimate: true,
+        usageEstimate: true,
+      },
+      "item sizes are estimated and free space is estimated from the reported window",
+    ],
+  ];
+
+  for (const [name, options, reason] of cases) {
+    await t.test(name, () => {
+      const score = calculateLoadScore({
+        items: [item],
+        ...(options.contextBasis === "free-space"
+          ? { freeContext: 0 }
+          : { totalContext: 0 }),
+      });
+      const warning = describeScore(score, {
+        personPresent: true,
+        estimate: true,
+        ...options,
+      });
+      assert.equal(
+        warning.note,
+        `No context space remains, so there is no score. Estimate: ${reason}.`,
+      );
+    });
+  }
+});
+
 test("zero free space with residents and a recovered measurement score normally", () => {
   const resident = {
-    kind: "tool",
-    tokens: 10,
+    kind: "skill",
+    tokens: 8,
     loaded: true,
     resident: true,
     residentTokens: 100,
   };
   const residentScore = calculateLoadScore({
-    items: [resident],
+    items: [resident, item],
     freeContext: 0,
   });
   const residentWarning = describeScore(residentScore, {
@@ -60,6 +119,10 @@ test("zero free space with residents and a recovered measurement score normally"
     contextEstimate: false,
   });
   assert.equal(residentScore.contextCapacity, 100);
+  assert.equal(residentScore.itemCount, 2);
+  assert.equal(residentScore.tokensUsed, 18);
+  assert.equal(residentScore.rawScore, 46);
+  assert.equal(residentWarning.score, "46");
   assert.equal(residentWarning.level, "warning");
   assert.equal(residentWarning.note, null);
   assert.equal(residentWarning.confirm, "none");
