@@ -16,6 +16,14 @@ const ANSI_CSI_RE = /(?:\x1b\[|\x9b)[0-?]*[ -/]*[@-~]/g;
 const ANSI_ESC_RE = /\x1b[@-Z\\-_]/g;
 const UNSAFE_CHARS_RE =
   /[\u0000-\u001F\u007F-\u009F\u061C\u200E\u200F\u2028\u2029\u202A-\u202E\u2066-\u2069]+/g;
+const ESCAPE_DELAY_MS = 30;
+
+type TimerApi = {
+  setTimeout(callback: () => void, delay: number): unknown;
+  clearTimeout(handle: unknown): void;
+};
+
+const timers = globalThis as unknown as TimerApi;
 
 function sanitizePastedQuery(text: string): string {
   return text
@@ -55,6 +63,13 @@ export function createPiBracketedPasteScreen(
   let inPaste = false;
   let prefixBuffer = "";
   let pasteBuffer = "";
+  let escapeTimer: unknown;
+
+  function clearEscapeTimer(): void {
+    if (escapeTimer === undefined) return;
+    timers.clearTimeout(escapeTimer);
+    escapeTimer = undefined;
+  }
 
   function forwardNormal(chunk: string): void {
     if (chunk.length === 0) {
@@ -93,7 +108,13 @@ export function createPiBracketedPasteScreen(
 
     if (!inPaste && data === "\x1b") {
       if (prefixBuffer.length === 0) {
-        forwardNormal("\x1b");
+        prefixBuffer = "\x1b";
+        escapeTimer = timers.setTimeout(() => {
+          if (prefixBuffer !== "\x1b" || inPaste) return;
+          prefixBuffer = "";
+          escapeTimer = undefined;
+          forwardNormal("\x1b");
+        }, ESCAPE_DELAY_MS);
         return;
       }
       const combined = prefixBuffer + data;
@@ -109,6 +130,7 @@ export function createPiBracketedPasteScreen(
       }
     }
 
+    clearEscapeTimer();
     let remaining = prefixBuffer + data;
     prefixBuffer = "";
 

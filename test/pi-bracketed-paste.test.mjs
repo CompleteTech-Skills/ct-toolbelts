@@ -41,6 +41,10 @@ function queryTextFromRender(lines) {
   return parts.join("");
 }
 
+function waitForEscapeTimeout() {
+  return new Promise((resolve) => setTimeout(resolve, 40));
+}
+
 test("bracketed paste inserts Unicode and spaces into query across narrow and wide renders", () => {
   const events = [];
   const screen = createPiBracketedPasteScreen(makeView(), (event) =>
@@ -63,7 +67,7 @@ test("bracketed paste inserts Unicode and spaces into query across narrow and wi
   assert.deepEqual(events, [{ type: "query", text: "café  日本語 😀 test" }]);
 });
 
-test("bracketed paste handles start and end delimiters split across chunks", () => {
+test("bracketed paste handles start and end delimiters split across chunks", async () => {
   const events = [];
   const screen = createPiBracketedPasteScreen(makeView(), (event) =>
     events.push(event),
@@ -83,7 +87,24 @@ test("bracketed paste handles start and end delimiters split across chunks", () 
   assert.deepEqual(events, []);
 
   screen.handleInput("\x1b");
+  await waitForEscapeTimeout();
   assert.deepEqual(events, [{ type: "close" }]);
+});
+
+test("a start marker split immediately after Escape stays inside the paste", () => {
+  const events = [];
+  const screen = createPiBracketedPasteScreen(makeView(), (event) =>
+    events.push(event),
+  );
+
+  screen.handleInput("\x1b");
+  assert.equal(screen.hasPendingPaste(), true);
+  screen.handleInput("[200~one");
+  screen.handleInput("\r");
+  screen.handleInput("two\x1b[201~");
+
+  assert.equal(screen.query(), "one two");
+  assert.deepEqual(events, []);
 });
 
 test("prefix text ending with Escape joins a split paste start in the next chunk", () => {
@@ -183,7 +204,7 @@ test("interrupted paste buffers until completion without leaking partial text", 
   assert.deepEqual(events, []);
 });
 
-test("empty paste followed by typing, backspace, and Escape behaves normally", () => {
+test("empty paste followed by typing, backspace, and Escape behaves normally", async () => {
   const events = [];
   const screen = createPiBracketedPasteScreen(
     makeView({ query: "ab" }),
@@ -202,6 +223,7 @@ test("empty paste followed by typing, backspace, and Escape behaves normally", (
   assert.equal(screen.query(), "az");
 
   screen.handleInput("\x1b");
+  await waitForEscapeTimeout();
   assert.deepEqual(events, [{ type: "close" }]);
 });
 
