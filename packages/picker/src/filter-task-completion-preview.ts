@@ -81,7 +81,8 @@ function exampleLabels(choices: readonly TaskCompletion[]): string[] {
       /[\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
       "",
     );
-    const visible = /[^\s\p{Cc}\p{M}]/u.test(comparable);
+    // U+2800 (Braille Pattern Blank) is a symbol but displays as an empty cell.
+    const visible = /[^\s\p{Cc}\p{M}\u2800]/u.test(comparable);
     const name = visible ? text : "Unnamed item";
     const key = (visible ? comparable : name)
       .normalize("NFC")

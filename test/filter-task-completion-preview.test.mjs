@@ -260,7 +260,12 @@ test("a NUL-only example name stays visible in both labels and unavailable tasks
 
 test("invisible example names have a visible fallback in every task label", () => {
   const common = "a document from the research archive to ";
-  for (const name of ["\u200B", " \u200D\t\u2060\uFE0F "]) {
+  for (const name of [
+    "\u200B",
+    " \u200D\t\u2060\uFE0F ",
+    "\u2800",
+    " \u2800\u200D\u2800 ",
+  ]) {
     const entries = [entry("one", name, [common + "PDF", common + "P\0DF"])];
     const view = taskCompletionPreviewView(entries, {}, "convert " + common);
     const [button] = elements(view.body, "button");
@@ -277,6 +282,7 @@ test("lookalike examples keep their item numbers across buttons and unavailable 
   for (const [name, variant] of [
     ["Doc", "Do\u200Bc"],
     ["Unnamed item", "\u200B"],
+    ["Unnamed item", "\u2800"],
   ]) {
     const entries = [
       entry("one", name, [common + "PDF"]),
