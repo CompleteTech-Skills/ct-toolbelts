@@ -101,6 +101,92 @@ function unknown(): string {
   return "unknown";
 }
 
+const unsupportedTupleKeywords = [
+  "additionalItems",
+  "unevaluatedItems",
+  "contains",
+  "minContains",
+  "maxContains",
+];
+
+function nonNegativeInteger(value: unknown): number | undefined {
+  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0
+    ? value
+    : undefined;
+}
+
+function arraySchemaType(
+  value: Record<string, unknown>,
+  depth: number,
+  state: SchemaState,
+  countNodeBudget: boolean,
+  hasNestedResource: boolean,
+): string {
+  if (!Object.hasOwn(value, "prefixItems"))
+    return `Array<${schemaType(value.items, depth + 1, state, countNodeBudget, hasNestedResource)}>`;
+  if (
+    unsupportedTupleKeywords.some((key) => Object.hasOwn(value, key)) ||
+    !Array.isArray(value.prefixItems) ||
+    value.prefixItems.length > maxSchemaNodes
+  )
+    return "Array<unknown>";
+  const hasMin = value.minItems !== undefined;
+  const hasMax = value.maxItems !== undefined;
+  const minItems = hasMin ? nonNegativeInteger(value.minItems) : undefined;
+  const maxItems = hasMax ? nonNegativeInteger(value.maxItems) : undefined;
+  if ((hasMin && minItems === undefined) || (hasMax && maxItems === undefined))
+    return "Array<unknown>";
+  if (minItems !== undefined && maxItems !== undefined && minItems > maxItems)
+    return "Array<unknown>";
+  const items = value.items;
+  const itemsIsFalse = items === false;
+  const itemsIsOpen = items === undefined || items === true;
+  if (
+    !itemsIsFalse &&
+    !itemsIsOpen &&
+    (items === null || typeof items !== "object" || Array.isArray(items))
+  )
+    return "Array<unknown>";
+  const prefixLength = value.prefixItems.length;
+  if (itemsIsFalse && minItems !== undefined && minItems > prefixLength)
+    return "Array<unknown>";
+  const hasRest =
+    !itemsIsFalse && (maxItems === undefined || maxItems > prefixLength);
+  const tupleLength =
+    maxItems === undefined ? prefixLength : Math.min(maxItems, prefixLength);
+  if (tupleLength === 0 && hasRest) {
+    const restType = itemsIsOpen
+      ? unknown()
+      : schemaType(items, depth + 1, state, countNodeBudget, hasNestedResource);
+    return `Array<${restType}>`;
+  }
+  const requiredCount = minItems ?? 0;
+  const parts: string[] = [];
+  for (let index = 0; index < tupleLength; index += 1) {
+    const member = Object.hasOwn(value.prefixItems, index)
+      ? schemaType(
+          value.prefixItems[index],
+          depth + 1,
+          state,
+          countNodeBudget,
+          hasNestedResource,
+        )
+      : unknown();
+    if (index < requiredCount) {
+      parts.push(member);
+    } else {
+      parts.push(member.includes(" | ") ? `(${member})?` : `${member}?`);
+    }
+  }
+  if (hasRest) {
+    const restType = itemsIsOpen
+      ? unknown()
+      : schemaType(items, depth + 1, state, countNodeBudget, hasNestedResource);
+    parts.push(`...Array<${restType}>`);
+  }
+  return `[${parts.join(", ")}]`;
+}
+
 function decodePointerToken(token: string): string | undefined {
   let result = "";
   for (let index = 0; index < token.length; index += 1) {
@@ -266,7 +352,13 @@ function schemaType(
       case "null":
         return "null";
       case "array":
-        return `Array<${schemaType(value.items, depth + 1, state, countNodeBudget, hasNestedResource)}>`;
+        return arraySchemaType(
+          value,
+          depth,
+          state,
+          countNodeBudget,
+          hasNestedResource,
+        );
       case "object": {
         const properties =
           value.properties === undefined ? {} : value.properties;
