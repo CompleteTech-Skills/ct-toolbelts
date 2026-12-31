@@ -7,6 +7,9 @@ import { buildLocalToolSelection } from "../packages/picker/src/local-tool-resul
 import { buildSearchSelection } from "../packages/picker/src/search-result-selection.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 
+const noMatch = "No match found among the belts we could check.";
+const publicUnavailable = "Public belts could not be searched.";
+
 function belt(id, name, task) {
   return {
     source: "saved",
@@ -95,15 +98,16 @@ test("only partial matches retain each missing need as plain text", async () => 
 
 test("no belt match explains why individual skills remain selectable", async () => {
   const { html } = await htmlFor([]);
-  assert.match(
-    html,
-    /No belt covers the job\. Choose from the available individual skills and tools below\./,
+  assert.ok(
+    html.includes(
+      `${noMatch} Choose from the available individual skills and tools below.`,
+    ),
   );
   assert.match(html, /Select Link skill/);
   assert.match(html, /Choose selected/);
 });
 
-test("public list failure limits the no-match notice to saved and imported belts", async () => {
+test("public list failure adds a warning to the no-match notice", async () => {
   const { snapshot, html } = await htmlFor(
     [belt("other", "Other belt", "spelling")],
     async () => {
@@ -116,14 +120,49 @@ test("public list failure limits the no-match notice to saved and imported belts
     ),
   );
   assert.match(html, /public-belts: Search failed/);
-  assert.match(
-    html,
-    /No saved or imported belt covers the job\. Public belts could not be searched\./,
-  );
-  assert.doesNotMatch(html, /No belt covers the job/);
+  assert.ok(html.includes(`${noMatch} ${publicUnavailable}`));
   assert.match(html, /Select Link skill/);
   assert.match(html, /Choose selected/);
 });
+
+for (const index of ["missing", "empty"]) {
+  test(`unreadable local belts are not ruled out when the public index is ${index}`, async () => {
+    const belts = await discoverBelts({
+      needs: ["check links"],
+      library: {
+        list: async () => ({ entries: [], unreadable: ["link-check"] }),
+      },
+      publicIndex:
+        index === "missing"
+          ? undefined
+          : {
+              get: async () => ({
+                from: "saved",
+                fetchedAt: "2026-01-01T00:00:00Z",
+                entries: [],
+                skipped: 0,
+              }),
+            },
+    });
+    assert.deepEqual(belts.unreadable, [
+      { kind: "library", name: "link-check" },
+    ]);
+    assert.equal(belts.localPages, 0);
+    const snapshot = buildSearchSelection({
+      text: "check links",
+      combined: skillResults(),
+      belts,
+      respondingSources: 1,
+    });
+    const expected =
+      index === "missing" ? `${noMatch} ${publicUnavailable}` : noMatch;
+    assert.equal(snapshot.state.beltNotice, expected);
+    const html = renderNodes(snapshot.view.body);
+    assert.ok(html.includes(expected));
+    assert.equal(html.includes(publicUnavailable), index === "missing");
+    assert.match(html, /Select Link skill/);
+  });
+}
 
 test("missing public index and empty results show a warning without a selection prompt", async () => {
   const belts = await discoverBelts({
@@ -137,17 +176,14 @@ test("missing public index and empty results show a warning without a selection 
     respondingSources: 0,
   });
   const html = renderNodes(snapshot.view.body);
-  assert.doesNotMatch(
-    html,
-    /Choose from|Choose selected|No belt covers the job/,
-  );
-  assert.match(html, /Public belts could not be searched/);
+  assert.doesNotMatch(html, /Choose from|Choose selected/);
+  assert.ok(html.includes(`${noMatch} ${publicUnavailable}`));
 });
 
 test("an empty local tool search preserves the no-match notice", async () => {
   const { snapshot } = await htmlFor([]);
   const result = buildLocalToolSelection({ snapshot, tools: [] });
-  assert.match(renderNodes(result.view.body), /No belt covers the job/);
+  assert.ok(renderNodes(result.view.body).includes(noMatch));
 });
 
 test("adding a local tool with a source count preserves the public search warning", async () => {
@@ -173,8 +209,7 @@ test("adding a local tool with a source count preserves the public search warnin
   });
   const html = renderNodes(result.view.body);
   assert.equal(result.state.beltNotice, snapshot.state.beltNotice);
-  assert.match(html, /Public belts could not be searched/);
-  assert.doesNotMatch(html, /No belt covers the job/);
+  assert.ok(html.includes(`${noMatch} ${publicUnavailable}`));
   assert.match(html, /Select Link skill/);
   assert.match(html, /Select Link tool/);
   assert.match(
@@ -192,7 +227,7 @@ test("an offline tool search keeps the belt notice alongside saved results", asy
     skipped: [{ source: "tools", reason: "offline", message: "Offline" }],
   });
   assert.equal(offline.state.state, "offline");
-  assert.match(renderNodes(offline.view.body), /No belt covers the job/);
+  assert.ok(renderNodes(offline.view.body).includes(noMatch));
   const refreshed = buildLocalToolSelection({ snapshot: offline, tools: [] });
-  assert.match(renderNodes(refreshed.view.body), /No belt covers the job/);
+  assert.ok(renderNodes(refreshed.view.body).includes(noMatch));
 });

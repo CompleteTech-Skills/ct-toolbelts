@@ -316,9 +316,10 @@ export function buildSearchSelection(
 
   let beltNotice: string | undefined;
   if (input.belts?.next === "single-items") {
-    beltNotice = input.belts.publicUnavailable
-      ? "No saved or imported belt covers the job. Public belts could not be searched."
-      : "No belt covers the job.";
+    beltNotice = "No match found among the belts we could check.";
+    if (input.belts.publicUnavailable) {
+      beltNotice += " Public belts could not be searched.";
+    }
   }
 
   const state = searchStateFrom(
