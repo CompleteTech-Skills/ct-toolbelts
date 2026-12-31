@@ -105,6 +105,15 @@ test("ordinary descriptions keep their leading action when they mention it", () 
     ],
     ["Checks links, but it needs a token.", task("check", "links")],
     ["Builds sites, while it hosts them.", task("build", "sites")],
+    ["Search files while this tool is offline.", task("search", "files")],
+    [
+      "Search the registry while the tool caches results.",
+      task("search", "the registry"),
+    ],
+    [
+      "Search files and build dashboards, while the tool stays local.",
+      task("search", "files and build dashboards"),
+    ],
     ["Scans repos but this tool also reports.", task("scan", "repos")],
     [
       "Checks links, but it also needs a token; it works offline.",

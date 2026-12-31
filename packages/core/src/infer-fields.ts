@@ -387,24 +387,26 @@ function inferTasks(description: string | undefined): Task[] | undefined {
       /\b(?:unlike|whereas|compared\s+(?:with|to))\b/iu.test(sentence) ||
       (clauses.length > 1 &&
         /\bwhile\s+(?:(?:this|the)\s+(?:tool|listing))\b/iu.test(sentence));
+    const comparisonCandidates = listingClauses.map(({ clause, subject }) =>
+      clause.slice((subject?.index ?? 0) + (subject?.[0].length ?? 0)),
+    );
     const candidates =
       hasComparisonMarker && listingClauses.length
-        ? listingClauses.map(({ clause, subject }) =>
-            clause.slice((subject?.index ?? 0) + (subject?.[0].length ?? 0)),
-          )
+        ? comparisonCandidates
         : clauses.slice(0, 1);
-    for (const candidate of candidates) {
+    let foundComparisonTask = false;
+    const addCandidate = (candidate: string): boolean => {
       const safeCandidate = candidate
         .replace(/\bUnlike\s+[^,;]+,\s*/iu, "")
         .trim();
       const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(safeCandidate);
-      if (!match) continue;
+      if (!match) return false;
       const word = (match[1] ?? "").toLowerCase();
       const verb = Object.hasOwn(verbForms, word) ? verbForms[word] : undefined;
       const object = (match[2] ?? "").split(/[,;]|\bwhen\b/iu, 1)[0]?.trim();
-      if (!verb || !object) continue;
+      if (!verb || !object) return false;
       const count = words(object).length;
-      if (count < 1 || count > 8 || object.length > 120) continue;
+      if (count < 1 || count > 8 || object.length > 120) return false;
       const task = { verb, object };
       if (
         !tasks.some(
@@ -414,8 +416,21 @@ function inferTasks(description: string | undefined): Task[] | undefined {
         )
       )
         tasks.push(task);
+      return true;
+    };
+    for (const candidate of candidates) {
+      const foundTask = addCandidate(candidate);
+      if (comparisonCandidates.includes(candidate) && foundTask)
+        foundComparisonTask = true;
       if (tasks.length === 5) break;
     }
+    if (
+      hasComparisonMarker &&
+      listingClauses.length &&
+      !foundComparisonTask &&
+      tasks.length < 5
+    )
+      addCandidate(clauses[0] ?? "");
     if (tasks.length === 5) break;
   }
   return tasks.length ? tasks : undefined;
