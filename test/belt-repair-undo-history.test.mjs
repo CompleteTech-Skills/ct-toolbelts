@@ -142,6 +142,42 @@ test("tracks a deleted and restored tool after rearranging servers", () => {
   assert.match(restored[0].fix, /sha256:/i);
 });
 
+test("keeps a skill diagnostic active when another skill field changes", () => {
+  const rev0 = makeBelt([...skill("site-check", BAD_COMMIT)]);
+  const rev1 = makeBelt([...skill("site-checker", BAD_COMMIT)]);
+
+  const history = buildBeltRepairUndoHistory([rev0, rev1]);
+  const current = history.revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
+test("keeps a tool diagnostic active when a sibling tool is renamed", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [
+      { name: "check_links", fingerprint: BAD_FINGERPRINT },
+      { name: "check_images", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("alpha", [
+      { name: "check_links", fingerprint: BAD_FINGERPRINT },
+      { name: "inspect_images", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+
+  const history = buildBeltRepairUndoHistory([rev0, rev1]);
+  const current = history.revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
 test("temporary syntax failure does not mark field errors fixed and final valid revision resolves all", () => {
   const rev0 = makeBelt([...skill("broken", BAD_COMMIT)], {
     version: "not-semver",

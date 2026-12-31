@@ -119,26 +119,21 @@ function canonicalize(value: unknown): unknown {
   return value;
 }
 
-function deleteFieldContext(
+function diagnosticContext(
   item: unknown,
   segments: (string | number)[],
 ): unknown {
-  const cloned = structuredClone(item);
-  let current: unknown = cloned;
-  for (let index = 2; index < segments.length - 1; index++) {
-    const segment = segments[index]!;
-    if (current === null || typeof current !== "object") return cloned;
-    current = (current as Record<string | number, unknown>)[segment];
+  if (item === null || typeof item !== "object") return item;
+  const record = item as Record<string, unknown>;
+  if (segments[2] !== "tools" || typeof segments[3] !== "number") {
+    // The item position separates otherwise identical siblings. Mutable skill
+    // metadata is deliberately excluded so edits do not change field identity.
+    return [record.kind];
   }
-  const last = segments.at(-1)!;
-  if (
-    current !== null &&
-    typeof current === "object" &&
-    !Array.isArray(current)
-  ) {
-    delete (current as Record<string | number, unknown>)[last];
-  }
-  return cloned;
+  // A tool's own name and fingerprint can be edited while a fingerprint
+  // diagnostic persists. Server identity and tool position separate siblings
+  // without including their mutable tool records.
+  return [record.kind, record.server, record.package, segments[3]];
 }
 
 function fallbackKey(problem: BeltProblem): string {
@@ -203,7 +198,7 @@ function problemKey(
   ) {
     return `field:${fallbackKey(problem)}`;
   }
-  const context = deleteFieldContext(items[itemIndex], segments);
+  const context = diagnosticContext(items[itemIndex], segments);
   return `field:${JSON.stringify([
     normalizedField(problem.field),
     problem.message,
