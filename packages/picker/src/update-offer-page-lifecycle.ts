@@ -101,7 +101,9 @@ export function createUpdateOfferPageLifecycle(
   let saveActionInFlight: Promise<PickerUpdate> | null = null;
   let transition: (() => void) | null = null;
   let lastOutcome: GainedItemsOutcome | null = null;
-  let saveAnswer: ((values: ActionValues) => void) | null = null;
+  let saveAnswer: ((values: ActionValues | null) => void) | null = null;
+  let queuedPresentations = 0;
+  let presentationShown = false;
   let presentationQueue: Promise<void> = Promise.resolve();
 
   const changed = (): void => {
@@ -157,6 +159,8 @@ export function createUpdateOfferPageLifecycle(
     library: observedLibrary,
     show(view) {
       if (state === "closed") return;
+      presentationShown = true;
+      if (queuedPresentations > 0) queuedPresentations -= 1;
       currentView = view;
       state = "offer";
       changed();
@@ -169,7 +173,7 @@ export function createUpdateOfferPageLifecycle(
       currentView = viewWithOutcome(view, outcome);
       changed();
       try {
-        const answer = new Promise<ActionValues>((resolve) => {
+        const answer = new Promise<ActionValues | null>((resolve) => {
           saveAnswer = resolve;
         });
         return await Promise.race([
@@ -178,7 +182,7 @@ export function createUpdateOfferPageLifecycle(
         ]);
       } finally {
         saveAnswer = null;
-        if (state === "prompt") {
+        if (state === "prompt" && queuedPresentations === 0) {
           state = "complete";
           changed();
         }
@@ -187,8 +191,10 @@ export function createUpdateOfferPageLifecycle(
   });
 
   const presentUpdate = (): Promise<GainedItemsOutcome> => {
+    queuedPresentations += 1;
     const presentation = presentationQueue.then(async () => {
       if (state === "closed") return { status: "not-saved" } as const;
+      presentationShown = false;
       try {
         const outcome = await bridge.presentUpdate();
         if (state === "offer") {
@@ -200,7 +206,7 @@ export function createUpdateOfferPageLifecycle(
         return outcome;
       } catch (error) {
         lastOutcome = null;
-        if (state === "offer") {
+        if (state === "offer" || state === "prompt") {
           state = "complete";
           currentView = terminalView(
             "The update offer could not be completed.",
@@ -208,6 +214,9 @@ export function createUpdateOfferPageLifecycle(
           changed();
         }
         throw error;
+      } finally {
+        if (!presentationShown && queuedPresentations > 0)
+          queuedPresentations -= 1;
       }
     });
     presentationQueue = presentation.then(
@@ -294,6 +303,7 @@ export function createUpdateOfferPageLifecycle(
     handleAction,
     close() {
       if (state === "closed") return;
+      saveAnswer?.(null);
       state = "closed";
       lastOutcome = null;
       bridge.close();

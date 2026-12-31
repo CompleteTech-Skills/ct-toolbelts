@@ -226,7 +226,10 @@ test("a pending save question stays answerable while an update waits", async () 
     };
     const saveResponse =
       await lifecycle.actions["save-question-answer"](answer);
-    assert.equal(typeof saveResponse.main, "string");
+    assert.match(
+      saveResponse.main,
+      new RegExp(`value="${UPDATE_BELT_ACTION}"`),
+    );
     assert.deepEqual(await queuedSave, answer);
 
     await waitForOffer(lifecycle);
@@ -235,6 +238,39 @@ test("a pending save question stays answerable while an update waits", async () 
     );
     assert.match(updateResponse.main, /Nothing was saved/);
     assert.deepEqual(await updatePromise, { status: "not-saved" });
+  });
+});
+
+test("closing resolves a pending save question and unblocks later prompts", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const promptShown = deferred();
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      savePrompt() {
+        promptShown.resolve();
+        return new Promise(() => {});
+      },
+    });
+
+    const queuedSave = lifecycle.prompt(
+      saveQuestionView(ordinaryQuestion),
+      ordinaryQuestion,
+      ordinaryEligibleItems,
+    );
+    await promptShown.promise;
+
+    lifecycle.close();
+    assert.equal(await queuedSave, null);
+    assert.equal(
+      await lifecycle.prompt(
+        saveQuestionView(ordinaryQuestion),
+        ordinaryQuestion,
+        ordinaryEligibleItems,
+      ),
+      null,
+    );
   });
 });
 
