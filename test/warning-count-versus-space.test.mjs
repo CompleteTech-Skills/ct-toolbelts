@@ -534,7 +534,7 @@ test("keeps a small multiplier increase visible for ordinary tools", () => {
     result,
     25.00000000000002,
     "25.00000000000002",
-    "occupied space",
+    "occupied space based on the rounded totals",
   );
 });
 
@@ -558,7 +558,7 @@ test("keeps a narrow count lead for a resident skill and new tools", () => {
     result,
     24.99999999999998,
     "24.99999999999998",
-    "item count",
+    "item count based on the rounded totals",
   );
 });
 
@@ -569,7 +569,12 @@ test("compares before rounding even when both terms round to the same number", (
     100,
     0.9999999999999998,
   );
-  assertContribution(result, 0.5, "just under 0.5", "item count");
+  assertContribution(
+    result,
+    0.5,
+    "just under 0.5",
+    "item count based on the rounded totals",
+  );
 });
 
 test("display rounding cannot move space to the other side of count", () => {
@@ -633,4 +638,148 @@ test("marks positive contributions that round to zero unavailable", () => {
 test("rounds a representable subnormal space contribution only once", () => {
   const result = expandedWarning(1, 1, 100, Number.MIN_VALUE);
   assertContribution(result, Number.MIN_VALUE, "about 5e-324", "item count");
+});
+
+function explainWithInput(input, score = calculateLoadScore(input)) {
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  return explainWarningCountVersusSpace(score, warning, {
+    input,
+    includeExplanation: true,
+  });
+}
+
+const largeResidentLoad = {
+  residentCount: 1_999_999_999_999_999,
+  residentTokens: 1e16,
+  multiplier: 2e13,
+};
+
+for (const [term, load, display, value, formatted, leader] of [
+  [
+    "occupied tokens",
+    { items: [{ kind: "tool", tokens: 1, loaded: true }], totalContext: 1e16 },
+    "2000000000000000.1",
+    1_000_000_000_000_000.1,
+    "1,000,000,000,000,000.1",
+    "occupied space",
+  ],
+  [
+    "available capacity",
+    { items: [{ kind: "tool", tokens: 0, loaded: true }], freeContext: 1 },
+    "1999999999999999.9",
+    999_999_999_999_999.9,
+    "999,999,999,999,999.9",
+    "item count",
+  ],
+]) {
+  const input = { ...largeResidentLoad, ...load };
+
+  test(`uses the original input when rounding ${term} hides a tenth-point lead`, () => {
+    const result = explainWithInput(input);
+    assert.equal(result.multiplier, input.multiplier);
+    assert.equal(result.score.tokensUsed, 1e16);
+    assert.equal(result.score.contextCapacity, 1e16);
+    assert.equal(result.headline, `!! Strong warning: ${display}`);
+    assert.equal(result.itemCountContribution, 1e15);
+    assertContribution(result, value, formatted, leader);
+  });
+
+  test(`withholds the space contribution when rounding ${term} changes the headline`, () => {
+    const result = expandedLoad(input);
+    assert.equal(result.spaceContribution, null);
+    assert.equal(result.percentUsed, 100);
+    for (const output of renderings(result)) {
+      assert.ok(output.includes(`!! Strong warning: ${display}`));
+      assert.match(output, /contribution: unavailable/);
+      assert.match(
+        output,
+        /rounded totals cannot reproduce the displayed score/i,
+      );
+      assert.doesNotMatch(
+        output,
+        /contribute equally|More of the score|just (over|under)/,
+      );
+      assert.match(output, /Confirm before loading/);
+    }
+  });
+}
+
+test("qualifies a score-only tie when even the headline hides a fractional token", () => {
+  const input = {
+    items: [
+      { kind: "skill", tokens: 1, loaded: false, resident: true },
+      { kind: "tool", tokens: 1e-17, loaded: true },
+    ],
+    freeContext: 49,
+    multiplier: 1,
+  };
+  const tie = {
+    ...input,
+    items: [input.items[0], { ...input.items[1], tokens: 0 }],
+  };
+  const estimated = expandedLoad(input);
+  assert.deepEqual(estimated.score, calculateLoadScore(tie));
+  for (const output of renderings(estimated)) {
+    assert.match(output, /contribute equally based on the rounded totals/);
+  }
+  const exact = explainWithInput(input);
+  assert.equal(exact.itemCountContribution, 1);
+  assertContribution(exact, 1, "just over 1", "occupied space");
+  for (const output of renderings(explainWithInput(tie))) {
+    assert.match(output, /Item count and occupied space contribute equally\./);
+  }
+});
+
+test("rejects original inputs for a different load even when the display matches", () => {
+  const input = {
+    items: [{ kind: "tool", tokens: 200, loaded: true }],
+    totalContext: 100_000,
+  };
+  const score = calculateLoadScore(input);
+  const other = { ...input, items: [{ ...input.items[0], tokens: 201 }] };
+  assert.equal(calculateLoadScore(other).display, score.display);
+  assert.throws(() => explainWithInput(other, score), /input does not match/);
+});
+
+test("rejects a conflicting multiplier even when it leaves the headline unchanged", () => {
+  const input = {
+    items: [{ kind: "tool", tokens: 200, loaded: true }],
+    totalContext: 100_000,
+    multiplier: 5,
+  };
+  const score = calculateLoadScore(input);
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  assert.throws(
+    () =>
+      explainWarningCountVersusSpace(score, warning, {
+        input,
+        multiplier: 5.000000000000004,
+      }),
+    /multiplier does not match/,
+  );
+});
+
+test("keeps a score-only contribution when core adjusts the count to zero", () => {
+  const score = calculateLoadScore(
+    {
+      items: [{ kind: "tool", tokens: 200, loaded: true }],
+      totalContext: 100_000,
+    },
+    -1,
+  );
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  const result = explainWarningCountVersusSpace(score, warning, {
+    includeExplanation: true,
+  });
+  assert.equal(result.itemCountContribution, 0);
+  assertContribution(result, 0.5, "0.5", "occupied space");
 });

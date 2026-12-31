@@ -1,9 +1,17 @@
-import type { LoadScore, LoadScoreLevel } from "../../core/src/load-score.ts";
+import {
+  calculateLoadScore,
+  exactLoadScoreRaw,
+  type LoadScore,
+  type LoadScoreInput,
+  type LoadScoreLevel,
+} from "../../core/src/load-score.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 import type { ScoreWarning } from "./score-warning.ts";
 
 export type WarningCountVersusSpaceOptions = {
-  /** Multiplier used when computing the LoadScore; defaults to 5. */
+  /** Original load used to compute the score, before its totals were rounded. */
+  readonly input?: LoadScoreInput;
+  /** Must agree with input.multiplier if supplied. Defaults to that value or 5. */
   readonly multiplier?: number;
   /** Optional estimate label supplied by the caller, preserved verbatim. */
   readonly estimateLabel?: string | null;
@@ -98,17 +106,10 @@ function confirmationLine(confirm: ScoreWarning["confirm"]): string | null {
 type SpaceBreakdown = Pick<
   WarningCountVersusSpace,
   "percentUsed" | "spaceContribution"
-> & { leader: "item count" | "occupied space" | "tie" | null };
-
-// Match core's interpretation of each input as a decimal, including exponents.
-function decimalParts(value: number) {
-  const [mantissa, exponent] = value.toExponential().split("e");
-  const digits = mantissa.replace(".", "");
-  return {
-    coefficient: BigInt(digits),
-    exponent: Number(exponent) - digits.length + 1,
-  };
-}
+> & {
+  leader: "item count" | "occupied space" | "tie" | null;
+  comparison?: "rounded" | "inconsistent";
+};
 
 // Round the ratio once to the nearest binary64 value, with ties to even.
 // Converting either side to Number before division can overflow or lose bits.
@@ -145,6 +146,7 @@ function roundContribution(
 function computeSpaceBreakdown(
   score: LoadScore,
   multiplier: number,
+  input: LoadScoreInput | undefined,
 ): SpaceBreakdown {
   const { contextCapacity, tokensUsed, percentUsed } = score;
   if (
@@ -155,19 +157,51 @@ function computeSpaceBreakdown(
     return { percentUsed: null, spaceContribution: null, leader: null };
   }
 
-  // Space contributes 50 × tokens × multiplier / capacity. Use the totals
-  // directly: the percentage and the combined score may already have lost bits.
-  const tokens = decimalParts(tokensUsed);
-  const factor = decimalParts(multiplier);
-  const capacity = decimalParts(contextCapacity);
-  const exponent = tokens.exponent + factor.exponent - capacity.exponent;
-  const numerator =
-    50n *
-    tokens.coefficient *
-    factor.coefficient *
-    10n ** BigInt(Math.max(0, exponent));
-  const denominator =
-    capacity.coefficient * 10n ** BigInt(Math.max(0, -exponent));
+  const percentage =
+    Number.isFinite(percentUsed) && (percentUsed !== 0 || tokensUsed === 0)
+      ? percentUsed
+      : null;
+
+  // Without the original items, score the reported totals as one aggregate.
+  // A count-adjusted score can have tokens but no counted items. In that
+  // case cancel the one resident required to carry the aggregate tokens.
+  const adjustment = !input && score.itemCount === 0 && tokensUsed > 0 ? -1 : 0;
+  const source: LoadScoreInput = input
+    ? { ...input, multiplier }
+    : {
+        items: [],
+        residentCount: score.itemCount - adjustment,
+        residentTokens: tokensUsed,
+        totalContext: contextCapacity,
+        multiplier,
+      };
+  const reconstructed = calculateLoadScore(source, adjustment);
+  if (
+    reconstructed.itemCount !== score.itemCount ||
+    reconstructed.tokensUsed !== tokensUsed ||
+    reconstructed.contextCapacity !== contextCapacity ||
+    reconstructed.display !== score.display ||
+    (input &&
+      (reconstructed.rawScore !== score.rawScore ||
+        reconstructed.percentUsed !== percentUsed))
+  ) {
+    if (input) throw new RangeError("input does not match the load score");
+    return {
+      percentUsed: percentage,
+      spaceContribution: null,
+      leader: null,
+      comparison: "inconsistent",
+    };
+  }
+
+  // Subtract the count term before converting either term to a number.
+  const raw = exactLoadScoreRaw(source);
+  if (raw === null) {
+    return { percentUsed: percentage, spaceContribution: null, leader: null };
+  }
+  const count = BigInt(score.itemCount - adjustment);
+  const numerator = 2n * raw.numerator - count * raw.denominator;
+  const denominator = 2n * raw.denominator;
   const difference = 2n * numerator - BigInt(score.itemCount) * denominator;
   const spaceContribution = roundContribution(numerator, denominator);
   let leader: SpaceBreakdown["leader"] = null;
@@ -177,12 +211,15 @@ function computeSpaceBreakdown(
     else leader = "tie";
   }
   return {
-    percentUsed:
-      Number.isFinite(percentUsed) && (percentUsed !== 0 || tokensUsed === 0)
-        ? percentUsed
-        : null,
+    percentUsed: percentage,
     spaceContribution,
     leader,
+    // Equal terms would give a total of exactly itemCount. At that display
+    // value the headline cannot resolve a tie or a lead below half a tenth.
+    comparison:
+      !input && score.display === String(score.itemCount)
+        ? "rounded"
+        : undefined,
   };
 }
 
@@ -190,7 +227,7 @@ function buildExplanationLines(
   score: LoadScore,
   multiplier: number,
   itemCountContribution: number,
-  { percentUsed, spaceContribution, leader }: SpaceBreakdown,
+  { percentUsed, spaceContribution, leader, comparison }: SpaceBreakdown,
   estimateLabel: string | null,
 ): string[] {
   const lines: string[] = [
@@ -225,10 +262,16 @@ function buildExplanationLines(
     lines.push(
       `Occupied space: ${usage} with multiplier ${formatNumber(multiplier)} (contribution: ${contribution}).`,
     );
-    if (leader === "tie") {
-      lines.push("Item count and occupied space contribute equally.");
+    const qualifier =
+      comparison === "rounded" ? " based on the rounded totals" : "";
+    if (comparison === "inconsistent") {
+      lines.push("The rounded totals cannot reproduce the displayed score.");
+    } else if (leader === "tie") {
+      lines.push(
+        `Item count and occupied space contribute equally${qualifier}.`,
+      );
     } else if (leader !== null) {
-      lines.push(`More of the score comes from ${leader}.`);
+      lines.push(`More of the score comes from ${leader}${qualifier}.`);
     }
   }
 
@@ -293,7 +336,15 @@ export function explainWarningCountVersusSpace(
   warning: ScoreWarning,
   options: WarningCountVersusSpaceOptions = {},
 ): WarningCountVersusSpace {
-  const multiplier = validateMultiplier(options.multiplier);
+  const multiplier = validateMultiplier(
+    options.multiplier ?? options.input?.multiplier,
+  );
+  if (
+    options.input?.multiplier !== undefined &&
+    options.input.multiplier !== multiplier
+  ) {
+    throw new RangeError("multiplier does not match the original input");
+  }
   const frozenScore: LoadScore = Object.freeze({ ...score });
   const frozenWarning: ScoreWarning = Object.freeze({ ...warning });
   const estimateLabel =
@@ -303,7 +354,7 @@ export function explainWarningCountVersusSpace(
   const includeExplanation = options.includeExplanation === true;
 
   const itemCountContribution = frozenScore.itemCount / 2;
-  const space = computeSpaceBreakdown(frozenScore, multiplier);
+  const space = computeSpaceBreakdown(frozenScore, multiplier, options.input);
   const headline = formatHeadline(frozenScore);
   const explanationLines = Object.freeze(
     buildExplanationLines(
