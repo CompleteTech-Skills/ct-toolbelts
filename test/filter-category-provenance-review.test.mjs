@@ -245,8 +245,38 @@ test("the filter action retains search text and the review stays off the selecte
   assert.equal(filterCategoryProvenanceReviewView(selected.state), null);
 });
 
+test("losing a tag match only makes that result unavailable", () => {
+  const state = startFilteredNavigation(
+    {
+      all: () =>
+        ["a", "b"].map((id) =>
+          entry(id, { category: stated(category), sourceTags: ["alpha"] }),
+        ),
+    },
+    { text: "alpha", filters: { category } },
+  );
+  const view = filterCategoryProvenanceReviewView({
+    ...state,
+    session: {
+      ...state.session,
+      details(id) {
+        const item = state.session.details(id);
+        return id === "a" ? { ...item, sourceTags: ["beta"] } : item;
+      },
+    },
+  });
+  assert.match(
+    view.announcement,
+    /1 stated by the source, 0 worked out by Tool Belts, 1 unavailable/,
+  );
+  assert.deepEqual(
+    elements(view.body, "li").map((row) => row.children),
+    [["Result 2. PDF reader (skill)"], ["Result 1"]],
+  );
+});
+
 for (const field of ["name", "description"]) {
-  test(`a refreshed session cannot supply a result that lost its search match beyond the truncated ${field}`, () => {
+  test(`refreshed details cannot supply a result that lost its search match beyond the truncated ${field}`, () => {
     function page(word) {
       const item = checkIndexEntry(
         entry("a", {
@@ -273,18 +303,24 @@ for (const field of ["name", "description"]) {
       `Result 1. ${original.session.details("a").name} (skill)`,
     );
 
-    const stale = filterCategoryProvenanceReviewView({
-      ...original,
-      session: refreshed.session,
-    });
-    assert.match(
-      stale.announcement,
-      /0 stated by the source, 0 worked out by Tool Belts, 1 unavailable/,
-    );
-    assert.deepEqual(
-      elements(stale.body, "li").map((row) => row.children),
-      [["Result 1"]],
-    );
+    for (const session of [
+      refreshed.session,
+      { ...original.session, details: refreshed.session.details },
+    ]) {
+      const stale = filterCategoryProvenanceReviewView({
+        ...original,
+        session,
+      });
+      assert.match(renderNodes(stale.body), /Details unavailable \(1\)/);
+      assert.match(
+        stale.announcement,
+        /0 stated by the source, 0 worked out by Tool Belts, 1 unavailable/,
+      );
+      assert.deepEqual(
+        elements(stale.body, "li").map((row) => row.children),
+        [["Result 1"]],
+      );
+    }
   });
 }
 

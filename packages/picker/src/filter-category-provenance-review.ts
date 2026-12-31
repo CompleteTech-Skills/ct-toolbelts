@@ -1,8 +1,4 @@
-import { taskText } from "../../core/src/index-entry.ts";
-import {
-  formatLine,
-  searchValueMatchesQueryWord,
-} from "../../core/src/index-search.ts";
+import { searchIndex } from "../../core/src/index-search.ts";
 import type { FilteredNavigationState } from "./filtered-result-navigation.ts";
 import {
   actionForm,
@@ -62,12 +58,8 @@ export function filterCategoryProvenanceReviewView(
       entry.id !== hit.id ||
       entry.name !== names[index] ||
       entry.category?.value !== category ||
-      (kind !== undefined && entry.kind.value !== kind) ||
-      (task !== undefined &&
-        !entry.tasks?.value.some((value) =>
-          searchValueMatchesQueryWord(taskText(value), task),
-        )) ||
-      formatLine(entry) !== hit.line
+      // The displayed line can omit the only field or word that matched.
+      searchIndex([entry], { text, filters }).hits[0]?.line !== hit.line
     ) {
       unavailable.push(rank);
       continue;
