@@ -11,6 +11,8 @@ import type { ScoreWarning } from "./score-warning.ts";
 export type WarningCountVersusSpaceOptions = {
   /** Original load used to compute the score, before its totals were rounded. */
   readonly input?: LoadScoreInput;
+  /** Adjustment passed to calculateLoadScore with input, e.g. -1 for a synthetic listing. */
+  readonly itemCountAdjustment?: -1 | 0;
   /** Must agree with input.multiplier if supplied. Defaults to that value or 5. */
   readonly multiplier?: number;
   /** Optional estimate label supplied by the caller, preserved verbatim. */
@@ -108,7 +110,7 @@ type SpaceBreakdown = Pick<
   "percentUsed" | "spaceContribution"
 > & {
   leader: "item count" | "occupied space" | "tie" | null;
-  comparison?: "rounded" | "inconsistent";
+  comparison?: "rounded" | "inconsistent" | "precision";
 };
 
 // Round the ratio once to the nearest binary64 value, with ties to even.
@@ -146,7 +148,7 @@ function roundContribution(
 function computeSpaceBreakdown(
   score: LoadScore,
   multiplier: number,
-  input: LoadScoreInput | undefined,
+  { input, itemCountAdjustment = 0 }: WarningCountVersusSpaceOptions,
 ): SpaceBreakdown {
   const { contextCapacity, tokensUsed, percentUsed } = score;
   if (
@@ -165,7 +167,11 @@ function computeSpaceBreakdown(
   // Without the original items, score the reported totals as one aggregate.
   // A count-adjusted score can have tokens but no counted items. In that
   // case cancel the one resident required to carry the aggregate tokens.
-  const adjustment = !input && score.itemCount === 0 && tokensUsed > 0 ? -1 : 0;
+  const adjustment = input
+    ? itemCountAdjustment
+    : score.itemCount === 0 && tokensUsed > 0
+      ? -1
+      : 0;
   const source: LoadScoreInput = input
     ? { ...input, multiplier }
     : {
@@ -181,26 +187,26 @@ function computeSpaceBreakdown(
     reconstructed.tokensUsed !== tokensUsed ||
     reconstructed.contextCapacity !== contextCapacity ||
     reconstructed.display !== score.display ||
-    (input &&
-      (reconstructed.rawScore !== score.rawScore ||
-        reconstructed.percentUsed !== percentUsed))
+    reconstructed.rawScore !== score.rawScore ||
+    reconstructed.percentUsed !== percentUsed
   ) {
     if (input) throw new RangeError("input does not match the load score");
     return {
       percentUsed: percentage,
       spaceContribution: null,
       leader: null,
-      comparison: "inconsistent",
+      comparison:
+        reconstructed.display === score.display ? "precision" : "inconsistent",
     };
   }
 
-  // Subtract the count term before converting either term to a number.
+  // exactLoadScoreRaw includes the unadjusted count, even for a listing.
   const raw = exactLoadScoreRaw(source);
   if (raw === null) {
     return { percentUsed: percentage, spaceContribution: null, leader: null };
   }
-  const count = BigInt(score.itemCount - adjustment);
-  const numerator = 2n * raw.numerator - count * raw.denominator;
+  const unadjustedCount = BigInt(score.itemCount) - BigInt(adjustment);
+  const numerator = 2n * raw.numerator - unadjustedCount * raw.denominator;
   const denominator = 2n * raw.denominator;
   const difference = 2n * numerator - BigInt(score.itemCount) * denominator;
   const spaceContribution = roundContribution(numerator, denominator);
@@ -266,6 +272,10 @@ function buildExplanationLines(
       comparison === "rounded" ? " based on the rounded totals" : "";
     if (comparison === "inconsistent") {
       lines.push("The rounded totals cannot reproduce the displayed score.");
+    } else if (comparison === "precision") {
+      lines.push(
+        "The rounded totals lack the precision needed to reproduce the score or percentage.",
+      );
     } else if (leader === "tie") {
       lines.push(
         `Item count and occupied space contribute equally${qualifier}.`,
@@ -354,7 +364,7 @@ export function explainWarningCountVersusSpace(
   const includeExplanation = options.includeExplanation === true;
 
   const itemCountContribution = frozenScore.itemCount / 2;
-  const space = computeSpaceBreakdown(frozenScore, multiplier, options.input);
+  const space = computeSpaceBreakdown(frozenScore, multiplier, options);
   const headline = formatHeadline(frozenScore);
   const explanationLines = Object.freeze(
     buildExplanationLines(

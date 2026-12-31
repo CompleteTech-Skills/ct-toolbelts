@@ -783,3 +783,107 @@ test("keeps a score-only contribution when core adjusts the count to zero", () =
   assert.equal(result.itemCountContribution, 0);
   assertContribution(result, 0.5, "0.5", "occupied space");
 });
+
+for (const residentCount of [0, 2]) {
+  test(`counts listing tokens without counting the listing alongside ${residentCount} residents`, () => {
+    const input = {
+      items: [
+        {
+          kind: "tool",
+          tokens: 4_000,
+          loaded: true,
+          definitionInContext: false,
+        },
+        { kind: "skill", tokens: 3_000, loaded: false, inContext: true },
+      ],
+      totalContext: 10_000,
+      residentCount,
+      residentTokens: 0,
+    };
+    const score = calculateLoadScore(input, -1);
+    const warning = describeScore(score, {
+      estimate: false,
+      personPresent: false,
+    });
+    assert.throws(
+      () => explainWarningCountVersusSpace(score, warning, { input }),
+      /input does not match/,
+    );
+    const result = explainWarningCountVersusSpace(score, warning, {
+      input,
+      itemCountAdjustment: -1,
+      includeExplanation: true,
+    });
+    assert.equal(
+      result.headline,
+      `!! Strong warning: ${75 + residentCount / 2}`,
+    );
+    assert.equal(result.itemCountContribution, residentCount / 2);
+    assertContribution(result, 75, "75", "occupied space");
+    assert.equal(result.warning.confirm, "waiting");
+    assert.equal(mayLoad(result.warning, true), false);
+    for (const output of renderings(result)) {
+      assert.ok(output.includes(SLOW_DOWN_MESSAGE));
+      assert.match(
+        output,
+        /Waiting for a person to confirm; loading is paused/,
+      );
+      assert.ok(
+        output.includes(
+          `Item count: ${residentCount} (contribution: ${residentCount / 2})`,
+        ),
+      );
+      assert.match(output, /Occupied tokens: 3,000/);
+      assert.match(
+        output,
+        /30% of capacity with multiplier 5 \(contribution: 75\)/,
+      );
+    }
+  });
+}
+
+// The two decimal inputs add to 4.5e-323, but tokensUsed rounds to 4.4e-323.
+for (const [changed, totalContext, multiplier, contribution] of [
+  [["percentUsed", "rawScore"], 1e-14, 5e306, 1.125],
+  [["percentUsed"], 1e-14, 1, 2.25e-307],
+  [["rawScore"], 50, 4e307, 1.8e-15],
+]) {
+  test(`withholds space when rounded tokens change ${changed.join(" and ")} but preserve the headline`, () => {
+    const input = {
+      items: [5e-324, 4e-323].map((tokens) => ({
+        kind: "tool",
+        loaded: true,
+        tokens,
+      })),
+      residentCount: 48,
+      residentTokens: 0,
+      totalContext,
+      multiplier,
+    };
+    const result = expandedLoad(input);
+    const { score } = result;
+    const rounded = calculateLoadScore({
+      ...input,
+      items: [],
+      residentCount: score.itemCount,
+      residentTokens: score.tokensUsed,
+    });
+    assert.equal(rounded.display, score.display);
+    assert.deepEqual(
+      ["percentUsed", "rawScore"].filter((key) => rounded[key] !== score[key]),
+      changed,
+    );
+    assert.equal(result.percentUsed, score.percentUsed);
+    assert.equal(result.spaceContribution, null);
+    for (const output of renderings(result)) {
+      assert.match(output, /contribution: unavailable/);
+      assert.match(output, /precision/);
+      assert.doesNotMatch(
+        output,
+        /contribute equally|More of the score|cannot reproduce the displayed score/,
+      );
+    }
+    const exact = explainWithInput(input);
+    assertContribution(exact, contribution, String(contribution), "item count");
+  });
+}
