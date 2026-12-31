@@ -18,6 +18,7 @@ import {
 } from "../../core/src/local-query-pages.ts";
 import {
   readIndexFilters,
+  taskOptions,
   type FilterName,
   type IndexFilters,
 } from "./index-filters.ts";
@@ -499,12 +500,7 @@ function renderViewForState(
   session: LocalQuerySession | null,
   result: IndexSearchResult | null,
 ): PickerView {
-  const tasks = [
-    ...new Set(
-      allEntries.flatMap((entry) => entry.tasks?.value.map(taskText) ?? []),
-    ),
-  ];
-  const form = buildFilterForm(text, filters, tasks);
+  const form = buildFilterForm(text, filters, taskOptions(allEntries));
   const browse = categoryBrowseCountsView(
     buildCategoryBrowseCounts(allEntries, text, filters),
     text,

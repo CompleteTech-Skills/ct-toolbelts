@@ -189,20 +189,43 @@ function selectFormsById(view) {
   return map;
 }
 
+test("one case-insensitive task option selects both link entries in either order", async () => {
+  // Navigation recomputes inferred tasks, so compare the same stated tasks.
+  const entries = homonymousEntries().filter(
+    (entry) => entry.tasks.origin === "stated",
+  );
+  for (const rows of [entries, entries.toReversed()]) {
+    const view = indexFilterView(rows, { task: "CHECK LINKS" });
+    const index = await openLocalIndex(memoryFile());
+    await index.add("saved", rows);
+    const navigation = handleFilteredNavigation(index, {
+      action: ["filter-index"],
+      task: ["CHECK LINKS"],
+    });
+    assert.equal(navigation.ok, true);
+    const options = selectOptions(view, "task");
+    assert.deepEqual(selectOptions(navigation.view, "task"), options);
+    assert.deepEqual(
+      options.filter((option) => option.selected),
+      [{ value: "check Links", selected: true }],
+    );
+    assert.deepEqual(resultHeadingNames(view).sort(), [
+      "Link Checker Lower",
+      "Link Checker Title",
+    ]);
+    const html = renderNodes(view.body);
+    assert.match(html, /check links \(stated by the source\)/);
+    assert.match(html, /check Links \(stated by the source\)/);
+  }
+});
+
 test("indexFilterView keeps homonymous tasks distinct across task, category, and remove-category recovery", () => {
   const entries = homonymousEntries();
 
   const initial = indexFilterView(entries, {});
   assert.deepEqual(
     selectOptions(initial, "task").map((option) => option.value),
-    [
-      "",
-      "check links",
-      "check Links",
-      "check secrets",
-      "rotate secrets",
-      "rotate keys",
-    ],
+    ["", "check Links", "check secrets", "rotate keys", "rotate secrets"],
   );
   assert.deepEqual(categoryCounts(initial), [
     "security (2)",
@@ -351,7 +374,7 @@ test("handleFilteredNavigation keeps same-task different-capitalization entries 
     selectOptions(taskOutcome.view, "task")
       .filter((option) => option.selected)
       .map((option) => option.value),
-    ["check links", "check Links"],
+    ["check Links"],
   );
 
   // Select each entry individually even though their stated task differs only in case.
@@ -439,7 +462,7 @@ test("handleFilteredNavigation keeps same-task different-capitalization entries 
     selectOptions(recovered.view, "task")
       .filter((option) => option.selected)
       .map((option) => option.value),
-    ["check links", "check Links"],
+    ["check Links"],
   );
   assert.deepEqual(accessibilityProblems(recovered.view), []);
 

@@ -180,7 +180,8 @@ function selectField(
   );
 }
 
-function taskOptions(entries: readonly IndexEntry[]): string[] {
+/** One observed spelling per lowercase task key, in key order. */
+export function taskOptions(entries: readonly IndexEntry[]): string[] {
   const byKey = new Map<string, string>();
   for (const entry of entries) {
     for (const task of entry.tasks?.value ?? []) {
