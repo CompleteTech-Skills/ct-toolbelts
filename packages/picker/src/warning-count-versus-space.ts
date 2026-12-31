@@ -64,9 +64,15 @@ function formatNumber(value: number): string {
 }
 
 function formatCalculated(value: number, compareWith?: number): string {
+  // Subnormal results may have lost significant digits before formatting.
+  if (value > 0 && value < 2 ** -1022) return `about ${formatNumber(value)}`;
   const rounded = Number(value.toPrecision(8));
   // Never round a difference away or make equal contributions look different.
-  if (rounded === value || rounded === compareWith || value === compareWith) {
+  if (
+    rounded === value ||
+    (compareWith !== undefined &&
+      Math.sign(rounded - compareWith) !== Math.sign(value - compareWith))
+  ) {
     return formatNumber(value);
   }
   return `about ${formatNumber(rounded)}`;
@@ -92,61 +98,99 @@ function confirmationLine(confirm: ScoreWarning["confirm"]): string | null {
 type SpaceBreakdown = Pick<
   WarningCountVersusSpace,
   "percentUsed" | "spaceContribution"
->;
+> & { leader: "item count" | "occupied space" | "tie" | null };
+
+// Match core's interpretation of each input as a decimal, including exponents.
+function decimalParts(value: number) {
+  const [mantissa, exponent] = value.toExponential().split("e");
+  const digits = mantissa.replace(".", "");
+  return {
+    coefficient: BigInt(digits),
+    exponent: Number(exponent) - digits.length + 1,
+  };
+}
+
+// Round the ratio once to the nearest binary64 value, with ties to even.
+// Converting either side to Number before division can overflow or lose bits.
+function roundContribution(
+  numerator: bigint,
+  denominator: bigint,
+): number | null {
+  if (numerator === 0n) return 0;
+
+  let exponent = numerator.toString(2).length - denominator.toString(2).length;
+  const belowPower =
+    exponent >= 0
+      ? numerator < denominator << BigInt(exponent)
+      : numerator << BigInt(-exponent) < denominator;
+  if (belowPower) exponent--;
+  if (exponent > 1023) return null;
+
+  // Normal values have 53 significant bits. Subnormals share a fixed step.
+  const shift = Math.max(exponent - 52, -1074);
+  const dividend = numerator << BigInt(Math.max(0, -shift));
+  const divisor = denominator << BigInt(Math.max(0, shift));
+  let mantissa = dividend / divisor;
+  const twiceRemainder = 2n * (dividend % divisor);
+  if (
+    twiceRemainder > divisor ||
+    (twiceRemainder === divisor && mantissa % 2n !== 0n)
+  ) {
+    mantissa++;
+  }
+  const value = Number(mantissa) * 2 ** shift;
+  return value > 0 && Number.isFinite(value) ? value : null;
+}
 
 function computeSpaceBreakdown(
   score: LoadScore,
   multiplier: number,
-  itemCountContribution: number,
 ): SpaceBreakdown {
-  const { contextCapacity, rawScore } = score;
+  const { contextCapacity, tokensUsed, percentUsed } = score;
   if (
-    score.percentUsed === null ||
+    percentUsed === null ||
     contextCapacity === null ||
     contextCapacity === 0
   ) {
-    return { percentUsed: null, spaceContribution: null };
-  }
-  if (score.percentUsed === 0 && score.tokensUsed > 0) {
-    // The percentage underflowed. Scale the tiny token total before dividing.
-    return {
-      percentUsed: null,
-      spaceContribution: (score.tokensUsed * multiplier * 50) / contextCapacity,
-    };
-  }
-  const percentUsed = Number.isFinite(score.percentUsed)
-    ? score.percentUsed
-    : null;
-  if (multiplier === 0) return { percentUsed, spaceContribution: 0 };
-
-  // Core can still compute a finite score when the percentage or product
-  // overflows. Only subtract in that case, to preserve small contributions.
-  const scaled = multiplier * score.percentUsed;
-  if (!Number.isFinite(scaled)) {
-    return {
-      percentUsed,
-      spaceContribution:
-        rawScore !== null && Number.isFinite(rawScore)
-          ? rawScore - itemCountContribution
-          : null,
-    };
+    return { percentUsed: null, spaceContribution: null, leader: null };
   }
 
-  const contribution = scaled / 2;
-  // Division and scaling can move an exact tie a few floating-point steps.
-  const tolerance = 4 * Number.EPSILON * itemCountContribution;
-  const spaceContribution =
-    Math.abs(contribution - itemCountContribution) <= tolerance
-      ? itemCountContribution
-      : contribution;
-  return { percentUsed, spaceContribution };
+  // Space contributes 50 × tokens × multiplier / capacity. Use the totals
+  // directly: the percentage and the combined score may already have lost bits.
+  const tokens = decimalParts(tokensUsed);
+  const factor = decimalParts(multiplier);
+  const capacity = decimalParts(contextCapacity);
+  const exponent = tokens.exponent + factor.exponent - capacity.exponent;
+  const numerator =
+    50n *
+    tokens.coefficient *
+    factor.coefficient *
+    10n ** BigInt(Math.max(0, exponent));
+  const denominator =
+    capacity.coefficient * 10n ** BigInt(Math.max(0, -exponent));
+  const difference = 2n * numerator - BigInt(score.itemCount) * denominator;
+  const spaceContribution = roundContribution(numerator, denominator);
+  let leader: SpaceBreakdown["leader"] = null;
+  if (spaceContribution !== null) {
+    if (difference > 0n) leader = "occupied space";
+    else if (difference < 0n) leader = "item count";
+    else leader = "tie";
+  }
+  return {
+    percentUsed:
+      Number.isFinite(percentUsed) && (percentUsed !== 0 || tokensUsed === 0)
+        ? percentUsed
+        : null,
+    spaceContribution,
+    leader,
+  };
 }
 
 function buildExplanationLines(
   score: LoadScore,
   multiplier: number,
   itemCountContribution: number,
-  { percentUsed, spaceContribution }: SpaceBreakdown,
+  { percentUsed, spaceContribution, leader }: SpaceBreakdown,
   estimateLabel: string | null,
 ): string[] {
   const lines: string[] = [
@@ -170,21 +214,21 @@ function buildExplanationLines(
       percentUsed === null
         ? "percentage unavailable"
         : `${formatCalculated(percentUsed)}% of capacity`;
-    const contribution =
-      spaceContribution === null
-        ? "unavailable"
-        : formatCalculated(spaceContribution, itemCountContribution);
+    let contribution = "unavailable";
+    if (spaceContribution !== null) {
+      contribution = formatCalculated(spaceContribution, itemCountContribution);
+      if (spaceContribution === itemCountContribution && leader !== "tie") {
+        const direction = leader === "occupied space" ? "over" : "under";
+        contribution = `just ${direction} ${contribution}`;
+      }
+    }
     lines.push(
       `Occupied space: ${usage} with multiplier ${formatNumber(multiplier)} (contribution: ${contribution}).`,
     );
-    if (spaceContribution !== null) {
-      if (itemCountContribution > spaceContribution) {
-        lines.push("More of the score comes from item count.");
-      } else if (spaceContribution > itemCountContribution) {
-        lines.push("More of the score comes from occupied space.");
-      } else {
-        lines.push("Item count and occupied space contribute equally.");
-      }
+    if (leader === "tie") {
+      lines.push("Item count and occupied space contribute equally.");
+    } else if (leader !== null) {
+      lines.push(`More of the score comes from ${leader}.`);
     }
   }
 
@@ -259,11 +303,7 @@ export function explainWarningCountVersusSpace(
   const includeExplanation = options.includeExplanation === true;
 
   const itemCountContribution = frozenScore.itemCount / 2;
-  const space = computeSpaceBreakdown(
-    frozenScore,
-    multiplier,
-    itemCountContribution,
-  );
+  const space = computeSpaceBreakdown(frozenScore, multiplier);
   const headline = formatHeadline(frozenScore);
   const explanationLines = Object.freeze(
     buildExplanationLines(
@@ -291,7 +331,8 @@ export function explainWarningCountVersusSpace(
     multiplier,
     headline,
     itemCountContribution,
-    ...space,
+    percentUsed: space.percentUsed,
+    spaceContribution: space.spaceContribution,
     estimateLabel,
     includeExplanation,
     explanation,

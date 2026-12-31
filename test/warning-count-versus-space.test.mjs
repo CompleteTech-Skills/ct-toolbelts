@@ -329,7 +329,7 @@ test("uses the score's own display and level for the headline", () => {
 });
 
 function expandedWarning(count, tokens, totalContext, multiplier) {
-  const score = calculateLoadScore({
+  return expandedLoad({
     items: Array.from({ length: count }, () => ({
       kind: "tool",
       tokens,
@@ -338,12 +338,16 @@ function expandedWarning(count, tokens, totalContext, multiplier) {
     totalContext,
     multiplier,
   });
+}
+
+function expandedLoad(input) {
+  const score = calculateLoadScore(input);
   const warning = describeScore(score, {
     estimate: false,
     personPresent: true,
   });
   return explainWarningCountVersusSpace(score, warning, {
-    multiplier,
+    multiplier: input.multiplier,
     includeExplanation: true,
   });
 }
@@ -490,4 +494,143 @@ test("retains a small contribution when a positive percentage underflows", () =>
     assert.match(output, /contribution: (?:about )?5e-21/);
     assert.doesNotMatch(output, /0%/);
   }
+});
+
+function assertContribution(result, value, displayed, leader) {
+  assert.equal(result.spaceContribution, value);
+  for (const output of renderings(result)) {
+    assert.ok(output.includes(`(contribution: ${displayed})`), output);
+    assert.ok(
+      output.includes(`More of the score comes from ${leader}.`),
+      output,
+    );
+    assert.doesNotMatch(output, /contribute equally|NaN|Infinity|∞/);
+  }
+}
+
+test("preserves a half-point space lead even at a large item count", () => {
+  const result = expandedLoad({
+    items: [],
+    residentCount: 2_000_000_000_000_000,
+    residentTokens: 2_000_000_000_000_001,
+    totalContext: 1e16,
+    multiplier: 1e14,
+  });
+  assert.equal(result.headline, "!! Strong warning: 2000000000000000.5");
+  assert.equal(result.itemCountContribution, 1e15);
+  assertContribution(
+    result,
+    1_000_000_000_000_000.5,
+    "1,000,000,000,000,000.5",
+    "occupied space",
+  );
+});
+
+test("keeps a small multiplier increase visible for ordinary tools", () => {
+  const result = expandedWarning(50, 200, 100_000, 5.000000000000004);
+  assert.equal(result.itemCountContribution, 25);
+  assert.equal(result.score.tokensUsed, 10_000);
+  assertContribution(
+    result,
+    25.00000000000002,
+    "25.00000000000002",
+    "occupied space",
+  );
+});
+
+test("keeps a narrow count lead for a resident skill and new tools", () => {
+  const result = expandedLoad({
+    items: [
+      { kind: "skill", tokens: 200, resident: true, loaded: false },
+      ...Array.from({ length: 49 }, () => ({
+        kind: "tool",
+        tokens: 200,
+        loaded: true,
+      })),
+    ],
+    freeContext: 99_800,
+    multiplier: 4.999999999999996,
+  });
+  assert.equal(result.itemCountContribution, 25);
+  assert.equal(result.score.tokensUsed, 10_000);
+  assert.equal(result.score.contextCapacity, 100_000);
+  assertContribution(
+    result,
+    24.99999999999998,
+    "24.99999999999998",
+    "item count",
+  );
+});
+
+test("compares before rounding even when both terms round to the same number", () => {
+  const result = expandedWarning(
+    1,
+    1.0000000000000002,
+    100,
+    0.9999999999999998,
+  );
+  assertContribution(result, 0.5, "just under 0.5", "item count");
+});
+
+test("display rounding cannot move space to the other side of count", () => {
+  const result = expandedLoad({
+    items: [],
+    residentCount: 2_000_000_002,
+    residentTokens: 2_000_000_003,
+    totalContext: 100,
+    multiplier: 1,
+  });
+  assert.equal(result.itemCountContribution, 1_000_000_001);
+  assertContribution(
+    result,
+    1_000_000_001.5,
+    "1,000,000,001.5",
+    "occupied space",
+  );
+});
+
+test("recovers a tiny contribution lost from the rounded score after percentage overflow", () => {
+  const result = expandedLoad({
+    items: [],
+    residentCount: 50,
+    residentTokens: 1e308,
+    totalContext: 50,
+    multiplier: 1e-323,
+  });
+  assert.equal(result.score.rawScore, 25);
+  assert.equal(result.percentUsed, null);
+  assertContribution(result, 1e-15, "1e-15", "item count");
+});
+
+test("does not amplify rounding of a subnormal percentage", () => {
+  const result = expandedLoad({
+    items: [],
+    residentCount: 50,
+    residentTokens: 3e-26,
+    totalContext: 1e300,
+    multiplier: 1e308,
+  });
+  assert.equal(result.score.percentUsed, Number.MIN_VALUE);
+  for (const output of renderings(result)) {
+    assert.match(output, /about 5e-324% of capacity/);
+  }
+  assertContribution(result, 1.5e-16, "1.5e-16", "item count");
+});
+
+test("marks positive contributions that round to zero unavailable", () => {
+  for (const result of [
+    expandedWarning(1, 1e-30, 1e300, 1),
+    expandedWarning(1, 1, 1000, Number.MIN_VALUE),
+  ]) {
+    assert.equal(result.spaceContribution, null);
+    for (const output of renderings(result)) {
+      assert.match(output, /contribution: unavailable/);
+      assert.doesNotMatch(output, /contribute equally|More of the score/);
+    }
+  }
+});
+
+test("rounds a representable subnormal space contribution only once", () => {
+  const result = expandedWarning(1, 1, 100, Number.MIN_VALUE);
+  assertContribution(result, Number.MIN_VALUE, "about 5e-324", "item count");
 });
