@@ -6,6 +6,7 @@ import {
   el,
   type ActionValues,
   type PickerView,
+  type ViewElement,
   type ViewNode,
 } from "./picker-view.ts";
 import type { SearchSelectionSnapshot } from "./search-result-selection.ts";
@@ -66,6 +67,27 @@ function compactControl(
   return {
     ...node,
     children: node.children.map((child) => compactControl(child, positions)),
+  };
+}
+
+function pageSelectionSummary(
+  section: ViewElement,
+  empty: boolean,
+): ViewElement {
+  return {
+    ...section,
+    children: section.children.map((child) => {
+      if (typeof child === "string") return child;
+      if (child.tag === "h2")
+        return el("h2", child.attrs, "Selected results on this page");
+      if (empty && child.tag === "p")
+        return el(
+          "p",
+          child.attrs,
+          "No individual results selected on this page (0 skills, 0 tools).",
+        );
+      return child;
+    }),
   };
 }
 
@@ -134,7 +156,13 @@ export function createLongSelectionPost(pageSize = MAX_PAGE_SIZE) {
     const form = actionForm(ACTION, { page }, el("p", {}, summary), ...buttons);
     const body = view.body
       .filter((node) => typeof node === "string" || node.attrs.id !== FORM)
-      .map((node) => compactControl(node, positions));
+      .map((node) =>
+        state.rows.length > pageSize &&
+        typeof node !== "string" &&
+        node.attrs.id === "selection-summary"
+          ? pageSelectionSummary(node, selectedIds.length === 0)
+          : compactControl(node, positions),
+      );
     return {
       ...view,
       body: [...body, { ...form, attrs: { id: FORM } }],

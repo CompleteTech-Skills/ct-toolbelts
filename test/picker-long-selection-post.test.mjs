@@ -160,6 +160,24 @@ test("the complete encoded form fits 64 KiB and exact long IDs reach the normal 
   assert.deepEqual(picker.read(back.values, snapshot).values.item, ids);
 });
 
+test("an empty page selection still previews picks from other pages", async () => {
+  const snapshot = results(["first", "second"]);
+  const picker = createLongSelectionPost(1);
+  const next = form(picker.show(snapshot), [0], "next");
+  const second = picker.read(next.values, snapshot);
+  assert.equal(second.kind, "page");
+  const html = renderUpdate(second.view).main;
+  assert.match(html, /<h2>Selected results on this page<\/h2>/);
+  assert.match(
+    html,
+    /No individual results selected on this page \(0 skills, 0 tools\)\./,
+  );
+  assert.match(html, /1 selected on other pages/);
+  await preview(snapshot, picker.read(form(second.view).values, snapshot), [
+    "first",
+  ]);
+});
+
 test("namesakes keep independent checks across pages, preview, return and deselection", async () => {
   const snapshot = results(["0", "1", "2", "3"], "check", true);
   const picker = createLongSelectionPost(2);
@@ -303,7 +321,11 @@ test("a restored preview keeps validated checks on later pages without posting t
     state: returnToSearchResults(snapshot, returned),
   };
   const view = picker.show(restored);
-  assert.match(renderUpdate(view).main, /1 selected on other pages/);
+  const html = renderUpdate(view).main;
+  assert.match(html, /<h2>Selected results on this page<\/h2>/);
+  assert.match(html, /1 selected result: 1 skill, 0 tools/);
+  assert.match(html, /data-selected-id="first"/);
+  assert.match(html, /1 selected on other pages/);
   const changed = form(view, [1]);
   assert.deepEqual(
     changed.boxes.map((box) => !!box.checked),
