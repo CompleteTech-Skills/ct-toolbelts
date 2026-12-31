@@ -1,5 +1,10 @@
-import { searchView, type ResultRow, type SearchState } from "./search-view.ts";
-import type { PickerView } from "./picker-view.ts";
+import {
+  searchStateFrom,
+  searchView,
+  type ResultRow,
+  type SearchState,
+} from "./search-view.ts";
+import { el, type PickerView } from "./picker-view.ts";
 import {
   searchAllSources,
   type SearchSource,
@@ -12,6 +17,8 @@ export type SearchProgressSnapshot = {
   text: string;
   rows: readonly ResultRow[];
   pendingSources: readonly string[];
+  /** Includes successful responses with no rows. */
+  respondingSources: number;
   /** All sources succeeded and none reported another page. */
   exhaustive: boolean;
   skipped: readonly SkippedSource[];
@@ -30,6 +37,55 @@ export type SearchProgressOptions<I, R> = {
   onUpdate?: (snapshot: SearchProgressSnapshot) => void;
   startTimer?: StartTimer;
 };
+
+/** Use the same source outcomes for the plain and retained progress views. */
+export function progressSearchView(
+  progress: Omit<SearchProgressSnapshot, "view" | "exhaustive">,
+): { state: SearchState; view: PickerView } {
+  const {
+    text,
+    rows,
+    skipped,
+    pendingSources,
+    respondingSources,
+    selectedIds,
+    unresolvedSelectionIds,
+  } = progress;
+  const base: SearchState = pendingSources.length
+    ? { state: "results", text, rows, skipped, pendingSources }
+    : searchStateFrom(text, rows, skipped, respondingSources);
+  const state: SearchState =
+    base.state === "results"
+      ? { ...base, selectedIds, unresolvedSelectionIds }
+      : base.state === "offline"
+        ? { ...base, selectedIds }
+        : base;
+  const view = searchView(state);
+  if (state.state !== "offline" || selectedIds.length === 0) {
+    return { state, view };
+  }
+
+  // The offline page has no selection warning. With no successful sources
+  // this search has no rows against which to check any of the picks.
+  const count =
+    selectedIds.length === 1
+      ? "1 selected item"
+      : `${selectedIds.length} selected items`;
+  const names = skipped.map(({ source }) => source).join(", ");
+  const warning = el(
+    "p",
+    { "aria-label": "Selections could not be checked" },
+    `${count} could not be checked because these sources were skipped: ${names}.`,
+  );
+  return {
+    state,
+    view: {
+      ...view,
+      body: [...view.body, warning],
+      announcement: `${view.announcement} ${count} could not be checked because sources were skipped: ${names}.`,
+    },
+  };
+}
 
 function combineRows<R>(
   found: ReadonlyMap<string, readonly R[]>,
@@ -112,25 +168,17 @@ export function searchWithProgress<I, R>(
     const unresolvedSelectionIds = exhaustive
       ? selectedIds.filter((id) => !rowIds.has(id))
       : [];
-    const state: SearchState = {
-      state: "results",
+    const progress = {
       text: options.text,
-      rows,
-      skipped,
-      selectedIds,
+      rows: structuredClone(rows),
       pendingSources,
-      unresolvedSelectionIds,
-    };
-    return {
-      text: options.text,
-      rows,
-      pendingSources,
+      respondingSources: found.size,
       exhaustive,
       skipped,
       selectedIds: [...selectedIds],
       unresolvedSelectionIds,
-      view: searchView(state),
     };
+    return { ...progress, view: progressSearchView(progress).view };
   };
 
   return searchAllSources(options.sources, options.input, {

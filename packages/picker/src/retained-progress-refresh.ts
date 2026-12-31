@@ -18,10 +18,11 @@ import {
   type RetainedSearchSnapshot,
 } from "./retained-search-badges.ts";
 import {
+  progressSearchView,
   searchWithProgress,
   type SearchProgressSnapshot,
 } from "./search-progress-selection.ts";
-import { searchView, type ResultRow, type SearchState } from "./search-view.ts";
+import type { ResultRow } from "./search-view.ts";
 
 export type RetainedProgressSnapshot = {
   readonly text: string;
@@ -110,6 +111,31 @@ function cloneRetainedSnapshot(
 
 function retainedIdentity(item: RetainedItem): string {
   return JSON.stringify([item.kind, item.id]);
+}
+
+function announcementItems(
+  rows: readonly ResultRow[],
+  matched: readonly RetainedSearchBadge[],
+): RetainedItem[] {
+  if (matched.length === 0) return [];
+  // Count aliases as one identity, but include unmarked namesakes when
+  // deciding whether a listener needs a result number.
+  const badges = new Map(matched.map((badge) => [badge.index, badge]));
+  const first = new Map<string, RetainedSearchBadge>();
+  const identities = new Map<string, Set<string | undefined>>();
+  rows.forEach((row, index) => {
+    const badge = badges.get(index);
+    if (badge && !first.has(badge.usageId)) first.set(badge.usageId, badge);
+    const label = `${row.kind} ${row.name}`;
+    const ids = identities.get(label) ?? new Set<string | undefined>();
+    ids.add(badge?.usageId);
+    identities.set(label, ids);
+  });
+  return [...first.values()].map(({ index, item }) => {
+    const ids = identities.get(`${item.kind} ${item.name}`);
+    if (ids?.size === 1 && ids.has(item.id)) return item;
+    return { ...item, name: `${item.name} (result ${index + 1})` };
+  });
 }
 
 function retainedSignature(items: readonly RetainedItem[]): string {
@@ -201,12 +227,18 @@ export function createRetainedProgressController<I, R>(
   let latestRun = 0;
   const initialProgress = (): Pick<
     SearchProgressSnapshot,
-    "text" | "rows" | "pendingSources" | "skipped" | "exhaustive"
+    | "text"
+    | "rows"
+    | "pendingSources"
+    | "skipped"
+    | "respondingSources"
+    | "exhaustive"
   > => ({
     text: options.text,
     rows: [],
     pendingSources: options.sources.map((source) => source.source),
     skipped: [],
+    respondingSources: 0,
     exhaustive: false,
   });
   let latestProgress = initialProgress();
@@ -225,15 +257,11 @@ export function createRetainedProgressController<I, R>(
     advanceAnnouncement: boolean,
   ): RetainedProgressSnapshot => {
     const unresolvedSelectionIds = computeUnresolved();
-    const searchState: SearchState = {
-      state: "results",
-      text: latestProgress.text,
-      rows: latestProgress.rows,
-      skipped: latestProgress.skipped,
-      selectedIds: [...currentSelectedIds],
-      pendingSources: latestProgress.pendingSources,
+    const { state: searchState, view: baseView } = progressSearchView({
+      ...latestProgress,
+      selectedIds: currentSelectedIds,
       unresolvedSelectionIds,
-    };
+    });
 
     const composed = composeRetainedSearchView({
       searchState,
@@ -242,21 +270,18 @@ export function createRetainedProgressController<I, R>(
       newSession: currentNewSession,
     });
 
-    const baseAnnouncement = searchView(searchState).announcement;
     let note: string | null = null;
     if (advanceAnnouncement) {
       const status = sessionStatus();
-      const currentSig =
-        composed.retainedItems.length > 0
-          ? retainedSignature(composed.retainedItems)
-          : null;
+      const spoken = announcementItems(latestProgress.rows, composed.matched);
+      const currentSig = spoken.length > 0 ? retainedSignature(spoken) : null;
       const currentNewSessionSig = newSessionSignature(currentNewSession);
       if (currentSig !== null) {
         if (
           currentSig !== lastRetainedSig ||
           currentNewSessionSig !== lastNewSessionSig
         ) {
-          note = buildRetainedNote(composed.retainedItems, currentNewSession);
+          note = buildRetainedNote(spoken, currentNewSession);
         }
       } else if (status === "retained") {
         if (lastRetainedSig !== null || lastSessionStatus === "unknown") {
@@ -274,16 +299,15 @@ export function createRetainedProgressController<I, R>(
     }
 
     const view: PickerView = {
-      title: composed.view.title,
-      body: composed.view.body,
-      announcement: joinAnnouncements(baseAnnouncement, note),
+      ...(composed.matched.length ? composed.view : baseView),
+      announcement: joinAnnouncements(baseView.announcement, note),
     };
 
     return {
       text: latestProgress.text,
-      rows: latestProgress.rows,
-      pendingSources: latestProgress.pendingSources,
-      skipped: latestProgress.skipped,
+      rows: structuredClone(latestProgress.rows),
+      pendingSources: [...latestProgress.pendingSources],
+      skipped: latestProgress.skipped.map((entry) => ({ ...entry })),
       selectedIds: [...currentSelectedIds],
       unresolvedSelectionIds,
       matched: composed.matched,
@@ -296,7 +320,7 @@ export function createRetainedProgressController<I, R>(
 
   const emit = (): RetainedProgressSnapshot => {
     const next = buildSnapshot(true);
-    options.onUpdate?.(next);
+    options.onUpdate?.(structuredClone(next));
     return next;
   };
 
@@ -335,7 +359,7 @@ export function createRetainedProgressController<I, R>(
         onUpdate(progress) {
           if (run !== latestRun) return;
           latestProgress = progress;
-          if (options.onUpdate !== undefined) emit();
+          options.onUpdate?.(buildSnapshot(true));
         },
       }).then((finalProgress) => {
         if (run !== latestRun) return buildSnapshot(false);
