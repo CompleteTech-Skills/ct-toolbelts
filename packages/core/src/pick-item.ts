@@ -53,6 +53,17 @@ function indexResult(order: readonly string[], reason: string): PickResult {
   };
 }
 
+function cloneOption(option: ModelOption): ModelOption {
+  return option.description === undefined
+    ? { id: option.id, kind: option.kind, name: option.name }
+    : {
+        id: option.id,
+        kind: option.kind,
+        name: option.name,
+        description: option.description,
+      };
+}
+
 function isValidConfidence(value: unknown): value is number {
   return (
     typeof value === "number" &&
@@ -170,13 +181,19 @@ export async function pickItem(o: {
     return indexResult(order, REASON_NOT_ALLOWED);
   }
 
-  const options = limitOptions(prepared.job, prepared.options);
-  if (options.length === 0) return indexResult(order, REASON_NO_OPTIONS);
+  const job = prepared.job;
+  const limitedOptions = limitOptions(job, prepared.options);
+  if (limitedOptions.length === 0) return indexResult(order, REASON_NO_OPTIONS);
 
-  const sentOptions = new Map<string, ModelOption>();
+  const snapshotOptions: ModelOption[] = [];
+  const sentOptions = new Map<
+    string,
+    { option: ModelOption; realId: string }
+  >();
   const mappedIds = new Set<string>();
   const orderSet = new Set(order);
-  for (const option of options) {
+  for (const rawOption of limitedOptions) {
+    const option = cloneOption(rawOption);
     if (sentOptions.has(option.id)) {
       return indexResult(order, REASON_PREPARE_FAILED);
     }
@@ -191,7 +208,8 @@ export async function pickItem(o: {
     ) {
       return indexResult(order, REASON_PREPARE_FAILED);
     }
-    sentOptions.set(option.id, option);
+    snapshotOptions.push(option);
+    sentOptions.set(option.id, { option, realId });
     mappedIds.add(realId);
   }
 
@@ -199,8 +217,8 @@ export async function pickItem(o: {
   try {
     firstResult = await o.model.ask(
       {
-        job: prepared.job,
-        options,
+        job,
+        options: snapshotOptions.map(cloneOption),
         questions: [{ type: "amount" }, { type: "best" }],
       },
       o.signal,
@@ -219,8 +237,8 @@ export async function pickItem(o: {
   const first = parseFirstAnswers(firstResult.answers);
   if (!first.ok) return indexResult(order, REASON_BAD_RESPONSE);
 
-  const bestOption = sentOptions.get(first.best.option);
-  if (bestOption === undefined) {
+  const bestEntry = sentOptions.get(first.best.option);
+  if (bestEntry === undefined) {
     return indexResult(order, REASON_UNKNOWN_OPTION);
   }
 
@@ -237,12 +255,7 @@ export async function pickItem(o: {
     };
   }
 
-  const realId = prepared.ids.get(first.best.option);
-  if (realId === undefined || !orderSet.has(realId)) {
-    return indexResult(order, REASON_UNKNOWN_OPTION);
-  }
-
-  if (first.amount.value === "several" && bestOption.kind !== "belt") {
+  if (first.amount.value === "several" && bestEntry.option.kind !== "belt") {
     return indexResult(order, REASON_SEVERAL_NOT_BELT);
   }
 
@@ -257,8 +270,8 @@ export async function pickItem(o: {
   try {
     secondResult = await o.model.ask(
       {
-        job: prepared.job,
-        options,
+        job,
+        options: snapshotOptions.map(cloneOption),
         questions: [{ type: "fits", option: first.best.option }],
       },
       o.signal,
@@ -297,7 +310,7 @@ export async function pickItem(o: {
   }
 
   return {
-    pick: { kind: "item", id: realId },
+    pick: { kind: "item", id: bestEntry.realId },
     confidence,
     basis: "model",
     reason: REASON_ITEM,
