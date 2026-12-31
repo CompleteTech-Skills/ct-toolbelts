@@ -369,6 +369,47 @@ test("does not attribute unrelated row changes or non-previously-skipped sources
   assert.match(html, /1 other row change was not attributed/);
 });
 
+test("announces unrelated added and removed rows instead of saying results were unchanged", () => {
+  const empty = {
+    state: "results",
+    text: "lint",
+    rows: [],
+    skipped: [],
+  };
+  const withRow = {
+    state: "results",
+    text: "lint",
+    rows: [makeRow({ id: "gh-1", sources: ["github"] })],
+    skipped: [],
+  };
+
+  const added = searchViewWithRecoveryReceipt(empty, withRow, ["github"]);
+  assert.equal(added.receipt.status, "compared");
+  assert.deepEqual(added.receipt.unrelatedAddedIds, ["gh-1"]);
+  assert.deepEqual(added.receipt.unrelatedRemovedIds, []);
+  assert.match(
+    added.view.announcement,
+    /1 other row change not attributed to the retry/,
+  );
+  assert.doesNotMatch(
+    added.view.announcement,
+    /Retry did not change visible results/,
+  );
+
+  const removed = searchViewWithRecoveryReceipt(withRow, empty, ["github"]);
+  assert.equal(removed.receipt.status, "compared");
+  assert.deepEqual(removed.receipt.unrelatedAddedIds, []);
+  assert.deepEqual(removed.receipt.unrelatedRemovedIds, ["gh-1"]);
+  assert.match(
+    removed.view.announcement,
+    /1 other row change not attributed to the retry/,
+  );
+  assert.doesNotMatch(
+    removed.view.announcement,
+    /Retry did not change visible results/,
+  );
+});
+
 test("reports when comparison is impossible because the query changed or states are non-comparable", () => {
   const previous = {
     state: "results",

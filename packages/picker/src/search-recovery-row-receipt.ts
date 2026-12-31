@@ -44,6 +44,7 @@ export type SearchRecoveryRowReceipt =
       readonly newlyUnavailable: readonly SkippedSource[];
       readonly notPreviouslySkipped: readonly string[];
       readonly unrelatedAddedIds: readonly string[];
+      readonly unrelatedRemovedIds: readonly string[];
       readonly returnedFromOffline: boolean;
     };
 
@@ -212,6 +213,7 @@ export function buildSearchRecoveryRowReceipt(
   const newResults: RecoveryNewResult[] = [];
   const existingRowsWithNewListings: RecoveryGainedListing[] = [];
   const unrelatedAddedIds: string[] = [];
+  const unrelatedRemovedIds: string[] = [];
 
   for (const row of current.rows) {
     const rowSources = new Set(row.sources);
@@ -255,6 +257,10 @@ export function buildSearchRecoveryRowReceipt(
     }
   }
 
+  for (const row of previous.rows) {
+    if (!currentById.has(row.id)) unrelatedRemovedIds.push(row.id);
+  }
+
   const recoveredWithoutResults = recoveredSources.filter(
     (source) => !contributingSources.has(source),
   );
@@ -271,6 +277,7 @@ export function buildSearchRecoveryRowReceipt(
     newlyUnavailable,
     notPreviouslySkipped,
     unrelatedAddedIds,
+    unrelatedRemovedIds,
     returnedFromOffline:
       previous.state === "offline" &&
       current.state === "results" &&
@@ -310,6 +317,14 @@ function receiptAnnouncement(receipt: SearchRecoveryRowReceipt): string {
   if (receipt.newlyUnavailable.length > 0) {
     parts.push(
       `${countLabel(receipt.newlyUnavailable.length, "retried source became unavailable", "retried sources became unavailable")}`,
+    );
+  }
+
+  const unrelatedRowChanges =
+    receipt.unrelatedAddedIds.length + receipt.unrelatedRemovedIds.length;
+  if (unrelatedRowChanges > 0) {
+    parts.push(
+      `${countLabel(unrelatedRowChanges, "other row change", "other row changes")} not attributed to the retry`,
     );
   }
 
@@ -425,12 +440,14 @@ function renderReceiptSection(receipt: SearchRecoveryRowReceipt): ViewNode {
     );
   }
 
-  if (receipt.unrelatedAddedIds.length > 0) {
+  const unrelatedRowChanges =
+    receipt.unrelatedAddedIds.length + receipt.unrelatedRemovedIds.length;
+  if (unrelatedRowChanges > 0) {
     children.push(
       el(
         "p",
         {},
-        `${countLabel(receipt.unrelatedAddedIds.length, "other row change was", "other row changes were")} not attributed to the retried sources.`,
+        `${countLabel(unrelatedRowChanges, "other row change was", "other row changes were")} not attributed to the retried sources.`,
       ),
     );
   }
