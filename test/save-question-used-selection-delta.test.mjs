@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
 import {
   answerSaveQuestion,
   buildSaveQuestion,
@@ -372,6 +373,75 @@ test("adding a repeated local tool reports the one tool that would be saved", as
   ]);
 });
 
+test("an empty local row adds nothing to the named tools saved in either order", async () => {
+  const ref = { kind: "tool", id: "alpha" };
+  const empty = { kind: "tool", server: "alpha", tools: [] };
+  const read = { ...empty, tools: [{ name: "read", fingerprint: FP_A }] };
+  const candidates = [
+    { ref, item: empty },
+    { ref, item: read },
+  ];
+  for (const order of [candidates, candidates.toReversed()]) {
+    const question = buildSaveQuestion({
+      candidates: order,
+      events: [],
+      takenNames: [],
+    });
+    const library = createRecordingLibrary();
+    const answer = await answerSaveQuestion(
+      question,
+      { choice: "save", name: question.suggestedName, selected: [ref] },
+      library.put,
+    );
+    assert.equal(answer.status, "saved");
+    const saved = readBelt(library.writes[0].text, "local");
+    assert.equal(saved.ok, true);
+    assert.deepEqual(saved.belt.items, [read]);
+
+    const delta = compareSaveQuestionUsedSelection(question, [ref]);
+    assert.equal(delta.currentSelectedCount, 1);
+    assert.equal(
+      delta.summaryText,
+      "Changes from used items: added 1 unused item (alpha/read).",
+    );
+    assert.deepEqual(
+      delta.addedUnused.map((item) => item.displayLabel),
+      saved.belt.items.flatMap((item) =>
+        item.tools.map((tool) => `${item.server}/${tool.name}`),
+      ),
+    );
+  }
+});
+
+test("only named tools with the same typed reference and origin replace a server label", () => {
+  const ref = { kind: "tool", id: "alpha" };
+  const other = { kind: "belt", id: "alpha" };
+  const read = makeTool("alpha", "read");
+  const empty = { ...read, tools: [] };
+  const question = buildSaveQuestion({
+    candidates: [
+      { ref, item: empty },
+      { ref, item: read },
+      { ref, item: { ...empty, package: undefined } },
+      { ref: other, item: empty },
+    ],
+    events: [ref, other].map((item) => ({ type: "use", item })),
+    takenNames: [],
+  });
+  for (const order of [question, reverseQuestion(question)]) {
+    const delta = compareSaveQuestionUsedSelection(order, []);
+    assert.equal(delta.initialCheckedCount, 3);
+    assert.deepEqual(
+      delta.leftOutUsed.map((item) => [item.ref, item.displayLabel]),
+      [
+        [ref, "alpha (local)"],
+        [other, `alpha (${read.package})`],
+        [ref, "alpha/read"],
+      ],
+    );
+  }
+});
+
 test("omitting overlapping tool rows counts each name once within its reference", () => {
   const ref = { kind: "tool", id: "a" };
   const read = makeTool("alpha", "read");
@@ -542,6 +612,61 @@ test("distinguishes references with the same ID and origin by kind", () => {
     delta.addedUnused[0].displayLabel,
     `alpha/read (${item.package}) (belt ID shared)`,
   );
+});
+
+test("short and folder-qualified labels for one skill yield the same delta and view in either order", () => {
+  const ref = { kind: "skill", id: "s" };
+  const item = makeSkill(
+    "example-skill",
+    "github.com/example-org/skills",
+    "skills/example-skill",
+  );
+  const build = (candidates) =>
+    buildSaveQuestion({
+      candidates,
+      events: [{ type: "use", item: ref }],
+      takenNames: [],
+    });
+  const candidate = { ref, item };
+  const question = build([candidate]);
+  const qualified = build([candidate, candidate]).items[0];
+  assert.notEqual(question.items[0].label, qualified.label);
+  question.items.push(qualified);
+
+  const reversed = reverseQuestion(question);
+  const delta = compareSaveQuestionUsedSelection(question, []);
+  assert.equal(delta.initialCheckedCount, 1);
+  assert.deepEqual(
+    delta.leftOutUsed.map((skill) => skill.displayLabel),
+    [`${item.name} (${item.repo}/${item.path})`],
+  );
+  assert.deepEqual(compareSaveQuestionUsedSelection(reversed, []), delta);
+  const view = saveQuestionUsedSelectionDeltaView(question, []);
+  assert.ok(view);
+  assert.equal(
+    renderNodes([saveQuestionUsedSelectionDeltaView(reversed, [])]),
+    renderNodes([view]),
+  );
+});
+
+test("a checked copy marks the repeated reference as used in either order", () => {
+  const ref = { kind: "tool", id: "read" };
+  const candidate = { ref, item: makeTool("alpha", "read") };
+  const question = buildSaveQuestion({
+    candidates: [candidate, candidate],
+    events: [],
+    takenNames: [],
+  });
+  question.items[1].checked = true;
+  for (const order of [question, reverseQuestion(question)]) {
+    const delta = compareSaveQuestionUsedSelection(order, []);
+    assert.equal(delta.initialCheckedCount, 1);
+    assert.deepEqual(
+      delta.leftOutUsed.map((item) => item.displayLabel),
+      ["alpha/read"],
+    );
+    assert.equal(saveQuestionUsedSelectionDeltaView(order), null);
+  }
 });
 
 test("two commits of the same skill in one folder count as one selection", () => {

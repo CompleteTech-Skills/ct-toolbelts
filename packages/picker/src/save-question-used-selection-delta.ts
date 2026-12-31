@@ -1,6 +1,6 @@
 /** Read-only delta explaining how the live save selection differs from initial used-item checks. */
 
-import type { BeltItem } from "../../core/src/belt-reader.ts";
+import type { BeltItem, ToolServerItem } from "../../core/src/belt-reader.ts";
 import type {
   SaveQuestion,
   SaveQuestionItem,
@@ -62,7 +62,20 @@ function baseSkillDisplayLabel(label: string, context: string): string {
   return label.includes(context) ? label : `${label} (${context})`;
 }
 
-function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
+function toolServerKey(ref: ItemRef, item: ToolServerItem): string {
+  return JSON.stringify([
+    refKey(ref),
+    "tool",
+    item.server,
+    item.package,
+    item.url,
+  ]);
+}
+
+function expandDeltaItems(
+  entry: SaveQuestionItem,
+  serversWithTools: ReadonlySet<string>,
+): RawDeltaItem[] {
   const ref = freezeRef(entry.ref);
   if (entry.item.kind === "skill") {
     const { name, repo, path } = entry.item;
@@ -81,22 +94,17 @@ function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
   }
 
   const toolItem = entry.item;
-  const serverKey = [
-    refKey(ref),
-    "tool",
-    toolItem.server,
-    toolItem.package,
-    toolItem.url,
-  ];
+  const serverKey = toolServerKey(ref, toolItem);
   const sourceDetail = toolItem.package ?? toolItem.url ?? "local";
   if (toolItem.tools.length === 0) {
+    if (serversWithTools.has(serverKey)) return [];
     const context = toolItem.server;
     const baseDisplayLabel = entry.label.includes(context)
       ? entry.label
       : `${entry.label} (${context})`;
     return [
       {
-        key: JSON.stringify(serverKey),
+        key: serverKey,
         ref,
         kind: "tool",
         label: entry.label,
@@ -110,7 +118,7 @@ function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
   return toolItem.tools.map((tool) => {
     const context = `${toolItem.server}/${tool.name}`;
     return {
-      key: JSON.stringify([...serverKey, tool.name]),
+      key: JSON.stringify([serverKey, tool.name]),
       ref,
       kind: "tool",
       label: context,
@@ -219,7 +227,9 @@ function buildSummaryText(
 /**
  * Compare the live `selected` references against `question`'s initial checked
  * used items. For each typed reference, count each named skill per folder
- * and each named tool per server origin once. The save path checks revisions
+ * and each named tool per server origin once. Only show the server itself
+ * when none of its rows name tools. A checked row marks its whole reference
+ * as used, just as in the default selection. The save path checks revisions
  * for conflicts. Results are independent of candidate order. This comparison
  * never mutates inputs or writes to storage.
  */
@@ -227,51 +237,54 @@ export function compareSaveQuestionUsedSelection(
   question: SaveQuestion,
   selected?: readonly ItemRef[],
 ): SaveQuestionUsedSelectionDelta {
-  const knownKeys = new Set(question.items.map((entry) => refKey(entry.ref)));
-  const selectedKeys = new Set<string>();
-  const sourceSelection =
-    selected ??
-    question.items.filter((entry) => entry.checked).map((entry) => entry.ref);
+  const initialKeys = new Set<string>();
+  const serversWithTools = new Set<string>();
+  for (const { ref, checked, item } of question.items) {
+    if (checked) initialKeys.add(refKey(ref));
+    if (item.kind === "tool" && item.tools.length > 0) {
+      serversWithTools.add(toolServerKey(ref, item));
+    }
+  }
 
-  for (const ref of sourceSelection) {
+  const selectedKeys = new Set<string>();
+  for (const ref of selected ?? []) {
     if (
       ref &&
       typeof ref === "object" &&
       typeof ref.kind === "string" &&
       typeof ref.id === "string"
     ) {
-      const key = refKey(ref);
-      if (knownKeys.has(key)) {
-        selectedKeys.add(key);
+      selectedKeys.add(refKey(ref));
+    }
+  }
+
+  const distinct = new Map<string, RawDeltaItem>();
+  for (const entry of question.items) {
+    for (const raw of expandDeltaItems(entry, serversWithTools)) {
+      const previous = distinct.get(raw.key);
+      // A short label sorts before its folder-qualified variants.
+      if (!previous || compareText(raw.label, previous.label) < 0) {
+        distinct.set(raw.key, raw);
       }
     }
   }
 
   let initialCheckedCount = 0;
   let currentSelectedCount = 0;
-  const seen = new Set<string>();
   const rawMeta: Array<{
     raw: RawDeltaItem;
     status: "left" | "added" | "same";
   }> = [];
 
-  for (const entry of question.items) {
-    const isSelected = selectedKeys.has(refKey(entry.ref));
-
-    const status: "left" | "added" | "same" =
-      entry.checked && !isSelected
-        ? "left"
-        : !entry.checked && isSelected
-          ? "added"
-          : "same";
-
-    for (const raw of expandDeltaItems(entry)) {
-      if (seen.has(raw.key)) continue;
-      seen.add(raw.key);
-      if (entry.checked) initialCheckedCount++;
-      if (isSelected) currentSelectedCount++;
-      rawMeta.push({ raw, status });
-    }
+  for (const raw of distinct.values()) {
+    const key = refKey(raw.ref);
+    const wasChecked = initialKeys.has(key);
+    const isSelected = selected ? selectedKeys.has(key) : wasChecked;
+    if (wasChecked) initialCheckedCount++;
+    if (isSelected) currentSelectedCount++;
+    const status =
+      wasChecked === isSelected ? "same" : wasChecked ? "left" : "added";
+    rawMeta.push({ raw, status });
   }
 
   const finalized = finalizeDisplayLabels(rawMeta);
