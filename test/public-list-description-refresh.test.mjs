@@ -82,6 +82,33 @@ test("rebuilding updates searchable text even at the same belt version", () => {
   );
 });
 
+test("description changes preserve distinct Greek search matches after lowercasing", () => {
+  const before = "ΜΑΪ\u0301ΟΥ";
+  const after = "Μα\u0390ου";
+  const previous = build(file("docs", before));
+  const rebuilt = build(file("docs", after));
+  const oldEntries = parsePublicBeltList(previous);
+  const newEntries = parsePublicBeltList(rebuilt);
+
+  const removed = "μαϊ\u0301ου";
+  const added = "μα\u0390ου";
+  assert.deepEqual(searchIndex(oldEntries, { text: before }).hits[0].matched, [
+    { field: "description", word: removed },
+  ]);
+  assert.equal(searchIndex(newEntries, { text: before }).total, 0);
+  assert.equal(searchIndex(oldEntries, { text: after }).total, 0);
+  assert.deepEqual(searchIndex(newEntries, { text: after }).hits[0].matched, [
+    { field: "description", word: added },
+  ]);
+
+  const [change] = comparePublicListDescriptionRefresh(
+    previous,
+    rebuilt,
+  ).changes;
+  assert.deepEqual(change.removedWords, [removed]);
+  assert.deepEqual(change.addedWords, [added]);
+});
+
 test("stop words remain searchable beside other description words", () => {
   const both = build(file("docs", "To print"));
   const print = build(file("docs", "Print"));

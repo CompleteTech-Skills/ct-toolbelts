@@ -1,7 +1,6 @@
 import { isDeepStrictEqual } from "node:util";
 import { isListCurrent, type BeltList } from "./belt-list.ts";
 import type { Belt } from "./belt-reader.ts";
-import { searchTermKey } from "./index-search.ts";
 import { PUBLIC_LIST_MAX_BYTES } from "./public-list-limit.ts";
 import { parsePublicBeltList } from "./public-list-search-entries.ts";
 
@@ -58,6 +57,15 @@ function listing({ version, description }: Belt): Listing {
 const CJK_OR_THAI_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 
+// Mirror index-search.ts on already normalized tokens. A second NFKC pass
+// can compose characters that lowercasing left separate.
+function stemPluralS(word: string): string {
+  if (word.length > 2 && word.endsWith("s") && !word.endsWith("ss")) {
+    return word.slice(0, -1);
+  }
+  return word;
+}
+
 function descriptionWords(description = "") {
   const normalized = description.normalize("NFKC").toLowerCase();
   const words = normalized.match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
@@ -65,7 +73,7 @@ function descriptionWords(description = "") {
   for (const word of words) {
     // Each word can be queried alone, including stop words. Index search
     // matches CJK and Thai terms literally, even inside a longer word.
-    keys.add(CJK_OR_THAI_RE.test(word) ? word : searchTermKey(word));
+    keys.add(CJK_OR_THAI_RE.test(word) ? word : stemPluralS(word));
   }
   return {
     keys: [...keys].sort(),
