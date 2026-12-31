@@ -323,7 +323,7 @@ test("detects package reassignment between two server names even when tool names
   const previewHtml2 = renderPage(preview2.view);
   assert.match(
     sectionHtml(previewHtml2, "Available tools"),
-    /No tools remain available in this preview\./,
+    /No tools remain available in this preview; skills are listed separately\./,
   );
   const excludedHtml2 = sectionHtml(previewHtml2, "Excluded tools");
   assert.match(excludedHtml2, /alpha-tools<\/strong> \(name-in-use\)/);
@@ -379,7 +379,7 @@ test("tool-only reassigned belt produces an empty remainder after refusing the o
   const previewHtml2 = renderPage(preview2.view);
   assert.match(
     sectionHtml(previewHtml2, "Available tools"),
-    /No tools remain available in this preview\./,
+    /No tools remain available in this preview; skills are listed separately\./,
   );
   assert.match(previewHtml2, /Empty remainder/);
 });

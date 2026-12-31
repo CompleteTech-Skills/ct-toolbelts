@@ -137,7 +137,7 @@ export function serverOfferRemainderPreview(
     previewSection(
       "Available tools",
       available.map(toolRow),
-      "No tools remain available in this preview.",
+      "No tools remain available in this preview; skills are listed separately.",
     ),
     previewSection(
       "Excluded tools",
