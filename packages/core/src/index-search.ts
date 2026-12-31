@@ -110,6 +110,9 @@ const DEFAULT_LIMIT = 5;
 const MAX_LIMIT = 50;
 const MAX_HIDDEN_BEST = 3;
 
+// Keep unpaged searches internal so ordinary IndexQuery objects stay bounded.
+const ALL_HITS = Symbol("allHits");
+
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const CJK_OR_THAI_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
@@ -788,7 +791,9 @@ function runIndexSearch(
   const { visible, hidden } = scoreIndexEntries(entries, parsed);
 
   const total = visible.length;
-  const page = visible.slice(offset, offset + limit);
+  const page = Object.hasOwn(query, ALL_HITS)
+    ? visible
+    : visible.slice(offset, offset + limit);
   const hits: IndexHit[] = page.map((item) => ({
     id: item.entry.id,
     line: formatLine(item.entry),
@@ -815,6 +820,16 @@ function runIndexSearch(
   }
 
   return { result, visible };
+}
+
+/** @internal Collect every ranked hit in one pass for filter comparisons. */
+export function searchAllIndexHits(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): IndexSearchResult {
+  const query = { text, filters, [ALL_HITS]: true };
+  return searchIndex(entries, query);
 }
 
 export function entryDetails(
