@@ -1,12 +1,12 @@
 /** Keep focus on the same unresolved belt field across text edits. */
 
-import { parseDocument } from "yaml";
 import { compareBeltCorrectionSession } from "../../core/src/belt-correction-session.ts";
 import type { LocatedBeltProblem } from "../../core/src/belt-diagnostic-column-locator.ts";
 import type {
   BeltProblem,
   ReadBeltResult,
 } from "../../core/src/belt-reader.ts";
+import { parseBeltSource } from "../../core/src/belt-reader.ts";
 import {
   createBeltFieldLocationReview,
   type BeltFieldLocationReview,
@@ -115,12 +115,10 @@ function isAncestorField(ancestor: string, field: string): boolean {
   return boundary === "." || boundary === "[";
 }
 
-function hasSyntaxError(text: string): boolean {
+function hasReaderParseFailure(text: string): boolean {
   try {
-    return (
-      parseDocument(text, { schema: "core", uniqueKeys: true }).errors.length >
-      0
-    );
+    parseBeltSource(text);
+    return false;
   } catch {
     return true;
   }
@@ -226,7 +224,7 @@ export function updateCorrectedFieldReviewFocus(
     };
   }
 
-  if (hasSyntaxError(nextText)) {
+  if (hasReaderParseFailure(nextText)) {
     return {
       review: nextReview,
       focus: null,

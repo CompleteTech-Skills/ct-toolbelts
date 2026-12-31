@@ -269,7 +269,7 @@ test("keeps focus when a valid YAML document has a scalar validation error", () 
   assert.equal(updated.focus?.field, "items[0].tools[0].fingerprint");
 });
 
-test("keeps focus when the reader still rejects the same field after parsing", () => {
+test("treats reader-rejected YAML features as parse failures", () => {
   const initialText = belt([...skill("one", badCommit)]);
   const initial = createCorrectedFieldReviewFocus(initialText, "portable");
   const forms = parseForms(correctedFieldReviewFocusView(initial));
@@ -287,10 +287,48 @@ test("keeps focus when the reader still rejects the same field after parsing", (
     initialText.replace(`commit: ${badCommit}`, "commit: &pin short"),
   );
   assert.equal(updated.review.result.ok, false);
-  assert.equal(updated.focus?.field, "items[0].commit");
-  assert.equal(updated.notice.kind, "kept");
-  assert.match(updated.focus?.message ?? "", /Unsupported YAML feature/);
+  assert.equal(updated.focus, null);
+  assert.equal(updated.notice.kind, "lost");
+  assert.equal(updated.notice.reason, "parse-error");
   assert.doesNotMatch(updated.notice.message, /fixed/i);
+});
+
+test("does not call a focused error fixed when reader parsing stops elsewhere", () => {
+  const initialText = belt([...skill("one", badCommit)]);
+  const initial = createCorrectedFieldReviewFocus(initialText, "portable");
+  const commitForm = parseForms(correctedFieldReviewFocusView(initial)).find(
+    (form) => form.label.includes("items[0].commit"),
+  );
+  assert.ok(commitForm);
+  const focused = readCorrectedFieldReviewFocusAction(
+    commitForm.values,
+    initial,
+  ).state;
+
+  const deepField = [
+    "extra:",
+    ...Array.from(
+      { length: 13 },
+      (_, index) => `${"  ".repeat(index + 1)}key${index}:`,
+    ),
+    `${"  ".repeat(14)}value`,
+  ].join("\n");
+  const cases = [
+    initialText.replace(
+      'description: "A belt for focus review tests."',
+      'description: &d "A belt for focus review tests."',
+    ),
+    `${initialText}${deepField}\n`,
+  ];
+
+  for (const updatedText of cases) {
+    const updated = updateCorrectedFieldReviewFocus(focused, updatedText);
+    assert.equal(updated.review.result.ok, false);
+    assert.equal(updated.focus, null);
+    assert.equal(updated.notice.kind, "lost");
+    assert.equal(updated.notice.reason, "parse-error");
+    assert.doesNotMatch(updated.notice.message, /fixed/i);
+  }
 });
 
 test("reports a child focus unavailable when an invalid item kind hides it", () => {

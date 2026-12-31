@@ -588,6 +588,20 @@ function parse(text: string): Located {
   return parsed;
 }
 
+/** Check the reader's parse, size, and nesting stages without schema validation. */
+export function parseBeltSource(text: string): Located {
+  if (new TextEncoder().encode(text).length > 256 * 1024)
+    fail(
+      1,
+      "$",
+      "Belt exceeds the maximum size.",
+      "Keep the file at or below 256 KiB.",
+    );
+  const result = parse(text);
+  assertDataDepth(result.value, "$", 1, result.line);
+  return result;
+}
+
 function checkJsonKeys(source: string): void {
   let i = 0;
   const lineAt = trackLines(source, 1);
@@ -955,16 +969,8 @@ export function readBelt(
   const problems: BeltProblem[] = [];
   let parsed: Located | undefined;
   try {
-    if (new TextEncoder().encode(text).length > 256 * 1024)
-      fail(
-        1,
-        "$",
-        "Belt exceeds the maximum size.",
-        "Keep the file at or below 256 KiB.",
-      );
-    const result = parse(text);
+    const result = parseBeltSource(text);
     parsed = result;
-    assertDataDepth(result.value, "$", 1, result.line);
     validate(result.value, schema, "$", result.line, mode, problems);
     const root = result.value as any;
     if (root && Array.isArray(root.items)) {
