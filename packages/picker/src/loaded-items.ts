@@ -33,7 +33,10 @@ export type UnloadDeps = {
 };
 
 // Only the outcome remains valid when a later read supersedes this view.
-type UnloadView = PickerView & { outcome: string };
+type UnloadView = PickerView & {
+  outcome: string;
+  initialReadFailed?: true;
+};
 
 const pendingUnloads = new WeakMap<
   UnloadDeps,
@@ -189,6 +192,15 @@ function snapshotView(
   return { ...loadedItemsView(snapshot, parts.join(" "), newSession), outcome };
 }
 
+export function initialReadFailureView(): UnloadView {
+  return {
+    ...unavailableSnapshotView(
+      "The unload was not attempted because the loaded items could not be read.",
+    ),
+    initialReadFailed: true,
+  };
+}
+
 async function handleUnloadRequest(
   values: ActionValues,
   deps: UnloadDeps,
@@ -224,9 +236,7 @@ async function handleUnloadRequest(
   try {
     before = await deps.read();
   } catch {
-    return unavailableSnapshotView(
-      "The unload was not attempted because the loaded items could not be read.",
-    );
+    return initialReadFailureView();
   }
 
   if (

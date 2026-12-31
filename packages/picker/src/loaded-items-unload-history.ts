@@ -161,6 +161,7 @@ export function createLoadedItemsUnloadHistory(deps: UnloadDeps): {
   return {
     async handle(values) {
       const view = await handleUnload(values, trackedDeps);
+      if (view.initialReadFailed) return view;
       const section = historySection(history);
       if (section === undefined) return view;
       return {

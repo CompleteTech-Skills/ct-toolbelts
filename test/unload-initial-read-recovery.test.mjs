@@ -5,6 +5,8 @@ import {
   loadedItemsView,
   REFRESH_LOADED_ITEMS_ACTION,
 } from "../packages/picker/src/loaded-items.ts";
+import { handleLoadedItemsSizeNavigation } from "../packages/picker/src/loaded-items-size-navigation.ts";
+import { createLoadedItemsUnloadHistory } from "../packages/picker/src/loaded-items-unload-history.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 import { describeScore } from "../packages/picker/src/score-warning.ts";
 
@@ -96,6 +98,52 @@ test("a failed initial read allows a fresh choice after the rows change order", 
   assert.deepEqual(deps.calls, ["read", "read", "read", "unload a", "read"]);
   assert.match(result.announcement, /Alpha unloaded\. 12 Good/);
   assert.deepEqual(unloadIds(result), ["b"]);
+});
+
+for (const stage of ["page", "handler"]) {
+  test(`a failed initial ${stage} read leaves paging empty until explicit refresh`, async () => {
+    const next = snapshot([beta], [], "12", "good");
+    const before = stage === "page" ? [] : [original];
+    const deps = scriptedDeps(...before, null, next);
+    const { view, ...paging } = await handleLoadedItemsSizeNavigation(
+      { action: ["unload"], item: ["a"], anchor: ["a"] },
+      deps,
+    );
+    assert.deepEqual(
+      deps.calls,
+      stage === "page" ? ["read"] : ["read", "read"],
+    );
+    assertRecovery(view, /unload was not attempted/i);
+    assert.deepEqual(paging, { anchorId: null, first: 0, last: 0, total: 0 });
+
+    const current = await handleLoadedItemsSizeNavigation(refresh, deps);
+    assert.equal(deps.calls.length, before.length + 2);
+    assert.deepEqual(unloadIds(current.view), ["b"]);
+    assert.equal(current.anchorId, "b");
+    assert.deepEqual([current.first, current.last, current.total], [1, 1, 1]);
+    assert.match(current.view.announcement, /12 Good/);
+    assert.doesNotMatch(renderNodes(current.view.body), /unavailable|Alpha/);
+  });
+}
+
+test("initial read recovery hides session history until a fresh snapshot is available", async () => {
+  const after = snapshot([beta], [], "12", "good");
+  const updated = snapshot([{ ...beta, tokens: 80 }], [], "7", "good");
+  const deps = scriptedDeps(original, after, null, updated);
+  const history = createLoadedItemsUnloadHistory(deps);
+  await history.handle({ item: ["a"] });
+  const failed = await history.handle({ action: ["unload"], item: ["b"] });
+  assertRecovery(failed, /unload was not attempted/i);
+  assert.doesNotMatch(renderNodes(failed.body), /This session/);
+
+  const current = await history.handle(refresh);
+  assert.deepEqual(deps.calls, ["read", "unload a", "read", "read", "read"]);
+  const html = renderNodes(current.body);
+  assert.match(html, /Successfully unloaded.*Alpha/);
+  assert.match(html, /Displayed score: 7/);
+  assert.match(html, /Currently loaded.*Beta.*80 tokens/);
+  assert.doesNotMatch(html, /200 tokens|Last known/);
+  assert.deepEqual(unloadIds(current), ["b"]);
 });
 
 test("repeated refresh failures never replay an item that becomes retained", async () => {
