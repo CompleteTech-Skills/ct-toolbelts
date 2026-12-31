@@ -37,15 +37,16 @@ function label(filter: FilterName, filters: IndexFilters) {
 }
 
 function snapshot(index: Pick<LocalIndex, "all">) {
-  // Navigation reads all() more than once. Bind every read, including the
-  // comparison and its display labels, to the same local contents.
-  const entries = index
-    .all()
-    .map((entry) => inferFields(structuredClone(entry)));
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
-  if (entries.length !== byId.size)
+  // Inference replaces worked-out fields. Keep the originals from the same
+  // read so Apply can detect changes even when the preview looks identical.
+  const originals = structuredClone(index.all());
+  const originalsById = new Map(originals.map((entry) => [entry.id, entry]));
+  if (originals.length !== originalsById.size)
     throw new TypeError("Duplicate index entry ID");
-  return { all: () => entries, byId };
+
+  const entries = originals.map(inferFields);
+  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  return { all: () => entries, byId, originalsById };
 }
 
 type Snapshot = ReturnType<typeof snapshot>;
@@ -291,7 +292,10 @@ export function createFilterShortlistDisplacementView(
 
   function apply(filter: FilterName) {
     const next = snapshot(index);
-    const changed = !isDeepStrictEqual(source.byId, next.byId);
+    const changed = !isDeepStrictEqual(
+      source.originalsById,
+      next.originalsById,
+    );
     const filters = changed
       ? state.filters
       : rows.get(filter)!.remainingFilters;

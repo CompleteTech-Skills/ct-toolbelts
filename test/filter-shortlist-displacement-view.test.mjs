@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { openLocalIndex } from "../packages/core/src/local-index.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { createFilterShortlistDisplacementView } from "../packages/picker/src/filter-shortlist-displacement-view.ts";
 import { startFilteredNavigation } from "../packages/picker/src/filtered-result-navigation.ts";
@@ -223,6 +224,59 @@ test("an in-place index change requires fresh review, even when ranks and IDs st
   assert.deepEqual(picker.state.filters, { kind: "belt" });
   assert.match(renderPage(picker.view), /Broken links revised/);
 });
+
+for (const [field, before, after] of [
+  ["category", "other", "documents-and-files"],
+  [
+    "tasks",
+    [{ verb: "check", object: "links" }],
+    [{ verb: "check", object: "files" }],
+  ],
+  ["useCases", ["checking links"], ["checking files"]],
+]) {
+  test(`a change to stored worked-out ${field} requires review even when inference gives the same result`, async () => {
+    let saved;
+    const index = await openLocalIndex({
+      async read() {
+        return saved;
+      },
+      async replace(next) {
+        saved = next;
+      },
+    });
+    const refresh = (value) =>
+      index.refresh("sample", [
+        entry("a", { name: "Links" }),
+        entry("b", {
+          name: "Links report",
+          kind: marked("tool"),
+          [field]: marked(value, "worked-out"),
+        }),
+      ]);
+    await refresh(before);
+    const picker = createFilterShortlistDisplacementView(index, {
+      text: "Links",
+      filters: { kind: "belt" },
+    });
+    const original = picker.state;
+    press(picker, /^Preview removing type/);
+    await refresh(after);
+    assert.deepEqual(index.get("b")[field], marked(after, "worked-out"));
+
+    press(picker, /^Apply/);
+    assert.deepEqual(picker.state, original);
+    assert.match(live(picker.view), /index changed.*review.*Links report/i);
+    assert.doesNotMatch(
+      renderPage(picker.view),
+      /documents-and-files|check files|checking files/,
+    );
+
+    press(picker, /^Apply/);
+    assert.deepEqual(picker.state.filters, {});
+    assert.deepEqual(picker.state.resultIds, ["a", "b"]);
+    assert.match(live(picker.view), /Removed type “belt”/);
+  });
+}
 
 test("when the current results disappear, retain the original empty advice and working recovery form", () => {
   const entries = sample();
