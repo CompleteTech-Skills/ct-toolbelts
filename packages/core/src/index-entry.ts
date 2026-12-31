@@ -48,8 +48,11 @@ export type ListingForIndex = {
 
 const MAX_LIST = 20;
 const MAX_ID_LENGTH = 500;
+const MAX_NAME_LENGTH = 200;
 const SKILLS_SH_HOME = "https://skills.sh/";
-const LEGACY_HOME_ID = `skill:${JSON.stringify(["url", SKILLS_SH_HOME])}`;
+export const LEGACY_HOME_ID = `skill:${JSON.stringify(["url", SKILLS_SH_HOME])}`;
+const HOME_ID_START = `skill:["home","${SKILLS_SH_HOME}",`;
+const HOME_PREFIX_ID = "skill:home-prefix:";
 const origins = ["stated", "worked-out"] as const;
 const kinds = ["skill", "tool", "belt"] as const;
 const categorySet: ReadonlySet<string> = new Set(CATEGORIES);
@@ -190,7 +193,7 @@ export function checkIndexEntry(value: unknown): IndexEntry {
 
   const result: IndexEntry = {
     id: stringValue(input.id, "id", MAX_ID_LENGTH),
-    name: stringValue(input.name, "name", 200),
+    name: stringValue(input.name, "name", MAX_NAME_LENGTH),
     kind: marked(input.kind, "kind", (item, field) => {
       if (!kinds.includes(item as (typeof kinds)[number]))
         throw new TypeError(`${field} is invalid`);
@@ -256,6 +259,26 @@ function shorten(value: string | undefined, max: number): string | undefined {
   return value.slice(0, end);
 }
 
+function homeId(name: string): string {
+  return `skill:${JSON.stringify(["home", SKILLS_SH_HOME, name.trim()])}`;
+}
+
+function storedHomeName(id: string): string | undefined {
+  if (!id.startsWith(HOME_ID_START)) return undefined;
+  try {
+    const parts: unknown = JSON.parse(id.slice("skill:".length));
+    if (
+      Array.isArray(parts) &&
+      parts.length === 3 &&
+      typeof parts[2] === "string"
+    )
+      return parts[2];
+  } catch {
+    // Index IDs outside the listing converter are opaque strings.
+  }
+  return undefined;
+}
+
 export function listingEntryId(listing: ListingForIndex): string {
   if (listing.repo && listing.path) {
     return `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`;
@@ -264,25 +287,68 @@ export function listingEntryId(listing: ListingForIndex): string {
   // before shortening display text, even when only one result was returned.
   if (
     listing.listingUrl === SKILLS_SH_HOME &&
+    typeof listing.name === "string" &&
     Array.isArray(listing.sources) &&
     listing.sources.includes("skills.sh")
   ) {
-    return `skill:${JSON.stringify(["home", listing.listingUrl, listing.name])}`;
+    return homeId(listing.name);
   }
   return `skill:${JSON.stringify(["url", listing.listingUrl])}`;
 }
 
 export function upgradeLegacyListing(entry: IndexEntry): IndexEntry {
-  if (entry.id !== LEGACY_HOME_ID || entry.kind.value !== "skill") return entry;
-  const id = listingEntryId({
-    listingUrl: SKILLS_SH_HOME,
-    name: entry.name,
-    sources: entry.sources.value,
-  });
-  // Keep a valid old record if JSON escaping puts its new ID over the limit.
-  return id !== entry.id && id.length <= MAX_ID_LENGTH
-    ? { ...entry, id }
-    : entry;
+  if (entry.kind.value !== "skill") return entry;
+  if (entry.id !== LEGACY_HOME_ID) {
+    // Earlier named IDs used the untrimmed name. Read it from the ID,
+    // since the display field may have lost the end of the name.
+    const name = storedHomeName(entry.id);
+    return name !== undefined && name !== name.trim()
+      ? { ...entry, id: homeId(name) }
+      : entry;
+  }
+  if (!entry.sources.value.includes("skills.sh")) return entry;
+
+  // shorten can stop one code unit early to avoid splitting a surrogate pair.
+  // Keep unresolved display text apart from both full IDs and other sites.
+  if (entry.name.length >= MAX_NAME_LENGTH - 1) {
+    return { ...entry, id: HOME_PREFIX_ID + entry.name };
+  }
+  const id = homeId(entry.name);
+  return id.length <= MAX_ID_LENGTH ? { ...entry, id } : entry;
+}
+
+export function isLegacyHomePrefix(entry: IndexEntry): boolean {
+  return (
+    entry.kind.value === "skill" && entry.id === HOME_PREFIX_ID + entry.name
+  );
+}
+
+// Compare against the same display limit that shortened the old name.
+// Group by the space left after leading whitespace, so each full name
+// normally needs just one prefix lookup, regardless of the number of scopes.
+export function legacyHomeMatcher(
+  prefixes: Set<string>,
+): (id: string) => boolean {
+  const exact = new Set<string>();
+  const byLimit = new Map<number, Set<string>>();
+  for (const prefix of prefixes) {
+    exact.add(homeId(prefix));
+    const start = prefix.trimStart();
+    const limit = MAX_NAME_LENGTH - (prefix.length - start.length);
+    const names = byLimit.get(limit) ?? new Set<string>();
+    names.add(start);
+    byLimit.set(limit, names);
+  }
+  return (id) => {
+    if (exact.has(id)) return true;
+    const name = storedHomeName(id);
+    if (name === undefined) return false;
+    for (const [limit, names] of byLimit) {
+      const display = shorten(name, limit);
+      if (display !== undefined && names.has(display)) return true;
+    }
+    return false;
+  };
 }
 
 export function entryFromListing(
@@ -297,7 +363,7 @@ export function entryFromListing(
       : undefined;
   const entry: IndexEntry = {
     id: listingEntryId(listing),
-    name: shorten(listing.name, 200)!,
+    name: shorten(listing.name, MAX_NAME_LENGTH)!,
     kind: { value: "skill", origin: "stated" },
     sources: { value: listing.sources, origin: "stated" },
     private: options.private ?? false,
