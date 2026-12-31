@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { progressSearchState } from "../packages/picker/src/search-progress-selection.ts";
+import {
+  progressSearchState,
+  searchWithProgress,
+} from "../packages/picker/src/search-progress-selection.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 import {
   compareScoreScaleRevisions,
@@ -39,6 +42,10 @@ function revisions(before, after) {
 
 function render(before, after) {
   return renderNodes(scoreScaleRevisionsView(before, after).body);
+}
+
+function scoreText(before, after) {
+  return render(before, after).replace(/<\/?span\b[^>]*>/g, "");
 }
 
 test("separates maximum, value and simultaneous changes without ranking", () => {
@@ -81,12 +88,12 @@ test("separates maximum, value and simultaneous changes without ranking", () => 
         scale,
       },
     ]);
-    const html = render(before, after);
-    assert.ok(html.includes(wording));
-    assert.ok(html.includes("4 / 5"));
-    assert.ok(html.includes(`${current.value} / ${current.max}`));
+    const text = scoreText(before, after);
+    assert.ok(text.includes(wording));
+    assert.ok(text.includes("4 / 5"));
+    assert.ok(text.includes(`${current.value} / ${current.max}`));
     assert.doesNotMatch(
-      html,
+      text,
       /improv|declin|better|worse|higher|lower|increase|decrease|%|[↑↓]/i,
     );
   }
@@ -114,12 +121,12 @@ test("missing maxima on either side are explicit and zero is a reported maximum"
   );
   assert.deepEqual(changes[0].previous, score(0));
   assert.deepEqual(changes[0].current, score(0, 0));
-  const html = render(before, after);
-  assert.match(html, /0 \/ 0/);
-  assert.match(html, /Previous maximum unknown/);
-  assert.match(html, /Current maximum unknown/);
-  assert.match(html, /Both maxima unknown/);
-  assert.doesNotMatch(html, /maximum changed|undefined|NaN/i);
+  const text = scoreText(before, after);
+  assert.match(text, /0 \/ 0/);
+  assert.match(text, /Previous maximum unknown/);
+  assert.match(text, /Current maximum unknown/);
+  assert.match(text, /Both maxima unknown/);
+  assert.doesNotMatch(text, /maximum changed|undefined|NaN/i);
 });
 
 test("matches by exact ID, site and label despite equal numbers, names and reordering", () => {
@@ -159,10 +166,30 @@ test("preserves text grades and distinguishes numeric text from a number", () =>
   assert.equal(grade.scale, "missing-both");
   assert.equal(numeric.valueChange, "type-changed");
   assert.equal(numeric.scale, "changed");
-  const html = render(before, after);
-  assert.match(html, /&quot;B\+&quot;.*&quot;A&quot;/);
-  assert.match(html, /4 \/ 5.*&quot;4&quot; \/ 10/);
-  assert.match(html, /Value type changed/);
+  const text = scoreText(before, after);
+  assert.match(text, /&quot;B\+&quot;.*&quot;A&quot;/);
+  assert.match(text, /4 \/ 5.*&quot;4&quot; \/ 10/);
+  assert.match(text, /Value type changed/);
+});
+
+test("isolates each quoted Arabic grade from the slash and maximum", () => {
+  const before = single(score("جيد", 5));
+  const after = single(score("جيد", 10));
+  const grade = `<span dir="auto">${renderNodes(['"جيد"'])}</span>`;
+  const rating = (max) =>
+    `<span dir="ltr">${grade} / <span dir="ltr">${max}</span></span>`;
+  assert.ok(
+    render(before, after).includes(
+      `Previously ${rating(5)}, now ${rating(10)}.`,
+    ),
+  );
+  assert.ok(render(single(), after).includes(`Now ${rating(10)}.`));
+  const duplicates = single(score("جيد", 0), score("جيد", 5));
+  assert.ok(
+    render(duplicates, after).includes(
+      `Previously ${rating(0)}, ${rating(5)}, now ${rating(10)}.`,
+    ),
+  );
 });
 
 test("partial results distinguish unavailable sources, absent listings and dropped scores", () => {
@@ -208,6 +235,95 @@ function progress(rows, pendingSources, respondingSources, skipped = []) {
     selectedIds: [],
   }).state;
 }
+
+// A null reply means the site was offline. Omitted sites were never queried.
+async function search(replies) {
+  const snapshot = await searchWithProgress({
+    text: "lint",
+    input: "lint",
+    timeLimitMs: 1000,
+    sources: Object.entries(replies).map(([source, results]) => ({
+      source,
+      search: async () =>
+        results === null
+          ? { ok: false, kind: "offline", message: "Offline" }
+          : { ok: true, results },
+    })),
+    rowFromResult: (result) => result,
+  });
+  return progressSearchState(snapshot).state;
+}
+
+for (const kind of ["added", "result-appeared"]) {
+  test(`an unlisted North score from South stays ${kind} after North failed`, async () => {
+    const before = await search(
+      kind === "added"
+        ? { North: null, South: [row("a", [])] }
+        : { North: null },
+    );
+    const South = [row("a", [score(4, 5)], [])];
+    const after = await search({ South });
+    assert.deepEqual(after.rows[0].sources, ["South"]);
+    const [change] = revisions(before, after);
+    assert.equal(change.kind, kind);
+    assert.deepEqual(change.current, score(4, 5));
+    assert.doesNotMatch(render(before, after), /recovered/i);
+
+    // A separate live listing is evidence that North responded.
+    const retry = await search({ South, North: [row("b", [])] });
+    assert.equal(revisions(before, retry)[0].kind, "recovered");
+  });
+}
+
+test("one-sided duplicates distinguish a skipped site, a missing listing and a drop", async () => {
+  const South = [row("a", [])];
+  const scores = [score(3, 5), score(4, 5)];
+  const before = await search({ South, North: [row("a", scores)] });
+  for (const [North, kind, wording] of [
+    [null, "source-unavailable", /skipped \(offline\)/],
+    [[row("b", [])], "source-not-listed", /did not list this result/],
+    [
+      [row("a", [])],
+      "dropped-by-source",
+      /returned this result without the score/,
+    ],
+  ]) {
+    const after = await search({ South, North });
+    const changes = revisions(before, after);
+    assert.deepEqual(
+      changes.map((r) => r.kind),
+      [kind, kind],
+    );
+    assert.deepEqual(
+      changes.map((r) => r.previous),
+      scores,
+    );
+    const text = scoreText(before, after);
+    assert.match(text, wording);
+    assert.match(text, /3 \/ 5.*4 \/ 5/);
+    assert.doesNotMatch(text, /now none|maximum changed/i);
+  }
+});
+
+test("duplicate scores recover on retry only with evidence that the site responded", async () => {
+  const South = [row("a", [])];
+  const before = await search({ South, North: null });
+  const scores = [score(3, 5), score(4, 5)];
+  const retry = await search({ South, North: [row("a", scores)] });
+  const changes = revisions(before, retry);
+  assert.deepEqual(
+    changes.map((r) => [r.kind, r.reason, r.current]),
+    scores.map((s) => ["recovered", "skipped (offline)", s]),
+  );
+  assert.match(scoreText(before, retry), /Source recovered.*3 \/ 5.*4 \/ 5/);
+
+  const unlisted = await search({ South: [row("a", scores, [])] });
+  assert.deepEqual(
+    revisions(before, unlisted).map((r) => r.kind),
+    ["added", "added"],
+  );
+  assert.doesNotMatch(render(before, unlisted), /recovered/i);
+});
 
 test("a pending source's first result appears without a recovery", () => {
   const waiting = progress([], ["North"], 0);
@@ -312,7 +428,7 @@ test("an offline refresh can retain a saved score or lose a whole row before rec
   assert.equal(recovered.previous, undefined);
   assert.deepEqual(recovered.current, score(2, 10));
   assert.match(
-    render(offline, refreshed),
+    scoreText(offline, refreshed),
     /offline.*4 \/ 5.*4 \/ 10.*recovered.*2 \/ 10/i,
   );
   const noScores = snapshot([row("a", [], ["North"])], { state: "offline" });
@@ -338,7 +454,7 @@ test("does not pair different labels, IDs or ambiguous duplicates", () => {
   const duplicates = single(score(1, 5), score(2, 5));
   const [change] = revisions(duplicates, before);
   assert.equal(change.kind, "ambiguous");
-  assert.match(render(duplicates, before), /1 \/ 5.*2 \/ 5.*1 \/ 5/);
+  assert.match(scoreText(duplicates, before), /1 \/ 5.*2 \/ 5.*1 \/ 5/);
   assert.doesNotMatch(render(duplicates, before), /Maximum changed/);
 });
 
@@ -360,7 +476,10 @@ test("omits comparison when a snapshot is unavailable or the query or IDs cannot
       status: "omitted",
       reason,
     });
-    assert.doesNotMatch(render(before, after), /2 \/ 5|No site score changes/);
+    assert.doesNotMatch(
+      scoreText(before, after),
+      /2 \/ 5|No site score changes/,
+    );
   }
 });
 

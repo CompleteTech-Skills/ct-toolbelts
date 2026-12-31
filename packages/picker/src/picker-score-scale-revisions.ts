@@ -111,6 +111,19 @@ export function compareScoreScaleRevisions(
   const nowUnavailable = unavailableReason(current, "current");
   const revisions: ScoreScaleRevision[] = [];
 
+  // A site can be credited for a score on a result listed by another site.
+  // Only live listings provide evidence of a response from the site itself.
+  const listings = new Map<string, Set<string>>();
+  if (current.state === "results") {
+    for (const { id, sources } of current.rows) {
+      for (const source of sources) {
+        const ids = listings.get(source) ?? new Set<string>();
+        ids.add(id);
+        listings.set(source, ids);
+      }
+    }
+  }
+
   function previousOnly(
     score: ResultScore,
     kind: "dropped-by-source" | "source-not-listed" | "result-absent",
@@ -126,7 +139,7 @@ export function compareScoreScaleRevisions(
     kind: "added" | "result-appeared",
   ): Revision {
     const reason = previousFailure(score.source);
-    return reason && !nowUnavailable(score.source)
+    return reason && listings.has(score.source) && !nowUnavailable(score.source)
       ? { kind: "recovered", current: score, reason }
       : { kind, current: score };
   }
@@ -144,21 +157,32 @@ export function compareScoreScaleRevisions(
           valueChange: compareValue(previous.value, current.value),
           scale: compareScale(previous.max, current.max),
         });
-      } else if (previous) {
-        const kind =
-          change.kind === "dropped-by-source"
-            ? "dropped-by-source"
-            : "source-not-listed";
-        revisions.push({ ...identity, ...previousOnly(previous, kind) });
-      } else if (current) {
-        revisions.push({ ...identity, ...currentOnly(current, "added") });
-      } else {
+        continue;
+      }
+
+      // Duplicate labels only prevent pairing when both sides have scores.
+      const previousScores = previous
+        ? [previous]
+        : (change.previousScores ?? []);
+      const currentScores = current ? [current] : (change.currentScores ?? []);
+      if (previousScores.length && currentScores.length) {
         revisions.push({
           ...identity,
           kind: "ambiguous",
-          previousScores: change.previousScores ?? [],
-          currentScores: change.currentScores ?? [],
+          previousScores,
+          currentScores,
         });
+      } else if (previousScores.length) {
+        const kind = listings.get(source)?.has(id)
+          ? "dropped-by-source"
+          : "source-not-listed";
+        for (const score of previousScores) {
+          revisions.push({ ...identity, ...previousOnly(score, kind) });
+        }
+      } else {
+        for (const score of currentScores) {
+          revisions.push({ ...identity, ...currentOnly(score, "added") });
+        }
       }
     }
   }
@@ -206,31 +230,81 @@ const omittedText: Record<Omitted["reason"], string> = {
   "ambiguous-ids": "Duplicate result IDs prevent a score comparison.",
 };
 
-function display({ value, max }: ResultScore): string {
-  const raw = typeof value === "string" ? JSON.stringify(value) : String(value);
-  return max === undefined ? raw : `${raw} / ${max}`;
+function scoreNumber(value: number): ViewNode {
+  return el("span", { dir: "ltr" }, String(value));
 }
 
-function describe(change: Revision): string {
+function display({ value, max }: ResultScore): ViewNode {
+  const rating =
+    typeof value === "string"
+      ? el("span", { dir: "auto" }, JSON.stringify(value))
+      : scoreNumber(value);
+  const scale = max === undefined ? [] : [" / ", scoreNumber(max)];
+  return el("span", { dir: "ltr" }, rating, ...scale);
+}
+
+function displayScores(scores: readonly ResultScore[]): ViewNode[] {
+  return scores.flatMap((score, index) =>
+    index === 0 ? [display(score)] : [", ", display(score)],
+  );
+}
+
+function describe(change: Revision): ViewNode[] {
   switch (change.kind) {
     case "paired":
-      return `Previously ${display(change.previous)}, now ${display(change.current)}. ${valueText[change.valueChange]} ${scaleText[change.scale]}`;
+      return [
+        "Previously ",
+        display(change.previous),
+        ", now ",
+        display(change.current),
+        `. ${valueText[change.valueChange]} ${scaleText[change.scale]}`,
+      ];
     case "source-unavailable":
-      return `Source ${change.reason}. Previously ${display(change.previous)}.`;
+      return [
+        `Source ${change.reason}. Previously `,
+        display(change.previous),
+        ".",
+      ];
     case "recovered":
-      return `Source recovered. Previous search status was “${change.reason}”. Now ${display(change.current)}.`;
+      return [
+        `Source recovered. Previous search status was “${change.reason}”. Now `,
+        display(change.current),
+        ".",
+      ];
     case "source-not-listed":
-      return `The source did not list this result. Previously ${display(change.previous)}.`;
+      return [
+        "The source did not list this result. Previously ",
+        display(change.previous),
+        ".",
+      ];
     case "dropped-by-source":
-      return `The source returned this result without the score. Previously ${display(change.previous)}.`;
+      return [
+        "The source returned this result without the score. Previously ",
+        display(change.previous),
+        ".",
+      ];
     case "added":
-      return `Score only in current results. Now ${display(change.current)}.`;
+      return [
+        "Score only in current results. Now ",
+        display(change.current),
+        ".",
+      ];
     case "result-absent":
-      return `Result absent. Previously ${display(change.previous)}.`;
+      return ["Result absent. Previously ", display(change.previous), "."];
     case "result-appeared":
-      return `Result only in current search. Now ${display(change.current)}.`;
+      return [
+        "Result only in current search. Now ",
+        display(change.current),
+        ".",
+      ];
     case "ambiguous":
-      return `Duplicate labels prevent pairing. Previously ${change.previousScores.map(display).join(", ") || "none"}, now ${change.currentScores.map(display).join(", ") || "none"}.`;
+      return [
+        "Duplicate labels prevent pairing. Previously ",
+        ...displayScores(change.previousScores),
+        ", now ",
+        ...displayScores(change.currentScores),
+        ".",
+      ];
   }
 }
 
@@ -279,7 +353,7 @@ export function scoreScaleRevisionsView(
             " — ",
             r.label,
             ". ",
-            describe(r),
+            ...describe(r),
           ),
         ),
       ),
