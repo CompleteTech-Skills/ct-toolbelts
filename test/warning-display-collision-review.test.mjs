@@ -109,11 +109,15 @@ const INLINE_TAGS = new Set([
 ]);
 
 function readReview(body, isHidden) {
-  function textOf(node) {
+  function textOf(node, outsideOnly = false) {
     if (typeof node === "string") return node;
-    if (isHidden(node) || node.tag.toLowerCase() === "input") return "";
-    const text = node.children.map(textOf).join("");
-    return INLINE_TAGS.has(node.tag.toLowerCase()) ? text : ` ${text} `;
+    const tag = node.tag.toLowerCase();
+    if (isHidden(node) || tag === "input") return "";
+    if (outsideOnly && (tag === "p" || node.tag === "button")) return " ";
+    const text = node.children
+      .map((child) => textOf(child, outsideOnly))
+      .join("");
+    return INLINE_TAGS.has(tag) ? text : ` ${text} `;
   }
 
   function* visibleElements(nodes, ancestors = []) {
@@ -126,29 +130,31 @@ function readReview(body, isHidden) {
 
   const elements = [...visibleElements(body)];
   return {
-    definitions: definitionPairs(elements, textOf, isHidden),
+    definitions: definitionPairs(elements, textOf),
     actions: actionsInView(elements, textOf),
-    text: body.map(textOf).join("").replace(/\s+/g, " ").trim(),
+    paragraphs: elements
+      .filter(({ node }) => node.tag.toLowerCase() === "p")
+      .map(({ node }) => textOf(node).replace(/\s+/g, " ").trim()),
+    otherText: body.map((node) => textOf(node, true)).join(""),
   };
 }
 
-function definitionPairs(elements, textOf, isHidden) {
+function definitionPairs(elements, textOf) {
   const pairs = new Map();
-  for (const { node } of elements) {
-    if (node.tag !== "dl") continue;
-    const entries = node.children.filter((child) => typeof child !== "string");
-    for (let i = 0; i + 1 < entries.length; i += 2) {
-      const term = entries[i];
-      const value = entries[i + 1];
-      if (
-        term.tag === "dt" &&
-        value.tag === "dd" &&
-        !isHidden(term) &&
-        !isHidden(value)
-      ) {
-        pairs.set(textOf(term).trim(), textOf(value).trim());
-      }
-    }
+  const entries = elements.filter(({ node }) =>
+    ["dt", "dd"].includes(node.tag.toLowerCase()),
+  );
+  for (let i = 0; i < entries.length; i += 2) {
+    const term = entries[i];
+    const value = entries[i + 1];
+    assert.equal(term.node.tag.toLowerCase(), "dt");
+    assert.equal(value?.node.tag.toLowerCase(), "dd");
+    const list = term.ancestors.at(-1);
+    assert.equal(list?.tag.toLowerCase(), "dl");
+    assert.equal(value.ancestors.at(-1), list);
+    const name = textOf(term.node).trim();
+    assert.ok(!pairs.has(name), `Duplicate visible ${name}`);
+    pairs.set(name, textOf(value.node).trim());
   }
   return pairs;
 }
@@ -230,21 +236,18 @@ const REVIEW_STATES = {
   },
 };
 
-function visibleStatus(actions, visibleText) {
+function visibleStatus({ actions, paragraphs, otherText }) {
   const status =
     actions.length === 0 ? "waiting" : actions.length === 1 ? "none" : "click";
   const { actions: expectedActions, prompt } = REVIEW_STATES[status];
   assert.deepEqual(actions, expectedActions);
-  if (prompt)
-    assert.ok(
-      visibleText.includes(prompt),
-      `Expected visible prompt: ${prompt}`,
-    );
+  assert.deepEqual(
+    paragraphs,
+    prompt ? [SLOW_DOWN_MESSAGE, prompt] : [SLOW_DOWN_MESSAGE],
+  );
 
-  // Only the expected prompt and button labels may instruct the person to confirm or wait.
-  let remaining = visibleText.replace(prompt, " ");
-  for (const [, label] of actions) remaining = remaining.replace(label, " ");
-  assert.doesNotMatch(remaining, /\b(?:confirm\w*|wait\w*)\b/i);
+  // Instructions outside the checked paragraphs and buttons must not contradict them.
+  assert.doesNotMatch(otherText, /\b(?:confirm\w*|wait\w*)\b/i);
   return status;
 }
 
@@ -267,19 +270,15 @@ function assertExactRawComparison(input, relation) {
 }
 
 function assertReviewContent(view, expected, isHidden) {
-  const { definitions, actions, text } = readReview(view.body, isHidden);
+  const reading = readReview(view.body, isHidden);
+  const { definitions } = reading;
   assert.equal(definitions.get("Score"), expected.display);
   assert.equal(
     definitions.get("Level"),
     `${expected.symbol} ${expected.label}`,
   );
 
-  assert.ok(
-    text.includes(SLOW_DOWN_MESSAGE),
-    `expected slowdown wording in visible text: ${text}`,
-  );
-
-  const status = visibleStatus(actions, text);
+  const status = visibleStatus(reading);
   assert.equal(status, expected.confirm);
   assert.equal(
     view.announcement,
@@ -337,6 +336,76 @@ function raisedThresholdReview() {
   return { snapshot: structuredClone(snapshot), expected };
 }
 
+function strongWarningReview(personPresent) {
+  const score = scoreWithSettings(
+    makeLoadInput(COLLISION_LOADS[0].tokens),
+    DEFAULT_SCORE_SETTINGS,
+  );
+  const snapshot = createWarningConfirmationReview({
+    proposal: makeProposal("strong-score-review"),
+    score,
+    options: { estimate: false, personPresent },
+  });
+  const expected = {
+    score,
+    personPresent,
+    display: "75",
+    level: "strong-warning",
+    label: "Strong warning",
+    symbol: "!!",
+    confirm: personPresent ? "click" : "waiting",
+  };
+  return { snapshot: structuredClone(snapshot), expected };
+}
+
+for (const [term, wrongValue] of [
+  ["Level", "> Slow down"],
+  ["Score", "74.9"],
+]) {
+  test(`a conflicting ${term} before the announced value cannot be overwritten`, () => {
+    const { snapshot, expected } = strongWarningReview(false);
+    const list = snapshot.view.body.find((node) => node.tag === "dl");
+    const attrs = { hidden: true };
+    list.children.unshift(el("dt", attrs, term), el("dd", attrs, wrongValue));
+    assertViewMatchesWarning(snapshot, expected);
+
+    delete attrs.hidden;
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      message: `Duplicate visible ${term}`,
+    });
+  });
+}
+
+for (const personPresent of [false, true]) {
+  const status = personPresent ? "click" : "waiting";
+  test(`the complete ${status} prompt must agree with the announcement`, () => {
+    const { snapshot, expected } = strongWarningReview(personPresent);
+    const prompt = REVIEW_STATES[status].prompt;
+    const paragraph = snapshot.view.body.findLast((node) => node.tag === "p");
+    const [first, ...rest] = prompt.split(" ");
+    paragraph.children = [el("strong", {}, first), "  ", rest.join(" ")];
+    assertViewMatchesWarning(snapshot, expected);
+
+    paragraph.children.unshift(
+      personPresent ? el("span", { "aria-hidden": "true" }, "Not ") : "Not ",
+    );
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      actual: [SLOW_DOWN_MESSAGE, `Not ${prompt}`],
+      expected: [SLOW_DOWN_MESSAGE, prompt],
+    });
+  });
+}
+
+test("the slowdown paragraph cannot negate the announced wording", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  const paragraph = snapshot.view.body.find((node) => node.tag === "p");
+  paragraph.children.unshift("Not ");
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: [`Not ${SLOW_DOWN_MESSAGE}`],
+    expected: [SLOW_DOWN_MESSAGE],
+  });
+});
+
 function scoreValue(snapshot) {
   const list = snapshot.view.body.find((node) => node.tag === "dl");
   return list.children.find((node) => node.tag === "dd");
@@ -369,20 +438,22 @@ test("a visually correct score must also expose every digit to assistive technol
   });
 });
 
-test("a nested instruction after a heading cannot contradict a return-only review", () => {
-  const { snapshot, expected } = raisedThresholdReview();
-  snapshot.view.body.push(
-    el(
-      "section",
-      {},
-      el("h3", {}, "Next step"),
-      el("p", {}, "Con", el("em", {}, "firmation"), " required."),
-    ),
-  );
-  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
-    operator: "doesNotMatch",
+for (const tag of ["p", "div"]) {
+  test(`a nested ${tag} after a heading cannot contradict a return-only review`, () => {
+    const { snapshot, expected } = raisedThresholdReview();
+    snapshot.view.body.push(
+      el(
+        "section",
+        {},
+        el("h3", {}, "Next step"),
+        el(tag, {}, "Con", el("em", {}, "firmation"), " required."),
+      ),
+    );
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      operator: tag === "p" ? "deepStrictEqual" : "doesNotMatch",
+    });
   });
-});
+}
 
 test("collision sequence around 75 presents identical strong warnings under defaults and control stays 74.9", async (t) => {
   const below = makeLoadInput(COLLISION_LOADS[0].tokens);
