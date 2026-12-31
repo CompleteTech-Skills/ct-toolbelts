@@ -368,6 +368,54 @@ test("does not blame a recovered third-name alias for a non-recovered winning na
   assert.deepEqual(item.newlyContributingSites, []);
 });
 
+test("matches recovered aliases against the trimmed merged current name", () => {
+  const previousListings = merge([
+    {
+      source: "site-z",
+      name: "mid-tool",
+      listingUrl: "https://site-z.example/mid-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+  const mergedCurrent = merge([
+    {
+      source: "site-z",
+      name: "mid-tool",
+      listingUrl: "https://site-z.example/mid-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+    {
+      source: "site-a",
+      name: "alpha-tool",
+      listingUrl: "https://site-a.example/alpha-tool",
+      repo: "github.com/example-org/sample-skills",
+      path: "skills/tool",
+    },
+  ]);
+  const currentListings = mergedCurrent.map((entry) =>
+    entry.foundOn.includes("site-a")
+      ? { ...entry, name: " alpha-tool " }
+      : entry,
+  );
+
+  const comparison = compareRecoveredSourceNameChanges({
+    previous: {
+      query: "tool",
+      listings: previousListings,
+      skipped: [{ source: "site-a", reason: "timeout" }],
+    },
+    current: { query: "tool", listings: currentListings, skipped: [] },
+    selectedIds: [previousListings[0].id],
+  });
+
+  assert.equal(comparison.items[0].status, "name-changed-on-recovery");
+  assert.deepEqual(comparison.items[0].newlyContributingSites, [
+    { source: "site-a", previousReason: "timeout", aliases: ["alpha-tool"] },
+  ]);
+});
+
 test("handles a second failure of a previously unavailable source", () => {
   const previousListings = merge([
     {
