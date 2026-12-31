@@ -2,7 +2,10 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { openContextSizes } from "../packages/core/src/context-size-setting.ts";
 import { startUsageContext } from "../packages/core/src/usage-context-bridge.ts";
-import { handleContextPromptEdit } from "../packages/picker/src/context-edit-propagation.ts";
+import {
+  applyContextPromptEdit,
+  handleContextPromptEdit,
+} from "../packages/picker/src/context-edit-propagation.ts";
 import { createContextPromptReturnToPreview } from "../packages/picker/src/context-prompt-return-to-preview.ts";
 import { createContextPromptFlow } from "../packages/picker/src/context-prompt-flow.ts";
 
@@ -170,6 +173,43 @@ for (const userSetting of [32_000, null]) {
       "Free space: 64000 tokens (estimate)",
     );
     assert.deepEqual(await flow.open(request), updated.prompt);
+  });
+}
+
+for (const path of ["without editing", "after a failed callback"]) {
+  test(`direct cancellation ${path} preserves a newer live score`, async () => {
+    const { file, store, flow } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    const retry = path === "after a failed callback";
+    const attempts = [];
+    await preview.suspend(request, ["one"], ({ state }) => {
+      attempts.push(state);
+      if (retry && attempts.length === 1)
+        throw new Error("preview unavailable");
+    });
+    if (retry) await preview.edit();
+
+    await flow.edit(request);
+    const live = await handleContextPromptEdit({
+      flow,
+      key,
+      state: startUsageContext({ report: request.report, userSetting: 32_000 }),
+      values: save("64000"),
+    });
+    assert.equal(live.applied, true);
+    if (retry) await assert.rejects(preview.cancel(), /preview unavailable/);
+    assert.equal(await preview.cancel(), true);
+    assert.equal(attempts.length, retry ? 2 : 1);
+    const prompt = attempts.at(-1);
+    const result = applyContextPromptEdit({ key, prompt, state: live.state });
+    assert.equal(result.applied, false);
+    assert.equal(result.state, live.state);
+    assert.equal(result.scoreInput.totalContext, 64_000);
+    assert.equal(prompt.cancelled, true);
+    assert.equal(prompt.saved.tokens, 32_000);
+    assert.equal((await store.get(key)).tokens, 64_000);
+    assert.equal(file.writes, 2);
   });
 }
 
@@ -388,6 +428,123 @@ for (const action of ["Cancel", "Save"]) {
     assert.deepEqual(state.saved, { state: "unasked" });
   });
 }
+
+for (const action of ["Save", "Not sure"]) {
+  test(`a pending ${action} cannot write or resume during the Cancel callback`, async () => {
+    const { store, file } = setup();
+    await store.set(key, 32_000);
+    const preview = createContextPromptReturnToPreview(store);
+    const started = Promise.withResolvers();
+    const finish = Promise.withResolvers();
+    const resumed = [];
+    await preview.suspend(request, ["one"], async (value) => {
+      resumed.push(value);
+      if (resumed.length === 1) {
+        started.resolve();
+        await finish.promise;
+      }
+    });
+    const edit = await preview.edit();
+    const read = Promise.withResolvers();
+    const get = store.get;
+    store.get = () => read.promise;
+    const pending = preview.handle(
+      action === "Save" ? save("64000") : buttonValues(edit, action),
+    );
+    const cancelling = preview.handle(buttonValues(edit, "Cancel"));
+    await started.promise;
+    store.get = get;
+    read.resolve(edit.saved);
+    const stale = await pending;
+    finish.resolve();
+    const result = await cancelling;
+    assert.equal(file.writes, 1);
+    assert.deepEqual(await store.get(key), edit.saved);
+    assert.equal(stale, null);
+    assert.equal(result.resumed, true);
+    assert.equal(result.state.cancelled, true);
+    assert.deepEqual(resumed, [
+      { selectedItemIds: ["one"], state: result.state },
+    ]);
+    assert.equal(await preview.resume(), false);
+  });
+}
+
+test("a failed Cancel callback allows retry without reviving a pending Save", async () => {
+  const { store, file } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  const attempts = [];
+  await preview.suspend(request, ["one"], async (value) => {
+    attempts.push(value);
+    if (attempts.length === 1) throw new Error("preview unavailable");
+  });
+  const edit = await preview.edit();
+  const read = Promise.withResolvers();
+  store.get = () => read.promise;
+  const pending = preview.handle(save("64000"));
+  await assert.rejects(preview.cancel(), /preview unavailable/);
+  read.resolve({ state: "set", tokens: 48_000 });
+  assert.equal(await pending, null);
+  assert.equal(await preview.cancel(), true);
+  assert.equal(attempts.length, 2);
+  assert.deepEqual(attempts[1], attempts[0]);
+  assert.deepEqual(attempts[1].state.saved, edit.saved);
+  assert.equal(attempts[1].state.cancelled, true);
+  assert.equal(file.writes, 1);
+});
+
+test("only one callback can run for a selection, even on a retry", async () => {
+  const { store, file } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  const attempts = [];
+  await preview.suspend(request, ["one"], async (value) => {
+    attempts.push(value);
+    if (attempts.length === 1) {
+      assert.equal(await preview.resume(), false);
+      assert.equal(await preview.cancel(), false);
+      assert.equal(await preview.handle(save("64000")), null);
+      throw new Error("preview unavailable");
+    }
+  });
+  const cancel = buttonValues(await preview.edit(), "Cancel");
+  await assert.rejects(preview.handle(cancel), /preview unavailable/);
+  assert.equal(await preview.resume(), true);
+  assert.equal(attempts.length, 2);
+  assert.equal(attempts[1].state, attempts[0].state);
+  assert.equal(attempts[1].state.cancelled, true);
+  assert.equal(file.writes, 1);
+});
+
+test("Cancel cannot resume a preview once its Save has started writing", async () => {
+  const { store, file } = setup();
+  await store.set(key, 32_000);
+  const preview = createContextPromptReturnToPreview(store);
+  const resumed = [];
+  await preview.suspend(request, ["one"], (value) => resumed.push(value));
+  const cancel = buttonValues(await preview.edit(), "Cancel");
+  const writing = Promise.withResolvers();
+  const finish = Promise.withResolvers();
+  const set = store.set;
+  store.set = async (...args) => {
+    writing.resolve();
+    await finish.promise;
+    return set(...args);
+  };
+  const saving = preview.handle(save("64000"));
+  await writing.promise;
+  const lateCancel = await preview.handle(cancel);
+  finish.resolve();
+  const result = await saving;
+  assert.equal(lateCancel, null);
+  assert.equal(result.resumed, true);
+  assert.equal(result.state.saved.tokens, 64_000);
+  assert.deepEqual(resumed, [
+    { selectedItemIds: ["one"], state: result.state },
+  ]);
+  assert.equal(file.writes, 2);
+});
 
 test("finishing a Cancel callback leaves a newer selection for the same pair suspended", async () => {
   const { store } = setup();

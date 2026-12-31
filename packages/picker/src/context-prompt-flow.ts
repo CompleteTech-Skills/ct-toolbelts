@@ -261,11 +261,12 @@ export function createContextPromptFlow(
         "This answer does not match the displayed agent and model.",
       );
     }
-    const cancelled = canCancelEdit(editing, saved);
     currentRequest = latestRequest ? copyRequest(latestRequest) : request;
     editing = false;
-    const state = buildState(currentRequest, saved, false, null);
-    return cancelled ? { ...state, cancelled: true } : state;
+    return {
+      ...buildState(currentRequest, saved, false, null),
+      cancelled: true,
+    };
   }
 
   return {
