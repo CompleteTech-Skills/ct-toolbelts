@@ -11,6 +11,9 @@ import {
   type OwnOrganization,
 } from "../../core/src/own-organization.ts";
 import {
+  ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION,
+  ORGANIZATION_MEMBERSHIP_PAGE_SIZE,
+  ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION,
   ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
   organizationMembershipOverview,
   readOrganizationMembershipOverview,
@@ -46,6 +49,7 @@ export type OrganizationReviewBatchOptions = {
   readonly facts?: readonly OrganizationMembershipFact[];
   readonly previousOrganizations?: readonly OwnOrganization[];
   readonly cancelled?: boolean;
+  readonly overviewPage?: number;
 };
 
 export type OrganizationReviewBatchReturnResult = {
@@ -388,7 +392,11 @@ export function resumeOrganizationReviewBatch(
     indexed,
     options?.previousOrganizations,
   );
-  const overview = organizationMembershipOverview(organizations, facts);
+  const overview = organizationMembershipOverview(
+    organizations,
+    facts,
+    options?.overviewPage ?? 0,
+  );
   const { normalized: cursorLogin, invalid: invalidCursor } =
     cursorLoginFrom(cursor);
 
@@ -655,6 +663,52 @@ export function readOrganizationReviewBatchReturn(
   cursor: OrganizationReviewCursor | null = null,
   options?: OrganizationReviewBatchOptions,
 ): OrganizationReviewBatchReturnResult {
+  const action = singleValue(values, "action");
+  if (
+    action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION ||
+    action === ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION ||
+    (action === "cancel" && singleValue(values, "returnOrganization") !== null)
+  ) {
+    const rawPage = singleValue(values, "page");
+    const pageCount = Math.max(
+      1,
+      Math.ceil(organizations.length / ORGANIZATION_MEMBERSHIP_PAGE_SIZE),
+    );
+    const currentPage =
+      rawPage !== null &&
+      /^(0|[1-9]\d*)$/.test(rawPage) &&
+      Number.isSafeInteger(Number(rawPage))
+        ? Math.min(Number(rawPage), pageCount - 1)
+        : 0;
+    const returnLogin = normalizedLogin(
+      singleValue(values, "returnOrganization"),
+    );
+    const index =
+      returnLogin === null
+        ? -1
+        : organizations.findIndex(
+            (entry) => normalizedLogin(entry.login) === returnLogin,
+          );
+    const overviewPage =
+      action === "cancel" && index >= 0
+        ? Math.floor(index / ORGANIZATION_MEMBERSHIP_PAGE_SIZE)
+        : Math.min(
+            Math.max(
+              currentPage +
+                (action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION
+                  ? 1
+                  : action === ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION
+                    ? -1
+                    : 0),
+              0,
+            ),
+            pageCount - 1,
+          );
+    return resumeOrganizationReviewBatch(organizations, cursor, {
+      ...options,
+      overviewPage,
+    });
+  }
   if (isCancelled(values, options)) {
     return resumeOrganizationReviewBatch(organizations, cursor, {
       ...options,
