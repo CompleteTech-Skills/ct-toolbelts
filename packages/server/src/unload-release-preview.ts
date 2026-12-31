@@ -72,7 +72,7 @@ function snapshotMeasurement(
   measurement: SessionScoreContext,
   loadedKeys: ReadonlySet<string>,
   inContext: SessionState["inContext"],
-  capturedRow: (source: object) => Partial<Resident> | undefined,
+  { snapshotArray, capturedRow }: ReturnType<typeof planUnloadWithSnapshot>,
 ): SessionScoreContext {
   const { totalContext, freeContext, codeMode, multiplier, settings } =
     measurement;
@@ -81,7 +81,7 @@ function snapshotMeasurement(
     freeContext,
     codeMode,
     multiplier,
-    definitionAbsentKeys: [...(measurement.definitionAbsentKeys ?? [])],
+    definitionAbsentKeys: snapshotArray(measurement.definitionAbsentKeys ?? []),
   };
   if (settings !== undefined) {
     if (multiplier !== undefined) {
@@ -97,8 +97,9 @@ function snapshotMeasurement(
   if (freeContext === undefined || freeContext === null) return context;
   const residents = measurement.residentTokens;
   if (!residents) return context;
-  context.capacityOnlyResidents = Array.from(
+  context.capacityOnlyResidents = snapshotArray(
     measurement.capacityOnlyResidents ?? [],
+  ).map(
     copyOnce((source: Resident) => {
       const row = capturedRow(source);
       return {
@@ -257,7 +258,8 @@ export function previewUnloadRelease(
   target?: string,
   measurement: SessionScoreContext = {},
 ): UnloadReleasePreview {
-  const { state, plan, capturedRow } = planUnloadWithSnapshot(session, target);
+  const snapshot = planUnloadWithSnapshot(session, target);
+  const { state, plan } = snapshot;
   const unloadAll = target === undefined;
 
   const beforeLoadedKeys = new Set<string>();
@@ -319,7 +321,7 @@ export function previewUnloadRelease(
     measurement,
     beforeLoadedKeys,
     inContext,
-    capturedRow,
+    snapshot,
   );
 
   // Keep the original rows for planning and measured capacity, even when

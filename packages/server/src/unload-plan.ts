@@ -89,7 +89,14 @@ export function planUnloadWithSnapshot(
     captured.set(source, item);
     return item;
   });
-  const copyLoad = copyOnce((items: LoadedItem[]) => items.map(copyItem));
+  // A load can also supply capacity-only residents. Keep the original rows
+  // so both roles see the same slots, including fields omitted by cloneItem.
+  const snapshotArray = copyOnce(<T>(items: readonly T[]): readonly T[] =>
+    Array.from(items),
+  );
+  const copyLoad = copyOnce((items: LoadedItem[]) =>
+    snapshotArray(items).map(copyItem),
+  );
   const copyEntry = copyOnce((source: SessionState["inContext"][string]) => {
     const item = captured.get(source);
     const { kind, name } = item ?? source;
@@ -107,7 +114,12 @@ export function planUnloadWithSnapshot(
     inContext: snapshotRows(inContext, copyEntry),
   };
   const plan = buildPlan(state, name);
-  return { state, plan, capturedRow: (source: object) => captured.get(source) };
+  return {
+    state,
+    plan,
+    snapshotArray,
+    capturedRow: (source: object) => captured.get(source),
+  };
 }
 
 const copyLoadEntries = (

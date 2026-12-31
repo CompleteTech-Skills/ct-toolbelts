@@ -1185,6 +1185,61 @@ test("the planner and preview each read a shared array's lazy slot once", () => 
   assertUnchanged(preview, after);
 });
 
+test("a load reused as capacity-only residents supplies one reading to the plan and both scores", () => {
+  const read = { ...tool("docs", "read", "abcd"), key: "tool:docs/read" };
+  const find = { ...tool("docs", "find", "abcd"), key: "tool:docs/find" };
+  let reads = 0;
+  const items = Object.defineProperty([], 0, {
+    get: () => (++reads === 1 ? read : find),
+  });
+  const state = {
+    loads: { alpha: items, beta: [skill("notes", "x".repeat(40))] },
+    inContext: {},
+  };
+  const preview = previewUnloadRelease(state, "beta", {
+    codeMode: true,
+    freeContext: 90,
+    residentTokens: { [read.key]: 10, [find.key]: 100 },
+    capacityOnlyResidents: items,
+  });
+
+  assert.deepEqual(preview.plan.loads, { alpha: [read] });
+  assert.equal(reads, 1);
+  assert.equal(preview.before.contextCapacity, 100);
+  assert.equal(preview.after.contextCapacity, 100);
+  assert.equal(preview.before.level, "warning");
+  assert.equal(preview.before.rawScore, 25.5);
+  assert.equal(preview.after.rawScore, 0);
+  assert.equal(preview.delta.rawScore, -25.5);
+});
+
+test("a directly selected hidden load preserves inherited resident keys and refreshes each preview", () => {
+  const resident = (name) =>
+    Object.assign(Object.create({ key: `skill:${name}` }), skill(name, "abcd"));
+  const first = resident("previous");
+  const second = resident("other");
+  let reads = 0;
+  const items = Object.defineProperty([], 0, {
+    get: () => (++reads === 1 ? first : second),
+  });
+  const state = {
+    loads: Object.defineProperty({}, "alpha", { value: items }),
+    inContext: {},
+  };
+  const context = {
+    freeContext: 90,
+    residentTokens: { "skill:previous": 10, "skill:other": 20 },
+    capacityOnlyResidents: items,
+  };
+
+  for (const capacity of [100, 110]) {
+    const preview = previewUnloadRelease(state, "alpha", context);
+    assert.equal(preview.before.contextCapacity, capacity);
+    assertUnchanged(preview, preview.before);
+  }
+  assert.equal(reads, 2);
+});
+
 test("the planner snapshots a shared item's identity before resolving selectors", () => {
   for (const target of ["alpha", "skill:one", undefined]) {
     let reads = 0;
