@@ -1,6 +1,7 @@
 /** Read-only choice screen for a same-name belt in the other library origin. */
 
 import type { LibraryEntry } from "../../core/src/belt-library.ts";
+import { createHash } from "node:crypto";
 import {
   reconcileLibraryRevisionSelection,
   type LibraryRevisionReader,
@@ -35,13 +36,21 @@ function one(values: ActionValues, key: string): string | null {
   return entries?.length === 1 ? (entries[0] ?? null) : null;
 }
 
-function sameEntry(a: LibraryEntry, b: LibraryEntry): boolean {
+function textDigest(text: string): string {
+  return createHash("sha256").update(text, "utf8").digest("hex");
+}
+
+function matchesDisplayedEntry(
+  entry: LibraryEntry,
+  displayed: Omit<LibraryEntry, "text"> & { textSha256: string },
+): boolean {
   return (
-    a.id === b.id &&
-    a.origin === b.origin &&
-    a.name === b.name &&
-    a.version === b.version &&
-    a.text === b.text
+    entry.id === displayed.id &&
+    entry.origin === displayed.origin &&
+    entry.storedAt === displayed.storedAt &&
+    entry.name === displayed.name &&
+    entry.version === displayed.version &&
+    textDigest(entry.text) === displayed.textSha256
   );
 }
 
@@ -90,7 +99,7 @@ function viewFor(
           candidateStoredAt: candidate.storedAt,
           candidateName: candidate.name,
           candidateVersion: candidate.version,
-          candidateText: candidate.text,
+          candidateTextSha256: textDigest(candidate.text),
         },
         el("button", { type: "submit" }, `Use ${originName(candidate.origin)}`),
       ),
@@ -174,19 +183,19 @@ export function createLibraryOriginSelectionScreen(
       };
     }
     const latest = await reconcileLibraryRevisionSelection(selected, library);
-    const displayed: LibraryEntry = {
+    const displayed: Omit<LibraryEntry, "text"> & { textSha256: string } = {
       id: one(values, "candidateId") ?? "",
       origin: one(values, "candidateOrigin") === "saved" ? "saved" : "imported",
       storedAt: one(values, "candidateStoredAt") ?? "",
       name: one(values, "candidateName") ?? "",
       version: one(values, "candidateVersion") ?? "",
-      text: one(values, "candidateText") ?? "",
+      textSha256: one(values, "candidateTextSha256") ?? "",
     };
     if (
       action === LIBRARY_ORIGIN_SELECT_ACTION &&
       latest.status === "alternative" &&
       one(values, "candidateOrigin") === displayed.origin &&
-      sameEntry(latest.alternative, displayed)
+      matchesDisplayedEntry(latest.alternative, displayed)
     ) {
       const view: PickerView = {
         title: "Library copy selected",

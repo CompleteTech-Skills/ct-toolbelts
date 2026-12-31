@@ -77,6 +77,30 @@ test("disappearing original presents both origins and explicit choice returns th
   assert.deepEqual(result.entry, other);
 });
 
+test("large alternative choices fit under the picker request body limit", async () => {
+  const original = entry();
+  const other = entry({
+    id: "import-id",
+    origin: "imported",
+    text: "x".repeat(80_000),
+  });
+  const screen = createLibraryOriginSelectionScreen(
+    original,
+    fakeReader([other]),
+  );
+  const values = await renderedChoice(screen);
+  const body = new URLSearchParams(
+    Object.entries(values).flatMap(([key, entries]) =>
+      entries.map((value) => [key, value]),
+    ),
+  ).toString();
+
+  assert.ok(Buffer.byteLength(body) < 65_536);
+  assert.equal(values.candidateText, undefined);
+  assert.match(values.candidateTextSha256[0], /^[0-9a-f]{64}$/);
+  assert.equal((await screen.submit(values)).status, "selected");
+});
+
 test("a returning original replaces the alternative choice and never returns the alternative", async () => {
   const original = entry();
   const other = entry({ id: "import-id", origin: "imported" });
@@ -133,8 +157,11 @@ test("unchanged exact choice succeeds; same-version replacement redisplays a new
   assert.equal(changed.status, "review");
   const changedHtml = renderPage(changed.view);
   assert.match(changedHtml, /changed during review/);
-  assert.match(changedHtml, /replacement copy/);
-  assert.doesNotMatch(changedHtml, /value="first copy"/);
+  assert.doesNotMatch(changedHtml, /name="candidateText"/);
+  assert.notEqual(
+    formValues(changedHtml).candidateTextSha256[0],
+    values.candidateTextSha256[0],
+  );
   assert.equal(
     (await screen.submit(formValues(changedHtml))).status,
     "selected",
