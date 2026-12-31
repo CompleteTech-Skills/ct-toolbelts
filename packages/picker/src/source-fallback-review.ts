@@ -276,8 +276,8 @@ export function summarizeSourceFallback(
   const updateFailureCount = current.notices.filter(
     (notice) => notice.kind === "update-failed",
   ).length;
-  const hasUpdateFailure = updateFailureCount > 0;
   const readFailed = hasSavedReadFailure(current.notices);
+  const hasUpdateFailure = updateFailureCount > (readFailed ? 1 : 0);
   const builtIn = isBuiltInList(current.state);
 
   let origin: EffectiveListOrigin;

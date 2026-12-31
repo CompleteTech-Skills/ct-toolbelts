@@ -415,3 +415,39 @@ test("unreadable saved state falls back to built-in list even after a prior vali
   assert.match(html, /dropped from revision 2 to the built-in fallback/);
   assert.match(view.announcement, /Built-in fallback \(revision 1\)/);
 });
+
+test("successful refresh after unreadable saved state reports the fetched revision", async () => {
+  const previous = {
+    state: { list: BUILT_IN_SOURCES, waiting: [] },
+    notices: [],
+  };
+  const current = await loadSources({
+    readSaved: async () => {
+      throw new Error("disk unreadable");
+    },
+    save: async () => {},
+    fetchText: async () => JSON.stringify(revision2List),
+  });
+
+  const summary = summarizeSourceFallback({ previous, current });
+  assert.equal(summary.origin, "updated");
+  assert.equal(summary.revision, 2);
+  assert.equal(summary.updateFailureCount, 1);
+  assert.equal(summary.refreshTransition.kind, "refreshed-changed");
+  assert.equal(summary.refreshTransition.revisionChanged, true);
+
+  const view = sourceFallbackReviewView({ previous, current });
+  assertInformationalOnly(view);
+  const html = renderNodes(view.body);
+  assert.match(html, /Active source list updated \(revision 2\)/);
+  assert.match(
+    html,
+    /The refresh succeeded and changed the active revision from 1 to 2\./,
+  );
+  assert.match(
+    view.announcement,
+    /Source list refreshed\. Active revision changed from 1 to 2 with 0 active sources, 2 pending additions not active\./,
+  );
+  assert.doesNotMatch(html, /Built-in fallback in effect/);
+  assert.doesNotMatch(view.announcement, /Update failed/);
+});
