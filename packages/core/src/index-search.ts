@@ -114,6 +114,13 @@ function splitWords(text: string): string[] {
   return filtered.length > 0 ? filtered : raw;
 }
 
+/** Return the order-independent key used to match searchable text queries. */
+export function searchTermKey(text: string): string {
+  return [...new Set(splitWords(text).map(stemPluralS))]
+    .sort(compareCodeUnits)
+    .join(" ");
+}
+
 function toQueryWords(text: string | undefined): QueryWord[] {
   if (typeof text !== "string") return [];
   const words = splitWords(text);
@@ -192,7 +199,7 @@ function compareScored(a: ScoredEntry, b: ScoredEntry): number {
   return compareCodeUnits(a.entry.id, b.entry.id);
 }
 
-function cleanOneLine(text: string): string {
+export function cleanOneLine(text: string): string {
   return text.replace(WHITESPACE_RE, " ").trim();
 }
 
