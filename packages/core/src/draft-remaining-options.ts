@@ -42,12 +42,14 @@ export function draftRemainingOptions(
   if (missing.length === 0) return [];
 
   const tools = new Set<string>();
-  const skills = new Map<string, string>();
+  const skillReposByRef = new Map<string, Set<string>>();
   const skillFolders = new Set<string>();
   for (const { ref, item } of completion.added()) {
     if (item.kind === "tool") tools.add(ref.id);
     else {
-      skills.set(ref.id, repository(item.repo));
+      const repos = skillReposByRef.get(ref.id) ?? new Set<string>();
+      repos.add(repository(item.repo));
+      skillReposByRef.set(ref.id, repos);
       skillFolders.add(skillKey(item.repo, item.path));
     }
   }
@@ -69,10 +71,10 @@ export function draftRemainingOptions(
       if (origin?.path !== undefined) {
         skillAdded = skillFolders.has(skillKey(origin.repo, origin.path));
       } else if (ref !== undefined || !mapped.skill.has(id)) {
+        const repos = skillReposByRef.get(refId);
         skillAdded =
-          origin === null
-            ? skills.has(refId)
-            : skills.get(refId) === repository(origin.repo);
+          repos !== undefined &&
+          (origin === null || repos.has(repository(origin.repo)));
       }
     }
     current.set(id, toolAdded || skillAdded ? "alreadyAdded" : "remaining");

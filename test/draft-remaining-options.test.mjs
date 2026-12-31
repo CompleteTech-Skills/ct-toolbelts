@@ -335,6 +335,71 @@ test("a pathless listing matches by result ID only while that ID is current", as
   checkSaveSet(completion, draftItem);
 });
 
+for (const order of [
+  ["a", "b"],
+  ["b", "a"],
+]) {
+  test(`pathless skills sharing a reference match both repositories when loading ${order.join(" then ")}`, async () => {
+    const results = combineSearchResults({
+      found: [
+        {
+          source: "skills.sh",
+          more: false,
+          results: ["a", "b", "c", "unknown"].map((owner) => ({
+            source: "skills.sh",
+            name: "checker",
+            ...(owner === "unknown" ? {} : { repo: `${owner}/checks` }),
+            listingUrl: `https://example.com/${owner}/checker`,
+            scores: [],
+          })),
+        },
+      ],
+      skipped: [],
+    });
+    const byRepo = new Map(
+      results.results.map((hit) => [hit.origin?.repo, hit]),
+    );
+    const completion = start(["a", "b", "review"], results);
+    const additions = [];
+    for (const owner of order) {
+      const hit = byRepo.get(`${owner}/checks`);
+      const draftItem = skill(hit, "shared");
+      draftItem.item.repo = `github.com/${hit.origin.repo}`;
+      draftItem.item.path = "checker";
+      assert.deepEqual(
+        await completion.addSelected({
+          need: owner,
+          resultId: hit.id,
+          draftItem,
+          load: async () => ({ status: "loaded" }),
+        }),
+        { status: "added" },
+      );
+      additions.push(draftItem);
+    }
+
+    const refs = new Map(
+      results.results.map(({ id }) => [id, additions[0].ref]),
+    );
+    const [a, b, c, unknown] = [
+      "a/checks",
+      "b/checks",
+      "c/checks",
+      undefined,
+    ].map((repo) => byRepo.get(repo).id);
+    const ids = new Map([["review", [a, b, c, unknown]]]);
+    assert.deepEqual(draftRemainingOptions(completion, ids, refs), [
+      {
+        need: "review",
+        alreadyAdded: [a, b, unknown],
+        remaining: [c],
+        stale: [],
+      },
+    ]);
+    checkSaveSet(completion, ...additions);
+  });
+}
+
 for (const kind of ["tool", "skill"]) {
   test(`an explicit ${kind} reference cannot be borrowed by an unmapped result`, async () => {
     const results = page("skills.sh", "a", "b", undefined);
