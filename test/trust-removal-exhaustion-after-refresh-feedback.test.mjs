@@ -173,6 +173,7 @@ test("trust removal remains accurate as each group loses its final row", async (
   assertRenderedMatchesStore(stale.main, store.state);
 
   const refreshed = await screen.actions[TRUST_REFRESH_ACTION]({});
+  // A successful refresh reports the empty state in its announcement.
   assert.equal(refreshed.announcement, "List refreshed. No saved entries.");
   assertRenderedMatchesStore(refreshed.main, store.state);
 
