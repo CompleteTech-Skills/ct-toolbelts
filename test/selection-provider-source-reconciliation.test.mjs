@@ -299,6 +299,37 @@ test("handles duplicate display names by ID and avoids attributing a replacement
   assert.deepEqual(accessibilityProblems(result.view), []);
 });
 
+test("uses the first current row consistently when an ID is duplicated across kinds", () => {
+  const previous = resultsState(
+    "check",
+    [row("dup-1", { sources: ["site-a"] })],
+    [],
+    ["dup-1"],
+  );
+  const current = resultsState(
+    "check",
+    [
+      row("dup-1", { sources: ["site-a"] }),
+      row("dup-1", { kind: "tool", sources: ["replacement-site"] }),
+    ],
+    [],
+    ["dup-1"],
+  );
+
+  const summary = reconcileSelectionProviderSources({ previous, current });
+  const item = summary.items[0];
+  const coverageItem = summary.coverage.items[0];
+
+  assert.equal(item.status, "unchanged");
+  assert.equal(item.availability, "present");
+  assert.equal(item.selectedForLoading, true);
+  assert.equal(coverageItem.status, "still-found");
+  assert.equal(coverageItem.availability, "present");
+  assert.deepEqual(summary.safeSelectedIds, ["dup-1"]);
+  assert.deepEqual(summary.coverage.safeSelectedIds, ["dup-1"]);
+  assert.deepEqual(item.currentSources, ["site-a"]);
+});
+
 test("distinguishes a vanished selection from a skipped source and a changed publisher", () => {
   const previous = resultsState(
     "helper",
@@ -356,6 +387,31 @@ test("distinguishes a vanished selection from a skipped source and a changed pub
   assert.equal(moved.availability, "present");
   assert.equal(moved.selectedForLoading, true);
   assert.deepEqual(summary.safeSelectedIds, ["publisher-id"]);
+});
+
+test("explains skipped availability when the provider changes", () => {
+  const previous = resultsState(
+    "helper",
+    [row("provider-id", { provider: "Provider A", sources: ["site-a"] })],
+    [],
+    ["provider-id"],
+  );
+  const current = resultsState(
+    "helper",
+    [row("provider-id", { provider: "Provider B", sources: ["site-a"] })],
+    [{ source: "site-a", reason: "timeout", message: "timed out" }],
+  );
+
+  const summary = reconcileSelectionProviderSources({ previous, current });
+  const item = summary.items[0];
+
+  assert.equal(item.status, "provider-changed");
+  assert.equal(item.availability, "unresolved");
+  assert.deepEqual(item.skippedPreviousSources, [
+    { source: "site-a", reason: "timeout" },
+  ]);
+  assert.match(item.explanation, /skipped earlier sites: site-a: Timed out/);
+  assert.match(item.explanation, /availability is unresolved/);
 });
 
 test("keeps offline replacement availability unresolved when no source is skipped", () => {

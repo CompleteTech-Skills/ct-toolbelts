@@ -217,7 +217,7 @@ function buildItemExplanation(
     case "provider-and-sources-changed":
       return `Provider changed from ${prevProvider} to ${currProvider}, and reporting sites changed (previous: ${prevSrc}; current: ${currSrc}${skippedSuffix}${foundElsewhereSuffix}).`;
     case "provider-changed":
-      return `Provider changed from ${prevProvider} to ${currProvider}; reporting sites unchanged (${currSrc}).`;
+      return `Provider changed from ${prevProvider} to ${currProvider}; reporting sites unchanged (${currSrc}${skippedSuffix})${availability === "unresolved" ? "; availability is unresolved." : "."}`;
     case "sources-changed":
       return `Provider unchanged (${currProvider}); reporting sites changed (previous: ${prevSrc}; current: ${currSrc}${skippedSuffix}${foundElsewhereSuffix}).`;
     case "unchanged":
@@ -394,21 +394,23 @@ export function reconcileSelectionProviderSources(
   const previousKindsById = new Map(
     previousSelection.map((item) => [item.id, item.kind]),
   );
-  const replacementIds = new Set(
+  const deduplicatedCurrentRows =
     currentSnapshot.state === "results" || currentSnapshot.state === "offline"
-      ? currentSnapshot.rows
-          .filter((row) => {
-            const previousKind = previousKindsById.get(row.id);
-            return previousKind !== undefined && previousKind !== row.kind;
-          })
-          .map((row) => row.id)
-      : [],
+      ? [...firstRowsById(currentSnapshot.rows).values()]
+      : [];
+  const replacementIds = new Set(
+    deduplicatedCurrentRows
+      .filter((row) => {
+        const previousKind = previousKindsById.get(row.id);
+        return previousKind !== undefined && previousKind !== row.kind;
+      })
+      .map((row) => row.id),
   );
   const coverageCurrentState =
     currentSnapshot.state === "results" || currentSnapshot.state === "offline"
       ? {
           ...currentSnapshot,
-          rows: currentSnapshot.rows.filter(
+          rows: deduplicatedCurrentRows.filter(
             (row) => !replacementIds.has(row.id),
           ),
         }
