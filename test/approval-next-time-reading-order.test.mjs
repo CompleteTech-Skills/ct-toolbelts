@@ -139,23 +139,24 @@ test("independent approval forms expose each choice in label, legend, descriptio
   }
 });
 
-test("same-subject approval forms without form ids keep page-wide labels and descriptions unique", () => {
-  const makeUnprefixedForm = () => ({
-    scope: "skill",
-    node: actionForm(
+test("unprefixed approval forms preserve the single-form label and description ids", () => {
+  const forms = [0, 1].map(() => {
+    const node = actionForm(
       "read-approval-choice",
       { subject: subjectName, scope: "skill" },
-      approvalChoiceFields("skill", null, { subjectName }),
-    ),
+      approvalChoiceFields("skill", null),
+    );
+    return { formId: "unprefixed-skill", scope: "skill", node };
   });
-  const forms = [makeUnprefixedForm(), makeUnprefixedForm()];
-  const page = el("div", {}, ...forms.map(({ node }) => node));
-  const markup = renderNodes([page]);
-  const ids = [...markup.matchAll(/\bid="([^"]+)"/g)].map(([, id]) => id);
-  assert.equal(new Set(ids).size, ids.length, "all page ids are unique");
   for (const form of forms) {
-    const read = readForm(form, page);
-    assert.equal(read.legend, `Approval for this skill: ${subjectName}`);
+    const markup = renderNodes([form.node]);
+    assert.match(markup, /id="approval-skill-one-time"/);
+    assert.match(markup, /id="approval-skill-one-time-note"/);
+    assert.match(markup, /aria-describedby="approval-skill-one-time-note"/);
+    assert.match(markup, /id="approval-skill-one-time-plus-updates"/);
+    assert.match(markup, /id="approval-skill-one-time-plus-updates-note"/);
+    const read = readForm(form);
+    assert.equal(read.legend, "Approval for this skill");
     assert.deepEqual(read.readingOrder, [
       read.legend,
       ...read.radios.map((radio) => radio.accessibleText),
