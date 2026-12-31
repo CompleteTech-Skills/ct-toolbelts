@@ -7,7 +7,7 @@ export type PinCoverageProject = {
 };
 
 export type PinCoverageInput = {
-  store: Pick<PinStore, "forSession" | "list">;
+  store: Pick<PinStore, "list">;
   agent: PinAgent;
   projects: readonly PinCoverageProject[];
 };
@@ -61,19 +61,30 @@ function hasPinForProject(
 export async function comparePinCoverageAcrossProjects(
   input: PinCoverageInput,
 ): Promise<PinCoverageResult> {
-  const projects: PinCoverageProjectResult[] = [];
-  for (const project of input.projects) {
-    projects.push({
-      ...project,
-      belts: await input.store.forSession(input.agent, project.path),
-    });
-  }
-
-  if (projects.length === 0) {
-    return { emptySelection: true, projects, shared: [], onlySome: [] };
+  if (input.projects.length === 0) {
+    return { emptySelection: true, projects: [], shared: [], onlySome: [] };
   }
 
   const pins = await input.store.list();
+  const projects: PinCoverageProjectResult[] = [];
+  for (const project of input.projects) {
+    const seen = new Set<string>();
+    const belts: string[] = [];
+    for (const pin of pins) {
+      if (pin.agent !== input.agent) continue;
+      if (pin.project !== null && !sameProject(pin.project, project.path)) {
+        continue;
+      }
+      if (!seen.has(pin.belt)) {
+        seen.add(pin.belt);
+        belts.push(pin.belt);
+      }
+    }
+    projects.push({
+      ...project,
+      belts,
+    });
+  }
   const beltProjects = new Map<string, string[]>();
   for (const project of projects) {
     for (const belt of project.belts) {
