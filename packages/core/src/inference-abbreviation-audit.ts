@@ -81,6 +81,29 @@ function sameValue(actual: unknown, expected: unknown): boolean {
   return actual === expected;
 }
 
+const markedFields = [
+  "kind",
+  "tasks",
+  "category",
+  "useCases",
+  "provider",
+  "sources",
+] as const;
+
+function sameMarkedField(
+  left: IndexEntry,
+  right: IndexEntry,
+  field: (typeof markedFields)[number],
+): boolean {
+  const leftHasField = Object.hasOwn(left, field);
+  const rightHasField = Object.hasOwn(right, field);
+  if (leftHasField !== rightHasField) return false;
+  if (!leftHasField) return true;
+  const leftValue = left[field];
+  const rightValue = right[field];
+  return canonical(leftValue) === canonical(rightValue);
+}
+
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 }
@@ -144,9 +167,17 @@ function assertPairWording(pair: InferenceAbbreviationPair): void {
     pair.abbreviated.sourceTags?.join("\u0000") !==
       pair.expanded.sourceTags?.join("\u0000") ||
     pair.abbreviated.sourceCategories?.join("\u0000") !==
-      pair.expanded.sourceCategories?.join("\u0000")
+      pair.expanded.sourceCategories?.join("\u0000") ||
+    pair.abbreviated.version !== pair.expanded.version ||
+    pair.abbreviated.private !== pair.expanded.private ||
+    pair.abbreviated.mayBeSaved !== pair.expanded.mayBeSaved ||
+    markedFields.some(
+      (field) => !sameMarkedField(pair.abbreviated, pair.expanded, field),
+    )
   ) {
-    throw new TypeError("paired entries must share identity and source labels");
+    throw new TypeError(
+      "paired entries must share identity, labels, and stated fields",
+    );
   }
 
   let replaced = false;

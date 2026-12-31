@@ -129,6 +129,63 @@ test("uses identical supplied tags, preserves stated fields, and accepts mixed c
   assert.deepEqual(report.tasks.abstentions.ids, ["tagged"]);
 });
 
+test("rejects pairs whose stated fields differ in presence, origin, or value", () => {
+  const base = {
+    id: "qa",
+    abbreviation: "QA",
+    expansion: "quality assurance",
+    abbreviated: entry("qa", "QA helper", "Review QA reports."),
+    expanded: entry(
+      "qa",
+      "quality assurance helper",
+      "Review quality assurance reports.",
+    ),
+    reference: { category: "security" },
+  };
+  const cases = [
+    {
+      name: "different stated category values",
+      left: { category: stated("security") },
+      right: { category: stated("communication") },
+    },
+    {
+      name: "a stated category present on one side only",
+      left: { category: stated("security") },
+      right: {},
+    },
+    {
+      name: "different stated task values",
+      left: { tasks: stated([{ verb: "write", object: "reports" }]) },
+      right: { tasks: stated([{ verb: "review", object: "reports" }]) },
+    },
+    {
+      name: "a stated use case present on one side only",
+      left: { useCases: stated(["review reports"]) },
+      right: {},
+    },
+    {
+      name: "different origins for matching values",
+      left: { category: stated("security") },
+      right: { category: { value: "security", origin: "worked-out" } },
+    },
+  ];
+
+  for (const item of cases) {
+    assert.throws(
+      () =>
+        auditInferenceAbbreviations([
+          {
+            ...base,
+            abbreviated: { ...base.abbreviated, ...item.left },
+            expanded: { ...base.expanded, ...item.right },
+          },
+        ]),
+      /share identity, labels, and stated fields/u,
+      item.name,
+    );
+  }
+});
+
 test("rejects wording changes beyond the explicitly supplied pair", () => {
   assert.throws(
     () =>
