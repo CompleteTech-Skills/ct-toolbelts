@@ -385,3 +385,101 @@ test("marks conflicting duplicate requests as unreadable instead of hiding an er
   assert.equal(group.revisions[0].status, "unreadable");
   assert.equal(group.incompleteComparison, true);
 });
+
+test("flags conflicting available duplicate requests before reading either folder", async () => {
+  const commit = "7".repeat(40);
+  const identity = { repository: "org/repo", folder: "skill", commit };
+  const cases = [
+    {
+      name: "different folder paths",
+      first: { path: "/synthetic/A", files: ["SKILL.md"] },
+      second: { path: "/synthetic/B", files: ["SKILL.md"] },
+    },
+    {
+      name: "different sorted file lists",
+      first: { path: "/synthetic/A", files: ["SKILL.md"] },
+      second: { path: "/synthetic/A", files: ["SKILL.md", "extra.txt"] },
+    },
+    {
+      name: "the reported conflicting request",
+      first: { path: "/synthetic/A", files: ["SKILL.md"] },
+      second: { path: "/synthetic/B", files: ["extra.txt", "SKILL.md"] },
+    },
+  ];
+
+  for (const scenario of cases) {
+    let reads = 0;
+    const summary = await summarizeOfflineFolderStorage({
+      requests: [
+        {
+          identity,
+          result: {
+            status: "available",
+            folder: { ...scenario.first, identity: { ...identity } },
+          },
+        },
+        {
+          identity,
+          result: {
+            status: "available",
+            folder: { ...scenario.second, identity: { ...identity } },
+          },
+        },
+      ],
+      readFile: async () => {
+        reads += 1;
+        return new Uint8Array([1]);
+      },
+    });
+
+    const [group] = summary.groups;
+    assert.equal(reads, 0, scenario.name);
+    assert.equal(group.revisions[0].requestCount, 2, scenario.name);
+    assert.equal(group.revisions[0].status, "unreadable", scenario.name);
+    assert.match(
+      group.revisions[0].error.message,
+      /Conflicting offline pin results/,
+      scenario.name,
+    );
+    assert.deepEqual(group.unreadableCommits, [commit], scenario.name);
+    assert.equal(group.incompleteComparison, true, scenario.name);
+  }
+});
+
+test("treats matching available duplicates with reordered file lists as equivalent", async (t) => {
+  const root = await sandbox(t);
+  const commit = "8".repeat(40);
+  const identity = { repository: "org/repo", folder: "skill", commit };
+  const fixture = await writeFixtureFolder(root, "v1", {
+    "SKILL.md": "hello",
+    "extra.txt": "world",
+  });
+  let reads = 0;
+
+  const summary = await summarizeOfflineFolderStorage({
+    requests: [
+      makeAvailableRequest(identity, fixture),
+      {
+        identity,
+        result: {
+          status: "available",
+          folder: {
+            path: fixture.path,
+            files: [...fixture.files].reverse(),
+            identity: { ...identity },
+          },
+        },
+      },
+    ],
+    readFile: async (folderPath, relativePath) => {
+      reads += 1;
+      return new Uint8Array(await readFile(join(folderPath, relativePath)));
+    },
+  });
+
+  const [group] = summary.groups;
+  assert.equal(reads, 2);
+  assert.equal(group.revisions[0].requestCount, 2);
+  assert.equal(group.revisions[0].status, "available");
+  assert.equal(group.incompleteComparison, false);
+});

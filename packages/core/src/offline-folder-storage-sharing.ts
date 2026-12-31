@@ -94,6 +94,22 @@ function sameIdentity(
   );
 }
 
+function sameAvailableFolder(
+  left: CachedSkillFolder,
+  right: CachedSkillFolder,
+): boolean {
+  if (
+    !sameIdentity(left.identity, right.identity) ||
+    left.path !== right.path ||
+    left.files.length !== right.files.length
+  ) {
+    return false;
+  }
+  const leftFiles = [...left.files].sort(compareText);
+  const rightFiles = [...right.files].sort(compareText);
+  return leftFiles.every((file, index) => file === rightFiles[index]);
+}
+
 function isSafeRelativePath(relativePath: string): boolean {
   if (!relativePath || relativePath.includes("\0")) return false;
   if (relativePath.startsWith("/") || relativePath.includes("\\")) return false;
@@ -149,6 +165,15 @@ function mergeRevisionState(
   if (existing.status === "unreadable") return existing;
   if (incoming.status === "unreadable") return incoming;
   if (existing.status !== incoming.status) {
+    return {
+      status: "unreadable",
+      error: new Error(
+        `Conflicting offline pin results for ${identity.repository}/${identity.folder}@${identity.commit}`,
+      ),
+    };
+  }
+  if (existing.status === "available" && incoming.status === "available") {
+    if (sameAvailableFolder(existing.folder, incoming.folder)) return existing;
     return {
       status: "unreadable",
       error: new Error(
