@@ -125,7 +125,7 @@ type Manifest = {
 
 type SnapshotFile = Manifest["files"][number] & { bytes: Uint8Array };
 
-function canonicalRepository(repository: string): string {
+export function canonicalRepository(repository: string): string {
   // Only fold GitHub's two supported spellings, never a Git folder path.
   const match =
     typeof repository === "string" &&

@@ -3,6 +3,7 @@ import type {
   CachedSkillFolder,
   SkillFolderIdentity,
 } from "./skill-folder-cache.ts";
+import { canonicalRepository } from "./skill-folder-cache.ts";
 
 export type OfflineFolderStoragePinRequest = {
   identity: SkillFolderIdentity;
@@ -94,6 +95,22 @@ function sameIdentity(
   );
 }
 
+function normalizedIdentity(
+  identity: SkillFolderIdentity,
+): SkillFolderIdentity {
+  let repository = identity.repository;
+  try {
+    repository = canonicalRepository(repository);
+  } catch {
+    // Preserve the existing unreadable/mismatch handling for invalid inputs.
+  }
+  return {
+    repository,
+    folder: identity.folder,
+    commit: identity.commit.toLowerCase(),
+  };
+}
+
 function sameAvailableFolder(
   left: CachedSkillFolder,
   right: CachedSkillFolder,
@@ -135,7 +152,8 @@ function toRevisionState(
   if (result.status === "error") {
     return { status: "unreadable", error: result.error };
   }
-  if (!sameIdentity(identity, result.folder.identity)) {
+  const resultIdentity = normalizedIdentity(result.folder.identity);
+  if (!sameIdentity(identity, resultIdentity)) {
     return {
       status: "unreadable",
       error: new Error(
@@ -149,9 +167,9 @@ function toRevisionState(
       path: result.folder.path,
       files: [...result.folder.files],
       identity: {
-        repository: result.folder.identity.repository,
-        folder: result.folder.identity.folder,
-        commit: result.folder.identity.commit,
+        repository: resultIdentity.repository,
+        folder: resultIdentity.folder,
+        commit: resultIdentity.commit,
       },
     },
   };
@@ -255,11 +273,7 @@ export async function summarizeOfflineFolderStorage(
   const groupMap = new Map<string, GroupAccumulator>();
 
   for (const request of options.requests) {
-    const identity: SkillFolderIdentity = {
-      repository: request.identity.repository,
-      folder: request.identity.folder,
-      commit: request.identity.commit,
-    };
+    const identity = normalizedIdentity(request.identity);
     const groupKey = JSON.stringify([identity.repository, identity.folder]);
     let group = groupMap.get(groupKey);
     if (!group) {

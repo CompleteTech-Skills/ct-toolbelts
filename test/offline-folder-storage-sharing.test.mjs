@@ -163,6 +163,49 @@ test("groups pins by repository and folder, deduplicates duplicate requests, and
   assert.doesNotMatch(serialized, /physical|diskSaving|savedBytes|dedup/i);
 });
 
+test("normalizes supported GitHub repository spellings and commit case before grouping and matching", async (t) => {
+  const root = await sandbox(t);
+  const commit = "a".repeat(40);
+  const fixture = await writeFixtureFolder(root, "normalized", {
+    "SKILL.md": "cached",
+  });
+  const reader = createCountingReader();
+  const summary = await summarizeOfflineFolderStorage({
+    requests: [
+      makeAvailableRequest(
+        {
+          repository: `GITHUB.COM/Org/Repo`,
+          folder: "skills/alpha",
+          commit: commit.toUpperCase(),
+        },
+        fixture,
+      ),
+      makeAvailableRequest(
+        {
+          repository: "org/repo",
+          folder: "skills/alpha",
+          commit,
+        },
+        fixture,
+      ),
+    ],
+    readFile: reader.readFile,
+  });
+
+  assert.equal(summary.groups.length, 1);
+  assert.equal(summary.groups[0].repository, "org/repo");
+  assert.equal(summary.groups[0].requestedRevisionCount, 1);
+  assert.deepEqual(summary.groups[0].revisions[0], {
+    commit,
+    requestCount: 2,
+    status: "available",
+    fileCount: 1,
+    logicalBytes: 6,
+    empty: false,
+  });
+  assert.equal(reader.reads.length, 1);
+});
+
 test("does not count equal-length files with changed bytes or moved files as common", async (t) => {
   const root = await sandbox(t);
   const c1 = "a".repeat(40);
