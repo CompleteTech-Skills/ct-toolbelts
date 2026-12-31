@@ -273,6 +273,68 @@ test("preserves the difference between duplicate listings and duplicate fields o
   assert.equal(wrongSecondListingMetadata.difference.position, 0);
 });
 
+test("checks listing identity when metadata is identical", () => {
+  const expected = {
+    ok: true,
+    results: [
+      listing("dup", {
+        listingUrl: "https://items.example.test/dup-1",
+        tags: ["x"],
+      }),
+      listing("dup", {
+        listingUrl: "https://items.example.test/dup-2",
+        tags: ["x"],
+      }),
+    ],
+  };
+  const actual = okResult([
+    expected.results[0],
+    listing("other", {
+      listingUrl: "https://items.example.test/other-3",
+      tags: ["x"],
+    }),
+  ]);
+
+  const report = compareReplayDuplicateFieldOrder(expected, actual);
+  assert.equal(report.ok, false);
+  assert.equal(report.difference.kind, "duplicate-listing-missing");
+  assert.equal(
+    report.difference.listingUrl,
+    "https://items.example.test/dup-2",
+  );
+  assert.equal(report.difference.field, "results");
+});
+
+test("aligns after a middle duplicate listing is removed", () => {
+  const expected = {
+    ok: true,
+    results: [
+      listing("dup", {
+        listingUrl: "https://items.example.test/dup-1",
+        tags: ["a"],
+      }),
+      listing("dup", {
+        listingUrl: "https://items.example.test/dup-2",
+        tags: ["b"],
+      }),
+      listing("other", {
+        listingUrl: "https://items.example.test/other-3",
+        tags: ["c"],
+      }),
+    ],
+  };
+  const actual = okResult([expected.results[0], expected.results[2]]);
+
+  const report = compareReplayDuplicateFieldOrder(expected, actual);
+  assert.equal(report.ok, false);
+  assert.equal(report.difference.kind, "duplicate-listing-missing");
+  assert.equal(
+    report.difference.listingUrl,
+    "https://items.example.test/dup-2",
+  );
+  assert.equal(report.difference.field, "results");
+});
+
 test("handles expected and unexpected failure results", async () => {
   const failureMatch = compareReplayDuplicateFieldOrder(
     { ok: false, kind: "offline" },

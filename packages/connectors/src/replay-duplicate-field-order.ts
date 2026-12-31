@@ -18,6 +18,7 @@ export type DuplicateFieldIssueKind =
   | "absent-vs-empty"
   | "duplicate-listing-missing"
   | "duplicate-listing-extra"
+  | "listing-identity-mismatch"
   | "failure-mismatch"
   | "unexpected-failure"
   | "unexpected-success";
@@ -306,10 +307,61 @@ export function compareReplayDuplicateFieldOrder(
 
   const sharedCount = Math.min(expected.results.length, actual.results.length);
   for (let index = 0; index < sharedCount; index += 1) {
+    const expectedListing = expected.results[index];
+    const actualListing = actual.results[index];
+    if (
+      expectedListing.listingUrl !== actualListing.listingUrl ||
+      expectedListing.name !== actualListing.name
+    ) {
+      const expectedUrlLater = actual.results
+        .slice(index + 1)
+        .some((listing) => listing.listingUrl === expectedListing.listingUrl);
+      const missingExpected = !expectedUrlLater;
+      const missingListing = missingExpected ? expectedListing : actualListing;
+      const kind =
+        expectedListing.listingUrl === actualListing.listingUrl
+          ? "listing-identity-mismatch"
+          : missingExpected
+            ? hasEarlierListingWithSameName(
+                expected.results,
+                index,
+                expectedListing.name,
+              )
+              ? "duplicate-listing-missing"
+              : "missing"
+            : hasEarlierListingWithSameName(
+                  actual.results,
+                  index,
+                  actualListing.name,
+                )
+              ? "duplicate-listing-extra"
+              : "extra";
+      return {
+        ok: false,
+        listingsChecked: index,
+        difference: {
+          kind,
+          listingIndex: index,
+          listingName: missingListing.name,
+          listingUrl: missingListing.listingUrl,
+          field: "results",
+          position: index,
+          expected: missingExpected ? expectedListing : undefined,
+          actual: missingExpected ? undefined : actualListing,
+          message:
+            kind === "listing-identity-mismatch"
+              ? `Listing ${indexLabel(index, expectedListing.name)} has a different name for the same listing URL.`
+              : missingExpected
+                ? `Listing ${indexLabel(index, expectedListing.name)} is missing from replay results.`
+                : `Unexpected listing ${indexLabel(index, actualListing.name)} in replay results.`,
+        },
+      };
+    }
+
     const difference = compareListingMetadata(
       index,
-      expected.results[index],
-      actual.results[index],
+      expectedListing,
+      actualListing,
     );
     if (difference !== undefined) {
       return { ok: false, listingsChecked: index + 1, difference };
