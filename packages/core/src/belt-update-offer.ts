@@ -13,8 +13,9 @@ export type BeltUpdateOffer = {
   gainedItems: BeltItem[];
   conflicts: string[];
   nextVersion: string;
+  updateUnavailableReason?: string;
   items: BeltItem[];
-  choices: ["update", "save-as-new", "not-now"];
+  choices: Array<"update" | "save-as-new" | "not-now">;
 };
 
 export type BeltUpdateLibrary = {
@@ -42,6 +43,9 @@ export type BeltUpdateResult =
 const VALID_NAME = /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/;
 const SEMVER =
   /^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-[0-9A-Za-z.-]+)?(?:\+[0-9A-Za-z.-]+)?$/;
+const MAX_VERSION_LENGTH = 64;
+const VERSION_CAPACITY_MESSAGE =
+  "This belt cannot be updated in place because its next minor version would exceed the 64-character version limit. Save as new to continue with a fresh version.";
 
 function bumpMinor(version: string): string {
   const match = SEMVER.exec(version);
@@ -51,6 +55,16 @@ function bumpMinor(version: string): string {
   const major = match[1]!;
   const minor = BigInt(match[2]!) + 1n;
   return `${major}.${minor}.0`;
+}
+
+function updateVersion(version: string): {
+  nextVersion: string;
+  updateUnavailableReason?: string;
+} {
+  const nextVersion = bumpMinor(version);
+  return nextVersion.length > MAX_VERSION_LENGTH
+    ? { nextVersion, updateUnavailableReason: VERSION_CAPACITY_MESSAGE }
+    : { nextVersion };
 }
 
 const MAX_BELT_BYTES = 256 * 1024;
@@ -89,14 +103,19 @@ export function offerBeltUpdate(
   const merged = mergeBeltItems(belt.items, added);
   if (merged.gained.length === 0) return null;
 
+  const version = updateVersion(belt.version);
   return {
     entry: { ...entry },
     gained: merged.gained,
     gainedItems: merged.gainedItems,
     conflicts: merged.conflicts,
-    nextVersion: bumpMinor(belt.version),
+    ...version,
     items: merged.items,
-    choices: ["update", "save-as-new", "not-now"],
+    choices: [
+      ...(version.updateUnavailableReason ? [] : (["update"] as const)),
+      "save-as-new",
+      "not-now",
+    ],
   };
 }
 
@@ -117,6 +136,9 @@ export async function answerBeltUpdate(o: {
   }
 
   if (record.choice === "update") {
+    if (offer.updateUnavailableReason) {
+      return { status: "invalid", problems: [offer.updateUnavailableReason] };
+    }
     if (belt.name !== offer.entry.name) return { status: "changed" };
     const text = buildBeltText(
       belt,
