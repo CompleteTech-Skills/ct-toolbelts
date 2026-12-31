@@ -113,7 +113,8 @@ export function accountUsageText(
       event: event.event,
       estimatedCodePoints: item.codePoints,
       estimatedTokens,
-      estimatedCharactersUntilNextToken: 4 - (item.codePoints % 4),
+      estimatedCharactersUntilNextToken:
+        4 * Math.ceil(item.codePoints / 4) - item.codePoints + 1,
       residentEstimatedCodePoints: item.residentCodePoints,
       residentEstimatedTokens:
         item.residentCodePoints === undefined

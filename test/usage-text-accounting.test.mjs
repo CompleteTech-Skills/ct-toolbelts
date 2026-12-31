@@ -79,10 +79,17 @@ function assertMatchesReconstruction(events) {
       Math.ceil(expected.codePoints / 4),
       `checkpoint ${index} token ceiling`,
     );
+    let charactersUntilNextToken = 1;
+    while (
+      Math.ceil((expected.codePoints + charactersUntilNextToken) / 4) <=
+      Math.ceil(expected.codePoints / 4)
+    ) {
+      charactersUntilNextToken += 1;
+    }
     assert.equal(
       checkpoint.estimatedCharactersUntilNextToken,
-      4 - (expected.codePoints % 4),
-      `checkpoint ${index} remainder`,
+      charactersUntilNextToken,
+      `checkpoint ${index} characters until next token`,
     );
     assert.equal(
       checkpoint.residentEstimatedCodePoints,
@@ -208,7 +215,7 @@ test("an empty replacement clears current text and opens a fresh token bucket", 
   const last = accountUsageText(events).checkpoints[1];
   assert.equal(last.estimatedCodePoints, 0);
   assert.equal(last.estimatedTokens, 0);
-  assert.equal(last.estimatedCharactersUntilNextToken, 4);
+  assert.equal(last.estimatedCharactersUntilNextToken, 1);
   assert.equal(last.residentEstimatedCodePoints, 0);
 });
 
