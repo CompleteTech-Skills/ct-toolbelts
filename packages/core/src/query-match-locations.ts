@@ -1,9 +1,10 @@
 import { taskText, type FieldOrigin, type IndexEntry } from "./index-entry.ts";
 import {
-  splitSearchWords,
+  toQueryWords,
   type FieldMatch,
   type IndexHit,
   type IndexQuery,
+  type QueryWord,
 } from "./index-search.ts";
 
 export type MatchLocation = {
@@ -22,12 +23,6 @@ export type FieldMatchLocation = {
 export type QueryMatchLocations = {
   id: string;
   matches: FieldMatchLocation[];
-};
-
-type QueryWord = {
-  raw: string;
-  key: string;
-  substring: boolean;
 };
 
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
@@ -59,12 +54,6 @@ function toQueryWord(rawWord: string): QueryWord {
   const substring = CJK_OR_THAI_RE.test(raw);
   const key = substring ? raw : stemPluralS(raw);
   return { raw, key, substring };
-}
-
-function toQueryWords(text: string | undefined): QueryWord[] {
-  return (text?.normalize("NFKC").toLowerCase().match(WORD_RE) ?? []).map(
-    toQueryWord,
-  );
 }
 
 function valueMatchesWord(text: string, word: QueryWord): boolean {
@@ -236,7 +225,10 @@ function locateFieldMatch(
   return result;
 }
 
-/** Identify which individual values in an IndexEntry explain each field match of a search hit. */
+/**
+ * Identify the entry values behind each match. Pass the original query for
+ * filtered searches because the hit alone does not distinguish filter words.
+ */
 export function locateQueryMatches(
   hit: IndexHit,
   entry: IndexEntry,
@@ -261,24 +253,32 @@ export function locateQueryMatches(
     );
   }
 
+  // searchIndex merges matches by field and raw word. A match also produced
+  // by the text query can be explained by any value containing that word.
+  const textWords = new Set(toQueryWords(query?.text).map((word) => word.raw));
+  const filters = {
+    task: toQueryWords(query?.filters?.task),
+    useCase: toQueryWords(query?.filters?.useCase),
+  };
   const matches: FieldMatchLocation[] = [];
   for (let i = 0; i < hit.matched.length; i++) {
     const match = hit.matched[i];
     assertFieldMatch(match, i);
+    const fromText = textWords.has(match.word);
+    const filterWords =
+      match.field === "task" || match.field === "useCase"
+        ? filters[match.field]
+        : [];
     matches.push(
       locateFieldMatch(
         entry,
         match,
-        match.field === "task" && query?.filters?.task !== undefined
-          ? splitSearchWords(query.filters.task).map(toQueryWord)
-          : match.field === "useCase" && query?.filters?.useCase !== undefined
-            ? splitSearchWords(query.filters.useCase).map(toQueryWord)
-            : [],
-        match.field === "category" &&
-          query?.filters?.category === match.word &&
-          !toQueryWords(query.text).some(
-            (queryWord) => queryWord.key === toQueryWord(match.word).key,
-          ),
+        !fromText && filterWords.some((word) => word.raw === match.word)
+          ? filterWords
+          : [],
+        !fromText &&
+          match.field === "category" &&
+          query?.filters?.category === match.word,
       ),
     );
   }

@@ -39,7 +39,7 @@ export type IndexSearchResult = {
   hidden: { total: number; best: HiddenHit[] };
 };
 
-type QueryWord = {
+export type QueryWord = {
   raw: string;
   key: string;
   substring: boolean;
@@ -114,7 +114,7 @@ export function splitSearchWords(text: string): string[] {
   return filtered.length > 0 ? filtered : raw;
 }
 
-function toQueryWords(text: string | undefined): QueryWord[] {
+export function toQueryWords(text: string | undefined): QueryWord[] {
   if (typeof text !== "string") return [];
   const words = splitSearchWords(text);
   const seen = new Set<string>();

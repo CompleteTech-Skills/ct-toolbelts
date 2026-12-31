@@ -394,6 +394,86 @@ test("filter-only task and useCase matches include only values satisfying every 
   );
 });
 
+test("locates text matches in different tasks and use cases from the filters", () => {
+  const entry = makeEntry({
+    tasks: marked([
+      { verb: "deploy", object: "the app" },
+      { verb: "review", object: "the code" },
+    ]),
+    useCases: marked(
+      ["summarize the invoice", "review the contract"],
+      "worked-out",
+    ),
+  });
+  const query = {
+    text: "deploy invoice",
+    filters: { task: "review", useCase: "review" },
+  };
+  const [hit] = searchIndex([entry], query).hits;
+  const { matches } = locateQueryMatches(hit, entry, query);
+
+  assert.deepEqual(
+    matches.map(({ field, word, locations }) => [field, word, locations]),
+    [
+      [
+        "task",
+        "review",
+        [{ index: 1, value: "review the code", origin: "stated" }],
+      ],
+      [
+        "useCase",
+        "review",
+        [{ index: 1, value: "review the contract", origin: "worked-out" }],
+      ],
+      [
+        "task",
+        "deploy",
+        [{ index: 0, value: "deploy the app", origin: "stated" }],
+      ],
+      [
+        "useCase",
+        "invoice",
+        [{ index: 0, value: "summarize the invoice", origin: "worked-out" }],
+      ],
+    ],
+  );
+});
+
+test("a word shared by text and a filter explains all text matches while filter-only words stay grouped", () => {
+  const entry = makeEntry({
+    tasks: marked([
+      { verb: "review", object: "notes" },
+      { verb: "review", object: "tests" },
+      { verb: "write", object: "tests" },
+    ]),
+    useCases: marked(["review notes", "review tests", "write tests"]),
+  });
+  const query = {
+    text: "ＲＥＶＩＥＷ test tests",
+    filters: { task: "review tests", useCase: "review tests" },
+  };
+  const [hit] = searchIndex([entry], query).hits;
+  const { matches } = locateQueryMatches(hit, entry, query);
+
+  // Search keeps the first spelling of a stem in text, then merges identical
+  // field/word pairs. Only the filter contributes the plural "tests".
+  for (const field of ["task", "useCase"]) {
+    assert.deepEqual(
+      matches
+        .filter((match) => match.field === field)
+        .map(({ word, locations }) => [
+          word,
+          locations.map(({ index }) => index),
+        ]),
+      [
+        ["review", [0, 1]],
+        ["tests", [1]],
+        ["test", [1, 2]],
+      ],
+    );
+  }
+});
+
 test("task and useCase filter locations use searchIndex stop-word handling", () => {
   const entry = makeEntry({
     id: "belt:convert/pdf",
@@ -457,6 +537,25 @@ test("does not attribute source categories to a category filter-only match", () 
       locations: [{ index: 0, value: "security", origin: "stated" }],
     },
   ]);
+});
+
+test("separates a category filter from a distinct text word with the same stem", () => {
+  const entry = makeEntry({
+    category: marked("other", "worked-out"),
+    sourceCategories: ["other-tools"],
+  });
+  const query = { text: "others", filters: { category: "other" } };
+  const [hit] = searchIndex([entry], query).hits;
+  const { matches } = locateQueryMatches(hit, entry, query);
+  const primary = { index: 0, value: "other", origin: "worked-out" };
+
+  assert.deepEqual(
+    matches.map(({ word, locations }) => [word, locations]),
+    [
+      ["other", [primary]],
+      ["others", [primary, { index: 0, value: "other-tools" }]],
+    ],
+  );
 });
 
 test("keeps searchIndex one-line result and ranking unchanged", () => {
