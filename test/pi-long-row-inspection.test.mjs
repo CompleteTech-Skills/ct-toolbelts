@@ -44,6 +44,15 @@ test("selects by stable id when labels repeat and returns the original row id", 
   assert.deepEqual(events, [{ type: "return", rowId: "same-b" }]);
 });
 
+test("cleans control characters from the row id in the header", () => {
+  const rowId = "a\x1b]0;TITLE\x07b\x1b[2J";
+  const inspection = createLongRowInspection(view([]), rowId);
+  const header = inspection.render(40)[0];
+
+  assert.equal(header, "Row details · a ]0;TITLE b [2J");
+  assert.doesNotMatch(header, /[\x00-\x1f\x7f-\x9f]/u);
+});
+
 test("keeps the selected text on resize and bounds line and page movement", () => {
   const longText = "first line\n" + "wide界 ".repeat(20) + "\nlast line";
   const inspection = createLongRowInspection(

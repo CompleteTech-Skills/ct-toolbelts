@@ -106,7 +106,7 @@ export function createLongRowInspection(
     firstLine = Math.min(Math.max(firstLine, 0), allLines.length - 1);
     const page = Math.floor(firstLine / pageSize) + 1;
     const visible = allLines.slice(firstLine, firstLine + pageSize);
-    const logical = [`Row details · ${rowId}`];
+    const logical = [`Row details · ${clean(rowId)}`];
     if (removed)
       logical.push(
         "This row is no longer available after refresh; showing its last details.",
