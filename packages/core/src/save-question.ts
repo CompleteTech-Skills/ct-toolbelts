@@ -32,10 +32,37 @@ function refKey(ref: ItemRef): string {
   return `${ref.kind}\0${ref.id}`;
 }
 
-function itemLabel(item: BeltItem): string {
-  if (item.kind === "skill") return item.name;
+function itemLabel(item: BeltItem, skillLabel?: string): string {
+  if (item.kind === "skill") return skillLabel ?? item.name;
   const tool = item.tools[0];
   return tool ? `${item.server}/${tool.name}` : item.server;
+}
+
+function skillLabels(
+  candidates: readonly SaveCandidate[],
+): Map<number, string> {
+  const skills = candidates.flatMap((candidate, index) =>
+    candidate.item.kind === "skill" ? [{ index, item: candidate.item }] : [],
+  );
+  const nameCounts = new Map<string, number>();
+  const nameRepoCounts = new Map<string, number>();
+  for (const { item } of skills) {
+    nameCounts.set(item.name, (nameCounts.get(item.name) ?? 0) + 1);
+    const key = `${item.name}\0${item.repo}`;
+    nameRepoCounts.set(key, (nameRepoCounts.get(key) ?? 0) + 1);
+  }
+
+  const labels = new Map<number, string>();
+  for (const { index, item } of skills) {
+    if ((nameCounts.get(item.name) ?? 0) < 2) continue;
+    const repoLabel = `${item.name} — ${item.repo}`;
+    const label =
+      (nameRepoCounts.get(`${item.name}\0${item.repo}`) ?? 0) > 1
+        ? `${repoLabel}/${item.path}`
+        : repoLabel;
+    labels.set(index, label);
+  }
+  return labels;
 }
 
 function cloneItem(item: BeltItem): BeltItem {
@@ -80,11 +107,12 @@ export function buildSaveQuestion(o: {
   for (const event of o.events) {
     if (event.type === "use") used.add(refKey(event.item));
   }
+  const labels = skillLabels(o.candidates);
   return {
     suggestedName: suggestName(o.job, o.takenNames),
-    items: o.candidates.map((candidate) => ({
+    items: o.candidates.map((candidate, index) => ({
       ref: { kind: candidate.ref.kind, id: candidate.ref.id },
-      label: itemLabel(candidate.item),
+      label: itemLabel(candidate.item, labels.get(index)),
       checked: used.has(refKey(candidate.ref)),
       item: cloneItem(candidate.item),
     })),
