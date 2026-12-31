@@ -1,6 +1,7 @@
 import type { LoadScore } from "../../core/src/load-score.ts";
 import type { ScoreSettings } from "../../core/src/score-settings.ts";
 import { el, type ViewElement } from "./picker-view.ts";
+import { plainDecimal } from "./score-settings-view.ts";
 import {
   describeScore,
   scoreWarningText,
@@ -48,8 +49,15 @@ function boundaryFor(
   }
 }
 
-function oneDecimal(value: number): string {
-  return (Math.round(value * 10) / 10).toFixed(1).replace(/\.0$/, "");
+// Displayed scores and validated limits have at most one fractional digit.
+function displayedTenths(value: string): bigint {
+  const [whole, tenth = "0"] = value.split(".");
+  return BigInt(whole + tenth);
+}
+
+function formatTenths(tenths: bigint): string {
+  const fraction = tenths % 10n;
+  return fraction === 0n ? String(tenths / 10n) : `${tenths / 10n}.${fraction}`;
 }
 
 export function describeWarningLevelDistance(
@@ -67,14 +75,17 @@ export function describeWarningLevelDistance(
 
   const boundary = boundaryFor(warning.level, settings);
   if (boundary !== null) {
-    const shownTenths = Math.round(Number(warning.score) * 10);
-    const thresholdTenths = Math.round(boundary.threshold * 10);
-    const targetTenths = thresholdTenths - 1;
-    const distance = (shownTenths - targetTenths) / 10;
+    const threshold = plainDecimal(boundary.threshold);
+    const shownTenths = displayedTenths(warning.score);
+    const thresholdTenths = displayedTenths(threshold);
+    const targetTenths = thresholdTenths - 1n;
+    const distance = formatTenths(shownTenths - targetTenths);
+    const status =
+      shownTenths === thresholdTenths ? "just reached" : "exceeded";
     distanceLines.push(
-      `${boundary.level} limit just reached: ${oneDecimal(boundary.threshold)}.`,
-      `The score must fall by ${oneDecimal(distance)} to ${oneDecimal(targetTenths / 10)} to enter ${boundary.lowerLevel}.`,
-      `At exactly ${oneDecimal(boundary.threshold)}, the score stays at ${boundary.level}.`,
+      `${boundary.level} limit ${status}: ${threshold}.`,
+      `The score must fall by ${distance} to ${formatTenths(targetTenths)} to enter ${boundary.lowerLevel}.`,
+      `At exactly ${threshold}, the score stays at ${boundary.level}.`,
     );
     lines.push(...distanceLines);
   }

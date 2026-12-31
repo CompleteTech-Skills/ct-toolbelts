@@ -28,38 +28,58 @@ function textOf(node) {
 }
 
 test("shows each reached threshold and the one-decimal distance to a lower level", () => {
-  for (const [threshold, shown, current, lower, target, distance] of [
-    [25, "25", "Warning", "Good", "24.9", "0.1"],
-    [50, "52.3", "Slow down", "Warning", "49.9", "2.4"],
-    [75, "75", "Strong warning", "Slow down", "74.9", "0.1"],
+  for (const [threshold, current, lower, target] of [
+    ["25", "Warning", "Good", "24.9"],
+    ["50", "Slow down", "Warning", "49.9"],
+    ["75", "Strong warning", "Slow down", "74.9"],
   ]) {
     const result = describeWarningLevelDistance(
-      scoreWithDisplay(shown),
+      scoreWithDisplay(threshold),
       options,
       DEFAULT_SCORE_SETTINGS,
     );
-    const rendered = textOf(result.section);
-    assert.match(
-      rendered,
-      new RegExp(`${current} limit just reached: ${threshold}\\.`),
-    );
-    assert.match(
-      rendered,
-      new RegExp(`fall by ${distance} to ${target} to enter ${lower}\\.`),
-    );
-    assert.match(
-      rendered,
-      new RegExp(`At exactly ${threshold}, the score stays at ${current}\\.`),
-    );
-    assert.match(
-      result.spokenText,
-      new RegExp(`${current} limit just reached`),
-    );
-    assert.match(
-      result.spokenText,
-      new RegExp(`fall by ${distance} to ${target}`),
-    );
-    assert.match(result.spokenText, new RegExp(`exactly ${threshold}`));
+    for (const text of [textOf(result.section), result.spokenText]) {
+      assert.ok(
+        text.includes(`${current} limit just reached: ${threshold}.`),
+        text,
+      );
+      assert.doesNotMatch(text, /limit exceeded/);
+      assert.ok(
+        text.includes(`fall by 0.1 to ${target} to enter ${lower}.`),
+        text,
+      );
+      assert.ok(
+        text.includes(
+          `At exactly ${threshold}, the score stays at ${current}.`,
+        ),
+        text,
+      );
+    }
+  }
+});
+
+test("shows and speaks an exceeded limit at 52.3 with resident and new items", () => {
+  const score = calculateLoadScore({
+    items: [
+      { kind: "skill", tokens: 200, loaded: true, resident: true },
+      { kind: "tool", tokens: 313, loaded: true },
+    ],
+    freeContext: 2300,
+  });
+  assert.equal(score.itemCount, 2);
+  assert.equal(score.tokensUsed, 513);
+  assert.equal(score.contextCapacity, 2500);
+  assert.equal(score.display, "52.3");
+  const result = describeWarningLevelDistance(
+    score,
+    options,
+    DEFAULT_SCORE_SETTINGS,
+  );
+  for (const text of [textOf(result.section), result.spokenText]) {
+    assert.match(text, /Slow down limit exceeded: 50\./);
+    assert.doesNotMatch(text, /just reached/);
+    assert.match(text, /fall by 2\.4 to 49\.9 to enter Warning\./);
+    assert.match(text, /At exactly 50, the score stays at Slow down\./);
   }
 });
 
@@ -121,7 +141,6 @@ test("Good and unknown scores do not claim a threshold was reached", () => {
     DEFAULT_SCORE_SETTINGS,
   );
   assert.equal(good.warning.label, "Good");
-  assert.doesNotMatch(textOf(good.section), /limit just reached|fall by/);
   const unknown = describeWarningLevelDistance(
     {
       ...scoreWithDisplay("unknown"),
@@ -138,5 +157,9 @@ test("Good and unknown scores do not claim a threshold was reached", () => {
     unknown.spokenText,
     /The context size is not known, so there is no score\./,
   );
-  assert.doesNotMatch(textOf(unknown.section), /limit just reached|fall by/);
+  for (const result of [good, unknown]) {
+    for (const text of [textOf(result.section), result.spokenText]) {
+      assert.doesNotMatch(text, /limit (?:just reached|exceeded)|fall by/);
+    }
+  }
 });
