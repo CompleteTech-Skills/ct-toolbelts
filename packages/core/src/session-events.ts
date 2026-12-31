@@ -328,9 +328,11 @@ export function nodeEventFiles(
   const linkFile = (from: string, to: string) => retry(() => publish(from, to));
   const unlinkFile = (path: string) => retry(() => remove(path));
   // Publish the owner atomically. Windows symlinks can require elevated
-  // privileges, so link a fully written file on the same volume there.
+  // privileges, and macOS may expose a raced lock as a non-symlink to readlink,
+  // so use a fully written file on the same volume on both platforms.
   async function createLock(owner: string, path: string) {
-    if (platform !== "win32") return symlink(owner, path);
+    if (platform !== "win32" && platform !== "darwin")
+      return symlink(owner, path);
     const pending = join(dirname(path), `${randomUUID()}.tmp`);
     const handle = await openFile(pending, "wx", 0o600);
     try {
@@ -353,7 +355,9 @@ export function nodeEventFiles(
     }
   }
   const readOwner = (path: string) =>
-    platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+    platform === "win32" || platform === "darwin"
+      ? readLockFile(path, "utf8")
+      : readlink(path);
 
   async function currentOwner(path: string) {
     try {
