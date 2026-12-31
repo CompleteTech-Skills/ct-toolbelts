@@ -1,0 +1,396 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import {
+  browseTaskCooccurrenceSection,
+  browseTaskCooccurrenceView,
+  buildBrowseTaskCooccurrence,
+} from "../packages/picker/src/filter-browse-task-cooccurrence.ts";
+import { applyIndexFilters } from "../packages/picker/src/index-filters.ts";
+import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
+import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
+
+function makeEntry(
+  id,
+  {
+    category = "testing-and-quality",
+    kind = "belt",
+    tasks = [],
+    taskOrigin = "stated",
+  } = {},
+) {
+  return {
+    id,
+    name: `Entry ${id}`,
+    kind: { value: kind, origin: "stated" },
+    ...(category === null
+      ? {}
+      : { category: { value: category, origin: "stated" } }),
+    ...(tasks.length === 0
+      ? {}
+      : {
+          tasks: {
+            value: tasks.map(([verb, object]) => ({ verb, object })),
+            origin: taskOrigin,
+          },
+        }),
+    sources: { value: ["https://example.test"], origin: "stated" },
+    private: false,
+    mayBeSaved: true,
+  };
+}
+
+function descendants(nodes, predicate, found = []) {
+  for (const node of nodes) {
+    if (typeof node === "string") continue;
+    if (predicate(node)) found.push(node);
+    descendants(node.children, predicate, found);
+  }
+  return found;
+}
+
+function hiddenValues(form) {
+  return Object.fromEntries(
+    descendants(
+      form.children,
+      (node) => node.tag === "input" && node.attrs.type === "hidden",
+    ).map((input) => [input.attrs.name, input.attrs.value]),
+  );
+}
+
+function assertCountsMatchFilteredIds(entries, filters, summary) {
+  const actualCurrentIds = [
+    ...new Set(applyIndexFilters(entries, filters).map((entry) => entry.id)),
+  ].sort();
+  assert.deepEqual(summary.currentIds, actualCurrentIds);
+  assert.equal(summary.currentTotal, actualCurrentIds.length);
+  const currentSet = new Set(actualCurrentIds);
+
+  for (const option of summary.options) {
+    const expectedFilters = {};
+    if (filters.category !== undefined) {
+      expectedFilters.category = filters.category;
+    }
+    if (filters.kind !== undefined) {
+      expectedFilters.kind = filters.kind;
+    }
+    expectedFilters.task = option.task;
+    assert.deepEqual(option.filters, expectedFilters);
+
+    const actualMatchedIds = [
+      ...new Set(
+        applyIndexFilters(entries, option.filters).map((entry) => entry.id),
+      ),
+    ].sort();
+    const expectedRemainingIds = actualMatchedIds.filter((id) =>
+      currentSet.has(id),
+    );
+    const expectedAdditionalIds = actualMatchedIds.filter(
+      (id) => !currentSet.has(id),
+    );
+
+    assert.deepEqual(option.matchedIds, actualMatchedIds);
+    assert.deepEqual(option.remainingIds, expectedRemainingIds);
+    assert.deepEqual(option.additionalIds, expectedAdditionalIds);
+    assert.equal(option.total, actualMatchedIds.length);
+    assert.equal(option.remaining, expectedRemainingIds.length);
+    assert.equal(option.additional, expectedAdditionalIds.length);
+    assert.equal(option.stated + option.workedOut, actualMatchedIds.length);
+  }
+}
+
+test("tasks shared across multiple belts report exact remaining, additional and total counts", () => {
+  const entries = [
+    makeEntry("belt-a", {
+      kind: "belt",
+      tasks: [
+        ["check", "links"],
+        ["audit", "headings"],
+        ["verify", "images"],
+      ],
+    }),
+    makeEntry("belt-b", {
+      kind: "belt",
+      tasks: [
+        ["check", "links"],
+        ["audit", "headings"],
+      ],
+    }),
+    makeEntry("belt-c", {
+      kind: "belt",
+      tasks: [
+        ["audit", "headings"],
+        ["test", "forms"],
+      ],
+    }),
+    makeEntry("belt-d", {
+      kind: "belt",
+      category: "security",
+      tasks: [
+        ["audit", "headings"],
+        ["scan", "secrets"],
+      ],
+    }),
+  ];
+  const filters = {
+    category: "testing-and-quality",
+    kind: "belt",
+    task: "check links",
+  };
+
+  const summary = buildBrowseTaskCooccurrence(entries, filters);
+  assert.equal(summary.hasCategory, true);
+  assert.equal(summary.activeTaskMissing, false);
+  assertCountsMatchFilteredIds(entries, filters, summary);
+
+  assert.deepEqual(
+    summary.options.map((option) => ({
+      task: option.task,
+      remaining: option.remaining,
+      additional: option.additional,
+      total: option.total,
+    })),
+    [
+      { task: "audit headings", remaining: 2, additional: 1, total: 3 },
+      { task: "verify images", remaining: 1, additional: 0, total: 1 },
+    ],
+  );
+
+  // belt-d is in another category, so it must not be added.
+  const auditOption = summary.options.find(
+    (option) => option.task === "audit headings",
+  );
+  assert.deepEqual(auditOption.remainingIds, ["belt-a", "belt-b"]);
+  assert.deepEqual(auditOption.additionalIds, ["belt-c"]);
+
+  const view = browseTaskCooccurrenceView(entries, filters);
+  assert.deepEqual(accessibilityProblems(view), []);
+
+  const forms = descendants(view.body, (node) => node.tag === "form");
+  assert.equal(forms.length, 2);
+  assert.deepEqual(hiddenValues(forms[0]), {
+    action: "filter-index",
+    category: "testing-and-quality",
+    kind: "belt",
+    task: "audit headings",
+  });
+  assert.deepEqual(hiddenValues(forms[1]), {
+    action: "filter-index",
+    category: "testing-and-quality",
+    kind: "belt",
+    task: "verify images",
+  });
+
+  const html = renderPage(view);
+  assert.match(html, /2 stay, 1 added, 3 total/);
+  assert.match(html, /1 stays, 0 added, 1 total/);
+});
+
+test("mixed origins mark worked-out labels and count stated vs worked-out entries", () => {
+  const entries = [
+    makeEntry("belt-stated", {
+      kind: "belt",
+      taskOrigin: "stated",
+      tasks: [
+        ["check", "links"],
+        ["inspect", "contrast"],
+        ["review", "copy"],
+      ],
+    }),
+    makeEntry("belt-worked", {
+      kind: "belt",
+      taskOrigin: "worked-out",
+      tasks: [
+        ["check", "links"],
+        ["inspect", "contrast"],
+        ["trace", "focus"],
+      ],
+    }),
+    makeEntry("belt-extra-worked", {
+      kind: "belt",
+      taskOrigin: "worked-out",
+      tasks: [["inspect", "contrast"]],
+    }),
+  ];
+  const filters = {
+    category: "testing-and-quality",
+    kind: "belt",
+    task: "check links",
+  };
+
+  const summary = buildBrowseTaskCooccurrence(entries, filters);
+  assertCountsMatchFilteredIds(entries, filters, summary);
+
+  const byTask = new Map(
+    summary.options.map((option) => [option.task, option]),
+  );
+  const inspect = byTask.get("inspect contrast");
+  const review = byTask.get("review copy");
+  const trace = byTask.get("trace focus");
+
+  assert.equal(inspect.labelOrigin, "mixed");
+  assert.equal(inspect.hasWorkedOutLabel, true);
+  assert.equal(inspect.stated, 1);
+  assert.equal(inspect.workedOut, 2);
+  assert.equal(inspect.currentStated, 1);
+  assert.equal(inspect.currentWorkedOut, 1);
+
+  assert.equal(review.labelOrigin, "stated");
+  assert.equal(review.hasWorkedOutLabel, false);
+  assert.equal(review.stated, 1);
+  assert.equal(review.workedOut, 0);
+
+  assert.equal(trace.labelOrigin, "worked-out");
+  assert.equal(trace.hasWorkedOutLabel, true);
+  assert.equal(trace.stated, 0);
+  assert.equal(trace.workedOut, 1);
+
+  const view = browseTaskCooccurrenceView(entries, filters);
+  assert.deepEqual(accessibilityProblems(view), []);
+  const html = renderNodes(view.body);
+  assert.match(html, /mixed origins: 1 stated, 2 worked out by Tool Belts/);
+  assert.match(html, /worked out by Tool Belts/);
+  assert.match(html, /stated by the source/);
+});
+
+test("single-task result reports no other tasks to switch to", () => {
+  const entries = [
+    makeEntry("belt-only", {
+      kind: "belt",
+      tasks: [["check", "links"]],
+    }),
+    makeEntry("belt-duplicate", {
+      kind: "belt",
+      tasks: [
+        ["check", "links"],
+        ["CHECK", "LINKS"],
+      ],
+    }),
+  ];
+  const filters = {
+    category: "testing-and-quality",
+    kind: "belt",
+    task: "check links",
+  };
+
+  const summary = buildBrowseTaskCooccurrence(entries, filters);
+  assertCountsMatchFilteredIds(entries, filters, summary);
+  assert.equal(summary.currentTotal, 2);
+  assert.deepEqual(summary.options, []);
+
+  const view = browseTaskCooccurrenceView(entries, filters);
+  assert.deepEqual(accessibilityProblems(view), []);
+  assert.equal(descendants(view.body, (node) => node.tag === "form").length, 0);
+  assert.match(renderNodes(view.body), /No other tasks to switch to/);
+});
+
+test("replacement task preserves kind so matches of other kinds are excluded", () => {
+  const entries = [
+    makeEntry("belt-1", {
+      kind: "belt",
+      tasks: [
+        ["check", "links"],
+        ["scan", "headers"],
+      ],
+    }),
+    makeEntry("skill-same-task", {
+      kind: "skill",
+      tasks: [["scan", "headers"]],
+    }),
+    makeEntry("tool-same-task", {
+      kind: "tool",
+      tasks: [["scan", "headers"]],
+    }),
+    makeEntry("belt-2", {
+      kind: "belt",
+      tasks: [["scan", "headers"]],
+    }),
+  ];
+  const filters = {
+    category: "testing-and-quality",
+    kind: "belt",
+    task: "check links",
+  };
+
+  const summary = buildBrowseTaskCooccurrence(entries, filters);
+  assertCountsMatchFilteredIds(entries, filters, summary);
+
+  assert.equal(summary.options.length, 1);
+  const scan = summary.options[0];
+  assert.equal(scan.task, "scan headers");
+  assert.deepEqual(scan.matchedIds, ["belt-1", "belt-2"]);
+  assert.deepEqual(scan.remainingIds, ["belt-1"]);
+  assert.deepEqual(scan.additionalIds, ["belt-2"]);
+  assert.equal(scan.total, 2);
+  assert.equal(scan.remaining, 1);
+  assert.equal(scan.additional, 1);
+
+  // Confirm unconstrained count would have been larger.
+  const withoutKind = applyIndexFilters(entries, {
+    category: "testing-and-quality",
+    task: "scan headers",
+  });
+  assert.equal(withoutKind.length, 4);
+});
+
+test("refresh removing active task flags it without changing filters automatically", () => {
+  const refreshedEntries = [
+    makeEntry("belt-new", {
+      kind: "belt",
+      tasks: [["verify", "cookies"]],
+    }),
+  ];
+  const filters = {
+    category: "testing-and-quality",
+    kind: "belt",
+    task: "check links",
+  };
+  const before = structuredClone(filters);
+  const entriesBefore = structuredClone(refreshedEntries);
+
+  const summary = buildBrowseTaskCooccurrence(refreshedEntries, filters);
+  assert.equal(summary.activeTaskMissing, true);
+  assert.equal(summary.currentTotal, 0);
+  assert.deepEqual(summary.currentIds, []);
+  assert.deepEqual(summary.options, []);
+  assert.deepEqual(filters, before, "filters must not be mutated");
+  assert.deepEqual(summary.activeFilters, before);
+  assert.deepEqual(
+    refreshedEntries,
+    entriesBefore,
+    "entries must not be mutated",
+  );
+  assertCountsMatchFilteredIds(refreshedEntries, filters, summary);
+
+  const view = browseTaskCooccurrenceView(refreshedEntries, filters);
+  assert.deepEqual(accessibilityProblems(view), []);
+  const html = renderNodes(view.body);
+  assert.match(html, /no longer available after refresh/);
+  assert.match(html, /Filters are never changed without your choice/);
+
+  // Only a user-submitted form clears the missing task while keeping category & kind.
+  const forms = descendants(view.body, (node) => node.tag === "form");
+  assert.equal(forms.length, 1);
+  assert.deepEqual(hiddenValues(forms[0]), {
+    action: "filter-index",
+    category: "testing-and-quality",
+    kind: "belt",
+  });
+});
+
+test("no category filter returns null section and accessible guidance view", () => {
+  const entries = [
+    makeEntry("belt-1", {
+      kind: "belt",
+      tasks: [
+        ["check", "links"],
+        ["scan", "headers"],
+      ],
+    }),
+  ];
+  const filters = { kind: "belt", task: "check links" };
+  assert.equal(browseTaskCooccurrenceSection(entries, filters), null);
+
+  const view = browseTaskCooccurrenceView(entries, filters);
+  assert.deepEqual(accessibilityProblems(view), []);
+  assert.match(renderNodes(view.body), /Choose a category first/);
+});
