@@ -75,9 +75,13 @@ function compareIds(a: string, b: string): number {
   return 0;
 }
 
-function escapeCell(text: string): string {
-  return text
-    .replace(/\r?\n|\r/g, " ")
+function formatJobId(id: string): string {
+  // Keep the JSON literal on one line and prevent HTML from collapsing spaces.
+  return JSON.stringify(id)
+    .replace(
+      /(?<= ) |[\u0085\u2028\u2029]/g,
+      (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+    )
     .replace(/&/g, "&amp;")
     .replace(/</g, "&lt;")
     .replace(/>/g, "&gt;")
@@ -305,7 +309,7 @@ export function missedJobCostMarkdown(report: MissedJobCostReport): string {
       const ids =
         summary.jobIds.length === 0
           ? "—"
-          : summary.jobIds.map((id) => escapeCell(id)).join(", ");
+          : summary.jobIds.map(formatJobId).join(", ");
       lines.push(
         `| ${label} | ${wording} | ${summary.jobs} | ${summary.indexTokens} | ${summary.plainTokens} | ${signed(summary.tokenDelta)} | ${ids} |`,
       );
@@ -336,7 +340,7 @@ export function missedJobCostMarkdown(report: MissedJobCostReport): string {
     );
     for (const win of report.plainWins) {
       lines.push(
-        `| ${escapeCell(win.id)} | ${win.wording} | ${win.indexTokens} | ${win.plainTokens} | ${signed(win.tokenDelta)} | ${WIN_REASONS[win.reason]} |`,
+        `| ${formatJobId(win.id)} | ${win.wording} | ${win.indexTokens} | ${win.plainTokens} | ${signed(win.tokenDelta)} | ${WIN_REASONS[win.reason]} |`,
       );
     }
   }

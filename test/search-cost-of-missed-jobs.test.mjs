@@ -179,11 +179,11 @@ test("reuses first-five hit criterion from compareSearches and groups by outcome
   const md = missedJobCostMarkdown(report);
   assert.ok(
     md.includes(
-      "| miss-diff | different | 3 | 2 | +1 | Both missed, plain text used fewer tokens |",
+      '| "miss-diff" | different | 3 | 2 | +1 | Both missed, plain text used fewer tokens |',
     ),
   );
   assert.ok(
-    md.includes("| plain-same | same | 1 | 4 | -3 | Only plain text hit |"),
+    md.includes('| "plain-same" | same | 1 | 4 | -3 | Only plain text hit |'),
   );
 
   assert.deepEqual(report.missedTokens, {
@@ -236,7 +236,7 @@ test("reports cheaper plain hits when both methods hit and excludes ties", async
   ]);
   assert.ok(
     missedJobCostMarkdown(report).includes(
-      "| single-pdf-literal | same | 55 | 41 | +14 | Both hit, plain text used fewer tokens |",
+      '| "single-pdf-literal" | same | 55 | 41 | +14 | Both hit, plain text used fewer tokens |',
     ),
   );
 });
@@ -354,8 +354,8 @@ test("opposite cost differences cancel in delta without hiding plain text wins",
   ]);
 
   const md = missedJobCostMarkdown(report);
-  assert.match(md, /\| index-cheaper-loss \| same \| 2 \| 10 \| -8 \|/);
-  assert.match(md, /\| plain-cheaper-win \| same \| 10 \| 2 \| \+8 \|/);
+  assert.match(md, /\| "index-cheaper-loss" \| same \| 2 \| 10 \| -8 \|/);
+  assert.match(md, /\| "plain-cheaper-win" \| same \| 10 \| 2 \| \+8 \|/);
 });
 
 test("shuffled input produces identical report and markdown", () => {
@@ -513,16 +513,11 @@ test("escapes pipe and newline characters in markdown job IDs", () => {
   });
 
   const md = missedJobCostMarkdown(report);
-  assert.match(md, /a\\\|b c d/);
+  assert.ok(md.includes('"a\\|b\\\\nc\\\\r\\\\nd"'));
   assert.doesNotMatch(md, /a\|b\nc/);
 });
 
-test("keeps entities and Markdown punctuation literal in both job ID tables", async () => {
-  const ids = [
-    "job&1",
-    "job&amp;1",
-    "tag<b>**bold**_em_~~old~~`code`[link](url)\\|end",
-  ];
+async function assertMarkdownIds(ids, escaped) {
   const comparison = await compareSearches(
     ids.map((id) => ({ id, query: id, rightIds: ["r"], wording: "same" })),
     async () => ({ ids: [], text: "" }),
@@ -536,22 +531,56 @@ test("keeps entities and Markdown punctuation literal in both job ID tables", as
     ids,
   );
 
-  const escaped = [
-    "job&amp;1",
-    "job&amp;amp;1",
-    "tag&lt;b&gt;\\*\\*bold\\*\\*\\_em\\_\\~\\~old\\~\\~\\`code\\`\\[link\\]\\(url\\)\\\\\\|end",
-  ];
+  const count = ids.length;
   const [outcomes, wins] = missedJobCostMarkdown(report).split(
     "## Jobs where plain text wins",
   );
   for (const wording of ["same", "all"]) {
     assert.ok(
       outcomes.includes(
-        `| Only plain text hit | ${wording} | 3 | 0 | 3 | -3 | ${escaped.join(", ")} |`,
+        `| Only plain text hit | ${wording} | ${count} | 0 | ${count} | -${count} | ${escaped.join(", ")} |`,
       ),
     );
   }
   for (const id of escaped) {
     assert.ok(wins.includes(`| ${id} | same | 0 | 1 | -1 |`));
   }
+}
+
+test("distinguishes spaces, line breaks and literal escapes in both job ID tables", async () => {
+  await assertMarkdownIds(
+    [
+      "pdf\njob",
+      "pdf\r\njob",
+      "pdf\rjob",
+      "pdf  job",
+      "pdf job",
+      "pdf\\njob",
+      "pdf\u0085job",
+      "pdf\u2028job",
+      "pdf\u2029job",
+    ],
+    [
+      String.raw`"pdf\\njob"`,
+      String.raw`"pdf\\r\\njob"`,
+      String.raw`"pdf\\rjob"`,
+      String.raw`"pdf \\u0020job"`,
+      '"pdf job"',
+      String.raw`"pdf\\\\njob"`,
+      String.raw`"pdf\\u0085job"`,
+      String.raw`"pdf\\u2028job"`,
+      String.raw`"pdf\\u2029job"`,
+    ],
+  );
+});
+
+test("keeps entities and Markdown punctuation literal in both job ID tables", async () => {
+  await assertMarkdownIds(
+    ["job&1", "job&amp;1", "tag<b>**bold**_em_~~old~~`code`[link](url)\\|end"],
+    [
+      '"job&amp;1"',
+      '"job&amp;amp;1"',
+      '"tag&lt;b&gt;\\*\\*bold\\*\\*\\_em\\_\\~\\~old\\~\\~\\`code\\`\\[link\\]\\(url\\)\\\\\\\\\\|end"',
+    ],
+  );
 });
