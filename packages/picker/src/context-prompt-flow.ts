@@ -16,8 +16,21 @@ import {
   type ContextSizeStore,
 } from "../../core/src/context-size-setting.ts";
 import type { LoadScoreInput } from "../../core/src/load-score.ts";
-import { contextSizeView, readContextSize } from "./context-size-view.ts";
-import type { ActionValues, PickerView } from "./picker-view.ts";
+import {
+  contextSizeView,
+  readContextSize,
+  type ContextSizeDraft,
+  type ContextSizeView,
+} from "./context-size-view.ts";
+import type { ActionValues } from "./picker-view.ts";
+
+function saveError(attempted?: string): string {
+  const check =
+    attempted === undefined
+      ? "the current setting"
+      : `whether ${attempted} tokens were saved`;
+  return `Could not save context size reliably. Reopen the editor to check ${check}.`;
+}
 
 export type ContextPromptRequest = {
   key: ContextKey;
@@ -39,7 +52,7 @@ export type ContextPromptState = {
   scoreInput: LoadScoreInput;
   estimate: boolean;
   freeSpaceLabel: string;
-  view: PickerView | null;
+  view: ContextSizeView | null;
   problem: string | null;
 };
 
@@ -137,6 +150,7 @@ function buildState(
   saved: ContextSizeAnswer,
   editing: boolean,
   problem: string | null,
+  draft?: ContextSizeDraft,
 ): ContextPromptState {
   const key = copyKey(request.key);
   const report = copyReport(request.report);
@@ -173,7 +187,7 @@ function buildState(
   const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
   const showView = editing || shouldPrompt;
   const view = showView
-    ? contextSizeView(key, answer, problem ?? undefined)
+    ? contextSizeView(key, answer, problem ?? undefined, draft)
     : null;
 
   return {
@@ -279,12 +293,7 @@ export function createContextPromptFlow(
         try {
           await store.skip(request.key);
         } catch {
-          return buildState(
-            request,
-            saved,
-            true,
-            "Could not save context size choice. Previous value was kept.",
-          );
+          return buildState(request, saved, true, saveError());
         }
         const nextSaved: ContextSizeAnswer = { state: "skipped" };
         if (activeId === owner) {
@@ -294,20 +303,22 @@ export function createContextPromptFlow(
         return buildState(request, nextSaved, false, null);
       }
 
-      const checked = readContextSize(values);
+      const attempted = singleValue(values, "tokens") ?? "";
+      const checked = readContextSize({ tokens: [attempted] });
       if (!checked.ok) {
-        return buildState(request, saved, true, checked.message);
+        return buildState(request, saved, true, checked.message, {
+          value: attempted,
+          status: "unsaved",
+        });
       }
 
       try {
         await store.set(request.key, checked.tokens);
       } catch {
-        return buildState(
-          request,
-          saved,
-          true,
-          "Could not save context size. Previous value was kept.",
-        );
+        return buildState(request, saved, true, saveError(attempted), {
+          value: attempted,
+          status: "save unconfirmed",
+        });
       }
       const nextSaved: ContextSizeAnswer = {
         state: "set",
