@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { openContextSizes } from "../packages/core/src/context-size-setting.ts";
 import { createContextPromptFlow } from "../packages/picker/src/context-prompt-flow.ts";
+import { createContextPromptModelReturn } from "../packages/picker/src/context-prompt-model-return.ts";
 import { createContextPromptReturnToPreview } from "../packages/picker/src/context-prompt-return-to-preview.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 
@@ -86,6 +87,36 @@ test("an oversized edit stays in the field while the saved window still drives t
   assert.deepEqual(await store.get(key), before.saved);
 });
 
+for (const [source, freeSpace, loaded, label] of [
+  ["measured", 12_000, 0, "Free space: 12000 tokens"],
+  ["unknown", null, 32_001, "Free space not known"],
+]) {
+  test(`a correction does not call ${source} free space an estimate`, async () => {
+    const { flow, store } = setup();
+    await store.set(key, 32_000);
+    const before = await flow.edit({
+      ...request,
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace },
+      change: {
+        type: "load",
+        items: loaded ? [{ id: "one", kind: "skill", tokens: loaded }] : [],
+      },
+    });
+    const failed = await flow.handle(save("999"));
+    assertCorrection(before, failed, "999");
+    assert.equal(failed.freeSpaceLabel, label);
+    if (freeSpace !== null) assert.equal(failed.estimate, false);
+    const html = renderNodes(failed.view.body);
+    assert.doesNotMatch(html, /estimate/i);
+    assert.match(html, /The picker last read a saved size of 32,000 tokens\./);
+    assert.match(
+      html,
+      /The picker excludes this edit from free-space calculations\./,
+    );
+  });
+}
+
 test("a correction describes the last size read even if another editor has since saved", async () => {
   const { flow, store } = setup();
   const other = createContextPromptFlow(store);
@@ -161,12 +192,93 @@ for (const [action, values, stored] of [
       );
       assert.match(
         html,
-        /The current free-space estimate excludes this edit\./,
+        /The picker excludes this edit from free-space calculations\./,
       );
     }
     const reopened = await flow.edit();
     assert.deepEqual(reopened.saved, stored);
     assert.doesNotMatch(renderNodes(reopened.view.body), /save unconfirmed/i);
+  });
+}
+
+for (const timing of ["during", "after"]) {
+  test(`editing ${timing} a failed save keeps the warning with the submitted digits`, async () => {
+    const { store, file, writes } = setup();
+    const prompt = createContextPromptModelReturn(store);
+    await prompt.open(request);
+    const replaced = Promise.withResolvers();
+    const confirmation = Promise.withResolvers();
+    const replace = file.replace;
+    file.replace = async (text) => {
+      await replace(text);
+      replaced.resolve();
+      await confirmation.promise;
+    };
+
+    const saving = prompt.handle(save("0048000"));
+    await replaced.promise;
+    if (timing === "during") prompt.setDraft("64000");
+    confirmation.reject(new Error("confirmation failed"));
+    const failed = await saving;
+    const edited = timing === "after" ? prompt.setDraft("64000") : failed;
+    assert.equal(field(edited).value, "64000");
+    assert.match(
+      renderNodes(edited.view.body),
+      /<label for="context-size">Context size in tokens \(unsaved\)<\/label>/,
+    );
+    const alert = edited.view.body.find((node) => node.attrs.role === "alert");
+    assert.equal(field(edited)["aria-describedby"], alert.attrs.id);
+    assert.deepEqual(alert.children, [edited.view.announcement]);
+    assert.match(edited.view.announcement, /0048000 tokens/);
+    assert.doesNotMatch(edited.view.announcement, /64000/);
+    assert.match(
+      renderNodes(prompt.setDraft("0048000").view.body),
+      /<label for="context-size">Context size in tokens \(save unconfirmed\)<\/label>/,
+    );
+    assert.equal(writes.length, 1);
+    assert.deepEqual(await store.get(key), { state: "set", tokens: 48_000 });
+  });
+}
+
+for (const outcome of ["failure", "success"]) {
+  test(`a late save ${outcome} stays with the submitted model when another draft is open`, async () => {
+    const { store, file } = setup();
+    const prompt = createContextPromptModelReturn(store);
+    await prompt.open(request);
+    const pending = Promise.withResolvers();
+    const replace = file.replace;
+    file.replace = async (text) => {
+      await pending.promise;
+      await replace(text);
+    };
+    const saving = prompt.handle(save("48000"));
+    const other = { ...key, model: "second" };
+    await prompt.open({ ...request, key: other });
+    prompt.setDraft("64000");
+    if (outcome === "failure") pending.reject(new Error("confirmation failed"));
+    else pending.resolve();
+
+    const result = await saving;
+    assert.deepEqual(result.currentPair, key);
+    assert.deepEqual(result.interrupted, []);
+    if (outcome === "failure") {
+      assert.equal(field(result).value, "48000");
+      assert.match(result.view.announcement, /48000 tokens/);
+    } else {
+      assert.equal(result.view, null);
+    }
+    const active = prompt.setDraft("65000");
+    assert.deepEqual(active.currentPair, other);
+    assert.deepEqual(
+      active.interrupted,
+      outcome === "failure" ? [{ key, draft: "48000" }] : [],
+    );
+    assert.equal(field(active).value, "65000");
+    assert.equal(active.view.announcement, null);
+    assert.doesNotMatch(
+      renderNodes(active.view.body),
+      /48000|save unconfirmed/,
+    );
   });
 }
 

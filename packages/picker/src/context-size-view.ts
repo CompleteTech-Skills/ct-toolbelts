@@ -18,12 +18,17 @@ export type ContextSizeDraft = {
   status: "unsaved" | "save unconfirmed";
 };
 
+export type ContextSizeView = PickerView & {
+  attempted?: ContextSizeDraft;
+};
+
 export function contextSizeView(
   key: ContextKey,
   saved: ContextSizeAnswer,
   problem?: string,
   attempted?: ContextSizeDraft,
-): PickerView {
+  currentValue?: string,
+): ContextSizeView {
   const draft =
     problem !== undefined &&
     attempted !== undefined &&
@@ -31,7 +36,10 @@ export function contextSizeView(
       ? attempted
       : undefined;
   const initial =
-    draft?.value ?? (saved.state === "set" ? String(saved.tokens) : "");
+    currentValue ??
+    draft?.value ??
+    (saved.state === "set" ? String(saved.tokens) : "");
+  const status = draft && initial !== draft.value ? "unsaved" : draft?.status;
   const body = [
     el("p", {}, "Tell Tool Belts the context size for this agent and model."),
     ...(saved.state === "skipped"
@@ -48,7 +56,7 @@ export function contextSizeView(
           el(
             "p",
             {},
-            `The picker last read a saved size of ${saved.tokens.toLocaleString("en-US")} tokens. The current free-space estimate excludes this edit.`,
+            `The picker last read a saved size of ${saved.tokens.toLocaleString("en-US")} tokens. The picker excludes this edit from free-space calculations.`,
           ),
         ]
       : []),
@@ -67,9 +75,9 @@ export function contextSizeView(
       el(
         "label",
         { for: "context-size" },
-        draft === undefined
+        status === undefined
           ? "Context size in tokens"
-          : `Context size in tokens (${draft.status})`,
+          : `Context size in tokens (${status})`,
       ),
       el("input", {
         id: "context-size",
@@ -98,6 +106,7 @@ export function contextSizeView(
   ];
   return {
     title: "Set context size",
+    ...(draft === undefined ? {} : { attempted: { ...draft } }),
     body,
     announcement: problem ?? null,
   };

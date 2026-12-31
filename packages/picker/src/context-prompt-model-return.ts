@@ -2,13 +2,8 @@ import type {
   ContextKey,
   ContextSizeStore,
 } from "../../core/src/context-size-setting.ts";
-import {
-  actionForm,
-  el,
-  type ActionValues,
-  type PickerView,
-  type ViewNode,
-} from "./picker-view.ts";
+import { actionForm, el, type ActionValues } from "./picker-view.ts";
+import { contextSizeView } from "./context-size-view.ts";
 import {
   createContextPromptFlow,
   type ContextPromptRequest,
@@ -53,18 +48,6 @@ function copyRequest(request: ContextPromptRequest): ContextPromptRequest {
   };
 }
 
-function withDraft(view: PickerView | null, draft: string): PickerView | null {
-  if (view === null) return null;
-  const fill = (node: ViewNode): ViewNode => {
-    if (typeof node === "string") return node;
-    if (node.tag === "input" && node.attrs.name === "tokens") {
-      return { ...node, attrs: { ...node.attrs, value: draft } };
-    }
-    return { ...node, children: node.children.map(fill) };
-  };
-  return { ...view, body: view.body.map(fill) };
-}
-
 export function createContextPromptModelReturn(
   store: ContextSizeStore,
 ): ContextPromptModelReturn {
@@ -76,14 +59,21 @@ export function createContextPromptModelReturn(
 
   function stateWithNavigation(
     state: ContextPromptState,
+    draft = currentDraft,
   ): ContextPromptModelReturnState {
     const currentPair = { ...state.key };
-    const interrupted = [...waiting.values()].map(({ request, draft }) => ({
-      key: { ...request.key },
-      draft,
-    }));
-    let view = withDraft(state.view, currentDraft);
+    const interrupted = [...waiting.values()]
+      .filter(({ request }) => pairId(request.key) !== pairId(currentPair))
+      .map(({ request, draft }) => ({ key: { ...request.key }, draft }));
+    let view = state.view;
     if (view !== null) {
+      view = contextSizeView(
+        state.key,
+        state.saved,
+        state.problem ?? undefined,
+        view.attempted,
+        draft,
+      );
       const returnForms = interrupted.map(({ key }) =>
         actionForm(
           "return-context-question",
@@ -127,7 +117,7 @@ export function createContextPromptModelReturn(
       ...state,
       view,
       currentPair,
-      draft: currentDraft,
+      draft,
       interrupted,
     };
   }
@@ -210,12 +200,18 @@ export function createContextPromptModelReturn(
       }
       const tokens = values.tokens;
       if (tokens?.length === 1) currentDraft = tokens[0] ?? "";
+      const submittedDraft = currentDraft;
       const result = await flow.handle(values);
-      currentState = result;
-      if (!result.shouldPrompt && result.problem === null) {
-        currentDraft = "";
-        waiting.delete(pairId(request.key));
+      const answered = !result.shouldPrompt && result.problem === null;
+      if (request !== currentRequest) {
+        // A later activation owns the live draft, even if it reopened the same pair.
+        const id = pairId(request.key);
+        if (answered && waiting.get(id)?.request === request)
+          waiting.delete(id);
+        return stateWithNavigation(result, answered ? "" : submittedDraft);
       }
+      currentState = result;
+      if (answered) currentDraft = "";
       return stateWithNavigation(result);
     },
   };

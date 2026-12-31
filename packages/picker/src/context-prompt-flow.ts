@@ -20,11 +20,17 @@ import {
   contextSizeView,
   readContextSize,
   type ContextSizeDraft,
+  type ContextSizeView,
 } from "./context-size-view.ts";
-import type { ActionValues, PickerView } from "./picker-view.ts";
+import type { ActionValues } from "./picker-view.ts";
 
-const saveError =
-  "Could not save context size reliably. Reopen the editor to check the current setting.";
+function saveError(attempted?: string): string {
+  const check =
+    attempted === undefined
+      ? "the current setting"
+      : `whether ${attempted} tokens were saved`;
+  return `Could not save context size reliably. Reopen the editor to check ${check}.`;
+}
 
 export type ContextPromptRequest = {
   key: ContextKey;
@@ -46,7 +52,7 @@ export type ContextPromptState = {
   scoreInput: LoadScoreInput;
   estimate: boolean;
   freeSpaceLabel: string;
-  view: PickerView | null;
+  view: ContextSizeView | null;
   problem: string | null;
 };
 
@@ -287,7 +293,7 @@ export function createContextPromptFlow(
         try {
           await store.skip(request.key);
         } catch {
-          return buildState(request, saved, true, saveError);
+          return buildState(request, saved, true, saveError());
         }
         const nextSaved: ContextSizeAnswer = { state: "skipped" };
         if (activeId === owner) {
@@ -309,7 +315,7 @@ export function createContextPromptFlow(
       try {
         await store.set(request.key, checked.tokens);
       } catch {
-        return buildState(request, saved, true, saveError, {
+        return buildState(request, saved, true, saveError(attempted), {
           value: attempted,
           status: "save unconfirmed",
         });
