@@ -63,6 +63,7 @@ test("joined next callers receive isolated snapshots while sources advance once"
   );
   const before = lifecycle.snapshot();
   const joined = Array.from({ length: 4 }, () => lifecycle.next());
+  assert.notStrictEqual(joined[0], joined[1]);
 
   assert.deepEqual(calls, [
     ["finished", 1],
