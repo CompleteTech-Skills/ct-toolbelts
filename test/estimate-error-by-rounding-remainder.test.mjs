@@ -23,7 +23,7 @@ function measured(delivery, measuredTokens) {
   };
 }
 
-test("groups paired errors by all four Unicode code point remainders", () => {
+test("synthetic readings group errors by all Unicode code point remainders", () => {
   const deliveries = [
     entry("multiple", "abcd"), // rem 0, estimate 1, measurement 2
     entry("one", "abcde"), // rem 1, estimate 2, measurement 2
@@ -100,10 +100,45 @@ test("groups paired errors by all four Unicode code point remainders", () => {
   assert.equal(report.totalAbsoluteError, 5);
   assert.equal(report.totalRoundingContribution, 2.25);
   assert.equal(report.totalUnderlyingRatioError, -1.25);
+  assert.deepEqual(
+    report.sources.map(({ source, pairedSampleCount }) => ({
+      source,
+      pairedSampleCount,
+    })),
+    [{ source: "synthetic", pairedSampleCount: 6 }],
+  );
+  assert.deepEqual(
+    report.sources[0].groups.map(
+      ({
+        remainder,
+        totalSignedError,
+        totalRoundingContribution,
+        totalUnderlyingRatioError,
+      }) => ({
+        remainder,
+        totalSignedError,
+        totalRoundingContribution,
+        totalUnderlyingRatioError,
+      }),
+    ),
+    report.groups.map(
+      ({
+        remainder,
+        totalSignedError,
+        totalRoundingContribution,
+        totalUnderlyingRatioError,
+      }) => ({
+        remainder,
+        totalSignedError,
+        totalRoundingContribution,
+        totalUnderlyingRatioError,
+      }),
+    ),
+  );
   assert.equal(JSON.stringify(report).includes("😀😀😀😀x"), false);
 });
 
-test("counts missing, unmatched, and conflicting observations apart from paired totals", () => {
+test("synthetic counts keep missing, unmatched, and conflicting observations out of paired totals", () => {
   const deliveries = [
     entry("missing", "a"),
     entry("unmatched", "ab"),
@@ -186,6 +221,107 @@ test("counts missing, unmatched, and conflicting observations apart from paired 
         totalUnderlyingRatioError: 0,
       },
     ],
+    sources: [
+      {
+        source: "synthetic",
+        groups: [
+          {
+            remainder: 0,
+            observationCount: 2,
+            sampleCount: 2,
+            missingMeasurementCount: 0,
+            unmatchedDeliveryCount: 0,
+            conflictingDeliveryCount: 0,
+            totalSignedError: 0,
+            totalAbsoluteError: 2,
+            totalRoundingContribution: 0,
+            totalUnderlyingRatioError: 0,
+            observations: [
+              {
+                id: "paired-a",
+                revision: "r1",
+                observationId: "paired-a",
+                status: "paired",
+              },
+              {
+                id: "paired-b",
+                revision: "r1",
+                observationId: "paired-b",
+                status: "paired",
+              },
+            ],
+          },
+          {
+            remainder: 1,
+            observationCount: 1,
+            sampleCount: 0,
+            missingMeasurementCount: 1,
+            unmatchedDeliveryCount: 0,
+            conflictingDeliveryCount: 0,
+            totalSignedError: 0,
+            totalAbsoluteError: 0,
+            totalRoundingContribution: 0,
+            totalUnderlyingRatioError: 0,
+            observations: [
+              {
+                id: "missing",
+                revision: "r1",
+                observationId: "missing",
+                status: "missing-measurement",
+              },
+            ],
+          },
+          {
+            remainder: 2,
+            observationCount: 1,
+            sampleCount: 0,
+            missingMeasurementCount: 0,
+            unmatchedDeliveryCount: 1,
+            conflictingDeliveryCount: 0,
+            totalSignedError: 0,
+            totalAbsoluteError: 0,
+            totalRoundingContribution: 0,
+            totalUnderlyingRatioError: 0,
+            observations: [
+              {
+                id: "unmatched",
+                revision: "r1",
+                observationId: "unmatched",
+                status: "unmatched-delivery",
+              },
+            ],
+          },
+          {
+            remainder: 3,
+            observationCount: 1,
+            sampleCount: 0,
+            missingMeasurementCount: 0,
+            unmatchedDeliveryCount: 0,
+            conflictingDeliveryCount: 1,
+            totalSignedError: 0,
+            totalAbsoluteError: 0,
+            totalRoundingContribution: 0,
+            totalUnderlyingRatioError: 0,
+            observations: [
+              {
+                id: "conflict",
+                revision: "r1",
+                observationId: "conflict",
+                status: "conflict",
+              },
+            ],
+          },
+        ],
+        pairedSampleCount: 2,
+        missingMeasurementCount: 1,
+        unmatchedDeliveryCount: 1,
+        conflictingDeliveryCount: 1,
+        totalSignedError: 0,
+        totalAbsoluteError: 2,
+        totalRoundingContribution: 0,
+        totalUnderlyingRatioError: 0,
+      },
+    ],
     deliveryCount: 5,
     pairedSampleCount: 2,
     missingMeasurementCount: 1,
@@ -198,6 +334,74 @@ test("counts missing, unmatched, and conflicting observations apart from paired 
     totalRoundingContribution: 0,
     totalUnderlyingRatioError: 0,
   });
+});
+
+test("synthetic same IDs stay isolated by source and retain revision and observation identity", () => {
+  const deliveries = [
+    {
+      ...entry("shared", "a"),
+      source: "synthetic:a",
+      revision: "rev-a",
+      observationId: "obs-a",
+    },
+    {
+      ...entry("shared", "abcde"),
+      source: "synthetic:b",
+      revision: "rev-b",
+      observationId: "obs-b",
+    },
+    {
+      ...entry("shared", "abcdef"),
+      source: "synthetic:a",
+      revision: "rev-c",
+      observationId: "obs-c",
+    },
+  ];
+  const report = reportEstimateErrorByRoundingRemainder(
+    deliveries,
+    pairEstimateMeasurements(
+      deliveries,
+      deliveries.map((delivery) => measured(delivery, 0)),
+    ),
+  );
+
+  assert.deepEqual(
+    report.sources.map(({ source }) => source),
+    ["synthetic:a", "synthetic:b"],
+  );
+  assert.deepEqual(
+    report.sources[0].groups.flatMap((group) => group.observations),
+    [
+      {
+        id: "shared",
+        revision: "rev-a",
+        observationId: "obs-a",
+        status: "paired",
+      },
+      {
+        id: "shared",
+        revision: "rev-c",
+        observationId: "obs-c",
+        status: "paired",
+      },
+    ],
+  );
+  assert.deepEqual(report.sources[1].groups[1].observations, [
+    {
+      id: "shared",
+      revision: "rev-b",
+      observationId: "obs-b",
+      status: "paired",
+    },
+  ]);
+  assert.equal(
+    report.totalAbsoluteError,
+    report.sources.reduce((sum, source) => sum + source.totalAbsoluteError, 0),
+  );
+  assert.equal(
+    report.totalSignedError,
+    report.sources.reduce((sum, source) => sum + source.totalSignedError, 0),
+  );
 });
 
 test("rejects a pairing summary that is not aligned with the delivered observations", () => {

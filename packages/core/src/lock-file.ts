@@ -78,15 +78,17 @@ export async function openLockFile(
   const maxAttempts = options.maxAttempts ?? 500;
   const maxTransientAttempts = options.maxTransientAttempts ?? 20;
   const delayMs = options.delayMs ?? 10;
+  let existAttempts = 0;
   let transientAttempts = 0;
 
-  for (let attempt = 0; ; attempt++) {
+  for (;;) {
     try {
       return await openFile(path, "wx", mode);
     } catch (error) {
       const code = (error as { code?: unknown } | null)?.code;
       if (code === "EEXIST") {
-        if (attempt >= maxAttempts) throw error;
+        if (existAttempts >= maxAttempts) throw error;
+        existAttempts += 1;
         if (options.onExist) await options.onExist();
       } else if (isWindowsTransientLockError(error, platform)) {
         if (transientAttempts >= maxTransientAttempts) throw error;
