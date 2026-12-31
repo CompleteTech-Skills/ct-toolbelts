@@ -1,0 +1,264 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  pickerLabelInNameAudit,
+  pickerLabelInNameProblems,
+} from "../packages/picker/src/picker-label-in-name.ts";
+import { searchView } from "../packages/picker/src/search-view.ts";
+import { beltView } from "../packages/picker/src/belt-view.ts";
+import { el } from "../packages/picker/src/picker-view.ts";
+
+const sampleWarning = {
+  level: "medium",
+  symbol: "!",
+  label: "Medium load",
+  score: 42,
+  message: "Review selected items before loading.",
+  note: null,
+  confirm: "click",
+};
+
+test("representative search and belt views have no label-in-name mismatches", () => {
+  const search = searchView({
+    state: "results",
+    text: "checks",
+    rows: [
+      {
+        id: "belt-1",
+        kind: "belt",
+        name: "Site checks",
+        description: "Check a small website before release.",
+        provider: "example",
+        sources: ["local"],
+        trust: "reviewed",
+        scores: [{ source: "local", label: "Match", value: 9, max: 10 }],
+      },
+      {
+        id: "skill-1",
+        kind: "skill",
+        name: "Link audit",
+        provider: "example",
+        sources: ["local"],
+        trust: "reviewed",
+        scores: [],
+      },
+    ],
+    skipped: [],
+  });
+
+  const belt = beltView({
+    requestId: "req-1",
+    name: "Site checks",
+    description: "Check a small website before release.",
+    items: [
+      {
+        id: "skill-1",
+        kind: "skill",
+        name: "Link audit",
+        provider: "example",
+        trust: "reviewed",
+        tokens: 300,
+      },
+    ],
+    warning: sampleWarning,
+  });
+
+  const searchAudit = pickerLabelInNameAudit(search.body);
+  assert.deepEqual(searchAudit.problems, []);
+  assert.deepEqual(
+    searchAudit.controls.map((control) => control.visibleText),
+    ["Search", "View belt: Site checks", "Choose selected"],
+  );
+
+  const beltAudit = pickerLabelInNameAudit(belt.body);
+  assert.deepEqual(beltAudit.problems, []);
+  assert.deepEqual(
+    beltAudit.controls.map((control) => control.visibleText),
+    ["Update score", "Load"],
+  );
+});
+
+test("allows repeated visible labels distinguished in order by aria-labelledby", () => {
+  const view = [
+    el("span", { id: "row-1" }, "alpha"),
+    el("span", { id: "row-2" }, "beta"),
+    el("span", { id: "action" }, "Open"),
+    el("button", { id: "open-1", "aria-labelledby": "action row-1" }, "Open"),
+    el("button", { id: "open-2", "aria-labelledby": "action row-2" }, "Open"),
+  ];
+
+  const audit = pickerLabelInNameAudit(view);
+  assert.deepEqual(audit.problems, []);
+  assert.deepEqual(
+    audit.controls.map(({ location, visibleText, accessibleName, source }) => ({
+      location,
+      visibleText,
+      accessibleName,
+      source,
+    })),
+    [
+      {
+        location: "button#open-1 at view/button#open-1",
+        visibleText: "Open",
+        accessibleName: "Open alpha",
+        source: "aria-labelledby",
+      },
+      {
+        location: "button#open-2 at view/button#open-2",
+        visibleText: "Open",
+        accessibleName: "Open beta",
+        source: "aria-labelledby",
+      },
+    ],
+  );
+});
+
+test("accepts matching numeric suffix and reports mismatched numeric suffix", () => {
+  const view = [
+    el("button", { id: "ok-suffix", "aria-label": "View 2" }, "View"),
+    el("button", { id: "bad-suffix", "aria-label": "View 2" }, "View 1"),
+  ];
+
+  const problems = pickerLabelInNameProblems(view);
+  assert.equal(problems.length, 1);
+  assert.equal(problems[0].rule, "label-in-name");
+  assert.equal(
+    problems[0].location,
+    "button#bad-suffix at view/button#bad-suffix",
+  );
+  assert.equal(problems[0].visibleText, "View 1");
+  assert.equal(problems[0].accessibleName, "View 2");
+  assert.equal(problems[0].source, "aria-label");
+  assert.match(problems[0].message, /button#bad-suffix/);
+  assert.match(problems[0].message, /"View 1"/);
+  assert.match(problems[0].message, /"View 2"/);
+});
+
+test("allows longer accessible label ignoring case and repeated whitespace", () => {
+  const view = [
+    el(
+      "button",
+      {
+        id: "load",
+        "aria-label": "  load   belt for site checks (2 items) ",
+      },
+      el("span", {}, "Load\n"),
+      "  belt",
+    ),
+    el(
+      "a",
+      {
+        href: "https://example.com/docs",
+        "aria-label": "Read documentation in a new tab",
+      },
+      "Read ",
+      el("strong", {}, "documentation"),
+    ),
+  ];
+
+  assert.deepEqual(pickerLabelInNameProblems(view), []);
+});
+
+test("reports conflicting replacement labels on buttons and links", () => {
+  const view = [
+    el("span", { id: "alt-verb" }, "Archive"),
+    el("span", { id: "alt-target" }, "entry"),
+    el("button", { id: "remove-btn", "aria-label": "Delete" }, "Remove item"),
+    el(
+      "a",
+      {
+        href: "https://example.com/item",
+        "aria-label": "Ignored when labelledby resolves",
+        "aria-labelledby": "alt-verb alt-target",
+      },
+      "Open details",
+    ),
+  ];
+
+  const problems = pickerLabelInNameProblems(view);
+  assert.equal(problems.length, 2);
+  assert.deepEqual(
+    problems.map(({ tag, visibleText, accessibleName, source }) => ({
+      tag,
+      visibleText,
+      accessibleName,
+      source,
+    })),
+    [
+      {
+        tag: "button",
+        visibleText: "Remove item",
+        accessibleName: "Delete",
+        source: "aria-label",
+      },
+      {
+        tag: "a",
+        visibleText: "Open details",
+        accessibleName: "Archive entry",
+        source: "aria-labelledby",
+      },
+    ],
+  );
+  assert.match(problems[0].message, /button#remove-btn/);
+  assert.match(problems[1].message, /a at view\/a\[4\]/);
+});
+
+test("ignores decorative hidden spans and hidden elements inside controls and labels", () => {
+  const view = [
+    el(
+      "span",
+      { id: "target-label" },
+      el("span", { "aria-hidden": "true" }, "★ "),
+      "Save ",
+      el("span", { hidden: true }, "draft "),
+      el("em", {}, "changes"),
+    ),
+    el(
+      "button",
+      { id: "save-btn", "aria-labelledby": "target-label" },
+      el("span", { "aria-hidden": "true" }, "→ "),
+      el("strong", {}, "Save"),
+      el("span", { style: "display: none" }, " ignored"),
+    ),
+  ];
+
+  const audit = pickerLabelInNameAudit(view);
+  assert.deepEqual(audit.problems, []);
+  assert.equal(audit.controls.length, 1);
+  assert.equal(audit.controls[0].visibleText, "Save");
+  assert.equal(audit.controls[0].accessibleName, "Save changes");
+});
+
+test("skips controls whose visible text or accessible name cannot be determined", () => {
+  const view = [
+    el("span", { id: "dup" }, "First"),
+    el("span", { id: "dup" }, "Second"),
+    el("span", { id: "hidden-ref", hidden: true }, "Hidden"),
+    el(
+      "div",
+      { "aria-hidden": "true" },
+      el("span", { id: "hidden-ancestor-ref" }, "Hidden parent"),
+      el("button", { "aria-label": "Wrong" }, "Hidden control"),
+    ),
+    el("button", { hidden: true, "aria-label": "Wrong" }, "Also hidden"),
+    el(
+      "button",
+      { "aria-label": "Only icon" },
+      el("span", { "aria-hidden": "true" }, "×"),
+    ),
+    el("button", { "aria-labelledby": "" }, "Empty labelledby"),
+    el("button", { "aria-labelledby": "missing-id" }, "Missing ref"),
+    el("button", { "aria-labelledby": "dup" }, "Ambiguous ref"),
+    el("button", { "aria-labelledby": "hidden-ref" }, "Hidden ref"),
+    el(
+      "button",
+      { "aria-labelledby": "hidden-ancestor-ref" },
+      "Hidden ancestor ref",
+    ),
+    el("input", { type: "text", "aria-label": "Other" }, "Ignored tag"),
+  ];
+
+  const audit = pickerLabelInNameAudit(view);
+  assert.deepEqual(audit.controls, []);
+  assert.deepEqual(audit.problems, []);
+});
