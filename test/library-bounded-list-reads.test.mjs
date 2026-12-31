@@ -129,8 +129,7 @@ test("list reads with bounded concurrency in reverse completion order and isolat
   const startedOrder = [];
   const gates = new Map();
 
-  // Hold all reads behind explicit gates so we can observe the bounded batch
-  // and finish them in reverse order.
+  // Hold metadata reads behind gates so list() cannot start an unbounded batch.
   const injectedFs = {
     async readdir(path) {
       return [...dirEntries, "notes.txt", ".tmp-leftover"];
@@ -151,33 +150,28 @@ test("list reads with bounded concurrency in reverse completion order and isolat
           throw errnoError("EACCES", `lstat denied for ${name}`);
         }
         return await lstat(path);
-      } catch (error) {
+      } finally {
         inFlight -= 1;
-        throw error;
       }
     },
     async readFile(path, encoding) {
       const name = basename(path);
       const id = name.slice(0, -5);
-      try {
-        if (readFailIds.has(id)) {
-          throw errnoError("EIO", `read failed for ${name}`);
-        }
-        if (id === disappearingId) {
-          throw errnoError("ENOENT", `disappeared before read: ${name}`);
-        }
-        return await readFile(path, encoding);
-      } finally {
-        inFlight -= 1;
+      if (readFailIds.has(id)) {
+        throw errnoError("EIO", `read failed for ${name}`);
       }
+      if (id === disappearingId) {
+        throw errnoError("ENOENT", `disappeared before read: ${name}`);
+      }
+      return readFile(path, encoding);
     },
   };
 
   const lib = openBeltLibrary(options(root, { fs: injectedFs }));
   const listPromise = lib.list();
 
-  // Wait until the first bounded wave is in flight.
-  await waitUntil(() => inFlight >= 2, "concurrent reads to start");
+  // Wait until the first bounded metadata wave is in flight.
+  await waitUntil(() => inFlight >= 2, "concurrent metadata reads to start");
   // Give the event loop a tick to prove remaining files are NOT eagerly started.
   await new Promise((resolve) => setTimeout(resolve, 20));
 
