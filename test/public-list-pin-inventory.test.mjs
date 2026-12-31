@@ -504,6 +504,55 @@ test("reordered belt rows and JSON formatting drift stay non-current without pin
   });
 });
 
+test("file additions and removals do not count as file order formatting drift", () => {
+  const empty = mustBuild([]);
+  const withAlpha = mustBuild([
+    {
+      name: "alpha.yaml",
+      text: beltYaml(
+        "alpha",
+        skillYaml("one", "github.com/org/repo", "skills/one", COMMIT_A),
+      ),
+    },
+  ]);
+
+  assert.equal(
+    inventoryPublicListPinChanges(empty.text, withAlpha).formattingDrift,
+    false,
+  );
+  assert.equal(
+    inventoryPublicListPinChanges(withAlpha.text, empty).formattingDrift,
+    false,
+  );
+});
+
+test("detects committed JSON formatting alongside pin changes", () => {
+  const committed = mustBuild([
+    {
+      name: "alpha.yaml",
+      text: beltYaml(
+        "alpha",
+        skillYaml("one", "github.com/org/repo", "skills/one", COMMIT_A),
+      ),
+    },
+  ]);
+  const built = mustBuild([
+    {
+      name: "alpha.yaml",
+      text: beltYaml(
+        "alpha",
+        skillYaml("one", "github.com/org/repo", "skills/one", COMMIT_B),
+      ),
+    },
+  ]);
+
+  const compactCommitted = JSON.stringify(JSON.parse(committed.text));
+  const result = inventoryPublicListPinChanges(compactCommitted, built);
+  assert.equal(result.status, "changed");
+  assert.equal(result.files[0]?.skills.commitChanged.length, 1);
+  assert.equal(result.formattingDrift, true);
+});
+
 test("keeps stable ordering regardless of file input order", () => {
   const alpha = {
     name: "alpha.yaml",

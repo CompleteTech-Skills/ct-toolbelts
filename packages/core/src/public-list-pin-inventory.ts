@@ -462,8 +462,18 @@ function driftReasons(
   return reasons;
 }
 
-function listEntryOrder(entries: readonly BeltListEntry[]): string[] {
-  return entries.map((entry) => entry.file);
+function sharedFileOrder(
+  previous: readonly BeltListEntry[],
+  current: readonly BeltListEntry[],
+): string[] {
+  const currentFiles = new Set(current.map((entry) => entry.file));
+  return previous
+    .map((entry) => entry.file)
+    .filter((file) => currentFiles.has(file));
+}
+
+function standardListText(list: BeltList): string {
+  return `${JSON.stringify(list, null, 2)}\n`;
 }
 
 /**
@@ -567,11 +577,20 @@ export function inventoryPublicListPinChanges(
     }
   }
 
+  const previousSharedOrder = sharedFileOrder(
+    committedChecked.list.belts,
+    builtChecked.list.belts,
+  );
+  const currentSharedOrder = sharedFileOrder(
+    builtChecked.list.belts,
+    committedChecked.list.belts,
+  );
   const orderChanged =
-    canonicalJson(listEntryOrder(committedChecked.list.belts)) !==
-    canonicalJson(listEntryOrder(builtChecked.list.belts));
+    canonicalJson(previousSharedOrder) !== canonicalJson(currentSharedOrder);
+  const normalizedCommittedText = committedText.replaceAll("\r\n", "\n");
   const formattingDrift =
-    orderChanged || (files.length === 0 && fileOnlyDrift.length === 0);
+    orderChanged ||
+    normalizedCommittedText !== standardListText(committedChecked.list);
 
   return {
     status: "changed",
