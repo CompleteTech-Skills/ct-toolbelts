@@ -113,6 +113,10 @@ function originText(origin: FieldOrigin): string {
     : "stated by the source";
 }
 
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, {
+  granularity: "grapheme",
+});
+
 function completionList(choices: readonly TaskCompletion[], prefix: string) {
   const labels = exampleLabels(choices);
   let unavailable = 0;
@@ -132,11 +136,13 @@ function completionList(choices: readonly TaskCompletion[], prefix: string) {
         details,
       );
     }
-    // Only elide a long prefix already printed above the list. Keep every ending.
+    // Check the full task so a combining mark cannot move onto the ellipsis.
     const shorten =
       prefix.length > 40 &&
       value.startsWith(prefix) &&
-      value.length > prefix.length;
+      value.length > prefix.length &&
+      GRAPHEME_SEGMENTER.segment(value).containing(prefix.length)?.index ===
+        prefix.length;
     return el(
       "li",
       {},

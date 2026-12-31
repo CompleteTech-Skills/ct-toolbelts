@@ -29,7 +29,10 @@ function entry(id, name, objects, options = {}) {
     },
     ...(objects.length && {
       tasks: {
-        value: objects.map((object) => ({ verb: "convert", object })),
+        value: objects.map((object) => ({
+          verb: options.verb ?? "convert",
+          object,
+        })),
         origin: options.origin ?? "stated",
       },
     }),
@@ -328,6 +331,39 @@ test("shortening a long shared prefix keeps the suffix, full keyboard label and 
   assert.match(buttons[0].children.join(""), /….*to <text>/);
   assert.match(buttons[1].children.join(""), /….*to HTML/);
   assert.doesNotMatch(renderNodes(view.body), /<text>|A & B/);
+});
+
+test("shortening keeps the combining slash on the equals sign in a formula", () => {
+  const common = "the archived formulas containing x =";
+  const prefix = "find " + common;
+  const entries = [
+    entry("formulas", "Formulas", [common + "\u0338 y", common + " y"], {
+      verb: "find",
+    }),
+  ];
+  const view = taskCompletionPreviewView(entries, {}, prefix);
+  const [unequal, equal] = elements(view.body, "button");
+  assert.match(
+    renderNodes(unequal.children),
+    /^Choice 1\. find the archived formulas containing x =\u0338 y —/,
+  );
+  assert.match(renderNodes(equal.children), /^Choice 2\. … y —/);
+  const submitted = submissions(view, entries);
+  assert.deepEqual(
+    submitted.map(({ filters }) => filters.task),
+    [prefix + "\u0338 y", prefix + " y"],
+  );
+  for (const { label, filters } of submitted)
+    assert.ok(label.includes(filters.task));
+});
+
+test("a long prefix ending after an emoji joiner keeps the whole emoji visible", () => {
+  const common = "a collection of archived notes about 👩\u200D";
+  const object = common + "🔬";
+  const entries = [entry("notes", "Notes", [object])];
+  const view = taskCompletionPreviewView(entries, {}, "convert " + common);
+  const [button] = elements(view.body, "button");
+  assert.ok(renderNodes(button.children).includes("convert " + object));
 });
 
 test("case-equivalent choices retain the active spelling without merging different spacing", () => {
