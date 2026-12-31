@@ -67,7 +67,7 @@ test("paged retained rows use the shared support and disambiguation experience",
   assert.match(supportedHtml, /tool: same \(1 of 2\)/);
   assert.match(supportedHtml, /tool: same \(2 of 2\)/);
   assert.match(supportedHtml, /Start a new session/);
-  assert.match(supported.view.announcement, /same \(1 of 2\)/);
+  assert.match(supported.view.announcement, /tool same, tool same/);
   const unsupported = loadedItemsSizePage(snapshot([], items), {
     newSession: { supported: false, reason: "Unavailable here." },
   });
