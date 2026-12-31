@@ -357,11 +357,13 @@ test("unconfirmed click does not start a session or block a confirmed click", as
   assert.equal(startCalls, 1);
 });
 
-test("unavailable fresh state returns a safe explanation without calling startNewSession", async () => {
+test("simulated caller: a failed refresh leaves the displayed session and retained costs in place", async () => {
+  let offline = false;
   let startCalls = 0;
   const deps = {
     readState: async () => {
-      throw new Error("state offline");
+      if (offline) throw new Error("state offline");
+      return mixedState();
     },
     startNewSession: async () => {
       startCalls += 1;
@@ -372,6 +374,9 @@ test("unavailable fresh state returns a safe explanation without calling startNe
     },
   };
 
+  const current = await handleNewSessionResponse({}, deps);
+  assert.equal(current.outcome, "missing-confirmation");
+  offline = true;
   const result = await handleNewSessionResponse(confirmedForm(), deps);
   assert.equal(result.outcome, "unavailable");
   assert.equal(result.requestSent, false);
@@ -379,4 +384,15 @@ test("unavailable fresh state returns a safe explanation without calling startNe
   assert.equal(startCalls, 0);
   assert.match(result.explanation, /unavailable/i);
   assert.match(result.explanation, /not cleared/i);
+
+  const { snapshot, view } = "view" in result ? result : current;
+  assert.equal(snapshot.sessionId, "session-1");
+  const html = renderNodes(view.body);
+  assert.match(html, /skill: alpha-skill/);
+  assert.match(html, /about 120 tokens \(estimate\)/);
+  assert.match(html, /tool: beta-tool/);
+  assert.match(html, /about 340 tokens \(estimate\)/);
+  for (const field of ["snapshot", "view", "retained", "newSession"]) {
+    assert.equal(Object.hasOwn(result, field), false, field);
+  }
 });

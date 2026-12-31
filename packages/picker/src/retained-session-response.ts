@@ -68,16 +68,26 @@ export type RetainedSessionResponse =
       readonly explanation: string;
     };
 
-export type RetainedSessionTransitionResult = {
-  readonly outcome: RetainedSessionTransitionOutcome;
-  readonly requestSent: boolean;
-  readonly request: NewSessionRequest | null;
-  readonly view: PickerView;
-  readonly snapshot: SessionSnapshot;
-  readonly retained: readonly RetainedItem[];
-  readonly newSession: NewSessionSupport;
-  readonly explanation: string;
-};
+export type RetainedSessionTransitionResult =
+  | {
+      readonly outcome: "unavailable";
+      readonly requestSent: false;
+      readonly request: null;
+      readonly explanation: string;
+    }
+  | {
+      readonly outcome: Exclude<
+        RetainedSessionTransitionOutcome,
+        "unavailable"
+      >;
+      readonly requestSent: boolean;
+      readonly request: NewSessionRequest | null;
+      readonly view: PickerView;
+      readonly snapshot: SessionSnapshot;
+      readonly retained: readonly RetainedItem[];
+      readonly newSession: NewSessionSupport;
+      readonly explanation: string;
+    };
 
 export type NewSessionResponseDeps = {
   readonly readState: () => Promise<RetainedSessionState>;
@@ -131,25 +141,6 @@ function buildView(
   const announcement =
     retainedText === null ? explanation : `${explanation} ${retainedText}`;
   return { title, body, announcement };
-}
-
-function unavailableResult(title: string): RetainedSessionTransitionResult {
-  const explanation =
-    "Fresh session support and usage information are unavailable. Retained items were not cleared.";
-  const newSession: NewSessionSupport = {
-    supported: false,
-    reason: "Fresh session support information is unavailable.",
-  };
-  return {
-    outcome: "unavailable",
-    requestSent: false,
-    request: null,
-    view: buildView(title, explanation, [], newSession),
-    snapshot: { sessionId: "", items: [] },
-    retained: [],
-    newSession,
-    explanation,
-  };
 }
 
 /**
@@ -252,7 +243,13 @@ async function runNewSessionResponse(
   try {
     fresh = await deps.readState();
   } catch {
-    return unavailableResult(title);
+    return {
+      outcome: "unavailable",
+      requestSent: false,
+      request: null,
+      explanation:
+        "Fresh session support and usage information are unavailable. Retained items were not cleared.",
+    };
   }
 
   const response = respondToNewSessionForm(values, fresh, title);
@@ -357,6 +354,8 @@ async function runNewSessionResponse(
  * Coordinate a new-session form submission with fresh state lookup and a
  * caller-supplied session starter. Repeated concurrent clicks for the same
  * deps object coalesce onto a single in-flight request.
+ * On "unavailable", show the explanation alongside the existing view and
+ * keep the current snapshot until a fresh read succeeds.
  */
 export function handleNewSessionResponse(
   values: ActionValues,
