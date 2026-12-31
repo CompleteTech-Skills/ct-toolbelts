@@ -95,10 +95,13 @@ test("batch return routes overview pagination and cancel to the matching page", 
     organizations,
     first.cursor,
   );
+  assert.equal(returned.status, "cancelled");
+  assert.equal(returned.granted, false);
   assert.match(
     renderUpdate(returned.overview).main,
     /showing 6-6 of 6 organizations/i,
   );
+  assert.match(renderUpdate(returned.view).main, /cancelled/i);
 });
 
 test("selected warnings reuse case-insensitive membership facts and conflicts", () => {

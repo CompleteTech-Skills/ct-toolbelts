@@ -666,8 +666,7 @@ export function readOrganizationReviewBatchReturn(
   const action = singleValue(values, "action");
   if (
     action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION ||
-    action === ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION ||
-    (action === "cancel" && singleValue(values, "returnOrganization") !== null)
+    action === ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION
   ) {
     const rawPage = singleValue(values, "page");
     const pageCount = Math.max(
@@ -680,39 +679,40 @@ export function readOrganizationReviewBatchReturn(
       Number.isSafeInteger(Number(rawPage))
         ? Math.min(Number(rawPage), pageCount - 1)
         : 0;
-    const returnLogin = normalizedLogin(
-      singleValue(values, "returnOrganization"),
+    const overviewPage = Math.min(
+      Math.max(
+        currentPage +
+          (action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION ? 1 : -1),
+        0,
+      ),
+      pageCount - 1,
     );
-    const index =
-      returnLogin === null
-        ? -1
-        : organizations.findIndex(
-            (entry) => normalizedLogin(entry.login) === returnLogin,
-          );
-    const overviewPage =
-      action === "cancel" && index >= 0
-        ? Math.floor(index / ORGANIZATION_MEMBERSHIP_PAGE_SIZE)
-        : Math.min(
-            Math.max(
-              currentPage +
-                (action === ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION
-                  ? 1
-                  : action === ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION
-                    ? -1
-                    : 0),
-              0,
-            ),
-            pageCount - 1,
-          );
     return resumeOrganizationReviewBatch(organizations, cursor, {
       ...options,
       overviewPage,
     });
   }
   if (isCancelled(values, options)) {
+    const returnLogin =
+      action === "cancel"
+        ? normalizedLogin(singleValue(values, "returnOrganization"))
+        : null;
+    const returnIndex =
+      returnLogin === null
+        ? -1
+        : organizations.findIndex(
+            (entry) => normalizedLogin(entry.login) === returnLogin,
+          );
     return resumeOrganizationReviewBatch(organizations, cursor, {
       ...options,
       cancelled: true,
+      ...(returnIndex >= 0
+        ? {
+            overviewPage: Math.floor(
+              returnIndex / ORGANIZATION_MEMBERSHIP_PAGE_SIZE,
+            ),
+          }
+        : {}),
     });
   }
 
