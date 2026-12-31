@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { checkIndexEntry } from "../packages/core/src/index-entry.ts";
 import { searchIndex } from "../packages/core/src/index-search.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
@@ -115,6 +116,78 @@ test("counts distinct matching items per wording within the query, task, categor
     text: query,
     filters: { ...filters, category: "other" },
   });
+});
+
+test("10,000 distinct options do not rescan the entries for each label", () => {
+  const size = 10_000;
+  let reads = 0;
+  const entries = Array.from({ length: size }, (_, id) => {
+    const item = checkIndexEntry(entry(String(id), [`Review article ${id}`]));
+    const uses = item.useCases;
+    // Bound repeated scans independently of the speed of the test machine.
+    return {
+      ...item,
+      get useCases() {
+        if (++reads > size * 10) assert.fail("Repeated full use case scans");
+        return uses;
+      },
+    };
+  });
+  const options = choices(useCaseBrowseView(entries));
+  assert.equal(options.length, size + 1);
+  assert.equal(text(options[0]), "Any use case (10000 results)");
+  for (const option of options.slice(1)) {
+    assert.equal(
+      text(option),
+      `${option.attrs.value} (1 result, 1 stated by the source)`,
+    );
+  }
+});
+
+test("wordings with the same search terms share their origin counts", () => {
+  let reads = 0;
+  const entries = Array.from({ length: 100 }, (_, id) => {
+    const separator = id.toString(2).replaceAll("0", "-").replaceAll("1", "/");
+    const uses = stated([`Check${separator}quotes`, `Check${separator}記事`]);
+    return {
+      ...entry(String(id)),
+      get useCases() {
+        reads++;
+        return uses;
+      },
+    };
+  });
+  const options = choices(useCaseBrowseView(entries));
+  assert.equal(options.length, entries.length * 2 + 1);
+  assert.ok(reads < entries.length * 10);
+  for (const option of options.slice(1)) {
+    assert.match(text(option), /100 results, 100 stated by the source/);
+  }
+});
+
+test("unselected counts agree with the index for whole phrases and both origins", () => {
+  const entries = [
+    entry("short", ["Check quotes", "the", "記事", "記事s"]),
+    entry("split", ["Check dates", "Collect quotes"]),
+    entry("long", ["Check the article quote", "Quotes to check", "記事s"]),
+    entry("mixed", undefined, {
+      useCases: {
+        value: ["ＣＨＥＣＫ quote", "Check more quotes", "新聞記事集"],
+        origin: "worked-out",
+      },
+    }),
+  ];
+  const view = useCaseBrowseView([...entries, structuredClone(entries[3])]);
+  for (const option of choices(view).slice(1)) {
+    const useCase = option.attrs.value;
+    const { hits, total } = searchIndex(entries, { filters: { useCase } });
+    const workedOut = Number(hits.some((hit) => hit.id === "mixed"));
+    const stated = total - workedOut;
+    const counts = [`${total} ${total === 1 ? "result" : "results"}`];
+    if (stated) counts.push(`${stated} stated by the source`);
+    if (workedOut) counts.push("1 worked out by Tool Belts");
+    assert.equal(text(option), `${useCase} (${counts.join(", ")})`);
+  }
 });
 
 test("keyboard selection announces the narrowed count and clearing restores unlabelled items", () => {
@@ -271,7 +344,12 @@ test("browsing without a query handles missing and non-searchable labels and esc
   );
   assert.match(renderPage(view), /Check &quot;A &amp; B&quot;/);
   assert.match(view.announcement, /^3 results/);
-  assert.match(useCaseBrowseView([]).announcement, /^0 results/);
+  const empty = renderUpdate(useCaseBrowseView([], {}, "..."));
+  assert.match(empty.announcement, /^0 results.*no entries/i);
+  assert.doesNotMatch(
+    empty.main,
+    /search text has no matches|Remove all filters/i,
+  );
 });
 
 test("refuses invalid submissions without changing the supplied values", () => {
@@ -328,6 +406,20 @@ test("a changed label can still match the old wording through the index", () => 
   });
 });
 
+test("an unmatched search explains how to recover without offering a filter reset", () => {
+  for (const selected of [{}, { ...filters, useCase: "Check quotes" }]) {
+    const view = useCaseBrowseView([multi], selected, "museum");
+    const { main, announcement } = renderUpdate(view);
+    assert.match(announcement, /^0 results.*search text/i);
+    assert.match(main, /No results match (this|the|your) search text/i);
+    assert.doesNotMatch(main, /these filters|Remove all filters/i);
+    const retry = submit(view, /^Show results$/, { text: [query] });
+    assert.deepEqual(retry.filters, selected);
+    const restored = useCaseBrowseView([multi], retry.filters, retry.text);
+    assert.deepEqual(elements(restored.body, "h3").map(text), [multi.name]);
+  }
+});
+
 test("removing all filters keeps the search text when no single change would help", () => {
   const view = useCaseBrowseView(
     [multi],
@@ -336,9 +428,8 @@ test("removing all filters keeps the search text when no single change would hel
   );
   assert.match(view.announcement, /^0 results/);
   assert.doesNotMatch(view.announcement, /Clear use case filter/);
-  assert.deepEqual(submit(view, /^Remove all filters$/), {
-    ok: true,
-    text: query,
-    filters: {},
-  });
+  const retry = submit(view, /^Remove all filters$/);
+  assert.deepEqual(retry, { ok: true, text: query, filters: {} });
+  const restored = useCaseBrowseView([multi], retry.filters, retry.text);
+  assert.deepEqual(elements(restored.body, "h3").map(text), [multi.name]);
 });

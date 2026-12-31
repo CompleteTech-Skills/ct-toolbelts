@@ -3,6 +3,8 @@ import {
   cleanOneLine,
   hasEffectiveQueryText,
   rankIndexEntries,
+  searchTermKey,
+  searchValueMatchesQueryWord,
   type IndexFilters,
 } from "../../core/src/index-search.ts";
 import {
@@ -57,17 +59,23 @@ function countLabel(count: number): string {
   return `${count} ${count === 1 ? "result" : "results"}`;
 }
 
+function originCounts(matches: Iterable<IndexEntry>) {
+  let stated = 0;
+  let workedOut = 0;
+  for (const entry of matches) {
+    if (entry.useCases?.origin === "stated") stated++;
+    else workedOut++;
+  }
+  return { stated, workedOut };
+}
+
 function useCaseOption(
   value: string,
-  matches: readonly IndexEntry[],
+  { stated, workedOut }: ReturnType<typeof originCounts>,
   selected: boolean,
   note?: string,
 ) {
-  const stated = matches.filter(
-    (entry) => entry.useCases?.origin === "stated",
-  ).length;
-  const workedOut = matches.length - stated;
-  const description = [countLabel(matches.length)];
+  const description = [countLabel(stated + workedOut)];
   if (stated) description.push(`${stated} stated by the source`);
   if (workedOut) description.push(`${workedOut} worked out by Tool Belts`);
   if (note) description.push(note);
@@ -78,21 +86,99 @@ function useCaseOption(
   );
 }
 
+type Phrase = { raw: string; entries: IndexEntry[] };
+type Label = { value: string; queryKey: string; candidates: Set<Phrase>[] };
+
+const SUBSTRING_WORD =
+  /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
+
+function fieldWords(value: string) {
+  return (
+    value
+      .normalize("NFKC")
+      .toLowerCase()
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? []
+  );
+}
+
+function indexUseCases(scope: readonly IndexEntry[]) {
+  const phrases = new Map<string, Phrase>();
+  const labels = new Map<string, Label>();
+  const byTerm = new Map<string, Set<Phrase>>();
+  for (const entry of scope) {
+    for (const raw of entry.useCases?.value ?? []) {
+      const phrase = phrases.get(raw);
+      if (phrase) {
+        phrase.entries.push(entry);
+        continue;
+      }
+      phrases.set(raw, { raw, entries: [entry] });
+      const value = cleanOneLine(raw);
+      const key = value.toLowerCase();
+      if (labels.has(key)) continue;
+      const terms = searchTermKey(value);
+      if (!terms) continue;
+      const candidates = terms.split(" ").map((term) => {
+        let bucket = byTerm.get(term);
+        if (!bucket) {
+          bucket = new Set<Phrase>();
+          byTerm.set(term, bucket);
+        }
+        return bucket;
+      });
+      // Substring searches keep trailing "s" in mixed-script words.
+      // Use the full words for caching when stems could conflate queries.
+      const queryKey = SUBSTRING_WORD.test(terms)
+        ? [...new Set(fieldWords(value))].sort().join(" ")
+        : terms;
+      labels.set(key, { value, queryKey, candidates });
+    }
+  }
+
+  // Keep stop words in the field index for filters made only of stop words.
+  // Only CJK and Thai query terms need matches inside longer words.
+  const lengths = new Set(
+    [...byTerm.keys()]
+      .filter((term) => SUBSTRING_WORD.test(term))
+      .map((term) => term.length),
+  );
+  for (const phrase of phrases.values()) {
+    for (const word of fieldWords(phrase.raw)) {
+      byTerm.get(word)?.add(phrase);
+      if (word.endsWith("s")) byTerm.get(word.slice(0, -1))?.add(phrase);
+      if (!SUBSTRING_WORD.test(word)) continue;
+      for (const length of lengths) {
+        for (let i = 0; i <= word.length - length; i++) {
+          byTerm.get(word.slice(i, i + length))?.add(phrase);
+        }
+      }
+    }
+  }
+  return labels;
+}
+
+function matchingCounts({ value, candidates }: Label) {
+  const smallest = candidates.reduce((a, b) => (a.size <= b.size ? a : b));
+  // Check the complete filter against one phrase, then count each entry
+  // from the ID-deduplicated scope once even if several phrases match.
+  const matches = new Set<IndexEntry>();
+  for (const phrase of smallest) {
+    if (
+      candidates.every((bucket) => bucket.has(phrase)) &&
+      searchValueMatchesQueryWord(phrase.raw, value)
+    ) {
+      for (const entry of phrase.entries) matches.add(entry);
+    }
+  }
+  return originCounts(matches);
+}
+
 function useCaseField(
   scope: readonly IndexEntry[],
   active: string | undefined,
   matches: readonly IndexEntry[],
 ) {
-  const labels = new Map<string, string>();
-  for (const entry of scope) {
-    for (const raw of entry.useCases?.value ?? []) {
-      const value = cleanOneLine(raw);
-      const key = value.toLowerCase();
-      if (!labels.has(key) && hasEffectiveQueryText(value))
-        labels.set(key, value);
-    }
-  }
-
+  const labels = indexUseCases(scope);
   const options = [
     el("option", { value: "" }, `Any use case (${countLabel(scope.length)})`),
   ];
@@ -102,29 +188,27 @@ function useCaseField(
     active === undefined ? "" : cleanOneLine(active).toLowerCase();
   let note: string | undefined;
   if (active !== undefined && !labels.has(activeKey)) {
-    note =
-      matches.length === 0
-        ? "no longer available for these filters"
-        : "exact wording no longer listed";
-    options.push(useCaseOption(active, matches, true, note));
+    if (scope.length > 0) {
+      note =
+        matches.length === 0
+          ? "no longer available for these filters"
+          : "exact wording no longer listed";
+    }
+    options.push(useCaseOption(active, originCounts(matches), true, note));
   }
+  const counts = new Map<string, ReturnType<typeof originCounts>>();
   for (const key of [...labels.keys()].sort()) {
     if (active !== undefined && key === activeKey) {
-      options.push(useCaseOption(active, matches, true));
+      options.push(useCaseOption(active, originCounts(matches), true));
       continue;
     }
-    const value = labels.get(key)!;
-    // Count complete index matches, including longer labels, once per entry.
-    const { visible } = rankIndexEntries(scope, {
-      filters: { useCase: value },
-    });
-    options.push(
-      useCaseOption(
-        value,
-        visible.map((hit) => hit.entry),
-        false,
-      ),
-    );
+    const label = labels.get(key)!;
+    let count = counts.get(label.queryKey);
+    if (!count) {
+      count = matchingCounts(label);
+      counts.set(label.queryKey, count);
+    }
+    options.push(useCaseOption(label.value, count, false));
   }
   return {
     note,
@@ -173,7 +257,8 @@ export function useCaseBrowseView(
   const unique = [
     ...new Map(entries.map((entry) => [entry.id, entry])).values(),
   ];
-  const searched = hasEffectiveQueryText(text)
+  const hasText = hasEffectiveQueryText(text);
+  const searched = hasText
     ? rankIndexEntries(unique, { text }).visible.map((hit) => hit.entry)
     : unique;
   const scope = applyIndexFilters(searched, other);
@@ -236,6 +321,15 @@ export function useCaseBrowseView(
     if (matches.length === 0 && scope.length > 0) announcement += ` ${clear}.`;
   }
   body.push(retainContext(browse, text, active));
+  // Filter recovery can only restore entries that survived the search.
+  if (searched.length === 0) {
+    const message = hasText
+      ? "No results match this search text. Try different words or clear the search text."
+      : "There are no entries to browse.";
+    body.push(el("p", {}, message));
+    const prefix = active === undefined ? "0 results." : announcement;
+    return { title: base.title, body, announcement: `${prefix} ${message}` };
+  }
   // The fallback "Remove all filters" also clears the use case, while a
   // suggestion to remove one particular filter must keep it.
   const resetAll =
