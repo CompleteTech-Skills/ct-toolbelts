@@ -1,0 +1,247 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { recipientRemainderPositionMap } from "../packages/picker/src/recipient-remainder-position-map.ts";
+import { reviewRecipientRemainderProvenance } from "../packages/core/src/recipient-remainder-provenance.ts";
+
+const commitA = "0123456789abcdef0123456789abcdef01234567";
+const commitB = "fedcba9876543210fedcba9876543210fedcba98";
+const fp = (char) => `sha256:${char.repeat(64)}`;
+const skill = (repo, path, commit) => ({
+  kind: "skill",
+  name: "shared-label",
+  repo,
+  path,
+  commit,
+});
+const server = (name, tools) => ({
+  kind: "tool",
+  server: name,
+  package: `npm:@example/${name}@1.0.0`,
+  tools: tools.map((tool, index) => ({
+    name: tool,
+    fingerprint: fp(String(index + 1)),
+  })),
+});
+const localServer = (name, tools) => ({
+  kind: "tool",
+  server: name,
+  tools: tools.map((tool, index) => ({
+    name: tool,
+    fingerprint: fp(String(index + 1)),
+  })),
+});
+const facts = (readableRepos, presentServers = []) => ({
+  repoAccess: (repo) => (readableRepos.has(repo) ? "readable" : "no-access"),
+  serverPresent: (name) => presentServers.includes(name),
+});
+const previewRows = (items) =>
+  items.flatMap((item) =>
+    item.kind === "skill"
+      ? [
+          {
+            kind: "skill",
+            name: item.name,
+            provider: item.repo.split("/")[1],
+            repo: item.repo,
+            path: item.path,
+            commit: item.commit,
+          },
+        ]
+      : item.tools.map((tool) => ({
+          kind: "tool",
+          server: item.server,
+          tool: tool.name,
+          fingerprint: tool.fingerprint,
+          address: item.package ?? null,
+        })),
+  );
+const mapFor = (items, review) =>
+  recipientRemainderPositionMap(previewRows(items), items, review);
+
+test("maps a middle tool omission and a whole omitted group back to preview rows", () => {
+  const items = [
+    server("primary", ["first", "middle", "last"]),
+    localServer("unavailable", ["blocked-a", "blocked-b"]),
+    server("tail", ["survives"]),
+  ];
+  const review = reviewRecipientRemainderProvenance({
+    items,
+    facts: facts(new Set(), ["primary", "tail"]),
+    choice: "load-rest",
+  });
+  const result = recipientRemainderPositionMap(
+    previewRows(items),
+    items,
+    review,
+    [{ ...items[0], tools: [items[0].tools[0], items[0].tools[2]] }, items[2]],
+  );
+
+  assert.equal(result.canLoad, true);
+  assert.deepEqual(
+    result.rows.map(
+      ({
+        originalPosition,
+        remainingPosition,
+        server: name,
+        tool,
+        omissionReason,
+      }) => ({
+        originalPosition,
+        remainingPosition,
+        server: name,
+        tool,
+        omissionReason,
+      }),
+    ),
+    [
+      {
+        originalPosition: 1,
+        remainingPosition: 1,
+        server: "primary",
+        tool: "first",
+        omissionReason: null,
+      },
+      {
+        originalPosition: 2,
+        remainingPosition: null,
+        server: "primary",
+        tool: "middle",
+        omissionReason: null,
+      },
+      {
+        originalPosition: 3,
+        remainingPosition: 2,
+        server: "primary",
+        tool: "last",
+        omissionReason: null,
+      },
+      {
+        originalPosition: 4,
+        remainingPosition: null,
+        server: "unavailable",
+        tool: "blocked-a",
+        omissionReason: "server-without-address",
+      },
+      {
+        originalPosition: 5,
+        remainingPosition: null,
+        server: "unavailable",
+        tool: "blocked-b",
+        omissionReason: "server-without-address",
+      },
+      {
+        originalPosition: 6,
+        remainingPosition: 3,
+        server: "tail",
+        tool: "survives",
+        omissionReason: null,
+      },
+    ],
+  );
+  assert.equal(review.excluded[0].reason, "server-without-address");
+});
+
+test("keeps same-label skills distinct by repository, folder, and commit", () => {
+  const first = skill("github.com/example/one", "skills/shared", commitA);
+  const second = skill("github.com/example/two", "other/shared", commitB);
+  const items = [first, second];
+  const review = reviewRecipientRemainderProvenance({
+    items,
+    facts: facts(new Set([first.repo])),
+    choice: "load-rest",
+  });
+  const result = mapFor(items, review);
+
+  assert.deepEqual(
+    result.rows.map(
+      ({
+        originalPosition,
+        remainingPosition,
+        name,
+        repo,
+        path,
+        commit,
+        omissionReason,
+      }) => ({
+        originalPosition,
+        remainingPosition,
+        name,
+        repo,
+        path,
+        commit,
+        omissionReason,
+      }),
+    ),
+    [
+      {
+        originalPosition: 1,
+        remainingPosition: 1,
+        name: "shared-label",
+        repo: first.repo,
+        path: first.path,
+        commit: commitA,
+        omissionReason: null,
+      },
+      {
+        originalPosition: 2,
+        remainingPosition: null,
+        name: "shared-label",
+        repo: second.repo,
+        path: second.path,
+        commit: commitB,
+        omissionReason: "repo-no-access",
+      },
+    ],
+  );
+});
+
+test("a fresh recheck restoring an item produces new remaining positions", () => {
+  const items = [
+    localServer("offline", ["tool-a", "tool-b"]),
+    skill("github.com/example/skill", "skills/task", commitA),
+  ];
+  const firstReview = reviewRecipientRemainderProvenance({
+    items,
+    facts: facts(new Set([items[1].repo])),
+    choice: "load-rest",
+  });
+  assert.deepEqual(
+    mapFor(items, firstReview).rows.map((row) => row.remainingPosition),
+    [null, null, 1],
+  );
+
+  const restoredReview = reviewRecipientRemainderProvenance({
+    items,
+    facts: facts(new Set([items[1].repo]), ["offline"]),
+    choice: "load-all",
+  });
+  const restored = mapFor(items, restoredReview);
+  assert.equal(restored.canLoad, true);
+  assert.deepEqual(
+    restored.rows.map((row) => row.remainingPosition),
+    [1, 2, 3],
+  );
+});
+
+test("cancelled and empty remainders have no load action", () => {
+  const items = [localServer("unavailable", ["blocked"])];
+  const cancelled = reviewRecipientRemainderProvenance({
+    items,
+    facts: facts(new Set()),
+    choice: "cancel",
+  });
+  const cancelledMap = mapFor(items, cancelled);
+  assert.equal(cancelledMap.canLoad, false);
+  assert.equal(cancelledMap.rows[0].remainingPosition, null);
+  assert.equal(cancelledMap.rows[0].omissionReason, "server-without-address");
+
+  const empty = reviewRecipientRemainderProvenance({
+    items: [],
+    facts: facts(new Set()),
+    choice: "load-all",
+  });
+  const emptyMap = mapFor([], empty);
+  assert.equal(empty.status, "empty");
+  assert.equal(emptyMap.canLoad, false);
+  assert.deepEqual(emptyMap.rows, []);
+});
