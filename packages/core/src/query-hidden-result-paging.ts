@@ -1,6 +1,6 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
-  formatIndexLine,
+  formatLine,
   rankIndexEntries,
   validateIndexPagination,
   type HiddenHit,
@@ -32,7 +32,7 @@ export function queryHiddenResultPage(
   const page = hidden.slice(offset, offset + limit);
   const hits: HiddenHit[] = page.map((item) => ({
     id: item.entry.id,
-    line: formatIndexLine(item.entry),
+    line: formatLine(item.entry),
     hiddenBy: [...item.hiddenBy],
   }));
 

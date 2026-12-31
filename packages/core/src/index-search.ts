@@ -289,7 +289,7 @@ function truncateLine(text: string, maxLength: number): string {
   return `${safePrefix(text, maxLength - 1).trimEnd()}…`;
 }
 
-export function formatIndexLine(entry: IndexEntry): string {
+export function formatLine(entry: IndexEntry): string {
   const kind = cleanOneLine(entry.kind.value);
   const category = entry.category
     ? entry.category.origin === "worked-out"
@@ -682,7 +682,7 @@ export function searchIndex(
   const page = visible.slice(offset, offset + limit);
   const hits: IndexHit[] = page.map((item) => ({
     id: item.entry.id,
-    line: formatIndexLine(item.entry),
+    line: formatLine(item.entry),
     matched: item.matched,
   }));
 
@@ -694,7 +694,7 @@ export function searchIndex(
           total: hidden.length,
           best: hidden.slice(0, MAX_HIDDEN_BEST).map((item) => ({
             id: item.entry.id,
-            line: formatIndexLine(item.entry),
+            line: formatLine(item.entry),
             hiddenBy: item.hiddenBy,
           })),
         }

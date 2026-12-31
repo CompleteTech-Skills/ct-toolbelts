@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { searchIndex } from "../packages/core/src/index-search.ts";
+import { formatLine, searchIndex } from "../packages/core/src/index-search.ts";
 import { queryHiddenResultPage } from "../packages/core/src/query-hidden-result-paging.ts";
 
 const marked = (value, origin = "stated") => ({ value, origin });
@@ -186,6 +186,26 @@ test("pages more than two pages, matches summary, excludes visible hits, and han
     offset: 8,
   });
   assert.deepEqual(pastEnd, { hits: [], total: 8 });
+});
+
+test("hidden hits beyond the summary use the shared formatLine export", () => {
+  const fourth = {
+    ...makeEntry("d", { name: "Needle\n audit", description: "Check\tfiles" }),
+    category: marked("security", "worked-out"),
+  };
+  const entries = [makeEntry("a"), makeEntry("b"), makeEntry("c"), fourth];
+  const page = queryHiddenResultPage(entries, {
+    text: "needle",
+    filters: { kind: "tool" },
+    offset: 3,
+  });
+
+  assert.equal(page.hits[0].id, fourth.id);
+  assert.equal(page.hits[0].line, formatLine(fourth));
+  assert.equal(
+    page.hits[0].line,
+    "Needle audit [skill; security (worked out)] - Check files",
+  );
 });
 
 test("returns empty hidden set when nothing is filtered out or query has no text", () => {
