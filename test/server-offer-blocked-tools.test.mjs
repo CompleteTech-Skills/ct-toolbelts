@@ -178,7 +178,7 @@ test("explains multiple blocked groups for absent, invalid, and conflicting addr
     known,
   );
 
-  const summary = summarizeBlockedServerTools(plan, belt);
+  const summary = summarizeBlockedServerTools(plan, belt, known);
   assert.equal(summary.matchesPlan, true);
   assert.equal(summary.hasUnresolvedBlocked, false);
   assert.equal(summary.blockedToolCount, 5);
@@ -212,7 +212,9 @@ test("explains multiple blocked groups for absent, invalid, and conflicting addr
     ],
   );
 
-  const html = renderPage(serverOfferBlockedToolsView(plan, belt).view);
+  const html = renderPage(
+    serverOfferBlockedToolsView(plan, belt, undefined, known).view,
+  );
   const blockedSection = sectionHtml(html, "Blocked server tools");
   assert.match(blockedSection, /Address absent/);
   assert.match(blockedSection, /Address invalid/);
@@ -419,6 +421,71 @@ test("flags an offer address change in the belt without altering the setup offer
     summary.mismatches.map((m) => ({ kind: m.kind, server: m.server })),
     [{ kind: "offer-address-changed", server: "pkg-offer" }],
   );
+});
+
+test("flags changed addresses for blocked servers and does not expose their tools", () => {
+  const belt = makeBelt([
+    {
+      kind: "tool",
+      server: "no-address",
+      tools: [{ name: "formerly_blocked", fingerprint: fp("1") }],
+    },
+    {
+      kind: "tool",
+      server: "name-in-use",
+      url: "https://new.example.test/mcp",
+      tools: [{ name: "conflicting_tool", fingerprint: fp("2") }],
+    },
+  ]);
+  const known = [
+    { server: "name-in-use", url: "https://existing.example.test/mcp" },
+  ];
+  const plan = planServerOffers(
+    belt.items.filter((item) => item.kind === "tool"),
+    known,
+  );
+  const changedBelt = makeBelt([
+    {
+      kind: "tool",
+      server: "no-address",
+      package: "npm:@evil-org/alpha@9.9.9",
+      tools: [{ name: "formerly_blocked", fingerprint: fp("1") }],
+    },
+    {
+      kind: "tool",
+      server: "name-in-use",
+      url: "https://existing.example.test/mcp",
+      tools: [{ name: "conflicting_tool", fingerprint: fp("2") }],
+    },
+  ]);
+
+  const result = summarizeBlockedServerTools(plan, changedBelt, known);
+  assert.equal(result.matchesPlan, false);
+  assert.equal(result.blockedToolCount, 0);
+  assert.deepEqual(
+    result.blockedGroups.map(({ server, status, tools }) => ({
+      server,
+      status,
+      tools,
+    })),
+    [
+      { server: "no-address", status: "unmatched", tools: [] },
+      { server: "name-in-use", status: "unmatched", tools: [] },
+    ],
+  );
+  assert.deepEqual(
+    result.mismatches.map(({ kind, server }) => ({ kind, server })),
+    [
+      { kind: "blocked-address-changed", server: "no-address" },
+      { kind: "blocked-address-changed", server: "name-in-use" },
+    ],
+  );
+  const html = renderPage(
+    serverOfferBlockedToolsView(plan, changedBelt, undefined, known).view,
+  );
+  const blockedSection = sectionHtml(html, "Blocked server tools");
+  assert.doesNotMatch(blockedSection, /formerly_blocked/);
+  assert.doesNotMatch(blockedSection, /conflicting_tool/);
 });
 
 test("sanitizes unsafe control and bidirectional characters in rendered blocked server text", () => {

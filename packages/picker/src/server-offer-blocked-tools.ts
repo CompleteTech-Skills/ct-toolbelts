@@ -2,6 +2,7 @@
 
 import type { Belt, ToolServerItem } from "../../core/src/belt-reader.ts";
 import type {
+  KnownServer,
   ServerOffer,
   ServerPlan,
 } from "../../core/src/missing-server-offer.ts";
@@ -38,6 +39,7 @@ export type PlanInventoryMismatch = {
   readonly kind:
     | "blocked-missing-from-belt"
     | "blocked-ambiguous"
+    | "blocked-address-changed"
     | "offer-missing-from-belt"
     | "offer-ambiguous"
     | "offer-tools-changed"
@@ -109,6 +111,30 @@ function offerAddressMatchesItem(
   }
 }
 
+function blockedAddressMatchesReason(
+  reason: BlockedServerReason,
+  item: ToolServerItem,
+  known: readonly KnownServer[],
+  server: string,
+): boolean {
+  const hasAddress = item.package !== undefined || item.url !== undefined;
+  if (reason === "no-address") return !hasAddress;
+  if (reason === "bad-address") return hasAddress;
+  if (!hasAddress) return false;
+
+  const existing = known.find((entry) => entry.server === server);
+  if (existing === undefined) return false;
+  if (item.package !== undefined || existing.package !== undefined) {
+    return item.package !== undefined && item.package !== existing.package;
+  }
+  if (item.url === undefined || existing.url === undefined) return false;
+  try {
+    return new URL(item.url).href !== new URL(existing.url).href;
+  } catch {
+    return false;
+  }
+}
+
 function countByName(names: readonly string[]): Map<string, number> {
   const counts = new Map<string, number>();
   for (const name of names) {
@@ -149,6 +175,7 @@ function sectionHeadingText(node: ViewNode): string | undefined {
 export function summarizeBlockedServerTools(
   plan: ServerPlan,
   belt: Belt,
+  known: readonly KnownServer[] = [],
 ): ServerOfferBlockedToolsSummary {
   const itemsByServer = toolItemsByServer(belt);
   const blockedCounts = countByName(plan.blocked.map((entry) => entry.server));
@@ -202,6 +229,31 @@ export function summarizeBlockedServerTools(
         tools: [],
         hasSetupChoice: false,
         note: "Affected tools could not be matched unambiguously because multiple entries share this server name.",
+      });
+      continue;
+    }
+
+    if (
+      !blockedAddressMatchesReason(
+        entry.reason,
+        beltMatches[0],
+        known,
+        entry.server,
+      )
+    ) {
+      mismatches.push({
+        kind: "blocked-address-changed",
+        server: entry.server,
+        message: `Blocked server "${entry.server}" has an address in the supplied belt that no longer matches the plan reason; affected tools were not guessed.`,
+      });
+      blockedGroups.push({
+        server: entry.server,
+        reason: entry.reason,
+        reasonSummary,
+        status: "unmatched",
+        tools: [],
+        hasSetupChoice: false,
+        note: "Affected tools could not be determined because this server's address no longer matches the plan.",
       });
       continue;
     }
@@ -398,8 +450,9 @@ export function serverOfferBlockedToolsView(
   plan: ServerPlan,
   belt: Belt,
   options?: ServerOfferDetailsOptions,
+  known: readonly KnownServer[] = [],
 ): ServerOfferBlockedToolsResult {
-  const summary = summarizeBlockedServerTools(plan, belt);
+  const summary = summarizeBlockedServerTools(plan, belt, known);
   const baseView = serverOfferDetailsView(plan, options);
 
   const body: ViewNode[] = [];
@@ -439,6 +492,7 @@ export function readServerOfferChoicesWithBlockedTools(
   values: ActionValues,
   plan: ServerPlan,
   belt: Belt,
+  known: readonly KnownServer[] = [],
 ): ServerOfferBlockedToolsChoiceResult {
   const choiceResult = readServerOfferChoices(values, plan);
   let notice: string | undefined;
@@ -460,10 +514,12 @@ export function readServerOfferChoicesWithBlockedTools(
     notice = noticeParts.join(" ");
   }
 
-  const composed = serverOfferBlockedToolsView(plan, belt, {
-    choices: choiceResult.choices,
-    notice,
-  });
+  const composed = serverOfferBlockedToolsView(
+    plan,
+    belt,
+    { choices: choiceResult.choices, notice },
+    known,
+  );
 
   return {
     ...choiceResult,
