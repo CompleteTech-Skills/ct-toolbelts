@@ -162,10 +162,36 @@ test("a missing selection stays distinct from a namesake becoming available", ()
   assert.match(result.detail, /missing from the current belt/i);
   assert.doesNotMatch(result.detail, /cleared|available again|restored/i);
   assert.match(result.view.announcement, /missing/i);
-  assert.deepEqual(
-    forms(result.view).map((form) => form.choice),
-    [["load-rest"], ["cancel"]],
-  );
+
+  const cleared = focus(previous, current, south);
+  assert.equal(cleared.status, "cleared");
+  assert.equal(cleared.position, null);
+  assert.equal(cleared.currentReason, null);
+  assert.ok(cleared.detail.includes(south.repo));
+
+  const blocked = focus(previous, current, sibling);
+  assert.equal(blocked.status, "still-unavailable");
+  assert.equal(blocked.position, 1);
+  assert.equal(blocked.currentReason, "repo-no-access");
+  assert.match(blocked.detail, /Problem 1 of 1/);
+
+  for (const { view } of [result, cleared, blocked]) {
+    const [rest, cancel] = forms(view);
+    assert.deepEqual(rest.choice, ["load-rest"]);
+    assert.deepEqual(readRecipientChoice(rest, current).items, [south]);
+    assert.equal(readRecipientChoice(cancel, current).status, "cancelled");
+  }
+});
+
+test("a new problem ahead of the selected server counts toward its current position", () => {
+  const local = server("local");
+  const previous = review([local]);
+  const current = review([north, local], {}, { local: "unknown" });
+  const result = focus(previous, current, local);
+  assert.equal(result.status, "reason-changed");
+  assert.equal(result.currentReason, "server-presence-not-checked");
+  assert.equal(result.position, 2);
+  assert.match(result.detail, /Problem 2 of 2/);
 });
 
 test("a replacement server with identical tools cannot clear a missing server", () => {
@@ -203,6 +229,7 @@ test("unrelated, ambiguous or previously available selections cannot claim a rec
     [{ ...previous, beltName: "another" }, north],
     [{ ...previous, beltVersion: "2.0.0" }, north],
     [review([north, north]), north],
+    [review([north, north], { [north.repo]: "readable" }), north],
     [review([{ ...north, commit: "c".repeat(40) }, south]), north],
   ]) {
     assert.throws(
@@ -211,4 +238,16 @@ test("unrelated, ambiguous or previously available selections cannot claim a rec
     );
   }
   assert.deepEqual(previous, before);
+});
+
+test("a server with a changed tool fingerprint cannot claim a recovery", () => {
+  const local = server("local");
+  const changed = server("local");
+  changed.tools[1].fingerprint = `sha256:${"c".repeat(64)}`;
+  const previous = review([local]);
+  const current = review([changed], {}, { local: true });
+  assert.throws(
+    () => recipientRecheckProblemFocus(previous, current, local),
+    RangeError,
+  );
 });

@@ -63,19 +63,37 @@ export function recipientRecheckProblemFocus<T extends LoadableItem>(
       : selection.kind === "tool" && item.server === selection.server;
   }
 
-  const selected = previous.availability.unavailable.filter(({ item }) =>
-    matches(item),
-  );
-  if (selected.length !== 1 || previous.availability.available.some(matches)) {
+  // Keep every match so the diff still rejects duplicate identities and
+  // changed pins, even when unrelated members have joined or left the belt.
+  function selectedReview(
+    review: RecipientChoiceReview<T>,
+  ): RecipientChoiceReview<T> {
+    const { available, unavailable } = review.availability;
+    return {
+      ...review,
+      availability: {
+        ...review.availability,
+        available: available.filter(matches),
+        unavailable: unavailable.filter(({ item }) => matches(item)),
+      },
+    };
+  }
+
+  const before = selectedReview(previous);
+  if (
+    before.availability.unavailable.length !== 1 ||
+    before.availability.available.length !== 0
+  ) {
     throw new RangeError(
       "Select one unavailable member of the previous review.",
     );
   }
 
-  const [problem] = selected;
-  const { available, unavailable } = current.availability;
-  const index = unavailable.findIndex(({ item }) => matches(item));
-  const latest = index < 0 ? undefined : unavailable[index];
+  const after = selectedReview(current);
+  const [problem] = before.availability.unavailable;
+  const [latest] = after.availability.unavailable;
+  const { unavailable } = current.availability;
+  const index = unavailable.indexOf(latest);
 
   function result(
     status: RecipientRecheckProblemFocus["status"],
@@ -109,7 +127,7 @@ export function recipientRecheckProblemFocus<T extends LoadableItem>(
 
   // The availability diff requires identical member sets. Absence from both
   // current lists says nothing about whether access has been restored.
-  if (!latest && !available.some(matches)) {
+  if (!latest && after.availability.available.length === 0) {
     return result(
       "missing",
       "This member is missing from the current belt.",
@@ -117,9 +135,9 @@ export function recipientRecheckProblemFocus<T extends LoadableItem>(
     );
   }
 
-  const diff = diffRecipientAvailability(previous, current);
+  const diff = diffRecipientAvailability(before, after);
   if (!latest) {
-    const returned = diff.returned.find(({ item }) => matches(item));
+    const [returned] = diff.returned;
     if (!returned) {
       throw new RangeError("The selected problem has no matching recovery.");
     }
@@ -131,7 +149,7 @@ export function recipientRecheckProblemFocus<T extends LoadableItem>(
   }
 
   const position = `Problem ${index + 1} of ${unavailable.length}.`;
-  const change = diff.changedReasons.find(({ item }) => matches(item));
+  const [change] = diff.changedReasons;
   // A revised explanation alone is not a different reason.
   if (change && change.previousReason !== change.currentReason) {
     return result(
