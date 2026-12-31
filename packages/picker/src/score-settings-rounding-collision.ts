@@ -99,8 +99,12 @@ export function compareScoreSettingsRoundingCollision(
     scoreExample(example, proposedCheck.settings),
   ) as [ScoredCollisionExample, ScoredCollisionExample];
   const savedShareDisplay =
+    savedScores[0].score.level !== null &&
+    savedScores[1].score.level !== null &&
     savedScores[0].score.display === savedScores[1].score.display;
   const proposedShareDisplay =
+    proposedScores[0].score.level !== null &&
+    proposedScores[1].score.level !== null &&
     proposedScores[0].score.display === proposedScores[1].score.display;
   const multiplierChanged =
     savedCheck.settings.multiplier !== proposedCheck.settings.multiplier;
@@ -118,9 +122,13 @@ export function compareScoreSettingsRoundingCollision(
     proposedShareDisplay,
     multiplierChanged,
     multiplierSeparatesDisplay,
-    explanation: savedShareDisplay
-      ? "Both loads round to the same displayed score under saved settings. A threshold change can change their level labels, but cannot distinguish these equal displays."
-      : "These loads already have different displayed scores under saved settings.",
+    explanation:
+      savedScores.some(({ score }) => score.level === null) ||
+      proposedScores.some(({ score }) => score.level === null)
+        ? "Capacity is unknown for at least one load, so its score and any collision cannot be shown."
+        : savedShareDisplay
+          ? "Both loads round to the same displayed score under saved settings. A threshold change can change their level labels, but cannot distinguish these equal displays."
+          : "These loads already have different displayed scores under saved settings.",
     problems: [],
   };
 }
@@ -183,9 +191,12 @@ export function scoreSettingsRoundingCollisionSection(
     el(
       "p",
       {},
-      preview.savedShareDisplay
-        ? "The saved display is shared by both loads; there is no precise threshold between identical displayed values."
-        : "The saved displays differ, so these examples are already distinguishable.",
+      preview.saved.some(({ score }) => score.level === null) ||
+        preview.proposed.some(({ score }) => score.level === null)
+        ? "Capacity is unknown, so no score collision can be shown."
+        : preview.savedShareDisplay
+          ? "The saved display is shared by both loads; there is no precise threshold between identical displayed values."
+          : "The saved displays differ, so these examples are already distinguishable.",
     ),
     el(
       "table",
@@ -215,15 +226,24 @@ export function scoreSettingsRoundingCollisionSection(
         ),
       ),
     ),
-    el(
-      "p",
-      {},
-      preview.multiplierSeparatesDisplay
-        ? "The proposed multiplier separates the displayed scores."
-        : preview.multiplierChanged
-          ? "The proposed multiplier does not separate the displayed scores."
-          : "The multiplier is unchanged, so the displayed scores stay together.",
-    ),
+    ...(preview.saved.some(({ score }) => score.level === null) ||
+    preview.proposed.some(({ score }) => score.level === null)
+      ? []
+      : [
+          el(
+            "p",
+            {},
+            preview.multiplierSeparatesDisplay
+              ? "The proposed multiplier separates the displayed scores."
+              : preview.savedShareDisplay
+                ? preview.multiplierChanged
+                  ? "The proposed multiplier does not separate the displayed scores."
+                  : "The multiplier is unchanged, so the displayed scores stay together."
+                : preview.proposedShareDisplay
+                  ? "The proposed multiplier brings the displayed scores together."
+                  : "The displayed scores are already distinct and remain distinct.",
+          ),
+        ]),
     el(
       "p",
       {},

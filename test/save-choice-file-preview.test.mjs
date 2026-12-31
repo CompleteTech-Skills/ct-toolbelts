@@ -192,6 +192,71 @@ test("manually included unused skill matches explicit save output", async () => 
   });
 });
 
+test("state selections follow the rendered checkbox order", async () => {
+  const firstRef = { kind: "skill", id: "skill:first" };
+  const secondRef = { kind: "skill", id: "skill:second" };
+  const q = buildSaveQuestion({
+    candidates: [
+      {
+        ref: firstRef,
+        item: {
+          kind: "skill",
+          name: "first-name",
+          repo: "github.com/example/skills",
+          path: "skills/shared",
+          commit: COMMIT_A,
+        },
+      },
+      {
+        ref: secondRef,
+        item: {
+          kind: "skill",
+          name: "second-name",
+          repo: "github.com/example/skills",
+          path: "skills/shared",
+          commit: COMMIT_A,
+        },
+      },
+    ],
+    events: [
+      { type: "use", item: firstRef, time: TIME, round: 1 },
+      { type: "use", item: secondRef, time: TIME, round: 1 },
+    ],
+    job: "selection order",
+    takenNames: [],
+  });
+
+  const preview = await previewSaveChoiceFile(q, {
+    name: "selection-order",
+    selected: [secondRef, firstRef],
+  });
+  let savedText = null;
+  const saved = await submitSaveQuestion(
+    q,
+    formValues([0, 1], "selection-order"),
+    async (text) => {
+      savedText = text;
+      return {
+        status: "stored",
+        entry: {
+          id: "selection-order",
+          origin: "saved",
+          storedAt: TIME,
+          name: "selection-order",
+          version: "1.0.0",
+          text,
+        },
+      };
+    },
+  );
+
+  assert.equal(preview.status, "ready");
+  assert.equal(saved.result.status, "saved");
+  assert.equal(preview.text, savedText);
+  assert.deepEqual(preview.selected, [firstRef, secondRef]);
+  assert.equal(JSON.parse(preview.text).items[0].name, "first-name");
+});
+
 test("server with only some tools selected omits unselected tools and matches save", async () => {
   await withTempLibrary(async (library) => {
     const q = baseQuestion();

@@ -131,8 +131,8 @@ test("half-up ties and restoring defaults are previewed without mutating inputs"
 
 test("unknown capacity stays unknown and invalid settings are explained", () => {
   const unknown = [
-    { name: "No capacity", input: { items: collision[0].input.items } },
-    collision[1],
+    { name: "No capacity one", input: { items: collision[0].input.items } },
+    { name: "No capacity two", input: { items: collision[1].input.items } },
   ];
   const unknownResult = compareScoreSettingsRoundingCollision(
     unknown,
@@ -143,6 +143,25 @@ test("unknown capacity stays unknown and invalid settings are explained", () => 
   assert.equal(unknownResult.saved[0].score.display, "unknown");
   assert.equal(unknownResult.saved[0].score.level, null);
   assert.equal(unknownResult.saved[0].spaceShare, null);
+  assert.equal(unknownResult.savedShareDisplay, false);
+  assert.equal(unknownResult.proposedShareDisplay, false);
+  assert.match(unknownResult.explanation, /Capacity is unknown/);
+
+  const unknownHtml = renderPage({
+    title: "Unknown capacity",
+    body: [
+      scoreSettingsRoundingCollisionSection(unknown, DEFAULT_SCORE_SETTINGS, {
+        ...DEFAULT_SCORE_SETTINGS,
+        multiplier: 10,
+      }),
+    ],
+    announcement: null,
+  });
+  assert.match(unknownHtml, /no score collision can be shown/);
+  assert.doesNotMatch(
+    unknownHtml,
+    /multiplier does not separate|stay together/,
+  );
 
   const invalid = compareScoreSettingsRoundingCollision(
     collision,
@@ -153,6 +172,46 @@ test("unknown capacity stays unknown and invalid settings are explained", () => 
   assert.deepEqual(invalid.saved, []);
   assert.match(invalid.explanation, /Correct the settings/);
   assert.match(invalid.problems[0], /lower than slow down/);
+});
+
+test("multiplier explanation respects displays that were already distinct", () => {
+  const examples = [
+    {
+      name: "600 tokens",
+      input: {
+        items: [{ kind: "tool", tokens: 600, loaded: true }],
+        totalContext: 100_000,
+      },
+    },
+    {
+      name: "1,000 tokens",
+      input: {
+        items: [{ kind: "tool", tokens: 1_000, loaded: true }],
+        totalContext: 100_000,
+      },
+    },
+  ];
+  const result = compareScoreSettingsRoundingCollision(
+    examples,
+    DEFAULT_SCORE_SETTINGS,
+    { ...DEFAULT_SCORE_SETTINGS, multiplier: 10 },
+  );
+
+  assert.equal(result.savedShareDisplay, false);
+  assert.equal(result.proposedShareDisplay, false);
+  assert.equal(result.multiplierSeparatesDisplay, false);
+  const html = renderPage({
+    title: "Distinct displays",
+    body: [
+      scoreSettingsRoundingCollisionSection(examples, DEFAULT_SCORE_SETTINGS, {
+        ...DEFAULT_SCORE_SETTINGS,
+        multiplier: 10,
+      }),
+    ],
+    announcement: null,
+  });
+  assert.match(html, /already distinct and remain distinct/);
+  assert.doesNotMatch(html, /does not separate|stay together/);
 });
 
 test("picker preview states the collision and has no settings write controls", () => {

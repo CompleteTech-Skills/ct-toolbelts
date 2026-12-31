@@ -328,7 +328,7 @@ export async function previewSaveChoiceFile(
     state.selected ??
     question.items.filter((item) => item.checked).map((item) => item.ref);
   const indexMap = itemIndexByRef(question);
-  const selectedEntries: string[] = [];
+  const selectedIndices = new Set<number>();
   const extraProblems: SaveChoiceFilePreviewProblem[] = [];
 
   for (const ref of selectedRefs) {
@@ -359,10 +359,18 @@ export async function previewSaveChoiceFile(
       );
       continue;
     }
-    selectedEntries.push(String(index));
+    selectedIndices.add(index);
   }
 
-  return runIsolatedPreview(question, name, selectedEntries, extraProblems);
+  const renderedOrderEntries = [...selectedIndices]
+    .sort((left, right) => left - right)
+    .map(String);
+  return runIsolatedPreview(
+    question,
+    name,
+    renderedOrderEntries,
+    extraProblems,
+  );
 }
 
 /**
