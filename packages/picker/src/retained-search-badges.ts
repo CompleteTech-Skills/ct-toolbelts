@@ -180,8 +180,9 @@ export function matchRetainedSearchRows(
 }
 
 /**
- * Compose the existing search view with inline markers for exact retained
- * matches and a single new-session offer using the current support state.
+ * Mark each matching row on the current results or offline page. The section
+ * and announcement list each matched usage identity once, even for aliases.
+ * Pages with no matches omit the section and its new-session offer or guidance.
  * Never starts a session or hides non-matching search results.
  */
 export function composeRetainedSearchView(
