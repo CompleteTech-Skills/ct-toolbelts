@@ -88,7 +88,7 @@ function expandDeltaItems(entry: SaveQuestionItem): RawDeltaItem[] {
     toolItem.package,
     toolItem.url,
   ];
-  const sourceDetail = toolItem.package ?? toolItem.url ?? null;
+  const sourceDetail = toolItem.package ?? toolItem.url ?? "local";
   if (toolItem.tools.length === 0) {
     const context = toolItem.server;
     const baseDisplayLabel = entry.label.includes(context)
@@ -162,7 +162,7 @@ function finalizeDisplayLabels(
     .map(({ raw, status, candidate }) => {
       const displayLabel =
         (candidateCounts.get(candidate) ?? 0) > 1
-          ? `${candidate} (${raw.ref.id})`
+          ? `${candidate} (${raw.ref.kind} ID ${raw.ref.id})`
           : candidate;
       return {
         status,

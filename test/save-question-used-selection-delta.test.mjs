@@ -476,7 +476,71 @@ test("adding tool revisions counts each name once per server origin", () => {
   assert.equal(delta.currentSelectedCount, 2);
   assert.deepEqual(
     delta.addedUnused.map((tool) => tool.displayLabel),
-    ["alpha/read", "alpha/read (npm:@example/alpha@1.0.0)"],
+    ["alpha/read (local)", "alpha/read (npm:@example/alpha@1.0.0)"],
+  );
+});
+
+for (const [field, origin] of [
+  ["package", "npm:alpha@1.0.0"],
+  ["url", "https://example.org/alpha"],
+]) {
+  test(`distinguishes a local tool ID from a matching ${field} in both candidate orders`, () => {
+    const used = { kind: "tool", id: origin };
+    const remote = { kind: "tool", id: "remote" };
+    const local = makeTool("alpha", "read", FP_A, { package: undefined });
+    const candidates = [
+      { ref: used, item: local },
+      { ref: { kind: "tool", id: "local-b" }, item: local },
+      { ref: remote, item: { ...local, [field]: origin } },
+    ];
+    const left = `alpha/read (local) (tool ID ${origin})`;
+    const added = `alpha/read (${origin})`;
+    for (const order of [candidates, candidates.toReversed()]) {
+      const question = buildSaveQuestion({
+        candidates: order,
+        events: [{ type: "use", item: used }],
+        takenNames: [],
+      });
+      const delta = compareSaveQuestionUsedSelection(question, [remote]);
+      assert.notEqual(
+        delta.leftOutUsed[0].displayLabel,
+        delta.addedUnused[0].displayLabel,
+      );
+      assert.equal(
+        delta.summaryText,
+        `Changes from used items: left out 1 used item (${left}); added 1 unused item (${added}).`,
+      );
+      const view = saveQuestionUsedSelectionDeltaView(question, [remote]);
+      const html = renderNodes([view]);
+      assert.ok(html.includes(`<p>${delta.summaryText}</p>`));
+      assert.deepEqual(
+        [...html.matchAll(/<li>(.*?)<\/li>/g)].map((match) => match[1]),
+        [left, added],
+      );
+    }
+  });
+}
+
+test("distinguishes references with the same ID and origin by kind", () => {
+  const tool = { kind: "tool", id: "shared" };
+  const belt = { kind: "belt", id: "shared" };
+  const item = makeTool("alpha", "read");
+  const question = buildSaveQuestion({
+    candidates: [
+      { ref: tool, item },
+      { ref: belt, item },
+    ],
+    events: [{ type: "use", item: tool }],
+    takenNames: [],
+  });
+  const delta = compareSaveQuestionUsedSelection(question, [belt]);
+  assert.equal(
+    delta.leftOutUsed[0].displayLabel,
+    `alpha/read (${item.package}) (tool ID shared)`,
+  );
+  assert.equal(
+    delta.addedUnused[0].displayLabel,
+    `alpha/read (${item.package}) (belt ID shared)`,
   );
 });
 
@@ -532,7 +596,7 @@ test("repeated skills collapse while identical tools with different references s
   );
   assert.deepEqual(
     delta.addedUnused.map((tool) => tool.displayLabel),
-    ["alpha/read (a)", "alpha/read (b)"],
+    ["alpha/read (local) (tool ID a)", "alpha/read (local) (tool ID b)"],
   );
 });
 
