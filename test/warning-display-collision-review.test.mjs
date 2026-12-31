@@ -132,7 +132,7 @@ function readReview(body, isHidden) {
   const elements = [...visibleElements(body)];
   return {
     definitions: definitionPairs(elements, textOf),
-    actions: actionsInView(elements, textOf),
+    actions: actionsInView(body, elements, textOf),
     paragraphs: elements
       .filter(({ node }) => node.tag.toLowerCase() === "p")
       .map(({ node }) => textOf(node).replace(/\s+/g, " ").trim()),
@@ -168,7 +168,16 @@ function isDisabled({ attrs }) {
   );
 }
 
-function actionsInView(elements, textOf) {
+function hasLabelFor(nodes, id) {
+  return nodes.some(
+    (node) =>
+      typeof node !== "string" &&
+      ((node.tag.toLowerCase() === "label" && node.attrs.for === id) ||
+        hasLabelFor(node.children, id)),
+  );
+}
+
+function actionsInView(body, elements, textOf) {
   const unpairedForms = new Set();
   const actions = [];
   for (const { node, ancestors } of elements) {
@@ -190,6 +199,11 @@ function actionsInView(elements, textOf) {
       }
     }
     if (node.tag !== "button") continue;
+    assert.ok(
+      !ancestors.some((parent) => parent.tag.toLowerCase() === "label") &&
+        !(node.attrs.id && hasLabelFor(body, node.attrs.id)),
+      "Review button text must not be overridden by a native label",
+    );
     assert.equal(type, "submit");
     const form = ancestors.findLast((parent) => parent.tag === "form");
     assert.ok(
@@ -309,6 +323,9 @@ function assertViewMatchesWarning(snapshot, expected) {
   assert.equal(warning.message, SLOW_DOWN_MESSAGE);
   assert.equal(warning.confirm, expected.confirm);
 
+  // The picker uses the title as its main heading on initial render and updates.
+  assert.equal(view.title, "Load score review");
+
   // Inert and aria-hidden text still appears on screen. Check both readings.
   assertReviewContent(view, expected, isHtmlHidden);
   assertReviewContent(view, expected, isHiddenFromAssistiveTechnology);
@@ -409,6 +426,15 @@ for (const personPresent of [false, true]) {
   });
 }
 
+test("the main heading cannot require confirmation on a return-only review", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  snapshot.view.title = "Confirmation required.";
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: "Confirmation required.",
+    expected: "Load score review",
+  });
+});
+
 test("the slowdown paragraph cannot negate the announced wording", () => {
   const { snapshot, expected } = raisedThresholdReview();
   const paragraph = snapshot.view.body.find((node) => node.tag === "p");
@@ -470,6 +496,35 @@ for (const attribute of ["aria-label", "aria-labelledby"]) {
     });
   });
 }
+
+test("a label linked by ID cannot give Confirm the return button's name", () => {
+  const { snapshot, expected } = strongWarningReview(true);
+  const form = snapshot.view.body.find((node) => node.tag === "form");
+  const confirm = form.children.find((child) => child.tag === "button");
+  confirm.attrs.id = "confirm-choice";
+  assertViewMatchesWarning(snapshot, expected);
+
+  // A label can target a button from outside its form, even after the button.
+  snapshot.view.body.push(el("label", { for: confirm.attrs.id }, BACK[1]));
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    message: "Review button text must not be overridden by a native label",
+  });
+});
+
+test("a wrapping label cannot rename the return button", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  const form = snapshot.view.body.find((node) => node.tag === "form");
+  const index = form.children.findIndex((child) => child.tag === "button");
+  form.children[index] = el(
+    "label",
+    {},
+    "Continue",
+    el("span", {}, form.children[index]),
+  );
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    message: "Review button text must not be overridden by a native label",
+  });
+});
 
 test("an inline label cannot change the return button's accessible name", () => {
   const { snapshot, expected } = raisedThresholdReview();
