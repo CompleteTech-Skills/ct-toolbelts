@@ -371,11 +371,55 @@ test("keeps incomplete pairs visible and outside the paired denominator", () => 
   assert.match(md, /Paired denominator: 1/);
 });
 
+test("markdown distinguishes counted and excluded IDs across all three sections", async () => {
+  const job = (id, pairId, wording = "original") => ({
+    id,
+    pairId,
+    wording,
+    query: "draft",
+    acceptableIds: ["right"],
+  });
+  const report = await compareRewordingCost(
+    [
+      job("o", "draft v2"),
+      job("p", "draft v2", "paraphrase"),
+      job("lf", "draft\nv2"),
+      job("slash", "draft\\nv2"),
+      job("crlf", "draft\r\nv2"),
+      job("spaces", " draft v2 "),
+      job("double", "draft  v2"),
+      job("tab", "draft\tv2"),
+    ],
+    async () => ({ ids: ["right"], text: "right" }),
+    async () => ({ ids: ["right"], text: "ok" }),
+  );
+
+  const lines = rewordingCostMarkdown(report).split("\n");
+  assert.equal(report.pairedCount, 1);
+  assert.ok(
+    lines.includes(
+      '| `"draft v2"` | first-try-hit | 1 | 2 | first-try-hit | 1 | 1 | 1 | more tokens (same outcome) |',
+    ),
+  );
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("- ")),
+    [
+      '- `"draft v2"`: more tokens (2 vs 1) for hit',
+      '- `"draft\\nv2"`: missing paraphrase',
+      '- `"draft\\\\nv2"`: missing paraphrase',
+      '- `"draft\\r\\nv2"`: missing paraphrase',
+      '- `" draft v2 "`: missing paraphrase',
+      '- `"draft\\u0020\\u0020v2"`: missing paraphrase',
+      '- `"draft\\tv2"`: missing paraphrase',
+    ],
+  );
+});
+
 test("markdown escapes special characters and highlights index penalties", () => {
   const report = analyzeRewordingCost({
     pairs: [
       {
-        pairId: "pair|with\nbreak",
+        pairId: "pair|with\nbreak`[link](url)*<b>&amp;",
         acceptableIds: ["x"],
         original: {
           index: { id: "o", ids: [], tokens: 10, hit: false },
@@ -399,10 +443,18 @@ test("markdown escapes special characters and highlights index penalties", () =>
   });
 
   const md = rewordingCostMarkdown(report);
-  assert.match(md, /pair\\\|with break/);
-  assert.match(md, /extra query/);
-  assert.match(md, /more tokens \(same outcome\)/);
-  assert.doesNotMatch(md, /pair\|with\nbreak/);
+  const label =
+    '`"pair\\u007cwith\\nbreak\\u0060[link](url)*\\u003cb\\u003e\\u0026amp;"`';
+  assert.ok(
+    md.includes(
+      `| ${label} | recovered | 2 | 18 | first-try-hit | 1 | 5 | 13 | extra query, more tokens (same outcome) |`,
+    ),
+  );
+  assert.ok(
+    md.includes(
+      `- ${label}: extra query (2 vs 1); more tokens (18 vs 5) for hit`,
+    ),
+  );
 });
 
 test("rejects malformed reports and invalid pair records", () => {

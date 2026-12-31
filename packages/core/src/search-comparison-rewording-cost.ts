@@ -279,11 +279,16 @@ export async function compareRewordingCost(
   return analyzeRewordingCost(report);
 }
 
-function escapeCell(value: string): string {
-  return value
-    .replaceAll("|", "\\|")
-    .replace(/\r?\n|\r/g, " ")
-    .trim();
+function formatPairId(pairId: string): string {
+  // A quoted JSON string preserves edge spaces, line breaks and backslashes.
+  // Keep the code span intact in tables and lists, even when spaces collapse.
+  const literal = JSON.stringify(pairId)
+    .replace(/ {2,}/g, (spaces) => "\\u0020".repeat(spaces.length))
+    .replace(
+      /[|`<>&\u007f-\u009f]|[^\S ]/g,
+      (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+  return `\`${literal}\``;
 }
 
 export function rewordingCostMarkdown(report: RewordingCostReport): string {
@@ -302,7 +307,7 @@ export function rewordingCostMarkdown(report: RewordingCostReport): string {
     if (pair.indexSpentMoreTokensSameOutcome)
       flags.push("more tokens (same outcome)");
     lines.push(
-      `| ${escapeCell(pair.pairId)} | ${pair.index.outcome} | ${pair.index.queriesUsed} | ${pair.index.totalTokens} | ${pair.plain.outcome} | ${pair.plain.queriesUsed} | ${pair.plain.totalTokens} | ${pair.tokenDelta} | ${flags.join(", ") || "—"} |`,
+      `| ${formatPairId(pair.pairId)} | ${pair.index.outcome} | ${pair.index.queriesUsed} | ${pair.index.totalTokens} | ${pair.plain.outcome} | ${pair.plain.queriesUsed} | ${pair.plain.totalTokens} | ${pair.tokenDelta} | ${flags.join(", ") || "—"} |`,
     );
   }
 
@@ -344,7 +349,7 @@ export function rewordingCostMarkdown(report: RewordingCostReport): string {
         reasons.push(
           `more tokens (${pair.index.totalTokens} vs ${pair.plain.totalTokens}) for ${pair.index.eventualHit ? "hit" : "miss"}`,
         );
-      lines.push(`- ${escapeCell(pair.pairId)}: ${reasons.join("; ")}`);
+      lines.push(`- ${formatPairId(pair.pairId)}: ${reasons.join("; ")}`);
     }
   }
 
@@ -353,7 +358,7 @@ export function rewordingCostMarkdown(report: RewordingCostReport): string {
     lines.push("None");
   } else {
     for (const item of report.incompletePairs) {
-      lines.push(`- ${escapeCell(item.pairId)}: missing ${item.missing}`);
+      lines.push(`- ${formatPairId(item.pairId)}: missing ${item.missing}`);
     }
   }
 
