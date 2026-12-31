@@ -5,7 +5,6 @@ import type {
   ServerPlan,
 } from "../../core/src/missing-server-offer.ts";
 import {
-  actionForm,
   el,
   type ActionValues,
   type PickerView,
@@ -13,6 +12,7 @@ import {
 } from "./picker-view.ts";
 
 export const SERVER_OFFER_REVIEW_ACTION = "review-server-offers";
+export const SERVER_OFFER_CHOICE_FORM_ID = "server-offer-choice-form";
 
 export type ServerOfferDecision = "add" | "refuse" | "unanswered";
 
@@ -324,9 +324,9 @@ export function serverOfferDetailsView(
           {},
           "Each server has its own separate choice. Refusing one server leaves the other offers available.",
         ),
-        actionForm(
-          SERVER_OFFER_REVIEW_ACTION,
-          {},
+        el(
+          "form",
+          { id: SERVER_OFFER_CHOICE_FORM_ID },
           ...plan.offers.map((offer, index) =>
             renderOfferFieldset(
               offer,
@@ -335,7 +335,15 @@ export function serverOfferDetailsView(
               hasChoices,
             ),
           ),
-          el("button", { type: "submit" }, "Save proposed choices"),
+          el(
+            "button",
+            {
+              type: "submit",
+              name: "action",
+              value: SERVER_OFFER_REVIEW_ACTION,
+            },
+            "Save proposed choices",
+          ),
         ),
       ),
     );

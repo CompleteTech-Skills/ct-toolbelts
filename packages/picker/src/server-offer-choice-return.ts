@@ -9,6 +9,7 @@ import {
 } from "../../core/src/missing-server-offer.ts";
 import {
   SERVER_OFFER_REVIEW_ACTION,
+  SERVER_OFFER_CHOICE_FORM_ID,
   readServerOfferChoices,
   serverOfferDetailsView,
   serverOfferFieldName,
@@ -489,18 +490,17 @@ function renderInspectControls(plan: ServerPlan): ViewNode | null {
         return el(
           "li",
           {},
-          actionForm(
-            SERVER_OFFER_INSPECT_ACTION,
-            { offerIndex: String(index) },
-            el(
-              "button",
-              {
-                type: "submit",
-                id: `${serverOfferFieldName(index)}-inspect`,
-                "aria-label": label,
-              },
-              label,
-            ),
+          el(
+            "button",
+            {
+              type: "submit",
+              id: `${serverOfferFieldName(index)}-inspect`,
+              form: SERVER_OFFER_CHOICE_FORM_ID,
+              name: "offerIndex",
+              value: String(index),
+              "aria-label": label,
+            },
+            label,
           ),
         );
       }),
@@ -669,6 +669,19 @@ function normalizeActionForPreview(values: ActionValues):
   if (values === null || typeof values !== "object" || Array.isArray(values)) {
     return { ok: false };
   }
+  if (
+    values.action === undefined &&
+    Array.isArray(values.offerIndex) &&
+    values.offerIndex.length === 1
+  ) {
+    return {
+      ok: true,
+      normalized: {
+        ...values,
+        action: [SERVER_OFFER_REVIEW_ACTION],
+      },
+    };
+  }
   const rawAction = values.action;
   if (!Array.isArray(rawAction) || rawAction.length !== 1) {
     return { ok: false };
@@ -734,10 +747,26 @@ export function inspectServerOfferTools(
     };
   }
 
-  const choiceResult = readServerOfferChoices(
-    normalizedAction.normalized,
-    plan,
-  );
+  const reconciledChoices = reconcileSnapshots(plan, currentState);
+  const submittedChoices = Object.keys(normalizedAction.normalized).some(
+    (key) => key.startsWith("offer-"),
+  )
+    ? readServerOfferChoices(normalizedAction.normalized, plan)
+    : {
+        status: "proposed" as const,
+        proposedOnly: true as const,
+        choices: reconciledChoices.choices,
+        hasUnanswered: reconciledChoices.choices.some(
+          (entry) => entry.decision === "unanswered",
+        ),
+        hasRefused: reconciledChoices.choices.some(
+          (entry) => entry.decision === "refuse",
+        ),
+        view: serverOfferDetailsView(plan, {
+          choices: reconciledChoices.choices,
+        }),
+      };
+  const choiceResult = submittedChoices;
   if (choiceResult.status === "invalid") {
     const nextState = captureServerOfferReturnState(
       plan,

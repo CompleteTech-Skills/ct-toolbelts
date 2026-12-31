@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
 import {
   SERVER_OFFER_REVIEW_ACTION,
+  SERVER_OFFER_CHOICE_FORM_ID,
   serverOfferFieldName,
 } from "../packages/picker/src/server-offer-details.ts";
 import {
@@ -82,16 +83,22 @@ test("leaves an unanswered proposal to inspect affected tools and returns to the
   assert.equal(initial.choices[0].decision, "unanswered");
 
   const initialHtml = renderPage(initial.view);
+  assert.match(
+    initialHtml,
+    new RegExp(`<form id="${SERVER_OFFER_CHOICE_FORM_ID}"`),
+  );
   assert.match(initialHtml, /Inspect affected tools for Offer 1: docs-server/);
   assert.match(
     initialHtml,
-    new RegExp(`value="${SERVER_OFFER_INSPECT_ACTION}"`),
+    new RegExp(
+      `form="${SERVER_OFFER_CHOICE_FORM_ID}" name="offerIndex" value="0"`,
+    ),
   );
 
   const inspected = inspectServerOfferTools({
     belt,
     known: [],
-    values: formValues(SERVER_OFFER_INSPECT_ACTION),
+    values: { offerIndex: ["0"] },
     offerIndex: 0,
     state: initial.state,
   });
@@ -147,6 +154,34 @@ test("leaves an unanswered proposal to inspect affected tools and returns to the
   assert.deepEqual(belt, original);
 });
 
+test("reconciles saved proposals when Inspect receives no radio fields", () => {
+  const belt = makeBelt([
+    packageServer("alpha", "npm:@example-org/alpha@1.0.0", ["tool_a"]),
+    packageServer("beta", "npm:@example-org/beta@1.0.0", ["tool_b"]),
+  ]);
+  const saved = openServerOfferChoiceScreen({ belt, known: [] });
+  const state = {
+    ...saved.state,
+    snapshots: saved.state.snapshots.map((snapshot, i) =>
+      i === 0 ? { ...snapshot, decision: "refuse" } : snapshot,
+    ),
+  };
+  const inspected = inspectServerOfferTools({
+    belt,
+    known: [],
+    values: { offerIndex: ["1"] },
+    offerIndex: 1,
+    state,
+  });
+  const returned = returnToServerOfferChoices({
+    belt,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.choices[0].decision, "refuse");
+  assert.equal(returned.choices[1].decision, "unanswered");
+});
+
 test("keeps two offers sharing the same package separate across inspect and return", () => {
   const sharedPackage = "npm:@example-org/shared@2.0.0";
   const belt = makeBelt([
@@ -157,7 +192,7 @@ test("keeps two offers sharing the same package separate across inspect and retu
   const inspected = inspectServerOfferTools({
     belt,
     known: [],
-    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "refuse"]]),
+    values: { "offer-0": ["refuse"], offerIndex: ["1"] },
     offerIndex: 1,
   });
   assert.equal(inspected.status, "proposed");
