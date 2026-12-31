@@ -193,7 +193,8 @@ test("updating raises the version, keeps the name, shows stored details, and ret
     };
     const saveResponse =
       await lifecycle.actions["save-question-answer"](expectedAnswer);
-    assert.match(saveResponse.main, /save-question-answer/);
+    assert.match(saveResponse.main, /The belt was saved/);
+    assert.doesNotMatch(saveResponse.main, /save-question-answer/);
     assert.deepEqual(await queuedSave, expectedAnswer);
   });
 });
@@ -304,6 +305,56 @@ test("serializes repeated update presentations and keeps the next offer answerab
       name: "sample-belt",
       version: "1.3.0",
     });
+  });
+});
+
+test("a corrected first offer does not consume the queued second offer", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const promptShown = deferred();
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      async savePrompt() {
+        promptShown.resolve();
+        return new Promise(() => {});
+      },
+    });
+
+    const first = lifecycle.presentUpdate();
+    const second = lifecycle.presentUpdate();
+    await waitForOffer(lifecycle);
+    const queuedSave = lifecycle.prompt(
+      saveQuestionView(ordinaryQuestion),
+      ordinaryQuestion,
+      ordinaryEligibleItems,
+    );
+
+    const takenName = await lifecycle.actions[UPDATE_BELT_ACTION](
+      action("save-as-new", "invalid/name"),
+    );
+    assert.match(takenName.main, /invalid/i);
+    assert.match(takenName.main, new RegExp(`value="${UPDATE_BELT_ACTION}"`));
+
+    await lifecycle.actions[UPDATE_BELT_ACTION](action("not-now"));
+    assert.deepEqual(await first, { status: "not-saved" });
+    await promptShown.promise;
+
+    const saveResponse = await lifecycle.actions["save-question-answer"]({
+      action: ["save-question-answer"],
+      choice: ["not-now"],
+    });
+    assert.match(
+      saveResponse.main,
+      new RegExp(`value="${UPDATE_BELT_ACTION}"`),
+    );
+    assert.deepEqual(await queuedSave, {
+      action: ["save-question-answer"],
+      choice: ["not-now"],
+    });
+
+    await lifecycle.actions[UPDATE_BELT_ACTION](action("not-now"));
+    assert.deepEqual(await second, { status: "not-saved" });
   });
 });
 
@@ -491,6 +542,7 @@ test("cancelling with not-now and closing skip unwanted writes", async (t) => {
 
         promptAnswer.resolve({ choice: ["not-now"] });
         assert.deepEqual(await queuedSave, { choice: ["not-now"] });
+        assert.match(await lifecycle.page(), /Nothing was saved/);
       });
     },
   );

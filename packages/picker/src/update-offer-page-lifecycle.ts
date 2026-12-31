@@ -159,8 +159,10 @@ export function createUpdateOfferPageLifecycle(
     library: observedLibrary,
     show(view) {
       if (state === "closed") return;
-      presentationShown = true;
-      if (queuedPresentations > 0) queuedPresentations -= 1;
+      if (!presentationShown) {
+        presentationShown = true;
+        if (queuedPresentations > 0) queuedPresentations -= 1;
+      }
       currentView = view;
       state = "offer";
       changed();
@@ -172,18 +174,30 @@ export function createUpdateOfferPageLifecycle(
       state = "prompt";
       currentView = viewWithOutcome(view, outcome);
       changed();
+      let result: ActionValues | null | undefined;
       try {
         const answer = new Promise<ActionValues | null>((resolve) => {
           saveAnswer = resolve;
         });
-        return await Promise.race([
+        result = await Promise.race([
           options.savePrompt(view, question, eligibleItems),
           answer,
         ]);
+        return result;
       } finally {
         saveAnswer = null;
         if (state === "prompt" && queuedPresentations === 0) {
           state = "complete";
+          const choice = result?.choice;
+          currentView = terminalView(
+            Array.isArray(choice) && choice.length === 1
+              ? choice[0] === "save"
+                ? "The belt was saved."
+                : choice[0] === "never-in-project"
+                  ? "Save questions are turned off for this project."
+                  : "Nothing was saved."
+              : "Nothing was saved.",
+          );
           changed();
         }
       }
