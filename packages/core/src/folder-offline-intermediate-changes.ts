@@ -1,0 +1,152 @@
+import {
+  compareCachedSkillFolderRevisions,
+  type CachedSkillFolderRevisionDiff,
+  type IncompleteCachedSkillFolderRevisionDiff,
+} from "./folder-offline-revision-diff.ts";
+import type { SkillFolderIdentity } from "./skill-folder-cache.ts";
+
+export type CompareCachedSkillFolderRevisionSequenceOptions = {
+  identities: readonly SkillFolderIdentity[];
+  cacheRoot: string;
+};
+
+export type FolderRevisionChangeType =
+  "added" | "removed" | "byteChanged" | "executableOnly" | "executableChanged";
+
+export type FolderRevisionStep = {
+  step: number;
+  from: SkillFolderIdentity;
+  to: SkillFolderIdentity;
+  diff: CachedSkillFolderRevisionDiff | null;
+  missing: SkillFolderIdentity[];
+};
+
+export type IntermediateFolderPathChange = {
+  step: number;
+  from: SkillFolderIdentity;
+  to: SkillFolderIdentity;
+  types: FolderRevisionChangeType[];
+};
+
+export type IntermediateFolderPath = {
+  path: string;
+  changes: IntermediateFolderPathChange[];
+};
+
+export type CachedSkillFolderRevisionSequence = {
+  complete: boolean;
+  identities: SkillFolderIdentity[];
+  netChanges: CachedSkillFolderRevisionDiff | null;
+  steps: FolderRevisionStep[];
+  gaps: Array<{
+    step: number;
+    from: SkillFolderIdentity;
+    to: SkillFolderIdentity;
+    missing: SkillFolderIdentity[];
+  }>;
+  intermediateOnly: IntermediateFolderPath[];
+  endpointGap: IncompleteCachedSkillFolderRevisionDiff | null;
+};
+
+function typesForPath(
+  diff: CachedSkillFolderRevisionDiff,
+  path: string,
+): FolderRevisionChangeType[] {
+  const types: FolderRevisionChangeType[] = [];
+  for (const type of [
+    "added",
+    "removed",
+    "byteChanged",
+    "executableOnly",
+    "executableChanged",
+  ] as const) {
+    if (diff[type].includes(path)) types.push(type);
+  }
+  return types;
+}
+
+function isChanged(diff: CachedSkillFolderRevisionDiff): boolean {
+  return (
+    diff.added.length > 0 ||
+    diff.removed.length > 0 ||
+    diff.byteChanged.length > 0 ||
+    diff.executableOnly.length > 0 ||
+    diff.executableChanged.length > 0
+  );
+}
+
+async function compare(
+  from: SkillFolderIdentity,
+  to: SkillFolderIdentity,
+  cacheRoot: string,
+) {
+  return compareCachedSkillFolderRevisions({ from, to, cacheRoot });
+}
+
+export async function compareCachedSkillFolderRevisionSequence(
+  options: CompareCachedSkillFolderRevisionSequenceOptions,
+): Promise<CachedSkillFolderRevisionSequence> {
+  const identities = [...options.identities];
+  const steps: FolderRevisionStep[] = [];
+  const gaps: CachedSkillFolderRevisionSequence["gaps"] = [];
+  const pathChanges = new Map<string, IntermediateFolderPathChange[]>();
+
+  for (let index = 0; index + 1 < identities.length; index += 1) {
+    const from = identities[index]!;
+    const to = identities[index + 1]!;
+    const result = await compare(from, to, options.cacheRoot);
+    const step = index + 1;
+    if (!result.complete) {
+      const gap = { step, from, to, missing: result.missing };
+      gaps.push(gap);
+      steps.push({ ...gap, diff: null });
+      continue;
+    }
+    steps.push({ step, from, to, diff: result, missing: [] });
+    if (!isChanged(result)) continue;
+    const paths = new Set([
+      ...result.added,
+      ...result.removed,
+      ...result.byteChanged,
+      ...result.executableOnly,
+      ...result.executableChanged,
+    ]);
+    for (const path of paths) {
+      const changes = pathChanges.get(path) ?? [];
+      changes.push({ step, from, to, types: typesForPath(result, path) });
+      pathChanges.set(path, changes);
+    }
+  }
+
+  let netChanges: CachedSkillFolderRevisionDiff | null = null;
+  let endpointGap: IncompleteCachedSkillFolderRevisionDiff | null = null;
+  if (identities.length >= 2) {
+    const result = await compare(
+      identities[0]!,
+      identities.at(-1)!,
+      options.cacheRoot,
+    );
+    if (result.complete) netChanges = result;
+    else endpointGap = result;
+  }
+
+  const intermediateOnly: IntermediateFolderPath[] = [];
+  if (netChanges) {
+    for (const [path, changes] of [...pathChanges].sort(([a], [b]) =>
+      a < b ? -1 : a > b ? 1 : 0,
+    )) {
+      if (!typesForPath(netChanges, path).length)
+        intermediateOnly.push({ path, changes });
+    }
+  }
+
+  return {
+    complete: steps.every((step) => step.diff !== null) && endpointGap === null,
+    identities,
+    netChanges,
+    steps,
+    gaps,
+    intermediateOnly,
+    endpointGap,
+  };
+}
