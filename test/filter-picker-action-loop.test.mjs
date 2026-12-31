@@ -240,6 +240,55 @@ test("the suggested removal keeps task and category and announces the new count"
   checkOrigins(found.main);
 });
 
+test("removing the last filter opens the promised results while clearing the form returns to browse", async () => {
+  const { loop, resolved } = picker([reader]);
+  const empty = await submit(loop, "filter-submit", { kind: "tool" });
+  assert.match(empty.announcement, /remove the type filter \(1 result\)/i);
+  const found = await submit(loop, "remove-filter-kind");
+  assert.match(found.announcement, /1 of 1 result, page 1/);
+  checkOrigins(found.main);
+  assert.deepEqual(fields(loop, "filter-submit").kind, [""]);
+  assert.deepEqual([...loop.currentSnapshot().skillsById.keys()], [reader.id]);
+  const preview = await submit(loop, "select-result-0");
+  checkOrigins(preview.main);
+  assert.deepEqual(resolved[0].ids, [reader.id]);
+  assert.deepEqual(await submit(loop, "Back to search results"), found);
+
+  await submit(loop, "filter-submit", { kind: "tool" });
+  const cleared = await submit(loop, "filter-submit", { kind: "" });
+  assert.match(cleared.announcement, /Browse by category/);
+  assert.equal(loop.currentSnapshot(), null);
+});
+
+test("removing the only category pages through all kinds and limits previews to the current page", async () => {
+  const { loop, resolved } = picker([reader, belt, tool], { limit: 2 });
+  await submit(loop, "filter-submit", { category: "security" });
+  const first = await submit(loop, "remove-filter-category");
+  assert.match(first.announcement, /2 of 3 results, page 1/);
+  assert.deepEqual(
+    loop.currentSnapshot().rows.map((row) => row.id),
+    [tool.id, belt.id],
+  );
+  assert.deepEqual(fields(loop, "filter-submit").category, [""]);
+  const old = fields(loop, "select-result-1");
+  await submit(loop, "select-result-1");
+  assert.equal(resolved[0].id, belt.id);
+  await submit(loop, "Back to search results");
+  const next = await submit(loop, "page-next");
+  assert.match(next.announcement, /1 of 3 results, page 2/);
+  assert.deepEqual(
+    loop.currentSnapshot().rows.map((row) => row.id),
+    [reader.id],
+  );
+  assert.equal(loop.currentSnapshot().beltsById.size, 0);
+  await loop.actions["select-result"](old);
+  assert.equal(resolved.length, 1);
+  await submit(loop, "select-result-0");
+  assert.deepEqual(resolved[1].ids, [reader.id]);
+  await submit(loop, "Back to search results");
+  assert.deepEqual(await submit(loop, "page-prev"), first);
+});
+
 test("clearing an obscuring category keeps search text, task and type", async () => {
   const { loop, resolved } = picker([table, tool]);
   await submit(loop, "filter-submit", {
@@ -418,4 +467,38 @@ test("returning to browse while resolving an item discards it before scoring", a
   });
   assert.deepEqual(await open, browse);
   assert.equal(scored.length, 0);
+});
+
+test("clearing the form after resolution but before scoring cancels the preview", async () => {
+  const { loop, resolved, scored } = picker([reader]);
+  await submit(loop, "filter-submit", { kind: "skill" });
+  const open = loop.actions["select-result"](fields(loop, "select-result-0"));
+  await Promise.resolve();
+  assert.equal(resolved.length, 1);
+  const clearing = submit(loop, "filter-submit", { kind: "" });
+  assert.equal(loop.currentSnapshot(), null);
+  assert.equal(scored.length, 0);
+  assert.deepEqual(await open, await clearing);
+  assert.equal(scored.length, 0);
+});
+
+test("a newer preview supersedes a resolved selection even with the same request ID", async () => {
+  const { loop, scored } = picker([reader, belt], {
+    requestId: () => "preview",
+  });
+  await submit(loop, "browse-category-" + documents);
+  const first = loop.actions["view-belt"]({
+    action: ["view-belt"],
+    belt: [belt.id],
+  });
+  await Promise.resolve();
+  const second = loop.actions["pick-items"]({
+    action: ["pick-items"],
+    item: [reader.id],
+  });
+  await Promise.all([first, second]);
+  assert.deepEqual(
+    scored.map(({ target }) => target.ids),
+    [[reader.id]],
+  );
 });

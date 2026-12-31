@@ -1,6 +1,14 @@
 import type { SourceListing } from "../../connectors/src/connector-contract.ts";
 import type { BeltMatch } from "../../core/src/belt-search.ts";
+import type { IndexEntry } from "../../core/src/index-entry.ts";
+import {
+  entryDetails,
+  formatLine,
+  validateIndexPagination,
+} from "../../core/src/index-search.ts";
+import { inferFields } from "../../core/src/infer-fields.ts";
 import type { LocalIndex } from "../../core/src/local-index.ts";
+import type { LocalQuerySession } from "../../core/src/local-query-pages.ts";
 import type { MergedListing } from "../../core/src/merge-listings.ts";
 import {
   handleFilteredNavigation,
@@ -8,6 +16,7 @@ import {
   type FilteredNavigationState,
 } from "./filtered-result-navigation.ts";
 import {
+  actionForm,
   el,
   renderPage,
   renderUpdate,
@@ -35,6 +44,138 @@ export type FilterPickerActionLoopOptions = Omit<
     index: Pick<LocalIndex, "all">;
     limit?: number;
   };
+
+// A local query requires text or a filter. After the last removal, page
+// the entire index in the same ID order as filter-only results.
+function unfilteredSession(
+  entries: readonly IndexEntry[],
+  limit: number,
+  offset: number,
+): LocalQuerySession {
+  const total = entries.length;
+  const readPage: LocalQuerySession["readPage"] = (options) => {
+    const { limit: size, offset: start } = validateIndexPagination({
+      limit,
+      ...options,
+    });
+    const hits = entries.slice(start, start + size).map((entry) => ({
+      id: entry.id,
+      line: formatLine(entry),
+      matched: [],
+    }));
+    return {
+      hits,
+      total,
+      hidden: { total: 0, best: [] },
+      ...(start + size < total ? { nextOffset: start + size } : {}),
+    };
+  };
+  const result = readPage({ offset });
+  let current = result;
+  return {
+    result,
+    details: (id) => entryDetails(entries, id),
+    rankedEvidence: () => entries.map(({ id }) => ({ id, matched: [] })),
+    readPage,
+    page(options) {
+      current = readPage(options);
+      return current;
+    },
+    nextPage(from = current) {
+      if (from.nextOffset === undefined) return undefined;
+      return this.page({ offset: from.nextOffset });
+    },
+  };
+}
+
+function unfilteredPage(
+  index: Pick<LocalIndex, "all">,
+  browse: FilteredNavigationState,
+  requestedOffset: number,
+): FilteredNavigationState {
+  const entries = index
+    .all()
+    .map((entry) => inferFields(structuredClone(entry)))
+    .sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+  const total = entries.length;
+  if (!total) return browse;
+  const { limit } = browse;
+  const offset = Math.min(
+    requestedOffset,
+    Math.floor((total - 1) / limit) * limit,
+  );
+  const session = unfilteredSession(entries, limit, offset);
+  const { result } = session;
+  const state = { ...browse, session, result, offset };
+  const items = result.hits.map(({ id }, i) => {
+    const selected = handleFilteredNavigation(
+      index,
+      { action: ["select-result"], id: [id] },
+      { previous: state },
+    );
+    if (!selected.ok) throw new Error(selected.message);
+    return el(
+      "li",
+      { id: `result-item-${i}` },
+      ...detailSections(selected.view.body),
+      actionForm(
+        "select-result",
+        { id, offset: String(offset) },
+        el(
+          "button",
+          { type: "submit", id: `select-result-${i}` },
+          `View details for ${selected.view.title}`,
+        ),
+      ),
+    );
+  });
+  const pageNumber = Math.floor(offset / limit) + 1;
+  const body = browse.view.body.filter(
+    (node) => typeof node !== "string" && node.tag !== "p",
+  );
+  body.push(
+    el(
+      "section",
+      { "aria-label": "Results" },
+      el("h2", {}, "Results"),
+      el("ol", { id: "filtered-results" }, ...items),
+    ),
+  );
+  function pageButton(id: string, label: string, target: number) {
+    return actionForm(
+      "filter-index",
+      { offset: String(target) },
+      el("button", { type: "submit", id }, label),
+    );
+  }
+  const controls = [];
+  if (offset > 0) {
+    controls.push(
+      pageButton("page-prev", "Previous page", Math.max(0, offset - limit)),
+    );
+  }
+  if (result.nextOffset !== undefined) {
+    controls.push(pageButton("page-next", "Next page", result.nextOffset));
+  }
+  if (controls.length) {
+    body.push(
+      el(
+        "section",
+        { "aria-label": "Result pages" },
+        el("h2", {}, `Page ${pageNumber}`),
+        ...controls,
+      ),
+    );
+  }
+  const announcement = `${items.length} of ${total} ${total === 1 ? "result" : "results"}, page ${pageNumber}.`;
+  return { ...state, view: { ...browse.view, body, announcement } };
+}
+
+function detailSections(body: readonly ViewNode[]) {
+  return body.filter(
+    (node) => typeof node !== "string" && node.tag === "section",
+  );
+}
 
 // Keep the index order and omit off-page records, including hidden hits.
 function pageSnapshot(
@@ -95,7 +236,15 @@ export function createFilterPickerActionLoop(
         ? resolved
         : { ok: false, message: "The selection has changed." };
     },
-    previewScore: options.previewScore,
+    // The search loop reads this callback once per selection, before it
+    // awaits resolution. A newer action can arrive as that await resumes.
+    get previewScore(): SearchPickerActionLoopOptions["previewScore"] {
+      const request = revision;
+      return (input) => {
+        if (request !== revision) throw new Error("The selection has changed.");
+        return options.previewScore(input);
+      };
+    },
     requestId: options.requestId,
     search(text) {
       if (!snapshot) throw new Error("No active results.");
@@ -118,8 +267,28 @@ export function createFilterPickerActionLoop(
     });
     if (!next.ok) return notice(next.message);
     revision++;
-    snapshot = pageSnapshot(next.state, options);
-    page = next.state;
+    // A last-filter suggestion sends only the action. A cleared form
+    // includes the empty fields, and should still reset to category browse.
+    const removeLast =
+      page.result?.total === 0 &&
+      page.text === "" &&
+      Object.keys(page.filters).length === 1 &&
+      Object.keys(values).length === 1;
+    const pagingAll =
+      page.result !== null &&
+      page.text === "" &&
+      Object.keys(page.filters).length === 0 &&
+      Object.hasOwn(values, "offset") &&
+      Object.keys(values).length === 2;
+    page =
+      next.kind === "browse" && (removeLast || pagingAll)
+        ? unfilteredPage(
+            options.index,
+            next.state,
+            Number(values.offset?.[0] ?? 0),
+          )
+        : next.state;
+    snapshot = pageSnapshot(page, options);
     view = page.view;
     if (snapshot) {
       // The search loop requires a nonempty lookup key. For filter-only
@@ -163,11 +332,7 @@ export function createFilterPickerActionLoop(
       if (!selected.ok) return notice(selected.message);
       // Keep the navigation's stated and worked-out fields, with just one
       // return control supplied by the search picker.
-      details.push(
-        ...selected.view.body.filter(
-          (node) => typeof node !== "string" && node.tag === "section",
-        ),
-      );
+      details.push(...detailSections(selected.view.body));
       if (action === "select-result") {
         selection =
           selected.selectedEntry?.kind.value === "belt"
