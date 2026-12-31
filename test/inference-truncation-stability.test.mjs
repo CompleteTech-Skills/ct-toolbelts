@@ -159,7 +159,10 @@ test("reports when inference drops source tags from either paired output", () =>
     sourceTags: [...full.sourceTags],
   });
 
-  for (const changedDescription of [full.description, abbreviated.description]) {
+  for (const changedDescription of [
+    full.description,
+    abbreviated.description,
+  ]) {
     const report = measureInferenceTruncationStability(
       [{ id: "tags", full, abbreviated }],
       (input) => {
