@@ -244,3 +244,84 @@ test("rendering is read-only, elapsed time does not answer, and disappearing row
   assert.equal(disappeared.totals.unanswered, 1);
   assert.equal(disappeared.totals.refused, 0);
 });
+
+test("a newline distinguishes retry decisions even when answers and key order are reversed", () => {
+  const input = {
+    kind: "approval",
+    itemId: "skill:alpha",
+    itemName: "Alpha",
+    version: "1",
+    operation: "load",
+    reason: "Load approval",
+  };
+  for (const reversed of [false, true]) {
+    const ids = ["r1", "r1\n"];
+    const queue = createWaitingRequests({
+      now: () => new Date("2026-12-30T10:00:00.000Z"),
+      newId: () => ids.shift(),
+    });
+    const first = queue.add(input);
+    queue.answer(first.id, reversed ? "yes" : "no", "person");
+    const retry = queue.add(input);
+    queue.answer(retry.id, reversed ? "no" : "yes", "person");
+
+    const keys = (reversed ? [retry, first] : [first, retry]).map(
+      ({ id, itemId, version, kind, operation }) =>
+        key(id, itemId, version, kind, operation),
+    );
+    const progress = summarizeWaitingBeltProgress({
+      beltName,
+      revision,
+      keys,
+      requests: queue.list(),
+    });
+    const html = renderNodes(waitingBeltProgressView(progress).body);
+    const approved = reversed ? "r1" : "r1\\u{a}";
+    const refused = reversed ? "r1\\u{a}" : "r1";
+    assert.ok(
+      html.includes(`<li>Load · Approval · Request ${refused} — refused</li>`),
+    );
+    assert.ok(
+      html.includes(
+        `<li>Load · Approval · Request ${approved} — approved</li>`,
+      ),
+    );
+  }
+});
+
+test("request labels distinguish literal escapes, whitespace and invisible characters", () => {
+  const ids = ["r1\n", "r1\\u{a}", " <&>\t\u00a0\u0085\u202e\u200b\ufeff "];
+  const progress = summarizeWaitingBeltProgress({
+    beltName,
+    revision,
+    keys: ids.map((id) => key(id, "skill:alpha", "1", "approval", "load")),
+    requests: [],
+  });
+  assert.deepEqual(
+    progress.items[0].steps.map((step) => step.requestId),
+    ids,
+  );
+  const html = renderNodes(waitingBeltProgressView(progress).body);
+  assert.ok(html.includes("Request r1\\u{a} — unanswered"));
+  assert.ok(html.includes("Request r1\\\\u{a} — unanswered"));
+  assert.ok(
+    html.includes(
+      "Request \\u{20}&lt;&amp;&gt;\\u{9}\\u{a0}\\u{85}\\u{202e}\\u{200b}\\u{feff}\\u{20} — unanswered",
+    ),
+  );
+});
+
+test("belt and item identities stay visible in headings and announcements", () => {
+  const scope = { beltName: "release\n", revision: "rev\\u{a}" };
+  const progress = summarizeWaitingBeltProgress({
+    ...scope,
+    keys: [key("r1", "skill:alpha\t", "1 ", "approval", "load", scope)],
+    requests: [],
+  });
+  const view = waitingBeltProgressView(progress);
+  const html = renderNodes(view.body);
+  assert.ok(html.includes("<h2>Pending progress for release\\u{a}</h2>"));
+  assert.ok(html.includes("<p>Revision rev\\\\u{a}.</p>"));
+  assert.ok(html.includes("<h3>skill:alpha\\u{9} · 1\\u{20}</h3>"));
+  assert.ok(view.announcement.includes("release\\u{a} revision rev\\\\u{a}."));
+});

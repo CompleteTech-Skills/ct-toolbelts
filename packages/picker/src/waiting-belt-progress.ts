@@ -62,10 +62,15 @@ function keyOf(
   ]);
 }
 
-function clean(value: string): string {
+// The queue compares identifiers exactly. Escape literal backslashes too so
+// an identifier containing the text of an escape remains distinguishable.
+function displayIdentifier(value: string): string {
   return value.replace(
-    /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu,
-    "",
+    /[\\\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu,
+    (character) =>
+      character === "\\"
+        ? "\\\\"
+        : `\\u{${character.codePointAt(0)!.toString(16)}}`,
   );
 }
 
@@ -179,7 +184,7 @@ function stepView(step: WaitingBeltProgressStep): ViewNode {
   return el(
     "li",
     {},
-    `${operation} · ${kindLabels[step.kind]} · Request ${clean(step.requestId)} — ${state}${duration}`,
+    `${operation} · ${kindLabels[step.kind]} · Request ${displayIdentifier(step.requestId)} — ${state}${duration}`,
   );
 }
 
@@ -187,9 +192,11 @@ function stepView(step: WaitingBeltProgressStep): ViewNode {
 export function waitingBeltProgressView(
   progress: WaitingBeltProgress,
 ): PickerView {
+  const beltName = displayIdentifier(progress.beltName);
+  const revision = displayIdentifier(progress.revision);
   const body: ViewNode[] = [
-    el("h2", {}, `Pending progress for ${clean(progress.beltName)}`),
-    el("p", {}, `Revision ${clean(progress.revision)}.`),
+    el("h2", {}, `Pending progress for ${beltName}`),
+    el("p", {}, `Revision ${revision}.`),
     el(
       "p",
       {},
@@ -205,7 +212,11 @@ export function waitingBeltProgressView(
         el(
           "section",
           {},
-          el("h3", {}, `${clean(item.itemId)} · ${clean(item.version)}`),
+          el(
+            "h3",
+            {},
+            `${displayIdentifier(item.itemId)} · ${displayIdentifier(item.version)}`,
+          ),
           el("ul", {}, ...item.steps.map(stepView)),
         ),
       );
@@ -214,6 +225,6 @@ export function waitingBeltProgressView(
   return {
     title: "Pending belt progress",
     body,
-    announcement: `${progress.totals.outstanding} outstanding steps for ${clean(progress.beltName)} revision ${clean(progress.revision)}.`,
+    announcement: `${progress.totals.outstanding} outstanding steps for ${beltName} revision ${revision}.`,
   };
 }
