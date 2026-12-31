@@ -168,13 +168,26 @@ export async function pickItem(o: {
   if (options.length === 0) return indexResult(order, REASON_NO_OPTIONS);
 
   const sentOptions = new Map<string, ModelOption>();
+  const mappedIds = new Set<string>();
+  const orderSet = new Set(order);
   for (const option of options) {
     if (sentOptions.has(option.id)) {
       return indexResult(order, REASON_PREPARE_FAILED);
     }
+    if (!prepared.ids.has(option.id)) {
+      return indexResult(order, REASON_PREPARE_FAILED);
+    }
+    const realId = prepared.ids.get(option.id);
+    if (
+      realId === undefined ||
+      !orderSet.has(realId) ||
+      mappedIds.has(realId)
+    ) {
+      return indexResult(order, REASON_PREPARE_FAILED);
+    }
     sentOptions.set(option.id, option);
+    mappedIds.add(realId);
   }
-  const orderSet = new Set(order);
 
   let firstResult;
   try {
