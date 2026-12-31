@@ -5,7 +5,9 @@ import {
   CANCEL_PENDING_REQUESTS_ACTION,
   OPEN_PENDING_REQUEST_ACTION,
   listPendingRequests,
+  pendingRequestReviewView,
   readPendingRequestSelection,
+  type PendingRequestSelection,
   type WaitingRequestReader,
 } from "./pending-request-review.ts";
 import {
@@ -89,7 +91,7 @@ function escapeCodeUnits(character: string): string {
   return escaped;
 }
 
-function identifierJson(value: string): string {
+function identifierJson(value: string | readonly string[]): string {
   // Also escape invisible characters and spaces that HTML would collapse.
   const json = JSON.stringify(value).replace(
     /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu,
@@ -100,6 +102,19 @@ function identifierJson(value: string): string {
   return json === json.normalize("NFC")
     ? json
     : json.replace(/[^\x00-\x7f]/gu, escapeCodeUnits);
+}
+
+// A restored queue can reuse an ID. Keep the queue's four-part key alongside
+// it, encoded exactly as rendered so we never normalize the original strings.
+function requestKey(
+  request: Pick<WaitingRequest, "itemId" | "version" | "operation" | "kind">,
+): string {
+  return identifierJson([
+    request.itemId,
+    request.version,
+    request.operation,
+    request.kind,
+  ]);
 }
 
 function displayIdentifier(value: string): string {
@@ -140,8 +155,8 @@ function buildExplanation(
 }
 
 /**
- * Resolve the saved ID against the same waiting list used for its siblings.
- * Return null if the request has been answered or is missing.
+ * Resolve the saved request against the same waiting list used for its siblings.
+ * Return null if the request was answered, is missing or its ID was reused.
  */
 export function buildPendingRequestKindCrosswalk(
   current: WaitingRequest,
@@ -149,7 +164,8 @@ export function buildPendingRequestKindCrosswalk(
 ): PendingRequestKindCrosswalk | null {
   const waiting = listPendingRequests(queue);
   const match = waiting.find((entry) => entry.id === current.id);
-  return match ? buildCrosswalkFromWaiting(match, waiting) : null;
+  if (!match || requestKey(match) !== requestKey(current)) return null;
+  return buildCrosswalkFromWaiting(match, waiting);
 }
 
 function buildCrosswalkFromWaiting(
@@ -287,7 +303,7 @@ function renderWaitingEntry(
     ),
     actionForm(
       OPEN_PENDING_REQUEST_ACTION,
-      requestIdField(entry.id),
+      { ...requestIdField(entry.id), requestKey: requestKey(entry) },
       el(
         "button",
         { type: "submit" },
@@ -354,7 +370,7 @@ export function pendingRequestDetailWithCrosswalkView(
   notice?: string | null,
 ): PickerView {
   return readPendingRequestCrosswalkSelection(
-    { requestId: [current.id] },
+    { requestId: [current.id], requestKey: [requestKey(current)] },
     queue,
     notice,
   ).view;
@@ -423,9 +439,37 @@ function renderCrosswalkDetail(
   return { section, view };
 }
 
+function selectRequest(
+  values: ActionValues,
+  snapshot: WaitingRequestReader,
+): PendingRequestSelection {
+  const selection = readPendingRequestSelection(
+    decodeSelection(values),
+    snapshot,
+  );
+  if (selection.status !== "open") return selection;
+
+  // Only a fresh, actionless ID lookup has no prior request to check.
+  const hasKey = Object.hasOwn(values, "requestKey");
+  if (!hasKey && !Object.hasOwn(values, "action")) return selection;
+  const key = hasKey ? values.requestKey : undefined;
+  if (!Array.isArray(key) || key.length !== 1 || typeof key[0] !== "string") {
+    return readPendingRequestSelection({}, snapshot);
+  }
+  if (key[0] === requestKey(selection.request)) return selection;
+
+  const message = "That request has changed. The list has been refreshed.";
+  return {
+    status: "refreshed",
+    reason: "stale-or-missing",
+    message,
+    view: pendingRequestReviewView(snapshot, message),
+  };
+}
+
 /**
- * Reuse readPendingRequestSelection to open a waiting request together with
- * its read-only sibling crosswalk without modifying the queue.
+ * Look up a current ID without an action, or recheck a saved selection using
+ * the request key submitted by the Inspect and list forms. Never answer it.
  */
 export function readPendingRequestCrosswalkSelection(
   values: ActionValues,
@@ -435,10 +479,7 @@ export function readPendingRequestCrosswalkSelection(
   // A reader can return a new queue state on each call. Refresh once per selection.
   const requests = queue.list();
   const snapshot = { list: () => requests };
-  const selection = readPendingRequestSelection(
-    decodeSelection(values),
-    snapshot,
-  );
+  const selection = selectRequest(values, snapshot);
   const waiting = listPendingRequests(snapshot);
   if (selection.status !== "open") {
     if (waiting.length === 0) return selection;

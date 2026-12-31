@@ -13,15 +13,20 @@ import {
   readPendingRequestCrosswalkSelection,
   renderPendingRequestKindCrosswalkSection,
 } from "../packages/picker/src/pending-request-kind-crosswalk.ts";
-import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import {
+  renderNodes,
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 
-function makeQueue(initialInputs = []) {
+function makeQueue(initialInputs = [], saved) {
   let tick = 0;
   let seq = 0;
   const startMs = Date.parse("2026-12-31T10:00:00.000Z");
   const queue = createWaitingRequests({
     now: () => new Date(startMs + tick++ * 60_000),
     newId: () => `req-${++seq}`,
+    saved,
   });
   const created = initialInputs.map((input) => queue.add(input));
   return { queue, created };
@@ -48,6 +53,11 @@ function collectActionValues(html) {
   );
 }
 
+function listForms(queue) {
+  const { view } = readPendingRequestCrosswalkSelection({}, queue);
+  return submittedForms(...view.body);
+}
+
 test("simultaneous download and load approval questions for the same item and version list each other", () => {
   const { queue, created } = makeQueue([
     {
@@ -69,13 +79,8 @@ test("simultaneous download and load approval questions for the same item and ve
   ]);
 
   const [downloadReq, loadReq] = created;
-  const result = readPendingRequestCrosswalkSelection(
-    {
-      action: [OPEN_PENDING_REQUEST_ACTION],
-      requestId: [downloadReq.id],
-    },
-    queue,
-  );
+  const [openDownload] = listForms(queue);
+  const result = readPendingRequestCrosswalkSelection(openDownload, queue);
 
   assert.equal(result.status, "open");
   assert.equal(result.crosswalk.current.id, downloadReq.id);
@@ -285,13 +290,8 @@ test("refreshing after one sibling is answered elsewhere drops the answered sibl
 
   const [downloadApproval, loadApproval, loadScore] = created;
 
-  const before = readPendingRequestCrosswalkSelection(
-    {
-      action: [OPEN_PENDING_REQUEST_ACTION],
-      requestId: [downloadApproval.id],
-    },
-    queue,
-  );
+  const [openDownload, openLoad] = listForms(queue);
+  const before = readPendingRequestCrosswalkSelection(openDownload, queue);
   assert.equal(before.status, "open");
   assert.equal(before.crosswalk.siblings.length, 2);
 
@@ -300,13 +300,7 @@ test("refreshing after one sibling is answered elsewhere drops the answered sibl
   assert.equal(answered.status, "answered");
 
   // Re-reading the crosswalk for the still-waiting download request reflects only the remaining waiting sibling.
-  const after = readPendingRequestCrosswalkSelection(
-    {
-      action: [OPEN_PENDING_REQUEST_ACTION],
-      requestId: [downloadApproval.id],
-    },
-    queue,
-  );
+  const after = readPendingRequestCrosswalkSelection(openDownload, queue);
   assert.equal(after.status, "open");
   assert.equal(after.crosswalk.totalForItemVersion, 2);
   assert.deepEqual(
@@ -319,13 +313,7 @@ test("refreshing after one sibling is answered elsewhere drops the answered sibl
   assert.match(afterHtml, /1 other question/i);
 
   // Trying to open the answered sibling refreshes instead of opening it.
-  const stale = readPendingRequestCrosswalkSelection(
-    {
-      action: [OPEN_PENDING_REQUEST_ACTION],
-      requestId: [loadApproval.id],
-    },
-    queue,
-  );
+  const stale = readPendingRequestCrosswalkSelection(openLoad, queue);
   assert.equal(stale.status, "refreshed");
   assert.equal(stale.reason, "stale-or-missing");
   assert.deepEqual(accessibilityProblems(stale.view), []);
@@ -395,12 +383,12 @@ test("direct details refresh the list from the same snapshot when the request is
   }
 });
 
-test("direct helpers use only the saved ID and read current fields and siblings together", () => {
+test("matching saved requests pick up the current reason and siblings together", () => {
   const {
     queue,
     created: [download, load],
   } = makeApprovalPair();
-  const outdated = { ...download, version: "1.3.0", reason: "Old reason" };
+  const outdated = { ...download, reason: "Old reason" };
   let reads = 0;
   const reader = { list: () => (++reads === 1 ? queue.list() : []) };
   const crosswalk = buildPendingRequestKindCrosswalk(outdated, reader);
@@ -430,17 +418,14 @@ test("direct helpers use only the saved ID and read current fields and siblings 
 test("one selection uses one queue snapshot and the next selection sees new answers", () => {
   const {
     queue,
-    created: [current, sibling],
+    created: [, sibling],
   } = makeApprovalPair();
+  const [values] = listForms(queue);
   const before = queue.list();
   queue.answer(sibling.id, "no", "person");
   const after = queue.list();
   let reads = 0;
   const reader = { list: () => (++reads === 1 ? before : after) };
-  const values = {
-    action: [OPEN_PENDING_REQUEST_ACTION],
-    requestId: [current.id],
-  };
 
   const first = readPendingRequestCrosswalkSelection(values, reader);
   assert.equal(first.status, "open");
@@ -482,11 +467,9 @@ test("unanswered entries remain waiting across snapshot reopen", () => {
   ]);
 
   const [downloadReq, scoreReq] = created;
+  const [openDownload] = listForms(firstQueue);
   const firstOpen = readPendingRequestCrosswalkSelection(
-    {
-      action: [OPEN_PENDING_REQUEST_ACTION],
-      requestId: [downloadReq.id],
-    },
+    openDownload,
     firstQueue,
   );
   assert.equal(firstOpen.status, "open");
@@ -500,10 +483,7 @@ test("unanswered entries remain waiting across snapshot reopen", () => {
   });
 
   const secondOpen = readPendingRequestCrosswalkSelection(
-    {
-      action: [OPEN_PENDING_REQUEST_ACTION],
-      requestId: [downloadReq.id],
-    },
+    openDownload,
     reopenedQueue,
   );
   assert.equal(secondOpen.status, "open");
@@ -717,6 +697,125 @@ function inspectForms(section) {
   }
   return forms;
 }
+
+test("open buttons with a missing or repeated request key refresh instead of relying on the ID", () => {
+  const { queue } = makeApprovalPair();
+  const [form] = listForms(queue);
+  const { requestKey, ...idOnly } = form;
+  for (const values of [
+    idOnly,
+    { ...form, requestKey: [requestKey?.[0], requestKey?.[0]] },
+  ]) {
+    const result = readPendingRequestCrosswalkSelection(values, queue);
+    assert.equal(result.status, "refreshed");
+    assert.equal(result.reason, "invalid-selection");
+  }
+});
+
+test("old Inspect and list buttons cannot open an approval that reuses a refused score ID after restore", () => {
+  const scoreInput = {
+    kind: "score",
+    itemId: "skill:audit",
+    itemName: "Audit Helper",
+    version: "1.4.0",
+    operation: "load",
+    reason: "Review score",
+  };
+  const {
+    queue,
+    created: [score, download],
+  } = makeQueue([
+    scoreInput,
+    {
+      ...scoreInput,
+      kind: "approval",
+      operation: "download",
+      reason: "Review download",
+    },
+  ]);
+  const detail = pendingRequestDetailWithCrosswalkView(download, queue);
+  const list = readPendingRequestCrosswalkSelection({}, queue).view;
+  const oldForms = [detail, list].flatMap((view) => [
+    formsFromHtml(renderPage(view))[0],
+    formsFromHtml(renderUpdate(view).main)[0],
+  ]);
+  for (const form of oldForms) {
+    const opened = readPendingRequestCrosswalkSelection(form, queue);
+    assert.equal(opened.status, "open");
+    assert.deepEqual(opened.crosswalk.current, score);
+  }
+
+  queue.answer(score.id, "no", "person");
+  const { queue: restored } = makeQueue([], queue.snapshot());
+  assert.deepEqual(restored.list(), [download]);
+  const approval = restored.add({
+    ...scoreInput,
+    kind: "approval",
+    reason: "Review load",
+  });
+  assert.equal(approval.id, score.id);
+  const before = restored.snapshot();
+
+  for (const form of oldForms) {
+    let reads = 0;
+    const stale = readPendingRequestCrosswalkSelection(form, {
+      list: () => (++reads === 1 ? restored.list() : []),
+    });
+    assert.equal(reads, 1);
+    assert.equal(stale.status, "refreshed");
+    assert.equal(stale.reason, "stale-or-missing");
+    assert.match(stale.view.announcement, /2 unanswered requests waiting/i);
+    assert.deepEqual(accessibilityProblems(stale.view), []);
+    const [fresh] = submittedForms(...stale.view.body);
+    const reopened = readPendingRequestCrosswalkSelection(fresh, restored);
+    assert.equal(reopened.status, "open");
+    assert.deepEqual(reopened.crosswalk.current, approval);
+  }
+  assert.equal(buildPendingRequestKindCrosswalk(score, restored), null);
+  assert.equal(
+    pendingRequestDetailWithCrosswalkView(score, restored).title,
+    "Pending requests",
+  );
+  assert.deepEqual(restored.snapshot(), before);
+});
+
+test("saved requests and rendered forms require the exact item ID, version, operation and kind", () => {
+  const { created } = makeApprovalPair();
+  const [download, load] = created.map((request) => ({
+    ...request,
+    itemId: "skill:re\u0301\r\n\0\ud800",
+    version: 'v\r\n2"&<',
+  }));
+  const { reader, set } = makeSnapshotReader([download, load]);
+  const detail = pendingRequestDetailWithCrosswalkView(download, reader);
+  const list = readPendingRequestCrosswalkSelection({}, reader).view;
+  const [inspect] = formsFromHtml(renderPage(detail).normalize("NFC"));
+  const [, open] = formsFromHtml(renderUpdate(list).main.normalize("NFC"));
+  set([download, { ...load, reason: "Current reason" }]);
+  for (const values of [inspect, open]) {
+    const result = readPendingRequestCrosswalkSelection(values, reader);
+    assert.equal(result.status, "open");
+    assert.equal(result.crosswalk.current.reason, "Current reason");
+  }
+
+  for (const change of [
+    { itemId: load.itemId.normalize("NFC") },
+    { version: load.version.replace("\r\n", "\n") },
+    { operation: "download" },
+    { kind: "flagged" },
+  ]) {
+    set([{ ...load, ...change }]);
+    assert.equal(buildPendingRequestKindCrosswalk(load, reader), null);
+    const view = pendingRequestDetailWithCrosswalkView(load, reader);
+    assert.equal(view.title, "Pending requests");
+    for (const values of [inspect, open]) {
+      const result = readPendingRequestCrosswalkSelection(values, reader);
+      assert.equal(result.status, "refreshed");
+      assert.equal(result.reason, "stale-or-missing");
+      assert.deepEqual(result.view, view);
+    }
+  }
+});
 
 function reopenWithSimilarIds(approvalId = "req\r\n2", scoreId = "req\n2") {
   const {
