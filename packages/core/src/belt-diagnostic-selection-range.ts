@@ -302,15 +302,6 @@ function resolveSelection(
       return lineFallback;
     }
 
-    const entry = readKeyAndColon(text, colOffset, line.end, inFlow);
-    if (entry) {
-      const value = readValueSpan(text, entry.colonEnd, line.end, inFlow);
-      if (value) {
-        return { start: value.start, end: value.end, kind: "value" };
-      }
-      return lineFallback;
-    }
-
     // Block sequence item (e.g. duplicate entry in a list).
     if (
       text[colOffset] === "-" &&
@@ -325,6 +316,15 @@ function resolveSelection(
       const itemValue = readValueSpan(text, itemStart, line.end, false);
       if (itemValue) {
         return { start: itemValue.start, end: itemValue.end, kind: "value" };
+      }
+      return lineFallback;
+    }
+
+    const entry = readKeyAndColon(text, colOffset, line.end, inFlow);
+    if (entry) {
+      const value = readValueSpan(text, entry.colonEnd, line.end, inFlow);
+      if (value) {
+        return { start: value.start, end: value.end, kind: "value" };
       }
       return lineFallback;
     }

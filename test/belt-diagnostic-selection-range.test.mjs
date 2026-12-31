@@ -382,3 +382,60 @@ test("selects exact duplicate entry in a YAML block list", () => {
     "check links",
   );
 });
+
+test("falls back for duplicate mapping items and selects quoted scalars with colons", () => {
+  const mappingYaml = [
+    "format_version: 1",
+    "name: duplicate-item",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: skill",
+    "    name: sample-skill",
+    "    repo: github.com/example-org/sample-skills",
+    "    path: skills/sample-skill",
+    `    commit: ${VALID_COMMIT}`,
+    "  - kind: skill",
+    "    name: sample-skill",
+    "    repo: github.com/example-org/sample-skills",
+    "    path: skills/sample-skill",
+    `    commit: ${VALID_COMMIT}`,
+  ].join("\n");
+
+  const mappingResult = assertPreservesDiagnostics(mappingYaml, "portable");
+  const duplicateItem = mappingResult.problems.find(
+    (problem) => problem.field === "items[1]",
+  );
+  assert.ok(duplicateItem);
+  assert.equal(duplicateItem.selection?.kind, "line");
+  assert.equal(
+    mappingYaml.slice(
+      duplicateItem.selection.start,
+      duplicateItem.selection.end,
+    ),
+    "  - kind: skill",
+  );
+
+  const scalarYaml = [
+    "format_version: 1",
+    "name: duplicate-task",
+    "version: 1.0.0",
+    "tasks:",
+    '  - "audit: beacon"',
+    '  - "audit: beacon"',
+    "items: []",
+  ].join("\n");
+
+  const scalarResult = assertPreservesDiagnostics(scalarYaml, "portable");
+  const duplicateTask = scalarResult.problems.find(
+    (problem) => problem.field === "tasks[1]",
+  );
+  assert.ok(duplicateTask);
+  assert.equal(duplicateTask.selection?.kind, "value");
+  assert.equal(
+    scalarYaml.slice(
+      duplicateTask.selection.start,
+      duplicateTask.selection.end,
+    ),
+    '"audit: beacon"',
+  );
+});
