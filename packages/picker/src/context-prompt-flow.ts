@@ -54,6 +54,8 @@ export type ContextPromptState = {
   freeSpaceLabel: string;
   view: ContextSizeView | null;
   problem: string | null;
+  /** On Cancel, the saved answer reflects the editor's last read. */
+  cancelled?: true;
 };
 
 export type ContextPromptFlow = {
@@ -310,7 +312,7 @@ export function createContextPromptFlow(
 
       if (cancel) {
         editing = false;
-        return buildState(request, saved, false, null);
+        return { ...buildState(request, saved, false, null), cancelled: true };
       }
 
       if (action === "skip-context-size") {

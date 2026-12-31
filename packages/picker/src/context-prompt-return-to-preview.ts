@@ -135,8 +135,8 @@ export function createContextPromptReturnToPreview(
       state = await flow.handle(values);
       // Invalid input and storage errors leave the question open and the load suspended.
       if (state.problem !== null) return { state, resumed: false };
-      // Rebuild with the latest report, while retaining the just-saved setting.
-      state = await flow.open(active);
+      // Refresh after a write. Reopening on Cancel would lose its outcome.
+      if (!state.cancelled) state = await flow.open(active);
       const completed = state;
       await resumeCurrent();
       return { state: completed, resumed: true };
