@@ -120,6 +120,9 @@ function listingFields(merged: MergedListing<SourceListing>): ListingForIndex {
     listingUrl: nonEmpty(linked?.listingUrl) ?? "",
     sources,
   };
+  if (linked?.identityName && nonEmpty(linked.name) === name) {
+    result.identityName = linked.identityName;
+  }
   const repo = nonEmpty(merged.origin?.repo);
   const path = nonEmpty(merged.origin?.path);
   if (repo !== undefined) {

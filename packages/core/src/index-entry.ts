@@ -1,3 +1,8 @@
+import {
+  fullListingName,
+  stripUnsafe,
+} from "../../connectors/src/connector-contract.ts";
+
 export const CATEGORIES = [
   "software-development",
   "testing-and-quality",
@@ -35,6 +40,7 @@ export type IndexEntry = {
 };
 export type ListingForIndex = {
   name: string;
+  identityName?: string;
   listingUrl: string;
   sources: string[];
   description?: string;
@@ -259,8 +265,8 @@ function shorten(value: string | undefined, max: number): string | undefined {
   return value.slice(0, end);
 }
 
-function homeId(name: string): string {
-  return `skill:${JSON.stringify(["home", SKILLS_SH_HOME, name.trim()])}`;
+function homeId(name: string, identityName?: string): string {
+  return `skill:${JSON.stringify(["home", SKILLS_SH_HOME, fullListingName(name, identityName)])}`;
 }
 
 function storedHomeName(id: string): string | undefined {
@@ -281,7 +287,8 @@ function storedHomeName(id: string): string | undefined {
 
 function hasSkillsShSource(sources: readonly string[]): boolean {
   return sources.some(
-    (source) => typeof source === "string" && source.trim() === "skills.sh",
+    (source) =>
+      typeof source === "string" && stripUnsafe(source).trim() === "skills.sh",
   );
 }
 
@@ -297,7 +304,7 @@ export function listingEntryId(listing: ListingForIndex): string {
     Array.isArray(listing.sources) &&
     hasSkillsShSource(listing.sources)
   ) {
-    return homeId(listing.name);
+    return homeId(listing.name, listing.identityName);
   }
   return `skill:${JSON.stringify(["url", listing.listingUrl])}`;
 }
@@ -305,10 +312,10 @@ export function listingEntryId(listing: ListingForIndex): string {
 export function upgradeLegacyListing(entry: IndexEntry): IndexEntry {
   if (entry.kind.value !== "skill") return entry;
   if (entry.id !== LEGACY_HOME_ID) {
-    // Earlier named IDs used the untrimmed name. Read it from the ID,
+    // Earlier named IDs used the uncleaned name. Read it from the ID,
     // since the display field may have lost the end of the name.
     const name = storedHomeName(entry.id);
-    return name !== undefined && name !== name.trim()
+    return name !== undefined && name !== fullListingName(name)
       ? { ...entry, id: homeId(name) }
       : entry;
   }
@@ -321,6 +328,13 @@ export function upgradeLegacyListing(entry: IndexEntry): IndexEntry {
   }
   const id = homeId(entry.name);
   return id.length <= MAX_ID_LENGTH ? { ...entry, id } : entry;
+}
+
+export function isHomeListing(entry: IndexEntry): boolean {
+  return (
+    isLegacyHomePrefix(entry) ||
+    (entry.kind.value === "skill" && storedHomeName(entry.id) !== undefined)
+  );
 }
 
 export function isLegacyHomePrefix(entry: IndexEntry): boolean {
@@ -344,7 +358,7 @@ export function indexLegacyHomePrefixes(
   };
   for (const prefix of prefixes) {
     add(exact, homeId(prefix), prefix);
-    const start = prefix.trimStart();
+    const start = stripUnsafe(prefix).trimStart();
     const limit = MAX_NAME_LENGTH - (prefix.length - start.length);
     const names = byLimit.get(limit) ?? new Map<string, string[]>();
     add(names, start, prefix);

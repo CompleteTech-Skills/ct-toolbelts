@@ -1,5 +1,6 @@
-import { entryFromListing, listingEntryId } from "./index-entry.ts";
+import { entryFromListing } from "./index-entry.ts";
 import type { IndexEntry, ListingForIndex } from "./index-entry.ts";
+import { listingEntryId } from "./index-entry.ts";
 
 export type RepresentationStatus =
   "absent" | "preserved" | "shortened" | "omitted" | "rejected";

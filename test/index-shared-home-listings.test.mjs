@@ -354,14 +354,7 @@ test("detail URLs still coalesce across names and sources, and repo plus path ta
 });
 
 test("an oversized home identity is rejected without losing a valid neighbor", async () => {
-  const page = await domainPage(atlas);
-  const [valid] = page.results;
-  const name = "x".repeat(500);
-  page.results.push({
-    ...valid,
-    name,
-    listings: [{ ...valid.listings[0], name }],
-  });
+  const page = await domainPage(atlas, { ...quill, name: "x".repeat(500) });
   const file = memoryFile();
   const index = await openLocalIndex(file);
   const result = await ingestSearchBatch(index, "search", page, saved);
@@ -375,13 +368,16 @@ test("an oversized home identity is rejected without losing a valid neighbor", a
 
 test("a connector name cut at a space has one ID for direct saves and private batches", async () => {
   const name = "a".repeat(199);
-  const page = await domainPage({ ...atlas, name: name + " End", installs: 1 });
+  const original = name + " End";
+  const page = await domainPage({ ...atlas, name: original, installs: 1 });
   const [result] = page.results;
   const [listing] = result.listings;
   assert.equal(listing.name, name + " ");
-  const direct = entryFromListing(
-    { ...listing, sources: [listing.source] },
-    saved,
+  assert.deepEqual(checkListing(listing), listing);
+  const direct = homeEntry(original);
+  assert.equal(
+    entryFromListing({ ...listing, sources: [listing.source] }, saved).id,
+    direct.id,
   );
   const file = memoryFile();
   const index = await openLocalIndex(file);
@@ -394,7 +390,7 @@ test("a connector name cut at a space has one ID for direct saves and private ba
   assert.deepEqual(reopened.shareable(), []);
   assert.deepEqual(reopened.all(), batch.entries);
   assert.equal(direct.id, batch.entries[0].id);
-  assert.equal(direct.id, `skill:${JSON.stringify(["home", home, name])}`);
+  assert.equal(direct.id, `skill:${JSON.stringify(["home", home, original])}`);
 });
 
 test("old URL and untrimmed home IDs reconcile with the trimmed name", async () => {
@@ -723,7 +719,11 @@ test("a later add in the same legacy format replaces an incompatible saved versi
       const expected = { ...named, version: "2", private: true };
       assert.deepEqual(index.all(), [expected]);
       assert.deepEqual(JSON.parse(await file.read()).records, [
-        { scope, entry: expected },
+        {
+          scope,
+          entry: expected,
+          legacyFormat: id === oldId ? "url" : "untrimmed",
+        },
       ]);
       assert.deepEqual((await openLocalIndex(file)).all(), [expected]);
     }
@@ -862,4 +862,281 @@ test("the ledger uses surviving scopes for recovery and hides scopes of discarde
       );
     }
   }
+});
+
+test("connector batches keep distinct suffixes and protect the original direct save", async () => {
+  for (const prefix of ["A".repeat(200), "B".repeat(199) + "🌍"]) {
+    const first = { ...atlas, name: prefix + "B" };
+    const second = { ...quill, name: prefix + "C" };
+    const direct = homeEntry(first.name);
+    const sibling = homeEntry(second.name);
+    const file = memoryFile();
+    const index = await openLocalIndex(file);
+    await index.add("direct", [direct]);
+    await ingestSearchBatch(index, "search", await domainPage(first), {
+      ...saved,
+      private: true,
+    });
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.shareable(), []);
+    assert.deepEqual(reopened.all(), [{ ...direct, private: true }]);
+    const page = await domainPage(second, first, second);
+    for (const result of page.results) {
+      assert.equal(result.name, direct.name);
+      assert.ok(result.name.length <= 200);
+    }
+    for (const results of [page.results, page.results.toReversed()]) {
+      const batch = await ingestSearchBatch(
+        reopened,
+        "search",
+        { ...page, results },
+        saved,
+      );
+      assert.deepEqual(batch.rejected, []);
+      assert.deepEqual(batch.entries.map(({ id }) => id).sort(), [
+        direct.id,
+        sibling.id,
+      ]);
+    }
+    const final = await openLocalIndex(file);
+    assert.deepEqual(final.shareable(), [sibling]);
+    assert.equal(final.all().length, 2);
+  }
+});
+
+test("direct and stored skills.sh names use the connector's text cleaning", async () => {
+  const name = " At\u0000la\u202es ";
+  const canonical = homeEntry("Atlas");
+  const direct = homeEntry(name);
+  const page = await domainPage({ ...atlas, name });
+  assert.equal(direct.id, canonical.id);
+  const [listing] = page.results[0].listings;
+  const renamed = { ...listing, identityName: "B".repeat(201) };
+  assert.deepEqual(checkListing(renamed), listing);
+  assert.equal(
+    entryFromListing({ ...renamed, sources: ["skills.sh"] }, saved).id,
+    canonical.id,
+  );
+  for (const id of [
+    oldId,
+    `skill:${JSON.stringify(["home", home, name.trim()])}`,
+  ]) {
+    const file = await fileWithEntries({ ...direct, id });
+    const running = await openLocalIndex(file);
+    await ingestSearchBatch(running, "search", page, {
+      ...saved,
+      private: true,
+    });
+    assert.deepEqual((await openLocalIndex(file)).all(), [
+      { ...canonical, private: true },
+    ]);
+  }
+});
+
+test("a temporary URL-only prefix keeps each matching saved name through restart", async () => {
+  for (const name of [
+    "L".repeat(199),
+    "L".repeat(200),
+    "q".repeat(199) + "🌍",
+  ]) {
+    const full = { ...homeEntry(name), private: true, description: "Saved" };
+    const file = await fileWithEntries(full, homeEntry("Unrelated"));
+    const index = await openLocalIndex(file);
+    await index.refresh("search", [
+      {
+        ...full,
+        id: oldId,
+        private: false,
+        mayBeSaved: false,
+        description: "Temporary",
+      },
+    ]);
+    assert.ok(!(await file.read()).includes("Temporary"));
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.all(), [full]);
+    await reopened.add("public", [homeEntry(name)]);
+    assert.deepEqual((await openLocalIndex(file)).shareable(), []);
+  }
+});
+
+test("a temporary prefix keeps unmatched siblings without restoring replaced text", async () => {
+  const prefix = "Z".repeat(200);
+  const first = homeEntry(prefix + "A");
+  const second = homeEntry(prefix + "B");
+  const replacement = { ...first, version: "2" };
+  const temporary = {
+    ...first,
+    id: oldId,
+    mayBeSaved: false,
+    description: "Temporary",
+  };
+  for (const entries of [
+    [replacement, temporary],
+    [temporary, replacement],
+  ]) {
+    const file = await fileWithEntries(
+      { ...first, private: true, description: "Old" },
+      second,
+    );
+    await (await openLocalIndex(file)).refresh("search", entries);
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.all(), [
+      { ...replacement, private: true },
+      second,
+    ]);
+    assert.deepEqual(reopened.shareable(), [second]);
+  }
+});
+
+test("the ledger distinguishes private and withheld running prefixes without supplied scopes", async () => {
+  const prefix = "L".repeat(200);
+  const named = homeEntry(prefix);
+  const sibling = homeEntry(prefix + " more");
+  const other = homeEntry("Visible");
+  for (const isPrivate of [true, false]) {
+    const file = memoryFile();
+    const running = await openLocalIndex(file);
+    await running.add("session", [
+      { ...named, id: oldId, private: isPrivate, mayBeSaved: false },
+    ]);
+    assert.deepEqual(running.shareable(), []);
+    await (await openLocalIndex(file)).add("outside", [named, sibling, other]);
+    const report = await buildIndexRefreshStorageLedger({ running, file });
+    assert.equal(report.privateCounts.sessionOnly, 1);
+    assert.equal(report.privateCounts.recoveredOnly, isPrivate ? 2 : 0);
+    if (isPrivate) {
+      assert.deepEqual(
+        report.entries.map(({ id }) => id),
+        [other.id],
+      );
+      assert.ok(!JSON.stringify(report).includes(prefix));
+      assert.ok(!JSON.stringify(report).includes("outside"));
+    } else {
+      assert.equal(report.publicCounts.recoveredOnly, 3);
+      assert.deepEqual(
+        report.entries.find(({ id }) => id === named.id).recoveredScopes,
+        ["outside"],
+      );
+    }
+  }
+});
+
+test("successive legacy writes keep their format until a named observation wins", async () => {
+  const named = homeEntry("Atlas");
+  for (const id of [
+    oldId,
+    `skill:${JSON.stringify(["home", home, " Atlas"])}`,
+  ]) {
+    const first = {
+      ...named,
+      id,
+      version: "1",
+      private: true,
+      description: "Old",
+    };
+    const next = { ...named, id, version: "2" };
+    for (const fromFile of [false, true]) {
+      const file = fromFile ? await fileWithEntries(first) : memoryFile();
+      const running = await openLocalIndex(file);
+      if (fromFile) await running.add("unrelated", []);
+      else await running.add("search", [first]);
+      const index = fromFile ? await openLocalIndex(file) : running;
+      await index.add("search", [next]);
+      const reopened = await openLocalIndex(file);
+      const expected = { ...named, version: "2", private: true };
+      assert.deepEqual(reopened.all(), [expected]);
+      await reopened.add("search", [{ ...named, version: "2" }]);
+      await reopened.add("search", [{ ...first, version: "3" }]);
+      assert.deepEqual((await openLocalIndex(file)).all(), [expected]);
+    }
+  }
+});
+
+test("a separate temporary version survives removal of the private legacy scope only in memory", async () => {
+  const named = homeEntry("Atlas");
+  const durable = { ...named, version: "1", private: true };
+  const temporary = {
+    ...named,
+    version: "2",
+    mayBeSaved: false,
+    description: "Temporary",
+  };
+  for (const [savedId, temporaryId] of [
+    [oldId, named.id],
+    [named.id, oldId],
+  ]) {
+    const file = await fileWithEntries({ ...durable, id: savedId });
+    const index = await openLocalIndex(file);
+    await index.add("session", [{ ...temporary, id: temporaryId }]);
+    assert.deepEqual((await openLocalIndex(file)).all(), [durable]);
+    assert.equal(index.get(named.id).version, "1");
+    assert.ok(!(await file.read()).includes("Temporary"));
+    await index.refresh("search", []);
+    assert.deepEqual(index.all(), [{ ...temporary, private: true }]);
+    assert.deepEqual(index.shareable(), []);
+    assert.deepEqual((await openLocalIndex(file)).all(), []);
+  }
+});
+
+for (const format of ["URL-only", "named", "mixed"]) {
+  test(`a ${format} version round trip clears retired metadata but keeps privacy`, async () => {
+    const named = homeEntry("Atlas");
+    const prior = { ...named, id: oldId, version: "1", description: "Stale" };
+    const file = await fileWithEntries(prior);
+    const index = await openLocalIndex(file);
+    await index.add("search", [
+      {
+        ...named,
+        id: format === "named" ? named.id : oldId,
+        version: "2",
+        private: true,
+      },
+      { ...named, id: format === "URL-only" ? oldId : named.id, version: "1" },
+      {
+        ...named,
+        id: format === "URL-only" ? oldId : named.id,
+        version: "1",
+        sourceTags: ["New"],
+      },
+    ]);
+    const expected = [
+      { ...named, version: "1", private: true, sourceTags: ["New"] },
+    ];
+    assert.deepEqual(index.all(), expected);
+    assert.deepEqual((await openLocalIndex(file)).all(), expected);
+  });
+}
+
+test("reading another scope's incompatible URL record cannot retire matching saved metadata", async () => {
+  const named = { ...homeEntry("Atlas"), version: "1" };
+  const legacy = { ...named, id: oldId };
+  const records = [
+    { scope: "matching", entry: { ...legacy, description: "Still current" } },
+    { scope: "obsolete", entry: { ...legacy, version: "2", private: true } },
+    { scope: "named", entry: named },
+  ];
+  for (const order of [records, records.toReversed()]) {
+    const file = memoryFile();
+    await file.replace(JSON.stringify({ version: 1, records: order }));
+    const index = await openLocalIndex(file);
+    await index.add("unrelated", []);
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.getOutsideScope("named", named.id), {
+      ...named,
+      description: "Still current",
+      private: true,
+    });
+  }
+});
+
+test("recovery respects successive versions within a single stored scope", async () => {
+  const named = { ...homeEntry("Atlas"), version: "1" };
+  const legacy = { ...named, id: oldId };
+  const file = await fileWithEntries(
+    { ...legacy, description: "Stale" },
+    { ...legacy, version: "2", private: true },
+    named,
+  );
+  const index = await openLocalIndex(file);
+  assert.deepEqual(index.all(), [{ ...named, private: true }]);
 });

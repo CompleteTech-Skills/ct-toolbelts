@@ -4,6 +4,7 @@ import path from "node:path";
 import {
   checkIndexEntry,
   indexLegacyHomePrefixes,
+  isHomeListing,
   isLegacyHomePrefix,
   legacyHomeMatcher,
   LEGACY_HOME_ID,
@@ -35,6 +36,8 @@ export interface LocalIndex {
   get(id: string): IndexEntry | undefined;
   getOutsideScope(scope: string, id: string): IndexEntry | undefined;
   all(): IndexEntry[];
+  /** Original privacy of unresolved prefixes, which all() always withholds. */
+  homePrefixes?(): ScopedEntry[];
   shareable(): IndexEntry[];
 }
 
@@ -46,13 +49,15 @@ type Observation = {
   format: "url" | "untrimmed" | "current";
 };
 type ScopedObservation = Observation & { scope: string };
-type LegacyKey = { scope: string; id: string; format: Observation["format"] };
+type LegacyFormat = Exclude<Observation["format"], "current">;
+type LegacyFormats = Map<string, Map<string, LegacyFormat>>;
 type Scopes = Map<string, Map<string, IndexEntry>>;
-type StoredFile = { version: 1; records: ScopedEntry[] };
+type StoredRecord = ScopedEntry & { legacyFormat?: LegacyFormat };
+type StoredFile = { version: 1; records: StoredRecord[] };
 
 type ReadResult = {
   scopes: Scopes;
-  legacy: LegacyKey[];
+  formats: LegacyFormats;
 } & (
   | { status: "supported"; parseFailed?: boolean }
   | { status: "unsupported"; version: unknown }
@@ -67,11 +72,18 @@ function formatVersion(version: unknown): string {
   }
 }
 
-function observation(input: IndexEntry): Observation {
+function observation(input: IndexEntry, legacyFormat?: unknown): Observation {
   const entry = upgradeLegacyListing(input);
   // A migrated display prefix still has only the original URL-only evidence.
   if (isLegacyHomePrefix(entry)) return { entry, format: "url" };
-  if (input.id === entry.id) return { entry, format: "current" };
+  if (input.id === entry.id) {
+    const format =
+      (legacyFormat === "url" || legacyFormat === "untrimmed") &&
+      isHomeListing(entry)
+        ? legacyFormat
+        : "current";
+    return { entry, format };
+  }
   return { entry, format: input.id === LEGACY_HOME_ID ? "url" : "untrimmed" };
 }
 
@@ -80,7 +92,7 @@ function readScopes(
   observed?: ScopedEntry[],
 ): ReadResult {
   const scopes: Scopes = new Map();
-  const legacy: ScopedObservation[] = [];
+  const home: ScopedObservation[] = [];
   try {
     if (text !== undefined) {
       const parsed: unknown = JSON.parse(text);
@@ -98,7 +110,7 @@ function readScopes(
             status: "unsupported",
             version: envelope.version,
             scopes,
-            legacy: [],
+            formats: new Map(),
           };
         }
         const records = envelope.records;
@@ -111,7 +123,11 @@ function readScopes(
                 Array.isArray(record)
               )
                 continue;
-              const candidate = record as { scope?: unknown; entry?: unknown };
+              const candidate = record as {
+                scope?: unknown;
+                entry?: unknown;
+                legacyFormat?: unknown;
+              };
               if (
                 typeof candidate.scope !== "string" ||
                 candidate.scope.length === 0
@@ -120,13 +136,14 @@ function readScopes(
               const { scope } = candidate;
               const { entry, format } = observation(
                 checkIndexEntry(candidate.entry),
+                candidate.legacyFormat,
               );
               if (!entry.mayBeSaved) continue;
               observed?.push({ scope, entry });
               let byId = scopes.get(scope);
               if (!byId) scopes.set(scope, (byId = new Map()));
-              if (format === "current") byId.set(entry.id, entry);
-              else legacy.push({ scope, entry, format });
+              if (isHomeListing(entry)) home.push({ scope, entry, format });
+              else byId.set(entry.id, entry);
             } catch {
               // Damaged records are independent; retain the valid records around them.
             }
@@ -136,62 +153,98 @@ function readScopes(
     }
   } catch {
     // A damaged index is rebuilt from the next successful source refresh.
-    return { status: "supported", scopes, legacy: [], parseFailed: true };
+    return {
+      status: "supported",
+      scopes,
+      formats: new Map(),
+      parseFailed: true,
+    };
   }
-  const retained = reconcileLegacyListings(scopes, legacy);
+  const formats = reconcileHomeListings(scopes, home, "snapshot");
   protectLegacyPrefixes(scopes);
-  return { status: "supported", scopes, legacy: retained };
+  return { status: "supported", scopes, formats };
 }
 
-function reconcileLegacyListings(
-  scopes: Scopes,
-  legacy: ScopedObservation[],
-): LegacyKey[] {
-  if (legacy.length === 0) return [];
-  const retained: LegacyKey[] = [];
+const formatPriority = { url: 0, untrimmed: 1, current: 2 };
 
-  // Process URL-only records first, then untrimmed named IDs and finally
-  // canonical names. Pick the preferred saved version across all scopes.
-  legacy.sort(
-    (a, b) => Number(b.format === "url") - Number(a.format === "url"),
-  );
+function updateSaved(
+  prior: Observation | undefined,
+  incoming: Observation,
+): Observation {
+  if (!prior) return incoming;
+  const [first, last] =
+    formatPriority[incoming.format] >= formatPriority[prior.format]
+      ? [prior, incoming]
+      : [incoming, prior];
+  if (first.entry.version !== last.entry.version) return last;
+  return {
+    entry: mergeEntries([first.entry, last.entry]),
+    format: last.format,
+  };
+}
+
+function reconcileHomeListings(
+  scopes: Scopes,
+  observations: readonly ScopedObservation[],
+  mode: "snapshot" | "update",
+): LegacyFormats {
+  const formats: LegacyFormats = new Map();
   const groups = new Map<string, ScopedObservation[]>();
-  for (const record of legacy) {
+  for (const record of observations) {
     const group = groups.get(record.entry.id) ?? [];
     group.push(record);
     groups.set(record.entry.id, group);
   }
-  for (const [scope, byId] of scopes) {
-    for (const [id, entry] of byId) {
-      const group = groups.get(id);
-      if (!group) continue;
-      group.push({ scope, entry, format: "current" });
-      byId.delete(id);
+  for (const [id, group] of groups) {
+    const saved = new Map<string, Observation>();
+    const temporary = new Map<string, IndexEntry>();
+    let preferred: Observation | undefined;
+    let isPrivate = false;
+    for (const record of group) {
+      const { scope, entry, format } = record;
+      isPrivate ||= entry.private;
+      // A search scope has its own lifetime. Never merge its text into storage.
+      if (!entry.mayBeSaved) {
+        const prior = temporary.get(scope);
+        temporary.set(
+          scope,
+          prior && prior.version === entry.version
+            ? mergeEntries([prior, entry])
+            : entry,
+        );
+        continue;
+      }
+
+      // Only a live update can retire a different scope's metadata. File order
+      // across scopes says nothing about when their versions were observed.
+      const wins =
+        !preferred ||
+        formatPriority[format] >= formatPriority[preferred.format];
+      if (
+        mode === "update" &&
+        preferred &&
+        preferred.entry.version !== entry.version
+      ) {
+        if (!wins) continue;
+        saved.clear();
+      }
+      if (wins) preferred = record;
+      saved.set(scope, updateSaved(saved.get(scope), record));
+    }
+    for (const [scope, entry] of temporary) {
+      if (!saved.has(scope))
+        scopes.get(scope)!.set(id, { ...entry, private: isPrivate });
+    }
+    for (const [scope, { entry, format }] of saved) {
+      if (entry.version !== preferred?.entry.version) continue;
+      scopes.get(scope)!.set(id, { ...entry, private: isPrivate });
+      if (format === "current") continue;
+      let byId = formats.get(scope);
+      if (!byId) formats.set(scope, (byId = new Map()));
+      byId.set(id, format);
     }
   }
-  for (const group of groups.values()) {
-    const preferred =
-      group.findLast(({ entry }) => entry.mayBeSaved) ?? group.at(-1)!;
-    const isPrivate = group.some(({ entry }) => entry.private);
-    const original = new Map<string, LegacyKey>();
-    for (const { scope, entry, format } of group) {
-      if (entry.version !== preferred.entry.version) continue;
-      const byId = scopes.get(scope)!;
-      const current = byId.get(entry.id);
-      // Never persist text from a temporary observation.
-      if (current?.mayBeSaved && !entry.mayBeSaved) continue;
-      const merged =
-        current?.mayBeSaved === entry.mayBeSaved
-          ? mergeEntries([current, entry])
-          : entry;
-      byId.set(entry.id, { ...merged, private: isPrivate });
-      // A canonical key in memory does not imply a named record on disk.
-      if (format === "current") original.delete(scope);
-      else original.set(scope, { scope, id: entry.id, format });
-    }
-    retained.push(...original.values());
-  }
-  return retained;
+  return formats;
 }
 
 // Refresh keeps saved metadata only when the entire batch has no saveable
@@ -214,12 +267,19 @@ function retainSavedCopies(
   }
   if (temporary.size === 0) return;
 
-  // A shortened display name is ambiguous. Keep the saved prefix separate
-  // when a possible full name has no durable replacement.
+  // Either side can have only a display prefix. Retain each possible saved
+  // match separately unless the batch replaces that particular identity.
+  const incoming = new Set<string>();
+  for (const { entry } of inputs) {
+    if (temporary.has(entry.id) && isLegacyHomePrefix(entry))
+      incoming.add(entry.name);
+  }
+  const matches = legacyHomeMatcher(incoming);
   const prefixes = new Map<string, IndexEntry>();
   for (const prior of previous.values()) {
-    if (prior.mayBeSaved && isLegacyHomePrefix(prior) && !saved.has(prior.id))
-      prefixes.set(prior.name, prior);
+    if (!prior.mayBeSaved || saved.has(prior.id)) continue;
+    if (matches(prior.id)) current.set(prior.id, prior);
+    if (isLegacyHomePrefix(prior)) prefixes.set(prior.name, prior);
   }
   if (prefixes.size === 0) return;
   const find = indexLegacyHomePrefixes(prefixes.keys());
@@ -368,31 +428,6 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
   let openedSupported = initial.status === "supported";
 
   let tail: Promise<void> = Promise.resolve();
-  const snapshot = (): ScopedEntry[] =>
-    [...scopes].flatMap(([scope, byId]) =>
-      [...byId.values()]
-        .filter((entry) => entry.mayBeSaved)
-        .map((entry) => ({ scope, entry })),
-    );
-  const commit = (
-    next: Map<string, Map<string, IndexEntry>>,
-  ): Promise<void> => {
-    const operation = tail.then(async () => {
-      const records: StoredFile["records"] = [...next].flatMap(
-        ([scope, byId]) =>
-          [...byId.values()]
-            .filter((entry) => entry.mayBeSaved)
-            .map((entry) => ({ scope, entry })),
-      );
-      await file.replace(
-        JSON.stringify({ version: 1, records } satisfies StoredFile),
-      );
-      scopes.clear();
-      for (const [scope, byId] of next) scopes.set(scope, byId);
-    });
-    tail = operation.catch(() => undefined);
-    return operation;
-  };
   const validate = (entries: readonly IndexEntry[]): Observation[] => {
     if (!Array.isArray(entries))
       throw new TypeError("entries must be an array");
@@ -462,19 +497,17 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
           }
           next.set(scope, current);
         }
-        // Compare retained records in their original format, before new
-        // observations of the same format, until the migration is written.
-        const legacy: ScopedObservation[] = [];
-        for (const { scope, id, format } of latest.legacy) {
-          const current = next.get(scope)!;
-          const entry = current.get(id);
-          if (entry) {
-            legacy.push({ scope, entry, format });
-            current.delete(entry.id);
+        // Keep both old and current home IDs in observation order. Reducing
+        // current IDs first would lose intermediate version changes.
+        const home: ScopedObservation[] = [];
+        for (const [scope, values] of next) {
+          for (const [id, entry] of values) {
+            if (isHomeListing(entry)) {
+              const format = latest.formats.get(scope)?.get(id) ?? "current";
+              home.push({ scope, entry, format });
+              values.delete(id);
+            } else addMember(id, values);
           }
-        }
-        for (const values of next.values()) {
-          for (const id of values.keys()) addMember(id, values);
         }
         for (const { scope, checked } of prepared) {
           const previous =
@@ -482,8 +515,8 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
           const current = next.get(scope)!;
           for (const { entry, format } of checked) {
             const priorPrivate = previous?.get(entry.id)?.private === true;
-            if (format !== "current") {
-              legacy.push({
+            if (isHomeListing(entry)) {
+              home.push({
                 scope,
                 format,
                 entry: { ...entry, private: entry.private || priorPrivate },
@@ -532,7 +565,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
             addMember(entry.id, current);
           }
         }
-        reconcileLegacyListings(next, legacy);
+        const formats = reconcileHomeListings(next, home, "update");
         protectLegacyPrefixes(
           next,
           replace && !discardPrevious ? base : undefined,
@@ -544,7 +577,11 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
           ([name, values]) =>
             [...values.values()]
               .filter((entry) => entry.mayBeSaved)
-              .map((entry) => ({ scope: name, entry })),
+              .map((entry) => ({
+                scope: name,
+                entry,
+                legacyFormat: formats.get(name)?.get(entry.id),
+              })),
         );
         await file.replace(
           JSON.stringify({
@@ -591,6 +628,12 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       return entries.length === 0 ? undefined : mergeForRead(entries);
     },
     all,
+    homePrefixes: () =>
+      [...scopes].flatMap(([scope, entries]) =>
+        [...entries.values()]
+          .filter(isLegacyHomePrefix)
+          .map((entry) => ({ scope, entry: copy(entry) })),
+      ),
     shareable: () =>
       all()
         .filter((entry) => !entry.private)

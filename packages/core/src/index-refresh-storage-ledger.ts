@@ -20,7 +20,7 @@ export type LedgerScopeInput = {
 };
 
 export type BuildIndexRefreshStorageLedgerOptions = {
-  running: Pick<LocalIndex, "all">;
+  running: Pick<LocalIndex, "all" | "homePrefixes">;
   file: Pick<IndexFile, "read">;
   scopes?: readonly LedgerScopeInput[];
 };
@@ -228,6 +228,7 @@ export async function buildIndexRefreshStorageLedger(
   const runningEntries = options.running
     .all()
     .map((entry) => upgradeLegacyListing(checkIndexEntry(entry)));
+  const runningPrefixes = options.running.homePrefixes?.();
   const runningById = new Map<string, IndexEntry>();
   for (const entry of runningEntries) {
     runningById.set(entry.id, entry);
@@ -273,12 +274,18 @@ export async function buildIndexRefreshStorageLedger(
   // failed. Only explicitly private prefixes restrict possible full names.
   const privateIds = new Set<string>();
   const prefixes = new Set<string>();
-  const scoped = [...supplied, ...storedRecords];
+  const scoped = [...supplied, ...storedRecords, ...(runningPrefixes ?? [])];
   for (const { entry } of scoped) {
     if (entry.private && isLegacyHomePrefix(entry)) prefixes.add(entry.name);
     if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
   }
-  for (const entry of [...runningEntries, ...recovered]) {
+  for (const entry of runningEntries) {
+    // Plain snapshots only have the privacy flag on the entry itself.
+    if (!runningPrefixes && entry.private && isLegacyHomePrefix(entry))
+      prefixes.add(entry.name);
+    if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
+  }
+  for (const entry of recovered) {
     if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
   }
   const matches = legacyHomeMatcher(prefixes);
