@@ -68,7 +68,7 @@ async function treeSnapshot(root) {
     }
   }
   await walk(root);
-  return entries.sort(([a], [b]) => a.localeCompare(b));
+  return entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
 }
 
 function makeBackend(inventory) {
@@ -145,13 +145,24 @@ test("same belt pins keep divergent revisions isolated across sessions", async (
     recursive: true,
   });
   await mkdir(join(project, "src"), { recursive: true });
+  await mkdir(join(project, "case"), { recursive: true });
   await writeFile(
     join(project, ".agents", "skills", "preexisting", "SKILL.md"),
     "Existing project skill.\r\n",
     "utf8",
   );
   await writeFile(join(project, "src", "app.js"), "export {};\r\n", "utf8");
+  await writeFile(join(project, "case", "a"), "lowercase", "utf8");
+  await writeFile(join(project, "case", "B"), "uppercase", "utf8");
   const initialTree = await treeSnapshot(project);
+  assert.deepEqual(
+    initialTree.filter(([name]) => name.startsWith("case/")),
+    [
+      ["case/B", createHash("sha256").update("uppercase").digest("hex")],
+      ["case/a", createHash("sha256").update("lowercase").digest("hex")],
+    ],
+    "tree snapshots use locale-independent path ordering",
+  );
   const store = openPinStore(nodePinFile(settings, project));
   const savePin = async (pin) =>
     store.pin({ belt: pin.belt, project: pin.project, madeIn: pin.agent });
