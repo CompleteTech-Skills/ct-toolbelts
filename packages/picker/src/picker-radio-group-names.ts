@@ -220,14 +220,22 @@ function keyboardPositionByRadio(
     occupied.add(id);
     ids.set(item.node, id);
   }
-  const withIds = (nodes: readonly ViewNode[]): ViewNode[] =>
-    nodes.map((node) => {
+  const withIds = (
+    nodes: readonly ViewNode[],
+    insideHidden = false,
+  ): ViewNode[] =>
+    nodes.map((node): ViewNode => {
       if (typeof node === "string") return node;
+      const hidden =
+        insideHidden ||
+        hasAttribute(node, "hidden") ||
+        hasAttribute(node, "inert");
+      if (hidden) return "";
       const id = ids.get(node);
       return {
         ...node,
         attrs: id === undefined ? node.attrs : { ...node.attrs, id },
-        children: withIds(node.children),
+        children: withIds(node.children, hidden),
       };
     });
   const ordered = checkKeyboardReadingOrder({

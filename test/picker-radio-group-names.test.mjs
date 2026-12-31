@@ -57,6 +57,42 @@ test("reports indistinguishable radio questions and their keyboard positions", (
   );
 });
 
+test("hidden questions do not shift visible radio keyboard positions", () => {
+  const report = checkRadioGroupNames(
+    view(
+      el(
+        "form",
+        {},
+        el(
+          "fieldset",
+          { hidden: true },
+          el("legend", {}, "Keep this pin?"),
+          option("hidden-choice", "yes", "Yes"),
+          option("hidden-choice", "no", "No"),
+        ),
+        question("choice-a", "Keep this pin?", null, "", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]),
+        question("choice-b", "Keep this pin?", null, "", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]),
+      ),
+    ),
+  );
+
+  assert.deepEqual(
+    report.indistinguishableGroups[0].groups.map(
+      (group) => group.keyboardPositions,
+    ),
+    [
+      [0, 1],
+      [2, 3],
+    ],
+  );
+});
+
 test("keeps repeated labels distinct when associated question descriptions differ", () => {
   const report = checkRadioGroupNames(
     view(
