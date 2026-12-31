@@ -82,6 +82,7 @@ type ParsedKeyMeta = {
   readonly isMembership: boolean;
   readonly scope: string | null;
   readonly approvalVersionBaseKey: string | null;
+  readonly approvalVersionDetails: string | null;
 };
 
 const COMPARED_FIELDS: readonly TrustRowField[] = [
@@ -136,6 +137,7 @@ function parseKeyMeta(row: TrustRow): ParsedKeyMeta {
       isMembership: false,
       scope: null,
       approvalVersionBaseKey: null,
+      approvalVersionDetails: null,
     };
   }
   if (!Array.isArray(parsed)) {
@@ -143,6 +145,7 @@ function parseKeyMeta(row: TrustRow): ParsedKeyMeta {
       isMembership: false,
       scope: null,
       approvalVersionBaseKey: null,
+      approvalVersionDetails: null,
     };
   }
   if (parsed.length === 3 && parsed[2] === "membership") {
@@ -150,6 +153,7 @@ function parseKeyMeta(row: TrustRow): ParsedKeyMeta {
       isMembership: true,
       scope: "organization",
       approvalVersionBaseKey: null,
+      approvalVersionDetails: null,
     };
   }
   if (parsed.length === 8) {
@@ -164,24 +168,74 @@ function parseKeyMeta(row: TrustRow): ParsedKeyMeta {
           parsed[3],
           parsed[4],
           parsed[6],
-          parsed[7],
         ])
       : null;
+    const observedVersions = Array.isArray(parsed[7])
+      ? parsed[7]
+          .filter(
+            (entry): entry is [string, string] =>
+              Array.isArray(entry) &&
+              entry.length === 2 &&
+              typeof entry[0] === "string" &&
+              typeof entry[1] === "string",
+          )
+          .map(
+            ([itemId, version]) => `${cleanText(itemId)} ${cleanText(version)}`,
+          )
+          .sort(compareText)
+      : [];
     return {
       isMembership: false,
       scope,
       approvalVersionBaseKey,
+      approvalVersionDetails:
+        parsed[5] === null ||
+        typeof parsed[5] === "string" ||
+        observedVersions.length > 0
+          ? JSON.stringify({
+              approved: parsed[5],
+              observed: observedVersions,
+            })
+          : null,
     };
   }
   return {
     isMembership: false,
     scope: null,
     approvalVersionBaseKey: null,
+    approvalVersionDetails: null,
   };
 }
 
 function freezeRow(row: TrustRow): TrustRow {
   return Object.freeze({ ...row });
+}
+
+function formatApprovalVersionDetails(row: TrustRow): string {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(row.key);
+  } catch {
+    return "none";
+  }
+  if (!Array.isArray(parsed) || parsed.length !== 8) return "none";
+  const details: string[] = [];
+  if (typeof parsed[5] === "string") {
+    details.push(cleanText(parsed[5]));
+  }
+  if (Array.isArray(parsed[7])) {
+    for (const entry of parsed[7]) {
+      if (
+        Array.isArray(entry) &&
+        entry.length === 2 &&
+        typeof entry[0] === "string" &&
+        typeof entry[1] === "string"
+      ) {
+        details.push(`${cleanText(entry[0])} ${cleanText(entry[1])}`);
+      }
+    }
+  }
+  return details.join(", ") || "none";
 }
 
 function rowChanges(
@@ -294,7 +348,7 @@ export function diffTrustSnapshots(
       unmatchedRemoved.push(beforeRow);
       continue;
     }
-    const changes = rowChanges(beforeRow, afterRow);
+    const changes = [...rowChanges(beforeRow, afterRow)];
     if (changes.length === 0) {
       rawUnchanged.push(afterRow);
     } else {
@@ -360,8 +414,23 @@ export function diffTrustSnapshots(
       continue;
     const beforeRow = removedGroup[0];
     const afterRow = addedGroup[0];
-    if (beforeRow.version === afterRow.version) continue;
-    const changes = rowChanges(beforeRow, afterRow);
+    const beforeVersion = parseKeyMeta(beforeRow).approvalVersionDetails;
+    const afterVersion = parseKeyMeta(afterRow).approvalVersionDetails;
+    if (beforeVersion === afterVersion) continue;
+    const changes = [...rowChanges(beforeRow, afterRow)];
+    const versionChange = Object.freeze({
+      field: "version" as const,
+      before: formatApprovalVersionDetails(beforeRow),
+      after: formatApprovalVersionDetails(afterRow),
+    });
+    const versionChangeIndex = changes.findIndex(
+      (change) => change.field === "version",
+    );
+    if (versionChangeIndex === -1) {
+      changes.push(versionChange);
+    } else {
+      changes[versionChangeIndex] = versionChange;
+    }
     if (changes.length === 0) continue;
     pairedRemovedKeys.add(beforeRow.key);
     pairedAddedKeys.add(afterRow.key);

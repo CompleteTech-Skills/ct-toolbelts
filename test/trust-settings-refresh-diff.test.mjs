@@ -417,6 +417,41 @@ test("reports unambiguous approval version changes and preserves both keys", () 
   assert.match(html, /version: 2\.1\.0 .* 2\.2\.0/);
 });
 
+test("pairs never-ask observed version changes and renders the item version", () => {
+  const snapshot = (version) => {
+    const grant = makeGrant({
+      scope: "belt",
+      scopeId: "belt:launch-website",
+      itemId: "belt:launch-website",
+      setting: "never-ask",
+      observedVersions: [{ itemId: "skill:example", version }],
+    });
+    delete grant.approvedVersion;
+    return checkTrustState({
+      grants: [saved(grant, "Launch Website")],
+      organizations: [],
+    });
+  };
+
+  const before = snapshot("1.0.0");
+  const after = snapshot("1.1.0");
+  const diff = diffTrustSnapshots(before, after);
+  const html = renderTrustSettingsRefreshDiffPage(before, after);
+
+  assert.equal(diff.changed.length, 1);
+  assert.equal(diff.changed[0].match, "approval-version");
+  assert.deepEqual(diff.added, []);
+  assert.deepEqual(diff.removed, []);
+  assert.deepEqual(diff.changed[0].changes, [
+    {
+      field: "version",
+      before: "skill:example 1.0.0",
+      after: "skill:example 1.1.0",
+    },
+  ]);
+  assert.match(html, /version: skill:example 1\.0\.0 .* skill:example 1\.1\.0/);
+});
+
 test("does not guess edits for unrelated or ambiguous rows", () => {
   const before = checkTrustState({
     grants: [
