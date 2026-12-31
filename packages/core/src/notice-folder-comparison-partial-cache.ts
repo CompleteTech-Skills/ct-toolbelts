@@ -313,6 +313,7 @@ function indexComparisons(comparisons: readonly CachedFolderComparison[]): {
         });
       } else if (existing.complete === null) {
         existing.complete = normalized;
+        if (existing.incomplete) existing.ambiguous = true;
       } else if (!sameChanges(existing.complete, normalized)) {
         existing.ambiguous = true;
       }
@@ -326,6 +327,7 @@ function indexComparisons(comparisons: readonly CachedFolderComparison[]): {
           incomplete: true,
         });
       } else {
+        if (existing.complete !== null) existing.ambiguous = true;
         existing.incomplete = true;
       }
     }

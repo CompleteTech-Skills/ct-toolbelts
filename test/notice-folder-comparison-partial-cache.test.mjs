@@ -311,6 +311,36 @@ test("marks conflicting duplicate comparisons as missing/ambiguous", () => {
   assert.match(row.summary, /Conflicting/i);
 });
 
+test("marks complete and incomplete duplicates as ambiguous in either order", () => {
+  const notice = makeGroupedNotice({
+    folders: [{ name: "alpha-skill", folder: "skills/alpha" }],
+  });
+  const complete = makeComplete(REPO, "skills/alpha", COMMIT_A, COMMIT_B);
+  const incomplete = makeIncomplete(REPO, "skills/alpha", COMMIT_A, COMMIT_B, [
+    { repository: REPO, folder: "skills/alpha", commit: COMMIT_B },
+  ]);
+
+  for (const comparisons of [
+    [complete, incomplete],
+    [incomplete, complete],
+  ]) {
+    const [joined] = joinGroupedNoticesWithComparisons([notice], comparisons);
+    const [row] = joined.folders;
+    assert.equal(joined.status, "missing");
+    assert.deepEqual(joined.counts, {
+      changed: 0,
+      unchanged: 0,
+      missing: 1,
+      total: 1,
+    });
+    assert.equal(row.status, "missing");
+    assert.equal(row.comparisonReason, "ambiguous");
+    assert.equal(row.counts, null);
+    assert.equal(row.changes, null);
+    assert.match(row.summary, /Conflicting/i);
+  }
+});
+
 test("ignores cross-folder and malformed comparisons without mutating inputs", () => {
   const notice = makeGroupedNotice({
     folders: [{ name: "alpha-skill", folder: "skills/alpha" }],
