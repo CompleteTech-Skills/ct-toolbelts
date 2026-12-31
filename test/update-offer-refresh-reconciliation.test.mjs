@@ -252,6 +252,67 @@ test("one changed server tool appears as a new conflict and not as already incor
   assert.match(html, /site-tools\/check_images/);
 });
 
+test("same-label changed skill commits stay outstanding with both identities", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const additions = [skill("link-check", "skills/link-check", COMMIT_B)];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [...initial.belt.items],
+  });
+  const stored = await library.replaceIfUnchanged(
+    initial.entry.id,
+    initial.entry.text,
+    JSON.stringify(latestBelt, null, 2),
+    initial.entry.origin,
+  );
+  assert.equal(stored.status, "stored");
+  const fresh = offerBeltUpdate(stored.entry, latestBelt, [
+    skill("link-check", "skills/link-check-v2", COMMIT_C),
+  ]);
+  assert.ok(fresh);
+  const result = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(result.alreadyIncorporated, []);
+  assert.deepEqual(result.stillOutstanding, [
+    `link-check (commit ${COMMIT_B} → ${COMMIT_C})`,
+  ]);
+  assert.equal(result.hasRemainingGains, true);
+});
+
+test("same-label changed tool fingerprints stay outstanding with both identities", async (t) => {
+  const library = await createTempLibrary(t);
+  const startBelt = baseBelt({
+    items: [toolServer("site-tools", [["inspect", FP_1]])],
+  });
+  const initial = await putBelt(library, startBelt);
+  const additions = [toolServer("site-tools", [["check_links", FP_2]])];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [toolServer("site-tools", [["inspect", FP_1]])],
+  });
+  const stored = await library.replaceIfUnchanged(
+    initial.entry.id,
+    initial.entry.text,
+    JSON.stringify(latestBelt, null, 2),
+    initial.entry.origin,
+  );
+  assert.equal(stored.status, "stored");
+  const fresh = offerBeltUpdate(stored.entry, latestBelt, [
+    toolServer("site-tools", [["check_links", FP_3]]),
+  ]);
+  assert.ok(fresh);
+  const result = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(result.alreadyIncorporated, []);
+  assert.deepEqual(result.stillOutstanding, [
+    `site-tools/check_links (fingerprint ${FP_2} → ${FP_3})`,
+  ]);
+  assert.equal(result.hasRemainingGains, true);
+});
+
 test("a renamed skill with a changed commit is reported as a conflict by identity", async (t) => {
   const library = await createTempLibrary(t);
   const initial = await putBelt(library, baseBelt());

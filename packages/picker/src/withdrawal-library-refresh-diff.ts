@@ -15,7 +15,7 @@ export type WithdrawalLibraryRefreshDiffRow = {
   readonly beltName: string;
   readonly version: string;
   readonly previous: LibraryNoticeRow | null;
-  readonly current: LibraryNoticeRow;
+  readonly current: LibraryNoticeRow | null;
 };
 
 export type WithdrawalLibraryUncertainRow = WithdrawalLibraryRefreshDiffRow & {
@@ -48,6 +48,7 @@ function previousMap(
     }
     result.set(key, row);
   }
+
   return result;
 }
 
@@ -84,7 +85,8 @@ export function withdrawalLibraryRefreshDiff(
 
   for (const row of rows) {
     const before = row.previous?.noticeCheck;
-    const after = row.current.noticeCheck;
+    const after = row.current?.noticeCheck;
+    if (!after) continue;
     if (
       after.status === "warn" &&
       before?.status !== "warn" &&
@@ -108,6 +110,31 @@ export function withdrawalLibraryRefreshDiff(
       input.current.snapshotStatus !== "current" ||
       input.current.lastChecked === null;
     if (answerMayBeOutdated) {
+      uncertain.push({
+        ...row,
+        message:
+          input.refresh === "failed"
+            ? "The notice refresh failed; this copy's current notice status is not confirmed."
+            : "The saved notice check is stale or missing; this copy's current notice status is not confirmed.",
+      });
+    }
+  }
+
+  const currentKeys = new Set(input.current.rows.map(entryKey));
+  for (const previous of input.previous.rows) {
+    if (currentKeys.has(entryKey(previous))) continue;
+    const row: WithdrawalLibraryRefreshDiffRow = {
+      id: previous.id,
+      source: previous.source,
+      beltName: previous.beltName,
+      version: previous.version,
+      previous,
+      current: null,
+    };
+    if (previous.noticeCheck.status !== "warn") continue;
+    if (currentIsFresh) {
+      noLongerPresent.push(row);
+    } else {
       uncertain.push({
         ...row,
         message:

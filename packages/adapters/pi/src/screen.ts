@@ -248,6 +248,16 @@ function graphemes(text: string): string[] {
   return Array.from(graphemeSegmenter.segment(text), (part) => part.segment);
 }
 
+function cursorAtOrAfterOffset(text: string, offset: number): number {
+  let consumed = 0;
+  const parts = graphemes(text);
+  for (let index = 0; index < parts.length; index += 1) {
+    consumed += parts[index]?.length ?? 0;
+    if (consumed >= offset) return index + 1;
+  }
+  return parts.length;
+}
+
 export function createScreen(
   view: ScreenView,
   emit: (event: ScreenEvent) => void,
@@ -539,9 +549,9 @@ export function createScreen(
       const beforeCursor = parts.slice(0, queryCursor).join("");
       parts.splice(queryCursor, 0, ...insertion);
       queryText = parts.join("");
-      queryCursor = Math.min(
-        graphemes(beforeCursor + insertion.join("")).length,
-        graphemes(queryText).length,
+      queryCursor = cursorAtOrAfterOffset(
+        queryText,
+        beforeCursor.length + insertion.join("").length,
       );
     }
   }

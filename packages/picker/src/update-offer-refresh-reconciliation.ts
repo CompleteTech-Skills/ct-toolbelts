@@ -133,6 +133,44 @@ function matchesFreshGain(
   return fresh.gained.includes(label);
 }
 
+function changedGainDetail(
+  rejectedItem: BeltItem | undefined,
+  label: string,
+  fresh: BeltUpdateOffer,
+): string | null {
+  if (rejectedItem?.kind === "skill") {
+    const changed = gainedItemForLabel(fresh, label);
+    return changed &&
+      changed.kind === "skill" &&
+      changed.commit !== rejectedItem.commit
+      ? `${label} (commit ${rejectedItem.commit} → ${changed.commit})`
+      : null;
+  }
+  if (rejectedItem?.kind === "tool") {
+    const [, ...nameParts] = label.split("/");
+    const name = nameParts.join("/");
+    const rejectedTool = rejectedItem.tools.find((tool) => tool.name === name);
+    const changed = fresh.items.find(
+      (item) =>
+        item.kind === "tool" &&
+        item.server === rejectedItem.server &&
+        item.tools.some(
+          (tool) =>
+            tool.name === name &&
+            tool.fingerprint !== rejectedTool?.fingerprint,
+        ),
+    );
+    const freshTool =
+      changed?.kind === "tool"
+        ? changed.tools.find((tool) => tool.name === name)
+        : undefined;
+    return rejectedTool && freshTool
+      ? `${label} (fingerprint ${rejectedTool.fingerprint} → ${freshTool.fingerprint})`
+      : null;
+  }
+  return null;
+}
+
 function hasChangedIdentityConflict(
   rejectedItem: BeltItem | undefined,
   label: string,
@@ -247,6 +285,10 @@ export function reconcileUpdateOffers(
     const rejectedItem = gainedItemForLabel(rejected, label);
     if (fresh && matchesFreshGain(rejectedItem, label, fresh)) {
       stillOutstanding.push(label);
+    } else if (fresh && freshGained.includes(label)) {
+      stillOutstanding.push(
+        changedGainDetail(rejectedItem, label, fresh) ?? label,
+      );
     } else if (
       !fresh
         ? !freshConflictSet.has(label)

@@ -187,6 +187,46 @@ test("an older clear snapshot after a failed refresh is not described as fresh c
   assert.doesNotMatch(diff.summary, /freshly cleared|cleared/i);
 });
 
+test("a warned copy missing from a fresh list is no longer present", () => {
+  const previous = overview(
+    [entry("gone", "saved"), entry("kept", "imported")],
+    snapshot([{ reason: "Prior warning." }], CHECKED_BEFORE),
+  );
+  const current = overview(
+    [entry("kept", "imported")],
+    snapshot([{ reason: "Prior warning." }], CHECKED_NOW),
+  );
+  const diff = withdrawalLibraryRefreshDiff({
+    previous,
+    current,
+    refresh: "succeeded",
+  });
+  assert.deepEqual(
+    diff.noLongerPresent.map((row) => row.id),
+    ["gone"],
+  );
+  assert.equal(diff.noLongerPresent[0].previous.noticeCheck.status, "warn");
+  assert.equal(diff.noLongerPresent[0].current, null);
+  assert.match(diff.summary, /1 notices no longer present/);
+});
+
+test("a missing warned copy stays uncertain when refresh is failed or stale", () => {
+  const previous = overview(
+    [entry("gone", "saved")],
+    snapshot([{ reason: "Prior warning." }], CHECKED_BEFORE),
+  );
+  const staleCurrent = overview([], snapshot([], CHECKED_BEFORE));
+  for (const [refresh, current] of [
+    ["failed", staleCurrent],
+    ["succeeded", overview([], snapshot([], "2026-12-20T10:00:00.000Z"))],
+  ]) {
+    const diff = withdrawalLibraryRefreshDiff({ previous, current, refresh });
+    assert.deepEqual(diff.noLongerPresent, []);
+    assert.equal(diff.uncertain.length, 1);
+    assert.equal(diff.uncertain[0].current, null);
+  }
+});
+
 test("a successful refresh with a regressed snapshot leaves changed rows uncertain", () => {
   const entries = [entry("saved-one", "saved")];
   const previousWarning = overview(

@@ -79,6 +79,14 @@ test("recomputes the cursor when a combining mark joins text around the caret", 
   assert.equal(betweenLetters.query(), "a\u0301Xb");
 });
 
+test("insertion cursor lands after a grapheme formed with following text", () => {
+  const screen = createScreen(makeView({ query: "👩👩" }), () => {});
+  screen.handleInput("\x1b[H");
+  screen.handleInput("👩‍");
+  screen.handleInput("X");
+  assert.equal(screen.query(), "👩‍👩X👩");
+});
+
 test("result-only updates preserve the draft and cursor; changed host queries replace it", () => {
   const screen = createScreen(makeView({ query: "abcd" }), () => {});
   screen.handleInput("\x1b[H");
