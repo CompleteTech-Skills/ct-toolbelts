@@ -224,22 +224,25 @@ export async function saveForkAfterConflict(o: {
     return { status: "changed" };
   }
 
-  const parsed: unknown = JSON.parse(current.text);
-  if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+  const parsed = readBelt(
+    current.text,
+    current.origin === "imported" ? "portable" : "local",
+  );
+  if (!parsed.ok) {
     return { status: "changed" };
   }
-  const belt = parsed as Record<string, unknown>;
+  const belt = parsed.belt;
   const text = JSON.stringify(
     {
       format_version: 1,
       name,
       version: "1.0.0",
-      ...(typeof belt.description === "string"
+      ...(belt.description !== undefined
         ? { description: belt.description }
         : {}),
-      ...(typeof belt.license === "string" ? { license: belt.license } : {}),
-      ...(Array.isArray(belt.tasks) ? { tasks: belt.tasks } : {}),
-      ...(typeof belt.category === "string" ? { category: belt.category } : {}),
+      ...(belt.license !== undefined ? { license: belt.license } : {}),
+      ...(belt.tasks !== undefined ? { tasks: [...belt.tasks] } : {}),
+      ...(belt.category !== undefined ? { category: belt.category } : {}),
       items: comparison.items,
     },
     null,

@@ -32,7 +32,31 @@ const base = () => ({
   items: [skill("base", "base", "a".repeat(40))],
 });
 
-async function fixture(t) {
+function beltText(belt, format) {
+  if (format === "json") return JSON.stringify(belt, null, 2);
+  const quote = (value) => JSON.stringify(value);
+  return [
+    `format_version: ${belt.format_version}`,
+    `name: ${quote(belt.name)}`,
+    `version: ${quote(belt.version)}`,
+    `description: ${quote(belt.description)}`,
+    `license: ${quote(belt.license)}`,
+    "tasks:",
+    ...belt.tasks.map((task) => `  - ${quote(task)}`),
+    `category: ${quote(belt.category)}`,
+    "items:",
+    ...belt.items.flatMap((item) => [
+      "  - kind: skill",
+      `    name: ${quote(item.name)}`,
+      `    repo: ${quote(item.repo)}`,
+      `    path: ${quote(item.path)}`,
+      `    commit: ${quote(item.commit)}`,
+    ]),
+    "",
+  ].join("\n");
+}
+
+async function fixture(t, format = "json") {
   const dir = await mkdtemp(join(tmpdir(), "fork-after-conflict-"));
   const root = await realpath(dir);
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -43,7 +67,7 @@ async function fixture(t) {
     now: () => new Date("2026-12-30T12:00:00.000Z"),
   });
   const belt = base();
-  const seed = await library.put(JSON.stringify(belt, null, 2), "imported");
+  const seed = await library.put(beltText(belt, format), "imported");
   assert.equal(seed.status, "stored");
   const gains = [
     skill("alpha", "alpha", "b".repeat(40)),
@@ -56,11 +80,9 @@ async function fixture(t) {
     version: "1.3.0",
     description: "Edited while reviewing.",
   };
-  const replaced = await library.put(
-    JSON.stringify(latest, null, 2),
-    "imported",
-    { replace: true },
-  );
+  const replaced = await library.put(beltText(latest, format), "imported", {
+    replace: true,
+  });
   assert.equal(replaced.status, "stored");
   return { belt, gains, library, original: replaced.entry, reviewed };
 }
@@ -163,7 +185,7 @@ test("shows a concurrent replacement as changed instead of treating it as absorb
 });
 
 test("saves a reviewed fork without changing the latest original, and reports a new-name collision", async (t) => {
-  const f = await fixture(t);
+  const f = await fixture(t, "yaml");
   const currentBelt = readBelt(f.original.text, "portable");
   assert.equal(currentBelt.ok, true);
   if (!currentBelt.ok) return;
