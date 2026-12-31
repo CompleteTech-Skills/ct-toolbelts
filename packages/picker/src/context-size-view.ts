@@ -39,7 +39,7 @@ export function contextSizeView(
   problem?: string,
   attempted?: ContextSizeDraft,
   currentValue?: string,
-  canCancel = false,
+  editId?: string,
 ): ContextSizeView {
   const draft =
     problem !== undefined &&
@@ -116,11 +116,11 @@ export function contextSizeView(
       el("button", { type: "submit" }, "Not sure"),
     ),
   ];
-  if (canCancel) {
+  if (editId !== undefined && saved.state !== "unasked") {
     body.push(
       actionForm(
         "cancel-context-size",
-        pair,
+        { ...pair, editId },
         el("button", { type: "submit" }, "Cancel"),
       ),
     );

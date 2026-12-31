@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   changeContext,
   startContext,
@@ -63,14 +64,24 @@ export type ContextPromptFlow = {
   edit(request?: ContextPromptRequest): Promise<ContextPromptState>;
   /** Dismiss the preview without submitting an answer, including the first question. */
   dismiss(latestRequest?: ContextPromptRequest): ContextPromptState;
+  /** Check the displayed form before a preview starts an asynchronous refresh. */
+  validate(values: ActionValues): ContextPromptState | null;
   handle(
     values: ActionValues,
-    cancelRequest?: ContextPromptRequest,
+    latestRequest?: ContextPromptRequest,
+    refreshedAnswer?: ContextSizeAnswer,
   ): Promise<ContextPromptState>;
 };
 
 function copyKey(key: ContextKey): ContextKey {
   return { agent: key.agent, model: key.model };
+}
+
+const wrongPair = "This answer does not match the displayed agent and model.";
+const saving = "The context size is already being saved.";
+
+function matchesKey(key: ContextKey, other: Partial<ContextKey>): boolean {
+  return key.agent === other.agent && key.model === other.model;
 }
 
 function copyReport(report: ContextReport): ContextReport {
@@ -110,7 +121,9 @@ function copyChange(change: ContextChange): ContextChange {
     : { type: change.type, items: change.items.map(copyContextItem) };
 }
 
-function copyRequest(request: ContextPromptRequest): ContextPromptRequest {
+export function copyContextPromptRequest(
+  request: ContextPromptRequest,
+): ContextPromptRequest {
   return {
     ...request,
     key: copyKey(request.key),
@@ -156,16 +169,17 @@ function buildContext(
   return startContext({ report, userSetting });
 }
 
-function canCancelEdit(editing: boolean, saved: ContextSizeAnswer): boolean {
-  return editing && saved.state !== "unasked";
-}
+type Prompt = {
+  request: ContextPromptRequest;
+  saved: ContextSizeAnswer;
+  editId?: string;
+  draft?: ContextSizeDraft;
+  writing: boolean;
+};
 
 function buildState(
-  request: ContextPromptRequest,
-  saved: ContextSizeAnswer,
-  editing: boolean,
-  problem: string | null,
-  draft?: ContextSizeDraft,
+  { request, saved, editId, draft }: Prompt,
+  problem: string | null = null,
 ): ContextPromptState {
   const key = copyKey(request.key);
   const report = copyReport(request.report);
@@ -200,7 +214,7 @@ function buildState(
       Number.isFinite(remaining) && remaining >= 0 ? remaining : null;
   }
   const freeSpaceLabel = freeSpaceText(freeSpaceTokens, estimate);
-  const showView = editing || shouldPrompt;
+  const showView = editId !== undefined || shouldPrompt;
   const view = showView
     ? contextSizeView(
         key,
@@ -208,7 +222,7 @@ function buildState(
         problem ?? undefined,
         draft,
         undefined,
-        canCancelEdit(editing, answer),
+        editId,
       )
     : null;
 
@@ -231,160 +245,151 @@ function buildState(
 export function createContextPromptFlow(
   store: ContextSizeStore,
 ): ContextPromptFlow {
-  let currentRequest: ContextPromptRequest | undefined;
-  let currentSaved: ContextSizeAnswer | undefined;
-  let editing = false;
+  let current: Prompt | undefined;
   let promptId = 0;
-  let activeId = 0;
 
-  function requireCurrent(): {
-    request: ContextPromptRequest;
-    saved: ContextSizeAnswer;
-  } {
-    if (currentRequest === undefined || currentSaved === undefined) {
+  function requireCurrent(): Prompt {
+    if (!current) {
       throw new Error("Context prompt flow must be opened before handling");
     }
-    return { request: currentRequest, saved: currentSaved };
+    return current;
+  }
+
+  async function activate(source: ContextPromptRequest, editId?: string) {
+    const id = ++promptId;
+    const request = copyContextPromptRequest(source);
+    const saved = await store.get(request.key);
+    const prompt = { request, saved, editId, writing: false };
+    if (id === promptId) current = prompt;
+    return buildState(prompt);
   }
 
   function dismiss(latestRequest?: ContextPromptRequest): ContextPromptState {
-    const { request, saved } = requireCurrent();
+    const prompt = requireCurrent();
+    if (prompt.writing) return buildState(prompt, saving);
+    if (latestRequest && !matchesKey(prompt.request.key, latestRequest.key)) {
+      return buildState(prompt, wrongPair);
+    }
+    if (latestRequest) prompt.request = copyContextPromptRequest(latestRequest);
+    prompt.editId = undefined;
+    prompt.draft = undefined;
+    return { ...buildState(prompt), cancelled: true };
+  }
+
+  async function write(
+    prompt: Prompt,
+    attempted?: string,
+  ): Promise<ContextPromptState> {
+    let answer: ContextSizeAnswer;
+    if (attempted === undefined) {
+      answer = { state: "skipped" };
+    } else {
+      const checked = readContextSize({ tokens: [attempted] });
+      if (!checked.ok) {
+        prompt.draft = { value: attempted, status: "unsaved" };
+        return buildState(prompt, checked.message);
+      }
+      answer = { state: "set", tokens: checked.tokens };
+    }
+
+    // A later open or edit has its own prompt, even for the same pair.
+    prompt.writing = true;
+    try {
+      if (answer.state === "skipped") await store.skip(prompt.request.key);
+      else await store.set(prompt.request.key, answer.tokens);
+    } catch {
+      prompt.draft =
+        attempted === undefined
+          ? undefined
+          : { value: attempted, status: "save unconfirmed" };
+      return buildState(prompt, saveError(attempted));
+    } finally {
+      prompt.writing = false;
+    }
+    prompt.saved = answer;
+    prompt.editId = undefined;
+    prompt.draft = undefined;
+    return buildState(prompt);
+  }
+
+  function validate(values: ActionValues): ContextPromptState | null {
+    const prompt = requireCurrent();
+    const { request, saved, editId } = prompt;
+    function invalid(message: string) {
+      return buildState(prompt, message);
+    }
     if (
-      latestRequest &&
-      (latestRequest.key.agent !== request.key.agent ||
-        latestRequest.key.model !== request.key.model)
-    ) {
-      return buildState(
-        request,
+      editId === undefined &&
+      !shouldAskContextSize(
+        request.report.totalWindow,
         saved,
-        editing,
-        "This answer does not match the displayed agent and model.",
+        request.personPresent,
+      )
+    ) {
+      return invalid(
+        "No context size prompt is open for this agent and model.",
       );
     }
-    currentRequest = latestRequest ? copyRequest(latestRequest) : request;
-    editing = false;
-    return {
-      ...buildState(currentRequest, saved, false, null),
-      cancelled: true,
-    };
+
+    const action = contextSizeAction(values);
+    if (
+      action !== "save-context-size" &&
+      action !== "skip-context-size" &&
+      action !== "cancel-context-size"
+    ) {
+      return invalid("Unknown context size action.");
+    }
+    if (
+      !matchesKey(request.key, {
+        agent: singleValue(values, "agent"),
+        model: singleValue(values, "model"),
+      })
+    ) {
+      return invalid(wrongPair);
+    }
+    if (
+      action === "cancel-context-size" &&
+      (editId === undefined ||
+        saved.state === "unasked" ||
+        singleValue(values, "editId") !== editId)
+    ) {
+      return invalid("This Cancel button does not match the current edit.");
+    }
+    if (prompt.writing) return invalid(saving);
+    return null;
   }
 
   return {
     dismiss,
-
-    async open(request: ContextPromptRequest): Promise<ContextPromptState> {
-      const thisPromptId = ++promptId;
-      const nextRequest = copyRequest(request);
-      const saved = await store.get(nextRequest.key);
-      if (promptId === thisPromptId) {
-        activeId = thisPromptId;
-        currentRequest = nextRequest;
-        currentSaved = saved;
-        editing = false;
-      }
-      return buildState(nextRequest, saved, false, null);
+    validate,
+    open(request) {
+      return activate(request);
     },
-
-    async edit(request?: ContextPromptRequest): Promise<ContextPromptState> {
-      const source = request === undefined ? requireCurrent().request : request;
-      const thisPromptId = ++promptId;
-      const nextRequest = copyRequest(source);
-      const saved = await store.get(nextRequest.key);
-      if (promptId === thisPromptId) {
-        activeId = thisPromptId;
-        currentRequest = nextRequest;
-        currentSaved = saved;
-        editing = true;
-      }
-      return buildState(nextRequest, saved, true, null);
+    async edit(request) {
+      return activate(request ?? requireCurrent().request, randomUUID());
     },
-
-    async handle(values, cancelRequest) {
-      const { request, saved } = requireCurrent();
-      const owner = activeId;
-      const wasEditing = editing;
-      const displayed =
-        wasEditing ||
-        shouldAskContextSize(
-          request.report.totalWindow,
-          saved,
-          request.personPresent,
-        );
-
-      if (!displayed) {
-        return buildState(
-          request,
-          saved,
-          false,
-          "No context size prompt is open for this agent and model.",
-        );
-      }
-
-      function showProblem(message: string, draft?: ContextSizeDraft) {
-        return buildState(request, saved, wasEditing, message, draft);
-      }
-
+    async handle(values, latestRequest, refreshedAnswer) {
+      const problem = validate(values);
+      if (problem) return problem;
       const action = contextSizeAction(values);
-      const cancel =
-        action === "cancel-context-size" && canCancelEdit(wasEditing, saved);
-      if (
-        action !== "save-context-size" &&
-        action !== "skip-context-size" &&
-        !cancel
-      ) {
-        return showProblem("Unknown context size action.");
-      }
+      if (action === "cancel-context-size") return dismiss(latestRequest);
 
-      const agent = singleValue(values, "agent");
-      const model = singleValue(values, "model");
-      if (agent !== request.key.agent || model !== request.key.model) {
-        return showProblem(
-          "This answer does not match the displayed agent and model.",
-        );
-      }
-
-      if (cancel) return dismiss(cancelRequest);
-
-      if (action === "skip-context-size") {
-        try {
-          await store.skip(request.key);
-        } catch {
-          return showProblem(saveError());
+      const prompt = requireCurrent();
+      if (latestRequest && refreshedAnswer) {
+        if (!matchesKey(prompt.request.key, latestRequest.key)) {
+          return buildState(prompt, wrongPair);
         }
-        const nextSaved: ContextSizeAnswer = { state: "skipped" };
-        if (activeId === owner) {
-          currentSaved = nextSaved;
-          editing = false;
-        }
-        return buildState(request, nextSaved, false, null);
+        prompt.request = copyContextPromptRequest(latestRequest);
+        prompt.saved = copyAnswer(refreshedAnswer);
+        // A refresh continues this edit, including any correction.
+        prompt.editId ??= randomUUID();
       }
-
-      const attempted = singleValue(values, "tokens") ?? "";
-      const checked = readContextSize({ tokens: [attempted] });
-      if (!checked.ok) {
-        return showProblem(checked.message, {
-          value: attempted,
-          status: "unsaved",
-        });
-      }
-
-      try {
-        await store.set(request.key, checked.tokens);
-      } catch {
-        return showProblem(saveError(attempted), {
-          value: attempted,
-          status: "save unconfirmed",
-        });
-      }
-      const nextSaved: ContextSizeAnswer = {
-        state: "set",
-        tokens: checked.tokens,
-      };
-      if (activeId === owner) {
-        currentSaved = nextSaved;
-        editing = false;
-      }
-      return buildState(request, nextSaved, false, null);
+      return write(
+        prompt,
+        action === "save-context-size"
+          ? (singleValue(values, "tokens") ?? "")
+          : undefined,
+      );
     },
   };
 }
