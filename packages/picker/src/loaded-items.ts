@@ -68,6 +68,65 @@ function rowText(row: LoadedRow): string {
   return `${row.kind}: ${row.name} — about ${row.tokens} tokens (estimate)`;
 }
 
+function normalizeLabelKey(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function unloadButtonLabels(rows: readonly LoadedRow[]): string[] {
+  const nameCounts = new Map<string, number>();
+  const nameKindCounts = new Map<string, number>();
+  for (const row of rows) {
+    const nameKey = normalizeLabelKey(row.name);
+    nameCounts.set(nameKey, (nameCounts.get(nameKey) ?? 0) + 1);
+    const nameKindKey = `${row.kind}\0${nameKey}`;
+    nameKindCounts.set(nameKindKey, (nameKindCounts.get(nameKindKey) ?? 0) + 1);
+  }
+
+  const qualified = new Set<number>();
+  function labelWithId(index: number): string {
+    qualified.add(index);
+    const row = rows[index];
+    return `Unload ${row.kind} ${row.name} (${row.id})`;
+  }
+
+  const labels = rows.map((row, index) => {
+    const nameKey = normalizeLabelKey(row.name);
+    if ((nameCounts.get(nameKey) ?? 0) <= 1) {
+      return `Unload ${row.name}`;
+    }
+    const nameKindKey = `${row.kind}\0${nameKey}`;
+    if ((nameKindCounts.get(nameKindKey) ?? 0) <= 1) {
+      return `Unload ${row.kind} ${row.name}`;
+    }
+    return labelWithId(index);
+  });
+
+  // A generated label, even a numbered one, can match another item's name.
+  // Qualify each row at most once, then number any remaining ties in list order.
+  while (true) {
+    const groups = new Map<string, number[]>();
+    for (const [index, label] of labels.entries()) {
+      const key = normalizeLabelKey(label);
+      const group = groups.get(key);
+      if (group) group.push(index);
+      else groups.set(key, [index]);
+    }
+    if (groups.size === labels.length) return labels;
+
+    for (const group of groups.values()) {
+      if (group.length === 1) continue;
+      const unqualified = group.filter((index) => !qualified.has(index));
+      if (unqualified.length > 0) {
+        for (const index of unqualified) labels[index] = labelWithId(index);
+      } else {
+        for (const [position, index] of group.entries()) {
+          labels[index] += ` (${position + 1} of ${group.length})`;
+        }
+      }
+    }
+  }
+}
+
 export function unloadControlId(itemId: string): string {
   const digest = createHash("sha256").update(itemId, "utf8").digest("hex");
   return `unload-item-${digest}`;
@@ -109,11 +168,12 @@ export function loadedItemsView(
   if (loaded.length === 0) {
     loadedChildren.push(el("p", {}, "No loaded items."));
   } else {
+    const buttonLabels = unloadButtonLabels(loaded);
     loadedChildren.push(
       el(
         "ul",
         {},
-        ...loaded.map((row) =>
+        ...loaded.map((row, index) =>
           el(
             "li",
             {},
@@ -125,7 +185,7 @@ export function loadedItemsView(
               el(
                 "button",
                 { type: "submit", id: unloadControlId(row.id) },
-                `Unload ${row.name}`,
+                buttonLabels[index],
               ),
             ),
           ),

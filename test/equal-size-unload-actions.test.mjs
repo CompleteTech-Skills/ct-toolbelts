@@ -518,8 +518,8 @@ test("tied tools with identical display names break ties by qualified id and unl
   assert.deepEqual(
     forms.map((f) => [f.buttonText, f.actionValues.item]),
     [
-      ["Unload a/b/c", [firstById]],
-      ["Unload a/b/c", [secondById]],
+      [`Unload tool a/b/c (${firstById})`, [firstById]],
+      [`Unload tool a/b/c (${secondById})`, [secondById]],
     ],
   );
 
