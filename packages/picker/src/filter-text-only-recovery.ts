@@ -1,11 +1,11 @@
 import type { IndexEntry } from "../../core/src/index-entry.ts";
-import {
-  hasEffectiveQueryText,
-  searchIndex,
-} from "../../core/src/index-search.ts";
+import { searchIndex } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
 import type { IndexFilters } from "./index-filters.ts";
 import { actionForm, el, type ViewElement } from "./picker-view.ts";
+
+// Filtered navigation checks the original characters before search applies NFKC.
+const SEARCHABLE_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
 
 export type FilterTextOnlyRecovery = {
   readonly available: boolean;
@@ -18,7 +18,7 @@ export type FilterTextOnlyRecovery = {
 
 function copyActiveFilters(filters: IndexFilters): IndexFilters {
   const copy: IndexFilters = {};
-  if (filters.task !== undefined && hasEffectiveQueryText(filters.task)) {
+  if (filters.task !== undefined && SEARCHABLE_CHARACTER.test(filters.task)) {
     copy.task = filters.task;
   }
   if (filters.category !== undefined) {
@@ -66,7 +66,7 @@ export function buildFilterTextOnlyRecovery(
   const retainedFilters = copyActiveFilters(filters);
   const queryText = text.trim();
   if (
-    !hasEffectiveQueryText(queryText) ||
+    !SEARCHABLE_CHARACTER.test(queryText) ||
     !hasAnyFilter(retainedFilters) ||
     entries.length === 0
   ) {

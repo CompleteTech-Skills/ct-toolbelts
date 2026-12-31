@@ -119,6 +119,52 @@ test("offers a keyboard-accessible clear-text action retaining stated task, cate
   );
 });
 
+test("retains the same task and restores the same count as filtered navigation", () => {
+  const entries = [
+    entry("first", { task: "review tm" }),
+    entry("second", { task: "review pdf" }),
+  ];
+  const index = makeIndex(entries);
+  for (const [task, count] of [
+    ["™", 2],
+    ["tm", 1],
+  ]) {
+    const filters = { task, kind: "skill" };
+    const previous = startFilteredNavigation(index, { text: "zzzz", filters });
+    const recovery = buildFilterTextOnlyRecovery(entries, "zzzz", filters);
+    assert.equal(recovery.available, true);
+    const values = formValues(recovery.control);
+    const outcome = handleFilteredNavigation(index, values, { previous });
+
+    assert.equal(outcome.ok, true);
+    assert.equal(outcome.state.result.total, count);
+    assert.equal(recovery.restoredCount, outcome.state.result.total);
+    assert.deepEqual(recovery.retainedFilters, previous.filters);
+    assert.deepEqual(recovery.retainedFilters, outcome.state.filters);
+    assert.deepEqual(values.task, task === "™" ? undefined : [task]);
+  }
+
+  const taskOnly = buildFilterTextOnlyRecovery(entries, "zzzz", { task: "™" });
+  assert.equal(taskOnly.available, false);
+  assert.deepEqual(taskOnly.retainedFilters, {});
+});
+
+test("ignores symbol-only search text that normalizes to letters", () => {
+  const entries = [entry("document", { task: "review pdf" })];
+  const filters = { kind: "skill" };
+  const text = " ™ ";
+  const current = startFilteredNavigation(makeIndex(entries), {
+    text,
+    filters,
+  });
+  assert.equal(current.text, "");
+  assert.equal(current.result.total, 1);
+
+  const recovery = buildFilterTextOnlyRecovery(entries, text, filters);
+  assert.equal(recovery.available, false);
+  assert.equal(recovery.control, null);
+});
+
 test("uses inferred fields without mutating caller entries and restores through navigation", () => {
   const unlabelled = entry("scan-packages", {
     name: "Package Scanner",
