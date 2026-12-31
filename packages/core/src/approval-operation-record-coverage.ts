@@ -172,19 +172,39 @@ function unverifiedReview(
           }),
         ];
 
-  return Object.freeze({
-    informationalOnly: true,
-    grantsPermission: false,
-    selectsWinningSetting: false,
+  const reasonGroups =
+    recordCount === 0
+      ? []
+      : [
+          Object.freeze({
+            outcome: "unverified" as const,
+            reason: decision.reason,
+            requiresHumanApproval: decision.requiresHumanApproval,
+            positions: frozenPositions,
+            witnessCount: recordCount,
+            soleWitnessPosition: recordCount === 1 ? 0 : null,
+            matchesNoEvidenceOutcome: true,
+            matchesNoEvidenceReason: true,
+            matchesNoEvidenceHumanApproval: true,
+            matchesNoEvidence: true,
+          }),
+        ];
+
+  const review = {
+    informationalOnly: true as const,
+    grantsPermission: false as const,
+    selectsWinningSetting: false as const,
     noEvidence: decision,
     evaluations: Object.freeze(evaluations),
     byOutcome,
     outcomeGroups: Object.freeze(outcomeGroups),
+    reasonGroups: Object.freeze(reasonGroups),
     essentialPositions: Object.freeze(recordCount === 1 ? [0] : []),
     redundantPositions: Object.freeze(recordCount > 1 ? positions : []),
     hasMultipleOutcomes: false,
     recordCount,
-  });
+  };
+  return Object.freeze(review);
 }
 
 function evaluateStep(

@@ -584,6 +584,19 @@ test("keeps ambiguous and mismatched facts unresolved as unverified", () => {
   assert.equal(mismatchedReport.steps[1].identityStatus, "unverified");
   assert.equal(mismatchedReport.steps[2].identityStatus, "unverified");
   assert.equal(mismatchedReport.steps[3].identityStatus, "unverified");
+  for (const stepIndex of [1, 2, 3]) {
+    const review = mismatchedReport.steps[stepIndex].review;
+    const [reasonGroup] = review.reasonGroups;
+    assert.equal(reasonGroup.outcome, "unverified");
+    assert.equal(reasonGroup.reason, review.noEvidence.reason);
+    assert.equal(reasonGroup.requiresHumanApproval, true);
+    assert.deepEqual(reasonGroup.positions, [0]);
+    assert.equal(reasonGroup.matchesNoEvidence, true);
+  }
+  assert.notEqual(
+    mismatchedReport.steps[1].review.reasonGroups[0].reason,
+    mismatchedReport.steps[2].review.reasonGroups[0].reason,
+  );
   assert.deepEqual(mismatchedReport.patterns[0].matchingRecordPositions, [0]);
   assert.deepEqual(mismatchedReport.patterns[0].indistinguishableSteps, [
     "download",
