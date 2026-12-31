@@ -25,9 +25,9 @@ function page(source, ...paths) {
   });
 }
 
-function skill(hit) {
+function skill(hit, id = hit.id) {
   return {
-    ref: { kind: "skill", id: hit.id },
+    ref: { kind: "skill", id },
     item: {
       kind: "skill",
       name: hit.name,
@@ -36,6 +36,18 @@ function skill(hit) {
       commit: "a".repeat(40),
     },
     foundOn: hit.foundOn[0],
+  };
+}
+
+function siteTool(id) {
+  return {
+    ref: { kind: "tool", id },
+    item: {
+      kind: "tool",
+      server: "site",
+      tools: [{ name: "check", fingerprint: "sha256:" + "b".repeat(64) }],
+    },
+    foundOn: "skills.sh",
   };
 }
 
@@ -265,15 +277,7 @@ test("a caller's result-to-ref mapping only matches actual additions of the same
   const results = page("skills.sh", "a", "b");
   const [hit, other] = results.results;
   const completion = start(["links", "layout"], results);
-  const tool = {
-    ref: { kind: "tool", id: "site/check" },
-    item: {
-      kind: "tool",
-      server: "site",
-      tools: [{ name: "check", fingerprint: "sha256:" + "b".repeat(64) }],
-    },
-    foundOn: "skills.sh",
-  };
+  const tool = siteTool("site/check");
   const ids = new Map([["layout", [hit.id, other.id]]]);
   const refs = new Map([
     [hit.id, tool.ref],
@@ -328,5 +332,69 @@ test("a pathless listing matches by result ID only while that ID is current", as
   assert.deepEqual(draftRemainingOptions(completion, ids), [
     { need: "speed", alreadyAdded: [], remaining: [], stale: [hit.id] },
   ]);
+  checkSaveSet(completion, draftItem);
+});
+
+for (const kind of ["tool", "skill"]) {
+  test(`an explicit ${kind} reference cannot be borrowed by an unmapped result`, async () => {
+    const results = page("skills.sh", "a", "b", undefined);
+    const [hit, other, pathless] = results.results;
+    const collision = kind === "tool" ? other : pathless;
+    const draftItem =
+      kind === "tool" ? siteTool(collision.id) : skill(hit, collision.id);
+    const completion = start(["links", "layout"], results);
+    await completion.addSelected({
+      need: "links",
+      resultId: hit.id,
+      draftItem,
+      load: async () => ({ status: "loaded" }),
+    });
+    const ids = new Map([["layout", [hit.id, collision.id]]]);
+    const refs = new Map([[hit.id, draftItem.ref]]);
+    assert.deepEqual(draftRemainingOptions(completion, ids, refs), [
+      {
+        need: "layout",
+        alreadyAdded: [hit.id],
+        remaining: [collision.id],
+        stale: [],
+      },
+    ]);
+
+    // The caller can explicitly identify both listings as the same addition.
+    refs.set(collision.id, { ...draftItem.ref });
+    assert.deepEqual(
+      draftRemainingOptions(completion, ids, refs)[0].alreadyAdded,
+      [hit.id, collision.id],
+    );
+    // A mapping of the other kind leaves the implicit ID match available.
+    const otherKind = kind === "tool" ? "skill" : "tool";
+    const otherRefs = new Map([
+      [hit.id, { kind: otherKind, id: collision.id }],
+    ]);
+    assert.deepEqual(
+      draftRemainingOptions(completion, ids, otherRefs)[0].alreadyAdded,
+      [collision.id],
+    );
+    checkSaveSet(completion, draftItem);
+  });
+}
+
+test("a mapped pathless skill still matches its exact folder by origin", async () => {
+  const results = page("skills.sh", "a", "b", undefined);
+  const [exact, , pathless] = results.results;
+  const completion = start(["links", "layout"], results);
+  const draftItem = skill(exact);
+  await completion.addSelected({
+    need: "links",
+    resultId: pathless.id,
+    draftItem,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["layout", [exact.id, pathless.id]]]);
+  const refs = new Map([[pathless.id, draftItem.ref]]);
+  assert.deepEqual(
+    draftRemainingOptions(completion, ids, refs)[0].alreadyAdded,
+    [exact.id, pathless.id],
+  );
   checkSaveSet(completion, draftItem);
 });

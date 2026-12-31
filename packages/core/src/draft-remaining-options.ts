@@ -29,8 +29,9 @@ function skillKey(repo: string, path: string): string {
  * needs just because the caller suggested the same result for them.
  *
  * Supply explicit references when session IDs differ from result IDs and the
- * listing lacks an exact skill origin (for example, a tool). A reference is
- * only a lookup key in added(). It never records a load or changes coverage.
+ * listing lacks an exact skill origin (for example, a tool). Mapping a reference
+ * reserves that kind and ID for explicit matches. Exact skill folders still
+ * match independently of IDs. References never change loads or coverage.
  */
 export function draftRemainingOptions(
   completion: Pick<PartialBeltCompletion, "missing" | "added" | "candidates">,
@@ -51,22 +52,30 @@ export function draftRemainingOptions(
     }
   }
 
+  const mapped = { tool: new Set<string>(), skill: new Set<string>() };
+  for (const { kind, id } of refsByResultId?.values() ?? []) {
+    if (kind !== "belt") mapped[kind].add(id);
+  }
+
   const current = new Map<string, "alreadyAdded" | "remaining">();
   for (const { id, origin } of completion.candidates().results) {
     const ref = refsByResultId?.get(id);
     const refId = ref?.id ?? id;
-    // A session ID can coincide with another listing's ID. Prefer the
-    // exact folder for skills, even when a refresh changes the listing ID.
-    const skillAdded =
-      origin?.path !== undefined
-        ? skillFolders.has(skillKey(origin.repo, origin.path))
-        : origin === null
-          ? skills.has(refId)
-          : skills.get(refId) === repository(origin.repo);
-    const added =
-      ((ref === undefined || ref.kind === "tool") && tools.has(refId)) ||
-      ((ref === undefined || ref.kind === "skill") && skillAdded);
-    current.set(id, added ? "alreadyAdded" : "remaining");
+    const toolAdded =
+      (ref ? ref.kind === "tool" : !mapped.tool.has(id)) && tools.has(refId);
+
+    let skillAdded = false;
+    if (ref === undefined || ref.kind === "skill") {
+      if (origin?.path !== undefined) {
+        skillAdded = skillFolders.has(skillKey(origin.repo, origin.path));
+      } else if (ref !== undefined || !mapped.skill.has(id)) {
+        skillAdded =
+          origin === null
+            ? skills.has(refId)
+            : skills.get(refId) === repository(origin.repo);
+      }
+    }
+    current.set(id, toolAdded || skillAdded ? "alreadyAdded" : "remaining");
   }
 
   return missing.map((need) => {
