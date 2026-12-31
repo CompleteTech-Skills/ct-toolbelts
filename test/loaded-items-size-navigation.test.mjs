@@ -200,6 +200,25 @@ test("refresh remains a recovery view while reads keep failing", async () => {
   );
 });
 
+test("successful refresh restores the current paged snapshot", async () => {
+  const current = snapshot([row("a", "a", 20), row("b", "b", 10)]);
+  const result = await handleLoadedItemsSizeNavigation(
+    { action: ["refresh-loaded-items"], anchor: ["b"] },
+    {
+      pageSize: 1,
+      async read() {
+        return current;
+      },
+      async unload() {
+        throw new Error("not expected");
+      },
+    },
+  );
+  assert.deepEqual([result.first, result.last, result.total], [2, 2, 2]);
+  assert.match(result.view.announcement, /Loaded items and score refreshed/);
+  assert.match(renderNodes(result.view.body), /name="item" value="b"/);
+});
+
 test("unavailable post-unload reads keep the recovery sentence once", async () => {
   let reads = 0;
   const before = snapshot([row("a", "a", 10)]);
