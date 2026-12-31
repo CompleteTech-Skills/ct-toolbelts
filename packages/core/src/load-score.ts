@@ -169,6 +169,11 @@ function finiteFractionToNumber(name: string, fraction: Fraction): number {
   return value;
 }
 
+/** Adds finite decimal inputs without an intermediate binary floating-point sum. */
+export function addDecimalNumbers(a: number, b: number): number {
+  return fractionToNumber(add(decimalFraction(a), decimalFraction(b)));
+}
+
 function exactScoreFractions(
   count: number,
   tokens: Fraction,
