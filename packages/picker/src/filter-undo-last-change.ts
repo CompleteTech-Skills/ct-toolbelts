@@ -1,5 +1,6 @@
 import type { IndexFilters } from "./index-filters.ts";
 import { searchIndex } from "../../core/src/index-search.ts";
+import { inferFields } from "../../core/src/infer-fields.ts";
 import type { IndexEntry } from "../../core/src/index-entry.ts";
 import { actionForm, el, type ViewElement } from "./picker-view.ts";
 
@@ -46,11 +47,14 @@ export function buildFilterUndoLastChange(
   currentFilters: IndexFilters,
   searchText: string,
 ): FilterUndoLastChange {
+  const inferredEntries = entries.map((entry) =>
+    inferFields(structuredClone(entry)),
+  );
   const previous = copyFilters(previousFilters);
   const current = copyFilters(currentFilters);
   const queryText = searchText.trim();
   const effectiveText = /[\p{L}\p{M}\p{N}]/u.test(queryText) ? queryText : "";
-  const currentEntries = entries.filter((entry) =>
+  const currentEntries = inferredEntries.filter((entry) =>
     matches(entry, effectiveText, current),
   );
   if (currentEntries.length > 0) {
@@ -77,7 +81,7 @@ export function buildFilterUndoLastChange(
     };
   }
 
-  const restoredEntries = entries.filter((entry) =>
+  const restoredEntries = inferredEntries.filter((entry) =>
     matches(entry, effectiveText, previous),
   );
   const hidden: Record<string, string> = {};

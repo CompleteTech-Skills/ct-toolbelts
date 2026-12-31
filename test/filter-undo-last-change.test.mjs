@@ -5,7 +5,7 @@ import { readIndexFilters } from "../packages/picker/src/index-filters.ts";
 
 const marked = (value, origin = "stated") => ({ value, origin });
 
-function entry(id, { category, task, kind = "skill" }) {
+function entry(id, { category, task, kind = "skill", description }) {
   return {
     id,
     name: id,
@@ -13,6 +13,7 @@ function entry(id, { category, task, kind = "skill" }) {
     sources: marked(["https://example.test"]),
     private: false,
     mayBeSaved: true,
+    ...(description === undefined ? {} : { description }),
     ...(category === undefined ? {} : { category: marked(category) }),
     ...(task === undefined
       ? {}
@@ -127,29 +128,45 @@ test("replacing a task restores all previous filters together", () => {
   });
 });
 
-test("clearing a kind can be undone without changing inferred filter values", () => {
-  const inferred = entry("inferred", {
+test("clearing a kind can be undone with all prior filters restored", () => {
+  const unmarked = entry("inferred", {
     category: "security",
     task: "do scan packages",
     kind: "tool",
   });
-  inferred.category.origin = "worked-out";
-  inferred.tasks.origin = "worked-out";
   const undo = buildFilterUndoLastChange(
-    [inferred],
+    [unmarked],
     { task: "do do scan packages", category: "security", kind: "tool" },
     { task: "do missing task", category: "security" },
     "",
   );
 
   assert.equal(undo.available, true);
-  assert.equal(undo.restoredEntries[0].category.origin, "worked-out");
-  assert.equal(undo.restoredEntries[0].tasks.origin, "worked-out");
   assert.deepEqual(undo.restoredFilters, {
     task: "do do scan packages",
     category: "security",
     kind: "tool",
   });
+});
+
+test("uses page-inferred categories when checking undo results", () => {
+  const scannedPackages = entry("scan-packages", {
+    description: "Scan packages for known vulnerabilities before release.",
+  });
+  const undo = buildFilterUndoLastChange(
+    [scannedPackages],
+    { category: "other" },
+    { category: "documents-and-files" },
+    "",
+  );
+
+  assert.equal(undo.available, true);
+  assert.deepEqual(
+    undo.restoredEntries.map(({ id }) => id),
+    ["scan-packages"],
+  );
+  assert.match(undo.announcement, /restore 1 result/);
+  assert.equal(scannedPackages.category, undefined);
 });
 
 test("reports when a refreshed index has lost the previous matches", () => {
