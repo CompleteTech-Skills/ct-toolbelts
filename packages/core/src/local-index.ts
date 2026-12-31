@@ -212,7 +212,8 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     if (prepared.length === 0) return;
     const operation = tail.then(async () => {
       const transaction = async () => {
-        const latest = readScopes(await file.read());
+        const latestText = await file.read();
+        const latest = readScopes(latestText);
         const base = reconcileMemory(latest, scopes);
         const next = cloneScopes(base);
         for (const { scope } of prepared) {
@@ -270,9 +271,12 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               .filter((entry) => entry.mayBeSaved)
               .map((entry) => ({ scope: name, entry })),
         );
-        await file.replace(
-          JSON.stringify({ version: 1, records } satisfies StoredFile),
-        );
+        const nextText = JSON.stringify({
+          version: 1,
+          records,
+        } satisfies StoredFile);
+        // Compare the raw file so records dropped during recovery still trigger repair.
+        if (nextText !== latestText) await file.replace(nextText);
         scopes.clear();
         for (const [name, values] of next) scopes.set(name, values);
       };
