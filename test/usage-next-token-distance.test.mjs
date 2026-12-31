@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { contextUsage } from "../packages/core/src/estimated-usage.ts";
 import { estimateItemSize } from "../packages/core/src/item-size.ts";
+import { calculateLoadScore } from "../packages/core/src/load-score.ts";
 
 function distances(text) {
   const count = [...text].length;
@@ -156,6 +157,10 @@ test("distinguishes hidden tools, visible empty text, and reported totals", () =
   assert.equal(
     item(usage, "empty").trailingCharactersToRemoveForOneToken,
     null,
+  );
+  assert.equal(
+    calculateLoadScore({ items: usage.items, totalContext: 1000 }).itemCount,
+    0,
   );
 
   const reported = contextUsage({
