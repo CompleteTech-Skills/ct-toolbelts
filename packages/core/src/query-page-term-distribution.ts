@@ -67,21 +67,26 @@ function uniqueWords(
   if (!Array.isArray(queryWords)) {
     throw new TypeError("queryWords must be an array of strings");
   }
-  const words: { word: string; key: string }[] = [];
-  const seen = new Set<string>();
+  const rawWords: string[] = [];
   for (let index = 0; index < queryWords.length; index += 1) {
     const word = queryWords[index];
     if (typeof word !== "string") {
       throw new TypeError(`queryWords[${index}] must be a string`);
     }
-    const raw = word.normalize("NFKC").toLowerCase().match(WORD_RE) ?? [];
-    const filtered = raw.filter((part) => !STOP_WORDS.has(part));
-    for (const normalized of filtered.length > 0 ? filtered : raw) {
-      const key = searchWordKey(normalized);
-      if (seen.has(key)) continue;
-      seen.add(key);
-      words.push({ word: normalized, key });
-    }
+    rawWords.push(
+      ...(word.normalize("NFKC").toLowerCase().match(WORD_RE) ?? []),
+    );
+  }
+  const filteredWords = rawWords.filter((part) => !STOP_WORDS.has(part));
+  const words: { word: string; key: string }[] = [];
+  const seen = new Set<string>();
+  for (const normalized of filteredWords.length > 0
+    ? filteredWords
+    : rawWords) {
+    const key = searchWordKey(normalized);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    words.push({ word: normalized, key });
   }
   return words;
 }

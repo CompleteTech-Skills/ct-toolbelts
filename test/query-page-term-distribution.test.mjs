@@ -113,6 +113,40 @@ test("normalizes query words like search before matching FieldMatch evidence", (
   ]);
 });
 
+test("filters stop words across all query word inputs before falling back", () => {
+  const entries = [makeEntry({ id: "a", name: "the cat" })];
+  const session = startLocalQuery(
+    { all: () => entries },
+    { text: "the cat", limit: 2 },
+  );
+
+  assert.deepEqual(distributeQueryPageTerms(session, ["the", "cat"], 2).words, [
+    {
+      word: "cat",
+      status: "first-page",
+      firstRank: 1,
+      firstPage: 1,
+      supportByPage: [1],
+    },
+  ]);
+  assert.deepEqual(distributeQueryPageTerms(session, ["the", "and"], 2).words, [
+    {
+      word: "the",
+      status: "no-match",
+      firstRank: null,
+      firstPage: null,
+      supportByPage: [0],
+    },
+    {
+      word: "and",
+      status: "no-match",
+      firstRank: null,
+      firstPage: null,
+      supportByPage: [0],
+    },
+  ]);
+});
+
 test("deduplicates singular and plural query words using search keys", () => {
   const entries = [makeEntry({ id: "cat", name: "cat" })];
   const session = startLocalQuery(
