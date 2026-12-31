@@ -169,7 +169,7 @@ function recordDescription(record: TrustSettingsScopeRecord): string {
   ];
   if (row.setting !== null) parts.push(`setting: ${cleanText(row.setting)}`);
   if (row.version !== null) parts.push(`version: ${cleanText(row.version)}`);
-  if (row.group === "organization")
+  if (row.membership !== null)
     parts.push(
       `organization marking (${cleanText(row.membership ?? "unchecked")})`,
     );
@@ -265,6 +265,11 @@ function unreadableView(): PickerView {
         "p",
         { class: "error" },
         "Current settings could not be read. Refresh to try again.",
+      ),
+      actionForm(
+        TRUST_SCOPE_DIRECTORY_REFRESH_ACTION,
+        {},
+        el("button", { type: "submit" }, "Refresh"),
       ),
     ],
     announcement: "Current settings could not be read. Refresh to try again.",

@@ -89,6 +89,16 @@ function fixture() {
           operations: ["download"],
         }),
       ),
+      saved(
+        grant({
+          scope: "organization",
+          scopeId: "shared",
+          itemId: undefined,
+          approvedVersion: undefined,
+          setting: "never-ask",
+          operations: ["load", "download"],
+        }),
+      ),
     ],
     organizations: [{ login: "shared", membership: "unchecked" }],
   });
@@ -125,11 +135,16 @@ test("groups exact scopes and subject identifiers, counts distinct rows, and kee
   const org = model.subjects.find(
     (subject) => subject.scope === "organization",
   );
-  assert.equal(org.records[0].row.membership, "unchecked");
-  assert.equal(org.count, 1);
+  assert.equal(
+    org.records.find(({ row }) => row.membership !== null).row.membership,
+    "unchecked",
+  );
+  assert.equal(org.count, 2);
   const html = JSON.stringify(renderTrustSettingsScopeDirectory(model));
   assert.match(html, /2 separate records/);
   assert.match(html, /organization marking \(unchecked\)/);
+  assert.match(html, /operations: download, load/);
+  assert.match(html, /never-ask/);
   assert.doesNotMatch(html, /removeTrust|group-remove/i);
 });
 
@@ -176,5 +191,12 @@ test("renders empty state and reports a failed refresh without stale counts", as
   reader.set(new Error("offline"));
   const result = await screen.actions[TRUST_SCOPE_DIRECTORY_REFRESH_ACTION]({});
   assert.match(JSON.stringify(result), /could not be read/i);
+  assert.match(JSON.stringify(result), /trust-scope-directory-refresh/);
   assert.doesNotMatch(JSON.stringify(result), /Showing \d+ separate records/);
+  reader.set(fixture());
+  const recovered = await screen.actions[TRUST_SCOPE_DIRECTORY_REFRESH_ACTION](
+    {},
+  );
+  assert.match(JSON.stringify(recovered), /List refreshed/);
+  assert.match(JSON.stringify(recovered), /operations: download, load/);
 });
