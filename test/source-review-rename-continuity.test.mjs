@@ -72,10 +72,16 @@ test("pending address and rename keep active name distinct from waiting proposal
 test("repeated fallback snapshots do not add duplicate observations", () => {
   const fallback = state(7, [entry("stable", "Stable")]);
   const segments = buildSourceReviewRenameContinuity({
-    states: [fallback, structuredClone(fallback), structuredClone(fallback)],
+    states: [
+      fallback,
+      state(8, [entry("stable", "Stable")]),
+      state(9, [entry("stable", "Stable")]),
+    ],
   });
   assert.equal(segments.length, 1);
   assert.equal(segments[0].observations.length, 1);
+  assert.equal(segments[0].firstRevision, 7);
+  assert.equal(segments[0].lastRevision, 9);
   assert.match(htmlFor([fallback, structuredClone(fallback)]), /Revision 7/);
 });
 

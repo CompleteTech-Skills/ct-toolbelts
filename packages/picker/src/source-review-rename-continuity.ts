@@ -88,6 +88,7 @@ export function buildSourceReviewRenameContinuity(
       const last = previous.observations.at(-1);
       if (last !== undefined && sameObservation(last, observation)) {
         // Identical fallback copies add no name-history evidence.
+        open.set(id, { ...previous, lastRevision: observation.revision });
         continue;
       }
       open.set(id, {

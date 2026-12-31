@@ -220,6 +220,31 @@ test("handles half-up ties, zero multiplier, hidden definitions and residents", 
   assert.equal(resident.noneRetained.score.tokensUsed, 1_200);
 });
 
+test("keeps measured resident tokens in both retention endpoints", () => {
+  const result = calculateReleaseRetentionEnvelope({
+    items: [
+      {
+        kind: "skill",
+        tokens: 100,
+        loaded: false,
+        inContext: false,
+        resident: true,
+      },
+      { kind: "tool", tokens: 20, loaded: true },
+    ],
+    freeContext: 100,
+    displayedBoundary: 30,
+    uncertainItemIndexes: [0],
+    eligibleItemIndexes: [1],
+  });
+
+  assert.equal(result.noneRetained.score.contextCapacity, 200);
+  assert.equal(result.allRetained.score.contextCapacity, 200);
+  assert.equal(result.noneRetained.score.display, "25.5");
+  assert.equal(result.noneRetained.minimumRelease.status, "target-met");
+  assert.equal(result.noneRetained.minimumRelease.count, 0);
+});
+
 test("rejects overlap between retention uncertainty and release eligibility", () => {
   assert.throws(
     () =>

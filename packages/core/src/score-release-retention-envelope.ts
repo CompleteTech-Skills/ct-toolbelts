@@ -57,7 +57,20 @@ export function calculateReleaseRetentionEnvelope(
     const projected: LoadScoreInput = {
       ...input,
       items: input.items.map((item, index) =>
-        uncertain.has(index) ? { ...item, inContext: retained } : item,
+        uncertain.has(index)
+          ? {
+              ...item,
+              inContext: retained,
+              ...(item.resident && item.residentTokens === undefined
+                ? {
+                    residentTokens:
+                      item.kind === "tool" && item.definitionInContext === false
+                        ? 0
+                        : item.tokens,
+                  }
+                : {}),
+            }
+          : item,
       ),
     };
     return {
