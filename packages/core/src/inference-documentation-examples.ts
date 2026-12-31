@@ -288,8 +288,12 @@ function evaluateTasks(
     intendedTasks,
     withExampleTasks,
   );
-  const intendedTaskVanished =
-    intendedTaskPresentInBaseline && !intendedTaskPresentWithExample;
+  const baselineTaskKeys = new Set(baselineTasks.map(normalizeTaskKey));
+  const withExampleTaskKeys = new Set(withExampleTasks.map(normalizeTaskKey));
+  const intendedTaskVanished = intendedTasks.some((task) => {
+    const key = normalizeTaskKey(task);
+    return baselineTaskKeys.has(key) && !withExampleTaskKeys.has(key);
+  });
   const error = !sameTaskSet(withExampleTasks, intendedTasks);
 
   return {

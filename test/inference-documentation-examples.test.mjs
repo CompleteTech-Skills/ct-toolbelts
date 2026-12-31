@@ -80,6 +80,32 @@ test("fenced, inline, and preformatted distractors expose extra tasks, extra cat
   assert.equal(preformatted.tasks.error, true);
 });
 
+test("counts an individually vanished intended task when another reference was absent", () => {
+  const fixture = buildDocumentationExampleFixtures().find(
+    (pair) => pair.id === "doc-fenced-intended-task-vanished",
+  );
+  assert.ok(fixture);
+
+  const report = measureDocumentationExampleEffects([
+    {
+      ...fixture,
+      tasks: [
+        { verb: "draft", object: "release notes" },
+        { verb: "write", object: "announcements" },
+      ],
+    },
+  ]);
+  const evaluation = report.pairs[0].tasks;
+
+  assert.equal(evaluation.intendedTaskPresentInBaseline, false);
+  assert.equal(evaluation.intendedTaskPresentWithExample, false);
+  assert.deepEqual(evaluation.vanishedTasks, [
+    { verb: "draft", object: "release notes" },
+  ]);
+  assert.equal(evaluation.intendedTaskVanished, true);
+  assert.equal(report.summary.tasks.intendedTaskVanishedPairs, 1);
+});
+
 test("positive technical-term cases preserve category and intended task", () => {
   const report = measureDocumentationExampleEffects(
     buildDocumentationExampleFixtures(),
