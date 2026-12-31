@@ -172,6 +172,10 @@ test("counts tools with blank server or tool names as unidentifiable", () => {
   );
   assert.equal(blankServerGroups.ok, false);
   assert.equal(blankServerGroups.distinctTools, 4);
+  assert.equal(
+    blankServerGroups.groups.filter((group) => group.kind === "tool").length,
+    4,
+  );
 
   const blankNames = [
     ...header,
@@ -197,6 +201,10 @@ test("counts tools with blank server or tool names as unidentifiable", () => {
   );
   assert.equal(blankNameGroups.ok, false);
   assert.equal(blankNameGroups.distinctTools, 4);
+  assert.equal(
+    blankNameGroups.groups.filter((group) => group.kind === "tool").length,
+    4,
+  );
 });
 
 test("uses the belt reader parser for identities after an @ description", () => {
