@@ -168,6 +168,34 @@ function groupScores(
   return grouped;
 }
 
+function scoreValueKey(score: ResultScore): string {
+  return JSON.stringify([
+    typeof score.value,
+    score.value,
+    score.max === undefined ? ["no-max"] : ["max", score.max],
+  ]);
+}
+
+function sameScoreMultiset(
+  previous: readonly ResultScore[],
+  current: readonly ResultScore[],
+): boolean {
+  if (previous.length !== current.length) return false;
+  const counts = new Map<string, number>();
+  for (const score of previous) {
+    const key = scoreValueKey(score);
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  for (const score of current) {
+    const key = scoreValueKey(score);
+    const count = counts.get(key);
+    if (count === undefined) return false;
+    if (count === 1) counts.delete(key);
+    else counts.set(key, count - 1);
+  }
+  return counts.size === 0;
+}
+
 function formatValue(value: number | string): string {
   if (typeof value === "number") return String(normalizeNumber(value));
   return JSON.stringify(value);
@@ -244,6 +272,7 @@ function compareRowScores(
     const sample = currList[0] ?? prevList[0]!;
 
     if (prevList.length > 1 || currList.length > 1) {
+      if (sameScoreMultiset(prevList, currList)) continue;
       changes.push({
         source: sample.source,
         label: sample.label,

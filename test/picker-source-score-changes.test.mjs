@@ -416,6 +416,34 @@ test("handles duplicate score entries and duplicate row IDs safely", () => {
   });
 });
 
+test("counts identical duplicate scores as unchanged regardless of order", () => {
+  const prev = makeResults([
+    makeRow({
+      scores: [
+        { source: "skills.sh", label: "Quality", value: 5, max: 10 },
+        { source: "skills.sh", label: "Quality", value: 6, max: 10 },
+      ],
+    }),
+  ]);
+  const curr = makeResults([
+    makeRow({
+      scores: [
+        { source: "skills.sh", label: "Quality", value: 6, max: 10 },
+        { source: "skills.sh", label: "Quality", value: 5, max: 10 },
+      ],
+    }),
+  ]);
+
+  const comparison = compareSourceScoreChanges(prev, curr);
+  assert.equal(comparison.status, "compared");
+  assert.equal(comparison.unchangedCount, 1);
+  assert.deepEqual(comparison.results, []);
+  assert.match(
+    renderNodes(sourceScoreChangesView(prev, curr).body),
+    /No site score changes/,
+  );
+});
+
 test("omits comparison for missing, non-comparable, or different-query snapshots", () => {
   const base = makeResults([makeRow()]);
   assert.deepEqual(compareSourceScoreChanges(undefined, base), {

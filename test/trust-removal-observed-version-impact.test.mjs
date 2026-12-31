@@ -191,6 +191,41 @@ test("same label rows remain independently selectable and version matching is ex
   );
 });
 
+test("does not count invalid grants as retained observations or approvals", () => {
+  const state = {
+    grants: [
+      saved(
+        observedGrant({
+          itemId: "skill:alpha",
+          approvedVersion: "v1",
+          observedVersions: [{ itemId: "skill:alpha", version: "v1" }],
+        }),
+      ),
+      saved({
+        valid: false,
+        scope: "skill",
+        scopeId: "skill:alpha",
+        setting: "one-time",
+        operations: ["load"],
+        itemId: "skill:alpha",
+        approvedVersion: "v1",
+        observedVersions: [{ itemId: "skill:alpha", version: "v1" }],
+      }),
+    ],
+    organizations: [],
+  };
+  const selectedRow = rowFor(state, "provider:one");
+  const preview = previewTrustRemovalObservedVersionImpact(
+    state,
+    selectedRow.key,
+  );
+
+  assert.equal(preview.status, "ready");
+  assert.equal(preview.removed.length, 1);
+  assert.deepEqual(preview.removed[0].explicitApprovalsElsewhere, []);
+  assert.deepEqual(preview.removed[0].retainedElsewhere, []);
+});
+
 test("stale selection and cancellation do not produce a removal prediction", () => {
   const state = { grants: [], organizations: [] };
   assert.deepEqual(

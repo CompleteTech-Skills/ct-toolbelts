@@ -96,6 +96,7 @@ function trustGrantKey(grant: ApprovalEvidence): string {
 function collectObservations(state: TrustState): Map<string, Observation> {
   const observations = new Map<string, Observation>();
   for (const { grant } of state.grants) {
+    if (grant.valid !== true) continue;
     for (const observed of grant.observedVersions ?? []) {
       const observation: Observation = {
         scope: grant.scope,
@@ -149,6 +150,7 @@ function impactEntry(
   const explicitApprovalsElsewhere = remainingState.grants
     .filter(
       ({ grant }) =>
+        grant.valid === true &&
         grant.itemId === removed.itemId &&
         grant.approvedVersion === removed.version,
     )
@@ -237,7 +239,8 @@ export function previewTrustRemovalObservedVersionImpact(
   );
   const selectedObservations = new Map<string, Observation>();
   for (const { grant } of before.grants) {
-    if (!selectedGrantKeys.has(trustGrantKey(grant))) continue;
+    if (grant.valid !== true || !selectedGrantKeys.has(trustGrantKey(grant)))
+      continue;
     for (const observed of grant.observedVersions ?? []) {
       const observation: Observation = {
         scope: grant.scope,
