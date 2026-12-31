@@ -393,10 +393,33 @@ export function reconcileSelectionProviderSources(
     ...(overrideIds === undefined ? {} : { previousSelectedIds: overrideIds }),
   });
 
+  const previousKindsById = new Map(
+    previousSelection.map((item) => [item.id, item.kind]),
+  );
+  const replacementIds = new Set(
+    currentSnapshot.state === "results" || currentSnapshot.state === "offline"
+      ? currentSnapshot.rows
+          .filter((row) => {
+            const previousKind = previousKindsById.get(row.id);
+            return previousKind !== undefined && previousKind !== row.kind;
+          })
+          .map((row) => row.id)
+      : [],
+  );
+  const coverageCurrentState =
+    currentSnapshot.state === "results" || currentSnapshot.state === "offline"
+      ? {
+          ...currentSnapshot,
+          rows: currentSnapshot.rows.filter(
+            (row) => !replacementIds.has(row.id),
+          ),
+        }
+      : currentSnapshot;
+
   const coverage = compareSelectionSourceCoverage({
     ...(previousText === undefined ? {} : { previousText }),
     previousSelection,
-    currentState: currentSnapshot,
+    currentState: coverageCurrentState,
   });
 
   const coverageById = new Map<string, SelectionItemSourceCoverage>();
@@ -549,7 +572,21 @@ export function pickerSelectionProviderSourceReconciliationView(
   input: ReconcileSelectionProviderSourcesInput,
 ): SelectionProviderSourceReconciliationView {
   const summary = reconcileSelectionProviderSources(input);
-  const base = searchView(input.current);
+  const replacedIds = new Set(
+    summary.items
+      .filter((item) => item.replacedByDifferentKind)
+      .map((item) => item.id),
+  );
+  const currentForView =
+    input.current.state === "results" || input.current.state === "offline"
+      ? {
+          ...input.current,
+          selectedIds: (input.current.selectedIds ?? []).filter(
+            (id) => !replacedIds.has(id),
+          ),
+        }
+      : input.current;
+  const base = searchView(currentForView);
   const announcement = buildAnnouncement(summary);
 
   if (summary.items.length === 0 || announcement === null) {

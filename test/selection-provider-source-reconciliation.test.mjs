@@ -234,6 +234,19 @@ test("handles duplicate display names by ID and avoids attributing a replacement
   assert.deepEqual(first.currentSources, []);
   assert.equal(first.selectedForLoading, false);
   assert.equal(first.deletionConfirmed, false);
+  assert.equal(
+    result.summary.coverage.items.find((item) => item.id === "dup-1").status,
+    "missing-not-found",
+  );
+  assert.equal(
+    result.summary.coverage.items.find((item) => item.id === "dup-1")
+      .selectedForLoading,
+    false,
+  );
+  assert.deepEqual(result.summary.coverage.safeSelectedIds, ["dup-2"]);
+  assert.deepEqual(result.summary.coverage.sanitizedState.selectedIds, [
+    "dup-2",
+  ]);
   assert.doesNotMatch(first.explanation, /Replacement Provider/);
   assert.doesNotMatch(first.explanation, /replacement-site/);
   assert.match(first.explanation, /not attributed to it/);
@@ -241,6 +254,11 @@ test("handles duplicate display names by ID and avoids attributing a replacement
   assert.equal(second.status, "unchanged");
   assert.equal(second.selectedForLoading, true);
   assert.deepEqual(result.summary.safeSelectedIds, ["dup-2"]);
+  const html = renderNodes(result.view.body);
+  const replacementInput = html.match(/<input\b[^>]*value="dup-1"[^>]*>/)?.[0];
+  assert.ok(replacementInput);
+  assert.doesNotMatch(replacementInput, /\bchecked(?:="true")?\b/);
+  assert.match(html, /value="dup-2"[^>]*checked/);
   assert.deepEqual(accessibilityProblems(result.view), []);
 });
 
