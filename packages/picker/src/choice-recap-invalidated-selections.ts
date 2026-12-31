@@ -77,10 +77,18 @@ function cleanText(value: string): string {
 
 function escapeForDisplay(value: string): string {
   // Escape literal percent signs too, so a space and the text "%20" stay distinct.
-  return value.replace(
-    /[%\s\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
-    encodeURIComponent,
+  const escaped = value.replace(
+    /[%\s\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu,
+    (character) =>
+      // Lone surrogates have no UTF-8 representation. Preserve the code unit.
+      /\p{Cs}/u.test(character)
+        ? `%u${character.charCodeAt(0).toString(16).toUpperCase()}`
+        : encodeURIComponent(character),
   );
+  // Keep NFC text readable and expose the original spelling of equivalent forms.
+  return escaped === escaped.normalize("NFC")
+    ? escaped
+    : escaped.replace(/\P{ASCII}/gu, encodeURIComponent);
 }
 
 function normalizeName(value: string): string {

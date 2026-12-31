@@ -6,7 +6,7 @@ import {
   invalidatedChoicesRecapSection,
   invalidatedChoicesRecapView,
 } from "../packages/picker/src/choice-recap-invalidated-selections.ts";
-import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
 
 function sectionHtml(html, heading) {
   const index = html.indexOf(heading);
@@ -228,8 +228,10 @@ test("groups stale values and unavailable skill choices separately from unchange
 });
 
 for (const origin of ["new", "matched", "removed"]) {
-  test(`${origin} recap entries show invisible characters in stale settings`, () => {
+  test(`${origin} recap entries distinguish stale settings with Unicode and whitespace escapes`, () => {
     for (const [setting, displayed] of [
+      ["old\ud83d", "old%uD83D"],
+      ["cafe\u0301", "cafe%CC%81"],
       ["never-ask\u034f", "never-ask%CD%8F"],
       ["one-time\ufe0f", "one-time%EF%B8%8F"],
       ["never-ask\n", "never-ask%0A"],
@@ -375,7 +377,7 @@ test("enforces read-only contract and matches optional reviewId explicitly", () 
 });
 
 for (const field of ["reviewId", "subjectId"]) {
-  test(`recap rows and notes distinguish whitespace and invisible marks in ${field}`, () => {
+  test(`recap rows and notes distinguish exact ${field} values through UTF-8 and NFC`, () => {
     const belt = {
       reviewId: "r1",
       scope: "belt",
@@ -385,6 +387,16 @@ for (const field of ["reviewId", "subjectId"]) {
     const id = belt[field];
     const cases = [
       [id, id, "never-ask", "Never ask"],
+      ["r\ud83d", "r%uD83D", "never-ask", "Never ask"],
+      ["r\ud83c", "r%uD83C", "one-time", "One time"],
+      ["r%uD83D", "r%25uD83D", "one-time", "One time"],
+      ["r\ude80", "r%uDE80", "one-time", "One time"],
+      ["r🚀", "r🚀", "never-ask", "Never ask"],
+      ["café", "café", "never-ask", "Never ask"],
+      ["cafe\u0301", "cafe%CC%81", "one-time", "One time"],
+      ["cafe%CC%81", "cafe%25CC%2581", "never-ask", "Never ask"],
+      ["\u212a", "%E2%84%AA", "one-time", "One time"],
+      ["K", "K", "never-ask", "Never ask"],
       [id + "\u034f", id + "%CD%8F", "one-time", "One time"],
       [id + "%CD%8F", id + "%25CD%258F", "never-ask", "Never ask"],
       [id + "\u3164", id + "%E3%85%A4", "one-time", "One time"],
@@ -399,8 +411,9 @@ for (const field of ["reviewId", "subjectId"]) {
       setting,
     }));
     const comparison = compareInvalidatedChoiceRecaps(entries, entries);
+    const page = renderPage(invalidatedChoicesRecapView(entries, entries));
     const html = sectionHtml(
-      renderNodes([invalidatedChoicesRecapSection(comparison)]),
+      Buffer.from(page, "utf8").toString("utf8").normalize("NFC"),
       "Unchanged proposals",
     );
     for (const [index, [value, escaped, , choice]] of cases.entries()) {
@@ -443,12 +456,12 @@ test("each recap group has a distinct heading when only the review ID changes", 
 test("duplicate errors preserve visible escapes for the exact subject ID", () => {
   const belt = {
     scope: "belt",
-    subjectId: "launch \t\u034f",
+    subjectId: "launch \t\u034fcafe\u0301\ud83d",
     subjectName: "Launch",
   };
   assert.throws(
     () => compareInvalidatedChoiceRecaps([], [belt, belt]),
-    /Duplicate current recap subject: belt:launch%20%09%CD%8F$/,
+    /Duplicate current recap subject: belt:launch%20%09%CD%8Fcafe%CC%81%uD83D$/,
   );
 });
 
