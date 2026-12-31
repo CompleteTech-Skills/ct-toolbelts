@@ -1,5 +1,6 @@
 /** Keep focus on the same unresolved belt field across text edits. */
 
+import { parseDocument } from "yaml";
 import { compareBeltCorrectionSession } from "../../core/src/belt-correction-session.ts";
 import type { LocatedBeltProblem } from "../../core/src/belt-diagnostic-column-locator.ts";
 import type {
@@ -107,13 +108,15 @@ function normalizedField(field: string): string {
   return field.replace(/\[\d+\]/g, "[]");
 }
 
-function isLikelySyntaxError(problem: BeltProblem): boolean {
-  return (
-    problem.field === "$" ||
-    /parse|syntax|quote|indent|tab|directive|marker|anchor|alias|tag|flow|unexpected|unterminated|mapping|scalar/i.test(
-      problem.message,
-    )
-  );
+function hasSyntaxError(text: string): boolean {
+  try {
+    return (
+      parseDocument(text, { schema: "core", uniqueKeys: true }).errors.length >
+      0
+    );
+  } catch {
+    return true;
+  }
 }
 
 function selectedProblemFromReview(
@@ -216,7 +219,7 @@ export function updateCorrectedFieldReviewFocus(
     };
   }
 
-  if (nextReview.result.problems.some(isLikelySyntaxError)) {
+  if (hasSyntaxError(nextText)) {
     return {
       review: nextReview,
       focus: null,

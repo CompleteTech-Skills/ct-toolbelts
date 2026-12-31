@@ -248,6 +248,51 @@ test("handles temporary syntax error as lost (not fixed) and finishes on valid p
   );
 });
 
+test("keeps focus when a valid YAML document has a scalar validation error", () => {
+  const initialText = belt([...server("alpha", "bad tool", badFingerprint)]);
+  const initial = createCorrectedFieldReviewFocus(initialText, "portable");
+  const forms = parseForms(correctedFieldReviewFocusView(initial));
+  const fingerprintForm = forms.find((form) =>
+    form.label.includes("items[0].tools[0].fingerprint"),
+  );
+  assert.ok(fingerprintForm);
+  const focused = readCorrectedFieldReviewFocusAction(
+    fingerprintForm.values,
+    initial,
+  ).state;
+
+  const updated = updateCorrectedFieldReviewFocus(
+    focused,
+    initialText.replace('version: "1.0.0"', "version: 1.0"),
+  );
+  assert.equal(updated.notice.kind, "kept");
+  assert.equal(updated.focus?.field, "items[0].tools[0].fingerprint");
+});
+
+test("does not label a root mapping validation error as a syntax error", () => {
+  const initialText = belt([...server("alpha", "bad tool", badFingerprint)]);
+  const initial = createCorrectedFieldReviewFocus(initialText, "portable");
+  const forms = parseForms(correctedFieldReviewFocusView(initial));
+  const fingerprintForm = forms.find((form) =>
+    form.label.includes("items[0].tools[0].fingerprint"),
+  );
+  assert.ok(fingerprintForm);
+  const focused = readCorrectedFieldReviewFocusAction(
+    fingerprintForm.values,
+    initial,
+  ).state;
+
+  const updated = updateCorrectedFieldReviewFocus(
+    focused,
+    "- just\n- a list\n",
+  );
+  assert.equal(updated.review.result.ok, false);
+  assert.notEqual(
+    updated.notice.kind === "lost" ? updated.notice.reason : undefined,
+    "parse-error",
+  );
+});
+
 test("drops focus conservatively when correspondence is ambiguous", () => {
   const repeatedText = belt([
     ...skill("dup", badCommit),
