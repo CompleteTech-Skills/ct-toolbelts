@@ -376,5 +376,10 @@ test("tool-only reassigned belt produces an empty remainder after refusing the o
       { server: "beta-tools", reason: "refused" },
     ],
   );
-  assert.match(renderPage(preview2.view), /Empty remainder/);
+  const previewHtml2 = renderPage(preview2.view);
+  assert.match(
+    sectionHtml(previewHtml2, "Available tools"),
+    /No tools remain available in this preview\./,
+  );
+  assert.match(previewHtml2, /Empty remainder/);
 });
