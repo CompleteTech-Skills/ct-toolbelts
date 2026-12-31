@@ -2,7 +2,6 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { planWaitingLoadRetry } from "../packages/core/src/waiting-load-retry.ts";
 import { createWaitingRequests } from "../packages/core/src/waiting-requests.ts";
-import { createReopenedPendingNavigation } from "../packages/picker/src/reopened-pending-navigation.ts";
 import {
   buildWaitingReasonContinuity,
   waitingReasonContinuityView,
@@ -36,6 +35,10 @@ function makeQueue(options = {}) {
 
 function reopenQueue(queue) {
   return makeQueue({ saved: JSON.parse(JSON.stringify(queue.snapshot())) });
+}
+
+function assertNoNavigation(html) {
+  assert.doesNotMatch(html, /<(?:form|input|button|a)\b|open-pending-request/i);
 }
 
 test("keeps scores and counts separate across whitespace in saved reasons", () => {
@@ -404,6 +407,7 @@ test("keeps score, approval, and flagged questions distinct even with identical 
   assert.match(html, /Score question/);
   assert.match(html, /Flagged item question/);
   assert.match(html, /1 approval, 1 score, 1 flagged/);
+  assertNoNavigation(html);
   assert.ok(
     html.includes(`Tied for most recently requested time (${askedAt}): 1.0.0`),
   );
@@ -525,7 +529,7 @@ test("version labels distinguish invisible differences in summaries, rows and hi
   assert.ok(tiedHtml.includes("): 1\\u{20}, 1\\u{200b} —"));
 });
 
-test("request ID labels preserve spacing differences while the open action keeps the raw ID", () => {
+test("request ID labels preserve spacing differences without changing the stored IDs", () => {
   const continuity = buildWaitingReasonContinuity(
     [makeRequest({ id: "r  1" })],
     {
@@ -533,23 +537,57 @@ test("request ID labels preserve spacing differences while the open action keeps
     },
   );
   const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.equal(continuity.groups[0].entries[0].request.id, "r  1");
+  assert.equal(continuity.disappearedAfterReopen[0].request.id, "r 1");
   assert.ok(html.includes("<dd>r\\u{20}\\u{20}1</dd>"));
-  assert.ok(html.includes("Open approval question r\\u{20}\\u{20}1</button>"));
-  assert.ok(html.includes('name="requestId" value="r  1"'));
   assert.ok(html.includes("(request r\\u{20}1, asked at "));
 });
 
-test("each Open form on the UTF-8 page selects its own saved question", async () => {
+test("a saved page cannot open a different version that reuses the request ID after reopen", () => {
+  const queue = makeQueue();
+  const input = {
+    kind: "approval",
+    itemId: "writer",
+    itemName: "Writer",
+    operation: "download",
+    version: "1.0.0",
+    reason: "Review the download",
+  };
+  const original = queue.add(input);
+  const previous = queue.list();
+  const before = renderPage(
+    waitingReasonContinuityView(buildWaitingReasonContinuity(previous)),
+  );
+
+  assert.equal(queue.answer(original.id, "no", "person").status, "answered");
+  const reopened = reopenQueue(queue);
+  const replacement = reopened.add({ ...input, version: "2.0.0" });
+  assert.equal(replacement.id, original.id);
+  const continuity = buildWaitingReasonContinuity(reopened.list(), {
+    previous,
+  });
+  const after = renderPage(waitingReasonContinuityView(continuity));
+
+  assert.match(before, /Approval question · Version 1\.0\.0 ·/);
+  assert.match(after, /Approval question · Version 2\.0\.0 ·/);
+  assert.match(after, /writer version 1\.0\.0 .*outcome unknown/);
+  for (const page of [before, after]) {
+    assert.ok(page.includes("<dd>" + original.id + "</dd>"));
+    assertNoNavigation(page);
+  }
+  assert.deepEqual(reopened.list(), [replacement]);
+});
+
+test("the UTF-8 page distinguishes every saved score question without offering navigation", () => {
   const cases = [
-    // Raw ID, visible label, whether the ID survives form submission.
-    ["r\ud800", "r\\u{d800}", false],
-    ["r\ufffd", "r\ufffd", true],
-    ["r\udc00", "r\\u{dc00}", false],
-    ["r\0", "r\\u{0}", false],
-    ["r\r", "r\\u{d}", false],
-    ["r\r\n", "r\\u{d}\\u{a}", false],
-    ["r\n", "r\\u{a}", false],
-    ["r+\u{1f600}\t", "r+\u{1f600}\\u{9}", true],
+    ["r\ud800", "r\\u{d800}"],
+    ["r\ufffd", "r\ufffd"],
+    ["r\udc00", "r\\u{dc00}"],
+    ["r\0", "r\\u{0}"],
+    ["r\r", "r\\u{d}"],
+    ["r\r\n", "r\\u{d}\\u{a}"],
+    ["r\n", "r\\u{a}"],
+    ["r+\u{1f600}\t", "r+\u{1f600}\\u{9}"],
   ];
   const ids = cases.map(([id]) => id);
   const queue = makeQueue({ newId: () => ids.shift() });
@@ -564,41 +602,20 @@ test("each Open form on the UTF-8 page selects its own saved question", async ()
     }),
   );
   const reopened = reopenQueue(queue);
-  const navigation = createReopenedPendingNavigation({
-    list: async () => reopened.list(),
-  });
   const view = waitingReasonContinuityView(
     buildWaitingReasonContinuity(reopened.list()),
   );
   const html = Buffer.from(renderPage(view), "utf8").toString("utf8");
+  assertNoNavigation(html);
   const rows = html.match(/<li\b.*?<\/li>/gs);
   assert.equal(rows.length, requests.length);
   for (const [index, request] of requests.entries()) {
-    const [id, label, canOpen] = cases[index];
+    const [, label] = cases[index];
     const row = rows.find((text) =>
       text.includes("Version " + request.version + " ·"),
     );
     assert.ok(row.includes("<dd>" + label + "</dd>"));
     assert.ok(row.includes("<dd>Check this load</dd>"));
-    if (!canOpen) {
-      assert.doesNotMatch(row, /<form|<button|name="requestId"/);
-      assert.match(row, /Open is unavailable.*request ID/i);
-      continue;
-    }
-    assert.ok(row.includes("Open score question " + label + "</button>"));
-    const fields = new URLSearchParams();
-    for (const [, name, value] of row.matchAll(
-      /name="([^"]+)" value="([^"]*)"/g,
-    )) {
-      fields.append(name, value);
-    }
-    const submitted = new URLSearchParams(fields.toString());
-    assert.deepEqual(submitted.getAll("requestId"), [id]);
-    const selection = await navigation.select({
-      action: submitted.getAll("action"),
-      requestId: submitted.getAll("requestId"),
-    });
-    assert.deepEqual(selection, { status: "open", request });
   }
   assert.deepEqual(reopened.list(), requests);
 });
@@ -722,7 +739,7 @@ test("keeps exact itemId distinct, does not mutate inputs, and rejects malformed
   );
 });
 
-test("sanitizes control and bidi characters in rendered view while keeping read-only actions", () => {
+test("sanitizes control and bidi characters in the read-only view", () => {
   const input = [
     makeRequest({
       id: "safe-1",
@@ -734,7 +751,7 @@ test("sanitizes control and bidi characters in rendered view while keeping read-
   const view = waitingReasonContinuityView(continuity);
   const html = renderPage(view);
   assert.doesNotMatch(html, /\u202e|\u2066|\u0007/);
-  assert.match(html, /value="open-pending-request"/);
+  assert.match(html, /Reason with controls line/);
   assert.match(
     html,
     /No request is dismissed, approved, or loaded automatically/i,

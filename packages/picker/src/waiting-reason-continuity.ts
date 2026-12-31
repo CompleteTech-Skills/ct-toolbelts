@@ -1,13 +1,7 @@
 /** Read-only continuity view for unanswered queue questions across versions. */
 
 import type { WaitingRequest } from "../../core/src/waiting-requests.ts";
-import { OPEN_PENDING_REQUEST_ACTION } from "./reopened-pending-navigation.ts";
-import {
-  actionForm,
-  el,
-  type PickerView,
-  type ViewNode,
-} from "./picker-view.ts";
+import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
 export type WaitingReasonContinuityEntry = {
   readonly request: WaitingRequest;
@@ -389,15 +383,10 @@ export function buildWaitingReasonContinuity(
   });
 }
 
-function canSubmitRequestId(id: string): boolean {
-  // UTF-8 replaces lone surrogates. HTML replaces NUL and can normalize
-  // line breaks during parsing or form submission.
-  return !/[\p{Cs}\0\r\n]/u.test(id);
-}
-
+// A reopened queue can reuse an ID. Keep rows display-only until navigation
+// can match the displayed questionKey against the fresh waiting request.
 function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
   const { request } = entry;
-  const id = displayIdentifier(request.id);
   return el(
     "li",
     { value: String(entry.requestOrder) },
@@ -410,7 +399,7 @@ function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
       "dl",
       {},
       el("dt", {}, "Request ID"),
-      el("dd", {}, id),
+      el("dd", {}, displayIdentifier(request.id)),
       el("dt", {}, "Question type"),
       el("dd", {}, kindLabel(request.kind)),
       el("dt", {}, "Requested at"),
@@ -418,21 +407,6 @@ function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
       el("dt", {}, "Reason"),
       el("dd", {}, cleanText(request.reason)),
     ),
-    canSubmitRequestId(request.id)
-      ? actionForm(
-          OPEN_PENDING_REQUEST_ACTION,
-          { requestId: request.id },
-          el(
-            "button",
-            { type: "submit" },
-            `Open ${kindLabel(request.kind).toLowerCase()} ${id}`,
-          ),
-        )
-      : el(
-          "p",
-          {},
-          "Open is unavailable because the form could change this request ID.",
-        ),
   );
 }
 
