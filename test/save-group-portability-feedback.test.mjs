@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { buildSaveQuestion } from "../packages/core/src/save-question.ts";
 import { renderUpdate } from "../packages/picker/src/picker-view.ts";
 import {
@@ -408,4 +409,253 @@ test("in-place origin conflicts replace cached feedback and keep missing address
   assert.match(announcement, /conflict.*alpha.*public.*one origin/i);
   assert.match(announcement, /No address for alpha/);
   assert.doesNotMatch(main, /still save this selection/i);
+});
+
+async function trySave(q, selected, name = q.suggestedName) {
+  return submitSaveQuestion(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["save"],
+      name: [name],
+      selected,
+    },
+    async (text) => {
+      const parsed = readBelt(text, "local");
+      return parsed.ok
+        ? { status: "stored", entry: { id: "test" } }
+        : { status: "invalid", problems: parsed.problems };
+    },
+  );
+}
+
+function assertBlocked(change, reason) {
+  assert.equal(change.portabilityRestored, false);
+  assert.match(change.announcement, reason);
+  assert.doesNotMatch(
+    change.html,
+    /portable|restored|still save this selection/i,
+  );
+}
+
+for (const kind of ["skill", "tool"]) {
+  test(`a conflicting ${kind} revision blocks restoration until one revision is removed`, async () => {
+    const q = question();
+    const row = q.items[kind === "skill" ? 0 : 4];
+    const other = structuredClone(row);
+    other.ref.id += "-other";
+    if (kind === "skill") other.item.commit = "b".repeat(40);
+    else other.item.tools[0].fingerprint = `sha256:${"b".repeat(64)}`;
+    q.items = [row, other, q.items[1]];
+    const failed = await trySave(q, ["0", "1"]);
+    assert.deepEqual(failed.result.problems, [`Conflict: ${row.label}`]);
+
+    const blocked = edit(
+      q,
+      "server:alpha:clear",
+      {},
+      { selected: ["0", "1", "2"] },
+    );
+    assertBlocked(blocked, /revision conflict/i);
+    assert.ok(blocked.announcement.includes(row.label));
+    assert.doesNotMatch(blocked.announcement, /origin conflict/i);
+
+    const resolved = edit(
+      q,
+      "server:alpha:clear",
+      {
+        ...blocked.state,
+        message: failed.view.announcement,
+      },
+      { selected: ["0", "2"] },
+    );
+    assert.equal(resolved.portabilityRestored, true);
+    assert.doesNotMatch(resolved.html, /conflict/i);
+    assert.match(resolved.html, /still save this selection locally/i);
+  });
+}
+
+test("changing a selected revision in place invalidates cached restoration alongside an origin conflict", () => {
+  const q = question();
+  const other = structuredClone(q.items[0]);
+  other.ref.id = "other";
+  q.items.push(other);
+  const restored = edit(
+    q,
+    "server:alpha:clear",
+    {},
+    { selected: ["0", "1", "4", "5", "7"] },
+  );
+  assert.equal(restored.portabilityRestored, true);
+  other.item.commit = "b".repeat(40);
+  q.items[5].item.package = "npm:@example/public@2.0.0";
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, restored.state),
+  );
+  assert.match(update.announcement, /origin conflict for public/i);
+  assert.match(update.announcement, /revision conflict for audit/i);
+  assert.doesNotMatch(
+    update.main,
+    /portable|restored|still save this selection/i,
+  );
+});
+
+test("a single reference pointing to different skill paths cannot be saved", async () => {
+  const q = question();
+  const other = structuredClone(q.items[0]);
+  other.item.path = "skills/other";
+  q.items.push(other);
+  const failed = await trySave(q, ["0"]);
+  assert.match(failed.view.announcement, /conflicting candidates/);
+  assertBlocked(edit(q, "server:alpha:clear"), /conflicting candidates/i);
+});
+
+for (const [origin, field, reason] of [
+  [
+    { url: "http://example.org/tools" },
+    "items[0].url",
+    /invalid.*url.*remote/i,
+  ],
+  [
+    { package: "npm:docs@latest" },
+    "items[0].package",
+    /invalid.*package.*remote/i,
+  ],
+  [
+    { url: "https://example.org/tools", package: "npm:docs@1.0.0" },
+    "items[0]",
+    /invalid.*origin.*remote/i,
+  ],
+]) {
+  test(`an invalid origin at ${field} differs from an omitted address`, async () => {
+    const q = question();
+    const remote = q.items[6].item;
+    delete remote.url;
+    Object.assign(remote, origin);
+    const failed = await trySave(q, ["6"]);
+    assert.equal(failed.result.problems[0].field, field);
+    const mixed = edit(q, "server:remote:select");
+    assertBlocked(mixed, reason);
+    assert.match(mixed.announcement, /No address for alpha\./);
+    const cleared = edit(q, "server:alpha:clear", mixed.state);
+    assertBlocked(cleared, reason);
+    assert.doesNotMatch(cleared.announcement, /no address|local only/i);
+
+    const resolved = edit(q, "server:remote:clear", {
+      ...cleared.state,
+      message: failed.view.announcement,
+    });
+    assert.match(resolved.announcement, /selection is portable/i);
+    assert.match(resolved.html, /still save this selection locally/i);
+  });
+}
+
+for (const kind of ["skill", "tool"]) {
+  test(`the ${kind} limit applies to merged entries at 50 and 51`, async () => {
+    const q = question();
+    const local = q.items[1];
+    const template = q.items[kind === "skill" ? 0 : 4];
+    q.items = Array.from({ length: 51 }, (_, i) => {
+      const row = structuredClone(template);
+      row.ref.id = String(i);
+      if (kind === "skill") row.item.path = `skills/audit-${i}`;
+      else row.item.tools[0].name = `find-${i}`;
+      return row;
+    });
+    const duplicate = structuredClone(q.items[0]);
+    duplicate.ref.id = "duplicate";
+    q.items.push(duplicate, local);
+    const fifty = [...Array.from({ length: 50 }, (_, i) => String(i)), "51"];
+    const fiftyOne = [...fifty, "50"];
+    assert.equal((await trySave(q, fifty)).result.status, "saved");
+    const failed = await trySave(q, fiftyOne);
+    assert.equal(
+      failed.result.problems[0].field,
+      kind === "skill" ? "items" : "items[0].tools",
+    );
+    const allowed = edit(
+      q,
+      "server:alpha:clear",
+      {},
+      { selected: [...fifty, "52"] },
+    );
+    assert.equal(allowed.portabilityRestored, true);
+    assert.match(allowed.html, /still save this selection locally/i);
+    const blocked = edit(q, "server:alpha:clear", allowed.state, {
+      selected: [...fiftyOne, "52"],
+    });
+    assertBlocked(
+      blocked,
+      kind === "skill" ? /belt.*50 entries/i : /public.*50 tools/i,
+    );
+  });
+}
+
+for (const name of ["valid", "bad name"]) {
+  test(`selecting skills after an empty Save keeps only current errors for "${name}"`, async () => {
+    const q = question();
+    q.items = [q.items[0]];
+    const failed = await trySave(q, [], name);
+    assert.match(failed.view.announcement, /Select at least one item/);
+    const change = applySaveGroupPortabilityFeedback(
+      q,
+      {
+        [SAVE_SELECTION_GROUP_FIELD]: ["skills:select"],
+      },
+      { name, selected: [], message: failed.view.announcement },
+    );
+    const update = renderUpdate(
+      saveGroupPortabilityFeedbackView(q, change.state),
+    );
+    assert.match(update.announcement, /1 of 1 items selected overall/);
+    for (const text of [update.main, update.announcement]) {
+      assert.doesNotMatch(text, /Select at least one item/);
+      assert.equal(text.includes("Invalid belt name."), name === "bad name");
+    }
+    assert.equal(
+      (await trySave(q, ["0"], name)).result.status,
+      name === "valid" ? "saved" : "invalid",
+    );
+  });
+}
+
+test("editing a group preserves a write failure and a name conflict for the unchanged suggestion", async () => {
+  const q = question();
+  for (const put of [
+    async () => {
+      throw new Error("Write failed");
+    },
+    async () => ({ status: "exists" }),
+  ]) {
+    const failed = await submitSaveQuestion(
+      q,
+      {
+        action: [SAVE_QUESTION_ACTION],
+        choice: ["save"],
+        selected: ["0"],
+      },
+      put,
+    );
+    const change = applySaveGroupPortabilityFeedback(
+      q,
+      {
+        [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:select"],
+        name: [q.suggestedName],
+        selected: ["0"],
+      },
+      { selected: [q.items[0].ref], message: failed.view.announcement },
+    );
+    const update = renderUpdate(
+      saveGroupPortabilityFeedbackView(q, change.state),
+    );
+    assert.ok(update.announcement.includes(failed.view.announcement));
+    assert.ok(update.main.includes(failed.view.announcement));
+    if (failed.result.status === "name-taken") {
+      const renamed = edit(q, "server:alpha:clear", change.state, {
+        name: ["new-name"],
+        selected: ["0", "1"],
+      });
+      assert.doesNotMatch(renamed.html, /already taken/);
+    }
+  }
 });
