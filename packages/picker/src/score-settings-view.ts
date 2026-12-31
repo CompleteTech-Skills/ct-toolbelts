@@ -162,21 +162,22 @@ export function scoreSettingsView(
       typeof submitted[0] === "string"
         ? submitted[0]
         : plainDecimal(settings[field.key]);
-    const inputAttrs: Record<string, string | true> = {
-      id,
-      name: field.key,
-      type: "text",
-      inputmode: "decimal",
-      value,
-    };
     const rowChildren: ViewNode[] = [
       el("label", { for: id }, field.label),
       " ",
-      el("input", inputAttrs),
+      el("input", {
+        id,
+        ...(fieldProblems.length > 0
+          ? { "aria-invalid": "true", "aria-describedby": errorId }
+          : {}),
+        name: field.key,
+        type: "text",
+        inputmode: "decimal",
+        // Preference readers expect the value to end the input tag.
+        value,
+      }),
     ];
     if (fieldProblems.length > 0) {
-      inputAttrs["aria-invalid"] = "true";
-      inputAttrs["aria-describedby"] = errorId;
       rowChildren.push(
         el("p", { id: errorId, class: "error" }, fieldProblems.join(" ")),
       );

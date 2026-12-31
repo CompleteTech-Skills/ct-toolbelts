@@ -342,6 +342,55 @@ test("readScoreSettings multiple format errors are each bound to the matching in
   assert.equal(getInput(html, "strongWarning")["aria-invalid"], undefined);
 });
 
+test("partial decimals remain readable with field errors until reopening loads the latest settings", async () => {
+  const file = memoryFile(undefined);
+  const flow = createScorePreferencesFlow({ file, ...baseFlowInput });
+  const initial = await flow.open();
+  const draft = {
+    warning: ["12."],
+    slowDown: ["40."],
+    strongWarning: ["60."],
+    multiplier: ["2."],
+  };
+  const refused = await flow.handle({ action: ["save-levels"], ...draft });
+  assert.deepEqual(refused.score, initial.score);
+  assert.equal(file.writes.length, 0);
+  const html = renderPage(refused.view);
+  assertUniqueReferences(html);
+  for (const [name, [text]] of Object.entries(draft)) {
+    // Score preference readers match the final value attribute by input id.
+    const match = html.match(
+      new RegExp(`<input id="score-setting-${name}"[^>]*value="([^"]*)">`),
+    );
+    assert.equal(match?.[1], text);
+    const input = getInput(html, name);
+    assert.equal(input["aria-invalid"], "true");
+    assert.equal(input["aria-describedby"], `score-setting-${name}-error`);
+  }
+
+  const other = createScorePreferencesFlow({ file, ...baseFlowInput });
+  const saved = await other.handle({
+    action: ["save-levels"],
+    warning: ["20"],
+    slowDown: ["40"],
+    strongWarning: ["60"],
+    multiplier: ["10"],
+  });
+  const reopened = await flow.open();
+  assert.equal(file.writes.length, 1);
+  assert.deepEqual(reopened.settings, saved.settings);
+  assert.notEqual(reopened.score.display, initial.score.display);
+  assert.deepEqual(reopened.score, saved.score);
+  const refreshed = renderPage(reopened.view);
+  assert.deepEqual(getAlertItems(refreshed), []);
+  for (const [name, value] of Object.entries(saved.settings)) {
+    const input = getInput(refreshed, name);
+    assert.equal(input.value, String(value));
+    assert.equal(input["aria-invalid"], undefined);
+    assert.equal(input["aria-describedby"], undefined);
+  }
+});
+
 test("general storage errors stay in the alert summary and do not mark inputs invalid", async () => {
   const initial = {
     warning: 20,
