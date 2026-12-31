@@ -1,6 +1,9 @@
 import { readBelt, type Belt, type BeltProblem } from "./belt-reader.ts";
+import { CATEGORIES } from "./index-entry.ts";
 
 export const PUBLIC_BELT_LICENSE = "CC-BY-4.0";
+
+const PUBLIC_BELT_CATEGORIES: ReadonlySet<string> = new Set(CATEGORIES);
 
 export type PublicBeltResult =
   { ok: true; belt: Belt } | { ok: false; problems: BeltProblem[] };
@@ -279,9 +282,10 @@ function locateTopLevelFields(text: string): TopLevelLocations {
   return { rootLine: rootLine ?? 1, fields };
 }
 
-export function checkPublicBelt(
+function checkPublicBeltFile(
   fileName: string,
   text: string,
+  checkCategory: boolean,
 ): PublicBeltResult {
   const result = readBelt(text, "portable");
   if (!result.ok) return result;
@@ -292,7 +296,11 @@ export function checkPublicBelt(
   const badLicense = result.belt.license !== PUBLIC_BELT_LICENSE;
   const badName =
     !isPublicBeltFileName(fileName) || result.belt.name !== expectedName;
-  if (!badLicense && !badName) return result;
+  const badCategory =
+    checkCategory &&
+    result.belt.category !== undefined &&
+    !PUBLIC_BELT_CATEGORIES.has(result.belt.category);
+  if (!badLicense && !badName && !badCategory) return result;
 
   const locations = locateTopLevelFields(text);
   const problems: BeltProblem[] = [];
@@ -310,6 +318,29 @@ export function checkPublicBelt(
       message: "Belt name must match its file name.",
       fix: "Set name to the file name without the .yaml extension.",
     });
+  if (badCategory)
+    problems.push({
+      line: locations.fields.get("category") ?? locations.rootLine,
+      field: "category",
+      message: "Public belts must use a supported category.",
+      fix: `Set category to one of: ${CATEGORIES.join(", ")}.`,
+    });
 
   return { ok: false, problems };
+}
+
+/** Check the portable public belt shape and identity. */
+export function checkPublicBelt(
+  fileName: string,
+  text: string,
+): PublicBeltResult {
+  return checkPublicBeltFile(fileName, text, false);
+}
+
+/** Check a belt submitted for the public repository, including its category. */
+export function checkPublicBeltForSubmission(
+  fileName: string,
+  text: string,
+): PublicBeltResult {
+  return checkPublicBeltFile(fileName, text, true);
 }

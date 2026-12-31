@@ -354,6 +354,19 @@ test("terminal cursor and delete keys do not change the query", () => {
   assert.deepEqual(events, [{ type: "query", text: "alpha" }]);
 });
 
+test("focusQuery returns keyboard input to the query from actions", () => {
+  const events = [];
+  const screen = createScreen(makeView(), (event) => events.push(event));
+
+  screen.handleInput("\x1b[Z");
+  assert.equal(screen.query(), "");
+  screen.focusQuery();
+  screen.handleInput("x");
+  assert.equal(screen.query(), "x");
+  screen.handleInput("\r");
+  assert.deepEqual(events, [{ type: "query", text: "x" }]);
+});
+
 test("wide symbols wrap without exceeding terminal columns", () => {
   for (const symbol of ["✅", "⚡", "☕", "⌚"]) {
     const screen = createScreen(makeView({ title: symbol }), () => {});

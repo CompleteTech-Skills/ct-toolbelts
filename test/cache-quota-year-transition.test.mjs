@@ -20,9 +20,7 @@ const POLICY = {
 };
 
 async function sandbox(t) {
-  const root = await realpath(
-    await mkdtemp(join(tmpdir(), "cache-quota-year-transition-")),
-  );
+  const root = await realpath(await mkdtemp(join(tmpdir(), "cq-year-")));
   t.after(() => rm(root, { recursive: true, force: true }));
   return root;
 }
