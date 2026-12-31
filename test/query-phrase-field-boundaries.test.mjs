@@ -112,6 +112,25 @@ test("does not count task filter words as text query words", () => {
   });
 });
 
+test("does not count use-case filter words as text query words", () => {
+  const entries = [
+    entry("filtered-use-case", {
+      useCases: marked(["audit alpha files", "review beta records"]),
+    }),
+  ];
+  const detail = explainQueryPhraseFieldBoundaries(
+    entries,
+    "filtered-use-case",
+    { text: "records", filters: { useCase: "audit" } },
+  );
+
+  assert.deepEqual(detail, {
+    status: "available",
+    id: "filtered-use-case",
+    fields: [],
+  });
+});
+
 test("handles mixed-script terms and omits fields when words match only the description", () => {
   const mixed = entry("mixed", {
     useCases: marked(["東京の記録", "資料を整理"], "worked-out"),
