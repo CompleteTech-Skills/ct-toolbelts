@@ -21,6 +21,28 @@ function collectElements(node, predicate, out = []) {
   return out;
 }
 
+function assertVisibleWarning(view, isContainer, warning) {
+  function visit(node, insideContainer) {
+    if (typeof node === "string") {
+      return insideContainer && node.includes(warning);
+    }
+    // A descendant cannot undo a hidden ancestor.
+    if (
+      Object.hasOwn(node.attrs, "hidden") ||
+      String(node.attrs["aria-hidden"]).trim().toLowerCase() === "true"
+    ) {
+      return false;
+    }
+    const inside = insideContainer || isContainer(node);
+    return node.children.some((child) => visit(child, inside));
+  }
+
+  assert.ok(
+    visit(view, false),
+    `Missing visible warning in its container: ${warning}`,
+  );
+}
+
 function syntheticTarget(scope) {
   if (scope === "skill") {
     return {
@@ -530,15 +552,25 @@ test("initial selection never defaults to never-ask and rendered examples stay p
         body: [examplesView],
         announcement: null,
       });
-      assert.match(pageHtml, /role="note"/);
-      assert.match(
-        pageHtml,
-        /failed security scan pauses the item regardless of your approval choice/i,
+      const exampleWarning =
+        "A failed security scan pauses the item regardless of your approval choice.";
+      assertVisibleWarning(
+        examplesView,
+        (node) => node.attrs.role === "note",
+        exampleWarning,
       );
-      assert.match(
-        renderNodes([defaultFields]),
-        /failed security scan still pauses the item/i,
-      );
+      assert.ok(pageHtml.includes(exampleWarning));
+
+      const fieldWarning = "A failed security scan still pauses the item.";
+      for (const fields of [
+        defaultFields,
+        approvalChoiceFields(scope, "one-time"),
+        approvalChoiceFields(scope, "one-time-plus-updates"),
+        neverAskFields,
+      ]) {
+        assertVisibleWarning(fields, (node) => node.tag === "p", fieldWarning);
+        assert.ok(renderNodes([fields]).includes(fieldWarning));
+      }
     });
   }
 });
