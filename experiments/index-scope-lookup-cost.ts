@@ -159,24 +159,40 @@ function assertPositiveInt(value: number, name: string): void {
   }
 }
 
-/**
- * Distribute `entryCount` distinct synthetic entries across `scopeCount` scopes.
- * When `scopeCount > 1`, `sharedCopyCount` entries receive a second copy in an
- * adjacent scope so `get` and `getOutsideScope` exercise multi-scope merging.
- */
-export function buildScopedCorpus(
+function validateCorpusCounts(
   entryCount: number,
   scopeCount: number,
   sharedCopyCount: number,
-): ScopedCorpusFixture {
+): void {
   assertPositiveInt(entryCount, "entryCount");
   assertPositiveInt(scopeCount, "scopeCount");
+  if (scopeCount > entryCount) {
+    throw new RangeError("scopeCount must not exceed entryCount");
+  }
   if (!Number.isSafeInteger(sharedCopyCount) || sharedCopyCount < 0) {
     throw new RangeError("sharedCopyCount must be a non-negative safe integer");
   }
   if (sharedCopyCount > entryCount) {
     throw new RangeError("sharedCopyCount must not exceed entryCount");
   }
+  if (scopeCount > 1 && sharedCopyCount === entryCount) {
+    throw new RangeError(
+      "sharedCopyCount must leave an unshared entry for excluded-scope lookups",
+    );
+  }
+}
+
+/**
+ * Distribute `entryCount` distinct synthetic entries across `scopeCount` populated scopes.
+ * When `scopeCount > 1`, `sharedCopyCount` entries receive a second copy in an
+ * adjacent scope. At least one entry stays unshared for excluded-scope lookups.
+ */
+export function buildScopedCorpus(
+  entryCount: number,
+  scopeCount: number,
+  sharedCopyCount: number,
+): ScopedCorpusFixture {
+  validateCorpusCounts(entryCount, scopeCount, sharedCopyCount);
 
   const buckets: IndexEntry[][] = Array.from({ length: scopeCount }, () => []);
   const primaryScopeById = new Map<string, string>();
@@ -285,11 +301,6 @@ function buildExcludedScopeBatch(
   corpus: ScopedCorpusFixture,
   batchSize: number,
 ): ExcludedScopeLookup[] {
-  if (corpus.nonSharedEntryIds.length === 0) {
-    throw new RangeError(
-      "Cannot build excluded-scope lookup batch when every entry has a shared copy",
-    );
-  }
   const lookups: ExcludedScopeLookup[] = [];
   const stride = Math.max(
     1,
@@ -420,23 +431,17 @@ function validateOptions(options: ScopeLookupCostOptions) {
   const scopeCounts = [...(options.scopeCounts ?? DEFAULT_SCOPE_COUNTS)];
   const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
   const sharedCopyCount =
-    options.sharedCopyCount ?? Math.min(DEFAULT_SHARED_COPY_COUNT, entryCount);
+    options.sharedCopyCount ??
+    Math.min(DEFAULT_SHARED_COPY_COUNT, entryCount - 1);
   const clock = options.clock ?? (() => performance.now());
 
-  assertPositiveInt(entryCount, "entryCount");
   assertPositiveInt(batchSize, "batchSize");
-  if (!Number.isSafeInteger(sharedCopyCount) || sharedCopyCount < 0) {
-    throw new RangeError("sharedCopyCount must be a non-negative safe integer");
-  }
-  if (sharedCopyCount > entryCount) {
-    throw new RangeError("sharedCopyCount must not exceed entryCount");
-  }
   if (scopeCounts.length === 0) {
     throw new RangeError("scopeCounts must be a non-empty array");
   }
   const seen = new Set<number>();
   for (const count of scopeCounts) {
-    assertPositiveInt(count, "scopeCounts entry");
+    validateCorpusCounts(entryCount, count, sharedCopyCount);
     if (seen.has(count)) {
       throw new RangeError(`duplicate scope count: ${count}`);
     }

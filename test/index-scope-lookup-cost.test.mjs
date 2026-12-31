@@ -41,6 +41,72 @@ test("rejects invalid options before running the experiment", async () => {
   assert.throws(() => buildScopedCorpus(4, 2, 5), RangeError);
 });
 
+test("rejects more scopes than entries before timing any stage", async () => {
+  let ticks = 0;
+  await assert.rejects(
+    runScopeLookupCostExperiment({
+      entryCount: 4,
+      scopeCounts: [4, 16, 64],
+      sharedCopyCount: 1,
+      batchSize: 2,
+      clock: () => ++ticks,
+    }),
+    RangeError,
+  );
+  assert.equal(ticks, 0);
+});
+
+test("rejects sharing every entry before timing even a valid single-scope stage", async () => {
+  let ticks = 0;
+  await assert.rejects(
+    runScopeLookupCostExperiment({
+      entryCount: 4,
+      scopeCounts: [1, 4],
+      sharedCopyCount: 4,
+      batchSize: 2,
+      clock: () => ++ticks,
+    }),
+    RangeError,
+  );
+  assert.equal(ticks, 0);
+});
+
+test("buildScopedCorpus requires populated scopes and an unshared entry", () => {
+  assert.throws(() => buildScopedCorpus(4, 5, 1), RangeError);
+  assert.throws(() => buildScopedCorpus(4, 4, 4), RangeError);
+  const corpus = buildScopedCorpus(4, 4, 3);
+  assert.ok(corpus.replacements.every(({ entries }) => entries.length > 0));
+  assert.equal(corpus.nonSharedEntryIds.length, 1);
+});
+
+test("a single scope ignores even a request to share every entry", async () => {
+  const report = await runScopeLookupCostExperiment({
+    entryCount: 1,
+    scopeCounts: [1],
+    sharedCopyCount: 1,
+    batchSize: 2,
+  });
+  assert.equal(report.stages[0].sharedCopyCount, 0);
+  assert.equal(report.stages[0].persistedRecordCount, 1);
+});
+
+test("small runs default to leaving an unshared entry for excluded lookups", async () => {
+  const report = await runScopeLookupCostExperiment({
+    entryCount: 40,
+    scopeCounts: [4],
+    batchSize: 6,
+  });
+  assert.equal(report.sharedCopyCountRequested, 39);
+  const [stage] = report.stages;
+  assert.equal(stage.sharedCopyCount, 39);
+  assert.equal(stage.persistedRecordCount, 79);
+  assert.equal(stage.sharedOutsideScopeChecked, 39);
+  for (const phase of [stage.initial, stage.reopened]) {
+    assert.equal(phase.excludedScope.lookups, 6);
+    assert.equal(phase.excludedScope.hits, 0);
+  }
+});
+
 test("buildScopedCorpus keeps distinct entries constant while adding shared copies across scopes", () => {
   const single = buildScopedCorpus(20, 1, 4);
   assert.equal(single.distinctEntryCount, 20);
@@ -174,7 +240,7 @@ test("full-size 10,000-entry run verifies metadata and persisted UTF-8 bytes wit
     }
 
     if (stage.scopeCount > 1) {
-      assert.ok(stage.sharedCopyCount > 0);
+      assert.equal(stage.sharedCopyCount, 100);
       assert.equal(stage.sharedOutsideScopeChecked, stage.sharedCopyCount);
     }
   }
