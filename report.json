@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The branch conflicts with main.",
+      "done": "Reconciled SUPPORT.md by retaining main's public issue guidance and examples while keeping the PR's private security advisory route. The wording now clearly forbids public vulnerability reports and directs them to the private route."
+    }
+  ],
+  "tests": "Ran npm run format:check and npm run typecheck from the repository root; both passed. No code test applies to this documentation-only conflict repair. The required ../check gate is next. The diff preserves both branches' guidance. Verify clean mergeability after committing.",
+  "left": []
+}
