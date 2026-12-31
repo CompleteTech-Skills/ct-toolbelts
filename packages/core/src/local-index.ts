@@ -45,7 +45,10 @@ function readScopes(
         typeof parsed === "object" &&
         !Array.isArray(parsed)
       ) {
-        const records = (parsed as { records?: unknown }).records;
+        const envelope = parsed as { version?: unknown; records?: unknown };
+        if (Object.hasOwn(envelope, "version") && envelope.version !== 1)
+          return scopes;
+        const records = envelope.records;
         if (Array.isArray(records)) {
           for (const record of records) {
             try {
