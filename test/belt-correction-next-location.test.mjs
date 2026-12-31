@@ -129,6 +129,38 @@ test("advances to the next remaining error on a shared line and wraps when the l
   );
 });
 
+test("advances through same-line missing fields without diagnostic columns", () => {
+  const before = [
+    "format_version: 1",
+    "name: same-line-missing-fields",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: skill",
+    "    name: s1",
+    "  - kind: skill",
+    "    name: s2",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/s2",
+    "    commit: short",
+  ].join("\n");
+  const after = before.replace(
+    "    name: s1",
+    "    name: s1\n    repo: github.com/example-org/skills",
+  );
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[0].repo",
+  });
+
+  const state = nav.update(after);
+
+  assertFaithfulToReadBelt(after, "portable", state);
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "items[0].path");
+  assert.equal(state.current?.line, 5);
+  assert.equal(state.current?.column, undefined);
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
 test("tracks a uniquely identifiable broken item when items are reordered", () => {
   const before = [
     "format_version: 1",

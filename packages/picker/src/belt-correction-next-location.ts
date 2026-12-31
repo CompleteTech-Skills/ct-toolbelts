@@ -254,31 +254,24 @@ function itemContextKey(
   ]);
 }
 
-function comparePosition(a: LocatedBeltProblem, b: LocatedBeltProblem): number {
-  if (a.line !== b.line) return a.line - b.line;
-  if (a.column !== undefined && b.column !== undefined) {
-    if (a.column !== b.column) return a.column - b.column;
-  }
-  return 0;
-}
-
 function pickNextInSourceOrder(
   previous: LocatedBeltProblem,
+  previousOrdered: readonly LocatedBeltProblem[],
   orderedCurrent: readonly LocatedBeltProblem[],
 ): { problem: LocatedBeltProblem; wrapped: boolean } {
-  for (const candidate of orderedCurrent) {
-    const cmp = comparePosition(candidate, previous);
-    if (cmp > 0) {
-      return { problem: candidate, wrapped: false };
-    }
-    if (
-      cmp === 0 &&
-      candidate.column !== undefined &&
-      previous.column !== undefined &&
-      candidate.column === previous.column &&
-      candidate.field !== previous.field
-    ) {
-      return { problem: candidate, wrapped: false };
+  const previousIndex = previousOrdered.findIndex((problem) =>
+    sameProblem(problem, previous),
+  );
+  if (previousIndex !== -1) {
+    for (const priorCandidate of previousOrdered.slice(previousIndex + 1)) {
+      const currentCandidate = orderedCurrent.find(
+        (problem) =>
+          problem.field === priorCandidate.field &&
+          problemSignature(problem) === problemSignature(priorCandidate),
+      );
+      if (currentCandidate) {
+        return { problem: currentCandidate, wrapped: false };
+      }
     }
   }
   return { problem: orderedCurrent[0]!, wrapped: true };
@@ -392,6 +385,7 @@ export function createBeltCorrectionNextLocation(
   function update(nextText: string): BeltCorrectionLocationState {
     const previousText = currentText;
     const previousLocated = currentLocated;
+    const previousOrderedProblems = orderedProblems;
     const previousFocus =
       currentState.current ?? currentState.candidates[0] ?? null;
 
@@ -638,7 +632,11 @@ export function createBeltCorrectionNextLocation(
 
     // 5. Problem disappeared or was replaced by a document-wide parse error:
     // offer the next remaining problem in source order and explain the change.
-    const nextChoice = pickNextInSourceOrder(previousFocus, orderedProblems);
+    const nextChoice = pickNextInSourceOrder(
+      previousFocus,
+      previousOrderedProblems,
+      orderedProblems,
+    );
     const nextProblem = copyLocatedProblem(nextChoice.problem);
     const reason = documentWide
       ? `Previous problem at ${formatLocation(previousFocus)} (${previousFocus.field}) could not be tracked because of a document-wide parse error. Showing ${formatLocation(nextProblem)} (${nextProblem.field}).`
