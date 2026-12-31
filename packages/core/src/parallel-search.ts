@@ -175,8 +175,9 @@ export function searchAllSources<I, R>(
       callerSignal?.removeEventListener("abort", onCallerAbort);
     };
     const clearResources = () => {
-      clearTimer?.();
+      const cleanup = clearTimer;
       clearTimer = undefined;
+      cleanup?.();
       removeAbortListener();
     };
     const finish = () => {
