@@ -19,6 +19,9 @@ import type { LoadScoreInput } from "../../core/src/load-score.ts";
 import { contextSizeView, readContextSize } from "./context-size-view.ts";
 import type { ActionValues, PickerView } from "./picker-view.ts";
 
+const saveError =
+  "Could not save context size reliably. Reopen the editor to check the current setting.";
+
 export type ContextPromptRequest = {
   key: ContextKey;
   report: ContextReport;
@@ -280,12 +283,7 @@ export function createContextPromptFlow(
         try {
           await store.skip(request.key);
         } catch {
-          return buildState(
-            request,
-            saved,
-            true,
-            "Could not save context size choice. Previous value was kept.",
-          );
+          return buildState(request, saved, true, saveError);
         }
         const nextSaved: ContextSizeAnswer = { state: "skipped" };
         if (activeId === owner) {
@@ -306,13 +304,7 @@ export function createContextPromptFlow(
       try {
         await store.set(request.key, checked.tokens);
       } catch {
-        return buildState(
-          request,
-          saved,
-          true,
-          "Could not save context size. Previous value was kept.",
-          attempted,
-        );
+        return buildState(request, saved, true, saveError, attempted);
       }
       const nextSaved: ContextSizeAnswer = {
         state: "set",

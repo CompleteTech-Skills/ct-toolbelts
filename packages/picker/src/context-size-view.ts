@@ -40,7 +40,7 @@ export function contextSizeView(
           el(
             "p",
             {},
-            `Your saved context size is still ${saved.tokens.toLocaleString("en-US")} tokens. Unsaved changes do not affect free-space estimates.`,
+            `This editor opened with ${saved.tokens.toLocaleString("en-US")} tokens saved. Unsaved changes do not affect free-space estimates.`,
           ),
         ]
       : []),

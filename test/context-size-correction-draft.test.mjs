@@ -82,6 +82,50 @@ test("an oversized edit stays in the field while the saved window still drives t
   assert.deepEqual(await store.get(key), before.saved);
 });
 
+test("a correction describes the opening size after another editor saves a change", async () => {
+  const { flow, store } = setup();
+  const other = createContextPromptFlow(store);
+  await store.set(key, 32_000);
+  const before = await flow.edit(request);
+  await other.edit(request);
+  await other.handle(save("64000"));
+
+  const failed = await flow.handle(save("999"));
+  assertCorrection(before, failed, "999");
+  assert.equal(failed.freeSpaceLabel, "Free space: 32000 tokens (estimate)");
+  assert.deepEqual(await store.get(key), { state: "set", tokens: 64_000 });
+  assert.match(
+    renderNodes(failed.view.body),
+    /This editor opened with 32,000 tokens saved\./,
+  );
+});
+
+for (const [action, values, stored] of [
+  ["Save", save("48000"), { state: "set", tokens: 48_000 }],
+  [
+    "Not sure",
+    { action: ["skip-context-size"], agent: [key.agent], model: [key.model] },
+    { state: "skipped" },
+  ],
+]) {
+  test(`${action} does not promise the old value survived a write error`, async () => {
+    const { flow, store, file } = setup();
+    await store.set(key, 32_000);
+    const before = await flow.edit(request);
+    const replace = file.replace;
+    file.replace = async (text) => {
+      await replace(text);
+      throw new Error("confirmation failed");
+    };
+
+    const failed = await flow.handle(values);
+    assert.deepEqual(await store.get(key), stored);
+    assert.equal(failed.freeSpaceLabel, before.freeSpaceLabel);
+    assert.doesNotMatch(failed.view.announcement, /previous value was kept/i);
+    assert.match(failed.view.announcement, /reopen the editor to check/i);
+  });
+}
+
 test("a failed write preserves the original digits until a corrected save succeeds", async () => {
   const { flow, store, file } = setup();
   await store.set(key, 32_000);
