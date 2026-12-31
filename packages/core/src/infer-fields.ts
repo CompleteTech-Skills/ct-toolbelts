@@ -445,7 +445,8 @@ function inferTasksFromName(
 function inferUseCases(description: string | undefined): string[] | undefined {
   if (!description) return undefined;
   const result: string[] = [];
-  const pattern = /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+([^.!?\n]+)/giu;
+  const pattern =
+    /\buse\s+(?:this\s+)?(?:skill\s+)?when\s+((?:[^.!?\n]|\.(?=\S))+)/giu;
   for (const match of description.matchAll(pattern)) {
     const before = description.slice(0, match.index).trimEnd();
     if (
