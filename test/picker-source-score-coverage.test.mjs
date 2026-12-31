@@ -2,6 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import { searchView } from "../packages/picker/src/search-view.ts";
 import {
   FOCUS_COVERAGE_RESULTS_ACTION,
   navigateSourceScoreCoverage,
@@ -304,7 +305,9 @@ test("navigates by keyboard to matching results without modifying selectedIds", 
   assert.deepEqual(state.selectedIds, beforeSelected);
   assert.deepEqual(nav.target.rowIds, ["r1"]);
   assert.deepEqual(nav.target.targetElementIds, ["result-1"]);
-  assert.equal(nav.target.focusId, "result-1");
+  assert.equal(nav.target.focusId, "result-item-1");
+  const searchHtml = renderNodes(searchView(state).body);
+  assert.match(searchHtml, /id="result-item-1"/);
   assert.match(nav.target.announcement, /Selection unchanged/);
 
   const view = pickerSourceScoreCoverageView(state, {
@@ -315,6 +318,23 @@ test("navigates by keyboard to matching results without modifying selectedIds", 
   assert.match(html, /Focused results/);
   assert.match(html, /Second \(r1\)/);
   assert.match(html, /result-1/);
+});
+
+test("returns the focusable View belt control for belt navigation", () => {
+  const state = resultsState("lint", [
+    row("belt-1", "First belt", ["alpha"], [], { kind: "belt" }),
+  ]);
+  const nav = navigateSourceScoreCoverage(state, {
+    action: [FOCUS_COVERAGE_RESULTS_ACTION],
+    text: ["lint"],
+    source: ["alpha"],
+    bucket: ["listed"],
+  });
+
+  assert.equal(nav.ok, true);
+  assert.equal(nav.target.targetElementIds[0], "result-0");
+  assert.equal(nav.target.focusId, "view-belt-0");
+  assert.match(renderNodes(searchView(state).body), /id="view-belt-0"/);
 });
 
 test("revalidates active navigation after same-query result refreshes", () => {

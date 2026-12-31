@@ -382,19 +382,26 @@ export function navigateSourceScoreCoverage(
   const bucket = rawBucket as CoverageBucket;
   const rowIds = rowIdsForBucket(entry, bucket);
   const indexById = new Map<string, number>();
-  if (state.state === "results" || state.state === "offline") {
-    state.rows.forEach((row, index) => {
-      if (!indexById.has(row.id)) indexById.set(row.id, index);
-    });
-  }
+  const currentRows =
+    state.state === "results" || state.state === "offline" ? state.rows : [];
+  currentRows.forEach((row, index) => {
+    if (!indexById.has(row.id)) indexById.set(row.id, index);
+  });
 
   const targetElementIds: string[] = [];
+  let focusId: string | null = null;
   for (const id of rowIds) {
     const index = indexById.get(id);
-    if (index !== undefined) targetElementIds.push(`result-${index}`);
+    if (index === undefined) continue;
+    targetElementIds.push(`result-${index}`);
+    if (focusId === null) {
+      focusId =
+        currentRows[index].kind === "belt"
+          ? `view-belt-${index}`
+          : `result-item-${index}`;
+    }
   }
 
-  const focusId = targetElementIds[0] ?? null;
   const announcement =
     targetElementIds.length === 0
       ? `No ${bucketDescription(bucket)} results for ${entry.source}.`
