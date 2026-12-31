@@ -251,16 +251,10 @@ export async function requestJson(
       message: "The source could not be reached.",
     };
   }
-  let raw: string;
+  let raw = "";
   try {
     raw = await response.text();
-  } catch {
-    return {
-      ok: false,
-      kind: "offline",
-      message: "The source could not be reached.",
-    };
-  }
+  } catch {}
   const oversized = new TextEncoder().encode(raw).byteLength > 2 * 1024 * 1024;
   let body: unknown;
   if (!oversized) {
