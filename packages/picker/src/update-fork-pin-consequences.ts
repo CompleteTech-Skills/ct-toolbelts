@@ -9,6 +9,7 @@ import type {
   BeltUpdateOffer,
   BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
+import type { LibraryEntry } from "../../core/src/belt-library.ts";
 import type { PinAgent, SavedPin } from "../../core/src/pin-store.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 
@@ -21,6 +22,7 @@ export type UpdateForkPinScope = {
 export type UpdateForkPinConsequencesOptions = {
   readonly proposedName?: string;
   readonly existingNames?: readonly string[];
+  readonly existingEntries?: readonly Pick<LibraryEntry, "id" | "name">[];
   readonly result?: BeltUpdateResult;
 };
 
@@ -92,13 +94,14 @@ function compareScopes(a: UpdateForkPinScope, b: UpdateForkPinScope): number {
 
 function pinsForBelt(
   savedPins: readonly SavedPin[],
-  beltName: string,
+  beltKeys: readonly string[],
 ): readonly UpdateForkPinScope[] {
+  const keys = new Set(beltKeys);
   const seen = new Set<string>();
   const scopes: UpdateForkPinScope[] = [];
 
   for (const pin of savedPins) {
-    if (pin.belt !== beltName) continue;
+    if (!keys.has(pin.belt)) continue;
     const key = `${pin.agent}\0${pin.project === null ? "global" : "project"}\0${normalizeProjectKey(pin.project)}`;
     if (seen.has(key)) continue;
     seen.add(key);
@@ -198,7 +201,7 @@ export function analyzeUpdateForkPinConsequences(
   const rawProposed = options.proposedName?.trim() ?? "";
   const proposedName = rawProposed.length > 0 ? rawProposed : null;
 
-  const originalPins = pinsForBelt(savedPins, originalName);
+  const originalPins = pinsForBelt(savedPins, [offer.entry.id, originalName]);
   const nameMatchesOriginal =
     proposedName !== null && proposedName === originalName;
   const nameMatchesExistingLibrary =
@@ -207,7 +210,12 @@ export function analyzeUpdateForkPinConsequences(
     options.existingNames.includes(proposedName);
   const existingProposedNamePins =
     proposedName !== null && !nameMatchesOriginal
-      ? pinsForBelt(savedPins, proposedName)
+      ? pinsForBelt(savedPins, [
+          proposedName,
+          ...(options.existingEntries ?? [])
+            .filter((entry) => entry.name === proposedName)
+            .map((entry) => entry.id),
+        ])
       : [];
   const nameTakenByResult = options.result?.status === "name-taken";
   const nameInUse =

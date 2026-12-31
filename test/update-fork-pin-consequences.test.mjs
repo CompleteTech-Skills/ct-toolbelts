@@ -172,6 +172,40 @@ test("unpinned original belt explains both choices without fabricating pins", ()
   assert.match(html, /do not reload automatically/i);
 });
 
+test("matches library ID pins for the original and an existing proposed name", () => {
+  const { offer } = makeOffer("original-name", "1.2.3");
+  const savedEntry = { id: "a".repeat(64), name: "shared-name" };
+  const importedEntry = { id: "b".repeat(64), name: "shared-name" };
+  const pins = [
+    { belt: offer.entry.id, agent: "claude-code", project: PROJECT_ALPHA },
+    { belt: savedEntry.id, agent: "codex", project: null },
+    { belt: importedEntry.id, agent: "pi", project: PROJECT_BETA },
+  ];
+
+  const report = analyzeUpdateForkPinConsequences(offer, pins, {
+    proposedName: "shared-name",
+    existingEntries: [savedEntry, importedEntry],
+  });
+
+  assert.equal(report.isPinned, true);
+  assert.deepEqual(
+    report.originalPins.map(({ agent, project }) => [agent, project]),
+    [["claude-code", PROJECT_ALPHA]],
+  );
+  assert.equal(report.saveAsNew.nameMatchesOriginal, false);
+  assert.equal(report.saveAsNew.nameInUse, true);
+  assert.deepEqual(
+    report.saveAsNew.existingProposedNamePins.map(({ agent, project }) => [
+      agent,
+      project,
+    ]),
+    [
+      ["codex", null],
+      ["pi", PROJECT_BETA],
+    ],
+  );
+});
+
 test("proposed name already in use via existing library names, saved pins, or result", async (t) => {
   const { offer } = makeOffer("docs-belt", "1.0.0");
   const pins = [
