@@ -229,7 +229,7 @@ export function sourceReviewRenameContinuityView(
         : [el("p", {}, "No source name history was supplied.")]),
     ),
   ];
-  const count = segments.length;
+  const count = new Set(segments.map((segment) => segment.sourceId)).size;
   return {
     title: "Source name continuity",
     body,

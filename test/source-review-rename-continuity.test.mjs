@@ -102,6 +102,7 @@ test("removal ends continuity and later reuse of the ID starts a new segment", (
     ],
   );
   const html = htmlFor(states);
+  const view = sourceReviewRenameContinuityView({ states });
   assert.match(html, /familiar name “Known Name” also appears on source ID/);
   assert.match(
     html,
@@ -109,4 +110,5 @@ test("removal ends continuity and later reuse of the ID starts a new segment", (
   );
   assert.match(html, /Source ID reused/);
   assert.match(html, /Source ID other/);
+  assert.match(view.announcement, /2 source identities by ID/);
 });
