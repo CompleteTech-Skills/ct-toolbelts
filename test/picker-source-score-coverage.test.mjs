@@ -180,6 +180,18 @@ test("counts one result listed by several sources independently per site", () =>
   assert.match(html, /Scored, not listed/);
 });
 
+test("reserves generated source slugs so every navigation button ID is unique", () => {
+  const state = resultsState("lint", [
+    row("r1", "One", ["alpha", "alpha!", "alpha-1"]),
+  ]);
+  const view = pickerSourceScoreCoverageView(state);
+  assert.deepEqual(accessibilityProblems(view), []);
+  const html = renderNodes(view.body);
+  assert.match(html, /id="coverage-alpha-listed"/);
+  assert.match(html, /id="coverage-alpha-1-listed"/);
+  assert.match(html, /id="coverage-alpha-2-listed"/);
+});
+
 test("keeps offline saved results and partial responses separate from skipped sources", () => {
   const offlineState = {
     state: "offline",

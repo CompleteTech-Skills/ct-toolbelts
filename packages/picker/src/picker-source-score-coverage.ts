@@ -140,11 +140,16 @@ function makeSlug(value: string): string {
   return slug === "" ? "source" : slug;
 }
 
-function makeUniqueSlug(value: string, used: Map<string, number>): string {
+function makeUniqueSlug(value: string, used: Set<string>): string {
   const base = makeSlug(value);
-  const count = used.get(base) ?? 0;
-  used.set(base, count + 1);
-  return count === 0 ? base : `${base}-${count}`;
+  let candidate = base;
+  let suffix = 1;
+  while (used.has(candidate)) {
+    candidate = `${base}-${suffix}`;
+    suffix += 1;
+  }
+  used.add(candidate);
+  return candidate;
 }
 
 /**
@@ -471,7 +476,7 @@ export function sourceScoreCoverageSection(
   if (summary === null) return null;
 
   const prefix = options.idPrefix ?? "coverage";
-  const usedSlugs = new Map<string, number>();
+  const usedSlugs = new Set<string>();
 
   const children: ViewNode[] = [
     el("h2", {}, "Published score coverage"),

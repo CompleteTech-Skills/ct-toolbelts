@@ -116,6 +116,39 @@ test("active-again text keeps the new-session offer available", () => {
   assert.match(renderNodes(result.body), /Start a new session/);
 });
 
+test("loaded items outside context are absent instead of active again", () => {
+  const previousItems = [
+    item("skill:out", "out"),
+    item("tool:undefined", "undefined", { kind: "tool" }),
+  ];
+  const result = reconcileRetainedSessionClearance({
+    ...base,
+    previousItems,
+    request: "requested",
+    observation: {
+      sessionId: "session-2",
+      items: [
+        item("skill:out", "out", { loaded: true, inContext: false }),
+        item("tool:undefined", "undefined", {
+          kind: "tool",
+          loaded: true,
+          definitionInContext: false,
+        }),
+      ],
+    },
+  });
+  assert.deepEqual(result.active, []);
+  assert.deepEqual(
+    result.absent.map((entry) => entry.id),
+    ["skill:out", "tool:undefined"],
+  );
+  assert.doesNotMatch(
+    renderNodes(result.body),
+    /Items still in the conversation/,
+  );
+  assert.doesNotMatch(renderNodes(result.body), /Start a new session/);
+});
+
 test("same-name items with different identities do not count as the old item", () => {
   const result = reconcileRetainedSessionClearance({
     ...base,

@@ -79,7 +79,12 @@ export function reconcileRetainedSessionClearance(
 
     for (const oldItem of previous) {
       const current = observedById.get(oldItem.id);
-      if (current?.kind === oldItem.kind && current.loaded) {
+      if (
+        current?.kind === oldItem.kind &&
+        current.loaded &&
+        current.inContext !== false &&
+        !(current.kind === "tool" && current.definitionInContext === false)
+      ) {
         active.push(oldItem);
       } else if (retainedById.get(oldItem.id)?.kind === oldItem.kind) {
         remaining.push(retainedById.get(oldItem.id)!);
