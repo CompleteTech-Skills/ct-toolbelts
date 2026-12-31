@@ -176,6 +176,18 @@ function groupKey(
   return JSON.stringify([itemId, operation]);
 }
 
+function questionKey(request: WaitingRequest): string {
+  // Only waiting requests survive a reopen, so a later question can reuse an ID.
+  return JSON.stringify([
+    request.id,
+    request.kind,
+    request.itemId,
+    request.version,
+    request.operation,
+    request.askedAt,
+  ]);
+}
+
 function entryLabel(
   isMostRecentlyRequested: boolean,
   tiesLatestTimestamp: boolean,
@@ -269,15 +281,17 @@ export function buildWaitingReasonContinuity(
     const latestAskedAt = latestItem.request.askedAt;
 
     const latestVersionSet = new Set<string>();
+    let latestRequestCount = 0;
     for (const item of ordered) {
       if (item.askedAtMs === latestAskedAtMs) {
+        latestRequestCount += 1;
         latestVersionSet.add(item.request.version);
       }
     }
     const mostRecentlyRequestedVersions = Object.freeze(
       [...latestVersionSet].sort(compareCodeUnits),
     );
-    const tiesLatestTimestamp = mostRecentlyRequestedVersions.length > 1;
+    const tiesLatestTimestamp = latestRequestCount > 1;
 
     const counts = { approval: 0, score: 0, flagged: 0 };
     let earlierCount = 0;
@@ -332,9 +346,9 @@ export function buildWaitingReasonContinuity(
   const disappearedAfterReopen: WaitingQuestionChange[] = [];
 
   if (previousEntries !== undefined) {
-    const currentById = new Map<string, WaitingRequest>();
+    const currentByQuestion = new Map<string, WaitingRequest>();
     for (const item of currentEntries) {
-      currentById.set(item.request.id, item.request);
+      currentByQuestion.set(questionKey(item.request), item.request);
     }
     const previousWaiting = previousEntries
       .filter((item) => item.request.status === "waiting")
@@ -344,18 +358,14 @@ export function buildWaitingReasonContinuity(
           compareCodeUnits(left.request.id, right.request.id),
       );
     for (const prev of previousWaiting) {
-      const latest = currentById.get(prev.request.id);
+      const latest = currentByQuestion.get(questionKey(prev.request));
       if (latest?.status === "waiting") continue;
-      const outcome: WaitingQuestionChangeOutcome =
-        latest?.status === "approved"
-          ? "approved"
-          : latest?.status === "refused"
-            ? "refused"
-            : "disappeared";
+      const outcome = latest?.status ?? "disappeared";
+      const request = latest ?? prev.request;
       const change = Object.freeze({
-        request: latest ?? prev.request,
+        request,
         outcome,
-        message: changeMessage(latest ?? prev.request, outcome),
+        message: changeMessage(request, outcome),
       });
       noLongerWaiting.push(change);
       if (outcome === "disappeared") disappearedAfterReopen.push(change);

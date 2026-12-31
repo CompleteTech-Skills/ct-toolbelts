@@ -263,6 +263,13 @@ test("keeps score, approval, and flagged questions distinct even with identical 
   assert.equal(continuity.totalWaiting, 3);
   const group = continuity.groups[0];
   assert.deepEqual(group.countsByKind, { approval: 1, score: 1, flagged: 1 });
+  assert.deepEqual(group.mostRecentlyRequestedVersions, ["1.0.0"]);
+  assert.equal(group.tiesLatestTimestamp, true);
+  for (const entry of group.entries) {
+    assert.equal(entry.isMostRecentlyRequested, true);
+    assert.equal(entry.tiesLatestTimestamp, true);
+    assert.match(entry.label, /Tied for most recently requested time/i);
+  }
   assert.deepEqual(
     group.entries.map((entry) => entry.request.kind),
     ["approval", "flagged", "score"],
@@ -273,6 +280,64 @@ test("keeps score, approval, and flagged questions distinct even with identical 
   assert.match(html, /Score question/);
   assert.match(html, /Flagged item question/);
   assert.match(html, /1 approval, 1 score, 1 flagged/);
+  assert.ok(
+    html.includes(`Tied for most recently requested time (${askedAt}): 1.0.0`),
+  );
+});
+
+for (const status of ["waiting", "approved", "refused"]) {
+  test(`reports the original question as missing when its replacement is ${status}`, () => {
+    const original = makeRequest();
+    for (const difference of [
+      { version: "2.0.0" },
+      { kind: "score" },
+      { itemId: "item-alpha " },
+      { operation: "load" },
+      { askedAt: "2026-12-01T10:00:00.001Z" },
+      { id: "req-2" },
+    ]) {
+      const replacement = makeRequest({
+        ...difference,
+        status,
+        answeredAt: status === "waiting" ? null : "2026-12-01T10:05:00.000Z",
+      });
+      const continuity = buildWaitingReasonContinuity([replacement], {
+        previous: [original],
+      });
+      const { noLongerWaiting, disappearedAfterReopen } = continuity;
+      assert.equal(
+        disappearedAfterReopen.length,
+        1,
+        JSON.stringify(difference),
+      );
+      assert.deepEqual(noLongerWaiting, disappearedAfterReopen);
+      const [change] = disappearedAfterReopen;
+      assert.deepEqual(change.request, original);
+      assert.equal(change.outcome, "disappeared");
+      assert.match(change.message, /outcome unknown/i);
+      if (status === "waiting") {
+        assert.deepEqual(continuity.groups[0].entries[0].request, replacement);
+      } else {
+        assert.equal(continuity.totalWaiting, 0);
+      }
+    }
+  });
+}
+
+test("recognizes approval of the same question when only its display text changes", () => {
+  const approved = makeRequest({
+    itemName: "Renamed skill",
+    reason: "Updated reason",
+    status: "approved",
+    answeredAt: "2026-12-01T10:05:00.000Z",
+  });
+  const continuity = buildWaitingReasonContinuity([approved], {
+    previous: [makeRequest()],
+  });
+  assert.deepEqual(continuity.disappearedAfterReopen, []);
+  assert.equal(continuity.noLongerWaiting.length, 1);
+  assert.equal(continuity.noLongerWaiting[0].outcome, "approved");
+  assert.deepEqual(continuity.noLongerWaiting[0].request, approved);
 });
 
 test("reports an earlier question disappearing after reopen without treating it as approved or dismissed", () => {
