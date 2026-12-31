@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
   RECIPIENT_CHOICE_ACTION,
   readRecipientChoice,
@@ -193,6 +194,13 @@ test("search finds a tool when its parent server has a different name and shows 
   );
 });
 
+test("search field has an accessible label", () => {
+  const review = reviewRecipientAvailability(sampleBelt(), syntheticFacts());
+  const details = recipientToolOmissionDetails(review);
+
+  assert.deepEqual(accessibilityProblems(details.view), []);
+});
+
 test("identical tool names on usable servers are excluded from omitted tool matches", () => {
   const belt = sampleBelt();
   const review = reviewRecipientAvailability(belt, syntheticFacts());
@@ -363,6 +371,27 @@ test("recheck restoring the missing group removes omitted tools and updates choi
     /Recheck restored 3 tools/,
   );
   assert.equal(JSON.stringify(belt), snapshot);
+});
+
+test("recheck reason changes do not report unavailable tools as restored", () => {
+  const belt = sampleBelt();
+  const initialReview = reviewRecipientAvailability(
+    belt,
+    syntheticFacts({ throwForServers: new Set(["cobalt-bridge"]) }),
+  );
+  const initialDetails = recipientToolOmissionDetails(initialReview);
+  const rechecked = recheckRecipientToolOmissionDetails(
+    initialDetails,
+    belt,
+    syntheticFacts(),
+  );
+
+  assert.deepEqual(rechecked.restoredTools, []);
+  assert.deepEqual(rechecked.newlyOmittedTools, []);
+  assert.match(
+    rechecked.details.view.announcement ?? "",
+    /Recheck found no changes to omitted tools/,
+  );
 });
 
 test("control and bidi characters are stripped from rendered search queries", () => {

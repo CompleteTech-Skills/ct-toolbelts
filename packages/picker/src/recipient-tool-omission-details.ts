@@ -201,7 +201,7 @@ function filterOmittedTools(
 }
 
 function omittedToolKey(entry: OmittedToolDetail): string {
-  return `${entry.server}\0${entry.tool}\0${entry.reason}`;
+  return `${entry.server}\0${entry.tool}`;
 }
 
 function renderChoiceForms<T extends LoadableItem>(
@@ -300,8 +300,17 @@ function buildView<T extends LoadableItem>(
     actionForm(
       RECIPIENT_TOOL_OMISSION_SEARCH_ACTION,
       { reviewId: review.reviewId },
-      el("label", {}, "Search omitted tools"),
-      el("input", { type: "search", name: "query", value: query }),
+      el(
+        "label",
+        { for: "recipient-tool-omission-query" },
+        "Search omitted tools",
+      ),
+      el("input", {
+        id: "recipient-tool-omission-query",
+        type: "search",
+        name: "query",
+        value: query,
+      }),
       el("button", { type: "submit" }, "Search omitted tools"),
     ),
     el(
