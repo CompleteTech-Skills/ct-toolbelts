@@ -1,11 +1,8 @@
-import {
-  taskText,
-  type Category,
-  type IndexEntry,
-} from "../../core/src/index-entry.ts";
+import type { Category, IndexEntry } from "../../core/src/index-entry.ts";
 import {
   applyIndexFilters,
   indexFilterView,
+  taskOptions,
   type IndexFilters,
 } from "./index-filters.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
@@ -44,14 +41,6 @@ function copyFilters(filters: IndexFilters): IndexFilters {
   if (filters.category !== undefined) copy.category = filters.category;
   if (filters.kind !== undefined) copy.kind = filters.kind;
   return copy;
-}
-
-function collectTaskValues(entries: readonly IndexEntry[]): string[] {
-  return [
-    ...new Set(
-      entries.flatMap((entry) => entry.tasks?.value.map(taskText) ?? []),
-    ),
-  ];
 }
 
 function countLabel(count: number): string {
@@ -173,7 +162,7 @@ export function buildCategoryTaskProvenance(
     };
   }
 
-  const options = collectTaskValues(snapshot)
+  const options = taskOptions(snapshot)
     .map((value) => provenanceForTask(snapshot, activeFilters, value))
     .filter((option) => option.total > 0);
 

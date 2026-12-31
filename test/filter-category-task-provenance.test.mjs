@@ -120,20 +120,6 @@ test("distinguishes stated tasks under inferred categories from inferred tasks u
   assert.equal(summary.activeResultCount, 2);
   assert.deepEqual(summary.options, [
     {
-      value: "find secrets",
-      selected: false,
-      total: 1,
-      statedTaskCount: 1,
-      inferredTaskCount: 0,
-      status: "stated",
-      breakdown: {
-        statedCategoryStatedTask: 0,
-        statedCategoryInferredTask: 0,
-        inferredCategoryStatedTask: 1,
-        inferredCategoryInferredTask: 0,
-      },
-    },
-    {
       value: "audit configs",
       selected: false,
       total: 1,
@@ -147,16 +133,30 @@ test("distinguishes stated tasks under inferred categories from inferred tasks u
         inferredCategoryInferredTask: 0,
       },
     },
+    {
+      value: "find secrets",
+      selected: false,
+      total: 1,
+      statedTaskCount: 1,
+      inferredTaskCount: 0,
+      status: "stated",
+      breakdown: {
+        statedCategoryStatedTask: 0,
+        statedCategoryInferredTask: 0,
+        inferredCategoryStatedTask: 1,
+        inferredCategoryInferredTask: 0,
+      },
+    },
   ]);
 
   const view = categoryTaskProvenanceView(entries, filters);
   const options = taskOptions(view);
   assert.deepEqual(
     options.map((item) => item.value),
-    ["", "find secrets", "audit configs", "write docs"],
+    ["", "audit configs", "find secrets", "write docs"],
   );
-  assert.match(options[1].label, /1 entry, 1 stated, 0 inferred/);
-  assert.match(options[2].label, /1 entry, inferred task labels only/);
+  assert.match(options[1].label, /1 entry, inferred task labels only/);
+  assert.match(options[2].label, /1 entry, 1 stated, 0 inferred/);
   assert.match(options[3].label, /0 entries/);
 
   const html = renderNodes(view.body);
@@ -212,8 +212,9 @@ test("handles mixed evidence for identical wording and counts each entry once pe
     summary.activeResultCount,
     applyIndexFilters(entries, filters).length,
   );
+  assert.equal(summary.options.length, 1);
   assert.deepEqual(summary.options[0], {
-    value: "find secrets",
+    value: "find Secrets",
     selected: true,
     total: 4,
     statedTaskCount: 2,
@@ -229,16 +230,57 @@ test("handles mixed evidence for identical wording and counts each entry once pe
 
   const view = categoryTaskProvenanceView(entries, filters);
   const options = taskOptions(view);
-  assert.equal(options[1].value, "find secrets");
+  assert.deepEqual(
+    options.map((option) => option.value),
+    ["", "find Secrets"],
+  );
   assert.equal(options[1].selected, true);
   assert.match(options[1].label, /4 entries, 2 stated, 2 inferred/);
 
   const html = renderNodes(view.body);
+  assert.equal((html.match(/\(selected\)/g) ?? []).length, 1);
   assert.match(html, /stated category and stated task: 1/);
   assert.match(html, /stated category and inferred task: 1/);
   assert.match(html, /inferred category and stated task: 1/);
   assert.match(html, /inferred category and inferred task: 1/);
   assert.deepEqual(accessibilityProblems(view), []);
+});
+
+test("keeps the dropdown spelling when only another case matches the active category", () => {
+  const entries = [
+    makeEntry("skill", "Scanner", {
+      category: { value: "security", origin: "stated" },
+      tasks: {
+        value: [{ verb: "scan", object: "code" }],
+        origin: "worked-out",
+      },
+    }),
+    makeEntry("tool", "Checker", {
+      category: { value: "testing-and-quality", origin: "stated" },
+      tasks: { value: [{ verb: "scan", object: "CODE" }], origin: "stated" },
+    }),
+  ];
+  const filters = { category: "security", task: "Scan Code" };
+  for (const rows of [entries, entries.toReversed()]) {
+    const summary = buildCategoryTaskProvenance(rows, filters);
+    assert.deepEqual(
+      summary.options.map((option) => option.value),
+      ["scan CODE"],
+    );
+    const view = categoryTaskProvenanceView(rows, filters);
+    assert.deepEqual(taskOptions(view), [
+      { value: "", label: "Any", selected: false },
+      {
+        value: "scan CODE",
+        label: "scan CODE — 1 entry, inferred task labels only",
+        selected: true,
+      },
+    ]);
+    assert.match(
+      renderNodes(view.body),
+      /scan code \(worked out by Tool Belts\)/,
+    );
+  }
 });
 
 test("recomputes provenance and availability when the kind filter changes", () => {
@@ -266,9 +308,12 @@ test("recomputes provenance and availability when the kind filter changes", () =
   const allKinds = buildCategoryTaskProvenance(entries, {
     category: "testing-and-quality",
   });
-  assert.equal(allKinds.options[0].status, "stated");
-  assert.equal(allKinds.options[0].total, 2);
-  assert.equal(allKinds.options.length, 2);
+  assert.deepEqual(
+    allKinds.options.map((option) => option.value),
+    ["lint code", "run tests"],
+  );
+  assert.equal(allKinds.options[1].status, "stated");
+  assert.equal(allKinds.options[1].total, 2);
 
   const toolsOnly = buildCategoryTaskProvenance(entries, {
     category: "testing-and-quality",
