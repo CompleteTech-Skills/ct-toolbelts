@@ -68,7 +68,11 @@ function partition(
   return text === tags ? "same-category" : "different-categories";
 }
 
-/** Measures combined category inference by whether text and tags agree alone. */
+/**
+ * Measures combined category inference by whether text and tags agree alone.
+ * A prediction of `other` is an abstention because it means no category clearly
+ * fits; this remains true when the supplied label is also `other`.
+ */
 export function reviewInferenceTagConflicts(
   cases: readonly InferenceTagConflictCase[],
 ): InferenceTagConflictReview {
@@ -92,7 +96,7 @@ export function reviewInferenceTagConflicts(
     }
 
     const prediction = predict(item.entry);
-    if (prediction === undefined) group.abstentions++;
+    if (prediction === undefined || prediction === "other") group.abstentions++;
     else if (prediction === item.label) group.correct++;
     else {
       group.mistakes++;

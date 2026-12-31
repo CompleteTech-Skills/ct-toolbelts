@@ -62,10 +62,10 @@ test("partitions conflicting, complementary, redundant, and absent tags", () => 
       },
       "different-categories": {
         correct: 0,
-        mistakes: 1,
-        abstentions: 0,
+        mistakes: 0,
+        abstentions: 1,
         unlabelled: 0,
-        mistakeListingIds: ["synthetic-conflict"],
+        mistakeListingIds: [],
       },
       "no-answer": {
         correct: 1,
@@ -99,4 +99,25 @@ test("preserves a stated category and never returns listing descriptions", () =>
     [],
   );
   assert.equal(JSON.stringify(result).includes("Private fixture text."), false);
+});
+
+test("counts an other prediction as an abstention, including an other label", () => {
+  const result = reviewInferenceTagConflicts([
+    {
+      entry: entry("synthetic-no-signal", "Plain helper", "Does things."),
+      label: "security",
+    },
+    {
+      entry: entry("synthetic-labelled-other", "Plain helper", "Does things."),
+      label: "other",
+    },
+  ]);
+
+  assert.deepEqual(result.partitions["no-answer"], {
+    correct: 0,
+    mistakes: 0,
+    abstentions: 2,
+    unlabelled: 0,
+    mistakeListingIds: [],
+  });
 });
