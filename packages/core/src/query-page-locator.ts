@@ -1,10 +1,7 @@
 import { startAgentQuery, type AgentQueryPage } from "./agent-query-pages.ts";
 import type { IndexEntry } from "./index-entry.ts";
-import type { IndexQuery } from "./index-search.ts";
+import { validateIndexPagination, type IndexQuery } from "./index-search.ts";
 import type { LocalIndex } from "./local-index.ts";
-
-const DEFAULT_PAGE_SIZE = 5;
-const MAX_PAGE_SIZE = 50;
 
 export type LocatedQueryPage = {
   readonly status: "found";
@@ -38,17 +35,7 @@ function cloneSearchQuery(query: IndexQuery): {
   if (query === null || typeof query !== "object" || Array.isArray(query)) {
     throw new TypeError("query must be an object");
   }
-  const pageSize = query.limit ?? DEFAULT_PAGE_SIZE;
-  if (
-    typeof pageSize !== "number" ||
-    !Number.isInteger(pageSize) ||
-    pageSize < 1 ||
-    pageSize > MAX_PAGE_SIZE
-  ) {
-    throw new RangeError(
-      `query.limit must be an integer from 1 to ${MAX_PAGE_SIZE}`,
-    );
-  }
+  const { limit: pageSize } = validateIndexPagination(query);
   const cloned: IndexQuery = {
     limit: pageSize,
     offset: 0,
@@ -88,7 +75,8 @@ function makeAbsent(
 
 /**
  * Locate the compact agent query page containing an exact raw entry reference
- * within a fixed snapshot of the provided index.
+ * within a fixed snapshot of the provided index. The lookup validates the
+ * caller's offset but always searches from the first page.
  *
  * Uses a dedicated {@link AgentQuerySession} over a cloned snapshot so the
  * caller's ongoing next-page sequence is untouched and subsequent index

@@ -79,6 +79,38 @@ test("validates index, query, target reference, and limit without side effects",
   );
 });
 
+for (const pagination of [{ limit: null }, { offset: -1 }]) {
+  test(`rejects ${JSON.stringify(pagination)} before reading the index`, () => {
+    let reads = 0;
+    const index = {
+      all() {
+        reads += 1;
+        return [makeEntry({ id: "abc", name: "Deploy" })];
+      },
+    };
+
+    assert.throws(
+      () => locateQueryPage(index, { text: "deploy", ...pagination }, "abc"),
+      RangeError,
+    );
+    assert.equal(reads, 0);
+  });
+}
+
+test("searches from the first page even with a valid nonzero offset", () => {
+  const index = makeIndexSnapshot([
+    makeEntry({ id: "a", name: "Deploy" }),
+    makeEntry({ id: "b", name: "Deploy" }),
+  ]);
+  const query = Object.freeze({ text: "deploy", limit: 1, offset: 1 });
+
+  const located = locateQueryPage(index, query, "a");
+  assert.equal(located.status, "found");
+  assert.equal(located.offset, 0);
+  assert.equal(located.rank, 1);
+  assert.equal(located.totalPages, 2);
+});
+
 test("locates exact raw reference among duplicate names across pages", () => {
   const entries = [
     makeEntry({
