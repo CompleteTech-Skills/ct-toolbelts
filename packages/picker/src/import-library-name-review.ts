@@ -128,10 +128,11 @@ function describeCopy(
   preview: ImportPreviewResult,
   copy: LibraryOriginCopyState,
   comparison: ImportLibraryPinDiffResult | undefined,
+  listed: boolean,
 ): Copy {
   const { origin } = copy;
   const label = copyLabel(origin);
-  if (copy.status === "missing") {
+  if (copy.status === "missing" && !listed) {
     return {
       origin,
       status: "missing",
@@ -215,6 +216,10 @@ export async function createImportLibraryNameReview(
     // Check the original name and version before the origin reader derives
     // those fields from text. Keep each comparison tied to its requested ID.
     const comparisons = new Map<string, ImportLibraryPinDiffResult>();
+    // A record can become readable between get and the shared listing.
+    // Its ID rules out absence, but only a successful get can support Compare.
+    const listedIds = new Set<string>();
+    const listDetailed = library.listDetailed?.bind(library);
     const { imported, saved } = await compareLibraryOriginCopies(
       {
         async get(requestedId) {
@@ -229,13 +234,24 @@ export async function createImportLibraryNameReview(
           );
           return entry;
         },
-        listDetailed: library.listDetailed?.bind(library),
+        listDetailed: listDetailed
+          ? async () => {
+              const listing = await listDetailed();
+              for (const entry of listing.entries) listedIds.add(entry.id);
+              return listing;
+            }
+          : undefined,
       },
       preview.belt.name,
     );
     if (outcome.status !== "pending") return;
     copies = [imported, saved].map((copy) =>
-      describeCopy(preview, copy, comparisons.get(copy.id)),
+      describeCopy(
+        preview,
+        copy,
+        comparisons.get(copy.id),
+        listedIds.has(copy.id),
+      ),
     );
     previewId = `${++revision}:${importPreviewBinding(preview)}`;
   }

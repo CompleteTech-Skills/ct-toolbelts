@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { Readable } from "node:stream";
 import test from "node:test";
 import { setImmediate } from "node:timers/promises";
+import { openBeltLibrary } from "../packages/core/src/belt-library.ts";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
 import {
   previewImport,
   projectImportRows,
@@ -213,6 +218,59 @@ test("a rename and a changed tool pin count as two changed entries", async () =>
 });
 
 for (const origin of ["saved", "imported"]) {
+  test(`Back offers Retry when the listing finds the ${origin} copy after a failed read`, async (t) => {
+    const root = await mkdtemp(join(tmpdir(), "import-review-"));
+    t.after(() => rm(root, { recursive: true, force: true }));
+    const other = origin === "saved" ? "imported" : "saved";
+    const target = entry(origin);
+    const file = join(root, `${target.id}.json`);
+    for (const { id, origin, storedAt, text } of [target, entry(other)]) {
+      await writeFile(
+        join(root, `${id}.json`),
+        JSON.stringify({ format: 1, origin, storedAt, text }),
+      );
+    }
+    let failOnce = false;
+    const source = openBeltLibrary({
+      root,
+      read: (text, origin) =>
+        readBelt(text, origin === "saved" ? "local" : "portable"),
+      now: () => new Date(target.storedAt),
+      fs: {
+        async readFile(path, encoding) {
+          // Only get sees invalid JSON. The following listDetailed sees both records.
+          if (failOnce && path === file) {
+            failOnce = false;
+            return "{";
+          }
+          return readFile(path, encoding);
+        },
+      },
+    });
+    const review = await createImportLibraryNameReview(preview(), source);
+    await submit(review, details, origin);
+    failOnce = true;
+    const result = await submit(review, back);
+    assert.match(
+      result.announcement,
+      new RegExp(`${origin} copy information is unavailable`, "i"),
+    );
+    assert.doesNotMatch(result.main, new RegExp(`(No|Compare) ${origin} copy`));
+    assert.match(result.main, new RegExp(`Compare ${other} copy`));
+    assert.match(result.main, /Check library again/);
+
+    const restored = await submit(review, retry);
+    assert.match(restored.main, /Compare saved copy/);
+    assert.match(restored.main, /Compare imported copy/);
+    assert.doesNotMatch(restored.main, /unavailable|Check library again/);
+
+    await submit(review, details, origin);
+    await rm(file);
+    const removed = await submit(review, back);
+    assert.match(removed.main, new RegExp(`No ${origin} copy has this name`));
+    assert.doesNotMatch(removed.main, /unavailable|Check library again/);
+  });
+
   test(`the overview and Compare use the same cached ${origin} entry until Back`, async () => {
     const supplied = preview();
     const changed = belt();
@@ -252,6 +310,29 @@ for (const origin of ["saved", "imported"]) {
     assert.deepEqual(accessibilityProblems(review.currentView()), []);
   });
 }
+
+test("two missing reads share one listing and Retry uses only the current IDs", async () => {
+  let listed = entry("saved");
+  let listings = 0;
+  const review = await createImportLibraryNameReview(preview(), {
+    async get() {
+      return undefined;
+    },
+    async listDetailed() {
+      listings++;
+      return { entries: [listed], rejected: [], unreadable: [] };
+    },
+  });
+  assert.equal(listings, 1);
+  assert.match(await review.page(), /Saved copy information is unavailable/);
+  assert.match(await review.page(), /No imported copy has this name/);
+  listed = entry("imported");
+  const updated = await submit(review, retry);
+  assert.equal(listings, 2);
+  assert.match(updated.main, /Imported copy information is unavailable/);
+  assert.match(updated.main, /No saved copy has this name/);
+  assert.doesNotMatch(updated.main, /Compare (saved|imported) copy/);
+});
 
 test("different pins under one version have side-by-side details and a fresh return", async () => {
   const other = belt();
