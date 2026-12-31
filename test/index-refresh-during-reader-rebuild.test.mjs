@@ -671,15 +671,16 @@ test("injected failure during replaceScopes leaves writer commit intact and retr
       { scope: SAVED_BELTS_SCOPE, entries: [f.savedBeltV2] },
       { scope: LOCAL_TOOLS_SCOPE, entries: [f.localToolV2] },
     ]);
+    const failedRebuildCheck = assert.rejects(
+      () => failedRebuildTask,
+      /injected replaceScopes write failure/,
+    );
 
     releaseWriter.resolve();
     await writerTask;
     const rawAfterWriter = await readFile(indexPath, "utf8");
 
-    await assert.rejects(
-      () => failedRebuildTask,
-      /injected replaceScopes write failure/,
-    );
+    await failedRebuildCheck;
 
     // Lock must be released even after failure, and disk must match the writer's commit verbatim.
     assert.equal(await fileExists(coordinator.lockPath), false);
