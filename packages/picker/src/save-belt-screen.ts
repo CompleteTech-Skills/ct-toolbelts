@@ -93,8 +93,10 @@ export function saveQuestionAnswer(
   };
 }
 
+export const NAME_TAKEN_MESSAGE = "That belt name is already taken.";
+
 function messageFor(result: SaveAnswerResult): string {
-  if (result.status === "name-taken") return "That belt name is already taken.";
+  if (result.status === "name-taken") return NAME_TAKEN_MESSAGE;
   if (result.status === "invalid") {
     return (
       result.problems.map(problemText).join(" ") ||
@@ -237,8 +239,8 @@ export function saveQuestionView(
 
 const SAVE_WRITE_FAILURE_MESSAGE =
   "The belt could not be saved because writing to the library failed. Nothing was saved. Please try again.";
-const MULTIPLE_NAMES_MESSAGE = "Only one belt name may be submitted.";
-const INVALID_SELECTION_MESSAGE =
+export const MULTIPLE_NAMES_MESSAGE = "Only one belt name may be submitted.";
+export const INVALID_SELECTION_MESSAGE =
   "One or more selected items were invalid or unavailable, so nothing was saved. Review your selection and try again.";
 
 /** Submit a picker action through the existing core answer handler. */

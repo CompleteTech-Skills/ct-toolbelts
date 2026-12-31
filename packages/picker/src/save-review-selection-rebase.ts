@@ -11,9 +11,15 @@ import {
   type ViewElement,
   type ViewNode,
 } from "./picker-view.ts";
-import { saveQuestionView } from "./save-belt-screen.ts";
+import { NAME_TAKEN_MESSAGE, saveQuestionView } from "./save-belt-screen.ts";
 
-export type SaveReviewDraft = {
+export type SaveReviewContext = {
+  readonly rejectedName?: string;
+  /** Selected definitions for references whose rows were edited separately. */
+  readonly selectedCandidates?: Readonly<Record<string, readonly string[]>>;
+};
+
+export type SaveReviewDraft = SaveReviewContext & {
   readonly name?: string;
   readonly selected: readonly ItemRef[];
   readonly message?: string;
@@ -41,7 +47,7 @@ export type RebasedAddedItem = {
   readonly selected: boolean;
 };
 
-export type SaveReviewSelectionRebase = {
+export type SaveReviewSelectionRebase = SaveReviewContext & {
   readonly question: SaveQuestion;
   readonly name: string;
   readonly namePreserved: boolean;
@@ -87,15 +93,30 @@ function itemDefinitionKey(item: SaveQuestionItem): string {
   return JSON.stringify(canonicalValue(item.item));
 }
 
+// Label independently edited candidates by value, distinguishing repeated
+// copies by their occurrence within that definition, not their form index.
+export function reviewRowKeys(
+  question: SaveQuestion,
+  tracked: ReadonlySet<string>,
+) {
+  const occurrences = new Map<string, number>();
+  return question.items.map((row) => {
+    const key = refKey(row.ref);
+    if (!tracked.has(key)) return key;
+    const definition = JSON.stringify([key, itemDefinitionKey(row)]);
+    const occurrence = occurrences.get(definition) ?? 0;
+    occurrences.set(definition, occurrence + 1);
+    return definition + occurrence;
+  });
+}
+
 function indexByRef(
   items: readonly SaveQuestionItem[],
+  keys: readonly string[],
 ): Map<string, SaveQuestionItem> {
   const map = new Map<string, SaveQuestionItem>();
-  for (const item of items) {
-    const key = refKey(item.ref);
-    if (!map.has(key)) {
-      map.set(key, item);
-    }
+  for (const [index, key] of keys.entries()) {
+    if (!map.has(key)) map.set(key, items[index]);
   }
   return map;
 }
@@ -152,11 +173,23 @@ export function rebaseSaveReviewSelection(
   previousDraft: SaveReviewDraft,
   refreshedQuestion: SaveQuestion,
 ): SaveReviewSelectionRebase {
-  const oldByKey = indexByRef(previousQuestion.items);
-  const nextByKey = indexByRef(refreshedQuestion.items);
-  const oldKnownKeys = new Set(oldByKey.keys());
+  const { selectedCandidates } = previousDraft;
+  const tracked = new Set(Object.keys(selectedCandidates ?? {}));
+  const oldKeys = reviewRowKeys(previousQuestion, tracked);
+  const nextKeys = reviewRowKeys(refreshedQuestion, tracked);
+  const oldByKey = indexByRef(previousQuestion.items, oldKeys);
+  const nextByKey = indexByRef(refreshedQuestion.items, nextKeys);
+  const oldKnownKeys = new Set(
+    previousQuestion.items.map((row) => refKey(row.ref)),
+  );
   const oldSelectedKeys = selectedKeySet(previousDraft.selected, oldKnownKeys);
-
+  const oldChecked = new Set<string>();
+  for (const key of oldSelectedKeys) {
+    for (const candidate of selectedCandidates?.[key] ?? [key])
+      oldChecked.add(candidate);
+  }
+  // Forget missing definitions even if a sibling with the same reference survives.
+  const carriedCandidates: Record<string, string[]> = {};
   const selected: ItemRef[] = [];
   const carriedSelections: ItemRef[] = [];
   const carriedDeselections: ItemRef[] = [];
@@ -168,13 +201,16 @@ export function rebaseSaveReviewSelection(
   const matchedIdenticalKeys = new Set<string>();
   const nextMatchedOrder: string[] = [];
 
-  for (const nextItem of refreshedQuestion.items) {
-    const key = refKey(nextItem.ref);
+  for (const [index, nextItem] of refreshedQuestion.items.entries()) {
+    const key = nextKeys[index];
+    const ref = refKey(nextItem.ref);
+    const individual = tracked.has(ref);
+    if (individual) carriedCandidates[ref] ??= [];
     const oldItem = oldByKey.get(key);
     const frozenRef = freezeRef(nextItem.ref);
 
     if (!oldItem) {
-      const isSelected = nextItem.checked;
+      const isSelected = !individual && nextItem.checked;
       added.push(
         Object.freeze({
           ref: frozenRef,
@@ -188,8 +224,8 @@ export function rebaseSaveReviewSelection(
       continue;
     }
 
-    const wasSelected = oldSelectedKeys.has(key);
-    const wasExplicitlyEdited = wasSelected !== oldItem.checked;
+    const wasSelected = oldChecked.has(key);
+    const wasExplicitlyEdited = individual || wasSelected !== oldItem.checked;
 
     if (itemDefinitionKey(oldItem) !== itemDefinitionKey(nextItem)) {
       changed.push(
@@ -210,6 +246,7 @@ export function rebaseSaveReviewSelection(
 
     if (wasExplicitlyEdited) {
       if (wasSelected) {
+        if (individual) carriedCandidates[ref].push(key);
         carriedSelections.push(frozenRef);
         selected.push(frozenRef);
       } else {
@@ -224,19 +261,20 @@ export function rebaseSaveReviewSelection(
   }
 
   const oldMatchedOrder: string[] = [];
-  for (const oldItem of previousQuestion.items) {
-    const key = refKey(oldItem.ref);
+  for (const [index, oldItem] of previousQuestion.items.entries()) {
+    const key = oldKeys[index];
     if (matchedIdenticalKeys.has(key)) {
       oldMatchedOrder.push(key);
     }
     if (!nextByKey.has(key)) {
-      const wasSelected = oldSelectedKeys.has(key);
+      const wasSelected = oldChecked.has(key);
       removed.push(
         Object.freeze({
           ref: freezeRef(oldItem.ref),
           previousItem: oldItem,
           wasSelected,
-          wasExplicitlyEdited: wasSelected !== oldItem.checked,
+          wasExplicitlyEdited:
+            tracked.has(refKey(oldItem.ref)) || wasSelected !== oldItem.checked,
         }),
       );
     }
@@ -252,8 +290,24 @@ export function rebaseSaveReviewSelection(
     ? previousDraft.name!
     : refreshedQuestion.suggestedName;
 
+  const rejectedName =
+    previousDraft.message === NAME_TAKEN_MESSAGE
+      ? (previousDraft.rejectedName ??
+        previousDraft.name ??
+        previousQuestion.suggestedName)
+      : undefined;
+  const message =
+    rejectedName === undefined || rejectedName === name
+      ? previousDraft.message
+      : undefined;
+
+  for (const values of Object.values(carriedCandidates)) Object.freeze(values);
   return Object.freeze({
     question: refreshedQuestion,
+    ...(message === NAME_TAKEN_MESSAGE ? { rejectedName } : {}),
+    ...(selectedCandidates
+      ? { selectedCandidates: Object.freeze(carriedCandidates) }
+      : {}),
     name,
     namePreserved,
     selected: Object.freeze(selected),
@@ -265,9 +319,7 @@ export function rebaseSaveReviewSelection(
     added: Object.freeze(added),
     reordered,
     needsFreshReview: changed.length > 0,
-    ...(previousDraft.message !== undefined
-      ? { message: previousDraft.message }
-      : {}),
+    ...(message !== undefined ? { message } : {}),
   });
 }
 

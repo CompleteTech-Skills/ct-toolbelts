@@ -1,8 +1,13 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import { buildSaveQuestion } from "../packages/core/src/save-question.ts";
-import { renderUpdate } from "../packages/picker/src/picker-view.ts";
+import {
+  PICKER_SCRIPT,
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 import {
   SAVE_QUESTION_ACTION,
   submitSaveQuestion,
@@ -14,7 +19,7 @@ import {
   saveGroupPortabilityFeedbackView,
 } from "../packages/picker/src/save-group-portability-feedback.ts";
 
-function question() {
+function question(takenNames = []) {
   const tool = (server, name, origin = {}) => ({
     ref: { kind: "tool", id: `${server}/${name}` },
     item: {
@@ -51,7 +56,7 @@ function question() {
       round: 1,
     })),
     job: "Audit tools",
-    takenNames: [],
+    takenNames,
   });
 }
 
@@ -856,4 +861,546 @@ test("rebasing and editing preserve a write failure and a name conflict for the 
       assert.doesNotMatch(renamed.html, /already taken/);
     }
   }
+});
+
+function checkedIndexes(html) {
+  return [...html.matchAll(/name="selected" value="(\d+)" checked/g)].map(
+    (match) => match[1],
+  );
+}
+
+for (const cleared of ["alpha", "beta"]) {
+  test(`cleared ${cleared} stays unchecked across rebuilds, reordering and another group edit`, () => {
+    const q = sharedServerRef();
+    const { state } = edit(
+      q,
+      `server:${cleared}:clear`,
+      {},
+      {
+        name: ["my-draft"],
+        selected: ["0", "1", "2"],
+      },
+    );
+    const rebuilt = sharedServerRef();
+    rebuilt.items.reverse();
+    const row = rebuilt.items[cleared === "alpha" ? 1 : 2];
+    row.item = Object.fromEntries(Object.entries(row.item).reverse());
+    const kept = cleared === "alpha" ? "1" : "2";
+    for (const draft of [
+      structuredClone(state),
+      rebaseSaveReviewSelection(q, state, rebuilt),
+    ]) {
+      const update = renderUpdate(
+        saveGroupPortabilityFeedbackView(rebuilt, draft),
+      );
+      assert.deepEqual(checkedIndexes(update.main), ["0", kept]);
+      assert.match(
+        update.announcement,
+        /2 of 3 items selected overall.*refresh/i,
+      );
+      const next = edit(rebuilt, "server:remote:clear", draft);
+      assert.deepEqual(checkedIndexes(next.html), [kept]);
+      assert.equal(next.state.name, "my-draft");
+    }
+  });
+}
+
+test("a surviving candidate never inherits a removed candidate's check on render, edit or Save", async () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:beta:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  const rebuilt = sharedServerRef();
+  rebuilt.items.shift();
+  const update = renderUpdate(saveGroupPortabilityFeedbackView(rebuilt, state));
+  const checked = checkedIndexes(update.main);
+  assert.deepEqual(checked, ["1"]);
+  assert.match(update.announcement, /1 of 2 items selected overall.*portable/i);
+  let saved;
+  await submitSaveQuestion(
+    rebuilt,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["save"],
+      selected: checked,
+    },
+    async (text) => {
+      saved = readBelt(text, "portable");
+      return { status: "stored", entry: { id: "reviewed" } };
+    },
+  );
+  assert.deepEqual(saved.belt.items, [rebuilt.items[1].item]);
+  assert.deepEqual(
+    edit(rebuilt, "server:remote:clear", state).state.selected,
+    [],
+  );
+});
+
+test("shared reference choices use a snapshot even after the original item is edited in place", () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:alpha:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  q.items[1].item.tools[0].fingerprint = `sha256:${"c".repeat(64)}`;
+  const changed = renderUpdate(saveGroupPortabilityFeedbackView(q, state));
+  assert.deepEqual(checkedIndexes(changed.main), ["2"]);
+  const original = renderUpdate(
+    saveGroupPortabilityFeedbackView(sharedServerRef(), state),
+  );
+  assert.deepEqual(checkedIndexes(original.main), ["1", "2"]);
+});
+
+test("a local candidate that survives a shared reference still gets its own server details", () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:beta:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  q.items.splice(1, 1);
+  const next = edit(q, "server:remote:clear", state);
+  assert.deepEqual(checkedIndexes(next.html), ["0"]);
+  assert.match(next.html, /alpha: find</);
+  const restored = renderUpdate(
+    saveGroupPortabilityFeedbackView(sharedServerRef(), next.state),
+  );
+  assert.deepEqual(checkedIndexes(restored.main), ["0"]);
+});
+
+for (const name of [["my-draft"], ["first", "second"]]) {
+  test(`an unavailable checkbox warns on retry with ${name.length} submitted name(s) until corrected`, async () => {
+    const q = sharedServerRef();
+    let writes = 0;
+    const failed = await submitSaveQuestion(
+      q,
+      {
+        action: [SAVE_QUESTION_ACTION],
+        choice: ["save"],
+        selected: ["2", "3"],
+        name,
+      },
+      async () => {
+        writes++;
+      },
+    );
+    assert.equal(writes, 0);
+    assert.equal(failed.result.status, "invalid");
+    const message = failed.view.announcement;
+    assert.match(message, /invalid or unavailable.*nothing was saved/i);
+    const retry = {
+      selected: [q.items[2].ref],
+      name: name.length === 1 ? name[0] : "",
+      message,
+    };
+    const update = renderUpdate(saveGroupPortabilityFeedbackView(q, retry));
+    assert.deepEqual(checkedIndexes(update.main), ["2"]);
+    for (const text of [update.main, update.announcement]) {
+      assert.ok(text.includes(message));
+      assert.match(text, /1 of 3 items selected overall.*portable/i);
+    }
+    const corrected = edit(q, "server:remote:clear", retry, {
+      name: ["my-draft"],
+      selected: ["2"],
+    });
+    assert.doesNotMatch(
+      corrected.html,
+      /unavailable|nothing was saved|Only one belt name/,
+    );
+    assert.match(corrected.announcement, /Select at least one/);
+    assert.equal((await trySave(q, ["2"], "my-draft")).result.status, "saved");
+  });
+}
+
+test("a rejected suggestion follows only the name that Save rejected", async () => {
+  const q = question();
+  const put = async (text) =>
+    JSON.parse(text).name === q.suggestedName
+      ? { status: "exists" }
+      : { status: "stored", entry: { id: "retry" } };
+  const values = {
+    action: [SAVE_QUESTION_ACTION],
+    choice: ["save"],
+    selected: ["6"],
+  };
+  const failed = await submitSaveQuestion(q, values, put);
+  assert.equal(failed.result.status, "name-taken");
+  const draft = {
+    selected: [q.items[6].ref],
+    message: failed.view.announcement,
+  };
+  const same = rebaseSaveReviewSelection(q, draft, question());
+  const unchanged = renderUpdate(
+    saveGroupPortabilityFeedbackView(same.question, same),
+  );
+  assert.match(unchanged.announcement, /already taken/);
+  assert.match(unchanged.main, /already taken/);
+
+  const refreshed = question([q.suggestedName]);
+  const rebased = rebaseSaveReviewSelection(same.question, same, refreshed);
+  assert.equal(rebased.name, "audit-tools-2");
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(refreshed, rebased),
+  );
+  assert.match(update.main, /name="name" value="audit-tools-2"/);
+  for (const text of [update.main, update.announcement])
+    assert.doesNotMatch(text, /already taken/);
+  const edited = edit(refreshed, "server:alpha:clear", rebased);
+  assert.doesNotMatch(edited.html, /already taken/);
+  const retried = await submitSaveQuestion(
+    refreshed,
+    { ...values, name: [rebased.name] },
+    put,
+  );
+  assert.equal(retried.result.status, "saved");
+});
+
+test("a group edit preserves which name was taken if the suggestion later changes in place", () => {
+  const q = question();
+  const change = applySaveGroupPortabilityFeedback(
+    q,
+    {
+      [SAVE_SELECTION_GROUP_FIELD]: ["server:alpha:clear"],
+    },
+    { message: "That belt name is already taken." },
+  );
+  q.suggestedName = "audit-tools-2";
+  const updated = renderUpdate(
+    saveGroupPortabilityFeedbackView(q, change.state),
+  );
+  assert.doesNotMatch(updated.main, /already taken/);
+  assert.doesNotMatch(updated.announcement, /already taken/);
+});
+
+// Run the picker listener against the controls and review regions in the page.
+// Only the DOM operations used by the change listener are needed here.
+function interactiveReview(q, state) {
+  class Element {
+    constructor(tag, attrs = {}) {
+      this.tag = tag;
+      this.attrs = attrs;
+      this.children = [];
+      this.hidden = "hidden" in attrs;
+      this.checked = "checked" in attrs;
+      this.value = attrs.value;
+      this.name = attrs.name;
+    }
+    getAttribute(key) {
+      return this.attrs[key] ?? null;
+    }
+    get textContent() {
+      return this.children
+        .map((node) => (typeof node === "string" ? node : node.textContent))
+        .join("");
+    }
+    set textContent(text) {
+      this.children = [text];
+    }
+    replaceChildren(...nodes) {
+      this.children = nodes;
+    }
+    append(...nodes) {
+      this.children.push(...nodes);
+    }
+    querySelectorAll(selector) {
+      const [, tag, attribute, value, condition] =
+        /^(\w+)?(?:\[([\w-]+)(?:="([^"]*)")?\])?(:checked|:not\(\[hidden\]\))?$/.exec(
+          selector,
+        );
+      return this.children.flatMap((node) => {
+        if (typeof node === "string") return [];
+        const match =
+          (!tag || tag === node.tag) &&
+          (!attribute || attribute in node.attrs) &&
+          (value === undefined || node.attrs[attribute] === value) &&
+          (!condition ||
+            (condition === ":checked" ? node.checked : !node.hidden));
+        return [...(match ? [node] : []), ...node.querySelectorAll(selector)];
+      });
+    }
+    querySelector(selector) {
+      return this.querySelectorAll(selector)[0] ?? null;
+    }
+  }
+  class Input extends Element {}
+  class Form extends Element {}
+  const page = renderPage(saveGroupPortabilityFeedbackView(q, state));
+  const root = new Element("main");
+  const stack = [root];
+  const decode = (text) =>
+    text
+      .replaceAll("&quot;", '"')
+      .replaceAll("&#39;", "'")
+      .replaceAll("&lt;", "<")
+      .replaceAll("&gt;", ">")
+      .replaceAll("&amp;", "&");
+  const content = page.split('<main id="main">')[1].split("</main>")[0];
+  for (const token of content.match(/<[^>]+>|[^<]+/g)) {
+    if (token.startsWith("</")) {
+      stack.pop();
+      continue;
+    }
+    if (!token.startsWith("<")) {
+      stack.at(-1).append(decode(token));
+      continue;
+    }
+    const tag = token.match(/^<(\w+)/)[1];
+    const attrs = Object.fromEntries(
+      [...token.matchAll(/ ([\w-]+)(?:="([^"]*)")?/g)].map(([, key, value]) => [
+        key,
+        decode(value ?? ""),
+      ]),
+    );
+    const Type = tag === "form" ? Form : tag === "input" ? Input : Element;
+    const node = new Type(tag, attrs);
+    stack.at(-1).append(node);
+    if (tag !== "input") stack.push(node);
+  }
+  const form = root.querySelector("form");
+  const name = form.querySelector('input[name="name"]');
+  const inputs = form.querySelectorAll('input[name="selected"]');
+  for (const input of [name, ...inputs]) input.form = form;
+  const announcement = new Element("div");
+  announcement.textContent = decode(
+    page.match(/<div id="announcement"[^>]*>(.*?)<\/div>/)[1],
+  );
+  const listeners = {};
+  runInNewContext(PICKER_SCRIPT, {
+    HTMLFormElement: Form,
+    HTMLInputElement: Input,
+    document: {
+      addEventListener(type, listener) {
+        listeners[type] = listener;
+      },
+      getElementById(id) {
+        return id === "announcement" ? announcement : root;
+      },
+      createElement: (tag) => new Element(tag),
+    },
+    fetch() {
+      assert.fail("Editing a draft must not submit the form");
+    },
+  });
+  return {
+    root,
+    announcement,
+    name,
+    inputs,
+    check(index, checked) {
+      inputs[index].checked = checked;
+      listeners.change({ target: inputs[index] });
+    },
+    rename(value) {
+      name.value = value;
+      listeners.change({ target: name });
+    },
+  };
+}
+
+test("manual checkbox changes refresh group counts, local tools and the live region without a submit", async () => {
+  const q = question();
+  q.items = [q.items[1], q.items[6]];
+  const remote = edit(q, "server:remote:select", { selected: [] });
+  const review = interactiveReview(q, remote.state);
+  const { root, announcement } = review;
+  assert.match(announcement.textContent, /1 of 2.*portable/);
+  review.name.value = "typed-draft";
+  review.check(0, true);
+  for (const text of [root.textContent, announcement.textContent]) {
+    assert.match(
+      text,
+      /2 of 2 items selected overall.*Local only.*No address for alpha/,
+    );
+    assert.doesNotMatch(text, /1 of 2 items selected overall|portable/i);
+  }
+  assert.match(
+    root.textContent,
+    /alpha tools: 1 of 1 selected; 0 used members are unchecked/,
+  );
+  assert.match(
+    root.textContent,
+    /1 addressless local server is selected.*alpha: find/,
+  );
+  assert.equal(
+    root.querySelector('[data-save-attribution-item="0"]').hidden,
+    false,
+  );
+  assert.equal(review.name.value, "typed-draft");
+  assert.deepEqual(
+    review.inputs.map((input) => input.checked),
+    [true, true],
+  );
+
+  const saved = await submitSaveQuestion(
+    q,
+    {
+      action: [SAVE_QUESTION_ACTION],
+      choice: ["save"],
+      name: [review.name.value],
+      selected: review.inputs
+        .filter((input) => input.checked)
+        .map((input) => input.value),
+    },
+    async (text) => {
+      const local = readBelt(text, "local");
+      assert.deepEqual(
+        local.belt.items,
+        q.items.map((row) => row.item),
+      );
+      assert.equal(readBelt(text, "portable").ok, false);
+      return { status: "stored", entry: { id: "test" } };
+    },
+  );
+  assert.equal(saved.result.status, "saved");
+  review.check(0, false);
+  assert.match(announcement.textContent, /1 of 2.*portable/i);
+  assert.match(
+    root.textContent,
+    /alpha tools: 0 of 1 selected; 1 used member is unchecked/,
+  );
+  assert.doesNotMatch(
+    root.textContent,
+    /alpha: find|Local only|2 of 2 items selected overall/,
+  );
+  review.check(1, false);
+  for (const text of [root.textContent, announcement.textContent]) {
+    assert.match(text, /0 of 2 items selected overall.*Select at least one/);
+    assert.doesNotMatch(text, /portable|still save this selection/i);
+  }
+});
+
+test("manual changes replace server details and keep an invalid selection out of the portability claim", () => {
+  const q = question();
+  q.items[5].item.package = "npm:@example/public@2.0.0";
+  q.items[6].item.url = "http://example.org/tools";
+  const review = interactiveReview(q, { selected: [] });
+  review.check(1, true);
+  review.check(2, true);
+  review.check(3, true);
+  assert.match(review.announcement.textContent, /No address for alpha, beta/);
+  assert.match(review.root.textContent, /alpha: find, list.*beta: find/);
+  review.check(1, false);
+  assert.match(review.root.textContent, /alpha: list/);
+  review.check(2, false);
+  review.check(3, false);
+  review.check(4, true);
+  review.check(5, true);
+  assert.match(review.announcement.textContent, /conflict.*public/i);
+  assert.doesNotMatch(
+    review.root.textContent,
+    /still save this selection|portable/i,
+  );
+  review.check(5, false);
+  assert.match(review.announcement.textContent, /portable/);
+  review.check(6, true);
+  assert.match(review.announcement.textContent, /invalid.*url.*remote/i);
+  assert.doesNotMatch(
+    review.root.textContent,
+    /still save this selection|portable/i,
+  );
+});
+
+test("manual corrections clear an unavailable-row notice and a changed name clears its conflict", async () => {
+  const q = sharedServerRef();
+  const failed = await trySave(q, ["2", "3"]);
+  const retry = interactiveReview(q, {
+    selected: [q.items[2].ref],
+    message: failed.view.announcement,
+  });
+  assert.match(retry.announcement.textContent, /unavailable/);
+  retry.check(0, true);
+  for (const text of [retry.root.textContent, retry.announcement.textContent]) {
+    assert.match(text, /2 of 3.*refresh/i);
+    assert.doesNotMatch(
+      text,
+      /unavailable|portable|still save this selection/i,
+    );
+  }
+  const conflict = interactiveReview(q, {
+    selected: [q.items[2].ref],
+    message: "That belt name is already taken.",
+  });
+  conflict.check(2, false);
+  assert.match(conflict.announcement.textContent, /already taken.*0 of 3/);
+  conflict.rename("new-name");
+  assert.doesNotMatch(conflict.root.textContent, /already taken/);
+  assert.doesNotMatch(conflict.announcement.textContent, /already taken/);
+});
+
+test("a removed candidate cannot return through a still-selected sibling after rebase", () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:remote:select",
+    {},
+    { selected: ["0", "1"] },
+  );
+  const rebuilt = sharedServerRef();
+  rebuilt.items.splice(1, 1);
+  const retained = rebaseSaveReviewSelection(q, state, rebuilt);
+  const again = rebaseSaveReviewSelection(rebuilt, retained, sharedServerRef());
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(again.question, again),
+  );
+  assert.deepEqual(checkedIndexes(update.main), ["0", "2"]);
+});
+
+test("changing an original row's reference cannot transfer its check to a different row", () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:beta:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  q.items[0].ref.id = "reassigned";
+  const update = renderUpdate(saveGroupPortabilityFeedbackView(q, state));
+  assert.deepEqual(checkedIndexes(update.main), ["2"]);
+});
+
+test("manual revision conflicts and merged tool limits agree with Save", async () => {
+  const q = question();
+  const first = q.items[4];
+  const second = structuredClone(first);
+  second.ref.id = "other";
+  second.item.tools[0].fingerprint = `sha256:${"b".repeat(64)}`;
+  const rest = structuredClone(q.items[5]);
+  rest.item.tools = Array.from({ length: 50 }, (_, i) => ({
+    ...rest.item.tools[0],
+    name: "list-" + i,
+  }));
+  q.items = [first, second, rest];
+  const review = interactiveReview(q, { selected: [first.ref] });
+  review.check(1, true);
+  assert.match(
+    review.announcement.textContent,
+    /revision conflict.*public\/find/i,
+  );
+  assert.equal((await trySave(q, ["0", "1"])).result.status, "invalid");
+  review.check(1, false);
+  review.check(2, true);
+  assert.match(review.announcement.textContent, /public.*50 tools/);
+  assert.equal((await trySave(q, ["0", "2"])).result.status, "invalid");
+  review.check(0, false);
+  assert.match(review.announcement.textContent, /1 of 3.*portable/i);
+  assert.equal((await trySave(q, ["2"])).result.status, "saved");
+});
+
+test("a single checked copy of a repeated candidate stays a single check", () => {
+  const q = sharedServerRef();
+  q.items.push(structuredClone(q.items[1]));
+  const change = edit(q, "server:remote:clear", {}, { selected: ["3"] });
+  assert.deepEqual(checkedIndexes(change.html), ["3"]);
+  const rebuilt = structuredClone(q);
+  const rebased = rebaseSaveReviewSelection(q, change.state, rebuilt);
+  const update = renderUpdate(
+    saveGroupPortabilityFeedbackView(rebuilt, rebased),
+  );
+  assert.deepEqual(checkedIndexes(update.main), ["3"]);
 });

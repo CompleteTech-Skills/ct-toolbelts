@@ -13,9 +13,16 @@ import type {
 } from "../../core/src/save-question.ts";
 import { el, type ActionValues, type PickerView } from "./picker-view.ts";
 import {
+  INVALID_SELECTION_MESSAGE,
+  MULTIPLE_NAMES_MESSAGE,
+  NAME_TAKEN_MESSAGE,
   SAVE_QUESTION_ACTION,
   type SaveQuestionViewState,
 } from "./save-belt-screen.ts";
+import {
+  reviewRowKeys,
+  type SaveReviewContext,
+} from "./save-review-selection-rebase.ts";
 import type { SaveSelectionGroupChange } from "./save-selection-keyboard-groups.ts";
 import {
   applySaveSelectionMixedGroupState,
@@ -29,16 +36,16 @@ import {
 } from "./save-selection-portability-impact.ts";
 import { summarizeSaveSelectionServerOrigins } from "./save-selection-server-conflict-origin.ts";
 
-export type SaveGroupPortabilityState = SaveQuestionViewState & {
-  /** A refreshed question may give the same selection different server origins. */
-  readonly feedbackFor?: {
-    readonly question: SaveQuestion;
-    readonly selected: SaveQuestionViewState["selected"];
-    readonly selectedRows?: readonly SaveQuestionItem[];
-    readonly snapshot: string;
-    readonly announcement: string;
+export type SaveGroupPortabilityState = SaveQuestionViewState &
+  SaveReviewContext & {
+    /** A refreshed question may give the same selection different server origins. */
+    readonly feedbackFor?: {
+      readonly question: SaveQuestion;
+      readonly selected: SaveQuestionViewState["selected"];
+      readonly snapshot: string;
+      readonly announcement: string;
+    };
   };
-};
 
 export type SaveGroupPortabilityChange = SaveSelectionGroupChange & {
   readonly state: SaveGroupPortabilityState;
@@ -88,24 +95,31 @@ function groupDraft(question: SaveQuestion, state: SaveGroupPortabilityState) {
 
   const ambiguousRows = new Map<string, SaveQuestionItem>();
   const original = (ref: ItemRef) => ambiguousRows.get(refKey(ref))?.ref ?? ref;
-  const candidates = { byRef, ambiguousRows, original };
-  if (!conflicts.size) return { question, state, ...candidates };
+  const { selectedCandidates } = state;
+  const tracked = new Set([
+    ...conflicts,
+    ...Object.keys(selectedCandidates ?? {}),
+  ]);
+  const rowKeys = reviewRowKeys(question, tracked);
+  const candidates = { byRef, ambiguousRows, original, tracked, rowKeys };
+  if (!tracked.size) return { question, state, ...candidates };
 
-  // Only reuse row choices from this draft. Newly ambiguous references still
-  // expand to all matching rows until the user posts individual checkboxes.
-  const { feedbackFor } = state;
-  const checked = new Set(
-    feedbackFor?.question === question &&
-      feedbackFor.selected === state.selected
-      ? feedbackFor.selectedRows
-      : undefined,
-  );
-  const tracked = new Set(
-    question.items
-      .filter((row) => checked.has(row))
-      .map((row) => refKey(row.ref)),
-  );
+  // Resolve the previous checkbox choices before collapsing a reference back
+  // to a single row. A surviving sibling must never inherit a missing check.
   const selected = new Set(state.selected?.map(refKey));
+  const matches = question.items.map((row, index) => {
+    const key = refKey(row.ref);
+    return (
+      selected.has(key) &&
+      (selectedCandidates?.[key]?.includes(rowKeys[index]) ?? true)
+    );
+  });
+  // Save expands compatible references. If the expansion would include an
+  // unchecked replacement, require a fresh check of that reference.
+  question.items.forEach((row, index) => {
+    const key = refKey(row.ref);
+    if (!conflicts.has(key) && !matches[index]) selected.delete(key);
+  });
   const formSelection: ItemRef[] = [];
   const items = question.items.map((row, index) => {
     const key = refKey(row.ref);
@@ -117,8 +131,7 @@ function groupDraft(question: SaveQuestion, state: SaveGroupPortabilityState) {
     const ref = { ...row.ref, id: row.ref.id + suffix };
     while (byRef.has(refKey(ref))) ref.id += suffix;
     ambiguousRows.set(refKey(ref), row);
-    if (selected.has(key) && (!tracked.has(key) || checked.has(row)))
-      formSelection.push(ref);
+    if (matches[index]) formSelection.push(ref);
     return { ...row, ref };
   });
   return {
@@ -129,6 +142,19 @@ function groupDraft(question: SaveQuestion, state: SaveGroupPortabilityState) {
 }
 
 type GroupDraft = ReturnType<typeof groupDraft>;
+
+function selectedCandidates(draft: GroupDraft, selected: readonly ItemRef[]) {
+  const keys = new Set(selected.map(refKey));
+  const definitions: Record<string, string[]> = {};
+  for (const [index, row] of draft.question.items.entries()) {
+    const key = refKey(draft.original(row.ref));
+    if (!draft.tracked.has(key)) continue;
+    const candidates = (definitions[key] ??= []);
+    if (keys.has(refKey(row.ref))) candidates.push(draft.rowKeys[index]);
+  }
+  for (const values of Object.values(definitions)) Object.freeze(values);
+  return Object.freeze(definitions);
+}
 
 function formatProblem(
   { field, message, fix }: BeltProblem,
@@ -208,29 +234,44 @@ function selectionProblems(
     return explainConflicts(question, state.selected, chosen, merged.conflicts);
   }
 
-  // Match Save's serialized size and validate the selection independently of name errors.
-  const text = JSON.stringify(
-    {
-      format_version: 1,
-      name: state.name ?? question.suggestedName,
-      version: "1.0.0",
-      items: merged.items,
-    },
+  return validationProblems(
+    merged.items,
+    state.name ?? question.suggestedName,
+    impact.hasAddresslessTools,
+  );
+}
+
+function beltText(items: readonly BeltItem[], name: string) {
+  return JSON.stringify(
+    { format_version: 1, name, version: "1.0.0", items },
     null,
     2,
   );
-  const result = readBelt(
-    text,
-    impact.hasAddresslessTools ? "local" : "portable",
-  );
+}
+
+// Match Save's serialized size and validate independently of name errors.
+function validationProblems(
+  items: readonly BeltItem[],
+  name: string,
+  local: boolean,
+) {
+  const result = readBelt(beltText(items, name), local ? "local" : "portable");
   if (result.ok) return [];
   return [
     ...new Set(
       result.problems
         .filter((problem) => problem.field !== "name")
-        .map((problem) => formatProblem(problem, merged.items)),
+        .map((problem) => formatProblem(problem, items)),
     ),
   ];
+}
+
+function ambiguityMessage(draft: GroupDraft, ref: ItemRef) {
+  const problem =
+    draft.byRef.get(refKey(ref))?.length === 1
+      ? "contains conflicting revisions"
+      : "matches conflicting candidates";
+  return `Selected item ${ref.kind}:${ref.id} ${problem}. Refresh the list.`;
 }
 
 function summarizeDraft(
@@ -251,18 +292,9 @@ function summarizeDraft(
     .filter(([key]) => selected.has(key))
     .map(([, row]) => row);
   const ambiguous = selectedRows[0]?.ref;
-  let problems: string[];
-  if (ambiguous) {
-    const problem =
-      draft.byRef.get(refKey(ambiguous))?.length === 1
-        ? "contains conflicting revisions"
-        : "matches conflicting candidates";
-    problems = [
-      `Selected item ${ambiguous.kind}:${ambiguous.id} ${problem}. Refresh the list.`,
-    ];
-  } else {
-    problems = selectionProblems(draft, state, impact, selected);
-  }
+  const problems = ambiguous
+    ? [ambiguityMessage(draft, ambiguous)]
+    : selectionProblems(draft, state, impact, selected);
   // The detailed impact view promises the selection can be saved locally.
   const hasCompatibleSelection = problems.length === 0;
   const names = impact.addresslessServers.map(({ server }) => server);
@@ -284,28 +316,33 @@ function summarizeDraft(
   };
 }
 
-// Save joins name and selection errors into one string, with the name first.
-// Recheck the selection, but keep independent write and unchanged name errors.
+// Save joins submission errors into one string. Revalidate the current draft
+// separately: a discarded form index cannot be inferred from its remaining rows.
 function currentFormMessage(
   question: SaveQuestion,
-  state: SaveQuestionViewState,
-  next: SaveQuestionViewState = state,
+  state: SaveGroupPortabilityState,
+  next?: SaveQuestionViewState,
 ) {
   const { message } = state;
   if (!message || message.startsWith("The belt could not be saved"))
     return message;
-  const name = next.name ?? question.suggestedName;
-  if ((state.name ?? question.suggestedName) !== name) return undefined;
-  // A direct render may already have the corrected name.
-  if (message.startsWith("Invalid belt name.")) {
-    return /^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(name)
-      ? undefined
-      : "Invalid belt name.";
-  }
-  return [
-    "That belt name is already taken.",
-    "Only one belt name may be submitted.",
-  ].find((error) => message.startsWith(error));
+  const name = (next ?? state).name ?? question.suggestedName;
+  const rejectedName =
+    state.rejectedName ?? state.name ?? question.suggestedName;
+  if (message === NAME_TAKEN_MESSAGE)
+    return name === rejectedName ? message : undefined;
+
+  const errors: string[] = [];
+  if (
+    message.startsWith("Invalid belt name.") &&
+    !/^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$/.test(name)
+  )
+    errors.push("Invalid belt name.");
+  if (message.startsWith(MULTIPLE_NAMES_MESSAGE) && name === rejectedName)
+    errors.push(MULTIPLE_NAMES_MESSAGE);
+  if (!next && message.endsWith(INVALID_SELECTION_MESSAGE))
+    errors.push(INVALID_SELECTION_MESSAGE);
+  return errors.join(" ") || undefined;
 }
 
 /** A posted name with no checkboxes means the user unchecked every item. */
@@ -343,8 +380,10 @@ export function applySaveGroupPortabilityFeedback(
   );
   if (!change) return null;
 
-  const { impact, status, snapshot, hasCompatibleSelection, selectedRows } =
-    summarizeDraft(draft, change.state);
+  const { impact, status, snapshot, hasCompatibleSelection } = summarizeDraft(
+    draft,
+    change.state,
+  );
   const portabilityRestored =
     hasCompatibleSelection &&
     !impact.hasAddresslessTools &&
@@ -353,7 +392,10 @@ export function applySaveGroupPortabilityFeedback(
       selectionBeforeEdit(draft.question, values, draft.state),
     ).hasAddresslessTools;
   const announcement = `${change.announcement} ${portabilityRestored ? "Portability restored." : status}`;
-  const selected = change.state.selected?.map(draft.original);
+  const selected = change.state.selected?.map((ref) =>
+    Object.freeze({ ...draft.original(ref) }),
+  );
+  const message = currentFormMessage(question, state, change.state);
   return {
     ...change,
     group: { ...change.group, refs: change.group.refs.map(draft.original) },
@@ -363,16 +405,91 @@ export function applySaveGroupPortabilityFeedback(
     state: {
       ...change.state,
       selected,
-      message: currentFormMessage(question, state, change.state),
+      message,
+      rejectedName:
+        message === NAME_TAKEN_MESSAGE
+          ? (change.state.name ?? question.suggestedName)
+          : undefined,
+      selectedCandidates: selectedCandidates(
+        draft,
+        change.state.selected ?? [],
+      ),
       feedbackFor: {
         question,
         selected,
-        selectedRows,
         snapshot,
         announcement,
       },
     },
   };
+}
+
+// Give the change listener validation results and opaque equality keys. It
+// needs neither the server addresses nor the underlying revisions to compare them.
+function checkboxReview(draft: GroupDraft, message?: string) {
+  const ids = new Map<string, number>();
+  const id = (...parts: string[]) => {
+    const key = JSON.stringify(parts);
+    if (!ids.has(key)) ids.set(key, ids.size);
+    return ids.get(key);
+  };
+  // Each extra entry or tool adds its indented JSON and a comma and newline.
+  const bytes = (value: unknown, indent: number) =>
+    new TextEncoder().encode(
+      JSON.stringify(value, null, 2).replace(/^/gm, " ".repeat(indent)),
+    ).length + 2;
+  const rows = draft.question.items.map(({ ref, item, checked }) => {
+    const ambiguous = draft.ambiguousRows.get(refKey(ref));
+    const common = {
+      used: checked,
+      group: item.kind === "skill" ? "Skills" : item.server + " tools",
+      ref: id(refKey(ref)),
+      ambiguous: ambiguous && ambiguityMessage(draft, ambiguous.ref),
+    };
+    const merged = mergeBeltItems([], [item]).items[0];
+    const local =
+      merged.kind === "tool" &&
+      merged.package === undefined &&
+      merged.url === undefined;
+    const problems = validationProblems([merged], "draft", local);
+    const entry = { ...common, problem: problems[0], bytes: bytes(merged, 4) };
+    if (merged.kind === "skill")
+      return {
+        ...entry,
+        key: id("skill", merged.repo, merged.path),
+        version: id(merged.commit),
+        label: merged.name,
+      };
+    const tools = merged.tools.map((tool) => ({
+      name: tool.name,
+      pin: id(tool.fingerprint),
+      bytes: bytes(tool, 8),
+    }));
+    return {
+      ...entry,
+      key: id("tool", merged.server),
+      version: id(JSON.stringify([merged.package, merged.url])),
+      server: merged.server,
+      local,
+      tools,
+      bytes: entry.bytes - tools.reduce((sum, tool) => sum + tool.bytes, 0),
+    };
+  });
+  const notice = message?.endsWith(INVALID_SELECTION_MESSAGE)
+    ? INVALID_SELECTION_MESSAGE
+    : undefined;
+  const error = notice ? message?.slice(0, -notice.length).trim() : message;
+  return JSON.stringify({
+    rows,
+    notice,
+    error,
+    rejectedName:
+      error && !error.startsWith("The belt could not be saved")
+        ? (draft.state.name ?? draft.question.suggestedName)
+        : undefined,
+    // Replacing [] with a nonempty indented array adds two more spaces.
+    baseBytes: beltText([], "").length + 2,
+  });
 }
 
 /** Keep the group controls and the detailed server review on the same draft. */
@@ -401,22 +518,38 @@ export function saveGroupPortabilityFeedbackView(
   // The standard form's origin hint assumes each choice has a distinct
   // reference. Keep the origin labels, but show only the refresh instruction
   // when Save cannot distinguish the checked candidates.
-  const form = view.body.map((node) => {
-    if (!selectedRows.length || typeof node === "string" || node.tag !== "form")
-      return node;
+  const impact = hasCompatibleSelection
+    ? saveSelectionPortabilityImpact(draft.question, draft.state.selected)
+    : el("section", { "aria-label": "Portability impact", hidden: true });
+  const body = view.body.map((node) => {
+    if (typeof node === "string" || node.tag !== "form") return node;
+    const children = node.children.flatMap((child) => {
+      if (
+        typeof child === "string" ||
+        child.tag !== "p" ||
+        child.children[0] !==
+          "For each server, select tools from only one origin."
+      )
+        return [child];
+      return selectedRows.length
+        ? []
+        : [el("p", { "data-save-origin-hint": "" }, ...child.children)];
+    });
     return {
       ...node,
-      children: node.children.filter(
-        (child) =>
-          typeof child === "string" ||
-          child.tag !== "p" ||
-          child.children[0] !==
-            "For each server, select tools from only one origin.",
-      ),
+      attrs: {
+        ...node.attrs,
+        "data-save-review": checkboxReview(
+          draft,
+          view.announcement ?? undefined,
+        ),
+      },
+      children: [
+        el("p", { "data-save-feedback": "" }, feedback),
+        ...children,
+        impact,
+      ],
     };
   });
-  const body = [el("p", {}, feedback), ...form];
-  if (hasCompatibleSelection)
-    body.push(saveSelectionPortabilityImpact(question, state.selected));
   return { ...view, body, announcement };
 }
