@@ -144,6 +144,156 @@ test("buildDuplicateCostCorpora rejects invalid or duplicate site listings witho
   );
 });
 
+function reportListing(index, originKey = String(index)) {
+  return {
+    source: "site",
+    name: "Report",
+    listingUrl: `https://example.test/${index}`,
+    originKey,
+  };
+}
+
+const reportJob = {
+  id: "report",
+  query: "report",
+  rightOriginKeys: ["2"],
+  wording: "same",
+};
+
+test("six tied singleton origins keep the same ranks across the top-five cutoff", async () => {
+  const listings = Array.from({ length: 6 }, (_, i) => reportListing(i));
+  const { separate, merged } = buildDuplicateCostCorpora(listings);
+  const report = await compareDuplicateSiteCost({
+    listings,
+    jobs: [reportJob],
+  });
+  assert.equal(report.corpora.merged.multiListingGroups, 0);
+
+  for (const method of [report.jobs[0].index, report.jobs[0].plain]) {
+    // topFiveOriginKeys is sorted by key, so check the actual returned order.
+    const rankedOrigins = (side, corpus) =>
+      side.returnedIds.map((id) => corpus.originsByEntryId.get(id)[0]);
+    assert.equal(method.separate.resultCount, 5);
+    assert.deepEqual(
+      rankedOrigins(method.separate, separate),
+      rankedOrigins(method.merged, merged),
+    );
+    assert.equal(method.hitChange, "unchanged");
+    assert.equal(
+      method.separate.earliestCorrectRank,
+      method.merged.earliestCorrectRank,
+    );
+  }
+  assert.deepEqual(report.consolidationRegressions, []);
+});
+
+test("repeated categories on a singleton leave the response cost unchanged", async () => {
+  const listings = [
+    {
+      ...reportListing(2),
+      categories: ["documents-and-files", "documents-and-files"],
+    },
+  ];
+  const report = await compareDuplicateSiteCost({
+    listings,
+    jobs: [reportJob],
+  });
+  for (const method of [report.jobs[0].index, report.jobs[0].plain]) {
+    assert.equal(method.separate.hit, true);
+    assert.equal(method.separate.tokens, method.merged.tokens);
+    assert.equal(method.consolidationCostMore, false);
+  }
+  assert.deepEqual(report.consolidationRegressions, []);
+});
+
+test("a second merged result covering only previously seen origins costs one duplicate slot", async () => {
+  const listings = ["A", "B", "A", "B"].map((origin, i) => ({
+    ...reportListing(i, origin),
+    contentHash: i < 2 ? "x" : "y",
+  }));
+  const report = await compareDuplicateSiteCost({
+    listings,
+    jobs: [{ ...reportJob, rightOriginKeys: ["B"] }],
+  });
+  assert.equal(report.corpora.merged.multiOriginGroups, 2);
+  for (const method of [report.jobs[0].index, report.jobs[0].plain]) {
+    assert.equal(method.separate.duplicateSlotsTopFive, 2);
+    assert.equal(method.merged.resultCount, 2);
+    assert.equal(method.merged.distinctOriginsTopFive, 2);
+    assert.equal(method.merged.earliestCorrectRank, 1);
+    assert.equal(method.merged.duplicateSlotsTopFive, 1);
+  }
+});
+
+test("partial overlap and unmapped results do not count as duplicate slots", async () => {
+  const listings = ["A", "B", "B", "C"].map((origin, i) => ({
+    ...reportListing(i, origin),
+    contentHash: i < 2 ? "x" : "y",
+  }));
+  const report = await compareDuplicateSiteCost({
+    listings,
+    jobs: [{ ...reportJob, rightOriginKeys: ["C"] }],
+    indexSearch: (entries) => async () => ({
+      ids: ["unknown", ...entries.map((entry) => entry.id), "unmapped"],
+      text: "",
+    }),
+  });
+  const { merged } = report.jobs[0].index;
+  assert.equal(merged.distinctOriginsTopFive, 3);
+  assert.equal(merged.duplicateSlotsTopFive, 0);
+  assert.equal(merged.earliestCorrectRank, 3);
+});
+
+for (const [field, entryField] of [
+  ["tags", "sourceTags"],
+  ["categories", "sourceCategories"],
+]) {
+  test(`merged ${field} keep the first 20 distinct values in code-unit order`, async () => {
+    const values = Array.from({ length: 24 }, (_, i) => `value-${i}`);
+    const listings = [0, 1, 2].map((i) => ({
+      ...reportListing(i, "2"),
+      contentHash: "shared",
+      [field]: ["value-0", ...values.slice(8 * i, 8 * i + 8)],
+    }));
+    const corpora = buildDuplicateCostCorpora(listings);
+    assert.deepEqual(
+      corpora.merged.entries[0][entryField],
+      values.sort().slice(0, 20),
+    );
+    assert.deepEqual(buildDuplicateCostCorpora(listings.reverse()), corpora);
+    const report = await compareDuplicateSiteCost({
+      listings,
+      jobs: [reportJob],
+    });
+    assert.equal(report.jobs[0].index.merged.hit, true);
+    assert.throws(
+      () =>
+        buildDuplicateCostCorpora([{ ...reportListing(2), [field]: values }]),
+      /at most 20/,
+    );
+  });
+}
+
+test("bounding merged sources keeps all member origins and separate IDs", () => {
+  const listings = Array.from({ length: 21 }, (_, i) => ({
+    ...reportListing(i),
+    contentHash: "shared",
+    source: `site-${i}`,
+  }));
+  const { separate, merged } = buildDuplicateCostCorpora(listings);
+  assert.equal(separate.originsByEntryId.size, 21);
+  const ids = separate.entries.map((entry) => entry.id);
+  assert.deepEqual(ids, ids.toSorted());
+  assert.deepEqual(
+    merged.entries[0].sources.value,
+    listings
+      .map((item) => item.source)
+      .sort()
+      .slice(0, 20),
+  );
+  assert.equal(merged.originsByEntryId.get(merged.entries[0].id).length, 21);
+});
+
 test("compareDuplicateSiteCost reports distinct origins in top five, hit changes, tokens, and works identically for three listings, same-name unrelated, and paraphrased jobs", async () => {
   const listings = makeControlledListings();
   const jobs = [
@@ -379,6 +529,10 @@ test("default synthetic fixture and report are deterministic across listing perm
   });
 
   assert.deepEqual(reportA, reportB);
+  assert.match(
+    reportA.scopeNote,
+    /up to 20 distinct sources, tags and categories/,
+  );
 
   const md = duplicateCostMarkdown(reportA);
   assert.match(md, /# Duplicate site listing comparison/);

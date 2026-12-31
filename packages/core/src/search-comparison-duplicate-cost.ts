@@ -147,9 +147,10 @@ export type DuplicateCostReport = {
 };
 
 const TOP_FIVE = 5;
+// The index schema caps sources, tags and categories at 20 values each.
+const MAX_INDEX_VALUES = 20;
 
-const SCOPE_NOTE =
-  "Synthetic offline comparison (HOLD pending #186, #83). Measures duplicate site listings against existing merged identities without changing ranking. Token counts use the shared one-per-four-code-point estimate, not tokenizer measurements.";
+const SCOPE_NOTE = `Synthetic offline comparison (HOLD pending #186, #83). Measures duplicate site listings against existing merged identities without changing ranking. Each index entry keeps up to ${MAX_INDEX_VALUES} distinct sources, tags and categories per field in code-unit order. Token counts use the shared estimate of one token per four code points.`;
 
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -265,16 +266,51 @@ function firstDefined(
 }
 
 function unionStrings(
-  lists: readonly (readonly string[] | undefined)[],
+  listings: readonly DuplicateSiteListing[],
+  field: "tags" | "categories",
 ): string[] | undefined {
   const combined: string[] = [];
   let sawList = false;
-  for (const list of lists) {
+  for (const item of listings) {
+    const list = item[field];
     if (list === undefined) continue;
+    // Only the union can be truncated. Individual listings must be valid.
+    if (!Array.isArray(list) || list.length > MAX_INDEX_VALUES) {
+      throw new TypeError(
+        `${field} must be a list of at most ${MAX_INDEX_VALUES} values`,
+      );
+    }
     sawList = true;
     combined.push(...list);
   }
-  return sawList ? sortedUnique(combined) : undefined;
+  return sawList
+    ? sortedUnique(combined).slice(0, MAX_INDEX_VALUES)
+    : undefined;
+}
+
+function comparisonEntry(
+  id: string,
+  listings: readonly DuplicateSiteListing[],
+  sources: string[],
+  origin: Pick<MergeableListing, "repo" | "path"> | null,
+): IndexEntry {
+  const first = listings[0]!;
+  const entry = entryFromListing(
+    {
+      name: first.name,
+      listingUrl: first.listingUrl,
+      sources: sources.slice(0, MAX_INDEX_VALUES),
+      repo: origin?.repo,
+      path: origin?.path,
+      description: firstDefined(listings.map((item) => item.description)),
+      version: firstDefined(listings.map((item) => item.version)),
+      provider: firstDefined(listings.map((item) => item.provider)),
+      tags: unionStrings(listings, "tags"),
+      categories: unionStrings(listings, "categories"),
+    },
+    { mayBeSaved: true },
+  );
+  return { ...entry, id };
 }
 
 /**
@@ -289,32 +325,6 @@ export function buildDuplicateCostCorpora(
 
   const separateEntries: IndexEntry[] = [];
   const separateOrigins = new Map<string, string[]>();
-  for (const item of normalized) {
-    const entry = entryFromListing(
-      {
-        name: item.name,
-        listingUrl: item.listingUrl,
-        sources: [item.source],
-        ...(item.description === undefined
-          ? {}
-          : { description: item.description }),
-        ...(item.version === undefined ? {} : { version: item.version }),
-        ...(item.provider === undefined ? {} : { provider: item.provider }),
-        ...(item.repo === undefined ? {} : { repo: item.repo }),
-        ...(item.path === undefined ? {} : { path: item.path }),
-        ...(item.tags === undefined ? {} : { tags: [...item.tags] }),
-        ...(item.categories === undefined
-          ? {}
-          : { categories: [...item.categories] }),
-      },
-      { mayBeSaved: true },
-    );
-    const separateId = `skill:site:${JSON.stringify([item.source, item.listingUrl])}`;
-    const separateEntry: IndexEntry = { ...entry, id: separateId };
-    separateEntries.push(separateEntry);
-    separateOrigins.set(separateId, [item.originKey]);
-  }
-
   const mergedGroups = mergeListings(normalized);
   const mergedEntries: IndexEntry[] = [];
   const mergedOrigins = new Map<string, string[]>();
@@ -328,37 +338,18 @@ export function buildDuplicateCostCorpora(
     );
     if (groupOriginKeys.length > 1) multiOriginGroups += 1;
 
-    const description = firstDefined(
-      group.listings.map((item) => item.description),
-    );
-    const version = firstDefined(group.listings.map((item) => item.version));
-    const provider = firstDefined(group.listings.map((item) => item.provider));
-    const tags = unionStrings(group.listings.map((item) => item.tags));
-    const categories = unionStrings(
-      group.listings.map((item) => item.categories),
-    );
+    // Both searches break ties by ID. Keep the same group order and use
+    // mergeListings' deterministic member order to distinguish site records.
+    const width = String(group.listings.length - 1).length;
+    for (const [index, item] of group.listings.entries()) {
+      const id = `${group.id}#${String(index).padStart(width, "0")}`;
+      separateEntries.push(comparisonEntry(id, [item], [item.source], item));
+      separateOrigins.set(id, [item.originKey]);
+    }
 
-    const entry = entryFromListing(
-      {
-        name: group.name,
-        listingUrl: group.listings[0]!.listingUrl,
-        sources: group.foundOn,
-        ...(description === undefined ? {} : { description }),
-        ...(version === undefined ? {} : { version }),
-        ...(provider === undefined ? {} : { provider }),
-        ...(group.origin?.repo === undefined
-          ? {}
-          : { repo: group.origin.repo }),
-        ...(group.origin?.path === undefined
-          ? {}
-          : { path: group.origin.path }),
-        ...(tags === undefined ? {} : { tags }),
-        ...(categories === undefined ? {} : { categories }),
-      },
-      { mayBeSaved: true },
+    mergedEntries.push(
+      comparisonEntry(group.id, group.listings, group.foundOn, group.origin),
     );
-    const mergedEntry: IndexEntry = { ...entry, id: group.id };
-    mergedEntries.push(mergedEntry);
     mergedOrigins.set(group.id, groupOriginKeys);
   }
 
@@ -396,16 +387,20 @@ function measureSide(
   const topIds = answer.ids.slice(0, TOP_FIVE);
   const topOriginSet = new Set<string>();
   let earliestCorrectRank: number | null = null;
+  let duplicateSlotsTopFive = 0;
 
   for (let index = 0; index < topIds.length; index += 1) {
     const entryId = topIds[index]!;
-    const originKeys = originsByEntryId.get(entryId) ?? [];
+    const originKeys = originsByEntryId.get(entryId);
+    if (!originKeys?.length) continue;
+    const previousSize = topOriginSet.size;
     for (const originKey of originKeys) {
       topOriginSet.add(originKey);
       if (earliestCorrectRank === null && rightOrigins.has(originKey)) {
         earliestCorrectRank = index + 1;
       }
     }
+    if (topOriginSet.size === previousSize) duplicateSlotsTopFive += 1;
   }
 
   const distinctOriginsTopFive = topOriginSet.size;
@@ -414,7 +409,7 @@ function measureSide(
     earliestCorrectRank,
     resultCount: topIds.length,
     distinctOriginsTopFive,
-    duplicateSlotsTopFive: Math.max(0, topIds.length - distinctOriginsTopFive),
+    duplicateSlotsTopFive,
     topFiveOriginKeys: [...topOriginSet].sort(compareCodeUnits),
     returnedIds: [...topIds],
     tokens: estimateItemSize(answer.text),
