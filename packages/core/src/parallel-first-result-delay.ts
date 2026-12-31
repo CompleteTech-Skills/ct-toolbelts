@@ -152,9 +152,10 @@ export function summarizeParallelFirstResultDelay<R>(
     (source) => timingBySource.get(source.source)?.terminalAt,
   );
   const allTerminalsKnown = terminalTimes.every((at) => at !== undefined);
-  const finalCompletionAt = allTerminalsKnown
-    ? Math.max(...(terminalTimes as number[]))
-    : null;
+  const finalCompletionAt =
+    receipts.sources.length > 0 && allTerminalsKnown
+      ? Math.max(...(terminalTimes as number[]))
+      : null;
   const sourcesOutstandingAtFirstSuccess =
     first === null
       ? []

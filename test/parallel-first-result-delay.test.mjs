@@ -132,6 +132,17 @@ test("run without hits and missing timing evidence are explicit", () => {
   assert.deepEqual(result.missingTimingSources, ["skipped"]);
 });
 
+test("a run with no sources has no completion time and no hits", () => {
+  const result = summarizeParallelFirstResultDelay(receipts([]), []);
+
+  assert.equal(result.firstNonemptySuccess, null);
+  assert.equal(result.finalCompletionAt, null);
+  assert.equal(result.waitingAfterFirstResultMs, null);
+  assert.equal(result.noHits, true);
+  assert.deepEqual(result.sourceTerminals, []);
+  assert.deepEqual(result.missingTimingSources, []);
+});
+
 test("untimed hits prevent a first result claim but still count as hits", () => {
   const untimedOnly = summarizeParallelFirstResultDelay(
     receipts([
