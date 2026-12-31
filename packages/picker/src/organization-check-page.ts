@@ -7,7 +7,6 @@ import type {
 import { noOrganizations } from "../../core/src/own-organization.ts";
 import {
   organizationMembershipOverview,
-  readOrganizationMembershipOverview,
   ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
   type OrganizationMembershipFact,
 } from "./organization-membership-overview.ts";
@@ -15,6 +14,7 @@ import {
   refreshOrganizationReview,
   type OrganizationReviewRefreshResult,
 } from "./organization-review-refresh.ts";
+import { organizationWarningView } from "./organization-warning-view.ts";
 import {
   el,
   type ActionValues,
@@ -40,6 +40,8 @@ export type OrganizationCheckPageResult = {
 };
 
 const REVIEW_ACTION = "organization-check-page-review";
+const UNAVAILABLE_WARNING =
+  "GitHub membership could not be checked. Confirm to mark this organization without confirmed membership.";
 
 function normalizedLogin(value: unknown): string | null {
   if (
@@ -234,27 +236,21 @@ export function organizationCheckPage(
         );
   let refresh: OrganizationReviewRefreshResult | null = null;
   if (reviewing !== null && before !== undefined && after !== undefined) {
-    const opened = readOrganizationMembershipOverview(
+    const review = organizationWarningView(reviewing, {
+      status: "needs-confirmation",
+      warning: UNAVAILABLE_WARNING,
+    });
+    refresh = refreshOrganizationReview(
       {
-        action: [ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION],
-        organization: [before.login],
+        action: ["organization-warning"],
+        organization: [reviewing],
+        confirm: ["yes"],
       },
-      input.previous.organizations,
-      input.previous.facts,
+      review,
+      after.login,
+      current.facts,
+      { organizations: current.organizations },
     );
-    if (opened.status === "review") {
-      refresh = refreshOrganizationReview(
-        {
-          action: ["organization-warning"],
-          organization: [reviewing],
-          confirm: ["yes"],
-        },
-        opened.review,
-        after.login,
-        current.facts,
-        { organizations: current.organizations },
-      );
-    }
   }
   const view = pageView(input.previous, current, reviewing, refresh);
   return Object.freeze({ view, refresh, reviewedOrganization: reviewing });
@@ -265,7 +261,11 @@ export function readOrganizationCheckPage(
   values: ActionValues,
   input: OrganizationCheckPageInput,
 ): OrganizationCheckPageResult {
-  if (singleValue(values, "action") !== REVIEW_ACTION)
+  const action = singleValue(values, "action");
+  if (
+    action !== REVIEW_ACTION &&
+    action !== ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION
+  )
     return organizationCheckPage(input);
   const login = normalizedLogin(singleValue(values, "organization"));
   const exists =

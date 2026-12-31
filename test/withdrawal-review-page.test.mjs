@@ -68,7 +68,7 @@ function cacheFor(files, clock, supplier) {
   return createNoticeCacheReopen({
     path: PATH,
     files: files.api,
-    now: () => new Date(clock),
+    now: () => new Date(typeof clock === "function" ? clock() : clock),
     maxAgeMs: MAX_AGE,
     supplier,
   });
@@ -173,4 +173,59 @@ test("selects exact saved and imported copies and reconciles changed and stale r
     renderNodes(returned.body),
     /Last checked: 2027-01-01T12:00:00\.000Z/,
   );
+});
+
+test("uses the newest successful snapshot and evaluates after its completion time", async () => {
+  const files = memoryFiles();
+  const staleCheckedAt = "2026-12-28T10:00:00.000Z";
+  const pageNow = Date.parse("2026-12-30T10:00:00.000Z");
+  const refreshedAt = new Date(pageNow + 5).toISOString();
+  const entries = [
+    entry("saved-copy", "saved", "1.2.0"),
+    entry("imported-copy", "imported", "1.3.0"),
+  ];
+  await cacheFor(files, Date.parse(staleCheckedAt), () =>
+    list("Old notice.", staleCheckedAt),
+  ).check({ belt: "shared-belt", version: "1.2.0" });
+
+  let clock = pageNow;
+  let supplierCalls = 0;
+  const page = await withdrawalReviewPage({
+    entries,
+    cache: cacheFor(
+      files,
+      () => clock,
+      async () => {
+        supplierCalls += 1;
+        if (supplierCalls === 1) throw Error("first check is offline");
+        clock = pageNow + 5;
+        return {
+          format_version: 1,
+          generated_at: refreshedAt,
+          notices: [
+            {
+              belt: "shared-belt",
+              version: "1.3.0",
+              state: "withdrawn",
+              reason: "Newest notice.",
+              at: refreshedAt,
+            },
+          ],
+        };
+      },
+    ),
+    now: new Date(pageNow),
+    maxAgeMs: MAX_AGE,
+  });
+
+  assert.equal(supplierCalls, 2);
+  assert.equal(page.stage, "overview");
+  assert.equal(page.evaluatedAt, refreshedAt);
+  assert.equal(page.snapshotStatus, "current");
+  assert.deepEqual(
+    page.rows.map((row) => row.noticeCheck.status),
+    ["clear", "warn"],
+  );
+  assert.match(renderNodes(page.body), /Newest notice\./);
+  assert.doesNotMatch(renderNodes(page.body), /Old notice\./);
 });

@@ -76,6 +76,57 @@ test("navigates to an unchecked row and explains changed evidence after refresh"
   );
 });
 
+test("accepts the embedded overview review action for confirmed rows", () => {
+  const result = readOrganizationCheckPage(
+    { action: ["organization-membership-review"], organization: ["ACME"] },
+    {
+      previous: {
+        organizations: [{ login: "Acme", membership: "confirmed" }],
+        facts: [{ login: "Acme", membership: "member" }],
+      },
+      current: {
+        organizations: [{ login: "Acme", membership: "confirmed" }],
+        facts: [{ login: "Acme", membership: "member" }],
+      },
+    },
+  );
+  assert.equal(result.reviewedOrganization, "acme");
+  assert.equal(result.refresh.status, "now-confirmed");
+  assert.match(text(result), /reviewing acme/i);
+  assert.match(text(result), /membership.*confirmed/i);
+});
+
+test("refreshes both directions of a definitive membership change", () => {
+  const organizations = [{ login: "Acme", membership: "confirmed" }];
+  const memberToNotMember = organizationCheckPage({
+    previous: {
+      organizations,
+      facts: [{ login: "Acme", membership: "member" }],
+    },
+    current: {
+      organizations,
+      facts: [{ login: "Acme", membership: "not-member" }],
+    },
+    reviewing: "acme",
+  });
+  assert.equal(memberToNotMember.refresh.status, "not-member");
+  assert.equal(memberToNotMember.refresh.membership, "not-member");
+
+  const notMemberToMember = organizationCheckPage({
+    previous: {
+      organizations,
+      facts: [{ login: "Acme", membership: "not-member" }],
+    },
+    current: {
+      organizations,
+      facts: [{ login: "Acme", membership: "member" }],
+    },
+    reviewing: "acme",
+  });
+  assert.equal(notMemberToMember.refresh.status, "now-confirmed");
+  assert.equal(notMemberToMember.refresh.membership, "member");
+});
+
 test("unchanged missing evidence is reported without treating a similarly named login as evidence", () => {
   const snapshot = {
     organizations: [{ login: "acme", membership: "unchecked" }],

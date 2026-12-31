@@ -29,11 +29,24 @@ export async function withdrawalReviewPage(
       input.cache.check({ belt: entry.beltName, version: entry.version }),
     ),
   );
-  const saved = results.find((result) => result.saved !== null)?.saved ?? null;
+  const saved = results.reduce<NoticeSnapshot | null>((latest, result) => {
+    const candidate = result.saved;
+    if (candidate === null) return latest;
+    if (
+      latest === null ||
+      Date.parse(candidate.checkedAt) > Date.parse(latest.checkedAt)
+    ) {
+      return candidate;
+    }
+    return latest;
+  }, null);
+  const newestCheckedAt =
+    saved === null ? Number.NEGATIVE_INFINITY : Date.parse(saved.checkedAt);
+  const evaluatedAt = Math.max(input.now.getTime(), newestCheckedAt);
   const overviewInput: LibraryNoticeOverviewInput = {
     entries: input.entries,
-    saved: saved as NoticeSnapshot | null,
-    now: input.now,
+    saved,
+    now: new Date(evaluatedAt),
     maxAgeMs: input.maxAgeMs,
   };
   return readLibraryNoticeOverviewAction(values, overviewInput);
