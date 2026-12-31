@@ -11,7 +11,12 @@ import {
   type BeltUpdateOffer,
   type BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
-import { taskText, type IndexEntry } from "../../core/src/index-entry.ts";
+import {
+  taskText,
+  type FieldOrigin,
+  type IndexEntry,
+} from "../../core/src/index-entry.ts";
+import { inferFields } from "../../core/src/infer-fields.ts";
 import type { LibraryIndividualReader } from "../../core/src/library-individual-read-reconciliation.ts";
 import {
   readLibrarySearchSnapshot,
@@ -23,7 +28,9 @@ type DiscoveryBelt = Pick<LibraryEntry, "name" | "origin" | "version"> & {
   tasks: readonly string[];
   category: string | null;
   taskFilters: readonly string[];
+  taskFilterOrigin: FieldOrigin | null;
   categoryFilter: string | null;
+  categoryFilterOrigin: FieldOrigin | null;
 };
 
 type DiscoveryChoice = {
@@ -95,8 +102,7 @@ async function refreshListing(reader: DiscoveryListing["reader"]) {
 // cannot rule out aliases such as ".JSON" on case-insensitive storage.
 async function readOriginal(
   id: string,
-  listed: LibraryEntry | undefined,
-  { reader, unreadable, caseSensitiveFilenames }: DiscoveryListing,
+  { reader, entries, unreadable, caseSensitiveFilenames }: DiscoveryListing,
 ): Promise<LibraryEntry | undefined | null> {
   if (!validId.test(id)) return undefined;
   if (reader) {
@@ -106,6 +112,7 @@ async function readOriginal(
       return null;
     }
   }
+  const listed = entries.find((entry) => entry.id === id);
   if (listed) return listed;
   if (
     caseSensitiveFilenames &&
@@ -114,6 +121,14 @@ async function readOriginal(
   )
     return undefined;
   return null;
+}
+
+function matchesDestinationFile(
+  file: string,
+  id: string,
+  includeAliases: boolean,
+): boolean {
+  return (includeAliases ? file.toLowerCase() : file) === `${id}.json`;
 }
 
 async function checkDestination(
@@ -141,11 +156,10 @@ async function checkDestination(
       "The saved destination could not be checked.",
     );
   }
-  const file = `${next.id}.json`;
   if (
-    unreadable.includes(file) ||
-    (caseSensitiveFilenames === false &&
-      unreadable.some((name) => name.toLowerCase() === file))
+    unreadable.some((file) =>
+      matchesDestinationFile(file, next.id, caseSensitiveFilenames === false),
+    )
   ) {
     throw new DestinationUnavailable(
       "The listing marks the saved destination as unreadable. No copy would be added.",
@@ -167,6 +181,7 @@ function projectionLibrary(
   current: LibraryEntry | undefined | null,
 ): BeltUpdateLibrary & BeltLibraryReader {
   const entries = [...listing.entries];
+  let unreadable = listing.unreadable ?? [];
   let original = current ?? undefined;
 
   function prepare(
@@ -196,12 +211,19 @@ function projectionLibrary(
     const index = entries.findIndex((item) => item.id === entry.id);
     if (index !== -1) entries[index] = entry;
     else if (!replacingOriginal) entries.push(entry);
+    // A new file claims its canonical name. An in-place replacement can
+    // retain the old spelling that made an alias unreadable to list().
+    const includeAliases =
+      !replacingOriginal && listing.caseSensitiveFilenames === false;
+    unreadable = unreadable.filter(
+      (file) => !matchesDestinationFile(file, entry.id, includeAliases),
+    );
     return { status: "stored", entry };
   }
 
   return {
     async list() {
-      return { entries, unreadable: listing.unreadable ?? [] };
+      return { entries, unreadable };
     },
     async get(id) {
       return id === reviewed.id
@@ -258,14 +280,19 @@ async function discoveryBelt(
     indexed = candidates[0]?.entry;
     if (!indexed) return null;
   }
+  // Filtered navigation infers missing fields on the projected name and
+  // description. The stored index and the belt declarations stay unchanged.
+  const filters = inferFields(indexed);
   return {
     name: entry.name,
     origin: entry.origin,
     version: entry.version,
     tasks: parsed.belt.tasks ?? [],
     category: parsed.belt.category ?? null,
-    taskFilters: indexed.tasks?.value.map(taskText) ?? [],
-    categoryFilter: indexed.category?.value ?? null,
+    taskFilters: filters.tasks?.value.map(taskText) ?? [],
+    taskFilterOrigin: filters.tasks?.origin ?? null,
+    categoryFilter: filters.category?.value ?? null,
+    categoryFilterOrigin: filters.category?.origin ?? null,
   };
 }
 
@@ -279,15 +306,24 @@ export async function previewBeltUpdateDiscovery(
   const { offer, proposedName } = input;
   const { name, version, origin, id, text } = offer.entry;
   const reviewed = parse(text, origin);
-  const fresh = await refreshListing(input.reader);
+  const first = await refreshListing(input.reader);
+  const current = await readOriginal(id, input);
+  // Retry once if the exact file was unreadable or if case aliases cannot
+  // explain a missing row. Both choices use the same resulting listing.
+  const missingOriginal =
+    first &&
+    current &&
+    (input.caseSensitiveFilenames || first.unreadable.includes(`${id}.json`)) &&
+    !first.entries.some((entry) => entry.id === id);
+  const fresh = missingOriginal ? await refreshListing(input.reader) : first;
   const listing = fresh ? { ...input, ...fresh } : input;
   const listed = listing.entries.find((entry) => entry.id === id);
-  const current = await readOriginal(id, listed, listing);
+  const consistent = listed ? matchesReview(current, listed) : !missingOriginal;
   const searchBasis = !input.reader
     ? "supplied"
-    : !fresh || (listed && !matchesReview(current, listed))
-      ? "unconfirmed"
-      : "live";
+    : fresh && consistent
+      ? "live"
+      : "unconfirmed";
   const baseChanged =
     current === null ? null : !matchesReview(current, offer.entry);
 
@@ -326,6 +362,11 @@ export async function previewBeltUpdateDiscovery(
     const originalIndex =
       outcome.status === "updated" ? undefined : indexed(id);
     const original = originalIndex ? await library.get(id) : undefined;
+    let pickerRefresh: DiscoveryChoice["pickerRefresh"] = "unconfirmed";
+    if (searchBasis !== "unconfirmed") {
+      if (snapshot.unreadable.length) pickerRefresh = "preserved";
+      else if (listing.unreadable) pickerRefresh = "refreshed";
+    }
     return {
       status: outcome.status,
       problem:
@@ -338,11 +379,7 @@ export async function previewBeltUpdateDiscovery(
         original,
         listed && matchesReview(original, listed) ? originalIndex : undefined,
       ),
-      pickerRefresh: snapshot.unreadable.length
-        ? "preserved"
-        : listing.unreadable && searchBasis !== "unconfirmed"
-          ? "refreshed"
-          : "unconfirmed",
+      pickerRefresh,
     };
   }
 
@@ -364,10 +401,24 @@ function identity(belt: BeltUpdateDiscoveryImpact["reviewed"]): string {
   return `${belt.name} · ${belt.version} (${belt.origin})`;
 }
 
-function labels(values: readonly string[], empty: string): ViewNode {
+function labels(
+  values: readonly string[],
+  empty: string,
+  origin: FieldOrigin | null = null,
+): ViewNode {
   return values.length
-    ? el("ul", {}, ...values.map((label) => el("li", {}, label)))
+    ? el(
+        "ul",
+        {},
+        ...values.map((label) => el("li", {}, filterLabel(label, origin))),
+      )
     : empty;
+}
+
+function filterLabel(label: string, origin: FieldOrigin | null): string {
+  return origin === "worked-out"
+    ? `${label} (worked out by Tool Belts)`
+    : label;
 }
 
 function beltDetails(belt: DiscoveryBelt): ViewNode[] {
@@ -385,13 +436,26 @@ function beltDetails(belt: DiscoveryBelt): ViewNode[] {
       ...(!sameTasks
         ? [
             el("dt", {}, "Local task filters"),
-            el("dd", {}, labels(taskFilters, "No task filters")),
+            el(
+              "dd",
+              {},
+              labels(taskFilters, "No task filters", belt.taskFilterOrigin),
+            ),
           ]
         : []),
       el("dt", {}, "Stated category"),
       el("dd", {}, category ?? "No stated category"),
-      ...(category && !categoryFilter
-        ? [el("dd", {}, "No category filter")]
+      ...(category !== categoryFilter
+        ? [
+            el("dt", {}, "Local category filter"),
+            el(
+              "dd",
+              {},
+              categoryFilter
+                ? filterLabel(categoryFilter, belt.categoryFilterOrigin)
+                : "No category filter",
+            ),
+          ]
         : []),
     ),
   ];
@@ -491,7 +555,7 @@ export function beltUpdateDiscoveryView(
       el(
         "p",
         {},
-        "This preview leaves your library unchanged. Adding tools does not automatically add stated tasks. Filter labels show how each belt would be indexed after a complete refresh.",
+        "This preview leaves your library unchanged. Adding tools does not automatically add stated tasks. After a complete refresh, the picker can work out filters from each belt’s name and description.",
       ),
       ...(impact.searchBasis === "live"
         ? []

@@ -27,6 +27,7 @@ import {
   beltUpdateDiscoveryView,
   previewBeltUpdateDiscovery,
 } from "../packages/picker/src/belt-update-discovery-impact.ts";
+import { handleFilteredNavigation } from "../packages/picker/src/filtered-result-navigation.ts";
 import { applyIndexFilters } from "../packages/picker/src/index-filters.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 
@@ -167,6 +168,19 @@ async function searchVersions(library) {
   return versions(matches.map(({ candidate }) => candidate.entry));
 }
 
+async function answerAndRefresh(library, offer, choice, name = proposedName) {
+  const actual = await answerBeltUpdate({
+    offer,
+    library,
+    belt: JSON.parse(offer.entry.text),
+    answer: choice === "update" ? { choice } : { choice, name },
+  });
+  assert.equal(actual.status, choice === "update" ? "updated" : "saved");
+  const index = await openLocalIndex({ async read() {}, async replace() {} });
+  const refresh = await refreshLibraryBeltIndex({ library, index });
+  return { actual, index, refresh };
+}
+
 test("an imported update replaces one version while a saved copy keeps both discoverable", async () => {
   const base = entry("imported", curated);
   const offer = await sessionOffer(base);
@@ -177,7 +191,9 @@ test("an imported update replaces one version while a saved copy keeps both disc
     origin: "imported",
     ...curated,
     taskFilters: curated.tasks,
+    taskFilterOrigin: "stated",
     categoryFilter: curated.category,
+    categoryFilterOrigin: "stated",
   };
   assert.equal(update.status, "updated");
   assert.equal(update.original, null);
@@ -202,7 +218,7 @@ test("an imported update replaces one version while a saved copy keeps both disc
   assert.match(html, /supplied listing/i);
 });
 
-test("a saved belt without metadata gains no declared tasks or filters", async () => {
+test("a belt without metadata can have different worked-out categories after a rename", async () => {
   const base = entry("saved");
   const { update, saveAsNew, html } = await preview(await sessionOffer(base), [
     base,
@@ -211,12 +227,82 @@ test("a saved belt without metadata gains no declared tasks or filters", async (
     assert.equal(belt.origin, "saved");
     assert.deepEqual(belt.tasks, []);
     assert.deepEqual(belt.taskFilters, []);
+    assert.equal(belt.taskFilterOrigin, null);
     assert.equal(belt.category, null);
-    assert.equal(belt.categoryFilter, null);
+    assert.equal(belt.categoryFilterOrigin, "worked-out");
   }
+  assert.equal(update.result.categoryFilter, "other");
+  assert.equal(saveAsNew.original.categoryFilter, "other");
+  assert.equal(saveAsNew.result.categoryFilter, "writing-and-content");
   assert.match(html, /No stated tasks/);
   assert.match(html, /No stated category/);
+  assert.match(html, /writing-and-content \(worked out by Tool Belts\)/);
 });
+
+for (const choice of ["update", "save-as-new"]) {
+  test(`${choice} previews the worked-out filters used by navigation after refresh`, async (t) => {
+    const updating = choice === "update";
+    const name = updating ? "release" : "convert-pdf";
+    const base = entry("saved", {
+      name: updating ? "convert-pdf" : "release",
+      tasks: ["QA"],
+      category: "custom",
+    });
+    const offer = await sessionOffer(base);
+    const { library } = await fileLibrary(t, base);
+    const impact = await previewBeltUpdateDiscovery({
+      offer,
+      ...(await library.list()),
+      reader: library,
+      proposedName: name,
+    });
+    const { actual, index, refresh } = await answerAndRefresh(
+      library,
+      offer,
+      choice,
+      name,
+    );
+    assert.equal(refresh.status, "refreshed");
+    const task = "convert pdf";
+    const category = "documents-and-files";
+    assert.deepEqual(applyIndexFilters(index.all(), { task, category }), []);
+    const navigation = handleFilteredNavigation(index, {
+      task: [task],
+      category: [category],
+    });
+    assert.equal(navigation.ok, true);
+    assert.deepEqual(
+      navigation.state.result.hits.map(({ id }) => id),
+      [actual.entry.id],
+    );
+    const match = navigation.state.session.details(actual.entry.id);
+    const projected = updating ? impact.update : impact.saveAsNew;
+    assert.equal(projected.status, actual.status);
+    assert.deepEqual(projected.result.tasks, ["QA"]);
+    assert.equal(projected.result.category, "custom");
+    assert.deepEqual(projected.result.taskFilters, [task]);
+    assert.equal(projected.result.categoryFilter, category);
+    assert.equal(projected.result.taskFilterOrigin, match.tasks.origin);
+    assert.equal(projected.result.categoryFilterOrigin, match.category.origin);
+    const other = updating ? impact.saveAsNew.result : impact.update.result;
+    assert.deepEqual(other.taskFilters, []);
+    assert.equal(other.categoryFilter, "other");
+    assert.deepEqual(
+      impact.saveAsNew.original.taskFilters,
+      impact.update.result.taskFilters,
+    );
+    const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+    const section = html.match(/<section>.*?<\/section>/gs)[updating ? 0 : 1];
+    assert.match(
+      section,
+      /Stated tasks.*QA.*convert pdf \(worked out by Tool Belts\)/,
+    );
+    assert.match(
+      section,
+      /Stated category.*custom.*documents-and-files \(worked out by Tool Belts\)/,
+    );
+  });
+}
 
 test("only a saved name conflicts, and a refused copy leaves the update independent", async () => {
   const base = entry("imported", curated);
@@ -367,6 +453,55 @@ test("only an unreadable file at the saved destination blocks the copy", async (
   assert.deepEqual(await library.list(), listing);
 });
 
+for (const { scenario, alias, otherError } of [
+  { scenario: "at its exact filename" },
+  { scenario: "at a case alias on case-insensitive storage", alias: true },
+  { scenario: "while retaining unrelated errors", otherError: true },
+]) {
+  test(`a successful copy clears an obsolete error ${scenario}`, async (t) => {
+    const base = entry("saved", curated);
+    const offer = await sessionOffer(base);
+    const { library, root } = await fileLibrary(
+      t,
+      base,
+      alias ? caseInsensitiveFs : undefined,
+    );
+    const { id } = entry("saved", { name: proposedName });
+    const file = `${alias ? id.toUpperCase() : id}.json`;
+    await writeFile(join(root, file), "{");
+    if (otherError) await writeFile(join(root, "other.json"), "{}");
+    const listing = await library.list();
+    assert.ok(listing.unreadable.includes(file));
+    const impact = await previewBeltUpdateDiscovery({
+      offer,
+      ...listing,
+      proposedName,
+      caseSensitiveFilenames: !alias,
+      reader: {
+        get: library.get,
+        async list() {
+          return listing;
+        },
+        async readOrThrow(destination) {
+          await rm(join(root, file));
+          return library.readOrThrow(destination);
+        },
+      },
+    });
+    const { actual, refresh } = await answerAndRefresh(
+      library,
+      offer,
+      "save-as-new",
+    );
+    assert.equal(impact.saveAsNew.status, actual.status);
+    assert.equal(impact.saveAsNew.resultListed, true);
+    assert.equal(refresh.status, otherError ? "preserved" : "refreshed");
+    assert.equal(impact.saveAsNew.pickerRefresh, refresh.status);
+    assert.equal(impact.update.pickerRefresh, "preserved");
+    assert.ok(listing.unreadable.includes(file));
+  });
+}
+
 test("a case-insensitive save cannot claim a differently cased unreadable file", async (t) => {
   const base = entry("imported", curated);
   const offer = await sessionOffer(base);
@@ -507,6 +642,7 @@ test("a case-only filename match needs known storage rules, and belt names stay 
   });
   assert.equal(sensitive.saveAsNew.status, "saved");
   assert.equal(sensitive.saveAsNew.result.name, proposedName);
+  assert.equal(sensitive.saveAsNew.pickerRefresh, "preserved");
 
   const distinct = await previewBeltUpdateDiscovery({
     ...input,
@@ -541,6 +677,87 @@ test("readable entries alone cannot confirm that a saved destination is free", a
   assert.equal(update.pickerRefresh, "unconfirmed");
 });
 
+for (const choice of ["update", "save-as-new"]) {
+  test(`${choice} recovers when the listing misses a readable original once`, async (t) => {
+    const base = entry("saved", curated);
+    const offer = await sessionOffer(base);
+    let failed = false;
+    const { library } = await fileLibrary(t, base, () => ({
+      async readFile(path, encoding) {
+        if (!failed && basename(path) === `${base.id}.json`) {
+          failed = true;
+          throw new Error("temporary read failure");
+        }
+        return readFile(path, encoding);
+      },
+    }));
+    const impact = await previewBeltUpdateDiscovery({
+      offer,
+      entries: [],
+      unreadable: [],
+      proposedName,
+      reader: library,
+      caseSensitiveFilenames: true,
+    });
+    assert.equal(failed, true);
+    const { actual, index, refresh } = await answerAndRefresh(
+      library,
+      offer,
+      choice,
+    );
+    assert.equal(refresh.status, "refreshed");
+    const projected = choice === "update" ? impact.update : impact.saveAsNew;
+    assert.equal(impact.searchBasis, "live");
+    assert.equal(projected.status, actual.status);
+    assert.equal(projected.resultListed, true);
+    assert.equal(projected.pickerRefresh, refresh.status);
+    const expected = versions(
+      [projected.result, projected.original].filter(Boolean),
+    );
+    assert.deepEqual(await searchVersions(library), expected);
+    assert.deepEqual(versions(index.all()), expected);
+    assert.match(
+      renderNodes(beltUpdateDiscoveryView(impact).body),
+      /original remains available/i,
+    );
+  });
+}
+
+test("a persistently missing original that conflicts with a successful ID read leaves both choices unconfirmed", async () => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  for (const listing of [
+    { unreadable: [], caseSensitiveFilenames: true },
+    { unreadable: [`${base.id}.json`] },
+  ]) {
+    const impact = await previewBeltUpdateDiscovery({
+      offer,
+      entries: [base],
+      proposedName,
+      ...listing,
+      reader: {
+        async list() {
+          return { entries: [], unreadable: listing.unreadable };
+        },
+        async get() {
+          return base;
+        },
+        async readOrThrow() {},
+      },
+    });
+    assert.equal(impact.baseChanged, false);
+    assert.equal(impact.searchBasis, "unconfirmed");
+    assert.equal(impact.update.pickerRefresh, "unconfirmed");
+    assert.equal(impact.saveAsNew.pickerRefresh, "unconfirmed");
+    const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+    assert.match(html, /visibility.*could not be confirmed/i);
+    assert.doesNotMatch(
+      html,
+      /original is unavailable|previous results|replaces/i,
+    );
+  }
+});
+
 for (const visible of [false, true]) {
   test(`both choices use one fresh listing when the original ${visible ? "returns to" : "leaves"} search`, async (t) => {
     const base = entry("saved", curated);
@@ -572,6 +789,7 @@ for (const visible of [false, true]) {
     assert.equal(impact.saveAsNew.status, "saved");
     assert.equal(impact.update.resultListed, visible);
     assert.equal(impact.saveAsNew.resultListed, true);
+    assert.equal(impact.searchBasis, "live");
     assert.equal(
       impact.saveAsNew.original?.version,
       visible ? base.version : undefined,
@@ -605,17 +823,17 @@ for (const visible of [false, true]) {
   });
 }
 
-test("ID reads cannot confirm search membership when a fresh listing is unavailable", async () => {
+test("ID reads cannot confirm search membership or stale file errors without a fresh listing", async (t) => {
   const base = entry("saved", curated);
   const offer = await sessionOffer(base);
-  const reader = {
-    async get() {
-      return base;
-    },
-    async readOrThrow() {
-      return undefined;
-    },
-  };
+  const { library, root } = await fileLibrary(t, base);
+  const other = join(root, "other.json");
+  await writeFile(other, "{}");
+  const stale = await library.list();
+  assert.deepEqual(stale.unreadable, ["other.json"]);
+  await rm(other);
+  const rejected = { ...entry("saved", { name: "other" }), version: "1.0.0" };
+  const reader = { get: library.get, readOrThrow: library.readOrThrow };
   const failed = {
     ...reader,
     async list() {
@@ -623,18 +841,26 @@ test("ID reads cannot confirm search membership when a fresh listing is unavaila
     },
   };
   for (const lookup of [reader, failed]) {
-    for (const entries of [[base], []]) {
+    for (const listing of [
+      stale,
+      { entries: [base, rejected], unreadable: [] },
+      { entries: [base], unreadable: [] },
+      { entries: [], unreadable: [] },
+    ]) {
       const impact = await previewBeltUpdateDiscovery({
         offer,
-        entries,
-        unreadable: [],
+        ...listing,
         proposedName,
         reader: lookup,
       });
       assert.equal(impact.update.status, "updated");
       assert.equal(impact.saveAsNew.status, "saved");
       assert.equal(impact.searchBasis, "unconfirmed");
+      assert.equal(impact.update.pickerRefresh, "unconfirmed");
+      assert.equal(impact.saveAsNew.pickerRefresh, "unconfirmed");
       const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+      assert.match(html, /picker refresh could not be confirmed/i);
+      assert.doesNotMatch(html, /previous results|other\.json/i);
       assert.match(html, /supplied listing/i);
       assert.match(html, /visibility.*could not be confirmed/i);
       assert.doesNotMatch(
@@ -643,6 +869,13 @@ test("ID reads cannot confirm search membership when a fresh listing is unavaila
       );
     }
   }
+  const { actual, index, refresh } = await answerAndRefresh(
+    library,
+    offer,
+    "update",
+  );
+  assert.equal(refresh.status, "refreshed");
+  assert.deepEqual(versions(index.all()), versions([actual.entry]));
 });
 
 test("a stale destination cannot supply the filters for a newly saved copy", async () => {
@@ -692,6 +925,9 @@ test("a case-renamed original can be updated by ID without appearing in search",
   assert.equal(impact.baseChanged, false);
   assert.equal(impact.update.status, "updated");
   assert.equal(impact.update.result.version, "2.10.0");
+  assert.equal(impact.searchBasis, "live");
+  assert.equal(impact.update.pickerRefresh, "preserved");
+  assert.equal(impact.saveAsNew.pickerRefresh, "preserved");
   assert.deepEqual(impact.update.result.taskFilters, curated.tasks);
   assert.equal(impact.saveAsNew.status, "saved");
   assert.equal(impact.saveAsNew.original, null);
@@ -881,11 +1117,13 @@ test("a local-only gain fails portable validation but can be saved locally", asy
   assert.equal(saveAsNew.status, "saved");
   assert.deepEqual(saveAsNew.result.tasks, ["QA", "check A & B"]);
   assert.deepEqual(saveAsNew.result.taskFilters, ["check A & B"]);
+  assert.equal(saveAsNew.result.taskFilterOrigin, "stated");
   assert.equal(saveAsNew.result.category, "custom");
-  assert.equal(saveAsNew.result.categoryFilter, null);
+  assert.equal(saveAsNew.result.categoryFilter, "writing-and-content");
+  assert.equal(saveAsNew.result.categoryFilterOrigin, "worked-out");
   assert.match(html, /check A &amp; B/);
   assert.match(html, /custom/);
-  assert.match(html, /No category filter/);
+  assert.match(html, /writing-and-content \(worked out by Tool Belts\)/);
   assert.match(html, /Portable tool servers require an origin/);
 });
 
