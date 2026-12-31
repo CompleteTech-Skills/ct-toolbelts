@@ -56,7 +56,10 @@ export function pickerSourceStatusBySelection(
       sources: item.skippedPreviousSources.map(({ source, reason }) => ({
         source,
         lastContributingPage:
-          receiptBySource.get(source)?.lastSuccessfulPage ?? null,
+          receiptBySource
+            .get(source)
+            ?.steps.filter((step) => step.newResultCount > 0)
+            .at(-1)?.page ?? null,
         skipReason: reason,
       })),
     }),

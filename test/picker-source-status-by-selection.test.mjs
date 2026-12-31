@@ -55,8 +55,19 @@ test("explains an earlier selected contribution followed by a later timeout", ()
       ),
     ),
     receipts: receipts([
-      { source: "site-a", lastSuccessfulPage: 2 },
-      { source: "site-b", lastSuccessfulPage: 1 },
+      {
+        source: "site-a",
+        lastSuccessfulPage: 2,
+        steps: [
+          { page: 1, newResultCount: 1 },
+          { page: 2, newResultCount: 0 },
+        ],
+      },
+      {
+        source: "site-b",
+        lastSuccessfulPage: 1,
+        steps: [{ page: 1, newResultCount: 1 }],
+      },
     ]),
   });
 
@@ -71,12 +82,12 @@ test("explains an earlier selected contribution followed by a later timeout", ()
       id: "merged",
       name: "Lint helper",
       sources: [
-        { source: "site-a", lastContributingPage: 2, skipReason: "timeout" },
+        { source: "site-a", lastContributingPage: 1, skipReason: "timeout" },
       ],
     },
   ]);
   const html = renderNodes([result.section]);
-  assert.match(html, /site-a: contributed through page 2; currently Timed out/);
+  assert.match(html, /site-a: contributed through page 1; currently Timed out/);
   assert.doesNotMatch(html, /unrelated/);
   assert.doesNotMatch(html, /private detail/);
 });
@@ -103,7 +114,16 @@ test("shows recovered sources without a current skip reason", () => {
     selection: coverage(
       state("results", [row("merged", "Lint helper", ["site-a", "site-b"])]),
     ),
-    receipts: receipts([{ source: "site-a", lastSuccessfulPage: 3 }]),
+    receipts: receipts([
+      {
+        source: "site-a",
+        lastSuccessfulPage: 3,
+        steps: [
+          { page: 1, newResultCount: 1 },
+          { page: 3, newResultCount: 1 },
+        ],
+      },
+    ]),
   });
   assert.deepEqual(result.summary.items[0].sources, []);
   assert.match(
@@ -125,7 +145,13 @@ test("works with offline snapshots and scopes skipped sources to selected origin
       ),
       ["site-a"],
     ),
-    receipts: receipts([{ source: "site-a", lastSuccessfulPage: 1 }]),
+    receipts: receipts([
+      {
+        source: "site-a",
+        lastSuccessfulPage: 1,
+        steps: [{ page: 1, newResultCount: 1 }],
+      },
+    ]),
   });
   assert.equal(result.summary.state, "offline");
   assert.deepEqual(result.summary.items[0].sources, [
@@ -150,7 +176,7 @@ test("accepts page receipts built from synthetic snapshots", () => {
     found: [
       {
         source: "site-a",
-        results: [{ id: "first" }, { id: "merged" }],
+        results: [{ id: "first" }],
         more: false,
       },
     ],
@@ -158,7 +184,7 @@ test("accepts page receipts built from synthetic snapshots", () => {
       {
         source: "site-a",
         page: 2,
-        results: [{ id: "first" }, { id: "merged" }],
+        results: [{ id: "first" }],
         more: false,
       },
     ],
@@ -175,5 +201,5 @@ test("accepts page receipts built from synthetic snapshots", () => {
     ),
     receipts: built,
   });
-  assert.equal(result.summary.items[0].sources[0].lastContributingPage, 2);
+  assert.equal(result.summary.items[0].sources[0].lastContributingPage, 1);
 });
