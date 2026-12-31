@@ -85,6 +85,15 @@ export function summarizeUsageErrorRecoverySpans(input: {
       });
     }
 
+    const disagreeingKeys = new Set(
+      observations.map(({ identity }) => identityKey(identity)),
+    );
+    for (const [key, span] of openByIdentity) {
+      if (disagreeingKeys.has(key)) continue;
+      span.nextConfirmedMatch = snapshot.afterEvent;
+      openByIdentity.delete(key);
+    }
+
     for (const { identity, observation } of observations) {
       const key = identityKey(identity);
       const open = openByIdentity.get(key);

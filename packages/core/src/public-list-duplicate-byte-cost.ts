@@ -33,7 +33,7 @@ type SkillEntry = {
 function serializedRow(entry: SkillEntry): string {
   return JSON.stringify(entry, null, 2)
     .split("\n")
-    .map((line) => `        ${line}`)
+    .map((line) => `          ${line}`)
     .join("\n");
 }
 

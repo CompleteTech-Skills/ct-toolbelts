@@ -48,6 +48,20 @@ function build(files) {
   return result;
 }
 
+function serializedRowFromText(text, entry) {
+  const marker = `"name": ${JSON.stringify(entry.name)}`;
+  const markerIndex = text.indexOf(marker);
+  assert.notEqual(markerIndex, -1);
+  const start = text.lastIndexOf("          {", markerIndex);
+  const closingLineEnd = text.indexOf(
+    "\n",
+    text.indexOf("          }", markerIndex),
+  );
+  assert.notEqual(start, -1);
+  assert.notEqual(closingLineEnd, -1);
+  return text.slice(start, closingLineEnd).replace(/,$/, "");
+}
+
 test("counts UTF-8 bytes in the builder's serialized rows and separates file size", () => {
   const built = build([
     {
@@ -58,10 +72,7 @@ test("counts UTF-8 bytes in the builder's serialized rows and separates file siz
   ]);
   const report = measurePublicListDuplicateByteCost(built);
   const entry = built.list.belts[0].belt.items[0];
-  const formattedRow = JSON.stringify(entry, null, 2)
-    .split("\n")
-    .map((line) => `        ${line}`)
-    .join("\n");
+  const formattedRow = serializedRowFromText(built.text, entry);
 
   assert.equal(
     report.totalFileBytes,
@@ -75,6 +86,7 @@ test("counts UTF-8 bytes in the builder's serialized rows and separates file siz
     report.repeatedPinBytesBeyondFirst,
     new TextEncoder().encode(formattedRow).byteLength,
   );
+  assert.equal(new TextEncoder().encode(formattedRow).byteLength, 236);
   assert.equal(
     report.repeatedIdenticalRowBytes,
     report.repeatedPinBytesBeyondFirst,
@@ -136,10 +148,10 @@ test("counts non-ASCII labels and escaped skill strings from the serialized fixt
   const serializedFixture = `${JSON.stringify(list, null, 2)}\n`;
   const built = { ok: true, list, text: serializedFixture };
   const report = measurePublicListDuplicateByteCost(built);
-  const row = JSON.stringify(list.belts[0].belt.items[0], null, 2)
-    .split("\n")
-    .map((line) => `        ${line}`)
-    .join("\n");
+  const row = serializedRowFromText(
+    serializedFixture,
+    list.belts[0].belt.items[0],
+  );
 
   assert.equal(
     report.skillEntryBytes,

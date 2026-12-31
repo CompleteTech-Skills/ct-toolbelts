@@ -160,3 +160,66 @@ test("a missing measurement between mismatches does not confirm recovery", () =>
     },
   ]);
 });
+
+test("confirms each item's recovery while another item still disagrees", () => {
+  const summary = summarizeUsageErrorRecoverySpans({
+    events: [
+      { kind: "skill", name: "guide", event: "loaded", text: "abcd" },
+      {
+        kind: "tool",
+        serverId: "server-a",
+        name: "run",
+        event: "definition-shown",
+        text: "abcdefgh",
+      },
+      { kind: "skill", name: "guide", event: "called" },
+      { kind: "skill", name: "guide", event: "called" },
+    ],
+    measurements: [
+      { afterEvent: 2, reported: [skill(1), tool("server-a", 5)] },
+      { afterEvent: 3, reported: [skill(9), tool("server-a", 2)] },
+      { afterEvent: 4, reported: [skill(1), tool("server-a", 7)] },
+    ],
+  });
+
+  assert.deepEqual(
+    summary.spans.map(
+      ({
+        identity,
+        episode,
+        firstDisagreement,
+        lastDisagreement,
+        nextConfirmedMatch,
+      }) => ({
+        identity,
+        episode,
+        firstDisagreement: firstDisagreement.afterEvent,
+        lastDisagreement: lastDisagreement.afterEvent,
+        nextConfirmedMatch,
+      }),
+    ),
+    [
+      {
+        identity: { kind: "tool", serverId: "server-a", name: "run" },
+        episode: 1,
+        firstDisagreement: 2,
+        lastDisagreement: 2,
+        nextConfirmedMatch: 3,
+      },
+      {
+        identity: { kind: "skill", name: "guide" },
+        episode: 1,
+        firstDisagreement: 3,
+        lastDisagreement: 3,
+        nextConfirmedMatch: 4,
+      },
+      {
+        identity: { kind: "tool", serverId: "server-a", name: "run" },
+        episode: 2,
+        firstDisagreement: 4,
+        lastDisagreement: 4,
+        nextConfirmedMatch: null,
+      },
+    ],
+  );
+});
