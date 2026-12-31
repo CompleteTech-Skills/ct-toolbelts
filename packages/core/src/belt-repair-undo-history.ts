@@ -49,7 +49,7 @@ export type BeltRepairUndoHistory = {
 };
 
 type KeyHistory = {
-  recoveryKey: string;
+  recoveryKeys: string[];
   recoverable: boolean;
   active: boolean;
   lastActiveRevision: number;
@@ -223,23 +223,38 @@ function countKeys(entries: readonly { key: string }[]): Map<string, number> {
   return counts;
 }
 
-function recoveryKey(key: string): string {
-  // Skill and tool names can be corrected while their other invalid field
-  // remains. Keep only stable surrounding item identity for rename recovery.
-  try {
-    const [field, message, context] = JSON.parse(
-      key.slice("field:".length),
-    ) as [string, string, unknown[]];
-    if (Array.isArray(context) && context[0] === "skill") {
-      return `field:${JSON.stringify([field, message, ["skill"]])}`;
-    }
-    if (Array.isArray(context) && context[0] === "tool") {
-      return `field:${JSON.stringify([field, message, context.slice(0, 2)])}`;
-    }
-  } catch {
-    // Fallback keys already have no reliable item identity.
+function recoveryKeys(
+  key: string,
+  problem: BeltProblem,
+  parsed: { ok: true; root: unknown } | { ok: false },
+): string[] {
+  if (!parsed.ok) return [key];
+  const segments = fieldSegments(problem.field);
+  const items = (parsed.root as Record<string, unknown> | null)?.items;
+  const itemIndex = segments?.[1];
+  if (!segments || !Array.isArray(items) || typeof itemIndex !== "number")
+    return [key];
+  const item = items[itemIndex] as Record<string, unknown> | undefined;
+  if (!item) return [key];
+  const prefix = `field:${JSON.stringify([normalizedField(problem.field), problem.message])}`;
+  if (item.kind === "skill") {
+    return [`${prefix}${JSON.stringify(["skill", item.repo, item.path])}`];
   }
-  return key;
+  if (item.kind === "tool" && Array.isArray(item.tools)) {
+    const toolIndex = segments[3];
+    const tool =
+      typeof toolIndex === "number" ? item.tools[toolIndex] : undefined;
+    const toolName =
+      tool !== null && typeof tool === "object"
+        ? (tool as Record<string, unknown>).name
+        : undefined;
+    return [
+      `${prefix}${JSON.stringify(["tool", "server", item.server])}`,
+      `${prefix}${JSON.stringify(["tool", "name", toolName])}`,
+      `${prefix}${JSON.stringify(["tool", "package", item.package])}`,
+    ];
+  }
+  return [key];
 }
 
 function canRecoverRename(
@@ -254,60 +269,108 @@ function canRecoverRename(
     return false;
   const item = items[itemIndex] as Record<string, unknown> | undefined;
   if (!item) return false;
-  if (item.kind === "skill") {
-    return (
-      items.filter(
-        (candidate) =>
-          (candidate as Record<string, unknown> | null)?.kind === "skill",
-      ).length === 1
-    );
+  // Candidate matching in classifyAndRecord requires one disappearing and
+  // one appearing diagnostic. Valid siblings do not make a rename unsafe.
+  return (
+    item.kind === "skill" || (item.kind === "tool" && Array.isArray(item.tools))
+  );
+}
+
+function toolIdentityStillPresent(key: string, root: unknown): boolean {
+  if (!key.startsWith("field:")) return false;
+  try {
+    const [, , context] = JSON.parse(key.slice("field:".length)) as [
+      string,
+      string,
+      unknown[],
+    ];
+    if (!Array.isArray(context) || context[0] !== "tool") return false;
+    const items = (root as Record<string, unknown> | null)?.items;
+    if (!Array.isArray(items)) return false;
+    return items.some((candidate) => {
+      if (candidate === null || typeof candidate !== "object") return false;
+      const item = candidate as Record<string, unknown>;
+      return (
+        item.kind === "tool" &&
+        item.server === context[1] &&
+        Array.isArray(item.tools) &&
+        item.tools.some(
+          (tool) =>
+            tool !== null &&
+            typeof tool === "object" &&
+            (tool as Record<string, unknown>).name === context[2],
+        )
+      );
+    });
+  } catch {
+    return false;
   }
-  if (item.kind === "tool" && Array.isArray(item.tools)) {
-    return item.tools.length === 1;
-  }
-  return false;
 }
 
 function classifyAndRecord(
   entries: readonly {
     key: string;
+    recoveryKeys: string[];
     problem: BeltProblem;
     recoverable: boolean;
   }[],
   historyMap: Map<string, KeyHistory>,
   revision: number,
-  options: { preserveUnseenActive: boolean },
+  options: { preserveUnseenActive: boolean; currentRoot?: unknown },
 ): {
   diagnostics: BeltRepairHistoryDiagnostic[];
   resolved: BeltProblem[];
   deferred: BeltProblem[];
 } {
-  const oldByRecovery = new Map<string, string[]>();
-  const newByRecovery = new Map<string, string[]>();
+  const oldByRecovery = new Map<string, Set<string>>();
+  const newByRecovery = new Map<string, Set<string>>();
   for (const [key, state] of historyMap) {
     if (
       state.active &&
       state.recoverable &&
       !entries.some((entry) => entry.key === key)
     ) {
-      const list = oldByRecovery.get(state.recoveryKey) ?? [];
-      list.push(key);
-      oldByRecovery.set(state.recoveryKey, list);
+      for (const candidate of state.recoveryKeys) {
+        const list = oldByRecovery.get(candidate) ?? new Set<string>();
+        list.add(key);
+        oldByRecovery.set(candidate, list);
+      }
     }
   }
-  for (const { key, recoverable } of entries) {
+  for (const { key, recoverable, recoveryKeys: candidates } of entries) {
     if (recoverable && !historyMap.has(key)) {
-      const candidate = recoveryKey(key);
-      const list = newByRecovery.get(candidate) ?? [];
-      list.push(key);
-      newByRecovery.set(candidate, list);
+      for (const candidate of candidates) {
+        const list = newByRecovery.get(candidate) ?? new Set<string>();
+        list.add(key);
+        newByRecovery.set(candidate, list);
+      }
     }
   }
+  const oldMatches = new Map<string, Set<string>>();
+  const newMatches = new Map<string, Set<string>>();
   for (const [candidate, oldKeys] of oldByRecovery) {
-    const newKeys = newByRecovery.get(candidate) ?? [];
-    if (oldKeys.length !== 1 || newKeys.length !== 1) continue;
-    const oldKey = oldKeys[0]!;
-    const newKey = newKeys[0]!;
+    const newKeys = newByRecovery.get(candidate) ?? new Set<string>();
+    for (const oldKey of oldKeys) {
+      if (
+        options.currentRoot !== undefined &&
+        toolIdentityStillPresent(oldKey, options.currentRoot)
+      ) {
+        continue;
+      }
+      for (const newKey of newKeys) {
+        const matches = oldMatches.get(oldKey) ?? new Set<string>();
+        matches.add(newKey);
+        oldMatches.set(oldKey, matches);
+        const reverseMatches = newMatches.get(newKey) ?? new Set<string>();
+        reverseMatches.add(oldKey);
+        newMatches.set(newKey, reverseMatches);
+      }
+    }
+  }
+  for (const [oldKey, newKeys] of oldMatches) {
+    if (newKeys.size !== 1) continue;
+    const newKey = newKeys.values().next().value as string;
+    if (newMatches.get(newKey)?.size !== 1) continue;
     const state = historyMap.get(oldKey);
     if (!state || historyMap.has(newKey)) continue;
     historyMap.delete(oldKey);
@@ -414,7 +477,7 @@ function classifyAndRecord(
     const state = historyMap.get(key);
     if (!state) {
       historyMap.set(key, {
-        recoveryKey: recoveryKey(key),
+        recoveryKeys: entries.find((entry) => entry.key === key)!.recoveryKeys,
         recoverable: entries.find((entry) => entry.key === key)!.recoverable,
         active: true,
         lastActiveRevision: revision,
@@ -485,6 +548,7 @@ export function buildBeltRepairUndoHistory(
         : result.problems.map((problem) => ({
             key: problemKey(problem, parsed, "syntax:"),
             problem,
+            recoveryKeys: [],
             recoverable: false,
           }));
       const syntaxUpdate = classifyAndRecord(
@@ -538,13 +602,21 @@ export function buildBeltRepairUndoHistory(
       : result.problems.map((problem) => ({
           key: problemKey(problem, parsed, "field:"),
           problem,
+          recoveryKeys: recoveryKeys(
+            problemKey(problem, parsed, "field:"),
+            problem,
+            parsed,
+          ),
           recoverable: canRecoverRename(problem, parsed),
         }));
     const fieldUpdate = classifyAndRecord(
       fieldEntries,
       fieldHistory,
       revision,
-      { preserveUnseenActive: false },
+      {
+        preserveUnseenActive: false,
+        currentRoot: parsed.ok ? parsed.root : undefined,
+      },
     );
 
     const entry: BeltRepairHistoryRevision = {

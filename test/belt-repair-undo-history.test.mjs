@@ -19,12 +19,12 @@ function makeBelt(items, { name = "undo-history", version = "1.0.0" } = {}) {
   ].join("\n");
 }
 
-function skill(name, commit = GOOD_COMMIT) {
+function skill(name, commit = GOOD_COMMIT, path = name) {
   return [
     "  - kind: skill",
     `    name: ${name}`,
     "    repo: github.com/example-org/sample-skills",
-    `    path: skills/${name}`,
+    `    path: skills/${path}`,
     `    commit: ${commit}`,
   ];
 }
@@ -144,7 +144,7 @@ test("tracks a deleted and restored tool after rearranging servers", () => {
 
 test("keeps a renamed skill diagnostic active", () => {
   const rev0 = makeBelt([...skill("site-check", BAD_COMMIT)]);
-  const rev1 = makeBelt([...skill("site-checker", BAD_COMMIT)]);
+  const rev1 = makeBelt([...skill("site-checker", BAD_COMMIT, "site-check")]);
 
   const history = buildBeltRepairUndoHistory([rev0, rev1]);
   const current = history.revisions[1];
@@ -153,6 +153,107 @@ test("keeps a renamed skill diagnostic active", () => {
   assert.equal(current.diagnostics[0].status, "continuing");
   assert.equal(current.diagnostics[0].earlierRevision, 0);
   assert.equal(current.resolved.length, 0);
+});
+
+test("keeps a renamed skill diagnostic active alongside a valid sibling", () => {
+  const rev0 = makeBelt([
+    ...skill("site-check", BAD_COMMIT),
+    ...skill("helper"),
+  ]);
+  const rev1 = makeBelt([
+    ...skill("site-checker", BAD_COMMIT, "site-check"),
+    ...skill("helper"),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
+test("keeps a renamed tool diagnostic active alongside a valid sibling", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [
+      { name: "check_links", fingerprint: BAD_FINGERPRINT },
+      { name: "helper", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("alpha", [
+      { name: "check_link", fingerprint: BAD_FINGERPRINT },
+      { name: "helper", fingerprint: GOOD_FINGERPRINT },
+    ]),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
+test("keeps a tool diagnostic active when its server is renamed", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("alpha-renamed", [
+      { name: "check_links", fingerprint: BAD_FINGERPRINT },
+    ]),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 0);
+});
+
+test("separates an unrelated failing skill from a deleted failing skill", () => {
+  const rev0 = makeBelt([...skill("alpha", BAD_COMMIT)]).replace(
+    "github.com/example-org/sample-skills",
+    "github.com/org-a/repo-a",
+  );
+  const rev1 = makeBelt([...skill("beta", BAD_COMMIT)]).replace(
+    "github.com/example-org/sample-skills",
+    "github.com/org-b/repo-b",
+  );
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "first-report");
+  assert.equal(current.diagnostics[0].field, "items[0].commit");
+  assert.equal(current.resolved.length, 1);
+  assert.equal(current.resolved[0].field, "items[0].commit");
+});
+
+test("keeps another invalid tool fingerprint active while its sibling is fixed", () => {
+  const rev0 = makeBelt([
+    ...server("alpha", [
+      { name: "check_links", fingerprint: BAD_FINGERPRINT },
+      { name: "check_images", fingerprint: BAD_FINGERPRINT },
+    ]),
+  ]);
+  const rev1 = makeBelt([
+    ...server("alpha", [
+      { name: "check_links", fingerprint: GOOD_FINGERPRINT },
+      { name: "check_images", fingerprint: BAD_FINGERPRINT },
+    ]),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].field, "items[0].tools[1].fingerprint");
+  assert.equal(current.diagnostics[0].status, "continuing");
+  assert.equal(current.diagnostics[0].earlierRevision, 0);
+  assert.equal(current.resolved.length, 1);
+  assert.equal(current.resolved[0].field, "items[0].tools[0].fingerprint");
 });
 
 test("separates a fixed skill diagnostic from the same error on a new skill", () => {
