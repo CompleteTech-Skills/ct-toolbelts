@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
 import { previewImport } from "../packages/core/src/import-preview.ts";
 import {
   IMPORT_REVIEW_CANCEL_ACTION,
@@ -66,7 +67,7 @@ function fileDeps(text) {
 
 async function reviewedSelectionFromYaml(text) {
   const preview = await previewImport(
-    { kind: "file", path: "/fixture/belt.yaml" },
+    { kind: "file", path: join("fixture", "belt.yaml") },
     fileDeps(text),
   );
   assert.equal(preview.status, "preview");
@@ -513,4 +514,36 @@ test("returning with no availability changes clears prior diff banner and keeps 
     "load-all",
     "cancel",
   ]);
+});
+
+test("cancellation uses the shown review when fresh availability facts throw", async () => {
+  const selection = await reviewedSelectionFromYaml(MIXED_BELT_YAML);
+  let calls = 0;
+  const loop = createRecipientReviewActionLoop({
+    selection,
+    facts: {
+      repoAccess: () => "readable",
+      serverPresent: () => true,
+    },
+    getFacts() {
+      calls += 1;
+      if (calls > 1) throw new Error("fresh facts unavailable");
+      return {
+        repoAccess: () => "readable",
+        serverPresent: () => true,
+      };
+    },
+  });
+  const reviewId = loop.getReview().reviewId;
+
+  const update = await loop.actions[RECIPIENT_CHOICE_ACTION]({
+    action: [RECIPIENT_CHOICE_ACTION],
+    reviewId: [reviewId],
+    choice: ["cancel"],
+  });
+
+  assert.equal(calls, 1);
+  assert.equal(loop.getOutcome().status, "cancelled");
+  assert.equal(loop.getOutcome().reason, "user-cancelled");
+  assert.match(update.main, /Import cancelled/);
 });

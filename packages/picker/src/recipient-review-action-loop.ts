@@ -43,6 +43,7 @@ import {
 } from "./recipient-availability-diff.ts";
 import {
   RECIPIENT_CHOICE_ACTION,
+  readRecipientChoice,
   recipientChoiceView,
   reviewRecipientAvailability,
   type RecipientChoiceReview,
@@ -476,6 +477,16 @@ export function createRecipientReviewActionLoop(
               "Return to the availability choices before selecting items.",
           }),
         );
+      }
+
+      // Resolve cancellation against the exact review already on screen. It
+      // must remain available even if refreshed local facts cannot be read.
+      const shownResult = readRecipientChoice(values, currentReview);
+      if (shownResult.status === "cancelled") {
+        return renderUpdate(finishCancelled());
+      }
+      if (shownResult.status !== "continue") {
+        return renderUpdate(withBackToItemReview(shownResult.view));
       }
 
       const result = recheckRecipientChoiceWithDiff(
