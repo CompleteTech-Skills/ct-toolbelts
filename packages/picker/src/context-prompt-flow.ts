@@ -198,6 +198,8 @@ export function createContextPromptFlow(
   let currentRequest: ContextPromptRequest | undefined;
   let currentSaved: ContextSizeAnswer | undefined;
   let editing = false;
+  let promptId = 0;
+  let activeId = 0;
 
   function requireCurrent(): {
     request: ContextPromptRequest;
@@ -211,28 +213,35 @@ export function createContextPromptFlow(
 
   return {
     async open(request: ContextPromptRequest): Promise<ContextPromptState> {
+      const thisPromptId = ++promptId;
       const nextRequest = copyRequest(request);
       const saved = await store.get(nextRequest.key);
-      currentRequest = nextRequest;
-      currentSaved = saved;
-      editing = false;
+      if (promptId === thisPromptId) {
+        activeId = thisPromptId;
+        currentRequest = nextRequest;
+        currentSaved = saved;
+        editing = false;
+      }
       return buildState(nextRequest, saved, false, null);
     },
 
     async edit(request?: ContextPromptRequest): Promise<ContextPromptState> {
-      const nextRequest: ContextPromptRequest =
-        request === undefined
-          ? copyRequest(requireCurrent().request)
-          : copyRequest(request);
+      const source = request === undefined ? requireCurrent().request : request;
+      const thisPromptId = ++promptId;
+      const nextRequest = copyRequest(source);
       const saved = await store.get(nextRequest.key);
-      currentRequest = nextRequest;
-      currentSaved = saved;
-      editing = true;
+      if (promptId === thisPromptId) {
+        activeId = thisPromptId;
+        currentRequest = nextRequest;
+        currentSaved = saved;
+        editing = true;
+      }
       return buildState(nextRequest, saved, true, null);
     },
 
     async handle(values: ActionValues): Promise<ContextPromptState> {
       const { request, saved } = requireCurrent();
+      const owner = activeId;
       const displayed =
         editing ||
         shouldAskContextSize(
@@ -277,9 +286,12 @@ export function createContextPromptFlow(
             "Could not save context size choice. Previous value was kept.",
           );
         }
-        currentSaved = { state: "skipped" };
-        editing = false;
-        return buildState(request, currentSaved, false, null);
+        const nextSaved: ContextSizeAnswer = { state: "skipped" };
+        if (activeId === owner) {
+          currentSaved = nextSaved;
+          editing = false;
+        }
+        return buildState(request, nextSaved, false, null);
       }
 
       const checked = readContextSize(values);
@@ -297,9 +309,15 @@ export function createContextPromptFlow(
           "Could not save context size. Previous value was kept.",
         );
       }
-      currentSaved = { state: "set", tokens: checked.tokens };
-      editing = false;
-      return buildState(request, currentSaved, false, null);
+      const nextSaved: ContextSizeAnswer = {
+        state: "set",
+        tokens: checked.tokens,
+      };
+      if (activeId === owner) {
+        currentSaved = nextSaved;
+        editing = false;
+      }
+      return buildState(request, nextSaved, false, null);
     },
   };
 }

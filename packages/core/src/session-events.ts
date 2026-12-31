@@ -120,6 +120,7 @@ export async function openSessionEvents(o: {
   now: () => Date;
 }): Promise<{
   record(e: NewSessionEvent): Promise<SessionEvent | null>;
+  refresh(): Promise<readonly SessionEvent[]>;
   list(): readonly SessionEvent[];
 }> {
   if (!isAbsolute(o.root))
@@ -282,6 +283,23 @@ export async function openSessionEvents(o: {
       );
       return pending;
     },
+    async refresh() {
+      const pending = queue.then(() =>
+        o.files.withLock(path, async () => {
+          const state = await replay();
+          events = state.events;
+          loaded = state.loaded;
+          used = state.used;
+          round = state.round;
+          return Object.freeze([...events]);
+        }),
+      );
+      queue = pending.then(
+        () => undefined,
+        () => undefined,
+      );
+      return pending;
+    },
     list() {
       return Object.freeze([...events]);
     },
@@ -310,9 +328,11 @@ export function nodeEventFiles(
   const linkFile = (from: string, to: string) => retry(() => publish(from, to));
   const unlinkFile = (path: string) => retry(() => remove(path));
   // Publish the owner atomically. Windows symlinks can require elevated
-  // privileges, so link a fully written file on the same volume there.
+  // privileges, and macOS may expose a raced lock as a non-symlink to readlink,
+  // so use a fully written file on the same volume on both platforms.
   async function createLock(owner: string, path: string) {
-    if (platform !== "win32") return symlink(owner, path);
+    if (platform !== "win32" && platform !== "darwin")
+      return symlink(owner, path);
     const pending = join(dirname(path), `${randomUUID()}.tmp`);
     const handle = await openFile(pending, "wx", 0o600);
     try {
@@ -334,8 +354,16 @@ export function nodeEventFiles(
       throw error;
     }
   }
-  const readOwner = (path: string) =>
-    platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+  // macOS may have legacy symlink locks, so inspect the lock before reading it.
+  const readOwner = async (path: string) => {
+    if (platform === "darwin") {
+      const info = await lstat(path);
+      return info.isSymbolicLink()
+        ? readlink(path)
+        : readLockFile(path, "utf8");
+    }
+    return platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+  };
 
   async function currentOwner(path: string) {
     try {

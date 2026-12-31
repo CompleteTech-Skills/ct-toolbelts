@@ -196,7 +196,7 @@ test("idle delivery shows reminder link without opening it and preserves underly
   assert.equal(reminderUpdate.announcement, null);
   assert.match(
     reminderUpdate.main,
-    /<a href="https:\/\/github\.com\/CompleteTech-Skills\/ct-toolbelts" rel="noopener noreferrer" target="_blank">Star on GitHub<\/a>/,
+    /<a href="https:\/\/github\.com\/CompleteTech-Skills\/ct-toolbelts" aria-label="Star CompleteTech-Skills\/ct-toolbelts on GitHub \(opens in a new tab\)" rel="noopener noreferrer" target="_blank">Star CompleteTech-Skills\/ct-toolbelts on GitHub<\/a>/,
   );
   assert.match(reminderUpdate.main, /Not now/);
   assert.match(reminderUpdate.main, /Don&#39;t ask again/);

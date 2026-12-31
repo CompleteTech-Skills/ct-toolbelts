@@ -37,7 +37,7 @@ export type ReadBeltResult =
   { ok: true; belt: Belt } | { ok: false; problems: BeltProblem[] };
 
 type Line = { n: number; indent: number; text: string };
-type Located = { value: unknown; line: number };
+export type Located = { value: unknown; line: number };
 const schema = JSON.parse(
   readFileSync(new URL("./belt.schema.json", import.meta.url), "utf8"),
 ) as Record<string, any>;
@@ -365,7 +365,7 @@ function flow(raw: string, line: number, field: string): Located {
   }
 }
 
-function parse(text: string): Located {
+export function parseBeltSource(text: string): Located {
   locations = new Map([["$", 1]]);
   const source = text.replace(/^\uFEFF/, "").replace(/\r\n?/g, "\n");
   try {
@@ -853,17 +853,23 @@ function validate(
         fix: `Use between ${rule.minItems ?? 0} and ${rule.maxItems} entries.`,
       });
     if (rule.uniqueItems) {
-      const seen = new Set<string>();
+      const seen = new Map<string, { field: string; line: number }>();
       value.forEach((v, i) => {
         const key = canonical(v);
-        if (seen.has(key))
+        const currentField = `${field}[${i}]`;
+        const first = seen.get(key);
+        if (first)
           problems.push({
-            line: location(`${field}[${i}]`, line),
-            field: `${field}[${i}]`,
+            line: location(currentField, line),
+            field: currentField,
             message: "Duplicate entry.",
-            fix: "Keep each entry only once.",
+            fix: `Keep the first entry at ${first.field} (line ${first.line}) and remove this duplicate.`,
           });
-        seen.add(key);
+        else
+          seen.set(key, {
+            field: currentField,
+            line: location(currentField, line),
+          });
       });
     }
     value.forEach((v, i) =>
@@ -956,42 +962,54 @@ export function readBelt(
         "Belt exceeds the maximum size.",
         "Keep the file at or below 256 KiB.",
       );
-    const result = parse(text);
+    const result = parseBeltSource(text);
     parsed = result;
     assertDataDepth(result.value, "$", 1, result.line);
     validate(result.value, schema, "$", result.line, mode, problems);
     const root = result.value as any;
     if (root && Array.isArray(root.items)) {
-      const repos = new Set<string>();
-      const servers = new Set<string>();
+      const repos = new Map<string, { field: string; line: number }>();
+      const servers = new Map<string, { field: string; line: number }>();
       const usableIdentity = (value: unknown): value is string =>
         typeof value === "string" && value.trim().length > 0;
       root.items.forEach((item: any, i: number) => {
         if (item?.kind === "skill") {
           if (usableIdentity(item.repo) && usableIdentity(item.path)) {
             const id = JSON.stringify([item.repo, item.path]);
-            if (repos.has(id))
+            const field = `items[${i}]`;
+            const first = repos.get(id);
+            if (first)
               problems.push({
-                line: location(`items[${i}]`, result.line),
-                field: `items[${i}]`,
+                line: location(field, result.line),
+                field,
                 message: "Skill repository and path are repeated.",
-                fix: "Keep one entry for each repository path.",
+                fix: `Keep the first entry at ${first.field} (line ${first.line}) and remove this duplicate.`,
               });
-            repos.add(id);
+            else
+              repos.set(id, {
+                field,
+                line: location(field, result.line),
+              });
           }
         }
         if (item?.kind === "tool") {
           if (usableIdentity(item.server)) {
-            if (servers.has(item.server))
+            const field = `items[${i}].server`;
+            const first = servers.get(item.server);
+            if (first)
               problems.push({
-                line: location(`items[${i}].server`, result.line),
-                field: `items[${i}].server`,
+                line: location(field, result.line),
+                field,
                 message: "Server name is repeated.",
-                fix: "Give each server a unique name.",
+                fix: `Keep the first server at ${first.field} (line ${first.line}) and give this server a unique name.`,
               });
-            servers.add(item.server);
+            else
+              servers.set(item.server, {
+                field,
+                line: location(field, result.line),
+              });
           }
-          const names = new Set<string>();
+          const names = new Map<string, { field: string; line: number }>();
           if (Array.isArray(item.tools))
             item.tools.forEach((tool: any, j: number) => {
               if (
@@ -1001,14 +1019,20 @@ export function readBelt(
                 !usableIdentity(tool.name)
               )
                 return;
-              if (names.has(tool.name))
+              const field = `items[${i}].tools[${j}].name`;
+              const first = names.get(tool.name);
+              if (first)
                 problems.push({
-                  line: location(`items[${i}].tools[${j}].name`, result.line),
-                  field: `items[${i}].tools[${j}].name`,
+                  line: location(field, result.line),
+                  field,
                   message: "Tool name is repeated on this server.",
-                  fix: "Give tools on one server unique names.",
+                  fix: `Keep the first tool at ${first.field} (line ${first.line}) and give this tool a unique name.`,
                 });
-              names.add(tool.name);
+              else
+                names.set(tool.name, {
+                  field,
+                  line: location(field, result.line),
+                });
             });
         }
       });
@@ -1054,6 +1078,19 @@ function assertDataDepth(
         depth + 1,
         line,
       );
+}
+
+/** Run the reader's parse, size, and nesting stages without schema validation. */
+export function ensureBeltSourceParseable(text: string): void {
+  if (new TextEncoder().encode(text).length > 256 * 1024)
+    fail(
+      1,
+      "$",
+      "Belt exceeds the maximum size.",
+      "Keep the file at or below 256 KiB.",
+    );
+  const result = parseBeltSource(text);
+  assertDataDepth(result.value, "$", 1, result.line);
 }
 
 function canonical(value: unknown): string {

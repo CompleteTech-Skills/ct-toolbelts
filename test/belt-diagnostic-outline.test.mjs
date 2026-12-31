@@ -2,6 +2,10 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readBelt } from "../packages/core/src/belt-reader.ts";
 import {
+  buildBeltDiagnosticModeOutline,
+  formatBeltDiagnosticModeOutline,
+} from "../packages/core/src/belt-diagnostic-mode-outline.ts";
+import {
   buildBeltDiagnosticOutline,
   formatBeltDiagnosticOutline,
 } from "../packages/core/src/belt-diagnostic-outline.ts";
@@ -417,5 +421,151 @@ test("keeps diagnostic lines and groups stable for LF and CRLF documents", () =>
   assert.equal(
     formatBeltDiagnosticOutline(crlfResult),
     formatBeltDiagnosticOutline(lfResult),
+  );
+});
+
+test("combines local, portable, shared, item, and nested tool problems without duplication", () => {
+  const yaml = [
+    "format_version: 1",
+    "name: mixed-modes",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: tool",
+    "    server: machine-tools",
+    "    tools:",
+    "      - name: bad tool",
+    `        fingerprint: ${VALID_FINGERPRINT}`,
+    "  - kind: skill",
+    "    name: broken-skill",
+    "    repo: github.com/example-org/sample-skills",
+    "    path: skills/broken-skill",
+    "    commit: short",
+  ].join("\n");
+
+  const local = readBelt(yaml, "local");
+  const portable = readBelt(yaml, "portable");
+  assert.equal(local.ok, false);
+  assert.equal(portable.ok, false);
+
+  const outline = buildBeltDiagnosticModeOutline(yaml);
+  assert.equal(outline.ok, false);
+  assert.equal(Object.hasOwn(outline, "belt"), false);
+  assert.deepEqual(outline.totals, {
+    local: local.problems.length,
+    portable: portable.problems.length,
+    shared: 2,
+    localOnly: 0,
+    portableOnly: 1,
+  });
+  assert.deepEqual(
+    outline.groups.map((group) => group.id),
+    ["items[0]", "items[0].tools[0]", "items[1]"],
+  );
+  const details = outline.groups.flatMap((group) => group.problems);
+  assert.equal(
+    details.length,
+    outline.totals.shared +
+      outline.totals.localOnly +
+      outline.totals.portableOnly,
+  );
+  assert.equal(
+    details.filter((problem) => problem.mode === "shared").length,
+    2,
+  );
+  assert.equal(
+    details.filter((problem) => problem.mode === "portable").length,
+    1,
+  );
+  assert.ok(
+    details.some(
+      (problem) => problem.field === "items[0]" && problem.mode === "portable",
+    ),
+  );
+  assert.ok(
+    details.some(
+      (problem) =>
+        problem.field === "items[0].tools[0].name" && problem.mode === "shared",
+    ),
+  );
+  assert.ok(
+    details.some(
+      (problem) =>
+        problem.field === "items[1].commit" && problem.mode === "shared",
+    ),
+  );
+
+  const formatted = formatBeltDiagnosticModeOutline(yaml);
+  assert.match(
+    formatted,
+    /sharing \| line .*items\[0\]: Portable tool servers require an origin\./,
+  );
+  assert.match(
+    formatted,
+    /local and sharing \| line .*items\[0\]\.tools\[0\]\.name:/,
+  );
+  assert.match(formatted, /fix: Add exactly one package or URL origin\./);
+});
+
+test("reports a header-only failure as shared and verifies both reader totals", () => {
+  const yaml = [
+    "format_version: 1",
+    "name: header-only",
+    "version: invalid",
+    "items:",
+    "  - kind: skill",
+    "    name: site-check",
+    "    repo: github.com/example-org/sample-skills",
+    "    path: skills/site-check",
+    `    commit: ${VALID_COMMIT}`,
+  ].join("\n");
+  const local = readBelt(yaml, "local");
+  const portable = readBelt(yaml, "portable");
+  assert.equal(local.ok, false);
+  assert.equal(portable.ok, false);
+  const outline = buildBeltDiagnosticModeOutline(yaml);
+  assert.equal(outline.ok, false);
+  assert.deepEqual(outline.totals, {
+    local: local.problems.length,
+    portable: portable.problems.length,
+    shared: 1,
+    localOnly: 0,
+    portableOnly: 0,
+  });
+  assert.deepEqual(
+    outline.groups.map((group) => group.id),
+    ["header"],
+  );
+  assert.equal(outline.groups[0].problems[0].mode, "shared");
+  assert.match(
+    formatBeltDiagnosticModeOutline(yaml),
+    /local and sharing \| line .*version:/,
+  );
+});
+
+test("returns a clean portable belt without diagnostics or partial mode data", () => {
+  const yaml = [
+    "format_version: 1",
+    "name: clean-portable",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: skill",
+    "    name: site-check",
+    "    repo: github.com/example-org/sample-skills",
+    "    path: skills/site-check",
+    `    commit: ${VALID_COMMIT}`,
+  ].join("\n");
+  const result = buildBeltDiagnosticModeOutline(yaml);
+  assert.equal(result.ok, true);
+  assert.deepEqual(result.groups, []);
+  assert.deepEqual(result.totals, {
+    local: 0,
+    portable: 0,
+    shared: 0,
+    localOnly: 0,
+    portableOnly: 0,
+  });
+  assert.equal(
+    formatBeltDiagnosticModeOutline(yaml),
+    "No validation problems.",
   );
 });

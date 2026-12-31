@@ -145,6 +145,11 @@ function selectField(
   current: string | undefined,
   options: readonly string[],
 ): ReturnType<typeof el> {
+  const unavailableTask =
+    name === "task" &&
+    current !== undefined &&
+    !options.some((value) => value.toLowerCase() === current.toLowerCase());
+  const values = unavailableTask ? [current, ...options] : options;
   return el(
     "label",
     {},
@@ -153,7 +158,7 @@ function selectField(
       "select",
       { name },
       el("option", { value: "" }, "Any"),
-      ...options.map((value) =>
+      ...values.map((value) =>
         el(
           "option",
           {
@@ -166,7 +171,9 @@ function selectField(
               ? { selected: true }
               : {}),
           },
-          value,
+          unavailableTask && value === current
+            ? `${value} (no longer available)`
+            : value,
         ),
       ),
     ),
@@ -192,14 +199,60 @@ export function indexFilterView(
     el("button", { type: "submit" }, "Show results"),
   );
 
+  const withoutCategory: IndexFilters = {};
+  if (filters.task !== undefined) withoutCategory.task = filters.task;
+  if (filters.kind !== undefined) withoutCategory.kind = filters.kind;
+  const entriesWithoutCategory = applyIndexFilters(entries, withoutCategory);
+  const unknownCategoryCount = entriesWithoutCategory.filter(
+    (entry) => entry.category === undefined,
+  ).length;
+
+  const suggestions = suggestRemoval(entries, filters);
+  const first = suggestions[0];
+  const hasOnlyCategoryFilter =
+    filters.category !== undefined &&
+    filters.task === undefined &&
+    filters.kind === undefined;
+  const hasEquivalentRecoveryAction =
+    matches.length === 0 &&
+    (suggestions.some((suggestion) => suggestion.filter === "category") ||
+      (first === undefined && hasOnlyCategoryFilter));
+
   const categoryCounts = CATEGORIES.flatMap((category) => {
     const count = applyIndexFilters(entries, { ...filters, category }).length;
     return count > 0 ? [{ category, count }] : [];
   });
+  const unknownCategoryNote =
+    unknownCategoryCount > 0
+      ? [
+          el(
+            "p",
+            {},
+            unknownCategoryCount === 1
+              ? "1 otherwise matching entry has no category (Category not known). Choosing other selects only entries labelled other."
+              : `${unknownCategoryCount} otherwise matching entries have no category (Category not known). Choosing other selects only entries labelled other.`,
+          ),
+        ]
+      : [];
+  const clearCategoryControl =
+    filters.category !== undefined && !hasEquivalentRecoveryAction
+      ? [
+          actionForm(
+            "filter-index",
+            hiddenFilters(filters, "category"),
+            el(
+              "button",
+              { type: "submit" },
+              `Clear category filter (${entriesWithoutCategory.length} ${entriesWithoutCategory.length === 1 ? "result" : "results"})`,
+            ),
+          ),
+        ]
+      : [];
   const browse = el(
     "section",
     {},
     el("h2", {}, "Browse by category"),
+    ...unknownCategoryNote,
     ...categoryCounts.map(({ category, count }) =>
       actionForm(
         "filter-index",
@@ -207,6 +260,7 @@ export function indexFilterView(
         el("button", { type: "submit" }, `${category} (${count})`),
       ),
     ),
+    ...clearCategoryControl,
   );
 
   const resultNodes = matches.map((entry) =>
@@ -233,8 +287,6 @@ export function indexFilterView(
     ),
   );
 
-  const suggestions = suggestRemoval(entries, filters);
-  const first = suggestions[0];
   const announcement = `${matches.length} ${matches.length === 1 ? "result" : "results"}${first === undefined ? "" : `; remove the ${first.filter} filter (${first.found} results)`}`;
   const body = [form, browse];
   if (matches.length > 0) {

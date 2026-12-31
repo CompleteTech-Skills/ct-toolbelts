@@ -10,6 +10,7 @@ import {
   readServerOfferChoices,
   serverOfferDetailsView,
   serverOfferFieldName,
+  serverOfferSourceIdentity,
 } from "../packages/picker/src/server-offer-details.ts";
 
 test("renders package and URL offers distinctly with actual tools and details", () => {
@@ -189,8 +190,20 @@ test("handles refusal on one offer while keeping another offer available", () =>
   assert.equal(result.hasRefused, true);
   assert.equal(result.hasUnanswered, false);
   assert.deepEqual(result.choices, [
-    { index: 0, server: "first", kind: "runs-program", decision: "refuse" },
-    { index: 1, server: "second", kind: "contacts-address", decision: "add" },
+    {
+      index: 0,
+      server: "first",
+      kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[0]),
+      decision: "refuse",
+    },
+    {
+      index: 1,
+      server: "second",
+      kind: "contacts-address",
+      source: serverOfferSourceIdentity(plan.offers[1]),
+      decision: "add",
+    },
   ]);
 
   const html = renderPage(result.view);
@@ -235,12 +248,14 @@ test("leaves an unanswered offer unanswered and keeps it available after refusin
       index: 0,
       server: "refused-server",
       kind: "runs-program",
+      source: serverOfferSourceIdentity(plan.offers[0]),
       decision: "refuse",
     },
     {
       index: 1,
       server: "pending-server",
       kind: "contacts-address",
+      source: serverOfferSourceIdentity(plan.offers[1]),
       decision: "unanswered",
     },
   ]);

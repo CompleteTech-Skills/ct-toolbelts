@@ -15,7 +15,8 @@ export type AccessibilityProblem = {
     | "heading"
     | "duplicate-id"
     | "group"
-    | "reference";
+    | "reference"
+    | "live-region";
   message: string;
 };
 
@@ -42,6 +43,15 @@ function isHiddenInput(node: ElementNode, tag: string): boolean {
   return (
     tag === "input" &&
     (attribute(node, "type") ?? "").toLowerCase() === "hidden"
+  );
+}
+
+function isLabelableControl(node: ElementNode): boolean {
+  const tag = node.tag.toLowerCase();
+  return (
+    tag === "select" ||
+    tag === "button" ||
+    (tag === "input" && !isHiddenInput(node, tag))
   );
 }
 
@@ -91,6 +101,34 @@ function isEnabledNativeAction(
   return false;
 }
 
+function isAriaHidden(node: ElementNode): boolean {
+  return (attribute(node, "aria-hidden") ?? "").trim().toLowerCase() === "true";
+}
+
+function describeAction(
+  node: ElementNode,
+  tag: string,
+  text: string,
+  ariaLabel: string,
+  id: string | undefined,
+): string {
+  const label = ariaLabel || text;
+  if (id !== undefined && label) {
+    return `${tag} "${label}" (#${id})`;
+  }
+  if (id !== undefined) {
+    return `${tag} #${id}`;
+  }
+  if (label) {
+    return `${tag} "${label}"`;
+  }
+  const name = attribute(node, "name");
+  if (name !== undefined && name !== "") {
+    return `${tag} [name="${name}"]`;
+  }
+  return tag;
+}
+
 function textOf(nodes: readonly ViewNode[]): string {
   return nodes
     .map((node) => (typeof node === "string" ? node : textOf(node.children)))
@@ -114,6 +152,17 @@ function collect(
     collect(node.children, [...ancestors, node], elements, paths);
   }
   return { elements, paths };
+}
+
+function isHiddenFromAssistiveTechnology(node: ElementNode): boolean {
+  return (
+    hasAttribute(node, "hidden") ||
+    (attribute(node, "aria-hidden") ?? "").trim().toLowerCase() === "true"
+  );
+}
+
+function hiddenReason(node: ElementNode): string {
+  return hasAttribute(node, "hidden") ? "hidden" : 'aria-hidden="true"';
 }
 
 function fieldsetWithLegend(
@@ -189,11 +238,11 @@ export function accessibilityProblems(
       const wrappingLabel = ancestors.some((ancestor) => {
         if (
           ancestor.tag.toLowerCase() !== "label" ||
-          textOf(ancestor.children) === ""
+          textOf(ancestor.children) === "" ||
+          hasAttribute(ancestor, "for")
         )
           return false;
-        const target = attribute(ancestor, "for");
-        return target === undefined || (id !== undefined && target === id);
+        return true;
       });
       const matchingLabel =
         id !== undefined &&
@@ -211,7 +260,7 @@ export function accessibilityProblems(
       }
     }
 
-    const role = (attribute(node, "role") ?? "").toLowerCase();
+    const role = (attribute(node, "role") ?? "").trim().toLowerCase();
     const tabindexValue = parseTabindex(attribute(node, "tabindex"));
     const hasPositiveTabindex =
       tabindexValue !== undefined && tabindexValue > 0;
@@ -222,6 +271,20 @@ export function accessibilityProblems(
     const hasNegativeTabindexOnEnabledAction =
       tabindexValue !== undefined &&
       tabindexValue < 0 &&
+      isEnabledNativeAction(node, tag, ancestors);
+    const isSelfAriaHidden = isAriaHidden(node);
+    const isAncestorAriaHidden = ancestors.some(isAriaHidden);
+    const isHiddenOrInert =
+      hasAttribute(node, "hidden") ||
+      hasAttribute(node, "inert") ||
+      ancestors.some(
+        (ancestor) =>
+          hasAttribute(ancestor, "hidden") || hasAttribute(ancestor, "inert"),
+      );
+    const isKeyboardReachableHiddenAction =
+      (isSelfAriaHidden || isAncestorAriaHidden) &&
+      !isHiddenOrInert &&
+      (tabindexValue === undefined || tabindexValue >= 0) &&
       isEnabledNativeAction(node, tag, ancestors);
 
     if (hasPositiveTabindex || hasInvalidRole) {
@@ -234,6 +297,16 @@ export function accessibilityProblems(
       problems.push({
         rule: "keyboard",
         message: `Enabled ${tag} must not use negative tabindex.`,
+      });
+    }
+
+    if (isKeyboardReachableHiddenAction) {
+      const hiddenBy = isSelfAriaHidden
+        ? "aria-hidden"
+        : "an aria-hidden ancestor";
+      problems.push({
+        rule: "keyboard",
+        message: `Keyboard-reachable ${describeAction(node, tag, text, ariaLabel, id)} is hidden from assistive technology by ${hiddenBy}.`,
       });
     }
 
@@ -297,6 +370,48 @@ export function accessibilityProblems(
             missingTargets.length === 1
               ? `${referenceName} refers to missing id "${missingTargets[0]}".`
               : `${referenceName} refers to missing ids: ${missingTargets.map((target) => `"${target}"`).join(", ")}.`,
+        });
+      }
+      if (referenceName === "for") {
+        const target = elements.find(
+          (candidate) => attribute(candidate, "id") === reference,
+        );
+        if (target !== undefined && !isLabelableControl(target)) {
+          const targetTag = target.tag.toLowerCase();
+          const targetDescription = isHiddenInput(target, targetTag)
+            ? 'input[type="hidden"]'
+            : targetTag;
+          problems.push({
+            rule: "label",
+            message: `label for must target a labelable control; id "${reference}" targets ${targetDescription}.`,
+          });
+        }
+      }
+    }
+
+    if (role === "status" || role === "alert") {
+      const reasons: string[] = [];
+      if ((attribute(node, "aria-live") ?? "").trim().toLowerCase() === "off") {
+        reasons.push('aria-live="off"');
+      }
+      if (isHiddenFromAssistiveTechnology(node)) {
+        reasons.push(hiddenReason(node));
+      } else {
+        const hiddenAncestor = ancestors.find(isHiddenFromAssistiveTechnology);
+        if (hiddenAncestor !== undefined) {
+          reasons.push(
+            `hidden ancestor ${hiddenAncestor.tag.toLowerCase()} (${hiddenReason(hiddenAncestor)})`,
+          );
+        }
+      }
+      if (reasons.length > 0) {
+        const regionLabel =
+          id !== undefined && id.trim() !== ""
+            ? `Live region "${id.trim()}" (${tag} role="${role}")`
+            : `Live region ${tag} (role="${role}")`;
+        problems.push({
+          rule: "live-region",
+          message: `${regionLabel} contradicts live announcements because it has ${reasons.join(" and ")}.`,
         });
       }
     }

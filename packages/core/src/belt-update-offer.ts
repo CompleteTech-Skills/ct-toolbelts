@@ -53,6 +53,9 @@ function bumpMinor(version: string): string {
   return `${major}.${minor}.0`;
 }
 
+const MAX_BELT_BYTES = 256 * 1024;
+const textEncoder = new TextEncoder();
+
 function buildBeltText(
   belt: Belt,
   name: string,
@@ -71,7 +74,11 @@ function buildBeltText(
     ...(belt.category !== undefined ? { category: belt.category } : {}),
     items: [...items],
   };
-  return JSON.stringify(doc, null, 2);
+  const pretty = JSON.stringify(doc, null, 2);
+  if (textEncoder.encode(pretty).length <= MAX_BELT_BYTES) {
+    return pretty;
+  }
+  return JSON.stringify(doc);
 }
 
 export function offerBeltUpdate(

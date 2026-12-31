@@ -338,8 +338,13 @@ export async function selectSearchResult(
   }
 
   const rowsById = new Map<string, ResultRow>();
+  const ambiguousIds = new Set<string>();
   for (const row of options.snapshot.rows) {
-    rowsById.set(row.id, row);
+    if (rowsById.has(row.id)) {
+      ambiguousIds.add(row.id);
+    } else {
+      rowsById.set(row.id, row);
+    }
   }
 
   let target: SelectionItemTarget;
@@ -347,6 +352,12 @@ export async function selectSearchResult(
     const beltId = singleValue(options.values, "belt");
     if (beltId === undefined) {
       return { ok: false, message: "Select a single belt." };
+    }
+    if (ambiguousIds.has(beltId)) {
+      return {
+        ok: false,
+        message: `Selected result is ambiguous: ${beltId}. Search again.`,
+      };
     }
     const row = rowsById.get(beltId);
     const match = options.snapshot.beltsById.get(beltId);
@@ -363,6 +374,19 @@ export async function selectSearchResult(
       match: structuredClone(match),
     };
   } else {
+    const requestedItems = Object.hasOwn(options.values, "item")
+      ? options.values.item
+      : undefined;
+    if (Array.isArray(requestedItems)) {
+      for (const id of requestedItems) {
+        if (typeof id === "string" && ambiguousIds.has(id)) {
+          return {
+            ok: false,
+            message: `Selected result is ambiguous: ${id}. Search again.`,
+          };
+        }
+      }
+    }
     const picks = readPicks(options.values, options.snapshot.rows);
     if (!picks.ok) {
       return picks;
