@@ -253,6 +253,7 @@ export function createFilterPickerActionLoop(
   });
 
   function notice(message: string) {
+    revision++;
     view = {
       ...page.view,
       body: [el("p", { class: "error" }, message), ...page.view.body],

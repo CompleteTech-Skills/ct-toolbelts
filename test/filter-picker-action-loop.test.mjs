@@ -441,15 +441,8 @@ test("a two-filter suggestion retains the task and announces the full count", as
   assert.deepEqual(fields(loop, "filter-submit").task, [task]);
 });
 
-test("returning to browse while resolving an item discards it before scoring", async () => {
-  const pending = Promise.withResolvers();
-  const { loop, scored } = picker([reader], {
-    resolveItems: () => pending.promise,
-  });
-  await submit(loop, "browse-category-" + documents);
-  const open = loop.actions["select-result"](fields(loop, "select-result-0"));
-  const browse = await submit(loop, "filter-submit", { category: "" });
-  pending.resolve({
+function resolvedReader() {
+  return {
     ok: true,
     value: {
       name: reader.name,
@@ -464,9 +457,46 @@ test("returning to browse while resolving an item discards it before scoring", a
         },
       ],
     },
+  };
+}
+
+test("returning to browse while resolving an item discards it before scoring", async () => {
+  const pending = Promise.withResolvers();
+  const { loop, scored } = picker([reader], {
+    resolveItems: () => pending.promise,
   });
+  await submit(loop, "browse-category-" + documents);
+  const open = loop.actions["select-result"](fields(loop, "select-result-0"));
+  const browse = await submit(loop, "filter-submit", { category: "" });
+  pending.resolve(resolvedReader());
   assert.deepEqual(await open, browse);
   assert.equal(scored.length, 0);
+});
+
+test("an off-page notice survives a pending preview without scoring it", async () => {
+  const pending = Promise.withResolvers();
+  let resolving;
+  const { loop, scored } = picker([table, reader], {
+    resolveItems(target) {
+      resolving = target.ids;
+      return pending.promise;
+    },
+  });
+  await submit(loop, "browse-category-" + data);
+  const oldForm = fields(loop, "select-result-0");
+  await submit(loop, "browse-category-" + documents);
+  const open = loop.actions["select-result"](fields(loop, "select-result-0"));
+  assert.deepEqual(resolving, [reader.id]);
+  const notice = await loop.actions["select-result"](oldForm);
+  assert.match(notice.announcement, /not on the current page/);
+  const page = await loop.page();
+
+  pending.resolve(resolvedReader());
+  const late = await open;
+  assert.equal(scored.length, 0);
+  assert.deepEqual(late, notice);
+  assert.deepEqual(renderUpdate(loop.currentView()), notice);
+  assert.equal(await loop.page(), page);
 });
 
 test("clearing the form after resolution but before scoring cancels the preview", async () => {
