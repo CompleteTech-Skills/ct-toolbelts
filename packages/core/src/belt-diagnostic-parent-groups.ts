@@ -1,5 +1,8 @@
-import type { BeltProblem, ReadBeltResult } from "./belt-reader.ts";
-import { parse } from "yaml";
+import {
+  parseBeltSource,
+  type BeltProblem,
+  type ReadBeltResult,
+} from "./belt-reader.ts";
 
 export type BeltDiagnosticParentKind =
   "document" | "document-field" | "server" | "tool" | "skill" | "item";
@@ -108,7 +111,7 @@ export function groupBeltProblemsByParent(
   let declaredItemKinds: unknown[] = [];
   let declaredToolIdentities: (ToolIdentity | undefined)[][] = [];
   try {
-    const document: unknown = parse(source);
+    const document: unknown = parseBeltSource(source).value;
     if (
       typeof document === "object" &&
       document !== null &&

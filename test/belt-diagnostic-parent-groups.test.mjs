@@ -135,6 +135,42 @@ test("counts repeated tool names on one server once", () => {
   );
 });
 
+test("uses the belt reader parser for identities after an @ description", () => {
+  const text = [
+    ...header,
+    "description: @example helper",
+    "items:",
+    "  - kind: tool",
+    "    server: alpha",
+    "    package: npm:@example/alpha@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+  ].join("\n");
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, false);
+  if (result.ok) return;
+  assert.equal(
+    result.problems.some((problem) => problem.field === "description"),
+    false,
+  );
+
+  const grouped = groupBeltProblemsByParent(result, text);
+  assert.equal(grouped.ok, false);
+  assert.equal(grouped.distinctTools, 1);
+  assert.deepEqual(
+    grouped.groups
+      .map(({ id, kind }) => [id, kind])
+      .sort(([left], [right]) => left.localeCompare(right)),
+    [
+      ["items[0].tools[0]", "tool"],
+      ["items[0].tools[1]", "tool"],
+    ],
+  );
+});
+
 test("keeps root field and item errors separate", () => {
   const text = [
     "format_version: wrong",
