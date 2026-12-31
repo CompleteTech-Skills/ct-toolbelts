@@ -201,6 +201,8 @@ function snapshotDestinationKey(snapshot: OfferProposalSnapshot): string {
 }
 
 function fingerprintsForOffer(belt: Belt, offer: ServerOffer): string[] {
+  const normalizedOfferUrl =
+    offer.kind === "contacts-address" ? offer.url : null;
   const source = belt.items.find(
     (item) =>
       item.kind === "tool" &&
@@ -208,7 +210,14 @@ function fingerprintsForOffer(belt: Belt, offer: ServerOffer): string[] {
       (offer.kind === "runs-program"
         ? item.package ===
           `${offer.command[0] === "docker" ? "oci" : "npm"}:${offer.package}@${offer.version}`
-        : item.url === offer.url),
+        : (() => {
+            if (item.url === undefined) return false;
+            try {
+              return new URL(item.url).href === normalizedOfferUrl;
+            } catch {
+              return false;
+            }
+          })()),
   );
   if (source?.kind !== "tool") return offer.tools.map(() => "");
   return offer.tools.map(
@@ -298,11 +307,20 @@ function classifyMismatch(
   }
   if (
     snapshotDestinationKey(previous) === offerDestinationKey(current) &&
-    JSON.stringify(previous.tools) === JSON.stringify(current.tools) &&
-    JSON.stringify(previous.toolFingerprints) !==
-      JSON.stringify(fingerprintsForOffer(belt, current))
+    JSON.stringify(previous.tools) === JSON.stringify(current.tools)
   ) {
-    return "definition-changed";
+    const previousFingerprints = previous.toolFingerprints;
+    const currentFingerprints = fingerprintsForOffer(belt, current);
+    if (
+      previousFingerprints.length !== previous.tools.length ||
+      currentFingerprints.length !== current.tools.length ||
+      previousFingerprints.some((fingerprint) => fingerprint.length === 0) ||
+      currentFingerprints.some((fingerprint) => fingerprint.length === 0) ||
+      JSON.stringify(previousFingerprints) !==
+        JSON.stringify(currentFingerprints)
+    ) {
+      return "definition-changed";
+    }
   }
   if (snapshotDestinationKey(previous) !== offerDestinationKey(current)) {
     return "destination-changed";
@@ -371,7 +389,13 @@ function reconcileSnapshots(
   // Pass 1: match unchanged offers by exact server, destination, and tools.
   for (let index = 0; index < plan.offers.length; index += 1) {
     const offer = plan.offers[index]!;
-    const pool = exactPools.get(offerIdentityKey(offer, belt));
+    const fingerprints = fingerprintsForOffer(belt, offer);
+    const hasCompleteFingerprints = fingerprints.every(
+      (fingerprint) => fingerprint.length > 0,
+    );
+    const pool = hasCompleteFingerprints
+      ? exactPools.get(offerIdentityKey(offer, belt))
+      : undefined;
     const matchIndex = pool?.find((candidate) => unused.has(candidate));
     if (matchIndex !== undefined) {
       unused.delete(matchIndex);

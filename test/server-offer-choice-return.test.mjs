@@ -481,6 +481,63 @@ test("clears carried choice when a tool definition fingerprint changes", () => {
   assert.match(renderPage(returned.view), /Tool definition changed/);
 });
 
+test("normalizes URL sources before comparing changed tool fingerprints", () => {
+  for (const url of [
+    "https://API.example.test/mcp",
+    "https://api.example.test:443/mcp",
+  ]) {
+    const original = makeBelt([urlServer("api", url, ["list_items"])]);
+    const changedTool = urlServer("api", url, ["list_items"]);
+    changedTool.tools[0].fingerprint = `sha256:${"c".repeat(64)}`;
+    const updated = makeBelt([changedTool]);
+
+    const inspected = inspectServerOfferTools({
+      belt: original,
+      known: [],
+      values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "add"]]),
+      offerIndex: 0,
+    });
+    const returned = returnToServerOfferChoices({
+      belt: updated,
+      known: [],
+      state: inspected.state,
+    });
+
+    assert.equal(returned.carriedCount, 0, url);
+    assert.equal(returned.choices[0].decision, "unanswered", url);
+    assert.equal(returned.needsReview[0].reason, "definition-changed", url);
+  }
+});
+
+test("does not carry a proposal when the current tool fingerprint is missing", () => {
+  const original = makeBelt([
+    urlServer("api", "https://api.example.test/mcp", ["list_items"]),
+  ]);
+  const updated = makeBelt([
+    {
+      kind: "tool",
+      server: "api",
+      url: "https://api.example.test/mcp",
+      tools: [{ name: "list_items" }],
+    },
+  ]);
+  const inspected = inspectServerOfferTools({
+    belt: original,
+    known: [],
+    values: formValues(SERVER_OFFER_INSPECT_ACTION, [[0, "add"]]),
+    offerIndex: 0,
+  });
+
+  const returned = returnToServerOfferChoices({
+    belt: updated,
+    known: [],
+    state: inspected.state,
+  });
+  assert.equal(returned.carriedCount, 0);
+  assert.equal(returned.choices[0].decision, "unanswered");
+  assert.equal(returned.needsReview[0].reason, "definition-changed");
+});
+
 test("rejects wrong action, out-of-range offer index, and invalid choice without granting consent", () => {
   const belt = makeBelt([
     packageServer("alpha", "npm:@example-org/alpha@1.0.0", ["tool_a"]),
