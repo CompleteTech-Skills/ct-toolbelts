@@ -14,21 +14,48 @@ export type OfflineFolderPinInventoryOptions = {
   pins: readonly SkillFolderIdentity[];
 };
 
+function cloneResult(result: OfflineFolderPinResult): OfflineFolderPinResult {
+  if (result.status === "available") {
+    return {
+      status: "available",
+      folder: {
+        path: result.folder.path,
+        files: [...result.folder.files],
+        identity: {
+          repository: result.folder.identity.repository,
+          folder: result.folder.identity.folder,
+          commit: result.folder.identity.commit,
+        },
+      },
+    };
+  }
+  if (result.status === "missing") {
+    return { status: "missing" };
+  }
+  return { status: "error", error: result.error };
+}
+
 /** Reopen exact pins from the local cache without reading or fetching snapshots. */
 export async function inventoryOfflineFolderPins(
   options: OfflineFolderPinInventoryOptions,
 ): Promise<OfflineFolderPinResult[]> {
+  const cacheRoot = options.cacheRoot;
+  const pins = options.pins.map((pin): SkillFolderIdentity => ({
+    repository: pin.repository,
+    folder: pin.folder,
+    commit: pin.commit,
+  }));
   const missing = new Error("No offline snapshot reader is available");
   const work = new Map<string, Promise<OfflineFolderPinResult>>();
 
-  const results = await Promise.all(
-    options.pins.map((pin) => {
+  return Promise.all(
+    pins.map((pin) => {
       const key = JSON.stringify([pin.repository, pin.folder, pin.commit]);
-      let result = work.get(key);
-      if (!result) {
-        result = cacheSkillFolder({
+      let shared = work.get(key);
+      if (!shared) {
+        shared = cacheSkillFolder({
           ...pin,
-          cacheRoot: options.cacheRoot,
+          cacheRoot,
           readSnapshot: async () => {
             throw missing;
           },
@@ -39,10 +66,9 @@ export async function inventoryOfflineFolderPins(
               ? { status: "missing" }
               : { status: "error", error },
         );
-        work.set(key, result);
+        work.set(key, shared);
       }
-      return result;
+      return shared.then(cloneResult);
     }),
   );
-  return results;
 }
