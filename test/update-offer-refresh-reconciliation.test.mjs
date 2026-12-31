@@ -200,6 +200,49 @@ test("overlapping concurrent gains separate incorporated items from still outsta
   assert.equal(parsed.belt.items.length, 3);
 });
 
+test("same-named skills are reconciled independently by repository, path, and commit", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const orgOne = {
+    ...skill("check", "skills/a", COMMIT_B),
+    repo: "github.com/org-one/skills",
+  };
+  const orgTwo = {
+    ...skill("check", "skills/b", COMMIT_C),
+    repo: "github.com/org-two/skills",
+  };
+  const additions = [orgOne, orgTwo];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+  assert.equal(
+    rejected.gainedItems.filter(
+      (item) => item.kind === "skill" && item.name === "check",
+    ).length,
+    2,
+  );
+
+  const concurrentBelt = baseBelt({
+    version: "1.1.0",
+    items: [...initial.belt.items, orgTwo],
+  });
+  const stored = await library.replaceIfUnchanged(
+    initial.entry.id,
+    initial.entry.text,
+    JSON.stringify(concurrentBelt, null, 2),
+    initial.entry.origin,
+  );
+  assert.equal(stored.status, "stored");
+  const fresh = offerBeltUpdate(stored.entry, concurrentBelt, additions);
+  assert.ok(fresh);
+  const reconciliation = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(reconciliation.alreadyIncorporated, [
+    "check (github.com/org-two/skills/skills/b)",
+  ]);
+  assert.deepEqual(reconciliation.stillOutstanding, [
+    "check (github.com/org-one/skills/skills/a)",
+  ]);
+});
+
 test("one changed server tool appears as a new conflict and not as already incorporated", async (t) => {
   const library = await createTempLibrary(t);
   const startBelt = baseBelt({

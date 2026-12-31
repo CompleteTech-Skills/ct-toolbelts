@@ -100,6 +100,12 @@ function gainedItemForLabel(
     .find((item) => item.kind === "skill" && item.name === label);
 }
 
+function gainedLabel(item: BeltItem): string {
+  return item.kind === "skill"
+    ? item.name
+    : item.tools.map((tool) => `${item.server}/${tool.name}`).join(", ");
+}
+
 function skillForIdentity(
   items: readonly BeltItem[],
   identity: string,
@@ -115,32 +121,33 @@ function matchesFreshGain(
   label: string,
   fresh: BeltUpdateOffer,
 ): boolean {
+  const freshItems =
+    fresh.gainedItems ??
+    fresh.gained
+      .map((freshLabel) => gainedItemForLabel(fresh, freshLabel))
+      .filter((item): item is BeltItem => item !== undefined);
   if (rejectedItem?.kind === "skill") {
-    return fresh.gained.some((freshLabel) => {
-      const item = gainedItemForLabel(fresh, freshLabel);
-      return (
-        item?.kind === "skill" &&
+    return freshItems.some(
+      (item) =>
+        item.kind === "skill" &&
         skillIdentity(item) === skillIdentity(rejectedItem) &&
-        item.commit === rejectedItem.commit
-      );
-    });
+        item.commit === rejectedItem.commit,
+    );
   }
   if (rejectedItem?.kind === "tool") {
     const [server, ...nameParts] = label.split("/");
     const name = nameParts.join("/");
     const rejectedTool = rejectedItem.tools.find((tool) => tool.name === name);
     if (!server || !name || !rejectedTool) return false;
-    return fresh.gained.some((freshLabel) => {
-      const [freshServer, ...freshNameParts] = freshLabel.split("/");
-      const freshName = freshNameParts.join("/");
-      if (freshServer !== server || freshName !== name) return false;
-      const item = gainedItemForLabel(fresh, freshLabel);
-      const tool =
-        item?.kind === "tool"
-          ? item.tools.find((candidate) => candidate.name === name)
-          : undefined;
-      return tool?.fingerprint === rejectedTool.fingerprint;
-    });
+    return freshItems.some(
+      (item) =>
+        item.kind === "tool" &&
+        item.server === server &&
+        item.tools.some(
+          (tool) =>
+            tool.name === name && tool.fingerprint === rejectedTool.fingerprint,
+        ),
+    );
   }
   return fresh.gained.includes(label);
 }
@@ -297,8 +304,31 @@ export function reconcileUpdateOffers(
   const alreadyIncorporated: string[] = [];
   const stillOutstanding: string[] = [];
 
-  for (const label of rejectedGained) {
-    const rejectedItem = gainedItemForLabel(rejected, label);
+  const rejectedGainedItems =
+    rejected.gainedItems ??
+    rejectedGained
+      .map((label) => gainedItemForLabel(rejected, label))
+      .filter((item): item is BeltItem => item !== undefined);
+  const duplicateSkillNames = new Set(
+    rejectedGainedItems
+      .filter(
+        (item): item is Extract<BeltItem, { kind: "skill" }> =>
+          item.kind === "skill",
+      )
+      .filter((item, index, all) =>
+        all.some(
+          (other, otherIndex) =>
+            otherIndex !== index && other.name === item.name,
+        ),
+      )
+      .map((item) => item.name),
+  );
+  for (const rejectedItem of rejectedGainedItems) {
+    const baseLabel = gainedLabel(rejectedItem);
+    const label =
+      rejectedItem.kind === "skill" && duplicateSkillNames.has(baseLabel)
+        ? `${baseLabel} (${rejectedItem.repo}/${rejectedItem.path})`
+        : baseLabel;
     if (fresh && matchesFreshGain(rejectedItem, label, fresh)) {
       stillOutstanding.push(label);
     } else if (
