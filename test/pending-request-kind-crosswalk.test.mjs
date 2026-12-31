@@ -189,6 +189,7 @@ test("separate score question is distinguished by kind alongside download and lo
   assert.ok(sectionHtml.includes(loadApproval.id));
   assert.ok(sectionHtml.includes(loadScore.id));
   assert.match(sectionHtml, /2 other questions/i);
+  assert.match(sectionHtml, /each one remains separate/i);
   assert.deepEqual(collectActionValues(sectionHtml), [
     OPEN_PENDING_REQUEST_ACTION,
     OPEN_PENDING_REQUEST_ACTION,
@@ -337,6 +338,51 @@ test("refreshing after one sibling is answered elsewhere drops the answered sibl
   assert.ok(remaining.every((entry) => entry.status === "waiting"));
 });
 
+test("one selection uses one queue snapshot and the next selection sees new answers", () => {
+  const input = {
+    kind: "approval",
+    itemId: "skill:audit",
+    itemName: "Audit Helper",
+    version: "1.4.0",
+    operation: "download",
+    reason: "Download needs approval",
+  };
+  const {
+    queue,
+    created: [current, sibling],
+  } = makeQueue([
+    input,
+    { ...input, operation: "load", reason: "Load needs approval" },
+  ]);
+  const before = queue.list();
+  queue.answer(sibling.id, "no", "person");
+  const after = queue.list();
+  let reads = 0;
+  const reader = { list: () => (++reads === 1 ? before : after) };
+  const values = {
+    action: [OPEN_PENDING_REQUEST_ACTION],
+    requestId: [current.id],
+  };
+
+  const first = readPendingRequestCrosswalkSelection(values, reader);
+  assert.equal(first.status, "open");
+  assert.deepEqual(
+    first.crosswalk.siblings.map((entry) => entry.id),
+    [sibling.id],
+  );
+  assert.ok(renderNodes([first.section]).includes(sibling.id));
+  assert.ok(renderNodes(first.view.body).includes(sibling.id));
+  assert.match(first.view.announcement, /1 other question/);
+  assert.equal(reads, 1);
+
+  const refreshed = readPendingRequestCrosswalkSelection(values, reader);
+  assert.equal(refreshed.status, "open");
+  assert.equal(refreshed.crosswalk.siblings.length, 0);
+  assert.ok(!renderNodes(refreshed.view.body).includes(sibling.id));
+  assert.match(refreshed.view.announcement, /no other waiting questions/i);
+  assert.equal(reads, 2);
+});
+
 test("unanswered entries remain waiting across snapshot reopen", () => {
   const { queue: firstQueue, created } = makeQueue([
     {
@@ -469,6 +515,36 @@ test("invalid selection refreshes cleanly and non-waiting entries are never list
   assert.ok(!sectionHtml.includes(refusedLoad.id));
   assert.ok(!sectionHtml.includes(approvedScore.id));
   assert.match(sectionHtml, /No other questions are waiting/i);
+});
+
+test("CRLF and LF separate words in review text without changing request data", () => {
+  const input = {
+    kind: "approval",
+    itemId: "skill:audit",
+    itemName: "Audit\r\nHelper",
+    version: "1.4.0",
+    operation: "download",
+    reason: "Review\r\nbefore downloading",
+  };
+  const {
+    queue,
+    created: [current],
+  } = makeQueue([
+    input,
+    { ...input, operation: "load", reason: "Review\nbefore loading" },
+  ]);
+  const result = readPendingRequestCrosswalkSelection(
+    { requestId: [current.id] },
+    queue,
+  );
+  assert.equal(result.status, "open");
+  const html = renderNodes(result.view.body);
+  assert.match(html, /Review before downloading/);
+  assert.match(html, /Review before loading/);
+  assert.match(result.view.announcement, /Audit Helper/);
+  assert.doesNotMatch(html, /[\r\n]/);
+  assert.equal(result.crosswalk.current.reason, input.reason);
+  assert.equal(result.crosswalk.siblings[0].reason, "Review\nbefore loading");
 });
 
 test("crosswalk sanitizes control and bidi characters in rendered output", () => {

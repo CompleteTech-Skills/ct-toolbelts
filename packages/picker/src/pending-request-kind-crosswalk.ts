@@ -74,7 +74,9 @@ const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
 
 function cleanText(value: string): string {
-  return value.replace(unsafeTextPattern, "");
+  return value
+    .replace(/[\r\n\u2028\u2029]+/gu, " ")
+    .replace(unsafeTextPattern, "");
 }
 
 function operationLabel(operation: WaitingRequest["operation"]): string {
@@ -122,8 +124,7 @@ function buildExplanation(
 
   const count = siblings.length;
   const noun = count === 1 ? "question" : "questions";
-  const verb = count === 1 ? "remains" : "remain";
-  return `Answering this ${currentOp} ${currentKind} leaves ${count} other ${noun} waiting for ${itemName} (${version}). Each request has its own ID, operation, and request kind, so each one ${verb} separate.`;
+  return `Answering this ${currentOp} ${currentKind} leaves ${count} other ${noun} waiting for ${itemName} (${version}). Each request has its own ID, operation, and request kind, so each one remains separate.`;
 }
 
 /**
@@ -284,6 +285,14 @@ export function pendingRequestDetailWithCrosswalkView(
   notice?: string | null,
 ): PickerView {
   const crosswalk = buildPendingRequestKindCrosswalk(current, queue);
+  return renderCrosswalkDetail(crosswalk, notice).view;
+}
+
+function renderCrosswalkDetail(
+  crosswalk: PendingRequestKindCrosswalk,
+  notice?: string | null,
+): { section: ViewNode; view: PickerView } {
+  const section = renderPendingRequestKindCrosswalkSection(crosswalk);
   const itemName = cleanText(crosswalk.current.itemName);
   const itemId = cleanText(crosswalk.current.itemId);
   const version = cleanText(crosswalk.current.version);
@@ -330,15 +339,16 @@ export function pendingRequestDetailWithCrosswalkView(
       el("dt", {}, "Reason"),
       el("dd", {}, reason),
     ),
-    renderPendingRequestKindCrosswalkSection(crosswalk, "h3"),
+    section,
   );
 
   const summary = `Inspecting ${opLabel.toLowerCase()} ${kLabel.toLowerCase()} ${id} for ${itemName} (${version}). ${crosswalk.explanation}`;
-  return {
+  const view = {
     title: "Pending request details",
     body,
     announcement: cleanNotice === null ? summary : `${cleanNotice} ${summary}`,
   };
+  return { section, view };
 }
 
 /**
@@ -349,19 +359,22 @@ export function readPendingRequestCrosswalkSelection(
   values: ActionValues,
   queue: WaitingRequestReader,
 ): PendingRequestCrosswalkSelectionResult {
-  const selection = readPendingRequestSelection(values, queue);
+  // A reader can return a new queue state on each call. Refresh once per selection.
+  const requests = queue.list();
+  const snapshot = { list: () => requests };
+  const selection = readPendingRequestSelection(values, snapshot);
   if (selection.status !== "open") {
     return selection;
   }
 
-  const crosswalk = buildPendingRequestKindCrosswalk(selection.request, queue);
-  const section = renderPendingRequestKindCrosswalkSection(crosswalk, "h3");
-  const view = pendingRequestDetailWithCrosswalkView(selection.request, queue);
+  const crosswalk = buildPendingRequestKindCrosswalk(
+    selection.request,
+    snapshot,
+  );
 
   return Object.freeze({
     status: "open" as const,
     crosswalk,
-    section,
-    view,
+    ...renderCrosswalkDetail(crosswalk),
   });
 }
