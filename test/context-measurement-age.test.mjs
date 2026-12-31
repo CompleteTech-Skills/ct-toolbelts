@@ -83,6 +83,36 @@ test("tracks expansion of an already resident skill against prior measurement", 
   assert.equal(report.estimate, false);
 });
 
+test("keeps the resident snapshot across repeated stale free-space readings", () => {
+  const skill = {
+    kind: "skill",
+    name: "guide",
+    tokens: 400,
+    loaded: true,
+    resident: true,
+    residentTokens: 400,
+  };
+  const expanded = (tokens) => ({ ...skill, tokens });
+
+  const report = reportContextMeasurementAge(startWindow(100_000), [
+    { usage: reported([skill]), measured: midFreeSpace(50_000) },
+    {
+      usage: reported([expanded(1_200)]),
+      measured: midFreeSpace(50_000),
+      freshMeasurement: false,
+    },
+    {
+      usage: reported([expanded(2_000)]),
+      measured: midFreeSpace(50_000),
+      freshMeasurement: false,
+    },
+  ]);
+
+  assert.equal(report.currentDenominatorTokens, 50_400);
+  assert.equal(report.measuredResidentTokens, 400);
+  assert.equal(report.postMeasurementTokenDelta, 1_600);
+});
+
 test("counts a retained unload as a release while keeping its tokens in context", () => {
   const skillLoaded = {
     kind: "skill",
@@ -122,6 +152,31 @@ test("counts a retained unload as a release while keeping its tokens in context"
   assert.equal(report.currentDenominatorTokens, 10_000);
   assert.equal(report.score.tokensUsed, 700);
   assert.equal(report.postMeasurementTokenDelta, 0);
+});
+
+test("does not count removed text as a retained unload", () => {
+  const loaded = {
+    kind: "skill",
+    name: "removed",
+    tokens: 700,
+    loaded: true,
+    resident: true,
+    residentTokens: 700,
+    inContext: true,
+  };
+  const report = reportContextMeasurementAge(startWindow(100_000), [
+    { usage: reported([loaded]), measured: midFreeSpace(9_300) },
+    {
+      usage: reported([{ ...loaded, loaded: false, inContext: false }]),
+      measured: midFreeSpace(9_300),
+    },
+  ]);
+
+  assert.equal(report.releasesSinceMeasurement, 0);
+  assert.equal(report.retainedUnloadsSinceMeasurement, 0);
+  assert.equal(report.steps[1].retainedUnloads, 0);
+  assert.equal(report.currentDenominatorTokens, 10_000);
+  assert.equal(report.score.tokensUsed, 0);
 });
 
 test("resets delivery and release counts when a later fresh measurement arrives", () => {
@@ -252,6 +307,16 @@ test("distinguishes an updated total window from a fresh free-space observation"
   assert.equal(report.freeSpaceTokens, null);
   assert.equal(report.estimate, true);
   assert.equal(report.contextEstimate, true);
+});
+
+test("does not report a total-window reading ignored without a context change", () => {
+  const report = reportContextMeasurementAge(startWindow(100_000), [
+    { usage: reported([]), measured: midWindowOnly(120_000) },
+  ]);
+
+  assert.equal(report.lastTotalWindowPosition, null);
+  assert.equal(report.steps[0].updatedTotalWindow, false);
+  assert.equal(report.currentDenominatorTokens, 100_000);
 });
 
 test("labels estimated usage and user-setting fallback without hiding estimates", () => {

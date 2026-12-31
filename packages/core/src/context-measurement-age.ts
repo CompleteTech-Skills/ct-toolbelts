@@ -1,4 +1,5 @@
 import type { AvailableContext, Measured } from "./available-context.ts";
+import { toLoadScoreInput } from "./available-context.ts";
 import {
   calculateLoadScore,
   calculateResidentTokenTotal,
@@ -75,10 +76,6 @@ function countTransitions(
   const prevById = new Map<string, BridgedItem>();
   for (const item of prevState.items) prevById.set(item.id, item);
 
-  const measuredResidentIds = new Set(
-    (nextState.context.measurement?.residentItems ?? []).map((item) => item.id),
-  );
-
   let deliveries = 0;
   let releases = 0;
   let retainedUnloads = 0;
@@ -110,13 +107,50 @@ function countTransitions(
     const shrunk = prevPresent && nextPresent && next.tokens < prev.tokens;
     if (unloaded || leftContext || shrunk) {
       releases += 1;
-      if (unloaded && (nextPresent || measuredResidentIds.has(next.id))) {
+      if (unloaded && nextPresent) {
         retainedUnloads += 1;
       }
     }
   }
 
   return { deliveries, releases, retainedUnloads };
+}
+
+function keepPriorFreeSpaceMeasurement(
+  next: UsageContextState,
+  previous: UsageContextState,
+): UsageContextState {
+  const measurement = previous.context.measurement;
+  if (measurement === undefined) return next;
+
+  const residentTokens = measurement.residentItems.reduce(
+    (total, item) => total + item.tokens,
+    0,
+  );
+  const context = {
+    ...next.context,
+    available: {
+      tokens: measurement.freeSpace + residentTokens,
+      basis: "free-space" as const,
+      estimate: false,
+    },
+    measurement,
+  };
+  const contextEstimate = context.available.estimate;
+  const usageEstimate =
+    next.usageBasis === "estimated" ||
+    next.items.some(
+      (item) => item.estimated && (item.inContext || item.resident),
+    );
+  return Object.freeze({
+    ...next,
+    context,
+    contextBasis: context.available.basis,
+    contextEstimate,
+    usageEstimate,
+    estimate: contextEstimate || usageEstimate,
+    scoreInput: toLoadScoreInput(context),
+  });
 }
 
 function validateObservation(
@@ -165,7 +199,7 @@ export function reportContextMeasurementAge(
 
   for (let position = 0; position < observations.length; position++) {
     const observation = validateObservation(observations[position], position);
-    const next = applyUsageContext(
+    const applied = applyUsageContext(
       state,
       observation.usage,
       observation.measured,
@@ -178,9 +212,13 @@ export function reportContextMeasurementAge(
       observation.measured?.report.freeSpace === null &&
       observation.measured.report.totalWindow !== null;
     const measurementObjectChanged =
-      next.context.measurement !== undefined &&
-      next.context.measurement !== state.context.measurement;
+      applied.context.measurement !== undefined &&
+      applied.context.measurement !== state.context.measurement;
     const treatAsFresh = observation.freshMeasurement !== false;
+    const next =
+      hasFreeSpaceReport && !treatAsFresh
+        ? keepPriorFreeSpaceMeasurement(applied, state)
+        : applied;
 
     const appliedFreeSpaceMeasurement =
       hasFreeSpaceReport && treatAsFresh && measurementObjectChanged;
@@ -188,8 +226,10 @@ export function reportContextMeasurementAge(
       hasFreeSpaceReport && treatAsFresh && !measurementObjectChanged;
     const updatedTotalWindow =
       hasWindowOnlyReport &&
-      (next.context.available.basis === "total-window" ||
-        next.context.available.tokens !== state.context.available.tokens);
+      next.context !== state.context &&
+      next.context.available.basis === "total-window" &&
+      next.context.available.tokens ===
+        observation.measured?.report.totalWindow;
 
     const { deliveries, releases, retainedUnloads } = countTransitions(
       state,
