@@ -24,12 +24,17 @@ export type LoadedItemsScreenIntent =
 
 export type LoadedItemsScreenViewOptions = {
   notice?: string;
+  recoveryOnly?: boolean;
 };
 
 export type LoadedItemsScreen = {
   render(width: number): string[];
   handleInput(data: string): void;
-  refresh(snapshot: LoadedSnapshot, notice?: string): void;
+  refresh(
+    snapshot: LoadedSnapshot,
+    notice?: string,
+    recoveryOnly?: boolean,
+  ): void;
   snapshot(): LoadedSnapshot;
 };
 
@@ -128,7 +133,7 @@ export function loadedItemsScreenView(
     {
       id: UNLOAD_ITEM_ACTION,
       label: "Unload",
-      enabled: loaded.length > 0,
+      enabled: loaded.length > 0 && options.recoveryOnly !== true,
       confirm: true,
     },
     {
@@ -198,9 +203,13 @@ export function createLoadedItemsScreen(
     handleInput(data: string): void {
       screen.handleInput(data);
     },
-    refresh(nextSnapshot: LoadedSnapshot, notice?: string): void {
+    refresh(
+      nextSnapshot: LoadedSnapshot,
+      notice?: string,
+      recoveryOnly = false,
+    ): void {
       const next = cloneSnapshot(nextSnapshot);
-      const view = loadedItemsScreenView(next, { notice });
+      const view = loadedItemsScreenView(next, { notice, recoveryOnly });
       current = next;
       screen.update(view);
     },

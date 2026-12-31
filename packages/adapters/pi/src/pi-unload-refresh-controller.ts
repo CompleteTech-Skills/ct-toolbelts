@@ -60,13 +60,17 @@ export function createPiUnloadRefreshController(
         intent.type === "refresh" ? successfulReads >= 1 : successfulReads >= 2;
       if (refreshed && latestSnapshot !== null) {
         recoveryOnly = false;
-        screen.refresh(latestSnapshot, result.announcement ?? undefined);
+        screen.refresh(latestSnapshot, result.announcement ?? undefined, false);
       } else if (
         intent.type === "unload" &&
         (!unloadConfirmed || unloadCalls === 0) &&
         latestSnapshot !== null
       ) {
-        screen.refresh(latestSnapshot, result.announcement ?? undefined);
+        screen.refresh(
+          latestSnapshot,
+          result.announcement ?? undefined,
+          recoveryOnly,
+        );
       } else if (
         intent.type === "unload" &&
         unloadConfirmed &&
@@ -81,6 +85,7 @@ export function createPiUnloadRefreshController(
           },
           result.announcement ??
             "Updated size and score data are unavailable. Refresh to read the current state.",
+          true,
         );
       }
     } catch {
@@ -93,6 +98,7 @@ export function createPiUnloadRefreshController(
             loaded: previous.loaded.filter((row) => row.id !== intent.id),
           },
           "Updated size and score data are unavailable. Refresh to read the current state.",
+          true,
         );
       }
     }
@@ -111,7 +117,7 @@ export function createPiUnloadRefreshController(
     snapshot: () => screen.snapshot(),
     refresh: (snapshot, notice) => {
       recoveryOnly = false;
-      screen.refresh(snapshot, notice);
+      screen.refresh(snapshot, notice, false);
     },
     async handleInput(data) {
       screen.handleInput(data);

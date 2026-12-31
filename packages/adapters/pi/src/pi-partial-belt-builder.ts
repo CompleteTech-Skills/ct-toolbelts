@@ -19,7 +19,7 @@ const ADDED_PREFIX = "added:";
 type Candidate = CombinedSearchResults["results"][number];
 export type PiPartialBeltBuilderResult =
   | { status: "finished"; added: { ref: ItemRef; item: DraftItem["item"] }[] }
-  | { status: "cancelled"; added: [] };
+  | { status: "cancelled"; added: { ref: ItemRef; item: DraftItem["item"] }[] };
 
 export type PiPartialBeltBuilderOptions = {
   completion: PartialBeltCompletion;
@@ -73,6 +73,7 @@ export function createPiPartialBeltBuilder(
   let notice = "";
   let ended = false;
   let finishing = false;
+  let cancelRequested = false;
   const pendingAdds = new Set<Promise<void>>();
 
   function viewState() {
@@ -202,7 +203,10 @@ export function createPiPartialBeltBuilder(
     void pending
       .finally(() => {
         pendingAdds.delete(pending);
-        if (finishing && pendingAdds.size === 0) completeFinish();
+        if (finishing && pendingAdds.size === 0) {
+          if (cancelRequested) completeCancel();
+          else completeFinish();
+        }
       })
       .catch(() => {});
     return pending;
@@ -212,6 +216,15 @@ export function createPiPartialBeltBuilder(
     if (ended) return;
     ended = true;
     options.onFinish({ status: "finished", added: options.completion.added() });
+  }
+
+  function completeCancel(): void {
+    if (ended) return;
+    ended = true;
+    options.onFinish({
+      status: "cancelled",
+      added: options.completion.added(),
+    });
   }
 
   function remove(ref: ItemRef): boolean {
@@ -236,8 +249,13 @@ export function createPiPartialBeltBuilder(
 
   function cancel(): void {
     requireActive();
-    ended = true;
-    options.onFinish({ status: "cancelled", added: [] });
+    if (pendingAdds.size > 0) {
+      finishing = true;
+      cancelRequested = true;
+      refresh();
+      return;
+    }
+    completeCancel();
   }
 
   screen = createScreen(screenView(), (event: ScreenEvent) => {

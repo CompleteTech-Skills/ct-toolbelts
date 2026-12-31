@@ -199,6 +199,13 @@ test("failed post-unload read removes only the unloaded row", async () => {
     controller.render(100).join("\n"),
     /Refresh to read the current state/,
   );
+  assert.match(controller.render(100).join("\n"), /Unload \(not available\)/);
+  await unloadFocusedFirstRow(controller);
+  assert.deepEqual(backend.counts(), { reads: 2, unloads: 1 });
+  assert.deepEqual(
+    controller.snapshot().loaded.map((item) => item.id),
+    ["skill:next"],
+  );
 });
 
 test("refused or thrown unload with a failed follow-up read keeps the item listed", async (t) => {

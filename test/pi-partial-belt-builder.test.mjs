@@ -190,6 +190,73 @@ test("Finish waits for a pending Add before returning the final additions", asyn
   );
 });
 
+test("Cancel waits for pending additions and reports items that loaded", async () => {
+  const c = await completion();
+  let resolveLoad;
+  const finished = [];
+  const builder = createPiPartialBeltBuilder({
+    completion: c,
+    searchResultsForNeed,
+    resolveDraftItem: (result, need) => ({
+      ...item(result.name, result.origin.repo, result.origin.path),
+      need,
+    }),
+    load: () => () =>
+      new Promise((resolve) => {
+        resolveLoad = resolve;
+      }),
+    onFinish: (result) => finished.push(result),
+  });
+  const candidate = builder.view().candidates[0];
+  const adding = builder.add(candidate.id);
+  builder.cancel();
+  assert.deepEqual(finished, []);
+  resolveLoad({ status: "loaded" });
+  await adding;
+  assert.deepEqual(
+    finished.map(({ status, added }) => ({
+      status,
+      ids: added.map(({ ref }) => ref.id),
+    })),
+    [
+      {
+        status: "cancelled",
+        ids: [`${candidate.origin.repo}:${candidate.origin.path}`],
+      },
+    ],
+  );
+});
+
+test("Escape waits for a pending Add and reports items that loaded", async () => {
+  const c = await completion();
+  let resolveLoad;
+  const finished = [];
+  const builder = createPiPartialBeltBuilder({
+    completion: c,
+    searchResultsForNeed,
+    resolveDraftItem: (result, need) => ({
+      ...item(result.name, result.origin.repo, result.origin.path),
+      need,
+    }),
+    load: () => () =>
+      new Promise((resolve) => {
+        resolveLoad = resolve;
+      }),
+    onFinish: (result) => finished.push(result),
+  });
+  const candidate = builder.view().candidates[0];
+  const adding = builder.add(candidate.id);
+  builder.screen.handleInput("\x1b");
+  assert.deepEqual(finished, []);
+  resolveLoad({ status: "loaded" });
+  await adding;
+  assert.deepEqual(
+    finished[0].added.map(({ ref }) => ref.id),
+    [`${candidate.origin.repo}:${candidate.origin.path}`],
+  );
+  assert.equal(finished[0].status, "cancelled");
+});
+
 test("keyboard Add reports a rejected load and leaves the need uncovered", async () => {
   const c = await completion();
   const builder = createPiPartialBeltBuilder({
