@@ -435,6 +435,17 @@ test("typing past Greek sigma keeps all matches under their exact task keys", ()
   }
 });
 
+test("shortened choices preserve line endings in both the rendered label and submitted task", () => {
+  const common = "the archived notes\r\nfrom the research collection to ";
+  const object = common + "PDF\rwith &#13; annotations";
+  const entries = [entry("notes", "Notes", [object])];
+  const view = taskCompletionPreviewView(entries, {}, "convert " + common);
+  const [button] = elements(view.body, "button");
+  const task = "convert " + object;
+  assert.ok(renderedAttributes(button)["aria-label"].includes(task));
+  assert.equal(submissions(view, entries)[0].filters.task, task);
+});
+
 test("rendered task buttons preserve CRLF, CR, LF and literal references through submission", () => {
   const objects = [
     "a PDF\r\nto text",
