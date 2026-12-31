@@ -256,6 +256,99 @@ test("renders grant details for removed and added rows", () => {
   assert.equal(diff.added.length, 1);
   assert.match(html, /Removed entries[\s\S]*setting: one-time/);
   assert.match(html, /Added entries[\s\S]*setting: never-ask/);
+
+  const operationsChanged = diffTrustSnapshots(
+    checkTrustState({
+      grants: [saved(makeGrant({ operations: ["load"] }), "Alpha")],
+      organizations: [],
+    }),
+    checkTrustState({
+      grants: [saved(makeGrant({ operations: ["load", "download"] }), "Alpha")],
+      organizations: [],
+    }),
+  );
+  const operationsHtml = renderTrustSettingsRefreshDiffPage(
+    checkTrustState({
+      grants: [saved(makeGrant({ operations: ["load"] }), "Alpha")],
+      organizations: [],
+    }),
+    checkTrustState({
+      grants: [saved(makeGrant({ operations: ["load", "download"] }), "Alpha")],
+      organizations: [],
+    }),
+  );
+  assert.equal(operationsChanged.removed.length, 1);
+  assert.equal(operationsChanged.added.length, 1);
+  assert.match(operationsHtml, /Removed entries[\s\S]*operations: load/);
+  assert.match(
+    operationsHtml,
+    /Added entries[\s\S]*operations: download, load/,
+  );
+
+  const validityHtml = renderTrustSettingsRefreshDiffPage(
+    checkTrustState({
+      grants: [saved(makeGrant({ valid: true }), "Alpha")],
+      organizations: [],
+    }),
+    checkTrustState({
+      grants: [saved(makeGrant({ valid: false }), "Alpha")],
+      organizations: [],
+    }),
+  );
+  assert.match(validityHtml, /Removed entries[\s\S]*valid: true/);
+  assert.match(validityHtml, /Added entries[\s\S]*valid: false/);
+
+  const observedVersionsHtml = renderTrustSettingsRefreshDiffPage(
+    checkTrustState({
+      grants: [
+        saved(
+          makeGrant({
+            scope: "belt",
+            scopeId: "belt:launch",
+            itemId: "belt:launch",
+            setting: "never-ask",
+            approvedVersion: "1.0.0",
+            observedVersions: [{ itemId: "skill:alpha", version: "1.0.0" }],
+          }),
+          "Launch",
+        ),
+      ],
+      organizations: [],
+    }),
+    checkTrustState({
+      grants: [
+        saved(
+          makeGrant({
+            scope: "belt",
+            scopeId: "belt:launch",
+            itemId: "belt:launch",
+            setting: "never-ask",
+            approvedVersion: "1.0.0",
+            observedVersions: [{ itemId: "skill:alpha", version: "2.0.0" }],
+          }),
+        ),
+        saved(
+          makeGrant({
+            scope: "belt",
+            scopeId: "belt:launch",
+            itemId: "belt:launch",
+            setting: "never-ask",
+            approvedVersion: "1.0.0",
+            observedVersions: [{ itemId: "tool:beta", version: "1.0.0" }],
+          }),
+        ),
+      ],
+      organizations: [],
+    }),
+  );
+  assert.match(
+    observedVersionsHtml,
+    /Removed entries[\s\S]*observed versions: skill:alpha 1\.0\.0/,
+  );
+  assert.match(
+    observedVersionsHtml,
+    /Added entries[\s\S]*observed versions: tool:beta 1\.0\.0/,
+  );
 });
 
 test("reports organization membership changes and stable-key detail changes", () => {

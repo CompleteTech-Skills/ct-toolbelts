@@ -211,7 +211,10 @@ function freezeRow(row: TrustRow): TrustRow {
   return Object.freeze({ ...row });
 }
 
-function formatApprovalVersionDetails(row: TrustRow): string {
+function formatApprovalVersionDetails(
+  row: TrustRow,
+  includeApprovedVersion = true,
+): string {
   let parsed: unknown;
   try {
     parsed = JSON.parse(row.key);
@@ -220,7 +223,7 @@ function formatApprovalVersionDetails(row: TrustRow): string {
   }
   if (!Array.isArray(parsed) || parsed.length !== 8) return "none";
   const details: string[] = [];
-  if (typeof parsed[5] === "string") {
+  if (includeApprovedVersion && typeof parsed[5] === "string") {
     details.push(cleanText(parsed[5]));
   }
   if (Array.isArray(parsed[7])) {
@@ -547,9 +550,30 @@ function formatChange(change: TrustFieldChange): string {
 }
 
 function formatEntryDetails(row: TrustRow): string | undefined {
+  let parsedKey: unknown;
+  try {
+    parsedKey = JSON.parse(row.key);
+  } catch {
+    parsedKey = null;
+  }
+  const grantKey =
+    Array.isArray(parsedKey) && parsedKey.length === 8 ? parsedKey : null;
+  const operations =
+    grantKey &&
+    Array.isArray(grantKey[6]) &&
+    grantKey[6].every(
+      (operation): operation is string => typeof operation === "string",
+    )
+      ? grantKey[6].map(cleanText).join(", ")
+      : null;
   const details = [
     row.setting === null ? null : `setting: ${row.setting}`,
+    operations === null ? null : `operations: ${operations}`,
+    typeof grantKey?.[4] === "boolean" ? `valid: ${grantKey[4]}` : null,
     row.version === null ? null : `version: ${cleanText(row.version)}`,
+    Array.isArray(grantKey?.[7])
+      ? `observed versions: ${formatApprovalVersionDetails(row, false)}`
+      : null,
     row.savedAt === null ? null : `saved: ${cleanText(row.savedAt)}`,
     row.membership === null ? null : `membership: ${row.membership}`,
   ].filter((detail): detail is string => detail !== null);
