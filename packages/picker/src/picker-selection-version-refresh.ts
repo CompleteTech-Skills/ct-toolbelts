@@ -1,0 +1,204 @@
+import type { SourceListing } from "../../connectors/src/connector-contract.ts";
+import type { ResultRow, SearchState } from "./search-view.ts";
+import { el, type ViewNode } from "./picker-view.ts";
+
+export type SelectionVersionRefreshStatus =
+  | "changed"
+  | "unchanged"
+  | "missing-information"
+  | "added-listing"
+  | "disappeared-source";
+
+export type SelectionVersionRefreshItem = {
+  readonly resultId: string;
+  readonly resultName: string;
+  readonly source: string;
+  readonly provider: string | null;
+  readonly item: string;
+  readonly previousVersion: string | null;
+  readonly currentVersion: string | null;
+  readonly status: SelectionVersionRefreshStatus;
+};
+
+export type CompareSelectionVersionRefreshInput = {
+  readonly previous: SearchState;
+  readonly current: SearchState;
+  readonly previousListings: ReadonlyMap<string, readonly SourceListing[]>;
+  readonly currentListings: ReadonlyMap<string, readonly SourceListing[]>;
+  /** Overrides `previous.selectedIds` when provided. */
+  readonly previousSelectedIds?: readonly string[];
+};
+
+export type SelectionVersionRefreshSummary = {
+  readonly items: readonly SelectionVersionRefreshItem[];
+  readonly changed: readonly SelectionVersionRefreshItem[];
+  readonly unchanged: readonly SelectionVersionRefreshItem[];
+  readonly missingInformation: readonly SelectionVersionRefreshItem[];
+  readonly addedListings: readonly SelectionVersionRefreshItem[];
+  readonly disappearedSources: readonly SelectionVersionRefreshItem[];
+  readonly selectionChanged: false;
+  readonly loadInvoked: false;
+};
+
+export type SelectionVersionRefreshView = {
+  readonly summary: SelectionVersionRefreshSummary;
+  readonly section: ViewNode | null;
+};
+
+function rowsById(state: SearchState): Map<string, ResultRow> {
+  const rows = new Map<string, ResultRow>();
+  if (state.state === "results" || state.state === "offline") {
+    for (const row of state.rows) if (!rows.has(row.id)) rows.set(row.id, row);
+  }
+  return rows;
+}
+
+function selectedRows(
+  state: SearchState,
+  selectedIds: readonly string[] | undefined,
+): ResultRow[] {
+  const byId = rowsById(state);
+  const ids =
+    selectedIds ??
+    ("selectedIds" in state ? state.selectedIds : undefined) ??
+    [];
+  const seen = new Set<string>();
+  const selected: ResultRow[] = [];
+  for (const id of ids) {
+    if (seen.has(id)) continue;
+    seen.add(id);
+    const row = byId.get(id);
+    if (row !== undefined) selected.push(row);
+  }
+  return selected;
+}
+
+function listingsBySource(
+  listings: readonly SourceListing[],
+): Map<string, SourceListing> {
+  const result = new Map<string, SourceListing>();
+  for (const listing of listings)
+    if (!result.has(listing.source)) result.set(listing.source, listing);
+  return result;
+}
+
+/** Compare versions for previously selected result identities, without loading or mutating selection. */
+export function compareSelectionVersionRefresh(
+  input: CompareSelectionVersionRefreshInput,
+): SelectionVersionRefreshSummary {
+  const currentRows = rowsById(input.current);
+  const items: SelectionVersionRefreshItem[] = [];
+
+  for (const previousRow of selectedRows(
+    input.previous,
+    input.previousSelectedIds,
+  )) {
+    const currentRow = currentRows.get(previousRow.id);
+    const previousListings = listingsBySource(
+      input.previousListings.get(previousRow.id) ?? [],
+    );
+    const currentListings = listingsBySource(
+      input.currentListings.get(previousRow.id) ?? [],
+    );
+    const sources = [
+      ...previousListings.keys(),
+      ...[...currentListings.keys()].filter(
+        (source) => !previousListings.has(source),
+      ),
+    ];
+    for (const source of sources) {
+      const before = previousListings.get(source);
+      const after = currentListings.get(source);
+      const representative = after ?? before!;
+      let status: SelectionVersionRefreshStatus;
+      if (before === undefined) status = "added-listing";
+      else if (
+        after === undefined ||
+        currentRow === undefined ||
+        currentRow.kind !== previousRow.kind
+      )
+        status = "disappeared-source";
+      else if (
+        before.sourceVersion === undefined ||
+        after.sourceVersion === undefined ||
+        before.sourceVersion === "" ||
+        after.sourceVersion === ""
+      )
+        status = "missing-information";
+      else
+        status =
+          before.sourceVersion === after.sourceVersion
+            ? "unchanged"
+            : "changed";
+
+      items.push({
+        resultId: previousRow.id,
+        resultName: previousRow.name,
+        source,
+        provider: representative.provider ?? null,
+        item: representative.name,
+        previousVersion: before?.sourceVersion ?? null,
+        currentVersion: after?.sourceVersion ?? null,
+        status,
+      });
+    }
+  }
+
+  const changed = items.filter((item) => item.status === "changed");
+  const unchanged = items.filter((item) => item.status === "unchanged");
+  const missingInformation = items.filter(
+    (item) => item.status === "missing-information",
+  );
+  const addedListings = items.filter((item) => item.status === "added-listing");
+  const disappearedSources = items.filter(
+    (item) => item.status === "disappeared-source",
+  );
+  return {
+    items,
+    changed,
+    unchanged,
+    missingInformation,
+    addedListings,
+    disappearedSources,
+    selectionChanged: false,
+    loadInvoked: false,
+  };
+}
+
+function versionText(value: string | null): string {
+  return value === null || value === "" ? "Version not supplied" : value;
+}
+
+/** Render a read-only summary for the return to score preview. */
+export function pickerSelectionVersionRefreshView(
+  input: CompareSelectionVersionRefreshInput,
+): SelectionVersionRefreshView {
+  const summary = compareSelectionVersionRefresh(input);
+  if (summary.items.length === 0) return { summary, section: null };
+  const entries = summary.items.map((item) => {
+    const detail =
+      item.status === "changed"
+        ? `Version changed from ${versionText(item.previousVersion)} to ${versionText(item.currentVersion)}.`
+        : item.status === "unchanged"
+          ? `Version unchanged: ${versionText(item.currentVersion)}.`
+          : item.status === "missing-information"
+            ? `Version comparison unavailable: previous ${versionText(item.previousVersion)}; current ${versionText(item.currentVersion)}.`
+            : item.status === "added-listing"
+              ? `Listing added with current version ${versionText(item.currentVersion)}.`
+              : `Source listing disappeared; previous version ${versionText(item.previousVersion)}.`;
+    return el(
+      "li",
+      {},
+      `${item.resultName} — ${item.provider ?? "Provider not known"}, ${item.item} (${item.source}): ${detail}`,
+    );
+  });
+  return {
+    summary,
+    section: el(
+      "section",
+      { "aria-label": "Selected result version changes" },
+      el("h2", {}, "Selected result version changes"),
+      el("ul", { id: "selection-version-refresh-items" }, ...entries),
+    ),
+  };
+}
