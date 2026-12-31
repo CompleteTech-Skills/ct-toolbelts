@@ -110,8 +110,10 @@ function emptyBuckets(): Record<
 /**
  * Classify soft-warning transitions in an existing revision question diff.
  * Missing members retain null outcomes and presence flags; unavailable cells
- * stay separate from explicit outcomes. This function never decides approval,
- * changes evidence, or performs an operation.
+ * stay separate from explicit outcomes. An ended member's warning is reported
+ * under other-outcome because the removed member has no after outcome.
+ * This function never decides approval, changes evidence, or performs an
+ * operation.
  */
 export function compareApprovalRevisionWarningChanges(
   diff: ApprovalRevisionQuestionDiff,
@@ -131,11 +133,12 @@ export function compareApprovalRevisionWarningChanges(
     const membersRemoved: ApprovalRevisionWarningChange[] = [];
     for (const row of diff.rows) {
       const cell = row.settings[setting];
-      const kind = classify(
-        cell.beforeOutcome,
-        cell.afterOutcome,
-        cell.beforeAvailable && cell.afterAvailable,
-      );
+      // A missing side is expected for a member that did not exist on that
+      // revision. Check availability only on sides where the member existed.
+      const available =
+        (row.membershipChange === "added" || cell.beforeAvailable) &&
+        (row.membershipChange === "removed" || cell.afterAvailable);
+      const kind = classify(cell.beforeOutcome, cell.afterOutcome, available);
       const detail: ApprovalRevisionWarningChange = Object.freeze({
         kind,
         operation: diff.operation,

@@ -196,6 +196,36 @@ test("reversed revisions report ceased and newly added warning with old and new 
   assert.equal(reverse.warningEnded[0].afterVersion, v1);
 });
 
+test("classifies added warnings as new and removed warnings as other outcomes", () => {
+  const baseline = grid({ members: [skill("keep", v1, v1)] });
+  const withAddedWarning = grid({
+    members: [skill("keep", v1, v1), skill("fresh2", v2, v1)],
+  });
+  const added = compare(baseline, withAddedWarning).bySetting[
+    "one-time-plus-updates"
+  ];
+  const addedWarning = added.newWarning.find((item) => item.name === "fresh2");
+  assert.ok(addedWarning);
+  assert.equal(addedWarning.membershipChange, "added");
+  assert.equal(addedWarning.beforeOutcome, null);
+  assert.equal(addedWarning.afterOutcome, "soft-warning");
+  assert.equal(added.counts.unavailable, 0);
+
+  const withRemovedWarning = grid({ members: [skill("gone", v2, v1)] });
+  const removed = compare(withRemovedWarning, grid({ members: [] })).bySetting[
+    "one-time-plus-updates"
+  ];
+  const removedWarning = removed.otherOutcome.find(
+    (item) => item.name === "gone",
+  );
+  assert.ok(removedWarning);
+  assert.equal(removedWarning.membershipChange, "removed");
+  assert.equal(removedWarning.beforeOutcome, "soft-warning");
+  assert.equal(removedWarning.afterOutcome, null);
+  assert.equal(removed.membersRemoved.length, 1);
+  assert.equal(removed.counts.unavailable, 0);
+});
+
 test("keeps unavailable columns and ambiguous identities separate from outcomes", () => {
   const before = grid({
     members: [skill("same", v1, v1)],
