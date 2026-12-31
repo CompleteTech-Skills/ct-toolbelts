@@ -1,0 +1,165 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { groupBeltProblemsByParent } from "../packages/core/src/belt-diagnostic-parent-groups.ts";
+
+const fingerprint = `sha256:${"a".repeat(64)}`;
+const header = ["format_version: 1", "name: parent-groups", "version: 1.0.0"];
+
+test("groups server, nested tool, skill, and document problems at repairable parents", () => {
+  const text = [
+    ...header,
+    "description: 7",
+    "items:",
+    "  - kind: tool",
+    "    server: alpha server",
+    "    package: npm:@example/alpha@latest",
+    "    tools:",
+    "      - name: shared_tool",
+    "        fingerprint: bad",
+    "      - name: also bad",
+    "        fingerprint: bad",
+    "  - kind: tool",
+    "    server: beta server",
+    "    package: npm:@example/beta@latest",
+    "    tools:",
+    "      - name: shared_tool",
+    "        fingerprint: bad",
+    "  - kind: skill",
+    "    name: bad skill",
+    "    repo: GitHub.com/example/skills",
+    "    path: ../escape",
+    "    commit: short",
+  ].join("\n");
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, false);
+
+  const grouped = groupBeltProblemsByParent(result);
+  assert.equal(grouped.ok, false);
+  assert.equal(grouped.totalProblems, result.problems.length);
+  assert.equal(grouped.affectedItems, 3);
+  assert.equal(grouped.distinctTools, 3);
+  assert.deepEqual(
+    grouped.groups.map(({ id, kind }) => [id, kind]),
+    [
+      ["document:description", "document-field"],
+      ["items[0]", "server"],
+      ["items[0].tools[0]", "tool"],
+      ["items[0].tools[1]", "tool"],
+      ["items[1]", "server"],
+      ["items[1].tools[0]", "tool"],
+      ["items[2]", "skill"],
+    ],
+  );
+
+  const entries = grouped.groups.flatMap((group) => group.problems);
+  assert.deepEqual(
+    entries.map(({ ordinal }) => ordinal).sort((a, b) => a - b),
+    result.problems.map((_, ordinal) => ordinal),
+  );
+  for (const entry of entries) {
+    const original = result.problems[entry.ordinal];
+    assert.deepEqual(
+      {
+        line: entry.line,
+        field: entry.field,
+        message: entry.message,
+        fix: entry.fix,
+      },
+      original,
+    );
+  }
+  assert.equal(
+    new Set(
+      grouped.groups.flatMap((group) => group.problems.map((p) => p.ordinal)),
+    ).size,
+    result.problems.length,
+  );
+});
+
+test("keeps same-named tools on different servers distinct and counts tools once", () => {
+  const text = [
+    ...header,
+    "items:",
+    "  - kind: tool",
+    "    server: alpha",
+    "    package: npm:@example/alpha@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+    "  - kind: tool",
+    "    server: beta",
+    "    package: npm:@example/beta@1.0.0",
+    "    tools:",
+    "      - name: same_tool",
+    "        fingerprint: bad",
+  ].join("\n");
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, false);
+  const grouped = groupBeltProblemsByParent(result);
+  assert.equal(grouped.ok, false);
+  assert.equal(grouped.distinctTools, 2);
+  assert.deepEqual(
+    grouped.groups
+      .filter((group) => group.kind === "tool")
+      .map((group) => group.id),
+    ["items[0].tools[0]", "items[1].tools[0]"],
+  );
+});
+
+test("keeps root field and item errors separate", () => {
+  const text = [
+    "format_version: wrong",
+    ...header.slice(1),
+    "items:",
+    "  - kind: skill",
+    "    name: good-name",
+    "    repo: github.com/example/skills",
+    "    path: skills/good",
+    "    commit: short",
+  ].join("\n");
+  const result = readBelt(text, "portable");
+  assert.equal(result.ok, false);
+  const grouped = groupBeltProblemsByParent(result);
+  assert.equal(grouped.ok, false);
+  assert.ok(
+    grouped.groups.some((group) => group.id === "document:format_version"),
+  );
+  assert.ok(
+    grouped.groups.some(
+      (group) => group.id === "items[0]" && group.kind === "skill",
+    ),
+  );
+});
+
+test("groups an unlocated parse failure as document-wide and a corrected document as empty", () => {
+  const broken = groupBeltProblemsByParent(readBelt("\tname: x\n", "portable"));
+  assert.equal(broken.ok, false);
+  assert.equal(broken.groups.length, 1);
+  assert.equal(broken.groups[0].id, "document");
+  assert.equal(broken.groups[0].kind, "document");
+  assert.equal(broken.groups[0].problems[0].field, "$");
+  assert.equal(broken.groups[0].problems[0].ordinal, 0);
+
+  const fixed = groupBeltProblemsByParent(
+    readBelt(
+      [
+        ...header,
+        "items:",
+        "  - kind: skill",
+        "    name: repaired-skill",
+        "    repo: github.com/example/skills",
+        "    path: skills/repaired",
+        `    commit: ${"a".repeat(40)}`,
+      ].join("\n"),
+      "portable",
+    ),
+  );
+  assert.deepEqual(fixed, {
+    ok: true,
+    groups: [],
+    totalProblems: 0,
+    affectedItems: 0,
+    distinctTools: 0,
+  });
+});
