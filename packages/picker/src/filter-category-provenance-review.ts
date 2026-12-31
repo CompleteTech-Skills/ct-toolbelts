@@ -41,6 +41,7 @@ function displayedNames(view: PickerView) {
 function sameHit(displayed: IndexHit, current: IndexHit | undefined): boolean {
   return (
     current !== undefined &&
+    current.id === displayed.id &&
     current.line === displayed.line &&
     current.matched.length === displayed.matched.length &&
     current.matched.every(
@@ -55,7 +56,8 @@ function sameHit(displayed: IndexHit, current: IndexHit | undefined): boolean {
 export function filterCategoryProvenanceReviewView(
   state: FilteredNavigationState,
 ): PickerView | null {
-  const { filters, result, session, selectedEntry, offset, text } = state;
+  const { filters, result, session, selectedEntry, offset, limit, text } =
+    state;
   const { category, task, kind } = filters;
   if (category === undefined || !result || selectedEntry) return null;
 
@@ -63,8 +65,14 @@ export function filterCategoryProvenanceReviewView(
   const workedOut: string[] = [];
   const unavailable: string[] = [];
   const names = displayedNames(state.view);
-  // A refreshed session can still resolve IDs that no longer match the query.
-  const pageSession = session?.result === result ? session : null;
+  // After an offset correction, session.result can still be the empty page.
+  // Read the displayed range without moving the session's pagination cursor.
+  const hits = session?.readPage({ offset, limit }).hits;
+  const pageSession =
+    hits?.length === result.hits.length &&
+    result.hits.every((hit, i) => sameHit(hit, hits[i]))
+      ? session
+      : null;
   for (const [index, hit] of result.hits.entries()) {
     const rank = `Result ${offset + index + 1}`;
     const entry = pageSession?.details(hit.id);

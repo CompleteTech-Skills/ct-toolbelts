@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checkIndexEntry } from "../packages/core/src/index-entry.ts";
 import { formatLine } from "../packages/core/src/index-search.ts";
+import { startLocalQuery } from "../packages/core/src/local-query-pages.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { filterCategoryProvenanceReviewView } from "../packages/picker/src/filter-category-provenance-review.ts";
 import {
@@ -126,6 +127,77 @@ test("groups only the current page by category origin and keeps original ranks f
     view.announcement,
     "Category origins for documents-and-files on this page. 1 stated by the source, 2 worked out by Tool Belts. Clear category filter.",
   );
+});
+
+test("a shrinking last page counts the stated result at its corrected rank", () => {
+  const index = {
+    all: () =>
+      ["a", "b", "c"].map((id) =>
+        entry(id, { name: `Clock ${id}`, category: stated("other") }),
+      ),
+  };
+  const page = handleFilteredNavigation(
+    index,
+    { action: ["filter-index"], category: ["other"], offset: ["4"] },
+    { limit: 2 },
+  );
+  assert.equal(page.ok, true);
+  const { state } = page;
+  assert.equal(state.offset, 2);
+
+  // Navigation can reuse the session whose original page was empty.
+  const session = startLocalQuery(index, {
+    filters: state.filters,
+    offset: 4,
+    limit: state.limit,
+  });
+  assert.deepEqual(session.result.hits, []);
+  const result = session.page({ offset: state.offset });
+  assert.deepEqual(result, state.result);
+  for (const current of [state, { ...state, session, result }]) {
+    const view = filterCategoryProvenanceReviewView(current);
+    assert.deepEqual(
+      elements(view.body, "h3").map((heading) => heading.children),
+      [["Category stated by the source (1)"]],
+    );
+    assert.deepEqual(
+      elements(view.body, "li").map((row) => row.children),
+      [["Result 3. Clock c (skill)"]],
+    );
+    assert.equal(
+      view.announcement,
+      "Category origins for other on this page. 1 stated by the source, 0 worked out by Tool Belts. Clear category filter.",
+    );
+  }
+});
+
+test("a different page cannot supply details even if the initial result is unchanged", () => {
+  const state = startFilteredNavigation(
+    { all: () => [entry("a"), entry("b")] },
+    { text: "reader", filters: { category } },
+  );
+  const { hits } = state.result;
+  const [first, second] = hits;
+  for (const changed of [
+    [second, first],
+    [first, { ...second, line: "Changed" }],
+    [first, { ...second, matched: [] }],
+    [first],
+    [...hits, { ...second, id: "c" }],
+  ]) {
+    const view = filterCategoryProvenanceReviewView({
+      ...state,
+      session: {
+        ...state.session,
+        readPage: () => ({ ...state.result, hits: changed }),
+        details: () => assert.fail("Looked up details on a different page"),
+      },
+    });
+    assert.match(
+      view.announcement,
+      /0 stated by the source, 0 worked out by Tool Belts, 2 unavailable/,
+    );
+  }
 });
 
 test("explicit other and worked-out other stay distinct, and clearing the only filter returns to browse", () => {
