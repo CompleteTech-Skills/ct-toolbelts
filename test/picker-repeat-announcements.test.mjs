@@ -6,7 +6,7 @@ import {
   renderUpdate,
 } from "../packages/picker/src/picker-view.ts";
 
-function pickerDom() {
+function pickerDom(initialAnnouncement = "", defaultView = globalThis) {
   const mutations = [];
   class Element {}
   const heading = Object.assign(new Element(), {
@@ -26,7 +26,7 @@ function pickerDom() {
   const main = { innerHTML: "" };
   const announcement = {
     id: "announcement",
-    _textContent: "",
+    _textContent: initialAnnouncement,
     get textContent() {
       return this._textContent;
     },
@@ -36,6 +36,7 @@ function pickerDom() {
     },
   };
   const document = {
+    defaultView,
     title: "Search belts",
     activeElement: keyboardTarget,
     addEventListener(_type, listener) {
@@ -92,8 +93,17 @@ function answer(pending, index, result) {
   pending[index]({ ok: true, json: async () => result });
 }
 
-test("repeats live region updates for equal messages and preserves keyboard focus", async () => {
+test("repeats live region updates for equal messages and preserves keyboard focus", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
   const dom = pickerDom();
+
+  function assertRepeat(message) {
+    assert.equal(dom.announcement.textContent, "");
+    assert.equal(dom.document.activeElement, dom.keyboardTarget);
+    t.mock.timers.runAll();
+    assert.equal(dom.announcement.textContent, message);
+    assert.equal(dom.document.activeElement, dom.keyboardTarget);
+  }
 
   const firstSearch = dom.submit();
   answer(
@@ -102,6 +112,7 @@ test("repeats live region updates for equal messages and preserves keyboard focu
     update("Search belts", "Alpha and beta", "2 results."),
   );
   await firstSearch;
+  assert.equal(dom.announcement.textContent, "2 results.");
   const secondSearch = dom.submit();
   answer(
     dom.pending,
@@ -110,11 +121,7 @@ test("repeats live region updates for equal messages and preserves keyboard focu
   );
   await secondSearch;
   assert.equal(dom.main.innerHTML, "<p>Gamma and delta</p>");
-  assert.deepEqual(
-    dom.mutations.slice(0, 2).map(({ value }) => value),
-    ["2 results.", "2 results."],
-    "both completed searches write the equal-count announcement",
-  );
+  assertRepeat("2 results.");
 
   const firstWarning = dom.submit();
   answer(
@@ -127,6 +134,7 @@ test("repeats live region updates for equal messages and preserves keyboard focu
     ),
   );
   await firstWarning;
+  assert.equal(dom.announcement.textContent, "2 items need approval.");
   const secondWarning = dom.submit();
   answer(
     dom.pending,
@@ -139,17 +147,14 @@ test("repeats live region updates for equal messages and preserves keyboard focu
   );
   await secondWarning;
   assert.equal(dom.main.innerHTML, "<p>Two items: gamma and delta</p>");
-  assert.deepEqual(
-    dom.mutations.slice(2, 4).map(({ value }) => value),
-    ["2 items need approval.", "2 items need approval."],
-    "both two-item results write the same warning",
-  );
+  assertRepeat("2 items need approval.");
 
   const clear = dom.submit();
   answer(dom.pending, 4, update("Search belts", "No query entered", null));
   await clear;
   assert.equal(dom.announcement.textContent, "");
-  assert.equal(dom.mutations[4].value, "");
+  t.mock.timers.runAll();
+  assert.equal(dom.announcement.textContent, "");
 
   const repeated = dom.submit();
   answer(
@@ -159,7 +164,19 @@ test("repeats live region updates for equal messages and preserves keyboard focu
   );
   await repeated;
   assert.equal(dom.announcement.textContent, "2 items need approval.");
-  assert.equal(dom.mutations[5].value, "2 items need approval.");
+  assert.deepEqual(
+    dom.mutations.map(({ value }) => value),
+    [
+      "2 results.",
+      "",
+      "2 results.",
+      "2 items need approval.",
+      "",
+      "2 items need approval.",
+      "",
+      "2 items need approval.",
+    ],
+  );
   assert.equal(dom.keyboardTarget.focusCount, 6);
   assert.equal(dom.document.activeElement, dom.keyboardTarget);
 });
@@ -187,4 +204,66 @@ test("an older response cannot overwrite a newer announcement or keyboard target
   assert.equal(dom.mutations.length, 1);
   assert.equal(dom.keyboardTarget.focusCount, 1);
   assert.equal(dom.document.activeElement, dom.keyboardTarget);
+});
+
+test("late responses leave the repeated count and focus intact across the timer", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const count = "1 result, 0 skipped sources.";
+  const dom = pickerDom(count);
+  const staleSearch = dom.submit();
+  const staleFailure = dom.submit();
+  const latest = dom.submit();
+  const oak = update("Search for Oak", "Oak", count);
+  answer(dom.pending, 2, oak);
+  await latest;
+
+  function checkPage(messages) {
+    assert.equal(dom.document.title, oak.title);
+    assert.equal(dom.heading.textContent, oak.title);
+    assert.equal(dom.main.innerHTML, oak.main);
+    assert.equal(dom.document.activeElement, dom.keyboardTarget);
+    assert.equal(dom.keyboardTarget.focusCount, 1);
+    assert.equal(dom.announcement.textContent, messages.at(-1));
+    assert.deepEqual(
+      dom.mutations.map(({ value }) => value),
+      messages,
+    );
+  }
+
+  checkPage([""]);
+  answer(dom.pending, 0, update("Earlier search", "Elm and ash", "2 results."));
+  await staleSearch;
+  checkPage([""]);
+  t.mock.timers.runAll();
+  checkPage(["", count]);
+  dom.pending[1]({ ok: false, status: 500 });
+  await staleFailure;
+  checkPage(["", count]);
+});
+
+test("a document without a window keeps the repeated count through a late failure", async (t) => {
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const count = "1 result, 0 skipped sources.";
+  const dom = pickerDom(count, null);
+  const older = dom.submit();
+  const newer = dom.submit();
+  const latest = update("Search for Oak", "Oak", count);
+  answer(dom.pending, 1, latest);
+  await newer;
+
+  function checkPage() {
+    assert.equal(dom.document.title, latest.title);
+    assert.equal(dom.heading.textContent, latest.title);
+    assert.equal(dom.main.innerHTML, latest.main);
+    assert.equal(dom.document.activeElement, dom.keyboardTarget);
+    assert.equal(dom.keyboardTarget.focusCount, 1);
+    assert.equal(dom.announcement.textContent, count);
+    assert.deepEqual(dom.mutations, [{ oldValue: count, value: count }]);
+  }
+
+  checkPage();
+  dom.pending[0]({ ok: false, status: 500 });
+  await older;
+  t.mock.timers.runAll();
+  checkPage();
 });
