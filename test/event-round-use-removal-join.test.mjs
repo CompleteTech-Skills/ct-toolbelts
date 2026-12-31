@@ -590,6 +590,85 @@ test("join matches across serialized session history reopen without extra event 
   }
 });
 
+test("session-use metadata includes uses in later rounds", () => {
+  const events = [
+    {
+      type: "load",
+      item: { kind: "skill", id: "later-use" },
+      cause: "user",
+      time: fixedTime,
+      round: 1,
+    },
+    {
+      type: "load",
+      item: { kind: "belt", id: "later-use" },
+      cause: "user",
+      time: fixedTime,
+      round: 1,
+    },
+    {
+      type: "unload",
+      item: { kind: "skill", id: "later-use" },
+      time: fixedTime,
+      round: 1,
+    },
+    {
+      type: "unload",
+      item: { kind: "belt", id: "later-use" },
+      time: fixedTime,
+      round: 1,
+    },
+    { type: "round-end", time: fixedTime, round: 1 },
+    {
+      type: "load",
+      item: { kind: "skill", id: "later-use" },
+      cause: "automatic",
+      time: fixedTime,
+      round: 2,
+    },
+    {
+      type: "load",
+      item: { kind: "belt", id: "later-use" },
+      cause: "automatic",
+      time: fixedTime,
+      round: 2,
+    },
+    {
+      type: "use",
+      item: { kind: "skill", id: "later-use" },
+      time: fixedTime,
+      round: 2,
+    },
+    {
+      type: "use",
+      item: { kind: "belt", id: "later-use" },
+      time: fixedTime,
+      round: 2,
+    },
+    {
+      type: "unload",
+      item: { kind: "skill", id: "later-use" },
+      time: fixedTime,
+      round: 2,
+    },
+    {
+      type: "unload",
+      item: { kind: "belt", id: "later-use" },
+      time: fixedTime,
+      round: 2,
+    },
+  ];
+
+  const report = joinRoundUseAndRemoval(events);
+  assert.equal(report.rounds[0].removals[0].usedInSession, true);
+  assert.equal(report.rounds[0].counts.neverUsedInSession, 0);
+  assert.equal(report.rounds[0].beltRemovals[0].usedInSession, true);
+  assert.equal(report.unfinished.removals[0].usedInSession, true);
+  assert.equal(report.unfinished.counts.neverUsedInSession, 0);
+  assert.equal(report.unfinished.beltRemovals[0].usedInSession, true);
+  assert.equal(report.totals.neverUsedInSession, 0);
+});
+
 test("invalid inputs and extra conversation fields are rejected", () => {
   assert.throws(() => joinRoundUseAndRemoval(null), TypeError);
   assert.throws(

@@ -132,6 +132,7 @@ function indexIntervalsByItem(
 function joinRoundSlice(
   roundTurnover: RoundItemTurnover,
   intervalsByItem: Map<string, LoadIntervalUseRecord[]>,
+  usedItemsInSession: ReadonlySet<string>,
 ): RoundUseRemovalSlice {
   const removals: RoundItemRemovalUseRecord[] = [];
   const usedInInterval: RoundItemRemovalUseRecord[] = [];
@@ -142,7 +143,7 @@ function joinRoundSlice(
 
   for (const entry of roundTurnover.departed) {
     if (entry.item.kind === "belt") {
-      beltRemovals.push(buildBeltRemoval(entry));
+      beltRemovals.push(buildBeltRemoval(entry, usedItemsInSession));
       counts.removedBelts += 1;
       continue;
     }
@@ -183,7 +184,7 @@ function joinRoundSlice(
       useCountInInterval: interval.useCount,
       priorLifetimeUseRound: interval.priorUseRound,
       priorLifetimeUseOnly: onlyPriorLifetimeUse,
-      usedInSession: entry.usedInSession,
+      usedInSession: usedItemsInSession.has(key),
     });
 
     removals.push(record);
@@ -200,7 +201,7 @@ function joinRoundSlice(
       if (onlyPriorLifetimeUse) {
         priorLifetimeUseOnly.push(record);
         counts.priorLifetimeUseOnly += 1;
-      } else {
+      } else if (!record.usedInSession) {
         counts.neverUsedInSession += 1;
       }
     }
@@ -220,6 +221,7 @@ function joinRoundSlice(
 
 function buildBeltRemoval(
   entry: RoundItemTurnoverEntry,
+  usedItemsInSession: ReadonlySet<string>,
 ): RoundBeltRemovalRecord {
   if (entry.unloadedRound === null) {
     throw new TypeError("Inconsistent session event projections");
@@ -233,7 +235,7 @@ function buildBeltRemoval(
     loadedAndRemovedInSameRound: entry.loadedAndRemovedInSameRound,
     carriedFromPreviousRound: entry.carriedFromPreviousRound,
     repeatedLoadCount: entry.repeatedLoadCount,
-    usedInSession: entry.usedInSession,
+    usedInSession: usedItemsInSession.has(itemKey(entry.item)),
   });
 }
 
@@ -257,11 +259,20 @@ export function joinRoundUseAndRemoval(
   const turnover = summarizeRoundItemTurnover(events);
   const useBeforeRemoval = summarizeUseBeforeRemoval(events);
   const intervalsByItem = indexIntervalsByItem(useBeforeRemoval.intervals);
+  const usedItemsInSession = new Set(
+    events
+      .filter((event) => event.type === "use")
+      .map((event) => itemKey(event.item)),
+  );
 
   const totals = emptyCounts();
   const rounds = Object.freeze(
     turnover.rounds.map((roundTurnover) => {
-      const slice = joinRoundSlice(roundTurnover, intervalsByItem);
+      const slice = joinRoundSlice(
+        roundTurnover,
+        intervalsByItem,
+        usedItemsInSession,
+      );
       addCounts(totals, slice.counts);
       return slice;
     }),
@@ -269,7 +280,7 @@ export function joinRoundUseAndRemoval(
 
   const unfinished =
     turnover.unfinished !== null
-      ? joinRoundSlice(turnover.unfinished, intervalsByItem)
+      ? joinRoundSlice(turnover.unfinished, intervalsByItem, usedItemsInSession)
       : null;
   if (unfinished !== null) {
     addCounts(totals, unfinished.counts);
