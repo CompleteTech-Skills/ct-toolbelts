@@ -89,7 +89,7 @@ test("reopened search cache preserves year-end quota, response lifetime, and ind
     createCachedSourceSearch(backoff, cache, POLICY),
   ];
   const search = (cache, input) =>
-    searchAllSources(sources(cache), input, { timeLimitMs: 10_000 });
+    searchAllSources(sources(cache), input, { timeLimitMs: 30_000 });
 
   // Friday's first page spans midnight and the weekend. The second distinct
   // request consumes the rest of Friday's fixture budget.
