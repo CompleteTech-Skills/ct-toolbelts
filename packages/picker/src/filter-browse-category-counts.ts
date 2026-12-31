@@ -95,7 +95,12 @@ export function categoryBrowseCountsView(
         el(
           "button",
           { type: "submit", id: `browse-category-${item.category}` },
-          `${item.category} (${item.total}; ${item.stated} stated, ${item.workedOut} worked out by Tool Belts)`,
+          `${item.category} (${item.total})`,
+        ),
+        el(
+          "p",
+          { "aria-label": `${item.category} category origins` },
+          `${item.stated} stated, ${item.workedOut} worked out by Tool Belts`,
         ),
       ),
     ),

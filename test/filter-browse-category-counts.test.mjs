@@ -144,6 +144,17 @@ test("changed task replaces only category and category buttons retain other form
     ),
   );
   assert.ok(securityForm);
+  const securityButton = descendants(
+    securityForm.children,
+    (node) => node.tag === "button",
+  )[0];
+  assert.equal(securityButton.children.join(""), "security (1)");
+  assert.ok(
+    descendants(securityForm.children, (node) => node.tag === "p").some(
+      (paragraph) =>
+        paragraph.children.join("") === "0 stated, 1 worked out by Tool Belts",
+    ),
+  );
   const hidden = descendants(
     securityForm.children,
     (node) => node.tag === "input",
