@@ -77,13 +77,19 @@ function escapeRegExp(text) {
   return text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
-function assertDisplayedCheckDate(html, expectedDate, expectStale = false) {
-  assert.match(html, new RegExp(`Last checked: ${escapeRegExp(expectedDate)}`));
-  if (expectStale) {
-    assert.match(html, /saved result is stale/);
-  } else {
-    assert.doesNotMatch(html, /saved result is stale/);
-  }
+function assertDisplayedCheckDate(
+  html,
+  expectedDate,
+  { staleLabel = false, hasSentence = false } = {},
+) {
+  const suffix = staleLabel ? " (saved result is stale)" : "";
+  assert.deepEqual(html.match(/Last checked:[^<]*/gi), [
+    `Last checked: ${expectedDate}${suffix}`,
+  ]);
+  assert.deepEqual(
+    html.match(/last checked on [^\s<]+/gi) ?? [],
+    hasSentence ? [`last checked on ${expectedDate}.`] : [],
+  );
 }
 
 test("batch straddling cache expiry keeps last successful check date, version scope, reuse, and person choice", async (t) => {
@@ -240,7 +246,10 @@ test("batch straddling cache expiry keeps last successful check date, version sc
     const html = renderNodes(screen.body);
     const withdrawn = result.noticeCheck.status === "warn";
     assert.equal(screen.stage, withdrawn ? "notice-review" : "belt");
-    assertDisplayedCheckDate(html, T0, withdrawn);
+    assertDisplayedCheckDate(html, T0, {
+      staleLabel: withdrawn,
+      hasSentence: !withdrawn,
+    });
     assert.doesNotMatch(html, new RegExp(escapeRegExp(T_EXPIRED)));
     assert.doesNotMatch(html, new RegExp(escapeRegExp(T_FAILED_LATER)));
   }
@@ -339,7 +348,7 @@ test("batch straddling cache expiry keeps last successful check date, version sc
       screen.stage,
       result.noticeCheck.status === "warn" ? "notice-review" : "belt",
     );
-    assertDisplayedCheckDate(html, T_REFRESHED, false);
+    assertDisplayedCheckDate(html, T_REFRESHED);
   }
 
   const freshScope = reviewWithdrawalVersionScope({
@@ -374,7 +383,9 @@ test("batch straddling cache expiry keeps last successful check date, version sc
   );
   const alphaGate = readWithdrawalReviewAction({}, alphaInput);
   assert.equal(alphaGate.stage, "notice-review");
-  assert.ok(renderNodes(alphaGate.body).includes(ALPHA_REASON_2));
+  const alphaGateHtml = renderNodes(alphaGate.body);
+  assertDisplayedCheckDate(alphaGateHtml, T_REFRESHED);
+  assert.ok(alphaGateHtml.includes(ALPHA_REASON_2));
 
   const alphaCancelled = readWithdrawalReviewAction(
     { action: ["cancel-notice"], request: ["req-choice-alpha"] },
@@ -391,14 +402,16 @@ test("batch straddling cache expiry keeps last successful check date, version sc
   );
   const betaGate = readWithdrawalReviewAction({}, betaInput);
   assert.equal(betaGate.stage, "notice-review");
-  assert.ok(renderNodes(betaGate.body).includes(BETA_REASON));
+  const betaGateHtml = renderNodes(betaGate.body);
+  assertDisplayedCheckDate(betaGateHtml, T_REFRESHED);
+  assert.ok(betaGateHtml.includes(BETA_REASON));
   const betaContinued = readWithdrawalReviewAction(
     { action: ["review-notice"], request: ["req-choice-beta"] },
     betaInput,
   );
   assert.equal(betaContinued.stage, "belt");
   const betaHtml = renderNodes(betaContinued.body);
-  assertDisplayedCheckDate(betaHtml, T_REFRESHED, false);
+  assertDisplayedCheckDate(betaHtml, T_REFRESHED, { hasSentence: true });
   assert.match(betaHtml, /does not approve loading/i);
 
   assert.equal(await readFile(filePath, "utf8"), rawAfterRefresh);
