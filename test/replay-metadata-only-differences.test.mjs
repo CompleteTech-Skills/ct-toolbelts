@@ -133,7 +133,7 @@ test("finds a later page after an earlier structurally matching page", () => {
   });
 });
 
-test("stops at an earlier structural failure and does not report later metadata", () => {
+test("reports an earlier structural failure and does not report later metadata", () => {
   const result = compareConnectorReplayMetadataOnlyDifferences(
     [failure(), success([listing("Beta", { description: "Before" })])],
     [
@@ -141,5 +141,21 @@ test("stops at an earlier structural failure and does not report later metadata"
       success([listing("Beta", { description: "After" })]),
     ],
   );
-  assert.deepEqual(result, { equal: true });
+  assert.deepEqual(result, {
+    equal: false,
+    structural: { request: 1, fields: ["failure-kind"] },
+  });
+});
+
+test("reports a request-count mismatch after all shared requests", () => {
+  assert.deepEqual(
+    compareConnectorReplayMetadataOnlyDifferences(
+      [success([listing("Alpha")])],
+      [success([listing("Alpha")]), failure()],
+    ),
+    {
+      equal: false,
+      structural: { request: 2, fields: ["request-count"] },
+    },
+  );
 });

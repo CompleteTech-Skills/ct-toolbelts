@@ -2,7 +2,10 @@ import type {
   ConnectorResult,
   SourceListing,
 } from "../../connectors/src/connector-contract.ts";
-import { compareConnectorReplayCombinedTrace } from "./connector-replay-combined-trace.ts";
+import {
+  compareConnectorReplayCombinedTrace,
+  type ConnectorReplayCombinedTraceDifference,
+} from "./connector-replay-combined-trace.ts";
 
 export type ConnectorReplayMetadataOnlyField =
   "provider" | "sourceVersion" | "description";
@@ -15,7 +18,8 @@ export type ConnectorReplayMetadataOnlyDifference = {
 
 export type ConnectorReplayMetadataOnlyDifferences =
   | { equal: true }
-  | { equal: false; difference: ConnectorReplayMetadataOnlyDifference };
+  | { equal: false; difference: ConnectorReplayMetadataOnlyDifference }
+  | { equal: false; structural: ConnectorReplayCombinedTraceDifference };
 
 const METADATA_FIELDS = [
   "provider",
@@ -95,11 +99,15 @@ export function compareConnectorReplayMetadataOnlyDifferences(
 ): ConnectorReplayMetadataOnlyDifferences {
   const sharedRequests = Math.min(first.length, second.length);
   for (let index = 0; index < sharedRequests; index += 1) {
-    if (
-      !compareConnectorReplayCombinedTrace([first[index]], [second[index]])
-        .equal
-    ) {
-      return { equal: true };
+    const structural = compareConnectorReplayCombinedTrace(
+      [first[index]],
+      [second[index]],
+    );
+    if (!structural.equal) {
+      return {
+        equal: false,
+        structural: { ...structural.difference, request: index + 1 },
+      };
     }
     const left = first[index];
     const right = second[index];
@@ -111,6 +119,15 @@ export function compareConnectorReplayMetadataOnlyDifferences(
         difference: { request: index + 1, ...difference },
       };
     }
+  }
+  if (first.length !== second.length) {
+    return {
+      equal: false,
+      structural: {
+        request: sharedRequests + 1,
+        fields: ["request-count"],
+      },
+    };
   }
   return { equal: true };
 }
