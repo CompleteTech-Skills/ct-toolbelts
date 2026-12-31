@@ -47,20 +47,27 @@ function containsNonGroupControl(
 function groupInstructions(
   nodes: readonly ViewNode[],
   radioNodes: ReadonlySet<ViewElement>,
-  describedByOtherControls: ReadonlySet<string>,
 ): string {
   const text: string[] = [];
+  let reachedRadio = false;
   const visit = (items: readonly ViewNode[]) => {
     for (const item of items) {
+      if (reachedRadio) return;
       if (typeof item === "string") {
         text.push(item);
-      } else if (
-        !new Set(["label", "input", "select", "textarea"]).has(
-          item.tag.toLowerCase(),
-        ) &&
-        !containsNonGroupControl(item, radioNodes) &&
-        !describedByOtherControls.has(attribute(item, "id") ?? "")
-      ) {
+      } else {
+        if (radioNodes.has(item)) {
+          reachedRadio = true;
+          return;
+        }
+        if (
+          new Set(["input", "select", "textarea"]).has(
+            item.tag.toLowerCase(),
+          ) ||
+          containsNonGroupControl(item, radioNodes)
+        ) {
+          continue;
+        }
         visit(item.children);
       }
     }
@@ -232,27 +239,12 @@ export function requiredFieldCueProblems(
       const legend = groupLegend(entry.ancestors);
       group = legend?.label ?? null;
       const radioNodes = new Set(related.map((item) => item.node));
-      const describedByOtherControls = new Set(
-        controls
-          .filter((item) => !radioNodes.has(item.node))
-          .flatMap((item) =>
-            (attribute(item.node, "aria-describedby") ?? "")
-              .split(/\s+/)
-              .filter(Boolean),
-          ),
-      );
       cueText = [
         label,
         group ?? "",
         ...(legend === null
           ? []
-          : [
-              groupInstructions(
-                legend.fieldset.children,
-                radioNodes,
-                describedByOtherControls,
-              ),
-            ]),
+          : [groupInstructions(legend.fieldset.children, radioNodes)]),
         ...related.flatMap((item) => [
           labelFor(item, elements),
           ...describedText(item, elements),

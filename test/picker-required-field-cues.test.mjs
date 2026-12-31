@@ -183,6 +183,35 @@ test("ignores fieldset text associated with a different control", () => {
   assert.deepEqual(requiredFieldCueProblems(plainControlContainer), []);
 });
 
+test("ignores bare and paragraph text after the first radio in its fieldset", () => {
+  const makeFieldset = (instruction) =>
+    el(
+      "fieldset",
+      {},
+      el("legend", {}, "Approval"),
+      el(
+        "label",
+        {},
+        el("input", { type: "radio", name: "choice", required: true }),
+        "Yes",
+      ),
+      el("label", {}, el("input", { type: "radio", name: "choice" }), "No"),
+      instruction,
+      el("input", { name: "comment" }),
+    );
+
+  assert.deepEqual(
+    requiredFieldCueProblems(view(makeFieldset("Comment (optional)"))),
+    [],
+  );
+  assert.deepEqual(
+    requiredFieldCueProblems(
+      view(makeFieldset(el("p", {}, "Comment (optional)"))),
+    ),
+    [],
+  );
+});
+
 test("ignores disabled controls, optional fields, and unexplained asterisks", () => {
   const candidate = view(
     el(
