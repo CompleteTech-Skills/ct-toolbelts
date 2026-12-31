@@ -134,12 +134,19 @@ function isNativeFocusable(
   return false;
 }
 
+function isHiddenOrInert(node: ElementNode): boolean {
+  return hasAttribute(node, "hidden") || hasAttribute(node, "inert");
+}
+
 function isTabbable(
   node: ElementNode,
   tag: string,
   ancestors: readonly ElementNode[],
   tabindex: number | null,
 ): boolean {
+  if (isHiddenOrInert(node) || ancestors.some(isHiddenOrInert)) {
+    return false;
+  }
   if (isDisabledControl(node, tag, ancestors) || isHiddenInput(node, tag)) {
     return false;
   }
