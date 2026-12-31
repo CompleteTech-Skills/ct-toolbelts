@@ -120,7 +120,7 @@ export function analyzeScoreOutcomeMatchedComposition(
       unknownCapacity: summarize(unknown),
       missingComparisons: KINDS.filter((kind) => !present.has(kind)),
     });
-    pairs.push(...taskPairs);
+    for (const pair of taskPairs) pairs.push(pair);
   }
   tasks.sort(
     (a, b) =>
@@ -149,7 +149,9 @@ function rate(summary: OutcomeSummary): string {
 }
 
 function outcomePair(pair: CompositionPair): string {
-  return `${pair.first.outcome}/${pair.second.outcome}`;
+  const describe = (record: ScoredOutcomeRecord): string =>
+    `${record.outcome} (${record.itemCount} items, ${record.percentUsed?.toFixed(1)}%)`;
+  return `${describe(pair.first)} / ${describe(pair.second)}`;
 }
 
 export function formatScoreOutcomeMatchedCompositionMarkdown(

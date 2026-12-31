@@ -172,6 +172,64 @@ test("reports opposite synthetic-agent outcomes and missing comparison groups", 
   assert.match(markdown, /missing comparison/);
 });
 
+test("shows the composition beside each paired outcome", () => {
+  const lowSuccess = measurement(
+    "ordered",
+    "agent-a@1",
+    2,
+    50,
+    10_000,
+    "success",
+  );
+  const highFailure = measurement(
+    "ordered",
+    "agent-a@1",
+    2,
+    100,
+    10_000,
+    "failure",
+  );
+  const first = formatScoreOutcomeMatchedCompositionMarkdown(
+    analyzeScoreOutcomeMatchedComposition([lowSuccess, highFailure]),
+  );
+  const reversed = formatScoreOutcomeMatchedCompositionMarkdown(
+    analyzeScoreOutcomeMatchedComposition([
+      measurement("ordered", "agent-a@1", 2, 100, 10_000, "success"),
+      measurement("ordered", "agent-a@1", 2, 50, 10_000, "failure"),
+    ]),
+  );
+
+  assert.match(
+    first,
+    /success \(2 items, 1\.0%\) \/ failure \(2 items, 2\.0%\)/,
+  );
+  assert.match(
+    reversed,
+    /success \(2 items, 2\.0%\) \/ failure \(2 items, 1\.0%\)/,
+  );
+  assert.notEqual(first, reversed);
+});
+
+test("appends a large set of generated pairs without argument spreading", () => {
+  const records = Array.from({ length: 600 }, (_, index) =>
+    measurement(
+      "large",
+      "agent-a@1",
+      1,
+      index + 1,
+      100_000,
+      index % 2 ? "failure" : "success",
+    ),
+  );
+  const report = analyzeScoreOutcomeMatchedComposition(records);
+
+  assert.equal(report.pairs.length, (600 * 599) / 2);
+  assert.equal(
+    report.groupSummaries["equal-count-different-percent"].total,
+    600,
+  );
+});
+
 test("does not compare across tasks or agent versions and handles empty input", () => {
   const report = analyzeScoreOutcomeMatchedComposition([
     measurement("one", "agent-a@1", 1, 100, 10_000, "success"),
