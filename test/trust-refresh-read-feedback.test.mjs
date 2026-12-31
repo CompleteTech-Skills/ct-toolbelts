@@ -58,6 +58,8 @@ test("refresh announces populated, unavailable, empty, and recovered reads accur
   const failed = await screen.actions[TRUST_REFRESH_ACTION]({});
   assert.match(failed.main, /could not be refreshed/i);
   assert.match(failed.announcement ?? "", /could not be refreshed/i);
+  assert.doesNotMatch(failed.main, /list refreshed\./i);
+  assert.doesNotMatch(failed.announcement ?? "", /list refreshed\./i);
   assert.doesNotMatch(failed.main, /trust-remove/);
   assert.match(failed.main, /Refresh/);
 
@@ -96,6 +98,7 @@ test("missing-row feedback does not claim refresh succeeded when its read fails"
   assert.match(result.main, /could not be read/i);
   assert.match(result.main, /Refresh/);
   assert.match(result.announcement ?? "", /could not be read/i);
+  assert.doesNotMatch(result.main, /list has been refreshed/i);
   assert.doesNotMatch(result.announcement ?? "", /list has been refreshed/i);
   assert.doesNotMatch(result.main, /trust-remove/);
 });

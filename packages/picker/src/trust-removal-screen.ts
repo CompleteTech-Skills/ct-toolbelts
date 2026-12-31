@@ -310,14 +310,15 @@ export function createTrustRemovalScreen(
   async function renderCurrent(
     message: string | null = null,
     isError = false,
-    readFailureMessage = "Current settings could not be read. Refresh to try again.",
+    readFailureMessage?: string,
   ) {
     const rows = await safeReadRows();
     const visibleMessage =
       rows === null
-        ? message === null
-          ? readFailureMessage
-          : `${message}\n\n${readFailureMessage}`
+        ? (readFailureMessage ??
+          (message === null
+            ? "Current settings could not be read. Refresh to try again."
+            : `${message}\n\nCurrent settings could not be read. Refresh to try again.`))
         : message === "List refreshed." && rows.length === 0
           ? "List refreshed. No saved entries."
           : message;
