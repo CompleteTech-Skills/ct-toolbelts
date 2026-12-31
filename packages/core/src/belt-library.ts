@@ -121,6 +121,12 @@ function validOrigin(value: unknown): value is BeltOrigin {
   return value === "saved" || value === "imported";
 }
 
+class UnreadableLibraryEntryError extends Error {
+  constructor(cause?: unknown) {
+    super("Existing library entry is unreadable", { cause });
+  }
+}
+
 export function openBeltLibrary(o: {
   root: string;
   read: ReadLibraryBelt;
@@ -131,14 +137,16 @@ export function openBeltLibrary(o: {
   const fs: LibraryFs = { ...defaultFs, ...o.fs };
   const filePath = (id: string) => join(root, `${id}.json`);
 
-  async function readEntry(id: string): Promise<LibraryEntry | undefined> {
+  async function readEntryOrThrow(
+    id: string,
+  ): Promise<LibraryEntry | undefined> {
     if (!validId.test(id)) return undefined;
     const path = filePath(id);
     let content: string;
     try {
       const info = await fs.lstat(path);
       if (!info.isFile() || info.isSymbolicLink())
-        throw new Error("Existing library entry is unreadable");
+        throw new UnreadableLibraryEntryError();
       content = await fs.readFile(path, "utf8");
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === "ENOENT") return undefined;
@@ -147,7 +155,7 @@ export function openBeltLibrary(o: {
     try {
       const raw: unknown = JSON.parse(content);
       if (!raw || typeof raw !== "object" || Array.isArray(raw))
-        throw new Error("Existing library entry is unreadable");
+        throw new UnreadableLibraryEntryError();
       const record = raw as Record<string, unknown>;
       if (
         record.format !== 1 ||
@@ -157,7 +165,7 @@ export function openBeltLibrary(o: {
         new Date(record.storedAt).toISOString() !== record.storedAt ||
         typeof record.text !== "string"
       )
-        throw new Error("Existing library entry is unreadable");
+        throw new UnreadableLibraryEntryError();
       const parsed = read(record.text, record.origin);
       if (
         !parsed.ok ||
@@ -165,7 +173,7 @@ export function openBeltLibrary(o: {
         typeof parsed.belt.version !== "string" ||
         beltId(record.origin, parsed.belt.name) !== id
       )
-        throw new Error("Existing library entry is unreadable");
+        throw new UnreadableLibraryEntryError();
       return {
         id,
         origin: record.origin,
@@ -175,7 +183,16 @@ export function openBeltLibrary(o: {
         text: record.text,
       };
     } catch (error) {
-      throw new Error("Existing library entry is unreadable", { cause: error });
+      throw new UnreadableLibraryEntryError(error);
+    }
+  }
+
+  async function readEntry(id: string): Promise<LibraryEntry | undefined> {
+    try {
+      return await readEntryOrThrow(id);
+    } catch (error) {
+      if (error instanceof UnreadableLibraryEntryError) return undefined;
+      throw error;
     }
   }
 
@@ -222,7 +239,7 @@ export function openBeltLibrary(o: {
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
         const existing = await readEntry(id);
-        if (!existing) throw new Error("Existing library entry is unreadable");
+        if (!existing) throw new UnreadableLibraryEntryError();
         return { status: "exists", entry: existing };
       }
     } finally {
@@ -436,5 +453,12 @@ export function openBeltLibrary(o: {
     return { entries, unreadable, rejected };
   }
 
-  return { put, list, listDetailed, get: readEntry, replaceIfUnchanged };
+  return {
+    put,
+    list,
+    listDetailed,
+    get: readEntry,
+    readOrThrow: readEntryOrThrow,
+    replaceIfUnchanged,
+  };
 }

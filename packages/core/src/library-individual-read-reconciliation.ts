@@ -1,7 +1,7 @@
 import type { LibraryEntry } from "./belt-library.ts";
 
 export type LibraryIndividualReader = {
-  get(id: string): Promise<LibraryEntry | undefined>;
+  readOrThrow(id: string): Promise<LibraryEntry | undefined>;
 };
 
 export type LibraryIndividualReadReconciliation =
@@ -18,7 +18,7 @@ export async function reconcileLibraryIndividualRead(
 ): Promise<LibraryIndividualReadReconciliation> {
   let current: LibraryEntry | undefined;
   try {
-    current = await library.get(selected.id);
+    current = await library.readOrThrow(selected.id);
   } catch {
     return { status: "read-failed" };
   }
