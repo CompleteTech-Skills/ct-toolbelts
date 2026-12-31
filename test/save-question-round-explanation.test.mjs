@@ -116,6 +116,28 @@ test("keeps candidate and automatic groups separate and clears unloads on automa
   });
 });
 
+test("does not report an unloaded belt item as an unloaded user addition", async () => {
+  const memory = openSaveMemory(memoryFile(undefined));
+  const explanation = await explainSaveQuestionRound({
+    memory,
+    project: "synthetic-project",
+    events: [
+      load("belt-item"),
+      unload("belt-item"),
+      load("extra-a"),
+      end(1),
+      end(2),
+    ],
+    beltItems: [item("belt-item")],
+  });
+  assert.deepEqual(explanation.breakdown, {
+    candidates: [item("extra-a")],
+    automatic: [],
+    belt: [item("belt-item")],
+    unloaded: [],
+  });
+});
+
 test("returns already-asked for a set that comes back", async () => {
   const memory = openSaveMemory(memoryFile(undefined));
   const events = [load("a"), load("b"), end(1), end(2)];
