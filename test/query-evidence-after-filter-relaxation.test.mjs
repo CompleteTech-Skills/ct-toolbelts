@@ -311,6 +311,64 @@ test("handles multiple pages exceeding searchIndex MAX_LIMIT (50) and more hidde
   );
 });
 
+test("scans 5,000 entries once per pass even when the first revealed hit is on a later page", () => {
+  const entries = Array.from({ length: 5000 }, (_, i) =>
+    cleanEntry({
+      id: `belt:ledger-${String(i).padStart(4, "0")}`,
+      name: "Ledger",
+      category: i < 2500 ? "security" : "business-and-finance",
+    }),
+  ).reverse();
+  const query = { text: "ledger", filters: { category: "security" }, limit: 5 };
+  const expected = searchIndex(entries, {
+    text: query.text,
+    offset: 2500,
+    limit: 1,
+  });
+  assert.equal(expected.hits.length, 1);
+  assert.equal(expected.nextOffset, 2501);
+
+  // Count visits to the first entry instead of timing the search.
+  const first = entries[0];
+  let scans = 0;
+  Object.defineProperty(entries, 0, {
+    get() {
+      scans++;
+      return first;
+    },
+  });
+
+  const result = explainFilterRelaxation(entries, query, "category", {
+    maxExamples: 1,
+  });
+  assert.deepEqual(result.baseline, {
+    total: 2500,
+    firstPageCount: 5,
+    beyondFirstPageTotal: 2495,
+    hiddenTotal: 2500,
+    hiddenPreviewCount: 3,
+  });
+  assert.deepEqual(result.relaxed, {
+    total: 5000,
+    hiddenTotal: 0,
+    hiddenBest: [],
+  });
+  assert.deepEqual(result.revealed, {
+    total: 2500,
+    beyondFirstPageTotal: 2500,
+    truncated: true,
+    examples: [
+      { ...expected.hits[0], relaxedIndex: 2500, beyondFirstPage: true },
+    ],
+  });
+  assert.equal(scans, 2);
+
+  scans = 0;
+  const unchanged = explainFilterRelaxation(entries, query, "task");
+  assert.equal(unchanged.revealed.total, 0);
+  assert.equal(scans, 1);
+});
+
 test("handles multiple simultaneous exclusions when removing one filter", () => {
   const entries = [
     cleanEntry({

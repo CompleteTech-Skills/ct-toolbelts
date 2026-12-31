@@ -1,12 +1,10 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
-  searchIndex,
+  searchAllIndexHits,
   type FieldMatch,
   type HiddenHit,
   type IndexFilters,
-  type IndexHit,
   type IndexQuery,
-  type IndexSearchResult,
 } from "./index-search.ts";
 
 export type FilterName = keyof IndexFilters;
@@ -109,47 +107,6 @@ function withoutFilter(
   return remaining;
 }
 
-function hasAnyFilter(filters: IndexFilters): boolean {
-  return (
-    filters.kind !== undefined ||
-    filters.category !== undefined ||
-    filters.task !== undefined ||
-    filters.useCase !== undefined
-  );
-}
-
-function collectAllPages(
-  entries: readonly IndexEntry[],
-  text: string,
-  filters: IndexFilters,
-): {
-  hits: IndexHit[];
-  total: number;
-  hidden: IndexSearchResult["hidden"];
-} {
-  const hits: IndexHit[] = [];
-  let offset = 0;
-  let total = 0;
-  let hidden: IndexSearchResult["hidden"] = { total: 0, best: [] };
-  const includeFilters = hasAnyFilter(filters);
-
-  for (;;) {
-    const pageQuery: IndexQuery = includeFilters
-      ? { text, filters, limit: MAX_LIMIT, offset }
-      : { text, limit: MAX_LIMIT, offset };
-    const page = searchIndex(entries, pageQuery);
-    if (offset === 0) {
-      total = page.total;
-      hidden = page.hidden;
-    }
-    hits.push(...page.hits);
-    if (page.nextOffset === undefined) break;
-    offset = page.nextOffset;
-  }
-
-  return { hits, total, hidden };
-}
-
 function cloneHiddenBest(hiddenBest: readonly HiddenHit[]): HiddenHit[] {
   return hiddenBest.map((item) => ({
     id: item.id,
@@ -160,7 +117,7 @@ function cloneHiddenBest(hiddenBest: readonly HiddenHit[]): HiddenHit[] {
 
 /**
  * Explain which previously hidden matches become visible when a single named
- * filter is removed from a text query, reusing `searchIndex` for both passes.
+ * filter is removed from a text query, ranking the index once per distinct search.
  */
 export function explainFilterRelaxation(
   entries: readonly IndexEntry[],
@@ -217,9 +174,9 @@ export function explainFilterRelaxation(
   const removed = isFilterActive(baselineFilters, filter);
   const remainingFilters = withoutFilter(baselineFilters, filter);
 
-  const baselinePass = collectAllPages(entries, query.text, baselineFilters);
+  const baselinePass = searchAllIndexHits(entries, query.text, baselineFilters);
   const relaxedPass = removed
-    ? collectAllPages(entries, query.text, remainingFilters)
+    ? searchAllIndexHits(entries, query.text, remainingFilters)
     : baselinePass;
 
   const baselineVisibleIds = new Set(baselinePass.hits.map((hit) => hit.id));
