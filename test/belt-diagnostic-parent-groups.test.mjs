@@ -34,7 +34,7 @@ test("groups server, nested tool, skill, and document problems at repairable par
   const result = readBelt(text, "portable");
   assert.equal(result.ok, false);
 
-  const grouped = groupBeltProblemsByParent(result);
+  const grouped = groupBeltProblemsByParent(result, text);
   assert.equal(grouped.ok, false);
   assert.equal(grouped.totalProblems, result.problems.length);
   assert.equal(grouped.affectedItems, 3);
@@ -96,7 +96,7 @@ test("keeps same-named tools on different servers distinct and counts tools once
   ].join("\n");
   const result = readBelt(text, "portable");
   assert.equal(result.ok, false);
-  const grouped = groupBeltProblemsByParent(result);
+  const grouped = groupBeltProblemsByParent(result, text);
   assert.equal(grouped.ok, false);
   assert.equal(grouped.distinctTools, 2);
   assert.deepEqual(
@@ -120,7 +120,7 @@ test("keeps root field and item errors separate", () => {
   ].join("\n");
   const result = readBelt(text, "portable");
   assert.equal(result.ok, false);
-  const grouped = groupBeltProblemsByParent(result);
+  const grouped = groupBeltProblemsByParent(result, text);
   assert.equal(grouped.ok, false);
   assert.ok(
     grouped.groups.some((group) => group.id === "document:format_version"),
@@ -153,7 +153,7 @@ test("refines generic item groups when later fields identify a skill or server",
   const result = readBelt(text, "portable");
   assert.equal(result.ok, false);
 
-  const grouped = groupBeltProblemsByParent(result);
+  const grouped = groupBeltProblemsByParent(result, text);
   assert.equal(grouped.ok, false);
   assert.deepEqual(
     grouped.groups
@@ -173,7 +173,10 @@ test("groups an invalid item kind as a generic item", () => {
   );
   assert.equal(result.ok, false);
 
-  const grouped = groupBeltProblemsByParent(result);
+  const grouped = groupBeltProblemsByParent(
+    result,
+    [...header, "items:", "  - kind: bogus"].join("\n"),
+  );
   assert.equal(grouped.ok, false);
   assert.deepEqual(
     grouped.groups.map(({ id, kind }) => [id, kind]),
@@ -181,8 +184,53 @@ test("groups an invalid item kind as a generic item", () => {
   );
 });
 
+test("uses declared item kinds when diagnostics mention fields from another kind", () => {
+  const toolText = [
+    ...header,
+    "items:",
+    "  - kind: tool",
+    "    server: alpha",
+    "    package: npm:@example/alpha@1.0.0",
+    "    tools:",
+    "      - name: valid_tool",
+    `        fingerprint: ${fingerprint}`,
+    "    name: stray",
+  ].join("\n");
+  const toolResult = readBelt(toolText, "portable");
+  assert.equal(toolResult.ok, false);
+  const toolGroups = groupBeltProblemsByParent(toolResult, toolText);
+  assert.equal(toolGroups.ok, false);
+  assert.deepEqual(
+    toolGroups.groups.map(({ id, kind }) => [id, kind]),
+    [["items[0]", "server"]],
+  );
+
+  const skillText = [
+    ...header,
+    "items:",
+    "  - kind: skill",
+    '    name: "bad name"',
+    "    repo: github.com/example/skills",
+    "    path: skills/example",
+    `    commit: ${"a".repeat(40)}`,
+    "    url: https://example.com/x",
+  ].join("\n");
+  const skillResult = readBelt(skillText, "portable");
+  assert.equal(skillResult.ok, false);
+  const skillGroups = groupBeltProblemsByParent(skillResult, skillText);
+  assert.equal(skillGroups.ok, false);
+  assert.deepEqual(
+    skillGroups.groups.map(({ id, kind }) => [id, kind]),
+    [["items[0]", "skill"]],
+  );
+});
+
 test("groups an unlocated parse failure as document-wide and a corrected document as empty", () => {
-  const broken = groupBeltProblemsByParent(readBelt("\tname: x\n", "portable"));
+  const brokenText = "\tname: x\n";
+  const broken = groupBeltProblemsByParent(
+    readBelt(brokenText, "portable"),
+    brokenText,
+  );
   assert.equal(broken.ok, false);
   assert.equal(broken.groups.length, 1);
   assert.equal(broken.groups[0].id, "document");
@@ -190,19 +238,18 @@ test("groups an unlocated parse failure as document-wide and a corrected documen
   assert.equal(broken.groups[0].problems[0].field, "$");
   assert.equal(broken.groups[0].problems[0].ordinal, 0);
 
+  const fixedText = [
+    ...header,
+    "items:",
+    "  - kind: skill",
+    "    name: repaired-skill",
+    "    repo: github.com/example/skills",
+    "    path: skills/repaired",
+    `    commit: ${"a".repeat(40)}`,
+  ].join("\n");
   const fixed = groupBeltProblemsByParent(
-    readBelt(
-      [
-        ...header,
-        "items:",
-        "  - kind: skill",
-        "    name: repaired-skill",
-        "    repo: github.com/example/skills",
-        "    path: skills/repaired",
-        `    commit: ${"a".repeat(40)}`,
-      ].join("\n"),
-      "portable",
-    ),
+    readBelt(fixedText, "portable"),
+    fixedText,
   );
   assert.deepEqual(fixed, {
     ok: true,

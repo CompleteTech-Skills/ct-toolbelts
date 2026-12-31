@@ -1,4 +1,5 @@
 import type { BeltProblem, ReadBeltResult } from "./belt-reader.ts";
+import { parse } from "yaml";
 
 export type BeltDiagnosticParentKind =
   "document" | "document-field" | "server" | "tool" | "skill" | "item";
@@ -42,7 +43,10 @@ const ITEM_FIELD = /^items\[(0|[1-9]\d*)\](?:$|\.|\[)/;
 const SKILL_FIELDS = new Set(["name", "repo", "path", "commit", "found_on"]);
 const SERVER_FIELDS = new Set(["server", "package", "url", "tools"]);
 
-function parentFor(field: string): Parent {
+function parentFor(
+  field: string,
+  declaredItemKinds: readonly unknown[],
+): Parent {
   const toolMatch = TOOL_FIELD.exec(field);
   if (toolMatch) {
     const itemIndex = Number(toolMatch[1]);
@@ -60,11 +64,17 @@ function parentFor(field: string): Parent {
     const itemIndex = Number(itemMatch[1]);
     const suffix = field.slice(itemMatch[0].length).replace(/^[.[]/, "");
     const fieldName = suffix.split(/[.[]/, 1)[0] ?? "";
-    const kind = SKILL_FIELDS.has(fieldName)
-      ? "skill"
-      : SERVER_FIELDS.has(fieldName)
-        ? "server"
-        : "item";
+    const declaredKind = declaredItemKinds[itemIndex];
+    const kind =
+      declaredKind === "skill" || declaredKind === "tool"
+        ? declaredKind === "tool"
+          ? "server"
+          : "skill"
+        : SKILL_FIELDS.has(fieldName)
+          ? "skill"
+          : SERVER_FIELDS.has(fieldName)
+            ? "server"
+            : "item";
     return { id: `items[${itemIndex}]`, kind, itemIndex };
   }
 
@@ -77,6 +87,7 @@ function parentFor(field: string): Parent {
 /** Group reader problems by the smallest repairable document, item, or tool parent. */
 export function groupBeltProblemsByParent(
   result: ReadBeltResult,
+  source: string,
 ): BeltDiagnosticParentGroups {
   if (result.ok) {
     return {
@@ -92,8 +103,28 @@ export function groupBeltProblemsByParent(
     string,
     { parent: Parent; problems: BeltDiagnosticParentProblem[] }
   >();
+  let declaredItemKinds: unknown[] = [];
+  try {
+    const document: unknown = parse(source);
+    if (
+      typeof document === "object" &&
+      document !== null &&
+      "items" in document
+    ) {
+      const items = (document as { items?: unknown }).items;
+      if (Array.isArray(items)) {
+        declaredItemKinds = items.map((item) =>
+          typeof item === "object" && item !== null && "kind" in item
+            ? (item as { kind?: unknown }).kind
+            : undefined,
+        );
+      }
+    }
+  } catch {
+    // Fall back to the diagnostic field names when the source is malformed.
+  }
   result.problems.forEach((problem, ordinal) => {
-    const parent = parentFor(problem.field);
+    const parent = parentFor(problem.field, declaredItemKinds);
     let bucket = buckets.get(parent.id);
     if (!bucket) {
       bucket = { parent, problems: [] };
