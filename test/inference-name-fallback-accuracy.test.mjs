@@ -111,8 +111,33 @@ test("labels and stated tasks never become inference evidence", () => {
     abstentions: 1,
     unlabelled: 0,
   });
+  assert.deepEqual(report.fallbackDisagreements, []);
   assert.deepEqual(item, before);
   assert.equal(inferFields(item.entry).tasks.origin, "stated");
+});
+
+test("disagreement label status uses the same exact task comparison as counts", () => {
+  const report = measureInferenceNameFallbackAccuracy([
+    {
+      entry: entry("case-only-label", "Check Invoice Totals"),
+      tasks: [{ verb: "check", object: "invoice totals" }],
+    },
+  ]);
+
+  assert.deepEqual(report.completeSample.fullEntry, {
+    correct: 0,
+    incorrect: 1,
+    abstentions: 0,
+    unlabelled: 0,
+  });
+  assert.deepEqual(report.fallbackDisagreements, [
+    {
+      id: "case-only-label",
+      fullEntry: [{ verb: "check", object: "Invoice Totals" }],
+      neutralName: undefined,
+      labelStatus: "incorrect",
+    },
+  ]);
 });
 
 test("rejects entries without a usable listing id", () => {

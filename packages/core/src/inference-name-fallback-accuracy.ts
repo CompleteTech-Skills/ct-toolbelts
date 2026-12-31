@@ -73,7 +73,9 @@ function taskOutcome(
 }
 
 function taskPrediction(entry: IndexEntry): Task[] | undefined {
-  return inferFields(structuredClone(entry)).tasks?.value;
+  const input = structuredClone(entry);
+  delete input.tasks;
+  return inferFields(input).tasks?.value;
 }
 
 function sameTasks(
@@ -83,7 +85,7 @@ function sameTasks(
   if (left === undefined || right === undefined) return left === right;
   if (left.length !== right.length) return false;
   const canonical = (task: Task): string =>
-    JSON.stringify([task.verb, task.object.toLowerCase()]);
+    JSON.stringify([task.verb, task.object]);
   return left
     .map(canonical)
     .sort()
