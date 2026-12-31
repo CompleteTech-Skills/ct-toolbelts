@@ -264,6 +264,96 @@ test("last owner removes unretained items and keeps in-context items counting", 
   assert.match(preview.message, /new session/i);
 });
 
+const hidden = tool("ops", "hidden", "x".repeat(140));
+const hiddenKey = itemKey(hidden);
+const hiddenEntry = { kind: "tool", name: "ops/hidden", tokens: 35 };
+
+for (const { scenario, loads, target } of [
+  { scenario: "last owner", loads: { solo: [hidden] }, target: "solo" },
+  {
+    scenario: "shared",
+    loads: { solo: [hidden], other: [hidden] },
+    target: "solo",
+  },
+  { scenario: "previously retained", loads: {}, target: undefined },
+]) {
+  test(`absent tool definition is excluded from current text (${scenario})`, () => {
+    const state = deepFreeze({
+      loads,
+      inContext: { [hiddenKey]: hiddenEntry },
+    });
+    const context = deepFreeze({
+      definitionAbsentKeys: [hiddenKey],
+      freeContext: 400,
+      residentTokens: { [hiddenKey]: 35 },
+    });
+
+    const preview = previewUnloadRelease(state, target, context);
+
+    assert.deepEqual(preview.plan, planUnload(state, target));
+    for (const score of [preview.before, preview.after]) {
+      assert.equal(score.itemCount, 0);
+      assert.equal(score.tokensUsed, 0);
+      assert.equal(score.contextCapacity, 435);
+    }
+    assert.doesNotMatch(
+      preview.message,
+      /35 tokens|counting|new session|previously retained/i,
+    );
+    assert.deepEqual(preview.retainedInContext, []);
+    assert.deepEqual(preview.previouslyRetained, []);
+    assert.deepEqual(
+      preview.leavesCompletely.map((m) => m.key),
+      scenario === "last owner" ? [hiddenKey] : [],
+    );
+    assert.deepEqual(
+      preview.sharedWithRemainingLoads,
+      scenario === "shared"
+        ? [
+            {
+              key: hiddenKey,
+              kind: "tool",
+              name: "ops/hidden",
+              remainingOwners: ["other"],
+              inContext: false,
+              tokens: 0,
+            },
+          ]
+        : [],
+    );
+  });
+}
+
+test("an absent definition only hides the matching tool, leaving other text counted", () => {
+  const state = deepFreeze({
+    loads: { solo: [hidden, skill("hidden")] },
+    inContext: {
+      [hiddenKey]: hiddenEntry,
+      "skill:hidden": { kind: "skill", name: "hidden", tokens: 12 },
+      "tool:other/hidden": { kind: "tool", name: "other/hidden", tokens: 18 },
+    },
+  });
+  const preview = previewUnloadRelease(state, undefined, {
+    totalContext: 10000,
+    definitionAbsentKeys: [hiddenKey, "skill:hidden"],
+  });
+
+  assert.deepEqual(
+    preview.retainedInContext.map((m) => m.key),
+    ["skill:hidden"],
+  );
+  assert.deepEqual(
+    preview.previouslyRetained.map((m) => m.key),
+    ["tool:other/hidden"],
+  );
+  assert.equal(preview.after.itemCount, 2);
+  assert.equal(preview.after.tokensUsed, 30);
+  assert.match(preview.message, /hidden \(12 tokens\)/);
+  assert.match(preview.message, /other\/hidden \(18 tokens\)/);
+  assert.match(preview.message, /new session/i);
+  assert.doesNotMatch(preview.message, /35 tokens/);
+});
+
 test("unknown target throws matching planUnload error without mutating state", () => {
   const state = deepFreeze({
     loads: {

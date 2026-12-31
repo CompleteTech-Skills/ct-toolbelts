@@ -221,6 +221,15 @@ export function previewUnloadRelease(
     }
   }
 
+  // Keep the original rows for planning and measured capacity, even when
+  // a tool definition no longer counts as current text.
+  const definitionAbsentKeys = new Set(context.definitionAbsentKeys);
+  const currentContext = new Map(
+    Object.entries(state.inContext).filter(
+      ([key, entry]) => entry.kind !== "tool" || !definitionAbsentKeys.has(key),
+    ),
+  );
+
   const leavesCompletely: PreviewMember[] = [];
   const sharedWithRemainingLoads: PreviewSharedMember[] = [];
   const retainedInContext: PreviewRetainedMember[] = [];
@@ -229,7 +238,7 @@ export function previewUnloadRelease(
     const item = candidateByKey.get(key)!;
     const name = displayName(item);
     const remainingOwners = remainingOwnersByKey.get(key) ?? [];
-    const inContext = Object.hasOwn(state.inContext, key);
+    const entry = currentContext.get(key);
 
     if (remainingOwners.length > 0) {
       sharedWithRemainingLoads.push({
@@ -237,15 +246,15 @@ export function previewUnloadRelease(
         kind: item.kind,
         name,
         remainingOwners: [...remainingOwners],
-        inContext,
-        tokens: inContext ? state.inContext[key]!.tokens : 0,
+        inContext: entry !== undefined,
+        tokens: entry?.tokens ?? 0,
       });
-    } else if (inContext) {
+    } else if (entry) {
       retainedInContext.push({
         key,
         kind: item.kind,
         name,
-        tokens: state.inContext[key]!.tokens,
+        tokens: entry.tokens,
       });
     } else {
       leavesCompletely.push({
@@ -256,9 +265,7 @@ export function previewUnloadRelease(
     }
   }
 
-  const previouslyRetained: PreviewRetainedMember[] = Object.entries(
-    state.inContext,
-  )
+  const previouslyRetained: PreviewRetainedMember[] = [...currentContext]
     .filter(([key]) => !beforeLoadedKeys.has(key))
     .sort(([a], [b]) => comparePlain(a, b))
     .map(([key, entry]) => ({
