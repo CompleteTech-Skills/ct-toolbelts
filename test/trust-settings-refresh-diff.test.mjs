@@ -239,6 +239,25 @@ test("shows a row removed by a second reader without writing to the store", asyn
   });
 });
 
+test("renders grant details for removed and added rows", () => {
+  const before = checkTrustState({
+    grants: [saved(makeGrant({ setting: "one-time" }), "Alpha")],
+    organizations: [],
+  });
+  const after = checkTrustState({
+    grants: [saved(makeGrant({ setting: "never-ask" }), "Alpha")],
+    organizations: [],
+  });
+
+  const diff = diffTrustSnapshots(before, after);
+  const html = renderTrustSettingsRefreshDiffPage(before, after);
+
+  assert.equal(diff.removed.length, 1);
+  assert.equal(diff.added.length, 1);
+  assert.match(html, /Removed entries[\s\S]*setting: one-time/);
+  assert.match(html, /Added entries[\s\S]*setting: never-ask/);
+});
+
 test("reports organization membership changes and stable-key detail changes", () => {
   const before = checkTrustState({
     grants: [

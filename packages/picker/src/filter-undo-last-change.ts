@@ -33,7 +33,17 @@ export function buildFilterUndoLastChange(
 ): FilterUndoLastChange {
   const previous = copyFilters(previousFilters);
   const current = copyFilters(currentFilters);
-  const currentEntries = applyIndexFilters(entries, current);
+  const currentEntries =
+    searchText === ""
+      ? applyIndexFilters(entries, current)
+      : entries.filter(
+          (entry) =>
+            searchIndex([entry], {
+              text: searchText,
+              filters: current,
+              limit: 1,
+            }).total > 0,
+        );
   if (currentEntries.length > 0) {
     return {
       available: false,

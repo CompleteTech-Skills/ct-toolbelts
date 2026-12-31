@@ -477,6 +477,16 @@ function formatChange(change: TrustFieldChange): string {
   return `${change.field}: ${formatFieldValue(change.before)} -> ${formatFieldValue(change.after)}`;
 }
 
+function formatEntryDetails(row: TrustRow): string | undefined {
+  const details = [
+    row.setting === null ? null : `setting: ${row.setting}`,
+    row.version === null ? null : `version: ${cleanText(row.version)}`,
+    row.savedAt === null ? null : `saved: ${cleanText(row.savedAt)}`,
+    row.membership === null ? null : `membership: ${row.membership}`,
+  ].filter((detail): detail is string => detail !== null);
+  return details.length === 0 ? undefined : details.join(" · ");
+}
+
 function renderEntryLine(identity: TrustRowIdentity, extra?: string): ViewNode {
   return el(
     "li",
@@ -520,7 +530,9 @@ export function renderTrustSettingsRefreshDiffView(
           el(
             "ul",
             {},
-            ...diff.removed.map((entry) => renderEntryLine(entry.identity)),
+            ...diff.removed.map((entry) =>
+              renderEntryLine(entry.identity, formatEntryDetails(entry.row)),
+            ),
           ),
         ),
       );
@@ -555,7 +567,9 @@ export function renderTrustSettingsRefreshDiffView(
           el(
             "ul",
             {},
-            ...diff.added.map((entry) => renderEntryLine(entry.identity)),
+            ...diff.added.map((entry) =>
+              renderEntryLine(entry.identity, formatEntryDetails(entry.row)),
+            ),
           ),
         ),
       );

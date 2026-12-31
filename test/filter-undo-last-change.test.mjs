@@ -32,7 +32,11 @@ function formValues(form) {
 
 test("category browsing can undo an empty category change and keeps search words", () => {
   const entries = [
-    entry("docs", { category: "documents-and-files", task: "PDFs" }),
+    entry("docs", {
+      category: "documents-and-files",
+      task: "convert PDFs",
+    }),
+    entry("security", { category: "security", task: "scan packages" }),
   ];
   const undo = buildFilterUndoLastChange(
     entries,
@@ -42,8 +46,11 @@ test("category browsing can undo an empty category change and keeps search words
   );
 
   assert.equal(undo.available, true);
-  assert.deepEqual(undo.restoredEntries, []);
-  assert.match(undo.announcement, /previous filters no longer match/);
+  assert.deepEqual(
+    undo.restoredEntries.map(({ id }) => id),
+    ["docs"],
+  );
+  assert.match(undo.announcement, /restore 1 result/);
   const values = formValues(undo.control);
   assert.deepEqual(values, {
     action: ["filter-index"],
