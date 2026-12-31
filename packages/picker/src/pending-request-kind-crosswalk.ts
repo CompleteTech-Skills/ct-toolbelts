@@ -176,6 +176,42 @@ function buildCrosswalkFromWaiting(
   });
 }
 
+// HTML normalizes line breaks and replaces NUL. FormData also replaces
+// unpaired surrogates. A separate field keeps literal JSON-looking IDs distinct.
+function requestIdField(id: string): Record<string, string> {
+  return /[\r\n\0\p{Cs}]/u.test(id)
+    ? { requestIdJson: JSON.stringify(id) }
+    : { requestId: id };
+}
+
+function decodeSelection(values: ActionValues): ActionValues {
+  if (
+    values == null ||
+    Array.isArray(values) ||
+    !Object.hasOwn(values, "requestIdJson")
+  ) {
+    return values;
+  }
+
+  const encoded = values.requestIdJson;
+  // Leave the ID empty for the shared selector to reject ambiguous or malformed input.
+  const requestId: string[] = [];
+  if (
+    !Object.hasOwn(values, "requestId") &&
+    Array.isArray(encoded) &&
+    encoded.length === 1 &&
+    typeof encoded[0] === "string"
+  ) {
+    try {
+      const id: unknown = JSON.parse(encoded[0]);
+      if (typeof id === "string") requestId.push(id);
+    } catch {
+      // Invalid JSON is an invalid selection.
+    }
+  }
+  return { ...values, requestId };
+}
+
 function renderSiblingEntry(entry: PendingRequestKindCrosswalkEntry): ViewNode {
   const itemName = cleanText(entry.itemName);
   const itemId = cleanText(entry.itemId);
@@ -212,7 +248,7 @@ function renderSiblingEntry(entry: PendingRequestKindCrosswalkEntry): ViewNode {
     ),
     actionForm(
       OPEN_PENDING_REQUEST_ACTION,
-      { requestId: entry.id },
+      requestIdField(entry.id),
       el(
         "button",
         { type: "submit" },
@@ -350,7 +386,10 @@ export function readPendingRequestCrosswalkSelection(
   // A reader can return a new queue state on each call. Refresh once per selection.
   const requests = queue.list();
   const snapshot = { list: () => requests };
-  const selection = readPendingRequestSelection(values, snapshot);
+  const selection = readPendingRequestSelection(
+    decodeSelection(values),
+    snapshot,
+  );
   if (selection.status !== "open") {
     return selection;
   }

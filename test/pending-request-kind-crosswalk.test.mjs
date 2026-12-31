@@ -660,3 +660,120 @@ test("crosswalk sanitizes control and bidi characters in rendered output", () =>
   assert.doesNotMatch(html, /[\u0007\u200e\u202e]/);
   assert.match(html, /Flagged item/);
 });
+
+// Model HTML input preprocessing and the entities emitted by renderNodes,
+// then use the picker's FormData and URLSearchParams submission path.
+function inspectForms(section) {
+  const html = renderNodes([section])
+    .replace(/\r\n?/g, "\n")
+    .replace(/\0/g, "\uFFFD");
+  const forms = [];
+  for (const [form] of html.matchAll(/<form\b[^>]*>.*?<\/form>/gs)) {
+    const data = new FormData();
+    for (const [, name, value] of form.matchAll(
+      /<input type="hidden" name="([^"]+)" value="([^"]*)">/g,
+    )) {
+      data.append(
+        name,
+        value
+          .replaceAll("&quot;", '"')
+          .replaceAll("&#39;", "'")
+          .replaceAll("&lt;", "<")
+          .replaceAll("&gt;", ">")
+          .replaceAll("&amp;", "&"),
+      );
+    }
+    const body = new URLSearchParams(data).toString();
+    const values = Object.create(null);
+    for (const [key, value] of new URLSearchParams(body)) {
+      (values[key] ??= []).push(value);
+    }
+    assert.deepEqual(values.action, [OPEN_PENDING_REQUEST_ACTION]);
+    forms.push(values);
+  }
+  return forms;
+}
+
+test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot reopen", () => {
+  const {
+    queue,
+    created: [download, load],
+  } = makeApprovalPair();
+  const score = queue.add({ ...load, kind: "score", reason: "Review score" });
+  const reopened = createWaitingRequests({
+    now: () => new Date("2026-12-31T12:00:00.000Z"),
+    newId: () => "unused",
+    saved: {
+      format: 1,
+      requests: [
+        download,
+        { ...load, id: "req\r\n2" },
+        { ...score, id: "req\n2" },
+      ],
+    },
+  });
+  const before = reopened.snapshot();
+  const result = readPendingRequestCrosswalkSelection(
+    { requestId: [download.id] },
+    reopened,
+  );
+  assert.equal(result.status, "open");
+  const forms = inspectForms(result.section);
+  assert.equal(forms.length, 2);
+  for (const [index, expected] of before.requests.slice(1).entries()) {
+    const opened = readPendingRequestCrosswalkSelection(forms[index], reopened);
+    assert.equal(opened.status, "open");
+    assert.deepEqual(opened.crosswalk.current, expected);
+  }
+  assert.deepEqual(reopened.snapshot(), before);
+
+  reopened.answer("req\r\n2", "no", "person");
+  const stale = readPendingRequestCrosswalkSelection(forms[0], reopened);
+  assert.equal(stale.status, "refreshed");
+  assert.equal(stale.reason, "stale-or-missing");
+});
+
+test("Inspect preserves a lone sibling ID through HTML and form conversion", () => {
+  const {
+    created: [download, load],
+  } = makeApprovalPair();
+  const literalJson = JSON.stringify("req\r\n2");
+  for (const id of [
+    "req\r\n2",
+    "req\r2",
+    "req\u0000end",
+    "req\ud800end",
+    'req\r" & <item> + %',
+    literalJson,
+  ]) {
+    const { reader } = makeSnapshotReader([download, { ...load, id }]);
+    const section = renderPendingRequestKindCrosswalkSection(
+      buildPendingRequestKindCrosswalk(download, reader),
+    );
+    const [values] = inspectForms(section);
+    const opened = readPendingRequestCrosswalkSelection(values, reader);
+    assert.equal(opened.status, "open");
+    assert.equal(opened.crosswalk.current.id, id);
+    if (id === literalJson) assert.deepEqual(values.requestId, [id]);
+  }
+});
+
+test("invalid or ambiguous encoded selections refresh without opening a request", () => {
+  const {
+    queue,
+    created: [download, load],
+  } = makeApprovalPair();
+  const encoded = JSON.stringify(load.id);
+  for (const fields of [
+    { requestIdJson: [encoded], requestId: [download.id] },
+    { requestIdJson: [encoded, encoded] },
+    { requestIdJson: ["invalid"] },
+    { requestIdJson: ["42"] },
+    { requestIdJson: [JSON.stringify([load.id])] },
+    { requestIdJson: [encoded], action: ["approve-now"] },
+  ]) {
+    const result = readPendingRequestCrosswalkSelection(fields, queue);
+    assert.equal(result.status, "refreshed");
+    assert.equal(result.reason, "invalid-selection");
+  }
+});
