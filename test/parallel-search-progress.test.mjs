@@ -1,5 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import vm from "node:vm";
 import { searchAllSources } from "../packages/core/src/parallel-search.ts";
 
 function deferred() {
@@ -568,6 +569,44 @@ test("catches rejected async observer promises and keeps remaining sources runni
   assert.equal(timers.activeCount(), 0);
   assert.deepEqual(events, ["fast", "pending"]);
   assert.deepEqual(result, {
+    found: [{ source: "fast", results: ["a"], more: false }],
+    skipped: [
+      {
+        source: "pending",
+        reason: "timeout",
+        message: "Source search timed out.",
+      },
+    ],
+  });
+});
+
+test("catches rejected observer promises from another realm", async () => {
+  const timers = createFakeTimers();
+  const fast = deferred();
+  const pending = deferred();
+  const resultPromise = searchAllSources(
+    [
+      { source: "fast", search: () => fast.promise },
+      { source: "pending", search: () => pending.promise },
+    ],
+    "q",
+    {
+      timeLimitMs: 100,
+      startTimer: timers.startTimer,
+      onSource() {
+        return vm.runInNewContext(
+          "Promise.reject(new Error('observer failed'))",
+        );
+      },
+    },
+  );
+
+  fast.resolve({ ok: true, results: ["a"] });
+  await flush();
+  assert.equal(timers.activeCount(), 1);
+
+  timers.advanceBy(100);
+  assert.deepEqual(await resultPromise, {
     found: [{ source: "fast", results: ["a"], more: false }],
     skipped: [
       {

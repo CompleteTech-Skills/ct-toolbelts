@@ -219,8 +219,7 @@ export function searchAllSources<I, R>(
                 : { retryAt: state.retryAt }),
             };
       try {
-        const returned: unknown = onSource(outcome);
-        if (returned instanceof Promise) void returned.catch(() => {});
+        void Promise.resolve(onSource(outcome)).catch(() => {});
       } catch {
         // Leave the deadline and remaining sources intact if the observer throws.
       }
