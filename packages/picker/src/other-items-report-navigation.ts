@@ -8,6 +8,7 @@ import {
   otherItemsSection,
   summarizeOtherItems,
   type OtherItem,
+  type OtherItemsSummary,
 } from "./other-items.ts";
 
 export type OtherItemsBrowseKind = "any" | "skill" | "tool";
@@ -103,6 +104,17 @@ function filterItems(
   );
 }
 
+function formatEstimate(summary: OtherItemsSummary): string {
+  if (summary.unknownSizes === summary.count) {
+    return "Size not known";
+  }
+  const unknownNote =
+    summary.unknownSizes === 0
+      ? ""
+      : `, plus ${summary.unknownSizes} ${summary.unknownSizes === 1 ? "item" : "items"} of unknown size`;
+  return `about ${summary.knownTokens} tokens (estimate)${unknownNote}`;
+}
+
 function sectionForBrowse(
   report: OtherItemsReport,
   state: Required<OtherItemsReportNavigation>,
@@ -113,10 +125,7 @@ function sectionForBrowse(
 
   const items = filterItems(report.items, state);
   const summary = summarizeOtherItems(report.items);
-  const estimate =
-    summary.unknownSizes === summary.count
-      ? "Size not known"
-      : `about ${summary.knownTokens} tokens (estimate)${summary.unknownSizes === 0 ? "" : `, plus ${summary.unknownSizes} ${summary.unknownSizes === 1 ? "item" : "items"} of unknown size`}`;
+  const estimate = formatEstimate(summary);
   const details: ViewElement[] = [expandControl(state.expanded)];
   if (state.expanded) {
     details.push(browseControls(state));
@@ -124,11 +133,12 @@ function sectionForBrowse(
       details.push(el("p", {}, "No items match these filters."));
     } else {
       const filteredSummary = summarizeOtherItems(items);
+      const filteredEstimate = formatEstimate(filteredSummary);
       details.push(
         el(
           "p",
           {},
-          `Showing ${filteredSummary.count} ${filteredSummary.count === 1 ? "item" : "items"}.`,
+          `Showing ${filteredSummary.count} ${filteredSummary.count === 1 ? "item" : "items"}. Filtered subtotal: ${filteredEstimate}`,
         ),
         el(
           "ul",
