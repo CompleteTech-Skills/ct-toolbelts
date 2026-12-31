@@ -316,6 +316,17 @@ function valueMatchesAllWords(
   return true;
 }
 
+/** Check one field value using the same normalization and stemming as searchIndex. */
+export function searchValueMatchesQueryWord(
+  value: string,
+  word: string,
+): boolean {
+  const queryWords = toQueryWords(word);
+  if (queryWords.length === 0) return false;
+  const tokens = toFieldTokens(value);
+  return queryWords.every((queryWord) => valueMatchesWord(tokens, queryWord));
+}
+
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
 }
