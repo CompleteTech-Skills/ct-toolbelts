@@ -26,7 +26,6 @@ const validScopes = new Set<string>([
 const validIdPrefixPattern = /^[A-Za-z0-9][A-Za-z0-9:_-]*$/;
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
-let nextGeneratedId = 0;
 
 function cleanText(value: string): string {
   return value.replace(unsafeTextPattern, "");
@@ -126,8 +125,10 @@ export function approvalChoiceFields(
   const { idPrefix, subjectName } = parseFieldOptions(options);
   const selected =
     current === null ? "one-time" : current === "never-ask" ? null : current;
-  const uniqueIdPrefix = idPrefix ?? `approval-instance-${++nextGeneratedId}`;
-  const baseId = `approval-${uniqueIdPrefix}-${scope}`;
+  const baseId =
+    idPrefix === undefined
+      ? `approval-${scope}`
+      : `approval-${idPrefix}-${scope}`;
   const legendText =
     subjectName === undefined
       ? `Approval for this ${scope}`

@@ -75,6 +75,10 @@ test("pairs a unique nested path move and retains versions, warning, link, and s
   assert.equal(result.currentVersion, newCommit);
   assert.equal(result.warningText, evidence.warningText);
   assert.equal(result.changesUrl, evidence.changesUrl);
+  assert.equal(
+    result.summaryText,
+    `Cached folder comparison for ${folder} (${oldCommit} to ${newCommit}): 1 added, 1 mode-only. File contents are not shown.`,
+  );
 
   const html = renderNodes([noticeFolderRenamePairsView(result)]);
   assert.match(html, /Possible moves/);
@@ -121,6 +125,25 @@ test("does not pair an edited replacement or paths without supplied cache bytes"
   assert.deepEqual(result.possibleMoves, []);
   assert.deepEqual(result.added, ["replacement.md", "uncached-new.md"]);
   assert.deepEqual(result.removed, ["original.md", "uncached-old.md"]);
+});
+
+test("missing candidate bytes cannot make an ambiguous duplicate look unique", async () => {
+  const evidence = await evidenceFor({
+    added: ["new.md"],
+    removed: ["old1.md", "old2.md"],
+    byteChanged: [],
+    executableOnly: [],
+    executableChanged: [],
+  });
+  const same = bytes("same");
+  const result = pairNoticeFolderRenames({
+    evidence,
+    previousFiles: new Map([["old1.md", same]]),
+    currentFiles: new Map([["new.md", same]]),
+  });
+  assert.deepEqual(result.possibleMoves, []);
+  assert.deepEqual(result.added, ["new.md"]);
+  assert.deepEqual(result.removed, ["old1.md", "old2.md"]);
 });
 
 test("unavailable cached comparison yields no move suggestions", async (t) => {

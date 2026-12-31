@@ -1,6 +1,9 @@
 /** Read-only possible-move hints for cached folder update notices. */
 
-import type { NoticeFolderChangeEvidence } from "./notice-folder-change-evidence.ts";
+import {
+  changedSummaryText,
+  type NoticeFolderChangeEvidence,
+} from "./notice-folder-change-evidence.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 import { noticeFolderChangeEvidenceView } from "./notice-folder-change-evidence.ts";
 
@@ -37,17 +40,18 @@ export function pairNoticeFolderRenames(
   const { evidence, previousFiles, currentFiles } = input;
   const removedByBytes = new Map<string, string[]>();
   const addedByBytes = new Map<string, string[]>();
-  for (const path of evidence.removed) {
-    const bytes = previousFiles.get(path);
-    if (!bytes) continue;
+  const hasCompleteCandidateBytes =
+    evidence.removed.every((path) => previousFiles.has(path)) &&
+    evidence.added.every((path) => currentFiles.has(path));
+  for (const path of hasCompleteCandidateBytes ? evidence.removed : []) {
+    const bytes = previousFiles.get(path)!;
     const key = bytesKey(bytes);
     const paths = removedByBytes.get(key) ?? [];
     paths.push(path);
     removedByBytes.set(key, paths);
   }
-  for (const path of evidence.added) {
-    const bytes = currentFiles.get(path);
-    if (!bytes) continue;
+  for (const path of hasCompleteCandidateBytes ? evidence.added : []) {
+    const bytes = currentFiles.get(path)!;
     const key = bytesKey(bytes);
     const paths = addedByBytes.get(key) ?? [];
     paths.push(path);
@@ -72,15 +76,25 @@ export function pairNoticeFolderRenames(
   const removed = Object.freeze(
     evidence.removed.filter((path) => !pairedRemoved.has(path)),
   );
+  const counts = Object.freeze({
+    ...evidence.counts,
+    added: added.length,
+    removed: removed.length,
+  });
   return Object.freeze({
     ...evidence,
     added,
     removed,
-    counts: Object.freeze({
-      ...evidence.counts,
-      added: added.length,
-      removed: removed.length,
-    }),
+    counts,
+    summaryText:
+      evidence.status === "changed"
+        ? changedSummaryText(
+            evidence.folder,
+            evidence.previousVersion,
+            evidence.currentVersion,
+            counts,
+          )
+        : evidence.summaryText,
     possibleMoves: Object.freeze(possibleMoves),
   });
 }

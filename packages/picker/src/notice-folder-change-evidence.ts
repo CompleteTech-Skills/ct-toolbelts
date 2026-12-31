@@ -112,7 +112,7 @@ function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
-function changedSummaryText(
+export function changedSummaryText(
   folder: string,
   previousVersion: string,
   currentVersion: string,

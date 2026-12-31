@@ -13,13 +13,31 @@ import {
 } from "./notice-unread-change-return.ts";
 
 function historyItemKey(item: RevertedHistoryItem): string {
-  return item.itemKey;
+  return item.kind === "skill"
+    ? JSON.stringify([
+        "skill",
+        normalizeRepository(item.repository),
+        item.folder,
+        item.name,
+      ])
+    : JSON.stringify(["tool", item.server, item.name]);
 }
 
 function unreadHistoryKey(entry: ResolvedUnreadChange): string {
   return entry.kind === "skill"
-    ? JSON.stringify(["skill", entry.repository, entry.folder, entry.name])
+    ? JSON.stringify([
+        "skill",
+        normalizeRepository(entry.repository),
+        entry.folder,
+        entry.name,
+      ])
     : JSON.stringify(["tool", entry.server, entry.name]);
+}
+
+function normalizeRepository(repository: string | null): string | null {
+  if (repository === null) return null;
+  const withoutPrefix = repository.replace(/^github\.com\//i, "");
+  return withoutPrefix.toLowerCase();
 }
 
 function historyMatchesViewed(
@@ -31,7 +49,8 @@ function historyMatchesViewed(
     viewed !== null &&
     item.kind === viewed.kind &&
     item.name === viewed.name &&
-    item.repository === viewed.repository &&
+    normalizeRepository(item.repository) ===
+      normalizeRepository(viewed.repository) &&
     item.folder === viewed.folder &&
     item.server === viewed.server &&
     item.previousVersion === viewed.previousVersion &&
@@ -66,7 +85,11 @@ export function refreshRevertedNoticeComparisonReturn(
   const analyzed = analyzeRevertedVersionHistory(history);
   const latest = [...analyzed.entries]
     .reverse()
-    .find((item) => historyMatchesViewed(item, state));
+    .find(
+      (item) =>
+        historyMatchesViewed(item, state) &&
+        item.index >= (state.viewed?.historyLengthAtOpen ?? history.length),
+    );
   if (latest?.repeatedEdge !== true) return result;
 
   const replacementIndex = result.entries.findIndex(

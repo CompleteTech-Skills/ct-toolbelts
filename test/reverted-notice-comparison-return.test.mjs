@@ -37,23 +37,27 @@ function historySkill(input) {
   return { notice, folder: input.folder };
 }
 
-function inspect(state, index = 0) {
-  return applyNoticeUnreadChangeReturnAction(state, {
-    action: [OPEN_CHANGE_COMPARISON_ACTION],
-    change: [state.entries[index].changeKey],
-  });
+function inspect(state, index = 0, historyLengthAtOpen = null) {
+  return applyNoticeUnreadChangeReturnAction(
+    state,
+    {
+      action: [OPEN_CHANGE_COMPARISON_ACTION],
+      change: [state.entries[index].changeKey],
+    },
+    historyLengthAtOpen,
+  );
 }
 
 test("a repeated A to B return updates the matching unread row and keeps its comparison", () => {
   const first = skill("sample", A, B);
   const other = skill("other", A, B);
-  const state = inspect(createNoticeUnreadChangeReturn([first, other]));
   const history = [
     historySkill(first),
     historySkill(skill("sample", B, A)),
     historySkill(skill("sample", A, B)),
     historySkill(other),
   ];
+  const state = inspect(createNoticeUnreadChangeReturn([first, other]), 0, 1);
 
   const refreshed = refreshRevertedNoticeComparisonReturn(
     state,
@@ -75,6 +79,28 @@ test("a repeated A to B return updates the matching unread row and keeps its com
   assert.ok(update.main.includes(refreshed.entries[0].notice.changesUrl));
   assert.match(update.main, new RegExp(A));
   assert.match(update.main, new RegExp(B));
+});
+
+test("an unchanged history refresh does not supersede the opened occurrence", () => {
+  const first = skill("sample", A, B);
+  const history = [
+    historySkill(first),
+    historySkill(skill("sample", B, A)),
+    historySkill(skill("sample", A, B)),
+  ];
+  const state = inspect(
+    createNoticeUnreadChangeReturn([first]),
+    0,
+    history.length,
+  );
+  const refreshed = refreshRevertedNoticeComparisonReturn(
+    state,
+    [first],
+    history,
+  );
+  assert.equal(refreshed.mode, "detail");
+  assert.equal(refreshed.lastOutcome, "inspecting");
+  assert.equal(refreshed.activeIndex, 0);
 });
 
 test("history for another item with the same version labels does not update the viewed notice", () => {
@@ -138,4 +164,22 @@ test("tool warnings without a comparison target remain intelligible", () => {
     renderNoticeUnreadChangeReturnUpdate(refreshed).main,
     /No comparison is available/,
   );
+});
+
+test("matches owner/repo and github.com/owner/repo as the same skill identity", () => {
+  const unprefixed = skill("sample", A, B);
+  unprefixed.changedItem.repository = "example-org/sample-skills";
+  const history = [
+    historySkill(unprefixed),
+    historySkill(skill("sample", B, A)),
+    historySkill(skill("sample", A, B)),
+  ];
+  const state = inspect(createNoticeUnreadChangeReturn([unprefixed]), 0, 1);
+  const refreshed = refreshRevertedNoticeComparisonReturn(
+    state,
+    [unprefixed],
+    history,
+  );
+  assert.equal(refreshed.lastOutcome, "superseded");
+  assert.equal(refreshed.replacementIndex, 0);
 });
