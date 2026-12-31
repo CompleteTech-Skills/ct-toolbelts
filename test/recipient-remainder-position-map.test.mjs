@@ -223,6 +223,57 @@ test("a fresh recheck restoring an item produces new remaining positions", () =>
   );
 });
 
+test("a recheck rejects an earlier proposal containing a now excluded row", () => {
+  const items = [localServer("a", ["check"]), localServer("b", ["check"])];
+  const reviewFor = (present) =>
+    reviewRecipientRemainderProvenance({
+      items,
+      facts: facts(new Set(), [present]),
+      choice: "load-rest",
+    });
+  const earlier = reviewFor("a");
+  const current = reviewFor("b");
+  const result = mapFor(items, current);
+  assert.equal(result.canLoad, true);
+  assert.deepEqual(
+    result.rows.map(({ remainingPosition, omissionReason }) => [
+      remainingPosition,
+      omissionReason,
+    ]),
+    [
+      [null, "server-without-address"],
+      [1, null],
+    ],
+  );
+  assert.throws(
+    () =>
+      recipientRemainderPositionMap(
+        previewRows(items),
+        items,
+        current,
+        earlier.proposedItems,
+      ),
+    /Remainder row/,
+  );
+});
+
+test("filtering out the last tool leaves no load action even with a server entry", () => {
+  const items = [server("primary", ["check"])];
+  const review = reviewRecipientRemainderProvenance({
+    items,
+    facts: facts(new Set()),
+    choice: "load-all",
+  });
+  const result = recipientRemainderPositionMap(
+    previewRows(items),
+    items,
+    review,
+    [{ ...items[0], tools: [] }],
+  );
+  assert.equal(result.canLoad, false);
+  assert.equal(result.rows[0].remainingPosition, null);
+});
+
 test("cancelled and empty remainders have no load action", () => {
   const items = [localServer("unavailable", ["blocked"])];
   const cancelled = reviewRecipientRemainderProvenance({

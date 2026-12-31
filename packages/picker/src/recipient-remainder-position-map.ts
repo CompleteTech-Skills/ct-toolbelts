@@ -3,7 +3,10 @@
 import type { ImportRow } from "../../core/src/import-preview.ts";
 import type { BeltItem } from "../../core/src/belt-reader.ts";
 import type { RecipientRemainderProvenanceReview } from "../../core/src/recipient-remainder-provenance.ts";
-import type { UnavailableReason } from "../../core/src/unavailable-items.ts";
+import type {
+  LoadableItem,
+  UnavailableReason,
+} from "../../core/src/unavailable-items.ts";
 
 type RowIdentity =
   | {
@@ -36,7 +39,7 @@ export type RecipientRemainderPositionMap = {
   readonly canLoad: boolean;
 };
 
-function rowsForItem(item: BeltItem): RowIdentity[] {
+function rowsForItem(item: LoadableItem): RowIdentity[] {
   if (item.kind === "skill") {
     return [
       {
@@ -86,93 +89,58 @@ export function recipientRemainderPositionMap(
   review: RecipientRemainderProvenanceReview,
   remainderItems: readonly BeltItem[] = review.proposedItems,
 ): RecipientRemainderPositionMap {
-  const originalByItem = new Map<number, number[]>();
-  let rowPosition = 0;
-  for (
-    let itemPosition = 0;
-    itemPosition < originalItems.length;
-    itemPosition++
-  ) {
-    const itemRows = rowsForItem(originalItems[itemPosition]!);
-    const positions: number[] = [];
-    for (const expected of itemRows) {
-      const row = originalRows[rowPosition];
-      if (row === undefined || !sameRow(expected, row)) {
-        throw new Error("Import preview rows do not match the original items");
-      }
-      positions.push(rowPosition + 1);
-      rowPosition++;
-    }
-    originalByItem.set(itemPosition, positions);
-  }
-  if (rowPosition !== originalRows.length) {
-    throw new Error("Import preview contains rows outside the original items");
-  }
-
-  const remainingByItem = new Map<number, (number | null)[]>();
-  if (review.status === "proposed") {
-    let remainingPosition = 0;
-    const usedRowsByItem = new Map<number, Set<number>>();
-    for (const item of remainderItems) {
-      for (const row of rowsForItem(item)) {
-        let match: number | undefined;
-        let matchRow: number | undefined;
-        for (let index = 0; index < originalItems.length; index++) {
-          const candidates = rowsForItem(originalItems[index]!);
-          const used = usedRowsByItem.get(index) ?? new Set<number>();
-          for (let candidate = 0; candidate < candidates.length; candidate++) {
-            if (!used.has(candidate) && sameRow(row, candidates[candidate]!)) {
-              match = index;
-              matchRow = candidate;
-              break;
-            }
-          }
-          if (match !== undefined) break;
-        }
-        if (match === undefined || matchRow === undefined) {
-          throw new Error("Remainder row does not match the original items");
-        }
-        const used = usedRowsByItem.get(match) ?? new Set<number>();
-        used.add(matchRow);
-        usedRowsByItem.set(match, used);
-        const positions =
-          remainingByItem.get(match) ??
-          Array.from(
-            { length: rowsForItem(originalItems[match]!).length },
-            () => null,
-          );
-        positions[matchRow] = ++remainingPosition;
-        remainingByItem.set(match, positions);
-      }
-    }
-  }
-
   const omittedByItem = new Map(
     review.excluded.map((entry) => [entry.itemIndex, entry]),
   );
+  const remainingByItem = new Map(
+    review.remaining.map((entry) => [entry.itemIndex, entry]),
+  );
   const rows: RecipientRemainderPosition[] = [];
-  for (
-    let itemPosition = 0;
-    itemPosition < originalItems.length;
-    itemPosition++
-  ) {
-    const item = originalItems[itemPosition]!;
-    const identities = rowsForItem(item);
-    const originalPositions = originalByItem.get(itemPosition)!;
-    const remainingPositions = remainingByItem.get(itemPosition);
-    const omitted = omittedByItem.get(itemPosition);
-    identities.forEach((identity, index) => {
+  const eligibleIndexes: number[] = [];
+  for (const [itemIndex, item] of originalItems.entries()) {
+    const omitted = omittedByItem.get(itemIndex);
+    const remaining = remainingByItem.get(itemIndex);
+    const reviewedRows = remaining ? rowsForItem(remaining) : [];
+    for (const identity of rowsForItem(item)) {
+      const index = rows.length;
+      const row = originalRows[index];
+      if (row === undefined || !sameRow(identity, row)) {
+        throw new Error("Import preview rows do not match the original items");
+      }
+      if (
+        !omitted &&
+        reviewedRows.some((candidate) => sameRow(identity, candidate))
+      ) {
+        eligibleIndexes.push(index);
+      }
       rows.push({
         ...identity,
-        originalPosition: originalPositions[index]!,
-        remainingPosition: remainingPositions?.[index] ?? null,
-        itemPosition: itemPosition + 1,
+        originalPosition: index + 1,
+        remainingPosition: null,
+        itemPosition: itemIndex + 1,
         omissionReason: omitted?.reason ?? null,
         omissionMessage: omitted?.message ?? null,
       });
-    });
+    }
+  }
+  if (rows.length !== originalRows.length) {
+    throw new Error("Import preview contains rows outside the original items");
   }
 
-  const canLoad = review.status === "proposed" && remainderItems.length > 0;
-  return { rows, canLoad };
+  // A proposal can filter or reorder tools, but each reviewed row may occur only once.
+  let matched = 0;
+  if (review.status === "proposed") {
+    for (const item of remainderItems) {
+      for (const row of rowsForItem(item)) {
+        const index = eligibleIndexes.find(
+          (i) => rows[i].remainingPosition === null && sameRow(row, rows[i]),
+        );
+        if (index === undefined) {
+          throw new Error("Remainder row does not match the current review");
+        }
+        rows[index] = { ...rows[index], remainingPosition: ++matched };
+      }
+    }
+  }
+  return { rows, canLoad: matched > 0 };
 }
