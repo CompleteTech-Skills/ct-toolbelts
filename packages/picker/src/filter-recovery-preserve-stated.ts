@@ -1,6 +1,5 @@
 import type { FieldOrigin, IndexEntry } from "../../core/src/index-entry.ts";
 import {
-  hasEffectiveQueryText,
   rankIndexEntries,
   type IndexQuery,
 } from "../../core/src/index-search.ts";
@@ -39,6 +38,9 @@ export type FilterRecoveryPreserveStatedResult = {
 };
 
 const FILTER_NAMES: readonly FilterName[] = ["task", "category", "kind"];
+
+// Navigation checks the original text and task before search applies NFKC.
+const SEARCHABLE_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
 
 function copyFilters(filters: IndexFilters): IndexFilters {
   const copy: IndexFilters = {};
@@ -92,10 +94,10 @@ function normalizeQuery(query: FilterRecoveryQuery): {
   filters: IndexFilters;
 } {
   const rawText = (query.text ?? "").trim();
-  const hasText = hasEffectiveQueryText(rawText);
+  const hasText = SEARCHABLE_CHARACTER.test(rawText);
   const text = hasText ? rawText : "";
   const filters = copyFilters(query.filters);
-  if (filters.task !== undefined && !hasEffectiveQueryText(filters.task)) {
+  if (filters.task !== undefined && !SEARCHABLE_CHARACTER.test(filters.task)) {
     delete filters.task;
   }
   return { text, hasText, filters };

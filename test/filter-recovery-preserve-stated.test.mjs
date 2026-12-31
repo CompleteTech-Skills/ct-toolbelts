@@ -629,22 +629,73 @@ test("supports keyboard selection of a suggestion while preserving word query an
   assert.equal(outcome.state.result.total, 3);
 });
 
-for (const { field, text, filters } of [
-  { field: "text", text: "㎏", filters: { kind: "skill" } },
-  { field: "task", text: "", filters: { kind: "skill", task: "㎏" } },
-]) {
-  test(`removing category preserves ㎏ in ${field} and returns the advertised match`, () => {
-    const category = { value: "other", origin: "stated" };
-    const entries = [
-      makeEntry("converter", "KG converter", {
-        category,
-        tasks: { value: [{ verb: "convert", object: "kg" }], origin: "stated" },
-      }),
-      makeEntry("paint", "Paint", {
-        category,
-        tasks: { value: [{ verb: "mix", object: "colors" }], origin: "stated" },
-      }),
-    ];
+function conversionEntries() {
+  const category = { value: "other", origin: "stated" };
+  return [
+    makeEntry("converter", "10kg converter", {
+      category,
+      tasks: {
+        value: [{ verb: "convert", object: "kg in 10kg batches" }],
+        origin: "stated",
+      },
+    }),
+    makeEntry("paint", "Paint", {
+      category,
+      tasks: { value: [{ verb: "mix", object: "colors" }], origin: "stated" },
+    }),
+  ];
+}
+
+for (const field of ["text", "task"]) {
+  test(`removing category ignores symbol-only ${field} even when normalization produces letters`, () => {
+    const entries = conversionEntries();
+    const index = { all: () => entries };
+    for (const symbol of ["™", "㎏"]) {
+      const filters = { category: "security", kind: "skill" };
+      const query =
+        field === "text"
+          ? { text: symbol, filters }
+          : { filters: { ...filters, task: symbol } };
+      const empty = handleFilteredNavigation(index, {
+        action: ["filter-index"],
+        [field]: [symbol],
+        category: ["security"],
+        kind: ["skill"],
+      });
+      assert.equal(empty.ok, true);
+      assert.equal(empty.state.text, "");
+      assert.deepEqual(empty.state.filters, filters);
+      assert.deepEqual(
+        buildFilterRecoveryPreserveStated(entries, query).suggestions,
+        [
+          {
+            filter: "category",
+            found: 2,
+            counts: { inferred: 0, stated: 2, absent: 0 },
+          },
+        ],
+      );
+
+      const view = filterRecoveryPreserveStatedView(entries, query);
+      const forms = findElements(view.body, (node) => node.tag === "form");
+      assert.equal(forms.length, 1);
+      assert.equal(textOf(forms[0]), "Remove the category filter (2 results)");
+      const submitted = formValues(forms[0]);
+      assert.deepEqual(submitted, {
+        action: ["filter-index"],
+        kind: ["skill"],
+      });
+      const outcome = handleFilteredNavigation(index, submitted);
+      assert.equal(outcome.ok, true);
+      assert.equal(outcome.state.result.total, 2);
+    }
+  });
+
+  test(`removing category preserves 10㎏ in ${field} and returns the advertised match`, () => {
+    const entries = conversionEntries();
+    const text = field === "text" ? "10㎏" : "";
+    const filters =
+      field === "task" ? { kind: "skill", task: "10㎏" } : { kind: "skill" };
     const view = filterRecoveryPreserveStatedView(entries, {
       text,
       filters: { ...filters, category: "security" },
@@ -657,7 +708,7 @@ for (const { field, text, filters } of [
     const submitted = formValues(forms[0]);
     assert.deepEqual(submitted, {
       action: ["filter-index"],
-      [field]: ["㎏"],
+      [field]: ["10㎏"],
       kind: ["skill"],
     });
     const index = { all: () => entries };

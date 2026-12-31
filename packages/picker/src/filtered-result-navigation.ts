@@ -4,11 +4,10 @@ import {
   type FieldOrigin,
   type IndexEntry,
 } from "../../core/src/index-entry.ts";
-import {
-  hasEffectiveQueryText,
-  type IndexHit,
-  type IndexQuery,
-  type IndexSearchResult,
+import type {
+  IndexHit,
+  IndexQuery,
+  IndexSearchResult,
 } from "../../core/src/index-search.ts";
 import { searchIndex } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
@@ -702,12 +701,12 @@ function buildState(
 ): FilteredNavigationState {
   const allEntries = snapshotEntries(index);
   const queryText = text.trim();
-  const hasSearchableText = hasEffectiveQueryText(queryText);
+  const hasSearchableText = /[\p{L}\p{M}\p{N}]/u.test(queryText);
   const effectiveText = hasSearchableText ? queryText : "";
   const effectiveFilters = cloneFilters(filters);
   if (
     effectiveFilters.task !== undefined &&
-    !hasEffectiveQueryText(effectiveFilters.task)
+    !/[\p{L}\p{M}\p{N}]/u.test(effectiveFilters.task)
   ) {
     delete effectiveFilters.task;
   }
