@@ -1,0 +1,168 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { searchWithProgress } from "../packages/picker/src/search-progress-selection.ts";
+import { renderUpdate } from "../packages/picker/src/picker-view.ts";
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function fakeTimers() {
+  let callback;
+  return {
+    startTimer(fn) {
+      callback = fn;
+      return () => {
+        callback = undefined;
+      };
+    },
+    fire() {
+      callback?.();
+    },
+  };
+}
+
+function rowFromResult(item, source) {
+  return {
+    id: item.id,
+    kind: "skill",
+    name: item.name,
+    provider: null,
+    sources: [source],
+    trust: "Trust not known",
+    scores: [{ source, label: "match", value: item.score }],
+  };
+}
+
+function textOf(nodes) {
+  return nodes
+    .map((node) => (typeof node === "string" ? node : textOf(node.children)))
+    .join("");
+}
+
+test("keeps checked rows through duplicate attribution and reports pending, skipped and missing selections", async () => {
+  const delayed = deferred();
+  const timers = fakeTimers();
+  const updates = [];
+  const running = searchWithProgress({
+    text: "first query",
+    input: "first query",
+    timeLimitMs: 20,
+    sources: [
+      {
+        source: "alpha",
+        search: async () => ({
+          ok: true,
+          results: [{ id: "same", name: "Shared", score: 8 }],
+        }),
+      },
+      {
+        source: "beta",
+        search: async () => ({
+          ok: true,
+          results: [{ id: "same", name: "Shared", score: 9 }],
+        }),
+      },
+      { source: "slow", search: () => delayed.promise },
+      {
+        source: "offline",
+        search: async () => ({
+          ok: false,
+          kind: "offline",
+          message: "ignored",
+        }),
+      },
+    ],
+    selectedIds: ["same", "gone"],
+    rowFromResult,
+    startTimer: timers.startTimer,
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+
+  await new Promise((resolve) => setImmediate(resolve));
+  const partial = updates.at(-1);
+  assert.deepEqual(partial.pendingSources, ["slow"]);
+  assert.deepEqual(
+    partial.skipped.map((entry) => entry.source),
+    ["offline"],
+  );
+  assert.equal(partial.rows.length, 1);
+  assert.equal(partial.rows[0].sources.includes("alpha"), true);
+  assert.equal(partial.rows[0].sources.includes("beta"), true);
+  assert.deepEqual(
+    partial.view.body
+      .filter((node) => typeof node !== "string")
+      .map((node) => node.attrs["aria-label"])
+      .filter(Boolean),
+    ["Sources still searching", "Skipped sources", "Unresolved selections"],
+  );
+  assert.match(renderUpdate(partial.view).main, /Still searching/);
+  assert.match(
+    renderUpdate(partial.view).announcement,
+    /1 source still searching/,
+  );
+  assert.deepEqual(partial.selectedIds, ["same", "gone"]);
+  assert.deepEqual(partial.unresolvedSelectionIds, ["gone"]);
+  assert.match(textOf(partial.view.body), /Shared/);
+
+  delayed.resolve({
+    ok: true,
+    results: [{ id: "same", name: "Shared", score: 10 }],
+  });
+  const final = await running;
+  assert.deepEqual(final.pendingSources, []);
+  assert.deepEqual(final.selectedIds, ["same", "gone"]);
+  assert.deepEqual(final.rows[0].sources, ["alpha", "beta", "slow"]);
+  assert.match(renderUpdate(final.view).main, /value="same"[^>]* checked/);
+  assert.match(
+    renderUpdate(final.view).announcement,
+    /1 selected item no longer available/,
+  );
+  assert.match(renderUpdate(final.view).main, /gone/);
+});
+
+test("clears old query progress, ignores its late response, and renders an empty final answer", async () => {
+  const old = deferred();
+  const timers = fakeTimers();
+  const oldRun = searchWithProgress({
+    text: "old",
+    input: "old",
+    timeLimitMs: 10,
+    sources: [{ source: "late", search: () => old.promise }],
+    rowFromResult,
+    startTimer: timers.startTimer,
+  });
+  timers.fire();
+  const oldFinal = await oldRun;
+  assert.deepEqual(oldFinal.pendingSources, []);
+  assert.equal(oldFinal.skipped[0].reason, "timeout");
+
+  const replacement = await searchWithProgress({
+    text: "new",
+    input: "new",
+    timeLimitMs: 10,
+    selectedIds: ["old-choice"],
+    sources: [
+      { source: "empty", search: async () => ({ ok: true, results: [] }) },
+    ],
+    rowFromResult,
+  });
+  old.resolve({
+    ok: true,
+    results: [{ id: "old-choice", name: "Late", score: 1 }],
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(replacement.text, "new");
+  assert.deepEqual(replacement.rows, []);
+  assert.deepEqual(replacement.unresolvedSelectionIds, ["old-choice"]);
+  assert.match(renderUpdate(replacement.view).main, /No results/);
+  assert.doesNotMatch(renderUpdate(replacement.view).main, /Late/);
+  assert.match(
+    renderUpdate(replacement.view).announcement,
+    /1 selected item no longer available/,
+  );
+});

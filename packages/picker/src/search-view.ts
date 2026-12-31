@@ -28,6 +28,8 @@ export type SearchState =
       rows: readonly ResultRow[];
       skipped: readonly SkippedSource[];
       selectedIds?: readonly string[];
+      pendingSources?: readonly string[];
+      unresolvedSelectionIds?: readonly string[];
     }
   | {
       state: "offline";
@@ -272,6 +274,16 @@ export function searchView(s: SearchState): PickerView {
     }
     case "results": {
       const body: ViewNode[] = [searchForm(s.text)];
+      if (s.pendingSources && s.pendingSources.length > 0) {
+        body.push(
+          el(
+            "section",
+            { "aria-label": "Sources still searching" },
+            el("h2", {}, "Still searching"),
+            el("p", {}, s.pendingSources.join(", ")),
+          ),
+        );
+      }
       if (s.skipped.length > 0) {
         body.push(el("h2", {}, "Partial results"));
         body.push(renderSkipped(s.skipped));
@@ -289,10 +301,20 @@ export function searchView(s: SearchState): PickerView {
       } else {
         body.push(...renderRows(s.rows, s.selectedIds));
       }
+      if (s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0) {
+        body.push(
+          el(
+            "p",
+            { class: "error", "aria-label": "Unresolved selections" },
+            "Selected items no longer available: ",
+            s.unresolvedSelectionIds.join(", "),
+          ),
+        );
+      }
       return {
         title: TITLE,
         body,
-        announcement: `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.`,
+        announcement: `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.pendingSources?.length ?? 0, "source still searching", "sources still searching")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}`,
       };
     }
   }
