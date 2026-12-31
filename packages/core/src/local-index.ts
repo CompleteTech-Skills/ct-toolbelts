@@ -215,10 +215,31 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
         const latest = readScopes(await file.read());
         const base = reconcileMemory(latest, scopes);
         const next = cloneScopes(base);
+        const membersById = new Map<string, Set<Map<string, IndexEntry>>>();
+        const addMember = (
+          id: string,
+          values: Map<string, IndexEntry>,
+        ): void => {
+          let members = membersById.get(id);
+          if (!members) membersById.set(id, (members = new Set()));
+          members.add(values);
+        };
+        const removeMember = (
+          id: string,
+          values: Map<string, IndexEntry>,
+        ): void => {
+          const members = membersById.get(id);
+          if (!members) return;
+          members.delete(values);
+          if (members.size === 0) membersById.delete(id);
+        };
         for (const { scope } of prepared) {
           const current = next.get(scope) ?? new Map<string, IndexEntry>();
           if (replace) current.clear();
           next.set(scope, current);
+        }
+        for (const values of next.values()) {
+          for (const id of values.keys()) addMember(id, values);
         }
         for (const { scope, checked } of prepared) {
           const previous = base.get(scope);
@@ -241,24 +262,32 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
               nextEntry = mergeEntries([existing, entry]);
             }
 
-            const protectSaved =
-              !entry.mayBeSaved &&
-              (prior?.mayBeSaved ||
-                [...next.values()].some(
-                  (values) => values.get(entry.id)?.mayBeSaved,
-                ));
+            const members = membersById.get(entry.id);
+            let protectSaved = !entry.mayBeSaved && prior?.mayBeSaved === true;
+            if (!entry.mayBeSaved && !protectSaved && members) {
+              for (const values of members) {
+                if (values.get(entry.id)?.mayBeSaved) {
+                  protectSaved = true;
+                  break;
+                }
+              }
+            }
             let isPrivate = entry.private || prior?.private === true;
-            for (const values of next.values()) {
-              const other = values.get(entry.id);
-              if (!other) continue;
-              isPrivate ||= other.private;
-              if (!protectSaved && other.version !== entry.version) {
-                values.delete(entry.id);
-              } else if (entry.private && !other.private) {
-                values.set(entry.id, { ...other, private: true });
+            if (members) {
+              for (const values of members) {
+                const other = values.get(entry.id);
+                if (!other) continue;
+                isPrivate ||= other.private;
+                if (!protectSaved && other.version !== entry.version) {
+                  values.delete(entry.id);
+                  removeMember(entry.id, values);
+                } else if (entry.private && !other.private) {
+                  values.set(entry.id, { ...other, private: true });
+                }
               }
             }
             current.set(entry.id, { ...nextEntry, private: isPrivate });
+            addMember(entry.id, current);
           }
         }
         for (const { scope } of prepared) {
