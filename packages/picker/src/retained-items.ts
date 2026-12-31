@@ -90,6 +90,7 @@ export function retainedSection(
   const sorted = sortedChecked(items);
   if (sorted.length === 0) return null;
 
+  const totalTokens = sorted.reduce((sum, item) => sum + item.tokens, 0);
   const rows = disambiguateRetained(sorted).map(({ item, suffix }) =>
     el(
       "li",
@@ -123,6 +124,11 @@ export function retainedSection(
       "p",
       {},
       "These items were unloaded, still use context and still count in the load score until a new session starts.",
+    ),
+    el(
+      "p",
+      {},
+      `A new session would clear an estimated ${totalTokens} ${totalTokens === 1 ? "token" : "tokens"} from these items.`,
     ),
     el("ul", {}, ...rows),
     newSessionContent,
