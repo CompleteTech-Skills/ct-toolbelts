@@ -167,9 +167,72 @@ test("measures first successes, rescues, persistent misses, and token costs acro
   const md = rewordingRescueMarkdown(report);
   assert.match(md, /\| index \| 3 \| 1 \| 1 \| 1 \| 2 \| 4 \| 5 \| 9 \|/);
   assert.match(md, /\| plain \| 3 \| 3 \| 0 \| 0 \| 3 \| 5 \| 0 \| 5 \|/);
-  assert.match(md, /rescue-reverse \(different -> same\): same hit result/);
-  assert.match(md, /miss-both \(same -> different\): plain hit, index missed/);
+  assert.deepEqual(
+    md.split("\n").filter((line) => line.startsWith('| `"miss-both"` |')),
+    [
+      '| `"miss-both"` | same -> different | index | persistent-miss | yes | 1 | 2 | 3 | yes |',
+      '| `"miss-both"` | same -> different | plain | first-success | no | 2 | 0 | 2 | yes |',
+    ],
+  );
+  assert.match(md, /`"rescue-reverse"` \(different -> same\): same hit result/);
+  assert.match(
+    md,
+    /`"miss-both"` \(same -> different\): plain hit, index missed/,
+  );
   assert.equal(md, rewordingRescueMarkdown(report));
+});
+
+test("Markdown distinguishes pair IDs and lists only the newline ID as a plain win", async () => {
+  const ids = [
+    "pdf table",
+    "pdf\ntable",
+    "pdf\\ntable",
+    "pdf\r\ntable",
+    "pdf  table",
+    "pdf|`<>&",
+  ];
+  const pairs = ids.map((pairId, i) => ({
+    pairId,
+    first: {
+      id: `first-${i}`,
+      query: `first-${i}`,
+      rightIds: ["a"],
+      wording: "same",
+    },
+    second: {
+      id: `second-${i}`,
+      query: `second-${i}`,
+      rightIds: ["a"],
+      wording: "different",
+    },
+  }));
+  const miss = { ids: [], text: "" };
+  const report = await compareRewordingRescue(
+    pairs,
+    async () => miss,
+    async (query) =>
+      query === pairs[1].first.query ? { ids: ["a"], text: "a" } : miss,
+  );
+
+  const lines = rewordingRescueMarkdown(report).split("\n");
+  const labels = [
+    '`"pdf table"`',
+    '`"pdf\\ntable"`',
+    '`"pdf\\\\ntable"`',
+    '`"pdf\\r\\ntable"`',
+    '`"pdf\\u0020\\u0020table"`',
+    '`"pdf\\u007c\\u0060\\u003c\\u003e\\u0026"`',
+  ];
+  assert.deepEqual(
+    lines
+      .filter((line) => line.includes("| same -> different |"))
+      .map((line) => line.split("|")[1].trim()),
+    labels.flatMap((label) => [label, label]),
+  );
+  assert.deepEqual(
+    lines.filter((line) => line.startsWith("- ")),
+    ['- `"pdf\\ntable"` (same -> different): plain hit, index missed'],
+  );
 });
 
 test("supports several acceptable IDs regardless of order or duplicates and enforces top-five cutoff", async () => {

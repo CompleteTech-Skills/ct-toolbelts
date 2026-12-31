@@ -252,8 +252,16 @@ export async function compareRewordingRescue(
   };
 }
 
-function escapeCell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\r?\n|\r/g, " ");
+function formatPairId(pairId: string): string {
+  // A quoted JSON string preserves edge spaces, line breaks and backslashes.
+  // Keep the code span intact in tables and lists, even when spaces collapse.
+  const literal = JSON.stringify(pairId)
+    .replace(/ {2,}/g, (spaces) => "\\u0020".repeat(spaces.length))
+    .replace(
+      /[|`<>&\u007f-\u009f]|[^\S ]/g,
+      (char) => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0"),
+    );
+  return `\`${literal}\``;
 }
 
 export function rewordingRescueMarkdown(report: RewordingRescueReport): string {
@@ -282,10 +290,12 @@ export function rewordingRescueMarkdown(report: RewordingRescueReport): string {
   );
 
   for (const pair of report.pairs) {
+    const label = formatPairId(pair.pairId);
+    const plainWon = pair.plainWon ? "yes" : "no";
     for (const method of ["index", "plain"] as const) {
       const m = pair[method];
       lines.push(
-        `| ${escapeCell(pair.pairId)} | ${pair.order} | ${method} | ${m.outcome} | ${m.secondCounted ? "yes" : "no"} | ${m.firstTokens} | ${m.extraTokens} | ${m.totalTokens} | ${method === "index" && pair.plainWon ? "yes" : "no"} |`,
+        `| ${label} | ${pair.order} | ${method} | ${m.outcome} | ${m.secondCounted ? "yes" : "no"} | ${m.firstTokens} | ${m.extraTokens} | ${m.totalTokens} | ${plainWon} |`,
       );
     }
   }
@@ -297,7 +307,7 @@ export function rewordingRescueMarkdown(report: RewordingRescueReport): string {
   } else {
     for (const pair of plainWinPairs) {
       lines.push(
-        `- ${escapeCell(pair.pairId)} (${pair.order}): ${pair.plainWinReason}`,
+        `- ${formatPairId(pair.pairId)} (${pair.order}): ${pair.plainWinReason}`,
       );
     }
   }
