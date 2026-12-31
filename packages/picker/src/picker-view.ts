@@ -265,8 +265,8 @@ function scheduleAnnouncement(announcement, message, requestId) {
   if (announcement.textContent === text && typeof setTimeout === "function") {
     announcement.textContent = "";
     announcementTimer = setTimeout(() => {
-      announcementTimer = null;
       if (requestId !== latestRequest) return;
+      announcementTimer = null;
       announcement.textContent = text;
       announcement.dir = "auto";
     }, 0);

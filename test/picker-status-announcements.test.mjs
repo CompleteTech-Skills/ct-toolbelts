@@ -371,6 +371,65 @@ test("superseded requests cannot overwrite newer content, announcements, or focu
   assert.equal(field.focusCount, 1);
 });
 
+test("a late failure cannot interrupt a pending repeat of the initial result count", async () => {
+  const count = "1 result, 0 skipped sources.";
+  const dom = createPickerDom({ initialAnnouncement: count });
+  const original = new dom.FakeHTMLElement({ id: "search-text" });
+  dom.document.activeElement = original;
+  const older = dom.submit();
+  const newer = dom.submit();
+  const search = new dom.FakeHTMLElement({ id: original.id });
+  dom.setElements({ "search-text": search });
+  const latest = makeUpdate("New results", "Oak", count);
+  dom.answerOk(1, latest);
+  await newer;
+
+  function checkPage(messages) {
+    assert.equal(dom.document.title, latest.title);
+    assert.equal(dom.heading.textContent, latest.title);
+    assert.equal(dom.main.innerHTML, latest.main);
+    assert.equal(dom.document.activeElement, search);
+    assert.deepEqual(dom.focusCalls, [search.id]);
+    assert.equal(dom.announcement.textContent, messages.at(-1));
+    assert.deepEqual(
+      dom.mutations.map(({ value }) => value),
+      messages,
+    );
+  }
+
+  checkPage([""]);
+  dom.rejectRequest(0);
+  await older;
+  checkPage([""]);
+  assert.equal(dom.flushAllTimers(), 1);
+  checkPage(["", count]);
+});
+
+test("a stale callback cannot prevent cancellation of a newer repeat", async () => {
+  const dom = createPickerDom({ initialAnnouncement: "1 result." });
+  const first = dom.submit();
+  dom.answerOk(0, makeUpdate("Search", "Oak", "1 result."));
+  await first;
+
+  const changed = dom.submit();
+  dom.answerOk(1, makeUpdate("Search", "Oak and ash", "2 results."));
+  await changed;
+  const repeated = dom.submit();
+  dom.answerOk(2, makeUpdate("Search", "Elm and ash", "2 results."));
+  await repeated;
+  assert.equal(dom.announcement.textContent, "");
+
+  // Simulate a cancelled callback arriving while the new timer is pending.
+  dom.scheduled[0].callback();
+  assert.equal(dom.announcement.textContent, "");
+  const next = dom.submit();
+  assert.equal(dom.scheduled[1].cancelled, true);
+  dom.answerOk(3, makeUpdate("Search", "No query", null));
+  await next;
+  assert.equal(dom.flushAllTimers(), 0);
+  assert.equal(dom.announcement.textContent, "");
+});
+
 test("failed submissions preserve content and focus and re-announce repeated failures", async () => {
   const dom = createPickerDom({
     title: "Search belts",
