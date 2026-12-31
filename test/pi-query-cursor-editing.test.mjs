@@ -57,6 +57,28 @@ test("backspace removes a joined emoji as one grapheme and delete removes wide t
   assert.equal(screen.query(), "az");
 });
 
+test("recomputes the cursor when a combining mark joins text around the caret", () => {
+  const afterLetter = createScreen(makeView(), () => {});
+  afterLetter.handleInput("a");
+  afterLetter.handleInput("\u0301");
+  assert.equal(afterLetter.query(), "a\u0301");
+  afterLetter.handleInput("\x7f");
+  assert.equal(afterLetter.query(), "");
+
+  const beforeLetter = createScreen(makeView({ query: "b" }), () => {});
+  beforeLetter.handleInput("\x1b[H");
+  beforeLetter.handleInput("a");
+  beforeLetter.handleInput("\u0301");
+  beforeLetter.handleInput("X");
+  assert.equal(beforeLetter.query(), "a\u0301Xb");
+
+  const betweenLetters = createScreen(makeView({ query: "ab" }), () => {});
+  betweenLetters.handleInput("\x1b[D");
+  betweenLetters.handleInput("\u0301");
+  betweenLetters.handleInput("X");
+  assert.equal(betweenLetters.query(), "a\u0301Xb");
+});
+
 test("result-only updates preserve the draft and cursor; changed host queries replace it", () => {
   const screen = createScreen(makeView({ query: "abcd" }), () => {});
   screen.handleInput("\x1b[H");

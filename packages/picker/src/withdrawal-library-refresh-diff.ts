@@ -104,6 +104,7 @@ export function withdrawalLibraryRefreshDiff(
 
     const answerMayBeOutdated =
       input.refresh === "failed" ||
+      !currentIsFresh ||
       input.current.snapshotStatus !== "current" ||
       input.current.lastChecked === null;
     if (answerMayBeOutdated) {

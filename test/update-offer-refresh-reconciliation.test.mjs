@@ -252,6 +252,39 @@ test("one changed server tool appears as a new conflict and not as already incor
   assert.match(html, /site-tools\/check_images/);
 });
 
+test("a renamed skill with a changed commit is reported as a conflict by identity", async (t) => {
+  const library = await createTempLibrary(t);
+  const initial = await putBelt(library, baseBelt());
+  const additions = [
+    skill("link-check", "skills/link", COMMIT_B),
+    skill("other", "skills/other", COMMIT_C),
+  ];
+  const rejected = offerBeltUpdate(initial.entry, initial.belt, additions);
+  assert.ok(rejected);
+
+  const latestBelt = baseBelt({
+    version: "1.1.0",
+    items: [
+      ...initial.belt.items,
+      skill("renamed-check", "skills/link", COMMIT_D),
+    ],
+  });
+  const stored = await library.replaceIfUnchanged(
+    initial.entry.id,
+    initial.entry.text,
+    JSON.stringify(latestBelt, null, 2),
+    initial.entry.origin,
+  );
+  assert.equal(stored.status, "stored");
+
+  const fresh = offerBeltUpdate(stored.entry, latestBelt, additions);
+  assert.ok(fresh);
+  const reconciliation = reconcileUpdateOffers(rejected, fresh);
+  assert.deepEqual(reconciliation.alreadyIncorporated, []);
+  assert.deepEqual(reconciliation.stillOutstanding, ["other"]);
+  assert.deepEqual(reconciliation.newConflicts, ["renamed-check"]);
+});
+
 test("a conflict is found from the latest belt when no refreshed offer remains", async (t) => {
   const library = await createTempLibrary(t);
   const startBelt = baseBelt({

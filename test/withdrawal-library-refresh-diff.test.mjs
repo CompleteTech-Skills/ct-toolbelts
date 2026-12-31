@@ -186,3 +186,39 @@ test("an older clear snapshot after a failed refresh is not described as fresh c
   assert.match(diff.uncertain[0].message, /not confirmed/i);
   assert.doesNotMatch(diff.summary, /freshly cleared|cleared/i);
 });
+
+test("a successful refresh with a regressed snapshot leaves changed rows uncertain", () => {
+  const entries = [entry("saved-one", "saved")];
+  const previousWarning = overview(
+    entries,
+    snapshot([{ reason: "Earlier warning reason." }], CHECKED_NOW),
+  );
+  const currentClear = overview(entries, snapshot([], CHECKED_BEFORE));
+  const lostWarning = withdrawalLibraryRefreshDiff({
+    previous: previousWarning,
+    current: currentClear,
+    refresh: "succeeded",
+  });
+  assert.deepEqual(lostWarning.newlyWarned, []);
+  assert.deepEqual(lostWarning.noLongerPresent, []);
+  assert.equal(lostWarning.uncertain.length, 1);
+  assert.equal(lostWarning.uncertain[0].previous.noticeCheck.status, "warn");
+
+  const previousClear = overview(entries, snapshot([], CHECKED_NOW));
+  const currentWarning = overview(
+    entries,
+    snapshot([{ reason: "New warning reason." }], CHECKED_BEFORE),
+  );
+  const unconfirmedWarning = withdrawalLibraryRefreshDiff({
+    previous: previousClear,
+    current: currentWarning,
+    refresh: "succeeded",
+  });
+  assert.deepEqual(unconfirmedWarning.newlyWarned, []);
+  assert.deepEqual(unconfirmedWarning.noLongerPresent, []);
+  assert.equal(unconfirmedWarning.uncertain.length, 1);
+  assert.equal(
+    unconfirmedWarning.uncertain[0].current.noticeCheck.status,
+    "warn",
+  );
+});

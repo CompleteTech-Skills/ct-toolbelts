@@ -434,8 +434,13 @@ export function createScreen(
       if (data === "\x1b[3~") {
         cancelConfirm();
         const parts = graphemes(queryText);
+        const beforeCursor = parts.slice(0, queryCursor).join("");
         parts.splice(queryCursor, 1);
         queryText = parts.join("");
+        queryCursor = Math.min(
+          graphemes(beforeCursor).length,
+          graphemes(queryText).length,
+        );
         return;
       }
     }
@@ -492,9 +497,13 @@ export function createScreen(
       }
       if (part === "query") {
         const parts = graphemes(queryText);
+        const beforeCursor = parts.slice(0, queryCursor).join("");
         parts.splice(queryCursor, 0, " ");
         queryText = parts.join("");
-        queryCursor += 1;
+        queryCursor = Math.min(
+          graphemes(beforeCursor + " ").length,
+          graphemes(queryText).length,
+        );
       }
       return;
     }
@@ -504,9 +513,13 @@ export function createScreen(
       if (part === "query") {
         const parts = graphemes(queryText);
         if (queryCursor > 0) {
+          const beforeCursor = parts.slice(0, queryCursor - 1).join("");
           parts.splice(queryCursor - 1, 1);
-          queryCursor -= 1;
           queryText = parts.join("");
+          queryCursor = Math.min(
+            graphemes(beforeCursor).length,
+            graphemes(queryText).length,
+          );
         }
       }
       return;
@@ -523,9 +536,13 @@ export function createScreen(
       }
       const insertion = graphemes(sanitizeQueryInput(data));
       const parts = graphemes(queryText);
+      const beforeCursor = parts.slice(0, queryCursor).join("");
       parts.splice(queryCursor, 0, ...insertion);
       queryText = parts.join("");
-      queryCursor += insertion.length;
+      queryCursor = Math.min(
+        graphemes(beforeCursor + insertion.join("")).length,
+        graphemes(queryText).length,
+      );
     }
   }
 

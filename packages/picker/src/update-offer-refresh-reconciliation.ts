@@ -1,6 +1,6 @@
 /** Reconcile a stale BeltUpdateOffer against a refreshed offer for the same library entry. */
 
-import type { Belt } from "../../core/src/belt-reader.ts";
+import type { Belt, BeltItem } from "../../core/src/belt-reader.ts";
 import {
   answerBeltUpdate,
   type BeltUpdateLibrary,
@@ -71,6 +71,97 @@ function unique(values: readonly string[]): string[] {
     }
   }
   return out;
+}
+
+function skillIdentity(item: Extract<BeltItem, { kind: "skill" }>): string {
+  return JSON.stringify(["skill", item.repo, item.path]);
+}
+
+function gainedItemForLabel(
+  offer: BeltUpdateOffer,
+  label: string,
+): BeltItem | undefined {
+  if (label.includes("/")) {
+    const [server, ...nameParts] = label.split("/");
+    const name = nameParts.join("/");
+    if (!server || !name) return undefined;
+    const item = offer.items.find(
+      (candidate) =>
+        candidate.kind === "tool" &&
+        candidate.server === server &&
+        candidate.tools.some((tool) => tool.name === name),
+    );
+    return item;
+  }
+  return offer.items.find(
+    (item) => item.kind === "skill" && item.name === label,
+  );
+}
+
+function matchesFreshGain(
+  rejectedItem: BeltItem | undefined,
+  label: string,
+  fresh: BeltUpdateOffer,
+): boolean {
+  if (rejectedItem?.kind === "skill") {
+    return fresh.gained.some((freshLabel) => {
+      const item = gainedItemForLabel(fresh, freshLabel);
+      return (
+        item?.kind === "skill" &&
+        skillIdentity(item) === skillIdentity(rejectedItem) &&
+        item.commit === rejectedItem.commit
+      );
+    });
+  }
+  if (rejectedItem?.kind === "tool") {
+    const [server, ...nameParts] = label.split("/");
+    const name = nameParts.join("/");
+    const rejectedTool = rejectedItem.tools.find((tool) => tool.name === name);
+    if (!server || !name || !rejectedTool) return false;
+    return fresh.gained.some((freshLabel) => {
+      const [freshServer, ...freshNameParts] = freshLabel.split("/");
+      const freshName = freshNameParts.join("/");
+      if (freshServer !== server || freshName !== name) return false;
+      const item = gainedItemForLabel(fresh, freshLabel);
+      const tool =
+        item?.kind === "tool"
+          ? item.tools.find((candidate) => candidate.name === name)
+          : undefined;
+      return tool?.fingerprint === rejectedTool.fingerprint;
+    });
+  }
+  return fresh.gained.includes(label);
+}
+
+function hasChangedIdentityConflict(
+  rejectedItem: BeltItem | undefined,
+  label: string,
+  fresh: BeltUpdateOffer,
+): boolean {
+  if (rejectedItem?.kind === "skill") {
+    return fresh.items.some(
+      (item) =>
+        item.kind === "skill" &&
+        skillIdentity(item) === skillIdentity(rejectedItem) &&
+        item.commit !== rejectedItem.commit,
+    );
+  }
+  if (rejectedItem?.kind === "tool") {
+    const [server, ...nameParts] = label.split("/");
+    const name = nameParts.join("/");
+    const rejectedTool = rejectedItem.tools.find((tool) => tool.name === name);
+    if (!server || !name || !rejectedTool) return false;
+    return fresh.items.some(
+      (item) =>
+        item.kind === "tool" &&
+        item.server === server &&
+        item.tools.some(
+          (tool) =>
+            tool.name === name && tool.fingerprint !== rejectedTool.fingerprint,
+        ),
+    );
+  }
+  return false;
 }
 
 function problemText(problem: unknown): string {
@@ -147,16 +238,21 @@ export function reconcileUpdateOffers(
   const freshConflicts = fresh
     ? unique(fresh.conflicts)
     : unique([...latestConflicts, ...(options.conflicts ?? [])]);
-  const freshGainedSet = new Set(freshGained);
   const freshConflictSet = new Set(freshConflicts);
 
   const alreadyIncorporated: string[] = [];
   const stillOutstanding: string[] = [];
 
   for (const label of rejectedGained) {
-    if (freshGainedSet.has(label)) {
+    const rejectedItem = gainedItemForLabel(rejected, label);
+    if (fresh && matchesFreshGain(rejectedItem, label, fresh)) {
       stillOutstanding.push(label);
-    } else if (!freshConflictSet.has(label)) {
+    } else if (
+      !fresh
+        ? !freshConflictSet.has(label)
+        : !freshConflictSet.has(label) &&
+          !hasChangedIdentityConflict(rejectedItem, label, fresh)
+    ) {
       alreadyIncorporated.push(label);
     }
   }
