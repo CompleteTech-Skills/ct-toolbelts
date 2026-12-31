@@ -132,6 +132,7 @@ export function scoreSettingsView(
   settings: ScoreSettings,
   problems: readonly string[] = [],
   submittedValues?: ActionValues,
+  submitActions?: readonly { value: string; label: string }[],
 ): PickerView {
   const body: ViewNode[] = [];
 
@@ -183,23 +184,34 @@ export function scoreSettingsView(
     return el("div", {}, ...rowChildren);
   });
 
-  body.push(
-    actionForm(
-      "save-levels",
-      {},
-      el(
-        "fieldset",
-        { "aria-describedby": RULES_ID },
-        el("legend", {}, "Load score levels and multiplier"),
-        el(
-          "p",
-          { id: RULES_ID },
-          "Enter plain decimal numbers above 0. Limits must be in ascending order (warning limit < slow down limit < strong warning limit) and have at most one decimal place. Multiplier may have more than one decimal place.",
-        ),
-        ...fieldRows,
-      ),
-      el("button", { type: "submit" }, "Save"),
+  const fieldset = el(
+    "fieldset",
+    { "aria-describedby": RULES_ID },
+    el("legend", {}, "Load score levels and multiplier"),
+    el(
+      "p",
+      { id: RULES_ID },
+      "Enter plain decimal numbers above 0. Limits must be in ascending order (warning limit < slow down limit < strong warning limit) and have at most one decimal place. Multiplier may have more than one decimal place.",
     ),
+    ...fieldRows,
+  );
+  body.push(
+    submitActions === undefined
+      ? actionForm(
+          "save-levels",
+          {},
+          fieldset,
+          el("button", { type: "submit" }, "Save"),
+        )
+      : el(
+          "form",
+          {},
+          fieldset,
+          ...[{ value: "save-levels", label: "Save" }, ...submitActions].map(
+            ({ value, label }) =>
+              el("button", { type: "submit", name: "action", value }, label),
+          ),
+        ),
     actionForm(
       "reset-levels",
       {},
