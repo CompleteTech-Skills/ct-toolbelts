@@ -21,6 +21,8 @@ export type ListRejectionReason =
 
 export type FieldAudit = {
   entryId: string;
+  /** Zero-based position in the supplied list; present in aggregate reports. */
+  listingIndex?: number;
   field: AuditedField;
   kind: FieldKind;
   status: RepresentationStatus;
@@ -36,6 +38,7 @@ export type FieldAudit = {
 
 export type ShortenedFieldSummary = {
   entryId: string;
+  listingIndex?: number;
   field: AuditedTextField;
   originalCount: number;
   retainedCount: number;
@@ -46,6 +49,7 @@ export type ShortenedFieldSummary = {
 
 export type OmittedFieldSummary = {
   entryId: string;
+  listingIndex?: number;
   field: AuditedTextField;
   originalCount: number;
   retainedCount: 0;
@@ -55,6 +59,7 @@ export type OmittedFieldSummary = {
 
 export type RejectedListRecord = {
   entryId: string;
+  listingIndex?: number;
   field: AuditedListField;
   originalCount: number;
   retainedCount: 0;
@@ -69,6 +74,8 @@ export type RejectedListRecord = {
 
 export type EntryRepresentationAudit = {
   entryId: string;
+  /** Zero-based position in the supplied list; present in aggregate reports. */
+  listingIndex?: number;
   converted: boolean;
   fields: FieldAudit[];
   shortenedFields: AuditedTextField[];
@@ -497,9 +504,18 @@ export function auditIndexEntryRepresentationLoss(
   listings: readonly ListingForIndex[],
   options: AuditOptions = {},
 ): RepresentationLossReport {
-  const entries = listings.map((listing) =>
-    auditListingRepresentation(listing, options),
-  );
+  const entries = listings.map((listing, listingIndex) => {
+    const audit = auditListingRepresentation(listing, options);
+    return {
+      ...audit,
+      listingIndex,
+      fields: audit.fields.map((field) => ({ ...field, listingIndex })),
+      rejectedLists: audit.rejectedLists.map((rejected) => ({
+        ...rejected,
+        listingIndex,
+      })),
+    };
+  });
   const counts = {
     absent: 0,
     preserved: 0,
@@ -522,6 +538,7 @@ export function auditIndexEntryRepresentationLoss(
       if (fieldAudit.status === "shortened" && fieldAudit.kind === "text") {
         shortenedFields.push({
           entryId: fieldAudit.entryId,
+          listingIndex: fieldAudit.listingIndex,
           field: fieldAudit.field as AuditedTextField,
           originalCount: fieldAudit.originalCount!,
           retainedCount: fieldAudit.retainedCount!,
@@ -534,6 +551,7 @@ export function auditIndexEntryRepresentationLoss(
       if (fieldAudit.status === "omitted" && fieldAudit.kind === "text") {
         omittedFields.push({
           entryId: fieldAudit.entryId,
+          listingIndex: fieldAudit.listingIndex,
           field: fieldAudit.field as AuditedTextField,
           originalCount: fieldAudit.originalCount!,
           retainedCount: 0,
