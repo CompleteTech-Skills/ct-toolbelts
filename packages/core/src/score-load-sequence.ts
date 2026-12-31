@@ -60,14 +60,24 @@ export function calculateLoadScoreSequence(
 
   recordReached(initial.level, 0);
   const items = [...input.initial.items];
-  const steps = input.groups.map((group, index) => {
+  const steps: { step: number; score: LoadScore }[] = [];
+  for (let index = 0; index < input.groups.length; index += 1) {
+    if (!(index in input.groups) || input.groups[index] === undefined) {
+      throw new TypeError(`groups[${index}] is missing`);
+    }
+    const group = input.groups[index];
     // These are additions after the measurement, so they cannot increase the
     // measured resident portion of freeContext.
-    items.push(...group.map((item) => ({ ...item, resident: false })));
+    for (let itemIndex = 0; itemIndex < group.length; itemIndex += 1) {
+      if (!(itemIndex in group) || group[itemIndex] === undefined) {
+        throw new TypeError(`groups[${index}][${itemIndex}] is missing`);
+      }
+      items.push({ ...group[itemIndex], resident: false });
+    }
     const score = calculateLoadScore({ ...input.initial, items });
     recordReached(score.level, index + 1);
-    return { step: index + 1, score };
-  });
+    steps.push({ step: index + 1, score });
+  }
 
   return { initial, steps, firstReached };
 }

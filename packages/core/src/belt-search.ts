@@ -56,10 +56,11 @@ function comparePlain(a: string, b: string): number {
 }
 
 function normalizeWords(text: string): string[] {
-  const parts = text
-    .normalize("NFKC")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u);
+  const parts =
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   const words: string[] = [];
   for (const part of parts) {
     if (part.length === 0 || STOP_WORDS.has(part)) continue;

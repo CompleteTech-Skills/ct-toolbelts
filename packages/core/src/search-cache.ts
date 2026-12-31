@@ -98,7 +98,7 @@ function nextUtcMidnight(now: number): number {
   );
 }
 
-function isRecord(value: unknown): boolean {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -130,21 +130,24 @@ function parseState(text: string | undefined): State {
       if (!key || !Number.isSafeInteger(count) || count < 0)
         return emptyState();
     }
-    for (const [key, result] of Object.entries(candidate.results)) {
-      if (
-        !/^[a-f\d]{64}$/.test(key) ||
-        !Number.isFinite(result?.fetchedAt) ||
-        !Number.isFinite(result?.keepMs) ||
-        result?.answer?.ok !== true ||
-        !Array.isArray(result.answer.results)
-      ) {
-        return emptyState();
-      }
-    }
     for (const [source, retryAt] of Object.entries(candidate.blocks)) {
       if (!source || !Number.isFinite(retryAt)) return emptyState();
     }
-    return candidate;
+    const results: Record<string, StoredResult> = {};
+    for (const [key, result] of Object.entries(candidate.results)) {
+      if (
+        /^[a-f\d]{64}$/.test(key) &&
+        isRecord(result) &&
+        Number.isFinite(result.fetchedAt) &&
+        Number.isFinite(result.keepMs) &&
+        isRecord(result.answer) &&
+        result.answer.ok === true &&
+        Array.isArray(result.answer.results)
+      ) {
+        results[key] = result as StoredResult;
+      }
+    }
+    return { ...candidate, results };
   } catch {
     return emptyState();
   }

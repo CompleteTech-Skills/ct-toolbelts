@@ -114,6 +114,13 @@ function splitWords(text: string): string[] {
   return filtered.length > 0 ? filtered : raw;
 }
 
+/** Return the order-independent key used to match searchable text queries. */
+export function searchTermKey(text: string): string {
+  return [...new Set(splitWords(text).map(stemPluralS))]
+    .sort(compareCodeUnits)
+    .join(" ");
+}
+
 function toQueryWords(text: string | undefined): QueryWord[] {
   if (typeof text !== "string") return [];
   const words = splitWords(text);
@@ -127,6 +134,11 @@ function toQueryWords(text: string | undefined): QueryWord[] {
     result.push({ raw, key, substring });
   }
   return result;
+}
+
+/** Whether text produces any words under the same normalization as search. */
+export function hasEffectiveQueryText(text: string | undefined): boolean {
+  return toQueryWords(text).length > 0;
 }
 
 function toFieldTokens(text: string): {
@@ -149,6 +161,20 @@ function valueMatchesWord(
   return word.substring
     ? value.normalized.includes(word.key)
     : value.stems.has(word.key);
+}
+
+/** Returns whether a query match word also occurs in one field value. */
+export function indexFieldValueMatchesWord(
+  value: string,
+  rawWord: string,
+): boolean {
+  const substring = CJK_OR_THAI_RE.test(rawWord);
+  const word: QueryWord = {
+    raw: rawWord,
+    key: substring ? rawWord : stemPluralS(rawWord),
+    substring,
+  };
+  return valueMatchesWord(toFieldTokens(value), word);
 }
 
 function listMatchesWord(
@@ -192,7 +218,7 @@ function compareScored(a: ScoredEntry, b: ScoredEntry): number {
   return compareCodeUnits(a.entry.id, b.entry.id);
 }
 
-function cleanOneLine(text: string): string {
+export function cleanOneLine(text: string): string {
   return text.replace(WHITESPACE_RE, " ").trim();
 }
 
