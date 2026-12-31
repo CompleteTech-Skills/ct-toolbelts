@@ -155,7 +155,38 @@ function scenarioByKind(row, kind) {
   return found;
 }
 
-function assertExampleTable(view, target, choices, examples) {
+// Derive the copy independently of the example builder used by the view.
+function expectedSummary(target, cell, kind) {
+  if (kind === "new-sibling") {
+    const name = target.siblingItemName;
+    const download = resultByOperation(cell, "new-member-download").decision;
+    const load = resultByOperation(cell, "new-member-load").decision;
+    const downloadText =
+      download.outcome === "allowed"
+        ? `downloads ${name} without asking again`
+        : `asks before downloading ${name}`;
+    const loadText =
+      load.outcome === "allowed"
+        ? `loads ${name} without asking again`
+        : `asks before loading ${name}`;
+    return `Download: ${downloadText}. Load: ${loadText}.`;
+  }
+
+  const prefix = target.scope === "skill" ? "skill" : "existing";
+  const { decision } = resultByOperation(cell, `${prefix}-${kind}-load`);
+  switch (decision.outcome) {
+    case "allowed":
+      return "Loads without asking again.";
+    case "approval-required":
+      return "Asks you to approve first.";
+    case "soft-warning":
+      return "Loads with a warning, without asking again.";
+    default:
+      assert.fail(`Unexpected ${kind} load outcome: ${decision.outcome}`);
+  }
+}
+
+function assertExampleTable(view, target, choices, examples, grid) {
   const columns = [
     ["same-version", `Same version (${target.approvedVersion})`],
     ["update", `Update (${target.nextVersion})`],
@@ -183,7 +214,8 @@ function assertExampleTable(view, target, choices, examples) {
     const expected = examples.rows.find(
       (row) => row.setting === choice.setting,
     );
-    assert.ok(expected);
+    const cell = grid.cells.find((entry) => entry.setting === choice.setting);
+    assert.ok(expected && cell);
     assert.equal(expected.label, choice.label);
     assert.equal(expected.sentence, choice.sentence);
 
@@ -195,12 +227,10 @@ function assertExampleTable(view, target, choices, examples) {
     const cells = row.children.slice(1);
     assert.equal(cells.length, columns.length);
     for (const [index, [kind, label]] of columns.entries()) {
-      const scenario = scenarioByKind(expected, kind);
-      assert.equal(
-        renderNodes([cells[index]]),
-        `<td>${scenario.summary}</td>`,
-        `${choice.label} — ${label}`,
-      );
+      const summary = expectedSummary(target, cell, kind);
+      const context = `${choice.label} — ${label}`;
+      assert.equal(scenarioByKind(expected, kind).summary, summary, context);
+      assert.equal(renderNodes([cells[index]]), `<td>${summary}</td>`, context);
     }
   }
 }
@@ -242,7 +272,7 @@ test("broad scope examples match compareApprovalSettingImpact when a member is a
       assert.equal(grid.firstDivergence?.revisionId, "rev-simultaneous");
 
       const view = approvalChoiceExamplesView(target);
-      assertExampleTable(view, target, choices, examples);
+      assertExampleTable(view, target, choices, examples, grid);
       const rendered = renderNodes([view]);
       assert.ok(rendered.includes(examples.downloadNote));
       assert.match(rendered, /Only Never ask includes downloading and loading/);
@@ -308,19 +338,12 @@ test("broad scope examples match compareApprovalSettingImpact when a member is a
           downloadResult.decision.outcome === "allowed",
         );
 
-        // Explanatory sentence and member summaries align with the impact outcomes.
+        // Explanatory sentences align with the impact outcomes.
         if (choice.setting === "one-time") {
           assert.match(row.sentence, /asks again/i);
           assert.equal(updateResult.decision.outcome, "approval-required");
           assert.equal(downloadResult.decision.outcome, "approval-required");
           assert.equal(newLoadResult.decision.outcome, "approval-required");
-          assert.match(update.summary, /Asks you to approve first\./);
-          assert.match(
-            newSibling.summary,
-            new RegExp(
-              `Download: asks before downloading ${target.siblingItemName}\\. Load: asks before loading ${target.siblingItemName}\\.`,
-            ),
-          );
           assert.equal(summary.questions, 3);
           assert.equal(summary.warnings, 0);
         } else if (choice.setting === "one-time-plus-updates") {
@@ -329,16 +352,6 @@ test("broad scope examples match compareApprovalSettingImpact when a member is a
           assert.equal(updateResult.decision.outcome, "soft-warning");
           assert.equal(downloadResult.decision.outcome, "approval-required");
           assert.equal(newLoadResult.decision.outcome, "approval-required");
-          assert.match(
-            update.summary,
-            /Loads with a warning, without asking again\./,
-          );
-          assert.match(
-            newSibling.summary,
-            new RegExp(
-              `Download: asks before downloading ${target.siblingItemName}\\. Load: asks before loading ${target.siblingItemName}\\.`,
-            ),
-          );
           assert.equal(summary.questions, 2);
           assert.equal(summary.warnings, 1);
         } else {
@@ -347,16 +360,6 @@ test("broad scope examples match compareApprovalSettingImpact when a member is a
           assert.equal(updateResult.decision.outcome, "soft-warning");
           assert.equal(downloadResult.decision.outcome, "allowed");
           assert.equal(newLoadResult.decision.outcome, "allowed");
-          assert.match(
-            update.summary,
-            /Loads with a warning, without asking again\./,
-          );
-          assert.match(
-            newSibling.summary,
-            new RegExp(
-              `Download: downloads ${target.siblingItemName} without asking again\\. Load: loads ${target.siblingItemName} without asking again\\.`,
-            ),
-          );
           assert.equal(summary.questions, 0);
           assert.equal(summary.warnings, 1);
         }
@@ -502,7 +505,7 @@ test("individual skills present only their two applicable choices and match comp
   );
 
   const view = approvalChoiceExamplesView(target);
-  assertExampleTable(view, target, choices, examples);
+  assertExampleTable(view, target, choices, examples, grid);
   const renderedExamples = renderNodes([view]);
   const renderedFields = renderNodes([approvalChoiceFields("skill", null)]);
   assert.doesNotMatch(renderedExamples, /Never ask|never-ask/i);
