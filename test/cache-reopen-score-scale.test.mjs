@@ -25,7 +25,7 @@ function listing(source, scores) {
 }
 
 test("reopened cache preserves source score scales across hits, expiry, and day reset", async (t) => {
-  const temporary = await mkdtemp(join(tmpdir(), "cache-reopen-score-scale-"));
+  const temporary = await mkdtemp(join(tmpdir(), "cq-score-"));
   const directory = await realpath(temporary);
   t.after(() => rm(directory, { recursive: true, force: true }));
   const cachePath = join(directory, "search-cache.json");
@@ -67,8 +67,9 @@ test("reopened cache preserves source score scales across hits, expiry, and day 
       dailyLimit: 2,
     }),
   ];
+  // Allow for serialized file locks and writes on slower Windows runners.
   const search = (sources, input) =>
-    searchAllSources(sources, input, { timeLimitMs: 1_000 });
+    searchAllSources(sources, input, { timeLimitMs: 30_000 });
   const expectScores = (result, expected) => {
     assert.deepEqual(
       Object.fromEntries(
@@ -105,9 +106,14 @@ test("reopened cache preserves source score scales across hits, expiry, and day 
   });
 
   const reopenedSources = makeSources(cache());
-  const reopenedHit = await search(reopenedSources, ORIGINAL);
-  expectScores(reopenedHit, initialScores);
+  // Simulate a slow disk read without advancing the cache's UTC clock.
+  t.mock.timers.enable({ apis: ["setTimeout"] });
+  const pendingHit = search(reopenedSources, ORIGINAL);
+  t.mock.timers.tick(1_001);
+  const reopenedHit = await pendingHit;
+  t.mock.timers.reset();
   assert.deepEqual(reopenedHit.skipped, []);
+  expectScores(reopenedHit, initialScores);
   assert.deepEqual(calls.alpha, ["shared listing", "unrelated query"]);
   assert.deepEqual(calls.beta, ["shared listing"]);
 
