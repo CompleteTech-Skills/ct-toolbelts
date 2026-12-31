@@ -55,6 +55,17 @@ function countLabel(count: number, singular: string, plural: string): string {
   return `${count} ${count === 1 ? singular : plural}`;
 }
 
+function retryTimeLabel(entry: SkippedSource): string {
+  if (entry.reason !== "limit-reached" || entry.retryAt === undefined) {
+    return "";
+  }
+  const date = new Date(entry.retryAt);
+  if (!Number.isFinite(entry.retryAt) || !Number.isFinite(date.getTime())) {
+    return "";
+  }
+  return ` (retry at ${date.toISOString()})`;
+}
+
 function searchForm(text: string): ViewNode {
   return actionForm(
     "search",
@@ -83,7 +94,7 @@ function renderSkipped(skipped: readonly SkippedSource[]): ViewNode {
         el(
           "li",
           { id: `skipped-${index}` },
-          `${entry.source}: ${SKIPPED_REASON_LABELS[entry.reason]}`,
+          `${entry.source}: ${SKIPPED_REASON_LABELS[entry.reason]}${retryTimeLabel(entry)}`,
         ),
       ),
     ),
