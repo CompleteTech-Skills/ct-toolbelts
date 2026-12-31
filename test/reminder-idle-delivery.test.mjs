@@ -145,7 +145,7 @@ test("shows reminder once after round end when present and not opted out", async
   assert.equal(shown[0].message.id, sampleMessage.id);
   assert.equal(shown[0].view.title, "Star on GitHub");
   const html = renderNodes(shown[0].view.body);
-  assert.match(html, /Star on GitHub/);
+  assert.match(html, /Star CompleteTech-Skills\/ct-toolbelts on GitHub/);
   assert.match(html, /Not now/);
   assert.match(html, /Don&#39;t ask again/);
   assert.equal(fake.openPickerCalls, 0);
