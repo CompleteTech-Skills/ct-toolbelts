@@ -105,6 +105,16 @@ async function loadPreview(text) {
   );
 }
 
+function deferred() {
+  let resolve;
+  let reject;
+  const promise = new Promise((resolvePromise, rejectPromise) => {
+    resolve = resolvePromise;
+    reject = rejectPromise;
+  });
+  return { promise, resolve, reject };
+}
+
 function assertNoTrustOrPermissions(value) {
   const forbidden = [
     "trust",
@@ -382,6 +392,100 @@ test("failed fixture load uses importProblemsView and retires prior valid review
   });
   assert.match(staleContinue.main, /Only a valid import preview can continue/);
   assert.equal(selections.length, 0);
+});
+
+test("superseded fixture loads cannot replace a later choice, Back, or Cancel", async () => {
+  const rev1 = await loadPreview(VALID_BELT_REV1_YAML);
+  const rev2 = await loadPreview(VALID_BELT_REV2_YAML);
+  assert.equal(rev1.status, "preview");
+  assert.equal(rev2.status, "preview");
+
+  const slow = deferred();
+  const newer = deferred();
+  const loop = createImportReviewActionLoop({
+    loadFixture: (id) => ({ slow: slow.promise, newer: newer.promise })[id],
+  });
+  const choose = (id) =>
+    loop.actions[IMPORT_REVIEW_CHOOSE_ACTION]({
+      action: [IMPORT_REVIEW_CHOOSE_ACTION],
+      fixtureId: [id],
+    });
+
+  const slowChoice = choose("slow");
+  const newerChoice = choose("newer");
+  newer.resolve(rev2);
+  const newerUpdate = await newerChoice;
+  const currentId = loop.getCurrentPreviewId();
+  assert.ok(currentId !== null);
+  assert.ok(newerUpdate.main.includes("github.com/example-org/second-skills"));
+
+  slow.resolve(rev1);
+  const staleSuccessUpdate = await slowChoice;
+  assert.equal(loop.getCurrentPreviewId(), currentId);
+  assert.ok(
+    staleSuccessUpdate.main.includes("github.com/example-org/second-skills"),
+  );
+  assert.ok(
+    !staleSuccessUpdate.main.includes("github.com/example-org/first-skills"),
+  );
+
+  const failedSlow = deferred();
+  const replacement = deferred();
+  const failureLoop = createImportReviewActionLoop({
+    loadFixture: (id) =>
+      ({ slow: failedSlow.promise, newer: replacement.promise })[id],
+  });
+  const staleFailure = failureLoop.actions[IMPORT_REVIEW_CHOOSE_ACTION]({
+    action: [IMPORT_REVIEW_CHOOSE_ACTION],
+    fixtureId: ["slow"],
+  });
+  const replacementChoice = failureLoop.actions[IMPORT_REVIEW_CHOOSE_ACTION]({
+    action: [IMPORT_REVIEW_CHOOSE_ACTION],
+    fixtureId: ["newer"],
+  });
+  replacement.resolve(rev2);
+  await replacementChoice;
+  const replacementId = failureLoop.getCurrentPreviewId();
+  failedSlow.reject(new Error("old fixture failed"));
+  const staleFailureUpdate = await staleFailure;
+  assert.equal(failureLoop.getCurrentPreviewId(), replacementId);
+  assert.ok(
+    staleFailureUpdate.main.includes("github.com/example-org/second-skills"),
+  );
+  assert.ok(!staleFailureUpdate.main.includes("Import failed"));
+
+  const backLoad = deferred();
+  const backLoop = createImportReviewActionLoop({
+    loadFixture: () => backLoad.promise,
+  });
+  const pendingBackChoice = backLoop.actions[IMPORT_REVIEW_CHOOSE_ACTION]({
+    action: [IMPORT_REVIEW_CHOOSE_ACTION],
+    fixtureId: ["slow"],
+  });
+  await backLoop.actions[IMPORT_REVIEW_BACK_ACTION]({
+    action: [IMPORT_REVIEW_BACK_ACTION],
+  });
+  backLoad.resolve(rev1);
+  const afterBack = await pendingBackChoice;
+  assert.equal(backLoop.getCurrentPreviewId(), null);
+  assert.ok(afterBack.main.includes("Choose a belt to review"));
+
+  const cancelLoad = deferred();
+  const cancelLoop = createImportReviewActionLoop({
+    loadFixture: () => cancelLoad.promise,
+  });
+  const pendingCancelChoice = cancelLoop.actions[IMPORT_REVIEW_CHOOSE_ACTION]({
+    action: [IMPORT_REVIEW_CHOOSE_ACTION],
+    fixtureId: ["slow"],
+  });
+  await cancelLoop.actions[IMPORT_REVIEW_CANCEL_ACTION]({
+    action: [IMPORT_REVIEW_CANCEL_ACTION],
+  });
+  cancelLoad.resolve(rev1);
+  const afterCancel = await pendingCancelChoice;
+  assert.equal(cancelLoop.getOutcome().status, "cancelled");
+  assert.equal(cancelLoop.getCurrentPreviewId(), null);
+  assert.ok(afterCancel.main.includes("Import cancelled"));
 });
 
 test("trust and permission claims in a belt produce no trust or permission fields", async () => {

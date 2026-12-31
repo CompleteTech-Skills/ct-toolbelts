@@ -283,11 +283,15 @@ export function createImportReviewActionLoop(
       // Retire the earlier review before loading a replacement so a late
       // submission for the previous file cannot succeed even if names match.
       retireActiveResult();
+      const loadRevision = revision;
 
       let nextResult: ImportResult;
       try {
         nextResult = await options.loadFixture(fixtureId);
       } catch {
+        if (outcome.status !== "pending" || revision !== loadRevision) {
+          return renderUpdate(buildCurrentView());
+        }
         setActiveResult({
           status: "failed",
           reason: "unreachable",
@@ -296,6 +300,9 @@ export function createImportReviewActionLoop(
         return renderUpdate(buildCurrentView());
       }
 
+      if (outcome.status !== "pending" || revision !== loadRevision) {
+        return renderUpdate(buildCurrentView());
+      }
       setActiveResult(nextResult);
       return renderUpdate(buildCurrentView());
     },
