@@ -269,6 +269,13 @@ test("supports a corrected answer and returns to the relevant offer with other c
   assert.equal(targetGroup.server, "two");
   assert.deepEqual(targetGroup.returnHiddenFields, {
     offerIndex: "1",
+    planIdentity: encodeURIComponent(
+      JSON.stringify([
+        ["one", "runs-program", '["package","@example-org/one","1.0.0"]'],
+        ["two", "contacts-address", '["url","https://two.example.test/mcp"]'],
+        ["three", "runs-program", '["package","@example-org/three","3.0.0"]'],
+      ]),
+    ),
     [serverOfferFieldName(0)]: "add",
     [serverOfferFieldName(1)]: "refuse",
   });
@@ -417,6 +424,10 @@ test("rejects invalid return requests and never treats invalid values as add", (
   const badIndex = readServerOfferReturn(
     {
       action: [SERVER_OFFER_RETURN_ACTION],
+      planIdentity: [
+        summarizeServerOfferToolImpact(plan).unanswered[0].returnHiddenFields
+          .planIdentity,
+      ],
       offerIndex: ["5"],
       [serverOfferFieldName(0)]: ["add"],
     },
@@ -428,6 +439,10 @@ test("rejects invalid return requests and never treats invalid values as add", (
   const badChoice = readServerOfferReturn(
     {
       action: [SERVER_OFFER_RETURN_ACTION],
+      planIdentity: [
+        summarizeServerOfferToolImpact(plan).unanswered[0].returnHiddenFields
+          .planIdentity,
+      ],
       offerIndex: ["0"],
       [serverOfferFieldName(0)]: ["maybe"],
       [serverOfferFieldName(1)]: ["add", "refuse"],
@@ -441,6 +456,136 @@ test("rejects invalid return requests and never treats invalid values as add", (
   ]);
   assert.deepEqual(
     badChoice.choices.map((entry) => entry.decision),
+    ["unanswered", "unanswered"],
+  );
+});
+
+test("resets choices when only a package version or HTTPS address changes", () => {
+  const packagePlan = planServerOffers(
+    [
+      {
+        server: "same",
+        package: "npm:@example/first@1.0.0",
+        tools: [{ name: "run" }],
+      },
+    ],
+    [],
+  );
+  const packageChoice = readServerOfferChoices(
+    {
+      action: [SERVER_OFFER_REVIEW_ACTION],
+      [serverOfferFieldName(0)]: ["add"],
+    },
+    packagePlan,
+  ).choices;
+  const changedPackagePlan = planServerOffers(
+    [
+      {
+        server: "same",
+        package: "npm:@example/first@2.0.0",
+        tools: [{ name: "run" }],
+      },
+    ],
+    [],
+  );
+  const changedPackage = summarizeServerOfferToolImpact(
+    changedPackagePlan,
+    packageChoice,
+  );
+  assert.equal(changedPackage.staleChoiceCount, 1);
+  assert.deepEqual(
+    changedPackage.choices.map((choice) => choice.decision),
+    ["unanswered"],
+  );
+
+  const urlPlan = planServerOffers(
+    [
+      {
+        server: "same-url",
+        url: "https://one.example.test/mcp",
+        tools: [{ name: "fetch" }],
+      },
+    ],
+    [],
+  );
+  const urlChoice = readServerOfferChoices(
+    {
+      action: [SERVER_OFFER_REVIEW_ACTION],
+      [serverOfferFieldName(0)]: ["refuse"],
+    },
+    urlPlan,
+  ).choices;
+  const changedUrlPlan = planServerOffers(
+    [
+      {
+        server: "same-url",
+        url: "https://two.example.test/mcp",
+        tools: [{ name: "fetch" }],
+      },
+    ],
+    [],
+  );
+  const changedUrl = summarizeServerOfferToolImpact(changedUrlPlan, urlChoice);
+  assert.equal(changedUrl.staleChoiceCount, 1);
+  assert.deepEqual(
+    changedUrl.choices.map((choice) => choice.decision),
+    ["unanswered"],
+  );
+});
+
+test("rejects return fields after offers with duplicate names are reordered", () => {
+  const original = planServerOffers(
+    [
+      {
+        server: "duplicate",
+        package: "npm:@example/one@1.0.0",
+        tools: [{ name: "one" }],
+      },
+      {
+        server: "duplicate",
+        package: "npm:@example/two@2.0.0",
+        tools: [{ name: "two" }],
+      },
+    ],
+    [],
+  );
+  const summary = summarizeServerOfferToolImpact(original, [
+    {
+      index: 0,
+      server: "duplicate",
+      kind: "runs-program",
+      source: '["package","@example/one","1.0.0"]',
+      decision: "add",
+    },
+    {
+      index: 1,
+      server: "duplicate",
+      kind: "runs-program",
+      source: '["package","@example/two","2.0.0"]',
+      decision: "refuse",
+    },
+  ]);
+  const fields = summary.proposedAdditions[0].returnHiddenFields;
+  const refreshed = planServerOffers(
+    [
+      {
+        server: "duplicate",
+        package: "npm:@example/two@2.0.0",
+        tools: [{ name: "two" }],
+      },
+      {
+        server: "duplicate",
+        package: "npm:@example/one@1.0.0",
+        tools: [{ name: "one" }],
+      },
+    ],
+    [],
+  );
+  const returned = readServerOfferReturn(toActionValues(fields), refreshed);
+  assert.equal(returned.status, "invalid");
+  assert.deepEqual(returned.invalidFields, ["planIdentity"]);
+  assert.deepEqual(
+    returned.choices.map((choice) => choice.decision),
     ["unanswered", "unanswered"],
   );
 });

@@ -14,6 +14,7 @@ import {
 import {
   serverOfferDetailsView,
   serverOfferFieldName,
+  serverOfferSourceIdentity,
   type ServerOfferChoice,
   type ServerOfferDecision,
 } from "./server-offer-details.ts";
@@ -159,7 +160,11 @@ function resolveChoices(
       continue;
     }
     const offer = plan.offers[entry.index];
-    if (entry.server !== offer.server || entry.kind !== offer.kind) {
+    if (
+      entry.server !== offer.server ||
+      entry.kind !== offer.kind ||
+      entry.source !== serverOfferSourceIdentity(offer)
+    ) {
       staleChoiceCount += 1;
       continue;
     }
@@ -181,6 +186,7 @@ function resolveChoices(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       };
     }
@@ -188,6 +194,7 @@ function resolveChoices(
       index,
       server: offer.server,
       kind: offer.kind,
+      source: serverOfferSourceIdentity(offer),
       decision: bucket[0].decision,
     };
   });
@@ -196,11 +203,21 @@ function resolveChoices(
 }
 
 function buildHiddenReturnFields(
+  plan: ServerPlan,
   targetIndex: number,
   normalized: readonly ServerOfferChoice[],
 ): Readonly<Record<string, string>> {
   const hidden: Record<string, string> = {
     offerIndex: String(targetIndex),
+    planIdentity: encodeURIComponent(
+      JSON.stringify(
+        plan.offers.map((offer) => [
+          offer.server,
+          offer.kind,
+          serverOfferSourceIdentity(offer),
+        ]),
+      ),
+    ),
   };
   for (const choice of normalized) {
     if (choice.decision === "add" || choice.decision === "refuse") {
@@ -372,7 +389,7 @@ export function summarizeServerOfferToolImpact(
       source,
       decision,
       tools,
-      returnHiddenFields: buildHiddenReturnFields(index, normalized),
+      returnHiddenFields: buildHiddenReturnFields(plan, index, normalized),
     };
 
     if (decision === "add") {
@@ -493,6 +510,7 @@ export function readServerOfferReturn(
     index,
     server: offer.server,
     kind: offer.kind,
+    source: serverOfferSourceIdentity(offer),
     decision: "unanswered",
   }));
 
@@ -528,6 +546,16 @@ export function readServerOfferReturn(
   }
 
   const invalidFields: string[] = [];
+  const rawPlanIdentity = singleValue(values, "planIdentity");
+  const currentPlanIdentity = encodeURIComponent(
+    JSON.stringify(
+      plan.offers.map((offer) => [
+        offer.server,
+        offer.kind,
+        serverOfferSourceIdentity(offer),
+      ]),
+    ),
+  );
   const rawIndex = singleValue(values, "offerIndex");
   let targetIndex = -1;
   if (
@@ -556,6 +584,7 @@ export function readServerOfferReturn(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       });
       continue;
@@ -565,6 +594,7 @@ export function readServerOfferReturn(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: "unanswered",
       });
       continue;
@@ -574,6 +604,7 @@ export function readServerOfferReturn(
         index,
         server: offer.server,
         kind: offer.kind,
+        source: serverOfferSourceIdentity(offer),
         decision: rawDecision.value,
       });
       continue;
@@ -583,21 +614,29 @@ export function readServerOfferReturn(
       index,
       server: offer.server,
       kind: offer.kind,
+      source: serverOfferSourceIdentity(offer),
       decision: "unanswered",
     });
   }
 
+  if (!rawPlanIdentity.ok || rawPlanIdentity.value !== currentPlanIdentity) {
+    invalidFields.push("planIdentity");
+  }
+
   if (invalidFields.length > 0 || targetIndex < 0) {
-    const message =
-      "The return request was not valid. No invalid choice was treated as adding a server.";
+    const stalePlan = invalidFields.includes("planIdentity");
+    const message = stalePlan
+      ? "The return request was built for a different server plan. Choices were reset to unanswered."
+      : "The return request was not valid. No invalid choice was treated as adding a server.";
+    const safeChoices = stalePlan ? emptyChoices : preservedChoices;
     return {
       status: "invalid",
       proposedOnly: true,
       message,
       invalidFields,
-      choices: preservedChoices,
+      choices: safeChoices,
       view: serverOfferDetailsView(plan, {
-        choices: preservedChoices,
+        choices: safeChoices,
         notice: message,
       }),
     };
