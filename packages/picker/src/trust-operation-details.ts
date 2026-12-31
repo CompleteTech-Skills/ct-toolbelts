@@ -13,10 +13,14 @@ import { el, type ViewNode } from "./picker-view.ts";
 export type TrustOperationDetail = {
   readonly row: TrustRow;
   readonly kind: "approval" | "organization-marking" | "unmatched";
+  readonly valid: boolean | null;
   readonly scope: ApprovalEvidence["scope"] | null;
   readonly operations: readonly string[];
   readonly itemId: string | null;
   readonly version: string | null;
+  readonly observedVersions: NonNullable<
+    ApprovalEvidence["observedVersions"]
+  > | null;
   readonly setting: ApprovalEvidence["setting"] | null;
   readonly savedAt: string | null;
 };
@@ -83,10 +87,12 @@ export function buildTrustOperationDetails(
         return Object.freeze({
           row,
           kind: "organization-marking",
+          valid: null,
           scope: null,
           operations: Object.freeze([]),
           itemId: null,
           version: null,
+          observedVersions: null,
           setting: null,
           savedAt: null,
         });
@@ -96,10 +102,12 @@ export function buildTrustOperationDetails(
         return Object.freeze({
           row,
           kind: "unmatched",
+          valid: null,
           scope: null,
           operations: Object.freeze([]),
           itemId: null,
           version: null,
+          observedVersions: null,
           setting: null,
           savedAt: row.savedAt,
         });
@@ -108,16 +116,27 @@ export function buildTrustOperationDetails(
       return Object.freeze({
         row,
         kind: "approval",
+        valid: grant.valid,
         scope: grant.scope,
-        operations: Object.freeze(
-          [...new Set(grant.operations)].sort(compareText),
-        ),
+        operations: Object.freeze([...grant.operations].sort(compareText)),
         itemId: grant.itemId ?? null,
         version: grant.approvedVersion ?? null,
+        observedVersions: grant.observedVersions ?? null,
         setting: grant.setting,
         savedAt: saved.savedAt,
       });
     }),
+  );
+}
+
+function describeObservations(
+  observations: TrustOperationDetail["observedVersions"],
+): string[] {
+  if (observations === null) return [];
+  if (observations.length === 0) return ["observed versions: none"];
+  return observations.map(
+    ({ itemId, version }) =>
+      `observed item: ${itemId}, observed version: ${version}`,
   );
 }
 
@@ -143,10 +162,12 @@ export function trustOperationDetails(input: TrustState | unknown): ViewNode {
         ({
           row,
           kind,
+          valid,
           scope,
           operations,
           itemId,
           version,
+          observedVersions,
           setting,
           savedAt,
         }) => {
@@ -160,10 +181,12 @@ export function trustOperationDetails(input: TrustState | unknown): ViewNode {
               : kind === "unmatched"
                 ? ["approval evidence unavailable"]
                 : [
+                    valid ? "valid record" : "invalid record",
                     `scope: ${scope} (${row.scopeId})`,
                     `operations: ${operations.length === 0 ? "none" : operations.join(", ")}`,
                     ...(itemId === null ? [] : [`item: ${itemId}`]),
                     ...(version === null ? [] : [`version: ${version}`]),
+                    ...describeObservations(observedVersions),
                     ...(setting === null ? [] : [`setting: ${setting}`]),
                     ...(savedAt === null ? [] : [`saved: ${savedAt}`]),
                   ];

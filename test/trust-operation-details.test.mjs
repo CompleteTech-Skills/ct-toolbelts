@@ -139,9 +139,106 @@ test("does not guess evidence for membership marks or render permission controls
   const details = buildTrustOperationDetails(state);
   assert.equal(details.length, 1);
   assert.equal(details[0].kind, "organization-marking");
+  assert.equal(details[0].valid, null);
+  assert.equal(details[0].observedVersions, null);
   assert.deepEqual(details[0].operations, []);
   const html = renderNodes([trustOperationDetails(state)]);
   assert.match(html, /marked organization/);
   assert.match(html, /no approval record/);
   assert.doesNotMatch(html, /<button|<form|type="checkbox"/);
+});
+
+function providerState(...overrides) {
+  return {
+    grants: overrides.map((fields) =>
+      saved(
+        {
+          valid: true,
+          scope: "provider",
+          scopeId: "example",
+          setting: "never-ask",
+          operations: ["load"],
+          ...fields,
+        },
+        "2026-12-30T01:00:00Z",
+      ),
+    ),
+    organizations: [],
+  };
+}
+
+// Match the rendered rows to the original grants even when listTrust sorts them.
+function renderedGrants(state) {
+  const rows = listTrust(state);
+  const details = buildTrustOperationDetails(state);
+  const html = renderNodes([trustOperationDetails(state)]);
+  const items = html.match(/<li>.*?<\/li>/gs) ?? [];
+  assert.equal(items.length, state.grants.length);
+  return state.grants.map((entry) => {
+    const [row] = listTrust({ grants: [entry], organizations: [] });
+    const index = rows.findIndex(({ key }) => key === row.key);
+    assert.equal(details[index].row.key, row.key);
+    return { detail: details[index], html: items[index] };
+  });
+}
+
+test("labels otherwise identical valid and invalid records separately", () => {
+  const [valid, invalid] = renderedGrants(providerState({}, { valid: false }));
+  assert.match(invalid.html, /invalid record/);
+  assert.match(valid.html, /\bvalid record/);
+  assert.doesNotMatch(valid.html, /invalid/);
+  assert.equal(invalid.detail.valid, false);
+  assert.equal(valid.detail.valid, true);
+});
+
+test("shows the observed version belonging to each scope grant", () => {
+  const state = providerState(
+    ...["v2", "v1"].map((version) => ({
+      observedVersions: [{ itemId: "skill:a", version }],
+    })),
+  );
+  const [second, first] = renderedGrants(state);
+  assert.match(first.html, /observed item: skill:a, observed version: v1/);
+  assert.doesNotMatch(first.html, /v2/);
+  assert.match(second.html, /observed item: skill:a, observed version: v2/);
+  assert.doesNotMatch(second.html, /v1/);
+  assert.equal(first.detail.itemId, null);
+  assert.equal(first.detail.version, null);
+  assert.deepEqual(
+    first.detail.observedVersions,
+    state.grants[1].grant.observedVersions,
+  );
+});
+
+test("keeps every observation separate from direct approval evidence", () => {
+  const state = providerState({
+    itemId: "skill:direct",
+    approvedVersion: "v3",
+    observedVersions: [
+      { itemId: "skill:a", version: "v1" },
+      { itemId: "skill:b", version: "v2" },
+    ],
+  });
+  const [{ html }] = renderedGrants(state);
+  assert.match(html, /item: skill:direct · version: v3/);
+  assert.match(html, /observed item: skill:a, observed version: v1/);
+  assert.match(html, /observed item: skill:b, observed version: v2/);
+});
+
+test("distinguishes an empty observation list from absent history", () => {
+  const [absent, empty] = renderedGrants(
+    providerState({}, { observedVersions: [] }),
+  );
+  assert.match(empty.html, /observed versions: none/);
+  assert.doesNotMatch(absent.html, /observed/);
+  assert.deepEqual(empty.detail.observedVersions, []);
+  assert.equal(absent.detail.observedVersions, null);
+});
+
+test("preserves repeated operations that distinguish saved rows", () => {
+  const [single, repeated] = renderedGrants(
+    providerState({}, { operations: ["load", "load"] }),
+  );
+  assert.match(repeated.html, /operations: load, load/);
+  assert.doesNotMatch(single.html, /load, load/);
 });
