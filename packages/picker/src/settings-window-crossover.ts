@@ -3,6 +3,7 @@ import type {
   LoadScoreInput,
   LoadScoreLevel,
 } from "../../core/src/load-score.ts";
+import { calculateResidentTokenTotal } from "../../core/src/load-score.ts";
 import {
   checkScoreSettings,
   scoreWithSettings,
@@ -83,7 +84,6 @@ function crossover(
     return { status: "unavoidable", countOnlyScore };
   }
 
-  const resident = input.residentTokens ?? 0;
   const scoreAtTotal = (window: number) => {
     const base: Omit<LoadScoreInput, "multiplier"> = { ...input };
     return scoreWithSettings(
@@ -185,7 +185,7 @@ export function settingsWindowCrossover(
     savedSettings: { ...savedCheck.settings },
     proposedSettings: { ...proposedCheck.settings },
     thresholds,
-    explanation: `Total window is the session-start capacity. Free space is measured separately for a mid-session load with ${input.residentTokens ?? 0} resident tokens; each finite answer is checked against the immediately smaller whole value in its own units. Zero free space has no smaller non-negative free-space value to test. A count-only unavoidable warning has no finite crossover.`,
+    explanation: `Total window is the session-start capacity. Free space is measured separately for a mid-session load with ${calculateResidentTokenTotal(input)} resident tokens; each finite answer is checked against the immediately smaller whole value in its own units. Zero free space has no smaller non-negative free-space value to test. A count-only unavoidable warning has no finite crossover.`,
     problems: [],
   };
 }
