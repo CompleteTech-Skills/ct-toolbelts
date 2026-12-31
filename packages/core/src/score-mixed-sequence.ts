@@ -94,8 +94,8 @@ export function calculateLoadScoreMixedSequence(
     const item = checkedItem(entry.item);
     items.set(entry.key, {
       ...item,
-      ...(item.resident && item.residentTokens === undefined && isPresent(item)
-        ? { residentTokens: item.tokens }
+      ...(item.resident && item.residentTokens === undefined
+        ? { residentTokens: isPresent(item) ? item.tokens : 0 }
         : {}),
     });
   }

@@ -261,18 +261,24 @@ test("preserves context state when a retained item changes size", () => {
 });
 
 test("freezes only resident tokens present at the initial measurement", () => {
-  for (const resident of [
-    tool(400, { resident: true, loaded: false, inContext: false }),
-    tool(400, {
-      resident: true,
-      definitionInContext: false,
-    }),
+  for (const [resident, shown] of [
+    [
+      tool(400, { resident: true, loaded: false, inContext: false }),
+      tool(460, { resident: true, inContext: true }),
+    ],
+    [
+      tool(400, { resident: true, definitionInContext: false }),
+      tool(460, { resident: true, definitionInContext: true }),
+    ],
   ]) {
     const added = tool(1_000);
     const result = calculateLoadScoreMixedSequence({
       initial: { freeContext: 10_000 },
       items: [{ key: "resident", item: resident }],
-      batches: [{ additions: [{ key: "new", item: added }] }],
+      batches: [
+        { additions: [{ key: "new", item: added }] },
+        { changes: [{ key: "resident", item: shown }] },
+      ],
     });
     assert.deepEqual(
       result.steps[0].score,
@@ -280,6 +286,9 @@ test("freezes only resident tokens present at the initial measurement", () => {
     );
     assert.equal(result.steps[0].score.contextCapacity, 10_000);
     assert.equal(result.steps[0].score.itemCount, 1);
+    assert.equal(result.steps[1].score.contextCapacity, 10_000);
+    assert.equal(result.steps[1].score.itemCount, 2);
+    assert.equal(result.steps[1].score.tokensUsed, 1_460);
   }
 });
 
