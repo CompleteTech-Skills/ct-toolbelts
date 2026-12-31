@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { planWaitingLoadRetry } from "../packages/core/src/waiting-load-retry.ts";
+import { createWaitingRequests } from "../packages/core/src/waiting-requests.ts";
+import { createReopenedPendingNavigation } from "../packages/picker/src/reopened-pending-navigation.ts";
 import {
   buildWaitingReasonContinuity,
   waitingReasonContinuityView,
@@ -21,6 +24,78 @@ function makeRequest(overrides = {}) {
     ...overrides,
   };
 }
+
+function makeQueue(options = {}) {
+  let id = 0;
+  return createWaitingRequests({
+    now: () => new Date("2026-12-01T10:00:00.000Z"),
+    newId: () => `req-${++id}`,
+    ...options,
+  });
+}
+
+function reopenQueue(queue) {
+  return makeQueue({ saved: JSON.parse(JSON.stringify(queue.snapshot())) });
+}
+
+test("keeps scores and counts separate across whitespace in saved reasons", () => {
+  const queue = makeQueue();
+  const separators = [
+    "\n",
+    "\t",
+    "\r",
+    "\r\n",
+    "\v",
+    "\f",
+    "\u0085",
+    "\u2028",
+    "\u2029",
+  ];
+  for (const [index, separator] of separators.entries()) {
+    queue.add({
+      kind: "score",
+      operation: "load",
+      itemId: "belt",
+      itemName: "Daily\tBelt",
+      version: String(index),
+      reason: "Load score: 75" + separator + "2 tools",
+    });
+  }
+  const continuity = buildWaitingReasonContinuity(reopenQueue(queue).list());
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.equal(
+    html.match(/<dd>Load score: 75 2 tools<\/dd>/g)?.length,
+    separators.length,
+  );
+  assert.match(html, /<h3>Daily Belt \(belt\) · Load<\/h3>/);
+});
+
+test("separates the item lines from a reopened load retry reason", () => {
+  const waitingRequests = makeQueue();
+  const { waitingRequest } = planWaitingLoadRetry({
+    waitingRequests,
+    belt: { id: "belt", name: "Daily Belt", version: "1.0.0" },
+    context: { totalContext: 100_000, alreadyLoaded: [] },
+    requested: [
+      { id: "a", name: "Alpha", kind: "tool", tokens: 19_600 },
+      { id: "b", name: "Beta", kind: "tool", tokens: 10_000 },
+    ],
+  });
+  assert.match(
+    waitingRequest.reason,
+    /\n- Alpha \(19600 tokens\)\n- Beta \(10000 tokens\)/,
+  );
+  const continuity = buildWaitingReasonContinuity(
+    reopenQueue(waitingRequests).list(),
+  );
+  const html = renderPage(waitingReasonContinuityView(continuity));
+  assert.ok(
+    html.includes(
+      "<dd>" + waitingRequest.reason.replaceAll("\n", " ") + "</dd>",
+    ),
+  );
+  assert.deepEqual(continuity.groups[0].entries[0].request, waitingRequest);
+});
 
 test("groups by exact itemId and operation in request order and preserves every unanswered entry", () => {
   const input = [
@@ -462,6 +537,70 @@ test("request ID labels preserve spacing differences while the open action keeps
   assert.ok(html.includes("Open approval question r\\u{20}\\u{20}1</button>"));
   assert.ok(html.includes('name="requestId" value="r  1"'));
   assert.ok(html.includes("(request r\\u{20}1, asked at "));
+});
+
+test("each Open form on the UTF-8 page selects its own saved question", async () => {
+  const cases = [
+    // Raw ID, visible label, whether the ID survives form submission.
+    ["r\ud800", "r\\u{d800}", false],
+    ["r\ufffd", "r\ufffd", true],
+    ["r\udc00", "r\\u{dc00}", false],
+    ["r\0", "r\\u{0}", false],
+    ["r\r", "r\\u{d}", false],
+    ["r\r\n", "r\\u{d}\\u{a}", false],
+    ["r\n", "r\\u{a}", false],
+    ["r+\u{1f600}\t", "r+\u{1f600}\\u{9}", true],
+  ];
+  const ids = cases.map(([id]) => id);
+  const queue = makeQueue({ newId: () => ids.shift() });
+  const requests = cases.map((_, index) =>
+    queue.add({
+      kind: "score",
+      operation: "load",
+      itemId: "belt",
+      itemName: "Daily Belt",
+      version: `${index + 1}.0.0`,
+      reason: "Check this load",
+    }),
+  );
+  const reopened = reopenQueue(queue);
+  const navigation = createReopenedPendingNavigation({
+    list: async () => reopened.list(),
+  });
+  const view = waitingReasonContinuityView(
+    buildWaitingReasonContinuity(reopened.list()),
+  );
+  const html = Buffer.from(renderPage(view), "utf8").toString("utf8");
+  const rows = html.match(/<li\b.*?<\/li>/gs);
+  assert.equal(rows.length, requests.length);
+  for (const [index, request] of requests.entries()) {
+    const [id, label, canOpen] = cases[index];
+    const row = rows.find((text) =>
+      text.includes("Version " + request.version + " ·"),
+    );
+    assert.ok(row.includes("<dd>" + label + "</dd>"));
+    assert.ok(row.includes("<dd>Check this load</dd>"));
+    if (!canOpen) {
+      assert.doesNotMatch(row, /<form|<button|name="requestId"/);
+      assert.match(row, /Open is unavailable.*request ID/i);
+      continue;
+    }
+    assert.ok(row.includes("Open score question " + label + "</button>"));
+    const fields = new URLSearchParams();
+    for (const [, name, value] of row.matchAll(
+      /name="([^"]+)" value="([^"]*)"/g,
+    )) {
+      fields.append(name, value);
+    }
+    const submitted = new URLSearchParams(fields.toString());
+    assert.deepEqual(submitted.getAll("requestId"), [id]);
+    const selection = await navigation.select({
+      action: submitted.getAll("action"),
+      requestId: submitted.getAll("requestId"),
+    });
+    assert.deepEqual(selection, { status: "open", request });
+  }
+  assert.deepEqual(reopened.list(), requests);
 });
 
 test("recognizes approval of the same question when only its display text changes", () => {

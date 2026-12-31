@@ -67,10 +67,12 @@ const OPERATIONS = new Set<string>(["download", "load"]);
 const STATUSES = new Set<string>(["waiting", "approved", "refused"]);
 
 const UNSAFE_TEXT_PATTERN =
-  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+  /[\p{Cc}\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069\ufeff]/gu;
 
 function cleanText(value: string): string {
-  return value.replace(UNSAFE_TEXT_PATTERN, "");
+  return value
+    .replace(/[\t-\r\u0085\u2028\u2029]+/gu, " ")
+    .replace(UNSAFE_TEXT_PATTERN, "");
 }
 
 // Follow waiting-belt-progress for exact keys. Escape literal backslashes too,
@@ -387,6 +389,12 @@ export function buildWaitingReasonContinuity(
   });
 }
 
+function canSubmitRequestId(id: string): boolean {
+  // UTF-8 replaces lone surrogates. HTML replaces NUL and can normalize
+  // line breaks during parsing or form submission.
+  return !/[\p{Cs}\0\r\n]/u.test(id);
+}
+
 function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
   const { request } = entry;
   const id = displayIdentifier(request.id);
@@ -410,15 +418,21 @@ function renderEntryNode(entry: WaitingReasonContinuityEntry): ViewNode {
       el("dt", {}, "Reason"),
       el("dd", {}, cleanText(request.reason)),
     ),
-    actionForm(
-      OPEN_PENDING_REQUEST_ACTION,
-      { requestId: request.id },
-      el(
-        "button",
-        { type: "submit" },
-        `Open ${kindLabel(request.kind).toLowerCase()} ${id}`,
-      ),
-    ),
+    canSubmitRequestId(request.id)
+      ? actionForm(
+          OPEN_PENDING_REQUEST_ACTION,
+          { requestId: request.id },
+          el(
+            "button",
+            { type: "submit" },
+            `Open ${kindLabel(request.kind).toLowerCase()} ${id}`,
+          ),
+        )
+      : el(
+          "p",
+          {},
+          "Open is unavailable because the form could change this request ID.",
+        ),
   );
 }
 
