@@ -752,3 +752,193 @@ test("empty session unload everything succeeds with unchanged score", () => {
   assert.equal(preview.delta.percentUsed, null);
   assert.equal(preview.delta.rawScore, null);
 });
+
+const sharedOne = deepFreeze({
+  loads: { alpha: [skill("one", "abcd")], beta: [skill("one", "abcd")] },
+  inContext: {},
+});
+
+function assertUnchanged(preview, expected) {
+  assert.deepEqual(preview.before, expected);
+  assert.deepEqual(preview.after, expected);
+  assert.deepEqual(preview.delta, {
+    itemCount: 0,
+    tokensUsed: 0,
+    percentUsed: 0,
+    rawScore: 0,
+  });
+}
+
+test("a fully shared skill uses its own resident count once, even when non-enumerable", () => {
+  let reads = 0;
+  const residentTokens = Object.defineProperty(
+    {
+      get "skill:irrelevant"() {
+        assert.fail("unrelated residents must not be read");
+      },
+    },
+    "skill:one",
+    { get: () => ++reads },
+  );
+
+  const preview = previewUnloadRelease(sharedOne, "alpha", {
+    freeContext: 99,
+    residentTokens,
+  });
+
+  assert.equal(reads, 1);
+  assertUnchanged(preview, scoreSession(sharedOne, { totalContext: 100 }));
+});
+
+test("a fully shared skill uses one reading of its multiplier and thresholds", () => {
+  let multipliers = 0;
+  let warnings = 0;
+  const preview = previewUnloadRelease(sharedOne, "alpha", {
+    totalContext: 100,
+    settings: {
+      get warning() {
+        return ++warnings;
+      },
+      slowDown: 50,
+      strongWarning: 75,
+      get multiplier() {
+        return ++multipliers;
+      },
+    },
+  });
+
+  assert.equal(multipliers, 1);
+  assert.equal(warnings, 1);
+  assertUnchanged(
+    preview,
+    scoreSession(sharedOne, {
+      totalContext: 100,
+      settings: { warning: 1, slowDown: 50, strongWarning: 75, multiplier: 1 },
+    }),
+  );
+  assert.match(preview.message, /Load score: 1 -> 1\./);
+});
+
+test("a shared tool's absence is read once for classification and scoring", () => {
+  const state = {
+    loads: { alpha: [hidden], beta: [hidden] },
+    inContext: { [hiddenKey]: hiddenEntry },
+  };
+  let reads = 0;
+  const definitionAbsentKeys = Object.defineProperty([], 0, {
+    get: () => (++reads === 1 ? hiddenKey : "tool:ops/other"),
+  });
+  const preview = previewUnloadRelease(state, "alpha", {
+    totalContext: 100,
+    definitionAbsentKeys,
+  });
+
+  assert.equal(reads, 1);
+  assert.equal(preview.sharedWithRemainingLoads[0].inContext, false);
+  assertUnchanged(
+    preview,
+    scoreSession(state, {
+      totalContext: 100,
+      definitionAbsentKeys: [hiddenKey],
+    }),
+  );
+});
+
+test("a fully shared load uses one snapshot of capacity-only rows and counts", () => {
+  let keys = 0;
+  let kinds = 0;
+  let counts = 0;
+  class Resident {
+    get key() {
+      return ++keys === 1 ? "skill:prior" : "skill:other";
+    }
+    get kind() {
+      return ++kinds === 1 ? "skill" : "tool";
+    }
+  }
+  const preview = previewUnloadRelease(sharedOne, "alpha", {
+    freeContext: 99,
+    capacityOnlyResidents: [
+      new Resident(),
+      { key: "skill:prior", kind: "skill" },
+    ],
+    residentTokens: {
+      get "skill:prior"() {
+        return ++counts;
+      },
+    },
+  });
+
+  assert.deepEqual([keys, kinds, counts], [1, 1, 1]);
+  assertUnchanged(preview, scoreSession(sharedOne, { totalContext: 100 }));
+});
+
+test("a removed resident and earlier text use the same measurement for nonzero deltas", () => {
+  const state = {
+    loads: { alpha: [skill("one", "abcd")] },
+    inContext: { "skill:prior": { kind: "skill", name: "prior", tokens: 2 } },
+  };
+  let removed = 0;
+  let retained = 0;
+  let multipliers = 0;
+  const preview = previewUnloadRelease(state, "alpha", {
+    freeContext: 97,
+    residentTokens: {
+      get "skill:one"() {
+        return ++removed;
+      },
+      get "skill:prior"() {
+        return 2 * ++retained;
+      },
+    },
+    settings: {
+      warning: 25,
+      slowDown: 50,
+      strongWarning: 75,
+      get multiplier() {
+        return 3 * ++multipliers;
+      },
+    },
+  });
+
+  assert.deepEqual([removed, retained, multipliers], [1, 1, 1]);
+  assert.equal(preview.before.contextCapacity, 100);
+  assert.equal(preview.after.contextCapacity, 100);
+  assert.deepEqual(preview.delta, {
+    itemCount: -1,
+    tokensUsed: -1,
+    percentUsed: -1,
+    rawScore: -2,
+  });
+});
+
+test("shared shown text and retained tokens are stable across planning and scoring", () => {
+  let shownReads = 0;
+  let tokenReads = 0;
+  const shared = {
+    kind: "skill",
+    name: "one",
+    get shown() {
+      return "abcd".repeat(++shownReads);
+    },
+  };
+  const state = {
+    loads: { alpha: [shared], beta: [shared] },
+    inContext: {
+      "skill:prior": {
+        kind: "skill",
+        name: "prior",
+        get tokens() {
+          return ++tokenReads;
+        },
+      },
+    },
+  };
+  const preview = previewUnloadRelease(state, "alpha", { totalContext: 100 });
+
+  assert.deepEqual([shownReads, tokenReads], [1, 1]);
+  assert.equal(preview.plan.earlierInContext[0].tokens, 1);
+  assert.equal(preview.previouslyRetained[0].tokens, 1);
+  assert.equal(preview.before.tokensUsed, 2);
+  assertUnchanged(preview, preview.before);
+});

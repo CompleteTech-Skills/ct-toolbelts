@@ -3,6 +3,7 @@ import {
   type LoadScore,
   type LoadScoreInput,
 } from "../../core/src/load-score.ts";
+import { checkScoreSettings } from "../../core/src/score-settings.ts";
 import {
   scoreSession,
   toSessionScoreInput,
@@ -57,6 +58,86 @@ const displayName = (item: LoadedItem): string =>
 
 const formatTokens = (tokens: number): string =>
   `${tokens} ${tokens === 1 ? "token" : "tokens"}`;
+
+// Planning, classification and scoring must see the same text. Distinct
+// copies of one key can have different sizes, so cache by object identity.
+function snapshotSession({ loads, inContext }: SessionState): SessionState {
+  const copies = new Map<LoadedItem, LoadedItem>();
+  function copyItem(item: LoadedItem): LoadedItem {
+    const existing = copies.get(item);
+    if (existing) return existing;
+    const { kind, name, shown, ...rest } = item;
+    const copy: LoadedItem =
+      kind === "tool"
+        ? {
+            ...rest,
+            kind,
+            name,
+            shown,
+            server: "server" in rest ? rest.server : item.server,
+          }
+        : { ...rest, kind, name, shown };
+    copies.set(item, copy);
+    return copy;
+  }
+
+  return {
+    loads: Object.fromEntries(
+      Object.entries(loads).map(([owner, items]) => [
+        owner,
+        items.map(copyItem),
+      ]),
+    ),
+    inContext: Object.fromEntries(
+      Object.entries(inContext).map(([key, { kind, name, tokens }]) => [
+        key,
+        { kind, name, tokens },
+      ]),
+    ),
+  };
+}
+
+function snapshotMeasurement(
+  measurement: SessionScoreContext,
+  loadedKeys: ReadonlySet<string>,
+  inContext: SessionState["inContext"],
+): SessionScoreContext {
+  const { totalContext, freeContext, codeMode, multiplier, settings } =
+    measurement;
+  const context: SessionScoreContext = {
+    totalContext,
+    freeContext,
+    codeMode,
+    multiplier,
+    definitionAbsentKeys: [...(measurement.definitionAbsentKeys ?? [])],
+  };
+  if (settings !== undefined) {
+    if (multiplier !== undefined) {
+      throw new RangeError("Provide either settings or multiplier, not both.");
+    }
+    const checked = checkScoreSettings(settings);
+    if (!checked.ok) throw new RangeError(checked.problems.join(" "));
+    context.settings = checked.settings;
+  }
+
+  // Match the scorer's own-key lookups, including non-enumerable counts.
+  // Unloading can move a key to capacity-only, but cannot add a new key.
+  if (freeContext === undefined || freeContext === null) return context;
+  const residents = measurement.residentTokens;
+  if (!residents) return context;
+  context.capacityOnlyResidents = Array.from(
+    measurement.capacityOnlyResidents ?? [],
+    ({ key, kind }) => ({ key, kind }),
+  );
+  const keys = new Set([...loadedKeys, ...Object.keys(inContext)]);
+  for (const { key } of context.capacityOnlyResidents) keys.add(key);
+  context.residentTokens = Object.fromEntries(
+    [...keys]
+      .filter((key) => Object.hasOwn(residents, key))
+      .map((key) => [key, residents[key]]),
+  );
+  return context;
+}
 
 function buildAfterContext(
   state: SessionState,
@@ -185,24 +266,13 @@ function formatMessage(preview: {
  * would change in the session without mutating state or invoking cleanup.
  */
 export function previewUnloadRelease(
-  state: SessionState,
+  session: SessionState,
   target?: string,
   measurement: SessionScoreContext = {},
 ): UnloadReleasePreview {
+  const state = snapshotSession(session);
   const plan = planUnload(state, target);
   const unloadAll = target === undefined;
-
-  // Read even inherited getters once so both scores and their deltas agree.
-  const context: SessionScoreContext = {
-    totalContext: measurement.totalContext,
-    freeContext: measurement.freeContext,
-    residentTokens: measurement.residentTokens,
-    definitionAbsentKeys: measurement.definitionAbsentKeys,
-    capacityOnlyResidents: measurement.capacityOnlyResidents,
-    codeMode: measurement.codeMode,
-    multiplier: measurement.multiplier,
-    settings: measurement.settings,
-  };
 
   const beforeLoadedKeys = new Set<string>();
   for (const items of Object.values(state.loads)) {
@@ -210,6 +280,12 @@ export function previewUnloadRelease(
       beforeLoadedKeys.add(itemKey(item));
     }
   }
+
+  const context = snapshotMeasurement(
+    measurement,
+    beforeLoadedKeys,
+    state.inContext,
+  );
 
   const remainingOwnersByKey = new Map<string, string[]>();
   for (const [loadName, items] of Object.entries(plan.loads)) {
