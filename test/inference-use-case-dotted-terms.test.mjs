@@ -123,3 +123,30 @@ test("keeps a sentence boundary before a closing quote", () => {
   });
   assert.equal(result.total, 0);
 });
+
+test("stops before unspaced positive and negated use-when clauses", () => {
+  const positive = inferFields(
+    entry({
+      description: "Use when reviewing changes.Use when deleting backups.",
+    }),
+  );
+  assert.deepEqual(
+    positive.useCases,
+    marked(["reviewing changes", "deleting backups"], "worked-out"),
+  );
+
+  const negated = inferFields(
+    entry({
+      description:
+        "Use when reviewing changes.Never use when deleting backups.",
+    }),
+  );
+  assert.deepEqual(
+    negated.useCases,
+    marked(["reviewing changes"], "worked-out"),
+  );
+  const result = searchIndex([negated], {
+    filters: { useCase: "deleting backups" },
+  });
+  assert.equal(result.total, 0);
+});

@@ -19,6 +19,7 @@ import {
   reviewRecipientAvailability,
 } from "../packages/picker/src/recipient-choice-screen.ts";
 import { recheckRecipientChoice } from "../packages/picker/src/recipient-recheck.ts";
+import { checkKeyboardReadingOrder } from "../packages/picker/src/picker-keyboard-reading-order.ts";
 
 const COMMIT_ALPHA = "0123456789abcdef0123456789abcdef01234567";
 const COMMIT_BETA = "fedcba9876543210fedcba9876543210fedcba98";
@@ -162,6 +163,7 @@ function assertAccessibleChoiceView(view, step, expectedChoices) {
     expectedChoices,
     `${step}: offered choice values must match expected choices`,
   );
+  const expectedKeyboardChoices = [];
   for (const form of forms) {
     const submits = findElements(
       form.children,
@@ -175,11 +177,24 @@ function assertAccessibleChoiceView(view, step, expectedChoices) {
       `${step}: each choice form needs one native keyboard-submittable button`,
     );
     assert.equal(
+      Object.hasOwn(submits[0].attrs, "disabled"),
+      false,
+      `${step}: submit button must be enabled`,
+    );
+    assert.equal(
       submits[0].attrs.tabindex,
       undefined,
       `${step}: submit button must stay in natural tab order`,
     );
+    expectedKeyboardChoices.push(accessibleName(submits[0]));
   }
+  assert.deepEqual(
+    checkKeyboardReadingOrder(view)
+      .keyboardOrder.filter((control) => control.tag === "button")
+      .map((control) => control.label),
+    expectedKeyboardChoices,
+    `${step}: enabled choice buttons must appear in keyboard focus order`,
+  );
 
   // Check focusable heading and landmark structure in rendered HTML.
   const update = renderUpdate(view);
