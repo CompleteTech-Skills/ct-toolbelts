@@ -9,7 +9,12 @@ import type {
 } from "./retained-session-clearance.ts";
 
 export type RetainedSizeOutcome =
-  "absent" | "still-retained" | "active-again" | "new-retained" | "unconfirmed";
+  | "absent"
+  | "still-retained"
+  | "active-again"
+  | "new-retained"
+  | "previous-only"
+  | "unconfirmed";
 
 export type AbsentReason =
   "missing" | "outside-context" | "hidden-tool" | "kind-changed";
@@ -131,6 +136,8 @@ function describeEntry(
       return `${label}: previous ${formatEstimate(item.previousTokens!)}, newly observed ${formatEstimate(item.observedTokens!)} (${formatDelta(item.tokenDelta!)}; active again in context, not freed)`;
     case "new-retained":
       return `${label}: newly observed ${formatEstimate(item.observedTokens!)} (not previously retained; retained in context)`;
+    case "previous-only":
+      return `${label}: previous ${formatEstimate(item.previousTokens!)}; prior item kind changed (previous size only)`;
   }
 }
 
@@ -248,14 +255,28 @@ export function reconcileRetainedSessionSizes(
 
     for (const oldItem of clearance.active) {
       const current = observedById.get(oldItem.id)!;
+      const previous = previousById.get(oldItem.id)!;
+      const sameKind = previous.kind === current.kind;
+      if (!sameKind) {
+        items.push({
+          id: previous.id,
+          kind: previous.kind,
+          name: previous.name,
+          outcome: "previous-only",
+          previousTokens: previous.tokens,
+          observedTokens: null,
+          tokenDelta: null,
+          absentReason: null,
+        });
+      }
       const entry: RetainedSessionItemSize = {
-        id: oldItem.id,
-        kind: oldItem.kind,
-        name: oldItem.name,
+        id: current.id,
+        kind: current.kind,
+        name: current.name,
         outcome: "active-again",
-        previousTokens: oldItem.tokens,
+        previousTokens: sameKind ? previous.tokens : null,
         observedTokens: current.tokens,
-        tokenDelta: current.tokens - oldItem.tokens,
+        tokenDelta: sameKind ? current.tokens - previous.tokens : null,
         absentReason: null,
       };
       items.push(entry);
@@ -278,6 +299,18 @@ export function reconcileRetainedSessionSizes(
         items.push(entry);
         stillRetained.push(entry);
       } else {
+        if (oldItem !== undefined) {
+          items.push({
+            id: oldItem.id,
+            kind: oldItem.kind,
+            name: oldItem.name,
+            outcome: "previous-only",
+            previousTokens: oldItem.tokens,
+            observedTokens: null,
+            tokenDelta: null,
+            absentReason: null,
+          });
+        }
         const entry: RetainedSessionItemSize = {
           id: current.id,
           kind: current.kind,
@@ -337,7 +370,9 @@ export function reconcileRetainedSessionSizes(
             stillRetained.map((item) => item.observedTokens!),
           ),
           activeAgainPreviousTokens: sum(
-            activeAgain.map((item) => item.previousTokens!),
+            activeAgain.flatMap((item) =>
+              item.previousTokens === null ? [] : [item.previousTokens],
+            ),
           ),
           activeAgainObservedTokens: sum(
             activeAgain.map((item) => item.observedTokens!),

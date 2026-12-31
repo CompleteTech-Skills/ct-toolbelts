@@ -191,6 +191,85 @@ test("hidden tool with definitionInContext false is reported absent with hidden-
   assert.doesNotMatch(html, /Start a new session/);
 });
 
+test("kind-changed item still retained in context is observed as new retained", () => {
+  const result = reconcileRetainedSessionSizes({
+    previousSessionId: "session-1",
+    previousItems: [item("item:x", "helper", { tokens: 100 })],
+    request: "requested",
+    observation: {
+      sessionId: "session-2",
+      items: [
+        item("item:x", "helper", {
+          kind: "tool",
+          tokens: 300,
+          loaded: false,
+        }),
+      ],
+    },
+    newSession: supported,
+  });
+
+  assert.deepEqual(result.absent, []);
+  assert.deepEqual(result.clearance.absent, []);
+  assert.equal(result.items[0].outcome, "previous-only");
+  assert.equal(result.items[0].kind, "skill");
+  assert.equal(result.items[0].previousTokens, 100);
+  assert.equal(result.items[0].observedTokens, null);
+  assert.equal(result.newRetained.length, 1);
+  assert.equal(result.newRetained[0].kind, "tool");
+  assert.equal(result.newRetained[0].previousTokens, null);
+  assert.equal(result.newRetained[0].observedTokens, 300);
+  assert.equal(result.totals.previousRetainedTokens, 100);
+  assert.equal(result.totals.confirmedAbsentPreviousTokens, 0);
+  assert.equal(result.totals.observedRetainedAndActiveTokens, 300);
+
+  const html = renderNodes(result.body);
+  assert.match(html, /tool helper/);
+  assert.match(html, /skill helper.*previous size only/);
+  assert.match(html, /newly observed about 300 tokens/);
+  assert.doesNotMatch(html, /Confirmed absent: skill helper/);
+});
+
+test("kind-changed item active in context is observed as active again", () => {
+  const result = reconcileRetainedSessionSizes({
+    previousSessionId: "session-1",
+    previousItems: [item("item:x", "helper", { tokens: 100 })],
+    request: "requested",
+    observation: {
+      sessionId: "session-2",
+      items: [
+        item("item:x", "helper", {
+          kind: "tool",
+          tokens: 300,
+          loaded: true,
+        }),
+      ],
+    },
+    newSession: supported,
+  });
+
+  assert.deepEqual(result.absent, []);
+  assert.equal(result.clearance.active.length, 1);
+  assert.equal(result.clearance.active[0].kind, "tool");
+  assert.equal(result.items[0].outcome, "previous-only");
+  assert.equal(result.items[0].kind, "skill");
+  assert.equal(result.items[0].previousTokens, 100);
+  assert.equal(result.items[0].observedTokens, null);
+  assert.equal(result.activeAgain.length, 1);
+  assert.equal(result.activeAgain[0].kind, "tool");
+  assert.equal(result.activeAgain[0].previousTokens, null);
+  assert.equal(result.activeAgain[0].observedTokens, 300);
+  assert.equal(result.totals.previousRetainedTokens, 100);
+  assert.equal(result.totals.confirmedAbsentPreviousTokens, 0);
+  assert.equal(result.totals.observedRetainedAndActiveTokens, 300);
+
+  const html = renderNodes(result.body);
+  assert.match(html, /Active again: tool helper/);
+  assert.match(html, /skill helper.*previous size only/);
+  assert.match(html, /newly observed about 300 tokens/);
+  assert.doesNotMatch(html, /Confirmed absent: skill helper/);
+});
+
 test("declined, unavailable, and stale observations never claim anything was cleared", () => {
   const cases = [
     {
