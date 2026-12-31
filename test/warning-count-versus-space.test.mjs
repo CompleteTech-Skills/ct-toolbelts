@@ -685,6 +685,9 @@ for (const [term, load, display, value, formatted, leader] of [
     assert.equal(result.headline, `!! Strong warning: ${display}`);
     assert.equal(result.itemCountContribution, 1e15);
     assertContribution(result, value, formatted, leader);
+    for (const output of renderings(result)) {
+      assert.match(output, /rounded for display/);
+    }
   });
 
   test(`withholds the space contribution when rounding ${term} changes the headline`, () => {
@@ -878,6 +881,7 @@ for (const [changed, totalContext, multiplier, contribution] of [
     for (const output of renderings(result)) {
       assert.match(output, /contribution: unavailable/);
       assert.match(output, /precision/);
+      assert.match(output, /about [\d.e+-]+% of capacity/);
       assert.doesNotMatch(
         output,
         /contribute equally|More of the score|cannot reproduce the displayed score/,
@@ -990,4 +994,130 @@ test("qualifies a score-only estimate when a normal total loses one token", () =
     assert.match(output, /Occupied space \(estimate from rounded totals\)/);
   }
   assert.equal(explainWithInput(input).spaceContribution, 5.000000000000001);
+});
+
+test("copies inherited score fields into a frozen snapshot", () => {
+  const input = {
+    items: [{ kind: "tool", loaded: true, tokens: 3_000 }],
+    totalContext: 10_000,
+  };
+  const score = calculateLoadScore(input);
+  const result = explainWithInput(input, Object.create(score));
+  assert.deepEqual(result.score, score);
+  assert.ok(Object.isFrozen(result.score));
+  assert.equal(result.headline, "!! Strong warning: 75.5");
+  assertContribution(result, 75, "75", "occupied space");
+});
+
+test("preserves inherited warning fields and a non-enumerable click requirement", () => {
+  const score = calculateLoadScore({
+    items: [{ kind: "tool", loaded: true, tokens: 3_000 }],
+    totalContext: 10_000,
+  });
+  const warning = describeScore(score, { estimate: true, personPresent: true });
+  const hiddenWarning = Object.create(warning, {
+    confirm: { value: warning.confirm, enumerable: false },
+  });
+  const result = explainWarningCountVersusSpace(score, hiddenWarning, {
+    includeExplanation: true,
+  });
+
+  assert.deepEqual(result.warning, warning);
+  assert.ok(Object.isFrozen(result.warning));
+  assert.equal(result.warning.confirm, "click");
+  for (const clicked of [false, true]) {
+    assert.equal(
+      mayLoad(result.warning, clicked),
+      mayLoad(hiddenWarning, clicked),
+    );
+  }
+  for (const output of [
+    ...renderings(result),
+    renderUpdate(result.view).announcement,
+  ]) {
+    assert.match(output, /!! Strong warning: 75\.5/);
+    assert.ok(output.includes(SLOW_DOWN_MESSAGE));
+    assert.ok(output.includes(warning.note));
+    assert.match(output, /Confirm before loading/);
+  }
+});
+
+test("reads a prototype capacity getter once for validation and calculation", () => {
+  let reads = 0;
+  class Load {
+    items = [{ kind: "tool", loaded: true, tokens: 3_000 }];
+    get totalContext() {
+      reads++;
+      return 10_000;
+    }
+  }
+  const input = new Load();
+  const score = calculateLoadScore(input);
+  reads = 0;
+  const result = explainWithInput(input, score);
+  assert.equal(reads, 1);
+  assert.equal(result.headline, "!! Strong warning: 75.5");
+  assertContribution(result, 75, "75", "occupied space");
+});
+
+test("snapshots inherited resident and new load fields once, including the multiplier", () => {
+  let reads = 0;
+  const input = Object.create({
+    items: [
+      { kind: "skill", loaded: false, resident: true, tokens: 1_200 },
+      { kind: "tool", loaded: true, tokens: 800 },
+    ],
+    residentCount: 1,
+    residentTokens: 500,
+    freeContext: 8_300,
+    get multiplier() {
+      reads++;
+      return 2;
+    },
+  });
+  const score = calculateLoadScore(input);
+  reads = 0;
+  const result = explainWithInput(input, score);
+  assert.equal(reads, 1);
+  assert.equal(result.itemCountContribution, 1.5);
+  assertContribution(result, 25, "25", "occupied space");
+  for (const output of renderings(result)) {
+    assert.match(output, /Occupied tokens: 2,500/);
+    assert.match(output, /Available capacity: 10,000 tokens/);
+    assert.match(output, /25% of capacity with multiplier 2/);
+    assert.doesNotMatch(output, /rounded for display/);
+  }
+});
+
+const roundedUsage = {
+  ...tinyLoad([5e-324, 4.4e-323], 0.5),
+  totalContext: 5e-323,
+};
+
+test("explains why equal rounded totals can represent less than full capacity", () => {
+  const result = explainWithInput(roundedUsage);
+  assert.equal(result.score.tokensUsed, result.score.contextCapacity);
+  assert.equal(result.headline, "! Warning: 49.5");
+  assert.equal(result.percentUsed, 98);
+  assertContribution(result, 24.5, "24.5", "item count");
+  for (const output of renderings(result)) {
+    assert.match(output, /Occupied tokens: 5e-323/);
+    assert.match(output, /Available capacity: 5e-323 tokens/);
+    assert.match(
+      output,
+      /Occupied tokens and available capacity are rounded for display/,
+    );
+    assert.match(output, /98% of capacity/);
+  }
+});
+
+test("marks reported usage approximate when rounded totals cannot reproduce the score", () => {
+  const result = expandedLoad(roundedUsage);
+  assert.equal(result.headline, "! Warning: 49.5");
+  assert.equal(result.spaceContribution, null);
+  for (const output of renderings(result)) {
+    assert.match(output, /about 100% of capacity/);
+    assert.match(output, /rounded totals cannot reproduce the displayed score/);
+    assert.match(output, /contribution: unavailable/);
+  }
 });

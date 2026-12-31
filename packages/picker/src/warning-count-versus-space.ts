@@ -111,6 +111,7 @@ type SpaceBreakdown = Pick<
 > & {
   leader: "item count" | "occupied space" | "tie" | null;
   estimated?: boolean;
+  roundedTotals?: boolean;
   comparison?: "rounded" | "inconsistent" | "precision";
 };
 
@@ -144,7 +145,7 @@ function roundRatio(numerator: bigint, denominator: bigint): number | null {
 }
 
 // Match the scorer's decimal interpretation, including scientific notation.
-function decimalMultiplier(value: number) {
+function decimalFraction(value: number) {
   const [mantissa, exponent = "0"] = String(value).split("e");
   const [whole, fraction = ""] = mantissa.split(".");
   const power = Number(exponent) - fraction.length;
@@ -154,10 +155,27 @@ function decimalMultiplier(value: number) {
   };
 }
 
+// Compare the displayed decimal totals with the original ratio before
+// rounding either percentage. Even identical percentages can hide a lead.
+function totalsChangeUsage(
+  tokensUsed: number,
+  contextCapacity: number,
+  percentNumerator: bigint,
+  percentDenominator: bigint,
+): boolean {
+  const tokens = decimalFraction(tokensUsed);
+  const capacity = decimalFraction(contextCapacity);
+  return (
+    100n * tokens.numerator * capacity.denominator * percentDenominator !==
+    percentNumerator * tokens.denominator * capacity.numerator
+  );
+}
+
 function computeSpaceBreakdown(
   score: LoadScore,
   multiplier: number,
-  { input, itemCountAdjustment = 0 }: WarningCountVersusSpaceOptions,
+  input: LoadScoreInput | undefined,
+  itemCountAdjustment: -1 | 0 = 0,
 ): SpaceBreakdown {
   const { contextCapacity, tokensUsed, percentUsed } = score;
   if (
@@ -182,7 +200,14 @@ function computeSpaceBreakdown(
       ? -1
       : 0;
   const source: LoadScoreInput = input
-    ? { ...input, multiplier }
+    ? {
+        items: input.items,
+        totalContext: input.totalContext,
+        freeContext: input.freeContext,
+        residentCount: input.residentCount,
+        residentTokens: input.residentTokens,
+        multiplier,
+      }
     : {
         items: [],
         residentCount: score.itemCount - adjustment,
@@ -213,18 +238,14 @@ function computeSpaceBreakdown(
   // is the percentage. This also works when the real multiplier is zero.
   const raw = exactLoadScoreRaw({ ...source, multiplier: 1 });
   if (raw === null) {
-    return {
-      percentUsed: reportedPercentage,
-      spaceContribution: null,
-      leader: null,
-    };
+    return { percentUsed: null, spaceContribution: null, leader: null };
   }
   const unadjustedCount = BigInt(score.itemCount) - BigInt(adjustment);
   const percentNumerator =
     2n * raw.numerator - unadjustedCount * raw.denominator;
   // Round each result independently so underflow or overflow in one
   // cannot affect the other or the comparison.
-  const factor = decimalMultiplier(multiplier);
+  const factor = decimalFraction(multiplier);
   const numerator = percentNumerator * factor.numerator;
   const denominator = 2n * raw.denominator * factor.denominator;
   const difference = 2n * numerator - BigInt(score.itemCount) * denominator;
@@ -241,6 +262,14 @@ function computeSpaceBreakdown(
     leader,
     // Even identical score fields can hide different sums of item tokens.
     estimated: !input && tokensUsed > 0,
+    roundedTotals:
+      input !== undefined &&
+      totalsChangeUsage(
+        tokensUsed,
+        contextCapacity,
+        percentNumerator,
+        raw.denominator,
+      ),
     // Equal terms would give a total of exactly itemCount. At that display
     // value the headline cannot resolve a tie or a lead below half a tenth.
     comparison:
@@ -260,6 +289,7 @@ function buildExplanationLines(
     leader,
     comparison,
     estimated,
+    roundedTotals,
   }: SpaceBreakdown,
   estimateLabel: string | null,
 ): string[] {
@@ -280,10 +310,17 @@ function buildExplanationLines(
     lines.push(
       `Available capacity: ${formatNumber(score.contextCapacity)} tokens.`,
     );
+    if (roundedTotals) {
+      lines.push(
+        "Occupied tokens and available capacity are rounded for display. Usage is calculated from the original load.",
+      );
+    }
     const usage =
       percentUsed === null
         ? "percentage unavailable"
-        : `${formatCalculated(percentUsed)}% of capacity`;
+        : comparison === "inconsistent" || comparison === "precision"
+          ? `about ${formatNumber(percentUsed)}% of capacity`
+          : `${formatCalculated(percentUsed)}% of capacity`;
     let contribution = "unavailable";
     if (spaceContribution !== null) {
       contribution = formatCalculated(spaceContribution, itemCountContribution);
@@ -376,25 +413,41 @@ export function explainWarningCountVersusSpace(
   warning: ScoreWarning,
   options: WarningCountVersusSpaceOptions = {},
 ): WarningCountVersusSpace {
-  const multiplier = validateMultiplier(
-    options.multiplier ?? options.input?.multiplier,
-  );
-  if (
-    options.input?.multiplier !== undefined &&
-    options.input.multiplier !== multiplier
-  ) {
+  const { input, itemCountAdjustment, estimateLabel = null } = options;
+  const inputMultiplier = input?.multiplier;
+  const multiplier = validateMultiplier(options.multiplier ?? inputMultiplier);
+  if (inputMultiplier !== undefined && inputMultiplier !== multiplier) {
     throw new RangeError("multiplier does not match the original input");
   }
-  const frozenScore: LoadScore = Object.freeze({ ...score });
-  const frozenWarning: ScoreWarning = Object.freeze({ ...warning });
-  const estimateLabel =
-    options.estimateLabel === undefined || options.estimateLabel === null
-      ? null
-      : options.estimateLabel;
+
+  // Declared fields may be inherited getters or non-enumerable properties.
+  const frozenScore: LoadScore = Object.freeze({
+    itemCount: score.itemCount,
+    tokensUsed: score.tokensUsed,
+    contextCapacity: score.contextCapacity,
+    percentUsed: score.percentUsed,
+    rawScore: score.rawScore,
+    display: score.display,
+    level: score.level,
+  });
+  const frozenWarning: ScoreWarning = Object.freeze({
+    score: warning.score,
+    level: warning.level,
+    label: warning.label,
+    symbol: warning.symbol,
+    message: warning.message,
+    note: warning.note,
+    confirm: warning.confirm,
+  });
   const includeExplanation = options.includeExplanation === true;
 
   const itemCountContribution = frozenScore.itemCount / 2;
-  const space = computeSpaceBreakdown(frozenScore, multiplier, options);
+  const space = computeSpaceBreakdown(
+    frozenScore,
+    multiplier,
+    input,
+    itemCountAdjustment,
+  );
   const headline = formatHeadline(frozenScore);
   const explanationLines = Object.freeze(
     buildExplanationLines(
