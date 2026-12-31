@@ -187,6 +187,11 @@ function beltRowFromMatch(
     sources: [...new Set(entry.sources.value)],
     trust: callerTrustLabel(entry.id, trustLabels),
     scores: [],
+    beltMatch: {
+      covers: match.covers,
+      matched: [...match.matched],
+      missing: [...match.missing],
+    },
   };
 }
 
@@ -230,6 +235,15 @@ function cloneRow(row: ResultRow): ResultRow {
       value: score.value,
       ...(score.max === undefined ? {} : { max: score.max }),
     })),
+    ...(row.beltMatch === undefined
+      ? {}
+      : {
+          beltMatch: {
+            covers: row.beltMatch.covers,
+            matched: [...row.beltMatch.matched],
+            missing: [...row.beltMatch.missing],
+          },
+        }),
   };
 }
 
@@ -305,6 +319,9 @@ export function buildSearchSelection(
     rows,
     skipped,
     input.respondingSources,
+    input.belts?.next === "single-items"
+      ? "No belt covers the job. Choose from the available individual skills and tools below."
+      : undefined,
   );
   const view = searchView(state);
 

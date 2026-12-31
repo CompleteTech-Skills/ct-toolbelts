@@ -17,6 +17,11 @@ export type ResultRow = {
   sources: readonly string[];
   trust: string;
   scores: readonly (SourceScore & { source: string })[];
+  beltMatch?: {
+    covers: boolean;
+    matched: readonly string[];
+    missing: readonly string[];
+  };
 };
 
 export type SearchState =
@@ -31,6 +36,7 @@ export type SearchState =
       allSourcesFailed?: boolean;
       pendingSources?: readonly string[];
       unresolvedSelectionIds?: readonly string[];
+      beltNotice?: string;
     }
   | {
       state: "offline";
@@ -150,11 +156,26 @@ function renderRow(
   }
 
   if (row.kind === "belt") {
+    if (row.beltMatch !== undefined && !row.beltMatch.covers) {
+      children.push(
+        el(
+          "p",
+          { id: `result-missing-needs-${index}` },
+          "Does not cover: ",
+          row.beltMatch.missing.join(", "),
+        ),
+      );
+    }
     children.push(
       actionForm(
         "view-belt",
         { belt: row.id },
-        el("button", { type: "submit", id: `view-belt-${index}` }, "View belt"),
+        el(
+          "button",
+          { type: "submit", id: `view-belt-${index}` },
+          "View belt: ",
+          row.name,
+        ),
       ),
     );
   } else {
@@ -259,14 +280,28 @@ export function searchStateFrom(
   rows: readonly ResultRow[],
   skipped: readonly SkippedSource[],
   respondingSources: number,
+  beltNotice?: string,
 ): SearchState {
   if (respondingSources === 0 && skipped.length > 0) {
     if (skipped.every((entry) => entry.reason === "offline")) {
       return { state: "offline", text, rows, skipped };
     }
-    return { state: "results", text, rows, skipped, allSourcesFailed: true };
+    return {
+      state: "results",
+      text,
+      rows,
+      skipped,
+      allSourcesFailed: true,
+      ...(beltNotice === undefined ? {} : { beltNotice }),
+    };
   }
-  return { state: "results", text, rows, skipped };
+  return {
+    state: "results",
+    text,
+    rows,
+    skipped,
+    ...(beltNotice === undefined ? {} : { beltNotice }),
+  };
 }
 
 export function searchView(s: SearchState): PickerView {
@@ -347,6 +382,9 @@ export function searchView(s: SearchState): PickerView {
       } else if (s.skipped.length > 0) {
         body.push(el("h2", {}, "Partial results"));
         body.push(renderSkipped(s.skipped));
+      }
+      if (s.beltNotice !== undefined) {
+        body.push(el("p", { id: "belt-search-notice" }, s.beltNotice));
       }
       if (s.rows.length === 0 && s.selectedIds !== undefined) {
         body.push(renderSelectionSummary([]));
