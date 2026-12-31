@@ -1,5 +1,6 @@
 import type { IndexEntry } from "./index-entry.ts";
 import {
+  hasEffectiveQueryText,
   searchIndex,
   type IndexFilters,
   type IndexHit,
@@ -16,7 +17,8 @@ export type QueryResultDepartureReason =
 
 export type FirstPageCrossingDirection = "entered" | "exited";
 
-export type NewlyHiddenSource = "was-visible" | "added" | "now-matches-text";
+export type NewlyHiddenSource =
+  "was-visible" | "added" | "now-matches-text" | "now-matches-filter-only";
 
 export type QueryResultEntrant = {
   id: string;
@@ -172,6 +174,28 @@ function evaluateSnapshot(
         });
       }
     }
+  } else if (!hasEffectiveQueryText(baseQuery.text)) {
+    const filters = baseQuery.filters ?? {};
+    const activeFilters: (keyof IndexFilters)[] = [];
+    if (filters.kind !== undefined) activeFilters.push("kind");
+    if (filters.category !== undefined) activeFilters.push("category");
+    if (hasEffectiveQueryText(filters.task)) activeFilters.push("task");
+    if (hasEffectiveQueryText(filters.useCase)) activeFilters.push("useCase");
+
+    for (const entry of entries) {
+      if (visibleById.has(entry.id)) continue;
+      const hiddenBy = activeFilters.filter((key) => {
+        const singleFilter: IndexFilters = { [key]: filters[key] };
+        return (
+          searchIndex([entry], { filters: singleFilter }).hits.length === 0
+        );
+      });
+      if (hiddenBy.length === 0) continue;
+      const line = searchIndex([entry], { text: entry.name }).hits[0]?.line;
+      if (line === undefined) continue;
+      hiddenById.set(entry.id, { entry, line, hiddenBy });
+    }
+    hiddenTotal = hiddenById.size;
   }
 
   return {
@@ -338,7 +362,9 @@ export function compareQueryResultVersions(
         name: afterHidden.entry.name,
         line: afterHidden.line,
         hiddenBy: [...afterHidden.hiddenBy],
-        source: "now-matches-text",
+        source: hasEffectiveQueryText(baseQuery.text)
+          ? "now-matches-text"
+          : "now-matches-filter-only",
       });
     }
   }

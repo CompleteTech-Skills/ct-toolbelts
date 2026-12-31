@@ -84,6 +84,54 @@ test("category correction unhides a matching entry and hides a recategorized one
   assert.deepEqual(drift.newlyHidden[0].hiddenBy, ["category"]);
 });
 
+test("filter-only queries report newly hidden and unhidden entries", () => {
+  const skill = entry("changing", { kind: marked("skill") });
+  const tool = entry("changing", { kind: marked("tool") });
+  const otherTool = entry("other", { kind: marked("tool") });
+  const query = { filters: { kind: "skill" } };
+
+  const hidden = compareQueryResultVersions(
+    [skill, entry("stays", { kind: marked("skill") })],
+    [tool, entry("stays", { kind: marked("skill") })],
+    query,
+  );
+
+  assert.equal(hidden.beforeHiddenTotal, 0);
+  assert.equal(hidden.afterHiddenTotal, 1);
+  assert.deepEqual(hidden.departures, [
+    {
+      id: "changing",
+      name: "changing",
+      line: "changing [tool]",
+      oldRank: 1,
+      wasOnFirstPage: true,
+      reason: "hidden-by-filter",
+      hiddenBy: ["kind"],
+    },
+  ]);
+  assert.equal(hidden.newlyHidden[0].id, "changing");
+  assert.deepEqual(hidden.newlyHidden[0].hiddenBy, ["kind"]);
+  assert.equal(hidden.newlyHidden[0].source, "was-visible");
+
+  const unhidden = compareQueryResultVersions(
+    [otherTool],
+    [entry("other", { kind: marked("skill") })],
+    query,
+  );
+  assert.deepEqual(unhidden.entrants, [
+    {
+      id: "other",
+      name: "other",
+      line: "other [skill]",
+      newRank: 1,
+      onFirstPage: true,
+      reason: "unhidden",
+    },
+  ]);
+  assert.equal(unhidden.beforeHiddenTotal, 1);
+  assert.equal(unhidden.afterHiddenTotal, 0);
+});
+
 test("renamed tool keeps stable id when rank changes and names collide", () => {
   const before = [
     entry("tool-a", {
