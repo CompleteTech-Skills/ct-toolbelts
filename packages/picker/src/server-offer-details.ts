@@ -13,6 +13,7 @@ import {
 } from "./picker-view.ts";
 
 export const SERVER_OFFER_REVIEW_ACTION = "review-server-offers";
+export const SERVER_OFFER_CHOICE_FORM_ID = "server-offer-choice-form";
 
 export type ServerOfferDecision = "add" | "refuse" | "unanswered";
 
@@ -299,6 +300,15 @@ function renderPresentSection(present: readonly string[]): ViewNode {
   );
 }
 
+/** Keep external Inspect buttons associated with the review form and its hidden fields. */
+function choiceForm(...args: Parameters<typeof actionForm>): ViewNode {
+  const form = actionForm(...args);
+  return {
+    ...form,
+    attrs: { ...form.attrs, id: SERVER_OFFER_CHOICE_FORM_ID },
+  };
+}
+
 /** Build a PickerView reviewing a ServerPlan without installing, contacting, or saving anything. */
 export function serverOfferDetailsView(
   plan: ServerPlan,
@@ -348,7 +358,7 @@ export function serverOfferDetailsView(
           {},
           "Each server has its own separate choice. Refusing one server leaves the other offers available.",
         ),
-        actionForm(
+        choiceForm(
           SERVER_OFFER_REVIEW_ACTION,
           options?.previewId === undefined
             ? {}

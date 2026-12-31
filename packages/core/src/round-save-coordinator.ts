@@ -128,8 +128,8 @@ export function createRoundSaveCoordinator(
       ...(job !== undefined ? { job } : {}),
     });
 
-    // Claim the prepared set under the memory lock before presenting so a
-    // dismissed, interrupted, or concurrent session cannot re-prompt it.
+    // Claim only after preparation succeeds. A failed lookup must leave this
+    // eligible set available for a retry.
     if (options.memory.claimAsk) {
       const claim = await options.memory.claimAsk(
         options.project,
