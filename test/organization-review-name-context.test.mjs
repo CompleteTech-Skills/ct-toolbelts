@@ -104,22 +104,27 @@ test("missing and blank display labels are distinguished from unique and shared 
     organizations: [
       { login: "no-label", membership: "unchecked" },
       { login: "blank-label", membership: "confirmed" },
+      { login: "invisible-label", membership: "confirmed" },
       { login: "named-org", membership: "confirmed" },
     ],
     labelsByLogin: {
       "blank-label": "   \u200b  ",
+      "invisible-label": "\u2060",
       "named-org": "Named Org",
     },
   });
 
-  assert.equal(review.missingLabelCount, 2);
-  const [noLabel, blankLabel, named] = review.entries;
+  assert.equal(review.missingLabelCount, 3);
+  const [noLabel, blankLabel, invisibleLabel, named] = review.entries;
   assert.equal(noLabel.labelKind, "missing");
   assert.equal(noLabel.displayLabel, null);
   assert.equal(noLabel.membership, "unchecked");
   assert.equal(blankLabel.labelKind, "missing");
   assert.equal(blankLabel.displayLabel, null);
   assert.equal(blankLabel.membership, "confirmed");
+  assert.equal(invisibleLabel.labelKind, "missing");
+  assert.equal(invisibleLabel.displayLabel, null);
+  assert.equal(invisibleLabel.membership, "confirmed");
   assert.equal(named.labelKind, "unique");
   assert.equal(named.displayLabel, "Named Org");
 
