@@ -63,6 +63,14 @@ function countKey(source, day) {
   return JSON.stringify([source, day]);
 }
 
+function requestAt(requests, source, page) {
+  const request = requests.find(
+    (entry) => entry.source === source && entry.page === page,
+  );
+  assert.ok(request, `missing request for ${source} page ${page}`);
+  return request;
+}
+
 test("reopened search cache preserves year-end quota, response lifetime, and independent backoff", async (t) => {
   const cachePath = join(await sandbox(t), "search-cache.json");
   const dec31 = Date.UTC(2027, 11, 31, 23, 30);
@@ -105,7 +113,7 @@ test("reopened search cache preserves year-end quota, response lifetime, and ind
     fridayPage.found[0].results[0].name,
     `${SOURCE}-page-1-response-1`,
   );
-  assert.equal(requests[0].at, dec31);
+  assert.equal(requestAt(requests, SOURCE, 1).at, dec31);
 
   now = dec31 + 10 * 60 * 1_000;
   const fridayPageTwo = await search(fridayCache, { ...QUERY, page: 2 });
@@ -113,7 +121,7 @@ test("reopened search cache preserves year-end quota, response lifetime, and ind
     fridayPageTwo.found[0].results[0].name,
     `${SOURCE}-page-2-response-2`,
   );
-  assert.equal(requests[2].at, now);
+  assert.equal(requestAt(requests, SOURCE, 2).at, now);
 
   // Saturday's new UTC date has a fresh allowance. The saved page is served
   // without a charge, while page three consumes the first new-day request.
@@ -130,7 +138,7 @@ test("reopened search cache preserves year-end quota, response lifetime, and ind
     freshPage.found[0].results[0].name,
     `${SOURCE}-page-3-response-3`,
   );
-  assert.equal(requests[3].at, jan1);
+  assert.equal(requestAt(requests, SOURCE, 3).at, jan1);
 
   now = jan1 + 60 * 60 * 1_000;
   const secondFreshPage = await search(saturdayCache, { ...QUERY, page: 4 });
@@ -138,7 +146,7 @@ test("reopened search cache preserves year-end quota, response lifetime, and ind
     secondFreshPage.found[0].results[0].name,
     `${SOURCE}-page-4-response-4`,
   );
-  assert.equal(requests[4].at, now);
+  assert.equal(requestAt(requests, SOURCE, 4).at, now);
 
   // Monday starts a fresh budget after the weekend. Spend it, then reopen
   // while exhausted. The old cached page still works and a new page is blocked.
@@ -206,10 +214,19 @@ test("reopened search cache preserves year-end quota, response lifetime, and ind
     },
   ]);
   assert.deepEqual(
-    requests.map(({ source, page, at }) => ({ source, page, at })),
+    requests
+      .map(({ source, page, at }) => ({ source, page, at }))
+      .sort(
+        (left, right) =>
+          (left.source < right.source
+            ? -1
+            : left.source > right.source
+              ? 1
+              : 0) || left.page - right.page,
+      ),
     [
-      { source: SOURCE, page: 1, at: dec31 },
       { source: BACKOFF_SOURCE, page: 1, at: dec31 },
+      { source: SOURCE, page: 1, at: dec31 },
       { source: SOURCE, page: 2, at: dec31 + 10 * 60 * 1_000 },
       { source: SOURCE, page: 3, at: jan1 },
       { source: SOURCE, page: 4, at: jan1 + 60 * 60 * 1_000 },

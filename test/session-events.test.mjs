@@ -490,7 +490,7 @@ test("stale lock recovery keeps the lock path gated until recovery finishes", as
   const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
   try {
     const path = join(root, "session");
-    await symlink("999999999:dead", `${path}.lock`);
+    await symlink("0:dead", `${path}.lock`);
     let renamed;
     const paused = new Promise((resolve) => {
       renamed = resolve;
@@ -528,29 +528,33 @@ test("stale lock recovery keeps the lock path gated until recovery finishes", as
 });
 
 for (const platform of new Set([process.platform, "win32"])) {
-  test(`stale recovery gates are reclaimed before locking (${platform})`, async () => {
-    const root = await mkdtemp(join(tmpdir(), "events-stale-gate-"));
-    try {
-      const path = join(root, "session");
-      const recovery = `${path}.lock.recovery`;
-      await seedLock(recovery, "999999999:stale", platform);
-      let renames = 0;
-      let entered = false;
-      const files = nodeEventFiles(open, platform, async (...args) => {
-        renames++;
-        return import("node:fs/promises").then(({ rename }) => rename(...args));
-      });
-      const attempt = () =>
-        files.withLock(path, async () => {
-          entered = true;
+  test(`stale recovery gates are reclaimed before locking (${platform})`, async (t) => {
+    await t.test("reclaims the gate and acquires the lock", async () => {
+      const root = await mkdtemp(join(tmpdir(), "events-stale-gate-"));
+      try {
+        const path = join(root, "session");
+        const recovery = `${path}.lock.recovery`;
+        await seedLock(recovery, "0:stale", platform);
+        let renames = 0;
+        let entered = false;
+        const files = nodeEventFiles(open, platform, async (...args) => {
+          renames++;
+          return import("node:fs/promises").then(({ rename }) =>
+            rename(...args),
+          );
         });
-      await attempt();
-      assert.equal(entered, true);
-      assert.equal(renames, 1);
-      assert.deepEqual(await readdir(root), []);
-    } finally {
-      await removeTempRoot(root);
-    }
+        const attempt = () =>
+          files.withLock(path, async () => {
+            entered = true;
+          });
+        await attempt();
+        assert.equal(entered, true);
+        assert.equal(renames, 1);
+        assert.deepEqual(await readdir(root), []);
+      } finally {
+        await removeTempRoot(root);
+      }
+    });
   });
 }
 
@@ -559,7 +563,7 @@ test("a recovery owner that has already released its gate is not a stale gate", 
   t.after(() => removeTempRoot(root));
   const path = join(root, "session");
   const gate = `${path}.lock.recovery`;
-  await seedLock(gate, "999999999:departed", "win32");
+  await seedLock(gate, "0:departed", "win32");
   let released = false;
   const files = nodeEventFiles(open, "win32", rename, {
     async readFile(file, encoding) {
@@ -583,7 +587,7 @@ test("Windows sharing errors during stale recovery retry only the affected file 
   const path = join(root, "session");
   const lock = `${path}.lock`;
   const gate = `${lock}.recovery`;
-  await seedLock(lock, "999999999:dead", "win32");
+  await seedLock(lock, "0:dead", "win32");
   const failed = new Set();
   function interrupt(operation, code) {
     if (failed.has(operation)) return;
@@ -660,7 +664,7 @@ test("Windows locks publish complete owner records without privileged symlinks",
       assert.ok(token);
     };
     await files.withLock(path, checkOwner);
-    await writeFile(lock, "999999999:stale");
+    await writeFile(lock, "0:stale");
     await files.withLock(path, checkOwner);
     assert.deepEqual(await readdir(root), []);
   } finally {
@@ -762,11 +766,12 @@ async function seedLock(path, owner, platform = process.platform) {
 
 test("stale lock recovery serializes competing child processes", async (t) => {
   for (const platform of new Set([process.platform, "win32"])) {
+    // Await each platform case so Node 22 keeps failures under this parent.
     await t.test(`serializes competing processes (${platform})`, async () => {
       const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
       try {
         const path = join(root, "session");
-        await seedLock(`${path}.lock`, "999999999:stale", platform);
+        await seedLock(`${path}.lock`, "0:stale", platform);
         const modulePath = new URL(
           "../packages/core/src/session-events.ts",
           import.meta.url,

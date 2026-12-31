@@ -21,6 +21,7 @@ export type LeftOut = {
   name: string;
   tokens: number;
   reason: string;
+  ambiguousName?: boolean;
 };
 
 export type LoadPlan =
@@ -59,6 +60,25 @@ function sortBySize(items: readonly RequestedItem[]): RequestedItem[] {
   return items.map((item) => ({ ...item })).sort(compareBySize);
 }
 
+function displayNames(
+  items: readonly Pick<RequestedItem, "id" | "name">[],
+  allItems: readonly Pick<RequestedItem, "id" | "name">[] = items,
+) {
+  const names = items.map((item) => stripUnsafe(item.name));
+  const counts = new Map<string, number>();
+  for (const item of allItems) {
+    const name = stripUnsafe(item.name);
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+  }
+  return items.map((item, index) => {
+    const name = names[index];
+    return counts.get(name) === 1 &&
+      !("ambiguousName" in item && item.ambiguousName)
+      ? name
+      : `${name} [${stripUnsafe(item.id)}]`;
+  });
+}
+
 function scoreItems(
   items: readonly RequestedItem[],
   context: LoadContext,
@@ -82,19 +102,19 @@ function mustWait(score: LoadScore): boolean {
 function buildAgentMessage(
   score: LoadScore,
   bySize: readonly RequestedItem[],
+  requested: readonly RequestedItem[],
 ): string {
   const smallerChoiceMessage =
     score.contextCapacity === 0
       ? "The context size is unknown, so no smaller choice goes ahead."
       : `A smaller choice under ${UNATTENDED_LOAD_LIMIT} goes ahead.`;
+  const names = displayNames(bySize, requested);
   const lines = [
     `Load score is ${score.display} (limit ${UNATTENDED_LOAD_LIMIT}).`,
     "The full load still waits for the user. Do not confirm it for the user.",
     smallerChoiceMessage,
     "Items by size:",
-    ...bySize.map(
-      (item) => `- ${stripUnsafe(item.name)} (${item.tokens} tokens)`,
-    ),
+    ...bySize.map((item, index) => `- ${names[index]} (${item.tokens} tokens)`),
   ];
   return lines.join("\n");
 }
@@ -165,7 +185,7 @@ export function planUnattendedLoad(
       score,
       limit: UNATTENDED_LOAD_LIMIT,
       bySize,
-      agentMessage: buildAgentMessage(score, bySize),
+      agentMessage: buildAgentMessage(score, bySize, requested),
     };
   }
 
@@ -177,10 +197,16 @@ export function planUnattendedLoad(
   const leftOutItems = sortBySize(
     requested.filter((item) => !chosenSet.has(item.id)),
   );
+  const nameCounts = new Map<string, number>();
+  for (const item of requested) {
+    const name = stripUnsafe(item.name);
+    nameCounts.set(name, (nameCounts.get(name) ?? 0) + 1);
+  }
   const leftOut: LeftOut[] = leftOutItems.map((item) => ({
     id: item.id,
     name: item.name,
     tokens: item.tokens,
+    ambiguousName: (nameCounts.get(stripUnsafe(item.name)) ?? 0) > 1,
     reason: `Left out because the full load scored ${fullScore.display} (limit ${UNATTENDED_LOAD_LIMIT}).`,
   }));
 
@@ -198,11 +224,12 @@ export function whatWasLeftOut(
   if (leftOut.length === 0) {
     return "";
   }
+  const names = displayNames(leftOut);
   const lines = [
     `Items left out so the load could go ahead (score ${score.display}, limit ${UNATTENDED_LOAD_LIMIT}):`,
     ...leftOut.map(
-      (item) =>
-        `- ${stripUnsafe(item.name)} (${item.tokens} tokens): ${stripUnsafe(item.reason)}`,
+      (item, index) =>
+        `- ${names[index]} (${item.tokens} tokens): ${stripUnsafe(item.reason)}`,
     ),
     "You can still load them.",
   ];

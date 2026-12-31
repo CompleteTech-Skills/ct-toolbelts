@@ -313,10 +313,70 @@ function inferCategory(entry: IndexEntry): Category | undefined {
   return winner.category;
 }
 
+function splitTaskSentences(description: string): string[] {
+  const sentences: string[] = [];
+  let current = "";
+  let depth = 0;
+  let unbalanced = false;
+
+  for (let i = 0; i < description.length; i++) {
+    const ch = description[i]!;
+    if (ch === "(") {
+      if (depth === 0) current += " ";
+      depth++;
+      continue;
+    }
+    if (ch === ")") {
+      if (depth > 0) {
+        depth--;
+        if (depth === 0) current += " ";
+      } else {
+        unbalanced = true;
+      }
+      continue;
+    }
+    if (depth > 0) continue;
+
+    if (ch === "." || ch === "!" || ch === "?") {
+      let end = i;
+      while (
+        end + 1 < description.length &&
+        (description[end + 1] === "." ||
+          description[end + 1] === "!" ||
+          description[end + 1] === "?")
+      ) {
+        end++;
+      }
+      const next = description[end + 1];
+      if (next === undefined || /\s/u.test(next)) {
+        if (!unbalanced) {
+          const cleaned = current.replace(/\s+/gu, " ").trim();
+          if (cleaned) sentences.push(cleaned);
+        }
+        current = "";
+        unbalanced = false;
+        i = end;
+        continue;
+      }
+      current += description.slice(i, end + 1);
+      i = end;
+      continue;
+    }
+
+    current += ch;
+  }
+
+  if (depth === 0 && !unbalanced) {
+    const cleaned = current.replace(/\s+/gu, " ").trim();
+    if (cleaned) sentences.push(cleaned);
+  }
+  return sentences;
+}
+
 function inferTasks(description: string | undefined): Task[] | undefined {
   if (!description) return undefined;
   const tasks: Task[] = [];
-  for (const sentence of description.split(/[.!?]+(?=\s|$)/u)) {
+  for (const sentence of splitTaskSentences(description)) {
     const match = /^\s*([\p{L}]+)\s+(.+?)\s*$/u.exec(sentence);
     if (!match) continue;
     const word = (match[1] ?? "").toLowerCase();

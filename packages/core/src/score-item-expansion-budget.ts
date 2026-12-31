@@ -1,0 +1,245 @@
+import {
+  calculateLoadScore,
+  type LoadItem,
+  type LoadScore,
+  type LoadScoreInput,
+  type LoadScoreLevel,
+} from "./load-score.ts";
+
+export type ScoreWarningLevel = "warning" | "slow-down" | "strong-warning";
+
+export type ScoreItemExpansionBudget =
+  | {
+      status: "unknown-capacity";
+      targetLevel: ScoreWarningLevel;
+      currentScore: LoadScore;
+      additionalTokens: null;
+    }
+  | {
+      status: "already-reached";
+      targetLevel: ScoreWarningLevel;
+      currentScore: LoadScore;
+      additionalTokens: 0;
+    }
+  | {
+      status: "zero-multiplier";
+      targetLevel: ScoreWarningLevel;
+      currentScore: LoadScore;
+      additionalTokens: null;
+    }
+  | {
+      status: "limited";
+      targetLevel: ScoreWarningLevel;
+      currentScore: LoadScore;
+      additionalTokens: number;
+      scoreAtBudget: LoadScore;
+      scoreAtNextToken: LoadScore;
+    };
+
+const LEVEL_RANK: Readonly<Record<LoadScoreLevel, number>> = {
+  good: 0,
+  warning: 1,
+  "slow-down": 2,
+  "strong-warning": 3,
+};
+
+const THRESHOLD_TENTHS: Readonly<Record<ScoreWarningLevel, bigint>> = {
+  warning: 250n,
+  "slow-down": 500n,
+  "strong-warning": 750n,
+};
+
+type Fraction = { num: bigint; den: bigint };
+
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function isWarningLevel(value: string): value is ScoreWarningLevel {
+  return (
+    value === "warning" || value === "slow-down" || value === "strong-warning"
+  );
+}
+
+function isItemCounted(item: LoadItem): boolean {
+  if (item.inContext !== undefined || item.residentTokens !== undefined) {
+    return (
+      item.inContext !== false &&
+      Boolean(item.loaded || item.resident || item.inContext) &&
+      !(item.kind === "tool" && item.definitionInContext === false)
+    );
+  }
+  return (
+    Boolean(item.loaded || item.resident) &&
+    !(item.kind === "tool" && item.definitionInContext === false)
+  );
+}
+
+function hasReachedLevel(
+  score: LoadScore,
+  targetLevel: ScoreWarningLevel,
+): boolean {
+  return (
+    score.level !== null && LEVEL_RANK[score.level] >= LEVEL_RANK[targetLevel]
+  );
+}
+
+function withExpandedItem(
+  input: LoadScoreInput,
+  itemIndex: number,
+  additionalTokens: number,
+): LoadScoreInput {
+  const items = input.items.map((item, index) => {
+    if (index !== itemIndex) return item;
+    return {
+      ...item,
+      tokens: item.tokens + additionalTokens,
+      ...(item.resident && item.residentTokens === undefined
+        ? { residentTokens: item.tokens }
+        : {}),
+    };
+  });
+  return { ...input, items };
+}
+
+function estimateBudget(
+  count: number,
+  tokensUsed: number,
+  contextCapacity: number,
+  multiplier: number,
+  targetLevel: ScoreWarningLevel,
+): number {
+  const factor = decimalFraction(multiplier);
+  const tokens = decimalFraction(tokensUsed);
+  const capacity = decimalFraction(contextCapacity);
+  const thresholdTenths = THRESHOLD_TENTHS[targetLevel];
+
+  // Mirror displayScore() in load-score.ts:
+  //   den = 2 * factor.den * tokens.den * capacity.num
+  //   num = count * factor.den * tokens.den * capacity.num + 100 * factor.num * tokens.num * capacity.den
+  //   tenths = floor((20 * num + den) / (2 * den)) >= thresholdTenths
+  //   iff 20 * num >= (2 * thresholdTenths - 1) * den
+  const den = 2n * factor.den * tokens.den * capacity.num;
+  const baseNum =
+    BigInt(count) * factor.den * tokens.den * capacity.num +
+    100n * factor.num * tokens.num * capacity.den;
+  const stepPerToken = 20n * 100n * factor.num * tokens.den * capacity.den;
+  const rhs = (2n * thresholdTenths - 1n) * den;
+  const gap = rhs - 20n * baseNum;
+
+  if (gap <= 0n) {
+    return 0;
+  }
+
+  const crossing = (gap + stepPerToken - 1n) / stepPerToken;
+  const budget = crossing - 1n;
+  if (budget > BigInt(Number.MAX_SAFE_INTEGER)) {
+    throw new RangeError("Expansion budget exceeds safe integer range");
+  }
+  return Number(budget);
+}
+
+/**
+ * Calculate how many additional whole tokens a currently counted item can absorb
+ * before the displayed load score reaches the specified warning level.
+ *
+ * Reuses `calculateLoadScore` as the authority and preserves measurement-time
+ * residency when expanding a resident item whose `residentTokens` was omitted.
+ */
+export function calculateScoreItemExpansionBudget(
+  input: LoadScoreInput,
+  itemIndex: number,
+  targetLevel: ScoreWarningLevel,
+): ScoreItemExpansionBudget {
+  if (!isWarningLevel(targetLevel)) {
+    throw new RangeError(
+      "targetLevel must be 'warning', 'slow-down', or 'strong-warning'",
+    );
+  }
+  if (
+    !Number.isInteger(itemIndex) ||
+    itemIndex < 0 ||
+    itemIndex >= input.items.length
+  ) {
+    throw new RangeError("itemIndex must be a valid index into input.items");
+  }
+
+  const currentScore = calculateLoadScore(input);
+  const targetItem = input.items[itemIndex];
+  if (!isItemCounted(targetItem)) {
+    throw new RangeError("Target item must be currently counted");
+  }
+
+  if (currentScore.level === null || currentScore.contextCapacity === null) {
+    return {
+      status: "unknown-capacity",
+      targetLevel,
+      currentScore,
+      additionalTokens: null,
+    };
+  }
+
+  if (hasReachedLevel(currentScore, targetLevel)) {
+    return {
+      status: "already-reached",
+      targetLevel,
+      currentScore,
+      additionalTokens: 0,
+    };
+  }
+
+  const multiplier = input.multiplier ?? 5;
+  if (multiplier === 0) {
+    return {
+      status: "zero-multiplier",
+      targetLevel,
+      currentScore,
+      additionalTokens: null,
+    };
+  }
+
+  let budget = estimateBudget(
+    currentScore.itemCount,
+    currentScore.tokensUsed,
+    currentScore.contextCapacity,
+    multiplier,
+    targetLevel,
+  );
+
+  // Confirm both sides of the boundary directly with calculateLoadScore.
+  let scoreAtBudget = calculateLoadScore(
+    withExpandedItem(input, itemIndex, budget),
+  );
+  while (budget > 0 && hasReachedLevel(scoreAtBudget, targetLevel)) {
+    budget -= 1;
+    scoreAtBudget = calculateLoadScore(
+      withExpandedItem(input, itemIndex, budget),
+    );
+  }
+
+  let scoreAtNextToken = calculateLoadScore(
+    withExpandedItem(input, itemIndex, budget + 1),
+  );
+  while (!hasReachedLevel(scoreAtNextToken, targetLevel)) {
+    budget += 1;
+    scoreAtBudget = scoreAtNextToken;
+    scoreAtNextToken = calculateLoadScore(
+      withExpandedItem(input, itemIndex, budget + 1),
+    );
+  }
+
+  return {
+    status: "limited",
+    targetLevel,
+    currentScore,
+    additionalTokens: budget,
+    scoreAtBudget,
+    scoreAtNextToken,
+  };
+}

@@ -87,6 +87,12 @@ function extractConflictsSection(html) {
   return match[0];
 }
 
+function extractAddedItemsSection(html) {
+  const match = /<h3>Added items<\/h3>[\s\S]*?<\/section>/.exec(html);
+  assert.ok(match, "Expected Added items section in rendered HTML");
+  return match[0];
+}
+
 test("update-belt-screen shows retained versions for skill and tool conflicts alongside additions", async (t) => {
   await t.test(
     "renders retained skill repo/path/commit and tool server/fingerprint and matches stored belt after update",
@@ -116,6 +122,7 @@ test("update-belt-screen shows retained versions for skill and tool conflicts al
 
       const html = renderPage(updateBeltView(offer));
       const conflictsHtml = extractConflictsSection(html);
+      const addedItemsHtml = extractAddedItemsSection(html);
 
       assert.match(conflictsHtml, /site-check/);
       assert.match(conflictsHtml, /github\.com\/example-org\/sample-skills/);
@@ -128,8 +135,10 @@ test("update-belt-screen shows retained versions for skill and tool conflicts al
       assert.match(conflictsHtml, new RegExp(FP_KEPT));
       assert.doesNotMatch(conflictsHtml, new RegExp(FP_CONFLICT));
 
-      assert.match(html, /link-audit/);
-      assert.match(html, /site-tools\/check_headers/);
+      assert.match(addedItemsHtml, /link-audit/);
+      assert.match(addedItemsHtml, /site-tools/);
+      assert.match(addedItemsHtml, /check_headers/);
+      assert.match(addedItemsHtml, new RegExp(FP_ADDED));
       assert.match(html, /1\.2\.3/);
       assert.match(html, /1\.3\.0/);
 

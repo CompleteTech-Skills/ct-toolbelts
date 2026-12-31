@@ -18,6 +18,7 @@ export type ScreenView = {
   notices: readonly string[];
   rows: readonly ScreenRow[];
   actions: readonly ScreenAction[];
+  focusRowId?: string;
 };
 
 export type ScreenEvent =
@@ -231,6 +232,7 @@ function copyView(view: ScreenView): ScreenView {
     notices: [...view.notices],
     rows: view.rows.map((row) => ({ ...row })),
     actions: view.actions.map((action) => ({ ...action })),
+    ...(view.focusRowId === undefined ? {} : { focusRowId: view.focusRowId }),
   };
 }
 
@@ -257,6 +259,7 @@ export function createScreen(
   handleInput(data: string): void;
   update(view: ScreenView): void;
   query(): string;
+  focusQuery(): void;
 } {
   let currentView = copyView(view);
   let queryText = currentView.query;
@@ -483,6 +486,13 @@ export function createScreen(
   function update(nextView: ScreenView): void {
     const previousHostQuery = currentView.query;
     currentView = copyView(nextView);
+    if (nextView.focusRowId !== undefined) {
+      focusedRowId =
+        findRowIndex(nextView.focusRowId) === -1
+          ? (currentView.rows[0]?.id ?? null)
+          : nextView.focusRowId;
+      part = "actions";
+    }
     if (currentView.query !== previousHostQuery) {
       queryText = currentView.query;
     }
@@ -499,5 +509,13 @@ export function createScreen(
     }
   }
 
-  return { render, handleInput, update, query: () => queryText };
+  return {
+    render,
+    handleInput,
+    query: () => queryText,
+    update,
+    focusQuery: () => {
+      part = "query";
+    },
+  };
 }
