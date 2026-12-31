@@ -8,36 +8,72 @@ import { el, type ViewElement } from "./picker-view.ts";
 
 type Annotations = Record<string, JsonValue>;
 
+function dataProperty(source: object, key: PropertyKey) {
+  const property = Object.getOwnPropertyDescriptor(source, key);
+  if (property && !Object.hasOwn(property, "value"))
+    throw new TypeError("Tool evidence must not contain accessors");
+  return property;
+}
+
+// Copy only data properties. Preserve array shape and extra keys so that
+// toolFingerprint can still reject holes, symbols and other invalid JSON.
+function snapshotJson(
+  value: JsonValue,
+  ancestors = new Set<object>(),
+): JsonValue {
+  if (value === null || typeof value !== "object") return value;
+  if (ancestors.has(value)) throw new TypeError("Cyclic tool evidence");
+
+  const array = Array.isArray(value);
+  const prototype = Object.getPrototypeOf(value);
+  if (!array && prototype !== Object.prototype && prototype !== null)
+    throw new TypeError("Tool evidence must contain plain objects");
+
+  ancestors.add(value);
+  const copy: JsonValue = array ? [] : Object.create(null);
+  for (const key of Reflect.ownKeys(value)) {
+    const property = dataProperty(value, key);
+    if (!property || (!array && !property.enumerable))
+      throw new TypeError("Expected an enumerable JSON property");
+    Object.defineProperty(copy, key, {
+      ...property,
+      value: snapshotJson(property.value, ancestors),
+    });
+  }
+  ancestors.delete(value);
+  return copy;
+}
+
 async function verifiedAnnotations(
   definition: ToolDefinition,
   notice: UpdateNotice,
   version: string,
 ): Promise<Annotations | null> {
-  if (
-    Object.getOwnPropertyDescriptor(definition, "name")?.value !==
-      notice.name ||
-    (Object.hasOwn(definition, "server") && definition.server !== notice.server)
-  ) {
-    return null;
+  if (typeof definition !== "object" || Array.isArray(definition)) return null;
+  const server = dataProperty(definition, "server");
+  if (server && server.value !== notice.server) return null;
+
+  const snapshot: ToolDefinition = {};
+  for (const field of [
+    "name",
+    "description",
+    "inputSchema",
+    "outputSchema",
+    "annotations",
+  ] as const) {
+    const value = dataProperty(definition, field)?.value;
+    if (value !== undefined) snapshot[field] = snapshotJson(value);
   }
 
-  const value: JsonValue | undefined = Object.getOwnPropertyDescriptor(
-    definition,
-    "annotations",
-  )?.value;
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  // A computed value could differ between the snapshot and the fingerprint.
+  const { name, annotations } = snapshot;
   if (
-    Object.keys(value).some(
-      (key) => Object.getOwnPropertyDescriptor(value, key)?.get,
-    )
+    name !== notice.name ||
+    !annotations ||
+    typeof annotations !== "object" ||
+    Array.isArray(annotations)
   )
     return null;
-
-  // Capture both sides before yielding. Fingerprint the complete original
-  // definition so that invalid JSON cannot become valid through cloning.
-  const snapshot = structuredClone(value);
-  return (await toolFingerprint(definition)) === version ? snapshot : null;
+  return (await toolFingerprint(snapshot)) === version ? annotations : null;
 }
 
 // Fingerprinted JSON ignores object key order and treats -0 and 0 alike.
@@ -76,24 +112,26 @@ function display(value: JsonValue): string {
   return JSON.stringify(value);
 }
 
+function changeRow(text: string): ViewElement {
+  return el("li", {}, el("pre", {}, text));
+}
+
 function changeRows(before: Annotations, after: Annotations): ViewElement[] {
   const keys = new Set([...Object.keys(before), ...Object.keys(after)]);
   const rows: ViewElement[] = [];
   for (const key of [...keys].sort()) {
     const label = quoted(key);
     if (!Object.hasOwn(before, key)) {
-      rows.push(
-        el("li", {}, `Added ${label} with value ${display(after[key])}`),
-      );
+      rows.push(changeRow(`Added ${label} with value ${display(after[key])}`));
     } else if (!Object.hasOwn(after, key)) {
       rows.push(
-        el("li", {}, `Removed ${label} with value ${display(before[key])}`),
+        changeRow(`Removed ${label} with value ${display(before[key])}`),
       );
     } else if (!sameValue(before[key], after[key])) {
       const from = display(before[key]);
       const to = display(after[key]);
       const detail = from === to ? from : `from ${from} to ${to}`;
-      rows.push(el("li", {}, `Changed ${label} ${detail}`));
+      rows.push(changeRow(`Changed ${label} ${detail}`));
     }
   }
   return rows;

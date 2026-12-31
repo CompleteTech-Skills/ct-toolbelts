@@ -197,6 +197,107 @@ test("unusual own keys and short strings are displayed as quoted text", async ()
   assert.doesNotMatch(html, /<text>|\u202e/);
 });
 
+test("a description getter cannot substitute a different title during verification", async () => {
+  const before = tool({ title: "A B" });
+  const after = { ...tool({ title: "A  B" }), description: "D" };
+  const notice = await warning(before, after);
+  const supplied = {
+    ...tool({ title: "draft" }),
+    get description() {
+      this.annotations.title = "A  B";
+      return "D";
+    },
+  };
+  assert.equal(await render(notice, before, supplied), await render(notice));
+  assert.equal(supplied.annotations.title, "draft");
+});
+
+test("server and nested definition getters are rejected without reading them", async () => {
+  const before = {
+    ...tool({ hints: [{ enabled: true }] }),
+    outputSchema: { type: "string" },
+    server: "alpha",
+  };
+  const after = tool({});
+  const notice = await warning(before, after);
+  const fallback = await render(notice);
+  for (const path of [
+    ["name"],
+    ["server"],
+    ["inputSchema", "type"],
+    ["outputSchema", "type"],
+    ["annotations"],
+    ["annotations", "hints"],
+    ["annotations", "hints", 0],
+    ["annotations", "hints", 0, "enabled"],
+  ]) {
+    const supplied = structuredClone(before);
+    const parent = path.slice(0, -1).reduce((obj, key) => obj[key], supplied);
+    const key = path.at(-1);
+    const value = parent[key];
+    let reads = 0;
+    Object.defineProperty(parent, key, {
+      get() {
+        reads++;
+        return value;
+      },
+    });
+    assert.equal(
+      await render(notice, supplied, after),
+      fallback,
+      path.join("."),
+    );
+    assert.equal(reads, 0, path.join("."));
+  }
+});
+
+test("only plain data in fingerprint fields counts as evidence", async () => {
+  const before = tool({});
+  const after = tool({ items: [] });
+  const notice = await warning(before, after);
+  const fallback = await render(notice);
+  const cyclic = {};
+  cyclic.self = cyclic;
+  for (const supplied of [
+    { ...after, set description(value) {} },
+    {
+      ...after,
+      inputSchema: Object.assign(Object.create({}), after.inputSchema),
+    },
+    { ...after, inputSchema: { ...after.inputSchema, [Symbol()]: true } },
+    { ...after, outputSchema: cyclic },
+    tool({ items: Object.assign([], { extra: true }) }),
+    tool({ items: Array(1) }),
+  ]) {
+    assert.equal(await render(notice, before, supplied), fallback);
+  }
+
+  const withMetadata = {
+    ...after,
+    description: undefined,
+    get unrelated() {
+      throw new Error("Unrelated metadata must be ignored");
+    },
+  };
+  assert.match(
+    await render(notice, before, withMetadata),
+    /Added &quot;items&quot;/,
+  );
+});
+
+test("spaces in changed values and added or removed keys survive HTML layout", async () => {
+  const before = tool({ title: "A B", "old  key": true });
+  const after = tool({ title: "A  B", "new  key": true });
+  const html = await render(await warning(before, after), before, after);
+  for (const row of [
+    "Changed &quot;title&quot; from &quot;A B&quot; to &quot;A  B&quot;",
+    "Removed &quot;old  key&quot; with value true",
+    "Added &quot;new  key&quot; with value true",
+  ]) {
+    assert.ok(html.includes(`<li><pre>${row}</pre></li>`), row);
+  }
+});
+
 test("edits while fingerprints are pending cannot introduce unverified values", async () => {
   const before = tool({ title: "original" });
   const after = tool({ title: "updated" });
