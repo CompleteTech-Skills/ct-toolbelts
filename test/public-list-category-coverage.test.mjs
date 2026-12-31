@@ -207,6 +207,93 @@ test("detects simultaneous category swaps even when totals are unchanged", () =>
   ]);
 });
 
+test("keeps free-text category labels distinct from missing fields", () => {
+  const before = buildListOrThrow([
+    {
+      name: "known-to-free.yaml",
+      text: makeBeltYaml({
+        name: "known-to-free",
+        category: "security",
+      }),
+    },
+    {
+      name: "free-to-known.yaml",
+      text: makeBeltYaml({
+        name: "free-to-known",
+        category: "web-development",
+      }),
+    },
+    {
+      name: "free-to-free.yaml",
+      text: makeBeltYaml({
+        name: "free-to-free",
+        category: "operations",
+      }),
+    },
+  ]);
+
+  const after = buildListOrThrow([
+    {
+      name: "known-to-free.yaml",
+      text: makeBeltYaml({
+        name: "known-to-free",
+        category: "web-development",
+      }),
+    },
+    {
+      name: "free-to-known.yaml",
+      text: makeBeltYaml({
+        name: "free-to-known",
+        category: "security",
+      }),
+    },
+    {
+      name: "free-to-free.yaml",
+      text: makeBeltYaml({
+        name: "free-to-free",
+        category: "web-development",
+      }),
+    },
+  ]);
+
+  const coverage = comparePublicBeltListCategories(before, after);
+
+  assert.deepEqual(coverage.uncategorized, {
+    beforeFiles: [],
+    afterFiles: [],
+    entered: [],
+    left: [],
+  });
+  assert.deepEqual(coverage.transitions, [
+    {
+      file: "belts/free-to-free.yaml",
+      kind: "changed-label",
+      beforeCategory: "operations",
+      afterCategory: "web-development",
+    },
+    {
+      file: "belts/free-to-known.yaml",
+      kind: "changed-label",
+      beforeCategory: "web-development",
+      afterCategory: "security",
+    },
+    {
+      file: "belts/known-to-free.yaml",
+      kind: "changed-label",
+      beforeCategory: "security",
+      afterCategory: "web-development",
+    },
+  ]);
+
+  const summary = formatPublicListCategoryCoverage(coverage);
+  assert.match(
+    summary,
+    /belts\/known-to-free\.yaml: category label changed from security to web-development/,
+  );
+  assert.doesNotMatch(summary, /category field missing/);
+  assert.doesNotMatch(summary, /Without stated category:/);
+});
+
 test("keeps explicit other category separate from missing category and distinguishes newly missing field", () => {
   const before = buildListOrThrow([
     {

@@ -1,13 +1,15 @@
 // Read-only comparison of category coverage across two generated version 1
 // public belt lists using parsePublicBeltList. Identifies which belt files
 // entered or left each explicit category (including "other") as well as a
-// separate group for belts without a stated category. Listing a belt adds no
-// approval or endorsement, and this module never writes the shared index.
+// separate group for belts without a stated category. Free-text category labels
+// remain stated for file transitions but do not enter fixed-category totals.
+// Listing a belt adds no approval or endorsement, and this module never writes
+// the shared index.
 
-import { type Category, type IndexEntry } from "./index-entry.ts";
+import { CATEGORIES, type Category, type IndexEntry } from "./index-entry.ts";
 import { parsePublicBeltList } from "./public-list-search-entries.ts";
 
-export type PublicListCategory = Category | null;
+export type PublicListCategory = string | null;
 
 export type CategoryCoverageChange = {
   category: Category;
@@ -27,6 +29,7 @@ export type UncategorizedCoverageChange = {
 
 export type FileCategoryTransitionKind =
   | "moved-category"
+  | "changed-label"
   | "became-missing"
   | "assigned-category"
   | "added"
@@ -49,6 +52,7 @@ export type PublicListCategoryCoverage = {
 };
 
 const ENTRY_ID_PREFIX = "belt:";
+const CATEGORIES_SET: ReadonlySet<string> = new Set(CATEGORIES);
 
 function compareCodeUnits(a: string, b: string): number {
   return a < b ? -1 : a > b ? 1 : 0;
@@ -84,7 +88,7 @@ function statedCategory(entry: IndexEntry): PublicListCategory {
   if (entry.category?.origin === "stated") {
     return entry.category.value;
   }
-  return null;
+  return entry.sourceCategories?.[0] ?? null;
 }
 
 function collectByFile(
@@ -109,6 +113,7 @@ function groupByCategory(byFile: ReadonlyMap<string, PublicListCategory>): {
       missing.add(file);
       continue;
     }
+    if (!isFixedCategory(category)) continue;
     let files = explicit.get(category);
     if (files === undefined) {
       files = new Set<string>();
@@ -123,16 +128,18 @@ function groupByCategory(byFile: ReadonlyMap<string, PublicListCategory>): {
  * Compare category coverage across two serialized version 1 public belt lists
  * through `parsePublicBeltList` without mutating any list or index.
  *
- * - Explicit categories (including `"other"`) are tracked separately from belts
- *   without a stated category (`uncategorized`, represented as `null` in file
- *   transitions).
+ * - Fixed explicit categories (including `"other"`) are tracked separately
+ *   from belts without a stated category (`uncategorized`, represented as
+ *   `null` in file transitions). Free-text stated labels remain available for
+ *   file transitions but do not enter fixed-category totals.
  * - `emptied` lists explicit categories that had at least one belt before and
  *   now have none (`lostLastBelt: true`), even if the same tasks remain covered
  *   in another category.
  * - `transitions` compares stable file identities to distinguish moves between
- *   explicit categories (`moved-category`), a newly missing category field
- *   (`became-missing`), a newly assigned category (`assigned-category`), added
- *   files (`added`), and removed files (`removed`).
+ *   explicit categories (`moved-category`), changes involving a free-text
+ *   label (`changed-label`), a newly missing category field (`became-missing`),
+ *   a newly assigned category (`assigned-category`), added files (`added`), and
+ *   removed files (`removed`).
  */
 export function comparePublicBeltListCategories(
   previousText: string,
@@ -234,7 +241,9 @@ export function comparePublicBeltListCategories(
           ? "became-missing"
           : beforeCategory === null && afterCategory !== null
             ? "assigned-category"
-            : "moved-category";
+            : isFixedCategory(beforeCategory) && isFixedCategory(afterCategory)
+              ? "moved-category"
+              : "changed-label";
       transitions.push({
         file,
         kind,
@@ -252,6 +261,10 @@ export function comparePublicBeltListCategories(
     uncategorized,
     transitions,
   };
+}
+
+function isFixedCategory(value: string | null): value is Category {
+  return value !== null && CATEGORIES_SET.has(value);
 }
 
 function formatMembershipDelta(
@@ -286,6 +299,8 @@ function formatTransitionLine(transition: FileCategoryTransition): string {
   switch (transition.kind) {
     case "moved-category":
       return `- ${transition.file}: moved from ${transition.beforeCategory} to ${transition.afterCategory}`;
+    case "changed-label":
+      return `- ${transition.file}: category label changed from ${transition.beforeCategory} to ${transition.afterCategory}`;
     case "became-missing":
       return `- ${transition.file}: category field missing (was ${transition.beforeCategory})`;
     case "assigned-category":
