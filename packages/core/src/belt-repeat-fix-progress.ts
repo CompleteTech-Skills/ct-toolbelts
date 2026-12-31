@@ -229,6 +229,51 @@ function buildGroupProgress(
     };
   }
 
+  // Exact field/line overlap does not identify an occurrence when a duplicate
+  // is inserted or removed beside it. Keep every current occurrence visible,
+  // but make no resolved or introduced claims for that indistinguishable set.
+  if (
+    unchanged.length === 1 &&
+    disappeared.length + added.length === 1 &&
+    ((previousLocations.length === 1 && currentLocations.length === 2) ||
+      (previousLocations.length === 2 && currentLocations.length === 1))
+  ) {
+    const previousLines = previousLocations.map((location) => location.line);
+    const currentLines = currentLocations.map((location) => location.line);
+    const ambiguousOccurrences = currentLocations.map((location) => ({
+      status: "ambiguous" as const,
+      field: location.field,
+      message: source.message,
+      fix: source.fix,
+      line: location.line,
+      previousLines: [...previousLines],
+      currentLines: [...currentLines],
+    }));
+    return {
+      fieldShape: source.fieldShape,
+      message: source.message,
+      fix: source.fix,
+      status: resolveStatus(previousLocations.length, currentLocations.length),
+      previousCount: previousLocations.length,
+      currentCount: currentLocations.length,
+      survivingCount: currentLocations.length,
+      resolvedCount: 0,
+      introducedCount: 0,
+      previousLocations,
+      currentLocations,
+      survivingLocations: currentLocations.map(copyLocation),
+      resolvedLocations: [],
+      introducedLocations: [],
+      tracked: {
+        unchanged: [],
+        moved: [],
+        disappeared: [],
+        added: [],
+        ambiguous: [...ambiguous, ...ambiguousOccurrences],
+      },
+    };
+  }
+
   // The edit tracker intentionally matches exact field paths. When an item is
   // inserted or deleted above a still-broken item, its indexed field changes
   // even though the same group occurrence remains. Pair those unmatched group

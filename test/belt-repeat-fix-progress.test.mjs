@@ -210,6 +210,58 @@ test("pairs unmatched occurrences when shifts are indistinguishable from a fix p
   assert.deepEqual(group.introducedLocations, []);
 });
 
+test("keeps single duplicate insertions and deletions ambiguous", () => {
+  const alpha = skillYaml("alpha", { includeCommit: false });
+  const beta = skillYaml("beta", { includeCommit: false });
+  const insertionBefore = readBelt(
+    beltYaml("single-duplicate-insert", [beta]),
+    "portable",
+  );
+  const insertionAfter = readBelt(
+    beltYaml("single-duplicate-insert", [alpha, beta]),
+    "portable",
+  );
+  const insertion = summarizeBeltRepeatFixProgress(
+    insertionBefore,
+    insertionAfter,
+  ).groups[0];
+  assert.ok(insertion);
+  assert.equal(insertion.status, "expanded");
+  assert.equal(insertion.survivingCount, 2);
+  assert.equal(insertion.resolvedCount, 0);
+  assert.equal(insertion.introducedCount, 0);
+  assert.deepEqual(insertion.resolvedLocations, []);
+  assert.deepEqual(insertion.introducedLocations, []);
+  assert.equal(insertion.tracked.ambiguous.length, 2);
+  assert.deepEqual(
+    insertion.survivingLocations.map((location) => location.field),
+    ["items[0].commit", "items[1].commit"],
+  );
+
+  const deletionBefore = readBelt(
+    beltYaml("single-duplicate-delete", [alpha, beta]),
+    "portable",
+  );
+  const deletionAfter = readBelt(
+    beltYaml("single-duplicate-delete", [beta]),
+    "portable",
+  );
+  const deletion = summarizeBeltRepeatFixProgress(deletionBefore, deletionAfter)
+    .groups[0];
+  assert.ok(deletion);
+  assert.equal(deletion.status, "shrunk");
+  assert.equal(deletion.survivingCount, 1);
+  assert.equal(deletion.resolvedCount, 0);
+  assert.equal(deletion.introducedCount, 0);
+  assert.deepEqual(deletion.resolvedLocations, []);
+  assert.deepEqual(deletion.introducedLocations, []);
+  assert.equal(deletion.tracked.ambiguous.length, 1);
+  assert.deepEqual(
+    deletion.survivingLocations.map((location) => location.field),
+    ["items[0].commit"],
+  );
+});
+
 test("keeps identical advice on different fields in separate groups", () => {
   const before = beltYaml("same-advice-different-fields", [
     skillYaml("alpha", { includeCommit: false, includePath: false }),
