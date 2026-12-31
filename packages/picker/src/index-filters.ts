@@ -186,16 +186,39 @@ function selectField(
   );
 }
 
+/** Keep one observed spelling per lowercase key and, for navigation, search key. */
+export function taskOptions(
+  entries: readonly IndexEntry[],
+  searchKey?: (value: string) => string,
+): string[] {
+  const byKey = new Map<string, Map<string, string>>();
+  for (const entry of entries) {
+    for (const task of entry.tasks?.value ?? []) {
+      const value = taskText(task);
+      const key = value.toLowerCase();
+      let group = byKey.get(key);
+      if (group === undefined) {
+        group = new Map();
+        byKey.set(key, group);
+      }
+      const variant = searchKey?.(value) ?? key;
+      const existing = group.get(variant);
+      if (existing === undefined || value < existing) {
+        group.set(variant, value);
+      }
+    }
+  }
+  return [...byKey.entries()]
+    .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+    .flatMap(([, group]) => [...group.values()].sort());
+}
+
 export function indexFilterView(
   entries: readonly IndexEntry[],
   filters: IndexFilters,
 ): PickerView {
   const matches = applyIndexFilters(entries, filters);
-  const tasks = [
-    ...new Set(
-      entries.flatMap((entry) => entry.tasks?.value.map(taskText) ?? []),
-    ),
-  ];
+  const tasks = taskOptions(entries);
   const form = actionForm(
     "filter-index",
     {},
