@@ -461,3 +461,25 @@ test("focusQuery clears a pending confirmation and advertises query keys", () =>
   screen.handleInput("\r");
   assert.deepEqual(events, [{ type: "query", text: "abc?" }]);
 });
+
+test("focusQuery clears the wrapped screen confirmation before rendering", () => {
+  const events = [];
+  const screen = createPiKeyboardHelpScreen(
+    makeView({ query: "abc" }),
+    (event) => events.push(event),
+  );
+
+  sendKeys(screen, ["\x1b[Z", "\x1b[B", "\r"]);
+  assert.match(
+    screen.render(80).join("\n"),
+    /Confirm Remove\? Enter to confirm, Escape to cancel/,
+  );
+
+  screen.focusQuery();
+  const rendered = screen.render(80).join("\n");
+  assert.doesNotMatch(rendered, /Confirm Remove\?/);
+  assert.match(rendered, /F1: help/);
+
+  screen.handleInput("\x1b");
+  assert.deepEqual(events, [{ type: "close" }]);
+});
