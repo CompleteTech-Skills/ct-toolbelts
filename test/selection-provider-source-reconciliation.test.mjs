@@ -358,6 +358,32 @@ test("distinguishes a vanished selection from a skipped source and a changed pub
   assert.deepEqual(summary.safeSelectedIds, ["publisher-id"]);
 });
 
+test("keeps offline replacement availability unresolved when no source is skipped", () => {
+  const previous = resultsState(
+    "helper",
+    [row("offline-id", { sources: ["site-a"] })],
+    [],
+    ["offline-id"],
+  );
+  const current = {
+    state: "offline",
+    text: "helper",
+    rows: [row("offline-id", { kind: "tool", sources: ["site-r"] })],
+    skipped: [],
+    selectedIds: ["offline-id"],
+  };
+
+  const summary = reconcileSelectionProviderSources({ previous, current });
+  const item = summary.items[0];
+  const coverageItem = summary.coverage.items[0];
+
+  assert.equal(item.status, "replaced-by-different-kind");
+  assert.equal(item.availability, "unresolved");
+  assert.equal(coverageItem.status, "missing-unresolved");
+  assert.equal(coverageItem.availability, "unresolved");
+  assert.equal(item.selectedForLoading, false);
+});
+
 test("keeps query-changed and offline results explicit and escapes untrusted text", () => {
   const previous = resultsState(
     "alpha",

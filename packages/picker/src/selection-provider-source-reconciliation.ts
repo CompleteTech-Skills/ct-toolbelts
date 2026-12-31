@@ -276,8 +276,7 @@ function reconcileItem(
     }
   } else if (replacedByDifferentKind) {
     status = "replaced-by-different-kind";
-    availability =
-      skippedPreviousSources.length > 0 ? "unresolved" : "not-found";
+    availability = coverageItem.availability;
   } else if (matchedSameKind) {
     currentProvider = handoffItem.currentProvider;
     currentTrust = handoffItem.currentTrust;
