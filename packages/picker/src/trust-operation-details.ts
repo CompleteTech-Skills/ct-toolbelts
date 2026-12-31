@@ -129,14 +129,75 @@ export function buildTrustOperationDetails(
   );
 }
 
+function quoted(value: string): string {
+  // Keep quotes and escapes visible, including whitespace HTML would collapse.
+  return JSON.stringify(value).replace(
+    / (?= )|[^\S ]|\p{Bidi_Control}/gu,
+    (character) =>
+      "\\u" + character.charCodeAt(0).toString(16).padStart(4, "0"),
+  );
+}
+
+function field(
+  label: string,
+  value: string | readonly string[] | null,
+): ViewNode {
+  const text =
+    value === null
+      ? "not saved"
+      : typeof value === "string"
+        ? quoted(value)
+        : value.map(quoted).join(", ") || "none";
+  return el("div", {}, el("dt", {}, label), el("dd", {}, text));
+}
+
 function describeObservations(
   observations: TrustOperationDetail["observedVersions"],
-): string[] {
+): ViewNode[] {
   if (observations === null) return [];
-  if (observations.length === 0) return ["observed versions: none"];
-  return observations.map(
-    ({ itemId, version }) =>
-      `observed item: ${itemId}, observed version: ${version}`,
+  if (observations.length === 0)
+    return [el("dl", {}, field("Observed versions", []))];
+  return observations.map(({ itemId, version }) =>
+    el(
+      "dl",
+      {},
+      field("Observed item", itemId),
+      field("Observed version", version),
+    ),
+  );
+}
+
+function describeEntry(entry: TrustOperationDetail): ViewNode {
+  const label = el("strong", {}, quoted(entry.row.label));
+  if (entry.kind === "organization-marking") {
+    return el(
+      "li",
+      {},
+      label,
+      el("p", {}, "marked organization — no approval record"),
+      el("dl", {}, field("Membership", entry.row.membership)),
+    );
+  }
+  if (entry.kind === "unmatched") {
+    return el("li", {}, label, el("p", {}, "approval evidence unavailable"));
+  }
+  return el(
+    "li",
+    {},
+    label,
+    el("p", {}, entry.valid ? "valid record" : "invalid record"),
+    el(
+      "dl",
+      {},
+      field("Scope", entry.scope),
+      field("Scope ID", entry.row.scopeId),
+      field("Operations", entry.operations),
+      field("Item", entry.itemId),
+      field("Version", entry.version),
+      field("Setting", entry.setting),
+      field("Saved", entry.savedAt),
+    ),
+    ...describeObservations(entry.observedVersions),
   );
 }
 
@@ -155,49 +216,6 @@ export function trustOperationDetails(input: TrustState | unknown): ViewNode {
     "section",
     { "aria-label": "Saved trust details" },
     el("h2", {}, "Saved trust details"),
-    el(
-      "ul",
-      {},
-      ...entries.map(
-        ({
-          row,
-          kind,
-          valid,
-          scope,
-          operations,
-          itemId,
-          version,
-          observedVersions,
-          setting,
-          savedAt,
-        }) => {
-          const details =
-            kind === "organization-marking"
-              ? [
-                  "marked organization",
-                  `membership: ${row.membership ?? "unchecked"}`,
-                  "no approval record",
-                ]
-              : kind === "unmatched"
-                ? ["approval evidence unavailable"]
-                : [
-                    valid ? "valid record" : "invalid record",
-                    `scope: ${scope} (${row.scopeId})`,
-                    `operations: ${operations.length === 0 ? "none" : operations.join(", ")}`,
-                    ...(itemId === null ? [] : [`item: ${itemId}`]),
-                    ...(version === null ? [] : [`version: ${version}`]),
-                    ...describeObservations(observedVersions),
-                    ...(setting === null ? [] : [`setting: ${setting}`]),
-                    ...(savedAt === null ? [] : [`saved: ${savedAt}`]),
-                  ];
-          return el(
-            "li",
-            {},
-            el("strong", {}, row.label),
-            ` — ${details.join(" · ")}`,
-          );
-        },
-      ),
-    ),
+    el("ul", {}, ...entries.map(describeEntry)),
   );
 }

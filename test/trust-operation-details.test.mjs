@@ -144,6 +144,8 @@ test("does not guess evidence for membership marks or render permission controls
   assert.deepEqual(details[0].operations, []);
   const html = renderNodes([trustOperationDetails(state)]);
   assert.match(html, /marked organization/);
+  assertField(html, "Membership", '"unchecked"');
+  assert.doesNotMatch(html, /<dt>Version<|<dt>Operations</);
   assert.match(html, /no approval record/);
   assert.doesNotMatch(html, /<button|<form|type="checkbox"/);
 });
@@ -182,6 +184,21 @@ function renderedGrants(state) {
   });
 }
 
+function assertField(html, label, text) {
+  const field = `<dt>${label}</dt><dd>${text.replaceAll('"', "&quot;")}</dd>`;
+  assert.ok(html.includes(field), `Missing ${field} in ${html}`);
+}
+
+function assertObservation(html, item, version) {
+  const pair = html
+    .match(/<dl>.*?<\/dl>/gs)
+    ?.find((group) =>
+      group.includes(`<dt>Observed item</dt><dd>&quot;${item}&quot;</dd>`),
+    );
+  assert.ok(pair, `Missing observed item ${item}`);
+  assertField(pair, "Observed version", `"${version}"`);
+}
+
 test("labels otherwise identical valid and invalid records separately", () => {
   const [valid, invalid] = renderedGrants(providerState({}, { valid: false }));
   assert.match(invalid.html, /invalid record/);
@@ -198,9 +215,9 @@ test("shows the observed version belonging to each scope grant", () => {
     })),
   );
   const [second, first] = renderedGrants(state);
-  assert.match(first.html, /observed item: skill:a, observed version: v1/);
+  assertObservation(first.html, "skill:a", "v1");
   assert.doesNotMatch(first.html, /v2/);
-  assert.match(second.html, /observed item: skill:a, observed version: v2/);
+  assertObservation(second.html, "skill:a", "v2");
   assert.doesNotMatch(second.html, /v1/);
   assert.equal(first.detail.itemId, null);
   assert.equal(first.detail.version, null);
@@ -220,17 +237,18 @@ test("keeps every observation separate from direct approval evidence", () => {
     ],
   });
   const [{ html }] = renderedGrants(state);
-  assert.match(html, /item: skill:direct · version: v3/);
-  assert.match(html, /observed item: skill:a, observed version: v1/);
-  assert.match(html, /observed item: skill:b, observed version: v2/);
+  assertField(html, "Item", '"skill:direct"');
+  assertField(html, "Version", '"v3"');
+  assertObservation(html, "skill:a", "v1");
+  assertObservation(html, "skill:b", "v2");
 });
 
 test("distinguishes an empty observation list from absent history", () => {
   const [absent, empty] = renderedGrants(
     providerState({}, { observedVersions: [] }),
   );
-  assert.match(empty.html, /observed versions: none/);
-  assert.doesNotMatch(absent.html, /observed/);
+  assertField(empty.html, "Observed versions", "none");
+  assert.doesNotMatch(absent.html, /observed/i);
   assert.deepEqual(empty.detail.observedVersions, []);
   assert.equal(absent.detail.observedVersions, null);
 });
@@ -239,6 +257,64 @@ test("preserves repeated operations that distinguish saved rows", () => {
   const [single, repeated] = renderedGrants(
     providerState({}, { operations: ["load", "load"] }),
   );
-  assert.match(repeated.html, /operations: load, load/);
-  assert.doesNotMatch(single.html, /load, load/);
+  assertField(repeated.html, "Operations", '"load", "load"');
+  assertField(single.html, "Operations", '"load"');
+});
+
+test("an item containing a version label cannot stand in for a saved version", () => {
+  const [missing, approved] = renderedGrants(
+    providerState(
+      { itemId: "skill:a · version: v1" },
+      { itemId: "skill:a", approvedVersion: "v1" },
+    ),
+  );
+  assert.notEqual(missing.html, approved.html);
+  assertField(missing.html, "Item", '"skill:a · version: v1"');
+  assertField(missing.html, "Version", "not saved");
+  assertField(approved.html, "Item", '"skill:a"');
+  assertField(approved.html, "Version", '"v1"');
+});
+
+test("a separator inside an observed value cannot change the item/version pairing", () => {
+  const [longItem, longVersion] = renderedGrants(
+    providerState(
+      {
+        observedVersions: [
+          { itemId: "skill:a, observed version: v1", version: "v2" },
+        ],
+      },
+      {
+        observedVersions: [
+          { itemId: "skill:a", version: "v1, observed version: v2" },
+        ],
+      },
+    ),
+  );
+  assert.notEqual(longItem.html, longVersion.html);
+  assertObservation(longItem.html, "skill:a, observed version: v1", "v2");
+  assertObservation(longVersion.html, "skill:a", "v1, observed version: v2");
+});
+
+test("quotes and escapes saved text without collapsing distinct values", () => {
+  const state = providerState({
+    scopeId: "example  team",
+    itemId: 'a"b\\c',
+    approvedVersion: "not saved",
+    observedVersions: [{ itemId: "one\ntwo", version: "v\t2\u202e" }],
+  });
+  state.grants[0].label = 'My "label"';
+  state.grants[0].savedAt = "day <1> & time";
+  const [{ html }] = renderedGrants(state);
+  assert.ok(
+    html.includes(
+      String.raw`<strong>&quot;My \&quot;label\&quot;&quot;</strong>`,
+    ),
+  );
+  assertField(html, "Scope", '"provider"');
+  assertField(html, "Scope ID", String.raw`"example\u0020 team"`);
+  assertField(html, "Item", String.raw`"a\"b\\c"`);
+  assertField(html, "Version", '"not saved"');
+  assertObservation(html, String.raw`one\ntwo`, String.raw`v\t2\u202e`);
+  assertField(html, "Setting", '"never-ask"');
+  assertField(html, "Saved", '"day &lt;1&gt; &amp; time"');
 });
