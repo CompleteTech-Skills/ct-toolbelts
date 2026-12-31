@@ -396,6 +396,20 @@ for (const order of [
         stale: [],
       },
     ]);
+    // A resolution can supply a missing repository but cannot replace a listed one.
+    const folders = new Map([
+      [a, { repo: "c/checks", path: "checker" }],
+      [c, { repo: "a/checks", path: "checker" }],
+      [unknown, { repo: "a/checks", path: "other" }],
+    ]);
+    assert.deepEqual(draftRemainingOptions(completion, ids, refs, folders), [
+      {
+        need: "review",
+        alreadyAdded: [b],
+        remaining: [a, c, unknown],
+        stale: [],
+      },
+    ]);
     checkSaveSet(completion, ...additions);
   });
 }
@@ -561,4 +575,133 @@ test("selecting the pathless result for the same folder identifies both listings
     },
   ]);
   checkSaveSet(completion, loaded);
+});
+
+for (const outcome of ["removed", "refused"]) {
+  test(`a ${outcome} pathless skill stays available when another folder shares its reference`, async () => {
+    const results = page("skills.sh", "links", "other", undefined);
+    const [links, , layout] = results.results;
+    const completion = start(["links", "layout", "review"], results);
+    const linkItem = skill(links, "shared");
+    const layoutItem = skill(layout, "shared");
+    layoutItem.item.path = "layout";
+    const ids = new Map([["review", [layout.id, links.id]]]);
+    const refs = new Map([
+      [layout.id, layoutItem.ref],
+      [links.id, linkItem.ref],
+    ]);
+    const folders = new Map([[layout.id, layoutItem.item]]);
+    const review = () =>
+      draftRemainingOptions(completion, ids, refs, folders).find(
+        (row) => row.need === "review",
+      );
+    const load = async () => ({ status: "loaded" });
+    const selection = {
+      need: "layout",
+      resultId: layout.id,
+      draftItem: layoutItem,
+      load,
+    };
+    if (outcome === "removed") {
+      assert.deepEqual(await completion.addSelected(selection), {
+        status: "added",
+      });
+    }
+    await completion.addSelected({
+      need: "links",
+      resultId: links.id,
+      draftItem: linkItem,
+      load,
+    });
+    if (outcome === "removed") {
+      assert.deepEqual(review().alreadyAdded, [layout.id, links.id]);
+      assert.equal(completion.remove(layoutItem.ref), true);
+    } else {
+      const refusal = { status: "refused", message: "declined" };
+      assert.deepEqual(
+        await completion.addSelected({
+          ...selection,
+          load: async () => refusal,
+        }),
+        refusal,
+      );
+    }
+    checkSaveSet(completion, linkItem);
+    assert.deepEqual(review(), {
+      need: "review",
+      alreadyAdded: [links.id],
+      remaining: [layout.id],
+      stale: [],
+    });
+    assert.deepEqual(await completion.addSelected(selection), {
+      status: "added",
+    });
+    assert.deepEqual(review().alreadyAdded, [layout.id, links.id]);
+    checkSaveSet(completion, linkItem, layoutItem);
+  });
+}
+
+test("a resolved pathless alias matches the loaded folder independently of its reference", async () => {
+  const results = page("skills.sh", "links", "other", undefined);
+  const [links, , alias] = results.results;
+  const completion = start(["links", "review"], results);
+  const loaded = skill(links, "shared");
+  await completion.addSelected({
+    need: "links",
+    resultId: links.id,
+    draftItem: loaded,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["review", [links.id, alias.id]]]);
+  const refs = new Map([
+    [links.id, loaded.ref],
+    [alias.id, { kind: "skill", id: "another" }],
+  ]);
+  const folders = new Map([
+    [alias.id, { repo: "Example/Checks", path: "links" }],
+  ]);
+  assert.deepEqual(
+    draftRemainingOptions(completion, ids, refs, folders)[0].alreadyAdded,
+    [links.id, alias.id],
+  );
+  refs.set(alias.id, loaded.ref);
+  assert.deepEqual(draftRemainingOptions(completion, ids, refs, folders), [
+    {
+      need: "review",
+      alreadyAdded: [links.id, alias.id],
+      remaining: [],
+      stale: [],
+    },
+  ]);
+  assert.deepEqual(
+    await completion.addSelected({
+      need: "review",
+      resultId: alias.id,
+      draftItem: loaded,
+      load: async () => assert.fail("alias should already be loaded"),
+    }),
+    { status: "already-there" },
+  );
+  checkSaveSet(completion, loaded);
+});
+
+test("a resolved skill cannot borrow a tool's ID when no reference is mapped", async () => {
+  const results = page("skills.sh", "links", "other", undefined);
+  const [links, , layout] = results.results;
+  const completion = start(["links", "review"], results);
+  const tool = siteTool(layout.id);
+  await completion.addSelected({
+    need: "links",
+    resultId: links.id,
+    draftItem: tool,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["review", [layout.id]]]);
+  const folders = new Map([
+    [layout.id, { repo: "example/checks", path: "layout" }],
+  ]);
+  assert.deepEqual(draftRemainingOptions(completion, ids, undefined, folders), [
+    { need: "review", alreadyAdded: [], remaining: [layout.id], stale: [] },
+  ]);
+  checkSaveSet(completion, tool);
 });

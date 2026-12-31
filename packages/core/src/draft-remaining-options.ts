@@ -1,3 +1,4 @@
+import type { SkillItem } from "./belt-reader.ts";
 import type { PartialBeltCompletion } from "./partial-belt-completion.ts";
 import type { ItemRef } from "./session-events.ts";
 
@@ -32,14 +33,17 @@ function skillKey(repo: string, path: string): string {
  * even for exact folders. Keep those mappings across refreshes while the
  * additions remain loaded. A mapped kind and ID only match explicit references.
  *
- * An exact skill folder matches independently of IDs and takes precedence over
- * an implicit pathless match. If a pathless result was selected for a folder
- * also listed by path, map that selection even when the IDs are equal.
+ * For pathless skills, map result IDs to resolved folders when known, even
+ * after removal or refusal. A listed or resolved folder matches independently
+ * of IDs. A reference alone cannot distinguish folders in the same repository.
+ * If an unresolved listing aliases a known folder, map its reference explicitly
+ * even when the IDs are equal.
  */
 export function draftRemainingOptions(
   completion: Pick<PartialBeltCompletion, "missing" | "added" | "candidates">,
   resultIdsByNeed: ReadonlyMap<string, readonly string[]>,
   refsByResultId?: ReadonlyMap<string, ItemRef>,
+  resolvedSkillFolders?: ReadonlyMap<string, Pick<SkillItem, "repo" | "path">>,
 ): DraftNeedOptions[] {
   const missing = completion.missing();
   if (missing.length === 0) return [];
@@ -50,14 +54,20 @@ export function draftRemainingOptions(
   }
 
   const { results } = completion.candidates();
-  const listedFolders = new Set<string>();
+  const foldersByResult = new Map<string, string>();
   for (const { id, origin } of results) {
-    if (origin?.path === undefined) continue;
     const ref = refsByResultId?.get(id);
-    if (ref === undefined || ref.kind === "skill") {
-      listedFolders.add(skillKey(origin.repo, origin.path));
+    if (ref !== undefined && ref.kind !== "skill") continue;
+    if (origin?.path !== undefined) {
+      foldersByResult.set(id, skillKey(origin.repo, origin.path));
+      continue;
     }
+    const folder = resolvedSkillFolders?.get(id);
+    if (!folder) continue;
+    if (origin && repository(origin.repo) !== repository(folder.repo)) continue;
+    foldersByResult.set(id, skillKey(folder.repo, folder.path));
   }
+  const listedFolders = new Set(foldersByResult.values());
 
   const tools = new Set<string>();
   const skillReposByRef = new Map<string, Set<string>>();
@@ -80,14 +90,18 @@ export function draftRemainingOptions(
   for (const { id, origin } of results) {
     const ref = refsByResultId?.get(id);
     const refId = ref?.id ?? id;
+    // A conflicting resolution must not fall back to a coincidental ID match.
+    const resolved = resolvedSkillFolders?.has(id);
     const toolAdded =
-      (ref ? ref.kind === "tool" : !mapped.tool.has(id)) && tools.has(refId);
+      (ref ? ref.kind === "tool" : !resolved && !mapped.tool.has(id)) &&
+      tools.has(refId);
 
     let skillAdded = false;
     if (ref === undefined || ref.kind === "skill") {
-      if (origin?.path !== undefined) {
-        skillAdded = skillFolders.has(skillKey(origin.repo, origin.path));
-      } else if (ref !== undefined || !mapped.skill.has(id)) {
+      const folder = foldersByResult.get(id);
+      if (folder !== undefined) {
+        skillAdded = skillFolders.has(folder);
+      } else if (!resolved && (ref !== undefined || !mapped.skill.has(id))) {
         const repos = skillReposByRef.get(refId);
         skillAdded =
           repos !== undefined &&
