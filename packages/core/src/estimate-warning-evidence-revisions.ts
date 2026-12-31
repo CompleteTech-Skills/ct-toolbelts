@@ -27,7 +27,13 @@ export type EvidenceRevision = {
 };
 
 export type WarningEvidenceChange =
-  "unchanged" | "became-indeterminate" | "moved" | "supportable-again";
+  | "unchanged"
+  | "became-indeterminate"
+  | "moved"
+  | "supportable-again"
+  | "crossing-lost"
+  | "became-unreached"
+  | "crossing-appeared";
 
 export type EstimateWarningEvidenceRevisionsInput = Pick<
   FirstWarningTimingInput,
@@ -60,6 +66,18 @@ function measuredChange(
 ): WarningEvidenceChange {
   if (before.status === "incomplete-prefix" && after.status === "reached") {
     return "supportable-again";
+  }
+  if (
+    before.status === "incomplete-prefix" &&
+    after.status === "never-reached"
+  ) {
+    return "became-unreached";
+  }
+  if (before.status === "reached" && after.status === "never-reached") {
+    return "crossing-lost";
+  }
+  if (before.status === "never-reached" && after.status === "reached") {
+    return "crossing-appeared";
   }
   if (
     before.status !== "incomplete-prefix" &&

@@ -109,3 +109,38 @@ test("shows a crossing move and a crossing becoming supportable again", () => {
   assert.equal(recovered.thresholds[0].change, "supportable-again");
   assert.equal(recovered.thresholds[0].measuredAfter.firstStep, 1);
 });
+
+test("labels lost, newly known absent, and newly appeared crossings", () => {
+  const deliveries = [
+    delivery("source", "a", "x".repeat(40)),
+    delivery("source", "b", "x".repeat(40)),
+  ];
+  const cases = [
+    {
+      before: [reading("source", "a", 100), reading("source", "b", 0)],
+      after: [reading("source", "a", 0), reading("source", "b", 0)],
+      change: "crossing-lost",
+    },
+    {
+      before: [reading("source", "a", null), reading("source", "b", 0)],
+      after: [reading("source", "a", 0), reading("source", "b", 0)],
+      change: "became-unreached",
+    },
+    {
+      before: [reading("source", "a", 0), reading("source", "b", 0)],
+      after: [reading("source", "a", 100), reading("source", "b", 0)],
+      change: "crossing-appeared",
+    },
+  ];
+
+  for (const { before, after, change } of cases) {
+    const result = analyzeEstimateWarningEvidenceRevisions({
+      deliveries,
+      previousReadings: before,
+      nextReadings: after,
+      score,
+      thresholds: [25],
+    });
+    assert.equal(result.thresholds[0].change, change);
+  }
+});
