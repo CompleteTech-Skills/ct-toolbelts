@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The named retained identity test fails on multiple GitHub operating systems.",
+      "done": "This point does not apply to this pull: git cat-file -e pull:test/retained-restart-reloaded-identities.test.mjs reports that the path does not exist, so the cited failure cannot occur on this pull. The related in-scope test test/retained-session-size-reconciliation.test.mjs passed 12/12 on Node 24.24.0."
+    }
+  ],
+  "tests": "In pya/repo, Node v24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/retained-session-size-reconciliation.test.mjs passed 12/12; node_modules/.bin/tsc --project tsconfig.json --noEmit passed. Prettier 3.10.3 and TypeScript 5.9.3 are available. npm ls --depth=0 failed because installed @types/node 22.19.0, ajv 8.20.0, and yaml 2.8.1 differ from the exact pins 22.20.8, 8.21.0, and 2.9.1. No repository source or test files needed changes; the failing test path is absent from pull. The full test suite and live integrations were not run. Portable commands: npm run typecheck; node --experimental-strip-types --test test/retained-session-size-reconciliation.test.mjs.",
+  "left": []
+}
