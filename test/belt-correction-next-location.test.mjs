@@ -351,6 +351,41 @@ test("keeps focus when the invalid item's identity field is renamed", () => {
   assert.doesNotMatch(state.explanation, /disappeared/);
 });
 
+test("follows a same-name skill by its full item context when duplicate identities swap", () => {
+  const item = (path, commit) => [
+    "  - kind: skill",
+    "    name: same-name",
+    "    repo: github.com/example-org/skills",
+    `    path: ${path}`,
+    `    commit: ${commit}`,
+  ];
+  const before = [
+    "format_version: 1",
+    "name: duplicate-identity-swap",
+    "version: 1.0.0",
+    "items:",
+    ...item("skills/alpha", "short"),
+    ...item("skills/bravo", "also-short"),
+  ].join("\n");
+  const after = [
+    "format_version: 1",
+    "name: duplicate-identity-swap",
+    "version: 1.0.0",
+    "items:",
+    ...item("skills/bravo", "also-short"),
+    ...item("skills/alpha", "short"),
+  ].join("\n");
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[0].commit",
+  });
+
+  const moved = nav.update(after);
+
+  assert.equal(moved.status, "moved");
+  assert.equal(moved.current?.field, "items[1].commit");
+  assert.equal(moved.current?.line, 14);
+});
+
 test("chooses the next surviving problem by its previous source order after line shifts", () => {
   const before = [
     "format_version: 1",
@@ -480,12 +515,23 @@ test("shows candidates instead of guessing when reordered items are indistinguis
     ["items[1].commit", "items[2].commit"],
   );
 
+  const shiftedText = after.replace(
+    "items:\n",
+    `items:\n${healthySkill.join("\n")}\n`,
+  );
+  const shifted = nav.update(shiftedText);
+  assert.equal(shifted.status, "ambiguous");
+  assert.deepEqual(
+    shifted.candidates.map((candidate) => candidate.field),
+    ["items[2].commit", "items[3].commit"],
+  );
+
   const selected = nav.handle({
     action: [BELT_CORRECTION_SELECT_ACTION],
     index: ["1"],
   });
   assert.equal(selected.status, "moved");
-  assert.equal(selected.current?.field, "items[2].commit");
+  assert.equal(selected.current?.field, "items[3].commit");
   assert.deepEqual(selected.candidates, []);
 });
 

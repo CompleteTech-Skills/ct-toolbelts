@@ -277,6 +277,29 @@ function itemIdentityKey(
     : null;
 }
 
+function identityIsUnique(
+  root: Record<string, unknown> | null,
+  identity: string,
+): boolean {
+  if (!root || !Array.isArray(root.items)) return false;
+  let count = 0;
+  for (const item of root.items) {
+    if (item === null || typeof item !== "object" || Array.isArray(item)) {
+      continue;
+    }
+    const record = item as Record<string, unknown>;
+    const identityField = record.kind === "skill" ? "name" : "server";
+    if (
+      typeof record[identityField] === "string" &&
+      JSON.stringify([record.kind, record[identityField]]) === identity &&
+      ++count > 1
+    ) {
+      return false;
+    }
+  }
+  return count === 1;
+}
+
 function itemContextWithoutIdentityKey(
   root: Record<string, unknown> | null,
   problem: BeltProblem,
@@ -319,8 +342,20 @@ function sameItemContext(
   const previousIdentity = itemIdentityKey(previousRoot, previous);
   const nextIdentity = itemIdentityKey(nextRoot, next);
   if (previousIdentity !== null || nextIdentity !== null) {
-    if (previousIdentity !== null && previousIdentity === nextIdentity) {
+    if (
+      previousIdentity !== null &&
+      previousIdentity === nextIdentity &&
+      identityIsUnique(previousRoot, previousIdentity) &&
+      identityIsUnique(nextRoot, nextIdentity)
+    ) {
       return true;
+    }
+    if (previousIdentity !== null && previousIdentity === nextIdentity) {
+      const previousContext = itemContextKey(previousRoot, previous);
+      return (
+        previousContext !== null &&
+        previousContext === itemContextKey(nextRoot, next)
+      );
     }
     const previousSegments = fieldSegments(previous.field);
     const nextSegments = fieldSegments(next.field);
@@ -561,12 +596,20 @@ export function createBeltCorrectionNextLocation(
       const previousRoot = parseRootSafely(previousText);
       const nextRoot = parseRootSafely(nextText);
       const identities = previousCandidates.map((candidate) => ({
-        signature: problemSignature(candidate),
+        signature: JSON.stringify([
+          normalizedField(candidate.field),
+          candidate.message,
+          candidate.fix,
+        ]),
         identity: itemIdentityKey(previousRoot, candidate),
         context: itemContextKey(previousRoot, candidate),
       }));
       const matches = orderedProblems.filter((problem) => {
-        const signature = problemSignature(problem);
+        const signature = JSON.stringify([
+          normalizedField(problem.field),
+          problem.message,
+          problem.fix,
+        ]);
         const nextIdentity = itemIdentityKey(nextRoot, problem);
         const context = itemContextKey(nextRoot, problem);
         return identities.some(
