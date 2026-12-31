@@ -103,7 +103,7 @@ export function searchWithProgress<I, R>(
     );
     const rowIds = new Set(rows.map((row) => row.id));
     const unresolvedSelectionIds =
-      pendingSources.length === 0
+      pendingSources.length === 0 && skipped.length === 0
         ? selectedIds.filter((id) => !rowIds.has(id))
         : [];
     const state: SearchState = {
@@ -111,7 +111,7 @@ export function searchWithProgress<I, R>(
       text: options.text,
       rows,
       skipped,
-      selectedIds: selectedIds.filter((id) => rowIds.has(id)),
+      selectedIds,
       pendingSources,
       unresolvedSelectionIds,
     };

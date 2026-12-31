@@ -311,10 +311,27 @@ export function searchView(s: SearchState): PickerView {
           ),
         );
       }
+      const uncheckedSelectionIds = (s.selectedIds ?? []).filter(
+        (id) => !s.rows.some((row) => row.id === id),
+      );
+      if (
+        (!s.pendingSources || s.pendingSources.length === 0) &&
+        s.skipped.length > 0 &&
+        uncheckedSelectionIds.length > 0
+      ) {
+        const skippedNames = s.skipped.map((entry) => entry.source).join(", ");
+        body.push(
+          el(
+            "p",
+            { "aria-label": "Selections could not be checked" },
+            `${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because these sources were skipped: ${skippedNames}.`,
+          ),
+        );
+      }
       return {
         title: TITLE,
         body,
-        announcement: `${countLabel(s.rows.length, "result", "results")}${s.pendingSources && s.pendingSources.length > 0 ? `, ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}` : ""}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}`,
+        announcement: `${countLabel(s.rows.length, "result", "results")}${s.pendingSources && s.pendingSources.length > 0 ? `, ${countLabel(s.pendingSources.length, "source still searching", "sources still searching")}` : ""}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.${s.unresolvedSelectionIds && s.unresolvedSelectionIds.length > 0 ? ` ${countLabel(s.unresolvedSelectionIds.length, "selected item", "selected items")} no longer available.` : ""}${(!s.pendingSources || s.pendingSources.length === 0) && s.skipped.length > 0 && uncheckedSelectionIds.length > 0 ? ` ${countLabel(uncheckedSelectionIds.length, "selected item", "selected items")} could not be checked because sources were skipped: ${s.skipped.map((entry) => entry.source).join(", ")}.` : ""}`,
       };
     }
   }

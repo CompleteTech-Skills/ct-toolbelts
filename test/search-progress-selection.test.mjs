@@ -124,7 +124,7 @@ test("keeps checked rows through duplicate attribution and waits for pending sou
   const final = await running;
   assert.deepEqual(final.pendingSources, []);
   assert.deepEqual(final.selectedIds, ["same", "arrives-late", "gone"]);
-  assert.deepEqual(final.unresolvedSelectionIds, ["gone"]);
+  assert.deepEqual(final.unresolvedSelectionIds, []);
   assert.deepEqual(final.rows[0].sources, ["alpha", "beta", "slow"]);
   assert.match(renderUpdate(final.view).main, /value="same"[^>]* checked/);
   assert.match(
@@ -137,13 +137,99 @@ test("keeps checked rows through duplicate attribution and waits for pending sou
         typeof node !== "string" &&
         node.attrs["aria-label"] === "Unresolved selections",
     ),
-    true,
+    false,
+  );
+  assert.match(
+    textOf(final.view.body),
+    /1 selected item could not be checked because these sources were skipped: offline/,
   );
   assert.match(
     renderUpdate(final.view).announcement,
-    /1 selected item no longer available/,
+    /1 selected item could not be checked because sources were skipped: offline/,
   );
-  assert.match(renderUpdate(final.view).main, /gone/);
+  assert.match(renderUpdate(final.view).main, /could not be checked/);
+});
+
+test("offline sources leave absent picks unchecked and name the skipped sources", async () => {
+  const result = await searchWithProgress({
+    text: "offline query",
+    input: "offline query",
+    timeLimitMs: 10,
+    selectedIds: ["a1"],
+    sources: [
+      {
+        source: "alpha",
+        search: async () => ({
+          ok: false,
+          kind: "offline",
+          message: "offline",
+        }),
+      },
+      {
+        source: "beta",
+        search: async () => ({
+          ok: false,
+          kind: "offline",
+          message: "offline",
+        }),
+      },
+    ],
+    rowFromResult,
+  });
+
+  assert.deepEqual(result.unresolvedSelectionIds, []);
+  assert.match(
+    textOf(result.view.body),
+    /1 selected item could not be checked because these sources were skipped: alpha, beta/,
+  );
+  assert.match(
+    renderUpdate(result.view).announcement,
+    /could not be checked because sources were skipped: alpha, beta/,
+  );
+  assert.doesNotMatch(textOf(result.view.body), /no longer available/);
+});
+
+test("timed out sources leave absent picks unchecked and name the skipped source", async () => {
+  const delayed = deferred();
+  const timers = fakeTimers();
+  const running = searchWithProgress({
+    text: "timeout query",
+    input: "timeout query",
+    timeLimitMs: 10,
+    selectedIds: ["b1"],
+    sources: [
+      {
+        source: "alpha",
+        search: async () => ({
+          ok: true,
+          results: [{ id: "other", name: "Other", score: 1 }],
+        }),
+      },
+      { source: "beta", search: () => delayed.promise },
+    ],
+    rowFromResult,
+    startTimer: timers.startTimer,
+  });
+  await new Promise((resolve) => setImmediate(resolve));
+  timers.fire();
+  const result = await running;
+
+  assert.equal(result.skipped[0].source, "beta");
+  assert.equal(result.skipped[0].reason, "timeout");
+  assert.deepEqual(result.unresolvedSelectionIds, []);
+  assert.match(
+    textOf(result.view.body),
+    /1 selected item could not be checked because these sources were skipped: beta/,
+  );
+  assert.match(
+    renderUpdate(result.view).announcement,
+    /could not be checked because sources were skipped: beta/,
+  );
+  assert.doesNotMatch(textOf(result.view.body), /no longer available/);
+  delayed.resolve({
+    ok: true,
+    results: [{ id: "b1", name: "Late", score: 1 }],
+  });
 });
 
 test("clears old query progress, ignores its late response, and renders an empty final answer", async () => {
