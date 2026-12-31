@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { inferFields } from "../packages/core/src/infer-fields.ts";
+import { searchIndex } from "../packages/core/src/index-search.ts";
+
+const marked = (value, origin = "stated") => ({ value, origin });
+const entry = (overrides = {}) => ({
+  id: "skill:dotted-use-case-example",
+  name: "item",
+  kind: marked("skill"),
+  sources: marked(["catalog"]),
+  private: false,
+  mayBeSaved: true,
+  ...overrides,
+});
+
+test("keeps filename, version, and compact product dots in use cases", () => {
+  const result = inferFields(
+    entry({
+      description:
+        "Use when converting report.csv to JSON. Use when checking Node.js 22.19 apps. Use when validating ASP.NET Core projects.",
+    }),
+  );
+  assert.deepEqual(
+    result.useCases,
+    marked(
+      [
+        "converting report.csv to JSON",
+        "checking Node.js 22.19 apps",
+        "validating ASP.NET Core projects",
+      ],
+      "worked-out",
+    ),
+  );
+});
+
+test("keeps sentence and newline boundaries, including after a decimal", () => {
+  const result = inferFields(
+    entry({
+      description:
+        "Use when comparing version 1.5. Use when exporting report.csv.\nUse when checking Node.js.",
+    }),
+  );
+  assert.deepEqual(
+    result.useCases,
+    marked(
+      ["comparing version 1.5", "exporting report.csv", "checking Node.js"],
+      "worked-out",
+    ),
+  );
+});
+
+test("keeps terminal punctuation, negation, deduplication, and the five item limit", () => {
+  const result = inferFields(
+    entry({
+      description:
+        "Use when converting report.csv! Use when converting report.csv? Never use this skill when deleting backups. Use when checking Node.js. Use when auditing v2.1. Use when scanning archive.tar.gz. Use when reviewing data. Use when writing notes.txt.",
+    }),
+  );
+  assert.deepEqual(
+    result.useCases,
+    marked(
+      [
+        "converting report.csv",
+        "checking Node.js",
+        "auditing v2.1",
+        "scanning archive.tar.gz",
+        "reviewing data",
+      ],
+      "worked-out",
+    ),
+  );
+});
+
+test("refreshes an inferred value and preserves an explicitly stated value", () => {
+  const original = inferFields(
+    entry({ description: "Use when converting old.csv to JSON." }),
+  );
+  const refreshed = inferFields({
+    ...original,
+    description: "Use when converting report.csv to JSON.",
+  });
+  assert.deepEqual(
+    refreshed.useCases,
+    marked(["converting report.csv to JSON"], "worked-out"),
+  );
+
+  const stated = inferFields({
+    ...refreshed,
+    useCases: marked(["a source supplied scenario"]),
+  });
+  assert.deepEqual(stated.useCases, marked(["a source supplied scenario"]));
+});
+
+test("use case filter finds the complete dotted phrase", () => {
+  const inferred = inferFields(
+    entry({ description: "Use when converting report.csv to JSON." }),
+  );
+  const result = searchIndex([inferred], {
+    filters: { useCase: "converting report.csv to JSON" },
+  });
+  assert.equal(result.total, 1);
+  assert.deepEqual(
+    result.hits.map((hit) => hit.id),
+    ["skill:dotted-use-case-example"],
+  );
+});
