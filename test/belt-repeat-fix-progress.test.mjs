@@ -210,6 +210,39 @@ test("pairs unmatched occurrences when shifts are indistinguishable from a fix p
   assert.deepEqual(group.introducedLocations, []);
 });
 
+test("pairs a shifted occurrence even when another occurrence is unchanged", () => {
+  const alpha = skillYaml("alpha", { includeCommit: false });
+  const beta = skillYaml("beta", { includeCommit: false });
+  const valid = skillYaml("gamma");
+  const previous = readBelt(
+    beltYaml("shift-with-unchanged", [alpha, beta]),
+    "portable",
+  );
+  const current = readBelt(
+    beltYaml("shift-with-unchanged", [alpha, valid, beta]),
+    "portable",
+  );
+
+  assert.equal(previous.ok, false);
+  assert.equal(current.ok, false);
+  const group = summarizeBeltRepeatFixProgress(previous, current).groups[0];
+  assert.ok(group);
+  assert.equal(group.status, "persisting");
+  assert.equal(group.previousCount, 2);
+  assert.equal(group.currentCount, 2);
+  assert.equal(group.survivingCount, 2);
+  assert.equal(group.resolvedCount, 0);
+  assert.equal(group.introducedCount, 0);
+  assert.deepEqual(
+    group.survivingLocations.map((location) => location.field),
+    ["items[0].commit", "items[2].commit"],
+  );
+  assert.deepEqual(group.resolvedLocations, []);
+  assert.deepEqual(group.introducedLocations, []);
+  assert.equal(group.tracked.unchanged.length, 1);
+  assert.equal(group.tracked.moved.length, 1);
+});
+
 test("keeps single duplicate insertions and deletions ambiguous", () => {
   const alpha = skillYaml("alpha", { includeCommit: false });
   const beta = skillYaml("beta", { includeCommit: false });

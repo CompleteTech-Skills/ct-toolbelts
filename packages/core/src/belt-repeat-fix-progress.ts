@@ -290,9 +290,7 @@ function buildGroupProgress(
   // a new occurrence. With only diagnostic results, this pairing can still be
   // indistinguishable from a fix and an addition (see the documented limit).
   const pairedCount =
-    unchanged.length === 0 && ambiguous.length === 0
-      ? Math.min(disappeared.length, added.length)
-      : 0;
+    ambiguous.length === 0 ? Math.min(disappeared.length, added.length) : 0;
   for (let index = 0; index < pairedCount; index++) {
     const previous = disappeared[index]!;
     const current = added[index]!;
