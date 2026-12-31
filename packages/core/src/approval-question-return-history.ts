@@ -271,12 +271,67 @@ function readCell(
   return cell as ApprovalRevisionQuestionCellDiff;
 }
 
+interface RevisionSideState {
+  readonly present: boolean;
+  readonly version: string | null;
+  readonly available: boolean;
+  readonly question: boolean | null;
+  readonly outcome: ApprovalOutcome | null;
+  readonly reason: string | null;
+}
+
+function sideState(
+  row: ApprovalRevisionQuestionRowDiff | undefined,
+  setting: ApprovalSetting,
+  side: "before" | "after",
+): RevisionSideState {
+  if (row === undefined) {
+    return {
+      present: false,
+      version: null,
+      available: true,
+      question: false,
+      outcome: null,
+      reason: null,
+    };
+  }
+  const cell = readCell(row, setting);
+  const before = side === "before";
+  return {
+    present: before ? row.beforeVersion !== null : row.afterVersion !== null,
+    version: before ? row.beforeVersion : row.afterVersion,
+    available:
+      cell !== null && (before ? cell.beforeAvailable : cell.afterAvailable),
+    question:
+      cell === null ? null : before ? cell.questionBefore : cell.questionAfter,
+    outcome:
+      cell === null ? null : before ? cell.beforeOutcome : cell.afterOutcome,
+    reason:
+      cell === null ? null : before ? cell.beforeReason : cell.afterReason,
+  };
+}
+
+function sameRevisionState(
+  left: RevisionSideState,
+  right: RevisionSideState,
+): boolean {
+  return (
+    left.present === right.present &&
+    left.version === right.version &&
+    left.available === right.available &&
+    left.question === right.question &&
+    left.outcome === right.outcome &&
+    left.reason === right.reason
+  );
+}
+
 function foldMemberSetting(
   rowKey: string,
   setting: ApprovalSetting,
   diffs: readonly ApprovalRevisionQuestionDiff[],
   rowsByStep: readonly Map<string, ApprovalRevisionQuestionRowDiff>[],
   ambiguousKeysByStep: readonly ReadonlySet<string>[],
+  continuousJoins: readonly boolean[],
 ): ApprovalQuestionMemberSettingHistory {
   const steps: ApprovalQuestionHistoryStep[] = [];
   const returnEvents: ApprovalQuestionReturnEvent[] = [];
@@ -417,6 +472,13 @@ function foldMemberSetting(
       }
       lastDisappearance = null;
     }
+    if (
+      stepIndex > 0 &&
+      !continuousJoins[stepIndex - 1] &&
+      lastDisappearance !== null
+    ) {
+      lastDisappearance = null;
+    }
 
     if (step.status === "ambiguous") {
       sawAmbiguous = true;
@@ -436,7 +498,9 @@ function foldMemberSetting(
       lastDisappearance = null;
     } else if (step.status === "absent") {
       allStayedQuestion = false;
-      // Preserve lastDisappearance across absent steps so removal followed by reintroduction is caught.
+      if (stepIndex > 0 && !continuousJoins[stepIndex - 1]) {
+        lastDisappearance = null;
+      }
     } else if (step.status === "disappeared") {
       sawDisappeared = true;
       allStayedQuestion = false;
@@ -447,7 +511,11 @@ function foldMemberSetting(
     } else if (step.status === "appeared") {
       sawAppeared = true;
       allStayedQuestion = false;
-      if (!columnMissing && lastDisappearance !== null) {
+      if (
+        !columnMissing &&
+        lastDisappearance !== null &&
+        (stepIndex === 0 || continuousJoins[stepIndex - 1])
+      ) {
         returnEvents.push(
           Object.freeze({
             disappearedAtStep: lastDisappearance.stepIndex,
@@ -460,7 +528,11 @@ function foldMemberSetting(
         lastDisappearance = null;
       }
     } else if (step.status === "stayed-question") {
-      if (!columnMissing && lastDisappearance !== null) {
+      if (
+        !columnMissing &&
+        lastDisappearance !== null &&
+        (stepIndex === 0 || continuousJoins[stepIndex - 1])
+      ) {
         returnEvents.push(
           Object.freeze({
             disappearedAtStep: lastDisappearance.stepIndex,
@@ -631,12 +703,21 @@ export function buildApprovalQuestionReturnHistory(
       ApprovalQuestionMemberSettingHistory
     >;
     for (const setting of APPROVAL_TRANSITION_SETTINGS) {
+      const continuousJoins = diffs
+        .slice(1)
+        .map((_, offset) =>
+          sameRevisionState(
+            sideState(rowsByStep[offset]!.get(rowKey), setting, "after"),
+            sideState(rowsByStep[offset + 1]!.get(rowKey), setting, "before"),
+          ),
+        );
       settingsRecord[setting] = foldMemberSetting(
         rowKey,
         setting,
         diffs,
         rowsByStep,
         ambiguousKeysByStep,
+        continuousJoins,
       );
     }
     members.push(
