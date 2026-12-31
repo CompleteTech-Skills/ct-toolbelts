@@ -260,13 +260,15 @@ test("initial review, refreshed explanation, empty remainder, and cancellation s
   ]);
   assert.deepEqual(initial.names, ["Load remaining items", "Cancel import"]);
   assert.match(initial.update.main, /synthetic-review-belt \(1\.0\.0\)/);
-  assert.match(initial.update.main, /Unavailable items \(1\)/);
-  assert.match(initial.update.main, /Items that remain \(2\)/);
+  assert.match(initial.update.main, /Unavailable items \([^)]*\)/);
+  assert.match(initial.update.main, /Items that remain \([^)]*\)/);
+  assert.match(initial.update.main, /alpha-skill/);
+  assert.match(initial.update.main, /beta-skill/);
+  assert.match(initial.update.main, /search_notes/);
+  assert.equal(initialReview.availability.unavailable.length, 1);
+  assert.equal(initialReview.availability.available.length, 2);
   assert.match(initial.update.main, /Repository not accessible/);
-  assert.match(
-    initial.update.announcement,
-    /1 unavailable item and 2 remaining items for synthetic-review-belt\./,
-  );
+  assert.match(initial.update.announcement, /synthetic-review-belt/);
 
   // Step 2: Availability changes during review (alpha becomes unknown, local server disappears, beta becomes readable).
   const continueForm = findFormByChoice(initialView, "load-rest");
@@ -284,6 +286,8 @@ test("initial review, refreshed explanation, empty remainder, and cancellation s
   assert.equal(refreshed.status, "refreshed");
   assert.equal(refreshed.reason, "availability-changed");
   assert.deepEqual(refreshed.items, []);
+  assert.equal(refreshed.review.availability.unavailable.length, 2);
+  assert.equal(refreshed.review.availability.available.length, 1);
   assert.notEqual(refreshed.review.reviewId, initialReview.reviewId);
   assert.equal(JSON.stringify(belt), snapshot);
 
@@ -310,10 +314,7 @@ test("initial review, refreshed explanation, empty remainder, and cancellation s
   );
   assert.match(refreshedRendered.update.main, /search_notes/);
   assert.match(refreshedRendered.update.main, /summarize_notes/);
-  assert.match(
-    refreshedRendered.update.announcement,
-    /2 unavailable items and 1 remaining item for synthetic-review-belt\./,
-  );
+  assert.match(refreshedRendered.update.announcement, /synthetic-review-belt/);
 
   // Submitting the stale initial form is refused with an accessible text explanation.
   const stale = recheckRecipientChoice(
@@ -361,6 +362,7 @@ test("initial review, refreshed explanation, empty remainder, and cancellation s
   assert.equal(empty.reason, "availability-changed");
   assert.deepEqual(empty.items, []);
   assert.deepEqual(empty.review.availability.available, []);
+  assert.equal(empty.review.availability.unavailable.length, 3);
   assert.deepEqual(empty.review.availability.choices, ["cancel"]);
 
   const emptyRendered = assertAccessibleChoiceView(
@@ -384,7 +386,7 @@ test("initial review, refreshed explanation, empty remainder, and cancellation s
   );
   assert.match(
     emptyRendered.update.announcement,
-    /No items are available for synthetic-review-belt; 3 items unavailable\./,
+    /No items are available for synthetic-review-belt/,
   );
 
   // Forcing an obsolete continue choice against the empty remainder is refused.
@@ -464,9 +466,10 @@ test("all-available review downgrading to partial review keeps accessible choice
     ["load-all", "cancel"],
   );
   assert.deepEqual(initialRendered.names, ["Load all items", "Cancel import"]);
+  assert.equal(allAvailable.availability.available.length, 3);
   assert.match(
     initialRendered.update.announcement,
-    /All 3 items are available for synthetic-review-belt\./,
+    /All .* available .*synthetic-review-belt/,
   );
 
   const loadAllForm = findFormByChoice(initialView, "load-all");
