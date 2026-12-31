@@ -54,12 +54,20 @@ function formValues(view, buttonId) {
     nodes(children, "button").some(({ attrs }) => attrs.id === buttonId),
   );
   assert.ok(form, `Expected form containing button #${buttonId}`);
-  return Object.fromEntries(
+  const values = Object.fromEntries(
     nodes(form.children, "input").map(({ attrs }) => [
       attrs.name,
       [attrs.value],
     ]),
   );
+  for (const select of nodes(form.children, "select")) {
+    const options = nodes(select.children, "option");
+    const selected = options.filter(({ attrs }) => attrs.selected);
+    assert.ok(selected.length <= 1);
+    // A native single select defaults to its first option ("Any").
+    values[select.attrs.name] = [(selected[0] ?? options[0]).attrs.value];
+  }
+  return values;
 }
 
 async function makeIndex(initialEntries) {
@@ -521,6 +529,75 @@ test("a retained session uses one current snapshot for the hidden list, announce
   }
 });
 
+async function widgetSearch() {
+  const split = entry("skill:alpha", { name: "Widget Alpha" });
+  const source = entry("skill:beta", {
+    name: "Beta",
+    tasks: stated([{ verb: "review", object: "documentation" }]),
+  });
+  const index = await makeIndex([split, source]);
+  const query = {
+    text: "widget",
+    filters: {
+      ...splitQuery.filters,
+      category: "software-development",
+      kind: "skill",
+    },
+  };
+  const state = startFilteredNavigation(index, query);
+  assert.equal(state.result.total, 0);
+  assert.equal(state.result.hidden.total, 1);
+  assert.deepEqual(formValues(state.view, "filter-submit").task, [
+    query.filters.task,
+  ]);
+  return { index, split, source, query, state };
+}
+
+test("deleting the last split match removes its name, count and clear-filter advice", async () => {
+  const { index, source, query, state } = await widgetSearch();
+  await index.refresh("saved", [source]);
+
+  const view = filterRecoveryValueBoundariesView(state, index);
+  const fresh = startFilteredNavigation(index, query);
+  assert.equal(fresh.result.hidden.total, 0);
+  assert.doesNotMatch(
+    renderNodes(view.body),
+    /Widget Alpha|Hidden matches|clear-hidden-task|remove-task-filter/,
+  );
+  assert.doesNotMatch(view.announcement, /hidden|clear the task filter/i);
+  assert.deepEqual(view, fresh.view);
+});
+
+test("deleting the selected task's source keeps Show results distinct from removing the task", async () => {
+  const { index, split, query, state } = await widgetSearch();
+  await index.refresh("saved", [split]);
+
+  const view = filterRecoveryValueBoundariesView(state, index);
+  const unchanged = handleFilteredNavigation(
+    index,
+    formValues(view, "filter-submit"),
+    { previous: state },
+  );
+  assert.equal(unchanged.ok, true);
+  assert.equal(unchanged.state.result.total, 0);
+  assert.deepEqual(unchanged.state.filters, query.filters);
+  assert.equal(unchanged.state.text, query.text);
+
+  const removed = handleFilteredNavigation(
+    index,
+    formValues(view, "remove-task-filter"),
+    { previous: state },
+  );
+  assert.equal(removed.ok, true);
+  assert.equal(removed.state.result.total, 1);
+  assert.equal(removed.state.result.hits[0].id, split.id);
+  assert.deepEqual(removed.state.filters, {
+    category: query.filters.category,
+    kind: query.filters.kind,
+  });
+  assert.equal(removed.state.text, query.text);
+});
+
 test("a fresh session after a partial deletion previews only surviving results", async () => {
   const kept = entry("skill:a", { name: "Alpha" });
   const index = await makeIndex([kept, entry("skill:b")]);
@@ -569,7 +646,13 @@ for (const count of [3, 4]) {
     assert.ok(state.session.details("skill:0"));
     const view = filterRecoveryValueBoundariesView(state, index);
     assert.equal(recoverySection(view), undefined);
-    assert.equal(view.announcement, state.view.announcement);
+    const fresh = startFilteredNavigation(index, splitQuery);
+    assert.equal(view.announcement, fresh.view.announcement);
+    assert.doesNotMatch(renderNodes(view.body), /Code Helper|Hidden matches/);
+    assert.deepEqual(formValues(view, "filter-submit").task, [
+      splitQuery.filters.task,
+    ]);
+    assert.deepEqual(view, filterRecoveryValueBoundariesView(fresh, index));
   });
 
   test(`changed task pairs are skipped in both directions at ${count} hidden hits`, async () => {
@@ -586,16 +669,14 @@ for (const count of [3, 4]) {
     );
     const refreshed = startFilteredNavigation(index, splitQuery);
     assert.equal(refreshed.result.hidden.total, count);
-    assert.equal(
-      filterRecoveryValueBoundariesView(retained, index),
-      retained.view,
-    );
+    const changed = filterRecoveryValueBoundariesView(retained, index);
+    assert.equal(recoverySection(changed), undefined);
+    assert.match(renderNodes(changed.body), /value="review code"/);
 
     await index.refresh("saved", before);
-    assert.equal(
-      filterRecoveryValueBoundariesView(refreshed, index),
-      refreshed.view,
-    );
+    const restored = filterRecoveryValueBoundariesView(refreshed, index);
+    assert.equal(recoverySection(restored), undefined);
+    assert.match(renderNodes(restored.body), /value="review pull requests"/);
   });
 }
 

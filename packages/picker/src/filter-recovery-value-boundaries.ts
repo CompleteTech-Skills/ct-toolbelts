@@ -26,6 +26,7 @@ import {
   el,
   type PickerView,
   type ViewElement,
+  type ViewNode,
 } from "./picker-view.ts";
 
 // Filtered navigation checks the original characters before search applies NFKC.
@@ -328,6 +329,33 @@ export function buildFilterRecoveryValueBoundaries(
   return buildFromEvidence(evidence, text, filters);
 }
 
+// The navigation form lists tasks from the current index. If the last source
+// of the active task disappeared, a native select would submit "Any" instead.
+function keepTaskSelected(view: PickerView, task: string): PickerView {
+  function visit(node: ViewNode): ViewNode {
+    if (typeof node === "string") return node;
+    if (node.tag !== "select") {
+      return { ...node, children: node.children.map(visit) };
+    }
+    if (
+      node.attrs.id !== "filter-task" ||
+      node.children.some(
+        (option) => typeof option !== "string" && option.attrs.selected,
+      )
+    ) {
+      return node;
+    }
+    return {
+      ...node,
+      children: [
+        ...node.children,
+        el("option", { value: task, selected: true }, task),
+      ],
+    };
+  }
+  return { ...view, body: view.body.map(visit) };
+}
+
 /**
  * Read the same local index used for submission once per render. Only explain
  * unchanged session entries, but count every current hit after task removal.
@@ -341,7 +369,6 @@ export function filterRecoveryValueBoundariesView(
     selectedEntry ||
     !result ||
     result.total > 0 ||
-    !result.hidden.total ||
     !session ||
     !filters.task
   ) {
@@ -351,20 +378,24 @@ export function filterRecoveryValueBoundariesView(
   // An array from an older caller may predate a refresh.
   if (typeof index.all !== "function") return view;
   const snapshot = index.all();
+  // The last hidden match may have disappeared. Refresh the surrounding
+  // navigation even when there is no longer a split task to explain.
+  const current = startFilteredNavigation(
+    { all: () => snapshot },
+    { text, filters, limit: state.limit },
+  );
+  const currentView = keepTaskSelected(current.view, filters.task);
+  if (!current.result?.hidden.total || current.result.total > 0)
+    return currentView;
+
   const recovery = buildFromEvidence(
     prepareEntries(snapshot),
     text,
     filters,
     session,
   );
-  if (!recovery) return view;
+  if (!recovery) return currentView;
 
-  // Rebuild the surrounding controls, hidden hits and announcement from the
-  // same snapshot, even if navigation reads its index more than once.
-  const { view: currentView } = startFilteredNavigation(
-    { all: () => snapshot },
-    { text, filters, limit: state.limit },
-  );
   const body = [...currentView.body];
   const position = body.findIndex(
     (node) =>
