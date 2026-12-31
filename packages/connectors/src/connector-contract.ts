@@ -12,7 +12,7 @@ export type SourceScore = {
 export type SourceListing = {
   source: string;
   name: string;
-  /** Full cleaned name when a shared home URL needs more than the display prefix. */
+  /** Full cleaned name for shared home results at or beyond the display boundary. */
   identityName?: string;
   listingUrl: string;
   description?: string;
@@ -200,7 +200,9 @@ export function checkListing(value: unknown): SourceListing | null {
     listingUrl: parsedUrl.href,
     scores,
   };
-  if (sharedHome && fullName !== result.name) result.identityName = fullName;
+  // Even a complete 199- or 200-unit name needs positive evidence. Cached
+  // answers from before identityName can have the same display text.
+  if (sharedHome && fullName.length >= 199) result.identityName = fullName;
   const description = cleanString(value.description, 2000);
   if (description !== undefined) result.description = description;
   for (const field of ["provider", "refAndPath", "sourceVersion"] as const) {

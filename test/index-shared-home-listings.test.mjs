@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { checkListing } from "../packages/connectors/src/connector-contract.ts";
 import { createSkillsShConnector } from "../packages/connectors/src/skills-sh.ts";
+import { createCachedSourceSearch } from "../packages/core/src/cached-source-search.ts";
+import { createSearchCache } from "../packages/core/src/search-cache.ts";
 import { combineSearchResults } from "../packages/core/src/combined-search-results.ts";
 import {
   entriesFromSearchResults,
@@ -940,7 +942,10 @@ test("a temporary URL-only prefix keeps each matching saved name through restart
     "q".repeat(199) + "🌍",
   ]) {
     const full = { ...homeEntry(name), private: true, description: "Saved" };
-    const file = await fileWithEntries(full, homeEntry("Unrelated"));
+    const file = memoryFile();
+    await (
+      await openLocalIndex(file)
+    ).add("search", [full, homeEntry("Unrelated")]);
     const index = await openLocalIndex(file);
     await index.refresh("search", [
       {
@@ -1139,4 +1144,368 @@ test("recovery respects successive versions within a single stored scope", async
   );
   const index = await openLocalIndex(file);
   assert.deepEqual(index.all(), [{ ...named, private: true }]);
+});
+
+// Records produced by ingestSearchBatch on main (URL) and the earlier named
+// converter. Both trimmed the connector's bounded display before saving it.
+function oldBatchEntry(display, named, isPrivate) {
+  return {
+    id: named ? `skill:${JSON.stringify(["home", home, display])}` : oldId,
+    name: display,
+    kind: { value: "skill", origin: "stated" },
+    sources: { value: ["skills.sh"], origin: "stated" },
+    private: isPrivate,
+    mayBeSaved: true,
+  };
+}
+
+for (const named of [false, true]) {
+  for (const length of [199, 198, 5]) {
+    test(`a ${named ? "named" : "URL-only"} batch trimmed to ${length} characters protects both privacy directions`, async () => {
+      const display = "x".repeat(length);
+      const name = display.padEnd(200) + "End";
+      const page = await domainPage({ ...atlas, name });
+      assert.equal(page.results[0].name.trim(), display);
+      const sibling = homeEntry(display + "Z");
+      const full = homeEntry(name);
+      for (const wasPrivate of [true, false]) {
+        const old = oldBatchEntry(display, named, wasPrivate);
+        const file = await fileWithEntries(old);
+        await (await openLocalIndex(file)).add("other", [sibling]);
+        const index = await openLocalIndex(file);
+        await ingestSearchBatch(index, "new", page, {
+          ...saved,
+          private: !wasPrivate,
+        });
+        const running = await openLocalIndex(file);
+        assert.equal(running.get(full.id).private, true);
+        assert.deepEqual(running.shareable(), [sibling]);
+        const ledger = await buildIndexRefreshStorageLedger({ running, file });
+        assert.deepEqual(
+          ledger.entries.map(({ id }) => id),
+          [sibling.id],
+        );
+      }
+    });
+  }
+}
+
+test("an earlier named display is withheld while confirmed names at the display limit stay distinct", async () => {
+  for (const prefix of ["x".repeat(200), "x".repeat(199)]) {
+    const full = homeEntry(prefix + (prefix.length === 200 ? "B" : "🌍"));
+    const file = await fileWithEntries(oldBatchEntry(prefix, true, false));
+    const index = await openLocalIndex(file);
+    assert.deepEqual(index.shareable(), []);
+    await index.add("new", [{ ...full, private: true }]);
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.shareable(), []);
+    const confirmed = homeEntry(prefix);
+    await ingestSearchBatch(
+      reopened,
+      "known",
+      await domainPage({ ...atlas, name: prefix }),
+      saved,
+    );
+    const running = await openLocalIndex(file);
+    assert.deepEqual(running.shareable(), [confirmed]);
+    const ledger = await buildIndexRefreshStorageLedger({ running, file });
+    assert.deepEqual(
+      ledger.entries.map(({ id }) => id),
+      [confirmed.id],
+    );
+  }
+});
+
+test("a cached display without a full name cannot create a shareable ID or reset the daily budget", async () => {
+  const cacheFile = memoryFile();
+  const file = memoryFile();
+  const index = await openLocalIndex(file);
+  const prefix = "x".repeat(200);
+  const name = prefix + "B";
+  let now = 0;
+  let calls = 0;
+  const connector = createSkillsShConnector({
+    loadSearch: async () => async () => {
+      calls++;
+      return [{ ...atlas, name }, quill];
+    },
+  });
+  const search = (source) =>
+    createCachedSourceSearch(
+      source,
+      createSearchCache({ file: cacheFile, now: () => now }),
+      { saveToDisk: true, keepMs: 60_000, dailyLimit: 2 },
+    );
+  const input = { text: "tools" };
+  await search({
+    source: connector.source,
+    async search(input) {
+      const page = await connector.search(input);
+      for (const item of page.results) delete item.identityName;
+      return page;
+    },
+  }).search(input);
+  for (const isPrivate of [false, true]) {
+    const reply = await search(connector).search(input);
+    assert.equal(reply.ok, true);
+    const page = combineSearchResults({
+      found: [{ source: connector.source, ...reply }],
+      skipped: [],
+    });
+    await ingestSearchBatch(index, "search", page, {
+      ...saved,
+      private: isPrivate,
+    });
+    assert.equal(index.get(homeEntry(prefix).id), undefined);
+    assert.ok(index.get(homeEntry(quill.name).id));
+    now += 60_000;
+  }
+  assert.equal(calls, 2);
+  assert.equal((await search(connector).search(input)).kind, "limit-reached");
+  const reopened = await openLocalIndex(file);
+  assert.equal(reopened.all().length, 2);
+  assert.equal(reopened.get(homeEntry(name).id).private, true);
+  assert.deepEqual(reopened.shareable(), []);
+});
+
+test("a saveable public prefix retains only the matching private names across refresh and restart", async () => {
+  const prefix = "b".repeat(200);
+  const known = [homeEntry(prefix), homeEntry(prefix + "A")];
+  const sibling = homeEntry(prefix + "B");
+  const file = memoryFile();
+  const index = await openLocalIndex(file);
+  await index.add("tools", [
+    ...known.map((entry) => ({
+      ...entry,
+      private: true,
+      version: "1",
+      description: "Retired",
+    })),
+    sibling,
+    homeEntry("Removed"),
+  ]);
+  const old = oldBatchEntry(prefix, false, false);
+  await index.refresh("tools", [old]);
+  const refreshed = await openLocalIndex(file);
+  assert.ok(!(await file.read()).includes("Retired"));
+  assert.equal(refreshed.get(homeEntry("Removed").id), undefined);
+  await refreshed.refresh("tools", [old]);
+  await refreshed.add("search", [...known, sibling]);
+  const running = await openLocalIndex(file);
+  for (const entry of known)
+    assert.deepEqual(running.get(entry.id), { ...entry, private: true });
+  assert.deepEqual(running.shareable(), [sibling]);
+  const ledger = await buildIndexRefreshStorageLedger({ running, file });
+  assert.deepEqual(
+    ledger.entries.map(({ id }) => id),
+    [sibling.id],
+  );
+});
+
+test("the ledger captures private session scopes before storage reads without supplied scopes", async () => {
+  const file = memoryFile();
+  const running = await openLocalIndex(file);
+  const scope = "personal:library";
+  const other = homeEntry(quill.name);
+  await running.add(scope, [other]);
+  await running.add("public", [other]);
+  await ingestSearchBatch(running, scope, await domainPage(atlas), {
+    private: true,
+    mayBeSaved: false,
+  });
+  const ledger = await buildIndexRefreshStorageLedger({
+    running,
+    file: {
+      async read() {
+        const text = await file.read();
+        await running.refresh(scope, []);
+        return text;
+      },
+    },
+  });
+  assert.equal(ledger.privateCounts.sessionOnly, 1);
+  assert.deepEqual(ledger.entries[0].recoveredScopes, ["public"]);
+  assert.ok(!JSON.stringify(ledger).includes(scope));
+});
+
+for (const method of ["refresh", "replaceScope", "replaceScopes"]) {
+  test(`${method} hides incompatible temporary metadata until the saved scope goes away`, async () => {
+    const file = memoryFile();
+    const index = await openLocalIndex(file);
+    const first = { ...homeEntry("Atlas"), version: "1" };
+    const second = { ...homeEntry("Atlas"), version: "2" };
+    const temporary = {
+      ...first,
+      mayBeSaved: false,
+      private: true,
+      sourceTags: ["retiredtag"],
+      sources: { value: ["temporary"], origin: "stated" },
+    };
+    await index.add("saved", [first]);
+    await index.add("session", [temporary]);
+    assert.deepEqual(index.get(first.id).sourceTags, temporary.sourceTags);
+    if (method === "replaceScopes")
+      await index.replaceScopes([{ scope: "saved", entries: [second] }]);
+    else await index[method]("saved", [second]);
+    assert.equal(
+      searchIndex(index.all(), { text: "retiredtag" }).hits.length,
+      0,
+    );
+    assert.deepEqual(index.get(second.id), { ...second, private: true });
+    assert.deepEqual((await openLocalIndex(file)).all(), index.all());
+    await index.refresh("saved", []);
+    assert.deepEqual(index.all(), [temporary]);
+    assert.deepEqual((await openLocalIndex(file)).all(), []);
+  });
+}
+
+test("the latest temporary version wins across scopes and merges only compatible fields", async () => {
+  const file = memoryFile();
+  const index = await openLocalIndex(file);
+  const entry = { ...homeEntry("Atlas"), mayBeSaved: false };
+  await index.add("A", [{ ...entry, version: "1", description: "retired" }]);
+  await index.add("B", [
+    { ...entry, version: "2", private: true, sourceTags: ["obsolete"] },
+  ]);
+  const latest = { ...entry, version: "3" };
+  await index.add("A", [latest]);
+  assert.deepEqual(index.get(entry.id), { ...latest, private: true });
+  await index.add("other", [homeEntry("Quill")]);
+  await index.add("C", [{ ...latest, description: "current" }]);
+  const expected = { ...latest, private: true, description: "current" };
+  assert.deepEqual(index.get(entry.id), expected);
+  assert.deepEqual(
+    index.all().find(({ id }) => id === entry.id),
+    expected,
+  );
+  assert.deepEqual(index.shareable(), [homeEntry("Quill")]);
+  assert.deepEqual((await openLocalIndex(file)).all(), [homeEntry("Quill")]);
+});
+
+test("the ledger matches a trimmed private display across separate snapshots and supplied scopes", async () => {
+  const display = "x".repeat(198);
+  const full = homeEntry(display + "  End");
+  const publicEntry = homeEntry("Quill");
+  const old = oldBatchEntry(display, false, true);
+  for (const origin of ["running", "file", "supplied"]) {
+    const file = memoryFile();
+    const running = await openLocalIndex(file);
+    if (origin === "running")
+      await running.add("private", [{ ...old, mayBeSaved: false }]);
+    if (origin !== "file")
+      await (await openLocalIndex(file)).add("shared", [full, publicEntry]);
+    else {
+      await running.add("shared", [full, publicEntry]);
+      await file.replace(await (await fileWithEntries(old)).read());
+    }
+    const ledger = await buildIndexRefreshStorageLedger({
+      running,
+      file,
+      scopes:
+        origin === "supplied"
+          ? [{ scope: "private", entries: [old] }]
+          : undefined,
+    });
+    assert.deepEqual(
+      ledger.entries.map(({ id }) => id),
+      [publicEntry.id],
+      origin,
+    );
+    assert.doesNotMatch(JSON.stringify(ledger), /private"|shared|xxxxx/);
+  }
+});
+
+test("an earlier named display stays withheld in the ledger when supplied with its original ID", async () => {
+  const prefix = "x".repeat(200);
+  const old = oldBatchEntry(prefix, true, false);
+  const file = await fileWithEntries(old);
+  const running = await openLocalIndex(file);
+  await running.add("new", [{ ...homeEntry(prefix + "B"), private: true }]);
+  const ledger = await buildIndexRefreshStorageLedger({
+    running,
+    file,
+    scopes: [{ scope: "search", entries: [old] }],
+  });
+  assert.deepEqual(ledger.entries, []);
+  assert.equal(ledger.privateCounts.matched, 2);
+  assert.equal(ledger.privateCounts.unexpectedLoss, 0);
+});
+
+test("a fresh complete name survives a stale cached display in either batch order", async () => {
+  for (const name of ["x".repeat(200), "x".repeat(199)]) {
+    const [fresh] = (await domainPage({ ...atlas, name })).results;
+    const stale = structuredClone(fresh);
+    delete stale.listings[0].identityName;
+    stale.listings[0].description = "obsolete";
+    for (const results of [
+      [fresh, stale],
+      [stale, fresh],
+    ]) {
+      const file = memoryFile();
+      const index = await openLocalIndex(file);
+      const batch = await ingestSearchBatch(
+        index,
+        "search",
+        { results },
+        saved,
+      );
+      assert.equal(batch.rejected.length, 1);
+      assert.deepEqual(batch.entries, [homeEntry(name)]);
+      assert.deepEqual((await openLocalIndex(file)).shareable(), batch.entries);
+    }
+  }
+});
+
+test("the ledger respects a private full ID replaced by a saveable prefix in another snapshot", async () => {
+  const prefix = "z".repeat(200);
+  const full = homeEntry(prefix + "A");
+  const sibling = homeEntry(prefix + "B");
+  const file = memoryFile();
+  const running = await openLocalIndex(file);
+  await running.add("tools", [{ ...full, private: true }]);
+  const outside = memoryFile();
+  await (await openLocalIndex(outside)).add("other", [full, sibling]);
+  await running.refresh("tools", [oldBatchEntry(prefix, false, false)]);
+  assert.equal(running.get(full.id), undefined);
+  for (const [index, storage] of [
+    [running, outside],
+    [await openLocalIndex(outside), file],
+  ]) {
+    const ledger = await buildIndexRefreshStorageLedger({
+      running: index,
+      file: storage,
+    });
+    assert.deepEqual(
+      ledger.entries.map(({ id }) => id),
+      [sibling.id],
+    );
+  }
+});
+
+test("refresh carries exact restrictions between direct and trimmed batch prefixes", async () => {
+  const display = "a".repeat(198);
+  const full = homeEntry(display + "  Atlas");
+  const sibling = homeEntry(display + "  Quill");
+  const file = memoryFile();
+  const index = await openLocalIndex(file);
+  await index.add("tools", [{ ...full, private: true }]);
+  await index.refresh("tools", [{ ...full, id: oldId }]);
+  const reopened = await openLocalIndex(file);
+  await reopened.refresh("tools", [oldBatchEntry(display, false, false)]);
+  await (await openLocalIndex(file)).add("new", [full, sibling]);
+  const final = await openLocalIndex(file);
+  assert.deepEqual(final.shareable(), [sibling]);
+  assert.equal(final.get(full.id).private, true);
+});
+
+test("an exact short add cannot erase private URL-only evidence for a later long name", async () => {
+  const display = "a".repeat(198);
+  const file = await fileWithEntries(oldBatchEntry(display, false, true));
+  const index = await openLocalIndex(file);
+  await index.add("search", [homeEntry(display)]);
+  const full = homeEntry(display + "  Atlas");
+  await (await openLocalIndex(file)).add("new", [full]);
+  const final = await openLocalIndex(file);
+  assert.equal(final.get(full.id).private, true);
+  assert.deepEqual(final.shareable(), []);
 });

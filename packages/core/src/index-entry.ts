@@ -292,29 +292,66 @@ function hasSkillsShSource(sources: readonly string[]): boolean {
   );
 }
 
+export function usesHomeName(listing: ListingForIndex): boolean {
+  return (
+    !(listing.repo && listing.path) &&
+    listing.listingUrl === SKILLS_SH_HOME &&
+    typeof listing.name === "string" &&
+    Array.isArray(listing.sources) &&
+    hasSkillsShSource(listing.sources)
+  );
+}
+
 export function listingEntryId(listing: ListingForIndex): string {
   if (listing.repo && listing.path) {
     return `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`;
   }
   // Bare domains share the skills.sh home URL. Use the full listing name
   // before shortening display text, even when only one result was returned.
-  if (
-    listing.listingUrl === SKILLS_SH_HOME &&
-    typeof listing.name === "string" &&
-    Array.isArray(listing.sources) &&
-    hasSkillsShSource(listing.sources)
-  ) {
+  if (usesHomeName(listing)) {
     return homeId(listing.name, listing.identityName);
   }
   return `skill:${JSON.stringify(["url", listing.listingUrl])}`;
 }
 
-export function upgradeLegacyListing(entry: IndexEntry): IndexEntry {
+// A batch may have removed any amount of whitespace from a shortened name.
+// Below the display boundary only a matching long ID reveals the ambiguity.
+export function trimmedHomeDisplays(
+  entries: Iterable<IndexEntry>,
+): Set<string> {
+  const displays = new Set<string>();
+  for (const entry of entries) {
+    if (entry.kind.value !== "skill") continue;
+    if (isLegacyHomePrefix(entry)) {
+      displays.add(entry.name.trimEnd());
+      continue;
+    }
+    const name = storedHomeName(entry.id);
+    if (name === undefined || name.length <= MAX_NAME_LENGTH) continue;
+    const display = shorten(fullListingName(name), MAX_NAME_LENGTH)?.trimEnd();
+    if (display && display.length < MAX_NAME_LENGTH - 1) displays.add(display);
+  }
+  return displays;
+}
+
+export function upgradeLegacyListing(
+  entry: IndexEntry,
+  confirmed = false,
+  displays?: ReadonlySet<string>,
+): IndexEntry {
   if (entry.kind.value !== "skill") return entry;
   if (entry.id !== LEGACY_HOME_ID) {
     // Earlier named IDs used the uncleaned name. Read it from the ID,
     // since the display field may have lost the end of the name.
     const name = storedHomeName(entry.id);
+    if (
+      !confirmed &&
+      name !== undefined &&
+      name.length <= MAX_NAME_LENGTH &&
+      (name.length >= MAX_NAME_LENGTH - 1 || displays?.has(name))
+    ) {
+      return { ...entry, id: HOME_PREFIX_ID + entry.name };
+    }
     return name !== undefined && name !== fullListingName(name)
       ? { ...entry, id: homeId(name) }
       : entry;
@@ -323,7 +360,7 @@ export function upgradeLegacyListing(entry: IndexEntry): IndexEntry {
 
   // shorten can stop one code unit early to avoid splitting a surrogate pair.
   // Keep unresolved display text apart from both full IDs and other sites.
-  if (entry.name.length >= MAX_NAME_LENGTH - 1) {
+  if (entry.name.length >= MAX_NAME_LENGTH - 1 || displays?.has(entry.name)) {
     return { ...entry, id: HOME_PREFIX_ID + entry.name };
   }
   const id = homeId(entry.name);
@@ -371,7 +408,10 @@ export function indexLegacyHomePrefixes(
       for (const [limit, names] of byLimit) {
         const display = shorten(name, limit);
         if (display === undefined) continue;
-        for (const prefix of names.get(display) ?? []) matches.add(prefix);
+        // Direct saves retained the bounded text. Batches trimmed it again.
+        for (const key of [display, display.trimEnd()]) {
+          for (const prefix of names.get(key) ?? []) matches.add(prefix);
+        }
       }
     }
     return [...matches];

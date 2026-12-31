@@ -1,8 +1,12 @@
-import type { SourceListing } from "../../connectors/src/connector-contract.ts";
+import {
+  fullListingName,
+  type SourceListing,
+} from "../../connectors/src/connector-contract.ts";
 import type { CombinedSearchResults } from "./combined-search-results.ts";
 import {
   entryFromListing,
   listingEntryId,
+  usesHomeName,
   type IndexEntry,
   type ListingForIndex,
 } from "./index-entry.ts";
@@ -31,6 +35,8 @@ type SearchEntriesResult = Pick<
 
 const MAX_LIST = 20;
 const MAX_LABEL_LENGTH = 120;
+const MISSING_HOME_NAME =
+  "This skills.sh result has only a display prefix. A fresh search is needed.";
 
 const compare = (left: string, right: string): number =>
   left < right ? -1 : left > right ? 1 : 0;
@@ -83,10 +89,16 @@ function collectUnique(values: readonly (string | undefined)[]): string[] {
 
 function groupedResults(
   combined: CombinedSearchResults,
+  rejected: SearchEntriesResult["rejected"],
 ): Map<string, MergedListing<SourceListing>> {
   const grouped = new Map<string, MergedListing<SourceListing>>();
   for (const merged of combined.results) {
-    const identity = listingEntryId(listingFields(merged));
+    const fields = listingFields(merged);
+    if (!fields) {
+      rejected.push({ skill: merged.name, reason: MISSING_HOME_NAME });
+      continue;
+    }
+    const identity = listingEntryId(fields);
     const first = grouped.get(identity);
     if (first === undefined) {
       grouped.set(identity, { ...merged, listings: [...merged.listings] });
@@ -100,7 +112,9 @@ function groupedResults(
 
 // Group before validating labels so limits and version agreement apply to
 // the combined listings, and a rejected group cannot discard its neighbors.
-function listingFields(merged: MergedListing<SourceListing>): ListingForIndex {
+function listingFields(
+  merged: MergedListing<SourceListing>,
+): ListingForIndex | undefined {
   const linked = merged.listings.find(
     (item) => nonEmpty(item.listingUrl) !== undefined,
   );
@@ -129,6 +143,18 @@ function listingFields(merged: MergedListing<SourceListing>): ListingForIndex {
     result.repo = repo;
     if (path !== undefined) result.path = path;
   }
+  // Invalidate old cached displays before grouping. The connector may have
+  // stopped one unit early for a surrogate pair, or ended on whitespace.
+  if (
+    typeof linked?.name === "string" &&
+    usesHomeName(result) &&
+    linked.name.length >= 199 &&
+    linked.name.length <= 200 &&
+    (!result.identityName ||
+      fullListingName(result.name, result.identityName) !== result.identityName)
+  ) {
+    return undefined;
+  }
   return result;
 }
 
@@ -152,6 +178,7 @@ export function mergedSkillToListing(
   }
 
   const result = listingFields(merged);
+  if (!result) throw new TypeError(MISSING_HOME_NAME);
   if (!result.listingUrl) {
     throw new TypeError("merged skill must have a non-empty listingUrl");
   }
@@ -223,7 +250,7 @@ function searchEntriesFromResults(
   }
   const entries: IndexEntry[] = [];
   const rejected: SearchEntriesResult["rejected"] = [];
-  for (const merged of groupedResults(combined).values()) {
+  for (const merged of groupedResults(combined, rejected).values()) {
     try {
       entries.push(entryFromListing(mergedSkillToListing(merged), checked));
     } catch (error) {

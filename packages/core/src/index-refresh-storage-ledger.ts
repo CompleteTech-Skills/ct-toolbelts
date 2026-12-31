@@ -2,6 +2,7 @@ import {
   checkIndexEntry,
   isLegacyHomePrefix,
   legacyHomeMatcher,
+  trimmedHomeDisplays,
   upgradeLegacyListing,
   type FieldOrigin,
   type IndexEntry,
@@ -20,7 +21,7 @@ export type LedgerScopeInput = {
 };
 
 export type BuildIndexRefreshStorageLedgerOptions = {
-  running: Pick<LocalIndex, "all" | "homePrefixes">;
+  running: Pick<LocalIndex, "all" | "scopedEntries">;
   file: Pick<IndexFile, "read">;
   scopes?: readonly LedgerScopeInput[];
 };
@@ -184,7 +185,7 @@ function validateScopeInputs(
     for (const rawEntry of item.entries) {
       result.push({
         scope: item.scope,
-        entry: upgradeLegacyListing(checkIndexEntry(rawEntry)),
+        entry: checkIndexEntry(rawEntry),
         expectedSaved,
       });
     }
@@ -225,14 +226,8 @@ export async function buildIndexRefreshStorageLedger(
   }
 
   const supplied = validateScopeInputs(options.scopes);
-  const runningEntries = options.running
-    .all()
-    .map((entry) => upgradeLegacyListing(checkIndexEntry(entry)));
-  const runningPrefixes = options.running.homePrefixes?.();
-  const runningById = new Map<string, IndexEntry>();
-  for (const entry of runningEntries) {
-    runningById.set(entry.id, entry);
-  }
+  const captured = options.running.all().map(checkIndexEntry);
+  const runningRecords = options.running.scopedEntries?.();
 
   let capturedText: string | undefined;
   let storageReadable = true;
@@ -245,7 +240,7 @@ export async function buildIndexRefreshStorageLedger(
   }
 
   const {
-    entries: recovered,
+    entries: reopened,
     records: storedRecords,
     parseFailed,
   } = readIndexSnapshot(capturedText);
@@ -253,7 +248,38 @@ export async function buildIndexRefreshStorageLedger(
     storageReadable = false;
     storageReadError = "Storage content could not be parsed";
   }
+  // A long name may be present in just one snapshot. Use the same evidence
+  // to recognize its old display in all three, including supplied IDs.
+  const displays = trimmedHomeDisplays([
+    ...captured,
+    ...reopened,
+    ...supplied.map(({ entry }) => entry),
+  ]);
+  const normalize = (
+    entries: IndexEntry[],
+    records: (ScopedRecord & { fullHomeName?: boolean })[],
+  ) => {
+    const confirmed = new Set<string>();
+    for (const record of records) {
+      if (record.fullHomeName) confirmed.add(record.entry.id);
+      else record.entry = upgradeLegacyListing(record.entry, false, displays);
+    }
+    return entries.map((entry) =>
+      upgradeLegacyListing(entry, confirmed.has(entry.id), displays),
+    );
+  };
+  const runningEntries = normalize(captured, runningRecords ?? []);
+  const recovered = normalize(reopened, storedRecords);
+  const runningById = new Map(runningEntries.map((entry) => [entry.id, entry]));
   const recoveredById = new Map(recovered.map((entry) => [entry.id, entry]));
+  for (const record of supplied) {
+    const { entry } = record;
+    record.entry = upgradeLegacyListing(
+      entry,
+      runningById.has(entry.id) || recoveredById.has(entry.id),
+      displays,
+    );
+  }
 
   const storedById = new Map<string, ScopedRecord[]>();
   for (const record of storedRecords) {
@@ -274,14 +300,17 @@ export async function buildIndexRefreshStorageLedger(
   // failed. Only explicitly private prefixes restrict possible full names.
   const privateIds = new Set<string>();
   const prefixes = new Set<string>();
-  const scoped = [...supplied, ...storedRecords, ...(runningPrefixes ?? [])];
+  for (const record of [...storedRecords, ...(runningRecords ?? [])]) {
+    for (const id of record.privateHomeIds ?? []) privateIds.add(id);
+  }
+  const scoped = [...supplied, ...storedRecords, ...(runningRecords ?? [])];
   for (const { entry } of scoped) {
     if (entry.private && isLegacyHomePrefix(entry)) prefixes.add(entry.name);
     if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
   }
   for (const entry of runningEntries) {
     // Plain snapshots only have the privacy flag on the entry itself.
-    if (!runningPrefixes && entry.private && isLegacyHomePrefix(entry))
+    if (!runningRecords && entry.private && isLegacyHomePrefix(entry))
       prefixes.add(entry.name);
     if (entry.private || isLegacyHomePrefix(entry)) privateIds.add(entry.id);
   }
