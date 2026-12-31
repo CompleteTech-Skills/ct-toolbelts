@@ -34,12 +34,18 @@ export function createCachedSourceSearch(
     source: connector.source,
     async search(input, signal): Promise<SourceAnswer<SourceListing>> {
       if (signal?.aborted) throw signal.reason;
+      const query = {
+        text: input.text,
+        owner: input.owner,
+        limit: input.limit,
+        page: input.page,
+      };
       const key = JSON.stringify([
         connector.source,
-        input.text.trim(),
-        input.owner,
-        input.limit,
-        input.page,
+        query.text.trim(),
+        query.owner,
+        query.limit,
+        query.page,
       ]);
       let shared = inFlight.get(key);
       while (shared?.controller.signal.aborted) {
@@ -75,8 +81,8 @@ export function createCachedSourceSearch(
         const controller = new AbortController();
         let pending: SharedRequest;
         const promise = cache
-          .search(connector.source, input, policy, () =>
-            connector.search(input, controller.signal),
+          .search(connector.source, query, policy, () =>
+            connector.search(query, controller.signal),
           )
           .finally(() => {
             if (inFlight.get(key) === pending) inFlight.delete(key);
@@ -89,7 +95,7 @@ export function createCachedSourceSearch(
         // Let the cache apply each adapter's policy even when this adapter
         // joins an upstream request already reserved by another one. The cache
         // shares the pending answer and runs reserve() for every caller.
-        answerPromise = cache.search(connector.source, input, policy, () => {
+        answerPromise = cache.search(connector.source, query, policy, () => {
           // cache.clear() drops its pending request map without knowing
           // about this adapter's map. If this callback runs, the cache has
           // started a distinct upstream request, so give it its own
@@ -105,7 +111,7 @@ export function createCachedSourceSearch(
           shared = request;
           inFlight.set(key, request);
           return connector
-            .search(input, request.controller.signal)
+            .search(query, request.controller.signal)
             .finally(() => {
               if (inFlight.get(key) === request) inFlight.delete(key);
             });
