@@ -140,6 +140,11 @@ test("merged score attribution, missing scores, same-name folders, and reversed 
     sources: ["saved-belts"],
     trust: "Caller supplied local trust",
     scores: [],
+    beltMatch: {
+      covers: true,
+      matched: ["check site configuration"],
+      missing: [],
+    },
   });
   const sharedRow = snapshot.rows.find((row) => row.id === shared.id);
   const homonymRow = snapshot.rows.find((row) => row.id === homonym.id);

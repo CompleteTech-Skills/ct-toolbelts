@@ -44,8 +44,9 @@ function makeBeltMatch({
         sources: { value: sources },
       },
     },
-    score: 1,
-    reasons: [],
+    covers: true,
+    matched: [name],
+    missing: [],
   };
 }
 
@@ -251,6 +252,32 @@ test("renders markup-like names and descriptions as plain text in search and pre
     previewUpdate.main,
     /&lt;img src=x onerror=alert\(1\)&gt; &amp; &quot;quotes&quot;/,
   );
+});
+
+test("a complete belt search retains coverage and shows no missing needs", async () => {
+  const controller = createSearchPreviewPageController({
+    search: async (text) =>
+      makeSnapshot({
+        text,
+        belts: [makeBeltMatch({ id: "belt-1", name: "Check links" })],
+      }),
+    resolveItems: () => ({ ok: false, message: "unexpected" }),
+    previewScore: () => makeScore(10),
+  });
+
+  const update = await controller.actions.search({
+    action: ["search"],
+    text: ["Check links"],
+  });
+  const state = controller.currentSearchState();
+  assert.equal(state.state, "results");
+  assert.deepEqual(state.rows[0].beltMatch, {
+    covers: true,
+    matched: ["Check links"],
+    missing: [],
+  });
+  assert.match(update.main, /View belt: Check links/);
+  assert.doesNotMatch(update.main, /Does not cover:/);
 });
 
 test("distinguishes duplicate names by ID, supports belt preview, and preserves individual picks on return", async () => {

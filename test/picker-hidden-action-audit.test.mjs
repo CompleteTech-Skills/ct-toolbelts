@@ -340,7 +340,7 @@ test("checks existing search view fixture and catches injected aria-hidden actio
     [
       "view belt button",
       (node) => node.tag === "button" && node.attrs.id === "view-belt-1",
-      /button "View belt" \(#view-belt-1\)/,
+      /button "View belt: Frontend basics" \(#view-belt-1\)/,
     ],
     [
       "pick items submit button",
