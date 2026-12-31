@@ -25,9 +25,60 @@ function decimalFraction(value: number): Fraction {
     : { numerator, denominator: 10n ** BigInt(-exponent) };
 }
 
-function roundHalfUpTenths(value: number): bigint {
-  const { numerator, denominator } = decimalFraction(value);
+function add(a: Fraction, b: Fraction): Fraction {
+  const denominator =
+    a.denominator > b.denominator ? a.denominator : b.denominator;
+  return {
+    numerator:
+      a.numerator * (denominator / a.denominator) +
+      b.numerator * (denominator / b.denominator),
+    denominator,
+  };
+}
+
+function rowTenths(
+  count: number,
+  tokens: number,
+  multiplier: number,
+  capacity: Fraction,
+): bigint {
+  const tokenFraction = decimalFraction(tokens);
+  const multiplierFraction = decimalFraction(multiplier);
+  const denominator =
+    2n *
+    multiplierFraction.denominator *
+    tokenFraction.denominator *
+    capacity.numerator;
+  const numerator =
+    BigInt(count) *
+      multiplierFraction.denominator *
+      tokenFraction.denominator *
+      capacity.numerator +
+    100n *
+      multiplierFraction.numerator *
+      tokenFraction.numerator *
+      capacity.denominator;
   return (20n * numerator + denominator) / (2n * denominator);
+}
+
+function exactCapacity(input: LoadScoreInput): Fraction {
+  if (input.freeContext !== undefined) {
+    let residentTokens = decimalFraction(input.residentTokens ?? 0);
+    for (const item of input.items) {
+      const present =
+        item.inContext !== false &&
+        (item.loaded || item.resident || item.inContext) &&
+        !(item.kind === "tool" && item.definitionInContext === false);
+      if (item.resident && (present || item.residentTokens !== undefined)) {
+        residentTokens = add(
+          residentTokens,
+          decimalFraction(item.residentTokens ?? item.tokens),
+        );
+      }
+    }
+    return add(decimalFraction(input.freeContext), residentTokens);
+  }
+  return decimalFraction(input.totalContext ?? 0);
 }
 
 function displayedTenths(display: string): bigint {
@@ -56,7 +107,14 @@ export function calculateScoreRoundingResiduals(
   }
 
   const roundedRows = breakdown.rows.reduce(
-    (sum, row) => sum + roundHalfUpTenths(row.totalContribution ?? 0),
+    (sum, row) =>
+      sum +
+      rowTenths(
+        row.position === null ? (input.residentCount ?? 0) : 1,
+        row.tokens,
+        input.multiplier ?? 5,
+        exactCapacity(input),
+      ),
     0n,
   );
   const authoritativeTotal = displayedTenths(breakdown.score.display);

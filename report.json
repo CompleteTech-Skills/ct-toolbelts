@@ -1,0 +1,16 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "Row totals were rounded from floating-point contributions instead of exact decimal inputs.",
+      "done": "calculateScoreRoundingResiduals now computes each row's half-up tenths from exact decimal token, multiplier, count and capacity fractions, with freeContext and measured residents taking precedence as in calculateLoadScore. test/score-rounding-residuals.test.mjs now covers the 300-token, 10000-capacity, 2.3-multiplier case and expects a zero residual."
+    },
+    {
+      "i": 1,
+      "point": "The open review thread reports the same floating-point row rounding defect as point 0.",
+      "done": "Fixed by the same exact-input row calculation and regression test described in point 0."
+    }
+  ],
+  "tests": "Ran node --experimental-strip-types --test --test-concurrency=1 test/score-rounding-residuals.test.mjs (7 passed), npm run typecheck (passed), and git diff --check (passed). Prettier formatting was applied to both changed files. No test failures. ./check is the remaining final gate.",
+  "left": []
+}

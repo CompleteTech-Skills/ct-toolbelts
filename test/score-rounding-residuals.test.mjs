@@ -49,6 +49,21 @@ test("handles repeated half ties with residuals in both directions", () => {
   });
 });
 
+test("rounds a row from exact inputs at a floating-point half-tenth", () => {
+  assert.deepEqual(
+    calculateScoreRoundingResiduals({
+      items: [{ kind: "tool", tokens: 300, loaded: true }],
+      totalContext: 10_000,
+      multiplier: 2.3,
+    }),
+    {
+      roundedRowsTenths: 40,
+      authoritativeTotalTenths: 40,
+      differenceTenths: 0,
+    },
+  );
+});
+
 test("uses custom multipliers and keeps omitted residents as one rounded row", () => {
   const result = calculateScoreRoundingResiduals({
     items: [
