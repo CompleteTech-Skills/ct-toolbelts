@@ -57,47 +57,31 @@ function signed(value: number): string {
   return value > 0 ? `+${value}` : String(value);
 }
 
-function isInContextNow(item: ItemInSession): boolean {
-  return (
-    item.inContext &&
-    !(item.kind === "tool" && item.definitionInContext === false)
-  );
-}
-
 function duplicateNames(
-  reloaded: readonly ReloadedRetainedItem[],
-  leftConversation: readonly LeftRetainedItem[],
-  changedStillRetained: readonly StillRetainedChange[],
+  items: readonly Pick<RetainedItem, "id" | "name">[],
 ): Set<string> {
-  const counts = new Map<string, number>();
-  const all: Array<{ name: string }> = [
-    ...reloaded,
-    ...leftConversation.map(({ item }) => item),
-    ...changedStillRetained.map(({ item }) => item),
-  ];
-  for (const entry of all) {
-    counts.set(entry.name, (counts.get(entry.name) ?? 0) + 1);
-  }
+  const firstId = new Map<string, string>();
   const duplicates = new Set<string>();
-  for (const [name, count] of counts) {
-    if (count > 1) duplicates.add(name);
+  for (const { id, name } of items) {
+    const first = firstId.get(name);
+    if (first === undefined) firstId.set(name, id);
+    else if (first !== id) duplicates.add(name);
   }
   return duplicates;
 }
 
-function formatItem(
-  item: Pick<RetainedItem, "id" | "kind" | "name">,
+function displayName(
+  item: Pick<RetainedItem, "id" | "name">,
   disambiguate: ReadonlySet<string>,
 ): string {
-  return disambiguate.has(item.name)
-    ? `${item.kind} ${item.name} (${item.id})`
-    : `${item.kind} ${item.name}`;
+  return disambiguate.has(item.name) ? `${item.name} (${item.id})` : item.name;
 }
 
 function buildSummaryLines(
   reloaded: readonly ReloadedRetainedItem[],
   leftConversation: readonly LeftRetainedItem[],
   stillRetained: readonly StillRetainedChange[],
+  disambiguate: ReadonlySet<string>,
 ): string[] {
   const changedEstimates = stillRetained.filter(
     (entry) => entry.tokenDifference !== 0,
@@ -112,19 +96,12 @@ function buildSummaryLines(
     ];
   }
 
-  const disambiguate = duplicateNames(
-    reloaded,
-    leftConversation,
-    changedEstimates,
-  );
+  const formatItem = (item: Pick<RetainedItem, "id" | "kind" | "name">) =>
+    `${item.kind} ${displayName(item, disambiguate)}`;
   const lines: string[] = [];
 
   if (reloaded.length > 0) {
-    lines.push(
-      `Loaded again: ${reloaded
-        .map((item) => formatItem(item, disambiguate))
-        .join(", ")}.`,
-    );
+    lines.push(`Loaded again: ${reloaded.map(formatItem).join(", ")}.`);
   }
 
   const leftContext = leftConversation.filter(
@@ -133,7 +110,7 @@ function buildSummaryLines(
   if (leftContext.length > 0) {
     lines.push(
       `Left the conversation: ${leftContext
-        .map(({ item }) => formatItem(item, disambiguate))
+        .map(({ item }) => formatItem(item))
         .join(", ")}.`,
     );
   }
@@ -144,7 +121,7 @@ function buildSummaryLines(
   if (notInSnapshot.length > 0) {
     lines.push(
       `No longer in the latest snapshot: ${notInSnapshot
-        .map(({ item }) => formatItem(item, disambiguate))
+        .map(({ item }) => formatItem(item))
         .join(
           ", ",
         )}. Missing measurements do not confirm that anything was cleared.`,
@@ -153,7 +130,7 @@ function buildSummaryLines(
 
   for (const entry of changedEstimates) {
     lines.push(
-      `Estimate changed for ${formatItem(entry.item, disambiguate)}: ${entry.previousTokens} to ${entry.currentTokens} tokens (${signed(entry.tokenDifference)}).`,
+      `Estimate changed for ${formatItem(entry.item)}: ${entry.previousTokens} to ${entry.currentTokens} tokens (${signed(entry.tokenDifference)}).`,
     );
   }
 
@@ -194,10 +171,7 @@ export function summarizeRetainedContextReturn(
       leftConversation.push({ item: prev, reason: "kind-mismatch" });
       continue;
     }
-    if (currentRetainedById.has(prev.id)) {
-      continue;
-    }
-    if (current.loaded && isInContextNow(current)) {
+    if (current.loaded) {
       reloaded.push({
         id: prev.id,
         kind: prev.kind,
@@ -206,7 +180,7 @@ export function summarizeRetainedContextReturn(
         currentTokens: current.tokens,
         tokenDifference: current.tokens - prev.tokens,
       });
-    } else {
+    } else if (!currentRetainedById.has(prev.id)) {
       leftConversation.push({ item: prev, reason: "left-context" });
     }
   }
@@ -228,9 +202,20 @@ export function summarizeRetainedContextReturn(
     }
   }
 
+  // Current items already include every changed estimate.
+  const disambiguate = duplicateNames([
+    ...reloaded,
+    ...leftConversation.map(({ item }) => item),
+    ...currentRetained,
+  ]);
   const summaryLines =
     previousRetained.length > 0
-      ? buildSummaryLines(reloaded, leftConversation, stillRetained)
+      ? buildSummaryLines(
+          reloaded,
+          leftConversation,
+          stillRetained,
+          disambiguate,
+        )
       : [];
 
   const summarySection =
@@ -243,7 +228,11 @@ export function summarizeRetainedContextReturn(
         )
       : null;
 
-  const retained = retainedSection(currentRetained, options.newSession);
+  const retainedForDisplay = currentRetained.map((item) => ({
+    ...item,
+    name: displayName(item, disambiguate),
+  }));
+  const retained = retainedSection(retainedForDisplay, options.newSession);
 
   const body: ViewElement[] = [];
   if (summarySection !== null) body.push(summarySection);
@@ -253,7 +242,7 @@ export function summarizeRetainedContextReturn(
   if (summaryLines.length > 0) {
     announcementParts.push(summaryLines.join(" "));
   }
-  const retainedText = retainedAnnouncement(currentRetained);
+  const retainedText = retainedAnnouncement(retainedForDisplay);
   if (retainedText !== null) {
     announcementParts.push(retainedText);
   }

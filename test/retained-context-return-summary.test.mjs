@@ -66,9 +66,68 @@ test("distinguishes simultaneous reload and disappearance with equal display nam
   assert.match(html, /Loaded again:.*skill helper \(skill:reloaded\)/);
   assert.match(html, /Left the conversation:.*skill helper \(skill:gone\)/);
   assert.match(html, /Still in the conversation/);
-  assert.match(html, /tool: <\/strong>|tool: helper/);
+  assert.match(html, /tool: helper \(tool:staying\)/);
   assert.match(html, /Start a new session/);
   assert.match(html, /name="action" value="new-session"/);
+});
+
+test("identifies a single reload and its unchanged namesake in both views", () => {
+  const a = item("a", 100, { name: "helper" });
+  const b = item("b", 100, { name: "helper" });
+  const result = summarizeRetainedContextReturn({
+    previousSnapshot: [a, b],
+    currentSnapshot: [{ ...a, loaded: true }, b],
+    newSession: { supported: true },
+  });
+
+  const html = renderNodes(result.body);
+  assert.match(html, /Loaded again: skill helper \(a\)\./);
+  assert.match(html, /skill: helper \(b\)/);
+  assert.match(
+    result.announcement,
+    /Loaded again: skill helper \(a\)\. Still in the conversation: skill helper \(b\)\./,
+  );
+  assert.equal(result.reloaded[0].name, "helper");
+  assert.equal(result.currentRetained[0].name, "helper");
+});
+
+test("distinguishes a changed estimate from a newly retained namesake", () => {
+  const a = item("a", 100, { name: "helper" });
+  const result = summarizeRetainedContextReturn({
+    previousSnapshot: [a],
+    currentSnapshot: [
+      { ...a, tokens: 150 },
+      item("b", 100, { name: "helper" }),
+    ],
+    newSession: { supported: true },
+  });
+
+  const html = renderNodes(result.body);
+  assert.match(html, /Estimate changed for skill helper \(a\): 100 to 150/);
+  assert.match(html, /skill: helper \(a\)/);
+  assert.match(html, /skill: helper \(b\)/);
+  assert.match(result.announcement, /Estimate changed for skill helper \(a\)/);
+  assert.match(
+    result.announcement,
+    /Still in the conversation: skill helper \(a\), skill helper \(b\)\./,
+  );
+});
+
+test("identifies retained namesakes even without a previous summary", () => {
+  const result = summarizeRetainedContextReturn({
+    previousSnapshot: [],
+    currentSnapshot: [
+      item("a", 100, { name: "helper" }),
+      item("b", 100, { name: "helper" }),
+    ],
+    newSession: { supported: true },
+  });
+
+  assert.equal(result.summarySection, null);
+  const html = renderNodes(result.body);
+  assert.match(html, /skill: helper \(a\)/);
+  assert.match(html, /skill: helper \(b\)/);
+  assert.match(result.announcement, /skill helper \(a\), skill helper \(b\)/);
 });
 
 test("reports a retained item whose token estimate changed and keeps it in the existing section", () => {
@@ -178,7 +237,53 @@ test("handles an empty follow-up snapshot without claiming missing measurements 
   );
 });
 
-test("treats a tool whose definition left context as having left the conversation", () => {
+test("reports a code-mode tool as reloaded when its definition leaves context", () => {
+  const tool = item("t", 200, {
+    kind: "tool",
+    name: "lookup",
+    definitionInContext: true,
+  });
+  const result = summarizeRetainedContextReturn({
+    previousSnapshot: [tool],
+    currentSnapshot: [{ ...tool, loaded: true, definitionInContext: false }],
+    newSession: { supported: true },
+  });
+
+  assert.deepEqual(result.reloaded, [
+    {
+      id: "t",
+      kind: "tool",
+      name: "lookup",
+      previousTokens: 200,
+      currentTokens: 200,
+      tokenDifference: 0,
+    },
+  ]);
+  assert.deepEqual(result.leftConversation, []);
+  assert.deepEqual(result.currentRetained, []);
+  const html = renderNodes(result.body);
+  assert.match(html, /Loaded again: tool lookup\./);
+  assert.doesNotMatch(html, /Left the conversation|Start a new session/);
+  assert.equal(result.announcement, "Loaded again: tool lookup.");
+});
+
+test("reports a matching loaded skill as reloaded even outside context", () => {
+  const skill = item("s", 100, { name: "helper" });
+  const result = summarizeRetainedContextReturn({
+    previousSnapshot: [skill],
+    currentSnapshot: [{ ...skill, loaded: true, inContext: false }],
+    newSession: { supported: true },
+  });
+
+  assert.deepEqual(
+    result.reloaded.map(({ id }) => id),
+    ["s"],
+  );
+  assert.deepEqual(result.leftConversation, []);
+  assert.equal(result.announcement, "Loaded again: skill helper.");
+});
+
+test("treats an unloaded tool whose definition left context as having left the conversation", () => {
   const previousSnapshot = [
     item("tool:def", 200, {
       kind: "tool",
