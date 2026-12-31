@@ -1379,3 +1379,93 @@ test("the message distinguishes a shared tool from previously retained skill tex
     /Previously retained in the conversation: skill:docs\/read \(2 tokens\)/,
   );
 });
+
+test("the preview distinguishes one comma-containing owner from two owners", () => {
+  const notes = skill("notes");
+  function preview(owners) {
+    const result = previewUnloadRelease(
+      {
+        loads: {
+          alpha: [notes],
+          ...Object.fromEntries(owners.map((name) => [name, [notes]])),
+        },
+        inContext: {
+          "skill:notes": { kind: "skill", name: "notes", tokens: 10 },
+        },
+      },
+      "alpha",
+      { totalContext: 100 },
+    );
+    assert.deepEqual(
+      result.sharedWithRemainingLoads[0].remainingOwners,
+      owners,
+    );
+    return result.message;
+  }
+
+  const one = preview(["design, review"]);
+  const two = preview(["design", "review"]);
+  assert.notEqual(one, two);
+  assert.ok(one.includes('skill:notes ("design, review")'));
+  assert.ok(two.includes("skill:notes (design, review)"));
+});
+
+test("the preview distinguishes one comma-containing departing key from two keys", () => {
+  function preview(names) {
+    const result = previewUnloadRelease(
+      { loads: { alpha: names.map((name) => skill(name)) }, inContext: {} },
+      "alpha",
+    );
+    assert.deepEqual(
+      result.leavesCompletely.map((member) => member.key),
+      names.map((name) => `skill:${name}`),
+    );
+    return result.message;
+  }
+
+  const one = preview(["a, skill:b"]);
+  const two = preview(["a", "b"]);
+  assert.notEqual(one, two);
+  assert.ok(one.includes('Would leave completely: "skill:a, skill:b".'));
+  assert.ok(two.includes("Would leave completely: skill:a, skill:b."));
+});
+
+test("the preview escapes labels separately from owner and token annotations", () => {
+  const shared = skill("a (beta)");
+  const retained = skill('b, "quoted"');
+  const earlier = "c\\d\nnext";
+  const owner = 'beta), "other" (gamma';
+  const target = "all loads";
+  const result = previewUnloadRelease(
+    {
+      loads: { [target]: [shared, retained], [owner]: [shared] },
+      inContext: {
+        [itemKey(retained)]: { kind: "skill", name: retained.name, tokens: 1 },
+        [`skill:${earlier}`]: { kind: "skill", name: earlier, tokens: 2 },
+      },
+    },
+    target,
+  );
+
+  assert.equal(result.target, target);
+  assert.equal(result.sharedWithRemainingLoads[0].key, itemKey(shared));
+  assert.deepEqual(result.sharedWithRemainingLoads[0].remainingOwners, [owner]);
+  assert.equal(result.retainedInContext[0].key, itemKey(retained));
+  assert.equal(result.previouslyRetained[0].key, `skill:${earlier}`);
+  assert.ok(result.message.includes('unloading "all loads".'));
+  assert.ok(
+    result.message.includes(
+      String.raw`remaining loads: "skill:a (beta)" ("beta), \"other\" (gamma").`,
+    ),
+  );
+  assert.ok(
+    result.message.includes(
+      String.raw`until a new session: "skill:b, \"quoted\"" (1 token).`,
+    ),
+  );
+  assert.ok(
+    result.message.includes(
+      String.raw`Previously retained in the conversation: "skill:c\\d\nnext" (2 tokens).`,
+    ),
+  );
+});

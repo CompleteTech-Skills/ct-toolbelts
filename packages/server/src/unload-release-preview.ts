@@ -190,6 +190,14 @@ function fractionToNumber(numerator: bigint, denominator: bigint): number {
   return Number(mantissa) * 2 ** shift;
 }
 
+// Keep simple selectors readable and quote labels that could be mistaken
+// for list separators, annotations or other message text.
+const formatLabel = (label: string): string =>
+  /^[A-Za-z0-9_.:/-]+$/u.test(label) ? label : JSON.stringify(label);
+
+const formatRetained = (member: PreviewRetainedMember): string =>
+  `${formatLabel(member.key)} (${formatTokens(member.tokens)})`;
+
 function formatMessage(preview: {
   target: string | null;
   unloadAll: boolean;
@@ -200,32 +208,33 @@ function formatMessage(preview: {
   before: LoadScore;
   after: LoadScore;
 }): string {
-  const label = preview.unloadAll ? "all loads" : (preview.target ?? "target");
+  const label = preview.unloadAll
+    ? "all loads"
+    : formatLabel(preview.target ?? "target");
   const parts: string[] = [`Read-only preview of unloading ${label}.`];
 
   if (preview.leavesCompletely.length > 0) {
     parts.push(
-      `Would leave completely: ${preview.leavesCompletely.map((m) => m.key).join(", ")}.`,
+      `Would leave completely: ${preview.leavesCompletely.map((m) => formatLabel(m.key)).join(", ")}.`,
     );
   }
   if (preview.sharedWithRemainingLoads.length > 0) {
     const list = preview.sharedWithRemainingLoads
-      .map((m) => `${m.key} (${m.remainingOwners.join(", ")})`)
+      .map(
+        (m) =>
+          `${formatLabel(m.key)} (${m.remainingOwners.map(formatLabel).join(", ")})`,
+      )
       .join(", ");
     parts.push(`Would stay loaded via remaining loads: ${list}.`);
   }
   if (preview.retainedInContext.length > 0) {
-    const list = preview.retainedInContext
-      .map((m) => `${m.key} (${formatTokens(m.tokens)})`)
-      .join(", ");
+    const list = preview.retainedInContext.map(formatRetained).join(", ");
     parts.push(
       `Text would stay in the conversation and keep counting in the load score until a new session: ${list}. Start a new session to clear it.`,
     );
   }
   if (preview.previouslyRetained.length > 0) {
-    const list = preview.previouslyRetained
-      .map((m) => `${m.key} (${formatTokens(m.tokens)})`)
-      .join(", ");
+    const list = preview.previouslyRetained.map(formatRetained).join(", ");
     parts.push(`Previously retained in the conversation: ${list}.`);
     if (preview.retainedInContext.length === 0) {
       parts.push(
