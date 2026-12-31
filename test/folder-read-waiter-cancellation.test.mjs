@@ -142,6 +142,22 @@ test("cancellation leaves a shared read available to surviving and late callers"
   assert.equal(signal.listeners, 0);
 });
 
+test("invalid identities reject through the promise when a signal is supplied", async () => {
+  let reads = 0;
+  const reader = createCoalescedSnapshotReader(() => {
+    reads += 1;
+    return Promise.resolve(syntheticSnapshot());
+  });
+  const signal = new AbortController().signal;
+
+  let result;
+  assert.doesNotThrow(() => {
+    result = reader({ ...identity, commit: "abcd1234" }, { signal });
+  });
+  await assert.rejects(result, /exact full hexadecimal/);
+  assert.equal(reads, 0);
+});
+
 test("cancellation during a failed read releases its listener and permits retry", async () => {
   const snapshot = syntheticSnapshot();
   const first = deferred();
