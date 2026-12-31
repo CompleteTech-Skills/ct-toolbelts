@@ -234,6 +234,12 @@ export function buildApprovalChoiceOperationCopy(
   const nextVersion = input.target.nextVersion ?? "1.1.0";
   assertText(approvedVersion, "approvedVersion");
   assertText(nextVersion, "nextVersion");
+  if (cleanText(approvedVersion) !== approvedVersion) {
+    throw new TypeError("approvedVersion must not contain control characters");
+  }
+  if (cleanText(nextVersion) !== nextVersion) {
+    throw new TypeError("nextVersion must not contain control characters");
+  }
   if (approvedVersion === nextVersion)
     throw new TypeError("Versions must differ");
   if (
@@ -256,8 +262,8 @@ export function buildApprovalChoiceOperationCopy(
     target: {
       ...input.target,
       subjectName: cleanText(input.target.subjectName),
-      approvedVersion: cleanText(approvedVersion),
-      nextVersion: cleanText(nextVersion),
+      approvedVersion,
+      nextVersion,
       itemId,
     },
     operations: Object.freeze([...input.operations]),

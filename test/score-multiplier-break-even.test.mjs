@@ -58,6 +58,32 @@ test("recognizes exact decimal ties even when raw score numbers round differentl
   assert.equal(result.comparisons[0].rawEqual, true);
 });
 
+test("keeps decimal token differences that tokensUsed rounds away", () => {
+  const a = {
+    items: [
+      { kind: "tool", tokens: 0.9, loaded: true },
+      { kind: "tool", tokens: 0.09999999999999999, loaded: true },
+    ],
+    totalContext: 1_000,
+  };
+  const b = {
+    items: [
+      { kind: "tool", tokens: 0.9, loaded: true },
+      { kind: "tool", tokens: 0.1, loaded: true },
+    ],
+    totalContext: 1_000,
+  };
+  const result = compareLoadScoreMultiplierBreakEven(a, b, [1]);
+  const comparison = result.comparisons[0];
+
+  assert.equal(comparison.aScore.tokensUsed, 1);
+  assert.equal(comparison.bScore.tokensUsed, 1);
+  assert.equal(comparison.aScore.display, "1");
+  assert.equal(comparison.bScore.display, "1.1");
+  assert.equal(comparison.relation, "a-cheaper");
+  assert.equal(comparison.rawEqual, false);
+});
+
 test("orders many small tools against fewer large tools and reports matching endpoints", () => {
   const moreSmall = { items: tools(10, 100), totalContext: 10_000 };
   const fewerLarge = { items: tools(5, 300), totalContext: 10_000 };

@@ -144,6 +144,21 @@ test("rejects invalid or empty operation subsets", () => {
   }
 });
 
+test("rejects version identifiers that would change during display cleaning", () => {
+  assert.throws(
+    () =>
+      buildApprovalChoiceOperationCopy({
+        target: {
+          ...target("belt"),
+          approvedVersion: "v1",
+          nextVersion: "v1\n",
+        },
+        operations: ["load"],
+      }),
+    /nextVersion must not contain control characters/,
+  );
+});
+
 test("rendering is accessible, read only, and returning to skill omits Never ask", () => {
   const view = approvalChoiceOperationCopy({
     target: target("belt"),
