@@ -154,6 +154,33 @@ test("overlapping public and personal id is counted privately without leaking co
   }
 });
 
+test("public entries omit scopes shared with private records", async () => {
+  const storage = makeMemoryIndexFile();
+  const index = await openLocalIndex(storage.file);
+  const publicEntry = makeEntry({
+    id: "skill:public-shared-scope",
+    name: "Public Entry",
+  });
+  const privateEntry = makeEntry({
+    id: "skill:private-shared-scope",
+    name: "Private Entry",
+    private: true,
+  });
+  const privateScopeName = "personal:shared-library";
+
+  await index.replaceScope(privateScopeName, [publicEntry, privateEntry]);
+  const ledger = await buildIndexRefreshStorageLedger({
+    running: index,
+    file: storage.file,
+    scopes: [{ scope: privateScopeName, entries: [publicEntry, privateEntry] }],
+  });
+
+  const publicRow = ledger.entries.find((row) => row.id === publicEntry.id);
+  assert.deepEqual(publicRow?.expectedScopes, []);
+  assert.deepEqual(publicRow?.recoveredScopes, []);
+  assert.equal(JSON.stringify(ledger).includes(privateScopeName), false);
+});
+
 test("removal of one scope distinguishes retained copy from unexpected loss", async () => {
   const storage = makeMemoryIndexFile();
   const index = await openLocalIndex(storage.file);

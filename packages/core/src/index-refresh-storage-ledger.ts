@@ -308,6 +308,18 @@ export async function buildIndexRefreshStorageLedger(
     suppliedById.set(record.entry.id, list);
   }
 
+  const privateScopes = new Set([
+    ...supplied
+      .filter((record) => record.entry.private)
+      .map((record) => record.scope),
+    ...storedRecords
+      .filter((record) => record.entry.private)
+      .map((record) => record.scope),
+  ]);
+
+  const publicScopes = (scopes: readonly string[]): string[] =>
+    scopes.filter((scope) => !privateScopes.has(scope));
+
   const allIds = uniqueSorted([
     ...runningById.keys(),
     ...recoveredById.keys(),
@@ -416,9 +428,9 @@ export async function buildIndexRefreshStorageLedger(
         ? { recoveredMayBeSaved: recoveredEntry.mayBeSaved }
         : {}),
       originDifferences,
-      expectedScopes,
-      sessionOnlyScopes,
-      recoveredScopes,
+      expectedScopes: publicScopes(expectedScopes),
+      sessionOnlyScopes: publicScopes(sessionOnlyScopes),
+      recoveredScopes: publicScopes(recoveredScopes),
       savedUnderOtherScope,
       ...(unexpectedLossReason !== undefined ? { unexpectedLossReason } : {}),
     });
