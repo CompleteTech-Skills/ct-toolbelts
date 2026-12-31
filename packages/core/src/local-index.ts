@@ -11,12 +11,19 @@ export type IndexFile = {
   withLock?<T>(operation: () => Promise<T>): Promise<T>;
 };
 
+export type ScopeReplacement = {
+  scope: string;
+  entries: readonly IndexEntry[];
+};
+
 export interface LocalIndex {
   add(scope: string, entries: readonly IndexEntry[]): Promise<void>;
   /** Replace the complete contents of a successfully read source scope. */
   refresh(scope: string, entries: readonly IndexEntry[]): Promise<void>;
   /** Replace a complete scope without retaining its previous saved entries. */
   replaceScope(scope: string, entries: readonly IndexEntry[]): Promise<void>;
+  /** Replace multiple complete scopes together in one publication. */
+  replaceScopes(replacements: readonly ScopeReplacement[]): Promise<void>;
   get(id: string): IndexEntry | undefined;
   getOutsideScope(scope: string, id: string): IndexEntry | undefined;
   all(): IndexEntry[];
@@ -174,61 +181,86 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
       throw new TypeError("entries must be an array");
     return entries.map((entry) => checkIndexEntry(entry));
   };
-  const change = async (
-    scope: string,
-    entries: readonly IndexEntry[],
+  const changeMany = async (
+    replacements: readonly ScopeReplacement[],
     replace: boolean,
     discardPrevious = false,
   ): Promise<void> => {
-    if (typeof scope !== "string" || scope.trim().length === 0)
-      throw new TypeError("scope must be a non-empty string");
-    const checked = validate(entries);
+    if (!Array.isArray(replacements))
+      throw new TypeError("replacements must be an array");
+    const seen = new Set<string>();
+    const prepared: { scope: string; checked: IndexEntry[] }[] = [];
+    for (const replacement of replacements) {
+      if (
+        replacement === null ||
+        typeof replacement !== "object" ||
+        Array.isArray(replacement)
+      ) {
+        throw new TypeError("replacement must be an object");
+      }
+      const { scope, entries } = replacement;
+      if (typeof scope !== "string" || scope.trim().length === 0)
+        throw new TypeError("scope must be a non-empty string");
+      if (seen.has(scope))
+        throw new TypeError(`duplicate scope in batch: ${scope}`);
+      seen.add(scope);
+      prepared.push({ scope, checked: validate(entries) });
+    }
+    if (prepared.length === 0) return;
     const operation = tail.then(async () => {
       const transaction = async () => {
         const latest = readScopes(await file.read());
         const base = reconcileMemory(latest, scopes);
         const next = cloneScopes(base);
-        const previous = base.get(scope);
-        const current = next.get(scope) ?? new Map<string, IndexEntry>();
-        if (replace) current.clear();
-        next.set(scope, current);
-        for (const entry of checked) {
-          const existing = current.get(entry.id);
-          // On refresh, the old scope can protect privacy and saved copies,
-          // but only entries in the new batch can contribute metadata.
-          const prior =
-            existing ?? (discardPrevious ? undefined : previous?.get(entry.id));
-          let nextEntry = entry;
-          if (!entry.mayBeSaved && prior?.mayBeSaved) {
-            nextEntry = prior;
-          } else if (
-            existing &&
-            existing.version === entry.version &&
-            existing.mayBeSaved === entry.mayBeSaved
-          ) {
-            nextEntry = mergeEntries([existing, entry]);
-          }
-
-          const protectSaved =
-            !entry.mayBeSaved &&
-            (prior?.mayBeSaved ||
-              [...next.values()].some(
-                (values) => values.get(entry.id)?.mayBeSaved,
-              ));
-          let isPrivate = entry.private || prior?.private === true;
-          for (const values of next.values()) {
-            const other = values.get(entry.id);
-            if (!other) continue;
-            isPrivate ||= other.private;
-            if (!protectSaved && other.version !== entry.version) {
-              values.delete(entry.id);
-            } else if (entry.private && !other.private) {
-              values.set(entry.id, { ...other, private: true });
-            }
-          }
-          current.set(entry.id, { ...nextEntry, private: isPrivate });
+        for (const { scope } of prepared) {
+          const current = next.get(scope) ?? new Map<string, IndexEntry>();
+          if (replace) current.clear();
+          next.set(scope, current);
         }
-        if (current.size === 0) next.delete(scope);
+        for (const { scope, checked } of prepared) {
+          const previous = base.get(scope);
+          const current = next.get(scope)!;
+          for (const entry of checked) {
+            const existing = current.get(entry.id);
+            // On refresh, the old scope can protect privacy and saved copies,
+            // but only entries in the new batch can contribute metadata.
+            const prior =
+              existing ??
+              (discardPrevious ? undefined : previous?.get(entry.id));
+            let nextEntry = entry;
+            if (!entry.mayBeSaved && prior?.mayBeSaved) {
+              nextEntry = prior;
+            } else if (
+              existing &&
+              existing.version === entry.version &&
+              existing.mayBeSaved === entry.mayBeSaved
+            ) {
+              nextEntry = mergeEntries([existing, entry]);
+            }
+
+            const protectSaved =
+              !entry.mayBeSaved &&
+              (prior?.mayBeSaved ||
+                [...next.values()].some(
+                  (values) => values.get(entry.id)?.mayBeSaved,
+                ));
+            let isPrivate = entry.private || prior?.private === true;
+            for (const values of next.values()) {
+              const other = values.get(entry.id);
+              if (!other) continue;
+              isPrivate ||= other.private;
+              if (!protectSaved && other.version !== entry.version) {
+                values.delete(entry.id);
+              } else if (entry.private && !other.private) {
+                values.set(entry.id, { ...other, private: true });
+              }
+            }
+            current.set(entry.id, { ...nextEntry, private: isPrivate });
+          }
+        }
+        for (const { scope } of prepared) {
+          if (next.get(scope)?.size === 0) next.delete(scope);
+        }
         const records: StoredFile["records"] = [...next].flatMap(
           ([name, values]) =>
             [...values.values()]
@@ -246,6 +278,13 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     tail = operation.catch(() => undefined);
     await operation;
   };
+  const change = (
+    scope: string,
+    entries: readonly IndexEntry[],
+    replace: boolean,
+    discardPrevious = false,
+  ): Promise<void> =>
+    changeMany([{ scope, entries }], replace, discardPrevious);
   const all = (): IndexEntry[] => {
     const byId = new Map<string, IndexEntry[]>();
     for (const entries of scopes.values())
@@ -262,6 +301,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
     add: (scope, entries) => change(scope, entries, false),
     refresh: (scope, entries) => change(scope, entries, true),
     replaceScope: (scope, entries) => change(scope, entries, true, true),
+    replaceScopes: (replacements) => changeMany(replacements, true, true),
     get: (id) => {
       const entries = [...scopes.values()]
         .map((values) => values.get(id))

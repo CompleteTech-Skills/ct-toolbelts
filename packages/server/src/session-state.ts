@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
-import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 
 export type LoadedItem =
@@ -203,7 +203,7 @@ export async function withSession<T>(
       }
       break;
     } catch (error) {
-      if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+      if (!(await isSessionLockContention(error, lock))) throw error;
       const current = await readLockOwner(lock);
       if (current && !processExists(current.pid)) {
         throw new Error(
@@ -243,5 +243,19 @@ export async function withSession<T>(
         cause: error,
       });
     }
+  }
+}
+
+export async function isSessionLockContention(
+  error: unknown,
+  lock: string,
+): Promise<boolean> {
+  const code = (error as NodeJS.ErrnoException).code;
+  if (code === "EEXIST") return true;
+  if (code !== "EPERM") return false;
+  try {
+    return (await stat(lock)).isDirectory();
+  } catch {
+    return false;
   }
 }

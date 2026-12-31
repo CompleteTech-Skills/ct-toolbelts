@@ -90,14 +90,15 @@ function hasAnyFilter(filters: IndexFilters): boolean {
 function hiddenStateFields(
   text: string,
   filters: IndexFilters,
-  omit?: FilterName,
+  omit?: FilterName | readonly FilterName[],
   offset?: number,
 ): Record<string, string> {
+  const omitted = omit === undefined ? [] : Array.isArray(omit) ? omit : [omit];
   const hidden: Record<string, string> = {};
   if (text !== "") hidden.text = text;
   for (const name of FILTER_NAMES) {
     const value = filters[name];
-    if (name !== omit && value !== undefined) hidden[name] = value;
+    if (!omitted.includes(name) && value !== undefined) hidden[name] = value;
   }
   if (offset !== undefined && offset > 0) {
     hidden.offset = String(offset);
@@ -159,32 +160,74 @@ function matchesFilters(
   );
 }
 
+function countMatches(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): number {
+  if (text === "" && !hasAnyFilter(filters)) return entries.length;
+  return searchIndex(entries, {
+    ...(text === "" ? {} : { text }),
+    filters,
+    limit: 1,
+  }).total;
+}
+
+function resultCountText(count: number): string {
+  return `${count} ${count === 1 ? "result" : "results"}`;
+}
+
 function suggestFilterRemoval(
   entries: readonly IndexEntry[],
   text: string,
   filters: IndexFilters,
 ): { filter: FilterName; found: number }[] {
-  const query = (nextFilters: IndexFilters) =>
-    text === "" && !hasAnyFilter(nextFilters)
-      ? { total: entries.length }
-      : searchIndex(entries, {
-          ...(text === "" ? {} : { text }),
-          filters: nextFilters,
-          limit: 1,
-        });
-  if (query(filters).total > 0) return [];
+  if (entries.length === 0) return [];
+  if (countMatches(entries, text, filters) > 0) return [];
   // A text query with no matches cannot be repaired by removing a filter.
-  if (text !== "" && query({}).total === 0) return [];
+  if (text !== "" && countMatches(entries, text, {}) === 0) return [];
   return FILTER_NAMES.flatMap((filter) => {
     if (filters[filter] === undefined) return [];
     const without = cloneFilters(filters);
     delete without[filter];
-    const found = query(without).total;
+    const found = countMatches(entries, text, without);
     return found > 0 ? [{ filter, found }] : [];
   }).sort(
     (left, right) =>
       right.found - left.found ||
       FILTER_NAMES.indexOf(left.filter) - FILTER_NAMES.indexOf(right.filter),
+  );
+}
+
+type FilterPairSuggestion = {
+  readonly remove: readonly [FilterName, FilterName];
+  readonly keep: FilterName;
+  readonly keptValue: string;
+  readonly found: number;
+};
+
+function suggestFilterPairRemoval(
+  entries: readonly IndexEntry[],
+  text: string,
+  filters: IndexFilters,
+): FilterPairSuggestion[] {
+  if (entries.length === 0) return [];
+  if (FILTER_NAMES.some((name) => filters[name] === undefined)) return [];
+  if (countMatches(entries, text, filters) > 0) return [];
+  if (text !== "" && countMatches(entries, text, {}) === 0) return [];
+  return FILTER_NAMES.flatMap((keep) => {
+    const keptValue = filters[keep];
+    if (keptValue === undefined) return [];
+    const remove = FILTER_NAMES.filter((name) => name !== keep) as [
+      FilterName,
+      FilterName,
+    ];
+    const found = countMatches(entries, text, { [keep]: keptValue });
+    return found > 0 ? [{ remove, keep, keptValue, found }] : [];
+  }).sort(
+    (left, right) =>
+      right.found - left.found ||
+      FILTER_NAMES.indexOf(left.keep) - FILTER_NAMES.indexOf(right.keep),
   );
 }
 
@@ -577,9 +620,29 @@ function renderViewForState(
     const suggestions = suggestFilterRemoval(allEntries, text, filters);
     const first = suggestions[0];
     if (first === undefined) {
-      const textHasMatches =
-        text !== "" && searchIndex(allEntries, { text, limit: 1 }).total > 0;
-      if (hasAnyFilter(filters) && (text === "" || textHasMatches)) {
+      const pairSuggestions = suggestFilterPairRemoval(
+        allEntries,
+        text,
+        filters,
+      );
+      const firstPair = pairSuggestions[0];
+      if (firstPair !== undefined) {
+        for (const pair of pairSuggestions) {
+          body.push(
+            actionForm(
+              "filter-index",
+              hiddenStateFields(text, filters, pair.remove),
+              el(
+                "button",
+                {
+                  type: "submit",
+                  id: `remove-filters-${pair.remove[0]}-${pair.remove[1]}`,
+                },
+                `Remove the ${filterLabel(pair.remove[0])} and ${filterLabel(pair.remove[1])} filters, keeping ${filterLabel(pair.keep)} “${pair.keptValue}” (${resultCountText(pair.found)})`,
+              ),
+            ),
+          );
+        }
         body.push(
           actionForm(
             "filter-index",
@@ -591,11 +654,28 @@ function renderViewForState(
             ),
           ),
         );
+        announcement = `0 results; remove the ${filterLabel(firstPair.remove[0])} and ${filterLabel(firstPair.remove[1])} filters, keeping ${filterLabel(firstPair.keep)} “${firstPair.keptValue}” (${resultCountText(firstPair.found)}).`;
+      } else {
+        const textHasMatches =
+          text !== "" && countMatches(allEntries, text, {}) > 0;
+        if (hasAnyFilter(filters) && (text === "" || textHasMatches)) {
+          body.push(
+            actionForm(
+              "filter-index",
+              text === "" ? {} : { text },
+              el(
+                "button",
+                { type: "submit", id: "remove-all-filters" },
+                "Remove all filters",
+              ),
+            ),
+          );
+        }
+        announcement =
+          text !== "" && !textHasMatches
+            ? `No items match the search text “${text}”.`
+            : "0 results match these filters.";
       }
-      announcement =
-        text !== "" && !textHasMatches
-          ? `No items match the search text “${text}”.`
-          : "0 results match these filters.";
     } else {
       for (const suggestion of suggestions) {
         body.push(
@@ -605,12 +685,12 @@ function renderViewForState(
             el(
               "button",
               { type: "submit", id: `remove-filter-${suggestion.filter}` },
-              `Remove the ${filterLabel(suggestion.filter)} filter (${suggestion.found} ${suggestion.found === 1 ? "result" : "results"})`,
+              `Remove the ${filterLabel(suggestion.filter)} filter (${resultCountText(suggestion.found)})`,
             ),
           ),
         );
       }
-      announcement = `0 results; remove the ${filterLabel(first.filter)} filter (${first.found} ${first.found === 1 ? "result" : "results"}).`;
+      announcement = `0 results; remove the ${filterLabel(first.filter)} filter (${resultCountText(first.found)}).`;
     }
   }
 

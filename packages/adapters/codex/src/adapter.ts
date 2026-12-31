@@ -88,11 +88,13 @@ export function createCodexAdapter(deps: CodexDeps): {
       use: async () => {
         let windowSize = reportedWindow;
         if (windowSize === null) {
+          let manualSize: number | null;
           try {
-            windowSize = positive(await deps.manualWindow());
+            manualSize = positive(await deps.manualWindow());
           } catch {
-            windowSize = null;
+            manualSize = null;
           }
+          windowSize = reportedWindow ?? manualSize;
         }
         return {
           totalWindow: windowSize,

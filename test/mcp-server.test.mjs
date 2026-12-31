@@ -591,14 +591,14 @@ test("session lock coordinates separate processes", async (t) => {
   const source = `import { withSession } from ${JSON.stringify(moduleUrl)};
     await withSession(process.argv[1], "shared", async (s) => {
       process.stdout.write("locked\\n");
-      await new Promise(resolve => setTimeout(resolve, 150));
+      await new Promise(resolve => process.stdin.once("data", resolve));
       s.state.loads.first = [{ kind: "tool", server: "alpha", name: "first", shown: "first" }];
       await s.save();
     });`;
   const child = spawn(
     process.execPath,
     ["--experimental-strip-types", "--input-type=module", "-e", source, root],
-    { stdio: ["ignore", "pipe", "pipe"] },
+    { stdio: ["pipe", "pipe", "pipe"] },
   );
   const ended = new Promise((resolve, reject) => {
     let errors = "";
@@ -617,18 +617,36 @@ test("session lock coordinates separate processes", async (t) => {
       if (code !== 0) reject(new Error("child failed before locking"));
     });
   });
-  const b = backend();
-  const server = await createServer({
-    root,
-    sessionId: "shared",
-    backend: b.value,
-  });
-  await server.handle({
-    jsonrpc: "2.0",
-    id: 1,
-    method: "tools/call",
-    params: { name: "load", arguments: { name: "other" } },
-  });
+  let requestFinished = false;
+  let operation;
+  try {
+    const b = backend();
+    const server = await createServer({
+      root,
+      sessionId: "shared",
+      backend: b.value,
+    });
+    operation = server
+      .handle({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "tools/call",
+        params: { name: "load", arguments: { name: "other" } },
+      })
+      .then((result) => {
+        requestFinished = true;
+        return result;
+      });
+    await new Promise((resolve) => setImmediate(resolve));
+    assert.equal(
+      requestFinished,
+      false,
+      "the second process waits for the lock",
+    );
+  } finally {
+    child.stdin.end("release\n");
+  }
+  await operation;
   await ended;
   const { openSession } =
     await import("../packages/server/src/session-state.ts");
@@ -636,6 +654,59 @@ test("session lock coordinates separate processes", async (t) => {
     Object.keys((await openSession(root, "shared")).state.loads).sort(),
     ["first", "other"],
   );
+});
+
+test("session lock child is released when server setup fails", async (t) => {
+  const { createHash } = await import("node:crypto");
+  const { spawn } = await import("node:child_process");
+  const root = await mkdtemp(join(tmpdir(), "s-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const moduleUrl = new URL(
+    "../packages/server/src/session-state.ts",
+    import.meta.url,
+  ).href;
+  const source = `import { withSession } from ${JSON.stringify(moduleUrl)};
+    await withSession(process.argv[1], "shared", async (s) => {
+      process.stdout.write("locked\\n");
+      await new Promise(resolve => process.stdin.once("data", resolve));
+      await s.save();
+    });`;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--input-type=module", "-e", source, root],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+  t.after(() => child.kill());
+  const ended = new Promise((resolve, reject) => {
+    let errors = "";
+    child.stderr.on("data", (data) => {
+      errors += data;
+    });
+    child.on("error", reject);
+    child.on("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error(errors)),
+    );
+  });
+  await new Promise((resolve, reject) => {
+    child.stdout.once("data", resolve);
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (code !== 0) reject(new Error("child failed before locking"));
+    });
+  });
+  const path = join(
+    root,
+    `${createHash("sha256").update("shared").digest("hex")}.json`,
+  );
+  await writeFile(path, "not json");
+  try {
+    await assert.rejects(() =>
+      createServer({ root, sessionId: "shared", backend: backend().value }),
+    );
+  } finally {
+    child.stdin.end("release\n");
+  }
+  await ended;
 });
 
 test("a session with a dead lock owner fails promptly with the stale lock identity", async (t) => {
@@ -846,6 +917,30 @@ test("session lock is released after an operation throws", async (t) => {
   );
 });
 
+test("only EPERM for an existing session lock is treated as contention", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const lock = join(root, "session.lock");
+  await mkdir(lock);
+  const { isSessionLockContention } =
+    await import("../packages/server/src/session-state.ts");
+  const eperm = Object.assign(new Error("operation not permitted"), {
+    code: "EPERM",
+  });
+  assert.equal(await isSessionLockContention(eperm, lock), true);
+  assert.equal(
+    await isSessionLockContention(eperm, join(root, "missing.lock")),
+    false,
+  );
+  assert.equal(
+    await isSessionLockContention(
+      Object.assign(new Error(), { code: "EACCES" }),
+      lock,
+    ),
+    false,
+  );
+});
+
 test("session owner updates retry transient Windows rename errors", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "mcp-session-"));
   t.after(() => rm(root, { recursive: true, force: true }));
@@ -942,4 +1037,65 @@ test("code mode counts returned tool definitions once across repeated loads", as
   const context = (await openSession(root, "one")).state.inContext;
   assert.equal(context["tool:a/x"].tokens, 100);
   assert.equal(Object.keys(context).length, 1);
+});
+
+test("session lock coordinates separate processes without a timing window", async (t) => {
+  const { spawn } = await import("node:child_process");
+  const root = await mkdtemp(join(tmpdir(), "s-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const moduleUrl = new URL(
+    "../packages/server/src/session-state.ts",
+    import.meta.url,
+  ).href;
+  const source = `import { withSession } from ${JSON.stringify(moduleUrl)};
+    await withSession(process.argv[1], "shared", async (s) => {
+      process.stdout.write("locked\\n");
+      await new Promise(resolve => process.stdin.once("data", resolve));
+      s.state.loads.first = [{ kind: "tool", server: "alpha", name: "first", shown: "first" }];
+      await s.save();
+    });`;
+  const child = spawn(
+    process.execPath,
+    ["--experimental-strip-types", "--input-type=module", "-e", source, root],
+    { stdio: ["pipe", "pipe", "pipe"] },
+  );
+  t.after(() => child.kill());
+  const ended = new Promise((resolve, reject) => {
+    let errors = "";
+    child.stderr.on("data", (data) => {
+      errors += data;
+    });
+    child.on("error", reject);
+    child.on("exit", (code) =>
+      code === 0 ? resolve() : reject(new Error(errors)),
+    );
+  });
+  await new Promise((resolve, reject) => {
+    child.stdout.once("data", resolve);
+    child.once("error", reject);
+    child.once("exit", (code) => {
+      if (code !== 0) reject(new Error("child failed before locking"));
+    });
+  });
+  const b = backend();
+  const server = await createServer({
+    root,
+    sessionId: "shared",
+    backend: b.value,
+  });
+  const request = server.handle({
+    jsonrpc: "2.0",
+    id: 1,
+    method: "tools/call",
+    params: { name: "load", arguments: { name: "other" } },
+  });
+  child.stdin.end("release\n");
+  await request;
+  await ended;
+  const { openSession } =
+    await import("../packages/server/src/session-state.ts");
+  assert.deepEqual(
+    Object.keys((await openSession(root, "shared")).state.loads).sort(),
+    ["first", "other"],
+  );
 });

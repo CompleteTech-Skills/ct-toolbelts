@@ -125,7 +125,7 @@ type Manifest = {
 
 type SnapshotFile = Manifest["files"][number] & { bytes: Uint8Array };
 
-function canonicalRepository(repository: string): string {
+export function canonicalRepository(repository: string): string {
   // Only fold GitHub's two supported spellings, never a Git folder path.
   const match =
     typeof repository === "string" &&
@@ -225,10 +225,22 @@ function verifyGitFolder(
   if (!/^tree [0-9a-f]+\n$/.test(header) || header.length !== 6 + commit.length)
     throw new Error("Invalid Git commit tree header");
   const git: GitEvidence = { commit: body.toString("base64"), trees: {} };
+  const parsedTrees = new Map<
+    string,
+    { raw: string; entries: Map<string, { mode: string; id: string }> }
+  >();
 
   function tree(id: string, wanted?: string) {
+    if (wanted === undefined) {
+      const parsed = parsedTrees.get(id);
+      if (parsed) {
+        git.trees[id] = parsed.raw;
+        return parsed.entries;
+      }
+    }
     const raw = object("tree", id, evidence.trees?.[id]);
-    git.trees[id] = raw.toString("base64");
+    const encoded = raw.toString("base64");
+    git.trees[id] = encoded;
     const entries = new Map<string, { mode: string; id: string }>();
     // Git encodes each entry as mode SP name NUL followed by a binary ID.
     for (let offset = 0; offset < raw.length;) {
@@ -254,6 +266,7 @@ function verifyGitFolder(
         id: raw.toString("hex", end + 1, next),
       });
     }
+    if (wanted === undefined) parsedTrees.set(id, { raw: encoded, entries });
     return entries;
   }
 
@@ -646,6 +659,7 @@ export async function cacheSkillFolder(
   validIdentity(identity);
   identity.commit = identity.commit.toLowerCase();
   const root = resolve(options.cacheRoot);
+  const { readSnapshot, writeFile } = options;
   const key = cacheKey(identity);
   const {
     slot,
@@ -669,7 +683,7 @@ export async function cacheSkillFolder(
   }
   let snapshot;
   try {
-    snapshot = await options.readSnapshot({ ...identity });
+    snapshot = await readSnapshot({ ...identity });
   } catch (error) {
     const latest = await lookup(root, key, identity);
     if (latest.slot !== slot && latest.current)
@@ -717,7 +731,7 @@ export async function cacheSkillFolder(
           directories.add(parent);
         }
       }
-      await writeSynced(target, file.bytes, file.executable, options.writeFile);
+      await writeSynced(target, file.bytes, file.executable, writeFile);
     }
     for (const directory of [...directories].reverse())
       await syncDirectory(directory);

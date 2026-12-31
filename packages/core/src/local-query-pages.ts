@@ -16,6 +16,7 @@ export type LocalQueryPageOptions = {
 export type LocalQuerySession = {
   readonly result: IndexSearchResult;
   page(options?: LocalQueryPageOptions): IndexSearchResult;
+  readPage(options?: LocalQueryPageOptions): IndexSearchResult;
   nextPage(current?: IndexSearchResult): IndexSearchResult | undefined;
   details(id: string): IndexEntry | undefined;
 };
@@ -60,13 +61,16 @@ export function startLocalQuery(
   const firstPage = searchIndex(snapshot, baseQuery);
   let lastNextOffset = firstPage.nextOffset;
 
-  const page = (options?: LocalQueryPageOptions): IndexSearchResult => {
+  const readPage = (options?: LocalQueryPageOptions): IndexSearchResult => {
     const nextQuery: IndexQuery = {
       ...baseQuery,
       limit: options?.limit ?? baseQuery.limit,
       offset: options?.offset ?? 0,
     };
-    const result = searchIndex(snapshot, nextQuery);
+    return searchIndex(snapshot, nextQuery);
+  };
+  const page = (options?: LocalQueryPageOptions): IndexSearchResult => {
+    const result = readPage(options);
     lastNextOffset = result.nextOffset;
     return result;
   };
@@ -74,6 +78,7 @@ export function startLocalQuery(
   return {
     result: firstPage,
     page,
+    readPage,
     nextPage(current?: IndexSearchResult): IndexSearchResult | undefined {
       const offset =
         current === undefined ? lastNextOffset : current.nextOffset;

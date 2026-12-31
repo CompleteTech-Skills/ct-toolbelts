@@ -20,7 +20,7 @@ const FIELDS = [
 
 const PLAIN_DECIMAL = /^\d+(?:\.\d+)?$/;
 
-function plainDecimal(value: number): string {
+export function plainDecimal(value: number): string {
   const text = String(value);
   const exponentIndex = text.search(/[eE]/);
   if (exponentIndex === -1) return text;
@@ -57,6 +57,14 @@ export function readScoreSettings(values: ActionValues): SettingsCheck {
       problems.push(`${field.label} must be a plain decimal number.`);
       continue;
     }
+    if (
+      field.key !== "multiplier" &&
+      raw.includes(".") &&
+      /[1-9]/.test(raw.slice(raw.indexOf(".") + 2))
+    ) {
+      problems.push(`${field.label} must have at most one decimal place.`);
+      continue;
+    }
     parsed[field.key] = Number(raw);
   }
 
@@ -70,6 +78,8 @@ export function readScoreSettings(values: ActionValues): SettingsCheck {
 export function scoreSettingsView(
   settings: ScoreSettings,
   problems: readonly string[] = [],
+  submittedValues?: ActionValues,
+  submitActions?: readonly { value: string; label: string }[],
 ): PickerView {
   const body: ViewNode[] = [];
 
@@ -85,6 +95,13 @@ export function scoreSettingsView(
 
   const fieldRows = FIELDS.map((field) => {
     const id = `score-setting-${field.key}`;
+    const submitted = submittedValues?.[field.key];
+    const value =
+      Array.isArray(submitted) &&
+      submitted.length === 1 &&
+      typeof submitted[0] === "string"
+        ? submitted[0]
+        : plainDecimal(settings[field.key]);
     return el(
       "div",
       {},
@@ -95,23 +112,34 @@ export function scoreSettingsView(
         name: field.key,
         type: "text",
         inputmode: "decimal",
-        value: plainDecimal(settings[field.key]),
+        value,
       }),
     );
   });
 
+  const fieldset = el(
+    "fieldset",
+    {},
+    el("legend", {}, "Load score levels and multiplier"),
+    ...fieldRows,
+  );
   body.push(
-    actionForm(
-      "save-levels",
-      {},
-      el(
-        "fieldset",
-        {},
-        el("legend", {}, "Load score levels and multiplier"),
-        ...fieldRows,
-      ),
-      el("button", { type: "submit" }, "Save"),
-    ),
+    submitActions === undefined
+      ? actionForm(
+          "save-levels",
+          {},
+          fieldset,
+          el("button", { type: "submit" }, "Save"),
+        )
+      : el(
+          "form",
+          {},
+          fieldset,
+          ...[{ value: "save-levels", label: "Save" }, ...submitActions].map(
+            ({ value, label }) =>
+              el("button", { type: "submit", name: "action", value }, label),
+          ),
+        ),
     actionForm(
       "reset-levels",
       {},

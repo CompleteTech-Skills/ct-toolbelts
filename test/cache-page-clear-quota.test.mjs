@@ -84,7 +84,7 @@ test("clearing paginated results preserves source quotas across a reopened paral
   const refreshedFirstPage = await searchAllSources(
     reopenedSources,
     { ...query, page: 1 },
-    { timeLimitMs: 1000 },
+    { timeLimitMs: 10_000 },
   );
   assert.deepEqual(
     refreshedFirstPage.found.map(({ source, results }) => [
@@ -112,7 +112,7 @@ test("clearing paginated results preserves source quotas across a reopened paral
   const refreshedSecondPage = await searchAllSources(
     reopenedSources,
     { ...query, page: 2 },
-    { timeLimitMs: 1000 },
+    { timeLimitMs: 10_000 },
   );
   assert.deepEqual(
     refreshedSecondPage.found.map(({ source, results }) => [

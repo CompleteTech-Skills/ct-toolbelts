@@ -30,7 +30,12 @@ export type SourceState = {
   lobehubAvailability?: Record<string, boolean>;
 };
 export type SourceNotice = {
-  kind: "new-source" | "address-changed" | "removed" | "update-failed";
+  kind:
+    | "new-source"
+    | "address-changed"
+    | "removed"
+    | "update-failed"
+    | "save-failed";
   id?: string;
   message: string;
 };
@@ -468,7 +473,12 @@ export async function loadSources(options: {
     try {
       await options.save(JSON.stringify(state));
     } catch {
-      // The in-memory state remains usable when persistence is unavailable.
+      notices.push({
+        kind: "save-failed",
+        message: damagedSavedState
+          ? "Saved sources could not be repaired; the in-memory list and any pending changes are in use for this session only and were not saved."
+          : "The updated source list could not be saved; the in-memory list and any pending changes are in use for this session only and were not saved.",
+      });
     }
   }
   return { state, notices };

@@ -35,6 +35,30 @@ export function isWindowsTransientLockError(
   return typeof code === "string" && WINDOWS_TRANSIENT_LOCK_CODES.has(code);
 }
 
+/** Retry a single file operation while Windows finishes releasing a handle. */
+export async function retryWindowsFileOperation<T>(
+  operation: () => Promise<T>,
+  options: Pick<
+    LockFileOptions,
+    "platform" | "delay" | "delayMs" | "maxTransientAttempts"
+  > = {},
+): Promise<T> {
+  const wait = options.delay ?? delay;
+  const limit = options.maxTransientAttempts ?? 20;
+  for (let attempt = 0; ; attempt++) {
+    try {
+      return await operation();
+    } catch (error) {
+      if (
+        attempt >= limit ||
+        !isWindowsTransientLockError(error, options.platform)
+      )
+        throw error;
+      await wait(options.delayMs ?? 10);
+    }
+  }
+}
+
 /**
  * Open an exclusive lock file with `"wx"`.
  *

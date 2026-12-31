@@ -11,6 +11,7 @@ import {
   unlink,
 } from "node:fs/promises";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { retryWindowsFileOperation } from "./lock-file.ts";
 
 export type ItemRef = { kind: "skill" | "tool" | "belt"; id: string };
 export type LoadCause = "user" | "automatic";
@@ -119,6 +120,7 @@ export async function openSessionEvents(o: {
   now: () => Date;
 }): Promise<{
   record(e: NewSessionEvent): Promise<SessionEvent | null>;
+  refresh(): Promise<readonly SessionEvent[]>;
   list(): readonly SessionEvent[];
 }> {
   if (!isAbsolute(o.root))
@@ -128,14 +130,15 @@ export async function openSessionEvents(o: {
     root,
     `${createHash("sha256").update(o.sessionId).digest("hex")}.jsonl`,
   );
-  await o.files.mkdir(root);
+  const { files, now } = o;
+  await files.mkdir(root);
   let events: SessionEvent[] = [];
   let loaded = new Set<string>();
   let used = new Set<string>();
   let round = 1;
 
   async function replay() {
-    let fileText = await o.files.read(path);
+    let fileText = await files.read(path);
     const restored: SessionEvent[] = [];
     if (fileText !== null && fileText.length > 0) {
       const lines = fileText.split("\n");
@@ -184,10 +187,7 @@ export async function openSessionEvents(o: {
 
       if (truncatedPrefix !== null) {
         // Remove only the incomplete final fragment before any later append.
-        await o.files.truncate(
-          path,
-          Buffer.byteLength(truncatedPrefix, "utf8"),
-        );
+        await files.truncate(path, Buffer.byteLength(truncatedPrefix, "utf8"));
         fileText = truncatedPrefix;
       }
 
@@ -208,7 +208,7 @@ export async function openSessionEvents(o: {
       round: 1,
     };
   }
-  const initial = await o.files.withLock(path, replay);
+  const initial = await files.withLock(path, replay);
   events = initial.events;
   loaded = initial.loaded;
   used = initial.used;
@@ -219,7 +219,7 @@ export async function openSessionEvents(o: {
     async record(input) {
       const event = copyNewEvent(input);
       const pending = queue.then(() =>
-        o.files.withLock(path, async () => {
+        files.withLock(path, async () => {
           const state = await replay();
           const fileText = state.fileText;
           let nextLoaded = state.loaded;
@@ -236,7 +236,7 @@ export async function openSessionEvents(o: {
               return null;
             }
           }
-          const date = o.now();
+          const date = now();
           if (!(date instanceof Date) || !Number.isFinite(date.getTime()))
             invalid();
           const timestamp = date.toISOString();
@@ -264,7 +264,7 @@ export async function openSessionEvents(o: {
             !fileText.endsWith("\n");
           Object.freeze(stored);
           const serialized = `${needsSeparator ? "\n" : ""}${JSON.stringify(stored)}\n`;
-          await o.files.append(path, serialized);
+          await files.append(path, serialized);
           nextLoaded = new Set(state.loaded);
           nextUsed = new Set(state.used);
           if (event.type === "load") nextLoaded.add(key);
@@ -275,6 +275,23 @@ export async function openSessionEvents(o: {
           used = nextUsed;
           round = state.round + (event.type === "round-end" ? 1 : 0);
           return stored;
+        }),
+      );
+      queue = pending.then(
+        () => undefined,
+        () => undefined,
+      );
+      return pending;
+    },
+    async refresh() {
+      const pending = queue.then(() =>
+        o.files.withLock(path, async () => {
+          const state = await replay();
+          events = state.events;
+          loaded = state.loaded;
+          used = state.used;
+          round = state.round;
+          return Object.freeze([...events]);
         }),
       );
       queue = pending.then(
@@ -295,7 +312,21 @@ export function nodeEventFiles(
   openFile: typeof open = open,
   platform = process.platform,
   renameFile: typeof rename = rename,
+  lockFiles: {
+    link?: typeof link;
+    readFile?: typeof readFile;
+    unlink?: typeof unlink;
+  } = {},
 ): EventFiles {
+  const retry = <T>(operation: () => Promise<T>) =>
+    retryWindowsFileOperation(operation, { platform });
+  const {
+    link: publish = link,
+    readFile: readLockFile = readFile,
+    unlink: remove = unlink,
+  } = lockFiles;
+  const linkFile = (from: string, to: string) => retry(() => publish(from, to));
+  const unlinkFile = (path: string) => retry(() => remove(path));
   // Publish the owner atomically. Windows symlinks can require elevated
   // privileges, so link a fully written file on the same volume there.
   async function createLock(owner: string, path: string) {
@@ -308,13 +339,13 @@ export function nodeEventFiles(
       } finally {
         await handle.close();
       }
-      await link(pending, path);
+      await linkFile(pending, path);
     } catch (error) {
-      await unlink(pending);
+      await unlinkFile(pending);
       throw error;
     }
     try {
-      await unlink(pending);
+      await unlinkFile(pending);
     } catch (error) {
       // A failed acquisition must not leave a live owner blocking retries.
       await releaseLock(path, owner);
@@ -322,11 +353,23 @@ export function nodeEventFiles(
     }
   }
   const readOwner = (path: string) =>
-    platform === "win32" ? readFile(path, "utf8") : readlink(path);
+    platform === "win32" ? readLockFile(path, "utf8") : readlink(path);
+
+  async function currentOwner(path: string) {
+    try {
+      return await retry(() => readOwner(path));
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      return undefined;
+    }
+  }
 
   async function releaseLock(path: string, owner: string) {
     try {
-      if ((await readOwner(path)) === owner) await unlink(path);
+      // Check ownership again if deletion was delayed by a sharing violation.
+      await retry(async () => {
+        if ((await readOwner(path)) === owner) await remove(path);
+      });
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
@@ -400,21 +443,16 @@ export function nodeEventFiles(
         ): Promise<boolean> => {
           const tombstone = `${file}.${randomUUID()}.stale`;
           try {
-            await renameFile(file, tombstone);
+            await retry(() => renameFile(file, tombstone));
           } catch (error) {
             if ((error as NodeJS.ErrnoException).code === "ENOENT")
               return false;
             throw error;
           }
 
-          let tombstoneOwner: string | undefined;
-          try {
-            tombstoneOwner = await readOwner(tombstone);
-          } catch (error) {
-            if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
-          }
+          const tombstoneOwner = await currentOwner(tombstone);
           if (tombstoneOwner === expectedOwner && !pidIsAlive(tombstoneOwner)) {
-            await unlink(tombstone);
+            await unlinkFile(tombstone);
             return true;
           }
 
@@ -422,8 +460,8 @@ export function nodeEventFiles(
           // never replaced. Keep retrying until the slot is available.
           for (;;) {
             try {
-              await link(tombstone, file);
-              await unlink(tombstone);
+              await linkFile(tombstone, file);
+              await unlinkFile(tombstone);
               return false;
             } catch (error) {
               if ((error as NodeJS.ErrnoException).code === "EEXIST") {
@@ -447,15 +485,12 @@ export function nodeEventFiles(
             } catch (recoveryError) {
               if ((recoveryError as NodeJS.ErrnoException).code !== "EEXIST")
                 throw recoveryError;
-              let currentRecovery: string;
-              try {
-                currentRecovery = await readOwner(recovery);
-              } catch (readError) {
-                if ((readError as NodeJS.ErrnoException).code === "ENOENT")
-                  continue;
-                throw readError;
-              }
+              const currentRecovery = await currentOwner(recovery);
+              if (currentRecovery === undefined) continue;
               if (!pidIsAlive(currentRecovery)) {
+                // The holder may have released the gate and exited since our read.
+                if ((await currentOwner(recovery)) !== currentRecovery)
+                  continue;
                 // There is no gate protecting recovery-gate reclamation.
                 // Removing it here would let two contenders move a live
                 // replacement out of the way. Fail closed instead.
@@ -477,16 +512,10 @@ export function nodeEventFiles(
             } catch (error) {
               if ((error as NodeJS.ErrnoException).code !== "EEXIST")
                 throw error;
-              let currentOwner: string;
-              try {
-                currentOwner = await readOwner(lock);
-              } catch (readError) {
-                if ((readError as NodeJS.ErrnoException).code === "ENOENT")
-                  continue;
-                throw readError;
-              }
-              if (pidIsAlive(currentOwner)) liveOwner = true;
-              else await removeStaleLock(lock, currentOwner);
+              const holder = await currentOwner(lock);
+              if (holder === undefined) continue;
+              if (pidIsAlive(holder)) liveOwner = true;
+              else await removeStaleLock(lock, holder);
             }
           } finally {
             await releaseLock(recovery, recoveryOwner);

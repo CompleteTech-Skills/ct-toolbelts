@@ -28,6 +28,69 @@ function attribute(node: ElementNode, name: string): string | undefined {
   return entry && typeof entry[1] === "string" ? entry[1] : undefined;
 }
 
+function hasAttribute(node: ElementNode, name: string): boolean {
+  return Object.keys(node.attrs).some((key) => key.toLowerCase() === name);
+}
+
+function parseTabindex(value: string | undefined): number | undefined {
+  if (value === undefined) return undefined;
+  const match = value.trim().match(/^[+-]?\d+/);
+  return match ? Number(match[0]) : undefined;
+}
+
+function isHiddenInput(node: ElementNode, tag: string): boolean {
+  return (
+    tag === "input" &&
+    (attribute(node, "type") ?? "").toLowerCase() === "hidden"
+  );
+}
+
+function isDisabledControl(
+  node: ElementNode,
+  tag: string,
+  ancestors: readonly ElementNode[],
+): boolean {
+  if (tag !== "button" && tag !== "input" && tag !== "select") {
+    return false;
+  }
+  if (hasAttribute(node, "disabled")) {
+    return true;
+  }
+  return ancestors.some((ancestor, index) => {
+    if (
+      ancestor.tag.toLowerCase() !== "fieldset" ||
+      !hasAttribute(ancestor, "disabled")
+    ) {
+      return false;
+    }
+    const firstLegend = ancestor.children.find(
+      (child) =>
+        typeof child !== "string" && child.tag.toLowerCase() === "legend",
+    );
+    return firstLegend === undefined || ancestors[index + 1] !== firstLegend;
+  });
+}
+
+function isEnabledNativeAction(
+  node: ElementNode,
+  tag: string,
+  ancestors: readonly ElementNode[],
+): boolean {
+  if (isDisabledControl(node, tag, ancestors)) {
+    return false;
+  }
+  if (tag === "button" || tag === "select") {
+    return true;
+  }
+  if (tag === "a") {
+    return attribute(node, "href") !== undefined;
+  }
+  if (tag === "input") {
+    return !isHiddenInput(node, tag);
+  }
+  return false;
+}
+
 function textOf(nodes: readonly ViewNode[]): string {
   return nodes
     .map((node) => (typeof node === "string" ? node : textOf(node.children)))
@@ -79,6 +142,12 @@ export function accessibilityProblems(
       return id === undefined ? [] : [id];
     }),
   );
+  const textById = new Map(
+    elements.flatMap((node) => {
+      const id = attribute(node, "id");
+      return id === undefined ? [] : [[id, textOf(node.children)] as const];
+    }),
+  );
   const seenIds = new Set([PICKER_MAIN_ID, PICKER_ANNOUNCEMENT_ID]);
   const radios = new Map<ElementNode | undefined, Map<string, ElementNode[]>>();
   for (const node of elements) {
@@ -116,9 +185,7 @@ export function accessibilityProblems(
     }
 
     if (tag === "input" || tag === "select") {
-      const hidden =
-        tag === "input" &&
-        (attribute(node, "type") ?? "").toLowerCase() === "hidden";
+      const hidden = isHiddenInput(node, tag);
       const wrappingLabel = ancestors.some((ancestor) => {
         if (
           ancestor.tag.toLowerCase() !== "label" ||
@@ -145,17 +212,28 @@ export function accessibilityProblems(
     }
 
     const role = (attribute(node, "role") ?? "").toLowerCase();
-    const tabindex = attribute(node, "tabindex");
-    if (
-      (tabindex !== undefined && Number(tabindex) > 0) ||
+    const tabindexValue = parseTabindex(attribute(node, "tabindex"));
+    const hasPositiveTabindex =
+      tabindexValue !== undefined && tabindexValue > 0;
+    const hasInvalidRole =
       (role === "button" && tag !== "button") ||
       (role === "link" &&
-        (tag !== "a" || attribute(node, "href") === undefined))
-    ) {
+        (tag !== "a" || attribute(node, "href") === undefined));
+    const hasNegativeTabindexOnEnabledAction =
+      tabindexValue !== undefined &&
+      tabindexValue < 0 &&
+      isEnabledNativeAction(node, tag, ancestors);
+
+    if (hasPositiveTabindex || hasInvalidRole) {
       problems.push({
         rule: "keyboard",
         message:
           "Avoid positive tabindex and button or link roles on other elements.",
+      });
+    } else if (hasNegativeTabindexOnEnabledAction) {
+      problems.push({
+        rule: "keyboard",
+        message: `Enabled ${tag} must not use negative tabindex.`,
       });
     }
 
@@ -174,6 +252,20 @@ export function accessibilityProblems(
       }
       firstHeadingSeen = true;
       previousHeading = level;
+      const labelledBy = (attribute(node, "aria-labelledby") ?? "")
+        .trim()
+        .split(/\s+/)
+        .filter(Boolean);
+      const referencedName = labelledBy
+        .map((target) => textById.get(target) ?? "")
+        .join(" ")
+        .trim();
+      if (!text && !ariaLabel && !referencedName) {
+        problems.push({
+          rule: "heading",
+          message: `View heading ${tag} needs a readable name.`,
+        });
+      }
     }
 
     if (id !== undefined) {
@@ -197,10 +289,14 @@ export function accessibilityProblems(
         referenceName === "for"
           ? [reference]
           : reference.trim().split(/\s+/).filter(Boolean);
-      if (targets.some((target) => !ids.has(target))) {
+      const missingTargets = targets.filter((target) => !ids.has(target));
+      if (missingTargets.length > 0) {
         problems.push({
           rule: "reference",
-          message: `${referenceName} must refer to an id in the view.`,
+          message:
+            missingTargets.length === 1
+              ? `${referenceName} refers to missing id "${missingTargets[0]}".`
+              : `${referenceName} refers to missing ids: ${missingTargets.map((target) => `"${target}"`).join(", ")}.`,
         });
       }
     }

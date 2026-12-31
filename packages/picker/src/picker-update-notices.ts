@@ -1,6 +1,34 @@
 import type { UpdateNotice } from "../../core/src/update-notice.ts";
 import { el, type ViewElement, type ViewNode } from "./picker-view.ts";
 
+function comparisonRepository(changesUrl: string): string {
+  try {
+    const url = new URL(changesUrl);
+    const parts = url.pathname.split("/").filter(Boolean);
+    const compareIndex = parts.indexOf("compare");
+    if (
+      url.protocol === "https:" &&
+      url.hostname === "github.com" &&
+      compareIndex === 2
+    ) {
+      return `${parts[0]}/${parts[1]}`;
+    }
+  } catch {
+    // Keep a useful label for a malformed URL; rendering validates the href.
+  }
+  return "unknown repository";
+}
+
+function comparisonLabel(
+  notice: UpdateNotice,
+  identity: string,
+  changesUrl: string,
+): string {
+  const [previous, current] = [notice.previousVersion, notice.currentVersion];
+  const repository = comparisonRepository(changesUrl);
+  return `Compare versions for ${notice.kind} ${identity} in ${repository} from ${previous} to ${current}`;
+}
+
 function noticeRow(notice: UpdateNotice): ViewElement {
   const identity =
     notice.kind === "tool" && notice.server !== null
@@ -21,7 +49,18 @@ function noticeRow(notice: UpdateNotice): ViewElement {
 
   if (notice.changesUrl !== null) {
     details.push(
-      el("p", {}, el("a", { href: notice.changesUrl }, "Compare versions")),
+      el(
+        "p",
+        {},
+        el(
+          "a",
+          {
+            href: notice.changesUrl,
+            "aria-label": comparisonLabel(notice, identity, notice.changesUrl),
+          },
+          "Compare versions",
+        ),
+      ),
     );
   }
 

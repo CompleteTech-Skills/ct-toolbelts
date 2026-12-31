@@ -298,7 +298,7 @@ async function readFileBytes(
           ),
         };
       }
-      chunks.push(chunk);
+      chunks.push(Uint8Array.from(chunk));
     }
   } catch (error) {
     await cancelIterator(iterator);
@@ -410,7 +410,7 @@ async function readLinkBytes(
             ),
           };
         }
-        chunks.push(chunk);
+        chunks.push(Uint8Array.from(chunk));
       }
     } catch (error) {
       await cancelReader(reader);

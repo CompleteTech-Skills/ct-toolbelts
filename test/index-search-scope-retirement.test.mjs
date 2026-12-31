@@ -394,3 +394,194 @@ test("retiring an unknown or already-retired scope leaves surviving and private 
   );
   assert.equal(searchIndex(index.shareable(), { text: "privtag" }).total, 0);
 });
+
+test("retiring overlapping refreshed scopes removes only withdrawn source names in either insertion order", async () => {
+  const sharedId = repoSkillId(
+    "github.com/example-org/shared-kit",
+    "skills/shared-skill",
+  );
+  const firstOnlyId = repoSkillId(
+    "github.com/example-org/first-kit",
+    "skills/first-only",
+  );
+  const secondOnlyId = repoSkillId(
+    "github.com/example-org/second-kit",
+    "skills/second-only",
+  );
+  const unrelatedId = repoSkillId(
+    "github.com/example-org/unrelated-kit",
+    "skills/unrelated",
+  );
+  const firstScope = "refresh:first";
+  const secondScope = "refresh:second";
+  const unrelatedScope = "refresh:unrelated";
+
+  const entry = (id, name, sources, sourceTags = []) => ({
+    id,
+    name,
+    kind: { value: "skill", origin: "stated" },
+    sources: { value: sources, origin: "stated" },
+    sourceTags,
+    private: false,
+    mayBeSaved: true,
+    version: "1.0.0",
+  });
+
+  for (const insertionOrder of [
+    [firstScope, secondScope],
+    [secondScope, firstScope],
+  ]) {
+    const stored = memoryFile();
+    let index = await openLocalIndex(stored.file);
+    const batches = {
+      [firstScope]: [
+        entry(sharedId, "sharedsite", ["firstsite", "sharedsite"]),
+        entry(firstOnlyId, "firstsite", ["firstsite"]),
+      ],
+      [secondScope]: [
+        entry(sharedId, "sharedsite", ["secondsite", "sharedsite"]),
+        entry(secondOnlyId, "secondsite", ["secondsite"]),
+      ],
+    };
+
+    await index.refresh(unrelatedScope, [
+      entry(unrelatedId, "unrelated", ["unrelated-site"], ["unrelatedmarker"]),
+    ]);
+    for (const scope of insertionOrder)
+      await index.refresh(scope, batches[scope]);
+
+    const assertSearch = (term, ids, label) => {
+      assert.deepEqual(
+        searchIndex(index.all(), { text: term }).hits.map((hit) => hit.id),
+        ids,
+        `${label}: all() search for ${term}`,
+      );
+    };
+    const assertSharedSources = (expected, label) => {
+      const shared = index.get(sharedId);
+      assert.ok(shared, `${label}: shared entry remains`);
+      assert.deepEqual(
+        shared.sources.value,
+        expected,
+        `${label}: source labels`,
+      );
+      assert.equal(
+        shared.sources.value.filter((source) => source === "sharedsite").length,
+        expected.includes("sharedsite") ? 1 : 0,
+        `${label}: sharedsite occurs once`,
+      );
+    };
+
+    assertSharedSources(
+      insertionOrder[0] === firstScope
+        ? ["firstsite", "sharedsite", "secondsite"]
+        : ["secondsite", "sharedsite", "firstsite"],
+      `${insertionOrder.join(" then ")} initial`,
+    );
+    assertSearch("firstsite", [firstOnlyId], "before retirement");
+    assertSearch("secondsite", [secondOnlyId], "before retirement");
+    assertSearch("unrelatedmarker", [unrelatedId], "before retirement");
+    assert.deepEqual(
+      index.getOutsideScope(firstScope, sharedId)?.sources.value,
+      ["secondsite", "sharedsite"],
+    );
+    assert.deepEqual(
+      index.getOutsideScope(secondScope, sharedId)?.sources.value,
+      ["firstsite", "sharedsite"],
+    );
+
+    await index.replaceScope(firstScope, []);
+    assert.equal(index.get(firstOnlyId), undefined);
+    assert.equal(index.getOutsideScope(firstScope, firstOnlyId), undefined);
+    assertSharedSources(["secondsite", "sharedsite"], "after first retirement");
+    assertSearch("firstsite", [], "after first retirement");
+    assertSearch("secondsite", [secondOnlyId], "after first retirement");
+    assertSearch("sharedsite", [sharedId], "after first retirement");
+    assertSearch("unrelatedmarker", [unrelatedId], "after first retirement");
+    assert.deepEqual(
+      index.all().map((item) => item.id),
+      [secondOnlyId, sharedId, unrelatedId].sort(),
+    );
+    assert.equal(
+      index.all().filter((item) => item.id === sharedId).length,
+      1,
+      "all() contains the shared entry once",
+    );
+
+    index = await openLocalIndex(stored.file);
+    assert.equal(
+      index.get(firstOnlyId),
+      undefined,
+      "retirement survives reopen",
+    );
+    assertSharedSources(["secondsite", "sharedsite"], "after reopen");
+    assertSearch("firstsite", [], "after reopen");
+    assertSearch("sharedsite", [sharedId], "after reopen");
+    assertSearch("unrelatedmarker", [unrelatedId], "after reopen");
+
+    await index.refresh(secondScope, [
+      entry(sharedId, "sharedsite", ["replacementsource", "sharedsite"]),
+      entry(secondOnlyId, "replacementsource", ["replacementsource"]),
+    ]);
+    assertSharedSources(
+      ["replacementsource", "sharedsite"],
+      "after changed source refresh",
+    );
+    assertSearch("secondsite", [], "after changed source refresh");
+    assertSearch(
+      "replacementsource",
+      [secondOnlyId],
+      "after changed source refresh",
+    );
+    assertSearch("sharedsite", [sharedId], "after changed source refresh");
+    assertSearch(
+      "unrelatedmarker",
+      [unrelatedId],
+      "after changed source refresh",
+    );
+    assert.deepEqual(
+      index.getOutsideScope(secondScope, sharedId)?.sources.value,
+      undefined,
+      "outside-scope lookup excludes the refreshed scope",
+    );
+    assert.equal(index.getOutsideScope(secondScope, secondOnlyId), undefined);
+
+    await index.replaceScope(secondScope, []);
+    assert.equal(
+      index.get(sharedId),
+      undefined,
+      "last shared record is removed",
+    );
+    assert.equal(
+      index.get(secondOnlyId),
+      undefined,
+      "last unique record is removed",
+    );
+    assert.deepEqual(
+      index.all().map((item) => item.id),
+      [unrelatedId],
+    );
+    assertSearch("replacementsource", [], "after final retirement");
+    assertSearch("sharedsite", [], "after final retirement");
+    assertSearch("unrelatedmarker", [unrelatedId], "after final retirement");
+
+    index = await openLocalIndex(stored.file);
+    assert.equal(
+      index.get(sharedId),
+      undefined,
+      "final removal survives reopen",
+    );
+    assert.equal(
+      index.get(secondOnlyId),
+      undefined,
+      "unique removal survives reopen",
+    );
+    assert.deepEqual(
+      index.all().map((item) => item.id),
+      [unrelatedId],
+    );
+    assertSearch("replacementsource", [], "after final reopen");
+    assertSearch("sharedsite", [], "after final reopen");
+    assertSearch("unrelatedmarker", [unrelatedId], "after final reopen");
+  }
+});

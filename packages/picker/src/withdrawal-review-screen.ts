@@ -16,6 +16,7 @@ export type WithdrawalReviewInput = {
   beltName: string;
   version: string;
   noticeCheck: NoticeCheck;
+  showActions?: boolean;
 };
 
 export type WithdrawalReviewScreen = {
@@ -104,17 +105,21 @@ export function withdrawalReviewScreen(
       {},
       "A person must review this warning before the belt form is available.",
     ),
-    actionForm(
-      REVIEW_NOTICE_ACTION,
-      { request: input.belt.requestId },
-      el("button", { type: "submit" }, "Review notice and continue"),
-    ),
-    actionForm(
-      CANCEL_NOTICE_ACTION,
-      { request: input.belt.requestId },
-      el("button", { type: "submit" }, "Cancel"),
-    ),
   );
+  if (input.showActions !== false) {
+    details.push(
+      actionForm(
+        REVIEW_NOTICE_ACTION,
+        { request: input.belt.requestId },
+        el("button", { type: "submit" }, "Review notice and continue"),
+      ),
+      actionForm(
+        CANCEL_NOTICE_ACTION,
+        { request: input.belt.requestId },
+        el("button", { type: "submit" }, "Cancel"),
+      ),
+    );
+  }
   const body = [
     el("section", { "aria-label": "Belt notice requires review" }, ...details),
   ];

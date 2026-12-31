@@ -62,8 +62,9 @@ type LoadedTool = {
 
 function displayTool(tool: ToolDefinition, warning = false): string {
   const schema = JSON.stringify(tool.inputSchema);
-  const description =
+  const rawDescription =
     typeof tool.description === "string" ? tool.description : "";
+  const description = rawDescription.replace(/\s+/gu, " ").trim();
   return `${warning ? "Warning: " : ""}${String(tool.name)} input schema: ${schema ?? "unavailable"}${description ? `\nDescription: ${description}` : ""}`;
 }
 

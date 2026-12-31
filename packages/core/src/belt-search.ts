@@ -56,10 +56,11 @@ function comparePlain(a: string, b: string): number {
 }
 
 function normalizeWords(text: string): string[] {
-  const parts = text
-    .normalize("NFKC")
-    .toLowerCase()
-    .split(/[^\p{L}\p{N}]+/u);
+  const parts =
+    text
+      .normalize("NFKC")
+      .toLowerCase()
+      .match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
   const words: string[] = [];
   for (const part of parts) {
     if (part.length === 0 || STOP_WORDS.has(part)) continue;
@@ -107,7 +108,10 @@ export function rankBelts(
   belts: readonly BeltCandidate[],
 ): BeltMatch[] {
   const activeNeeds: { raw: string; words: string[] }[] = [];
+  const seenNeeds = new Set<string>();
   for (const need of needs) {
+    if (seenNeeds.has(need)) continue;
+    seenNeeds.add(need);
     const words = normalizeWords(need);
     if (words.length > 0) {
       activeNeeds.push({ raw: need, words });
@@ -170,7 +174,10 @@ export async function searchBelts(o: {
   local(): Promise<readonly BeltCandidate[]>;
   publicBelts(): Promise<readonly IndexEntry[]>;
 }): Promise<BeltSearchResult> {
-  const localBelts = await o.local();
+  const needs = [...o.needs];
+  const localBelts = (await o.local()).map((candidate) =>
+    structuredClone(candidate),
+  );
 
   let publicUnavailable = false;
   let publicEntries: readonly IndexEntry[] = [];
@@ -188,7 +195,7 @@ export async function searchBelts(o: {
     })),
   ];
 
-  const matches = rankBelts(o.needs, candidates);
+  const matches = rankBelts(needs, candidates);
 
   if (matches.length === 0) {
     return {

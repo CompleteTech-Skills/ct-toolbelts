@@ -12,6 +12,10 @@ export type DeliveredSkill = {
 
 const MAX_FILE_BYTES = 256 * 1024;
 
+function displayFilePath(file: string): string {
+  return /[\s,"]/u.test(file) ? JSON.stringify(file) : file;
+}
+
 function descriptionFrom(contents: string): string | undefined {
   const lines = contents.replace(/^\uFEFF/, "").split(/\r?\n/);
   if (!/^---\s*$/.test(lines[0] ?? "")) return undefined;
@@ -60,6 +64,14 @@ async function readShippedFile(
   folder: CachedSkillFolder,
   file: string,
 ): Promise<string> {
+  if (file.startsWith('"')) {
+    try {
+      const decoded: unknown = JSON.parse(file);
+      if (typeof decoded === "string") file = decoded;
+    } catch {
+      // Keep invalid JSON as a raw path so the usual shipped-file check rejects it.
+    }
+  }
   if (
     !file ||
     file.startsWith("/") ||
@@ -142,7 +154,16 @@ export function createSkillReader(isLoaded: (name: string) => boolean): {
       const otherFiles = skill.folder.files.filter(
         (item) => item !== "SKILL.md",
       );
-      return `${instructions}\n\nFolder: ${resolve(skill.folder.path)}\nOther shipped files: ${otherFiles.length ? otherFiles.join(", ") : "none"}. Pass the file path as file to read one.`;
+      const folder = `\n\nFolder: ${resolve(skill.folder.path)}\n`;
+      if (
+        otherFiles.length &&
+        otherFiles.every((item) => !/[\s,"]/u.test(item))
+      )
+        return `${instructions}${folder}Other shipped files: ${otherFiles.join(", ")}. Pass the file path as file to read one.`;
+      const listing = otherFiles.length
+        ? otherFiles.map((item) => `- ${displayFilePath(item)}`).join("\n")
+        : "none";
+      return `${instructions}${folder}Other shipped files (pass one listed path as file to read it; quoted paths are JSON strings):\n${listing}`;
     },
   };
 }
