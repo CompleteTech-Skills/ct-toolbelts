@@ -178,6 +178,32 @@ function resolveStatus(
   return "persisting";
 }
 
+// Matching field and line numbers alone cannot distinguish deleting the first
+// broken item from fixing the last one. Only attribute a partial change when
+// the tracker pairs the smaller side and an unchanged occurrence before the
+// gap and a moved occurrence after it locate the change (e.g. a middle fix).
+function canLocateChange(
+  status: "shrunk" | "expanded",
+  unchanged: TrackedBeltDiagnostic[],
+  moved: TrackedBeltDiagnostic[],
+  disappeared: TrackedBeltDiagnostic[],
+  added: TrackedBeltDiagnostic[],
+): boolean {
+  const shrinking = status === "shrunk";
+  const side = shrinking ? "previousLine" : "line";
+  const changes = shrinking ? disappeared : added;
+  const unmatched = shrinking ? added : disappeared;
+  const before = unchanged[0]?.[side];
+  const after = moved.at(-1)?.[side];
+  if (unmatched.length || before === undefined || after === undefined) {
+    return false;
+  }
+  return changes.every((change) => {
+    const line = change[side];
+    return line !== undefined && before < line && line < after;
+  });
+}
+
 function buildGroupProgress(
   key: string,
   prevGroup: BeltDiagnosticGroup | undefined,
@@ -229,14 +255,13 @@ function buildGroupProgress(
     };
   }
 
-  // Exact field/line overlap does not identify an occurrence when a duplicate
-  // is inserted or removed beside it. Keep every current occurrence visible,
-  // but make no resolved or introduced claims for that indistinguishable set.
+  const previousCount = previousLocations.length;
+  const currentCount = currentLocations.length;
+  const status = resolveStatus(previousCount, currentCount);
   if (
-    unchanged.length === 1 &&
-    disappeared.length + added.length === 1 &&
-    ((previousLocations.length === 1 && currentLocations.length === 2) ||
-      (previousLocations.length === 2 && currentLocations.length === 1))
+    (status === "shrunk" || status === "expanded") &&
+    (ambiguous.length > 0 ||
+      !canLocateChange(status, unchanged, moved, disappeared, added))
   ) {
     const previousLines = previousLocations.map((location) => location.line);
     const currentLines = currentLocations.map((location) => location.line);
@@ -246,17 +271,17 @@ function buildGroupProgress(
       message: source.message,
       fix: source.fix,
       line: location.line,
-      previousLines: [...previousLines],
-      currentLines: [...currentLines],
+      previousLines,
+      currentLines,
     }));
     return {
       fieldShape: source.fieldShape,
       message: source.message,
       fix: source.fix,
-      status: resolveStatus(previousLocations.length, currentLocations.length),
-      previousCount: previousLocations.length,
-      currentCount: currentLocations.length,
-      survivingCount: currentLocations.length,
+      status,
+      previousCount,
+      currentCount,
+      survivingCount: currentCount,
       resolvedCount: 0,
       introducedCount: 0,
       previousLocations,
@@ -269,52 +294,7 @@ function buildGroupProgress(
         moved: [],
         disappeared: [],
         added: [],
-        ambiguous: [...ambiguous, ...ambiguousOccurrences],
-      },
-    };
-  }
-
-  // A two-to-one shrink without an unchanged occurrence has no reliable way
-  // to identify which previous occurrence was repaired. In particular, an
-  // item can move to another index as a neighboring item is fixed, producing
-  // the same readBelt result as fixing the other item and inserting a valid
-  // item above it. Keep the survivor visible without naming a resolved item.
-  if (
-    previousLocations.length === 2 &&
-    currentLocations.length === 1 &&
-    unchanged.length === 0
-  ) {
-    const [location] = currentLocations;
-    const ambiguousOccurrence: TrackedBeltDiagnostic = {
-      status: "ambiguous",
-      field: location!.field,
-      message: source.message,
-      fix: source.fix,
-      line: location!.line,
-      previousLines: previousLocations.map((item) => item.line),
-      currentLines: currentLocations.map((item) => item.line),
-    };
-    return {
-      fieldShape: source.fieldShape,
-      message: source.message,
-      fix: source.fix,
-      status: "shrunk",
-      previousCount: 2,
-      currentCount: 1,
-      survivingCount: 1,
-      resolvedCount: 0,
-      introducedCount: 0,
-      previousLocations,
-      currentLocations,
-      survivingLocations: currentLocations.map(copyLocation),
-      resolvedLocations: [],
-      introducedLocations: [],
-      tracked: {
-        unchanged: [],
-        moved: [],
-        disappeared: [],
-        added: [],
-        ambiguous: [...ambiguous, ambiguousOccurrence],
+        ambiguous: ambiguousOccurrences,
       },
     };
   }
@@ -375,14 +355,11 @@ function buildGroupProgress(
   }
   introducedLocations.sort(compareLocations);
 
-  const previousCount = previousLocations.length;
-  const currentCount = currentLocations.length;
-
   return {
     fieldShape: source.fieldShape,
     message: source.message,
     fix: source.fix,
-    status: resolveStatus(previousCount, currentCount),
+    status,
     previousCount,
     currentCount,
     survivingCount: survivingLocations.length,
@@ -408,9 +385,10 @@ function buildGroupProgress(
  * (`groupRepeatedBeltProblems`) with edit tracking (`trackBeltDiagnosticEdits`).
  * Preserves original field and line references for each side, reports surviving,
  * resolved, and newly introduced occurrences per repeated fix group (including
- * groups that shrink to a single problem), and treats an unreadable replacement
- * as an interruption without claiming repairs succeeded. Never edits or partly
- * loads a belt.
+ * groups that shrink to a single problem). Indistinguishable insertions and
+ * deletions retain current locations and before/after counts without naming
+ * a specific repair or addition. Unreadable replacements interrupt validation.
+ * Never edits or partly loads a belt.
  */
 export function summarizeBeltRepeatFixProgress(
   previous: ReadBeltResult,

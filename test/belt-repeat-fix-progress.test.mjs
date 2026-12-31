@@ -295,6 +295,77 @@ test("keeps single duplicate insertions and deletions ambiguous", () => {
   );
 });
 
+function assertAmbiguousChange(previous, current) {
+  const progress = summarizeBeltRepeatFixProgress(previous, current);
+  const [group] = progress.groups;
+  const before = previous.problems.length;
+  const after = current.problems.length;
+  assert.equal(group.status, before > after ? "shrunk" : "expanded");
+  assert.equal(group.previousCount, before);
+  assert.equal(group.currentCount, after);
+  assert.equal(group.survivingCount, after);
+  assert.deepEqual(group.survivingLocations, group.currentLocations);
+  assert.equal(group.resolvedCount, 0);
+  assert.equal(group.introducedCount, 0);
+  assert.deepEqual(group.resolvedLocations, []);
+  assert.deepEqual(group.introducedLocations, []);
+  assert.deepEqual(group.tracked.disappeared, []);
+  assert.deepEqual(group.tracked.added, []);
+  assert.deepEqual(
+    group.tracked.ambiguous.map(({ field, line }) => [field, line]),
+    current.problems.map(({ field, line }) => [field, line]),
+  );
+  const text = formatBeltRepeatFixProgress(progress);
+  assert.ok(text.includes(`(${before} -> ${after})`));
+  assert.doesNotMatch(text, /resolved:|new:/);
+}
+
+for (const [before, after] of [
+  [3, 2],
+  [4, 3],
+  [4, 2],
+  [4, 1],
+]) {
+  test(`deleting the first broken skills leaves ${before} -> ${after} ambiguous`, () => {
+    const names = ["alpha", "beta", "gamma", "delta"].slice(0, before);
+    const broken = names.map((name) =>
+      skillYaml(name, { includeCommit: false }),
+    );
+    const read = (items) =>
+      readBelt(beltYaml("duplicate-edit", items), "portable");
+    const original = read(broken);
+    const deletedFirst = read(broken.slice(before - after));
+    const fixedLast = read(
+      names.map((name, i) => skillYaml(name, { includeCommit: i >= after })),
+    );
+
+    assert.equal(original.problems.length, before);
+    assert.equal(deletedFirst.problems.length, after);
+    assert.deepEqual(deletedFirst, fixedLast);
+    assertAmbiguousChange(original, deletedFirst);
+    assertAmbiguousChange(deletedFirst, original);
+  });
+}
+
+test("a shift among survivors cannot identify a missing trailing occurrence", () => {
+  const [alpha, beta, gamma] = ["alpha", "beta", "gamma"].map((name) =>
+    skillYaml(name, { includeCommit: false }),
+  );
+  const read = (items) =>
+    readBelt(beltYaml("shifted-shrink", items), "portable");
+  const original = read([alpha, beta, gamma]);
+  for (const survivors of [
+    ["# shifted", beta, gamma],
+    [beta, "# shifted", gamma],
+    [skillYaml("valid"), beta, skillYaml("other"), gamma],
+  ]) {
+    const current = read(survivors);
+    assert.equal(current.problems.length, 2);
+    assertAmbiguousChange(original, current);
+    assertAmbiguousChange(current, original);
+  }
+});
+
 test("keeps an unanchored two-to-one shrink ambiguous", () => {
   const alpha = skillYaml("alpha", { includeCommit: false });
   const beta = skillYaml("beta", { includeCommit: false });
