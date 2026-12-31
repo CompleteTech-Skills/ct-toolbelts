@@ -202,7 +202,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
   assert.deepEqual(saveQuestionRefs(completion), []);
 
   const unrelatedSkill = {
-    ref: { kind: "skill", id: a11yHit.id },
+    ref: { kind: "skill", id: "session:a11y-audit" },
     item: makeSkillItem(
       "github.com/example/a11y",
       "skills/a11y-audit",
@@ -212,7 +212,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
     foundOn: "skills.sh",
   };
   const removedSkill = {
-    ref: { kind: "skill", id: oldMobileHit.id },
+    ref: { kind: "skill", id: "session:mobile-check" },
     item: makeSkillItem(
       "github.com/example/mobile",
       "skills/mobile-check",
@@ -303,7 +303,7 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
   assert.deepEqual(replacementHit.foundOn, ["skillsmp"]);
 
   const replacementSkill = {
-    ref: { kind: "skill", id: replacementHit.id },
+    ref: { kind: "skill", id: "session:mobile-check-alt" },
     item: makeSkillItem(
       "github.com/example/mobile-alt",
       "skills/mobile-check-alt",
@@ -330,87 +330,63 @@ async function runReopenAndReplaceScenario({ usePartialBelt }) {
     { status: "waiting", message: "approval pending" },
   );
   assert.deepEqual(replacementLoader.calls, ["waiting"]);
-  assert.deepEqual(completion.missing(), [
-    ...uncoveredBase,
-    "check mobile layout",
-  ]);
-  assert.deepEqual(completion.added(), [
-    { ref: unrelatedSkill.ref, item: unrelatedSkill.item },
-  ]);
-  assert.deepEqual(
-    saveQuestionRefs(completion),
-    sortRefs([unrelatedSkill.ref]),
-  );
-  assert.deepEqual(
-    completion.candidates().results.map((entry) => entry.foundOn),
-    [["skillsmp"]],
-  );
-  assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
+  function assertStillWaiting() {
+    assert.deepEqual(completion.missing(), [
+      ...uncoveredBase,
+      "check mobile layout",
+    ]);
+    assert.deepEqual(completion.candidates(), replacementResults);
+    assert.deepEqual(completion.added(), [
+      { ref: unrelatedSkill.ref, item: unrelatedSkill.item },
+    ]);
+    assert.deepEqual(saveQuestionRefs(completion), [unrelatedSkill.ref]);
+    assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
+  }
+  assertStillWaiting();
 
-  // Old source metadata and the removed skill reference cannot return once the
-  // candidate pool has moved to the replacement source.
-  let refusedLoadCalls = 0;
-  const refusedLoader = async () => {
-    refusedLoadCalls += 1;
-    return { status: "loaded" };
-  };
-  await assert.rejects(
-    completion.addSelected({
-      need: "check mobile layout",
-      resultId: replacementHit.id,
-      draftItem: {
-        ...replacementSkill,
-        foundOn: "skills.sh",
-      },
-      load: refusedLoader,
-    }),
-    RangeError,
+  // Keep the session ref fixed and change one field at a time to isolate
+  // stale source metadata, a mismatched repository, and an expired result ID.
+  async function assertRejectedRetry(resultId, draftItem, message) {
+    const loader = createRecordingLoader([]);
+    await assert.rejects(
+      completion.addSelected({
+        need: "check mobile layout",
+        resultId,
+        draftItem,
+        load: loader.load,
+      }),
+      new RangeError(message),
+    );
+    assert.deepEqual(loader.calls, []);
+    assertStillWaiting();
+  }
+
+  await assertRejectedRetry(
+    replacementHit.id,
+    { ...replacementSkill, foundOn: "skills.sh" },
+    `Draft item foundOn (skills.sh) does not belong to search result ${replacementHit.id}`,
   );
-  await assert.rejects(
-    completion.addSelected({
-      need: "check mobile layout",
-      resultId: replacementHit.id,
-      draftItem: {
-        ...replacementSkill,
-        item: makeSkillItem(
-          "github.com/example/mobile-alt",
-          "skills/mobile-check-alt",
-          "mobile-check-alt",
-          ["skills.sh"],
-        ),
-      },
-      load: refusedLoader,
-    }),
-    RangeError,
+  await assertRejectedRetry(
+    replacementHit.id,
+    {
+      ...replacementSkill,
+      item: { ...replacementSkill.item, found_on: ["skills.sh"] },
+    },
+    `Draft skill found_on source (skills.sh) does not belong to search result ${replacementHit.id}`,
   );
-  await assert.rejects(
-    completion.addSelected({
-      need: "check mobile layout",
-      resultId: replacementHit.id,
-      draftItem: removedSkill,
-      load: refusedLoader,
-    }),
-    RangeError,
+  await assertRejectedRetry(
+    replacementHit.id,
+    {
+      ...replacementSkill,
+      item: { ...replacementSkill.item, repo: removedSkill.item.repo },
+    },
+    `Draft skill repository (${removedSkill.item.repo}) does not match search result (${replacementHit.origin.repo})`,
   );
-  await assert.rejects(
-    completion.addSelected({
-      need: "check mobile layout",
-      resultId: oldMobileHit.id,
-      draftItem: removedSkill,
-      load: refusedLoader,
-    }),
-    RangeError,
+  await assertRejectedRetry(
+    oldMobileHit.id,
+    replacementSkill,
+    `Search result not found in combined results: ${oldMobileHit.id}`,
   );
-  assert.equal(refusedLoadCalls, 0);
-  assert.deepEqual(completion.missing(), [
-    ...uncoveredBase,
-    "check mobile layout",
-  ]);
-  assert.deepEqual(
-    saveQuestionRefs(completion),
-    sortRefs([unrelatedSkill.ref]),
-  );
-  assertOriginalBeltUnchanged(completion, originalBelt, originalSnapshot);
 
   // Retry the replacement and verify completion, save candidates, and
   // non-return of the removed skill.
