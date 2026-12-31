@@ -258,3 +258,40 @@ test("uses page task matching to decide whether the current filters are empty", 
   assert.equal(undo.control, null);
   assert.equal(undo.announcement, null);
 });
+
+test("ignores non-searchable task filters in both filter states", () => {
+  const entries = [
+    entry("docs", { category: "documents-and-files", task: "convert PDFs" }),
+    entry("security", { category: "security", task: "scan packages" }),
+  ];
+
+  const emptyPrevious = buildFilterUndoLastChange(
+    entries,
+    { task: "..." },
+    { category: "missing" },
+    "",
+  );
+  assert.equal(emptyPrevious.available, false);
+  assert.equal(emptyPrevious.control, null);
+
+  const nonSearchableCurrent = buildFilterUndoLastChange(
+    entries,
+    { category: "documents-and-files" },
+    { task: "   ", category: "security" },
+    "",
+  );
+  assert.equal(nonSearchableCurrent.available, false);
+  assert.equal(nonSearchableCurrent.control, null);
+
+  const retainedPreviousFilter = buildFilterUndoLastChange(
+    entries,
+    { task: "...", category: "documents-and-files" },
+    { category: "missing" },
+    "",
+  );
+  assert.equal(retainedPreviousFilter.available, true);
+  assert.deepEqual(
+    retainedPreviousFilter.restoredEntries.map(({ id }) => id),
+    ["docs"],
+  );
+});

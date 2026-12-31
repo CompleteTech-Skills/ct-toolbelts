@@ -52,6 +52,15 @@ export function buildFilterUndoLastChange(
   );
   const previous = copyFilters(previousFilters);
   const current = copyFilters(currentFilters);
+  if (
+    previous.task !== undefined &&
+    !/[\p{L}\p{M}\p{N}]/u.test(previous.task)
+  ) {
+    delete previous.task;
+  }
+  if (current.task !== undefined && !/[\p{L}\p{M}\p{N}]/u.test(current.task)) {
+    delete current.task;
+  }
   const queryText = searchText.trim();
   const effectiveText = /[\p{L}\p{M}\p{N}]/u.test(queryText) ? queryText : "";
   const currentEntries = inferredEntries.filter((entry) =>
