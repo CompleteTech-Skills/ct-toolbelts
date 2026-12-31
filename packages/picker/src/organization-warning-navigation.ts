@@ -67,10 +67,46 @@ function countText(count: number, noun: string): string {
   return `${count} ${noun}${count === 1 ? "" : "s"}`;
 }
 
+function selectionChangeNotice(
+  organizations: readonly OwnOrganization[],
+  filter: OrganizationWarningFilter,
+  selectedLogin: string | null,
+  previous: OrganizationWarningNavigationState | undefined,
+  requested: string | null,
+): string | null {
+  if (
+    filter !== "unchecked" ||
+    previous?.filter !== "unchecked" ||
+    requested === null
+  ) {
+    return null;
+  }
+  const visible = filteredOrganizations(organizations, filter);
+  if (
+    visible.some(
+      (organization) => normalizedLogin(organization.login) === requested,
+    )
+  ) {
+    return null;
+  }
+  const confirmed = organizations.some(
+    (organization) =>
+      normalizedLogin(organization.login) === requested &&
+      organization.membership === "confirmed",
+  );
+  const reason = confirmed
+    ? `${requested} is no longer in the unchecked list because GitHub membership is confirmed in the supplied snapshot. Select All (${organizations.length}) to view ${requested}.`
+    : `${requested} is no longer in the unchecked list because it was removed from the supplied snapshot.`;
+  return selectedLogin === null
+    ? reason
+    : `${reason} Selection moved to ${selectedLogin}.`;
+}
+
 function buildView(
   organizations: readonly OwnOrganization[],
   filter: OrganizationWarningFilter,
   selectedLogin: string | null,
+  notice: string | null,
 ): PickerView {
   const uncheckedCount = organizations.filter(
     (organization) => organization.membership === "unchecked",
@@ -115,6 +151,10 @@ function buildView(
       ),
     ),
   ];
+
+  if (notice !== null) {
+    body.push(el("p", {}, notice));
+  }
 
   if (organizations.length === 0) {
     body.push(
@@ -170,7 +210,7 @@ function buildView(
   return {
     title: "Organization membership warnings",
     body,
-    announcement: `${countAnnouncement} ${filter === "unchecked" ? "Filtered to unchecked organizations." : "Showing all organizations."}${visible.length === 0 && filter === "unchecked" && organizations.length > 0 ? " The filtered list is empty; use All to return to the full list." : ""}`,
+    announcement: `${countAnnouncement} ${filter === "unchecked" ? "Filtered to unchecked organizations." : "Showing all organizations."}${notice === null ? "" : ` ${notice}`}${visible.length === 0 && filter === "unchecked" && organizations.length > 0 ? " The filtered list is empty; use All to return to the full list." : ""}`,
   };
 }
 
@@ -215,11 +255,18 @@ function makeState(
   if (selectedLogin === null && visible.length > 0) {
     selectedLogin = normalizedLogin(visible[0].login);
   }
+  const notice = selectionChangeNotice(
+    snapshot,
+    filter,
+    selectedLogin,
+    options.previous,
+    requested,
+  );
   return {
     filter,
     organizations: snapshot,
     selectedLogin,
-    view: buildView(snapshot, filter, selectedLogin),
+    view: buildView(snapshot, filter, selectedLogin, notice),
   };
 }
 
