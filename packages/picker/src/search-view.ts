@@ -93,10 +93,23 @@ function searchForm(text: string): ViewNode {
 }
 
 function renderSkipped(skipped: readonly SkippedSource[]): ViewNode {
+  const counts = new Map<SkippedSource["reason"], number>();
+  for (const { reason } of skipped) {
+    counts.set(reason, (counts.get(reason) ?? 0) + 1);
+  }
+  const summary = [
+    countLabel(skipped.length, "skipped source", "skipped sources"),
+    ...Array.from(
+      counts,
+      ([reason, count]) => `${SKIPPED_REASON_LABELS[reason]} (${count})`,
+    ),
+  ].join(" · ");
+
   return el(
     "section",
     { "aria-label": "Skipped sources" },
     el("h3", {}, "Skipped sources"),
+    el("p", {}, summary),
     el(
       "ul",
       {},
@@ -346,8 +359,10 @@ export function searchView(s: SearchState): PickerView {
         searchForm(s.text),
         el("h2", {}, "Offline"),
         el("p", { class: "error" }, "You are offline. Showing saved results."),
-        renderSkipped(s.skipped),
       ];
+      if (s.skipped.length > 0) {
+        body.push(renderSkipped(s.skipped));
+      }
       if (s.beltNotice !== undefined) {
         body.push(renderBeltNotice(s.beltNotice, s.rows));
       }
