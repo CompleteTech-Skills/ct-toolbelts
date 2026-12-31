@@ -80,6 +80,29 @@ test("freezes resident expansion while counting retained and omitted residents",
   });
 });
 
+test("does not freeze a resident tool that the score calculator excludes", () => {
+  const input = {
+    items: [
+      {
+        kind: "tool",
+        tokens: 500,
+        loaded: true,
+        resident: true,
+        definitionInContext: false,
+      },
+      { kind: "skill", tokens: 100, loaded: true },
+    ],
+    freeContext: 5_000,
+  };
+
+  assert.equal(calculateLoadScore(input).display, "5.5");
+  const result = calculateScoreRoundingHeadroom(input, 1);
+  assert.equal(result.status, "finite");
+  assert.ok(result.minimumTokens <= input.items[1].tokens);
+  assert.ok(result.maximumTokens >= input.items[1].tokens);
+  assertRangeMatchesMeasuredScore(input, 1);
+});
+
 test("preserves the five documented scores and unknown handling", () => {
   const examples = [
     [20, 900, { totalContext: 1_000_000 }, "14.5"],

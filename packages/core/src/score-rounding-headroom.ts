@@ -32,7 +32,10 @@ export function calculateScoreRoundingHeadroom(
     input.freeContext === undefined
       ? input.items
       : input.items.map((item) =>
-          item.resident
+          item.resident &&
+          (item.residentTokens !== undefined ||
+            (item.inContext !== false &&
+              !(item.kind === "tool" && item.definitionInContext === false)))
             ? { ...item, residentTokens: item.residentTokens ?? item.tokens }
             : item,
         );
