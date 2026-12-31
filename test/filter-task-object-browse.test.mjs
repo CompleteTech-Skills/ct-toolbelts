@@ -145,6 +145,35 @@ test("keeps overlapping object phrases as distinct groups", () => {
   );
 });
 
+test("trims padded object names so listed groups can be selected", () => {
+  const entries = [
+    makeEntry("padded", "Secret Finder", {
+      tasks: {
+        value: [{ verb: "find", object: " secrets " }],
+        origin: "stated",
+      },
+    }),
+  ];
+
+  const listed = buildTaskObjectBrowse(entries, {});
+  assert.equal(listed.groups.length, 1);
+  assert.equal(listed.groups[0].object, "secrets");
+
+  const selected = buildTaskObjectBrowse(
+    entries,
+    {},
+    {
+      selectedObject: listed.groups[0].object,
+    },
+  );
+  assert.equal(selected.objectUnavailable, false);
+  assert.equal(selected.selectedGroup?.object, "secrets");
+  assert.deepEqual(
+    selected.selectedGroup?.tasks.map((task) => task.task),
+    ["find  secrets "],
+  );
+});
+
 test("counts a multi-task entry once per object group and once per full task", () => {
   const entries = [
     makeEntry("multi", "Secret & Config Guard", {

@@ -249,12 +249,13 @@ export function buildTaskObjectBrowse(
     }
 
     for (const task of markedTasks.value) {
-      const objectKey = task.object.toLowerCase();
+      const object = task.object.trim();
+      const objectKey = object.toLowerCase();
       let accumulator = grouped.get(objectKey);
       if (accumulator === undefined) {
         accumulator = {
           key: objectKey,
-          object: task.object,
+          object,
           entryOrigins: new Map<IndexEntry, FieldOrigin>(),
           tasks: new Map<string, Task>(),
         };
