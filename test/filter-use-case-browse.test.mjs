@@ -158,6 +158,46 @@ test("lowercase lookalikes with distinct index queries stay selectable after ref
   }
 });
 
+test("cleaning the displayed wording preserves the original index query and selection", () => {
+  const raw = "ΕΛΕΓΧΟΣ\uFEFFΑΡΧΕΙΩΝ";
+  const display = "ΕΛΕΓΧΟΣ ΑΡΧΕΙΩΝ";
+  const original = checkIndexEntry(entry("original", [raw]));
+  const other = checkIndexEntry(entry("other", [display]));
+  const entries = [original, other];
+  assert.equal(searchIndex([original], { filters: { useCase: raw } }).total, 1);
+  assert.equal(
+    searchIndex([original], { filters: { useCase: display } }).total,
+    0,
+  );
+
+  const initial = useCaseBrowseView([original]);
+  const option = choices(initial)[1];
+  assert.equal(text(option), `${display} (1 result, 1 stated by the source)`);
+  assert.equal(option.attrs.value, raw);
+  const selected = submit(initial, /^Show results$/, {
+    useCase: [option.attrs.value],
+  });
+  const view = useCaseBrowseView(entries, selected.filters);
+  assert.deepEqual(elements(view.body, "h3").map(text), [original.name]);
+  assert.ok(view.announcement.includes(`Use case “${display}”`));
+  const options = choices(view).slice(1);
+  assert.deepEqual(options.map((node) => node.attrs.value).sort(), [
+    display,
+    raw,
+  ]);
+  assert.equal(options.find((node) => node.attrs.selected).attrs.value, raw);
+  assert.deepEqual(submit(view, /^Show results$/), selected);
+
+  const refreshed = useCaseBrowseView([other], selected.filters);
+  assert.match(refreshed.announcement, /^0 results.*no longer available/);
+  assert.equal(
+    text(choices(refreshed)[1]),
+    `${display} (0 results, no longer available for these filters)`,
+  );
+  assert.equal(choices(refreshed)[2].attrs.value, display);
+  assert.deepEqual(submit(refreshed, /^Show results$/), selected);
+});
+
 function limitedUseCaseReads(entries) {
   let reads = 0;
   return entries.map((item) => {
@@ -217,6 +257,41 @@ test("10,000 distinct queries sharing a match reuse the full origin counts", () 
       text(option),
       `${option.attrs.value} (10000 results, 7500 stated by the source, 2500 worked out by Tool Belts)`,
     );
+  }
+});
+
+test("distinct version suffixes do not cause repeated tokenization for each shorter query", (t) => {
+  const shared = exportLabel((1 << formats.length) - 1);
+  const entries = Array.from({ length: 2048 }, (_, i) =>
+    checkIndexEntry(
+      entry(String(i), undefined, {
+        kind: stated("tool"),
+        useCases: {
+          value: [`${shared} v${i}`, exportLabel(i + 1)],
+          origin: i % 4 === 0 ? "worked-out" : "stated",
+        },
+      }),
+    ),
+  );
+
+  const normalize = String.prototype.normalize;
+  let calls = 0;
+  const spy = t.mock.method(String.prototype, "normalize", function (form) {
+    if (++calls > entries.length * 10) assert.fail("Repeated tokenization");
+    return normalize.call(this, form);
+  });
+  const options = choices(useCaseBrowseView(entries));
+  spy.mock.restore();
+  assert.equal(options.length, entries.length * 2 + 1);
+  for (const option of options.slice(1)) {
+    const label = option.attrs.value;
+    const version = label.match(/ v(\d+)$/);
+    const counts = !version
+      ? "2048 results, 1536 stated by the source, 512 worked out by Tool Belts"
+      : Number(version[1]) % 4 === 0
+        ? "1 result, 1 worked out by Tool Belts"
+        : "1 result, 1 stated by the source";
+    assert.equal(text(option), `${label} (${counts})`);
   }
 });
 
@@ -325,6 +400,9 @@ test("unselected counts agree with the index for whole phrases and both origins"
         origin: "worked-out",
       },
     }),
+    entry("endings", ["glass", "us", "news", "as"]),
+    entry("stems", ["glas", "u", "new", "a", "s", "is"]),
+    entry("substring", ["記事is", "記事s", "glass記事", "as記事"]),
   ];
   const view = useCaseBrowseView([...entries, structuredClone(entries[3])]);
   for (const option of choices(view).slice(1)) {

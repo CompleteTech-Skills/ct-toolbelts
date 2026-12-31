@@ -4,7 +4,6 @@ import {
   hasEffectiveQueryText,
   rankIndexEntries,
   searchTermKey,
-  searchValueMatchesQueryWord,
   type IndexFilters,
 } from "../../core/src/index-search.ts";
 import {
@@ -84,7 +83,7 @@ function useCaseOption(
   return el(
     "option",
     { value, ...(selected ? { selected: true } : {}) },
-    `${value} (${description.join(", ")})`,
+    `${cleanOneLine(value)} (${description.join(", ")})`,
   );
 }
 
@@ -92,23 +91,19 @@ function useCaseOption(
 // need a full-width bitmap when the index has thousands of distinct labels.
 type BitSet = Map<number, number>;
 
-function addBit(set: BitSet | undefined, id: number) {
-  if (!set) return;
+function addBit(set: BitSet, id: number) {
   const block = id >>> 5;
   set.set(block, (set.get(block) ?? 0) | (1 << (id % 32)));
 }
 
-type Phrase = {
-  raw: string;
-  entries: BitSet;
-  counts: OriginCounts;
-};
-type Label = { value: string; queryKey: string; candidates: BitSet[] };
+type Phrase = { words: string[]; positions: number[] };
+type TermBucket = { positions: BitSet; fullRows: number };
+type Label = { value: string; queryKey: string; candidates: TermBucket[] };
 
 const SUBSTRING_WORD =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 
-function fieldWords(value: string) {
+function fieldWords(value: string): string[] {
   return (
     value
       .normalize("NFKC")
@@ -117,7 +112,7 @@ function fieldWords(value: string) {
   );
 }
 
-function useCaseKeys(value: string) {
+function useCaseKeys(value: string, words = fieldWords(value)) {
   let queryKey = searchTermKey(value);
   if (SUBSTRING_WORD.test(queryKey)) {
     // The index keeps a trailing "s" on substring queries only. Replace
@@ -125,55 +120,55 @@ function useCaseKeys(value: string) {
     const stems = queryKey
       .split(" ")
       .filter((word) => !SUBSTRING_WORD.test(word));
-    const substrings = fieldWords(value).filter((word) =>
-      SUBSTRING_WORD.test(word),
-    );
+    const substrings = words.filter((word) => SUBSTRING_WORD.test(word));
     queryKey = [...stems, ...new Set(substrings)].sort().join(" ");
   }
-  // Lowercase wording alone can hide differences introduced by NFKC.
-  return { labelKey: `${value.toLowerCase()}\0${queryKey}`, queryKey };
+  // Cleaning whitespace can change contextual lowercasing (e.g. Greek sigma).
+  // Group by displayed wording only when the original queries also agree.
+  const wording = cleanOneLine(value).toLowerCase();
+  return { labelKey: `${wording}\0${queryKey}`, queryKey };
 }
 
 function indexPhrases(scope: readonly IndexEntry[]) {
-  const byValue = new Map<string, Phrase>();
+  // Each phrase position gets a separate row of entry bits. Align rows on
+  // block boundaries so an intersection already gives us an entry mask.
+  const blocks = Math.ceil(scope.length / 32);
+  const phrases = new Map<string, Phrase>();
   const statedMask: BitSet = new Map();
   let labelled = 0;
+  let stated = 0;
   for (const entry of scope) {
     const uses = entry.useCases;
     if (!uses?.value.length) continue;
-    // The scope already has unique IDs. Give each labelled entry one bit.
     const id = labelled++;
-    const origin = uses.origin === "stated" ? "stated" : "workedOut";
-    if (origin === "stated") addBit(statedMask, id);
-    for (const raw of new Set(uses.value)) {
-      let phrase = byValue.get(raw);
+    if (uses.origin === "stated") {
+      addBit(statedMask, id);
+      stated++;
+    }
+    for (const [row, value] of uses.value.entries()) {
+      let phrase = phrases.get(value);
       if (!phrase) {
-        phrase = {
-          raw,
-          entries: new Map(),
-          counts: { stated: 0, workedOut: 0 },
-        };
-        byValue.set(raw, phrase);
+        phrase = { words: fieldWords(value), positions: [] };
+        phrases.set(value, phrase);
       }
-      addBit(phrase.entries, id);
-      phrase.counts[origin]++;
+      phrase.positions.push(row * blocks * 32 + id);
     }
   }
-  return { phrases: [...byValue.values()], statedMask, labelled };
+  const totals = { stated, workedOut: labelled - stated };
+  return { phrases, statedMask, labelled, blocks, totals };
 }
 
 function indexUseCases(scope: readonly IndexEntry[]) {
-  const index = indexPhrases(scope);
+  const { phrases, statedMask, labelled, blocks, totals } = indexPhrases(scope);
   const labels = new Map<string, Label>();
-  const byTerm = new Map<string, BitSet>();
-  for (const { raw } of index.phrases) {
-    const value = cleanOneLine(raw);
-    const { labelKey, queryKey } = useCaseKeys(value);
+  const byTerm = new Map<string, TermBucket>();
+  for (const [value, { words }] of phrases) {
+    const { labelKey, queryKey } = useCaseKeys(value, words);
     if (!queryKey || labels.has(labelKey)) continue;
     const candidates = queryKey.split(" ").map((term) => {
       let bucket = byTerm.get(term);
       if (!bucket) {
-        bucket = new Map();
+        bucket = { positions: new Map(), fullRows: 0 };
         byTerm.set(term, bucket);
       }
       return bucket;
@@ -181,51 +176,49 @@ function indexUseCases(scope: readonly IndexEntry[]) {
     labels.set(labelKey, { value, queryKey, candidates });
   }
 
-  // Keep stop words in the field index for filters made only of stop words.
-  // Only CJK and Thai query terms need matches inside longer words.
+  function indexTerm(term: string, positions: number[]) {
+    const bucket = byTerm.get(term);
+    if (bucket) {
+      for (const position of positions) addBit(bucket.positions, position);
+    }
+  }
+
+  // Keep stop words in fields for queries made only of stop words. Match
+  // index-search's stemPluralS exactly, including short words and double s.
   const lengths = new Set(
     [...byTerm.keys()]
       .filter((term) => SUBSTRING_WORD.test(term))
       .map((term) => term.length),
   );
-  for (const [id, phrase] of index.phrases.entries()) {
-    for (const word of fieldWords(phrase.raw)) {
-      addBit(byTerm.get(word), id);
-      if (word.endsWith("s")) addBit(byTerm.get(word.slice(0, -1)), id);
-      if (!SUBSTRING_WORD.test(word)) continue;
+  for (const { words, positions } of phrases.values()) {
+    for (const word of words) {
+      if (!SUBSTRING_WORD.test(word)) {
+        const plural =
+          word.length > 2 && word.endsWith("s") && !word.endsWith("ss");
+        indexTerm(plural ? word.slice(0, -1) : word, positions);
+        continue;
+      }
       for (const length of lengths) {
         for (let i = 0; i <= word.length - length; i++) {
-          addBit(byTerm.get(word.slice(i, i + length)), id);
+          const term = word.slice(i, i + length);
+          if (SUBSTRING_WORD.test(term)) indexTerm(term, positions);
         }
       }
     }
   }
-  return { ...index, labels };
-}
 
-// Intersect term buckets before consulting the core phrase matcher. A query
-// can have thousands of candidates per word but very few in common.
-function* candidateIds(candidates: BitSet[]) {
-  const smallest = candidates.reduce((a, b) => (a.size <= b.size ? a : b));
-  for (const [block, bits] of smallest) {
-    let common = bits;
-    for (const bucket of candidates) {
-      common &= bucket.get(block) ?? 0;
-      if (!common) break;
-    }
-    while (common) {
-      // Locate and clear the lowest set bit.
-      yield block * 32 + 31 - Math.clz32(common & -common);
-      common &= common - 1;
+  // Up to 20 phrases per checked entry fit in one row mask. A term can
+  // cover a whole row even if every phrase has a different suffix.
+  for (const bucket of byTerm.values()) {
+    if (bucket.positions.size * 32 < labelled) continue;
+    const counts: number[] = [];
+    for (const [position, bits] of bucket.positions) {
+      const row = Math.floor(position / blocks);
+      counts[row] = (counts[row] ?? 0) + bitCount(bits);
+      if (counts[row] === labelled && row < 32) bucket.fullRows |= 1 << row;
     }
   }
-}
-
-function addsEntries(entries: BitSet, matches: BitSet) {
-  for (const [block, bits] of entries) {
-    if (bits & ~(matches.get(block) ?? 0)) return true;
-  }
-  return false;
+  return { labels, statedMask, labelled, blocks, totals };
 }
 
 // Count a 32-bit block in four lookups regardless of its density.
@@ -244,29 +237,33 @@ function bitCount(bits: number) {
 }
 
 function matchingCounts(
-  { value, candidates }: Label,
-  { phrases, statedMask, labelled }: ReturnType<typeof indexPhrases>,
+  { candidates }: Label,
+  { statedMask, labelled, blocks, totals }: ReturnType<typeof indexUseCases>,
 ): OriginCounts {
+  let fullRows = -1;
+  let smallest = candidates[0].positions;
+  for (const bucket of candidates) {
+    fullRows &= bucket.fullRows;
+    if (bucket.positions.size < smallest.size) smallest = bucket.positions;
+  }
+  if (fullRows) return totals;
   const matches: BitSet = new Map();
   let stated = 0;
   let workedOut = 0;
-  for (const id of candidateIds(candidates)) {
-    const phrase = phrases[id];
-    if (!addsEntries(phrase.entries, matches)) continue;
-    if (!searchValueMatchesQueryWord(phrase.raw, value)) continue;
-    if (phrase.counts.stated + phrase.counts.workedOut === labelled) {
-      return phrase.counts;
+  for (const [position, bits] of smallest) {
+    // Intersect within one phrase before folding rows onto the same entries.
+    const block = position % blocks;
+    const seen = matches.get(block) ?? 0;
+    let added = bits & ~seen;
+    for (const bucket of candidates) {
+      if (!added) break;
+      added &= bucket.positions.get(position) ?? 0;
     }
-    // Count only bits that earlier matching phrases haven't contributed.
-    for (const [block, bits] of phrase.entries) {
-      const seen = matches.get(block) ?? 0;
-      const added = bits & ~seen;
-      if (!added) continue;
-      matches.set(block, seen | added);
-      const mask = statedMask.get(block) ?? 0;
-      stated += bitCount(added & mask);
-      workedOut += bitCount(added & ~mask);
-    }
+    if (!added) continue;
+    matches.set(block, seen | added);
+    const mask = statedMask.get(block) ?? 0;
+    stated += bitCount(added & mask);
+    workedOut += bitCount(added & ~mask);
     if (stated + workedOut === labelled) break;
   }
   return { stated, workedOut };
@@ -284,8 +281,7 @@ function useCaseField(
   ];
   // The old wording may disappear on refresh while the same words
   // still match another label. Keep the submitted filter in both cases.
-  const activeKey =
-    active === undefined ? "" : useCaseKeys(cleanOneLine(active)).labelKey;
+  const activeKey = active === undefined ? "" : useCaseKeys(active).labelKey;
   let note: string | undefined;
   if (active !== undefined && !labels.has(activeKey)) {
     if (scope.length > 0) {
@@ -416,7 +412,7 @@ export function useCaseBrowseView(
         el("button", { type: "submit", id: "clear-use-case" }, clear),
       ),
     );
-    announcement = `${announcement}. Use case “${active}”${note ? ` (${note})` : ""}.`;
+    announcement = `${announcement}. Use case “${cleanOneLine(active)}”${note ? ` (${note})` : ""}.`;
     if (matches.length === 0 && scope.length > 0) announcement += ` ${clear}.`;
   }
   body.push(retainContext(browse, text, active));
