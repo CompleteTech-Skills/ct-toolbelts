@@ -100,6 +100,7 @@ export function createSearchPickerActionLoop(
   let searchNotice: string | null = null;
   let returnState: SearchPreviewReturnState | null = null;
   let searchRevision = 0;
+  let selectionRevision = 0;
   let requestSequence = 0;
 
   const currentView = (): PickerView => {
@@ -112,6 +113,7 @@ export function createSearchPickerActionLoop(
     search: async (values) => {
       const text = singleValue(values, "text");
       if (text === undefined || text.length > 200) {
+        searchRevision += 1;
         state = {
           state: "error",
           text: text ?? "",
@@ -155,6 +157,7 @@ export function createSearchPickerActionLoop(
     "view-belt": async (values) => select(values),
 
     [SEARCH_PICKER_BACK_ACTION]: async () => {
+      selectionRevision += 1;
       if (snapshot === null || returnState === null) {
         previewView = null;
         return renderUpdate(currentView());
@@ -176,6 +179,8 @@ export function createSearchPickerActionLoop(
       searchNotice = null;
       return renderUpdate(currentView());
     }
+    const revision = searchRevision;
+    const selection = ++selectionRevision;
     returnState = updateSearchPreviewReturn(returnState, snapshot, values);
     const nextId =
       options.requestId?.() ?? `search-preview-${++requestSequence}`;
@@ -186,6 +191,9 @@ export function createSearchPickerActionLoop(
       resolveItems: options.resolveItems,
       previewScore: options.previewScore,
     });
+    if (revision !== searchRevision || selection !== selectionRevision) {
+      return renderUpdate(currentView());
+    }
     if (!outcome.ok) {
       state = returnToSearchResults(snapshot, returnState);
       searchNotice = outcome.message;

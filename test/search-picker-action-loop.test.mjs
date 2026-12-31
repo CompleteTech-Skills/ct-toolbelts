@@ -174,3 +174,84 @@ test("rendered belt and item controls preview and return to their query and pick
   await loop.actions["search-picker-back"]({ action: ["search-picker-back"] });
   assert.match(renderNodes(loop.currentView().body), /value="check websites"/);
 });
+
+test("a pending selection cannot replace results from a newer search", async () => {
+  let release;
+  const pendingResolution = new Promise((resolve) => {
+    release = resolve;
+  });
+  const loop = createSearchPickerActionLoop({
+    search: (text) => snapshot(text),
+    resolveItems: () => pendingResolution,
+    previewScore,
+  });
+  await loop.actions.search({ text: ["alpha"] });
+  const picking = loop.actions["pick-items"]({
+    action: ["pick-items"],
+    item: ["skill-check"],
+  });
+
+  await loop.actions.search({ text: ["beta"] });
+  release(resolved({ kind: "items" }));
+  await picking;
+
+  const html = renderNodes(loop.currentView().body);
+  assert.match(html, /value="beta"/);
+  assert.match(html, /Link checker/);
+  assert.doesNotMatch(html, /Load score/);
+});
+
+test("Back stays on results when a pending selection later resolves", async () => {
+  let release;
+  const pendingResolution = new Promise((resolve) => {
+    release = resolve;
+  });
+  const loop = createSearchPickerActionLoop({
+    search: (text) => snapshot(text),
+    resolveItems: () => pendingResolution,
+    previewScore,
+  });
+  await loop.actions.search({ text: ["alpha"] });
+  const picking = loop.actions["pick-items"]({
+    action: ["pick-items"],
+    item: ["skill-check"],
+  });
+
+  await loop.actions["search-picker-back"]({
+    action: ["search-picker-back"],
+  });
+  release(resolved({ kind: "items" }));
+  await picking;
+
+  const html = renderNodes(loop.currentView().body);
+  assert.match(html, /value="alpha"/);
+  assert.match(html, /Link checker/);
+  assert.doesNotMatch(html, /Load score/);
+});
+
+test("a newer selection stays visible when an older selection resolves", async () => {
+  let release;
+  const pendingResolution = new Promise((resolve) => {
+    release = resolve;
+  });
+  const loop = createSearchPickerActionLoop({
+    search: (text) => snapshot(text),
+    resolveItems: (target) =>
+      target.kind === "belt" ? resolved(target) : pendingResolution,
+    previewScore,
+  });
+  await loop.actions.search({ text: ["alpha"] });
+  const pickingItem = loop.actions["pick-items"]({
+    action: ["pick-items"],
+    item: ["skill-check"],
+  });
+  await loop.actions["view-belt"]({
+    action: ["view-belt"],
+    belt: ["belt-check"],
+  });
+  release(resolved({ kind: "items" }));
+  await pickingItem;
+
+  assert.match(renderNodes(loop.currentView().body), /Website checks/);
+  assert.match(renderNodes(loop.currentView().body), /Load score/);
+});
