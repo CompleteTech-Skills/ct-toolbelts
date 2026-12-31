@@ -121,15 +121,6 @@ function singleNonblank(values: ActionValues, key: string): string | null {
   return value;
 }
 
-function hasField(values: ActionValues, key: string): boolean {
-  return (
-    values !== null &&
-    typeof values === "object" &&
-    !Array.isArray(values) &&
-    Object.hasOwn(values, key)
-  );
-}
-
 function noticeNodes(notice: string | null | undefined): ViewNode[] {
   if (typeof notice !== "string") return [];
   const trimmed = notice.trim();
@@ -403,6 +394,7 @@ export function createServerOfferReviewLoop(
 
     const detailsView = serverOfferDetailsView(currentPlan, {
       choices: currentChoices,
+      previewId: activePreviewId,
       notice,
     });
     const body: ViewNode[] = [
@@ -504,15 +496,13 @@ export function createServerOfferReviewLoop(
         );
       }
 
-      if (hasField(values, "previewId")) {
-        const submittedId = singleNonblank(values, "previewId");
-        if (submittedId === null || submittedId !== activePreviewId) {
-          return renderUpdate(
-            buildCurrentView(
-              "This submission no longer matches the current import preview. Review the offers again.",
-            ),
-          );
-        }
+      const submittedId = singleNonblank(values, "previewId");
+      if (submittedId === null || submittedId !== activePreviewId) {
+        return renderUpdate(
+          buildCurrentView(
+            "This submission no longer matches the current import preview. Review the offers again.",
+          ),
+        );
       }
 
       const result = readServerOfferChoices(values, currentPlan);

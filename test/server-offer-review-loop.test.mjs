@@ -207,10 +207,13 @@ test("records refusal alongside an unanswered question and keeps them distinct",
       summaries.push(summary);
     },
   });
+  const previewId = loop.getCurrentPreviewId();
+  assert.ok(previewId);
 
   // Refuse offer 0 (local-scanner) and leave offer 1 (remote-docs) unanswered.
   const firstUpdate = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [previewId],
     [serverOfferFieldName(0)]: ["refuse"],
   });
 
@@ -281,6 +284,7 @@ test("records refusal alongside an unanswered question and keeps them distinct",
   // User can subsequently propose adding the previously unanswered server.
   await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [previewId],
     [serverOfferFieldName(0)]: ["refuse"],
     [serverOfferFieldName(1)]: ["add"],
   });
@@ -319,10 +323,13 @@ test("rejects invalid and stale choice submissions without side effects", async 
       summaries.push(summary);
     },
   });
+  const previewId = loop.getCurrentPreviewId();
+  assert.ok(previewId);
 
   // Invalid decision value.
   const badDecision = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [previewId],
     [serverOfferFieldName(0)]: ["trust-forever"],
   });
   assert.match(badDecision.main, /not valid/i);
@@ -332,6 +339,7 @@ test("rejects invalid and stale choice submissions without side effects", async 
   // Wrong action name.
   const badAction = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: ["something-else"],
+    previewId: [previewId],
     [serverOfferFieldName(0)]: ["add"],
   });
   assert.match(badAction.main, /not valid/i);
@@ -341,9 +349,19 @@ test("rejects invalid and stale choice submissions without side effects", async 
   // Duplicate values for one radio group.
   const dupField = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [previewId],
     [serverOfferFieldName(0)]: ["add", "refuse"],
   });
   assert.match(dupField.main, /not valid/i);
+  assert.equal(loop.getSummary(), null);
+  assert.equal(summaries.length, 0);
+
+  // Missing preview binding is rejected even when the offer fields are valid.
+  const missingBinding = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
+    action: [SERVER_OFFER_REVIEW_ACTION],
+    [serverOfferFieldName(0)]: ["add"],
+  });
+  assert.match(missingBinding.main, /no longer matches/i);
   assert.equal(loop.getSummary(), null);
   assert.equal(summaries.length, 0);
 
@@ -371,6 +389,7 @@ test("returns to the complete import and preserves choices when unchanged", asyn
   // Record one refusal first.
   await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [initialId],
     [serverOfferFieldName(0)]: ["refuse"],
   });
   assert.equal(loop.getSummary()?.hasRefused, true);
@@ -391,6 +410,7 @@ test("returns to the complete import and preserves choices when unchanged", asyn
   // Submitting server choices directly while on import-review is refused.
   const blockedSubmit = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [initialId],
     [serverOfferFieldName(1)]: ["add"],
   });
   assert.equal(loop.getStage(), "import-review");
@@ -427,10 +447,13 @@ test("clears prior choices and rejects stale previewId when returning to a chang
   const idV1 = loop.getCurrentPreviewId();
   const revV1 = loop.getRevision();
   assert.ok(idV1);
+  const renderedV1 = await loop.page();
+  assert.ok(renderedV1.includes(`name="previewId" value="${idV1}"`));
 
   // Propose adding local-scanner@2.3.4 in v1.
   await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [idV1],
     [serverOfferFieldName(0)]: ["add"],
     [serverOfferFieldName(1)]: ["refuse"],
   });
@@ -480,7 +503,7 @@ test("clears prior choices and rejects stale previewId when returning to a chang
   assert.ok(v2Offers.main.includes("fetch_page"));
   assert.equal(v2Offers.main.includes(" checked"), false);
 
-  // Stale submission carrying idV1 is refused.
+  // The old rendered form binding is refused after the import switch.
   const staleChoice = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
     action: [SERVER_OFFER_REVIEW_ACTION],
     previewId: [idV1],
