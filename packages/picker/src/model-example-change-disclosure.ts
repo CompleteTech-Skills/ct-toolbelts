@@ -109,6 +109,11 @@ export function modelExampleChangeDisclosure(
   const nowIds = new Set(nowVisible.map(({ id }) => id));
   const newlyVisible = nowVisible.filter(({ id }) => !oldIds.has(id));
   const noLongerVisible = oldVisible.filter(({ id }) => !nowIds.has(id));
+  const noLongerVisiblePublic = noLongerVisible.filter(
+    (candidate) => candidate.visibility === "public",
+  );
+  const noLongerVisiblePrivate =
+    noLongerVisible.length - noLongerVisiblePublic.length;
   const stillExcluded = current.candidates.filter(
     (candidate) =>
       candidate.visibility === "private" && !current.includePrivate,
@@ -153,18 +158,40 @@ export function modelExampleChangeDisclosure(
       "No entries became newly visible.",
       current.includePrivate,
     ),
-    ...listOrMessage(
-      "Entries no longer visible",
-      noLongerVisible.filter((candidate) => candidate.visibility === "public"),
-      noLongerVisible.length === 0
-        ? "No entries are no longer visible."
-        : `${countText(noLongerVisible.length, "synthetic entry")} ${noLongerVisible.length === 1 ? "is" : "are"} no longer visible.`,
-      false,
-    ),
+    ...(noLongerVisible.length === 0
+      ? listOrMessage(
+          "Entries no longer visible",
+          [],
+          "No entries are no longer visible.",
+          false,
+        )
+      : [
+          el("h3", {}, "Entries no longer visible"),
+          el(
+            "p",
+            {},
+            `${countText(noLongerVisible.length, "synthetic entry", "synthetic entries")} ${noLongerVisible.length === 1 ? "is" : "are"} no longer visible${noLongerVisiblePrivate === 0 ? "." : `; ${countText(noLongerVisiblePrivate, "private entry", "private entries")} ${noLongerVisiblePrivate === 1 ? "is" : "are"} omitted to keep ${noLongerVisiblePrivate === 1 ? "its" : "their"} details hidden.`}`,
+          ),
+          ...(noLongerVisiblePublic.length === 0
+            ? []
+            : [
+                el(
+                  "ul",
+                  {},
+                  ...noLongerVisiblePublic.map((candidate) =>
+                    el(
+                      "li",
+                      {},
+                      `${candidate.kind}: ${candidate.name} (${candidate.id})`,
+                    ),
+                  ),
+                ),
+              ]),
+        ]),
     el(
       "p",
       {},
-      `Entries still excluded: ${countText(stillExcluded, "private entry")}.`,
+      `Entries still excluded: ${countText(stillExcluded, "private entry", "private entries")}.`,
     ),
     el("h2", {}, "Current example of what the receiver would see"),
     el("p", {}, current.job),

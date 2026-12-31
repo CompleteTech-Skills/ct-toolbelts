@@ -90,6 +90,19 @@ test("turning the private option off reports entries that became hidden", () => 
   assert.doesNotMatch(html, /private-launch|Private launch notes|priv-a/);
 });
 
+test("counts hidden private entries beside the public entries that disappeared", () => {
+  const previous = makeSnapshot({ includePrivate: true });
+  const current = makeSnapshot({ candidates: [] });
+  const html = renderNodes(
+    modelExampleChangeDisclosure(previous, current).body,
+  );
+
+  assert.match(html, /2 synthetic entries are no longer visible/);
+  assert.match(html, /1 private entry is omitted to keep its details hidden/);
+  assert.match(html, /public-format \(pub-a\)/);
+  assert.doesNotMatch(html, /private-launch|Private launch notes|priv-a/);
+});
+
 test("returning to the initial state explicitly shows the empty preview", () => {
   const initial = makeSnapshot({ candidates: [] });
   const changed = makeSnapshot({ includePrivate: true });
