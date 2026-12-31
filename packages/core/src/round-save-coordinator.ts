@@ -151,10 +151,7 @@ export function createRoundSaveCoordinator(
       }
     }
 
-    const eligibleItems = currentDecision.items.map((item) => ({
-      kind: item.kind,
-      id: item.id,
-    }));
+    const eligibleItems = currentMatched.map((candidate) => candidate.ref);
 
     const question = buildSaveQuestion({
       candidates: currentMatched,
