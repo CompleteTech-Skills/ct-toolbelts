@@ -1,0 +1,180 @@
+import {
+  checkIndexEntry,
+  type FieldOrigin,
+  type IndexEntry,
+  type Task,
+} from "./index-entry.ts";
+
+export type IndexTaskReference = {
+  position: number;
+  origin: FieldOrigin;
+};
+
+export type IndexTaskAgreementGroup = {
+  verb: string;
+  object: string;
+  reviewer1: IndexTaskReference[];
+  reviewer2: IndexTaskReference[];
+};
+
+export type IndexTaskSharedVerbGroup = {
+  verb: string;
+  reviewer1: IndexTaskReference[];
+  reviewer2: IndexTaskReference[];
+};
+
+export type IndexTaskSharedObjectGroup = {
+  object: string;
+  reviewer1: IndexTaskReference[];
+  reviewer2: IndexTaskReference[];
+};
+
+export type IndexTaskObjectAgreement = {
+  id: string;
+  exactMatches: IndexTaskAgreementGroup[];
+  sharedVerbsDifferentObjects: IndexTaskSharedVerbGroup[];
+  sharedObjectsDifferentVerbs: IndexTaskSharedObjectGroup[];
+  neither: {
+    reviewer1: IndexTaskReference[];
+    reviewer2: IndexTaskReference[];
+  };
+};
+
+type IndexedTask = {
+  task: Task;
+  reference: IndexTaskReference;
+};
+
+const compareCodeUnits = (left: string, right: string): number =>
+  left < right ? -1 : left > right ? 1 : 0;
+
+function indexedTasks(entry: IndexEntry): IndexedTask[] {
+  if (entry.tasks === undefined) return [];
+  return entry.tasks.value.map((task, position) => ({
+    task,
+    reference: { position, origin: entry.tasks!.origin },
+  }));
+}
+
+function references(items: readonly IndexedTask[]): IndexTaskReference[] {
+  return items.map(({ reference }) => ({ ...reference }));
+}
+
+function groupBy(
+  items: readonly IndexedTask[],
+  select: (task: Task) => string,
+): Map<string, IndexedTask[]> {
+  const groups = new Map<string, IndexedTask[]>();
+  for (const item of items) {
+    const key = select(item.task);
+    const group = groups.get(key);
+    if (group === undefined) groups.set(key, [item]);
+    else group.push(item);
+  }
+  return groups;
+}
+
+function unmatchedBy(
+  tasks: readonly IndexedTask[],
+  other: readonly IndexedTask[],
+): IndexTaskReference[] {
+  return tasks
+    .filter(
+      ({ task }) =>
+        !other.some(
+          ({ task: otherTask }) =>
+            task.verb === otherTask.verb || task.object === otherTask.object,
+        ),
+    )
+    .map(({ reference }) => ({ ...reference }));
+}
+
+/** Compares two task lists from reviewers of the same checked index listing. */
+export function compareIndexTaskObjectAgreement(
+  reviewer1Input: unknown,
+  reviewer2Input: unknown,
+): IndexTaskObjectAgreement {
+  const reviewer1Entry = checkIndexEntry(reviewer1Input);
+  const reviewer2Entry = checkIndexEntry(reviewer2Input);
+  if (reviewer1Entry.id !== reviewer2Entry.id) {
+    throw new TypeError("reviewer entries must have the same listing id");
+  }
+
+  const reviewer1 = indexedTasks(reviewer1Entry);
+  const reviewer2 = indexedTasks(reviewer2Entry);
+  const reviewer1Exact = groupBy(reviewer1, (task) =>
+    JSON.stringify([task.verb, task.object]),
+  );
+  const reviewer2Exact = groupBy(reviewer2, (task) =>
+    JSON.stringify([task.verb, task.object]),
+  );
+  const exactMatches: IndexTaskAgreementGroup[] = [];
+  for (const [key, left] of reviewer1Exact) {
+    const right = reviewer2Exact.get(key);
+    if (right === undefined) continue;
+    exactMatches.push({
+      verb: left[0]!.task.verb,
+      object: left[0]!.task.object,
+      reviewer1: references(left),
+      reviewer2: references(right),
+    });
+  }
+  exactMatches.sort(
+    (left, right) =>
+      compareCodeUnits(left.verb, right.verb) ||
+      compareCodeUnits(left.object, right.object),
+  );
+
+  const reviewer1Verbs = groupBy(reviewer1, (task) => task.verb);
+  const reviewer2Verbs = groupBy(reviewer2, (task) => task.verb);
+  const sharedVerbsDifferentObjects: IndexTaskSharedVerbGroup[] = [];
+  for (const [verb, left] of reviewer1Verbs) {
+    const right = reviewer2Verbs.get(verb);
+    if (
+      right === undefined ||
+      !left.some((a) => right.some((b) => a.task.object !== b.task.object))
+    ) {
+      continue;
+    }
+    sharedVerbsDifferentObjects.push({
+      verb,
+      reviewer1: references(left),
+      reviewer2: references(right),
+    });
+  }
+  sharedVerbsDifferentObjects.sort((left, right) =>
+    compareCodeUnits(left.verb, right.verb),
+  );
+
+  const reviewer1Objects = groupBy(reviewer1, (task) => task.object);
+  const reviewer2Objects = groupBy(reviewer2, (task) => task.object);
+  const sharedObjectsDifferentVerbs: IndexTaskSharedObjectGroup[] = [];
+  for (const [object, left] of reviewer1Objects) {
+    const right = reviewer2Objects.get(object);
+    if (
+      right === undefined ||
+      !left.some((a) => right.some((b) => a.task.verb !== b.task.verb))
+    ) {
+      continue;
+    }
+    sharedObjectsDifferentVerbs.push({
+      object,
+      reviewer1: references(left),
+      reviewer2: references(right),
+    });
+  }
+  sharedObjectsDifferentVerbs.sort((left, right) =>
+    compareCodeUnits(left.object, right.object),
+  );
+
+  return {
+    id: reviewer1Entry.id,
+    exactMatches,
+    sharedVerbsDifferentObjects,
+    sharedObjectsDifferentVerbs,
+    neither: {
+      reviewer1: unmatchedBy(reviewer1, reviewer2),
+      reviewer2: unmatchedBy(reviewer2, reviewer1),
+    },
+  };
+}
