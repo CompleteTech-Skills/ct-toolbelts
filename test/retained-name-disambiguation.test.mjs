@@ -40,7 +40,7 @@ test("distinguishes equal-size colliding items without showing internal ids", ()
   ]);
   assert.equal(
     announcement,
-    "Still in the conversation: tool search (1 of 2), tool search (2 of 2). These unloaded items still use context and count in the load score.",
+    "Still in the conversation: tool search, tool search. These unloaded items still use context and count in the load score.",
   );
   assert.doesNotMatch(html, /storage-key-alpha-91|storage-key-beta-42/);
   assert.doesNotMatch(announcement, /storage-key-alpha-91|storage-key-beta-42/);
@@ -69,7 +69,7 @@ test("distinguishes differing-size colliding items in descending token order", (
   );
   assert.equal(
     announcement,
-    "Still in the conversation: skill review (1 of 2), skill review (2 of 2). These unloaded items still use context and count in the load score.",
+    "Still in the conversation: skill review, skill review. These unloaded items still use context and count in the load score.",
   );
   assert.doesNotMatch(html, /internal-small|internal-large/);
   assert.doesNotMatch(announcement, /internal-small|internal-large/);
@@ -230,7 +230,7 @@ test("escapes colliding hostile names in HTML while keeping plain text in announ
   );
   assert.equal(
     announcement,
-    `Still in the conversation: tool ${name} (1 of 2), tool ${name} (2 of 2). These unloaded items still use context and count in the load score.`,
+    `Still in the conversation: tool ${name}, tool ${name}. These unloaded items still use context and count in the load score.`,
   );
   assert.doesNotMatch(html, /raw-key-1|raw-key-2/);
   assert.doesNotMatch(announcement, /raw-key-1|raw-key-2/);

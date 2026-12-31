@@ -134,8 +134,8 @@ export function retainedAnnouncement(
 ): string | null {
   const sorted = sortedChecked(items);
   if (sorted.length === 0) return null;
-  return `Still in the conversation: ${disambiguateRetained(sorted)
-    .map(({ item, suffix }) => `${item.kind} ${item.name}${suffix}`)
+  return `Still in the conversation: ${sorted
+    .map(({ kind, name }) => `${kind} ${name}`)
     .join(
       ", ",
     )}. These unloaded items still use context and count in the load score.`;
