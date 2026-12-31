@@ -7,15 +7,19 @@ import {
 } from "../../core/src/index-entry.ts";
 import {
   cleanOneLine,
-  indexFieldValueMatchesWord,
   rankIndexEntries,
   searchIndex,
+  searchValueMatchesQueryWord,
   type ScoredEntry,
 } from "../../core/src/index-search.ts";
 import { inferFields } from "../../core/src/infer-fields.ts";
 import type { LocalIndex } from "../../core/src/local-index.ts";
 import type { LocalQuerySession } from "../../core/src/local-query-pages.ts";
-import type { FilteredNavigationState } from "./filtered-result-navigation.ts";
+import { explainQueryPhraseFieldBoundaries } from "../../core/src/query-phrase-field-boundaries.ts";
+import {
+  startFilteredNavigation,
+  type FilteredNavigationState,
+} from "./filtered-result-navigation.ts";
 import type { FilterName, IndexFilters } from "./index-filters.ts";
 import {
   actionForm,
@@ -27,29 +31,6 @@ import {
 // Filtered navigation checks the original characters before search applies NFKC.
 const MAX_TEXT_LENGTH = 200;
 const SEARCHABLE_CHARACTER = /[\p{L}\p{M}\p{N}]/u;
-const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
-const STOP_WORDS = new Set([
-  "a",
-  "an",
-  "and",
-  "are",
-  "as",
-  "at",
-  "be",
-  "by",
-  "for",
-  "from",
-  "in",
-  "is",
-  "it",
-  "of",
-  "on",
-  "or",
-  "that",
-  "the",
-  "to",
-  "with",
-]);
 
 const OTHER_FILTER_NAMES: readonly FilterName[] = ["category", "kind"];
 
@@ -116,29 +97,13 @@ function copyFiltersWithoutTask(filters: IndexFilters): IndexFilters {
   return copy;
 }
 
-function effectiveTaskWords(taskFilter: string): string[] {
-  const normalized = taskFilter.normalize("NFKC").toLowerCase();
-  const raw = normalized.match(WORD_RE) ?? [];
-  if (raw.length === 0) return [];
-  const nonStop = raw.filter((word) => !STOP_WORDS.has(word));
-  const chosen = nonStop.length > 0 ? nonStop : raw;
-  const seen = new Set<string>();
-  const words: string[] = [];
-  for (const word of chosen) {
-    if (seen.has(word)) continue;
-    seen.add(word);
-    words.push(word);
-  }
-  return words;
-}
-
 function cloneTask(task: Task): Task {
   return { verb: task.verb, object: task.object };
 }
 
 function inspectSplitTaskEntry(
   scored: ScoredEntry,
-  taskWords: readonly string[],
+  taskFilter: string,
   session?: LocalQuerySession,
 ): SplitTaskCandidate | null {
   if (!scored.hiddenBy.includes("task")) return null;
@@ -148,24 +113,25 @@ function inspectSplitTaskEntry(
   const taskField = entry.tasks;
   if (!taskField || taskField.value.length < 2) return null;
 
-  const matchedByWord = new Set<string>();
-  const matchedTasks: MatchedTaskEvidence[] = [];
-
-  for (const task of taskField.value) {
-    const text = taskText(task);
-    const words = taskWords.filter((word) =>
-      indexFieldValueMatchesWord(text, word),
-    );
-    if (words.length === 0) continue;
-    // A single task matching every word should not be treated as split.
-    if (words.length === taskWords.length) return null;
-    for (const word of words) matchedByWord.add(word);
-    matchedTasks.push({ task: cloneTask(task), words });
-  }
-
-  if (matchedByWord.size !== taskWords.length || matchedTasks.length < 2) {
+  // Phrase detail only reports matched words. Check that the tasks together
+  // cover the entire filter before using core's evidence for each task.
+  const allTasks = taskField.value.map(taskText).join(" ");
+  if (!searchValueMatchesQueryWord(allTasks, taskFilter)) return null;
+  const detail = explainQueryPhraseFieldBoundaries([entry], entry.id, {
+    text: taskFilter,
+  });
+  if (detail.status !== "available") return null;
+  const boundary = detail.fields.find(({ field }) => field === "task");
+  if (!boundary || boundary.anySingleValueAccountsForEveryMatchedWord)
     return null;
-  }
+
+  const wordsByTask = new Map(
+    boundary.values.map(({ value, matchedWords }) => [value, matchedWords]),
+  );
+  const matchedTasks = taskField.value.flatMap((task) => {
+    const words = wordsByTask.get(taskText(task));
+    return words ? [{ task: cloneTask(task), words }] : [];
+  });
 
   const stillHiddenBy = OTHER_FILTER_NAMES.filter((name) =>
     scored.hiddenBy.includes(name),
@@ -290,9 +256,6 @@ function buildFromEvidence(
     return null;
   }
 
-  const taskWords = effectiveTaskWords(task);
-  if (taskWords.length < 2) return null;
-
   // Use only picker filters for both rankings and the submitted form.
   const preservedFilters = copyFiltersWithoutTask(inputFilters);
   const filters = { ...preservedFilters, task };
@@ -300,7 +263,7 @@ function buildFromEvidence(
   if (ranked.visible.length > 0) return null;
 
   const candidates = ranked.hidden
-    .map((scored) => inspectSplitTaskEntry(scored, taskWords, session))
+    .map((scored) => inspectSplitTaskEntry(scored, task, session))
     .filter((item): item is SplitTaskCandidate => item !== null);
   if (candidates.length === 0) return null;
 
@@ -329,7 +292,7 @@ function buildFromEvidence(
     blockedCount > 1 && blockedCount === candidates.length
       ? " Another active filter still excludes them."
       : blockedSentence;
-  const announcement = `The “${filters.task}” task filter returns 0 results because ${matchWord} those words spread across separate indexed tasks. ${summarizeOrigins(candidates)} Removing the task filter previews ${countText}.${blockedNotice}`;
+  const announcement = `No results match all active filters. ${matchWord} the words in “${filters.task}” spread across separate indexed tasks.${blockedNotice} ${summarizeOrigins(candidates)} Removing the task filter previews ${countText}.`;
 
   return {
     candidates,
@@ -387,20 +350,31 @@ export function filterRecoveryValueBoundariesView(
 
   // An array from an older caller may predate a refresh.
   if (typeof index.all !== "function") return view;
-  const previewEntries = prepareEntries(index.all());
-  const recovery = buildFromEvidence(previewEntries, text, filters, session);
+  const snapshot = index.all();
+  const recovery = buildFromEvidence(
+    prepareEntries(snapshot),
+    text,
+    filters,
+    session,
+  );
   if (!recovery) return view;
 
-  const body = [...view.body];
+  // Rebuild the surrounding controls, hidden hits and announcement from the
+  // same snapshot, even if navigation reads its index more than once.
+  const { view: currentView } = startFilteredNavigation(
+    { all: () => snapshot },
+    { text, filters, limit: state.limit },
+  );
+  const body = [...currentView.body];
   const position = body.findIndex(
     (node) =>
       typeof node !== "string" && node.attrs["aria-label"] === "Hidden matches",
   );
   body.splice(position < 0 ? body.length : position, 0, recovery.section);
   return {
-    ...view,
+    ...currentView,
     body,
-    announcement: [view.announcement, recovery.announcement]
+    announcement: [currentView.announcement, recovery.announcement]
       .filter(Boolean)
       .join(" "),
   };
