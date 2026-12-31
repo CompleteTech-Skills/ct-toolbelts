@@ -21,7 +21,12 @@ export type ReminderIdleDeliveryOptions = {
   getMessage: () => ReminderMessage | null | Promise<ReminderMessage | null>;
   isTurnedOff: () => boolean | Promise<boolean>;
   isAgentWorking?: () => boolean;
-  show: (view: PickerView, message: ReminderMessage) => void | Promise<void>;
+  /** A queued renderer may cancel before handing the reminder to the host. */
+  show: (
+    view: PickerView,
+    message: ReminderMessage,
+    cancelBeforeDisplay: () => void,
+  ) => void | Promise<void>;
   onNotNow: (message: ReminderMessage) => void | Promise<void>;
   onNever: (message: ReminderMessage) => void | Promise<void>;
   onError?: (error: unknown) => void;
@@ -108,6 +113,8 @@ export function startReminderIdleDelivery(
   let activeMessage: ReminderMessage | null = null;
   let disposePromise: Promise<void> | null = null;
   const shownIds = new Set<string>();
+  const pendingIds = new Set<string>();
+  const reserved = (id: string) => pendingIds.has(id) || shownIds.has(id);
 
   const reportError = (error: unknown): void => {
     if (!onError) return;
@@ -146,7 +153,7 @@ export function startReminderIdleDelivery(
 
       const message = await getMessage();
       if (!canProceed(roundGeneration) || !message) return;
-      if (shownIds.has(message.id)) return;
+      if (reserved(message.id)) return;
 
       const initiallyTurnedOff = await readOptOut();
       if (initiallyTurnedOff || !canProceed(roundGeneration)) return;
@@ -157,7 +164,7 @@ export function startReminderIdleDelivery(
       // Re-check opt-out after awaiting presence in case it changed while pending.
       const currentlyTurnedOff = await readOptOut();
       if (currentlyTurnedOff || !canProceed(roundGeneration)) return;
-      if (shownIds.has(message.id)) return;
+      if (reserved(message.id)) return;
 
       const allowed = mayShowReminder(message, {
         agentWorking: false,
@@ -167,24 +174,29 @@ export function startReminderIdleDelivery(
       if (!allowed) return;
 
       const view = starReminderView(message);
-      shownIds.add(message.id);
+      const { id } = message;
+      pendingIds.add(id);
       activeMessage = message;
 
+      // A cancelled attempt can finish after another attempt reserves the same ID.
+      let pending = true;
+      const cancelBeforeDisplay = () => {
+        if (!pending) return;
+        pending = false;
+        pendingIds.delete(id);
+        if (activeMessage === message) activeMessage = null;
+      };
       try {
-        const result = show(view, message);
-        if (result && typeof result.then === "function") {
-          void Promise.resolve(result).catch((error: unknown) => {
-            if (activeMessage === message) {
-              activeMessage = null;
-            }
-            reportError(error);
-          });
-        }
+        await show(view, message, cancelBeforeDisplay);
       } catch (error) {
-        if (activeMessage === message) {
-          activeMessage = null;
+        if (pending && activeMessage === message) activeMessage = null;
+        throw error;
+      } finally {
+        if (pending) {
+          pending = false;
+          pendingIds.delete(id);
+          shownIds.add(id);
         }
-        reportError(error);
       }
     } catch (error) {
       reportError(error);

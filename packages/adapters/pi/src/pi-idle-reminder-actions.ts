@@ -63,6 +63,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     isTurnedOff,
   } = options;
   let active: PiIdleReminderScreen | null = null;
+  let cancelPendingMount: (() => void) | undefined;
 
   function report(error: unknown): void {
     try {
@@ -88,21 +89,28 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
   }
 
   async function changeScreen(
-    next: PiIdleReminderScreen | null,
+    mount: { screen: PiIdleReminderScreen; cancelled: Promise<void> } | null,
   ): Promise<void> {
+    const next = mount?.screen ?? null;
     const queued = changing;
     if (queued) await new Promise<void>((resume) => waiting.push(resume));
     changing = true;
     try {
       if (next === hostScreen || (next && next !== active)) return;
-      if (queued && next) {
-        const eligible = await recheck(next);
+      if (queued && mount) {
+        // Only eligibility is interruptible. The host still owns the terminal
+        // until its actual mount or clear callback settles.
+        const eligible = await Promise.race([
+          recheck(mount.screen),
+          mount.cancelled,
+        ]);
         if (next !== active) return;
         if (!eligible || (isAgentWorking && isAgentWorking() !== false)) {
           dismiss();
           return;
         }
       }
+      if (next) cancelPendingMount = undefined;
       hostScreen = next;
       await onScreenChange(next);
     } finally {
@@ -115,9 +123,15 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
     }
   }
 
+  function retire(): void {
+    active = null;
+    cancelPendingMount?.();
+    cancelPendingMount = undefined;
+  }
+
   function dismiss(values?: ActionValues): void {
     if (!active) return;
-    active = null;
+    retire();
     // The host may dispose synchronously when it unmounts the screen.
     if (values) void delivery.handleAnswer(values).catch(report);
     void changeScreen(null).catch(report);
@@ -130,7 +144,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       const message = await getMessage();
       return message && { ...message };
     },
-    async show(view, message) {
+    async show(view, message, cancelBeforeDisplay) {
       const destination = repoPage(message.repo);
       let opening = false;
       async function open(): Promise<void> {
@@ -177,9 +191,16 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
           keyboard.handleInput(data);
         },
       };
+      retire();
       active = screen;
+      const cancelled = new Promise<void>((resolve) => {
+        cancelPendingMount = () => {
+          cancelBeforeDisplay();
+          resolve();
+        };
+      });
       try {
-        await changeScreen(screen);
+        await changeScreen({ screen, cancelled });
       } catch (error) {
         if (active === screen) dismiss();
         throw error;

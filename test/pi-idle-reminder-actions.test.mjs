@@ -240,6 +240,84 @@ for (const [field, value] of [
   });
 }
 
+test("an unseen reminder can return after absence, but Escape keeps it dismissed", async (t) => {
+  const { state, screens, clear, round, actions } = await queueBehindClear(t);
+  state.presence = "absent";
+  clear.resolve();
+  await tick();
+  assert.deepEqual(screens, [screens[0], null]);
+
+  state.presence = "present";
+  await round();
+  assert.equal(screens.length, 3);
+  const mounted = screens[2];
+  keys(mounted, escape, enter);
+  await round();
+  assert.deepEqual(screens, [screens[0], null, mounted, null]);
+  assert.deepEqual(actions, []);
+});
+
+for (const reason of ["work", "replacement"]) {
+  test(`${reason} releases a queued ID before the previous clear finishes`, async (t) => {
+    const { state, screens, clear, controller, round, actions } =
+      await queueBehindClear(t);
+    const retry = { ...state.message, repo: "fresh/tools" };
+    if (reason === "work") {
+      controller.markWorkStarted();
+    } else {
+      state.message = { ...reminder, id: "replacement" };
+      await round();
+    }
+    state.message = retry;
+    await round();
+    // Another round with the same pending ID must keep the first snapshot.
+    state.message = { ...retry, repo: "duplicate/tools" };
+    await round();
+    assert.equal(screens.length, 2);
+    clear.resolve();
+    await tick();
+    assert.equal(screens.length, 3);
+    keys(screens[2], "\t", "\t", down, enter);
+    assert.deepEqual(actions, [["not-now", retry]]);
+  });
+}
+
+for (const [field, retire] of [
+  ["presence", "markWorkStarted"],
+  ["off", "dispose"],
+]) {
+  test(`${retire} clears the terminal and finishes handoff while ${field} is pending`, async (t) => {
+    const mount = Promise.withResolvers();
+    const check = Promise.withResolvers();
+    const { state, screens, round, controller, errors } = setup(t, {
+      onScreenChange(screen) {
+        screens.push(screen);
+        if (screen) return mount.promise;
+      },
+    });
+    await round();
+    const [first] = screens;
+    state.message = { ...reminder, id: "queued" };
+    await round();
+    state[field] = check.promise;
+    mount.resolve();
+    await tick();
+    assert.deepEqual(screens, [first]);
+
+    await controller[retire]();
+    await tick();
+    assert.deepEqual(screens, [first, null]);
+    await controller.dispose();
+    const handoff = controller.waitForScreenUpdates().then(() => true);
+    assert.equal(await Promise.race([handoff, tick().then(() => false)]), true);
+
+    check.resolve(field === "presence" ? "present" : false);
+    await tick();
+    assert.deepEqual(screens, [first, null]);
+    assert.deepEqual(errors, []);
+  });
+}
+
 test("a queued reminder checks opt-out again after waiting for presence", async (t) => {
   const { state, screens, clear } = await queueBehindClear(t);
   const presence = Promise.withResolvers();
@@ -261,6 +339,7 @@ test("a replacement survives a stale presence check after a clear", async (t) =>
   state.presence = "present";
   state.message = { ...reminder, id: "replacement" };
   await round();
+  assert.equal(screens.length, 3);
   presence.resolve("absent");
   await tick();
   assert.equal(screens.length, 3);
@@ -318,6 +397,9 @@ test("a rejected opt-out recheck retires the replacement and clears the old moun
   await tick();
   assert.deepEqual(screens, [screens[0], null]);
   assert.deepEqual(errors, [failure]);
+  fail = false;
+  await round();
+  assert.equal(screens.length, 3);
 });
 
 test("a slow mount cannot overwrite a replacement or show a superseded reminder", async (t) => {
