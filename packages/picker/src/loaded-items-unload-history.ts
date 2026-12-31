@@ -1,0 +1,140 @@
+import {
+  handleUnload,
+  type LoadedRow,
+  type LoadedSnapshot,
+  type UnloadDeps,
+} from "./loaded-items.ts";
+import {
+  el,
+  type ActionValues,
+  type PickerView,
+  type ViewNode,
+} from "./picker-view.ts";
+
+type SessionUnloadHistory = {
+  removed: Map<string, LoadedRow>;
+  awaitingRefresh: Map<string, LoadedRow>;
+  knownRows: Map<string, LoadedRow>;
+  current: LoadedSnapshot | undefined;
+};
+
+function rowDescription(row: LoadedRow): string {
+  return `${row.kind}: ${row.name} (item ${row.id}, about ${row.tokens} tokens)`;
+}
+
+function historySection(history: SessionUnloadHistory): ViewNode | undefined {
+  if (history.removed.size === 0 && history.awaitingRefresh.size === 0) {
+    return undefined;
+  }
+
+  const children: ViewNode[] = [el("h2", {}, "This session")];
+  if (history.removed.size > 0) {
+    children.push(
+      el("h3", {}, "Successfully unloaded"),
+      el(
+        "ul",
+        {},
+        ...[...history.removed.values()].map((row) =>
+          el("li", {}, rowDescription(row)),
+        ),
+      ),
+    );
+  }
+  if (history.awaitingRefresh.size > 0) {
+    children.push(
+      el(
+        "p",
+        {},
+        "Unload succeeded; refresh is needed to confirm the current list and score.",
+      ),
+      el(
+        "ul",
+        {},
+        ...[...history.awaitingRefresh.values()].map((row) =>
+          el("li", {}, rowDescription(row)),
+        ),
+      ),
+    );
+  }
+  if (history.current !== undefined) {
+    children.push(
+      el("p", {}, `Displayed score: ${history.current.warning.score}`),
+    );
+    if (history.current.staying.length > 0) {
+      children.push(
+        el("h3", {}, "Text still counts in context"),
+        el(
+          "ul",
+          {},
+          ...history.current.staying.map((row) =>
+            el("li", {}, rowDescription(row)),
+          ),
+        ),
+      );
+    } else if (history.current.loaded.length === 0) {
+      children.push(el("p", {}, "No loaded items remain."));
+    }
+    if (history.current.loaded.length > 0) {
+      children.push(
+        el("h3", {}, "Currently loaded"),
+        el(
+          "ul",
+          {},
+          ...history.current.loaded.map((row) =>
+            el("li", {}, rowDescription(row)),
+          ),
+        ),
+      );
+    }
+  } else {
+    children.push(el("p", {}, "Displayed score: unavailable until refresh."));
+  }
+  return el("section", {}, ...children);
+}
+
+/** Keep a session-local unload summary over the existing unload handler. */
+export function createLoadedItemsUnloadHistory(deps: UnloadDeps): {
+  handle(values: ActionValues): Promise<PickerView>;
+} {
+  const history: SessionUnloadHistory = {
+    removed: new Map(),
+    awaitingRefresh: new Map(),
+    knownRows: new Map(),
+    current: undefined,
+  };
+  const trackedDeps: UnloadDeps = {
+    ...deps,
+    async read() {
+      const current = await deps.read();
+      history.current = current;
+      for (const row of current.loaded) history.knownRows.set(row.id, row);
+      for (const [id, row] of history.awaitingRefresh) {
+        if (!current.loaded.some((loaded) => loaded.id === id)) {
+          history.awaitingRefresh.delete(id);
+          history.removed.set(id, row);
+        }
+      }
+      return current;
+    },
+    async unload(id) {
+      const row = history.knownRows.get(id);
+      const result = await deps.unload(id);
+      if (result.ok && row !== undefined) {
+        history.awaitingRefresh.set(id, row);
+      }
+      return result;
+    },
+  };
+
+  return {
+    async handle(values) {
+      const view = await handleUnload(values, trackedDeps);
+      const section = historySection(history);
+      if (section === undefined) return view;
+      return {
+        ...view,
+        body: [...view.body, section],
+      };
+    },
+  };
+}
