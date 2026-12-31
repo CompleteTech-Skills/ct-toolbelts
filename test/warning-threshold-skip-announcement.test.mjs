@@ -38,7 +38,23 @@ test("announces one accurate transition across every nonadjacent level pair in b
             `Load score ${direction} from ${scoreValues[from]} ${previous.label} to ${scoreValues[to]} ${current.label}\\.`,
           ),
         );
-        assert.doesNotMatch(announcement, /Intermediate .* were shown/);
+        const skipped = levels
+          .slice(Math.min(from, to) + 1, Math.max(from, to))
+          .map(
+            (level) =>
+              ({
+                good: "Good",
+                warning: "Warning",
+                "slow-down": "Slow down",
+                "strong-warning": "Strong warning",
+              })[level],
+          );
+        const plural = skipped.length > 1;
+        assert.ok(
+          announcement.includes(
+            `Intermediate ${plural ? "warnings" : "warning"} (${skipped.join(", ")}) ${plural ? "were" : "was"} not shown or answered.`,
+          ),
+        );
         if (current.message !== null)
           assert.ok(announcement.includes(current.message));
         if (current.confirm === "click") {

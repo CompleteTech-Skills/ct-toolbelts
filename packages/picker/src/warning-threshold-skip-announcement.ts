@@ -7,6 +7,34 @@ const LEVEL_ORDER: Readonly<Record<string, number>> = {
   "strong-warning": 3,
 };
 
+const LEVEL_LABELS: Readonly<Record<string, string>> = {
+  good: "Good",
+  warning: "Warning",
+  "slow-down": "Slow down",
+  "strong-warning": "Strong warning",
+};
+
+function skippedLevelsNote(
+  previous: ScoreWarning,
+  current: ScoreWarning,
+): string | null {
+  if (previous.level === null || current.level === null) return null;
+  const previousOrder = LEVEL_ORDER[previous.level];
+  const currentOrder = LEVEL_ORDER[current.level];
+  if (previousOrder === undefined || currentOrder === undefined) return null;
+  if (Math.abs(currentOrder - previousOrder) <= 1) return null;
+
+  const low = Math.min(previousOrder, currentOrder);
+  const high = Math.max(previousOrder, currentOrder);
+  const names = Object.entries(LEVEL_ORDER)
+    .filter(([, order]) => order > low && order < high)
+    .sort(([, left], [, right]) => left - right)
+    .map(([level]) => LEVEL_LABELS[level])
+    .join(", ");
+  const singular = high - low === 2;
+  return `Intermediate ${singular ? "warning" : "warnings"} (${names}) ${singular ? "was" : "were"} not shown or answered.`;
+}
+
 function confirmationAction(warning: ScoreWarning): string {
   if (warning.confirm === "click") {
     return "A person must confirm before loading.";
@@ -62,6 +90,8 @@ export function announceWarningThresholdSkip(
   const parts = [
     `Load score ${transitionDirection(previous, current)} from ${previous.score} ${previous.label} to ${current.score} ${current.label}.`,
   ];
+  const skippedNote = skippedLevelsNote(previous, current);
+  if (skippedNote !== null) parts.push(skippedNote);
   if (current.message !== null) parts.push(current.message);
   if (current.note !== null) parts.push(current.note);
   parts.push(confirmationAction(current));
