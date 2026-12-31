@@ -245,7 +245,7 @@ test("rendering is read-only, elapsed time does not answer, and disappearing row
   assert.equal(disappeared.totals.refused, 0);
 });
 
-test("a newline distinguishes retry decisions even when answers and key order are reversed", () => {
+function checkRetryDecisions(firstId, retryId, firstLabel, retryLabel) {
   const input = {
     kind: "approval",
     itemId: "skill:alpha",
@@ -255,7 +255,7 @@ test("a newline distinguishes retry decisions even when answers and key order ar
     reason: "Load approval",
   };
   for (const reversed of [false, true]) {
-    const ids = ["r1", "r1\n"];
+    const ids = [firstId, retryId];
     const queue = createWaitingRequests({
       now: () => new Date("2026-12-30T10:00:00.000Z"),
       newId: () => ids.shift(),
@@ -275,9 +275,15 @@ test("a newline distinguishes retry decisions even when answers and key order ar
       keys,
       requests: queue.list(),
     });
-    const html = renderNodes(waitingBeltProgressView(progress).body);
-    const approved = reversed ? "r1" : "r1\\u{a}";
-    const refused = reversed ? "r1\\u{a}" : "r1";
+    assert.deepEqual(
+      progress.items[0].steps.map((step) => step.requestId),
+      reversed ? [retryId, firstId] : [firstId, retryId],
+    );
+    const html = renderNodes(waitingBeltProgressView(progress).body).normalize(
+      "NFC",
+    );
+    const approved = reversed ? firstLabel : retryLabel;
+    const refused = reversed ? retryLabel : firstLabel;
     assert.ok(
       html.includes(`<li>Load · Approval · Request ${refused} — refused</li>`),
     );
@@ -287,6 +293,14 @@ test("a newline distinguishes retry decisions even when answers and key order ar
       ),
     );
   }
+}
+
+test("a newline distinguishes retry decisions even when answers and key order are reversed", () => {
+  checkRetryDecisions("r1", "r1\n", "r1", "r1\\u{a}");
+});
+
+test("canonically equivalent retry IDs remain distinct after NFC in both decision orders", () => {
+  checkRetryDecisions("ré", "re\u0301", "ré", "re\\u{301}");
 });
 
 test("request labels distinguish literal escapes, whitespace and invisible characters", () => {
@@ -324,4 +338,23 @@ test("belt and item identities stay visible in headings and announcements", () =
   assert.ok(html.includes("<p>Revision rev\\\\u{a}.</p>"));
   assert.ok(html.includes("<h3>skill:alpha\\u{9} · 1\\u{20}</h3>"));
   assert.ok(view.announcement.includes("release\\u{a} revision rev\\\\u{a}."));
+});
+
+test("non-NFC headings and announcements escape each original non-ASCII code point", () => {
+  const scope = { beltName: "A\u030a", revision: "rev-\u212b" };
+  const progress = summarizeWaitingBeltProgress({
+    ...scope,
+    keys: [
+      key("r1", "skill:\u1100\u1161", "é-e\u0301", "approval", "load", scope),
+    ],
+    requests: [],
+  });
+  const view = waitingBeltProgressView(progress);
+  const html = renderNodes(view.body);
+  assert.ok(html.includes("<h2>Pending progress for A\\u{30a}</h2>"));
+  assert.ok(html.includes("<p>Revision rev-\\u{212b}.</p>"));
+  assert.ok(
+    html.includes("<h3>skill:\\u{1100}\\u{1161} · \\u{e9}-e\\u{301}</h3>"),
+  );
+  assert.ok(view.announcement.includes("A\\u{30a} revision rev-\\u{212b}."));
 });

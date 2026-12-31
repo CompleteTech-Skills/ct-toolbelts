@@ -62,15 +62,18 @@ function keyOf(
   ]);
 }
 
-// The queue compares identifiers exactly. Escape literal backslashes too so
-// an identifier containing the text of an escape remains distinguishable.
+// The queue compares identifiers exactly. If NFC would change an identifier,
+// show its original non-ASCII code points. Double backslashes in either case
+// so literal escape text stays distinct.
 function displayIdentifier(value: string): string {
-  return value.replace(
-    /[\\\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu,
-    (character) =>
-      character === "\\"
-        ? "\\\\"
-        : `\\u{${character.codePointAt(0)!.toString(16)}}`,
+  const toEscape =
+    value === value.normalize("NFC")
+      ? /[\\\p{White_Space}\p{Cc}\p{Cf}\p{Cs}\p{Default_Ignorable_Code_Point}]/gu
+      : /[\\\p{White_Space}\p{Cc}\P{ASCII}]/gu;
+  return value.replace(toEscape, (character) =>
+    character === "\\"
+      ? "\\\\"
+      : `\\u{${character.codePointAt(0)!.toString(16)}}`,
   );
 }
 
