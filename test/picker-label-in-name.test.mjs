@@ -6,7 +6,7 @@ import {
 } from "../packages/picker/src/picker-label-in-name.ts";
 import { searchView } from "../packages/picker/src/search-view.ts";
 import { beltView } from "../packages/picker/src/belt-view.ts";
-import { el } from "../packages/picker/src/picker-view.ts";
+import { el, renderNodes } from "../packages/picker/src/picker-view.ts";
 
 const sampleWarning = {
   level: "medium",
@@ -539,7 +539,7 @@ test("inert controls and controls named by inert or hidden input targets are ski
   assert.deepEqual(audit, { controls: [], problems: [] });
 });
 
-test("inert content is ignored inside visible controls and labels", () => {
+test("inert descendants remain visible but contribute nothing to names", () => {
   const audit = pickerLabelInNameAudit([
     el("div", { id: "label" }, "Save", el("span", { inert: true }, " changes")),
     el(
@@ -548,15 +548,31 @@ test("inert content is ignored inside visible controls and labels", () => {
       "Save",
       el("span", { inert: true }, " draft"),
     ),
+    el(
+      "button",
+      { "aria-label": "Save" },
+      "Save",
+      el("span", { inert: "" }, el("strong", {}, " draft")),
+    ),
+    el(
+      "a",
+      { href: "https://example.com" },
+      "Page ",
+      el("span", { inert: true }, "2", el("span", { hidden: true }, "3")),
+    ),
   ]);
 
-  assert.deepEqual(audit.problems, []);
   assert.deepEqual(
-    audit.controls.map(({ visibleText, accessibleName }) => [
+    audit.problems.map(({ visibleText, accessibleName, source }) => [
       visibleText,
       accessibleName,
+      source,
     ]),
-    [["Save", "Save"]],
+    [
+      ["Save draft", "Save", "aria-labelledby"],
+      ["Save draft", "Save", "aria-label"],
+      ["Page 2", "Page", "text"],
+    ],
   );
 });
 
@@ -803,5 +819,157 @@ test("aria-hidden icons in adjacent children leave visible digits intact", () =>
   assert.deepEqual(
     audit.problems.map(({ accessibleName }) => accessibleName),
     ["Page 3"],
+  );
+});
+
+test("joined and split aria-hidden icons give identical page labels", () => {
+  const pages = (...children) =>
+    ["Page 2", "Page 3"].map((name) =>
+      el(
+        "button",
+        { "aria-label": name },
+        "Page ",
+        el("span", { "aria-hidden": "true" }, ...children),
+      ),
+    );
+  const joined = pages("→2");
+  const split = pages("→", "2");
+  assert.equal(renderNodes(joined), renderNodes(split));
+  const audit = pickerLabelInNameAudit(joined);
+  assert.deepEqual(audit, pickerLabelInNameAudit(split));
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Page 2", "Page 2"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Page 3"],
+  );
+});
+
+test("aria-hidden icon sequences can span fragments next to visible words", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Save" },
+      el("span", { "aria-hidden": "true" }, "1", "\ufe0f", "\u20e3Save👩🏽‍💻"),
+    ),
+    el(
+      "button",
+      { "aria-label": "Open" },
+      el("span", { "aria-hidden": "true" }, "→検索2★"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ visibleText }) => visibleText),
+    ["Save", "検索2"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["検索2"],
+  );
+});
+
+test("native button labels prevent content fallback in controls and references", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { id: "explicit", "aria-label": " " }, "Save"),
+    el("label", { for: "explicit" }, "Delete"),
+    el("button", { "aria-labelledby": "explicit" }, "Save"),
+    el(
+      "label",
+      {},
+      "Delete ",
+      el("input", { type: "hidden" }),
+      el("span", {}, el("button", { id: "wrapped" }, "Save")),
+    ),
+    el("button", { "aria-labelledby": "wrapped" }, "Save"),
+    el("label", {}, "Delete ", el("button", {}, "Save")),
+  ]);
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("a natively labelled descendant makes a referenced name indeterminate", () => {
+  const audit = pickerLabelInNameAudit([
+    el("label", { for: "b" }, "Delete"),
+    el("div", { id: "group" }, "Action ", el("button", { id: "b" }, "Save")),
+    el("button", { "aria-labelledby": "group" }, "Action Save"),
+  ]);
+  assert.deepEqual(audit, { controls: [], problems: [] });
+});
+
+test("ARIA names take precedence over native labels and unrelated buttons still use content", () => {
+  const audit = pickerLabelInNameAudit([
+    el("label", { for: "a" }, "Delete"),
+    el("button", { id: "a", "aria-label": "Archive" }, "Save"),
+    el("button", { "aria-labelledby": "a" }, "Save"),
+    el(
+      "label",
+      {},
+      "Delete ",
+      el("button", { "aria-labelledby": "verb" }, "Save"),
+    ),
+    el("span", { id: "verb" }, "Move"),
+    el("button", { id: "other" }, "Keep"),
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ accessibleName }) => accessibleName),
+    ["Archive", "Archive", "Move", "Keep"],
+  );
+  assert.deepEqual(
+    audit.problems.map(({ accessibleName }) => accessibleName),
+    ["Archive", "Archive", "Move"],
+  );
+});
+
+test("canonical Unicode equivalents match in either direction while different accents still matter", () => {
+  const audit = pickerLabelInNameAudit([
+    el("button", { "aria-label": "Café" }, "Cafe\u0301"),
+    el("span", { id: "label" }, "Visit CAFE\u0301 today"),
+    el(
+      "a",
+      { href: "https://example.com", "aria-labelledby": "label" },
+      "Café",
+    ),
+    el("button", { "aria-label": "Cafe" }, "Cafe\u0301"),
+  ]);
+  assert.equal(audit.controls.length, 3);
+  assert.deepEqual(
+    audit.problems.map(({ visibleText, accessibleName }) => [
+      visibleText,
+      accessibleName,
+    ]),
+    [["Cafe\u0301", "Cafe"]],
+  );
+});
+
+test("aria-hidden currency and math symbols stay with the words and digits they modify", () => {
+  const audit = pickerLabelInNameAudit([
+    el(
+      "button",
+      { "aria-label": "Pay 2" },
+      "Pay ",
+      el("span", { "aria-hidden": "true" }, "$", "2"),
+    ),
+    el(
+      "button",
+      { "aria-label": "C" },
+      el("span", { "aria-hidden": "true" }, "C++"),
+    ),
+  ]);
+  assert.deepEqual(
+    audit.problems.map(({ visibleText }) => visibleText),
+    ["Pay $2", "C++"],
+  );
+});
+
+test("a wrapping label applies only where a reused button is wrapped", () => {
+  const button = el("button", {}, "Save");
+  const audit = pickerLabelInNameAudit([
+    el("label", {}, "Delete ", button),
+    button,
+  ]);
+  assert.deepEqual(
+    audit.controls.map(({ location }) => location),
+    ["button at view/button[2]"],
   );
 });

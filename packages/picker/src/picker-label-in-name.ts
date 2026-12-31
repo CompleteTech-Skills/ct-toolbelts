@@ -25,10 +25,14 @@ export type PickerLabelInNameAudit = {
   problems: PickerLabelInNameProblem[];
 };
 
+type LocatedNode = string | LocatedElement;
+
 type LocatedElement = {
   node: ViewElement;
   path: string;
   hiddenByAncestor: boolean;
+  children: LocatedNode[];
+  hasNativeLabel: boolean;
 };
 
 function attribute(node: ViewElement, name: string): string | undefined {
@@ -52,7 +56,6 @@ function isHidden(
 ): boolean {
   if (
     hasAttribute(node, "hidden") ||
-    hasAttribute(node, "inert") ||
     // This static view precedes any interaction that could open a popover.
     hasAttribute(node, "popover") ||
     (node.tag.toLowerCase() === "input" &&
@@ -60,7 +63,9 @@ function isHidden(
   ) {
     return true;
   }
-  if (mode === "name" && isAriaHidden(node)) return true;
+  // Both attributes exclude a subtree from the name but leave text on screen.
+  if (mode === "name" && (isAriaHidden(node) || hasAttribute(node, "inert")))
+    return true;
   const style = (attribute(node, "style") ?? "")
     .replace(/\s+/g, "")
     .toLowerCase();
@@ -68,6 +73,10 @@ function isHidden(
     /(?:^|;)display:none(?:;|$)/.test(style) ||
     /(?:^|;)visibility:hidden(?:;|$)/.test(style)
   );
+}
+
+function comparisonText(value: string): string {
+  return value.normalize("NFC").toLowerCase();
 }
 
 function normalizeText(value: string): string {
@@ -110,6 +119,17 @@ const textBoundaries = new Set([
 const iconOnly =
   /^(?:[0-9#*]\ufe0f?\u20e3|[\p{Symbol}\p{Extended_Pictographic}\p{Variation_Selector}\u200d\s])+$/u;
 
+// In mixed text, strip pictograms and arrows but keep symbols that can be
+// part of a word or amount (for example, C++ or $2).
+const inlineIcons =
+  /[0-9#*]\ufe0f?\u20e3|[\p{Other_Symbol}\p{Extended_Pictographic}\u2190-\u21ff×]\p{Variation_Selector}*\p{Emoji_Modifier}?\u200d?/gu;
+
+function withoutDecorations(text: string): string {
+  return text.replace(/\S+/gu, (word) =>
+    iconOnly.test(word) ? "" : word.replace(inlineIcons, ""),
+  );
+}
+
 function isImage(node: ViewElement): boolean {
   return attribute(node, "role")?.trim().toLowerCase() === "img";
 }
@@ -134,46 +154,46 @@ function isValueControl(node: ViewElement): boolean {
   );
 }
 
-function textAlternative(node: ViewElement): string | null {
+function nameFromContent(element: LocatedElement): string | null {
+  // A native label can precede button content. Its text alternative is
+  // outside this audit's supported naming sources.
+  if (element.hasNativeLabel) return null;
+  return contentText(element.children, "name");
+}
+
+function textAlternative(element: LocatedElement): string | null {
+  const { node } = element;
   if (isValueControl(node)) return null;
   const label = normalizedAriaLabel(node);
   if (label !== "") return label;
   // Image descendants are presentational, so their glyphs cannot name it.
   if (isImage(node)) return null;
-  return contentText(node.children, "name");
+  return nameFromContent(element);
 }
 
 function contentText(
-  nodes: readonly ViewNode[],
+  nodes: readonly LocatedNode[],
   mode: "visible" | "name",
-  insideAriaHidden = false,
 ): string | null {
   let text = "";
-  for (const node of nodes) {
-    if (typeof node === "string") {
-      // Keep visible words and spacing. Filter decorations before joining
-      // siblings so an icon cannot become part of an adjacent word or digit.
-      text += insideAriaHidden
-        ? node.replace(/\S+/gu, (word) => (iconOnly.test(word) ? "" : word))
-        : node;
+  for (const child of nodes) {
+    if (typeof child === "string") {
+      text += child;
       continue;
     }
+    const { node } = child;
     if (isHidden(node, mode)) continue;
 
     let part: string | null;
     if (mode === "visible") {
       if (isValueControl(node)) return null;
-      part = isImage(node)
-        ? ""
-        : contentText(
-            node.children,
-            mode,
-            insideAriaHidden || isAriaHidden(node),
-          );
+      part = isImage(node) ? "" : contentText(child.children, mode);
+      // Flatten first so a keycap or other icon can span text fragments.
+      if (part !== null && isAriaHidden(node)) part = withoutDecorations(part);
     } else {
       // Only direct references are supported. Do not guess a partial name.
       if (hasAttribute(node, "aria-labelledby")) return null;
-      part = textAlternative(node);
+      part = textAlternative(child);
     }
     if (part === null) return null;
     text += textBoundaries.has(node.tag.toLowerCase()) ? ` ${part} ` : part;
@@ -187,20 +207,53 @@ function collect(nodes: readonly ViewNode[]): LocatedElement[] {
     items: readonly ViewNode[],
     parentPath: string,
     hiddenByAncestor: boolean,
-  ): void => {
+  ): LocatedNode[] => {
     let elementNumber = 0;
-    for (const item of items) {
-      if (typeof item === "string") continue;
+    return items.map((item) => {
+      if (typeof item === "string") return item;
       elementNumber += 1;
       const tag = item.tag.toLowerCase();
       const id = attribute(item, "id");
       const path = `${parentPath}/${tag}${id === undefined ? `[${elementNumber}]` : `#${id}`}`;
-      result.push({ node: item, path, hiddenByAncestor });
-      visit(item.children, path, hiddenByAncestor || isHidden(item));
-    }
+      const element: LocatedElement = {
+        node: item,
+        path,
+        hiddenByAncestor,
+        children: [],
+        hasNativeLabel: false,
+      };
+      result.push(element);
+      element.children = visit(
+        item.children,
+        path,
+        hiddenByAncestor || isHidden(item),
+      );
+      return element;
+    });
   };
   visit(nodes, "view", false);
   return result;
+}
+
+// A label without "for" names the first labelable descendant in tree order.
+function firstLabelable(
+  nodes: readonly LocatedNode[],
+): LocatedElement | undefined {
+  for (const child of nodes) {
+    if (typeof child === "string") continue;
+    const tag = child.node.tag.toLowerCase();
+    if (
+      tag === "button" ||
+      tag === "select" ||
+      (tag === "input" &&
+        attribute(child.node, "type")?.toLowerCase() !== "hidden")
+    ) {
+      return child;
+    }
+    const nested = firstLabelable(child.children);
+    if (nested) return nested;
+  }
+  return undefined;
 }
 
 function controlLocation(
@@ -216,9 +269,10 @@ function normalizedAriaLabel(node: ViewElement): string {
 }
 
 function resolveAccessibleName(
-  node: ViewElement,
+  element: LocatedElement,
   byId: ReadonlyMap<string, readonly LocatedElement[]>,
 ): { name: string; source: PickerLabelInNameSource } | null {
+  const { node } = element;
   if (hasAttribute(node, "aria-labelledby")) {
     const labelledBy = attribute(node, "aria-labelledby");
     if (labelledBy === undefined) return null;
@@ -238,7 +292,7 @@ function resolveAccessibleName(
         return null;
       }
       // A reference can point to the control itself. Do not follow aria-labelledby again.
-      const part = normalizeText(textAlternative(target.node) ?? "");
+      const part = normalizeText(textAlternative(target) ?? "");
       if (part === "") {
         return null;
       }
@@ -252,7 +306,7 @@ function resolveAccessibleName(
     return { name: ariaLabel, source: "aria-label" };
   }
 
-  const name = normalizeText(contentText(node.children, "name") ?? "");
+  const name = normalizeText(nameFromContent(element) ?? "");
   return name === "" ? null : { name, source: "text" };
 }
 
@@ -273,6 +327,15 @@ export function pickerLabelInNameAudit(
     }
   }
 
+  for (const element of elements) {
+    if (element.node.tag.toLowerCase() !== "label") continue;
+    const target = hasAttribute(element.node, "for")
+      ? byId.get(attribute(element.node, "for") ?? "")?.[0]
+      : firstLabelable(element.children);
+    if (target?.node.tag.toLowerCase() === "button")
+      target.hasNativeLabel = true;
+  }
+
   const controls: PickerLabelInNameControl[] = [];
   const problems: PickerLabelInNameProblem[] = [];
 
@@ -283,11 +346,11 @@ export function pickerLabelInNameAudit(
     if (element.hiddenByAncestor || isHidden(element.node)) continue;
 
     const visibleLabel = normalizeText(
-      contentText(element.node.children, "visible") ?? "",
+      contentText(element.children, "visible") ?? "",
     );
     if (visibleLabel === "" || iconOnly.test(visibleLabel)) continue;
 
-    const resolved = resolveAccessibleName(element.node, byId);
+    const resolved = resolveAccessibleName(element, byId);
     if (resolved === null) continue;
 
     const location = controlLocation(
@@ -304,7 +367,7 @@ export function pickerLabelInNameAudit(
     };
     controls.push(control);
 
-    if (!resolved.name.toLowerCase().includes(visibleLabel.toLowerCase())) {
+    if (!comparisonText(resolved.name).includes(comparisonText(visibleLabel))) {
       problems.push({
         ...control,
         rule: "label-in-name",
