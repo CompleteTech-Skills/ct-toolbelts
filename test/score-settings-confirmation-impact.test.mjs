@@ -102,6 +102,14 @@ test("restoring defaults is an ordinary proposal and invalid drafts show existin
   assert.equal(restored.valid, true);
   assert.deepEqual(restored.proposedSettings, DEFAULT_SCORE_SETTINGS);
 
+  const tinyMultiplier = scoreSettingsConfirmationImpact(
+    { ...DEFAULT_SCORE_SETTINGS, multiplier: 0.0000001 },
+    values(DEFAULT_SCORE_SETTINGS),
+  );
+  assert.equal(tinyMultiplier.valid, true);
+  assert.equal(tinyMultiplier.rows.length, 7);
+  assert.equal(tinyMultiplier.savedSettings.multiplier, 0.0000001);
+
   const invalid = scoreSettingsConfirmationImpact(DEFAULT_SCORE_SETTINGS, {
     warning: ["50"],
     slowDown: ["40"],
@@ -113,6 +121,19 @@ test("restoring defaults is an ordinary proposal and invalid drafts show existin
     "Warning limit must be lower than slow down limit.",
   ]);
   assert.deepEqual(invalid.rows, []);
+});
+
+test("saved settings require numeric values accepted by the core checker", () => {
+  const invalid = scoreSettingsConfirmationImpact(
+    { ...DEFAULT_SCORE_SETTINGS, multiplier: "5" },
+    values(DEFAULT_SCORE_SETTINGS),
+  );
+
+  assert.equal(invalid.valid, false);
+  assert.deepEqual(invalid.rows, []);
+  assert.deepEqual(invalid.problems, [
+    "Saved settings: Multiplier must be a finite number above 0.",
+  ]);
 });
 
 test("section is read-only and renders levels, confirmation changes, unknown, and validation", () => {

@@ -1,4 +1,5 @@
 import {
+  checkScoreSettings,
   scoreWithSettings,
   type ScoreSettings,
 } from "../../core/src/score-settings.ts";
@@ -107,15 +108,7 @@ export function scoreSettingsConfirmationImpact(
   saved: unknown,
   draft: ActionValues,
 ): ScoreSettingsConfirmationImpact {
-  const savedCheck = readScoreSettings(
-    Object.fromEntries(
-      Object.entries(
-        saved !== null && typeof saved === "object"
-          ? (saved as Record<string, unknown>)
-          : {},
-      ).map(([key, value]) => [key, [String(value)]]),
-    ),
-  );
+  const savedCheck = checkScoreSettings(saved);
   if (!savedCheck.ok) {
     return {
       valid: false,
