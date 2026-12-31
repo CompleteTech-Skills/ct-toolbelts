@@ -78,15 +78,20 @@ function makeFacts(repoStatuses, presentServers = []) {
   };
 }
 
-function throwingFacts(message) {
-  return {
-    repoAccess() {
-      throw new Error(message);
+function recheckWithoutFactLookups(values, review, belt) {
+  const calls = [];
+  const result = recheckRecipientChoice(values, review, belt, {
+    repoAccess(repo) {
+      calls.push(["repoAccess", repo]);
+      return "unknown";
     },
-    serverPresent() {
-      throw new Error(message);
+    serverPresent(server) {
+      calls.push(["serverPresent", server]);
+      return false;
     },
-  };
+  });
+  assert.deepEqual(calls, []);
+  return result;
 }
 
 const partialFacts = () =>
@@ -187,6 +192,15 @@ test("moves from partial review to all unavailable and recovers only the namesak
     assert.equal(staleAttempt.reason, "stale-review");
     assert.deepEqual(staleAttempt.items, []);
 
+    const staleRecheck = recheckWithoutFactLookups(
+      formValues(partialReview.reviewId, choice),
+      emptied.review,
+      belt,
+    );
+    assert.equal(staleRecheck.status, "refreshed");
+    assert.equal(staleRecheck.reason, "stale-review");
+    assert.deepEqual(staleRecheck.items, []);
+
     const emptyReader = readRecipientChoice(
       formValues(emptied.review.reviewId, choice),
       emptied.review,
@@ -195,11 +209,10 @@ test("moves from partial review to all unavailable and recovers only the namesak
     assert.equal(emptyReader.reason, "invalid-choice");
     assert.deepEqual(emptyReader.items, []);
 
-    const emptyRecheck = recheckRecipientChoice(
+    const emptyRecheck = recheckWithoutFactLookups(
       formValues(emptied.review.reviewId, choice),
       emptied.review,
       belt,
-      throwingFacts("empty review must refuse continue before rechecking"),
     );
     assert.equal(emptyRecheck.status, "needs-choice");
     assert.equal(emptyRecheck.reason, "invalid-choice");
@@ -258,11 +271,10 @@ test("moves from partial review to all unavailable and recovers only the namesak
       assert.equal(fromReader.reason, "stale-review");
       assert.deepEqual(fromReader.items, []);
 
-      const fromRecheck = recheckRecipientChoice(
+      const fromRecheck = recheckWithoutFactLookups(
         formValues(oldReviewId, choice),
         recoveredReview,
         belt,
-        throwingFacts("stale review must not trigger availability recheck"),
       );
       assert.equal(fromRecheck.status, "refreshed");
       assert.equal(fromRecheck.reason, "stale-review");
@@ -271,11 +283,10 @@ test("moves from partial review to all unavailable and recovers only the namesak
   }
 
   // load-all is not offered on the recovered partial review.
-  const loadAllRefused = recheckRecipientChoice(
+  const loadAllRefused = recheckWithoutFactLookups(
     formValues(recoveredReview.reviewId, "load-all"),
     recoveredReview,
     belt,
-    throwingFacts("invalid choice must not trigger availability recheck"),
   );
   assert.equal(loadAllRefused.status, "needs-choice");
   assert.equal(loadAllRefused.reason, "invalid-choice");
@@ -305,7 +316,6 @@ test("moves from partial review to all unavailable and recovers only the namesak
 test("cancel ends the flow at every transition without rechecking availability", () => {
   const belt = createBelt();
   const snapshot = JSON.stringify(belt);
-  const noRecheck = throwingFacts("cancel must not recheck availability");
 
   // Transition 1: initial partial review.
   const partialReview = reviewRecipientAvailability(belt, partialFacts());
@@ -321,11 +331,10 @@ test("cancel ends the flow at every transition without rechecking availability",
     ),
   );
 
-  const cancelPartialRecheck = recheckRecipientChoice(
+  const cancelPartialRecheck = recheckWithoutFactLookups(
     formValues(partialReview.reviewId, "cancel"),
     partialReview,
     belt,
-    noRecheck,
   );
   assert.equal(cancelPartialRecheck.status, "cancelled");
   assert.deepEqual(cancelPartialRecheck.items, []);
@@ -340,11 +349,10 @@ test("cancel ends the flow at every transition without rechecking availability",
   assert.equal(emptied.status, "refreshed");
   assert.equal(emptied.reason, "availability-changed");
 
-  const staleCancelOnEmpty = recheckRecipientChoice(
+  const staleCancelOnEmpty = recheckWithoutFactLookups(
     formValues(partialReview.reviewId, "cancel"),
     emptied.review,
     belt,
-    noRecheck,
   );
   assert.equal(staleCancelOnEmpty.status, "refreshed");
   assert.equal(staleCancelOnEmpty.reason, "stale-review");
@@ -362,11 +370,10 @@ test("cancel ends the flow at every transition without rechecking availability",
     ),
   );
 
-  const cancelEmptyRecheck = recheckRecipientChoice(
+  const cancelEmptyRecheck = recheckWithoutFactLookups(
     formValues(emptied.review.reviewId, "cancel"),
     emptied.review,
     belt,
-    noRecheck,
   );
   assert.equal(cancelEmptyRecheck.status, "cancelled");
   assert.deepEqual(cancelEmptyRecheck.items, []);
@@ -374,11 +381,10 @@ test("cancel ends the flow at every transition without rechecking availability",
   // Transition 3: recovered review with namesake member.
   const recoveredReview = reviewRecipientAvailability(belt, recoveredFacts());
   for (const oldReviewId of [partialReview.reviewId, emptied.review.reviewId]) {
-    const staleCancel = recheckRecipientChoice(
+    const staleCancel = recheckWithoutFactLookups(
       formValues(oldReviewId, "cancel"),
       recoveredReview,
       belt,
-      noRecheck,
     );
     assert.equal(staleCancel.status, "refreshed");
     assert.equal(staleCancel.reason, "stale-review");
@@ -397,11 +403,10 @@ test("cancel ends the flow at every transition without rechecking availability",
     ),
   );
 
-  const cancelRecoveredRecheck = recheckRecipientChoice(
+  const cancelRecoveredRecheck = recheckWithoutFactLookups(
     formValues(recoveredReview.reviewId, "cancel"),
     recoveredReview,
     belt,
-    noRecheck,
   );
   assert.equal(cancelRecoveredRecheck.status, "cancelled");
   assert.deepEqual(cancelRecoveredRecheck.items, []);
