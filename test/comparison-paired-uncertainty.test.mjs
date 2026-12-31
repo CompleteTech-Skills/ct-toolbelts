@@ -1,0 +1,546 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { comparePairedSearches } from "../packages/core/src/paired-search-report.ts";
+import {
+  computePairedUncertainty,
+  pairedUncertaintyMarkdown,
+} from "../packages/core/src/comparison-paired-uncertainty.ts";
+
+// Synthetic fixture builder for offline unit tests (not a real benchmark).
+function makePair(pairId, spec) {
+  const result = {
+    pairId,
+    acceptableIds: spec.acceptableIds ?? ["target"],
+  };
+  if (spec.original !== undefined) {
+    result.original = {
+      index: {
+        id: spec.original.indexId ?? `${pairId}-orig`,
+        hit: spec.original.indexHit,
+        ids: spec.original.indexHit ? ["target"] : ["miss"],
+        tokens: spec.original.indexTokens,
+      },
+      plain: {
+        id: spec.original.plainId ?? `${pairId}-orig`,
+        hit: spec.original.plainHit,
+        ids: spec.original.plainHit ? ["target"] : ["miss"],
+        tokens: spec.original.plainTokens,
+      },
+    };
+  }
+  if (spec.paraphrase !== undefined) {
+    result.paraphrase = {
+      index: {
+        id: spec.paraphrase.indexId ?? `${pairId}-para`,
+        hit: spec.paraphrase.indexHit,
+        ids: spec.paraphrase.indexHit ? ["target"] : ["miss"],
+        tokens: spec.paraphrase.indexTokens,
+      },
+      plain: {
+        id: spec.paraphrase.plainId ?? `${pairId}-para`,
+        hit: spec.paraphrase.plainHit,
+        ids: spec.paraphrase.plainHit ? ["target"] : ["miss"],
+        tokens: spec.paraphrase.plainTokens,
+      },
+    };
+  }
+  return result;
+}
+
+function makeReport(pairs) {
+  return {
+    pairs,
+    missingPartners: [],
+    totals: {
+      pairs: pairs.filter((pair) => pair.original && pair.paraphrase).length,
+      missingPartners: pairs.filter(
+        (pair) => !pair.original || !pair.paraphrase,
+      ).length,
+      indexTokenDelta: 0,
+      plainTokenDelta: 0,
+      indexRegressions: 0,
+      plainRegressions: 0,
+    },
+  };
+}
+
+test("synthetic all-ties report yields zero difference and zero-width interval", () => {
+  const report = makeReport([
+    makePair("job-a", {
+      original: {
+        indexHit: true,
+        indexTokens: 120,
+        plainHit: true,
+        plainTokens: 120,
+      },
+      paraphrase: {
+        indexHit: false,
+        indexTokens: 80,
+        plainHit: false,
+        plainTokens: 80,
+      },
+    }),
+    makePair("job-b", {
+      original: {
+        indexHit: true,
+        indexTokens: 100,
+        plainHit: true,
+        plainTokens: 100,
+      },
+      paraphrase: {
+        indexHit: true,
+        indexTokens: 100,
+        plainHit: true,
+        plainTokens: 100,
+      },
+    }),
+    makePair("job-c", {
+      original: {
+        indexHit: false,
+        indexTokens: 60,
+        plainHit: false,
+        plainTokens: 60,
+      },
+      paraphrase: {
+        indexHit: false,
+        indexTokens: 60,
+        plainHit: false,
+        plainTokens: 60,
+      },
+    }),
+  ]);
+
+  const result = computePairedUncertainty(report, {
+    resamples: 500,
+    confidenceLevel: 0.95,
+    seed: 42,
+  });
+
+  assert.equal(result.samplingUnit, "complete-job-pair");
+  assert.equal(result.completePairCount, 3);
+  assert.equal(result.completeWordingCount, 6);
+  assert.equal(result.incompletePairCount, 0);
+  assert.equal(result.sampleStatus, "small-sample");
+  assert.equal(result.isSmallSample, true);
+  assert.equal(result.hitRateDiff.mean, 0);
+  assert.equal(result.hitRateDiff.interval.lower, 0);
+  assert.equal(result.hitRateDiff.interval.upper, 0);
+  assert.equal(result.tokenCostDiff.mean, 0);
+  assert.equal(result.tokenCostDiff.interval.lower, 0);
+  assert.equal(result.tokenCostDiff.interval.upper, 0);
+  assert.deepEqual(result.regressions.indexHitRateWorsePairIds, []);
+  assert.deepEqual(result.regressions.indexTokenCostHigherPairIds, []);
+  assert.deepEqual(result.regressions.indexWorseThanPlainJobIds, []);
+  // Both index and plain regressed on job-a paraphrase wording.
+  assert.deepEqual(result.regressions.indexParaphraseRegressionPairIds, [
+    "job-a",
+  ]);
+  assert.deepEqual(result.regressions.plainParaphraseRegressionPairIds, [
+    "job-a",
+  ]);
+});
+
+test("synthetic mixed wins and losses keeps wordings paired and records regression IDs", async () => {
+  const jobs = [
+    // win-both: index hits both (+1.0), index cheaper (-10 tokens/wording)
+    {
+      id: "w1-o",
+      pairId: "win-both",
+      wording: "original",
+      query: "w1-o",
+      acceptableIds: ["a"],
+    },
+    {
+      id: "w1-p",
+      pairId: "win-both",
+      wording: "paraphrase",
+      query: "w1-p",
+      acceptableIds: ["a"],
+    },
+    // loss-para: index hits orig, misses paraphrase; plain hits both (-0.5), index costlier (+20 tokens/wording)
+    {
+      id: "l1-o",
+      pairId: "loss-para",
+      wording: "original",
+      query: "l1-o",
+      acceptableIds: ["b"],
+    },
+    {
+      id: "l1-p",
+      pairId: "loss-para",
+      wording: "paraphrase",
+      query: "l1-p",
+      acceptableIds: ["b"],
+    },
+    // loss-both: index misses both, plain hits both (-1.0), index costlier (+30 tokens/wording)
+    {
+      id: "l2-o",
+      pairId: "loss-both",
+      wording: "original",
+      query: "l2-o",
+      acceptableIds: ["c"],
+    },
+    {
+      id: "l2-p",
+      pairId: "loss-both",
+      wording: "paraphrase",
+      query: "l2-p",
+      acceptableIds: ["c"],
+    },
+    // tie-split: index hits orig only, plain hits para only (0.0), same tokens (0)
+    {
+      id: "t1-o",
+      pairId: "tie-split",
+      wording: "original",
+      query: "t1-o",
+      acceptableIds: ["d"],
+    },
+    {
+      id: "t1-p",
+      pairId: "tie-split",
+      wording: "paraphrase",
+      query: "t1-p",
+      acceptableIds: ["d"],
+    },
+    // incomplete partner: must be excluded from paired denominator and resampling
+    {
+      id: "inc-o",
+      pairId: "only-orig",
+      wording: "original",
+      query: "inc-o",
+      acceptableIds: ["e"],
+    },
+  ];
+
+  // estimateItemSize uses ~4 chars per token; use exact multiples of 4 chars.
+  const tok = (n) => "x".repeat(n * 4);
+  const indexAnswers = {
+    "w1-o": { ids: ["a"], text: tok(40) },
+    "w1-p": { ids: ["a"], text: tok(40) },
+    "l1-o": { ids: ["b"], text: tok(70) },
+    "l1-p": { ids: ["miss"], text: tok(70) },
+    "l2-o": { ids: ["miss"], text: tok(80) },
+    "l2-p": { ids: ["miss"], text: tok(80) },
+    "t1-o": { ids: ["d"], text: tok(50) },
+    "t1-p": { ids: ["miss"], text: tok(50) },
+    "inc-o": { ids: ["e"], text: tok(10) },
+  };
+  const plainAnswers = {
+    "w1-o": { ids: ["miss"], text: tok(50) },
+    "w1-p": { ids: ["miss"], text: tok(50) },
+    "l1-o": { ids: ["b"], text: tok(50) },
+    "l1-p": { ids: ["b"], text: tok(50) },
+    "l2-o": { ids: ["c"], text: tok(50) },
+    "l2-p": { ids: ["c"], text: tok(50) },
+    "t1-o": { ids: ["miss"], text: tok(50) },
+    "t1-p": { ids: ["d"], text: tok(50) },
+    "inc-o": { ids: ["miss"], text: tok(90) },
+  };
+
+  const paired = await comparePairedSearches(
+    jobs,
+    async (q) => indexAnswers[q],
+    async (q) => plainAnswers[q],
+  );
+  const result = computePairedUncertainty(paired, {
+    resamples: 1000,
+    confidenceLevel: 0.95,
+    seed: 12345,
+  });
+
+  // Mean hitRateDiff = (+1.0 + -0.5 + -1.0 + 0.0) / 4 = -0.125
+  assert.equal(result.completePairCount, 4);
+  assert.equal(result.completeWordingCount, 8);
+  assert.equal(result.incompletePairCount, 1);
+  assert.equal(result.hitRateDiff.mean, -0.125);
+  assert.equal(result.hitRateDiff.min, -1);
+  assert.equal(result.hitRateDiff.max, 1);
+  assert.ok(result.hitRateDiff.interval.lower <= result.hitRateDiff.mean);
+  assert.ok(result.hitRateDiff.interval.upper >= result.hitRateDiff.mean);
+  assert.ok(result.hitRateDiff.interval.lower >= -1);
+  assert.ok(result.hitRateDiff.interval.upper <= 1);
+
+  // Mean tokenCostDiff = (-10 + 20 + 30 + 0) / 4 = +10
+  assert.equal(result.tokenCostDiff.mean, 10);
+  assert.equal(result.tokenCostDiff.min, -10);
+  assert.equal(result.tokenCostDiff.max, 30);
+  assert.ok(result.tokenCostDiff.interval.lower <= result.tokenCostDiff.mean);
+  assert.ok(result.tokenCostDiff.interval.upper >= result.tokenCostDiff.mean);
+
+  // Regressions are sorted and omit incomplete pair only-orig.
+  assert.deepEqual(result.regressions.indexHitRateWorsePairIds, [
+    "loss-both",
+    "loss-para",
+  ]);
+  assert.deepEqual(result.regressions.indexTokenCostHigherPairIds, [
+    "loss-both",
+    "loss-para",
+  ]);
+  assert.deepEqual(result.regressions.indexParaphraseRegressionPairIds, [
+    "loss-para",
+    "tie-split",
+  ]);
+  assert.deepEqual(result.regressions.plainParaphraseRegressionPairIds, []);
+  assert.deepEqual(result.regressions.indexWorseThanPlainJobIds, [
+    "l1-p",
+    "l2-o",
+    "l2-p",
+    "t1-p",
+  ]);
+  assert.deepEqual(result.incompletePairs, [
+    { pairId: "only-orig", missing: "paraphrase" },
+  ]);
+  assert.ok(
+    result.warnings.some((line) => line.includes("1 incomplete pair(s)")),
+  );
+  assert.ok(result.warnings.some((line) => line.includes("Small sample")));
+
+  const md = pairedUncertaintyMarkdown(result);
+  assert.match(md, /HOLD pending #186, #83/);
+  assert.match(md, /Synthetic or small-sample intervals/);
+  assert.match(md, /loss-both, loss-para/);
+  assert.match(md, /l1-p, l2-o, l2-p, t1-p/);
+  assert.match(md, /only-orig: missing paraphrase/);
+});
+
+test("no complete pairs omits intervals and reports incomplete pairs separately", () => {
+  const empty = computePairedUncertainty(makeReport([]));
+  assert.equal(empty.completePairCount, 0);
+  assert.equal(empty.completeWordingCount, 0);
+  assert.equal(empty.incompletePairCount, 0);
+  assert.equal(empty.sampleStatus, "no-complete-pairs");
+  assert.equal(empty.isSmallSample, true);
+  assert.equal(empty.hitRateDiff.mean, null);
+  assert.equal(empty.hitRateDiff.interval, null);
+  assert.equal(empty.tokenCostDiff.mean, null);
+  assert.equal(empty.tokenCostDiff.interval, null);
+
+  const onlyIncomplete = computePairedUncertainty(
+    makeReport([
+      makePair("miss-para", {
+        original: {
+          indexHit: true,
+          indexTokens: 10,
+          plainHit: false,
+          plainTokens: 20,
+        },
+      }),
+      makePair("miss-orig", {
+        paraphrase: {
+          indexHit: false,
+          indexTokens: 30,
+          plainHit: true,
+          plainTokens: 15,
+        },
+      }),
+      makePair("miss-both", {}),
+    ]),
+  );
+
+  assert.equal(onlyIncomplete.completePairCount, 0);
+  assert.equal(onlyIncomplete.incompletePairCount, 3);
+  assert.equal(onlyIncomplete.sampleStatus, "no-complete-pairs");
+  assert.equal(onlyIncomplete.hitRateDiff.interval, null);
+  assert.equal(onlyIncomplete.tokenCostDiff.interval, null);
+  assert.deepEqual(onlyIncomplete.incompletePairs, [
+    { pairId: "miss-both", missing: "both" },
+    { pairId: "miss-orig", missing: "original" },
+    { pairId: "miss-para", missing: "paraphrase" },
+  ]);
+  assert.deepEqual(onlyIncomplete.regressions.indexWorseThanPlainJobIds, []);
+  const md = pairedUncertaintyMarkdown(onlyIncomplete);
+  assert.match(md, /no-complete-pairs/);
+  assert.match(md, /miss-both: missing both/);
+  assert.match(md, /miss-orig: missing original/);
+  assert.match(md, /miss-para: missing paraphrase/);
+});
+
+test("single complete pair produces degenerate interval and explicit warning", () => {
+  const report = makeReport([
+    makePair("only-one", {
+      original: {
+        indexHit: true,
+        indexTokens: 40,
+        plainHit: false,
+        plainTokens: 60,
+      },
+      paraphrase: {
+        indexHit: true,
+        indexTokens: 50,
+        plainHit: false,
+        plainTokens: 70,
+      },
+    }),
+  ]);
+
+  const result = computePairedUncertainty(report, {
+    resamples: 300,
+    seed: 7,
+  });
+
+  assert.equal(result.completePairCount, 1);
+  assert.equal(result.sampleStatus, "single-pair");
+  assert.equal(result.isSmallSample, true);
+  assert.equal(result.hitRateDiff.mean, 1);
+  assert.equal(result.hitRateDiff.interval.lower, 1);
+  assert.equal(result.hitRateDiff.interval.upper, 1);
+  assert.equal(result.tokenCostDiff.mean, -20);
+  assert.equal(result.tokenCostDiff.interval.lower, -20);
+  assert.equal(result.tokenCostDiff.interval.upper, -20);
+  assert.ok(result.warnings.some((w) => w.includes("degenerate interval")));
+});
+
+test("results are deterministic under input reordering and seed changes", () => {
+  const pairA = makePair("alpha", {
+    original: {
+      indexHit: true,
+      indexTokens: 30,
+      plainHit: false,
+      plainTokens: 40,
+    },
+    paraphrase: {
+      indexHit: false,
+      indexTokens: 50,
+      plainHit: true,
+      plainTokens: 45,
+    },
+  });
+  const pairB = makePair("beta", {
+    original: {
+      indexHit: false,
+      indexTokens: 80,
+      plainHit: true,
+      plainTokens: 60,
+    },
+    paraphrase: {
+      indexHit: false,
+      indexTokens: 70,
+      plainHit: false,
+      plainTokens: 60,
+    },
+  });
+  const pairC = makePair("gamma", {
+    original: {
+      indexHit: true,
+      indexTokens: 20,
+      plainHit: true,
+      plainTokens: 50,
+    },
+    paraphrase: {
+      indexHit: true,
+      indexTokens: 25,
+      plainHit: false,
+      plainTokens: 55,
+    },
+  });
+  const incomplete = makePair("delta", {
+    original: {
+      indexHit: true,
+      indexTokens: 10,
+      plainHit: true,
+      plainTokens: 10,
+    },
+  });
+
+  const order1 = [pairA, pairB, pairC, incomplete];
+  const order2 = [incomplete, pairC, pairA, pairB];
+  const snapshotBefore = structuredClone(order2);
+
+  const opts = { resamples: 400, confidenceLevel: 0.9, seed: 99 };
+  const r1 = computePairedUncertainty(makeReport(order1), opts);
+  const r2 = computePairedUncertainty(makeReport(order2), opts);
+  assert.deepEqual(r1, r2);
+  // Input array and nested objects are not mutated.
+  assert.deepEqual(order2, snapshotBefore);
+
+  // Larger synthetic sample meeting smallSampleThreshold reports ok status.
+  const largePairs = Array.from({ length: 10 }, (_, idx) =>
+    makePair(`p-${String(idx).padStart(2, "0")}`, {
+      original: {
+        indexHit: idx % 2 === 0,
+        indexTokens: 40 + idx,
+        plainHit: idx % 3 === 0,
+        plainTokens: 50,
+      },
+      paraphrase: {
+        indexHit: idx % 2 === 0,
+        indexTokens: 45 + idx,
+        plainHit: idx % 4 === 0,
+        plainTokens: 55,
+      },
+    }),
+  );
+  const large = computePairedUncertainty(makeReport(largePairs), {
+    resamples: 200,
+    seed: 1,
+    smallSampleThreshold: 10,
+  });
+  assert.equal(large.sampleStatus, "ok");
+  assert.equal(large.isSmallSample, false);
+  assert.deepEqual(large.warnings, []);
+});
+
+test("rejects invalid report shapes and invalid resampling options", () => {
+  const valid = makeReport([
+    makePair("p1", {
+      original: {
+        indexHit: true,
+        indexTokens: 10,
+        plainHit: true,
+        plainTokens: 10,
+      },
+      paraphrase: {
+        indexHit: true,
+        indexTokens: 10,
+        plainHit: true,
+        plainTokens: 10,
+      },
+    }),
+  ]);
+
+  assert.throws(() => computePairedUncertainty(null), TypeError);
+  assert.throws(() => computePairedUncertainty({ pairs: "bad" }), TypeError);
+  assert.throws(
+    () =>
+      computePairedUncertainty(
+        makeReport([valid.pairs[0], structuredClone(valid.pairs[0])]),
+      ),
+    /repeated pairId/,
+  );
+  assert.throws(
+    () => computePairedUncertainty(valid, { resamples: 0 }),
+    RangeError,
+  );
+  assert.throws(
+    () => computePairedUncertainty(valid, { confidenceLevel: 1 }),
+    RangeError,
+  );
+  assert.throws(
+    () => computePairedUncertainty(valid, { confidenceLevel: 0 }),
+    RangeError,
+  );
+  assert.throws(
+    () => computePairedUncertainty(valid, { seed: 1.5 }),
+    RangeError,
+  );
+  assert.throws(
+    () => computePairedUncertainty(valid, { smallSampleThreshold: 0 }),
+    RangeError,
+  );
+  assert.throws(
+    () =>
+      computePairedUncertainty(
+        makeReport([
+          makePair("bad-tokens", {
+            original: {
+              indexHit: true,
+              indexTokens: -1,
+              plainHit: true,
+              plainTokens: 10,
+            },
+          }),
+        ]),
+      ),
+    RangeError,
+  );
+});
