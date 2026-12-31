@@ -3,9 +3,11 @@
     {
       "i": 0,
       "point": "The branch conflicts with main.",
-      "done": "Reconciled both merge conflicts. SUPPORT.md keeps main's public issue guidance and examples plus the PR's private security route. folder-batch-retry-selection.ts keeps main's explicit pinned-identity read options and the PR's per-position pending retry sharing. The overlapping retry tests passed (2/2), and the retry selection test passed (1/1)."
+      "done": "Reconciled the conflicting content in SUPPORT.md and folder-batch-retry-selection.ts, preserving each side's behavior. The overlapping retry tests passed (2/2), and the retry selection test passed (1/1). However, git merge-tree still reports both paths as conflicts, so the branch is not mergeable with main until main is actually merged."
     }
   ],
-  "tests": "Ran npm run format:check and npm run typecheck from the repository root; both passed before the source reconciliation. Ran node --experimental-strip-types --test --test-concurrency=1 test/folder-batch-overlapping-retries.test.mjs (2/2 passed) and test/folder-batch-retry-selection.test.mjs (1/1 passed). The first retry-selection invocation lacked the required Node PATH and failed with node not found; the rerun with Node 24 passed. The first ./check invocation was from repo/ where no script exists; the gate is ../check from repo/ (./check from pya/). Final typecheck and check are next.",
-  "left": []
+  "tests": "Ran npm run format:check and npm run typecheck from the repository root; both passed after the source reconciliation. Ran node --experimental-strip-types --test --test-concurrency=1 test/folder-batch-overlapping-retries.test.mjs (2/2 passed) and test/folder-batch-retry-selection.test.mjs (1/1 passed). The first retry-selection invocation lacked the required Node PATH and failed with node not found; the rerun with Node 24 passed. ./check from repo/ failed because that path does not exist; ../check from repo/ is the pya gate. The gate cannot pass while git merge-tree reports conflicts, and merging main is prohibited by the repair rules.",
+  "left": [
+    "Clean mergeability remains open. git merge-tree reports conflicts in SUPPORT.md and packages/core/src/folder-batch-retry-selection.ts even though the worktree preserves both sides' content. Resolving the gate requires merging main, which the repair rules prohibit."
+  ]
 }
