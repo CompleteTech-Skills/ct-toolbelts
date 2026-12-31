@@ -96,10 +96,29 @@ function levelChange(preview: ScoreWarning, actual: ScoreWarning): string {
   return `Level changed from ${preview.label} to ${actual.label} (${preview.score} to ${actual.score}).`;
 }
 
+function describeMember(
+  member: RequestedMember,
+  repeatedNames: ReadonlySet<string>,
+): string {
+  return repeatedNames.has(member.name)
+    ? `${member.kind}: ${member.name} (requested ID: ${member.id})`
+    : `${member.kind}: ${member.name}`;
+}
+
 export function compareWarningPreviewWithResult(
   input: WarningPreviewVersusResultInput,
 ): WarningPreviewVersusResult {
   const omitted = validateMembers(input.requested, input.deliveredIds);
+  const nameCounts = new Map<string, number>();
+  for (const member of input.requested) {
+    nameCounts.set(member.name, (nameCounts.get(member.name) ?? 0) + 1);
+  }
+  const repeatedNames = new Set(
+    [...nameCounts].filter(([, count]) => count > 1).map(([name]) => name),
+  );
+  const omittedDescriptions = omitted.map((member) =>
+    describeMember(member, repeatedNames),
+  );
   const previewWarning = describeScore(
     input.preview.score,
     input.preview.options,
@@ -150,8 +169,8 @@ export function compareWarningPreviewWithResult(
         el(
           "ul",
           {},
-          ...omitted.map((member) =>
-            el("li", {}, `${member.kind}: ${member.name}`),
+          ...omittedDescriptions.map((description) =>
+            el("li", {}, description),
           ),
         ),
       ),
@@ -174,7 +193,10 @@ export function compareWarningPreviewWithResult(
     view: {
       title: "Preview and load result",
       body,
-      announcement: scoreWarningText(actualWarning),
+      announcement:
+        omittedDescriptions.length === 0
+          ? scoreWarningText(actualWarning)
+          : `${scoreWarningText(actualWarning)} Omitted members: ${omittedDescriptions.join("; ")}.`,
     },
   };
 }
