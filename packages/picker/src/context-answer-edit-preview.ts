@@ -65,6 +65,15 @@ function resident(item: ContextState["items"][number]): boolean {
   return item.kind !== "tool" || item.definitionInContext !== false;
 }
 
+function residentTokens(
+  items: readonly ContextState["items"][number][],
+): number {
+  return items.reduce(
+    (sum, item) => sum + (resident(item) ? item.tokens : 0),
+    0,
+  );
+}
+
 function estimate(
   input: ContextAnswerEditPreviewInput,
   answer: ContextSizeAnswer,
@@ -84,6 +93,7 @@ function estimate(
             : copyContext(input.context),
           { type: "load", items: [] },
           { phase, report, userSetting: setting },
+          input.context?.measurement?.residentItems,
         );
   const selected = chooseContextSize(report.totalWindow, answer);
   const windowTokens =
@@ -104,8 +114,13 @@ function estimate(
   let freeSpaceTokens: number | null;
   let freeSpaceIsEstimate = context.available.estimate;
   if (context.measurement !== undefined) {
-    freeSpaceTokens = context.measurement.freeSpace;
-    freeSpaceIsEstimate = false;
+    const measuredResidents = context.measurement.residentItems;
+    const measuredTokens = residentTokens(measuredResidents);
+    const currentTokens = residentTokens(context.items);
+    const remaining =
+      context.measurement.freeSpace - (currentTokens - measuredTokens);
+    freeSpaceTokens = remaining >= 0 ? remaining : null;
+    freeSpaceIsEstimate = currentTokens !== measuredTokens;
   } else if (context.available.tokens !== null) {
     const used = context.items.reduce(
       (sum, item) => sum + (resident(item) ? item.tokens : 0),
@@ -133,11 +148,15 @@ function estimate(
   });
 }
 
-function priorityReason(report: ContextReport): string | null {
-  if (report.freeSpace !== null && report.totalWindow !== null) {
+function priorityReason(
+  report: ContextReport,
+  phase: Measured["phase"],
+): string | null {
+  const hasFreeSpace = phase === "mid-session" && report.freeSpace !== null;
+  if (hasFreeSpace && report.totalWindow !== null) {
     return "The agent's reported free space and full context window take precedence over the saved answer, so this edit will not affect the current estimate.";
   }
-  if (report.freeSpace !== null) {
+  if (hasFreeSpace) {
     return "The agent's reported free space takes precedence over the saved answer, so this edit will not affect the current estimate.";
   }
   if (report.totalWindow !== null) {
@@ -155,7 +174,7 @@ export function previewContextAnswerEdit(
     checked === null ? "absent" : checked.ok ? "valid" : "invalid";
   const draftTokens = checked !== null && checked.ok ? checked.tokens : null;
   const draftProblem = checked !== null && !checked.ok ? checked.message : null;
-  const reason = priorityReason(input.report);
+  const reason = priorityReason(input.report, input.phase ?? "mid-session");
   const before = estimate(input, input.saved);
   const after =
     draftTokens === null

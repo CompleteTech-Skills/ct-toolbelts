@@ -112,6 +112,73 @@ test("agent supplied free space wins and only predicted additional occupancy is 
   assert.match(preview.announcement, /will not affect the current estimate/i);
 });
 
+test("subtracts resident items loaded after the free-space measurement", () => {
+  const measured = changeContext(
+    startContext({ report: noReport, userSetting: 100_000 }),
+    { type: "load", items: [] },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 5_000 },
+      userSetting: 100_000,
+    },
+    [],
+  );
+  const active = changeContext(
+    measured,
+    {
+      type: "load",
+      items: [{ id: "new-skill", kind: "skill", tokens: 4_000 }],
+    },
+    {
+      phase: "mid-session",
+      report: { totalWindow: null, freeSpace: 5_000 },
+      userSetting: 100_000,
+    },
+    [],
+  );
+  const preview = previewContextAnswerEdit(
+    input({
+      report: { totalWindow: null, freeSpace: 5_000 },
+      context: active,
+    }),
+  );
+
+  assert.deepEqual(active.measurement?.residentItems, []);
+  assert.equal(preview.before.freeSpaceTokens, 1_000);
+  assert.equal(preview.after.freeSpaceTokens, 1_000);
+  assert.match(preview.before.freeSpaceLabel, /estimate/i);
+});
+
+test("start phase ignores free-space reports when describing precedence", () => {
+  const freeSpaceOnly = previewContextAnswerEdit(
+    input({
+      phase: "start",
+      report: { totalWindow: null, freeSpace: 5_000 },
+    }),
+  );
+
+  assert.equal(freeSpaceOnly.reportTakesPriority, false);
+  assert.equal(freeSpaceOnly.priorityReason, null);
+  assert.equal(freeSpaceOnly.before.freeSpaceTokens, 100_000);
+  assert.equal(freeSpaceOnly.after.freeSpaceTokens, 120_000);
+  assert.match(freeSpaceOnly.announcement, /Estimated free space would be/);
+
+  const bothReported = previewContextAnswerEdit(
+    input({
+      phase: "start",
+      report: { totalWindow: 80_000, freeSpace: 5_000 },
+    }),
+  );
+  assert.equal(bothReported.reportTakesPriority, true);
+  assert.match(
+    bothReported.priorityReason,
+    /full context window takes precedence/i,
+  );
+  assert.doesNotMatch(bothReported.priorityReason, /free space/i);
+  assert.equal(bothReported.before.windowTokens, 80_000);
+  assert.equal(bothReported.after.windowTokens, 80_000);
+});
+
 test("invalid edits preserve the old answer and cancelling a candidate has no writes", async () => {
   const file = memoryFile(
     JSON.stringify({ [JSON.stringify([key.agent, key.model])]: 100_000 }),
