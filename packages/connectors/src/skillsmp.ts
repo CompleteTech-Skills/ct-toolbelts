@@ -12,11 +12,6 @@ import {
 const SEARCH_URL = "https://skillsmp.com/api/v1/skills/search";
 const SOURCE = "skillsmp";
 const LIMIT_CODES = ["RATE_LIMITED", "DAILY_QUOTA_EXCEEDED"] as const;
-const BAD_RESPONSE: ConnectorResult = {
-  ok: false,
-  kind: "bad-response",
-  message: "The source returned an invalid response.",
-};
 
 // Note: No keyed SkillsMP response has been recorded in fixtures yet.
 // Keyed requests follow the documented Bearer header format.
@@ -161,7 +156,11 @@ export function createSkillsmpConnector(options: {
         !isRecord(body.data) ||
         !Array.isArray(body.data.skills)
       ) {
-        return BAD_RESPONSE;
+        return {
+          ok: false,
+          kind: "bad-response",
+          message: "The source returned an invalid response.",
+        };
       }
       const results: SourceListing[] = [];
       let dropped = 0;
