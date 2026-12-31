@@ -94,6 +94,37 @@ test("identifies a first match on a later page without changing ranking", () => 
   );
 });
 
+test("does not count kind-filter evidence as lexical query support", () => {
+  const entries = [
+    makeEntry({ id: "a", name: "alpha" }),
+    makeEntry({ id: "b", name: "alpha beta" }),
+  ];
+  const session = startLocalQuery(
+    { all: () => entries },
+    { text: "alpha skill", filters: { kind: "skill" }, limit: 10 },
+  );
+
+  assert.deepEqual(
+    distributeQueryPageTerms(session, ["alpha", "skill"], 10).words,
+    [
+      {
+        word: "alpha",
+        status: "first-page",
+        firstRank: 1,
+        firstPage: 1,
+        supportByPage: [2],
+      },
+      {
+        word: "skill",
+        status: "no-match",
+        firstRank: null,
+        firstPage: null,
+        supportByPage: [0],
+      },
+    ],
+  );
+});
+
 test("normalizes query words like search before matching FieldMatch evidence", () => {
   const entries = [makeEntry({ id: "a", name: "alpha tools" })];
   const session = startLocalQuery(

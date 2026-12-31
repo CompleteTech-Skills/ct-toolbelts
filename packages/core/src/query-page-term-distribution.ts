@@ -1,5 +1,5 @@
 import type { LocalQuerySession } from "./local-query-pages.ts";
-import type { FieldMatch, IndexSearchResult } from "./index-search.ts";
+import { searchIndex, type IndexSearchResult } from "./index-search.ts";
 
 const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
 const CJK_OR_THAI_RE =
@@ -134,10 +134,10 @@ function assertPage(result: IndexSearchResult, offset: number): void {
 
 /**
  * Reads consecutive pages from one LocalQuerySession snapshot and summarizes
- * the visible FieldMatch evidence without changing search ranking or lines.
+ * text-only FieldMatch evidence without changing search ranking or lines.
  */
 export function distributeQueryPageTerms(
-  session: Pick<LocalQuerySession, "page">,
+  session: Pick<LocalQuerySession, "page" | "details">,
   queryWords: readonly string[],
   pageSize: number,
   maxPages?: number,
@@ -145,7 +145,8 @@ export function distributeQueryPageTerms(
   if (
     session === null ||
     typeof session !== "object" ||
-    typeof session.page !== "function"
+    typeof session.page !== "function" ||
+    typeof session.details !== "function"
   ) {
     throw new TypeError("session must provide a page() method");
   }
@@ -160,7 +161,6 @@ export function distributeQueryPageTerms(
   }
 
   const words = uniqueWords(queryWords);
-  const wanted = new Set(words.map(({ key }) => key));
   const firstMatches = new Map<string, { rank: number; page: number }>();
   const supports = new Map<string, number[]>();
   for (const { word } of words) supports.set(word, []);
@@ -197,9 +197,17 @@ export function distributeQueryPageTerms(
     for (let hitIndex = 0; hitIndex < result.hits.length; hitIndex += 1) {
       const hit = result.hits[hitIndex]!;
       const hitWords = new Set<string>();
-      for (const match of hit.matched) {
-        const key = searchWordKey(match.word);
-        if (wanted.has(key)) hitWords.add(key);
+      const queryEvidence = new Set(
+        hit.matched.map((match) => searchWordKey(match.word)),
+      );
+      const entry = session.details(hit.id);
+      if (entry !== undefined) {
+        for (const { word, key } of words) {
+          const textResult = searchIndex([entry], { text: word, limit: 1 });
+          if (queryEvidence.has(key) && textResult.hits.length > 0) {
+            hitWords.add(key);
+          }
+        }
       }
       for (const queryWord of words) {
         if (!hitWords.has(queryWord.key)) continue;
