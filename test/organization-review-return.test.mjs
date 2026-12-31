@@ -92,6 +92,22 @@ test("a supplied nonmember result remains a refusal and leaves marks unchanged",
   assert.deepEqual(organizations, before);
 });
 
+test("an unanswered review keeps marking guidance only as a proposal", () => {
+  const review = organizationWarningView("acme", needsConfirmation);
+  const result = organizationReviewReturn(
+    { action: [ORGANIZATION_WARNING_ACTION], organization: ["acme"] },
+    review,
+    "acme",
+    [],
+    [],
+  );
+  const main = renderUpdate(result.view).main;
+  assert.equal(result.status, "needs-choice");
+  assert.match(main, /Marking acme would let new downloads and updates/i);
+  assert.match(main, /does not record that choice/i);
+  assert.equal(result.reviewResult.granted, false);
+});
+
 test("refused and changed-organization results do not promise marking", () => {
   const refusedReview = organizationWarningView("acme", {
     status: "refused",
