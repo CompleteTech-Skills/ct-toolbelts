@@ -76,7 +76,7 @@ type QueryWord = {
   substring: boolean;
 };
 
-type ScoredEntry = {
+export type ScoredEntry = {
   entry: IndexEntry;
   distinctWords: number;
   weightSum: number;
@@ -84,6 +84,12 @@ type ScoredEntry = {
   filterMatches: FieldMatch[];
   matched: FieldMatch[];
   hiddenBy: (keyof IndexFilters)[];
+};
+
+export type RankedIndexEntries = {
+  hasText: boolean;
+  visible: ScoredEntry[];
+  hidden: ScoredEntry[];
 };
 
 type ParsedQuery = {
@@ -649,6 +655,36 @@ function scoreIndexEntries(
   return { visible, hidden };
 }
 
+export function validateIndexPagination(
+  query: Pick<IndexQuery, "limit" | "offset">,
+): { limit: number; offset: number } {
+  const limit = query.limit === undefined ? DEFAULT_LIMIT : query.limit;
+  if (
+    typeof limit !== "number" ||
+    !Number.isInteger(limit) ||
+    limit < 1 ||
+    limit > MAX_LIMIT
+  ) {
+    throw new RangeError(`limit must be an integer from 1 to ${MAX_LIMIT}`);
+  }
+
+  const offset = query.offset === undefined ? 0 : query.offset;
+  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
+    throw new RangeError("offset must be a non-negative integer");
+  }
+
+  return { limit, offset };
+}
+
+export function rankIndexEntries(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): RankedIndexEntries {
+  const parsed = parseQuery(query);
+  const { visible, hidden } = scoreIndexEntries(entries, parsed);
+  return { hasText: parsed.hasText, visible, hidden };
+}
+
 function toRankingEntryExplanation(
   scored: ScoredEntry,
 ): RankingEntryExplanation {
@@ -721,20 +757,7 @@ export function searchIndex(
 ): IndexSearchResult {
   const parsed = parseQuery(query);
 
-  const limit = query.limit === undefined ? DEFAULT_LIMIT : query.limit;
-  if (
-    typeof limit !== "number" ||
-    !Number.isInteger(limit) ||
-    limit < 1 ||
-    limit > MAX_LIMIT
-  ) {
-    throw new RangeError(`limit must be an integer from 1 to ${MAX_LIMIT}`);
-  }
-
-  const offset = query.offset === undefined ? 0 : query.offset;
-  if (typeof offset !== "number" || !Number.isInteger(offset) || offset < 0) {
-    throw new RangeError("offset must be a non-negative integer");
-  }
+  const { limit, offset } = validateIndexPagination(query);
 
   const { visible, hidden } = scoreIndexEntries(entries, parsed);
 
