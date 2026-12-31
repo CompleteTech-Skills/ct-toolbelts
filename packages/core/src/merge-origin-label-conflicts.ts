@@ -25,6 +25,7 @@ export type MergeOriginLabelConflicts = {
   readonly foundOn: readonly string[];
   readonly hasConflicts: boolean;
   readonly primarySources: readonly string[];
+  readonly primaryRepeatedWithinSite: boolean;
   readonly aliases: readonly LabelConflictAlias[];
 };
 
@@ -63,12 +64,15 @@ function uniqueSorted(values: Iterable<string>): readonly string[] {
 export function describeMergeOriginLabelConflicts<L extends MergeableListing>(
   merged: MergedListing<L>,
 ): MergeOriginLabelConflicts {
-  const primarySources = new Set<string>();
+  const primarySourceCounts = new Map<string, number>();
   const aliasGroups = new Map<string, LabelConflictListingRef[]>();
 
   for (const listing of merged.listings) {
     if (listing.name === merged.name) {
-      primarySources.add(listing.source);
+      primarySourceCounts.set(
+        listing.source,
+        (primarySourceCounts.get(listing.source) ?? 0) + 1,
+      );
       continue;
     }
     const refs = aliasGroups.get(listing.name) ?? [];
@@ -112,7 +116,10 @@ export function describeMergeOriginLabelConflicts<L extends MergeableListing>(
     origin: freezeOrigin(merged.origin),
     foundOn: uniqueSorted(merged.foundOn),
     hasConflicts: aliases.length > 0,
-    primarySources: uniqueSorted(primarySources),
+    primarySources: uniqueSorted(primarySourceCounts.keys()),
+    primaryRepeatedWithinSite: [...primarySourceCounts.values()].some(
+      (count) => count > 1,
+    ),
     aliases: Object.freeze(aliases),
   });
 }

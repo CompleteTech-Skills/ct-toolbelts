@@ -14,13 +14,25 @@ import {
 } from "./picker-view.ts";
 import { describeScore } from "./score-warning.ts";
 
+function warningSummary(warning: ReturnType<typeof describeScore>): string {
+  const score =
+    warning.score === "unknown" ? "score unavailable" : warning.score;
+  return [`${warning.label} (${score})`, warning.message, warning.note]
+    .filter((part): part is string => part !== null)
+    .join(". ");
+}
+
 function scoreText(label: string, score: LoadScore): ViewNode[] {
   const warning = describeScore(score, {
     estimate: false,
     personPresent: true,
   });
   const parts: ViewNode[] = [
-    el("p", {}, `${label}: ${warning.label} (${warning.score})`),
+    el(
+      "p",
+      {},
+      `${label}: ${warning.label} (${warning.score === "unknown" ? "unavailable" : warning.score})`,
+    ),
   ];
   if (warning.note !== null) parts.push(el("p", {}, warning.note));
   if (warning.message !== null) parts.push(el("p", {}, warning.message));
@@ -70,6 +82,31 @@ function itemList(title: string, items: readonly SuggestItem[]): ViewNode {
   );
 }
 
+function choiceDescription(
+  label: string,
+  scoreLabel: string,
+  score: LoadScore,
+  included: readonly SuggestItem[],
+  omitted: readonly SuggestItem[],
+): string {
+  const warning = describeScore(score, {
+    estimate: false,
+    personPresent: true,
+  });
+  const itemText = `${included.length} ${included.length === 1 ? "item" : "items"} to load`;
+  const omissionText =
+    omitted.length === 0
+      ? "no items left out"
+      : `${omitted.length} ${omitted.length === 1 ? "item" : "items"} left out`;
+  const describeItems = (items: readonly SuggestItem[]) =>
+    items.length === 0
+      ? "none"
+      : items
+          .map((item) => `${item.kind}: ${item.name}, ${item.description}`)
+          .join("; ");
+  return `${label}. ${itemText}: ${describeItems(included)}. ${omissionText}: ${describeItems(omitted)}. ${scoreLabel}: ${warningSummary(warning)}.`;
+}
+
 export function subsetComparisonScreen(suggestion: ItemSuggestion): PickerView {
   const body: ViewNode[] = [
     ...scoreText("Suggested load score", suggestion.suggestedScore),
@@ -78,13 +115,28 @@ export function subsetComparisonScreen(suggestion: ItemSuggestion): PickerView {
     itemList("Items left out", suggestion.leaveOut),
   ];
 
-  if (suggestion.choices.some((choice) => choice === "suggested")) {
+  if (suggestion.choices[0] === "suggested") {
     body.push(
       actionForm(
         "choose-suggestion",
         { choice: "suggested" },
-        ...confirmation(suggestion.suggestedScore),
-        el("button", { type: "submit" }, "Load suggested items"),
+        el(
+          "fieldset",
+          {},
+          el(
+            "legend",
+            {},
+            choiceDescription(
+              "Suggested choice",
+              "Suggested load score",
+              suggestion.suggestedScore,
+              suggestion.keep,
+              suggestion.leaveOut,
+            ),
+          ),
+          ...confirmation(suggestion.suggestedScore),
+          el("button", { type: "submit" }, "Load suggested items"),
+        ),
       ),
     );
   }
@@ -92,20 +144,48 @@ export function subsetComparisonScreen(suggestion: ItemSuggestion): PickerView {
     actionForm(
       "choose-suggestion",
       { choice: "full" },
-      ...confirmation(suggestion.fullScore),
-      el("button", { type: "submit" }, "Load full belt"),
+      el(
+        "fieldset",
+        {},
+        el(
+          "legend",
+          {},
+          choiceDescription(
+            "Full belt choice",
+            "Full belt load score",
+            suggestion.fullScore,
+            [...suggestion.keep, ...suggestion.leaveOut],
+            [],
+          ),
+        ),
+        ...confirmation(suggestion.fullScore),
+        el("button", { type: "submit" }, "Load full belt"),
+      ),
     ),
     actionForm(
       "choose-suggestion",
       { choice: "cancel" },
-      el("button", { type: "submit" }, "Cancel"),
+      el(
+        "fieldset",
+        {},
+        el("legend", {}, "Cancel this comparison. No items will be loaded."),
+        el("button", { type: "submit" }, "Cancel"),
+      ),
     ),
   );
 
+  const suggestedWarning = describeScore(suggestion.suggestedScore, {
+    estimate: false,
+    personPresent: true,
+  });
+  const fullWarning = describeScore(suggestion.fullScore, {
+    estimate: false,
+    personPresent: true,
+  });
   return {
     title: "Compare belt items",
     body,
-    announcement: `Suggested load score ${suggestion.suggestedScore.display}; full belt load score ${suggestion.fullScore.display}.`,
+    announcement: `Suggested load score: ${warningSummary(suggestedWarning)}. Full belt load score: ${warningSummary(fullWarning)}.`,
   };
 }
 
