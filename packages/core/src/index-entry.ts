@@ -242,7 +242,15 @@ function booleanValue(value: unknown, field: string): boolean {
 }
 
 function shorten(value: string | undefined, max: number): string | undefined {
-  if (value === undefined || value.trim().length === 0) return undefined;
+  if (value === undefined) return undefined;
+  const prefix = boundedPrefix(value, max);
+  if (prefix.trim().length > 0) return prefix;
+
+  const content = value.trimStart();
+  return content.length === 0 ? undefined : boundedPrefix(content, max);
+}
+
+function boundedPrefix(value: string, max: number): string {
   if (value.length <= max) return value;
   const last = value.charCodeAt(max - 1);
   const next = value.charCodeAt(max);
