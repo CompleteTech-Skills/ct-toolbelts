@@ -97,7 +97,10 @@ test("narrowing a query accounts for still-visible, absent, and source-skipped p
 
   const html = renderNodes(comparison.view.body);
   // Preserves current result ordering (other before kept).
-  assert.ok(html.indexOf("Extra lint") < html.indexOf("ESLint helper"));
+  const resultsHtml = html.slice(html.indexOf('id="search-results"'));
+  assert.ok(
+    resultsHtml.indexOf("Extra lint") < resultsHtml.indexOf("ESLint helper"),
+  );
   assert.match(html, /id="earlier-picks-still-visible"/);
   assert.match(html, /id="earlier-picks-absent"/);
   assert.match(html, /id="earlier-picks-source-skipped"/);
