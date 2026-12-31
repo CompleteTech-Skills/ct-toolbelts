@@ -84,6 +84,7 @@ test("does not report repeated exact verbs as disagreements on self-comparison",
 
   assert.equal(result.exactMatches.length, 2);
   assert.deepEqual(result.sharedVerbsDifferentObjects, []);
+  assert.deepEqual(result.sharedObjectsDifferentVerbs, []);
 });
 
 test("does not report repeated exact objects as disagreements on self-comparison", () => {
@@ -96,6 +97,7 @@ test("does not report repeated exact objects as disagreements on self-comparison
 
   assert.equal(result.exactMatches.length, 2);
   assert.deepEqual(result.sharedObjectsDifferentVerbs, []);
+  assert.deepEqual(result.sharedVerbsDifferentObjects, []);
 });
 
 test("keeps genuine disagreement tasks when the lists also have exact matches", () => {
