@@ -2,48 +2,55 @@ import { taskText, type IndexEntry } from "../../core/src/index-entry.ts";
 import {
   hasEffectiveQueryText,
   rankIndexEntries,
+  searchValueMatchesQueryWord,
 } from "../../core/src/index-search.ts";
 import { applyIndexFilters, type IndexFilters } from "./index-filters.ts";
 import { actionForm, el, type ViewElement } from "./picker-view.ts";
 
-type TaskChoice = {
-  value: string;
-  ids: Set<string>;
-  stated: number;
-};
-
-// Use the same case-insensitive identity as applyIndexFilters, keeping the
-// original task text separate from the count and origin shown to the user.
-function taskChoices(entries: readonly IndexEntry[]): Map<string, TaskChoice> {
-  const choices = new Map<string, TaskChoice>();
-  for (const { id, tasks } of entries) {
+// Keep the first spelling of each case-insensitive menu option.
+function taskLabels(entries: readonly IndexEntry[]): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const { tasks } of entries) {
     if (!tasks) continue;
     for (const task of tasks.value) {
       const value = taskText(task);
       const key = value.toLowerCase();
-      let choice = choices.get(key);
-      if (!choice) {
-        choice = { value, ids: new Set(), stated: 0 };
-        choices.set(key, choice);
-      }
-      if (choice.ids.has(id)) continue;
-      choice.ids.add(id);
-      if (tasks.origin === "stated") choice.stated++;
+      if (!labels.has(key)) labels.set(key, value);
     }
   }
-  return choices;
+  return labels;
 }
 
-function optionFor(choice: TaskChoice, activeTask?: string): ViewElement {
-  const total = choice.ids.size;
-  const inferred = total - choice.stated;
+function taskCounts(entries: readonly IndexEntry[], value: string) {
+  const ids = new Set<string>();
+  let stated = 0;
+  for (const { id, tasks } of entries) {
+    if (!tasks || ids.has(id)) continue;
+    // Navigation requires all filter words to match within a single label.
+    if (
+      tasks.value.some((task) =>
+        searchValueMatchesQueryWord(taskText(task), value),
+      )
+    ) {
+      ids.add(id);
+      if (tasks.origin === "stated") stated++;
+    }
+  }
+  return { total: ids.size, stated };
+}
+
+function optionFor(
+  value: string,
+  selected: boolean,
+  { total, stated }: ReturnType<typeof taskCounts>,
+): ViewElement {
+  const inferred = total - stated;
   const origins = [];
-  if (choice.stated) origins.push(`${choice.stated} stated by the source`);
+  if (stated) origins.push(`${stated} stated by the source`);
   if (inferred) origins.push(`${inferred} inferred by Tool Belts`);
-  const value = activeTask ?? choice.value;
   return el(
     "option",
-    { value, ...(activeTask === undefined ? {} : { selected: true }) },
+    { value, ...(selected ? { selected: true } : {}) },
     `${value} (${total} ${total === 1 ? "item" : "items"}, ${origins.join(", ")})`,
   );
 }
@@ -65,15 +72,14 @@ export function categoryTaskNavigationSection(
   const matches = hasEffectiveQueryText(text)
     ? rankIndexEntries(scoped, { text }).visible.map(({ entry }) => entry)
     : scoped;
-  const choices = taskChoices(matches);
-  const active = task?.toLowerCase();
+  const labels = taskLabels(matches);
   const retained: Record<string, string> = {};
   if (text !== "") retained.text = text;
   if (kind !== undefined) retained.kind = kind;
 
   const content = [];
   if (text !== "") content.push(el("p", {}, `Search results for “${text}”`));
-  if (choices.size === 0) {
+  if (labels.size === 0) {
     content.push(
       el(
         "p",
@@ -85,16 +91,19 @@ export function categoryTaskNavigationSection(
     );
   }
 
-  if (choices.size > 0 || task !== undefined) {
+  if (labels.size > 0 || task !== undefined) {
     const options = [el("option", { value: "" }, "Any task")];
-    if (task !== undefined && !choices.has(task.toLowerCase())) {
-      options.push(
-        el("option", { value: task, selected: true }, `${task} (unavailable)`),
-      );
-      content.push(el("p", {}, "Choose Any task to remove the task filter."));
-    }
-    for (const [key, choice] of choices) {
-      options.push(optionFor(choice, key === active ? task : undefined));
+    if (task !== undefined) labels.set(task.toLowerCase(), task);
+    for (const value of labels.values()) {
+      const counts = taskCounts(matches, value);
+      if (counts.total === 0) {
+        options.push(
+          el("option", { value, selected: true }, `${value} (unavailable)`),
+        );
+        content.push(el("p", {}, "Choose Any task to remove the task filter."));
+      } else {
+        options.push(optionFor(value, value === task, counts));
+      }
     }
     content.push(
       actionForm(

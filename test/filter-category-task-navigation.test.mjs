@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inferFields } from "../packages/core/src/infer-fields.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { categoryTaskNavigationSection } from "../packages/picker/src/filter-category-task-navigation.ts";
 import {
@@ -180,6 +181,61 @@ test("counts distinct item IDs once per task and preserves the active spelling a
     false,
   );
   assert.deepEqual(entries, original);
+});
+
+test("task counts match navigation across overlapping labels and origins", () => {
+  const entries = [
+    entry("exact", "skill", ["PDF", "files"]),
+    entry("longer", "skill", ["PDF files", "PDF guides"]),
+    inferFields({
+      ...entry("plural", "skill"),
+      description: "Check and read the PDFs.",
+    }),
+  ];
+  const section = sectionFor(entries, { category });
+  const options = elements([section], "option");
+  for (const [task, expectedIds, origins] of [
+    [
+      "read PDF",
+      ["exact", "longer", "plural"],
+      "2 stated by the source, 1 inferred by Tool Belts",
+    ],
+    ["read PDF files", ["longer"], "1 stated by the source"],
+    ["check and read the PDFs", ["plural"], "1 inferred by Tool Belts"],
+  ]) {
+    const outcome = handleFilteredNavigation(
+      { all: () => entries },
+      submit([section], "apply-category-task", { task }),
+    );
+    assert.equal(outcome.ok, true, outcome.message);
+    const { hits, total } = outcome.state.result;
+    assert.deepEqual(
+      hits.map((hit) => hit.id),
+      expectedIds,
+    );
+    const option = options.find((option) => option.attrs.value === task);
+    assert.equal(
+      option.children.join(""),
+      `${task} (${total} ${total === 1 ? "item" : "items"}, ${origins})`,
+    );
+  }
+});
+
+test("an active task stays available when only a longer label matches", () => {
+  const entries = [entry("longer", "skill", ["PDF files"])];
+  const task = "read PDF";
+  const section = sectionFor(entries, { category, task });
+  const values = submit([section], "apply-category-task");
+  assert.deepEqual(values.task, [task]);
+  const outcome = handleFilteredNavigation({ all: () => entries }, values);
+  assert.equal(outcome.ok, true, outcome.message);
+  assert.equal(outcome.state.result.total, 1);
+  const selected = elements([section], "option").find((o) => o.attrs.selected);
+  assert.equal(
+    selected.children.join(""),
+    "read PDF (1 item, 1 stated by the source)",
+  );
+  assert.doesNotMatch(renderNodes([section]), /unavailable|Choose Any task/);
 });
 
 test("a category without task labels still offers a way back", () => {
