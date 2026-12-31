@@ -767,7 +767,12 @@ async function seedLock(path, owner, platform = process.platform) {
 }
 
 test("stale lock recovery serializes competing child processes", async (t) => {
-  for (const platform of new Set([process.platform, "darwin", "win32"])) {
+  // Windows cannot reliably create the symlink used by the POSIX simulation.
+  const platforms =
+    process.platform === "win32"
+      ? ["win32"]
+      : new Set([process.platform, "darwin", "win32"]);
+  for (const platform of platforms) {
     // Await each platform case so Node 22 keeps failures under this parent.
     await t.test(`serializes competing processes (${platform})`, async () => {
       const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
@@ -779,8 +784,13 @@ test("stale lock recovery serializes competing child processes", async (t) => {
           import.meta.url,
         ).href;
         const script = `
-      import { appendFile, unlink, writeFile } from "node:fs/promises";
+      import { appendFile, readFile, unlink, writeFile } from "node:fs/promises";
       import { nodeEventFiles } from ${JSON.stringify(modulePath)};
+      const ready = process.argv[2] + ".ready";
+      await appendFile(ready, "x");
+      while ((await readFile(ready, "utf8")).length < 4) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
       await nodeEventFiles(undefined, process.argv[3]).withLock(process.argv[1], async () => {
         const active = process.argv[2] + ".active";
         await writeFile(active, "busy", { flag: "wx" });
@@ -830,6 +840,7 @@ test("stale lock recovery serializes competing child processes", async (t) => {
           "xxxx",
           `all contenders must finish on ${platform}`,
         );
+        await unlink(`${marker}.ready`);
         await nodeEventFiles(open, platform).withLock(path, async () => {});
         assert.deepEqual(await readdir(root), ["marker"]);
       } finally {
