@@ -32,12 +32,19 @@ function reportedFreeSpace(report: ContextReport): string {
     : `Agent reported free space: ${report.freeSpace} tokens`;
 }
 
+function ensureSentence(text: string): string {
+  return text.endsWith(".") ? text : `${text}.`;
+}
+
 export function contextAnswerUnitPreview(
   input: ContextAnswerUnitPreviewInput,
 ): PickerView {
   const checked = Object.hasOwn(input.values, "tokens")
     ? readContextSize(input.values)
     : null;
+  const identity = `Preview for ${input.key.agent} and ${input.key.model}.`;
+  const windowLine = currentWindow(input.report, input.saved);
+  const freeSpaceLine = reportedFreeSpace(input.report);
   const status =
     checked === null
       ? null
@@ -48,21 +55,16 @@ export function contextAnswerUnitPreview(
     input.report.totalWindow === null
       ? null
       : "The agent report takes precedence over a saved or proposed context size.";
-  const body = [
-    el("p", {}, `Preview for ${input.key.agent} and ${input.key.model}.`),
-    el("p", {}, currentWindow(input.report, input.saved)),
-    el("p", {}, reportedFreeSpace(input.report)),
-    ...(status === null ? [] : [el("p", {}, status)]),
-    ...(precedence === null ? [] : [el("p", {}, precedence)]),
+  const lines = [
+    identity,
+    windowLine,
+    freeSpaceLine,
+    ...(status === null ? [] : [status]),
+    ...(precedence === null ? [] : [precedence]),
   ];
+  const body = lines.map((line) => el("p", {}, line));
   const announcement =
-    status === null
-      ? null
-      : checked?.ok
-        ? [status, currentWindow(input.report, input.saved), precedence]
-            .filter((part): part is string => part !== null)
-            .join(". ") + "."
-        : status;
+    status === null ? null : lines.map(ensureSentence).join(" ");
 
   return {
     title: "Context size preview",
