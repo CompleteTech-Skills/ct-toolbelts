@@ -178,9 +178,9 @@ function buildGroupProgress(
     : [];
 
   const unchanged = unchangedByKey.get(key) ?? [];
-  const moved = movedByKey.get(key) ?? [];
-  const disappeared = disappearedByKey.get(key) ?? [];
-  const added = addedByKey.get(key) ?? [];
+  const moved = [...(movedByKey.get(key) ?? [])];
+  const disappeared = [...(disappearedByKey.get(key) ?? [])];
+  const added = [...(addedByKey.get(key) ?? [])];
   const ambiguous = ambiguousByKey.get(key) ?? [];
 
   if (interrupted) {
@@ -208,6 +208,42 @@ function buildGroupProgress(
       },
     };
   }
+
+  // The edit tracker intentionally matches exact field paths. When an item is
+  // inserted or deleted above a still-broken item, its indexed field changes
+  // even though the same group occurrence remains. Pair those unmatched group
+  // occurrences in document order before calling them resolved or introduced.
+  disappeared.sort(
+    (a, b) =>
+      (a.previousLine ?? a.previousLines?.[0] ?? 0) -
+      (b.previousLine ?? b.previousLines?.[0] ?? 0),
+  );
+  added.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
+  // An exact-path survivor is evidence that the document still has stable
+  // occurrences in this group. Keep separate fixes and additions distinct in
+  // that case (for example, fixing item 0 while adding a new broken item after
+  // an unchanged broken item at item 1).
+  const pairedCount =
+    unchanged.length === 0 && moved.length === 0 && ambiguous.length === 0
+      ? Math.min(disappeared.length, added.length)
+      : 0;
+  for (let index = 0; index < pairedCount; index++) {
+    const previous = disappeared[index]!;
+    const current = added[index]!;
+    const previousLine = previous.previousLine ?? previous.previousLines?.[0];
+    const line = current.line ?? current.currentLines?.[0];
+    if (previousLine === undefined || line === undefined) continue;
+    moved.push({
+      status: "moved",
+      field: current.field,
+      message: current.message,
+      fix: current.fix,
+      line,
+      previousLine,
+    });
+  }
+  disappeared.splice(0, pairedCount);
+  added.splice(0, pairedCount);
 
   const survivingLocations: BeltDiagnosticLocation[] = [];
   for (const item of [...unchanged, ...moved, ...ambiguous]) {

@@ -100,6 +100,51 @@ test("tracks a shifted block of repeated errors while preserving original fields
   assert.match(text, /surviving:/);
 });
 
+test("pairs a still-broken item when a valid item is inserted or deleted above it", () => {
+  const broken = skillYaml("alpha", { includeCommit: false });
+  const valid = skillYaml("zeta");
+  const scenarios = [
+    {
+      name: "insertion",
+      before: beltYaml("shift-insert", [broken]),
+      after: beltYaml("shift-insert", [valid, broken]),
+    },
+    {
+      name: "deletion",
+      before: beltYaml("shift-delete", [valid, broken]),
+      after: beltYaml("shift-delete", [broken]),
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const previous = readBelt(scenario.before, "portable");
+    const current = readBelt(scenario.after, "portable");
+    assert.equal(previous.ok, false, scenario.name);
+    assert.equal(current.ok, false, scenario.name);
+
+    const progress = summarizeBeltRepeatFixProgress(previous, current);
+    const [group] = progress.groups;
+    assert.ok(group, scenario.name);
+    assert.equal(group.status, "persisting", scenario.name);
+    assert.equal(group.previousCount, 1, scenario.name);
+    assert.equal(group.currentCount, 1, scenario.name);
+    assert.equal(group.survivingCount, 1, scenario.name);
+    assert.equal(group.resolvedCount, 0, scenario.name);
+    assert.equal(group.introducedCount, 0, scenario.name);
+    assert.deepEqual(group.resolvedLocations, [], scenario.name);
+    assert.deepEqual(group.introducedLocations, [], scenario.name);
+    assert.equal(
+      group.survivingLocations[0].field,
+      group.currentLocations[0].field,
+    );
+    assert.equal(
+      group.survivingLocations[0].line,
+      group.currentLocations[0].line,
+    );
+    assert.equal(group.tracked.moved.length, 1, scenario.name);
+  }
+});
+
 test("keeps identical advice on different fields in separate groups", () => {
   const before = beltYaml("same-advice-different-fields", [
     skillYaml("alpha", { includeCommit: false, includePath: false }),
