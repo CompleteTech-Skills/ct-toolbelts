@@ -113,6 +113,47 @@ function formatAddress(address: string | null): string {
   return cleanText(address);
 }
 
+function descriptionNode(description: string): ViewNode {
+  const lines = description.split(/\r\n|\r|\n/u);
+  const children: ViewNode[] = [];
+  for (const [index, line] of lines.entries()) {
+    if (index > 0) children.push(el("br", {}));
+    children.push(cleanText(line));
+  }
+  return el("dd", {}, ...children);
+}
+
+function metadataValue(value: string | undefined): string {
+  return value === undefined || value.trim().length === 0
+    ? "Not provided."
+    : cleanText(value);
+}
+
+function renderBeltDetails(result: ImportPreviewResult): ViewNode {
+  const tasks = result.belt.tasks;
+  return el(
+    "section",
+    {},
+    el("h3", {}, "Belt details"),
+    el(
+      "dl",
+      {},
+      el("dt", {}, "Belt license"),
+      el("dd", {}, metadataValue(result.belt.license)),
+      el("dt", {}, "Tasks"),
+      tasks === undefined || tasks.length === 0
+        ? el("dd", {}, "Not provided.")
+        : el(
+            "dd",
+            {},
+            el("ul", {}, ...tasks.map((task) => el("li", {}, cleanText(task)))),
+          ),
+      el("dt", {}, "Category"),
+      el("dd", {}, metadataValue(result.belt.category)),
+    ),
+  );
+}
+
 function renderRow(row: ImportRow): ViewNode {
   if (row.kind === "skill") {
     return el(
@@ -252,9 +293,10 @@ export function importReviewView(
   const name = cleanText(result.belt.name);
   const version = cleanText(result.belt.version);
   const description =
-    result.description !== null && result.description.trim().length > 0
-      ? cleanText(result.description)
-      : "No description provided.";
+    result.belt.description !== undefined &&
+    result.belt.description.trim().length > 0
+      ? result.belt.description
+      : null;
   const previewId = resolvePreviewId(result, options);
   const rowCount = result.rows.length;
   const inventory = countImportInventory(result.belt);
@@ -268,8 +310,11 @@ export function importReviewView(
       el("dt", {}, "Version"),
       el("dd", {}, version),
       el("dt", {}, "Description"),
-      el("dd", {}, description),
+      description === null
+        ? el("dd", {}, "No description provided.")
+        : descriptionNode(description),
     ),
+    renderBeltDetails(result),
     el(
       "section",
       { "aria-label": "Preview summary" },

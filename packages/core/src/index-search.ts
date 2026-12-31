@@ -39,6 +39,12 @@ export type IndexSearchResult = {
   hidden: { total: number; best: HiddenHit[] };
 };
 
+export type QueryTermCoverage = {
+  term: string;
+  status: "visible" | "filtered" | "unmatched";
+  matched: FieldMatch[];
+};
+
 export type RankingReason = "distinctWords" | "weightSum" | "id" | "sameEntry";
 
 export type WordContribution = {
@@ -174,6 +180,72 @@ function toQueryWords(text: string | undefined): QueryWord[] {
     result.push({ raw, key, substring });
   }
   return result;
+}
+
+function toDisplayedQueryWords(text: string | undefined): string[] {
+  if (typeof text !== "string") return [];
+  const original: string[] = text.match(WORD_RE) ?? [];
+  const normalized: string[] = normalizeText(text).match(WORD_RE) ?? [];
+  const normalizedOriginal = original.flatMap(
+    (word) => normalizeText(word).match(WORD_RE) ?? [],
+  );
+  const canPreserveOriginal =
+    original.length === normalized.length &&
+    normalizedOriginal.length === normalized.length &&
+    normalizedOriginal.every((word, index) => word === normalized[index]);
+  const displayWords = canPreserveOriginal ? original : normalized;
+  const effective = normalized.filter((word) => !STOP_WORDS.has(word));
+  const chosen =
+    effective.length > 0
+      ? normalized.filter((word) => !STOP_WORDS.has(word))
+      : normalized;
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const word of chosen) {
+    const substring = CJK_OR_THAI_RE.test(word);
+    const key = substring ? word : stemPluralS(word);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const index = normalized.indexOf(word);
+    result.push(displayWords[index]);
+  }
+  return result;
+}
+
+/** Explain which distinct query terms have lexical evidence in the shortlist. */
+export function queryTermCoverage(
+  entries: readonly IndexEntry[],
+  query: IndexQuery,
+): QueryTermCoverage[] {
+  const terms = toDisplayedQueryWords(query.text);
+  return terms.map((term) => {
+    const allMatches = searchIndex(entries, { text: term, limit: 1 });
+    const filteredMatches = searchIndex(entries, {
+      text: term,
+      filters: query.filters,
+      limit: 1,
+    });
+    if (filteredMatches.total > 0) {
+      const visibleId = filteredMatches.hits[0].id;
+      const textMatch = scoreIndexEntries(
+        entries,
+        parseQuery({ text: term }),
+      ).visible.find((item) => item.entry.id === visibleId);
+      return {
+        term,
+        status: "visible",
+        matched: textMatch?.matched ?? [],
+      };
+    }
+    if (allMatches.total > 0 || allMatches.hidden.total > 0) {
+      return {
+        term,
+        status: "filtered",
+        matched: allMatches.hits[0]?.matched ?? [],
+      };
+    }
+    return { term, status: "unmatched", matched: [] };
+  });
 }
 
 /** Whether text produces any words under the same normalization as search. */
