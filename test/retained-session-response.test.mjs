@@ -314,6 +314,36 @@ test("simulated caller: fresh snapshot that still reports retained items keeps t
   assert.match(html, /about 120 tokens \(estimate\)/);
 });
 
+test("a confirmed resubmission inside readState shares the original request", async () => {
+  const form = confirmedForm();
+  let resubmission;
+  let readCalls = 0;
+  let startCalls = 0;
+  const deps = {
+    readState: async () => {
+      readCalls += 1;
+      if (readCalls === 1) {
+        resubmission = handleNewSessionResponse(form, deps);
+      }
+      return mixedState();
+    },
+    startNewSession: async () => {
+      startCalls += 1;
+      return {
+        status: "started",
+        snapshot: { sessionId: "session-2", items: [] },
+      };
+    },
+  };
+
+  const first = handleNewSessionResponse(form, deps);
+  const result = await first;
+  assert.equal(resubmission, first);
+  assert.equal(readCalls, 1);
+  assert.equal(startCalls, 1);
+  assert.equal(result.outcome, "started");
+});
+
 test("repeated concurrent clicks coalesce onto one request and allow retry after failure", async () => {
   let readCalls = 0;
   let startCalls = 0;

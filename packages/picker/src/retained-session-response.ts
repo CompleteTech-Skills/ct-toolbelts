@@ -396,7 +396,10 @@ export function handleNewSessionResponse(
     return existing;
   }
 
-  const pending = runNewSessionResponse(decision, deps);
+  // Register the promise before readState can synchronously resubmit the form.
+  const pending = Promise.resolve().then(() =>
+    runNewSessionResponse(decision, deps),
+  );
   pendingRequests.set(deps, pending);
   const clear = () => {
     if (pendingRequests.get(deps) === pending) {
