@@ -68,7 +68,6 @@ type EstimatedItem = {
   represented: Set<string>;
   parts: Map<string, Set<string>>;
   codeMode: boolean;
-  hasText: boolean;
   currentText?: string;
   currentOnly: boolean;
 };
@@ -170,7 +169,6 @@ export function contextUsage(input: {
         represented: new Set(),
         parts: new Map(),
         codeMode: event.codeMode ?? false,
-        hasText: false,
         currentOnly: false,
       };
       byServer.set(event.name, estimate);
@@ -204,7 +202,6 @@ export function contextUsage(input: {
 
     if (event.text !== undefined) {
       const text = event.text;
-      estimate.hasText = true;
       if (event.textMode === "current") {
         contentEffect = "replaced";
         const previous = estimate.currentText;
@@ -264,21 +261,6 @@ export function contextUsage(input: {
       } else contentEffect = "repeated";
       estimate.item.tokens = Math.ceil(estimate.codePoints / 4);
     }
-    const distancesKnown =
-      estimate.hasText &&
-      (!(
-        event.kind === "tool" && estimate.item.definitionInContext === false
-      ) ||
-        estimate.item.tokens === 0);
-    estimate.item.charactersUntilNextToken = distancesKnown
-      ? estimate.codePoints === 0
-        ? 1
-        : 4 - ((estimate.codePoints - 1) % 4)
-      : null;
-    estimate.item.trailingCharactersToRemoveForOneToken =
-      distancesKnown && estimate.item.tokens > 0
-        ? ((estimate.codePoints - 1) % 4) + 1
-        : null;
     if (event.resident === true) {
       estimate.item.residentTokens = estimate.item.tokens;
     } else if (event.resident === false) {
@@ -307,9 +289,41 @@ export function contextUsage(input: {
     }
   }
 
+  const textObserved = new Set(
+    input.events
+      .filter((event) => event.text !== undefined)
+      .map((event) =>
+        JSON.stringify([
+          event.kind,
+          event.kind === "tool" ? event.serverId : "",
+          event.name,
+        ]),
+      ),
+  );
+
   return {
     basis: "estimated",
-    items: items.map(({ item }) => item),
+    items: items.map(({ item, codePoints }) => {
+      const key = JSON.stringify([
+        item.kind,
+        item.kind === "tool" ? item.serverId : "",
+        item.name,
+      ]);
+      const distancesKnown =
+        textObserved.has(key) &&
+        (!(item.kind === "tool" && item.definitionInContext === false) ||
+          item.tokens === 0);
+      return {
+        ...item,
+        charactersUntilNextToken: distancesKnown
+          ? codePoints === 0
+            ? 1
+            : 4 - ((codePoints - 1) % 4)
+          : null,
+        trailingCharactersToRemoveForOneToken:
+          distancesKnown && item.tokens > 0 ? ((codePoints - 1) % 4) + 1 : null,
+      };
+    }),
     ...(eventTrace === undefined ? {} : { eventTrace }),
   };
 }
