@@ -139,6 +139,17 @@ async function openServer({ root, sessionId, backend }) {
   return { callTool, callText, callJson };
 }
 
+async function assertUnloaded(client, ...files) {
+  for (const args of [
+    { name: skillName },
+    ...files.map((file) => ({ name: skillName, file })),
+  ]) {
+    const failed = await client.callTool("read_skill", args);
+    assert.equal(failed.isError, true);
+    assert.match(failed.content[0].text, /alpha-guide is not loaded/);
+  }
+}
+
 test("loaded skill survives waiting and refused replacement attempts, switches cleanly, and fails after unload", async (t) => {
   const tempRoot = await realpath(
     await mkdtemp(join(tmpdir(), "skill-read-failed-replacement-")),
@@ -159,7 +170,8 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
   });
   const v2Folder = await makeCachedFolder(tempRoot, "cached-v2", {
     description: "Second synthetic version summary",
-    instructions: "V2_INSTRUCTIONS_BODY_SENTINEL",
+    instructions:
+      "V2_INSTRUCTIONS_BODY_SENTINEL with a longer replacement body",
     commit: v2Commit,
     files: {
       [sharedRef]: "V2_SHARED_REFERENCE_SENTINEL\n",
@@ -194,27 +206,29 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
     backend: first.backend,
   });
 
+  const v1Item = {
+    kind: "skill",
+    name: skillName,
+    shown: `skill ${skillName}: First synthetic version summary`,
+  };
+  const v2Item = {
+    kind: "skill",
+    name: skillName,
+    shown: `skill ${skillName}: Second synthetic version summary`,
+  };
+
+  async function savedInstructionCount(expectedItem) {
+    const { state } = await openSession(sessionRoot, sessionId);
+    assert.deepEqual(state.loads[skillName], [expectedItem]);
+    const parts = state.contextParts[`skill:${skillName}`];
+    assert.equal(parts.shown, [...expectedItem.shown].length);
+    return parts.instructions;
+  }
+
   const initialLoad = await client.callJson("load", { name: skillName });
   assert.equal(initialLoad.status, "loaded");
-  assert.equal(
-    initialLoad.items[0].shown,
-    `skill ${skillName}: First synthetic version summary`,
-  );
-  assert.doesNotMatch(
-    initialLoad.items[0].shown,
-    /V1_INSTRUCTIONS|V2_INSTRUCTIONS|SENTINEL|references/,
-  );
-
-  // Full instructions stay out of context until read_skill is called.
-  const stateBeforeRead = (await openSession(sessionRoot, sessionId)).state;
-  assert.equal(
-    stateBeforeRead.contextParts[`skill:${skillName}`].instructions,
-    undefined,
-  );
-  assert.equal(
-    stateBeforeRead.contextParts[`skill:${skillName}`].shown,
-    [...initialLoad.items[0].shown].length,
-  );
+  assert.deepEqual(initialLoad.items, [v1Item]);
+  assert.equal(await savedInstructionCount(v1Item), undefined);
 
   async function assertServesV1(activeClient, label) {
     const instructions = await activeClient.callTool("read_skill", {
@@ -227,6 +241,12 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
     assert.doesNotMatch(
       instructions.content[0].text,
       /V2_INSTRUCTIONS_BODY_SENTINEL|v2-only\.md/,
+    );
+
+    assert.equal(
+      await savedInstructionCount(v1Item),
+      [...instructions.content[0].text].length,
+      label,
     );
 
     const shared = await activeClient.callTool("read_skill", {
@@ -267,6 +287,12 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
       /V1_INSTRUCTIONS_BODY_SENTINEL|v1-only\.md/,
     );
 
+    assert.equal(
+      await savedInstructionCount(v2Item),
+      [...instructions.content[0].text].length,
+      label,
+    );
+
     const shared = await activeClient.callTool("read_skill", {
       name: skillName,
       file: sharedRef,
@@ -293,19 +319,16 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
   }
 
   await assertServesV1(client, "after initial v1 load");
+  const v1InstructionCount = await savedInstructionCount(v1Item);
+  assert.ok(v1InstructionCount > 0);
 
   // Waiting replacement keeps v1 active and unchanged.
   const waitingResult = await client.callJson("load", { name: skillName });
   assert.equal(waitingResult.status, "waiting");
   assert.match(waitingResult.message, /nobody answered/);
   assert.equal(origins.get(skillName)?.commit, v1Commit);
+  assert.equal(await savedInstructionCount(v1Item), v1InstructionCount);
   await assertServesV1(client, "after waiting replacement");
-
-  const stateAfterWaiting = (await openSession(sessionRoot, sessionId)).state;
-  assert.equal(
-    stateAfterWaiting.loads[skillName][0].shown,
-    `skill ${skillName}: First synthetic version summary`,
-  );
 
   // Reopen after waiting: still serves v1.
   const afterWaitingReopen = makeFakeBackend({
@@ -325,13 +348,8 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
   assert.equal(refusedResult.status, "refused");
   assert.match(refusedResult.message, /refused/);
   assert.equal(origins.get(skillName)?.commit, v1Commit);
+  assert.equal(await savedInstructionCount(v1Item), v1InstructionCount);
   await assertServesV1(client, "after refused replacement");
-
-  const stateAfterRefusal = (await openSession(sessionRoot, sessionId)).state;
-  assert.equal(
-    stateAfterRefusal.loads[skillName][0].shown,
-    `skill ${skillName}: First synthetic version summary`,
-  );
 
   // Reopen after refusal: still serves v1.
   const afterRefusalReopen = makeFakeBackend({
@@ -346,18 +364,13 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
   });
   await assertServesV1(client, "after reopen following refusal");
 
-  // Successful switch moves to v2; summary contains no replacement body or v1 text.
+  // The switch keeps the resident v1 instructions until the first v2 read.
+  const beforeSwitch = await savedInstructionCount(v1Item);
   const switched = await client.callJson("load", { name: skillName });
   assert.equal(switched.status, "loaded");
-  assert.equal(
-    switched.items[0].shown,
-    `skill ${skillName}: Second synthetic version summary`,
-  );
-  assert.doesNotMatch(
-    switched.items[0].shown,
-    /V1_INSTRUCTIONS|V2_INSTRUCTIONS|SENTINEL|references/,
-  );
+  assert.deepEqual(switched.items, [v2Item]);
   assert.equal(origins.get(skillName)?.commit, v2Commit);
+  assert.equal(await savedInstructionCount(v2Item), beforeSwitch);
   await assertServesV2(client, "after successful v2 switch");
 
   // Reopen after successful switch: serves v2 and keeps old references unavailable.
@@ -378,16 +391,10 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
   assert.equal(unloaded.unloaded, skillName);
   assert.deepEqual(unloaded.stillLoaded, []);
   assert.equal(origins.get(skillName), undefined);
+  const { state } = await openSession(sessionRoot, sessionId);
+  assert.deepEqual(state.loads, {});
 
-  for (const args of [
-    { name: skillName },
-    { name: skillName, file: sharedRef },
-    { name: skillName, file: v2OnlyRef },
-  ]) {
-    const failed = await client.callTool("read_skill", args);
-    assert.equal(failed.isError, true);
-    assert.match(failed.content[0].text, /alpha-guide is not loaded/);
-  }
+  await assertUnloaded(client, sharedRef, v2OnlyRef);
 
   const afterUnloadReopen = makeFakeBackend({
     foldersByCommit,
@@ -399,11 +406,7 @@ test("loaded skill survives waiting and refused replacement attempts, switches c
     sessionId,
     backend: afterUnloadReopen.backend,
   });
-  const failedAfterReopen = await client.callTool("read_skill", {
-    name: skillName,
-  });
-  assert.equal(failedAfterReopen.isError, true);
-  assert.match(failedAfterReopen.content[0].text, /alpha-guide is not loaded/);
+  await assertUnloaded(client, sharedRef, v2OnlyRef);
 
   assert.equal(loadPlan.length, 0);
 });
@@ -422,33 +425,32 @@ test("waiting and refused initial loads leave no loaded skill or readable files"
     files: { [sharedRef]: "INITIAL_REF_SENTINEL\n" },
   });
 
-  const origins = new Map();
-  const fake = makeFakeBackend({
-    foldersByCommit: new Map([[v1Commit, v1Folder]]),
-    origins,
-    loadPlan: [
-      { status: "waiting", message: "Approval is still waiting." },
-      { status: "refused", message: "User refused the skill." },
-    ],
-  });
   const sessionRoot = join(tempRoot, "sessions");
-  const client = await openServer({
-    root: sessionRoot,
-    sessionId: "failed-initial",
-    backend: fake.backend,
-  });
+  for (const step of [
+    { status: "waiting", message: "Approval is still waiting." },
+    { status: "refused", message: "User refused the skill." },
+  ]) {
+    await t.test(step.status, async () => {
+      const sessionId = `failed-initial-${step.status}`;
+      const origins = new Map();
+      const fake = makeFakeBackend({
+        foldersByCommit: new Map([[v1Commit, v1Folder]]),
+        origins,
+        loadPlan: [step],
+      });
+      const client = await openServer({
+        root: sessionRoot,
+        sessionId,
+        backend: fake.backend,
+      });
 
-  const waiting = await client.callJson("load", { name: skillName });
-  assert.equal(waiting.status, "waiting");
-  const refused = await client.callJson("load", { name: skillName });
-  assert.equal(refused.status, "refused");
-  assert.equal(origins.size, 0);
-
-  const state = (await openSession(sessionRoot, "failed-initial")).state;
-  assert.deepEqual(state.loads, {});
-  assert.deepEqual(state.inContext, {});
-
-  const failedRead = await client.callTool("read_skill", { name: skillName });
-  assert.equal(failedRead.isError, true);
-  assert.match(failedRead.content[0].text, /alpha-guide is not loaded/);
+      const result = await client.callJson("load", { name: skillName });
+      assert.equal(result.status, step.status);
+      const { state } = await openSession(sessionRoot, sessionId);
+      assert.deepEqual(state.loads, {});
+      assert.deepEqual(state.inContext, {});
+      assert.equal(origins.size, 0);
+      await assertUnloaded(client, sharedRef);
+    });
+  }
 });
