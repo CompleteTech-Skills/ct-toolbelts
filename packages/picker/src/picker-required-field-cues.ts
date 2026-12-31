@@ -147,7 +147,10 @@ function isRequired(entry: Entry): boolean {
   );
 }
 
-function labelFor(entry: Entry, elements: readonly Entry[]): string {
+function associatedLabelText(
+  entry: Entry,
+  elements: readonly Entry[],
+): string | undefined {
   const id = attribute(entry.node, "id");
   for (const candidate of elements) {
     if (candidate.node.tag.toLowerCase() !== "label") continue;
@@ -161,6 +164,12 @@ function labelFor(entry: Entry, elements: readonly Entry[]): string {
       if (text) return text;
     }
   }
+  return undefined;
+}
+
+function labelFor(entry: Entry, elements: readonly Entry[]): string {
+  const label = associatedLabelText(entry, elements);
+  if (label !== undefined) return label;
   const ariaLabel = (attribute(entry.node, "aria-label") ?? "").trim();
   return ariaLabel || (attribute(entry.node, "name") ?? "Unnamed control");
 }
@@ -270,7 +279,6 @@ export function requiredFieldCueProblems(
         ),
       );
       cueText = [
-        label,
         group ?? "",
         ...(legend === null
           ? []
@@ -283,7 +291,7 @@ export function requiredFieldCueProblems(
               ),
             ]),
         ...related.flatMap((item) => [
-          labelFor(item, elements),
+          associatedLabelText(item, elements) ?? "",
           ...describedText(item, elements),
         ]),
       ];

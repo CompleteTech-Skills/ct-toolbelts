@@ -118,6 +118,58 @@ test("reports a labelled radio group once, and keeps repeated names in separate 
   );
 });
 
+test("does not treat radio group names as visible required or optional cues", () => {
+  const radioGroup = (name, required) =>
+    el(
+      "fieldset",
+      {},
+      el("legend", {}, "Delivery"),
+      el(
+        "label",
+        {},
+        el("input", { type: "radio", name, value: "post", required }),
+        "Post",
+      ),
+      el(
+        "label",
+        {},
+        el("input", { type: "radio", name, value: "courier" }),
+        "Courier",
+      ),
+    );
+
+  assert.deepEqual(
+    requiredFieldCueProblems(
+      view(
+        radioGroup("delivery-optional", true),
+        radioGroup("delivery-required", false),
+      ),
+    ),
+    [],
+  );
+
+  assert.deepEqual(
+    requiredFieldCueProblems(
+      view(
+        el(
+          "fieldset",
+          {},
+          el("legend", {}, "Delivery"),
+          el("input", {
+            type: "radio",
+            name: "delivery-optional",
+            required: true,
+          }),
+          el("input", { type: "radio", name: "delivery-optional" }),
+          el("input", { type: "radio", name: "delivery-required" }),
+          el("input", { type: "radio", name: "delivery-required" }),
+        ),
+      ),
+    ),
+    [],
+  );
+});
+
 test("ignores optional sibling instructions for required radios and keeps radio labels", () => {
   const fieldset = el(
     "fieldset",
