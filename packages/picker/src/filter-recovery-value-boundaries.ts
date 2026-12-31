@@ -359,12 +359,14 @@ function keepTaskSelected(view: PickerView, task: string): PickerView {
 /**
  * Read the same local index used for submission once per render. Only explain
  * unchanged session entries, but count every current hit after task removal.
+ * Render the returned state's view and pass that state as `previous` to
+ * handleFilteredNavigation so selection uses the page the user saw.
  */
 export function filterRecoveryValueBoundariesView(
   state: FilteredNavigationState,
   index: Pick<LocalIndex, "all">,
-): PickerView {
-  const { view, text, filters, result, session, selectedEntry } = state;
+): FilteredNavigationState {
+  const { text, filters, result, session, selectedEntry } = state;
   if (
     selectedEntry ||
     !result ||
@@ -372,11 +374,11 @@ export function filterRecoveryValueBoundariesView(
     !session ||
     !filters.task
   ) {
-    return view;
+    return state;
   }
 
   // An array from an older caller may predate a refresh.
-  if (typeof index.all !== "function") return view;
+  if (typeof index.all !== "function") return state;
   const snapshot = index.all();
   // The last hidden match may have disappeared. Refresh the surrounding
   // navigation even when there is no longer a split task to explain.
@@ -384,29 +386,27 @@ export function filterRecoveryValueBoundariesView(
     { all: () => snapshot },
     { text, filters, limit: state.limit },
   );
-  const currentView = keepTaskSelected(current.view, filters.task);
-  if (!current.result?.hidden.total || current.result.total > 0)
-    return currentView;
+  const view = keepTaskSelected(current.view, filters.task);
+  const recovery =
+    current.result?.total === 0 && current.result.hidden.total > 0
+      ? buildFromEvidence(prepareEntries(snapshot), text, filters, session)
+      : null;
+  if (!recovery) return { ...current, view };
 
-  const recovery = buildFromEvidence(
-    prepareEntries(snapshot),
-    text,
-    filters,
-    session,
-  );
-  if (!recovery) return currentView;
-
-  const body = [...currentView.body];
+  const body = [...view.body];
   const position = body.findIndex(
     (node) =>
       typeof node !== "string" && node.attrs["aria-label"] === "Hidden matches",
   );
   body.splice(position < 0 ? body.length : position, 0, recovery.section);
   return {
-    ...currentView,
-    body,
-    announcement: [currentView.announcement, recovery.announcement]
-      .filter(Boolean)
-      .join(" "),
+    ...current,
+    view: {
+      ...view,
+      body,
+      announcement: [view.announcement, recovery.announcement]
+        .filter(Boolean)
+        .join(" "),
+    },
   };
 }

@@ -97,7 +97,8 @@ test("two tasks sharing a verb show actual verb/object pairs and inferred origin
     text: "check",
     filters: { task: "check pull security", category: "software-development" },
   });
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const page = filterRecoveryValueBoundariesView(state, index);
+  const { view } = page;
   const section = recoverySection(view);
   assert.ok(section);
   const standalone = buildFilterRecoveryValueBoundaries(
@@ -133,7 +134,7 @@ test("two tasks sharing a verb show actual verb/object pairs and inferred origin
     text: ["check"],
     category: ["software-development"],
   });
-  const next = handleFilteredNavigation(index, values, { previous: state });
+  const next = handleFilteredNavigation(index, values, { previous: page });
   assert.equal(next.ok, true);
   assert.equal(next.kind, "results");
   assert.equal(next.state.result?.total, 1);
@@ -168,7 +169,7 @@ test("words split across tasks with different verbs explain recovery and preserv
     text: "review",
     filters: { task: "review documentation", kind: "tool" },
   });
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const { view } = filterRecoveryValueBoundariesView(state, index);
   const section = recoverySection(view);
   assert.ok(section);
 
@@ -207,7 +208,7 @@ test("second active constraint that still excludes the entry is called out expli
       kind: "belt",
     },
   });
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const { view } = filterRecoveryValueBoundariesView(state, index);
   const section = recoverySection(view);
   assert.ok(section);
 
@@ -262,7 +263,8 @@ test("an exact task match hidden only by type is not attributed to split tasks",
     [split.id],
   );
   assert.equal(recovery.restoredCount, 0);
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const page = filterRecoveryValueBoundariesView(state, index);
+  const { view } = page;
   assert.deepEqual(recoverySection(view), recovery.section);
   assert.ok(view.announcement.includes(recovery.announcement));
   assert.match(
@@ -274,13 +276,13 @@ test("an exact task match hidden only by type is not attributed to split tasks",
   const withoutTask = handleFilteredNavigation(
     index,
     formValues(view, "remove-task-filter"),
-    { previous: state },
+    { previous: page },
   );
   assert.equal(withoutTask.state.result.total, 0);
   const withoutType = handleFilteredNavigation(
     index,
     formValues(view, "clear-hidden-kind"),
-    { previous: state },
+    { previous: page },
   );
   assert.deepEqual(
     withoutType.state.result.hits.map(({ id }) => id),
@@ -307,7 +309,7 @@ async function checkTaskEvidence(skill, task, expectedWords) {
     text,
     filters,
   );
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const { view } = filterRecoveryValueBoundariesView(state, index);
   assert.deepEqual(
     recovery?.candidates[0].matchedTasks.map(({ words }) => words),
     words,
@@ -501,13 +503,16 @@ test("a retained session uses one current snapshot for the hidden list, announce
   await index.refresh("saved", [kept]);
 
   let reads = 0;
-  const view = filterRecoveryValueBoundariesView(state, {
+  const page = filterRecoveryValueBoundariesView(state, {
     all() {
       reads += 1;
       return index.all();
     },
   });
   assert.equal(reads, 1);
+  assert.equal(page.result.hidden.total, 1);
+  assert.equal(page.session.details(removed.id), undefined);
+  const { view } = page;
   assert.doesNotMatch(renderNodes(view.body), /Widget Beta/);
   const hidden = nodes(view.body, "section").find(
     ({ attrs }) => attrs["aria-label"] === "Hidden matches",
@@ -519,17 +524,17 @@ test("a retained session uses one current snapshot for the hidden list, announce
   );
   assert.match(view.announcement, /previews 1 result\./);
   const fresh = startFilteredNavigation(index, query);
-  assert.deepEqual(view, filterRecoveryValueBoundariesView(fresh, index));
+  assert.deepEqual(view, filterRecoveryValueBoundariesView(fresh, index).view);
   for (const button of ["clear-hidden-task", "remove-task-filter"]) {
     const next = handleFilteredNavigation(index, formValues(view, button), {
-      previous: state,
+      previous: page,
     });
     assert.equal(next.state.result.total, 1);
     assert.equal(next.state.result.hits[0].id, kept.id);
   }
 });
 
-async function widgetSearch() {
+async function widgetSearch(limit) {
   const split = entry("skill:alpha", { name: "Widget Alpha" });
   const source = entry("skill:beta", {
     name: "Beta",
@@ -537,6 +542,7 @@ async function widgetSearch() {
   });
   const index = await makeIndex([split, source]);
   const query = {
+    limit,
     text: "widget",
     filters: {
       ...splitQuery.filters,
@@ -553,13 +559,75 @@ async function widgetSearch() {
   return { index, split, source, query, state };
 }
 
+test("View details opens the updated task when a hidden match becomes visible", async () => {
+  const { index, split, source, query, state } = await widgetSearch();
+  await index.refresh("saved", [{ ...split, tasks: source.tasks }, source]);
+
+  const page = filterRecoveryValueBoundariesView(state, index);
+  assert.match(page.view.announcement, /1 of 1 result/);
+  assert.equal(recoverySection(page.view), undefined);
+  const values = formValues(page.view, "select-result-0");
+  const selected = handleFilteredNavigation(index, values, { previous: page });
+  assert.equal(selected.ok, true, selected.message);
+  assert.equal(selected.kind, "selected");
+  assert.equal(selected.selectedEntry.id, split.id);
+  assert.deepEqual(selected.selectedEntry.tasks, source.tasks);
+  assert.deepEqual(selected.state.filters, query.filters);
+  assert.equal(selected.state.text, query.text);
+  assert.equal(state.result.total, 0);
+  assert.deepEqual(state.session.details(split.id).tasks, split.tasks);
+});
+
+test("a refresh with new matches keeps selection on the displayed page", async () => {
+  const { index, split, source, state } = await widgetSearch(1);
+  await index.refresh("saved", [
+    split,
+    { ...source, name: "Widget Beta" },
+    { ...source, id: "skill:gamma", name: "Widget Gamma" },
+  ]);
+
+  const first = filterRecoveryValueBoundariesView(state, index);
+  assert.equal(first.result.total, 2);
+  assert.equal(first.result.hidden.total, 1);
+  assert.equal(first.result.hits.length, 1);
+  const selected = handleFilteredNavigation(
+    index,
+    formValues(first.view, "select-result-0"),
+    { previous: first },
+  );
+  assert.equal(selected.ok, true, selected.message);
+  assert.equal(selected.selectedEntry.id, first.result.hits[0].id);
+  assert.equal(selected.view.title, "Widget Beta");
+
+  const next = handleFilteredNavigation(
+    index,
+    formValues(first.view, "page-next"),
+    {
+      previous: first,
+    },
+  );
+  assert.equal(next.ok, true, next.message);
+  assert.equal(next.state.offset, 1);
+  const secondValues = formValues(next.view, "select-result-0");
+  assert.deepEqual(
+    handleFilteredNavigation(index, secondValues, { previous: first }),
+    {
+      ok: false,
+      message: "Selected result is not on the current page",
+    },
+  );
+});
+
 test("deleting the last split match removes its name, count and clear-filter advice", async () => {
   const { index, source, query, state } = await widgetSearch();
   await index.refresh("saved", [source]);
 
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const page = filterRecoveryValueBoundariesView(state, index);
+  const { view } = page;
   const fresh = startFilteredNavigation(index, query);
   assert.equal(fresh.result.hidden.total, 0);
+  assert.deepEqual(page.result, fresh.result);
+  assert.equal(page.session.details("skill:alpha"), undefined);
   assert.doesNotMatch(
     renderNodes(view.body),
     /Widget Alpha|Hidden matches|clear-hidden-task|remove-task-filter/,
@@ -572,11 +640,11 @@ test("deleting the selected task's source keeps Show results distinct from remov
   const { index, split, query, state } = await widgetSearch();
   await index.refresh("saved", [split]);
 
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const page = filterRecoveryValueBoundariesView(state, index);
   const unchanged = handleFilteredNavigation(
     index,
-    formValues(view, "filter-submit"),
-    { previous: state },
+    formValues(page.view, "filter-submit"),
+    { previous: page },
   );
   assert.equal(unchanged.ok, true);
   assert.equal(unchanged.state.result.total, 0);
@@ -585,8 +653,8 @@ test("deleting the selected task's source keeps Show results distinct from remov
 
   const removed = handleFilteredNavigation(
     index,
-    formValues(view, "remove-task-filter"),
-    { previous: state },
+    formValues(page.view, "remove-task-filter"),
+    { previous: page },
   );
   assert.equal(removed.ok, true);
   assert.equal(removed.state.result.total, 1);
@@ -608,10 +676,11 @@ test("a fresh session after a partial deletion previews only surviving results",
 
   // An array from an older caller cannot establish which results still exist.
   const stale = filterRecoveryValueBoundariesView(state, before);
-  assert.ok(!recoverySection(stale), stale.announcement);
-  assert.equal(stale.announcement, state.view.announcement);
+  assert.equal(stale, state);
+  assert.ok(!recoverySection(stale.view), stale.view.announcement);
 
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const page = filterRecoveryValueBoundariesView(state, index);
+  const { view } = page;
   const section = recoverySection(view);
   assert.ok(section);
   assert.deepEqual(
@@ -623,7 +692,7 @@ test("a fresh session after a partial deletion previews only surviving results",
   const next = handleFilteredNavigation(
     index,
     formValues(view, "remove-task-filter"),
-    { previous: state },
+    { previous: page },
   );
   assert.equal(next.ok, true);
   assert.equal(next.state.result.total, 1);
@@ -638,13 +707,13 @@ for (const count of [3, 4]) {
     const state = startFilteredNavigation(index, splitQuery);
     assert.equal(state.result.hidden.total, count);
     const section = recoverySection(
-      filterRecoveryValueBoundariesView(state, index),
+      filterRecoveryValueBoundariesView(state, index).view,
     );
     assert.equal(nodes(section.children, "h3").length, count);
 
     await index.refresh("saved", []);
     assert.ok(state.session.details("skill:0"));
-    const view = filterRecoveryValueBoundariesView(state, index);
+    const { view } = filterRecoveryValueBoundariesView(state, index);
     assert.equal(recoverySection(view), undefined);
     const fresh = startFilteredNavigation(index, splitQuery);
     assert.equal(view.announcement, fresh.view.announcement);
@@ -652,7 +721,10 @@ for (const count of [3, 4]) {
     assert.deepEqual(formValues(view, "filter-submit").task, [
       splitQuery.filters.task,
     ]);
-    assert.deepEqual(view, filterRecoveryValueBoundariesView(fresh, index));
+    assert.deepEqual(
+      view,
+      filterRecoveryValueBoundariesView(fresh, index).view,
+    );
   });
 
   test(`changed task pairs are skipped in both directions at ${count} hidden hits`, async () => {
@@ -669,12 +741,12 @@ for (const count of [3, 4]) {
     );
     const refreshed = startFilteredNavigation(index, splitQuery);
     assert.equal(refreshed.result.hidden.total, count);
-    const changed = filterRecoveryValueBoundariesView(retained, index);
+    const changed = filterRecoveryValueBoundariesView(retained, index).view;
     assert.equal(recoverySection(changed), undefined);
     assert.match(renderNodes(changed.body), /value="review code"/);
 
     await index.refresh("saved", before);
-    const restored = filterRecoveryValueBoundariesView(refreshed, index);
+    const restored = filterRecoveryValueBoundariesView(refreshed, index).view;
     assert.equal(recoverySection(restored), undefined);
     assert.match(renderNodes(restored.body), /value="review pull requests"/);
   });
@@ -701,7 +773,8 @@ test("a partial refresh keeps unchanged evidence beyond the top three and previe
     }),
     entry("skill:new"),
   ]);
-  const view = filterRecoveryValueBoundariesView(state, index);
+  const page = filterRecoveryValueBoundariesView(state, index);
+  const { view } = page;
   const section = recoverySection(view);
   assert.ok(section);
   assert.deepEqual(
@@ -714,7 +787,7 @@ test("a partial refresh keeps unchanged evidence beyond the top three and previe
   const next = handleFilteredNavigation(
     index,
     formValues(view, "remove-task-filter"),
-    { previous: state },
+    { previous: page },
   );
   assert.equal(next.state.result.total, 3);
 });
