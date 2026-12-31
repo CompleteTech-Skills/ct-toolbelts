@@ -315,7 +315,9 @@ export function createTrustRemovalScreen(
     const rows = await safeReadRows();
     const visibleMessage =
       rows === null
-        ? readFailureMessage
+        ? message === null
+          ? readFailureMessage
+          : `${message}\n\n${readFailureMessage}`
         : message === "List refreshed." && rows.length === 0
           ? "List refreshed. No saved entries."
           : message;

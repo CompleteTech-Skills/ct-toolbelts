@@ -19,6 +19,8 @@ import {
   summarizeSaveSelectionByRepository,
 } from "../packages/picker/src/save-selection-by-repository.ts";
 
+const wireRef = (ref) => JSON.stringify([ref.kind, ref.id]);
+
 const TIME = "2026-12-30T10:00:00.000Z";
 const COMMIT_A = "a".repeat(40);
 const COMMIT_B = "b".repeat(40);
@@ -147,7 +149,7 @@ test("reviews one repository and returns with edits while keeping draft name and
       action: [SAVE_SELECTION_REPO_ACTION],
       [SAVE_SELECTION_REPO_OPEN_FIELD]: ["github.com/example/repo-alpha"],
       name: ["custom-lint-belt"],
-      selected: ["0", "2", "3", "4"],
+      selected: [0, 2, 3, 4].map((index) => wireRef(q.items[index].ref)),
     },
     initialDraft,
   );
@@ -160,8 +162,14 @@ test("reviews one repository and returns with edits while keeping draft name and
   );
   assert.match(reviewHtml, /skills\/lint-v1/);
   assert.match(reviewHtml, /skills\/lint-v2/);
-  assert.match(reviewHtml, /name="selected" value="0" checked/);
-  assert.match(reviewHtml, /name="selected" value="1"/);
+  assert.match(
+    reviewHtml,
+    /name="selected" value="\[&quot;skill&quot;,&quot;skill:alpha-v1&quot;\]" checked/,
+  );
+  assert.match(
+    reviewHtml,
+    /name="selected" value="\[&quot;skill&quot;,&quot;skill:alpha-v2&quot;\]"/,
+  );
   assert.match(reviewHtml, /1 skill in other repositories and 2 server tools/);
   assert.doesNotMatch(reviewHtml, /name="preserved"/);
   // No save button inside repository review.
@@ -176,7 +184,7 @@ test("reviews one repository and returns with edits while keeping draft name and
       [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
       name: ["custom-lint-belt"],
-      selected: ["1"],
+      selected: [wireRef(q.items[1].ref)],
     },
     opened.state,
   );
@@ -203,7 +211,7 @@ test("reviews one repository and returns with edits while keeping draft name and
       action: [SAVE_SELECTION_REPO_ACTION],
       [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-      selected: ["0", "2"],
+      selected: [wireRef(q.items[0].ref), wireRef(q.items[2].ref)],
     },
     {
       name: "keep-me",
@@ -236,7 +244,7 @@ test("keeps unrelated typed refs when candidates reorder between review and appl
       action: [SAVE_SELECTION_REPO_ACTION],
       [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-      selected: ["0"],
+      selected: [wireRef(reordered.items[0].ref)],
       // Stale hidden indexes from an older form must not override typed refs.
       preserved: ["1"],
     },
@@ -252,6 +260,51 @@ test("keeps unrelated typed refs when candidates reorder between review and appl
     applied.state.selected.some((ref) => ref.id === unchosenTool.ref.id),
     false,
   );
+});
+
+test("repository form values keep item identity when candidates reorder", () => {
+  const q = makeQuestion();
+  const rendered = renderPage(
+    saveSelectionRepositoryReviewView(q, "github.com/example/repo-alpha", {
+      selected: [q.items[1].ref],
+    }),
+  );
+  assert.match(
+    rendered,
+    /name="selected" value="\[&quot;skill&quot;,&quot;skill:alpha-v2&quot;\]" checked/,
+  );
+
+  const reordered = buildSaveQuestion({
+    candidates: [q.items[1], q.items[0], ...q.items.slice(2)].map(
+      ({ ref, item }) => ({ ref, item }),
+    ),
+    events: [],
+    job: "lint check",
+    takenNames: [],
+  });
+  const reopened = openSaveSelectionRepositoryReview(reordered, {
+    action: [SAVE_SELECTION_REPO_ACTION],
+    [SAVE_SELECTION_REPO_OPEN_FIELD]: ["github.com/example/repo-alpha"],
+    selected: [wireRef(q.items[1].ref)],
+  });
+  assert.ok(reopened);
+  assert.deepEqual(reopened.state.selected, [reordered.items[0].ref]);
+
+  const applied = applySaveSelectionRepositoryReview(
+    reordered,
+    {
+      action: [SAVE_SELECTION_REPO_ACTION],
+      [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
+      [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
+      selected: [wireRef(q.items[1].ref)],
+    },
+    { selected: [q.items[0].ref, q.items[3].ref] },
+  );
+  assert.ok(applied);
+  assert.deepEqual(applied.state.selected, [
+    reordered.items[0].ref,
+    reordered.items[3].ref,
+  ]);
 });
 
 test("preserves an explicitly cleared selection instead of falling back to defaults", () => {
@@ -380,7 +433,7 @@ test("handles a changed candidate set by dropping stale refs and returning null 
       action: [SAVE_SELECTION_REPO_ACTION],
       [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
-      selected: ["1"],
+      selected: [wireRef(changedQuestion.items[1].ref)],
     },
     staleDraft,
   );
@@ -405,7 +458,7 @@ test("cancelling repository review discards checkbox edits and leaves draft unch
       [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["cancel"],
       name: ["discard-this-name"],
-      selected: ["1"],
+      selected: [wireRef(q.items[1].ref)],
     },
     draft,
   );
@@ -433,7 +486,7 @@ test("only the ordinary final save choice can reach the fake writer", async () =
       [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
       name: ["attempt-write"],
-      selected: ["0"],
+      selected: [wireRef(q.items[0].ref)],
     },
     fakePut,
   );
@@ -448,7 +501,7 @@ test("only the ordinary final save choice can reach the fake writer", async () =
         action: [SAVE_QUESTION_ACTION],
         choice: [choice],
         name: ["attempt-write"],
-        selected: ["0"],
+        selected: [wireRef(q.items[0].ref)],
       },
       fakePut,
     );
@@ -468,7 +521,7 @@ test("only the ordinary final save choice can reach the fake writer", async () =
       [SAVE_SELECTION_REPO_FIELD]: ["github.com/example/repo-alpha"],
       [SAVE_SELECTION_REPO_CHOICE_FIELD]: ["apply"],
       name: ["final-belt-name"],
-      selected: ["1"],
+      selected: [wireRef(q.items[1].ref)],
     },
     { name: "final-belt-name", selected: [q.items[0].ref, q.items[3].ref] },
   );

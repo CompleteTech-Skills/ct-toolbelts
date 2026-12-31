@@ -78,17 +78,35 @@ function one(values: ActionValues, key: string): string | null {
   return entries?.length === 1 ? (entries[0] ?? null) : null;
 }
 
-function resolveIndexes(
+function refValue(ref: ItemRef): string {
+  return JSON.stringify([ref.kind, ref.id]);
+}
+
+function resolveRefs(
   question: SaveQuestion,
   entries: readonly string[],
 ): ItemRef[] {
   const refs: ItemRef[] = [];
   const seen = new Set<string>();
   for (const entry of entries) {
-    if (!/^(0|[1-9][0-9]*)$/.test(entry)) continue;
-    const item = question.items[Number(entry)];
+    let parsed: unknown;
+    try {
+      parsed = JSON.parse(entry);
+    } catch {
+      continue;
+    }
+    if (
+      !Array.isArray(parsed) ||
+      parsed.length !== 2 ||
+      typeof parsed[0] !== "string" ||
+      typeof parsed[1] !== "string"
+    )
+      continue;
+    const key = `${parsed[0]}\0${parsed[1]}`;
+    const item = question.items.find(
+      (candidate) => refKey(candidate.ref) === key,
+    );
     if (item === undefined) continue;
-    const key = refKey(item.ref);
     if (seen.has(key)) continue;
     seen.add(key);
     refs.push(item.ref);
@@ -256,9 +274,6 @@ export function saveSelectionByRepositoryOverviewView(
   const summary = summarizeSaveSelectionByRepository(question, state);
   const { selectedKeys } = currentSelection(question, state);
   const hiddenSelected = refsInQuestionOrder(question, selectedKeys);
-  const indexByKey = new Map(
-    question.items.map((item, index) => [refKey(item.ref), String(index)]),
-  );
 
   const children: ViewNode[] = [
     el("h2", {}, "Skills by repository"),
@@ -289,10 +304,9 @@ export function saveSelectionByRepositoryOverviewView(
       ? []
       : [el("input", { type: "hidden", name: "name", value: state.name })]),
     ...hiddenSelected.flatMap((ref) => {
-      const value = indexByKey.get(refKey(ref));
-      return value === undefined
-        ? []
-        : [el("input", { type: "hidden", name: "selected", value })];
+      return [
+        el("input", { type: "hidden", name: "selected", value: refValue(ref) }),
+      ];
     }),
   ];
 
@@ -397,7 +411,7 @@ export function saveSelectionRepositoryReviewView(
             el("input", {
               type: "checkbox",
               name: "selected",
-              value: String(item.index),
+              value: refValue(item.ref),
               ...(item.checked ? { checked: true } : {}),
               "aria-describedby": statusId,
             }),
@@ -465,7 +479,7 @@ export function openSaveSelectionRepositoryReview(
   const hasSubmittedForm =
     Object.hasOwn(values, "selected") || Object.hasOwn(values, "name");
   const selected = hasSubmittedForm
-    ? resolveIndexes(question, values.selected ?? [])
+    ? resolveRefs(question, values.selected ?? [])
     : refsInQuestionOrder(
         question,
         currentSelection(question, state).selectedKeys,
@@ -544,7 +558,7 @@ export function applySaveSelectionRepositoryReview(
   }
 
   const submittedRepoKeys = new Set<string>();
-  for (const ref of resolveIndexes(question, values.selected ?? [])) {
+  for (const ref of resolveRefs(question, values.selected ?? [])) {
     const key = refKey(ref);
     if (repoKeys.has(key)) {
       submittedRepoKeys.add(key);
