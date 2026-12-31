@@ -1,0 +1,18 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "macOS reports a contender failure in the stale lock recovery test.",
+      "done": "The failure is in test/session-events.test.mjs, which is unchanged from base; its parent already awaits each child test, and the focused test passes on Linux here."
+    },
+    {
+      "i": 1,
+      "point": "macOS also reports failure of the parent stale lock recovery test.",
+      "done": "This is the same unchanged session-events test and underlying contender failure as point 0; no macOS runner is available here to verify a fix."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0. Passed: npm run format:check; npm run typecheck (using the available older dependencies); node --experimental-strip-types --test --test-concurrency=1 test/session-events.test.mjs (33); test/approval-operation-record-coverage.test.mjs (8); test/event-round-first-use-origin-changes.test.mjs (3); test/offline-required-file-coverage.test.mjs (1). npm ls --offline --depth=0 failed because pinned @types/node 22.20.8, ajv 8.21.0, and yaml 2.9.1 are unavailable (installed versions are older). The typecheck result is therefore not an exact-pinned-dependency gate. No full suite or macOS run has been claimed.",
+  "left": [
+    "The confirmed macOS stale-lock failure remains open: this checkout is Linux, and the affected code and test are unchanged from base, so the reported platform failure cannot be safely diagnosed or repaired from the available evidence."
+  ]
+}
