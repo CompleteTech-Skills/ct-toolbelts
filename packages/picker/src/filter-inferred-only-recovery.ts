@@ -18,7 +18,14 @@ function categoryExplanation({ category }: IndexEntry): string {
 }
 
 function displayName(name: string): string {
-  return cleanOneLine(name).normalize("NFC");
+  // Keep cleanOneLine from turning a zero-width no-break space into a space.
+  return cleanOneLine(name.replace(/\uFEFF/g, "")).normalize("NFC");
+}
+
+function nameKey(name: string): string {
+  // Ignore joiners and variation selectors for comparison, but preserve
+  // their effect on the displayed name.
+  return displayName(name.replace(/\p{Default_Ignorable_Code_Point}/gu, ""));
 }
 
 function displayId(id: string): string {
@@ -26,7 +33,7 @@ function displayId(id: string): string {
   // so rendering cannot collapse distinct IDs. URI encoding rejects lone surrogates.
   const escape =
     id === id.normalize("NFC")
-      ? /[%\s]/gu
+      ? /[%\s\p{Default_Ignorable_Code_Point}]/gu
       : /[%\s]|[^\p{ASCII}\p{Surrogate}]/gu;
   return id.replace(escape, encodeURIComponent);
 }
@@ -69,12 +76,13 @@ export function buildFilterInferredOnlyRecovery(
   // Index IDs can contain a full listing URL. Only read them for namesakes.
   const names = new Map<string, number>();
   for (const { entry } of matches) {
-    const name = displayName(entry.name);
-    names.set(name, (names.get(name) ?? 0) + 1);
+    const key = nameKey(entry.name);
+    names.set(key, (names.get(key) ?? 0) + 1);
   }
   const rows = matches.map(({ entry, hiddenBy }) => {
     const name = displayName(entry.name);
-    const identity = names.get(name) === 1 ? "" : ` (${displayId(entry.id)})`;
+    const identity =
+      names.get(nameKey(entry.name)) === 1 ? "" : ` (${displayId(entry.id)})`;
     return el(
       "li",
       {},

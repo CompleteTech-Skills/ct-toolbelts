@@ -229,6 +229,56 @@ test("canonically equivalent skill paths remain distinct in rendered headings", 
   assert.equal(new Set(headings).size, 2);
 });
 
+test("default-ignorable characters in names do not hide namesake IDs", () => {
+  const headings = hiddenHeadings([
+    skillListing("Workbook Café", "skills/one"),
+    skillListing("Workbook Cafe\u200B\u0301", "skills/two"),
+    skillListing("Workbook \u2060 Café", "skills/three"),
+    skillListing("Workbook Viewer", "skills/viewer"),
+  ]);
+  for (const path of ["skills/one", "skills/two", "skills/three"]) {
+    assert.ok(headings.some((heading) => heading.includes(path)));
+  }
+  assert.ok(headings.includes("Workbook Viewer — skill"));
+});
+
+test("name comparison preserves emoji presentation and adds no visible spaces", () => {
+  const headings = hiddenHeadings([
+    skillListing("Workbook ✈ Guide", "skills/plain"),
+    skillListing("Workbook ✈\uFE0F Guide", "skills/emoji"),
+    skillListing("Workbook ✈ Gui\uFEFFde", "skills/zero"),
+  ]);
+  for (const [path, name] of [
+    ["skills/plain", "Workbook ✈ Guide"],
+    ["skills/emoji", "Workbook ✈\uFE0F Guide"],
+    ["skills/zero", "Workbook ✈ Guide"],
+  ]) {
+    const heading = headings.find((value) => value.includes(path));
+    assert.ok(heading?.startsWith(name + " — skill"));
+  }
+});
+
+test("namesake IDs visibly distinguish default-ignorable characters from literal escapes", () => {
+  const headings = hiddenHeadings(
+    ["BookA", "Book\u200BA", "Book%E2%80%8BA", "Book\u{E0100}A"].map((path) =>
+      skillListing("Workbook", "skills/" + path),
+    ),
+  );
+  assert.equal(headings.length, 4);
+  assert.equal(
+    headings.filter((heading) => heading.includes("%E2%80%8B")).length,
+    1,
+  );
+  for (const path of [
+    "BookA",
+    "Book%E2%80%8BA",
+    "Book%25E2%2580%258BA",
+    "Book%F3%A0%84%80A",
+  ]) {
+    assert.ok(headings.some((heading) => heading.includes("skills/" + path)));
+  }
+});
+
 test("namesake skill paths stay distinct after HTML collapses whitespace in headings", () => {
   const entries = ["skills/Book A", "skills/Book  A", "skills/Book%20A"].map(
     (path) => skillListing("Workbook Converter", path),
