@@ -120,13 +120,17 @@ function comparisonNote(
   return "The same version has other changes. The pins match.";
 }
 
+function copyLabel(origin: Copy["origin"]) {
+  return origin === "saved" ? "Saved copy" : "Imported copy";
+}
+
 function describeCopy(
   preview: ImportPreviewResult,
   copy: LibraryOriginCopyState,
   comparison: ImportLibraryPinDiffResult | undefined,
 ): Copy {
   const { origin } = copy;
-  const label = origin === "saved" ? "Saved copy" : "Imported copy";
+  const label = copyLabel(origin);
   if (copy.status === "missing") {
     return {
       origin,
@@ -151,6 +155,23 @@ function describeCopy(
     comparison,
     message: `${label} of ${copy.name}, version ${copy.version}. ${note}${separate}`,
   };
+}
+
+function comparisonSection(comparison: Compared) {
+  const section = importLibraryPinDiffSection(comparison);
+  // The shared section groups rows by exact equality, including skill labels.
+  // A rename moves an entry between groups even when every pin still matches.
+  const { sharedExactCount, changedCount } = comparison.summary;
+  const children = section.children.map((node) => {
+    if (typeof node === "string" || node.tag !== "h4") return node;
+    const [heading] = node.children;
+    if (heading === `Shared exact pins (${sharedExactCount})`)
+      return el("h4", node.attrs, `Unchanged entries (${sharedExactCount})`);
+    if (heading === `Changed pins (${changedCount})`)
+      return el("h4", node.attrs, `Changed entries (${changedCount})`);
+    return node;
+  });
+  return { ...section, children };
 }
 
 function one(values: ActionValues, key: string): string | undefined {
@@ -237,16 +258,18 @@ export async function createImportLibraryNameReview(
       };
     }
     if (detail) {
+      const { libraryOrigin, libraryBeltName } = detail.sides;
       return {
         title: "Library copy details",
         body: [
-          importLibraryPinDiffSection(detail),
+          el("h2", {}, `${copyLabel(libraryOrigin)} of ${libraryBeltName}`),
+          comparisonSection(detail),
           button(IMPORT_LIBRARY_NAME_BACK_ACTION, "Back to import preview", {
             previewId,
           }),
           cancel,
         ],
-        announcement: `Comparing the ${detail.sides.libraryOrigin} copy with the import preview.`,
+        announcement: `Comparing the ${libraryOrigin} copy with the import preview.`,
       };
     }
     const review = importReviewView(preview, { previewId });

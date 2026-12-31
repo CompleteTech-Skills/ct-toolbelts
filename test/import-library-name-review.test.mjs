@@ -7,6 +7,7 @@ import {
   previewImport,
   projectImportRows,
 } from "../packages/core/src/import-preview.ts";
+import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
   createImportLibraryNameReview,
   IMPORT_LIBRARY_NAME_DETAILS_ACTION as details,
@@ -179,6 +180,52 @@ test("Continue uses the parsed description with the same cleaning as previewImpo
     assert.deepEqual(review.getOutcome().preview, expected);
   }
 });
+
+test("a skill rename changes one entry while the pins still match", async () => {
+  const renamed = belt();
+  renamed.items[0].name = "other-label";
+  const review = await createImportLibraryNameReview(
+    preview(),
+    library(entry("imported", renamed)),
+  );
+  assert.match(await review.page(), /The pins match\./);
+  const { main } = await submit(review, details, "imported");
+  assert.match(main, /<h4>Changed entries \(1\)<\/h4>/);
+  assert.match(main, /<h4>Unchanged entries \(2\)<\/h4>/);
+  assert.doesNotMatch(main, /Changed pins/);
+  assert.match(main, /Skill label changed \(commit unchanged\)/);
+  assert.match(main, /inspect.*other-label/);
+});
+
+test("a rename and a changed tool pin count as two changed entries", async () => {
+  const changed = belt();
+  changed.items[0].name = "other-label";
+  changed.items[1].tools[0].fingerprint = "sha256:" + "3".repeat(64);
+  const review = await createImportLibraryNameReview(
+    preview(),
+    library(entry("saved", changed)),
+  );
+  assert.match(await review.page(), /The same version has different pins\./);
+  const { main } = await submit(review, details, "saved");
+  assert.match(main, /<h4>Changed entries \(2\)<\/h4>/);
+  assert.match(main, /Skill label changed \(commit unchanged\)/);
+  assert.match(main, /Tool definition changed/);
+});
+
+for (const origin of ["saved", "imported"]) {
+  test(`the ${origin} details heading identifies the copy without skipping a level`, async () => {
+    const review = await createImportLibraryNameReview(
+      preview(),
+      library(entry("saved"), entry("imported")),
+    );
+    assert.deepEqual(accessibilityProblems(review.currentView()), []);
+    const { main } = await submit(review, details, origin);
+    assert.deepEqual(accessibilityProblems(review.currentView()), []);
+    assert.match(main, new RegExp(`<h2>${origin} copy of website</h2>`, "i"));
+    await submit(review, back);
+    assert.deepEqual(accessibilityProblems(review.currentView()), []);
+  });
+}
 
 test("different pins under one version have side-by-side details and a fresh return", async () => {
   const other = belt();
