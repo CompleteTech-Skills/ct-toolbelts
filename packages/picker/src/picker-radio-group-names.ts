@@ -44,26 +44,30 @@ function normalized(value: string): string {
   return value.replace(/\s+/g, " ").trim();
 }
 
+function rawTextOf(nodes: readonly ViewNode[]): string {
+  return nodes
+    .map((node) => (typeof node === "string" ? node : rawTextOf(node.children)))
+    .join("");
+}
+
 function textOf(nodes: readonly ViewNode[]): string {
-  return normalized(
-    nodes
-      .map((node) => (typeof node === "string" ? node : textOf(node.children)))
-      .join(""),
-  );
+  return normalized(rawTextOf(nodes));
+}
+
+function rawOptionLabelText(nodes: readonly ViewNode[]): string {
+  return nodes
+    .map((node) => {
+      if (typeof node === "string") return node;
+      const tag = node.tag.toLowerCase();
+      return tag === "input" || tag === "select" || tag === "option"
+        ? ""
+        : rawOptionLabelText(node.children);
+    })
+    .join("");
 }
 
 function optionLabelText(nodes: readonly ViewNode[]): string {
-  return normalized(
-    nodes
-      .map((node) => {
-        if (typeof node === "string") return node;
-        const tag = node.tag.toLowerCase();
-        return tag === "input" || tag === "select" || tag === "option"
-          ? ""
-          : optionLabelText(node.children);
-      })
-      .join(""),
-  );
+  return normalized(rawOptionLabelText(nodes));
 }
 
 function collect(
@@ -80,10 +84,20 @@ function collect(
 }
 
 function hiddenOrDisabled(item: CollectedElement): boolean {
-  if ((attribute(item.node, "type") ?? "").toLowerCase() === "hidden") {
+  if (hasAttribute(item.node, "hidden") || hasAttribute(item.node, "inert"))
     return true;
-  }
+  if (attribute(item.node, "aria-hidden")?.toLowerCase() === "true")
+    return true;
   if (hasAttribute(item.node, "disabled")) return true;
+  if (
+    item.ancestors.some(
+      (ancestor) =>
+        hasAttribute(ancestor, "hidden") ||
+        hasAttribute(ancestor, "inert") ||
+        attribute(ancestor, "aria-hidden")?.toLowerCase() === "true",
+    )
+  )
+    return true;
   return item.ancestors.some((ancestor, index) => {
     if (
       ancestor.tag.toLowerCase() !== "fieldset" ||
@@ -138,9 +152,7 @@ function optionName(
       if (value) return value;
     }
   }
-  return normalized(
-    attribute(item.node, "title") ?? id ?? attribute(item.node, "value") ?? "",
-  );
+  return normalized(attribute(item.node, "title") ?? "");
 }
 
 function referencedText(
@@ -158,9 +170,10 @@ function referencedText(
 }
 
 function questionFor(
-  item: CollectedElement,
+  radios: readonly CollectedElement[],
   byId: ReadonlyMap<string, ElementNode>,
 ): { legend: string; questionText: string } {
+  const item = radios[0]!;
   const fieldset = [...item.ancestors]
     .reverse()
     .find((ancestor) => ancestor.tag.toLowerCase() === "fieldset");
@@ -178,6 +191,7 @@ function questionFor(
     ...(legendNode && typeof legendNode !== "string"
       ? referencedText(legendNode, byId)
       : []),
+    ...radios.flatMap((radio) => referencedText(radio.node, byId)),
   ];
   return { legend, questionText: [...new Set(description)].join(" ") };
 }
@@ -285,7 +299,7 @@ export function checkRadioGroupNames(view: PickerView): RadioGroupNamesReport {
   for (const [owner, byName] of groups) {
     for (const [name, radios] of byName) {
       if (radios.length < 2) continue;
-      const question = questionFor(radios[0]!, byId);
+      const question = questionFor(radios, byId);
       const optionNames = radios.map((radio) =>
         optionName(radio, byId, labelsByFor),
       );

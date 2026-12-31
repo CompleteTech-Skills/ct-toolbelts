@@ -206,3 +206,164 @@ test("composed approval questions retain subject context when choices repeat", (
 
   assert.deepEqual(report.indistinguishableGroups, []);
 });
+
+test("excludes radios hidden on the control or any ancestor", () => {
+  for (const hiddenAttrs of [
+    { hidden: true },
+    { inert: true },
+    { "aria-hidden": "true" },
+  ]) {
+    const hiddenQuestion = el(
+      "fieldset",
+      hiddenAttrs,
+      el("legend", {}, "Keep this pin?"),
+      option("hidden-choice", "yes", "Yes"),
+      option("hidden-choice", "no", "No"),
+    );
+    const report = checkRadioGroupNames(
+      view(
+        el(
+          "form",
+          {},
+          question("visible-choice", "Keep this pin?", null, "", [
+            ["yes", "Yes"],
+            ["no", "No"],
+          ]),
+          hiddenQuestion,
+        ),
+      ),
+    );
+    assert.deepEqual(report.indistinguishableGroups, []);
+  }
+
+  const hiddenRadios = checkRadioGroupNames(
+    view(
+      el(
+        "form",
+        {},
+        el(
+          "fieldset",
+          {},
+          el("legend", {}, "Keep this pin?"),
+          el(
+            "label",
+            {},
+            "Yes",
+            el("input", { type: "radio", name: "a", hidden: true }),
+          ),
+          el("label", {}, "No", el("input", { type: "radio", name: "a" })),
+        ),
+        question("b", "Keep this pin?", null, "", [
+          ["yes", "Yes"],
+          ["no", "No"],
+        ]),
+      ),
+    ),
+  );
+  assert.deepEqual(hiddenRadios.indistinguishableGroups, []);
+});
+
+test("internal ids and values do not name otherwise unnamed options", () => {
+  const unnamed = (name, id, value) =>
+    el("input", { type: "radio", name, id, value });
+  const report = checkRadioGroupNames(
+    view(
+      el(
+        "form",
+        {},
+        el(
+          "fieldset",
+          {},
+          el("legend", {}, "Keep this pin?"),
+          unnamed("first", "first-yes", "x"),
+          unnamed("first", "first-no", "y"),
+        ),
+        el(
+          "fieldset",
+          {},
+          el("legend", {}, "Keep this pin?"),
+          unnamed("second", "second-yes", "p"),
+          unnamed("second", "second-no", "q"),
+        ),
+      ),
+    ),
+  );
+
+  assert.deepEqual(
+    report.indistinguishableGroups[0].groups.map((group) => group.optionNames),
+    [
+      ["", ""],
+      ["", ""],
+    ],
+  );
+});
+
+test("normalizes complete inline text in legends, descriptions, and labels", () => {
+  const inlineQuestion = (name, split) =>
+    el(
+      "fieldset",
+      { "aria-describedby": `${name}-description` },
+      el(
+        "legend",
+        {},
+        ...(split
+          ? ["Keep", el("em", {}, " this"), " pin?"]
+          : ["Keep this pin?"]),
+      ),
+      el(
+        "p",
+        { id: `${name}-description` },
+        ...(split
+          ? ["For", el("strong", {}, " work"), " project"]
+          : ["For work project"]),
+      ),
+      el(
+        "label",
+        {},
+        ...(split ? ["Yes", el("strong", {}, " please")] : ["Yes please"]),
+        el("input", { type: "radio", name, value: "yes" }),
+      ),
+      el("label", {}, "No", el("input", { type: "radio", name, value: "no" })),
+    );
+  const report = checkRadioGroupNames(
+    view(
+      el("form", {}, inlineQuestion("one", true), inlineQuestion("two", false)),
+    ),
+  );
+
+  assert.equal(report.indistinguishableGroups.length, 1);
+});
+
+test("radio-level descriptions distinguish otherwise identical groups", () => {
+  const describedQuestion = (name, id, context) =>
+    el(
+      "fieldset",
+      {},
+      el("legend", {}, "Keep this pin?"),
+      el("p", { id }, context),
+      el(
+        "label",
+        {},
+        "Yes",
+        el("input", { type: "radio", name, "aria-describedby": id }),
+      ),
+      el(
+        "label",
+        {},
+        "No",
+        el("input", { type: "radio", name, "aria-describedby": id }),
+      ),
+    );
+  const report = checkRadioGroupNames(
+    view(
+      el(
+        "form",
+        {},
+        describedQuestion("one", "work-context", "For work"),
+        describedQuestion("two", "home-context", "For home"),
+      ),
+    ),
+  );
+
+  assert.deepEqual(report.indistinguishableGroups, []);
+});
