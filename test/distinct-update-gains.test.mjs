@@ -10,6 +10,7 @@ import {
   offerBeltUpdate,
 } from "../packages/core/src/belt-update-offer.ts";
 import { mergeBeltItems } from "../packages/core/src/merge-belt-items.ts";
+import { summarizeDistinctBeltItemChanges } from "../packages/core/src/distinct-belt-item-summary.ts";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
 import {
   UPDATE_BELT_ACTION,
@@ -71,7 +72,7 @@ async function sandbox(t) {
   return { root, library };
 }
 
-test("mergeBeltItems reports every distinct gained and conflicting skill when names collide", () => {
+test("update summaries report every distinct gained and conflicting skill when names collide", () => {
   const existing = [
     skill("site-check", REPO_A, "skills/base", COMMIT_A),
     toolServer("site-tools", [{ name: "check_links", fingerprint: FP_1 }]),
@@ -93,16 +94,21 @@ test("mergeBeltItems reports every distinct gained and conflicting skill when na
   const addedSnapshot = structuredClone(added);
 
   const result = mergeBeltItems(existing, added);
+  const summary = summarizeDistinctBeltItemChanges(
+    existing,
+    added,
+    result.items,
+  );
 
   assert.deepEqual(existing, existingSnapshot);
   assert.deepEqual(added, addedSnapshot);
-  assert.deepEqual(result.gained, [
+  assert.deepEqual(summary.gained, [
     `site-check (${REPO_A}/skills/mobile)`,
     `site-check (${REPO_B}/skills/desktop)`,
     "link-audit",
     "site-tools/read_meta",
   ]);
-  assert.deepEqual(result.conflicts, [
+  assert.deepEqual(summary.conflicts, [
     `site-check (${REPO_A}/skills/base)`,
     "site-tools/check_links",
   ]);
@@ -112,65 +118,81 @@ test("mergeBeltItems reports every distinct gained and conflicting skill when na
   assert.equal(result.items[3].commit, COMMIT_C);
 });
 
-test("mergeBeltItems keeps plain labels when skill names are unambiguous", () => {
-  const result = mergeBeltItems(
-    [skill("site-check", REPO_A, "skills/site-check", COMMIT_A)],
-    [
-      skill("site-check", REPO_A, "skills/site-check", COMMIT_B),
-      skill("link-audit", REPO_A, "skills/link-audit", COMMIT_C),
-      skill("link-audit", REPO_A, "skills/link-audit", COMMIT_C),
-      toolServer("audit-tools", [{ name: "scan", fingerprint: FP_1 }]),
-    ],
+test("update summaries keep plain labels when skill names are unambiguous", () => {
+  const existing = [skill("site-check", REPO_A, "skills/site-check", COMMIT_A)];
+  const added = [
+    skill("site-check", REPO_A, "skills/site-check", COMMIT_B),
+    skill("link-audit", REPO_A, "skills/link-audit", COMMIT_C),
+    skill("link-audit", REPO_A, "skills/link-audit", COMMIT_C),
+    toolServer("audit-tools", [{ name: "scan", fingerprint: FP_1 }]),
+  ];
+  const merged = mergeBeltItems(existing, added);
+  const result = summarizeDistinctBeltItemChanges(
+    existing,
+    added,
+    merged.items,
   );
 
   assert.deepEqual(result.gained, ["link-audit", "audit-tools/scan"]);
   assert.deepEqual(result.conflicts, ["site-check"]);
 });
 
-test("mergeBeltItems keeps a single gained and conflicting namesake plain", () => {
-  const result = mergeBeltItems(
-    [skill("guide", REPO_A, "skills/one", COMMIT_A)],
-    [
-      skill("guide", REPO_A, "skills/one", COMMIT_B),
-      skill("guide", REPO_A, "skills/two", COMMIT_C),
-    ],
+test("update summaries keep a single gained and conflicting namesake plain", () => {
+  const existing = [skill("guide", REPO_A, "skills/one", COMMIT_A)];
+  const added = [
+    skill("guide", REPO_A, "skills/one", COMMIT_B),
+    skill("guide", REPO_A, "skills/two", COMMIT_C),
+  ];
+  const merged = mergeBeltItems(existing, added);
+  const result = summarizeDistinctBeltItemChanges(
+    existing,
+    added,
+    merged.items,
   );
 
   assert.deepEqual(result.gained, ["guide"]);
   assert.deepEqual(result.conflicts, ["guide"]);
 });
 
-test("mergeBeltItems disambiguates a gained skill colliding with an existing skill", () => {
-  const result = mergeBeltItems(
-    [skill("audit", REPO_A, "skills/audit", COMMIT_A)],
-    [skill("audit", REPO_B, "skills/audit", COMMIT_B)],
+test("update summaries disambiguate a gained skill colliding with an existing skill", () => {
+  const existing = [skill("audit", REPO_A, "skills/audit", COMMIT_A)];
+  const added = [skill("audit", REPO_B, "skills/audit", COMMIT_B)];
+  const merged = mergeBeltItems(existing, added);
+  const result = summarizeDistinctBeltItemChanges(
+    existing,
+    added,
+    merged.items,
   );
 
   assert.deepEqual(result.gained, [`audit (${REPO_B}/skills/audit)`]);
   assert.deepEqual(result.conflicts, []);
-  assert.equal(result.items.length, 2);
+  assert.equal(merged.items.length, 2);
 });
 
-test("mergeBeltItems tracks tool server and skill identities independently", () => {
-  const result = mergeBeltItems(
-    [
-      {
-        kind: "tool",
-        server: "remote",
-        url: "https://a.example/mcp",
-        tools: [{ name: "ping", fingerprint: FP_1 }],
-      },
-    ],
-    [
-      {
-        kind: "tool",
-        server: "remote",
-        url: "https://b.example/mcp",
-        tools: [],
-      },
-      skill("remote", REPO_A, "skills/remote", COMMIT_A),
-      skill("remote", REPO_B, "skills/remote", COMMIT_B),
-    ],
+test("update summaries track tool server and skill identities independently", () => {
+  const existing = [
+    {
+      kind: "tool",
+      server: "remote",
+      url: "https://a.example/mcp",
+      tools: [{ name: "ping", fingerprint: FP_1 }],
+    },
+  ];
+  const added = [
+    {
+      kind: "tool",
+      server: "remote",
+      url: "https://b.example/mcp",
+      tools: [],
+    },
+    skill("remote", REPO_A, "skills/remote", COMMIT_A),
+    skill("remote", REPO_B, "skills/remote", COMMIT_B),
+  ];
+  const merged = mergeBeltItems(existing, added);
+  const result = summarizeDistinctBeltItemChanges(
+    existing,
+    added,
+    merged.items,
   );
 
   assert.deepEqual(result.gained, [
@@ -178,7 +200,7 @@ test("mergeBeltItems tracks tool server and skill identities independently", () 
     `remote (${REPO_B}/skills/remote)`,
   ]);
   assert.deepEqual(result.conflicts, ["remote"]);
-  assert.equal(result.items.length, 3);
+  assert.equal(merged.items.length, 3);
 });
 
 test("a lone conflict among saved namesakes stays plain and explicitly ambiguous", async (t) => {

@@ -11,7 +11,7 @@ import {
   type BeltUpdateOffer,
   type BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
-import { qualifiedSkillLabel } from "../../core/src/merge-belt-items.ts";
+import { qualifiedSkillLabel } from "../../core/src/distinct-belt-item-summary.ts";
 import {
   actionForm,
   el,

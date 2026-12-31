@@ -6,10 +6,12 @@ import type {
 } from "./belt-library.ts";
 import type { Belt, BeltItem } from "./belt-reader.ts";
 import { mergeBeltItems } from "./merge-belt-items.ts";
+import { summarizeDistinctBeltItemChanges } from "./distinct-belt-item-summary.ts";
 
 export type BeltUpdateOffer = {
   entry: LibraryEntry;
   gained: string[];
+  gainedItems: BeltItem[];
   conflicts: string[];
   nextVersion: string;
   items: BeltItem[];
@@ -79,12 +81,18 @@ export function offerBeltUpdate(
   added: readonly BeltItem[],
 ): BeltUpdateOffer | null {
   const merged = mergeBeltItems(belt.items, added);
-  if (merged.gained.length === 0) return null;
+  const summary = summarizeDistinctBeltItemChanges(
+    belt.items,
+    added,
+    merged.items,
+  );
+  if (summary.gained.length === 0) return null;
 
   return {
     entry: { ...entry },
-    gained: merged.gained,
-    conflicts: merged.conflicts,
+    gained: summary.gained,
+    gainedItems: merged.gainedItems,
+    conflicts: summary.conflicts,
     nextVersion: bumpMinor(belt.version),
     items: merged.items,
     choices: ["update", "save-as-new", "not-now"],
