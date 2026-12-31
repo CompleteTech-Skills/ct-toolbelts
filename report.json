@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "A skipped earlier site was incorrectly counted as a reporting-site change even when the previous and current site lists were identical.",
+      "done": "sourcesChanged now depends only on added or removed sources. The unchanged explanation preserves the skipped site and unresolved availability, and the announcement reports unresolved availability without calling the sites changed. The regression test in test/selection-provider-source-reconciliation.test.mjs covers identical site-a lists with site-a skipped."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0: node_modules/.bin/prettier --write packages/picker/src/selection-provider-source-reconciliation.ts test/selection-provider-source-reconciliation.test.mjs completed; node_modules/.bin/tsc --project tsconfig.json --noEmit passed; node --experimental-strip-types --test --test-concurrency=1 test/selection-provider-source-reconciliation.test.mjs passed (7 tests). git diff --check passed. Exact installed Prettier and TypeScript dependencies were used. No tests failed or were skipped.",
+  "left": []
+}
