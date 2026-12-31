@@ -258,6 +258,44 @@ test("partial recovery turns one unresolved check into a definite refusal while 
   assert.ok(serverSection.includes("list_jobs"));
 });
 
+test("refresh distinguishes same-named skills by repository and path", () => {
+  const belt = {
+    name: "duplicate-skill-names",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "skill",
+        name: "lint",
+        repo: "github.com/a/one",
+        path: "skills/lint",
+        commit: C,
+      },
+      {
+        kind: "skill",
+        name: "lint",
+        repo: "github.com/b/two",
+        path: "skills/lint",
+        commit: C,
+      },
+    ],
+  };
+  const initial = createRecipientUnknownAccessReview(belt, {
+    repoAccess: () => "unknown",
+    serverPresent: () => false,
+  });
+  const refreshed = refreshRecipientUnknownAccessReview(initial, belt, {
+    repoAccess: (repo) =>
+      repo === "github.com/a/one" ? "no-access" : "readable",
+    serverPresent: () => false,
+  });
+
+  assert.deepEqual(refreshed.resolvedToConfirmedRefusal, ["lint"]);
+  assert.deepEqual(refreshed.resolvedToAvailable, ["lint"]);
+  assert.deepEqual(refreshed.stillUnresolved, []);
+  assert.match(renderPage(refreshed.view), /Now confirmed unavailable: lint\./);
+  assert.match(renderPage(refreshed.view), /Now available: lint\./);
+});
+
 test("unknown return values and non-boolean serverPresent results are never treated as success", () => {
   const review = reviewRecipientAvailability(sampleBelt, {
     repoAccess(repo) {

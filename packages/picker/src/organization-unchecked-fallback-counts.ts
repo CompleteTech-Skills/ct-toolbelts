@@ -41,11 +41,21 @@ export type OrganizationFallbackCounts = {
   readonly beltCopies: number;
 };
 
+export type OrganizationFallbackUnresolvedCopy = {
+  readonly copyId: string;
+  readonly copyType: "saved" | "imported";
+  readonly repository: string;
+  readonly folder: string;
+  readonly reason: "unknown-owner" | "conflicting-owner";
+};
+
 export type OrganizationUncheckedFallbackCounts = {
   readonly groups: readonly OrganizationFallbackGroup[];
   readonly confirmed: readonly OrganizationFallbackGroup[];
   readonly unchecked: readonly OrganizationFallbackGroup[];
   readonly unmarked: readonly OrganizationFallbackGroup[];
+  readonly unresolved: readonly OrganizationFallbackUnresolvedCopy[];
+  readonly unresolvedCount: number;
   readonly totals: Readonly<
     Record<OrganizationFallbackStatus, OrganizationFallbackCounts>
   >;
@@ -101,11 +111,22 @@ export function organizationUncheckedFallbackCounts(
     >;
   };
   const byOwner = new Map<string, MutableOwner>();
+  const unresolved: OrganizationFallbackUnresolvedCopy[] = [];
   for (const entry of input.inventory) {
     const repositoryKey = entry.repository.toLowerCase();
     const owner = ownersByRepository.get(repositoryKey);
-    if (owner === undefined || owner === null || conflicts.has(repositoryKey))
+    if (owner === undefined || owner === null || conflicts.has(repositoryKey)) {
+      unresolved.push({
+        copyId: entry.copyId,
+        copyType: entry.copyType,
+        repository: entry.repository,
+        folder: entry.folder,
+        reason: conflicts.has(repositoryKey)
+          ? "conflicting-owner"
+          : "unknown-owner",
+      });
       continue;
+    }
     let group = byOwner.get(owner);
     if (group === undefined) {
       group = { repositories: new Map(), copies: new Map() };
@@ -155,6 +176,13 @@ export function organizationUncheckedFallbackCounts(
   const confirmed = groups.filter((group) => group.status === "confirmed");
   const unchecked = groups.filter((group) => group.status === "unchecked");
   const unmarked = groups.filter((group) => group.status === "unmarked");
+  unresolved.sort(
+    (a, b) =>
+      compareText(a.repository, b.repository) ||
+      compareText(a.folder, b.folder) ||
+      compareText(a.copyType, b.copyType) ||
+      compareText(a.copyId, b.copyId),
+  );
   const count = (
     selected: readonly OrganizationFallbackGroup[],
   ): OrganizationFallbackCounts => ({
@@ -173,6 +201,8 @@ export function organizationUncheckedFallbackCounts(
     confirmed,
     unchecked,
     unmarked,
+    unresolved,
+    unresolvedCount: unresolved.length,
     totals: {
       confirmed: count(confirmed),
       unchecked: count(unchecked),

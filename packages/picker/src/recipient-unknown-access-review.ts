@@ -285,14 +285,28 @@ export function createRecipientUnknownAccessReview(
   return summarizeRecipientUnknownAccess(review);
 }
 
+type UnresolvedIdentity = { key: string; label: string };
+
+function itemIdentity(item: LoadableItem): string {
+  return item.kind === "skill"
+    ? `skill\0${item.repo}\0${item.path}`
+    : `server\0${item.server}`;
+}
+
 function unresolvedLabels<T extends LoadableItem>(
   summary: RecipientUnknownAccessSummary<T>,
-): string[] {
+): UnresolvedIdentity[] {
   return [
     ...summary.unresolvedRepos.flatMap((group) =>
-      group.skills.map((skill) => skill.name),
+      group.skills.map((skill) => ({
+        key: `skill\0${group.repo}\0${skill.path}`,
+        label: skill.name,
+      })),
     ),
-    ...summary.unresolvedServers.map((group) => group.server),
+    ...summary.unresolvedServers.map((group) => ({
+      key: `server\0${group.server}`,
+      label: group.server,
+    })),
   ];
 }
 
@@ -308,26 +322,26 @@ export function refreshRecipientUnknownAccessReview(
 ): RecipientUnknownAccessRefreshResult<BeltItem> {
   const current = createRecipientUnknownAccessReview(belt, facts);
   const confirmedByLabel = new Set(
-    current.confirmedUnavailable.map((entry) => entry.label),
+    current.confirmedUnavailable.map((entry) => itemIdentity(entry.item)),
   );
   const availableLabels = new Set(
-    current.remaining.map((item) =>
-      item.kind === "skill" ? item.name : item.server,
-    ),
+    current.review.availability.available.map(itemIdentity),
   );
-  const currentUnresolved = new Set(unresolvedLabels(current));
+  const currentUnresolved = new Set(
+    unresolvedLabels(current).map((entry) => entry.key),
+  );
 
   const resolvedToConfirmedRefusal: string[] = [];
   const resolvedToAvailable: string[] = [];
   const stillUnresolved: string[] = [];
 
-  for (const label of unresolvedLabels(previous)) {
-    if (confirmedByLabel.has(label)) {
-      resolvedToConfirmedRefusal.push(label);
-    } else if (availableLabels.has(label)) {
-      resolvedToAvailable.push(label);
-    } else if (currentUnresolved.has(label)) {
-      stillUnresolved.push(label);
+  for (const unresolved of unresolvedLabels(previous)) {
+    if (confirmedByLabel.has(unresolved.key)) {
+      resolvedToConfirmedRefusal.push(unresolved.label);
+    } else if (availableLabels.has(unresolved.key)) {
+      resolvedToAvailable.push(unresolved.label);
+    } else if (currentUnresolved.has(unresolved.key)) {
+      stillUnresolved.push(unresolved.label);
     }
   }
 

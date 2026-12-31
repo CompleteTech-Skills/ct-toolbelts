@@ -94,3 +94,46 @@ test("empty marks leave every owner unmarked, including CompleteTech-Skills", ()
     "unmarked",
   );
 });
+
+test("unknown and conflicting repository owners remain visible as unresolved copies", () => {
+  const result = organizationUncheckedFallbackCounts({
+    inventory: [
+      {
+        copyId: "saved-unknown",
+        copyType: "saved",
+        repository: "github.com/c/z",
+        folder: "skill-unknown",
+      },
+      {
+        copyId: "imported-conflict",
+        copyType: "imported",
+        repository: "github.com/d/y",
+        folder: "skill-conflict",
+      },
+    ],
+    ownerFacts: [
+      { repository: "github.com/c/z", owner: null },
+      { repository: "github.com/d/y", owner: "first" },
+      { repository: "github.com/D/Y", owner: "second" },
+    ],
+    organizations: [],
+  });
+
+  assert.equal(result.unresolvedCount, 2);
+  assert.deepEqual(result.unresolved, [
+    {
+      copyId: "saved-unknown",
+      copyType: "saved",
+      repository: "github.com/c/z",
+      folder: "skill-unknown",
+      reason: "unknown-owner",
+    },
+    {
+      copyId: "imported-conflict",
+      copyType: "imported",
+      repository: "github.com/d/y",
+      folder: "skill-conflict",
+      reason: "conflicting-owner",
+    },
+  ]);
+});
