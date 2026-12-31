@@ -89,6 +89,32 @@ test("compares simultaneous timeouts at different depths and keeps peers separat
   assert.deepEqual(report.completedSources, [
     { source: "done", page: 5, availableRows: 1 },
   ]);
+
+  const repeated = await continueSourcePages(
+    [
+      { source: "shallow", search: () => assert.fail("already skipped") },
+      { source: "deep", search: () => assert.fail("already skipped") },
+      {
+        source: "peer",
+        async search() {
+          return { ok: true, results: ["p3"], more: true };
+        },
+      },
+      { source: "done", search: () => assert.fail("completed") },
+    ],
+    { text: "q" },
+    next,
+    { timeLimitMs: 20 },
+  );
+  assert.deepEqual(
+    compareLostSourcePages(next, repeated).skipped.map(
+      ({ source, moreAdvertised }) => [source, moreAdvertised],
+    ),
+    [
+      ["deep", true],
+      ["shallow", true],
+    ],
+  );
   shallow.resolve({ ok: true, results: ["late"], more: false });
   deep.resolve({ ok: true, results: ["late"], more: false });
   await Promise.resolve();

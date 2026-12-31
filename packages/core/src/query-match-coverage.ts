@@ -308,8 +308,9 @@ export function summarizeQueryMatchCoverage(
     const page = laterPages[pageIndex]!;
     for (let hitIndex = 0; hitIndex < page.hits.length; hitIndex += 1) {
       const hit = page.hits[hitIndex]!;
+      const isNewObservedHit = !observedHitIds.has(hit.id);
       observedHitIds.add(hit.id);
-      if (!currentPageHitIds.has(hit.id)) {
+      if (isNewObservedHit && !currentPageHitIds.has(hit.id)) {
         laterPageHitCount += 1;
       }
 

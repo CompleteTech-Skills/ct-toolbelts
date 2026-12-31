@@ -83,7 +83,7 @@ export async function continueSourcePages<I extends { page?: number }, R>(
         more: answer.more,
       };
     }
-    if (skippedByName.has(previous.source)) return { ...previous, more: false };
+    if (skippedByName.has(previous.source)) return { ...previous };
     return { ...previous, results: [...previous.results] };
   });
   const skipped = [

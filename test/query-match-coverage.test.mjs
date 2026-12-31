@@ -336,6 +336,30 @@ test("distinguishes later-page-only words and never infers unseen pages have no 
   assert.deepEqual(firstOnly.unobservedWords, ["report", "schema"]);
 });
 
+test("counts overlapping later-page hits only once", () => {
+  const hit = (id) => ({
+    id,
+    line: `${id} [skill]`,
+    matched: [{ field: "name", word: "check" }],
+  });
+  const page = (hits, nextOffset) => ({
+    total: 4,
+    hits,
+    hidden: { total: 0, best: [] },
+    ...(nextOffset === undefined ? {} : { nextOffset }),
+  });
+
+  const coverage = summarizeQueryMatchCoverage(page([hit("a")], 1), {
+    laterPages: [page([hit("b"), hit("c")], 3), page([hit("c"), hit("d")])],
+  });
+
+  assert.equal(coverage.totalHits, 4);
+  assert.equal(coverage.currentPageHitCount, 1);
+  assert.equal(coverage.laterPageHitCount, 3);
+  assert.equal(coverage.observedHitCount, 4);
+  assert.equal(coverage.words[0].laterPageCount, 3);
+});
+
 test("rejects malformed inputs without mutating caller data", () => {
   const valid = {
     total: 1,
