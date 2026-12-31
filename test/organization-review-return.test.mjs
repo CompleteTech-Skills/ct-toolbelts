@@ -86,8 +86,42 @@ test("a supplied nonmember result remains a refusal and leaves marks unchanged",
     main,
     /<h2>Saved organization choice<\/h2><p>Marked \(unchecked\)/i,
   );
+  assert.doesNotMatch(main, /Marking acme would let/i);
+  assert.match(main, /Nothing was marked and no permissions changed/i);
   assert.equal(result.reviewResult.granted, false);
   assert.deepEqual(organizations, before);
+});
+
+test("refused and changed-organization results do not promise marking", () => {
+  const refusedReview = organizationWarningView("acme", {
+    status: "refused",
+    reason:
+      "GitHub reports that the user is not a member of this organization.",
+  });
+  const refused = organizationReviewReturn(
+    intent("acme"),
+    refusedReview,
+    "acme",
+    [],
+    [{ login: "acme", membership: "unchecked" }],
+  );
+  const refusedMain = renderUpdate(refused.view).main;
+  assert.equal(refused.status, "refused");
+  assert.doesNotMatch(refusedMain, /Marking acme would let/i);
+  assert.match(refusedMain, /Nothing was marked and no permissions changed/i);
+
+  const review = organizationWarningView("acme", needsConfirmation);
+  const changed = organizationReviewReturn(
+    intent("acme"),
+    review,
+    "someone-else",
+    [],
+    [],
+  );
+  const changedMain = renderUpdate(changed.view).main;
+  assert.equal(changed.status, "changed-organization");
+  assert.doesNotMatch(changedMain, /Marking someone-else would let/i);
+  assert.match(changedMain, /Nothing was marked and no permissions changed/i);
 });
 
 test("cancellation returns the latest supplied list when it changed during review", () => {

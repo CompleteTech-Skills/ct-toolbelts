@@ -55,9 +55,12 @@ function proposalView(
       el(
         "p",
         {},
-        proposedLogin === null
-          ? "This review is read-only. It does not change saved organizations or grant permissions."
-          : `Marking ${proposedLogin} would let new downloads and updates follow your organization approval choice. This review does not record that choice, change saved organizations, or grant permissions.`,
+        proposedLogin !== null &&
+          (result.status === "still-unavailable" ||
+            result.status === "now-confirmed" ||
+            result.status === "needs-choice")
+          ? `Marking ${proposedLogin} would let new downloads and updates follow your organization approval choice. This review does not record that choice, change saved organizations, or grant permissions.`
+          : "Nothing was marked and no permissions changed.",
       ),
     ]),
     announcement: result.view.announcement,
