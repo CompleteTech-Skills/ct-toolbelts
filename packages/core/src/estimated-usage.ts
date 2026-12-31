@@ -27,7 +27,7 @@ export type UsageItem = (
   /** Observed context can remain after an item is unloaded. */
   inContext?: boolean;
   definitionInContext?: boolean;
-  /** Code points that can be added before the estimate gains one token. */
+  /** Code points that must be added to gain one estimated token. */
   charactersUntilNextToken?: number | null;
   /** Trailing code points that must be removed to lose one estimated token. */
   trailingCharactersToRemoveForOneToken?: number | null;
