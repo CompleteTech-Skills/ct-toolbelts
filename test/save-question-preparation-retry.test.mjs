@@ -229,9 +229,6 @@ for (const failureKind of ["job", "takenNames"]) {
 
     await t.test(
       "returning to the original unpresented set shows it was never marked asked",
-      {
-        todo: "Blocked by packages/core/src/round-save-coordinator.ts calling claimAsk/markAsked before takenNames() and job()",
-      },
       async () => {
         await coordinator.record({ type: "unload", item: REF_LINK_AUDIT });
         const reopened = openSaveMemory(memoryFile);

@@ -83,6 +83,15 @@ test("multiplier-only change shifts first warning points while keeping limits", 
     strongWarning: null,
   });
   assert.equal(preview.draft.steps[1].score.display, "55");
+  assert.deepEqual(preview.confirmationRanges, [
+    {
+      firstStep: 1,
+      lastStep: 2,
+      saved: "not-required",
+      draft: "not-required",
+      comparison: "neither",
+    },
+  ]);
   assert.deepEqual(preview.levels[1], {
     key: "slowDown",
     level: "slow-down",
@@ -183,6 +192,11 @@ test("handles a jump over several levels in a single group and already-reached i
   assert.equal(preview.levels[0].stepShift, 0);
   assert.equal(preview.levels[1].stepShift, -1);
   assert.equal(preview.levels[2].stepShift, 0);
+  assert.deepEqual(preview.initialConfirmation, {
+    saved: "not-required",
+    draft: "not-required",
+    comparison: "neither",
+  });
 });
 
 test("retains measured residents in initial state without promoting added groups", () => {
@@ -237,6 +251,15 @@ test("applies half-up rounding boundaries consistently when classifying levels",
   assert.equal(atExact.saved.steps[0].score.display, "25.5");
   assert.equal(atExact.draft.initial.level, "good");
   assert.equal(atExact.draft.steps[0].score.level, "slow-down");
+  assert.deepEqual(atExact.confirmationRanges, [
+    {
+      firstStep: 1,
+      lastStep: 1,
+      saved: "not-required",
+      draft: "not-required",
+      comparison: "neither",
+    },
+  ]);
   assert.deepEqual(atExact.draft.firstReached, {
     warning: 1,
     slowDown: 1,
@@ -272,6 +295,20 @@ test("reports unknown capacity for every level without throwing", () => {
       ["strongWarning", "unknown", "unknown", false],
     ],
   );
+  assert.deepEqual(preview.initialConfirmation, {
+    saved: "unavailable",
+    draft: "unavailable",
+    comparison: "unavailable",
+  });
+  assert.deepEqual(preview.confirmationRanges, [
+    {
+      firstStep: 1,
+      lastStep: 2,
+      saved: "unavailable",
+      draft: "unavailable",
+      comparison: "unavailable",
+    },
+  ]);
 });
 
 test("restoring defaults previews default settings without mutating saved values", () => {
@@ -310,6 +347,81 @@ test("restoring defaults previews default settings without mutating saved values
     slowDown: null,
     strongWarning: null,
   });
+  assert.deepEqual(preview.confirmationRanges, [
+    {
+      firstStep: 1,
+      lastStep: 1,
+      saved: "not-required",
+      draft: "not-required",
+      comparison: "neither",
+    },
+    {
+      firstStep: 2,
+      lastStep: 2,
+      saved: "required",
+      draft: "not-required",
+      comparison: "saved-only",
+    },
+  ]);
+});
+
+test("shows same first warning with different later confirmation ranges", () => {
+  const sequence = {
+    initial: { items: [], totalContext: 100_000 },
+    groups: [
+      Array.from({ length: 10 }, () => tool(900)),
+      Array.from({ length: 10 }, () => tool(900)),
+      Array.from({ length: 10 }, () => tool(900)),
+    ],
+  };
+  const draft = {
+    warning: 25,
+    slowDown: 50,
+    strongWarning: 80,
+    multiplier: 4.5,
+  };
+
+  const preview = previewScoreSettingsSequence(
+    DEFAULT_SCORE_SETTINGS,
+    draft,
+    sequence,
+  );
+
+  assert.equal(preview.valid, true);
+  assert.equal(
+    preview.saved.firstReached.warning,
+    preview.draft.firstReached.warning,
+  );
+  assert.deepEqual(preview.confirmationRanges, [
+    {
+      firstStep: 1,
+      lastStep: 2,
+      saved: "not-required",
+      draft: "not-required",
+      comparison: "neither",
+    },
+    {
+      firstStep: 3,
+      lastStep: 3,
+      saved: "required",
+      draft: "not-required",
+      comparison: "saved-only",
+    },
+  ]);
+
+  const both = previewScoreSettingsSequence(
+    DEFAULT_SCORE_SETTINGS,
+    DEFAULT_SCORE_SETTINGS,
+    sequence,
+  );
+  assert.equal(both.confirmationRanges.at(-1)?.comparison, "both");
+
+  const draftOnly = previewScoreSettingsSequence(
+    { ...DEFAULT_SCORE_SETTINGS, strongWarning: 90 },
+    DEFAULT_SCORE_SETTINGS,
+    sequence,
+  );
+  assert.equal(draftOnly.confirmationRanges.at(-1)?.comparison, "draft-only");
 });
 
 test("rejects invalid draft without returning or rendering stale results", () => {
@@ -378,9 +490,10 @@ test("renders read-only comparison table with already reached, never reached and
   });
 
   assert.match(html, /Preview warning points for proposed settings/);
-  assert.match(html, /Already reached \(initial, 25\)/);
-  assert.match(html, /Group 1 \(25\.5\)/);
-  assert.match(html, /Earlier by 1 group/);
+  assert.match(html, /Starting state/);
+  assert.match(html, /Proposed steps/);
+  assert.match(html, /Group 1/);
+  assert.match(html, /neither/);
   assert.doesNotMatch(html, /<form|<button|type="submit"/);
 
   const unknownHtml = renderPage({
@@ -394,5 +507,5 @@ test("renders read-only comparison table with already reached, never reached and
     ],
     announcement: null,
   });
-  assert.match(unknownHtml, /Unknown/);
+  assert.match(unknownHtml, /unavailable/);
 });

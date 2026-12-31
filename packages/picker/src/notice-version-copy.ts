@@ -1,6 +1,7 @@
 /** Plain-text detail view for copying update comparisons into a local review note. */
 
 import type { UpdateNotice } from "../../core/src/update-notice.ts";
+import type { SharedCommitGroupingResult } from "./notice-shared-commit-groups.ts";
 import { el, type ViewElement } from "./picker-view.ts";
 
 const unsafeTextPattern =
@@ -91,6 +92,41 @@ export function formatNoticeVersionCopyList(
       (notice, index) =>
         `Comparison ${index + 1} of ${total}\n${formatNoticeVersionCopy(notice)}`,
     )
+    .join("\n\n");
+}
+
+/**
+ * Format every occurrence in a shared-commit grouping as a numbered plain-text
+ * comparison note. Folder attribution stays beside the notice it describes;
+ * missing skill folders are explicitly marked unattributed.
+ */
+export function formatGroupedNoticeVersionCopyList(
+  grouped: SharedCommitGroupingResult | null | undefined,
+): string {
+  if (grouped === undefined || grouped === null) return "";
+
+  const entries = [
+    ...grouped.groups.flatMap((group) =>
+      group.items.map((item) => ({
+        notice: item.notice,
+        folder: item.folder,
+      })),
+    ),
+    ...grouped.individual,
+  ];
+  if (entries.length === 0) return "";
+
+  const total = entries.length;
+  return entries
+    .map(({ notice, folder }, index) => {
+      const attribution =
+        notice.kind === "tool"
+          ? "Folder: Not applicable (tool comparison)."
+          : folder === null
+            ? "Folder: Unattributed (unknown folder)."
+            : `Folder: ${safeText(folder)}`;
+      return `Comparison ${index + 1} of ${total}\n${attribution}\n${formatNoticeVersionCopy(notice)}`;
+    })
     .join("\n\n");
 }
 

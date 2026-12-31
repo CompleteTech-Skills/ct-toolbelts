@@ -145,6 +145,11 @@ function selectField(
   current: string | undefined,
   options: readonly string[],
 ): ReturnType<typeof el> {
+  const unavailableTask =
+    name === "task" &&
+    current !== undefined &&
+    !options.some((value) => value.toLowerCase() === current.toLowerCase());
+  const values = unavailableTask ? [current, ...options] : options;
   return el(
     "label",
     {},
@@ -153,7 +158,7 @@ function selectField(
       "select",
       { name },
       el("option", { value: "" }, "Any"),
-      ...options.map((value) =>
+      ...values.map((value) =>
         el(
           "option",
           {
@@ -166,7 +171,9 @@ function selectField(
               ? { selected: true }
               : {}),
           },
-          value,
+          unavailableTask && value === current
+            ? `${value} (no longer available)`
+            : value,
         ),
       ),
     ),
