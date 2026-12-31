@@ -324,7 +324,6 @@ function classifyNormalizedObservation(
   }
 
   const returned = new Set(obs.returnedCandidateIds);
-  const chosen = new Set(obs.finalChoiceIds);
   const hasAcceptableReturned = sample.acceptableResultIds.some((id) =>
     returned.has(id),
   );
@@ -333,6 +332,7 @@ function classifyNormalizedObservation(
   }
 
   if (sample.fittingBeltIds.length > 0) {
+    const chosen = new Set(obs.finalChoiceIds);
     const fittingBeltReturned = sample.fittingBeltIds.some((id) =>
       returned.has(id),
     );
@@ -364,10 +364,8 @@ function classifyNormalizedObservation(
   if (obs.finalChoiceIds.length === 0) {
     return "no-choice-made";
   }
-  const chosenAcceptable = sample.acceptableResultIds.some((id) =>
-    chosen.has(id),
-  );
-  return chosenAcceptable
+  const acceptable = new Set(sample.acceptableResultIds);
+  return obs.finalChoiceIds.every((id) => acceptable.has(id))
     ? "selected-acceptable-option"
     : "selected-unacceptable-option";
 }

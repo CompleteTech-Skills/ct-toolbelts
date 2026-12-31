@@ -202,6 +202,71 @@ test("handles everyday jobs and partial-match multi-item jobs without false belt
   ]);
 });
 
+for (const [sampleId, acceptableId] of [
+  ["several-partial-release-docs", "skill:unit-runner"],
+  ["single-pdf-literal", "skill:pdf-table-extract"],
+]) {
+  test(`rejects mixed choices in either order for ${sampleId}`, () => {
+    const unrelatedId = "tool:screenshot-capture";
+    const search = {
+      sampleId,
+      searched: true,
+      returnedCandidateIds: [acceptableId, unrelatedId],
+    };
+    const report = evaluatePairedBeltOmissions({
+      samples: [sample(sampleId)],
+      observations: [
+        obs({
+          ...search,
+          hintCondition: "without-hint",
+          finalChoiceIds: [acceptableId, unrelatedId],
+        }),
+        obs({
+          ...search,
+          hintCondition: "with-hint",
+          finalChoiceIds: [unrelatedId, acceptableId],
+        }),
+      ],
+    });
+
+    const [pair] = report.paired;
+    assert.equal(pair.withoutHintOutcome, "selected-unacceptable-option");
+    assert.equal(pair.withHintOutcome, "selected-unacceptable-option");
+    assert.equal(report.counts.byOutcome["selected-acceptable-option"], 0);
+    assert.equal(report.counts.byOutcome["selected-unacceptable-option"], 2);
+    assert.deepEqual(
+      report.sampleIds.byOutcome["selected-unacceptable-option"],
+      [sampleId],
+    );
+  });
+}
+
+test("ignores unchosen results and distinguishes an empty choice from an acceptable one", () => {
+  const pdf = sample("single-pdf-literal");
+  const search = {
+    sampleId: pdf.id,
+    searched: true,
+    returnedCandidateIds: [
+      "skill:pdf-table-extract",
+      "tool:screenshot-capture",
+    ],
+  };
+  const report = evaluatePairedBeltOmissions({
+    samples: [pdf],
+    observations: [
+      obs({ ...search, hintCondition: "without-hint" }),
+      obs({
+        ...search,
+        hintCondition: "with-hint",
+        finalChoiceIds: ["skill:pdf-table-extract"],
+      }),
+    ],
+  });
+
+  assert.equal(report.paired[0].withoutHintOutcome, "no-choice-made");
+  assert.equal(report.paired[0].withHintOutcome, "selected-acceptable-option");
+});
+
 test("tracks overlooked belt resolved transition and non-single choices alongside available belt", () => {
   const release = sample("several-release-literal");
   const perf = sample("several-perf-debug-literal");
