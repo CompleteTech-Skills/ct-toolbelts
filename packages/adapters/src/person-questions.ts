@@ -25,7 +25,12 @@ const choices = {
   belt: [
     ["Yes, these versions only", "this-version"],
     ["Yes, and later updates too", "with-updates"],
-    ["Yes, and what the belt adds later", "new-items-too"],
+    ["Yes, and later updates and new skills too", "new-items-too"],
+    ["No", "no"],
+  ],
+  "belt-as-is": [
+    ["Yes, these versions only", "this-version"],
+    ["Yes, and later updates too", "with-updates"],
     ["No", "no"],
   ],
   "go-on": [

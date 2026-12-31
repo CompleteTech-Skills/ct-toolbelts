@@ -16,8 +16,8 @@ export const HELP = `Usage: ct-toolbelts serve --agent <agent> [--session <id>]
 
 Agents: claude-code, codex, antigravity, pi
 Pi requires --session. Claude Code creates a session when one is not given.
-import adds a belt to your library. It loads nothing. Use --mine for a belt you
-wrote yourself, which may name servers that only you have.
+import adds a belt to your library. It loads nothing. Use --mine for a file with
+a belt you wrote yourself, which may name servers that only you have.
 `;
 
 const agents = new Set<AgentId>(["claude-code", "codex", "antigravity", "pi"]);
@@ -36,6 +36,10 @@ export function parseCommand(args: readonly string[]): Command {
     if (unknown) return failure(`Unknown argument: ${unknown}`);
     if (from.length !== 1 || !from[0]!.trim())
       return failure("import needs one file or https link.");
+    if (options.includes("--mine") && /^https?:\/\//i.test(from[0]!))
+      return failure(
+        "--mine is for a file, because a link can hold somebody else's belt. Leave --mine out, or save the belt, read it, and import the file.",
+      );
     return {
       command: "import",
       from: from[0]!,

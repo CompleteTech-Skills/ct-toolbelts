@@ -9,7 +9,7 @@ import {
 } from "../../core/src/tool-fingerprint.ts";
 import { connectMcp, type McpConnection } from "./mcp-client.ts";
 import type { ToolServerItem } from "../../core/src/belt-reader.ts";
-import { prepareTools, type Prepared } from "./belt-item-prepare.ts";
+import { prepareTools, type PreparedForBelt } from "./belt-item-prepare.ts";
 import type { Backend } from "./mcp-server.ts";
 import { createPassThrough, ToolServerRestartedError } from "./pass-through.ts";
 import {
@@ -45,9 +45,7 @@ export type ToolParts = {
   prepare(
     item: ToolServerItem,
     given: ReadonlyMap<string, ApprovalEvidence>,
-  ): Promise<Prepared>;
-  /** Records a prepared tool as loaded. */
-  keep(name: string): Promise<void>;
+  ): Promise<PreparedForBelt>;
 };
 
 export type ToolBackendDeps = {
@@ -203,7 +201,11 @@ export function createToolBackend(deps: ToolBackendDeps): {
     return connection;
   };
 
-  let givenForBelt: ReadonlyMap<string, ApprovalEvidence> = new Map();
+  /**
+   * Tools that are being prepared for a belt, with what the person allowed for
+   * them so far. It is saved when the belt loads, and forgotten otherwise.
+   */
+  const forBelt = new Map<string, ApprovalEvidence | undefined>();
 
   const grantFor = (name: string, fingerprint: string): ApprovalEvidence => ({
     valid: true,
@@ -233,7 +235,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
         scan: check.evidence === "failed" ? "failed" : "disabled",
         ...(evidence ? { evidence } : {}),
       });
-    const saved = givenForBelt.get(id) ?? (await deps.grants.find("skill", id));
+    const saved = forBelt.get(name) ?? (await deps.grants.find("skill", id));
     return {
       fingerprint,
       decide,
@@ -280,8 +282,10 @@ export function createToolBackend(deps: ToolBackendDeps): {
       }
       const grant = grantFor(name, fingerprint);
       decision = decide(grant);
-      if (decision.outcome === "allowed")
-        await deps.grants.save(grant, `Tool ${name}`);
+      if (decision.outcome === "allowed") {
+        if (forBelt.has(name)) forBelt.set(name, grant);
+        else await deps.grants.save(grant, `Tool ${name}`);
+      }
     }
     if (decision.outcome === "allowed") {
       return "load";
@@ -312,6 +316,7 @@ export function createToolBackend(deps: ToolBackendDeps): {
   async function bring(name: string, fingerprint: string) {
     const { server, tool } = split(name);
     outcome.delete(name);
+    forBelt.delete(name);
     const result = await passThrough.load(server, [
       { name: tool, fingerprint },
     ]);
@@ -365,32 +370,33 @@ export function createToolBackend(deps: ToolBackendDeps): {
     },
     grantFor,
     async prepare(item, given) {
-      for (const { name } of item.tools)
-        outcome.delete(`${item.server}/${name}`);
-      givenForBelt = given;
-      let result: Prepared;
-      try {
-        result = await prepareTools(item, {
-          load: async (server, tools) => {
-            const loaded = await passThrough.load(server, tools);
-            for (const tool of loaded.items)
-              ready.set(
-                tool.name,
-                tools.find(({ name }) => `${server}/${name}` === tool.name)!
-                  .fingerprint,
-              );
-            return loaded;
-          },
-          unload(name) {
-            passThrough.unload(name);
-            ready.delete(name);
-          },
-          isLoaded: (name) => ready.has(name),
-          listLoaded: () => [...ready.keys()],
-        });
-      } finally {
-        givenForBelt = new Map();
+      const names = item.tools.map(({ name }) => `${item.server}/${name}`);
+      for (const name of names) {
+        outcome.delete(name);
+        forBelt.set(name, given.get(`tool:${name}`));
       }
+      const result = await prepareTools(item, {
+        load: async (server, tools) => {
+          const loaded = await passThrough.load(server, tools);
+          for (const tool of loaded.items)
+            ready.set(
+              tool.name,
+              tools.find(({ name }) => `${server}/${name}` === tool.name)!
+                .fingerprint,
+            );
+          return loaded;
+        },
+        unload(name) {
+          passThrough.unload(name);
+          ready.delete(name);
+        },
+        isLoaded: (name) => ready.has(name),
+        listLoaded: () => [...ready.keys()],
+      });
+      const usable = new Set(
+        result.ready.map((tool) => `${item.server}/${tool.name}`),
+      );
+      for (const name of names) if (!usable.has(name)) forBelt.delete(name);
       return {
         ...result,
         ready: result.ready.map((tool) => ({
@@ -407,10 +413,17 @@ export function createToolBackend(deps: ToolBackendDeps): {
               }
             : failure;
         }),
+        async release() {
+          for (const name of names) forBelt.delete(name);
+          await result.release();
+        },
+        async keep(name) {
+          const grant = forBelt.get(name);
+          if (grant) await deps.grants.save(grant, `Tool ${name}`);
+          forBelt.delete(name);
+          await deps.fingerprints.set(name, ready.get(name)!);
+        },
       };
-    },
-    async keep(name) {
-      await deps.fingerprints.set(name, ready.get(name)!);
     },
   };
 
