@@ -51,11 +51,13 @@ const OPEN = "new-session";
 const REQUEST = "request-new-session";
 const BACK = "cancel-new-session";
 
-// Only the offer needs the other form's live choices. Mark even an empty
-// selection so it can be distinguished from opening outside search results.
+// The offer replaces both forms. Keep empty drafts and empty selections
+// distinct from controls that were absent.
 const REVIEW_SCRIPT = `${PICKER_SCRIPT}
 document.addEventListener("formdata", ({ formData }) => {
   if (formData.get("action") !== "${OPEN}") return;
+  const input = document.getElementById("search-text");
+  if (input) formData.set("draft", input.value);
   const picks = document.getElementById("pick-items-form");
   if (!picks) return;
   formData.set("selection", "present");
@@ -63,6 +65,12 @@ document.addEventListener("formdata", ({ formData }) => {
 });`;
 
 type Review = { id: string };
+type SearchOffer = {
+  state: SearchState | undefined;
+  text: string | undefined;
+  draft?: string;
+  selection?: ViewNode[];
+};
 
 function matches(values: ActionValues, key: string, expected: string): boolean {
   const field = Object.hasOwn(values, key) ? values[key] : undefined;
@@ -76,6 +84,20 @@ function confirmed(values: ActionValues, action: string): boolean {
     Array.isArray(values.confirm) &&
     isNewSessionRequest(values)
   );
+}
+
+function searchText(view: PickerView): string | undefined {
+  for (const node of view.body) {
+    if (typeof node === "string" || node.tag !== "form") continue;
+    for (const child of node.children) {
+      if (
+        typeof child !== "string" &&
+        child.attrs.id === "search-text" &&
+        typeof child.attrs.value === "string"
+      )
+        return child.attrs.value;
+    }
+  }
 }
 
 function withSearchGeneration(
@@ -145,46 +167,68 @@ export function createRetainedSessionRequestReview(
   let review: Review | null = null;
   const pending = new Map<string, Promise<PickerUpdate>>();
   let pendingSearchAction: Promise<PickerUpdate> | undefined;
-  let selection: { state: SearchState; nodes: ViewNode[] } | null = null;
-  let offeredState: SearchState | undefined;
+  let offer: SearchOffer | undefined;
   let searchGeneration = 0;
-  let revision = 0;
+  let reviewSequence = 0;
   let notice: string | null = null;
 
-  function captureSelection(values: ActionValues) {
+  function captureEdits(values: ActionValues) {
     if (
-      !matches(values, "selection", "present") ||
+      !offer ||
       !matches(values, "searchGeneration", String(searchGeneration))
     )
       return;
-    const state = search.currentSnapshot()?.state;
-    if (state !== offeredState) return;
+    const { state } = offer;
+    if (search.currentSnapshot()?.state !== state) return;
+    const draft = values.draft;
+    if (
+      Array.isArray(draft) &&
+      draft.length === 1 &&
+      typeof draft[0] === "string" &&
+      draft[0].length <= 200
+    )
+      offer.draft = draft[0];
+
+    if (!matches(values, "selection", "present")) return;
     if (state?.state !== "results" && state?.state !== "offline") return;
     const picks = values.item?.length
       ? readPicks(values, state.rows)
       : { ok: true as const, ids: [] };
     if (!picks.ok) return;
     const { body } = searchView({ ...state, selectedIds: picks.ids });
-    selection = {
-      state,
-      nodes: body.filter(
-        (node) =>
-          typeof node !== "string" &&
-          (node.attrs.id === "search-results" ||
-            node.attrs.id === "selection-summary"),
-      ),
-    };
+    offer.selection = body.filter(
+      (node) =>
+        typeof node !== "string" &&
+        (node.attrs.id === "search-results" ||
+          node.attrs.id === "selection-summary"),
+    );
   }
 
   // Keep notices and newer searches under the search controller's control.
   function currentSearch(): PickerView {
     const view = search.currentView();
-    const saved = selection;
-    if (!saved || search.currentSnapshot()?.state !== saved.state) return view;
+    const state = search.currentSnapshot()?.state;
+    // A failed search can change the form but leave the last results snapshot.
+    const text = searchText(view);
+    if (!offer || state !== offer.state || text !== offer.text) {
+      offer = { state, text };
+      searchGeneration++;
+      return view;
+    }
+    const { draft, selection } = offer;
+    if (draft === undefined && !selection) return view;
     const body = view.body.flatMap((node) => {
       if (typeof node === "string") return [node];
-      if (node.attrs.id === "search-results") return saved.nodes;
-      if (node.attrs.id === "selection-summary") return [];
+      if (node.tag === "form" && draft !== undefined) {
+        const children = node.children.map((child) =>
+          typeof child !== "string" && child.attrs.id === "search-text"
+            ? { ...child, attrs: { ...child.attrs, value: draft } }
+            : child,
+        );
+        return [{ ...node, children }];
+      }
+      if (selection && node.attrs.id === "search-results") return selection;
+      if (selection && node.attrs.id === "selection-summary") return [];
       return [node];
     });
     return { ...view, body };
@@ -197,11 +241,6 @@ export function createRetainedSessionRequestReview(
     if (!review) {
       const section = retainedSection(retained, support);
       if (section) {
-        const state = search.currentSnapshot()?.state;
-        if (state !== offeredState) {
-          offeredState = state;
-          searchGeneration++;
-        }
         body.push(withSearchGeneration(section, searchGeneration));
         messages.push(retainedAnnouncement(retained));
         if (!support.supported) messages.push(support.reason);
@@ -220,8 +259,14 @@ export function createRetainedSessionRequestReview(
 
   // The browser discards the earlier search response after a review action.
   // When that action returns to search, it must carry the finished view itself.
-  async function update(): Promise<PickerUpdate> {
+  async function update(delivery?: {
+    id: string;
+    message: string;
+  }): Promise<PickerUpdate> {
     if (!review && pendingSearchAction) await pendingSearchAction;
+    // Observations can replace the rows while we wait. Only a newer user
+    // interaction supersedes a request already handed to the caller.
+    if (delivery && pending.has(delivery.id)) notice = delivery.message;
     return renderUpdate(currentView());
   }
 
@@ -249,7 +294,7 @@ export function createRetainedSessionRequestReview(
         review &&
         retained.some(({ id, kind }) => reviewed.get(id) !== kind)
       ) {
-        review = { id: String(++revision) };
+        review = { id: String(++reviewSequence) };
         notice =
           "Retained items changed. Review the updated list before requesting a new session.";
         return update();
@@ -265,7 +310,6 @@ export function createRetainedSessionRequestReview(
 
     // Consume the confirmation before handing off intent, even if delivery fails.
     review = null;
-    const version = revision;
     let message: string;
     try {
       await options.onRequest({
@@ -277,8 +321,7 @@ export function createRetainedSessionRequestReview(
     } catch {
       message = "Could not confirm delivery of the new session request.";
     }
-    if (revision === version) notice = message;
-    return update();
+    return update({ id: active.id, message });
   }
 
   const actions: Record<string, PickerHandlers["actions"][string]> = {};
@@ -286,10 +329,9 @@ export function createRetainedSessionRequestReview(
     actions[action] = async (values) => {
       if (review) return update();
       // Invalidate the offer even if the next search reuses a cached state.
-      offeredState = undefined;
-      revision++;
+      offer = undefined;
+      pending.clear();
       notice = null;
-      selection = null;
       const result = handle(values);
       pendingSearchAction = result;
       try {
@@ -307,8 +349,9 @@ export function createRetainedSessionRequestReview(
       retained.length &&
       confirmed(values, OPEN)
     ) {
-      captureSelection(values);
-      review = { id: String(++revision) };
+      pending.clear();
+      captureEdits(values);
+      review = { id: String(++reviewSequence) };
       notice = null;
     }
     return update();
@@ -355,8 +398,7 @@ export function createRetainedSessionRequestReview(
       const previous = review;
       applySnapshot(snapshot);
       if (previous) pending.delete(previous.id);
-      revision++;
-      if (review) review = { id: String(revision) };
+      if (review) review = { id: String(++reviewSequence) };
       return renderUpdate(currentView());
     },
   };

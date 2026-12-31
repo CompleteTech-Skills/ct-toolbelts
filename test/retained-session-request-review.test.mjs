@@ -108,16 +108,21 @@ function form(picker, action) {
 }
 
 // FormData includes controls linked to a form by ID, even outside the form.
-// Reproduce its formdata event so the picker script sees the live checkbox edits.
+// Reproduce its formdata event so the picker script sees the live form edits.
 function pickerBrowser(picker, edits = {}) {
-  const pickFields = form(picker, "pick-items");
   const nodes = picker.currentView().body;
   const picks = nodes.find((node) => node.attrs?.id === "pick-items-form");
-  assert.ok(picks);
+  const pickFields = picks && form(picker, "pick-items");
+  let input;
   const controls = [];
   function collect(node) {
     if (typeof node === "string") return;
-    if (node.attrs.form === picks.attrs.id && node.attrs.type === "checkbox") {
+    if (node.attrs.id === "search-text") input = { ...node.attrs };
+    if (
+      picks &&
+      node.attrs.form === picks.attrs.id &&
+      node.attrs.type === "checkbox"
+    ) {
       controls.push({ ...node.attrs });
     }
     node.children.forEach(collect);
@@ -142,7 +147,8 @@ function pickerBrowser(picker, edits = {}) {
     getElementById(id) {
       if (id === "main") return main;
       if (id === "announcement") return announcement;
-      return id === picks.attrs.id ? picks : null;
+      if (id === "search-text") return input;
+      return id === picks?.attrs.id ? picks : null;
     },
     querySelector: () => null,
   };
@@ -178,6 +184,7 @@ function pickerBrowser(picker, edits = {}) {
   return {
     main,
     announcement,
+    input,
     submit: (fields) =>
       listeners.submit({ target: new Form(fields), preventDefault() {} }),
     serialize: (fields) => values(new PickerFormData(new Form(fields))),
@@ -232,6 +239,52 @@ test("cancel restores the same results and an old confirmation cannot submit a l
   assert.deepEqual(await submit(old), again);
   assert.deepEqual(queries, ["pages & links"]);
   assert.deepEqual(requests, []);
+});
+
+test("Back and delivery restore unsent search edits without changing the submitted search", async () => {
+  for (const action of ["cancel-new-session", "request-new-session"]) {
+    for (const draft of ['  draft & "links"', ""]) {
+      const { picker, search, queries, requests } = await setup();
+      const browser = pickerBrowser(picker, { other: true });
+      browser.input.value = draft;
+      await browser.submit(form(picker, "new-session"));
+      await browser.submit(form(picker, action));
+
+      const escaped = draft ? "  draft &amp; &quot;links&quot;" : "";
+      assert.ok(
+        browser.main.innerHTML.includes(`name="text" value="${escaped}"`),
+      );
+      assert.match(
+        browser.main.innerHTML,
+        /Check pages.*Scan pages.*2 selected results/,
+      );
+      assert.equal(search.currentSnapshot().state.text, "pages & links");
+      assert.deepEqual(queries, ["pages & links"]);
+      assert.equal(requests.length, action === "request-new-session" ? 1 : 0);
+      await browser.submit({ action: ["search"], text: ["another"] });
+      assert.match(browser.main.innerHTML, /name="text" value="another"/);
+    }
+  }
+});
+
+test("a draft survives review even when a search error leaves no checkboxes", async () => {
+  const { picker, submit } = await setup();
+  await submit({ action: ["search"], text: [""] });
+  const browser = pickerBrowser(picker);
+  browser.input.value = "try again";
+  await browser.submit(form(picker, "new-session"));
+  await browser.submit(form(picker, "cancel-new-session"));
+  assert.match(browser.main.innerHTML, /value="try again".*Search failed/);
+});
+
+test("a newer failed search replaces the draft even when the controller keeps the old snapshot", async () => {
+  const { picker, search, submit } = await setup();
+  const browser = pickerBrowser(picker);
+  browser.input.value = "old draft";
+  await browser.submit(form(picker, "new-session"));
+  await search.actions.search({ action: ["search"], text: [""] });
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.match(back.main, /name="text" value="".*Search failed/);
 });
 
 test("Back keeps an explicitly empty selection without running a preview", async () => {
@@ -336,6 +389,7 @@ test("confirmation returns the completed search with its delivery notice", async
   const confirming = browser.submit(form(picker, "request-new-session"));
   await new Promise(setImmediate);
   assert.equal(requests.length, 1);
+  picker.receiveSnapshot(snapshot([skill]));
   slow.resolve();
   await Promise.all([searching, confirming]);
   assert.match(browser.main.innerHTML, /value="slow".*Check pages/);
@@ -345,7 +399,9 @@ test("confirmation returns the completed search with its delivery notice", async
 test("an old offer cannot change a completed search with overlapping result IDs", async () => {
   for (const text of ["another", "pages & links"]) {
     const { picker, submit } = await setup();
-    const old = editedOffer(picker, { result: false, other: true });
+    const browser = pickerBrowser(picker, { result: false, other: true });
+    browser.input.value = "stale draft";
+    const old = browser.serialize(form(picker, "new-session"));
     const latest = await submit({ action: ["search"], text: [text] });
     assert.match(latest.main, /value="result"[^>]* checked/);
     assert.doesNotMatch(latest.main, /value="other"[^>]* checked/);
@@ -358,7 +414,9 @@ test("an old offer cannot change a completed search with overlapping result IDs"
 
 test("an offer cannot attach an empty selection to a replacement snapshot from the search controller", async () => {
   const { picker, search, submit } = await setup();
-  const old = editedOffer(picker, { result: false });
+  const browser = pickerBrowser(picker, { result: false });
+  browser.input.value = "stale draft";
+  const old = browser.serialize(form(picker, "new-session"));
   await search.actions.search({ action: ["search"], text: ["another"] });
   await submit(old);
   const back = await submit(form(picker, "cancel-new-session"));
@@ -644,38 +702,69 @@ test("a caller that cannot receive the intent leaves the current search and reta
   assert.doesNotMatch(result.main, /callback failed|session requested/i);
 });
 
-test("repeat confirmation and Back during delivery both show the delayed failure or success", async () => {
-  for (const fails of [true, false]) {
-    const entered = Promise.withResolvers();
-    const delivery = Promise.withResolvers();
-    let calls = 0;
-    const { picker, open, submit } = await setup(
-      snapshot([skill]),
-      undefined,
-      () => {
-        calls++;
-        entered.resolve();
-        return delivery.promise;
-      },
-    );
-    await open();
-    const confirm = form(picker, "request-new-session");
-    const back = form(picker, "cancel-new-session");
-    const first = submit(confirm);
-    await entered.promise;
-    const second = submit(confirm);
-    const last = submit(back);
-    if (fails) delivery.reject(new Error("not delivered"));
-    else delivery.resolve();
-    const result = await first;
-    assert.match(
-      result.announcement,
-      fails ? /could not confirm/i : /session requested/i,
-    );
-    assert.deepEqual(await second, result);
-    assert.deepEqual(await last, result);
-    assert.equal(calls, 1);
-    assert.deepEqual(await submit(confirm), result);
-    assert.equal(calls, 1);
+async function startDelivery() {
+  const entered = Promise.withResolvers();
+  const delivery = Promise.withResolvers();
+  let calls = 0;
+  const { picker, open, submit } = await setup(
+    snapshot([skill]),
+    undefined,
+    () => {
+      calls++;
+      entered.resolve();
+      return delivery.promise;
+    },
+  );
+  await open();
+  const confirm = form(picker, "request-new-session");
+  const back = form(picker, "cancel-new-session");
+  const first = submit(confirm);
+  await entered.promise;
+  return {
+    picker,
+    open,
+    submit,
+    confirm,
+    back,
+    first,
+    delivery,
+    calls: () => calls,
+  };
+}
+
+for (const fails of [true, false]) {
+  test(`repeat confirmation and Back share the delayed ${fails ? "failure" : "success"} across snapshots`, async () => {
+    for (const items of [undefined, [skill], [tool], []]) {
+      const { picker, submit, confirm, back, first, delivery, calls } =
+        await startDelivery();
+      if (items) picker.receiveSnapshot(snapshot(items));
+      const second = submit(confirm);
+      const last = submit(back);
+      if (fails) delivery.reject(new Error("not delivered"));
+      else delivery.resolve();
+      const result = await first;
+      const message = fails ? /could not confirm/i : /session requested/i;
+      assert.match(result.announcement, message);
+      assert.match(result.main, message);
+      if (items && !items.includes(skill))
+        assert.doesNotMatch(result.main, /Layout/);
+      if (items?.includes(tool)) assert.match(result.main, /Check links/);
+      assert.deepEqual(await second, result);
+      assert.deepEqual(await last, result);
+      assert.deepEqual(await submit(confirm), result);
+      assert.equal(calls(), 1);
+    }
+  });
+}
+
+test("a newer search or review supersedes the pending delivery notice", async () => {
+  for (const newReview of [true, false]) {
+    const { picker, open, submit, first, delivery } = await startDelivery();
+    const latest = newReview
+      ? await open()
+      : await submit({ action: ["search"], text: ["another"] });
+    delivery.reject(new Error("not delivered"));
+    assert.deepEqual(await first, latest);
+    assert.deepEqual(renderUpdate(picker.currentView()), latest);
   }
 });
