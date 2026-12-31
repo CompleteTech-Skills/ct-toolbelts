@@ -59,7 +59,7 @@ function assertRecovery(view, outcome) {
   assert.ok(html.includes(`<p role="status">${view.announcement}</p>`));
   assert.doesNotMatch(
     html,
-    /private|Alpha|Beta|tokens|<strong>|\d|name="item"/,
+    /private|This session|Alpha|Beta|tokens|<strong>|\d|name="item"/,
   );
   assert.equal(html.match(/<form\b/g)?.length, 1);
   assert.ok(
@@ -129,21 +129,37 @@ for (const stage of ["page", "handler"]) {
 test("initial read recovery hides session history until a fresh snapshot is available", async () => {
   const after = snapshot([beta], [], "12", "good");
   const updated = snapshot([{ ...beta, tokens: 80 }], [], "7", "good");
-  const deps = scriptedDeps(original, after, null, updated);
+  const deps = scriptedDeps(original, after, null, null, null, updated, null);
   const history = createLoadedItemsUnloadHistory(deps);
   await history.handle({ item: ["a"] });
   const failed = await history.handle({ action: ["unload"], item: ["b"] });
   assertRecovery(failed, /unload was not attempted/i);
-  assert.doesNotMatch(renderNodes(failed.body), /This session/);
+
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const retry = await history.handle(refresh);
+    assertRecovery(retry, /Refresh failed/);
+  }
 
   const current = await history.handle(refresh);
-  assert.deepEqual(deps.calls, ["read", "unload a", "read", "read", "read"]);
   const html = renderNodes(current.body);
   assert.match(html, /Successfully unloaded.*Alpha/);
   assert.match(html, /Displayed score: 7/);
   assert.match(html, /Currently loaded.*Beta.*80 tokens/);
   assert.doesNotMatch(html, /200 tokens|Last known/);
   assert.deepEqual(unloadIds(current), ["b"]);
+
+  const later = await history.handle(refresh);
+  assert.match(renderNodes(later.body), /Last known score: 7/);
+  assert.deepEqual(deps.calls, [
+    "read",
+    "unload a",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+    "read",
+  ]);
 });
 
 test("repeated refresh failures never replay an item that becomes retained", async () => {
