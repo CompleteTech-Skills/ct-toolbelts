@@ -177,6 +177,40 @@ for (const [split, before, after] of [
   });
 }
 
+for (const delimiter of ["opener", "closer"]) {
+  test(`a paste ${delimiter} reaches the host screen while its replacement waits`, async (t) => {
+    const mount = Promise.withResolvers();
+    const { state, round, screens, actions, controller } = setup(t, {
+      onScreenChange(screen) {
+        screens.push(screen);
+        if (screens.length === 1) return mount.promise;
+      },
+    });
+    await round();
+    const [first] = screens;
+    keys(first, "\t", "\t", down, down);
+    if (delimiter === "closer") keys(first, "\x1b[200~");
+    state.message = { ...reminder, id: "next" };
+    await round();
+    assert.deepEqual(screens, [first]);
+    if (delimiter === "opener") keys(first, enter, "\x1b[200~");
+    else keys(first, "\x1b[201~", enter);
+    assert.deepEqual(actions, []);
+
+    mount.resolve();
+    await controller.waitForScreenUpdates();
+    const second = screens[1];
+    if (delimiter === "opener") {
+      keys(second, "\t", "\t", down, down, enter, "\x1b[201~");
+      assert.deepEqual(actions, []);
+    }
+    // The host has switched screens. Retained input can no longer start a paste.
+    keys(first, "\x1b[200~");
+    keys(second, "\t", "\t", down, enter);
+    assert.deepEqual(actions, [["not-now", state.message]]);
+  });
+}
+
 for (const [phase, before, after] of [
   ["body", "\x1b[200~text", ""],
   ["opener", "\x1b[20", "0~text"],
@@ -227,6 +261,24 @@ for (const [kind, prefix, key] of [
     keys(screen, enter);
     assert.deepEqual(actions, []);
     assert.deepEqual(screens, [screen, null]);
+  });
+}
+
+for (const [kind, chunk] of [
+  ["in one chunk", escape + enter],
+  ["after text", "typed" + escape + enter],
+  ["between pastes", "\x1b[200~text\x1b[201~\x1b\r\x1b[200~text\x1b[201~"],
+]) {
+  test(`Escape and Return ${kind} dismiss before another Return`, async (t) => {
+    const { round, screens, actions } = setup(t);
+    await round();
+    const [screen] = screens;
+    keys(screen, "\t", "\t", down, down, "\x1b[200~\x1b\r\x1b[201~");
+    assert.deepEqual(screens, [screen]);
+    keys(screen, chunk);
+    assert.deepEqual(screens, [screen, null]);
+    keys(screen, enter);
+    assert.deepEqual(actions, []);
   });
 }
 
@@ -315,9 +367,10 @@ test("a delayed dismissal finishes before the next reminder mounts", async (t) =
   assert.deepEqual(actions, [["not-now", state.message]]);
 });
 
-async function queueBehindClear(t) {
+async function queueBehindClear(t, overrides = {}) {
   const clear = Promise.withResolvers();
   const session = setup(t, {
+    ...overrides,
     onScreenChange(screen) {
       session.screens.push(screen);
       if (!screen) return clear.promise;
@@ -505,6 +558,50 @@ test("an absent duplicate releases the queued snapshot for a later retry", async
 });
 
 for (const queued of [false, true]) {
+  for (const [presence, outcome] of [
+    ["absent", "stops when the person leaves"],
+    ["pending", "skips a stale presence result"],
+    ["present", "continues when the person stays"],
+  ]) {
+    test(`${queued ? "queued" : "immediate"} delivery ${outcome} after a delayed third preference read`, async (t) => {
+      const off = Promise.withResolvers();
+      const checks = [];
+      const options = { isTurnedOff: () => checks.shift() ?? false };
+      const { state, round, screens, clear, errors } = queued
+        ? await queueBehindClear(t, options)
+        : setup(t, options);
+      const before = screens.length;
+      checks.push(Promise.resolve(false), Promise.resolve(false), off.promise);
+      if (queued) clear.resolve();
+      else await round();
+      await tick();
+      assert.equal(checks.length, 0);
+      assert.equal(screens.length, before);
+
+      const late = Promise.withResolvers();
+      state.presence = presence === "pending" ? late.promise : presence;
+      off.resolve(false);
+      await tick();
+      if (presence === "pending") {
+        // A late positive result cannot authorize a mount after an opt-out.
+        checks.push(true);
+        late.resolve("present");
+        await tick();
+        checks.length = 0;
+      }
+      assert.equal(
+        screens.length,
+        presence === "present" ? before + 1 : before,
+      );
+      assert.deepEqual(errors, []);
+
+      // Only a screen handed to the host consumes this ID.
+      state.presence = "present";
+      await round();
+      assert.equal(screens.length, before + 1);
+    });
+  }
+
   test(`${queued ? "queued" : "immediate"} delivery honors opt-out during the second presence check`, async (t) => {
     const { state, round, screens, clear, errors } = queued
       ? await queueBehindClear(t)
@@ -533,7 +630,7 @@ for (const queued of [false, true]) {
     assert.equal(screens.length, queued ? 3 : 1);
   });
 
-  test(`${queued ? "queued" : "immediate"} delivery refreshes presence after a delayed final opt-out read`, async (t) => {
+  test(`${queued ? "queued" : "immediate"} delivery refreshes presence after a delayed second opt-out read`, async (t) => {
     const { state, round, screens, clear } = queued
       ? await queueBehindClear(t)
       : setup(t);

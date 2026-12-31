@@ -160,9 +160,22 @@ export function startReminderIdleDelivery(
     if ((await off) !== false || !current()) return false;
     if (!(await personIsPresent(adapter)) || !current()) return false;
 
-    // The refreshed presence check may itself have waited through an opt-out.
-    // Take a fresh preference snapshot before handing the screen to the host.
-    return (await isTurnedOff()) === false && current();
+    // An already available preference confirms the refreshed presence. If
+    // the read is still pending, that presence sample can expire while we wait.
+    const preference = isTurnedOff();
+    const snapshot = await Promise.race([preference, undefined]);
+    if (snapshot !== undefined) return snapshot === false && current();
+    if ((await preference) !== false || !current()) return false;
+
+    // Confirm presence in the same turn as the preference result. If both
+    // sources need another I/O turn, the preference may go stale again.
+    // Leave the ID available for the next round instead of polling forever.
+    const expired = new Promise<false>((resolve) =>
+      process.nextTick(resolve, false),
+    );
+    return (
+      (await Promise.race([personIsPresent(adapter), expired])) && current()
+    );
   };
 
   const attemptDelivery = async (roundGeneration: number): Promise<void> => {

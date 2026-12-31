@@ -79,11 +79,11 @@ function createReminderInput() {
     owner = undefined;
 
     function forward(segment: string) {
-      // A following delimiter disambiguates a trailing Escape immediately.
-      // Check a split navigation key against just its own non-paste segment.
+      // A delimiter or a control character such as Return ends a standalone
+      // Escape. Never forward the pair as a single unknown key.
       if (!segment) return;
       if (
-        segment.endsWith(escape) ||
+        /\x1b(?:$|[\x00-\x1f\x7f])/u.test(segment) ||
         (splitEscape && !controlKey.test(segment))
       ) {
         keyboard.handleInput(escape);
@@ -231,7 +231,7 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       const keyboard = createScreen(
         reminderView(view.title, message),
         (event) => {
-          // Escape may arrive after the paste handler's timeout.
+          // A retired keyboard may still receive input or a delayed Escape.
           if (active !== screen) return;
           if (event.type === "close") {
             dismiss();
@@ -249,7 +249,9 @@ export function startPiIdleReminderActions(options: PiIdleReminderOptions) {
       const screen: PiIdleReminderScreen = {
         render: (width) => (active === screen ? keyboard.render(width) : []),
         handleInput(data) {
-          if (active === screen) handleInput(keyboard, data);
+          // Until handoff the host still routes paste delimiters here.
+          // Only the active screen can act on the resulting events.
+          if (hostScreen === screen) handleInput(keyboard, data);
         },
       };
       retire();
