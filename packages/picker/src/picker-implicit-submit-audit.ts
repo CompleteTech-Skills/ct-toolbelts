@@ -71,14 +71,30 @@ function hasAttribute(node: ViewElement, name: string): boolean {
   return attribute(node, name) !== undefined;
 }
 
-function requiredIsMissing(node: ViewElement): boolean {
+function requiredIsMissing(
+  node: ViewElement,
+  controls: readonly IndexedElement[],
+): boolean {
   const tag = node.tag.toLowerCase();
   if (tag === "input") {
     const type = attribute(node, "type");
-    if (
-      typeof type === "string" &&
-      ["checkbox", "radio"].includes(type.toLowerCase())
-    ) {
+    if (typeof type === "string" && type.toLowerCase() === "radio") {
+      const name = attribute(node, "name");
+      if (typeof name !== "string" || name.length === 0) {
+        return !isTrue(node, "checked");
+      }
+      return !controls.some(({ node: candidate }) => {
+        const candidateType = attribute(candidate, "type");
+        return (
+          candidate.tag.toLowerCase() === "input" &&
+          typeof candidateType === "string" &&
+          candidateType.toLowerCase() === "radio" &&
+          attribute(candidate, "name") === name &&
+          isTrue(candidate, "checked")
+        );
+      });
+    }
+    if (typeof type === "string" && type.toLowerCase() === "checkbox") {
       return !isTrue(node, "checked");
     }
     const value = attribute(node, "value");
@@ -193,7 +209,7 @@ export function auditPickerImplicitSubmit(
       ({ node }) =>
         hasAttribute(node, "required") &&
         !isTrue(node, "disabled") &&
-        requiredIsMissing(node),
+        requiredIsMissing(node, controls),
     );
     const multipleTextFields = textFields.length > 1;
     const bypassesValidation = first ? isTrue(first, "formnovalidate") : false;

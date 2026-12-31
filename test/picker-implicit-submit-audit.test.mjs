@@ -214,3 +214,50 @@ test("a default action permits Enter regardless of blocking field count", () => 
     reason: "default-action",
   });
 });
+
+test("a required radio group is satisfied by a checked radio of its form", () => {
+  const view = {
+    title: "Fixture",
+    announcement: null,
+    body: [
+      el(
+        "form",
+        { id: "approval" },
+        el("input", {
+          type: "radio",
+          name: "setting",
+          value: "once",
+          required: true,
+        }),
+        el("input", {
+          type: "radio",
+          name: "setting",
+          value: "always",
+          required: true,
+          checked: true,
+        }),
+        el("button", { type: "submit" }, "Continue"),
+      ),
+      el("input", {
+        type: "radio",
+        name: "setting",
+        value: "external",
+        required: true,
+        form: "other",
+      }),
+      el("form", { id: "other" }, el("button", { type: "submit" }, "Other")),
+    ],
+  };
+
+  const [approval, other] = auditPickerImplicitSubmit(view);
+  assert.deepEqual(approval.enter, {
+    submits: true,
+    action: "Continue",
+    reason: "default-action",
+  });
+  assert.deepEqual(other.enter, {
+    submits: false,
+    action: "Other",
+    reason: "required-field",
+  });
+});
