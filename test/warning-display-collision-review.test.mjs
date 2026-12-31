@@ -91,6 +91,7 @@ function isHtmlHidden(node) {
 function isHiddenFromAssistiveTechnology(node) {
   return (
     isHtmlHidden(node) ||
+    Object.hasOwn(node.attrs, "inert") ||
     String(node.attrs["aria-hidden"]).trim().toLowerCase() === "true"
   );
 }
@@ -175,6 +176,18 @@ function actionsInView(elements, textOf) {
     const type = String(node.attrs.type ?? "").toLowerCase();
     if (node.tag === "input" && (type === "submit" || type === "image")) {
       assert.fail("Review actions must use labelled submit buttons");
+    }
+    // These text-only buttons derive their accessible names from their content.
+    if (
+      node.tag === "button" ||
+      ancestors.some((parent) => parent.tag === "button")
+    ) {
+      for (const attribute of ["aria-label", "aria-labelledby"]) {
+        assert.ok(
+          !Object.hasOwn(node.attrs, attribute),
+          `Review button text must not be overridden by ${attribute}`,
+        );
+      }
     }
     if (node.tag !== "button") continue;
     assert.equal(type, "submit");
@@ -296,7 +309,7 @@ function assertViewMatchesWarning(snapshot, expected) {
   assert.equal(warning.message, SLOW_DOWN_MESSAGE);
   assert.equal(warning.confirm, expected.confirm);
 
-  // aria-hidden text still appears on screen. Check both readings against the announcement.
+  // Inert and aria-hidden text still appears on screen. Check both readings.
   assertReviewContent(view, expected, isHtmlHidden);
   assertReviewContent(view, expected, isHiddenFromAssistiveTechnology);
 
@@ -411,30 +424,62 @@ function scoreValue(snapshot) {
   return list.children.find((node) => node.tag === "dd");
 }
 
-test("the visible score includes aria-hidden digits and excludes HTML-hidden text", () => {
-  const { snapshot, expected } = raisedThresholdReview();
-  const score = scoreValue(snapshot);
-  score.children = [
-    "7",
-    el("strong", {}, "5"),
-    el("span", { hidden: true }, ".0"),
-  ];
-  assertViewMatchesWarning(snapshot, expected);
+for (const [attribute, value] of [
+  ["aria-hidden", "true"],
+  ["inert", true],
+]) {
+  test(`the visible score includes ${attribute} digits and excludes HTML-hidden text`, () => {
+    const { snapshot, expected } = raisedThresholdReview();
+    const score = scoreValue(snapshot);
+    score.children = [
+      "7",
+      el("strong", {}, "5"),
+      el("span", { hidden: true }, ".0"),
+    ];
+    assertViewMatchesWarning(snapshot, expected);
 
-  score.children.push(el("span", { "aria-hidden": "true" }, ".0"));
-  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
-    actual: "75.0",
-    expected: "75",
+    score.children.push(el("span", { [attribute]: value }, ".0"));
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      actual: "75.0",
+      expected: "75",
+    });
   });
-});
 
-test("a visually correct score must also expose every digit to assistive technology", () => {
+  test(`${attribute} cannot hide a score digit from assistive technology`, () => {
+    const { snapshot, expected } = raisedThresholdReview();
+    const score = scoreValue(snapshot);
+    score.children = ["7", el("span", { [attribute]: value }, "5")];
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      actual: "7",
+      expected: "75",
+    });
+  });
+}
+
+for (const attribute of ["aria-label", "aria-labelledby"]) {
+  test(`${attribute} cannot give the confirm button the return button's name`, () => {
+    const { snapshot, expected } = strongWarningReview(true);
+    const [confirm, back] = snapshot.view.body
+      .filter((node) => node.tag === "form")
+      .map((form) => form.children.find((child) => child.tag === "button"));
+    back.attrs.id = "return-action";
+    confirm.attrs[attribute] =
+      attribute === "aria-label" ? BACK[1] : back.attrs.id;
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      message: `Review button text must not be overridden by ${attribute}`,
+    });
+  });
+}
+
+test("an inline label cannot change the return button's accessible name", () => {
   const { snapshot, expected } = raisedThresholdReview();
-  const score = scoreValue(snapshot);
-  score.children = ["7", el("span", { "aria-hidden": "true" }, "5")];
+  const form = snapshot.view.body.find((node) => node.tag === "form");
+  const back = form.children.find((child) => child.tag === "button");
+  back.children = [
+    el("span", { role: "img", "aria-label": CONFIRM[1] }, BACK[1]),
+  ];
   assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
-    actual: "7",
-    expected: "75",
+    message: "Review button text must not be overridden by aria-label",
   });
 });
 
