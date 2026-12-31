@@ -61,6 +61,25 @@ test("same visible name shows source identities and current/proposed destination
   assert.match(html, /Disabled/);
 });
 
+test("enabled-only proposal remains visible beside same-name current sources", () => {
+  const input = {
+    state: state(
+      [source({ id: "site-a" }), source({ id: "site-b" })],
+      [source({ id: "site-a", enabled: false })],
+    ),
+    notices: [],
+  };
+  const html = renderNodes(sourceReviewNameCollisionsView(input).body);
+
+  assert.match(html, /Current source \(<code>site-a<\/code>\)/);
+  assert.match(html, /Proposed source \(<code>site-a<\/code>\)/);
+  assert.match(
+    html,
+    /Proposed source \(<code>site-a<\/code>\)[\s\S]*?Disabled/,
+  );
+  assert.match(html, /Current source \(<code>site-b<\/code>\)[\s\S]*?Enabled/);
+});
+
 test("renamed proposal labels remain grouped by their visible name and preserve review controls", () => {
   const input = {
     state: state(

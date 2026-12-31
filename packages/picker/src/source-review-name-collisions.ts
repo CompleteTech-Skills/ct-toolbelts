@@ -39,7 +39,15 @@ function row(entry: SourceEntry, status: NamedEntry["status"]): ViewNode {
 }
 
 function identityKey(entry: SourceEntry): string {
-  return JSON.stringify([entry.id, entry.name, entry.connector, entry.baseUrl]);
+  return JSON.stringify([
+    entry.id,
+    entry.name,
+    entry.connector,
+    entry.baseUrl,
+    entry.enabled,
+    entry.saveResults,
+    entry.dailyLimit,
+  ]);
 }
 
 function collisionSection(input: SourceChangeViewInput): ViewNode | null {
