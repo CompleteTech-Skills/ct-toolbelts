@@ -69,11 +69,6 @@ type OrderedLocatedProblem = {
   order: number;
 };
 
-type ItemContextMatch = {
-  problem: LocatedBeltProblem;
-  key: string;
-};
-
 const MAX_ALIAS_COUNT = 100;
 
 function cleanText(value: string): string {
@@ -182,6 +177,10 @@ function fieldSegments(field: string): (string | number)[] | undefined {
   return segments.length > 1 ? segments : undefined;
 }
 
+function isIndexedField(field: string): boolean {
+  return /^(items|tasks)\[\d+\]/.test(field);
+}
+
 function normalizedField(field: string): string {
   return field.replace(/\[\d+\]/g, "[]");
 }
@@ -265,7 +264,10 @@ function itemIdentityKey(
   const items = root.items;
   const itemIndex = segments[1];
   if (!Array.isArray(items) || typeof itemIndex !== "number") return null;
-  const item: unknown = items[itemIndex];
+  return itemIdentity(items[itemIndex]);
+}
+
+function itemIdentity(item: unknown): string | null {
   if (item === null || typeof item !== "object" || Array.isArray(item)) {
     return null;
   }
@@ -277,27 +279,16 @@ function itemIdentityKey(
     : null;
 }
 
-function identityIsUnique(
+function identityCount(
   root: Record<string, unknown> | null,
   identity: string,
-): boolean {
-  if (!root || !Array.isArray(root.items)) return false;
+): number {
+  if (!Array.isArray(root?.items)) return 0;
   let count = 0;
   for (const item of root.items) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) {
-      continue;
-    }
-    const record = item as Record<string, unknown>;
-    const identityField = record.kind === "skill" ? "name" : "server";
-    if (
-      typeof record[identityField] === "string" &&
-      JSON.stringify([record.kind, record[identityField]]) === identity &&
-      ++count > 1
-    ) {
-      return false;
-    }
+    if (itemIdentity(item) === identity && ++count === 2) break;
   }
-  return count === 1;
+  return count;
 }
 
 function itemContextWithoutIdentityKey(
@@ -341,89 +332,132 @@ function sameItemContext(
 ): boolean {
   const previousIdentity = itemIdentityKey(previousRoot, previous);
   const nextIdentity = itemIdentityKey(nextRoot, next);
-  if (previousIdentity !== null || nextIdentity !== null) {
+  if (previousIdentity === nextIdentity) {
     if (
       previousIdentity !== null &&
-      previousIdentity === nextIdentity &&
-      identityIsUnique(previousRoot, previousIdentity) &&
-      identityIsUnique(nextRoot, nextIdentity)
+      identityCount(previousRoot, previousIdentity) === 1 &&
+      identityCount(nextRoot, previousIdentity) === 1
     ) {
       return true;
     }
-    if (previousIdentity !== null && previousIdentity === nextIdentity) {
-      const previousContext = itemContextKey(previousRoot, previous);
-      return (
-        previousContext !== null &&
-        previousContext === itemContextKey(nextRoot, next)
-      );
-    }
-    const previousSegments = fieldSegments(previous.field);
-    const nextSegments = fieldSegments(next.field);
-    const nextItemIndex = nextSegments?.[1];
-    if (
-      previousIdentity !== null &&
-      nextIdentity !== null &&
-      previousSegments?.[1] === nextItemIndex &&
-      typeof nextItemIndex === "number"
-    ) {
-      const nextItems = nextRoot?.items;
-      if (Array.isArray(nextItems)) {
-        const previousIdentityStillExistsElsewhere = nextItems.some(
-          (item, index) => {
-            if (index === nextItemIndex) return false;
-            if (
-              item === null ||
-              typeof item !== "object" ||
-              Array.isArray(item)
-            ) {
-              return false;
-            }
-            const record = item as Record<string, unknown>;
-            const identityField = record.kind === "skill" ? "name" : "server";
-            return (
-              typeof record[identityField] === "string" &&
-              JSON.stringify([record.kind, record[identityField]]) ===
-                previousIdentity
-            );
-          },
-        );
-        if (previousIdentityStillExistsElsewhere) return false;
-      }
-      const previousContext = itemContextWithoutIdentityKey(
-        previousRoot,
-        previous,
-      );
-      return (
-        previousContext !== null &&
-        previousContext === itemContextWithoutIdentityKey(nextRoot, next)
-      );
-    }
+    const previousContext = itemContextKey(previousRoot, previous);
+    return previousContext === itemContextKey(nextRoot, next);
+  }
+
+  // A pre-existing item can move into a deleted item's slot. Only infer
+  // a rename if neither identity is present in the opposite document.
+  if (
+    (previousIdentity !== null &&
+      identityCount(nextRoot, previousIdentity) > 0) ||
+    (nextIdentity !== null && identityCount(previousRoot, nextIdentity) > 0)
+  ) {
     return false;
   }
-  const previousContext = itemContextKey(previousRoot, previous);
+  // Filling in a missing identity can coincide with an index shift.
+  if (
+    previousIdentity !== null &&
+    nextIdentity !== null &&
+    fieldSegments(previous.field)?.[1] !== fieldSegments(next.field)?.[1]
+  ) {
+    return false;
+  }
+  const previousContext = itemContextWithoutIdentityKey(previousRoot, previous);
   return (
-    previousContext === null ||
-    itemContextKey(nextRoot, next) === previousContext
+    previousContext !== null &&
+    previousContext === itemContextWithoutIdentityKey(nextRoot, next)
   );
+}
+
+// A server can have several tools with the same error. Match the tool
+// within that server, and scalar list entries by their value.
+function listEntry(root: Record<string, unknown> | null, field: string) {
+  const match = /^(?:items\[(\d+)\]\.(tools|found_on)|tasks)\[(\d+)\]/.exec(
+    field,
+  );
+  if (!match || !root) return null;
+  let entries = root.tasks;
+  const list = match[2];
+  if (list) {
+    if (!Array.isArray(root.items)) return null;
+    const item: unknown = root.items[Number(match[1])];
+    if (!item || typeof item !== "object") return null;
+    entries = (item as Record<string, unknown>)[list];
+  }
+  if (!Array.isArray(entries)) return null;
+  const index = Number(match[3]);
+  const key = (entry: unknown) => {
+    if (
+      list === "tools" &&
+      entry &&
+      typeof entry === "object" &&
+      "name" in entry
+    ) {
+      return entry.name;
+    }
+    return entry;
+  };
+  return {
+    index,
+    identity: key(entries[index]),
+    contains: (value: unknown) => entries.some((entry) => key(entry) === value),
+  };
+}
+
+function matchesAcrossEdit(
+  previousRoot: Record<string, unknown> | null,
+  nextRoot: Record<string, unknown> | null,
+  previous: LocatedBeltProblem,
+  next: LocatedBeltProblem,
+  retainCandidate = false,
+): boolean {
+  if (previous.message !== next.message || previous.fix !== next.fix)
+    return false;
+  if (!isIndexedField(previous.field)) {
+    return previous.field === next.field;
+  }
+  if (normalizedField(previous.field) !== normalizedField(next.field))
+    return false;
+  if (!previousRoot || !nextRoot) return previous.field === next.field;
+
+  const before = listEntry(previousRoot, previous.field);
+  const after = listEntry(nextRoot, next.field);
+  if (before && after && before.identity !== after.identity) {
+    // Allow an in-place edit only if neither entry moved elsewhere.
+    if (
+      before.index !== after.index ||
+      before.contains(after.identity) ||
+      after.contains(before.identity)
+    )
+      return false;
+  }
+  // For an unresolved set, a sibling edit may change a candidate's full
+  // context while leaving its identity and the diagnostic intact.
+  if (retainCandidate) {
+    const identity = itemIdentityKey(previousRoot, previous);
+    if (identity !== null) return identity === itemIdentityKey(nextRoot, next);
+  }
+  return sameItemContext(previousRoot, nextRoot, previous, next);
 }
 
 function pickNextInSourceOrder(
   previous: LocatedBeltProblem,
   previousOrdered: readonly LocatedBeltProblem[],
   orderedCurrent: readonly LocatedBeltProblem[],
-): { problem: LocatedBeltProblem; wrapped: boolean } {
+  matches: (previous: LocatedBeltProblem, next: LocatedBeltProblem) => boolean,
+):
+  | { problem: LocatedBeltProblem; wrapped: boolean }
+  | { candidates: LocatedBeltProblem[] } {
   const previousIndex = previousOrdered.findIndex((problem) =>
     sameProblem(problem, previous),
   );
   if (previousIndex !== -1) {
     for (const priorCandidate of previousOrdered.slice(previousIndex + 1)) {
-      const currentCandidate = orderedCurrent.find(
-        (problem) =>
-          problem.field === priorCandidate.field &&
-          problemSignature(problem) === problemSignature(priorCandidate),
+      const candidates = orderedCurrent.filter((problem) =>
+        matches(priorCandidate, problem),
       );
-      if (currentCandidate) {
-        return { problem: currentCandidate, wrapped: false };
+      if (candidates.length > 1) return { candidates };
+      if (candidates.length === 1) {
+        return { problem: candidates[0]!, wrapped: false };
       }
     }
   }
@@ -590,53 +624,48 @@ export function createBeltCorrectionNextLocation(
       lineNav = createBeltProblemLineNavigation(invalidPayload);
     }
 
+    const needsContext =
+      !documentWide &&
+      previousOrderedProblems.some((p) => isIndexedField(p.field));
+    const previousRoot = needsContext ? parseRootSafely(previousText) : null;
+    const nextRoot = needsContext ? parseRootSafely(nextText) : null;
+    const matches = (previous: LocatedBeltProblem, next: LocatedBeltProblem) =>
+      matchesAcrossEdit(previousRoot, nextRoot, previous, next);
+
+    function showCandidates(
+      candidates: LocatedBeltProblem[],
+      reason: string,
+    ): BeltCorrectionLocationState {
+      currentState = {
+        status: "ambiguous",
+        ok: false,
+        current: null,
+        candidates: candidates.map(copyLocatedProblem),
+        previous: previousFocus ? copyLocatedProblem(previousFocus) : null,
+        problems: orderedProblems.map(copyLocatedProblem),
+        tracking,
+        explanation: `${reason} Choose a candidate instead of guessing.`,
+        documentWide,
+      };
+      return state();
+    }
+
     // An unresolved ambiguity is a set of possible places, not a selection.
     // Keep that set until the edited document leaves exactly one identity.
     if (wasAmbiguous && previousCandidates.length > 1 && !documentWide) {
-      const previousRoot = parseRootSafely(previousText);
-      const nextRoot = parseRootSafely(nextText);
-      const identities = previousCandidates.map((candidate) => ({
-        signature: JSON.stringify([
-          normalizedField(candidate.field),
-          candidate.message,
-          candidate.fix,
-        ]),
-        identity: itemIdentityKey(previousRoot, candidate),
-        context: itemContextKey(previousRoot, candidate),
-      }));
-      const matches = orderedProblems.filter((problem) => {
-        const signature = JSON.stringify([
-          normalizedField(problem.field),
-          problem.message,
-          problem.fix,
-        ]);
-        const nextIdentity = itemIdentityKey(nextRoot, problem);
-        const context = itemContextKey(nextRoot, problem);
-        return identities.some(
-          (candidateIdentity) =>
-            candidateIdentity.signature === signature &&
-            (candidateIdentity.identity !== null
-              ? candidateIdentity.identity === nextIdentity
-              : candidateIdentity.context === null ||
-                candidateIdentity.context === context),
+      const retained = orderedProblems.filter((problem) =>
+        previousCandidates.some((candidate) =>
+          matchesAcrossEdit(previousRoot, nextRoot, candidate, problem, true),
+        ),
+      );
+      if (retained.length > 1) {
+        return showCandidates(
+          retained,
+          `Still have ${retained.length} indistinguishable matches.`,
         );
-      });
-      if (matches.length > 1) {
-        currentState = {
-          status: "ambiguous",
-          ok: false,
-          current: null,
-          candidates: matches.map(copyLocatedProblem),
-          previous: previousFocus ? copyLocatedProblem(previousFocus) : null,
-          problems: orderedProblems.map(copyLocatedProblem),
-          tracking,
-          explanation: `Still have ${matches.length} indistinguishable matches. Choose a candidate instead of guessing.`,
-          documentWide,
-        };
-        return state();
       }
-      if (matches.length === 1) {
-        const current = copyLocatedProblem(matches[0]!);
+      if (retained.length === 1) {
+        const current = copyLocatedProblem(retained[0]!);
         currentState = {
           status: sameProblem(previousFocus!, current) ? "unchanged" : "moved",
           ok: false,
@@ -684,21 +713,13 @@ export function createBeltCorrectionNextLocation(
     );
     if (ambiguousMatches.length > 0) {
       const candidates = orderedProblems.filter(
-        (p) => problemSignature(p) === focusSig,
+        (p) => p.field === previousFocus.field && matches(previousFocus, p),
       );
       if (candidates.length > 1) {
-        currentState = {
-          status: "ambiguous",
-          ok: false,
-          current: null,
-          candidates: candidates.map(copyLocatedProblem),
-          previous: copyLocatedProblem(previousFocus),
-          problems: orderedProblems.map(copyLocatedProblem),
-          tracking,
-          explanation: `Found ${candidates.length} indistinguishable matches for ${previousFocus.field}. Choose a candidate instead of guessing.`,
-          documentWide,
-        };
-        return state();
+        return showCandidates(
+          candidates,
+          `Found ${candidates.length} indistinguishable matches for ${previousFocus.field}.`,
+        );
       }
     }
 
@@ -714,15 +735,12 @@ export function createBeltCorrectionNextLocation(
         }) === focusSig,
     );
     if (unchangedMatch) {
-      const matches = orderedProblems.filter(
+      const contextMatches = orderedProblems.filter(
         (p) =>
-          p.line === unchangedMatch.line && problemSignature(p) === focusSig,
+          p.line === unchangedMatch.line &&
+          p.field === previousFocus.field &&
+          matches(previousFocus, p),
       );
-      const previousRoot = parseRootSafely(previousText);
-      const nextRoot = parseRootSafely(nextText);
-      const contextMatches = matches.filter((problem) => {
-        return sameItemContext(previousRoot, nextRoot, previousFocus, problem);
-      });
       if (contextMatches.length === 1) {
         const current = copyLocatedProblem(contextMatches[0]!);
         currentState = {
@@ -739,18 +757,10 @@ export function createBeltCorrectionNextLocation(
         return state();
       }
       if (contextMatches.length > 1) {
-        currentState = {
-          status: "ambiguous",
-          ok: false,
-          current: null,
-          candidates: contextMatches.map(copyLocatedProblem),
-          previous: copyLocatedProblem(previousFocus),
-          problems: orderedProblems.map(copyLocatedProblem),
-          tracking,
-          explanation: `Found ${matches.length} indistinguishable matches for ${previousFocus.field} on line ${unchangedMatch.line}. Choose a candidate instead of guessing.`,
-          documentWide,
-        };
-        return state();
+        return showCandidates(
+          contextMatches,
+          `Found ${contextMatches.length} indistinguishable matches for ${previousFocus.field} on line ${unchangedMatch.line}.`,
+        );
       }
     }
 
@@ -766,13 +776,11 @@ export function createBeltCorrectionNextLocation(
         }) === focusSig,
     );
     if (movedMatch) {
-      const matches = orderedProblems.filter(
-        (p) => p.line === movedMatch.line && problemSignature(p) === focusSig,
-      );
-      const previousRoot = parseRootSafely(previousText);
-      const nextRoot = parseRootSafely(nextText);
-      const contextMatches = matches.filter((problem) =>
-        sameItemContext(previousRoot, nextRoot, previousFocus, problem),
+      const contextMatches = orderedProblems.filter(
+        (p) =>
+          p.line === movedMatch.line &&
+          p.field === previousFocus.field &&
+          matches(previousFocus, p),
       );
       if (contextMatches.length === 1) {
         const current = copyLocatedProblem(contextMatches[0]!);
@@ -790,70 +798,44 @@ export function createBeltCorrectionNextLocation(
         return state();
       }
       if (contextMatches.length > 1) {
+        return showCandidates(
+          contextMatches,
+          `Found ${contextMatches.length} indistinguishable matches for ${previousFocus.field} at line ${movedMatch.line}.`,
+        );
+      }
+    }
+
+    // 4. An item may have moved to a different index even if its old
+    // field now reports the same error on another item.
+    if (previousRoot && nextRoot && isIndexedField(previousFocus.field)) {
+      const currMatches = orderedProblems.filter((p) =>
+        matches(previousFocus, p),
+      );
+      if (
+        currMatches.length === 1 &&
+        previousOrderedProblems.filter((p) =>
+          matchesAcrossEdit(previousRoot, previousRoot, previousFocus, p),
+        ).length === 1
+      ) {
+        const current = copyLocatedProblem(currMatches[0]!);
         currentState = {
-          status: "ambiguous",
+          status: "moved",
           ok: false,
-          current: null,
-          candidates: contextMatches.map(copyLocatedProblem),
+          current,
+          candidates: [],
           previous: copyLocatedProblem(previousFocus),
           problems: orderedProblems.map(copyLocatedProblem),
           tracking,
-          explanation: `Found ${matches.length} indistinguishable matches for ${previousFocus.field} at line ${movedMatch.line}. Choose a candidate instead of guessing.`,
+          explanation: `Tracked problem moved from ${previousFocus.field} (${formatLocation(previousFocus)}) to ${current.field} (${formatLocation(current)}).`,
           documentWide,
         };
         return state();
       }
-    }
-
-    // 4. If the problem appears disappeared, check whether a reordered item
-    // carries the exact same diagnostic and surrounding item context.
-    if (previousFocus.field.startsWith("items[") && !documentWide) {
-      const prevRoot = parseRootSafely(previousText);
-      const currRoot = parseRootSafely(nextText);
-      const prevKey = itemContextKey(prevRoot, previousFocus);
-      if (prevKey !== null && currRoot !== null) {
-        const prevMatches = (
-          previousLocated.ok ? [] : previousLocated.problems
-        ).filter((p) => itemContextKey(prevRoot, p) === prevKey);
-        const currMatches: ItemContextMatch[] = [];
-        for (const p of orderedProblems) {
-          const key = itemContextKey(currRoot, p);
-          if (key === prevKey) {
-            currMatches.push({ problem: p, key });
-          }
-        }
-        if (prevMatches.length === 1 && currMatches.length === 1) {
-          const current = copyLocatedProblem(currMatches[0]!.problem);
-          currentState = {
-            status: "moved",
-            ok: false,
-            current,
-            candidates: [],
-            previous: copyLocatedProblem(previousFocus),
-            problems: orderedProblems.map(copyLocatedProblem),
-            tracking,
-            explanation: `Tracked problem moved from ${previousFocus.field} (${formatLocation(previousFocus)}) to ${current.field} (${formatLocation(current)}).`,
-            documentWide,
-          };
-          return state();
-        }
-        if (currMatches.length > 1) {
-          const candidates = currMatches.map((m) =>
-            copyLocatedProblem(m.problem),
-          );
-          currentState = {
-            status: "ambiguous",
-            ok: false,
-            current: null,
-            candidates,
-            previous: copyLocatedProblem(previousFocus),
-            problems: orderedProblems.map(copyLocatedProblem),
-            tracking,
-            explanation: `Found ${candidates.length} indistinguishable matches after reordering for ${normalizedField(previousFocus.field)}. Choose a candidate instead of guessing.`,
-            documentWide,
-          };
-          return state();
-        }
+      if (currMatches.length > 1) {
+        return showCandidates(
+          currMatches,
+          `Found ${currMatches.length} indistinguishable matches after reordering for ${normalizedField(previousFocus.field)}.`,
+        );
       }
     }
 
@@ -863,7 +845,14 @@ export function createBeltCorrectionNextLocation(
       previousFocus,
       previousOrderedProblems,
       orderedProblems,
+      matches,
     );
+    if ("candidates" in nextChoice) {
+      return showCandidates(
+        nextChoice.candidates,
+        `Previous problem at ${formatLocation(previousFocus)} (${previousFocus.field}) disappeared. Found ${nextChoice.candidates.length} indistinguishable matches for the next remaining problem.`,
+      );
+    }
     const nextProblem = copyLocatedProblem(nextChoice.problem);
     const reason = documentWide
       ? `Previous problem at ${formatLocation(previousFocus)} (${previousFocus.field}) could not be tracked because of a document-wide parse error. Showing ${formatLocation(nextProblem)} (${nextProblem.field}).`

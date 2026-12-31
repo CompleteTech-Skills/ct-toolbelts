@@ -427,6 +427,198 @@ test("chooses the next surviving problem by its previous source order after line
   assert.match(state.explanation, /next remaining problem in source order/);
 });
 
+function skillList(...items) {
+  return [
+    "format_version: 1",
+    "name: shifted-items",
+    "version: 1.0.0",
+    "items:",
+    ...items.flatMap(([name, commit = "short", path = name]) => [
+      "  - kind: skill",
+      `    name: ${name}`,
+      "    repo: github.com/example-org/skills",
+      `    path: skills/${path}`,
+      `    commit: ${commit}`,
+    ]),
+  ].join("\n");
+}
+
+test("advances to the next invalid commit when an earlier skill is removed during the fix", () => {
+  const before = skillList(
+    ["alpha"],
+    ["valid-one", VALID_COMMIT],
+    ["bravo"],
+    ["charlie"],
+  );
+  const after = skillList(["alpha"], ["bravo", VALID_COMMIT], ["charlie"]);
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[2].commit",
+  });
+  assert.equal(nav.state().current?.line, 19);
+
+  const state = nav.update(after);
+  assertFaithfulToReadBelt(after, "portable", state);
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "items[2].commit");
+  assert.equal(state.current?.line, 19);
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
+test("advances within a renumbered skill after its missing name is filled in", () => {
+  const before = skillList(
+    ["alpha"],
+    ["valid-one", VALID_COMMIT],
+    ["bravo"],
+  ).replace("    name: bravo\n", "");
+  const after = skillList(["alpha"], ["bravo"]);
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[2].name",
+  });
+  assert.equal(nav.state().current?.field, "items[2].name");
+  const state = nav.update(after);
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "items[1].commit");
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
+test("skips a new error at the old index of the next invalid skill", () => {
+  const before = skillList(["alpha"], ["bravo"], ["charlie"]);
+  const after = skillList(
+    ["alpha"],
+    ["bravo", VALID_COMMIT],
+    ["new-skill"],
+    ["charlie", "short", "changed"],
+  );
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[1].commit",
+  });
+
+  const state = nav.update(after);
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "items[3].commit");
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
+test("offers both candidates when the next skill becomes indistinguishable after an edit", () => {
+  const before = skillList(
+    ["alpha"],
+    ["valid-one", VALID_COMMIT],
+    ["bravo"],
+    ["charlie"],
+  );
+  const after = skillList(
+    ["alpha"],
+    ["bravo", VALID_COMMIT],
+    ["charlie"],
+    ["charlie"],
+  );
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[2].commit",
+  });
+  const state = nav.update(after);
+  assert.equal(state.status, "ambiguous");
+  assert.equal(state.current, null);
+  assert.deepEqual(
+    state.candidates.map((p) => p.field),
+    ["items[2].commit", "items[3].commit"],
+  );
+  assert.match(state.explanation, /next remaining problem/);
+});
+
+test("keeps focus when the skill moves and its path changes in the same edit", () => {
+  const before = skillList(
+    ["alpha"],
+    ["valid-one", VALID_COMMIT],
+    ["bravo"],
+    ["charlie"],
+  );
+  const after = skillList(
+    ["alpha"],
+    ["bravo", "short", "changed"],
+    ["charlie"],
+  );
+  const nav = createBeltCorrectionNextLocation(before, "portable", {
+    initialField: "items[2].commit",
+  });
+
+  const state = nav.update(after);
+  assert.equal(state.status, "moved");
+  assert.equal(state.current?.field, "items[1].commit");
+});
+
+test("advances to the next tool on the same server when an earlier tool is removed", () => {
+  const tools = (entries) =>
+    JSON.stringify({
+      format_version: 1,
+      name: "shifted-tools",
+      version: "1.0.0",
+      items: [
+        {
+          kind: "tool",
+          server: "local-tools",
+          tools: entries.map(([name, fingerprint = "short"]) => ({
+            name,
+            fingerprint,
+          })),
+        },
+      ],
+    });
+  const before = tools([
+    ["alpha"],
+    ["valid_one", VALID_FINGERPRINT],
+    ["bravo"],
+    ["charlie"],
+  ]);
+  const after = tools([["alpha"], ["bravo", VALID_FINGERPRINT], ["charlie"]]);
+  const nav = createBeltCorrectionNextLocation(before, "local", {
+    initialField: "items[0].tools[2].fingerprint",
+  });
+
+  const state = nav.update(after);
+  assertFaithfulToReadBelt(after, "local", state);
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "items[0].tools[2].fingerprint");
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
+test("tracks the next invalid task by value when the list shrinks during a fix", () => {
+  const before =
+    skillList(["alpha", VALID_COMMIT]) + "\ntasks: [1, good, 2, 3]";
+  const after = before.replace("[1, good, 2, 3]", "[1, fixed, 3]");
+  const nav = createBeltCorrectionNextLocation(before, "local", {
+    initialField: "tasks[2]",
+  });
+  const state = nav.update(after);
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "tasks[2]");
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
+test("deleting a focused local server advances to the server that took its place", () => {
+  const belt = (servers) =>
+    JSON.stringify({
+      format_version: 1,
+      name: "shifted-servers",
+      version: "1.0.0",
+      items: servers.map((server) => ({
+        kind: "tool",
+        server,
+        tools: [{ name: "check", fingerprint: "short" }],
+      })),
+    });
+  const nav = createBeltCorrectionNextLocation(
+    belt(["alpha", "bravo", "charlie"]),
+    "local",
+    {
+      initialField: "items[1].tools[0].fingerprint",
+    },
+  );
+  const state = nav.update(belt(["alpha", "charlie"]));
+  assert.equal(state.status, "next");
+  assert.equal(state.current?.field, "items[1].tools[0].fingerprint");
+  assert.match(state.explanation, /next remaining problem in source order/);
+});
+
 test("shows candidates instead of guessing when reordered items are indistinguishable", () => {
   const duplicateSkill = [
     "  - kind: skill",
