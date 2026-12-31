@@ -1,6 +1,15 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test from "node:test";
+import {
+  LibraryClaimReadError,
+  openBeltLibrary,
+} from "../packages/core/src/belt-library.ts";
+import { readBelt } from "../packages/core/src/belt-reader.ts";
+import { answerBeltUpdate } from "../packages/core/src/belt-update-offer.ts";
 import { offerUpdateFromSession } from "../packages/core/src/update-from-session.ts";
 import {
   beltUpdateDiscoveryView,
@@ -68,8 +77,25 @@ async function sessionOffer(base, localOnly = false) {
   return result.offer;
 }
 
-async function preview(offer, entries, name = proposedName) {
-  const input = { offer, entries, proposedName: name };
+async function fileLibrary(t, current) {
+  const root = await mkdtemp(join(tmpdir(), "belt-discovery-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const library = openBeltLibrary({
+    root,
+    read: (text, origin) =>
+      readBelt(text, origin === "imported" ? "portable" : "local"),
+    now: () => new Date(time),
+    fs: { async chmod() {} },
+  });
+  assert.equal(
+    (await library.put(current.text, current.origin)).status,
+    "stored",
+  );
+  return { library, root };
+}
+
+async function preview(offer, entries, name = proposedName, unreadable = []) {
+  const input = { offer, entries, unreadable, proposedName: name };
   const before = structuredClone(input);
   const impact = await previewBeltUpdateDiscovery(input);
   assert.deepEqual(input, before);
@@ -151,6 +177,106 @@ test("only a saved name conflicts, and a refused copy leaves the update independ
   assert.equal(same.saveAsNew.status, "invalid");
   assert.equal(same.saveAsNew.result, null);
   assert.match(same.html, /name must differ from the original/i);
+});
+
+test("only an unreadable file at the saved destination blocks the copy", async (t) => {
+  const base = entry("imported", curated);
+  const offer = await sessionOffer(base);
+  const { library, root } = await fileLibrary(t, base);
+  const destination = entry("saved", { name: proposedName });
+  const file = `${destination.id}.json`;
+  await writeFile(join(root, file), "{}");
+  const listing = await library.list();
+  assert.deepEqual(listing.unreadable, [file]);
+  await assert.rejects(
+    answerBeltUpdate({
+      offer,
+      belt: JSON.parse(base.text),
+      library,
+      answer: { choice: "save-as-new", name: proposedName },
+    }),
+    LibraryClaimReadError,
+  );
+  const { update, saveAsNew, html } = await preview(
+    offer,
+    listing.entries,
+    proposedName,
+    listing.unreadable,
+  );
+  assert.equal(saveAsNew.status, "unavailable");
+  assert.equal(saveAsNew.result, null);
+  assert.equal(saveAsNew.original.version, base.version);
+  assert.equal(update.status, "updated");
+  assert.match(html, /unreadable.*no copy/i);
+  assert.doesNotMatch(html, /1\.0\.0|[a-f0-9]{64}/);
+  const other = await preview(
+    offer,
+    listing.entries,
+    "another-copy",
+    listing.unreadable,
+  );
+  assert.equal(other.saveAsNew.status, "saved");
+  assert.deepEqual(await library.list(), listing);
+});
+
+test("readable entries alone cannot confirm that a saved destination is free", async () => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  const { update, saveAsNew } = await previewBeltUpdateDiscovery({
+    offer,
+    entries: [base],
+    proposedName,
+  });
+  assert.equal(update.status, "updated");
+  assert.equal(saveAsNew.status, "unavailable");
+  assert.equal(saveAsNew.result, null);
+  assert.match(saveAsNew.problem, /could not be checked/i);
+});
+
+test("a replacement must match the destination ID even when the reviewed text is current", async () => {
+  const base = entry("imported", curated);
+  base.id = entry("saved", curated).id;
+  const { update, saveAsNew } = await preview(await sessionOffer(base), [base]);
+  assert.equal(update.status, "changed");
+  assert.equal(update.result, null);
+  assert.equal(saveAsNew.status, "saved");
+});
+
+test("portable validation precedes a stale or missing original", async (t) => {
+  const base = entry("imported", curated);
+  const offer = await sessionOffer(base, true);
+  const current = entry("imported", { tasks: ["edit reports"] });
+  const { library } = await fileLibrary(t, current);
+  const actual = await answerBeltUpdate({
+    offer,
+    belt: JSON.parse(base.text),
+    library,
+    answer: { choice: "update" },
+  });
+  assert.equal(actual.status, "invalid");
+  assert.equal(
+    actual.problems[0].message,
+    "Portable tool servers require an origin.",
+  );
+  const { entries } = await library.list();
+  for (const originals of [entries, []]) {
+    const { baseChanged, update, saveAsNew, html } = await preview(
+      offer,
+      originals,
+    );
+    assert.equal(baseChanged, true);
+    assert.equal(update.status, actual.status);
+    assert.equal(update.problem, actual.problems[0].message);
+    assert.equal(update.result, null);
+    assert.deepEqual(
+      update.original?.tasks,
+      originals.length ? ["edit reports"] : undefined,
+    );
+    assert.equal(saveAsNew.status, "saved");
+    assert.deepEqual(saveAsNew.result.tasks, curated.tasks);
+    assert.ok(html.includes(update.problem));
+    assert.doesNotMatch(html, /fresh offer/i);
+  }
 });
 
 test("same-version edits block replacement and the copy uses only the reviewed metadata", async () => {

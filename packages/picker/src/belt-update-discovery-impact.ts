@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import type {
-  BeltOrigin,
-  LibraryEntry,
-  PutResult,
+import {
+  LibraryClaimReadError,
+  type BeltOrigin,
+  type LibraryEntry,
+  type PutResult,
 } from "../../core/src/belt-library.ts";
 import { readBelt } from "../../core/src/belt-reader.ts";
 import {
@@ -23,7 +24,7 @@ type DiscoveryBelt = Pick<LibraryEntry, "name" | "origin" | "version"> & {
 };
 
 type DiscoveryChoice = {
-  status: BeltUpdateResult["status"];
+  status: BeltUpdateResult["status"] | "unavailable";
   problem: string | null;
   result: DiscoveryBelt | null;
   /** The current original if this choice leaves it available separately. */
@@ -59,15 +60,15 @@ function matchesReview(
 // formatting edits, and reserve new names only within the destination origin.
 function projectionLibrary(
   entries: readonly LibraryEntry[],
+  unreadable: readonly string[] | undefined,
   reviewed: LibraryEntry,
 ): BeltUpdateLibrary {
   const store = new Map(entries.map((entry) => [entry.id, { ...entry }]));
 
-  function write(
+  function prepare(
     text: string,
     origin: BeltOrigin,
-    replacing?: LibraryEntry,
-  ): PutResult {
+  ): LibraryEntry | { status: "invalid"; problems: string[] } {
     const parsed = parse(text, origin);
     if (!parsed.ok)
       return {
@@ -75,25 +76,18 @@ function projectionLibrary(
         problems: parsed.problems.map((problem) => problem.message),
       };
     const { name, version } = parsed.belt;
-    const id =
-      replacing?.id ??
-      createHash("sha256").update(`${origin}\0${name}`).digest("hex");
-    if (!replacing) {
-      for (const existing of store.values()) {
-        if (existing.origin === origin && existing.name === name) {
-          return { status: "exists", entry: existing };
-        }
-      }
-    }
-    const entry = {
-      id,
+    return {
+      id: createHash("sha256").update(`${origin}\0${name}`).digest("hex"),
       origin,
       name,
       version,
       text,
       storedAt: reviewed.storedAt,
     };
-    store.set(id, entry);
+  }
+
+  function write(entry: LibraryEntry): PutResult {
+    store.set(entry.id, entry);
     return { status: "stored", entry };
   }
 
@@ -102,18 +96,34 @@ function projectionLibrary(
       return store.get(id);
     },
     async put(text, origin) {
-      return write(text, origin);
+      const next = prepare(text, origin);
+      if ("status" in next) return next;
+      for (const existing of store.values()) {
+        if (
+          existing.id === next.id ||
+          (existing.origin === origin && existing.name === next.name)
+        ) {
+          return { status: "exists", entry: existing };
+        }
+      }
+      if (!unreadable || unreadable.includes(`${next.id}.json`)) {
+        throw new LibraryClaimReadError();
+      }
+      return write(next);
     },
     async replaceIfUnchanged(id, expectedText, text, origin) {
-      const current = store.get(id);
+      if (!/^[a-f0-9]{64}$/.test(id)) return { status: "changed" };
+      const next = prepare(text, origin);
+      if ("status" in next) return next;
       if (
-        !matchesReview(current, reviewed) ||
+        next.id !== id ||
+        !matchesReview(store.get(id), reviewed) ||
         origin !== reviewed.origin ||
         expectedText !== reviewed.text
       ) {
         return { status: "changed" };
       }
-      return write(text, origin, current);
+      return write(next);
     },
   };
 }
@@ -148,9 +158,11 @@ async function discoveryBelt(
 export async function previewBeltUpdateDiscovery(input: {
   offer: BeltUpdateOffer;
   entries: readonly LibraryEntry[];
+  /** Pass the filenames from list() to confirm a new name is available. */
+  unreadable?: readonly string[];
   proposedName: string;
 }): Promise<BeltUpdateDiscoveryImpact> {
-  const { offer, entries, proposedName } = input;
+  const { offer, entries, unreadable, proposedName } = input;
   const { name, version, origin, id, text } = offer.entry;
   const reviewed = parse(text, origin);
   const current = entries.find((entry) => entry.id === id);
@@ -159,10 +171,11 @@ export async function previewBeltUpdateDiscovery(input: {
   async function project(
     choice: "update" | "save-as-new",
   ): Promise<DiscoveryChoice> {
-    const library = projectionLibrary(entries, offer.entry);
+    const library = projectionLibrary(entries, unreadable, offer.entry);
     const answer =
       choice === "update" ? { choice } : { choice, name: proposedName };
-    const outcome: BeltUpdateResult =
+    const outcome:
+      BeltUpdateResult | { status: "unavailable"; problems: string[] } =
       reviewed.ok &&
       reviewed.belt.name === name &&
       reviewed.belt.version === version
@@ -171,6 +184,16 @@ export async function previewBeltUpdateDiscovery(input: {
             belt: reviewed.belt,
             answer,
             library,
+          }).catch((error: unknown) => {
+            if (!(error instanceof LibraryClaimReadError)) throw error;
+            return {
+              status: "unavailable" as const,
+              problems: [
+                unreadable
+                  ? "The saved destination is unreadable. No copy would be added."
+                  : "The saved destination could not be checked. Refresh the library listing.",
+              ],
+            };
           })
         : {
             status: "invalid",
@@ -179,7 +202,7 @@ export async function previewBeltUpdateDiscovery(input: {
     return {
       status: outcome.status,
       problem:
-        outcome.status === "invalid" && typeof outcome.problems[0] === "string"
+        "problems" in outcome && typeof outcome.problems[0] === "string"
           ? outcome.problems[0]
           : null,
       result: "entry" in outcome ? await discoveryBelt(outcome.entry) : null,
