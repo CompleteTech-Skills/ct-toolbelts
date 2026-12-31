@@ -805,7 +805,7 @@ test("stale lock recovery serializes competing child processes", async (t) => {
         for (const [index, result] of results.entries()) {
           if (result.status === "rejected") {
             throw new Error(
-              `lock contender ${index + 1} failed on ${platform}`,
+              `lock contender ${index + 1} failed on ${platform} (${result.reason?.code ?? result.reason?.name ?? "unknown error"})`,
               {
                 cause: result.reason,
               },
