@@ -82,6 +82,101 @@ test("groups full-width forms collapsed by NFKC and case normalization", () => {
   assert.match(group.explanation, /NFKC and case normalization/);
 });
 
+function evidenceFor(text, name) {
+  const query = { text };
+  const [hit] = searchIndex([entry("fixture", { name })], query).hits;
+  return explainQueryNormalizationCollisions(query, hit);
+}
+
+test("keeps symbol expansions and independent full-width collisions", () => {
+  const evidence = evidenceFor("㎏ kg ＰＤＦ pdf", "kg pdf");
+  assert.equal(evidence.effectiveTokenCount, 4);
+  assert.equal(evidence.normalizationCollisions.length, 2);
+  assert.deepEqual(
+    evidence.groups.map((group) => group.originalSpellings),
+    [
+      ["㎏", "kg"],
+      ["ＰＤＦ", "pdf"],
+    ],
+  );
+  for (const group of evidence.groups) {
+    assert.equal(group.repeatedOccurrences, 0);
+    assert.deepEqual(group.matchedFields, ["name"]);
+  }
+  const [unit] = evidence.groups[0].spellings;
+  assert.equal(unit.nfkc, "kg");
+  assert.deepEqual(unit.steps, ["nfkc"]);
+});
+
+test("maps joined symbols and contextual lowercase back to their source spans", () => {
+  // A following letter across the apostrophe prevents a final sigma.
+  const evidence = evidenceFor("10㎏ 10kg, ΟΣ'Α οσ", "10kg οσ α");
+  assert.deepEqual(
+    evidence.groups.map((group) => group.scoringWord),
+    ["10kg", "οσ", "α"],
+  );
+  assert.deepEqual(
+    evidence.groups.map((group) => group.originalSpellings),
+    [["10㎏", "10kg"], ["ΟΣ", "οσ"], ["Α"]],
+  );
+  const sigma = evidence.groups[1].spellings[0];
+  assert.equal(sigma.normalized, "ος");
+  assert.equal(sigma.stemmed, false);
+  assert.deepEqual(evidence.unmatchedGroups, []);
+});
+
+test("keeps the full normalized fraction separate from its scoring words", () => {
+  const evidence = evidenceFor("½", "1 2");
+  assert.deepEqual(
+    evidence.groups.map((group) => group.scoringWord),
+    ["1", "2"],
+  );
+  for (const group of evidence.groups) {
+    const [spelling] = group.spellings;
+    assert.equal(spelling.original, "½");
+    assert.equal(spelling.nfkc, "1⁄2");
+    assert.equal(spelling.normalized, "1⁄2");
+    assert.equal(spelling.stemmed, false);
+    assert.equal(group.collapseReason, "none");
+    assert.deepEqual(group.matchedFields, ["name"]);
+  }
+});
+
+test("filters stop words and stems each surviving part of an expansion", () => {
+  // İ expands on lowercasing. ℀ats becomes a/cats, so only cats scores.
+  const evidence = evidenceFor("İ ℀ats cat", "İ cat");
+  assert.equal(evidence.effectiveTokenCount, 3);
+  assert.deepEqual(
+    evidence.groups.map((group) => group.scoringWord),
+    ["i\u0307", "cats"],
+  );
+  const [, cats] = evidence.groups;
+  assert.deepEqual(cats.originalSpellings, ["℀ats", "cat"]);
+  assert.deepEqual(cats.normalizedForms, ["cats", "cat"]);
+  assert.equal(cats.collapseReason, "stemming");
+  assert.equal(cats.spellings[0].normalized, "a/cats");
+  assert.equal(cats.spellings[0].stemmed, true);
+  assert.deepEqual(cats.matchedFields, ["name"]);
+});
+
+test("counts source occurrences separately from repeated parts of a fraction", () => {
+  for (const count of [1, 2]) {
+    const evidence = evidenceFor(Array(count).fill("⅟1").join(" "), "1");
+    assert.equal(evidence.effectiveTokenCount, 2 * count);
+    assert.equal(evidence.groups.length, 1);
+    const [group] = evidence.groups;
+    assert.equal(group.totalOccurrences, count);
+    assert.equal(group.spellings[0].occurrences, count);
+    assert.equal(group.normalizationGroups[0].totalOccurrences, count);
+    assert.equal(group.repeatedOccurrences, count - 1);
+    assert.deepEqual(group.originalSpellings, ["⅟1"]);
+    assert.equal(group.spellings[0].normalized, "1⁄1");
+    assert.equal(group.collapseReason, "none");
+    if (count === 1) assert.doesNotMatch(group.explanation, /appeared|repeat/);
+    else assert.match(group.explanation, /appeared 2 times/);
+  }
+});
+
 test("groups ligatures collapsed by NFKC normalization and preserves original text", () => {
   const entries = [
     entry("file-check", {
@@ -243,6 +338,38 @@ test("reports an unrelated unmatched word with empty matched fields", () => {
   assert.deepEqual(evidence.groups[1].matched, []);
   assert.deepEqual(evidence.groups[1].matchedFields, []);
   assert.match(evidence.groups[1].explanation, /Unmatched on this hit/);
+});
+
+test("preserves kind filters on hits and excludes them from text evidence", () => {
+  const query = { text: "ＴＯＯＬ tool pdf", filters: { kind: "tool" } };
+  const result = searchIndex(
+    [
+      entry("reader", { name: "PDF reader" }),
+      entry("tool", { name: "PDF tool" }),
+    ],
+    query,
+  );
+  const snapshot = structuredClone(result);
+  const projected = projectNormalizationCollisionDetails(query, result);
+  assert.deepEqual(result, snapshot);
+  assert.equal(projected.hits.length, 2);
+  for (const [i, hit] of projected.hits.entries()) {
+    assert.deepEqual(hit.matched, snapshot.hits[i].matched);
+    assert.ok(hit.matched.some((match) => match.field === "kind"));
+    const evidence = hit.normalizationCollisions;
+    const [tool, pdf] = evidence.groups;
+    assert.equal(tool.scoringWord, "tool");
+    assert.deepEqual(pdf.matchedFields, ["name"]);
+    if (hit.id === "reader") {
+      assert.equal(tool.status, "unmatched");
+      assert.deepEqual(tool.matched, []);
+      assert.deepEqual(tool.matchedFields, []);
+      assert.deepEqual(evidence.unmatchedGroups, [tool]);
+    } else {
+      assert.deepEqual(tool.matched, [{ field: "name", word: "tool" }]);
+      assert.deepEqual(evidence.unmatchedGroups, []);
+    }
+  }
 });
 
 test("keeps a filter-hidden result hidden and leaves order, offsets and short lines unchanged", () => {

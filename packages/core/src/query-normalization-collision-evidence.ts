@@ -13,7 +13,7 @@ export type CollapseReason =
 export type NormalizationCollisionSpelling = {
   /** Exact token substring from the original query text (not normalized). */
   readonly original: string;
-  /** Number of times this exact spelling appeared in the effective query tokens. */
+  /** Number of distinct source occurrences contributing to this scoring group. */
   readonly occurrences: number;
   /** Result of `original.normalize("NFKC")`. */
   readonly nfkc: string;
@@ -25,16 +25,16 @@ export type NormalizationCollisionSpelling = {
   readonly changedByNfkc: boolean;
   /** Whether `original.normalize("NFKC")` changed under `.toLowerCase()`. */
   readonly changedByCase: boolean;
-  /** True when this spelling's normalized form was reduced by plural `-s` stemming to `scoringKey`. */
+  /** True when a scoring part of this spelling was reduced by plural `-s` stemming. */
   readonly stemmed: boolean;
 };
 
 export type NormalizationSubgroup = {
-  /** Exact normalized text (`NFKC` + `.toLowerCase()`) shared by these spellings. */
+  /** Word shared by these spellings after whole-query normalization, before stemming. */
   readonly normalized: string;
   /** Distinct original spellings in first-seen order that produced this normalized form. */
   readonly originalSpellings: readonly string[];
-  /** Total token occurrences across all spellings in this normalized subgroup. */
+  /** Number of source occurrences contributing to this normalized word. */
   readonly totalOccurrences: number;
   /** True when two or more distinct original spellings collapsed to this same normalized form. */
   readonly hasNormalizationCollision: boolean;
@@ -53,17 +53,17 @@ export type NormalizationCollisionGroup = {
   readonly originalSpellings: readonly string[];
   /** Detailed per-spelling metadata in first-seen order. */
   readonly spellings: readonly NormalizationCollisionSpelling[];
-  /** Subgroups partitioned by exact `normalized` form (`NFKC` + `.toLowerCase()`). */
+  /** Subgroups partitioned by normalized word before stemming. */
   readonly normalizationGroups: readonly NormalizationSubgroup[];
-  /** Distinct normalized forms that mapped to this scoring key in first-seen order. */
+  /** Distinct normalized words that mapped to this scoring key in first-seen order. */
   readonly normalizedForms: readonly string[];
-  /** Total occurrences of all tokens (including exact repeats) in this scoring group. */
+  /** Number of source occurrences in this group, even if one emits the same word twice. */
   readonly totalOccurrences: number;
   /** Exact repeated occurrences beyond each distinct original spelling's first appearance. */
   readonly repeatedOccurrences: number;
-  /** True when two or more distinct original spellings shared the same `normalized` form. */
+  /** True when two or more distinct original spellings produced the same normalized word. */
   readonly collapsedByNormalization: boolean;
-  /** True when two or more distinct `normalized` forms collapsed via plural `-s` stemming. */
+  /** True when two or more distinct normalized words collapsed via plural `-s` stemming. */
   readonly collapsedByStemming: boolean;
   /** Summary classifying why multiple spellings or forms collapsed into one scoring word. */
   readonly collapseReason: CollapseReason;
@@ -92,7 +92,7 @@ export type QueryNormalizationCollisionEvidence = {
   readonly stemmingCollisions: readonly NormalizationCollisionGroup[];
   /** Subset of `groups` with no matching field on the supplied hit. */
   readonly unmatchedGroups: readonly NormalizationCollisionGroup[];
-  /** Total number of effective query tokens before deduplication. */
+  /** Effective word count before deduplication. One source spelling may emit several words. */
   readonly effectiveTokenCount: number;
   /** Total number of scoring words produced (always equals `groups.length`). */
   readonly scoringWordCount: number;
@@ -112,7 +112,8 @@ export type QueryNormalizationCollisionResult = {
   readonly hidden: IndexSearchResult["hidden"];
 };
 
-const WORD_RE = /[\p{L}\p{M}\p{N}]+/gu;
+// Capture each word, but keep every intervening code point for span alignment.
+const SPAN_RE = /([\p{L}\p{M}\p{N}]+)|./gsu;
 const CJK_OR_THAI_RE =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
 
@@ -149,7 +150,7 @@ const VALID_FIELDS: ReadonlySet<string> = new Set<FieldMatch["field"]>([
   "kind",
 ]);
 
-type ExtractedToken = {
+type SourceSpelling = {
   original: string;
   nfkc: string;
   normalized: string;
@@ -157,19 +158,20 @@ type ExtractedToken = {
   changedByCase: boolean;
 };
 
-type MutableSpelling = {
-  original: string;
+type ExtractedToken = {
+  source: SourceSpelling;
+  part: string;
+};
+
+type MutableSpelling = SourceSpelling & {
   occurrences: number;
-  nfkc: string;
-  normalized: string;
-  changedByNfkc: boolean;
-  changedByCase: boolean;
+  stemmed: boolean;
 };
 
 type MutableSubgroup = {
   normalized: string;
   originalSpellings: string[];
-  totalOccurrences: number;
+  sources: Set<SourceSpelling>;
   steps: Set<NormalizationStep>;
 };
 
@@ -181,12 +183,8 @@ type MutableGroup = {
   spellingsByOriginal: Map<string, MutableSpelling>;
   subgroupsByNormalized: Map<string, MutableSubgroup>;
   normalizedForms: string[];
-  totalOccurrences: number;
+  sources: Set<SourceSpelling>;
 };
-
-function normalizeText(text: string): string {
-  return text.normalize("NFKC").toLowerCase();
-}
 
 function stemPluralS(word: string): string {
   if (word.length > 2 && word.endsWith("s") && !word.endsWith("ss")) {
@@ -275,45 +273,55 @@ function assertSearchResult(result: IndexSearchResult): void {
 function extractEffectiveTokens(text: string): ExtractedToken[] {
   if (text.length === 0) return [];
 
-  const canonicalNormalized = normalizeText(text).match(WORD_RE) ?? [];
-  if (canonicalNormalized.length === 0) return [];
+  // Compare boundaries in decomposed text. NFKD of the source and NFD
+  // of its NFKC have the same length, even across combining characters.
+  // Only split where both sides end a span: 10㎏ joins into one word,
+  // while both words of ⅟1 belong to one source occurrence.
+  const originals = text.match(SPAN_RE) ?? [];
+  const nfkcText = text.normalize("NFKC");
+  const lowered = nfkcText.toLowerCase();
+  const tokens: ExtractedToken[] = [];
+  let originalIndex = 0;
+  let start = 0;
+  let end = 0;
+  let sourceLength = 0;
+  let normalizedLength = 0;
+  let lowerOffset = 0;
+  let parts: string[] = [];
 
-  const originalMatches = text.match(WORD_RE) ?? [];
-  const paired: ExtractedToken[] = [];
-  for (const original of originalMatches) {
-    const nfkc = original.normalize("NFKC");
-    const lowered = nfkc.toLowerCase();
-    const parts = lowered.match(WORD_RE) ?? [];
-    const changedByNfkc = nfkc !== original;
-    const changedByCase = lowered !== nfkc;
-    for (const part of parts) {
-      paired.push({
+  for (const [span, word] of nfkcText.matchAll(SPAN_RE)) {
+    // Lowercase in context (e.g. Greek final sigma). The contextual
+    // variants have the same width, but some letters expand when lowered.
+    const lowerEnd = lowerOffset + span.toLowerCase().length;
+    if (word !== undefined) parts.push(lowered.slice(lowerOffset, lowerEnd));
+    lowerOffset = lowerEnd;
+
+    normalizedLength += span.normalize("NFD").length;
+    while (sourceLength < normalizedLength) {
+      const original = originals[originalIndex++];
+      sourceLength += original.normalize("NFKD").length;
+      end += original.length;
+    }
+    if (sourceLength !== normalizedLength) continue;
+
+    if (parts.length > 0) {
+      const original = text.slice(start, end);
+      const nfkc = original.normalize("NFKC");
+      const normalized = nfkc.toLowerCase();
+      const source = {
         original,
         nfkc,
-        normalized: part,
-        changedByNfkc,
-        changedByCase,
-      });
+        normalized,
+        changedByNfkc: nfkc !== original,
+        changedByCase: normalized !== nfkc,
+      };
+      for (const part of parts) tokens.push({ source, part });
+      parts = [];
     }
+    start = end;
   }
 
-  const aligned =
-    paired.length === canonicalNormalized.length &&
-    paired.every(
-      (token, index) => token.normalized === canonicalNormalized[index],
-    );
-
-  const tokens = aligned
-    ? paired
-    : canonicalNormalized.map((normalized) => ({
-        original: normalized,
-        nfkc: normalized,
-        normalized,
-        changedByNfkc: false,
-        changedByCase: false,
-      }));
-
-  const nonStop = tokens.filter((token) => !STOP_WORDS.has(token.normalized));
+  const nonStop = tokens.filter((token) => !STOP_WORDS.has(token.part));
   return nonStop.length > 0 ? nonStop : tokens;
 }
 
@@ -402,62 +410,55 @@ export function explainQueryNormalizationCollisions(
   const groupsByKey = new Map<string, MutableGroup>();
   const keyOrder: string[] = [];
 
-  for (const token of effectiveTokens) {
-    const substring = CJK_OR_THAI_RE.test(token.normalized);
-    const scoringKey = substring
-      ? token.normalized
-      : stemPluralS(token.normalized);
+  for (const { source, part } of effectiveTokens) {
+    const substring = CJK_OR_THAI_RE.test(part);
+    const scoringKey = substring ? part : stemPluralS(part);
 
     let group = groupsByKey.get(scoringKey);
     if (group === undefined) {
       group = {
         scoringKey,
-        scoringWord: token.normalized,
+        scoringWord: part,
         substring,
         originalSpellings: [],
         spellingsByOriginal: new Map(),
         subgroupsByNormalized: new Map(),
         normalizedForms: [],
-        totalOccurrences: 0,
+        sources: new Set(),
       };
       groupsByKey.set(scoringKey, group);
       keyOrder.push(scoringKey);
     }
 
-    group.totalOccurrences += 1;
-
-    let spelling = group.spellingsByOriginal.get(token.original);
+    let spelling = group.spellingsByOriginal.get(source.original);
     if (spelling === undefined) {
-      spelling = {
-        original: token.original,
-        occurrences: 0,
-        nfkc: token.nfkc,
-        normalized: token.normalized,
-        changedByNfkc: token.changedByNfkc,
-        changedByCase: token.changedByCase,
-      };
-      group.spellingsByOriginal.set(token.original, spelling);
-      group.originalSpellings.push(token.original);
+      spelling = { ...source, occurrences: 0, stemmed: false };
+      group.spellingsByOriginal.set(source.original, spelling);
+      group.originalSpellings.push(source.original);
     }
-    spelling.occurrences += 1;
+    if (!group.sources.has(source)) {
+      group.sources.add(source);
+      spelling.occurrences += 1;
+    }
+    if (part !== scoringKey) spelling.stemmed = true;
 
-    let subgroup = group.subgroupsByNormalized.get(token.normalized);
+    let subgroup = group.subgroupsByNormalized.get(part);
     if (subgroup === undefined) {
       subgroup = {
-        normalized: token.normalized,
+        normalized: part,
         originalSpellings: [],
-        totalOccurrences: 0,
+        sources: new Set(),
         steps: new Set(),
       };
-      group.subgroupsByNormalized.set(token.normalized, subgroup);
-      group.normalizedForms.push(token.normalized);
+      group.subgroupsByNormalized.set(part, subgroup);
+      group.normalizedForms.push(part);
     }
-    subgroup.totalOccurrences += 1;
-    if (!subgroup.originalSpellings.includes(token.original)) {
-      subgroup.originalSpellings.push(token.original);
+    subgroup.sources.add(source);
+    if (!subgroup.originalSpellings.includes(source.original)) {
+      subgroup.originalSpellings.push(source.original);
     }
-    if (token.changedByNfkc) subgroup.steps.add("nfkc");
-    if (token.changedByCase) subgroup.steps.add("case");
+    if (source.changedByNfkc) subgroup.steps.add("nfkc");
+    if (source.changedByCase) subgroup.steps.add("case");
   }
 
   const groups: NormalizationCollisionGroup[] = [];
@@ -481,7 +482,6 @@ export function explainQueryNormalizationCollisions(
         steps.push("case");
         groupSteps.add("case");
       }
-      const stemmed = !raw.substring && spelling.normalized !== raw.scoringKey;
       spellings.push(
         Object.freeze({
           original: spelling.original,
@@ -491,7 +491,7 @@ export function explainQueryNormalizationCollisions(
           steps: Object.freeze(steps),
           changedByNfkc: spelling.changedByNfkc,
           changedByCase: spelling.changedByCase,
-          stemmed,
+          stemmed: spelling.stemmed,
         }),
       );
     }
@@ -511,7 +511,7 @@ export function explainQueryNormalizationCollisions(
         Object.freeze({
           normalized,
           originalSpellings: Object.freeze([...subgroup.originalSpellings]),
-          totalOccurrences: subgroup.totalOccurrences,
+          totalOccurrences: subgroup.sources.size,
           hasNormalizationCollision,
           steps: Object.freeze(orderedSteps),
         }),
@@ -528,14 +528,13 @@ export function explainQueryNormalizationCollisions(
             ? "stemming"
             : "none";
 
-    const repeatedOccurrences =
-      raw.totalOccurrences - raw.originalSpellings.length;
+    const repeatedOccurrences = raw.sources.size - raw.originalSpellings.length;
 
     const matched: FieldMatch[] = [];
     const matchedFields: FieldMatch["field"][] = [];
     const seenFields = new Set<FieldMatch["field"]>();
     for (const match of hit.matched) {
-      if (match.word !== raw.scoringWord) continue;
+      if (match.field === "kind" || match.word !== raw.scoringWord) continue;
       matched.push(Object.freeze({ field: match.field, word: match.word }));
       if (!seenFields.has(match.field)) {
         seenFields.add(match.field);
@@ -556,7 +555,7 @@ export function explainQueryNormalizationCollisions(
       spellings: Object.freeze(spellings),
       normalizationGroups: Object.freeze(normalizationGroups),
       normalizedForms: Object.freeze([...raw.normalizedForms]),
-      totalOccurrences: raw.totalOccurrences,
+      totalOccurrences: raw.sources.size,
       repeatedOccurrences,
       collapsedByNormalization,
       collapsedByStemming,
@@ -570,7 +569,7 @@ export function explainQueryNormalizationCollisions(
           scoringWord: raw.scoringWord,
           originalSpellings: raw.originalSpellings,
           normalizedForms: raw.normalizedForms,
-          totalOccurrences: raw.totalOccurrences,
+          totalOccurrences: raw.sources.size,
           repeatedOccurrences,
           collapsedByNormalization,
           collapsedByStemming,
