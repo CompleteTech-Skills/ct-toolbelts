@@ -1,9 +1,16 @@
 import {
   handleUnload,
+  REFRESH_LOADED_ITEMS_ACTION,
   sortBySize,
+  unloadControlId,
   type LoadedSnapshot,
   type UnloadDeps,
 } from "./loaded-items.ts";
+import {
+  retainedAnnouncement,
+  retainedSection,
+  type NewSessionSupport,
+} from "./retained-items.ts";
 import {
   actionForm,
   el,
@@ -60,6 +67,7 @@ function makePage(
   anchorId: string | null,
   size: number,
   notice?: string,
+  newSession?: NewSessionSupport,
 ): LoadedItemsSizePage {
   const rows = sortBySize(snapshot.loaded);
   const found =
@@ -89,7 +97,11 @@ function makePage(
       actionForm(
         "unload",
         { item: row.id, anchor: nextAnchor ?? "" },
-        el("button", { type: "submit" }, `Unload ${row.name}`),
+        el(
+          "button",
+          { type: "submit", id: unloadControlId(row.id) },
+          `Unload ${row.name}`,
+        ),
       ),
     ),
   );
@@ -103,7 +115,7 @@ function makePage(
         : [el("ul", {}, ...itemNodes)]),
     ),
   );
-  const previousAnchor = rows[Math.max(0, start - size)]?.id;
+  const previousAnchor = start > 0 ? rows[start - size]?.id : undefined;
   const nextPageAnchor = rows[start + size]?.id;
   const navigation: ViewNode[] = [];
   if (previousAnchor !== undefined) {
@@ -128,7 +140,14 @@ function makePage(
     body.push(
       el("section", { "aria-label": "Loaded items pages" }, ...navigation),
     );
-  if (snapshot.staying.length > 0) {
+  let announcement: string | null =
+    notice ?? scoreWarningText(snapshot.warning);
+  if (snapshot.staying.length > 0 && newSession !== undefined) {
+    const retained = retainedSection(snapshot.staying, newSession);
+    if (retained !== null) body.push(retained);
+    const retainedNote = retainedAnnouncement(snapshot.staying);
+    if (retainedNote !== null) announcement = `${announcement} ${retainedNote}`;
+  } else if (snapshot.staying.length > 0) {
     body.push(
       el(
         "section",
@@ -153,7 +172,7 @@ function makePage(
     view: {
       title: "Loaded items",
       body,
-      announcement: notice ?? scoreWarningText(snapshot.warning),
+      announcement,
     },
     anchorId: nextAnchor,
     first,
@@ -168,6 +187,7 @@ export function loadedItemsSizePage(
     readonly anchorId?: string;
     readonly pageSize?: number;
     readonly notice?: string;
+    readonly newSession?: NewSessionSupport;
   } = {},
 ): LoadedItemsSizePage {
   return makePage(
@@ -175,6 +195,7 @@ export function loadedItemsSizePage(
     options.anchorId ?? null,
     pageSize(options.pageSize),
     options.notice,
+    options.newSession,
   );
 }
 
@@ -187,7 +208,13 @@ export async function handleLoadedItemsSizeNavigation(
   const requestedAnchor = readValue(values, "anchor");
   if (action === LOADED_ITEMS_SIZE_PAGE_ACTION) {
     const snapshot = await deps.read();
-    return makePage(snapshot, requestedAnchor, size);
+    return makePage(
+      snapshot,
+      requestedAnchor,
+      size,
+      undefined,
+      deps.newSession,
+    );
   }
   const itemId = readValue(values, "item");
   const before = await deps.read();
@@ -195,7 +222,30 @@ export async function handleLoadedItemsSizeNavigation(
   const index =
     itemId === null ? -1 : ordered.findIndex((row) => row.id === itemId);
   const outcome = await handleUnload(values, deps);
-  const after = await deps.read();
+  let after: LoadedSnapshot;
+  try {
+    after = await deps.read();
+  } catch {
+    const notice = `${outcome.announcement ?? "The unload outcome could not be confirmed."} The updated size and score data are unavailable. Refresh to read the current state.`;
+    return {
+      view: {
+        title: "Loaded items",
+        body: [
+          el("p", { role: "status" }, notice),
+          actionForm(
+            REFRESH_LOADED_ITEMS_ACTION,
+            {},
+            el("button", { type: "submit" }, "Refresh loaded items and score"),
+          ),
+        ],
+        announcement: notice,
+      },
+      anchorId: null,
+      first: 0,
+      last: 0,
+      total: 0,
+    };
+  }
   const survived =
     itemId !== null && after.loaded.some((row) => row.id === itemId);
   let anchor = requestedAnchor;
@@ -219,5 +269,6 @@ export async function handleLoadedItemsSizeNavigation(
     anchor,
     size,
     outcome.announcement ?? scoreWarningText(after.warning),
+    deps.newSession,
   );
 }

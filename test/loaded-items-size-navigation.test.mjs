@@ -43,6 +43,40 @@ test("pages sort by size, disambiguate duplicate names by real IDs, and expose f
   assert.match(html, /Showing 1–2 of 3 loaded items/);
 });
 
+test("first page has no Previous control and later pages can return to it", () => {
+  const rows = [row("a", "a", 30), row("b", "b", 20), row("c", "c", 10)];
+  const first = loadedItemsSizePage(snapshot(rows), { pageSize: 2 });
+  const second = loadedItemsSizePage(snapshot(rows), {
+    pageSize: 2,
+    anchorId: "c",
+  });
+  assert.doesNotMatch(renderNodes(first.view.body), /Previous page/);
+  assert.match(renderNodes(second.view.body), /Previous page/);
+});
+
+test("paged retained rows use the shared support and disambiguation experience", () => {
+  const items = [
+    { ...row("tool-2", "same", 20), kind: "tool" },
+    { ...row("tool-1", "same", 30), kind: "tool" },
+  ];
+  const supported = loadedItemsSizePage(snapshot([], items), {
+    newSession: { supported: true },
+  });
+  const supportedHtml = renderNodes(supported.view.body);
+  assert.match(supportedHtml, /Still in the conversation/);
+  assert.match(supportedHtml, /tool: same \(1 of 2\)/);
+  assert.match(supportedHtml, /tool: same \(2 of 2\)/);
+  assert.match(supportedHtml, /Start a new session/);
+  assert.match(supported.view.announcement, /same \(1 of 2\)/);
+  const unsupported = loadedItemsSizePage(snapshot([], items), {
+    newSession: { supported: false, reason: "Unavailable here." },
+  });
+  const unsupportedHtml = renderNodes(unsupported.view.body);
+  assert.match(unsupportedHtml, /Unavailable here\./);
+  assert.match(unsupportedHtml, /Start a new session in your agent\./);
+  assert.doesNotMatch(unsupportedHtml, /name="action" value="new-session"/);
+});
+
 test("stable item anchor follows refreshed ranking and every page includes current warning", async () => {
   const fresh = snapshot(
     [row("new", "new", 90), row("b", "b", 20), row("a", "a", 10)],
@@ -92,6 +126,9 @@ test("unload uses the real row ID, refusal preserves the anchored page, removal 
   assert.equal(attempted, "b");
   assert.equal(refused.anchorId, "a");
   assert.match(refused.view.announcement, /not unloaded/i);
+  const refusedHtml = renderNodes(refused.view.body);
+  assert.match(refusedHtml, /id="unload-item-[0-9a-f]{64}"/);
+  assert.match(refusedHtml, /name="item" value="b"/);
   const removed = await handleLoadedItemsSizeNavigation(
     { action: ["unload"], item: ["b"], anchor: ["b"] },
     {
@@ -119,4 +156,27 @@ test("unload uses the real row ID, refusal preserves the anchored page, removal 
   );
   assert.equal(empty.anchorId, null);
   assert.deepEqual([empty.first, empty.last, empty.total], [0, 0, 0]);
+});
+
+test("post-unload snapshot read failure preserves the outcome and offers refresh", async () => {
+  let reads = 0;
+  const before = snapshot([row("a", "a", 10)]);
+  const result = await handleLoadedItemsSizeNavigation(
+    { action: ["unload"], item: ["a"], anchor: ["a"] },
+    {
+      async read() {
+        reads += 1;
+        if (reads === 4) throw new Error("snapshot unavailable");
+        return before;
+      },
+      async unload() {
+        return { ok: true };
+      },
+    },
+  );
+  const html = renderNodes(result.view.body);
+  assert.match(result.view.announcement, /a unloaded\./);
+  assert.match(html, /updated size and score data are unavailable/i);
+  assert.match(html, /name="action" value="refresh-loaded-items"/);
+  assert.equal(result.total, 0);
 });
