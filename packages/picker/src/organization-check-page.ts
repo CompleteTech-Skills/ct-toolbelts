@@ -201,7 +201,10 @@ function pageView(
       el(
         "section",
         {},
-        el("h2", {}, `Reviewing ${before?.login ?? reviewing}`),
+        el("h2", {}, `Reviewing ${after?.login ?? before?.login ?? reviewing}`),
+        ...(before === undefined
+          ? [el("p", {}, "No earlier snapshot contains this organization.")]
+          : []),
         el("p", {}, presentMessage),
         el("p", {}, evidenceMessage),
         ...(refresh === null ? [] : refresh.view.body),
@@ -238,7 +241,7 @@ export function organizationCheckPage(
           (entry) => normalizedLogin(entry.login) === reviewing,
         );
   let refresh: OrganizationReviewRefreshResult | null = null;
-  if (reviewing !== null && before !== undefined && after !== undefined) {
+  if (reviewing !== null && after !== undefined) {
     const review = organizationWarningView(reviewing, {
       status: "needs-confirmation",
       warning: UNAVAILABLE_WARNING,
@@ -277,9 +280,10 @@ export function readOrganizationCheckPage(
   )
     return organizationCheckPage(input);
   const login = normalizedLogin(singleValue(values, "organization"));
+  const current = input.current ?? input.previous;
   const exists =
     login !== null &&
-    input.previous.organizations.some(
+    current.organizations.some(
       (entry) => normalizedLogin(entry.login) === login,
     );
   return organizationCheckPage({

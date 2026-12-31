@@ -88,6 +88,40 @@ test("navigates to an unchecked row and explains changed evidence after refresh"
   );
 });
 
+test("opens an unchecked organization that arrived in the current snapshot", () => {
+  const input = {
+    previous: {
+      organizations: [{ login: "Acme", membership: "unchecked" }],
+      facts: [],
+    },
+    current: {
+      organizations: [
+        { login: "Acme", membership: "unchecked" },
+        { login: "New-Team", membership: "unchecked" },
+      ],
+      facts: [{ login: "new-team", membership: "member" }],
+    },
+  };
+
+  for (const action of [
+    "organization-check-page-review",
+    "organization-membership-review",
+  ]) {
+    const result = readOrganizationCheckPage(
+      { action: [action], organization: ["NEW-TEAM"] },
+      input,
+    );
+    assert.equal(result.reviewedOrganization, "new-team");
+    assert.equal(result.refresh.status, "now-confirmed");
+    assert.match(text(result), /reviewing new-team/i);
+    assert.match(
+      text(result),
+      /no earlier snapshot contains this organization/i,
+    );
+    assert.match(text(result), /new-team is still present/i);
+  }
+});
+
 test("accepts the embedded overview review action for confirmed rows", () => {
   const result = readOrganizationCheckPage(
     { action: ["organization-membership-review"], organization: ["ACME"] },
