@@ -91,7 +91,10 @@ function escapeCodeUnits(character: string): string {
   return escaped;
 }
 
-function identifierJson(value: string | readonly string[]): string {
+function identifierJson(
+  value: string | readonly string[],
+  asciiOnly = false,
+): string {
   // Also escape invisible characters and spaces that HTML would collapse.
   const json = JSON.stringify(value).replace(
     /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu,
@@ -99,26 +102,35 @@ function identifierJson(value: string | readonly string[]): string {
   );
   // Check after escaping. A combining mark can attach to the n in a
   // newline escape even when the original ID was already in NFC.
-  return json === json.normalize("NFC")
+  return !asciiOnly && json === json.normalize("NFC")
     ? json
     : json.replace(/[^\x00-\x7f]/gu, escapeCodeUnits);
 }
 
-// A restored queue can reuse an ID. Keep the queue's four-part key alongside
-// it, encoded exactly as rendered so we never normalize the original strings.
+// A restored queue can reuse the ID even for the same question. Include
+// the original timestamp so a later request is distinct from a reason edit.
 function requestKey(
-  request: Pick<WaitingRequest, "itemId" | "version" | "operation" | "kind">,
+  request: Pick<
+    WaitingRequest,
+    "itemId" | "version" | "operation" | "kind" | "askedAt"
+  >,
 ): string {
   return identifierJson([
     request.itemId,
     request.version,
     request.operation,
     request.kind,
+    request.askedAt,
   ]);
 }
 
+// Direction isolation still reorders digits within a label. Cover RTL script
+// ranges, including presentation forms and supplementary characters.
+const rtlText =
+  /[\u0590-\u08ff\u200f\ufb1d-\ufdff\ufe70-\ufeff\u{10800}-\u{10fff}\u{1e800}-\u{1efff}]/u;
+
 function displayIdentifier(value: string): string {
-  return identifierJson(value).slice(1, -1);
+  return identifierJson(value, rtlText.test(value)).slice(1, -1);
 }
 
 function operationLabel(operation: WaitingRequest["operation"]): string {

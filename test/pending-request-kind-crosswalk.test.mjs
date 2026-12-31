@@ -19,10 +19,14 @@ import {
   renderUpdate,
 } from "../packages/picker/src/picker-view.ts";
 
-function makeQueue(initialInputs = [], saved) {
+function makeQueue(
+  initialInputs = [],
+  saved,
+  start = "2026-12-31T10:00:00.000Z",
+) {
   let tick = 0;
   let seq = 0;
-  const startMs = Date.parse("2026-12-31T10:00:00.000Z");
+  const startMs = Date.parse(start);
   const queue = createWaitingRequests({
     now: () => new Date(startMs + tick++ * 60_000),
     newId: () => `req-${++seq}`,
@@ -712,14 +716,14 @@ test("open buttons with a missing or repeated request key refresh instead of rel
   }
 });
 
-test("old Inspect and list buttons cannot open an approval that reuses a refused score ID after restore", () => {
+function checkReusedScoreId(reissue, start) {
   const scoreInput = {
     kind: "score",
     itemId: "skill:audit",
     itemName: "Audit Helper",
     version: "1.4.0",
     operation: "load",
-    reason: "Review score",
+    reason: "Review score 80",
   };
   const {
     queue,
@@ -746,14 +750,10 @@ test("old Inspect and list buttons cannot open an approval that reuses a refused
   }
 
   queue.answer(score.id, "no", "person");
-  const { queue: restored } = makeQueue([], queue.snapshot());
+  const { queue: restored } = makeQueue([], queue.snapshot(), start);
   assert.deepEqual(restored.list(), [download]);
-  const approval = restored.add({
-    ...scoreInput,
-    kind: "approval",
-    reason: "Review load",
-  });
-  assert.equal(approval.id, score.id);
+  const replacement = restored.add({ ...scoreInput, ...reissue });
+  assert.equal(replacement.id, score.id);
   const before = restored.snapshot();
 
   for (const form of oldForms) {
@@ -766,10 +766,12 @@ test("old Inspect and list buttons cannot open an approval that reuses a refused
     assert.equal(stale.reason, "stale-or-missing");
     assert.match(stale.view.announcement, /2 unanswered requests waiting/i);
     assert.deepEqual(accessibilityProblems(stale.view), []);
-    const [fresh] = submittedForms(...stale.view.body);
+    const fresh = submittedForms(...stale.view.body).find(
+      (values) => values.requestId?.[0] === replacement.id,
+    );
     const reopened = readPendingRequestCrosswalkSelection(fresh, restored);
     assert.equal(reopened.status, "open");
-    assert.deepEqual(reopened.crosswalk.current, approval);
+    assert.deepEqual(reopened.crosswalk.current, replacement);
   }
   assert.equal(buildPendingRequestKindCrosswalk(score, restored), null);
   assert.equal(
@@ -777,9 +779,17 @@ test("old Inspect and list buttons cannot open an approval that reuses a refused
     "Pending requests",
   );
   assert.deepEqual(restored.snapshot(), before);
+}
+
+test("old Inspect and list buttons cannot open an approval that reuses a refused score ID after restore", () => {
+  checkReusedScoreId({ kind: "approval", reason: "Review load" });
 });
 
-test("saved requests and rendered forms require the exact item ID, version, operation and kind", () => {
+test("saved requests and both buttons reject a later load score with the same ID after restore", () => {
+  checkReusedScoreId({ reason: "Review score 95" }, "2026-12-31T11:00:00.000Z");
+});
+
+test("saved requests and rendered forms require the exact item ID, version, operation, kind and askedAt", () => {
   const { created } = makeApprovalPair();
   const [download, load] = created.map((request) => ({
     ...request,
@@ -803,6 +813,7 @@ test("saved requests and rendered forms require the exact item ID, version, oper
     { version: load.version.replace("\r\n", "\n") },
     { operation: "download" },
     { kind: "flagged" },
+    { askedAt: "2026-12-31T10:01:00.001Z" },
   ]) {
     set([{ ...load, ...change }]);
     assert.equal(buildPendingRequestKindCrosswalk(load, reader), null);
@@ -978,6 +989,69 @@ test("canonically equivalent identifiers stay distinct in normalized labels and 
     assert.equal(opened.status, "open");
     assert.deepEqual(opened.crosswalk.current, request);
   }
+});
+
+test("right-to-left letters and digits stay in order in list rows, buttons, details and announcements", () => {
+  const ids = ["r1\u05d0", "r\u05d01"];
+  const queue = createWaitingRequests({
+    now: () => new Date("2026-12-31T10:00:00.000Z"),
+    newId: () => ids.shift(),
+  });
+  const {
+    created: [, load],
+  } = makeApprovalPair();
+  const first = queue.add({ ...load, version: "v1\u05d0" });
+  const second = queue.add({ ...load, version: "v\u05d01" });
+  const list = readPendingRequestCrosswalkSelection({}, queue).view;
+  const rows = renderNodes(list.body).match(/<section>.*?<\/section>/gs);
+  assert.equal(rows.length, 2);
+  for (const [row, request, version, id] of [
+    [rows[0], first, "v1\\u05d0", "r1\\u05d0"],
+    [rows[1], second, "v\\u05d01", "r\\u05d01"],
+  ]) {
+    assert.ok(row.includes(`Load approval: Audit Helper (${version}, ${id})`));
+    assert.ok(
+      row.includes(
+        `Open review for load approval of Audit Helper ${version} (${id})`,
+      ),
+    );
+    const [form] = formsFromHtml(row);
+    const opened = readPendingRequestCrosswalkSelection(form, queue);
+    assert.equal(opened.status, "open");
+    assert.deepEqual(opened.crosswalk.current, request);
+    assert.equal(opened.crosswalk.siblings.length, 0);
+    for (const html of [row, renderNodes(opened.view.body)]) {
+      assert.ok(html.includes(`<dt>Version</dt><dd>${version}</dd>`));
+      assert.ok(html.includes(`<dt>Request ID</dt><dd>${id}</dd>`));
+    }
+    assert.ok(
+      opened.view.announcement.includes(`${id} for Audit Helper (${version})`),
+    );
+  }
+});
+
+test("Inspect escapes every non-ASCII code unit in right-to-left identifiers while preserving the original sibling", () => {
+  const { created } = makeApprovalPair();
+  const [download, load] = created.map((request) => ({
+    ...request,
+    itemId: "skill:\u06271",
+    version: "v1\ufb50",
+  }));
+  load.id = "ré\u{1e900}1";
+  const { reader } = makeSnapshotReader([download, load]);
+  const section = renderPendingRequestKindCrosswalkSection(
+    buildPendingRequestKindCrosswalk(download, reader),
+  );
+  const html = renderNodes([section]);
+  const id = "r\\u00e9\\ud83a\\udd001";
+  assert.ok(html.includes("<dd>Audit Helper (skill:\\u06271)</dd>"));
+  assert.ok(html.includes("<dd>v1\\ufb50</dd>"));
+  assert.ok(html.includes(`<dd>${id}</dd>`));
+  assert.ok(html.includes(`>Inspect load approval (${id})</button>`));
+  const [form] = inspectForms(section);
+  const opened = readPendingRequestCrosswalkSelection(form, reader);
+  assert.equal(opened.status, "open");
+  assert.deepEqual(opened.crosswalk.current, load);
 });
 
 test("escaped IDs distinguish invisible characters from literal escape sequences", () => {
