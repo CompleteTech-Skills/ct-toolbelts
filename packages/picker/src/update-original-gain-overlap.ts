@@ -62,6 +62,8 @@ export function updateOriginalGainOverlap(o: {
   for (const candidate of o.candidates) {
     const key = refKey(candidate.ref);
     if (candidate.ref.kind !== candidate.item.kind) continue;
+    if (candidate.item.kind === "tool" && candidate.item.tools.length !== 1)
+      continue;
     if (byRef.has(key)) ambiguous.add(key);
     else byRef.set(key, candidate.item);
   }

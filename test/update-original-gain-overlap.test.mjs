@@ -157,6 +157,29 @@ test("keeps missing metadata visible and does not invent an offer", async () => 
   );
 });
 
+test("treats a multi-tool candidate as unresolved like the core offer", async () => {
+  const refs = [ref("tool", "multi-tool-server")];
+  const candidates = [
+    {
+      ref: refs[0],
+      item: server([tool("fetch", "2"), tool("submit", "3")]),
+    },
+  ];
+  const actual = await offerFor({ refs, candidates });
+  const explanation = updateOriginalGainOverlap({
+    original: { ...original, items: [original.items[0]] },
+    events: refs.map(event),
+    beltItems: [],
+    candidates,
+    result: actual,
+  });
+
+  assert.equal(actual.status, "missing-metadata");
+  assert.equal(explanation.offer.status, "missing-metadata");
+  assert.deepEqual(explanation.unresolved, refs);
+  assert.deepEqual(explanation.extends, []);
+});
+
 test("preserves a stale loaded version result and save-as-new starts at 1.0.0", async () => {
   const refs = [ref("skill", "extra")];
   const candidates = [

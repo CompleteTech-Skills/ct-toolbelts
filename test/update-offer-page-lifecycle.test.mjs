@@ -191,8 +191,43 @@ test("updating raises the version, keeps the name, shows stored details, and ret
       choice: ["save"],
       name: ["ordinary-belt"],
     };
-    promptAnswer.resolve(expectedAnswer);
+    const saveResponse =
+      await lifecycle.actions["save-question-answer"](expectedAnswer);
+    assert.match(saveResponse.main, /save-question-answer/);
     assert.deepEqual(await queuedSave, expectedAnswer);
+  });
+});
+
+test("serializes repeated update presentations and keeps the next offer answerable", async () => {
+  await withTempLibrary(async ({ library, offer }) => {
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      async savePrompt() {
+        return undefined;
+      },
+    });
+
+    const first = lifecycle.presentUpdate();
+    const second = lifecycle.presentUpdate();
+    await waitForOffer(lifecycle);
+
+    await lifecycle.actions[UPDATE_BELT_ACTION](action("not-now"));
+    assert.deepEqual(await first, { status: "not-saved" });
+
+    await waitForOffer(lifecycle);
+    const visibleSecond = await lifecycle.page();
+    assert.match(visibleSecond, new RegExp(`value="${UPDATE_BELT_ACTION}"`));
+    const secondResponse = await lifecycle.actions[UPDATE_BELT_ACTION](
+      action("update"),
+    );
+    assert.match(secondResponse.main, /1\.3\.0/);
+    assert.deepEqual(await second, {
+      status: "updated",
+      name: "sample-belt",
+      version: "1.3.0",
+    });
   });
 });
 

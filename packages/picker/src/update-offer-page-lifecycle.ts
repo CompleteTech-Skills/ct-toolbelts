@@ -18,6 +18,7 @@ import {
   type GainedItemsDialogBridgeOptions,
   type GainedItemsOutcome,
 } from "./gained-items-dialog-bridge.ts";
+import { SAVE_QUESTION_ACTION } from "./save-belt-screen.ts";
 import { UPDATE_BELT_ACTION } from "./update-belt-screen.ts";
 
 export type UpdateOfferPageLifecycleOptions = Omit<
@@ -97,8 +98,11 @@ export function createUpdateOfferPageLifecycle(
   let currentView: PickerView = terminalView("Waiting for an update offer.");
   let state: LifecycleState = "idle";
   let actionInFlight: Promise<PickerUpdate> | null = null;
+  let saveActionInFlight: Promise<PickerUpdate> | null = null;
   let transition: (() => void) | null = null;
   let lastOutcome: GainedItemsOutcome | null = null;
+  let saveAnswer: ((values: ActionValues) => void) | null = null;
+  let presentationQueue: Promise<void> = Promise.resolve();
 
   const changed = (): void => {
     const notify = transition;
@@ -165,8 +169,15 @@ export function createUpdateOfferPageLifecycle(
       currentView = viewWithOutcome(view, outcome);
       changed();
       try {
-        return await options.savePrompt(view, question, eligibleItems);
+        const answer = new Promise<ActionValues>((resolve) => {
+          saveAnswer = resolve;
+        });
+        return await Promise.race([
+          options.savePrompt(view, question, eligibleItems),
+          answer,
+        ]);
       } finally {
+        saveAnswer = null;
         if (state === "prompt") {
           state = "complete";
           changed();
@@ -175,27 +186,36 @@ export function createUpdateOfferPageLifecycle(
     },
   });
 
-  const presentUpdate = async (): Promise<GainedItemsOutcome> => {
-    if (state === "closed") return { status: "not-saved" };
-    state = "offer";
-    try {
-      const outcome = await bridge.presentUpdate();
-      if (state === "offer") {
-        lastOutcome = outcome;
-        state = "complete";
-        currentView = terminalView(outcomeMessage(outcome));
-        changed();
+  const presentUpdate = (): Promise<GainedItemsOutcome> => {
+    const presentation = presentationQueue.then(async () => {
+      if (state === "closed") return { status: "not-saved" } as const;
+      state = "offer";
+      try {
+        const outcome = await bridge.presentUpdate();
+        if (state === "offer") {
+          lastOutcome = outcome;
+          state = "complete";
+          currentView = terminalView(outcomeMessage(outcome));
+          changed();
+        }
+        return outcome;
+      } catch (error) {
+        lastOutcome = null;
+        if (state === "offer") {
+          state = "complete";
+          currentView = terminalView(
+            "The update offer could not be completed.",
+          );
+          changed();
+        }
+        throw error;
       }
-      return outcome;
-    } catch (error) {
-      lastOutcome = null;
-      if (state === "offer") {
-        state = "complete";
-        currentView = terminalView("The update offer could not be completed.");
-        changed();
-      }
-      throw error;
-    }
+    });
+    presentationQueue = presentation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return presentation;
   };
 
   const handleAction = (values: ActionValues): boolean => {
@@ -221,6 +241,28 @@ export function createUpdateOfferPageLifecycle(
     script: PICKER_SCRIPT,
     style: PICKER_STYLE,
     actions: {
+      [SAVE_QUESTION_ACTION]: async (values) => {
+        if (state !== "prompt" || !saveAnswer) {
+          return renderUpdate(currentView);
+        }
+        if (saveActionInFlight) return saveActionInFlight;
+
+        const action = (async () => {
+          const answer = saveAnswer;
+          const changedPage = new Promise<void>((resolve) => {
+            transition = resolve;
+          });
+          answer?.(values as ActionValues);
+          await changedPage;
+          return renderUpdate(currentView);
+        })();
+        saveActionInFlight = action;
+        try {
+          return await action;
+        } finally {
+          if (saveActionInFlight === action) saveActionInFlight = null;
+        }
+      },
       [UPDATE_BELT_ACTION]: async (values) => {
         if (state !== "offer") {
           return renderUpdate(currentView);
