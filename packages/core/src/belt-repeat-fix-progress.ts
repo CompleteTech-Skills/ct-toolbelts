@@ -274,6 +274,51 @@ function buildGroupProgress(
     };
   }
 
+  // A two-to-one shrink without an unchanged occurrence has no reliable way
+  // to identify which previous occurrence was repaired. In particular, an
+  // item can move to another index as a neighboring item is fixed, producing
+  // the same readBelt result as fixing the other item and inserting a valid
+  // item above it. Keep the survivor visible without naming a resolved item.
+  if (
+    previousLocations.length === 2 &&
+    currentLocations.length === 1 &&
+    unchanged.length === 0
+  ) {
+    const [location] = currentLocations;
+    const ambiguousOccurrence: TrackedBeltDiagnostic = {
+      status: "ambiguous",
+      field: location!.field,
+      message: source.message,
+      fix: source.fix,
+      line: location!.line,
+      previousLines: previousLocations.map((item) => item.line),
+      currentLines: currentLocations.map((item) => item.line),
+    };
+    return {
+      fieldShape: source.fieldShape,
+      message: source.message,
+      fix: source.fix,
+      status: "shrunk",
+      previousCount: 2,
+      currentCount: 1,
+      survivingCount: 1,
+      resolvedCount: 0,
+      introducedCount: 0,
+      previousLocations,
+      currentLocations,
+      survivingLocations: currentLocations.map(copyLocation),
+      resolvedLocations: [],
+      introducedLocations: [],
+      tracked: {
+        unchanged: [],
+        moved: [],
+        disappeared: [],
+        added: [],
+        ambiguous: [...ambiguous, ambiguousOccurrence],
+      },
+    };
+  }
+
   // The edit tracker intentionally matches exact field paths. When an item is
   // inserted or deleted above a still-broken item, its indexed field changes
   // even though the same group occurrence remains. Pair those unmatched group

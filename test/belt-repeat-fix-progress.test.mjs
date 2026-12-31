@@ -295,6 +295,42 @@ test("keeps single duplicate insertions and deletions ambiguous", () => {
   );
 });
 
+test("keeps an unanchored two-to-one shrink ambiguous", () => {
+  const alpha = skillYaml("alpha", { includeCommit: false });
+  const beta = skillYaml("beta", { includeCommit: false });
+  const before = readBelt(
+    beltYaml("unanchored-shrink", [alpha, beta]),
+    "portable",
+  );
+  const alphaFixed = readBelt(
+    beltYaml("unanchored-shrink", [skillYaml("alpha"), beta]),
+    "portable",
+  );
+  const betaFixedAfterInsertion = readBelt(
+    beltYaml("unanchored-shrink", [
+      skillYaml("zeta"),
+      alpha,
+      skillYaml("beta"),
+    ]),
+    "portable",
+  );
+
+  assert.deepEqual(alphaFixed, betaFixedAfterInsertion);
+  const progress = summarizeBeltRepeatFixProgress(before, alphaFixed);
+  const [group] = progress.groups;
+  assert.ok(group);
+  assert.equal(group.status, "shrunk");
+  assert.equal(group.previousCount, 2);
+  assert.equal(group.currentCount, 1);
+  assert.equal(group.survivingCount, 1);
+  assert.equal(group.resolvedCount, 0);
+  assert.equal(group.introducedCount, 0);
+  assert.deepEqual(group.resolvedLocations, []);
+  assert.deepEqual(group.introducedLocations, []);
+  assert.deepEqual(group.survivingLocations, group.currentLocations);
+  assert.equal(group.tracked.ambiguous.length, 1);
+});
+
 test("keeps identical advice on different fields in separate groups", () => {
   const before = beltYaml("same-advice-different-fields", [
     skillYaml("alpha", { includeCommit: false, includePath: false }),
@@ -405,15 +441,14 @@ test("tracks correcting just the middle occurrence and shrinking a group down to
   assert.equal(group2.status, "shrunk");
   assert.equal(group2.previousCount, 2);
   assert.equal(group2.currentCount, 1);
-  assert.deepEqual(
-    group2.resolvedLocations.map((loc) => loc.field),
-    ["items[0].commit"],
-  );
+  assert.equal(group2.resolvedCount, 0);
+  assert.deepEqual(group2.resolvedLocations, []);
   assert.deepEqual(
     group2.survivingLocations.map((loc) => loc.field),
     ["items[2].commit"],
   );
   assert.deepEqual(group2.introducedLocations, []);
+  assert.equal(group2.tracked.ambiguous.length, 1);
   assert.equal(step2.allResolved, false);
 });
 
