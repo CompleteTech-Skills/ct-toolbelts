@@ -378,6 +378,171 @@ test("keeps an empty intervening round and distinguishes unfinished round from c
   }
 });
 
+test("keeps leading and trailing empty rounds around first use, reload, and an open round", async (t) => {
+  const root = await createTempRoot(t);
+  const files = createTempEventFiles();
+  const sessionId = "synthetic-empty-round-boundaries";
+  const sharedId = "same-id-different-kind";
+  const tool = { kind: "tool", id: sharedId };
+  const skill = { kind: "skill", id: sharedId };
+  const openItem = { kind: "tool", id: "open-unused-item" };
+
+  const session = await openSessionEvents({
+    root,
+    sessionId,
+    files,
+    now: fixedNow,
+  });
+
+  // Rounds 1 and 2 are empty before the first load.
+  await session.record({ type: "round-end" });
+  await session.record({ type: "round-end" });
+
+  // Round 3 loads, uses, and removes the tool.
+  await session.record({ type: "load", item: tool, cause: "automatic" });
+  await session.record({ type: "use", item: tool });
+  await session.record({ type: "unload", item: tool });
+  await session.record({ type: "round-end" });
+
+  // Round 4 is empty. Round 5 automatically reloads the removed tool; its
+  // already recorded use is not recorded again, and this lifetime is removed.
+  await session.record({ type: "round-end" });
+  await session.record({ type: "load", item: tool, cause: "automatic" });
+  assert.equal(await session.record({ type: "use", item: tool }), null);
+  await session.record({ type: "unload", item: tool });
+  await session.record({ type: "round-end" });
+
+  // The same identifier in another kind is a separate user-loaded item.
+  await session.record({ type: "load", item: skill, cause: "user" });
+  await session.record({ type: "use", item: skill });
+  await session.record({ type: "round-end" });
+
+  // Round 7 trails the completed activity and is empty. Round 8 remains open.
+  await session.record({ type: "round-end" });
+  await session.record({ type: "load", item: openItem, cause: "user" });
+
+  const recorded = session.list();
+  const actualBoundaries = recorded.map(({ type, round }) => [type, round]);
+  assert.deepEqual(actualBoundaries, [
+    ["round-end", 1],
+    ["round-end", 2],
+    ["load", 3],
+    ["use", 3],
+    ["unload", 3],
+    ["round-end", 3],
+    ["round-end", 4],
+    ["load", 5],
+    ["unload", 5],
+    ["round-end", 5],
+    ["load", 6],
+    ["use", 6],
+    ["round-end", 6],
+    ["round-end", 7],
+    ["load", 8],
+  ]);
+
+  const beforeReopen = buildLoadUseRoundMatrix(recorded);
+  const reopened = await openSessionEvents({
+    root,
+    sessionId,
+    files,
+    now: fixedNow,
+  });
+  const afterReopen = buildLoadUseRoundMatrix(reopened.list());
+  assert.deepEqual(afterReopen, beforeReopen);
+
+  assert.equal(beforeReopen.completedRounds, 7);
+  assert.deepEqual(beforeReopen.roundStatus.completed, [1, 2, 3, 4, 5, 6, 7]);
+  assert.deepEqual(
+    beforeReopen.rows
+      .filter((row) => row.firstUseByRound[3] || row.firstUseByRound[6])
+      .map((row) => [row.loadRound, row.cause, row.firstUseByRound]),
+    [
+      [3, "automatic", { 1: 0, 2: 0, 3: 1, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 }],
+      [6, "user", { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 1, 7: 0, 8: 0 }],
+    ],
+  );
+  assert.deepEqual(
+    {
+      openUsed: beforeReopen.totals.openUsed,
+      openUnused: beforeReopen.totals.openUnused,
+      unloadedUsed: beforeReopen.totals.unloadedUsed,
+      unloadedUnused: beforeReopen.totals.unloadedUnused,
+    },
+    { openUsed: 1, openUnused: 1, unloadedUsed: 1, unloadedUnused: 1 },
+  );
+
+  assert.deepEqual(beforeReopen, {
+    completedRounds: 7,
+    currentRound: 8,
+    unfinishedRound: true,
+    roundStatus: { completed: [1, 2, 3, 4, 5, 6, 7], unfinished: 8 },
+    useRounds: [1, 2, 3, 4, 5, 6, 7, 8],
+    rows: [
+      {
+        loadRound: 3,
+        cause: "automatic",
+        totalLoads: 1,
+        firstUseByRound: { 1: 0, 2: 0, 3: 1, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 },
+        usedTotal: 1,
+        unloadedUsed: 1,
+        openUsed: 0,
+        unloadedUnused: 0,
+        openUnused: 0,
+      },
+      {
+        loadRound: 5,
+        cause: "automatic",
+        totalLoads: 1,
+        firstUseByRound: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 },
+        usedTotal: 0,
+        unloadedUsed: 0,
+        openUsed: 0,
+        unloadedUnused: 1,
+        openUnused: 0,
+      },
+      {
+        loadRound: 6,
+        cause: "user",
+        totalLoads: 1,
+        firstUseByRound: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 1, 7: 0, 8: 0 },
+        usedTotal: 1,
+        unloadedUsed: 0,
+        openUsed: 1,
+        unloadedUnused: 0,
+        openUnused: 0,
+      },
+      {
+        loadRound: 8,
+        cause: "user",
+        totalLoads: 1,
+        firstUseByRound: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0, 6: 0, 7: 0, 8: 0 },
+        usedTotal: 0,
+        unloadedUsed: 0,
+        openUsed: 0,
+        unloadedUnused: 0,
+        openUnused: 1,
+      },
+    ],
+    totals: {
+      totalLoads: 4,
+      usedTotal: 2,
+      unloadedUsed: 1,
+      openUsed: 1,
+      unloadedUnused: 1,
+      openUnused: 1,
+      firstUseByRound: { 1: 0, 2: 0, 3: 1, 4: 0, 5: 0, 6: 1, 7: 0, 8: 0 },
+    },
+  });
+
+  const serialized = JSON.stringify(beforeReopen);
+  assert.equal(serialized.includes(sharedId), false);
+  assert.equal(serialized.includes("open-unused-item"), false);
+  assert.equal(serialized.includes('"skill"'), false);
+  assert.equal(serialized.includes('"tool"'), false);
+  assert.equal(serialized.includes(fixedTime), false);
+});
+
 test("counts repeated use only once at the first use round in validated logs", () => {
   const skill = { kind: "skill", id: "repeated-use-skill" };
   const events = [
