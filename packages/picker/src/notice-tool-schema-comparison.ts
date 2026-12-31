@@ -74,6 +74,7 @@ function schemaRows(prior: ObjectSchema, current: ObjectSchema): string[] {
   const added = currentNames.filter(
     (name) => !Object.hasOwn(prior.properties, name),
   );
+  const addedRequired = added.filter((name) => current.required.has(name));
   const removed = priorNames.filter(
     (name) => !Object.hasOwn(current.properties, name),
   );
@@ -93,6 +94,9 @@ function schemaRows(prior: ObjectSchema, current: ObjectSchema): string[] {
 
   return [
     ...(added.length ? [`Added: ${added.join(", ")}.`] : []),
+    ...(addedRequired.length
+      ? [`Added required: ${addedRequired.join(", ")}.`]
+      : []),
     ...(removed.length ? [`Removed: ${removed.join(", ")}.`] : []),
     ...(becameRequired.length
       ? [`Now required: ${becameRequired.join(", ")}.`]
