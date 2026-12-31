@@ -127,12 +127,7 @@ function resolveDecision(
 function resolvePackageIdentity(
   offer: Extract<ServerOffer, { kind: "runs-program" }>,
 ): { ecosystem: PackageEcosystem; packageName: string } {
-  if (offer.package.startsWith("oci:")) {
-    return { ecosystem: "oci", packageName: offer.package.slice(4) };
-  }
-  if (offer.package.startsWith("npm:")) {
-    return { ecosystem: "npm", packageName: offer.package.slice(4) };
-  }
+  // The planner already removed the ecosystem prefix. A colon can mark a registry port.
   const ecosystem: PackageEcosystem =
     offer.command[0] === "docker" ? "oci" : "npm";
   return { ecosystem, packageName: offer.package };

@@ -210,6 +210,31 @@ test("valid OCI tags group separately from npm packages of the same name", () =>
   assert.match(renderNodes([review.view]), /docker run --rm -i maps:1\.0\.0/);
 });
 
+test("OCI registry names followed by ports stay part of the exact image name", () => {
+  const plan = planServerOffers(
+    [
+      program("oci-registry", "oci:oci:5000/maps@1.0.0-rc.1", "route"),
+      program("plain", "oci:5000/maps@1.0.0", "route"),
+      program("npm-registry", "oci:npm:5000/maps@1.0.0", "route"),
+    ],
+    [],
+  );
+  const { groups } = reviewServerOfferPackageVariants(plan);
+  assert.deepEqual(
+    groups.map((group) => group.key),
+    ["oci:oci:5000/maps", "oci:5000/maps", "oci:npm:5000/maps"],
+  );
+  for (const [index, group] of groups.entries()) {
+    const offer = plan.offers[index];
+    assert.equal(group.ecosystem, "oci");
+    assert.equal(group.packageName, offer.package);
+    assert.equal(group.entries.length, 1);
+    assert.equal(group.entries[0].server, offer.server);
+    assert.equal(group.entries[0].fullPackage, group.key);
+    assert.deepEqual(group.variantNotes, []);
+  }
+});
+
 test("unrelated HTTPS offers and blocked servers remain separate and inert", () => {
   const plan = planServerOffers(
     [
