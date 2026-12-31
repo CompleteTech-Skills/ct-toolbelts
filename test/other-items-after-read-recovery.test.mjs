@@ -68,6 +68,10 @@ function assertMatchesToolBeltsSnapshot(view, snapshot, notice, newSession) {
   const alone = loadedItemsView(snapshot, notice, newSession);
   assert.equal(warningSectionHtml(view), warningSectionHtml(alone));
   assert.deepEqual(unloadForms(view), unloadForms(alone));
+  if (notice !== undefined) {
+    const status = view.body.find((node) => node.attrs?.role === "status");
+    assert.deepEqual(status?.children, [notice]);
+  }
 }
 
 function assertNoControlsInOtherSection(view) {
@@ -133,16 +137,23 @@ test("other-items line across failed unload read, unsupported recovery, empty li
   let reads = 0;
   let unloads = 0;
 
+  // Keep the reference snapshots independent of mutations during rendering or reads.
   const deps = {
     newSession,
     async read() {
       reads += 1;
       if (phase === "initial") {
-        return { snapshot: initialSnapshot, otherReport: initialReport };
+        return {
+          snapshot: structuredClone(initialSnapshot),
+          otherReport: initialReport,
+        };
       }
       if (phase === "post-unload-error") {
         if (reads === 1) {
-          return { snapshot: initialSnapshot, otherReport: initialReport };
+          return {
+            snapshot: structuredClone(initialSnapshot),
+            otherReport: initialReport,
+          };
         }
         throw new Error("warning refresh read failed");
       }
@@ -151,7 +162,7 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       }
       if (phase === "recover-unsupported") {
         return {
-          snapshot: unsupportedSnapshot,
+          snapshot: structuredClone(unsupportedSnapshot),
           otherReport: {
             supported: false,
             reason: "agent stopped reporting outside items",
@@ -160,11 +171,14 @@ test("other-items line across failed unload read, unsupported recovery, empty li
       }
       if (phase === "recover-empty") {
         return {
-          snapshot: emptyReportSnapshot,
+          snapshot: structuredClone(emptyReportSnapshot),
           otherReport: { supported: true, items: [] },
         };
       }
-      return { snapshot: recoveredSnapshot, otherReport: recoveredReport };
+      return {
+        snapshot: structuredClone(recoveredSnapshot),
+        otherReport: recoveredReport,
+      };
     },
     async unload(id) {
       unloads += 1;
@@ -177,7 +191,7 @@ test("other-items line across failed unload read, unsupported recovery, empty li
     "starts with reported other items including unknown size and filters retained item",
     () => {
       const initialView = loadedItemsWithOtherView(
-        initialSnapshot,
+        structuredClone(initialSnapshot),
         initialReport,
       );
       const otherHtml = sectionHtml(initialView, "Not loaded by Tool Belts");
@@ -390,7 +404,7 @@ test("paired read without otherReport never falls back to a stale static report 
       if (failRead) {
         if (reads === 1) {
           return {
-            snapshot: beforeSnapshot,
+            snapshot: structuredClone(beforeSnapshot),
             otherReport: {
               supported: true,
               items: [{ kind: "tool", name: "before-item", tokens: 450 }],
@@ -399,7 +413,7 @@ test("paired read without otherReport never falls back to a stale static report 
         }
         throw new Error("read unavailable");
       }
-      return { snapshot: recoveredSnapshot };
+      return { snapshot: structuredClone(recoveredSnapshot) };
     },
     async unload() {
       return { ok: true };
