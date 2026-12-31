@@ -39,7 +39,9 @@ function inspect(view) {
   const controls = nodes.filter(
     (node) =>
       (node.tag === "input" && node.attrs.type === "checkbox") ||
-      (node.tag === "button" && node.children.join("") === "View belt"),
+      (node.tag === "button" &&
+        typeof node.attrs.id === "string" &&
+        node.attrs.id.startsWith("view-belt-")),
   );
   for (const control of controls) {
     const refs = String(control.attrs["aria-describedby"] ?? "")

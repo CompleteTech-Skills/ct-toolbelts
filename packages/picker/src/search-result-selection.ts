@@ -187,6 +187,11 @@ function beltRowFromMatch(
     sources: [...new Set(entry.sources.value)],
     trust: callerTrustLabel(entry.id, trustLabels),
     scores: [],
+    beltMatch: {
+      covers: match.covers,
+      matched: [...match.matched],
+      missing: [...match.missing],
+    },
   };
 }
 
@@ -230,6 +235,15 @@ function cloneRow(row: ResultRow): ResultRow {
       value: score.value,
       ...(score.max === undefined ? {} : { max: score.max }),
     })),
+    ...(row.beltMatch === undefined
+      ? {}
+      : {
+          beltMatch: {
+            covers: row.beltMatch.covers,
+            matched: [...row.beltMatch.matched],
+            missing: [...row.beltMatch.missing],
+          },
+        }),
   };
 }
 
@@ -300,11 +314,20 @@ export function buildSearchSelection(
     }
   }
 
+  let beltNotice: string | undefined;
+  if (input.belts?.next === "single-items") {
+    beltNotice = "No match found among the belts we could check.";
+    if (input.belts.publicUnavailable) {
+      beltNotice += " Public belts could not be searched.";
+    }
+  }
+
   const state = searchStateFrom(
     input.text,
     rows,
     skipped,
     input.respondingSources,
+    beltNotice,
   );
   const view = searchView(state);
 

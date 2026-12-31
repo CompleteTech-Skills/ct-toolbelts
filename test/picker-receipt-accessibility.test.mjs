@@ -260,7 +260,7 @@ test("composed search page distinguishes earlier source contributions from later
       "Search",
       "Select Lint Alpha",
       "Select Lint Beta",
-      "View belt",
+      "View belt: Lint Pack",
       "Choose selected",
     ],
   );
@@ -574,7 +574,7 @@ test("offline return keeps headings, announcements, selection, and preview contr
       "Search",
       "Select Cached Alpha",
       "Select Cached Beta",
-      "View belt",
+      "View belt: Cached Belt",
       "Choose selected",
     ],
   );
