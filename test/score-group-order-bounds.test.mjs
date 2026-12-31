@@ -133,6 +133,34 @@ test("keeps resident and retained baseline text and ignores hidden tool definiti
   assert.equal(result[0].status, "possible");
 });
 
+test("keeps group resident markers from changing the measured capacity", () => {
+  const initial = { items: [], freeContext: 1_000 };
+  const groups = [{ id: "resident", items: [tool(100, { resident: true })] }];
+  const bounds = calculateScoreGroupOrderBounds(initial, groups);
+  const prefixScore = calculateLoadScore({
+    ...initial,
+    items: [...initial.items, { ...groups[0].items[0], resident: false }],
+  });
+  assert.equal(prefixScore.contextCapacity, 1_000);
+  assert.equal(prefixScore.display, "25.5");
+  assert.equal(bounds[0].status, "possible");
+  assert.equal(bounds[0].earliest.prefixLength, 1);
+  assert.equal(bounds[0].latest.prefixLength, 1);
+});
+
+test("orders near-equal decimal contributions exactly", () => {
+  const initial = { items: [], totalContext: 17 };
+  const groups = [
+    { id: "a", items: [tool(1.6626)] },
+    { id: "z", items: [tool(1.6625999999999999)] },
+  ];
+  const bounds = calculateScoreGroupOrderBounds(initial, groups)[0];
+  assert.equal(bounds.earliest.prefixLength, 1);
+  assert.deepEqual(bounds.earliest.order, ["a", "z"]);
+  assert.equal(bounds.latest.prefixLength, 2);
+  assert.deepEqual(bounds.latest.order, ["z", "a"]);
+});
+
 test("handles zero multiplier and unknown capacity", () => {
   const groups = Array.from({ length: 160 }, (_, index) => ({
     id: `g${index}`,

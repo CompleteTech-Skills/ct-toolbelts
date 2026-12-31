@@ -18,6 +18,49 @@ export type ScoreGroupOrderBound = {
   latest: { prefixLength: number; order: string[] } | null;
 };
 
+type Fraction = { num: bigint; den: bigint };
+
+function decimalFraction(value: number): Fraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function add(a: Fraction, b: Fraction): Fraction {
+  const den = a.den > b.den ? a.den : b.den;
+  return { num: a.num * (den / a.den) + b.num * (den / b.den), den };
+}
+
+function multiply(a: Fraction, b: Fraction): Fraction {
+  return { num: a.num * b.num, den: a.den * b.den };
+}
+
+function compare(a: Fraction, b: Fraction): number {
+  const left = a.num * b.den;
+  const right = b.num * a.den;
+  return left < right ? -1 : left > right ? 1 : 0;
+}
+
+function groupTerms(group: ScoreGroup): { count: bigint; tokens: Fraction } {
+  let count = 0n;
+  let tokens: Fraction = { num: 0n, den: 1n };
+  for (const item of group.items) {
+    const present =
+      item.inContext !== false &&
+      (item.loaded || item.inContext) &&
+      !(item.kind === "tool" && item.definitionInContext === false);
+    if (present) {
+      count += 1n;
+      tokens = add(tokens, decimalFraction(item.tokens));
+    }
+  }
+  return { count, tokens };
+}
+
 /** Bound the first displayed warning prefix while keeping the measurement fixed. */
 export function calculateScoreGroupOrderBounds(
   initial: LoadScoreInput,
@@ -44,15 +87,35 @@ export function calculateScoreGroupOrderBounds(
     }));
   }
 
-  const contribution = (group: ScoreGroup): number => {
-    const score = calculateLoadScore({
-      ...initial,
-      items: [...initial.items, ...group.items],
-    });
-    return (score.rawScore! - initialScore.rawScore!) * 2;
+  // All groups share the same capacity and multiplier, so this exact
+  // numerator preserves the scorer's decimal ordering without division.
+  let capacity = decimalFraction(initial.totalContext ?? initial.freeContext!);
+  if (initial.freeContext !== undefined) {
+    let residentTokens = decimalFraction(initial.residentTokens ?? 0);
+    for (const item of initial.items) {
+      const present =
+        item.inContext !== false &&
+        (item.loaded || item.resident || item.inContext) &&
+        !(item.kind === "tool" && item.definitionInContext === false);
+      if (item.resident && (present || item.residentTokens !== undefined)) {
+        residentTokens = add(
+          residentTokens,
+          decimalFraction(item.residentTokens ?? item.tokens),
+        );
+      }
+    }
+    capacity = add(decimalFraction(initial.freeContext), residentTokens);
+  }
+  const multiplier = decimalFraction(initial.multiplier ?? 5);
+  const contribution = (group: ScoreGroup): Fraction => {
+    const { count, tokens } = groupTerms(group);
+    return add(
+      multiply({ num: count, den: 1n }, capacity),
+      multiply({ num: 100n, den: 1n }, multiply(multiplier, tokens)),
+    );
   };
   const byContribution = (a: ScoreGroup, b: ScoreGroup): number =>
-    contribution(a) - contribution(b) ||
+    compare(contribution(a), contribution(b)) ||
     (a.id < b.id ? -1 : a.id > b.id ? 1 : 0);
   const ascending = [...groups].sort(byContribution);
   const descending = [...groups].sort((a, b) => byContribution(b, a));
@@ -62,7 +125,11 @@ export function calculateScoreGroupOrderBounds(
         ...initial,
         items: [
           ...initial.items,
-          ...ordered.slice(0, count).flatMap((group) => group.items),
+          ...ordered
+            .slice(0, count)
+            .flatMap((group) =>
+              group.items.map((item) => ({ ...item, resident: false })),
+            ),
         ],
       });
       if (Number(score.display) >= threshold) return count;
