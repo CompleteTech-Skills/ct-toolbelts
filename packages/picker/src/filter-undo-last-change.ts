@@ -1,4 +1,4 @@
-import { applyIndexFilters, type IndexFilters } from "./index-filters.ts";
+import type { IndexFilters } from "./index-filters.ts";
 import { searchIndex } from "../../core/src/index-search.ts";
 import type { IndexEntry } from "../../core/src/index-entry.ts";
 import { actionForm, el, type ViewElement } from "./picker-view.ts";
@@ -19,6 +19,21 @@ function copyFilters(filters: IndexFilters): IndexFilters {
   };
 }
 
+function matches(
+  entry: IndexEntry,
+  text: string,
+  filters: IndexFilters,
+): boolean {
+  if (text === "" && Object.keys(filters).length === 0) return true;
+  return (
+    searchIndex([entry], {
+      ...(text === "" ? {} : { text }),
+      filters,
+      limit: 1,
+    }).total > 0
+  );
+}
+
 /**
  * Offer a single native form action to restore the previous filter combination
  * after a filter change empties the result set. Matching is recalculated from
@@ -33,17 +48,11 @@ export function buildFilterUndoLastChange(
 ): FilterUndoLastChange {
   const previous = copyFilters(previousFilters);
   const current = copyFilters(currentFilters);
-  const currentEntries =
-    searchText === ""
-      ? applyIndexFilters(entries, current)
-      : entries.filter(
-          (entry) =>
-            searchIndex([entry], {
-              text: searchText,
-              filters: current,
-              limit: 1,
-            }).total > 0,
-        );
+  const queryText = searchText.trim();
+  const effectiveText = /[\p{L}\p{M}\p{N}]/u.test(queryText) ? queryText : "";
+  const currentEntries = entries.filter((entry) =>
+    matches(entry, effectiveText, current),
+  );
   if (currentEntries.length > 0) {
     return {
       available: false,
@@ -68,16 +77,11 @@ export function buildFilterUndoLastChange(
     };
   }
 
-  const restoredEntries = entries.filter(
-    (entry) =>
-      searchIndex([entry], {
-        ...(searchText === "" ? {} : { text: searchText }),
-        filters: previous,
-        limit: 1,
-      }).total > 0,
+  const restoredEntries = entries.filter((entry) =>
+    matches(entry, effectiveText, previous),
   );
   const hidden: Record<string, string> = {};
-  if (searchText !== "") hidden.text = searchText;
+  if (effectiveText !== "") hidden.text = effectiveText;
   if (previous.task !== undefined) hidden.task = previous.task;
   if (previous.category !== undefined) hidden.category = previous.category;
   if (previous.kind !== undefined) hidden.kind = previous.kind;

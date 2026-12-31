@@ -209,3 +209,35 @@ test("leaves the ordinary empty-result recovery when no prior filter exists", ()
   assert.equal(undo.control, null);
   assert.equal(undo.announcement, null);
 });
+
+test("treats whitespace and punctuation only searches as empty", () => {
+  const entries = [
+    entry("docs", { category: "documents-and-files", task: "convert PDFs" }),
+  ];
+
+  for (const searchText of ["   ", "..."]) {
+    const undo = buildFilterUndoLastChange(
+      entries,
+      { category: "documents-and-files" },
+      {},
+      searchText,
+    );
+
+    assert.equal(undo.available, false);
+    assert.equal(undo.control, null);
+    assert.equal(undo.announcement, null);
+  }
+});
+
+test("uses page task matching to decide whether the current filters are empty", () => {
+  const undo = buildFilterUndoLastChange(
+    [entry("security", { category: "security", task: "scan packages" })],
+    { category: "documents-and-files" },
+    { task: "scan", category: "security" },
+    "",
+  );
+
+  assert.equal(undo.available, false);
+  assert.equal(undo.control, null);
+  assert.equal(undo.announcement, null);
+});
