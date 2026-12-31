@@ -127,6 +127,11 @@ function fractionToNumber(fraction: Fraction): number {
   return Number(`${whole}.${remainder.toString().padStart(scale, "0")}`);
 }
 
+/** Adds finite decimal inputs without an intermediate binary floating-point sum. */
+export function addDecimalNumbers(a: number, b: number): number {
+  return fractionToNumber(add(decimalFraction(a), decimalFraction(b)));
+}
+
 function displayScore(
   count: number,
   tokens: Fraction,
