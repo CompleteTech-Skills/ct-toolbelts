@@ -5,6 +5,7 @@ import {
   renderPage,
   renderUpdate,
 } from "../packages/picker/src/picker-view.ts";
+import { composeRetainedSearchView } from "../packages/picker/src/retained-search-badges.ts";
 import { readPicks, searchView } from "../packages/picker/src/search-view.ts";
 
 const skill = {
@@ -198,3 +199,35 @@ for (const [state, rows] of [
     }
   });
 }
+
+test("a retained badge follows the row details, description and scores until it clears", () => {
+  const retained = {
+    id: "usage-a",
+    kind: skill.kind,
+    name: skill.name,
+    tokens: 150,
+  };
+  const searchState = {
+    state: "results",
+    text: "review",
+    rows: [tool, skill],
+    skipped: [],
+  };
+  for (const staying of [[retained], []]) {
+    const { view } = composeRetainedSearchView({
+      searchState,
+      retainedSnapshot: { staying },
+      resultToUsageIds: { [skill.id]: retained.id },
+      newSession: { supported: true },
+    });
+    const html = renderUpdate(view).main;
+    const refs = "result-1-details result-description-1 result-scores-1";
+    const expected = staying.length ? refs + " result-retained-1" : refs;
+    const inputs = html.match(/<input [^>]*type="checkbox"[^>]*>/g);
+    assert.equal(inputs.length, 2);
+    assert.ok(inputs[1].includes(`value="${skill.id}"`));
+    assert.ok(inputs[1].includes(`aria-describedby="${expected}"`));
+    assert.match(inputs[0], /aria-describedby="result-0-details"/);
+    assert.equal(html.includes('id="result-retained-1"'), staying.length > 0);
+  }
+});

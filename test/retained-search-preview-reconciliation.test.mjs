@@ -129,7 +129,7 @@ test("reconciles retained badges across search, belt preview, refresh, and retur
   assert.doesNotMatch(searchBeforeHtml, /id="result-retained-2"/);
   assert.match(
     searchBeforeHtml,
-    /id="result-item-0"[^>]*aria-describedby="result-retained-0"/,
+    /id="result-item-0"[^>]*aria-describedby="result-0-details result-retained-0"/,
   );
   assert.match(
     searchBefore.view.announcement ?? "",
@@ -199,15 +199,19 @@ test("reconciles retained badges across search, belt preview, refresh, and retur
     ["result-skill-b", "result-tool"],
   );
   assert.doesNotMatch(returnedHtml, /id="result-retained-0"/);
+  assert.match(
+    returnedHtml,
+    /id="result-item-0"[^>]*aria-describedby="result-0-details"/,
+  );
   assert.match(returnedHtml, /id="result-retained-1"/);
   assert.match(returnedHtml, /id="result-retained-2"/);
   assert.match(
     returnedHtml,
-    /id="result-item-1"[^>]*aria-describedby="result-retained-1"/,
+    /id="result-item-1"[^>]*aria-describedby="result-1-details result-retained-1"/,
   );
   assert.match(
     returnedHtml,
-    /id="result-item-2"[^>]*aria-describedby="result-retained-2"/,
+    /id="result-item-2"[^>]*aria-describedby="result-2-details result-retained-2"/,
   );
   assert.match(
     returnedSearch.view.announcement ?? "",
