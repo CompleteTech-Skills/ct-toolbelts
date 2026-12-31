@@ -46,13 +46,18 @@ test("explains larger retained rows preceding the first actionable row", () => {
   const rendered = renderNodes(
     loadedItemsWithUnloadOrderRetention(current).body,
   );
+  assert.ok(
+    rendered.indexOf("Unload Main tool") <
+      rendered.indexOf("Unloaded, but still counting"),
+  );
+  assert.match(rendered, /Retained rows in a combined largest-first order/);
   assert.match(
     rendered,
     /First actionable row: tool: Main tool — about 450 tokens \(estimate\)/,
   );
   assert.match(
     rendered,
-    /2 larger retained rows precede it, still occupying about 1500 tokens \(estimate\)/,
+    /In a combined largest-first order, 2 larger retained rows would precede it, still occupying about 1500 tokens \(estimate\)/,
   );
   assert.match(rendered, /do not promise a token reduction/);
 });
@@ -84,15 +89,15 @@ test("handles a tie at the first actionable row without counting tied retained r
   );
   assert.match(
     rendered,
-    /1 larger retained row precedes it \(about 800 tokens \(estimate\)\)/,
+    /In a combined largest-first order, 1 larger retained row would precede it \(about 800 tokens \(estimate\)\)/,
   );
   assert.match(
     rendered,
-    /1 same-size retained row precedes it due to tie-breaking order \(about 500 tokens \(estimate\)\)/,
+    /1 same-size retained row would precede it due to tie-breaking order \(about 500 tokens \(estimate\)\)/,
   );
   assert.match(
     rendered,
-    /Total preceding retained: 2 rows, about 1300 tokens \(estimate\)/,
+    /Total preceding retained in that order: 2 rows, about 1300 tokens \(estimate\)/,
   );
 
   const tieOnly = snapshot(
@@ -105,7 +110,7 @@ test("handles a tie at the first actionable row without counting tied retained r
   assert.equal(tieOnlyExplanation.tiedPrecedingRetainedTokens, 500);
   assert.match(
     renderNodes(loadedItemsWithUnloadOrderRetention(tieOnly).body),
-    /0 larger retained rows precede it\. 1 same-size retained row precedes it due to tie-breaking order/,
+    /In a combined largest-first order, 0 larger retained rows would precede it\. 1 same-size retained row would precede it due to tie-breaking order/,
   );
 });
 
@@ -153,7 +158,7 @@ test("recomputes after a supplied refresh when a newly retained largest item app
   assert.equal(first.explanation.precedingRetainedCount, 0);
   assert.match(
     renderNodes(first.view.body),
-    /0 larger retained rows precede the first actionable row/,
+    /In a combined largest-first order, 0 larger retained rows would precede the first actionable row/,
   );
 
   const second = await refreshUnloadOrderRetention(read, "Refreshed.");
@@ -164,7 +169,7 @@ test("recomputes after a supplied refresh when a newly retained largest item app
   assert.equal(second.view.announcement, "Refreshed.");
   assert.match(
     renderNodes(second.view.body),
-    /1 larger retained row precedes it, still occupying about 1000 tokens \(estimate\)/,
+    /In a combined largest-first order, 1 larger retained row would precede it, still occupying about 1000 tokens \(estimate\)/,
   );
 });
 

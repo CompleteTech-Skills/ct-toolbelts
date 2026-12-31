@@ -1,0 +1,18 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The retention explanation described a combined largest-first comparison as the rendered row order.",
+      "done": "Renamed the section and described retained rows as preceding only in a hypothetical combined largest-first order. The regression test checks this wording and verifies the rendered unload button comes before the retained section."
+    },
+    {
+      "i": 1,
+      "point": "The open review thread correctly identified the same mismatch between the explanation and rendered sections.",
+      "done": "Fixed at the same cause as point 0; the same rendered-order regression assertion covers this thread."
+    }
+  ],
+  "tests": "In repo/: npm run format:check (not run; changed files were formatted with Prettier), npm run typecheck passed, and node --experimental-strip-types --test --test-concurrency=1 test/unload-order-retention-explanation.test.mjs passed (8/8). The initial formatting command failed to start because node was not on PATH; rerunning with the required installed-tools PATH succeeded. ./check is still to run.",
+  "left": [
+    "The PR says its separate picker work is held pending owner or maintainer decisions on #93 and #99; those decisions are outside this local repair."
+  ]
+}

@@ -150,14 +150,15 @@ export function explainUnloadOrderRetention(
 
 /**
  * Renders a read-only explanation alongside the existing loaded items view
- * describing retained entries that precede the first actionable row.
+ * describing retained entries that precede the first actionable row in a
+ * hypothetical combined largest-first order.
  */
 export function unloadOrderRetentionSection(
   snapshot: LoadedSnapshot,
 ): ViewElement {
   const explanation = explainUnloadOrderRetention(snapshot);
   const children = [
-    el("h2", {}, "Why retained text appears before unload actions"),
+    el("h2", {}, "Retained rows in a combined largest-first order"),
   ];
 
   if (explanation.status === "empty") {
@@ -196,7 +197,7 @@ export function unloadOrderRetentionSection(
         el(
           "p",
           {},
-          "0 larger retained rows precede the first actionable row in largest-first order.",
+          "In a combined largest-first order, 0 larger retained rows would precede the first actionable row.",
         ),
       );
     } else if (
@@ -207,7 +208,7 @@ export function unloadOrderRetentionSection(
         el(
           "p",
           {},
-          `${explanation.largerRetainedCount} larger retained ${explanation.largerRetainedCount === 1 ? "row precedes" : "rows precede"} it, still occupying about ${explanation.largerRetainedTokens} tokens (estimate).`,
+          `In a combined largest-first order, ${explanation.largerRetainedCount} larger retained ${explanation.largerRetainedCount === 1 ? "row would precede" : "rows would precede"} it, still occupying about ${explanation.largerRetainedTokens} tokens (estimate).`,
         ),
       );
     } else if (
@@ -218,7 +219,7 @@ export function unloadOrderRetentionSection(
         el(
           "p",
           {},
-          `0 larger retained rows precede it. ${explanation.tiedPrecedingRetainedCount} same-size retained ${explanation.tiedPrecedingRetainedCount === 1 ? "row precedes" : "rows precede"} it due to tie-breaking order, still occupying about ${explanation.tiedPrecedingRetainedTokens} tokens (estimate).`,
+          `In a combined largest-first order, 0 larger retained rows would precede it. ${explanation.tiedPrecedingRetainedCount} same-size retained ${explanation.tiedPrecedingRetainedCount === 1 ? "row would precede" : "rows would precede"} it due to tie-breaking order, still occupying about ${explanation.tiedPrecedingRetainedTokens} tokens (estimate).`,
         ),
       );
     } else {
@@ -226,7 +227,7 @@ export function unloadOrderRetentionSection(
         el(
           "p",
           {},
-          `${explanation.largerRetainedCount} larger retained ${explanation.largerRetainedCount === 1 ? "row precedes" : "rows precede"} it (about ${explanation.largerRetainedTokens} tokens (estimate)) and ${explanation.tiedPrecedingRetainedCount} same-size retained ${explanation.tiedPrecedingRetainedCount === 1 ? "row precedes" : "rows precede"} it due to tie-breaking order (about ${explanation.tiedPrecedingRetainedTokens} tokens (estimate)). Total preceding retained: ${pluralRows(explanation.precedingRetainedCount)}, about ${explanation.precedingRetainedTokens} tokens (estimate).`,
+          `In a combined largest-first order, ${explanation.largerRetainedCount} larger retained ${explanation.largerRetainedCount === 1 ? "row would precede" : "rows would precede"} it (about ${explanation.largerRetainedTokens} tokens (estimate)) and ${explanation.tiedPrecedingRetainedCount} same-size retained ${explanation.tiedPrecedingRetainedCount === 1 ? "row would precede" : "rows would precede"} it due to tie-breaking order (about ${explanation.tiedPrecedingRetainedTokens} tokens (estimate)). Total preceding retained in that order: ${pluralRows(explanation.precedingRetainedCount)}, about ${explanation.precedingRetainedTokens} tokens (estimate).`,
         ),
       );
     }
@@ -258,7 +259,10 @@ export function unloadOrderRetentionSection(
 
   return el(
     "section",
-    { "aria-label": "Retained rows before first unload action" },
+    {
+      "aria-label":
+        "Hypothetical combined largest-first order for retained rows",
+    },
     ...children,
   );
 }
@@ -266,6 +270,8 @@ export function unloadOrderRetentionSection(
 /**
  * Adds the read-only retention order explanation alongside the existing loaded
  * items view without moving buttons, changing ordering, or altering notices.
+ * Its largest-first comparison is hypothetical; it does not describe the
+ * rendered order of loaded and retained sections.
  */
 export function loadedItemsWithUnloadOrderRetention(
   snapshot: LoadedSnapshot,
