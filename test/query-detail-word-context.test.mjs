@@ -118,6 +118,30 @@ test("respects maxWindows for repeated words spread far apart", () => {
   assert.ok(detail.excerpt.endsWith("…"));
 });
 
+test("keeps description words whose excerpt windows were dropped in the explanation", () => {
+  const gap = "unrelated catalog background information ".repeat(12);
+  const description = `${gap}alpha ${gap}beta ${gap}gamma ${gap}delta`;
+  const entries = [
+    makeEntry("dropped-word", {
+      name: "Compact Helper",
+      description,
+    }),
+  ];
+
+  const result = searchIndex(entries, { text: "alpha beta gamma delta" });
+  const detail = explainHitWordContext(result.hits[0], entries[0], {
+    contextChars: 8,
+    maxWindows: 3,
+  });
+
+  assert.equal(detail.status, "excerpt");
+  assert.match(detail.excerpt ?? "", /alpha/);
+  assert.match(detail.excerpt ?? "", /beta/);
+  assert.match(detail.excerpt ?? "", /gamma/);
+  assert.doesNotMatch(detail.excerpt ?? "", /delta/);
+  assert.match(detail.text ?? "", /clipped description: description\(delta\)/);
+});
+
 test("handles combining characters without drifting offsets or splitting marks", () => {
   const prefix =
     "Overview with decomposed cafe\u0301 and resume\u0301 entries ".repeat(5);

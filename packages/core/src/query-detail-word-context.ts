@@ -562,7 +562,7 @@ export function explainHitWordContext(
     missingDescriptionWords.filter(
       (word) =>
         !unlocatedSet.has(word) &&
-        indexFieldValueMatchesWord(description ?? "", word),
+        findWordSpans(result.excerpt ?? "", word).length > 0,
     ),
   );
   const remainingText = formatFallbackText(explanation, locatedWords);
