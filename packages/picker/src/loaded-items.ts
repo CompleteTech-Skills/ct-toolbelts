@@ -68,6 +68,63 @@ function rowText(row: LoadedRow): string {
   return `${row.kind}: ${row.name} — about ${row.tokens} tokens (estimate)`;
 }
 
+function normalizeLabelKey(value: string): string {
+  return value.trim().replace(/\s+/g, " ").toLowerCase();
+}
+
+function unloadButtonLabels(rows: readonly LoadedRow[]): string[] {
+  const nameCounts = new Map<string, number>();
+  const nameKindCounts = new Map<string, number>();
+  for (const row of rows) {
+    const nameKey = normalizeLabelKey(row.name);
+    nameCounts.set(nameKey, (nameCounts.get(nameKey) ?? 0) + 1);
+    const nameKindKey = `${row.kind}\0${nameKey}`;
+    nameKindCounts.set(nameKindKey, (nameKindCounts.get(nameKindKey) ?? 0) + 1);
+  }
+
+  let labels = rows.map((row) => {
+    const nameKey = normalizeLabelKey(row.name);
+    if ((nameCounts.get(nameKey) ?? 0) <= 1) {
+      return `Unload ${row.name}`;
+    }
+    const nameKindKey = `${row.kind}\0${nameKey}`;
+    if ((nameKindCounts.get(nameKindKey) ?? 0) <= 1) {
+      return `Unload ${row.kind} ${row.name}`;
+    }
+    return `Unload ${row.kind} ${row.name} (${row.id})`;
+  });
+
+  const initialCounts = new Map<string, number>();
+  for (const label of labels) {
+    const key = normalizeLabelKey(label);
+    initialCounts.set(key, (initialCounts.get(key) ?? 0) + 1);
+  }
+  labels = labels.map((label, index) => {
+    if ((initialCounts.get(normalizeLabelKey(label)) ?? 0) <= 1) {
+      return label;
+    }
+    const row = rows[index];
+    return `Unload ${row.kind} ${row.name} (${row.id})`;
+  });
+
+  const finalCounts = new Map<string, number>();
+  for (const label of labels) {
+    const key = normalizeLabelKey(label);
+    finalCounts.set(key, (finalCounts.get(key) ?? 0) + 1);
+  }
+  const seen = new Map<string, number>();
+  return labels.map((label) => {
+    const key = normalizeLabelKey(label);
+    const total = finalCounts.get(key) ?? 1;
+    if (total <= 1) {
+      return label;
+    }
+    const occurrence = (seen.get(key) ?? 0) + 1;
+    seen.set(key, occurrence);
+    return `${label} (${occurrence} of ${total})`;
+  });
+}
+
 export function unloadControlId(itemId: string): string {
   const digest = createHash("sha256").update(itemId, "utf8").digest("hex");
   return `unload-item-${digest}`;
@@ -109,11 +166,12 @@ export function loadedItemsView(
   if (loaded.length === 0) {
     loadedChildren.push(el("p", {}, "No loaded items."));
   } else {
+    const buttonLabels = unloadButtonLabels(loaded);
     loadedChildren.push(
       el(
         "ul",
         {},
-        ...loaded.map((row) =>
+        ...loaded.map((row, index) =>
           el(
             "li",
             {},
@@ -125,7 +183,7 @@ export function loadedItemsView(
               el(
                 "button",
                 { type: "submit", id: unloadControlId(row.id) },
-                `Unload ${row.name}`,
+                buttonLabels[index],
               ),
             ),
           ),
