@@ -166,7 +166,7 @@ export function organizationImpactByBelt(
     let toolCount = 0;
     for (const item of parsed.belt.items) {
       if (item.kind === "tool") {
-        toolCount += 1;
+        toolCount += item.tools.length;
         continue;
       }
       const key = folderKey(item.repo, item.path);
@@ -200,12 +200,6 @@ export function organizationImpactByBelt(
       item,
     ]),
   );
-  const unresolvedByFolder = new Map<string, UnresolvedOrganizationOwner>(
-    impact.unresolvedOwners.map((item) => [
-      folderKey(item.repository, item.folder),
-      item,
-    ]),
-  );
 
   const belts: OrganizationBeltImpact[] = parsedBelts.map(
     ({ entry, skills, toolCount }) => {
@@ -230,14 +224,13 @@ export function organizationImpactByBelt(
           continue;
         }
 
-        const unresolved = unresolvedByFolder.get(key);
         const reason: BeltUnresolvedOwnerReason = conflictingRepositories.has(
           skill.repo.toLowerCase(),
         )
           ? "conflicting-owner"
           : "unknown-owner";
         unresolvedOwners.push({
-          name: unresolved?.name ?? skill.name,
+          name: skill.name,
           repository: skill.repo,
           folder: skill.path,
           owner: null,

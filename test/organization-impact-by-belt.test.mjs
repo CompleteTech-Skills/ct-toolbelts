@@ -1,4 +1,5 @@
 import test from "node:test";
+import { readFile } from "node:fs/promises";
 import assert from "node:assert/strict";
 import { organizationImpactByBelt } from "../packages/picker/src/organization-impact-by-belt.ts";
 
@@ -141,6 +142,59 @@ test("saved and imported namesakes remain distinct and count a shared skill once
   assert.match(result.notice, /does not query GitHub membership/i);
 });
 
+test("unresolved shared folders retain each belt's skill name in either input order", () => {
+  const repository = "github.com/example-org/skills";
+  const path = "skills/example-skill";
+  function entry(origin, name, commit) {
+    return libraryEntry({
+      id: origin,
+      name: "shared-belt",
+      origin,
+      text: beltText({
+        name: "shared-belt",
+        items: [{ kind: "skill", name, repo: repository, path, commit }],
+      }),
+    });
+  }
+  const saved = entry("saved", "example-skill", COMMIT_A);
+  const imported = entry("imported", "renamed-skill", "b".repeat(40));
+  const conflicts = [
+    { repository, owner: "example-org" },
+    { repository, owner: "other-org" },
+  ];
+
+  for (const [ownerFacts, reason] of [
+    [[], "unknown-owner"],
+    [conflicts, "conflicting-owner"],
+  ]) {
+    for (const libraryEntries of [
+      [saved, imported],
+      [imported, saved],
+    ]) {
+      const result = organizationImpactByBelt({
+        libraryEntries,
+        ownerFacts,
+        organizations: [],
+      });
+
+      assert.equal(result.summary.uniqueUnresolvedOwners, 1);
+      assert.deepEqual(
+        result.belts.flatMap(({ origin, unresolvedOwners }) =>
+          unresolvedOwners.map(({ name, reason }) => ({
+            origin,
+            name,
+            reason,
+          })),
+        ),
+        [
+          { origin: "imported", name: "renamed-skill", reason },
+          { origin: "saved", name: "example-skill", reason },
+        ],
+      );
+    }
+  }
+});
+
 test("two folders under one repository are both shown with their exact folder paths", () => {
   const libraryEntries = [
     libraryEntry({
@@ -191,6 +245,39 @@ test("two folders under one repository are both shown with their exact folder pa
         folder: "skills/nested/beta",
         name: "beta",
       },
+    ],
+  );
+});
+
+test("the README mixed belt counts both tools on one server for each origin", async () => {
+  const readme = await readFile(
+    new URL("../README.md", import.meta.url),
+    "utf8",
+  );
+  const text = readme
+    .split("### A Belt File")[1]
+    .match(/```yaml\r?\n([\s\S]*?)\r?\n```/)[1]
+    .replace("<full commit id>", COMMIT_A)
+    .replace("<hash of the tool's definition>", "b".repeat(64))
+    .replace("<hash of the tool's definition>", "c".repeat(64));
+
+  const result = organizationImpactByBelt({
+    libraryEntries: ["saved", "imported"].map((origin) =>
+      libraryEntry({ id: origin, name: "launch-website", origin, text }),
+    ),
+    ownerFacts: [],
+    organizations: [],
+  });
+
+  assert.deepEqual(
+    result.belts.map(({ origin, skillCount, toolCount }) => ({
+      origin,
+      skillCount,
+      toolCount,
+    })),
+    [
+      { origin: "imported", skillCount: 1, toolCount: 2 },
+      { origin: "saved", skillCount: 1, toolCount: 2 },
     ],
   );
 });
