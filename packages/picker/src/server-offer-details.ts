@@ -13,6 +13,7 @@ import {
 } from "./picker-view.ts";
 
 export const SERVER_OFFER_REVIEW_ACTION = "review-server-offers";
+export const SERVER_OFFER_CHOICE_FORM_ID = "server-offer-choice-form";
 
 export type ServerOfferDecision = "add" | "refuse" | "unanswered";
 
@@ -27,6 +28,8 @@ export type ServerOfferChoice = {
 export type ServerOfferDetailsOptions = {
   /** Previous proposed choices to reflect on re-render without locking out other offers. */
   readonly choices?: readonly ServerOfferChoice[];
+  /** Preview binding included in the form when used by a review loop. */
+  readonly previewId?: string;
   /** Optional notice shown above the sections. */
   readonly notice?: string | null;
 };
@@ -297,6 +300,15 @@ function renderPresentSection(present: readonly string[]): ViewNode {
   );
 }
 
+/** Keep external Inspect buttons associated with the review form and its hidden fields. */
+function choiceForm(...args: Parameters<typeof actionForm>): ViewNode {
+  const form = actionForm(...args);
+  return {
+    ...form,
+    attrs: { ...form.attrs, id: SERVER_OFFER_CHOICE_FORM_ID },
+  };
+}
+
 /** Build a PickerView reviewing a ServerPlan without installing, contacting, or saving anything. */
 export function serverOfferDetailsView(
   plan: ServerPlan,
@@ -326,22 +338,16 @@ export function serverOfferDetailsView(
         {},
         el("h2", {}, "Missing servers"),
         el("p", {}, "No missing servers to offer."),
+        actionForm(
+          SERVER_OFFER_REVIEW_ACTION,
+          options?.previewId === undefined
+            ? {}
+            : { previewId: options.previewId },
+          el("button", { type: "submit" }, "Continue with remainder"),
+        ),
       ),
     );
   } else {
-    const choiceForm = actionForm(
-      SERVER_OFFER_REVIEW_ACTION,
-      {},
-      ...plan.offers.map((offer, index) =>
-        renderOfferFieldset(
-          offer,
-          index,
-          choiceForIndex(options?.choices, index, offer),
-          hasChoices,
-        ),
-      ),
-      el("button", { type: "submit" }, "Save proposed choices"),
-    );
     body.push(
       el(
         "section",
@@ -352,13 +358,21 @@ export function serverOfferDetailsView(
           {},
           "Each server has its own separate choice. Refusing one server leaves the other offers available.",
         ),
-        {
-          ...choiceForm,
-          attrs: {
-            ...choiceForm.attrs,
-            id: "server-offer-choice-form",
-          },
-        },
+        choiceForm(
+          SERVER_OFFER_REVIEW_ACTION,
+          options?.previewId === undefined
+            ? {}
+            : { previewId: options.previewId },
+          ...plan.offers.map((offer, index) =>
+            renderOfferFieldset(
+              offer,
+              index,
+              choiceForIndex(options?.choices, index, offer),
+              hasChoices,
+            ),
+          ),
+          el("button", { type: "submit" }, "Save proposed choices"),
+        ),
       ),
     );
   }

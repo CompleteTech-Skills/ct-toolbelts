@@ -8,6 +8,7 @@ import {
   type ServerPlan,
 } from "../../core/src/missing-server-offer.ts";
 import {
+  SERVER_OFFER_CHOICE_FORM_ID,
   SERVER_OFFER_REVIEW_ACTION,
   readServerOfferChoices,
   serverOfferDetailsView,
@@ -30,7 +31,7 @@ import {
 
 export const SERVER_OFFER_INSPECT_ACTION = "inspect-server-offer-tools";
 export const SERVER_OFFER_RETURN_ACTION = "return-to-server-offer-choice";
-export const SERVER_OFFER_CHOICE_FORM_ID = "server-offer-choice-form";
+export { SERVER_OFFER_CHOICE_FORM_ID };
 
 export type OfferReviewReason =
   | "new-offer"
@@ -606,7 +607,8 @@ export function captureServerOfferReturnState(
       (entry) =>
         entry.index === index &&
         entry.server === offer.server &&
-        entry.kind === offer.kind,
+        entry.kind === offer.kind &&
+        entry.source === serverOfferSourceIdentity(offer),
     );
     return snapshotFromOffer(
       offer,

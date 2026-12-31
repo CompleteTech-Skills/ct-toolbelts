@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { renderPage } from "../packages/picker/src/picker-view.ts";
 import {
   SERVER_OFFER_REVIEW_ACTION,
+  serverOfferDetailsView,
   serverOfferSourceIdentity,
   serverOfferFieldName,
 } from "../packages/picker/src/server-offer-details.ts";
@@ -10,6 +11,7 @@ import {
   SERVER_OFFER_CHOICE_FORM_ID,
   SERVER_OFFER_INSPECT_ACTION,
   SERVER_OFFER_RETURN_ACTION,
+  captureServerOfferReturnState,
   inspectServerOfferTools,
   openServerOfferChoiceScreen,
   returnToServerOfferChoices,
@@ -66,6 +68,64 @@ function formValues(action, entries = []) {
     ),
   };
 }
+
+test("the form targeted by Inspect includes the active preview and offer choices", () => {
+  const belt = makeBelt([
+    packageServer("docs", "npm:@example-org/docs@1.0.0", ["read_docs"]),
+  ]);
+  const screen = openServerOfferChoiceScreen({ belt, known: [] });
+  const html = renderPage(
+    serverOfferDetailsView(screen.plan, { previewId: "preview-1" }),
+  );
+  const [form] = html.match(/<form\b[^>]*>.*?<\/form>/gs) ?? [];
+  assert.ok(form);
+  assert.ok(form.includes(`id="${SERVER_OFFER_CHOICE_FORM_ID}"`));
+  assert.ok(
+    form.includes(`name="action" value="${SERVER_OFFER_REVIEW_ACTION}"`),
+  );
+  assert.match(form, /name="previewId" value="preview-1"/);
+  assert.match(form, /name="offer-0" value="add"/);
+  assert.match(form, /name="offer-0" value="refuse"/);
+  assert.doesNotMatch(renderPage(screen.view), /name="previewId"/);
+});
+
+test("an empty offer review can continue with the same preview and no choices", () => {
+  const belt = makeBelt([skill("site-check")]);
+  const screen = openServerOfferChoiceScreen({ belt, known: [] });
+  const html = renderPage(
+    serverOfferDetailsView(screen.plan, { previewId: "preview-2" }),
+  );
+  const [form] = html.match(/<form\b[^>]*>.*?<\/form>/gs) ?? [];
+  assert.ok(form);
+  assert.ok(
+    form.includes(`name="action" value="${SERVER_OFFER_REVIEW_ACTION}"`),
+  );
+  assert.match(form, /name="previewId" value="preview-2"/);
+  assert.match(form, /<button type="submit">Continue with remainder<\/button>/);
+  assert.doesNotMatch(form, /type="radio"/);
+  assert.doesNotMatch(renderPage(screen.view), /name="offerIndex"/);
+});
+
+test("capturing choices from a previous plan cannot rebind an add to a new source", () => {
+  const original = makeBelt([
+    urlServer("docs", "https://docs.example.test/v1", ["read_docs"]),
+  ]);
+  const inspected = inspectServerOfferTools({
+    belt: original,
+    known: [],
+    values: formValues(SERVER_OFFER_REVIEW_ACTION, [[0, "add"]]),
+    offerIndex: 0,
+  });
+  assert.equal(inspected.status, "proposed");
+  const belt = makeBelt([
+    urlServer("docs", "https://docs.example.test/v2", ["read_docs"]),
+  ]);
+  const { plan } = openServerOfferChoiceScreen({ belt, known: [] });
+  const state = captureServerOfferReturnState(plan, inspected.choices, belt);
+  const returned = returnToServerOfferChoices({ belt, known: [], state });
+  assert.equal(returned.choices[0].decision, "unanswered");
+  assert.doesNotMatch(renderPage(returned.view), / checked/);
+});
 
 test("leaves an unanswered proposal to inspect affected tools and returns to the same unanswered choice", () => {
   const belt = makeBelt([
