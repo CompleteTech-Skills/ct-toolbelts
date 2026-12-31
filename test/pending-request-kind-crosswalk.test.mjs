@@ -3,6 +3,7 @@ import test from "node:test";
 import { createWaitingRequests } from "../packages/core/src/waiting-requests.ts";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import {
+  CANCEL_PENDING_REQUESTS_ACTION,
   OPEN_PENDING_REQUEST_ACTION,
   listPendingRequests,
 } from "../packages/picker/src/pending-request-review.ts";
@@ -594,21 +595,25 @@ test("invalid selection refreshes cleanly and non-waiting entries are never list
   assert.match(sectionHtml, /No other questions are waiting/i);
 });
 
-test("CRLF and LF separate words in review text without changing request data", () => {
+test("line breaks and tabs separate review text without changing request data", () => {
   const input = {
     kind: "approval",
     itemId: "skill:audit",
     itemName: "Audit\r\nHelper",
     version: "1.4.0",
     operation: "download",
-    reason: "Review\r\nbefore downloading",
+    reason: "Review\r\nbefore downloading. Affected versions: 1\t2",
   };
   const {
     queue,
     created: [current],
   } = makeQueue([
     input,
-    { ...input, operation: "load", reason: "Review\nbefore loading" },
+    {
+      ...input,
+      operation: "load",
+      reason: "Review\nbefore loading. Affected versions: 3\t4",
+    },
   ]);
   const result = readPendingRequestCrosswalkSelection(
     { requestId: [current.id] },
@@ -616,12 +621,22 @@ test("CRLF and LF separate words in review text without changing request data", 
   );
   assert.equal(result.status, "open");
   const html = renderNodes(result.view.body);
-  assert.match(html, /Review before downloading/);
-  assert.match(html, /Review before loading/);
+  assert.match(html, /Review before downloading\. Affected versions: 1 2/);
+  assert.match(
+    renderNodes([result.section]),
+    /Review before loading\. Affected versions: 3 4/,
+  );
   assert.match(result.view.announcement, /Audit Helper/);
-  assert.doesNotMatch(html, /[\r\n]/);
+  assert.doesNotMatch(html, /[\r\n\t]/);
   assert.equal(result.crosswalk.current.reason, input.reason);
-  assert.equal(result.crosswalk.siblings[0].reason, "Review\nbefore loading");
+  assert.equal(
+    result.crosswalk.siblings[0].reason,
+    "Review\nbefore loading. Affected versions: 3\t4",
+  );
+  const refreshed = readPendingRequestCrosswalkSelection({}, queue);
+  const list = renderNodes(refreshed.view.body);
+  assert.match(list, /Review before downloading\. Affected versions: 1 2/);
+  assert.match(list, /Review before loading\. Affected versions: 3 4/);
 });
 
 test("crosswalk sanitizes control and bidi characters in rendered output", () => {
@@ -663,8 +678,8 @@ test("crosswalk sanitizes control and bidi characters in rendered output", () =>
 
 // Model HTML input preprocessing and the entities emitted by renderNodes,
 // then use the picker's FormData and URLSearchParams submission path.
-function inspectForms(section) {
-  const html = renderNodes([section])
+function submittedForms(...nodes) {
+  const html = renderNodes(nodes)
     .replace(/\r\n?/g, "\n")
     .replace(/\0/g, "\uFFFD");
   const forms = [];
@@ -688,19 +703,26 @@ function inspectForms(section) {
     for (const [key, value] of new URLSearchParams(body)) {
       (values[key] ??= []).push(value);
     }
-    assert.deepEqual(values.action, [OPEN_PENDING_REQUEST_ACTION]);
     forms.push(values);
   }
   return forms;
 }
 
-test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot reopen", () => {
+function inspectForms(section) {
+  const forms = submittedForms(section);
+  for (const values of forms) {
+    assert.deepEqual(values.action, [OPEN_PENDING_REQUEST_ACTION]);
+  }
+  return forms;
+}
+
+function reopenWithSimilarIds() {
   const {
     queue,
     created: [download, load],
   } = makeApprovalPair();
   const score = queue.add({ ...load, kind: "score", reason: "Review score" });
-  const reopened = createWaitingRequests({
+  return createWaitingRequests({
     now: () => new Date("2026-12-31T12:00:00.000Z"),
     newId: () => "unused",
     saved: {
@@ -712,7 +734,12 @@ test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot re
       ],
     },
   });
+}
+
+test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot reopen", () => {
+  const reopened = reopenWithSimilarIds();
   const before = reopened.snapshot();
+  const [download] = before.requests;
   const result = readPendingRequestCrosswalkSelection(
     { requestId: [download.id] },
     reopened,
@@ -748,6 +775,90 @@ test("Inspect opens the exact CRLF or LF sibling after rendering and snapshot re
   assert.equal(stale.reason, "stale-or-missing");
 });
 
+test("stale, invalid and cancelled selections keep every remaining review form lossless", () => {
+  const queue = reopenWithSimilarIds();
+  const [download, approval, score] = queue.snapshot().requests;
+  const current = readPendingRequestCrosswalkSelection(
+    { requestId: [approval.id] },
+    queue,
+  );
+  const [oldDownloadForm] = inspectForms(current.section);
+  queue.answer(download.id, "no", "person");
+  const before = queue.snapshot();
+
+  for (const [values, status, reason] of [
+    [oldDownloadForm, "refreshed", "stale-or-missing"],
+    [{}, "refreshed", "invalid-selection"],
+    [{ action: [CANCEL_PENDING_REQUESTS_ACTION] }, "cancelled", undefined],
+  ]) {
+    const result = readPendingRequestCrosswalkSelection(values, queue);
+    assert.equal(result.status, status);
+    assert.equal(result.reason, reason);
+    assert.deepEqual(accessibilityProblems(result.view), []);
+    const forms = submittedForms(...result.view.body);
+    assert.deepEqual(forms.pop().action, [CANCEL_PENDING_REQUESTS_ACTION]);
+    assert.equal(forms.length, 2);
+    for (const [index, expected] of [approval, score].entries()) {
+      assert.deepEqual(forms[index].action, [OPEN_PENDING_REQUEST_ACTION]);
+      const opened = readPendingRequestCrosswalkSelection(forms[index], queue);
+      assert.equal(opened.status, "open");
+      assert.equal(opened.crosswalk.current.id, expected.id);
+      assert.equal(opened.crosswalk.current.kind, expected.kind);
+    }
+  }
+  assert.deepEqual(queue.snapshot(), before);
+});
+
+test("canonically equivalent identifiers stay distinct in normalized labels and announcements", () => {
+  const ids = ["req-r\u00e9", "req-re\u0301"];
+  const queue = createWaitingRequests({
+    now: () => new Date("2026-12-31T10:00:00.000Z"),
+    newId: () => ids.shift(),
+  });
+  const {
+    created: [, load],
+  } = makeApprovalPair();
+  const composed = queue.add({ ...load, version: "r\u00e9" });
+  const decomposed = queue.add({ ...load, version: "re\u0301" });
+  const details = [composed, decomposed].map((request) => {
+    const result = readPendingRequestCrosswalkSelection(
+      { requestId: [request.id] },
+      queue,
+    );
+    assert.equal(result.status, "open");
+    assert.deepEqual(result.crosswalk.current, request);
+    assert.equal(result.crosswalk.siblings.length, 0);
+    return result.view;
+  });
+  const [first, second] = details.map((view) =>
+    renderNodes(view.body).normalize("NFC"),
+  );
+  assert.notEqual(first, second);
+  assert.notEqual(
+    details[0].announcement.normalize("NFC"),
+    details[1].announcement.normalize("NFC"),
+  );
+  assert.ok(first.includes("<dd>req-ré</dd>"));
+  assert.ok(second.includes("<dd>req-re\\u0301</dd>"));
+  assert.ok(second.includes("<dd>re\\u0301</dd>"));
+  assert.ok(
+    details[1].announcement.includes(
+      "req-re\\u0301 for Audit Helper (re\\u0301)",
+    ),
+  );
+
+  const list = readPendingRequestCrosswalkSelection({}, queue).view;
+  const html = renderNodes(list.body).normalize("NFC");
+  assert.ok(html.includes("<dd>req-re\\u0301</dd>"));
+  assert.ok(html.includes("<dd>re\\u0301</dd>"));
+  const forms = submittedForms(...list.body);
+  for (const [index, request] of [decomposed, composed].entries()) {
+    const opened = readPendingRequestCrosswalkSelection(forms[index], queue);
+    assert.equal(opened.status, "open");
+    assert.deepEqual(opened.crosswalk.current, request);
+  }
+});
+
 test("escaped IDs distinguish invisible characters from literal escape sequences", () => {
   const {
     created: [download, load],
@@ -758,6 +869,8 @@ test("escaped IDs distinguish invisible characters from literal escape sequences
     "req\u2028\u2029\u200b",
     "req\u{e0001}",
     "req  2 ",
+    "req-re\u0301",
+    "req-\u{1f600}-re\u0301",
     "req\ud800",
     "req\\n2",
     "req\\u202e",
@@ -766,7 +879,7 @@ test("escaped IDs distinguish invisible characters from literal escape sequences
     const section = renderPendingRequestKindCrosswalkSection(
       buildPendingRequestKindCrosswalk(download, reader),
     );
-    const html = renderNodes([section]);
+    const html = renderNodes([section]).normalize("NFC");
     assert.doesNotMatch(html, /[\p{Cc}\p{Cf}\p{Cs}\u2028\u2029]/u);
     const [, label] = html.match(/<dt>Request ID<\/dt><dd>([^<]+)<\/dd>/u);
     assert.doesNotMatch(label, /\s/u);

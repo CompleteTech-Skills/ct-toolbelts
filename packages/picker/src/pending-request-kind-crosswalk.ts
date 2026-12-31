@@ -2,6 +2,7 @@
 
 import type { WaitingRequest } from "../../core/src/waiting-requests.ts";
 import {
+  CANCEL_PENDING_REQUESTS_ACTION,
   OPEN_PENDING_REQUEST_ACTION,
   listPendingRequests,
   readPendingRequestSelection,
@@ -75,24 +76,26 @@ const unsafeTextPattern =
 
 function cleanText(value: string): string {
   return value
-    .replace(/[\r\n\u2028\u2029]+/gu, " ")
+    .replace(/[\t-\r\u0085\u2028\u2029]+/gu, " ")
     .replace(unsafeTextPattern, "");
 }
 
 // JSON escapes literal backslashes, line breaks and lone surrogates.
 // Also escape invisible characters and spaces that HTML would collapse.
 function identifierJson(value: string): string {
-  return JSON.stringify(value).replace(
-    /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu,
-    (character) => {
-      // JSON uses one Unicode escape per UTF-16 code unit.
-      let escaped = "";
-      for (let i = 0; i < character.length; i++) {
-        escaped += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
-      }
-      return escaped;
-    },
-  );
+  // Keep canonically equivalent IDs distinct even if the display normalizes text.
+  const toEscape =
+    value === value.normalize("NFC")
+      ? /[\p{Cc}\p{Cf}\p{Z}\p{Default_Ignorable_Code_Point}]/gu
+      : /[^\x21-\x7e]/gu;
+  return JSON.stringify(value).replace(toEscape, (character) => {
+    // JSON uses one Unicode escape per UTF-16 code unit.
+    let escaped = "";
+    for (let i = 0; i < character.length; i++) {
+      escaped += `\\u${character.charCodeAt(i).toString(16).padStart(4, "0")}`;
+    }
+    return escaped;
+  });
 }
 
 function displayIdentifier(value: string): string {
@@ -232,20 +235,31 @@ function decodeSelection(values: ActionValues): ActionValues {
   return { ...values, requestId };
 }
 
-function renderSiblingEntry(entry: PendingRequestKindCrosswalkEntry): ViewNode {
+function renderWaitingEntry(
+  entry: PendingRequestKindCrosswalkEntry | WaitingRequest,
+  context: "sibling" | "list",
+): ViewNode {
   const itemName = cleanText(entry.itemName);
   const itemId = displayIdentifier(entry.itemId);
   const version = displayIdentifier(entry.version);
   const reason = cleanText(entry.reason);
   const askedAt = cleanText(entry.askedAt);
   const id = displayIdentifier(entry.id);
-  const opLabel = entry.operationLabel;
-  const kLabel = entry.kindLabel;
+  const opLabel = operationLabel(entry.operation);
+  const kLabel = kindLabel(entry.kind);
+  const question = `${opLabel.toLowerCase()} ${kLabel.toLowerCase()}`;
+  const inList = context === "list";
 
   return el(
-    "li",
+    inList ? "section" : "li",
     {},
-    el("strong", {}, `${opLabel} — ${kLabel}`),
+    inList
+      ? el(
+          "h3",
+          {},
+          `${opLabel} ${kLabel.toLowerCase()}: ${itemName} (${version}, ${id})`,
+        )
+      : el("strong", {}, `${opLabel} — ${kLabel}`),
     el(
       "dl",
       {},
@@ -272,7 +286,9 @@ function renderSiblingEntry(entry: PendingRequestKindCrosswalkEntry): ViewNode {
       el(
         "button",
         { type: "submit" },
-        `Inspect ${opLabel.toLowerCase()} ${kLabel.toLowerCase()} (${id})`,
+        inList
+          ? `Open review for ${question} of ${itemName} ${version} (${id})`
+          : `Inspect ${question} (${id})`,
       ),
     ),
   );
@@ -309,7 +325,15 @@ export function renderPendingRequestKindCrosswalkSection(
       ),
     );
   } else {
-    children.push(el("ul", {}, ...crosswalk.siblings.map(renderSiblingEntry)));
+    children.push(
+      el(
+        "ul",
+        {},
+        ...crosswalk.siblings.map((entry) =>
+          renderWaitingEntry(entry, "sibling"),
+        ),
+      ),
+    );
   }
 
   return el("section", {}, ...children);
@@ -410,14 +434,35 @@ export function readPendingRequestCrosswalkSelection(
     decodeSelection(values),
     snapshot,
   );
+  const waiting = listPendingRequests(snapshot);
   if (selection.status !== "open") {
-    return selection;
+    if (waiting.length === 0) return selection;
+    // The shared list uses raw IDs. Render its rows with the same lossless
+    // fields and display labels as the crosswalk, from this same snapshot.
+    return {
+      ...selection,
+      view: {
+        ...selection.view,
+        body: [
+          el("p", {}, selection.message),
+          el(
+            "p",
+            {},
+            "Select a request to reopen its review. Opening this list or a request never approves or answers it.",
+          ),
+          el("h2", {}, `Unanswered requests: ${waiting.length}`),
+          ...waiting.map((entry) => renderWaitingEntry(entry, "list")),
+          actionForm(
+            CANCEL_PENDING_REQUESTS_ACTION,
+            {},
+            el("button", { type: "submit" }, "Close without answering"),
+          ),
+        ],
+      },
+    };
   }
 
-  const crosswalk = buildCrosswalkFromWaiting(
-    selection.request,
-    listPendingRequests(snapshot),
-  );
+  const crosswalk = buildCrosswalkFromWaiting(selection.request, waiting);
 
   return Object.freeze({
     status: "open" as const,
