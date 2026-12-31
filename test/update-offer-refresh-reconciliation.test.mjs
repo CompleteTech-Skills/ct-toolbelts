@@ -241,6 +241,10 @@ test("same-named skills are reconciled independently by repository, path, and co
   assert.deepEqual(reconciliation.stillOutstanding, [
     "check (github.com/org-one/skills/skills/a)",
   ]);
+  assert.equal(reconciliation.hasRemainingGains, true);
+  const html = renderPage(updateOfferRefreshView(reconciliation, fresh));
+  assert.match(html, /check \(github\.com\/org-one\/skills\/skills\/a\)/);
+  assert.match(html, /check \(github\.com\/org-two\/skills\/skills\/b\)/);
 });
 
 test("one changed server tool appears as a new conflict and not as already incorporated", async (t) => {
