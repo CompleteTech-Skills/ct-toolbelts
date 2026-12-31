@@ -237,6 +237,23 @@ test("counts a byte-and-mode changed file once in totals and summaries", () => {
   assert.equal(row.summary, "1 byte-and-mode changed");
 });
 
+test("keeps byte-only and byte-and-mode paths distinct in the summary", () => {
+  const notice = makeGroupedNotice({
+    folders: [{ name: "script-skill", folder: "skills/script" }],
+  });
+  const comparisons = [
+    makeComplete(REPO, "skills/script", COMMIT_A, COMMIT_B, {
+      byteChanged: ["README.md", "scripts/run.sh"],
+      executableChanged: ["scripts/run.sh"],
+    }),
+  ];
+
+  const [joined] = joinGroupedNoticesWithComparisons([notice], comparisons);
+  const [row] = joined.folders;
+  assert.equal(row.counts.total, 2);
+  assert.equal(row.summary, "1 byte-changed, 1 byte-and-mode changed");
+});
+
 test("does not match an unrelated repository with identical commits and folder", () => {
   const notice = makeGroupedNotice({
     folders: [{ name: "alpha-skill", folder: "skills/alpha" }],
