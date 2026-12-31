@@ -46,10 +46,22 @@ function unescapeHtml(text) {
     .replaceAll("&amp;", "&");
 }
 
+function approvalForm(html) {
+  const forms = [...html.matchAll(/<form [^>]*>(.*?)<\/form>/gs)]
+    .map(([, body]) => body)
+    .filter((body) => body.includes('name="action" value="approve-belt"'));
+  assert.equal(forms.length, 1);
+  const values = { request: [], item: [] };
+  for (const [, name, encoded] of forms[0].matchAll(
+    /<input type="hidden" name="(request|item)" value="([^"]*)">/g,
+  )) {
+    values[name].push(unescapeHtml(encoded));
+  }
+  return deepFreeze(values);
+}
+
 function hiddenItems(html) {
-  return [
-    ...html.matchAll(/<input type="hidden" name="item" value="([^"]+)">/g),
-  ].map(([, encoded]) => JSON.parse(unescapeHtml(encoded)));
+  return approvalForm(html).item.map((value) => JSON.parse(value));
 }
 
 function askHeadings(html) {
@@ -152,18 +164,22 @@ const MEMBERS = deepFreeze([
   },
 ]);
 
-function buildBelt(reversed = false) {
-  const skills = MEMBERS.filter((m) => m.kind === "skill").map((m) => ({
-    kind: "skill",
-    name: m.name,
-    repo: m.identity.repo,
-    path: m.identity.path,
-    commit: m.version,
-  }));
-  const tools = MEMBERS.filter((m) => m.kind === "tool").map((m) => ({
-    name: m.name,
-    fingerprint: m.version,
-  }));
+function buildBelt(reversed = false, members = MEMBERS) {
+  const skills = members
+    .filter((m) => m.kind === "skill")
+    .map((m) => ({
+      kind: "skill",
+      name: m.name,
+      repo: m.identity.repo,
+      path: m.identity.path,
+      commit: m.version,
+    }));
+  const tools = members
+    .filter((m) => m.kind === "tool")
+    .map((m) => ({
+      name: m.name,
+      fingerprint: m.version,
+    }));
   const toolEntry = {
     kind: "tool",
     server: BETA_SERVER,
@@ -256,8 +272,8 @@ function decideForMember(member, operation) {
   );
 }
 
-function buildFacts(operation, reversed = false) {
-  const ordered = reversed ? [...MEMBERS].reverse() : MEMBERS;
+function buildFacts(operation, reversed = false, members = MEMBERS) {
+  const ordered = reversed ? [...members].reverse() : members;
   return deepFreeze(
     ordered.map((member) => ({
       identity: member.identity,
@@ -288,134 +304,83 @@ function memberId(key) {
   return beltReviewIdentityKey(member.identity);
 }
 
-test("provider group totals reconcile with distinct underlying operation decisions", () => {
-  const download = buildSnapshot("download");
-  const load = buildSnapshot("load");
+function expectedGroups(operation, members = MEMBERS) {
+  const withModes = (...modes) =>
+    members.filter((member) => modes.includes(member.modes[operation]));
+  return {
+    ask: withModes("ask"),
+    covered: withModes("allowed", "soft-warning"),
+    blocked: withModes("paused"),
+  };
+}
 
-  // Progress derived from facts matches progress derived from prepared requests.
+function expectedIds(members) {
+  return members.map((member) => beltReviewIdentityKey(member.identity)).sort();
+}
+
+function checkTotals(progress, { ask, covered, blocked }) {
+  assert.equal(progress.needsDecision, ask.length);
+  assert.equal(progress.covered, covered.length);
+  assert.equal(progress.paused, blocked.length);
+  assert.equal(progress.unverified, 0);
+  assert.equal(progress.blocked, blocked.length);
+  assert.equal(progress.total, ask.length + covered.length + blocked.length);
+}
+
+function checkProviderTotals(operation, { request, progress, sorted }) {
+  const providers = [...new Set(MEMBERS.map((member) => member.provider))];
+  assert.deepEqual(progress, summarizeBeltReviewRequest(request));
   assert.deepEqual(
-    download.progress,
-    summarizeBeltReviewRequest(download.request),
+    progress.providers.map((group) => group.provider),
+    providers,
   );
-  assert.deepEqual(load.progress, summarizeBeltReviewRequest(load.request));
+  assert.equal(progress.hasApprovalQuestions, true);
+  checkTotals(progress, expectedGroups(operation));
 
-  // Download totals: Alpha (2 ask, 2 covered, 1 paused), Beta (1 ask, 1 covered, 0 paused).
-  assert.equal(download.progress.total, 7);
-  assert.equal(download.progress.needsDecision, 3);
-  assert.equal(download.progress.covered, 3);
-  assert.equal(download.progress.paused, 1);
-  assert.equal(download.progress.unverified, 0);
-  assert.equal(download.progress.blocked, 1);
-  assert.equal(download.progress.hasApprovalQuestions, true);
+  const ids = request.items.map((item) => item.id);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.deepEqual(ids.sort(), expectedIds(MEMBERS));
 
-  const downloadAlpha = providerOf(download.progress, ALPHA_PROVIDER);
-  assert.equal(downloadAlpha.total, 5);
-  assert.equal(downloadAlpha.needsDecision, 2);
-  assert.equal(downloadAlpha.covered, 2);
-  assert.equal(downloadAlpha.paused, 1);
-  assert.equal(downloadAlpha.unverified, 0);
-  assert.equal(
-    downloadAlpha.total,
-    downloadAlpha.needsDecision +
-      downloadAlpha.covered +
-      downloadAlpha.paused +
-      downloadAlpha.unverified,
-  );
-  assert.deepEqual(
-    downloadAlpha.pausedItems.map((item) => item.id),
-    [memberId("alphaPaused")],
-  );
-
-  const downloadBeta = providerOf(download.progress, BETA_PROVIDER);
-  assert.equal(downloadBeta.total, 2);
-  assert.equal(downloadBeta.needsDecision, 1);
-  assert.equal(downloadBeta.covered, 1);
-  assert.equal(downloadBeta.paused, 0);
-  assert.equal(downloadBeta.unverified, 0);
-
-  // Load totals: Alpha (2 ask, 2 covered, 1 paused), Beta (0 ask, 2 covered, 0 paused).
-  assert.equal(load.progress.total, 7);
-  assert.equal(load.progress.needsDecision, 2);
-  assert.equal(load.progress.covered, 4);
-  assert.equal(load.progress.paused, 1);
-  assert.equal(load.progress.unverified, 0);
-  assert.equal(load.progress.blocked, 1);
-  assert.equal(load.progress.hasApprovalQuestions, true);
-
-  const loadAlpha = providerOf(load.progress, ALPHA_PROVIDER);
-  assert.equal(loadAlpha.total, 5);
-  assert.equal(loadAlpha.needsDecision, 2);
-  assert.equal(loadAlpha.covered, 2);
-  assert.equal(loadAlpha.paused, 1);
-  assert.equal(loadAlpha.unverified, 0);
-  assert.equal(
-    loadAlpha.total,
-    loadAlpha.needsDecision +
-      loadAlpha.covered +
-      loadAlpha.paused +
-      loadAlpha.unverified,
-  );
-
-  const loadBeta = providerOf(load.progress, BETA_PROVIDER);
-  assert.equal(loadBeta.total, 2);
-  assert.equal(loadBeta.needsDecision, 0);
-  assert.equal(loadBeta.covered, 2);
-  assert.equal(loadBeta.paused, 0);
-  assert.equal(loadBeta.unverified, 0);
-
-  // Trace each operation's ask, covered, and paused sets to exact distinct item IDs.
-  assert.deepEqual(
-    download.sorted.ask.map((item) => item.id).sort(),
-    [
-      memberId("alphaDownloadOnly"),
-      memberId("alphaBoth"),
-      memberId("betaToolAsk"),
-    ].sort(),
-  );
-  assert.deepEqual(
-    download.sorted.covered.map((item) => item.id).sort(),
-    [
-      memberId("alphaLoadOnly"),
-      memberId("alphaCovered"),
-      memberId("betaToolCovered"),
-    ].sort(),
-  );
-  assert.deepEqual(
-    download.sorted.blocked.map((item) => item.id),
-    [memberId("alphaPaused")],
-  );
-
-  assert.deepEqual(
-    load.sorted.ask.map((item) => item.id).sort(),
-    [memberId("alphaLoadOnly"), memberId("alphaBoth")].sort(),
-  );
-  assert.deepEqual(
-    load.sorted.covered.map((item) => item.id).sort(),
-    [
-      memberId("alphaDownloadOnly"),
-      memberId("alphaCovered"),
-      memberId("betaToolAsk"),
-      memberId("betaToolCovered"),
-    ].sort(),
-  );
-  assert.deepEqual(
-    load.sorted.blocked.map((item) => item.id),
-    [memberId("alphaPaused")],
-  );
-
-  // Every provider group's total reconciles with the sum of its distinct items.
-  for (const snapshot of [download, load]) {
-    const seen = new Set();
-    for (const item of snapshot.request.items) {
-      assert.equal(seen.has(item.id), false, `duplicate item id: ${item.id}`);
-      seen.add(item.id);
-    }
-    const providerSum = snapshot.progress.providers.reduce(
-      (sum, group) => sum + group.total,
-      0,
+  for (const provider of providers) {
+    const members = MEMBERS.filter((member) => member.provider === provider);
+    const rows = request.items.filter((item) => item.provider === provider);
+    const expected = expectedGroups(operation, members);
+    const group = providerOf(progress, provider);
+    checkTotals(group, expected);
+    assert.deepEqual(
+      group.pausedItems.map((item) => item.id).sort(),
+      expectedIds(expected.blocked),
     );
-    assert.equal(providerSum, snapshot.progress.total);
-    assert.equal(providerSum, seen.size);
+
+    for (const [category, entries] of Object.entries(expected)) {
+      const actual = sorted[category].filter(
+        (item) => item.provider === provider,
+      );
+      assert.deepEqual(
+        actual.map((item) => item.id).sort(),
+        expectedIds(entries),
+        `${operation} ${provider} ${category}`,
+      );
+    }
+
+    // Allowed and soft-warning rows both count as covered.
+    for (const member of members) {
+      const id = beltReviewIdentityKey(member.identity);
+      const row = rows.find((item) => item.id === id);
+      assert.ok(row, `${operation} ${provider} missing ${id}`);
+      const mode = member.modes[operation];
+      assert.equal(
+        row.decision.outcome,
+        mode === "ask" ? "approval-required" : mode,
+      );
+      assert.equal(row.version, member.version);
+    }
+  }
+}
+
+test("provider group totals reconcile with distinct underlying operation decisions", () => {
+  for (const operation of ["download", "load"]) {
+    checkProviderTotals(operation, buildSnapshot(operation));
   }
 });
 
@@ -486,78 +451,89 @@ test("download-only, load-only, and both items are separated without asking twic
   assert.equal(loadAskIds.has(memberId("alphaBoth")), true);
 });
 
-test("rendered rows retain versions, flags, trust labels, and provider headings across operations", () => {
-  for (const [label, snapshot, expectedHeadings] of [
-    ["download", buildSnapshot("download"), [ALPHA_PROVIDER, BETA_PROVIDER]],
-    ["load", buildSnapshot("load"), [ALPHA_PROVIDER]],
-  ]) {
-    assert.deepEqual(
-      askHeadings(snapshot.html),
-      expectedHeadings,
-      `${label}: provider headings mismatch`,
-    );
-    assert.match(snapshot.html, /Progress by provider \(2\)/);
-
-    for (const group of snapshot.progress.providers) {
-      assert.ok(
-        snapshot.html.includes(group.summary),
-        `${label}: missing summary for ${group.provider}`,
+function checkRenderedRows(html, operation, heading, members) {
+  const section = sectionHtmlFor(html, `${heading}: ${members.length}`);
+  const rows = [];
+  let provider;
+  for (const [, label, body] of section.matchAll(
+    /<h3>([^<]+)<\/h3>|<section>(.*?)<\/section>/gs,
+  )) {
+    if (label !== undefined) {
+      provider = unescapeHtml(label);
+    } else {
+      const fields = [...body.matchAll(/<p>(.*?)<\/p>/gs)].map(([, field]) =>
+        unescapeHtml(field),
       );
+      rows.push({ provider, fields });
+    }
+  }
+
+  assert.equal(rows.length, members.length, `${operation} ${heading}`);
+  for (const member of members) {
+    const name = `${member.kind}: <strong>${member.name}</strong>`;
+    const matches = rows.filter((row) => row.fields.includes(name));
+    const context = `${operation} ${heading} ${member.name}`;
+    assert.equal(matches.length, 1, context);
+    const [row] = matches;
+    const expected = [
+      name,
+      `Version: ${member.version}`,
+      `Trust: ${member.trust}`,
+      `Flags: ${member.flags.length ? member.flags.join(", ") : "No flags"}`,
+    ];
+    const mode = member.modes[operation];
+    if (mode === "ask") {
+      assert.equal(row.provider, member.provider, context);
+    } else {
+      expected.push(`Provider: ${member.provider}`);
     }
 
-    const askSection = sectionHtmlFor(
-      snapshot.html,
-      `Items needing approval: ${snapshot.sorted.ask.length}`,
-    );
-    const coveredSection = sectionHtmlFor(
-      snapshot.html,
-      `Covered items: ${snapshot.sorted.covered.length}`,
-    );
-    const blockedSection = sectionHtmlFor(
-      snapshot.html,
-      `Blocked items: ${snapshot.sorted.blocked.length}`,
-    );
-
-    const checkRow = (section, item) => {
-      assert.ok(
-        section.includes(`Version: ${item.version}`),
-        `${label}: missing version for ${item.id}`,
-      );
-      assert.ok(
-        section.includes(`Trust: ${item.trust}`),
-        `${label}: missing trust for ${item.id}`,
-      );
-      const expectedFlags =
-        item.flags.length === 0 ? "No flags" : item.flags.join(", ");
-      assert.ok(
-        section.includes(`Flags: ${expectedFlags}`),
-        `${label}: missing flags (${expectedFlags}) for ${item.id}`,
-      );
-    };
-
-    for (const item of snapshot.sorted.ask) checkRow(askSection, item);
-    for (const item of snapshot.sorted.covered) {
-      checkRow(coveredSection, item);
-      if (item.decision.outcome === "soft-warning") {
-        assert.ok(
-          coveredSection.includes(item.decision.reason),
-          `${label}: missing soft-warning reason for ${item.id}`,
-        );
+    if (mode === "soft-warning" || mode === "paused") {
+      const { reason } = decideForMember(member, operation);
+      if (mode === "soft-warning") {
+        expected.push(`${member.name}: ${reason}`);
+      } else {
+        expected.push(`${member.kind}: ${member.name} — ${reason}`);
       }
     }
-    for (const item of snapshot.sorted.blocked) {
-      checkRow(blockedSection, item);
-      assert.ok(
-        blockedSection.includes(item.decision.reason),
-        `${label}: missing paused reason in blocked section for ${item.id}`,
-      );
-      assert.ok(
-        snapshot.html.includes(
-          `${item.kind}: ${item.name} (${item.version}) — ${item.decision.reason}`,
-        ),
-        `${label}: missing paused reason in progress section for ${item.id}`,
-      );
-    }
+    assert.deepEqual(row.fields.sort(), expected.sort(), context);
+  }
+}
+
+function checkRenderedReview(operation, { html, progress }) {
+  const { ask, covered, blocked } = expectedGroups(operation);
+  assert.deepEqual(askHeadings(html), [
+    ...new Set(ask.map((member) => member.provider)),
+  ]);
+  const summary = sectionHtmlFor(
+    html,
+    `Progress by provider (${progress.providers.length})`,
+  );
+  for (const group of progress.providers) {
+    const paused = blocked.filter(
+      (member) => member.provider === group.provider,
+    );
+    const reasons = paused.map((member) => {
+      const { reason } = decideForMember(member, operation);
+      return `<li>${member.kind}: ${member.name} (${member.version}) — ${reason}</li>`;
+    });
+    const details = reasons.length ? `<ul>${reasons.join("")}</ul>` : "";
+    assert.ok(
+      summary.includes(
+        `<li><strong>${group.provider}</strong><p>${group.summary}</p><p>Total rows: ${group.total}</p>${details}</li>`,
+      ),
+      `${operation} missing summary for ${group.provider}`,
+    );
+  }
+
+  checkRenderedRows(html, operation, "Items needing approval", ask);
+  checkRenderedRows(html, operation, "Covered items", covered);
+  checkRenderedRows(html, operation, "Blocked items", blocked);
+}
+
+test("rendered rows retain versions, flags, trust labels, and provider headings across operations", () => {
+  for (const operation of ["download", "load"]) {
+    checkRenderedReview(operation, buildSnapshot(operation));
   }
 });
 
@@ -565,6 +541,8 @@ test("reordering providers and items preserves totals, headings, and asked rows"
   for (const operation of ["download", "load"]) {
     const forward = buildSnapshot(operation, false);
     const reversed = buildSnapshot(operation, true);
+    checkProviderTotals(operation, reversed);
+    checkRenderedReview(operation, reversed);
 
     assert.deepEqual(reversed.progress, {
       ...forward.progress,
@@ -572,65 +550,75 @@ test("reordering providers and items preserves totals, headings, and asked rows"
     });
     assert.deepEqual(askHeadings(reversed.html), askHeadings(forward.html));
     assert.deepEqual(hiddenItems(reversed.html), hiddenItems(forward.html));
-    assert.deepEqual(
-      reversed.sorted.covered.map((item) => item.id).sort(),
-      forward.sorted.covered.map((item) => item.id).sort(),
+  }
+});
+
+test("identical approval questions cannot be submitted to the other operation", () => {
+  // Omit operation-specific questions so only sync-index needs approval.
+  const shared = MEMBERS.filter(
+    ({ modes }) => (modes.download === "ask") === (modes.load === "ask"),
+  );
+  const belt = buildBelt(false, shared);
+  function review(operation) {
+    const facts = buildFacts(operation, false, shared);
+    const request = deepFreeze(
+      beltReviewRequest(belt, `shared-${operation}`, facts),
     );
-    assert.deepEqual(
-      reversed.sorted.blocked.map((item) => item.id).sort(),
-      forward.sorted.blocked.map((item) => item.id).sort(),
+    const form = approvalForm(
+      renderNodes(beltReviewProgressView(request, []).body),
     );
+    assert.deepEqual(form.request, [request.requestId]);
+    return { request, form };
+  }
+
+  const download = review("download");
+  const load = review("load");
+  const both = MEMBERS.find((member) => member.key === "alphaBoth");
+  const id = beltReviewIdentityKey(both.identity);
+  assert.notEqual(download.request.requestId, load.request.requestId);
+  assert.deepEqual(download.form.item, [JSON.stringify([id, both.version])]);
+  assert.deepEqual(load.form.item, download.form.item);
+
+  for (const [source, other] of [
+    [download, load],
+    [load, download],
+  ]) {
+    assert.deepEqual(readBeltApproval(source.form, source.request), {
+      ok: true,
+      approved: [{ id, version: both.version }],
+    });
+    assert.equal(readBeltApproval(source.form, other.request).ok, false);
   }
 });
 
 test("approval submission stays fail-closed across operations and incomplete facts", () => {
   const download = buildSnapshot("download");
   const load = buildSnapshot("load");
+  const downloadForm = approvalForm(download.html);
+  const loadForm = approvalForm(load.html);
 
-  const downloadPayload = hiddenItems(download.html).map((pair) =>
-    JSON.stringify(pair),
-  );
-  const loadPayload = hiddenItems(load.html).map((pair) =>
-    JSON.stringify(pair),
-  );
+  for (const [snapshot, form, otherForm] of [
+    [download, downloadForm, loadForm],
+    [load, loadForm, downloadForm],
+  ]) {
+    const { request, sorted } = snapshot;
+    assert.deepEqual(readBeltApproval(form, request), {
+      ok: true,
+      approved: sorted.ask.map(({ id, version }) => ({ id, version })),
+    });
 
-  const accepted = readBeltApproval(
-    { request: [download.request.requestId], item: downloadPayload },
-    download.request,
-  );
-  assert.equal(accepted.ok, true);
-  assert.deepEqual(
-    accepted.approved,
-    download.sorted.ask.map(({ id, version }) => ({ id, version })),
-  );
-
-  // Cross-operation submission is refused.
-  assert.equal(
-    readBeltApproval(
-      { request: [load.request.requestId], item: downloadPayload },
-      load.request,
-    ).ok,
-    false,
-  );
-  assert.equal(
-    readBeltApproval(
-      { request: [download.request.requestId], item: loadPayload },
-      download.request,
-    ).ok,
-    false,
-  );
-
-  // Duplicate item payload is refused.
-  assert.equal(
-    readBeltApproval(
-      {
-        request: [download.request.requestId],
-        item: [downloadPayload[0], ...downloadPayload],
-      },
-      download.request,
-    ).ok,
-    false,
-  );
+    // Keep the correct request ID while varying the submitted items.
+    const [first, ...rest] = form.item;
+    const [id, version] = JSON.parse(first);
+    for (const item of [
+      otherForm.item,
+      [first, ...form.item],
+      [JSON.stringify([id, commit("9")]), ...rest],
+      [JSON.stringify([memberId("alphaCovered"), version]), ...rest],
+    ]) {
+      assert.equal(readBeltApproval({ ...form, item }, request).ok, false);
+    }
+  }
 
   // Incomplete facts fail closed to unverified across the whole request.
   const incompleteRequest = beltReviewRequest(
