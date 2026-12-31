@@ -12,6 +12,7 @@ import {
   type BeltUpdateResult,
 } from "../../core/src/belt-update-offer.ts";
 import { taskText } from "../../core/src/index-entry.ts";
+import type { LibraryIndividualReader } from "../../core/src/library-individual-read-reconciliation.ts";
 import { readLibrarySearchSnapshot } from "../../core/src/library-search-snapshot.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
@@ -33,7 +34,8 @@ type DiscoveryChoice = {
 export type BeltUpdateDiscoveryImpact = {
   reviewed: Pick<LibraryEntry, "name" | "origin" | "version">;
   proposedName: string;
-  baseChanged: boolean;
+  /** Null when the reviewed text could not be checked. */
+  baseChanged: boolean | null;
   update: DiscoveryChoice;
   saveAsNew: DiscoveryChoice;
 };
@@ -48,6 +50,7 @@ function matchesReview(
 ): boolean {
   return (
     current !== undefined &&
+    current.id === reviewed.id &&
     current.origin === reviewed.origin &&
     current.name === reviewed.name &&
     current.version === reviewed.version &&
@@ -57,47 +60,94 @@ function matchesReview(
 
 type DiscoveryListing = {
   entries: readonly LibraryEntry[];
-  /** Pass the filenames from list() to confirm a new name is available. */
+  /** The unreadable filenames returned by list(). */
   unreadable?: readonly string[];
   /** Omit if the library directory's filename comparison rules are unknown. */
   caseSensitiveFilenames?: boolean;
+  /** Canonical reads from the same library, including files omitted by list(). */
+  reader?: Pick<BeltUpdateLibrary, "get"> & LibraryIndividualReader;
 };
 
 class DestinationUnavailable extends Error {}
 
-function checkDestination(
-  file: string,
-  { unreadable, caseSensitiveFilenames }: DiscoveryListing,
-): void {
-  if (!unreadable) {
-    throw new DestinationUnavailable(
-      "The saved destination could not be checked. Refresh the library listing.",
-    );
+const validId = /^[a-f0-9]{64}$/;
+
+// list() only considers the literal ".json" suffix. A negative listing
+// cannot rule out aliases such as ".JSON" on case-insensitive storage.
+async function readOriginal(
+  id: string,
+  listed: LibraryEntry | undefined,
+  { reader, unreadable, caseSensitiveFilenames }: DiscoveryListing,
+): Promise<LibraryEntry | undefined | null> {
+  if (!validId.test(id)) return undefined;
+  if (reader) {
+    try {
+      return await reader.get(id);
+    } catch {
+      return null;
+    }
   }
-  // Only the generated filename is canonical lowercase. Belt names retain case.
-  const match = unreadable.some((name) =>
-    caseSensitiveFilenames ? name === file : name.toLowerCase() === file,
-  );
-  if (!match) return;
-  if (caseSensitiveFilenames === undefined && !unreadable.includes(file)) {
-    throw new DestinationUnavailable(
-      "The saved destination could not be confirmed. An unreadable filename differs only in case.",
-    );
-  }
-  throw new DestinationUnavailable(
-    "The saved destination is unreadable. No copy would be added.",
-  );
+  if (listed) return listed;
+  if (
+    caseSensitiveFilenames &&
+    unreadable &&
+    !unreadable.includes(`${id}.json`)
+  )
+    return undefined;
+  return null;
 }
 
-// Each answer gets its own store. Compare the exact reviewed text, including
-// formatting edits, and reserve new names only within the destination origin.
+async function checkDestination(
+  next: LibraryEntry,
+  { reader, entries, unreadable, caseSensitiveFilenames }: DiscoveryListing,
+): Promise<LibraryEntry | undefined> {
+  if (reader) {
+    // get() treats malformed files as missing, but they block create-only saves.
+    try {
+      return await reader.readOrThrow(next.id);
+    } catch {
+      throw new DestinationUnavailable(
+        "The saved destination could not be confirmed because it could not be read.",
+      );
+    }
+  }
+  const existing = entries.find(
+    (entry) =>
+      entry.id === next.id ||
+      (entry.origin === next.origin && entry.name === next.name),
+  );
+  if (existing) return existing;
+  if (!unreadable) {
+    throw new DestinationUnavailable(
+      "The saved destination could not be checked.",
+    );
+  }
+  const file = `${next.id}.json`;
+  if (
+    unreadable.includes(file) ||
+    (caseSensitiveFilenames === false &&
+      unreadable.some((name) => name.toLowerCase() === file))
+  ) {
+    throw new DestinationUnavailable(
+      "The listing marks the saved destination as unreadable. No copy would be added.",
+    );
+  }
+  if (!caseSensitiveFilenames) {
+    throw new DestinationUnavailable(
+      "The saved destination could not be confirmed. The listing may omit files with different capitalization.",
+    );
+  }
+  return undefined;
+}
+
+// Each answer gets its own store seeded with the same canonical read.
 function projectionLibrary(
   listing: DiscoveryListing,
   reviewed: LibraryEntry,
+  current: LibraryEntry | undefined | null,
 ): BeltUpdateLibrary {
-  const store = new Map(
-    listing.entries.map((entry) => [entry.id, { ...entry }]),
-  );
+  const store = new Map<string, LibraryEntry>();
+  if (current) store.set(current.id, current);
 
   function prepare(
     text: string,
@@ -132,29 +182,28 @@ function projectionLibrary(
     async put(text, origin) {
       const next = prepare(text, origin);
       if ("status" in next) return next;
-      for (const existing of store.values()) {
-        if (
-          existing.id === next.id ||
-          (existing.origin === origin && existing.name === next.name)
-        ) {
-          return { status: "exists", entry: existing };
-        }
-      }
-      checkDestination(`${next.id}.json`, listing);
+      const existing = await checkDestination(next, listing);
+      if (existing) return { status: "exists", entry: existing };
       return write(next);
     },
     async replaceIfUnchanged(id, expectedText, text, origin) {
-      if (!/^[a-f0-9]{64}$/.test(id)) return { status: "changed" };
+      if (!validId.test(id)) return { status: "changed" };
       const next = prepare(text, origin);
       if ("status" in next) return next;
       if (
         next.id !== id ||
-        !matchesReview(store.get(id), reviewed) ||
+        id !== reviewed.id ||
         origin !== reviewed.origin ||
         expectedText !== reviewed.text
       ) {
         return { status: "changed" };
       }
+      if (current === null) {
+        throw new DestinationUnavailable(
+          "The original belt could not be confirmed for an update.",
+        );
+      }
+      if (!matchesReview(store.get(id), reviewed)) return { status: "changed" };
       return write(next);
     },
   };
@@ -196,13 +245,15 @@ export async function previewBeltUpdateDiscovery(
   const { offer, entries, proposedName } = input;
   const { name, version, origin, id, text } = offer.entry;
   const reviewed = parse(text, origin);
-  const current = entries.find((entry) => entry.id === id);
-  const baseChanged = !matchesReview(current, offer.entry);
+  const listed = entries.find((entry) => entry.id === id);
+  const current = await readOriginal(id, listed, input);
+  const baseChanged =
+    current === null ? null : !matchesReview(current, offer.entry);
 
   async function project(
     choice: "update" | "save-as-new",
   ): Promise<DiscoveryChoice> {
-    const library = projectionLibrary(input, offer.entry);
+    const library = projectionLibrary(input, offer.entry, current);
     const answer =
       choice === "update" ? { choice } : { choice, name: proposedName };
     const outcome:
@@ -233,8 +284,9 @@ export async function previewBeltUpdateDiscovery(
           ? outcome.problems[0]
           : null,
       result: "entry" in outcome ? await discoveryBelt(outcome.entry) : null,
+      // A canonical read can verify an update without making a hidden file searchable.
       original:
-        outcome.status === "updated"
+        outcome.status === "updated" || !listed
           ? null
           : await discoveryBelt(await library.get(id)),
     };
@@ -302,7 +354,9 @@ function choiceDetails(
         el(
           "p",
           {},
-          `This version replaces ${identity(impact.reviewed)} in local search.`,
+          impact.saveAsNew.original
+            ? `This version replaces ${identity(impact.reviewed)} in local search.`
+            : "The original can be updated by ID. Visibility of the new version in local search could not be confirmed.",
         ),
       );
       return nodes;
@@ -339,6 +393,14 @@ function choiceDetails(
     nodes.push(
       el("p", {}, "The current original remains available unchanged."),
       ...beltDetails(choice.original),
+    );
+  } else if (impact.baseChanged === null) {
+    nodes.push(
+      el(
+        "p",
+        {},
+        "The original's availability in local search could not be confirmed.",
+      ),
     );
   } else {
     nodes.push(el("p", {}, "The original is unavailable in local search."));

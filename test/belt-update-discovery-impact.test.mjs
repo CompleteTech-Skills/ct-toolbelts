@@ -6,6 +6,7 @@ import {
   mkdtemp,
   readdir,
   readFile,
+  rename,
   rm,
   writeFile,
 } from "node:fs/promises";
@@ -86,7 +87,7 @@ async function sessionOffer(base, localOnly = false) {
 }
 
 // Adapt the case-insensitive filesystem from library-case-distinct-names.test.mjs
-// for the create-only save and its subsequent read.
+// for create-only saves and in-place replacements.
 function caseInsensitiveFs(root) {
   async function existingPath(filename) {
     if (dirname(filename) !== root) return filename;
@@ -106,6 +107,9 @@ function caseInsensitiveFs(root) {
     },
     async link(source, target) {
       return link(source, await existingPath(target));
+    },
+    async rename(source, target) {
+      return rename(source, await existingPath(target));
     },
   };
 }
@@ -128,7 +132,14 @@ async function fileLibrary(t, current, filesystem = () => ({})) {
 }
 
 async function preview(offer, entries, name = proposedName, unreadable = []) {
-  const input = { offer, entries, unreadable, proposedName: name };
+  // These fixtures model complete listings on case-sensitive storage.
+  const input = {
+    offer,
+    entries,
+    unreadable,
+    proposedName: name,
+    caseSensitiveFilenames: true,
+  };
   const before = structuredClone(input);
   const impact = await previewBeltUpdateDiscovery(input);
   assert.deepEqual(input, before);
@@ -287,6 +298,89 @@ test("a case-insensitive save cannot claim a differently cased unreadable file",
   assert.deepEqual(await library.list(), listing);
 });
 
+test("an unlisted .JSON file can block a copy even with an empty unreadable list", async (t) => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  const { library, root } = await fileLibrary(t, base, caseInsensitiveFs);
+  const { id } = entry("saved", { name: proposedName });
+  const path = join(root, `${id}.JSON`);
+  await writeFile(path, "{}");
+  const listing = await library.list();
+  assert.deepEqual(listing, { entries: [base], unreadable: [] });
+  const impact = await previewBeltUpdateDiscovery({
+    offer,
+    ...listing,
+    proposedName,
+    caseSensitiveFilenames: false,
+    reader: library,
+  });
+  assert.equal(impact.update.status, "updated");
+  assert.equal(impact.saveAsNew.status, "unavailable");
+  assert.equal(impact.saveAsNew.result, null);
+  assert.match(impact.saveAsNew.problem, /could not be confirmed/i);
+  const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+  assert.doesNotMatch(html, /1\.0\.0|[a-f0-9]{64}/i);
+  assert.equal(await readFile(path, "utf8"), "{}");
+  assert.deepEqual(await library.list(), listing);
+  await assert.rejects(
+    answerBeltUpdate({
+      offer,
+      belt: JSON.parse(base.text),
+      library,
+      answer: { choice: "save-as-new", name: proposedName },
+    }),
+    LibraryClaimReadError,
+  );
+});
+
+test("a listing cannot rule out an unlisted copy destination unless filenames are case-sensitive", async () => {
+  const base = entry("imported");
+  const offer = await sessionOffer(base);
+  const input = { offer, entries: [base], unreadable: [], proposedName };
+  for (const caseSensitiveFilenames of [false, undefined]) {
+    const { update, saveAsNew } = await previewBeltUpdateDiscovery({
+      ...input,
+      caseSensitiveFilenames,
+    });
+    assert.equal(update.status, "updated");
+    assert.equal(saveAsNew.status, "unavailable");
+    assert.equal(saveAsNew.result, null);
+    assert.match(saveAsNew.problem, /could not be confirmed/i);
+  }
+  const sensitive = await previewBeltUpdateDiscovery({
+    ...input,
+    caseSensitiveFilenames: true,
+  });
+  assert.equal(sensitive.saveAsNew.status, "saved");
+});
+
+test("a readable mixed-case destination omitted by search still owns the saved name", async (t) => {
+  const base = entry("imported");
+  const offer = await sessionOffer(base);
+  const { library, root } = await fileLibrary(t, base, caseInsensitiveFs);
+  const taken = entry("saved", { name: proposedName });
+  assert.equal((await library.put(taken.text, taken.origin)).status, "stored");
+  await rename(join(root, `${taken.id}.json`), join(root, `${taken.id}.JsOn`));
+  const listing = await library.list();
+  assert.deepEqual(listing, { entries: [base], unreadable: [] });
+  const impact = await previewBeltUpdateDiscovery({
+    offer,
+    ...listing,
+    proposedName,
+    reader: library,
+  });
+  const actual = await answerBeltUpdate({
+    offer,
+    library,
+    belt: JSON.parse(base.text),
+    answer: { choice: "save-as-new", name: proposedName },
+  });
+  assert.equal(actual.status, "name-taken");
+  assert.equal(impact.saveAsNew.status, actual.status);
+  assert.equal(impact.saveAsNew.result, null);
+  assert.deepEqual(await library.get(taken.id), taken);
+});
+
 test("a case-only filename match needs known storage rules, and belt names stay distinct", async () => {
   const base = entry("saved", curated);
   const offer = await sessionOffer(base);
@@ -314,6 +408,15 @@ test("a case-only filename match needs known storage rules, and belt names stay 
     ...input,
     caseSensitiveFilenames: false,
     proposedName: "RELEASE-COPY",
+    reader: {
+      async get(id) {
+        return input.entries.find((entry) => entry.id === id);
+      },
+      async readOrThrow(id) {
+        assert.equal(id, entry("saved", { name: "RELEASE-COPY" }).id);
+        return undefined;
+      },
+    },
   });
   assert.equal(distinct.saveAsNew.status, "saved");
   assert.equal(distinct.saveAsNew.result.name, "RELEASE-COPY");
@@ -331,6 +434,132 @@ test("readable entries alone cannot confirm that a saved destination is free", a
   assert.equal(saveAsNew.status, "unavailable");
   assert.equal(saveAsNew.result, null);
   assert.match(saveAsNew.problem, /could not be checked/i);
+});
+
+test("a case-renamed original can be updated by ID without appearing in search", async (t) => {
+  const base = entry("saved", curated);
+  const { library, root } = await fileLibrary(t, base, caseInsensitiveFs);
+  const file = `${base.id.toUpperCase()}.json`;
+  await rename(join(root, `${base.id}.json`), join(root, file));
+  const listing = await library.list();
+  assert.deepEqual(listing, { entries: [], unreadable: [file] });
+  const current = await library.get(base.id);
+  assert.deepEqual(current, base);
+  const offer = await sessionOffer(current);
+  const impact = await previewBeltUpdateDiscovery({
+    offer,
+    ...listing,
+    proposedName,
+    caseSensitiveFilenames: false,
+    reader: library,
+  });
+  assert.deepEqual(await library.get(base.id), base);
+  assert.deepEqual(await library.list(), listing);
+  assert.equal(impact.baseChanged, false);
+  assert.equal(impact.update.status, "updated");
+  assert.equal(impact.update.result.version, "2.10.0");
+  assert.equal(impact.saveAsNew.status, "saved");
+  assert.equal(impact.saveAsNew.original, null);
+  const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+  assert.doesNotMatch(
+    html,
+    /fresh offer|later edits|remains available|[a-f0-9]{64}/i,
+  );
+  assert.match(html, /local search.*could not be confirmed/i);
+
+  const actual = await answerBeltUpdate({
+    offer,
+    library,
+    belt: JSON.parse(base.text),
+    answer: { choice: "update" },
+  });
+  assert.equal(actual.status, impact.update.status);
+  assert.equal(actual.entry.version, impact.update.result.version);
+  assert.equal((await library.get(base.id)).version, actual.entry.version);
+  assert.deepEqual(await library.list(), listing);
+});
+
+test("an original missing from search alone does not establish a change on storage with possible aliases", async () => {
+  const base = entry("imported", curated);
+  const offer = await sessionOffer(base);
+  for (const unreadable of [[`${base.id.toUpperCase()}.json`], []]) {
+    const input = { offer, entries: [], unreadable, proposedName };
+    for (const caseSensitiveFilenames of [false, undefined]) {
+      const impact = await previewBeltUpdateDiscovery({
+        ...input,
+        caseSensitiveFilenames,
+      });
+      assert.equal(impact.baseChanged, null);
+      assert.equal(impact.update.status, "unavailable");
+      assert.equal(impact.update.result, null);
+      assert.match(impact.update.problem, /could not be confirmed/i);
+      const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+      assert.doesNotMatch(html, /fresh offer|later edits/i);
+    }
+    const sensitive = await previewBeltUpdateDiscovery({
+      ...input,
+      caseSensitiveFilenames: true,
+    });
+    assert.equal(sensitive.baseChanged, true);
+    assert.equal(sensitive.update.status, "changed");
+  }
+});
+
+test("a fresh read supersedes stale search details for an edited or missing original", async () => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  const edited = entry("saved", { tasks: ["edit reports"] });
+  for (const current of [edited, undefined]) {
+    const impact = await previewBeltUpdateDiscovery({
+      offer,
+      entries: [base],
+      proposedName,
+      reader: {
+        async get(id) {
+          return id === base.id ? current : undefined;
+        },
+        async readOrThrow() {
+          return undefined;
+        },
+      },
+    });
+    assert.equal(impact.baseChanged, true);
+    assert.equal(impact.update.status, "changed");
+    assert.deepEqual(
+      impact.update.original?.tasks,
+      current && ["edit reports"],
+    );
+    assert.deepEqual(impact.saveAsNew.original, impact.update.original);
+    assert.deepEqual(impact.saveAsNew.result.tasks, curated.tasks);
+  }
+});
+
+test("a failed original lookup leaves the update unconfirmed and the copy independent", async () => {
+  const base = entry("saved", curated);
+  const offer = await sessionOffer(base);
+  const reader = {
+    async get() {
+      throw new Error("internal read detail");
+    },
+    async readOrThrow() {
+      return undefined;
+    },
+  };
+  const impact = await previewBeltUpdateDiscovery({
+    offer,
+    entries: [base],
+    unreadable: [],
+    proposedName,
+    reader,
+  });
+  assert.equal(impact.baseChanged, null);
+  assert.equal(impact.update.status, "unavailable");
+  assert.equal(impact.saveAsNew.status, "saved");
+  const html = renderNodes(beltUpdateDiscoveryView(impact).body);
+  assert.doesNotMatch(
+    html,
+    /fresh offer|later edits|internal read detail|remains available/i,
+  );
 });
 
 test("a replacement must match the destination ID even when the reviewed text is current", async () => {
