@@ -329,9 +329,12 @@ export function createFilterRecoveryScreen(
     refresh(nextSnapshot: FilterRecoverySnapshot, notice?: string): void {
       const next = cloneSnapshot(nextSnapshot);
       const view = filterRecoveryScreenView(next, { notice });
+      let resetMarker = `${current.query.text}\0`;
+      if (resetMarker === next.query.text) resetMarker += "\0";
       current = next;
+      // Make update observe a changed host query so it replaces any local edit.
+      screen.update({ ...view, query: resetMarker });
       screen.update(view);
-      screen.setQueryText(next.query.text);
     },
     snapshot(): FilterRecoverySnapshot {
       return cloneSnapshot(current);
