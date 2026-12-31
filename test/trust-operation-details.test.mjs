@@ -345,3 +345,45 @@ test("shows controls, format characters and full Unicode variation selectors in 
   assertField(html, "Version", '"v1\\ufe0f"');
   assertObservation(html, "skill:\\udb40\\udd00", "v1\\udb40\\udd01");
 });
+
+test("canonically equivalent observed item IDs stay distinct after NFC normalization", () => {
+  const ids = ["skill:caf\u00e9", "skill:cafe\u0301", "skill:cafe\u0341"];
+  const state = providerState(
+    ...ids.map((itemId) => ({
+      observedVersions: [{ itemId, version: "v1" }],
+    })),
+  );
+  const rows = renderedGrants(state);
+  const normalized = rows.map(({ html }) => html.normalize("NFC"));
+  assert.equal(new Set(normalized).size, ids.length);
+  assertField(rows[0].html, "Observed item", `"${ids[0]}"`);
+  assert.match(rows[1].html, /U\+0065 U\+0301/);
+  assert.match(rows[2].html, /U\+0065 U\+0341/);
+
+  const removed = removeTrust(state, rows[1].detail.row.key, "user");
+  assert.equal(removed.status, "removed");
+  assert.deepEqual(removed.state.grants, [state.grants[0], state.grants[2]]);
+});
+
+test("shows original code points alongside readable non-NFC text in saved fields", () => {
+  const value = "\u{2f800}";
+  const state = providerState({
+    scopeId: value,
+    itemId: value,
+    approvedVersion: value,
+    observedVersions: [{ itemId: "skill:a", version: value }],
+  });
+  state.grants[0].label = value;
+  state.grants[0].savedAt = value;
+  const [{ html }] = renderedGrants(state);
+  for (const label of [
+    "Scope ID",
+    "Item",
+    "Version",
+    "Observed version",
+    "Saved",
+  ]) {
+    assertField(html, label, `"${value}" (U+2F800)`);
+  }
+  assert.ok(html.includes(`<strong>&quot;${value}&quot; (U+2F800)</strong>`));
+});

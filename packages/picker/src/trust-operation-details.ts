@@ -131,7 +131,7 @@ export function buildTrustOperationDetails(
 
 function quoted(value: string): string {
   // Make invisible characters and whitespace that HTML collapses explicit.
-  return JSON.stringify(value).replace(
+  const readable = JSON.stringify(value).replace(
     / (?= )|[^\S ]|[\p{Cc}\p{Cf}\p{Default_Ignorable_Code_Point}]/gu,
     (character) =>
       // JSON escapes each UTF-16 code unit, including both halves of a pair.
@@ -140,6 +140,15 @@ function quoted(value: string): string {
         .map((unit) => "\\u" + unit.charCodeAt(0).toString(16).padStart(4, "0"))
         .join(""),
   );
+  // Core compares the original text even when two spellings render alike.
+  if (value === value.normalize("NFC")) return readable;
+  const points = Array.from(
+    value,
+    (character) =>
+      "U+" +
+      character.codePointAt(0)!.toString(16).toUpperCase().padStart(4, "0"),
+  );
+  return `${readable} (${points.join(" ")})`;
 }
 
 function field(
