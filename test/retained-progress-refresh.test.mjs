@@ -1,0 +1,510 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import { createRetainedProgressController } from "../packages/picker/src/retained-progress-refresh.ts";
+
+function deferred() {
+  let resolve;
+  const promise = new Promise((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+function fakeTimers() {
+  let callback;
+  return {
+    startTimer(fn) {
+      callback = fn;
+      return () => {
+        callback = undefined;
+      };
+    },
+    fire() {
+      callback?.();
+    },
+  };
+}
+
+function makeRow(overrides = {}) {
+  return {
+    id: "res-1",
+    kind: "skill",
+    name: "Lint helper",
+    provider: "example",
+    sources: ["skills.sh"],
+    trust: "Trust not known",
+    scores: [{ source: "skills.sh", label: "match", value: 8 }],
+    ...overrides,
+  };
+}
+
+function makeObservation(overrides = {}) {
+  return {
+    id: '["skill","Lint helper"]',
+    kind: "skill",
+    name: "Lint helper",
+    tokens: 900,
+    loaded: false,
+    inContext: true,
+    ...overrides,
+  };
+}
+
+function countOccurrences(text, needle) {
+  return text.split(needle).length - 1;
+}
+
+function flush() {
+  return new Promise((resolve) => setImmediate(resolve));
+}
+
+test("marks a matching result arriving late and does not repeat unchanged retained announcements", async () => {
+  const fast = deferred();
+  const late = deferred();
+  const extra = deferred();
+  const updates = [];
+
+  const retained = makeObservation({
+    id: '["skill","Lint helper"]',
+    kind: "skill",
+    name: "Lint helper",
+    tokens: 900,
+  });
+
+  const controller = createRetainedProgressController({
+    text: "lint",
+    input: "lint",
+    timeLimitMs: 1000,
+    selectedIds: ["res-unrelated", "res-retained"],
+    observations: [retained],
+    resultToUsageIds: new Map([["res-retained", retained.id]]),
+    newSession: { supported: true },
+    rowFromResult: (item, source) => makeRow({ ...item, sources: [source] }),
+    sources: [
+      { source: "fast", search: () => fast.promise },
+      { source: "late", search: () => late.promise },
+      { source: "extra", search: () => extra.promise },
+    ],
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+
+  const running = controller.start();
+
+  // First source returns only an unrelated result.
+  fast.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-unrelated", name: "Format helper" })],
+  });
+  await flush();
+
+  const afterFast = updates.at(-1);
+  assert.equal(afterFast.matched.length, 0);
+  assert.equal(afterFast.retainedItems.length, 0);
+  assert.equal(afterFast.retainedAnnouncement, null);
+  assert.deepEqual(afterFast.pendingSources, ["late", "extra"]);
+  assert.deepEqual(afterFast.selectedIds, ["res-unrelated", "res-retained"]);
+
+  const fastHtml = renderNodes(afterFast.view.body);
+  assert.doesNotMatch(fastHtml, /result-retained-/);
+  assert.doesNotMatch(fastHtml, /Start a new session/);
+  assert.doesNotMatch(fastHtml, /Still in the conversation/);
+  assert.match(fastHtml, /id="result-item-0"[^>]*checked/);
+
+  // Second source delivers the matching retained result late.
+  late.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-retained", name: "Lint helper" })],
+  });
+  await flush();
+
+  const afterLate = updates.at(-1);
+  assert.deepEqual(
+    afterLate.matched.map((badge) => badge.resultId),
+    ["res-retained"],
+  );
+  assert.deepEqual(afterLate.selectedIds, ["res-unrelated", "res-retained"]);
+  assert.deepEqual(afterLate.pendingSources, ["extra"]);
+  assert.match(
+    afterLate.retainedAnnouncement ?? "",
+    /Still in the conversation: skill Lint helper\./,
+  );
+  assert.match(
+    afterLate.view.announcement ?? "",
+    /Still in the conversation: skill Lint helper\./,
+  );
+
+  const lateHtml = renderNodes(afterLate.view.body);
+  assert.match(lateHtml, /id="result-retained-1"/);
+  assert.match(lateHtml, /aria-describedby="result-retained-1"/);
+  assert.equal(countOccurrences(lateHtml, 'value="new-session"'), 1);
+  assert.equal(countOccurrences(lateHtml, "Start a new session"), 1);
+  assert.match(lateHtml, /id="result-item-0"[^>]*checked/);
+  assert.match(lateHtml, /id="result-item-1"[^>]*checked/);
+
+  // Third source adds another unrelated result; retained list must NOT repeat.
+  extra.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-other", name: "Check links" })],
+  });
+  const finalSnapshot = await running;
+
+  assert.equal(finalSnapshot.matched.length, 1);
+  assert.equal(finalSnapshot.retainedAnnouncement, null);
+  assert.doesNotMatch(
+    finalSnapshot.view.announcement ?? "",
+    /Still in the conversation/,
+  );
+  assert.doesNotMatch(finalSnapshot.view.announcement ?? "", /Lint helper/);
+  assert.deepEqual(finalSnapshot.selectedIds, [
+    "res-unrelated",
+    "res-retained",
+  ]);
+  const finalHtml = renderNodes(finalSnapshot.view.body);
+  assert.match(finalHtml, /id="result-retained-1"/);
+  assert.equal(countOccurrences(finalHtml, 'value="new-session"'), 1);
+});
+
+test("does not mark an unrelated same-name result, mismatched kind, or belt row", async () => {
+  const retainedSkill = makeObservation({
+    id: '["skill","Lint helper"]',
+    kind: "skill",
+    name: "Lint helper",
+    tokens: 600,
+  });
+
+  const controller = createRetainedProgressController({
+    text: "lint",
+    input: "lint",
+    timeLimitMs: 1000,
+    observations: [retainedSkill],
+    resultToUsageIds: new Map([
+      ["res-retained", retainedSkill.id],
+      ["res-tool-mismatch", retainedSkill.id],
+      ["res-belt", retainedSkill.id],
+    ]),
+    newSession: { supported: true },
+    rowFromResult: (item, source) => makeRow({ ...item, sources: [source] }),
+    sources: [
+      {
+        source: "catalog",
+        search: async () => ({
+          ok: true,
+          results: [
+            makeRow({ id: "res-retained", kind: "skill", name: "Lint helper" }),
+            makeRow({
+              id: "res-same-name",
+              kind: "skill",
+              name: "Lint helper",
+              provider: "other-org",
+            }),
+            makeRow({
+              id: "res-tool-mismatch",
+              kind: "tool",
+              name: "Lint helper",
+            }),
+            makeRow({ id: "res-belt", kind: "belt", name: "Lint helper" }),
+          ],
+        }),
+      },
+    ],
+  });
+
+  const snapshot = await controller.start();
+  assert.deepEqual(
+    snapshot.matched.map((badge) => badge.resultId),
+    ["res-retained"],
+  );
+
+  const html = renderNodes(snapshot.view.body);
+  assert.match(html, /id="result-retained-0"/);
+  assert.doesNotMatch(html, /id="result-retained-1"/);
+  assert.doesNotMatch(html, /id="result-retained-2"/);
+  assert.doesNotMatch(html, /id="result-retained-3"/);
+  assert.match(html, /other-org/);
+  assert.equal(countOccurrences(html, 'value="new-session"'), 1);
+});
+
+test("clears badge and session offer immediately when the last retained item reloads before a timeout", async () => {
+  const fast = deferred();
+  const slow = deferred();
+  const hanging = deferred();
+  const timers = fakeTimers();
+  const updates = [];
+
+  const retained = makeObservation({
+    id: '["skill","Lint helper"]',
+    kind: "skill",
+    name: "Lint helper",
+    tokens: 1200,
+    loaded: false,
+    inContext: true,
+  });
+
+  const controller = createRetainedProgressController({
+    text: "lint",
+    input: "lint",
+    timeLimitMs: 5000,
+    startTimer: timers.startTimer,
+    selectedIds: ["res-retained"],
+    observations: [retained],
+    resultToUsageIds: new Map([["res-retained", retained.id]]),
+    newSession: { supported: true },
+    rowFromResult: (item, source) => makeRow({ ...item, sources: [source] }),
+    sources: [
+      { source: "fast", search: () => fast.promise },
+      { source: "slow", search: () => slow.promise },
+      { source: "hanging", search: () => hanging.promise },
+    ],
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+
+  const running = controller.start();
+
+  fast.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-retained", name: "Lint helper" })],
+  });
+  await flush();
+
+  const beforeReload = updates.at(-1);
+  assert.equal(beforeReload.matched.length, 1);
+  assert.deepEqual(beforeReload.pendingSources, ["slow", "hanging"]);
+  assert.match(renderNodes(beforeReload.view.body), /id="result-retained-0"/);
+  assert.match(renderNodes(beforeReload.view.body), /Start a new session/);
+
+  // Reload the retained item while both slow and hanging are still pending.
+  const afterReload = controller.updateObservations([
+    { ...retained, loaded: true, inContext: true },
+  ]);
+
+  assert.equal(afterReload.matched.length, 0);
+  assert.equal(afterReload.retainedItems.length, 0);
+  assert.deepEqual(afterReload.pendingSources, ["slow", "hanging"]);
+  assert.deepEqual(afterReload.selectedIds, ["res-retained"]);
+  assert.equal(
+    afterReload.retainedAnnouncement,
+    "No unloaded items remain in context.",
+  );
+  assert.match(
+    afterReload.view.announcement ?? "",
+    /No unloaded items remain in context\./,
+  );
+
+  const reloadedHtml = renderNodes(afterReload.view.body);
+  assert.doesNotMatch(reloadedHtml, /result-retained-/);
+  assert.doesNotMatch(reloadedHtml, /Still in the conversation/);
+  assert.doesNotMatch(reloadedHtml, /Start a new session/);
+  assert.match(reloadedHtml, /id="result-item-0"[^>]*checked/);
+
+  // Now the slow source resolves and the hanging source times out.
+  slow.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-extra", name: "Extra helper" })],
+  });
+  await flush();
+  timers.fire();
+  const finalSnapshot = await running;
+
+  assert.equal(finalSnapshot.matched.length, 0);
+  assert.equal(finalSnapshot.retainedAnnouncement, null);
+  assert.doesNotMatch(
+    finalSnapshot.view.announcement ?? "",
+    /No unloaded items remain in context/,
+  );
+  assert.deepEqual(
+    finalSnapshot.skipped.map((entry) => entry.source),
+    ["hanging"],
+  );
+  assert.deepEqual(finalSnapshot.selectedIds, ["res-retained"]);
+  assert.doesNotMatch(
+    renderNodes(finalSnapshot.view.body),
+    /Start a new session/,
+  );
+});
+
+test("updates offer to guidance when starting a new session becomes unsupported without resetting selections", async () => {
+  const fast = deferred();
+  const late = deferred();
+  const updates = [];
+
+  const retained = makeObservation({
+    id: '["tool","lint-server","check"]',
+    kind: "tool",
+    name: "check",
+    tokens: 500,
+  });
+
+  const controller = createRetainedProgressController({
+    text: "check",
+    input: "check",
+    timeLimitMs: 1000,
+    selectedIds: ["res-check"],
+    observations: [retained],
+    resultToUsageIds: new Map([["res-check", retained.id]]),
+    newSession: { supported: true },
+    rowFromResult: (item, source) => makeRow({ ...item, sources: [source] }),
+    sources: [
+      { source: "fast", search: () => fast.promise },
+      { source: "late", search: () => late.promise },
+    ],
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+
+  const running = controller.start();
+
+  fast.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-check", kind: "tool", name: "check" })],
+  });
+  await flush();
+
+  const initialHtml = renderNodes(updates.at(-1).view.body);
+  assert.equal(countOccurrences(initialHtml, 'value="new-session"'), 1);
+
+  const unsupportedReason = "Host does not support starting a new session.";
+  const afterUnsupported = controller.updateNewSession({
+    supported: false,
+    reason: unsupportedReason,
+  });
+
+  assert.equal(afterUnsupported.matched.length, 1);
+  assert.deepEqual(afterUnsupported.selectedIds, ["res-check"]);
+  assert.deepEqual(afterUnsupported.pendingSources, ["late"]);
+  assert.match(
+    afterUnsupported.retainedAnnouncement ?? "",
+    /Host does not support starting a new session\./,
+  );
+  assert.match(
+    afterUnsupported.retainedAnnouncement ?? "",
+    /Start a new session in your agent\./,
+  );
+
+  const unsupportedHtml = renderNodes(afterUnsupported.view.body);
+  assert.equal(countOccurrences(unsupportedHtml, 'value="new-session"'), 0);
+  assert.match(unsupportedHtml, /Host does not support starting a new session/);
+  assert.match(unsupportedHtml, /Start a new session in your agent\./);
+  assert.match(unsupportedHtml, /id="result-retained-0"/);
+  assert.match(unsupportedHtml, /id="result-item-0"[^>]*checked/);
+
+  // Another unrelated source arriving does not repeat the unchanged list or guidance.
+  late.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-other", kind: "tool", name: "format" })],
+  });
+  const finalSnapshot = await running;
+
+  assert.equal(finalSnapshot.retainedAnnouncement, null);
+  assert.doesNotMatch(
+    finalSnapshot.view.announcement ?? "",
+    /Host does not support starting a new session/,
+  );
+  assert.deepEqual(finalSnapshot.selectedIds, ["res-check"]);
+});
+
+test("re-announces when a second retained item arrives and keeps independent selection changes", async () => {
+  const first = deferred();
+  const second = deferred();
+  const third = deferred();
+  const updates = [];
+
+  const skillAlpha = makeObservation({
+    id: '["skill","alpha"]',
+    kind: "skill",
+    name: "alpha",
+    tokens: 800,
+  });
+  const toolBeta = makeObservation({
+    id: '["tool","srv","beta"]',
+    kind: "tool",
+    name: "beta",
+    tokens: 400,
+  });
+
+  const controller = createRetainedProgressController({
+    text: "alpha",
+    input: "alpha",
+    timeLimitMs: 1000,
+    selectedIds: ["res-alpha"],
+    observations: [skillAlpha, toolBeta],
+    resultToUsageIds: new Map([
+      ["res-alpha", skillAlpha.id],
+      ["res-beta", toolBeta.id],
+    ]),
+    newSession: { supported: true },
+    rowFromResult: (item, source) => makeRow({ ...item, sources: [source] }),
+    sources: [
+      { source: "first", search: () => first.promise },
+      { source: "second", search: () => second.promise },
+      { source: "third", search: () => third.promise },
+    ],
+    onUpdate: (snapshot) => updates.push(snapshot),
+  });
+
+  const running = controller.start();
+
+  first.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-alpha", kind: "skill", name: "alpha" })],
+  });
+  await flush();
+  assert.match(
+    updates.at(-1).retainedAnnouncement ?? "",
+    /Still in the conversation: skill alpha\./,
+  );
+
+  // User changes checkbox selection independently while search is still running.
+  const afterSelect = controller.setSelectedIds(["res-alpha", "res-beta"]);
+  assert.deepEqual(afterSelect.selectedIds, ["res-alpha", "res-beta"]);
+  assert.equal(afterSelect.retainedAnnouncement, null);
+
+  second.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-beta", kind: "tool", name: "beta" })],
+  });
+  await flush();
+  const afterSecond = updates.at(-1);
+  assert.deepEqual(afterSecond.selectedIds, ["res-alpha", "res-beta"]);
+  assert.match(
+    afterSecond.retainedAnnouncement ?? "",
+    /Still in the conversation: skill alpha, tool beta\./,
+  );
+
+  third.resolve({
+    ok: true,
+    results: [makeRow({ id: "res-gamma", kind: "skill", name: "gamma" })],
+  });
+  const finalSnapshot = await running;
+  assert.equal(finalSnapshot.retainedAnnouncement, null);
+  assert.deepEqual(finalSnapshot.selectedIds, ["res-alpha", "res-beta"]);
+});
+
+test("rejects conflicting retained sources and never starts a session", () => {
+  assert.throws(
+    () =>
+      createRetainedProgressController({
+        text: "lint",
+        input: "lint",
+        timeLimitMs: 1000,
+        observations: [makeObservation()],
+        retainedSnapshot: { staying: [] },
+        resultToUsageIds: new Map(),
+        newSession: { supported: true },
+        rowFromResult: (item, source) =>
+          makeRow({ ...item, sources: [source] }),
+        sources: [],
+      }),
+    TypeError,
+  );
+
+  const controller = createRetainedProgressController({
+    text: "lint",
+    input: "lint",
+    timeLimitMs: 1000,
+    resultToUsageIds: new Map(),
+    newSession: { supported: true },
+    rowFromResult: (item, source) => makeRow({ ...item, sources: [source] }),
+    sources: [],
+  });
+  assert.equal("startNewSession" in controller, false);
+});
