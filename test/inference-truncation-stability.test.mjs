@@ -99,6 +99,45 @@ test("treats inferred other categories as abstentions in transitions", () => {
   );
 });
 
+test("scores inferred other as empty unless the expected category is other", () => {
+  const report = measureInferenceTruncationStability([
+    {
+      id: "other-to-correct",
+      full: entry("other-to-correct", "A useful helper.", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+      abbreviated: entry("other-to-correct", "Converts a PDF to text.", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+      expected: { category: "documents-and-files" },
+    },
+    {
+      id: "expected-other",
+      full: entry("expected-other", "A useful helper.", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+      abbreviated: entry("expected-other", "A useful helper.", {
+        name: "Helper listing",
+        sourceTags: [],
+      }),
+      expected: { category: "other" },
+    },
+  ]);
+
+  assert.deepEqual(report.pairDetails[0].fields.category.labelled, {
+    full: "empty",
+    abbreviated: "correct",
+  });
+  assert.deepEqual(report.fields.category.accuracy.mistakesCorrected, []);
+  assert.deepEqual(report.pairDetails[1].fields.category.labelled, {
+    full: "correct",
+    abbreviated: "correct",
+  });
+});
+
 test("hand labels count correct answers lost and mistakes corrected, excluding unlabelled pairs", () => {
   const report = measureInferenceTruncationStability([
     {

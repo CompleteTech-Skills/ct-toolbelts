@@ -135,7 +135,12 @@ function outcome(
   value: unknown,
   expected: unknown,
 ): "correct" | "wrong" | "empty" {
-  if (value === undefined) return "empty";
+  if (
+    value === undefined ||
+    (field === "category" && value === "other" && expected !== "other")
+  ) {
+    return "empty";
+  }
   return sameValue(field, value, expected) ? "correct" : "wrong";
 }
 
