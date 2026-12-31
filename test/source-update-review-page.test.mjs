@@ -705,6 +705,47 @@ test("returning from inspection reopens it after proposeSnapshot changes content
   );
 });
 
+test("returning from inspection reopens it after open refreshes content at the same revision", () => {
+  const activeEntry = makeEntry();
+  const active = makeSnapshot(1, [activeEntry]);
+  const initialProposed = makeSnapshot(
+    2,
+    [activeEntry],
+    [makeEntry({ baseUrl: "https://mirror-a.example" })],
+  );
+  const changedProposed = makeSnapshot(
+    2,
+    [activeEntry],
+    [makeEntry({ baseUrl: "https://mirror-b.example" })],
+  );
+  let currentProposed = initialProposed;
+  const page = createSourceUpdateReviewPage({
+    activeSnapshot: active,
+    proposedSnapshot: initialProposed,
+    readProposedSnapshot: () => currentProposed,
+  });
+
+  page.open();
+  const inspected = page.submit({ action: [INSPECT_LATEST_CHANGE_ACTION] });
+  const heldReturnForm = findForm(inspected.view, RETURN_TO_INBOX_ACTION);
+  assert.ok(heldReturnForm);
+
+  currentProposed = changedProposed;
+  page.open();
+  const refreshedInspection = page.submit(heldReturnForm.fields);
+  assert.equal(refreshedInspection.status, "inspecting-change");
+  assert.equal(refreshedInspection.revision, 2);
+  assert.equal(refreshedInspection.proposalChangedDuringReview, true);
+  assert.match(
+    renderNodes(refreshedInspection.view.body),
+    /Proposal changed during review/i,
+  );
+  assert.match(
+    renderNodes(refreshedInspection.view.body),
+    /Differs in: baseUrl/,
+  );
+});
+
 test("cancels review and records cancellation intention only in memory", () => {
   const active = makeSnapshot(1, [makeEntry()]);
   const proposed = makeSnapshot(2, active.state.list.sources, [
