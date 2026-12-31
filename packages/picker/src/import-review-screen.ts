@@ -79,6 +79,33 @@ function resolvePreviewId(
   return importPreviewBinding(preview);
 }
 
+type ImportInventoryCounts = {
+  skills: number;
+  servers: number;
+  tools: number;
+};
+
+function countImportInventory(
+  belt: ImportPreviewResult["belt"],
+): ImportInventoryCounts {
+  let skills = 0;
+  let servers = 0;
+  let tools = 0;
+  for (const item of belt.items) {
+    if (item.kind === "skill") {
+      skills += 1;
+    } else {
+      servers += 1;
+      tools += item.tools.length;
+    }
+  }
+  return { skills, servers, tools };
+}
+
+function pluralize(count: number, singular: string, plural: string): string {
+  return `${count} ${count === 1 ? singular : plural}`;
+}
+
 function formatAddress(address: string | null): string {
   if (address === null || address.trim().length === 0) {
     return "Address not provided";
@@ -230,6 +257,8 @@ export function importReviewView(
       : "No description provided.";
   const previewId = resolvePreviewId(result, options);
   const rowCount = result.rows.length;
+  const inventory = countImportInventory(result.belt);
+  const inventorySummary = `${pluralize(inventory.skills, "skill", "skills")}, ${pluralize(inventory.servers, "server", "servers")}, and ${pluralize(inventory.tools, "named tool", "named tools")}`;
 
   body.push(
     el("h2", {}, name),
@@ -240,6 +269,22 @@ export function importReviewView(
       el("dd", {}, version),
       el("dt", {}, "Description"),
       el("dd", {}, description),
+    ),
+    el(
+      "section",
+      { "aria-label": "Preview summary" },
+      el("h3", {}, "Review summary"),
+      el(
+        "dl",
+        {},
+        el("dt", {}, "Skills"),
+        el("dd", {}, String(inventory.skills)),
+        el("dt", {}, "Servers"),
+        el("dd", {}, String(inventory.servers)),
+        el("dt", {}, "Named tools"),
+        el("dd", {}, String(inventory.tools)),
+      ),
+      el("p", {}, `You are reviewing ${inventorySummary}.`),
     ),
     el(
       "p",
@@ -286,7 +331,7 @@ export function importReviewView(
   return {
     title: "Import review",
     body,
-    announcement: `Preview ready for ${name} ${version}: ${rowCount} ${rowCount === 1 ? "item" : "items"}.`,
+    announcement: `Preview ready for ${name} ${version}: ${pluralize(rowCount, "item", "items")} (${inventorySummary}).`,
   };
 }
 
