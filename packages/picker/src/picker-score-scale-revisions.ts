@@ -68,9 +68,13 @@ function compareValue(
 }
 
 // A saved score is still evidence. Consult availability only on the missing side.
-function unavailableReason(state: SearchState | null | undefined) {
+function unavailableReason(
+  state: SearchState | null | undefined,
+  side: "previous" | "current",
+) {
   const reasons = new Map<string, string>();
-  if (state?.state === "results") {
+  // Pending rules out a dropped score, but a first response needs no recovery.
+  if (side === "current" && state?.state === "results") {
     for (const source of state.pendingSources ?? [])
       reasons.set(source, "pending");
   }
@@ -97,8 +101,8 @@ export function compareScoreScaleRevisions(
   const comparison = compareSourceScoreChanges(previous, current);
   if (comparison.status === "omitted") return comparison;
 
-  const wasUnavailable = unavailableReason(previous);
-  const nowUnavailable = unavailableReason(current);
+  const previousFailure = unavailableReason(previous, "previous");
+  const nowUnavailable = unavailableReason(current, "current");
   const revisions: ScoreScaleRevision[] = [];
 
   function previousOnly(
@@ -115,7 +119,7 @@ export function compareScoreScaleRevisions(
     score: ResultScore,
     kind: "added" | "result-appeared",
   ): Revision {
-    const reason = wasUnavailable(score.source);
+    const reason = previousFailure(score.source);
     return reason && !nowUnavailable(score.source)
       ? { kind: "recovered", current: score, reason }
       : { kind, current: score };

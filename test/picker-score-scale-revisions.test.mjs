@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { progressSearchState } from "../packages/picker/src/search-progress-selection.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 import {
   compareScoreScaleRevisions,
@@ -194,6 +195,54 @@ test("partial results distinguish unavailable sources, absent listings and dropp
   assert.match(html, /West.*did not list/);
   assert.match(html, /East.*pending/);
   assert.doesNotMatch(html, /timeout details|Maximum changed/);
+});
+
+function progress(rows, pendingSources, respondingSources, skipped = []) {
+  return progressSearchState({
+    text: "lint",
+    rows,
+    pendingSources,
+    respondingSources,
+    skipped,
+    exhaustive: !pendingSources.length && !skipped.length,
+    selectedIds: [],
+  }).state;
+}
+
+test("a pending source's first result appears without a recovery", () => {
+  const waiting = progress([], ["North"], 0);
+  const complete = progress([row("a", [score(4, 5)])], [], 1);
+  assert.equal(revisions(waiting, complete)[0].kind, "result-appeared");
+  assert.match(render(waiting, complete), /Result only in current search/);
+  assert.doesNotMatch(render(waiting, complete), /recovered/i);
+  assert.equal(revisions(complete, waiting)[0].kind, "source-unavailable");
+});
+
+test("a pending source can add a score to an existing result without a recovery", () => {
+  const south = score(2, 5, "South");
+  const waiting = progress([row("a", [south])], ["North"], 1);
+  const complete = progress([row("a", [south, score(4, 5)])], [], 2);
+  assert.equal(revisions(waiting, complete)[0].kind, "added");
+  assert.match(render(waiting, complete), /Score only in current results/);
+  assert.doesNotMatch(render(waiting, complete), /recovered/i);
+});
+
+test("only the source that timed out recovers when another was still searching", () => {
+  const before = progress([], ["North"], 0, [
+    { source: "South", reason: "timeout", message: "Timed out" },
+  ]);
+  const after = progress(
+    [row("a", [score(4, 5), score(2, 5, "South")])],
+    [],
+    2,
+  );
+  assert.deepEqual(
+    revisions(before, after).map((r) => [r.source, r.kind, r.reason]),
+    [
+      ["North", "result-appeared", undefined],
+      ["South", "recovered", "skipped (timeout)"],
+    ],
+  );
 });
 
 test("an offline refresh can retain a saved score or lose a whole row before recovery", () => {
