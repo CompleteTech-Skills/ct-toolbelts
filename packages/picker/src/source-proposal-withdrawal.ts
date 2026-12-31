@@ -118,13 +118,28 @@ const OUTCOME_LABELS: Readonly<Record<WaitingProposalOutcomeKind, string>> = {
   indeterminate: "Outcome not inferred",
 };
 
-function sameEntry(left: SourceEntry, right: SourceEntry): boolean {
+function remoteEnabled(
+  entry: SourceEntry,
+  availability?: Readonly<Record<string, boolean>>,
+): boolean {
+  return entry.connector === "lobehub"
+    ? (availability?.[entry.id] ?? entry.enabled)
+    : entry.enabled;
+}
+
+function sameEntry(
+  left: SourceEntry,
+  right: SourceEntry,
+  leftAvailability?: Readonly<Record<string, boolean>>,
+  rightAvailability?: Readonly<Record<string, boolean>>,
+): boolean {
   return (
     left.id === right.id &&
     left.name === right.name &&
     left.connector === right.connector &&
     left.baseUrl === right.baseUrl &&
-    left.enabled === right.enabled &&
+    remoteEnabled(left, leftAvailability) ===
+      remoteEnabled(right, rightAvailability) &&
     left.saveResults === right.saveResults &&
     left.dailyLimit === right.dailyLimit
   );
@@ -133,10 +148,19 @@ function sameEntry(left: SourceEntry, right: SourceEntry): boolean {
 function diffFields(
   before: SourceEntry,
   after: SourceEntry,
+  beforeAvailability?: Readonly<Record<string, boolean>>,
+  afterAvailability?: Readonly<Record<string, boolean>>,
 ): readonly SourceEntryField[] {
   const fields: SourceEntryField[] = [];
   for (const field of COMPARED_FIELDS) {
-    if (before[field] !== after[field]) fields.push(field);
+    if (
+      field === "enabled"
+        ? remoteEnabled(before, beforeAvailability) !==
+          remoteEnabled(after, afterAvailability)
+        : before[field] !== after[field]
+    ) {
+      fields.push(field);
+    }
   }
   return fields;
 }
@@ -414,7 +438,12 @@ export function buildSourceProposalWithdrawalReport(
           previousActive: null,
           nextProposal: null,
           nextActive: nextActiveSummary,
-          changedFields: diffFields(priorWaiting, nextActive),
+          changedFields: diffFields(
+            priorWaiting,
+            nextActive,
+            undefined,
+            next.state.lobehubAvailability,
+          ),
           relatedNotice: null,
           revisionGap: hasRevisionGap,
           inferred: true,
@@ -473,7 +502,14 @@ export function buildSourceProposalWithdrawalReport(
       continue;
     }
 
-    if (sameEntry(priorWaiting, nextActive)) {
+    if (
+      sameEntry(
+        priorWaiting,
+        nextActive,
+        undefined,
+        next.state.lobehubAvailability,
+      )
+    ) {
       outcomes.push({
         id: priorWaiting.id,
         name: priorWaiting.name,
@@ -497,7 +533,12 @@ export function buildSourceProposalWithdrawalReport(
       nextActive.baseUrl === priorActive.baseUrl &&
       nextActive.connector === priorActive.connector
     ) {
-      const changedFields = diffFields(priorActive, nextActive);
+      const changedFields = diffFields(
+        priorActive,
+        nextActive,
+        previous.state.lobehubAvailability,
+        next.state.lobehubAvailability,
+      );
       const metadataNote =
         changedFields.length > 0
           ? ` Non-destination fields updated on the active entry: ${changedFields.join(", ")}.`
@@ -531,7 +572,12 @@ export function buildSourceProposalWithdrawalReport(
       previousActive: previousActiveSummary,
       nextProposal: null,
       nextActive: nextActiveSummary,
-      changedFields: diffFields(priorActive, nextActive),
+      changedFields: diffFields(
+        priorActive,
+        nextActive,
+        previous.state.lobehubAvailability,
+        next.state.lobehubAvailability,
+      ),
       relatedNotice: null,
       revisionGap: hasRevisionGap,
       inferred: false,

@@ -420,6 +420,47 @@ test("distinguishes locally accepted proposal from withdrawal", () => {
   assert.match(report.outcomes[0].explanation, /not withdrawn/i);
 });
 
+test("matches accepted LobeHub proposals by remote availability", () => {
+  for (const optIns of [new Set(), new Set(["hub"])]) {
+    const active = makeSource({
+      id: "hub",
+      name: "Hub",
+      connector: "lobehub",
+      baseUrl: "https://hub-a.example",
+    });
+    const rev2 = deepFreeze(
+      applySourceUpdate(
+        makeState(1, [active]),
+        {
+          format: 1,
+          revision: 2,
+          sources: [{ ...active, baseUrl: "https://hub-b.example" }],
+        },
+        optIns,
+      ),
+    );
+    assert.equal(rev2.state.waiting[0].baseUrl, "https://hub-b.example");
+    const accepted = acceptSource(rev2.state, "hub", optIns);
+    const rev3 = deepFreeze(
+      applySourceUpdate(
+        accepted,
+        {
+          format: 1,
+          revision: 3,
+          sources: [{ ...active, baseUrl: "https://hub-b.example" }],
+        },
+        optIns,
+      ),
+    );
+
+    const report = buildSourceProposalWithdrawalReport(rev2, rev3);
+    assert.equal(report.counts.acceptedIntoActive, 1);
+    assert.equal(report.counts.indeterminate, 0);
+    assert.equal(report.outcomes[0].kind, "accepted-into-active");
+    assert.deepEqual(report.outcomes[0].changedFields, []);
+  }
+});
+
 test("reports an accepted proposal removed in a later revision as an active removal", () => {
   const baseSource = makeSource();
   const rev2 = deepFreeze(
