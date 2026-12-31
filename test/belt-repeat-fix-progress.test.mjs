@@ -155,6 +155,58 @@ test("pairs a still-broken item when a valid item is inserted or deleted above i
   }
 });
 
+test("documents when shifted occurrences are indistinguishable from a fix plus an addition", () => {
+  const alpha = skillYaml("alpha", { includeCommit: false });
+  const beta = skillYaml("beta", { includeCommit: false });
+  const valid = skillYaml("zeta");
+  const scenarios = [
+    {
+      name: "insertion",
+      before: beltYaml("shift-many-insert", [alpha, beta]),
+      after: beltYaml("shift-many-insert", [valid, alpha, beta]),
+      offsetBefore: beltYaml("shift-many-insert", [alpha, beta]),
+      offsetAfter: beltYaml("shift-many-insert", [
+        skillYaml("alpha"),
+        beta,
+        skillYaml("gamma", { includeCommit: false }),
+      ]),
+    },
+    {
+      name: "deletion",
+      before: beltYaml("shift-many-delete", [valid, alpha, beta]),
+      after: beltYaml("shift-many-delete", [alpha, beta]),
+      offsetBefore: beltYaml("shift-many-delete", [valid, alpha, beta]),
+      offsetAfter: beltYaml("shift-many-delete", [
+        skillYaml("gamma", { includeCommit: false }),
+        beta,
+      ]),
+    },
+  ];
+
+  for (const scenario of scenarios) {
+    const shifted = [
+      readBelt(scenario.before, "portable"),
+      readBelt(scenario.after, "portable"),
+    ];
+    const offset = [
+      readBelt(scenario.offsetBefore, "portable"),
+      readBelt(scenario.offsetAfter, "portable"),
+    ];
+    assert.deepEqual(shifted, offset, scenario.name);
+  }
+
+  const shifted = [
+    readBelt(scenarios[0].before, "portable"),
+    readBelt(scenarios[0].after, "portable"),
+  ];
+  const progress = summarizeBeltRepeatFixProgress(shifted[0], shifted[1]);
+  const [group] = progress.groups;
+  assert.ok(group);
+  assert.equal(group.survivingCount, 1);
+  assert.equal(group.resolvedCount, 1);
+  assert.equal(group.introducedCount, 1);
+});
+
 test("keeps identical advice on different fields in separate groups", () => {
   const before = beltYaml("same-advice-different-fields", [
     skillYaml("alpha", { includeCommit: false, includePath: false }),
@@ -433,6 +485,38 @@ test("treats an unreadable replacement as an interruption without claiming repai
     assert.doesNotMatch(text, /now valid/);
     assert.doesNotMatch(text, /\[resolved\]/);
   }
+});
+
+test("treats a field-specific parse failure as an interruption", () => {
+  const before = beltYaml("field-parse-interruption", [
+    skillYaml("alpha", { includeCommit: false }),
+    skillYaml("beta", { includeCommit: false }),
+  ]);
+  const malformed = before.replace(
+    "name: field-parse-interruption",
+    'name: "field-parse-interruption',
+  );
+  const previous = readBelt(before, "portable");
+  const current = readBelt(malformed, "portable");
+
+  assert.equal(previous.ok, false);
+  assert.equal(current.ok, false);
+  assert.equal(current.problems.length, 1);
+  assert.equal(current.problems[0].field, "name");
+  assert.equal(current.problems[0].message, "Malformed quoted scalar.");
+
+  const progress = summarizeBeltRepeatFixProgress(previous, current);
+  assert.equal(progress.interrupted, true);
+  assert.equal(progress.allResolved, false);
+  assert.equal(progress.interruptionProblems[0].field, "name");
+  assert.equal(progress.groups.length, 1);
+  assert.equal(progress.groups[0].status, "interrupted");
+  assert.equal(progress.groups[0].resolvedCount, 0);
+  assert.deepEqual(progress.groups[0].resolvedLocations, []);
+  assert.match(
+    formatBeltRepeatFixProgress(progress),
+    /No repairs are confirmed/,
+  );
 });
 
 test("does not mutate inputs, leak a forged belt property, or drift across CRLF", () => {

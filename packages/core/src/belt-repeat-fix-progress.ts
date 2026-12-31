@@ -110,11 +110,30 @@ function compareLocations(
   );
 }
 
+const parseFailureMessages = new Set([
+  "Belt text could not be parsed.",
+  "Belt is empty.",
+  "Block scalars are not supported.",
+  "Duplicate mapping key.",
+  "Malformed flow collection.",
+  "Malformed quoted scalar.",
+  "Mapping keys must be safe strings.",
+  "Multiline scalars are not supported.",
+  "Tab indentation is not supported.",
+  "Unsupported YAML feature.",
+  "Unexpected indentation.",
+  "Expected a mapping entry.",
+  "YAML directives and document markers are not supported.",
+  "Belt exceeds the maximum size.",
+  "Complex keys or malformed flow syntax are not supported.",
+  "Nested sequence indicators are not supported.",
+  "Unexpected indentation or multiple documents.",
+]);
+
 function isUnreadableReplacement(result: ReadBeltResult): boolean {
   return (
     !result.ok &&
-    result.problems.length === 1 &&
-    result.problems[0]?.field === "$"
+    result.problems.some((problem) => parseFailureMessages.has(problem.message))
   );
 }
 
@@ -219,10 +238,10 @@ function buildGroupProgress(
       (b.previousLine ?? b.previousLines?.[0] ?? 0),
   );
   added.sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
-  // An exact-path survivor is evidence that the document still has stable
-  // occurrences in this group. Keep separate fixes and additions distinct in
-  // that case (for example, fixing item 0 while adding a new broken item after
-  // an unchanged broken item at item 1).
+  // The tracker has already made any safe one-to-one move. Pair only when no
+  // tracked occurrence provides evidence that a fix and a new occurrence may
+  // offset one another; the diagnostic-only inputs cannot distinguish that
+  // edit from a shifted block in the ambiguous case.
   const pairedCount =
     unchanged.length === 0 && moved.length === 0 && ambiguous.length === 0
       ? Math.min(disappeared.length, added.length)
@@ -341,9 +360,7 @@ export function summarizeBeltRepeatFixProgress(
   for (const key of allKeys) {
     const prevGroup = prevByKey.get(key);
     const currGroup = currByKey.get(key);
-    if (interrupted && !prevGroup && currGroup?.fieldShape === "$") {
-      continue;
-    }
+    if (interrupted && !prevGroup) continue;
     groups.push(
       buildGroupProgress(
         key,
