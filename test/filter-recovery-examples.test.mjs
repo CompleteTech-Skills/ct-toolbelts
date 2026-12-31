@@ -37,16 +37,27 @@ function findElements(nodes, predicate, found = []) {
 }
 
 function formValues(form) {
-  const values = {};
-  for (const input of findElements(
-    form.children,
-    (node) => node.tag === "input" && node.attrs.type === "hidden",
-  )) {
-    const { name, value } = input.attrs;
-    if (typeof name === "string" && typeof value === "string") {
-      values[name] = [...(values[name] ?? []), value];
+  // HTML normalizes line endings before decoding references in attributes.
+  const html = renderNodes([form]).replace(/\r\n?/g, "\n");
+  const data = new FormData();
+  for (const [input] of html.matchAll(/<input\b[^>]*>/g)) {
+    const attrs = {};
+    for (const [, name, raw] of input.matchAll(/(\w+)="([^"]*)"/g)) {
+      attrs[name] = raw
+        .replaceAll("&#13;", "\r")
+        .replaceAll("&#39;", "'")
+        .replaceAll("&quot;", '"')
+        .replaceAll("&lt;", "<")
+        .replaceAll("&gt;", ">")
+        .replaceAll("&amp;", "&");
     }
+    assert.equal(attrs.type, "hidden");
+    data.append(attrs.name, attrs.value);
   }
+  const params = new URLSearchParams(new URLSearchParams(data).toString());
+  assert.deepEqual(params.getAll("action"), ["filter-index"]);
+  const values = {};
+  for (const [name, value] of params) (values[name] ??= []).push(value);
   return values;
 }
 
@@ -242,6 +253,114 @@ test("composes suggestRemoval and applyIndexFilters, preserves other filters, ca
         `Remove the ${s.filter} filter (${s.found} ${s.found === 1 ? "result" : "results"})`,
     ),
   );
+});
+
+test("submitting a rendered removal form preserves the exact task and previewed ID", () => {
+  for (const object of [
+    "log\r\nfiles",
+    "log\rfiles",
+    "log\nfiles",
+    'log&#13;\r&"files"',
+  ]) {
+    const entries = [
+      makeEntry("logs", "Log review", {
+        tasks: { value: [{ verb: "review", object }], origin: "stated" },
+      }),
+    ].map(checkIndexEntry);
+    const current = readIndexFilters({
+      task: ["review " + object],
+      kind: ["belt"],
+    });
+    assert.equal(current.ok, true);
+    const { suggestions } = buildFilterRecoveryExamples(
+      entries,
+      current.filters,
+    );
+    const [preview] = suggestions;
+    assert.equal(preview.filter, "kind");
+    assert.deepEqual(
+      preview.examples.map(({ id }) => id),
+      ["logs"],
+    );
+
+    const section = filterRecoveryExamplesSection(entries, current.filters);
+    const [form] = findElements([section], (node) => node.tag === "form");
+    const submitted = readIndexFilters(formValues(form));
+    assert.equal(submitted.ok, true);
+    assert.deepEqual(submitted.filters, preview.preservedFilters);
+    assert.deepEqual(
+      applyIndexFilters(entries, submitted.filters).map(({ id }) => id),
+      ["logs"],
+    );
+  }
+});
+
+function visibleText(node) {
+  return renderNodes([node])
+    .replace(/<[^>]*>/g, "")
+    .replace(/[ \t\n\f\r]+/g, " ")
+    .trim();
+}
+
+test("adds IDs to names that read alike after HTML whitespace collapse", () => {
+  const entries = [
+    makeEntry("a", "Log review"),
+    makeEntry("b", "Log  review"),
+    makeEntry("c", " LOG\t\r\n\freview "),
+  ].map(checkIndexEntry);
+  const section = filterRecoveryExamplesSection(entries, { kind: "belt" });
+  const rows = findElements([section], (node) => node.tag === "li");
+  assert.deepEqual(
+    rows.map((row) => visibleText(row).split(" — ")[0]),
+    ["Log review [id: a]", "Log review [id: b]", "LOG review [id: c]"],
+  );
+});
+
+test("duplicate names stay distinct when IDs contain whitespace or literal escapes", () => {
+  const ids = [
+    "audit one",
+    "audit  one",
+    "audit\tone",
+    "audit\r\none",
+    "audit\\u0020\\u0020one",
+    " audit one",
+  ];
+  const entries = ids.map((id) => checkIndexEntry(makeEntry(id, "Audit")));
+  const section = filterRecoveryExamplesSection(
+    entries,
+    { kind: "belt" },
+    { sampleSize: ids.length },
+  );
+  const rows = findElements([section], (node) => node.tag === "li");
+  const labels = rows.map(visibleText);
+  for (const label of labels) assert.match(label, /^Audit \[id: /);
+  assert.equal(new Set(labels).size, ids.length);
+});
+
+test("distinguishes exact task labels and kept filters despite whitespace collapse", () => {
+  const entries = ["log files", "log  files"].map((object, index) =>
+    checkIndexEntry(
+      makeEntry(String(index), "Review", {
+        tasks: { value: [{ verb: "review", object }], origin: "stated" },
+      }),
+    ),
+  );
+  const sections = entries.map((entry) =>
+    filterRecoveryExamplesSection(entries, {
+      task: "review " + entry.tasks.value[0].object,
+      kind: "belt",
+    }),
+  );
+  const tasks = sections.map((section) =>
+    visibleText(
+      findElements([section], (node) => node.tag === "li" && !node.attrs.id)[0],
+    ),
+  );
+  const summaries = sections.map((section) =>
+    visibleText(findElements([section], (node) => node.tag === "p")[1]),
+  );
+  assert.notEqual(tasks[0], tasks[1]);
+  assert.notEqual(summaries[0], summaries[1]);
 });
 
 test("distinguishes identical names including matches beyond the sample", () => {

@@ -98,7 +98,23 @@ function hasActiveFilters(filters: IndexFilters): boolean {
 }
 
 function normalizeName(name: string): string {
-  return name.trim().toLowerCase();
+  return name
+    .trim()
+    .replace(/[ \t\n\f\r]+/g, " ")
+    .toLowerCase();
+}
+
+// Keep single word spaces readable. Escape literal backslashes too so a
+// written escape and the whitespace it represents always look different.
+function displayValue(value: string): string {
+  return value.replace(/\\|\s+/gu, (part: string, offset: number) => {
+    if (part === "\\") return "\\\\";
+    if (part === " " && offset > 0 && offset + 1 < value.length) return part;
+    return Array.from(
+      part,
+      (ch) => `\\u${ch.charCodeAt(0).toString(16).padStart(4, "0")}`,
+    ).join("");
+  });
 }
 
 function countLabel(count: number): string {
@@ -116,7 +132,7 @@ function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
   for (const name of FILTER_NAMES) {
     const value = preserved[name];
     if (value !== undefined) {
-      parts.push(`${name}: ${value}`);
+      parts.push(`${name}: ${displayValue(value)}`);
     }
   }
   if (parts.length === 0) {
@@ -129,7 +145,7 @@ function preservedFilterSummary(preserved: Readonly<IndexFilters>): string {
 
 function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
   const displayName = example.duplicateName
-    ? `${example.name} [id: ${example.id}]`
+    ? `${example.name} [id: ${displayValue(example.id)}]`
     : example.name;
   const parts: ViewNode[] = [
     `${displayName} — type: ${example.kind} (${originLabel(example.kindOrigin)})`,
@@ -146,7 +162,9 @@ function exampleNodes(example: FilterRecoveryExample): ViewNode[] {
       el(
         "ul",
         {},
-        ...example.tasks.map((task) => el("li", {}, `${task} (${origin})`)),
+        ...example.tasks.map((task) =>
+          el("li", {}, `${displayValue(task)} (${origin})`),
+        ),
       ),
     );
   } else {
