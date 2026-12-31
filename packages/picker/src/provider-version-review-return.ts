@@ -351,7 +351,16 @@ export function createProviderVersionReviewReturn(
           request: request.requestId,
           returnKey: returnToken.key,
         },
-        el("button", { type: "submit" }, "Back to provider group"),
+        el(
+          "button",
+          {
+            ...(returnToken.providerTargetId === null
+              ? {}
+              : { id: returnToken.providerTargetId }),
+            type: "submit",
+          },
+          "Back to provider group",
+        ),
       ),
     ];
     return {

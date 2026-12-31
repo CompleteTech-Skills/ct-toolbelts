@@ -9,7 +9,12 @@ import {
   PROVIDER_VERSION_RETURN_ACTION,
   createProviderVersionReviewReturn,
 } from "../packages/picker/src/provider-version-review-return.ts";
-import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
+import {
+  PICKER_SCRIPT,
+  renderNodes,
+  renderPage,
+  renderUpdate,
+} from "../packages/picker/src/picker-view.ts";
 
 const decision = (outcome, reason = `${outcome} from supplied facts`) => ({
   outcome,
@@ -151,6 +156,125 @@ test("moves from a provider group to member version details and back without los
   assert.doesNotMatch(returnedHtml, /approve-belt|refuse-belt/);
   assert.doesNotMatch(renderNodes(detailView.body), /<a\b/);
   assert.doesNotMatch(renderNodes(returnedView.body), /<a\b/);
+});
+
+test("picker script restores browser focus to the provider group after return", async () => {
+  const controller = createProviderVersionReviewReturn({
+    requestId: "req-focus-return",
+    belt: "focus-return-belt",
+    items: [
+      item({ id: "alpha", provider: "Alpha" }),
+      item({ id: "beta", provider: "Beta" }),
+    ],
+  });
+  controller.handle({
+    action: [BELT_REVIEW_PROVIDER_NEXT_ACTION],
+    request: ["req-focus-return"],
+  });
+  const betaTargetId = controller.state().focusedProviderTargetId;
+  assert.ok(betaTargetId);
+  const betaEntry = controller
+    .state()
+    .versionNavigation.entries.find((entry) => entry.targetId === "beta");
+  assert.ok(betaEntry);
+  const details = controller.openVersion(betaEntry.key).view;
+  const returnHtml = renderPage(details);
+  assert.match(
+    returnHtml,
+    new RegExp(
+      `<button id="${betaTargetId}" type="submit">Back to provider group`,
+    ),
+  );
+
+  class Form {}
+  class Data {
+    constructor(form) {
+      this.entries = Object.entries(form.values).flatMap(([key, values]) =>
+        values.map((value) => [key, value]),
+      );
+    }
+    [Symbol.iterator]() {
+      return this.entries[Symbol.iterator]();
+    }
+  }
+  class Element {
+    constructor(id = "") {
+      this.id = id;
+      this.isElement = true;
+    }
+    focus() {
+      document.activeElement = this;
+    }
+  }
+  const heading = new Element("picker-heading");
+  const elements = new Map();
+  const main = {
+    set innerHTML(html) {
+      elements.clear();
+      for (const [, id] of html.matchAll(/\bid="([^"]+)"/g)) {
+        elements.set(id, new Element(id));
+      }
+    },
+  };
+  const announcement = { textContent: "" };
+  const document = {
+    activeElement: null,
+    addEventListener(_type, listener) {
+      this.submit = listener;
+    },
+    getElementById(id) {
+      if (id === "main") return main;
+      if (id === "announcement") return announcement;
+      return elements.get(id) ?? null;
+    },
+    querySelector(selector) {
+      return selector === "h1" ? heading : null;
+    },
+  };
+  class HTMLElement {
+    static [Symbol.hasInstance](value) {
+      return value?.isElement === true;
+    }
+  }
+  const fetch = async (_url, options) => {
+    const values = {};
+    for (const [key, value] of options.body) (values[key] ??= []).push(value);
+    return {
+      ok: true,
+      async json() {
+        return renderUpdate(controller.handle(values));
+      },
+    };
+  };
+  new Function(
+    "document",
+    "HTMLFormElement",
+    "HTMLElement",
+    "FormData",
+    "URLSearchParams",
+    "fetch",
+    PICKER_SCRIPT,
+  )(document, Form, HTMLElement, Data, URLSearchParams, fetch);
+  main.innerHTML = renderUpdate(details).main;
+
+  const button = elements.get(betaTargetId);
+  assert.ok(button);
+  document.activeElement = button;
+  const form = new Form();
+  form.values = {
+    action: [PROVIDER_VERSION_RETURN_ACTION],
+    request: ["req-focus-return"],
+    returnKey: [controller.state().returnToken.key],
+  };
+  await document.submit({
+    target: form,
+    submitter: button,
+    preventDefault() {},
+  });
+
+  assert.equal(controller.state().focusedProviderTargetId, betaTargetId);
+  assert.equal(document.activeElement.id, betaTargetId);
+  assert.notEqual(document.activeElement, heading);
 });
 
 test("keeps two providers with the same display label distinct across open and return", () => {
