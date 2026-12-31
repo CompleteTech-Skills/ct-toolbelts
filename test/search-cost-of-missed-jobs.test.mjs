@@ -156,16 +156,35 @@ test("reuses first-five hit criterion from compareSearches and groups by outcome
   });
   assert.deepEqual(report.groups.bothMissed.same, emptySummary());
 
-  // Plain text win stays visible even though the index spent fewer tokens (1 < 4).
+  // Include a cheaper miss and a plain-only hit even when the index cost less.
   assert.deepEqual(report.plainWins, [
     {
+      id: "miss-diff",
+      reason: "cheaperMiss",
+      wording: "different",
+      indexTokens: 3,
+      plainTokens: 2,
+      tokenDelta: 1,
+    },
+    {
       id: "plain-same",
+      reason: "plainOnly",
       wording: "same",
       indexTokens: 1,
       plainTokens: 4,
       tokenDelta: -3,
     },
   ]);
+
+  const md = missedJobCostMarkdown(report);
+  assert.ok(
+    md.includes(
+      "| miss-diff | different | 3 | 2 | +1 | Both missed, plain text used fewer tokens |",
+    ),
+  );
+  assert.ok(
+    md.includes("| plain-same | same | 1 | 4 | -3 | Only plain text hit |"),
+  );
 
   assert.deepEqual(report.missedTokens, {
     all: {
@@ -187,6 +206,39 @@ test("reuses first-five hit criterion from compareSearches and groups by outcome
       plainMissedTokens: 3,
     },
   });
+});
+
+test("reports cheaper plain hits when both methods hit and excludes ties", async () => {
+  const comparison = await compareSearches(
+    ["tie", "single-pdf-literal"].map((id) => ({
+      id,
+      query: id,
+      rightIds: ["r"],
+      wording: "same",
+    })),
+    async (query) => ({
+      ids: ["r"],
+      text: "x".repeat(4 * (query === "tie" ? 41 : 55)),
+    }),
+    async () => ({ ids: ["r"], text: "x".repeat(4 * 41) }),
+  );
+
+  const report = analyzeMissedJobCosts(comparison);
+  assert.deepEqual(report.plainWins, [
+    {
+      id: "single-pdf-literal",
+      reason: "cheaperHit",
+      wording: "same",
+      indexTokens: 55,
+      plainTokens: 41,
+      tokenDelta: 14,
+    },
+  ]);
+  assert.ok(
+    missedJobCostMarkdown(report).includes(
+      "| single-pdf-literal | same | 55 | 41 | +14 | Both hit, plain text used fewer tokens |",
+    ),
+  );
 });
 
 test("zero-token failures remain recorded in missed groups and plain wins", () => {
@@ -234,6 +286,7 @@ test("zero-token failures remain recorded in missed groups and plain wins", () =
   assert.deepEqual(report.plainWins, [
     {
       id: "zero-plain-win",
+      reason: "plainOnly",
       wording: "different",
       indexTokens: 0,
       plainTokens: 6,
@@ -284,6 +337,7 @@ test("opposite cost differences cancel in delta without hiding plain text wins",
   assert.deepEqual(report.plainWins, [
     {
       id: "index-cheaper-loss",
+      reason: "plainOnly",
       wording: "same",
       indexTokens: 2,
       plainTokens: 10,
@@ -291,6 +345,7 @@ test("opposite cost differences cancel in delta without hiding plain text wins",
     },
     {
       id: "plain-cheaper-win",
+      reason: "plainOnly",
       wording: "same",
       indexTokens: 10,
       plainTokens: 2,
@@ -460,4 +515,43 @@ test("escapes pipe and newline characters in markdown job IDs", () => {
   const md = missedJobCostMarkdown(report);
   assert.match(md, /a\\\|b c d/);
   assert.doesNotMatch(md, /a\|b\nc/);
+});
+
+test("keeps entities and Markdown punctuation literal in both job ID tables", async () => {
+  const ids = [
+    "job&1",
+    "job&amp;1",
+    "tag<b>**bold**_em_~~old~~`code`[link](url)\\|end",
+  ];
+  const comparison = await compareSearches(
+    ids.map((id) => ({ id, query: id, rightIds: ["r"], wording: "same" })),
+    async () => ({ ids: [], text: "" }),
+    async () => ({ ids: ["r"], text: "hit" }),
+  );
+
+  const report = analyzeMissedJobCosts(comparison);
+  assert.deepEqual(report.groups.plainOnly.all.jobIds, ids);
+  assert.deepEqual(
+    report.plainWins.map((win) => win.id),
+    ids,
+  );
+
+  const escaped = [
+    "job&amp;1",
+    "job&amp;amp;1",
+    "tag&lt;b&gt;\\*\\*bold\\*\\*\\_em\\_\\~\\~old\\~\\~\\`code\\`\\[link\\]\\(url\\)\\\\\\|end",
+  ];
+  const [outcomes, wins] = missedJobCostMarkdown(report).split(
+    "## Jobs where plain text wins",
+  );
+  for (const wording of ["same", "all"]) {
+    assert.ok(
+      outcomes.includes(
+        `| Only plain text hit | ${wording} | 3 | 0 | 3 | -3 | ${escaped.join(", ")} |`,
+      ),
+    );
+  }
+  for (const id of escaped) {
+    assert.ok(wins.includes(`| ${id} | same | 0 | 1 | -1 |`));
+  }
 });

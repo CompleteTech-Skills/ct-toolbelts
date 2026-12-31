@@ -23,6 +23,7 @@ export type GroupBreakdown = {
 
 export type PlainWin = {
   id: string;
+  reason: "plainOnly" | "cheaperHit" | "cheaperMiss";
   wording: Wording;
   indexTokens: number;
   plainTokens: number;
@@ -62,6 +63,12 @@ const GROUP_LABELS: Readonly<Record<OutcomeGroup, string>> = {
   bothMissed: "Both missed",
 };
 
+const WIN_REASONS: Readonly<Record<PlainWin["reason"], string>> = {
+  plainOnly: GROUP_LABELS.plainOnly,
+  cheaperHit: "Both hit, plain text used fewer tokens",
+  cheaperMiss: "Both missed, plain text used fewer tokens",
+};
+
 function compareIds(a: string, b: string): number {
   if (a < b) return -1;
   if (a > b) return 1;
@@ -69,7 +76,12 @@ function compareIds(a: string, b: string): number {
 }
 
 function escapeCell(text: string): string {
-  return text.replace(/\|/g, "\\|").replace(/\r?\n|\r/g, " ");
+  return text
+    .replace(/\r?\n|\r/g, " ")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/[\\|`*_~\[\]()!]/g, "\\$&");
 }
 
 function signed(value: number): string {
@@ -238,10 +250,17 @@ export function analyzeMissedJobCosts(
     bothMissed: buildGroupBreakdown(buckets.bothMissed),
   };
 
-  const plainWins: PlainWin[] = [...buckets.plainOnly]
+  const plainWins: PlainWin[] = comparison.jobs
+    .filter((job) => job.worse)
     .sort((a, b) => compareIds(a.id, b.id))
     .map((job) => ({
       id: job.id,
+      reason:
+        job.plain.hit !== job.index.hit
+          ? "plainOnly"
+          : job.plain.hit
+            ? "cheaperHit"
+            : "cheaperMiss",
       wording: job.wording,
       indexTokens: job.index.tokens,
       plainTokens: job.plain.tokens,
@@ -312,12 +331,12 @@ export function missedJobCostMarkdown(report: MissedJobCostReport): string {
     lines.push("None");
   } else {
     lines.push(
-      "| Job | Wording | Index tokens | Plain tokens | Token delta |",
-      "| --- | --- | ---: | ---: | ---: |",
+      "| Job | Wording | Index tokens | Plain tokens | Token delta | Reason |",
+      "| --- | --- | ---: | ---: | ---: | --- |",
     );
     for (const win of report.plainWins) {
       lines.push(
-        `| ${escapeCell(win.id)} | ${win.wording} | ${win.indexTokens} | ${win.plainTokens} | ${signed(win.tokenDelta)} |`,
+        `| ${escapeCell(win.id)} | ${win.wording} | ${win.indexTokens} | ${win.plainTokens} | ${signed(win.tokenDelta)} | ${WIN_REASONS[win.reason]} |`,
       );
     }
   }
