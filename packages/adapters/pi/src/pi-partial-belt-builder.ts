@@ -260,6 +260,7 @@ export function createPiPartialBeltBuilder(
 
   screen = createScreen(screenView(), (event: ScreenEvent) => {
     if (event.type === "close") {
+      if (ended || finishing) return;
       cancel();
       return;
     }
