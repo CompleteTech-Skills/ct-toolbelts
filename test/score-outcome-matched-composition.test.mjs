@@ -62,6 +62,27 @@ test("matches count and percentage independently within each task and agent", ()
   assert.match(markdown, /does not recommend changing the multiplier/);
 });
 
+test("summarizes distinct records when one record appears in multiple pairs", () => {
+  const report = analyzeScoreOutcomeMatchedComposition([
+    measurement("overlap", "agent-a@1", 2, 100, 10_000, "success"),
+    measurement("overlap", "agent-a@1", 2, 200, 10_000, "failure"),
+    measurement("overlap", "agent-a@1", 2, 200, 10_000, "success"),
+  ]);
+
+  const summary = report.groupSummaries["equal-count-different-percent"];
+  assert.deepEqual(summary, {
+    total: 3,
+    successes: 2,
+    failures: 1,
+    successRate: 2 / 3,
+  });
+  const markdown = formatScoreOutcomeMatchedCompositionMarkdown(report);
+  assert.match(
+    markdown,
+    /\| equal-count-different-percent \| 2 \| 3 \| 2 \| 1 \| 66\.7% \|/,
+  );
+});
+
 test("retains repeated measurements and rounded score ties; separates unknown capacity", () => {
   const report = analyzeScoreOutcomeMatchedComposition([
     measurement("repeat", "agent-a@1", 1, 100, 10_000, "success"),

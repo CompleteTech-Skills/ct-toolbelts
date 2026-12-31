@@ -60,7 +60,12 @@ function summarize(records: readonly ScoredOutcomeRecord[]): OutcomeSummary {
 }
 
 function groupSummary(pairs: readonly CompositionPair[]): OutcomeSummary {
-  return summarize(pairs.flatMap((pair) => [pair.first, pair.second]));
+  const records = new Set<ScoredOutcomeRecord>();
+  for (const pair of pairs) {
+    records.add(pair.first);
+    records.add(pair.second);
+  }
+  return summarize([...records]);
 }
 
 function pairKind(
