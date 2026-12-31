@@ -179,9 +179,45 @@ function renderRow(
   return el("li", { id: `result-${index}` }, ...children);
 }
 
+function renderSelectionSummary(picked: readonly ResultRow[]): ViewNode {
+  const skills = picked.filter((row) => row.kind === "skill").length;
+  const tools = picked.filter((row) => row.kind === "tool").length;
+  const children: ViewNode[] = [el("h2", {}, "Selected results")];
+
+  if (picked.length === 0) {
+    children.push(
+      el("p", {}, "No individual results selected (0 skills, 0 tools)."),
+    );
+  } else {
+    children.push(
+      el(
+        "p",
+        {},
+        `${countLabel(picked.length, "selected result", "selected results")}: ${countLabel(skills, "skill", "skills")}, ${countLabel(tools, "tool", "tools")}.`,
+      ),
+      el(
+        "ul",
+        { id: "selected-results-list" },
+        ...picked.map((row) =>
+          el(
+            "li",
+            { "data-selected-id": row.id },
+            row.name,
+            ` (${row.kind}, `,
+            row.provider ?? "Provider not known",
+            ")",
+          ),
+        ),
+      ),
+    );
+  }
+
+  return el("section", { id: "selection-summary" }, ...children);
+}
+
 function renderRows(
   rows: readonly ResultRow[],
-  selectedIds: readonly string[] = [],
+  selectedIds?: readonly string[],
 ): ViewNode[] {
   const selected = new Set(selectedIds);
   const nodes: ViewNode[] = [
@@ -191,6 +227,14 @@ function renderRows(
       ...rows.map((row, index) => renderRow(row, index, selected)),
     ),
   ];
+
+  // Put the summary next to its action so the heading excludes unselected rows.
+  if (selectedIds !== undefined) {
+    const picked = rows.filter(
+      (row) => row.kind !== "belt" && selected.has(row.id),
+    );
+    nodes.push(renderSelectionSummary(picked));
+  }
 
   const hasPickable = rows.some((row) => row.kind !== "belt");
   if (hasPickable) {
@@ -261,6 +305,9 @@ export function searchView(s: SearchState): PickerView {
         el("p", { class: "error" }, "You are offline. Showing saved results."),
         renderSkipped(s.skipped),
       ];
+      if (s.rows.length === 0 && s.selectedIds !== undefined) {
+        body.push(renderSelectionSummary([]));
+      }
       if (s.rows.length > 0) {
         body.push(...renderRows(s.rows, s.selectedIds));
       } else {
@@ -300,6 +347,9 @@ export function searchView(s: SearchState): PickerView {
       } else if (s.skipped.length > 0) {
         body.push(el("h2", {}, "Partial results"));
         body.push(renderSkipped(s.skipped));
+      }
+      if (s.rows.length === 0 && s.selectedIds !== undefined) {
+        body.push(renderSelectionSummary([]));
       }
       if (s.rows.length === 0) {
         if (!allFailed) {
