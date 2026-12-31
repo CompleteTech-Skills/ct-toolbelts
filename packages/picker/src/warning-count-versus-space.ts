@@ -27,9 +27,9 @@ export type WarningCountVersusSpace = {
   readonly multiplier: number;
   readonly headline: string;
   readonly itemCountContribution: number;
-  /** Null if the contribution is unavailable or outside the number range. */
+  /** Estimated from rounded totals without input. Null if unavailable or out of range. */
   readonly spaceContribution: number | null;
-  /** Null if the percentage is unavailable, even if the score is finite. */
+  /** Percentage used in the explanation. May differ from score.percentUsed or be unavailable. */
   readonly percentUsed: number | null;
   readonly estimateLabel: string | null;
   readonly includeExplanation: boolean;
@@ -110,15 +110,13 @@ type SpaceBreakdown = Pick<
   "percentUsed" | "spaceContribution"
 > & {
   leader: "item count" | "occupied space" | "tie" | null;
+  estimated?: boolean;
   comparison?: "rounded" | "inconsistent" | "precision";
 };
 
 // Round the ratio once to the nearest binary64 value, with ties to even.
 // Converting either side to Number before division can overflow or lose bits.
-function roundContribution(
-  numerator: bigint,
-  denominator: bigint,
-): number | null {
+function roundRatio(numerator: bigint, denominator: bigint): number | null {
   if (numerator === 0n) return 0;
 
   let exponent = numerator.toString(2).length - denominator.toString(2).length;
@@ -145,6 +143,17 @@ function roundContribution(
   return value > 0 && Number.isFinite(value) ? value : null;
 }
 
+// Match the scorer's decimal interpretation, including scientific notation.
+function decimalMultiplier(value: number) {
+  const [mantissa, exponent = "0"] = String(value).split("e");
+  const [whole, fraction = ""] = mantissa.split(".");
+  const power = Number(exponent) - fraction.length;
+  return {
+    numerator: BigInt(whole + fraction) * 10n ** BigInt(Math.max(power, 0)),
+    denominator: 10n ** BigInt(Math.max(-power, 0)),
+  };
+}
+
 function computeSpaceBreakdown(
   score: LoadScore,
   multiplier: number,
@@ -159,7 +168,7 @@ function computeSpaceBreakdown(
     return { percentUsed: null, spaceContribution: null, leader: null };
   }
 
-  const percentage =
+  const reportedPercentage =
     Number.isFinite(percentUsed) && (percentUsed !== 0 || tokensUsed === 0)
       ? percentUsed
       : null;
@@ -192,7 +201,7 @@ function computeSpaceBreakdown(
   ) {
     if (input) throw new RangeError("input does not match the load score");
     return {
-      percentUsed: percentage,
+      percentUsed: reportedPercentage,
       spaceContribution: null,
       leader: null,
       comparison:
@@ -200,16 +209,26 @@ function computeSpaceBreakdown(
     };
   }
 
-  // exactLoadScoreRaw includes the unadjusted count, even for a listing.
-  const raw = exactLoadScoreRaw(source);
+  // With unit weight, twice the exact score minus the unadjusted count
+  // is the percentage. This also works when the real multiplier is zero.
+  const raw = exactLoadScoreRaw({ ...source, multiplier: 1 });
   if (raw === null) {
-    return { percentUsed: percentage, spaceContribution: null, leader: null };
+    return {
+      percentUsed: reportedPercentage,
+      spaceContribution: null,
+      leader: null,
+    };
   }
   const unadjustedCount = BigInt(score.itemCount) - BigInt(adjustment);
-  const numerator = 2n * raw.numerator - unadjustedCount * raw.denominator;
-  const denominator = 2n * raw.denominator;
+  const percentNumerator =
+    2n * raw.numerator - unadjustedCount * raw.denominator;
+  // Round each result independently so underflow or overflow in one
+  // cannot affect the other or the comparison.
+  const factor = decimalMultiplier(multiplier);
+  const numerator = percentNumerator * factor.numerator;
+  const denominator = 2n * raw.denominator * factor.denominator;
   const difference = 2n * numerator - BigInt(score.itemCount) * denominator;
-  const spaceContribution = roundContribution(numerator, denominator);
+  const spaceContribution = roundRatio(numerator, denominator);
   let leader: SpaceBreakdown["leader"] = null;
   if (spaceContribution !== null) {
     if (difference > 0n) leader = "occupied space";
@@ -217,9 +236,11 @@ function computeSpaceBreakdown(
     else leader = "tie";
   }
   return {
-    percentUsed: percentage,
+    percentUsed: roundRatio(percentNumerator, raw.denominator),
     spaceContribution,
     leader,
+    // Even identical score fields can hide different sums of item tokens.
+    estimated: !input && tokensUsed > 0,
     // Equal terms would give a total of exactly itemCount. At that display
     // value the headline cannot resolve a tie or a lead below half a tenth.
     comparison:
@@ -233,7 +254,13 @@ function buildExplanationLines(
   score: LoadScore,
   multiplier: number,
   itemCountContribution: number,
-  { percentUsed, spaceContribution, leader, comparison }: SpaceBreakdown,
+  {
+    percentUsed,
+    spaceContribution,
+    leader,
+    comparison,
+    estimated,
+  }: SpaceBreakdown,
   estimateLabel: string | null,
 ): string[] {
   const lines: string[] = [
@@ -265,8 +292,11 @@ function buildExplanationLines(
         contribution = `just ${direction} ${contribution}`;
       }
     }
+    const label = estimated
+      ? "Occupied space (estimate from rounded totals)"
+      : "Occupied space";
     lines.push(
-      `Occupied space: ${usage} with multiplier ${formatNumber(multiplier)} (contribution: ${contribution}).`,
+      `${label}: ${usage} with multiplier ${formatNumber(multiplier)} (contribution: ${contribution}).`,
     );
     const qualifier =
       comparison === "rounded" ? " based on the rounded totals" : "";

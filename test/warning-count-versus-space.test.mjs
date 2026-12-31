@@ -887,3 +887,107 @@ for (const [changed, totalContext, multiplier, contribution] of [
     assertContribution(exact, contribution, String(contribution), "item count");
   });
 }
+
+function tinyLoad(tokens, multiplier) {
+  return {
+    items: tokens.map((tokens) => ({ kind: "tool", tokens, loaded: true })),
+    residentCount: 50 - tokens.length,
+    residentTokens: 0,
+    totalContext: 1e-322,
+    multiplier,
+  };
+}
+
+test("labels space estimates when different subnormal totals give identical scores", () => {
+  const split = tinyLoad([5e-324, 4e-323], 0.05);
+  const single = tinyLoad([4.4e-323], 0.05);
+  const score = calculateLoadScore(split);
+  assert.deepEqual(score, calculateLoadScore(single));
+  assert.equal(score.display, "26.1");
+  assert.equal(score.tokensUsed, 4.4e-323);
+  for (const [input, percent, points] of [
+    [split, 45, 1.125],
+    [single, 44, 1.1],
+  ]) {
+    const estimate = expandedLoad(input);
+    for (const output of renderings(estimate)) {
+      assert.match(
+        output,
+        /Occupied space \(estimate from rounded totals\): 44% of capacity with multiplier 0\.05 \(contribution: 1\.1\)/,
+      );
+    }
+    const exact = explainWithInput(input, score);
+    assert.equal(exact.percentUsed, percent);
+    assertContribution(exact, points, String(points), "item count");
+    for (const output of renderings(exact)) {
+      assert.ok(output.includes(`Occupied space: ${percent}% of capacity`));
+      assert.doesNotMatch(output, /estimate from rounded totals/);
+    }
+  }
+});
+
+test("uses the percentage that makes count win without changing the warning", () => {
+  const input = tinyLoad([4.4e-323], 1.12);
+  const result = explainWithInput(input);
+  assert.equal(result.score.percentUsed, 45);
+  assert.equal(result.percentUsed, 44);
+  assert.equal(result.headline, "! Warning: 49.6");
+  assert.equal(result.warning.confirm, "none");
+  assert.equal(result.itemCountContribution, 25);
+  assertContribution(result, 24.64, "24.64", "item count");
+  for (const output of renderings(result)) {
+    assert.match(output, /! Warning: 49\.6/);
+    assert.match(output, /44% of capacity with multiplier 1\.12/);
+    assert.doesNotMatch(output, /45%|Confirm before loading/);
+  }
+});
+
+test("recovers the unweighted percentage even with a zero multiplier", () => {
+  const result = explainWithInput(tinyLoad([4.4e-323], 0));
+  assert.equal(result.percentUsed, 44);
+  assertContribution(result, 0, "0", "item count");
+  for (const output of renderings(result)) {
+    assert.match(
+      output,
+      /44% of capacity with multiplier 0 \(contribution: 0\)/,
+    );
+  }
+});
+
+test("uses exact resident and free space when capacity rounds down", () => {
+  const input = {
+    items: [
+      { kind: "skill", tokens: 5e-324, resident: true, loaded: false },
+      { kind: "tool", tokens: 9.4e-323, loaded: true },
+    ],
+    freeContext: 4e-323,
+    multiplier: 2,
+  };
+  // Decimal inputs occupy 9.9e-323 of 4.5e-323 available tokens.
+  const result = explainWithInput(input);
+  assert.equal(result.itemCountContribution, 1);
+  assert.equal(result.percentUsed, 220);
+  assertContribution(result, 220, "220", "occupied space");
+  assert.equal(result.warning.confirm, "click");
+  for (const output of renderings(result)) {
+    assert.match(output, /220% of capacity with multiplier 2/);
+    assert.match(output, /Confirm before loading/);
+    assert.ok(output.includes(SLOW_DOWN_MESSAGE));
+  }
+});
+
+test("qualifies a score-only estimate when a normal total loses one token", () => {
+  const input = {
+    items: [{ kind: "tool", tokens: 1, loaded: true }],
+    residentCount: 49,
+    residentTokens: 1e16,
+    totalContext: 1e16,
+    multiplier: 0.1,
+  };
+  const estimate = expandedLoad(input);
+  assert.equal(estimate.spaceContribution, 5);
+  for (const output of renderings(estimate)) {
+    assert.match(output, /Occupied space \(estimate from rounded totals\)/);
+  }
+  assert.equal(explainWithInput(input).spaceContribution, 5.000000000000001);
+});
