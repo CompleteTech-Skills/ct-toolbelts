@@ -9,7 +9,7 @@ function distances(text) {
   const tokens = estimateItemSize(text);
   return {
     tokens,
-    charactersUntilNextToken: count === 0 ? 1 : 4 - ((count - 1) % 4),
+    charactersUntilNextToken: count === 0 ? 4 : 4 - ((count - 1) % 4),
     trailingCharactersToRemoveForOneToken:
       tokens === 0 ? null : ((count - 1) % 4) + 1,
   };
@@ -17,7 +17,7 @@ function distances(text) {
 
 test("headroom follows the ceiling estimate at each four-code-point boundary", () => {
   for (const [text, expected] of [
-    ["", 1],
+    ["", 4],
     ["a", 4],
     ["abc", 2],
     ["abcd", 1],
@@ -153,7 +153,7 @@ test("distinguishes hidden tools, visible empty text, and reported totals", () =
     null,
   );
   assert.equal(item(usage, "empty").definitionInContext, false);
-  assert.equal(item(usage, "empty").charactersUntilNextToken, 1);
+  assert.equal(item(usage, "empty").charactersUntilNextToken, 4);
   assert.equal(
     item(usage, "empty").trailingCharactersToRemoveForOneToken,
     null,
