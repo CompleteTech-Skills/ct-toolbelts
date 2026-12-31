@@ -13,6 +13,7 @@ import {
   beltApprovalView,
   providerDisplayLabels,
   providerGroupKey,
+  readBeltApproval,
   sortForApproval,
   type ApprovalItem,
   type ApprovalRequest,
@@ -477,6 +478,18 @@ function applySubmittedDrafts(
   drafts: Map<string, ProposedAnswerDraft>,
 ): { ok: true } | { ok: false; message: string } {
   const { ask } = sortForApproval(request.items);
+  const includesAnswers = ask.some((item) =>
+    Object.hasOwn(values, answerFieldName(item.id)),
+  );
+  if (includesAnswers) {
+    const approval = readBeltApproval(values, request);
+    if (!approval.ok) {
+      return {
+        ok: false,
+        message: `${approval.message} Read the updated list before answering.`,
+      };
+    }
+  }
   const pending = new Map<string, ProposedAnswerDraft | null>();
 
   for (const item of ask) {

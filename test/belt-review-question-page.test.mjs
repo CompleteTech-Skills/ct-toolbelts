@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { beltReviewIdentityKey } from "../packages/picker/src/belt-review-rows.ts";
+import { sortForApproval } from "../packages/picker/src/belt-approval.ts";
 import { renderNodes } from "../packages/picker/src/picker-view.ts";
 import {
   BELT_REVIEW_INSPECT_PROVIDER_ACTION,
@@ -36,6 +37,12 @@ const commitB = "b".repeat(40);
 const fp1 = `sha256:${"1".repeat(64)}`;
 const fp2 = `sha256:${"2".repeat(64)}`;
 const fp3 = `sha256:${"3".repeat(64)}`;
+
+const postedItemFields = (page) => ({
+  item: sortForApproval(page.state().request.items).ask.map((item) =>
+    JSON.stringify([item.id, item.version]),
+  ),
+});
 
 const mixedBelt = {
   format_version: 1,
@@ -248,6 +255,7 @@ test("returning to a partially answered group keeps unsent answers for identical
     request: ["req-partial"],
     action: [BELT_REVIEW_INSPECT_PROVIDER_ACTION],
     group: [alphaGroup.targetId],
+    ...postedItemFields(page),
     [answerFieldName(helperOneId)]: ["approve"],
   });
 
@@ -314,6 +322,7 @@ test("rendered group form submits answer controls with inspect and summary actio
     request: ["req-rendered-form"],
     action: [BELT_REVIEW_SUMMARIZE_ACTION],
     "page-action": [`${BELT_REVIEW_INSPECT_PROVIDER_ACTION}:${group.targetId}`],
+    ...postedItemFields(page),
     [field]: ["approve"],
   });
   assert.equal(page.state().mode, "evidence");
@@ -328,6 +337,7 @@ test("rendered group form submits answer controls with inspect and summary actio
     request: ["req-rendered-form"],
     action: [BELT_REVIEW_SUMMARIZE_ACTION],
     "page-action": [BELT_REVIEW_SUMMARIZE_ACTION],
+    ...postedItemFields(page),
     [field]: ["approve"],
   });
   assert.equal(page.state().mode, "summary");
@@ -354,6 +364,7 @@ test("submitting Not answered removes a saved draft from the summary", () => {
   page.handle({
     request: ["req-clear-draft"],
     action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    ...postedItemFields(page),
     [field]: ["approve"],
   });
   assert.equal(page.state().draftAnswers.length, 1);
@@ -362,6 +373,7 @@ test("submitting Not answered removes a saved draft from the summary", () => {
     request: ["req-clear-draft"],
     action: [BELT_REVIEW_SUMMARIZE_ACTION],
     "page-action": [BELT_REVIEW_SUMMARIZE_ACTION],
+    ...postedItemFields(page),
     [field]: [""],
   });
   assert.equal(page.state().draftAnswers.length, 0);
@@ -373,6 +385,58 @@ test("submitting Not answered removes a saved draft from the summary", () => {
       ?.proposedAnswer,
     null,
   );
+});
+
+test("stale item versions cannot bind an answer to an updated item", () => {
+  const currentBelt = {
+    format_version: 1,
+    name: "stale-version-belt",
+    version: "1.0.0",
+    items: [
+      {
+        kind: "skill",
+        name: "helper",
+        repo: "github.com/example/one",
+        path: "skills/helper",
+        commit: commitA,
+      },
+    ],
+  };
+  let currentFacts = [
+    makeFact(skillId("github.com/example/one", "skills/helper"), commitA),
+  ];
+  const page = createBeltReviewQuestionPage({
+    belt: currentBelt,
+    requestId: "req-stale-version",
+    readFacts: () => currentFacts,
+  });
+  const helperId = beltReviewIdentityKey(
+    skillId("github.com/example/one", "skills/helper"),
+  );
+  const field = answerFieldName(helperId);
+  const staleItems = postedItemFields(page);
+
+  currentBelt.items[0].commit = commitB;
+  currentFacts = [
+    makeFact(skillId("github.com/example/one", "skills/helper"), commitB),
+  ];
+  page.handle({
+    request: ["req-stale-version"],
+    action: [BELT_REVIEW_SUMMARIZE_ACTION],
+  });
+  assert.equal(page.state().request.items[0]?.version, commitB);
+
+  page.handle({
+    request: ["req-stale-version"],
+    action: [BELT_REVIEW_SUMMARIZE_ACTION],
+    "page-action": [BELT_REVIEW_SUMMARIZE_ACTION],
+    ...staleItems,
+    [field]: ["approve"],
+  });
+  assert.equal(page.state().draftAnswers.length, 0);
+  assert.equal(page.state().lastSummary?.answeredCount, 0);
+  assert.equal(page.state().lastSummary?.changedRows[0]?.reasons[0], "version");
+  assert.match(page.state().notice ?? "", /list changed.*updated list/i);
 });
 
 test("invalid submitted answers do not partially clear saved drafts", () => {
@@ -390,6 +454,7 @@ test("invalid submitted answers do not partially clear saved drafts", () => {
   page.handle({
     request: ["req-atomic-clear"],
     action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    ...postedItemFields(page),
     [helperField]: ["approve"],
     [lookupField]: ["defer"],
   });
@@ -397,6 +462,7 @@ test("invalid submitted answers do not partially clear saved drafts", () => {
   page.handle({
     request: ["req-atomic-clear"],
     action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    ...postedItemFields(page),
     [helperField]: [""],
     [lookupField]: ["invalid"],
   });
@@ -430,6 +496,7 @@ test("updated flags during inspection drop only the changed item's answer and sh
     request: ["req-flag-update"],
     action: [BELT_REVIEW_INSPECT_PROVIDER_ACTION],
     group: [alphaGroup.targetId],
+    ...postedItemFields(page),
     [answerFieldName(helperOneId)]: ["approve"],
     [answerFieldName(lookupId)]: ["defer"],
   });
@@ -527,6 +594,7 @@ test("rereading facts before summarizing reports provider/version/flag changes a
   page.handle({
     request: ["req-reread"],
     action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    ...postedItemFields(page),
     [answerFieldName(skillKey)]: ["approve"],
     [answerFieldName(providerChangeKey)]: ["defer"],
     [answerFieldName(settledKey)]: ["refuse"],
@@ -641,6 +709,7 @@ test("refused requests and invalid actions produce no side effects and incomplet
     request: ["wrong-request"],
     action: [BELT_REVIEW_INSPECT_PROVIDER_ACTION],
     group: [alphaGroup.targetId],
+    ...postedItemFields(page),
     [answerFieldName(helperOneId)]: ["approve"],
   });
   assert.equal(page.state().mode, "group");
@@ -652,6 +721,7 @@ test("refused requests and invalid actions produce no side effects and incomplet
     request: ["req-guard"],
     action: [BELT_REVIEW_INSPECT_PROVIDER_ACTION],
     group: ["provider-group-nonexistent"],
+    ...postedItemFields(page),
     [answerFieldName(helperOneId)]: ["approve"],
   });
   assert.equal(page.state().mode, "group");
@@ -662,6 +732,7 @@ test("refused requests and invalid actions produce no side effects and incomplet
   page.handle({
     request: ["req-guard"],
     action: [BELT_REVIEW_SAVE_ANSWERS_ACTION],
+    ...postedItemFields(page),
     [answerFieldName(helperOneId)]: ["auto-allow-forever"],
   });
   assert.equal(page.state().draftAnswers.length, 0);
