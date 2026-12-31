@@ -65,15 +65,38 @@ test("compares every offered choice with its previous state and consequences", (
   }
 });
 
+test("cleans the displayed subject without changing the proposal identity", () => {
+  const target = {
+    ...targetFor("skill"),
+    subjectName: "Good\u202ename\u0007",
+    subjectId: "skill:x\u202ey\u0007",
+  };
+  const submission = submissionFor(target, "one-time");
+  assert.equal(submission.status, "proposed");
+
+  const view = approvalProposalComparison(submission);
+  const rendered = renderNodes(view.body);
+  assert.doesNotMatch(rendered, /[\u202e\u0007]/u);
+  assert.match(rendered, /<h2>Proposed approval for skill: Goodname<\/h2>/);
+  assert.match(rendered, /<p>Subject ID: skill:xy<\/p>/);
+  assert.doesNotMatch(view.announcement, /[\u202e\u0007]/u);
+  assert.equal(submission.proposal.subjectName, target.subjectName);
+  assert.equal(submission.proposal.subjectId, target.subjectId);
+});
+
 test("shows previous Never ask and its change to another preference", () => {
-  for (const scope of allScopes.filter((value) => value !== "skill")) {
+  for (const scope of allScopes) {
     const view = approvalProposalComparison(
       submissionFor(targetFor(scope, "never-ask"), "one-time-plus-updates"),
     );
     const rendered = renderNodes(view.body);
     assert.match(rendered, /Previous choice: Never ask/);
     assert.match(rendered, /changes your current choice/i);
-    assert.match(rendered, /asks before anything new/i);
+    if (scope === "skill") {
+      assert.match(rendered, /a single skill has no new additions/i);
+    } else {
+      assert.match(rendered, /asks before anything new/i);
+    }
     assert.match(rendered, /No permissions were changed\./);
   }
 });

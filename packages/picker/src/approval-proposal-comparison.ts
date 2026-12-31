@@ -5,6 +5,14 @@ import { approvalChoices } from "./approval-choices.ts";
 import type { ApprovalScopeFormSubmission } from "./approval-scope-form.ts";
 import { el, type PickerView, type ViewNode } from "./picker-view.ts";
 
+// Match the approval form's display filter while keeping the original binding.
+const unsafeTextPattern =
+  /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
+
+function cleanText(value: string): string {
+  return value.replace(unsafeTextPattern, "");
+}
+
 function choiceSentence(scope: ApprovalScope, setting: string): string {
   const choice = approvalChoices(scope).find(
     (item) => item.setting === setting,
@@ -43,12 +51,16 @@ export function approvalProposalComparison(
     );
   }
 
+  // A skill can have a saved "Never ask" even though it cannot offer it again.
   const previousLabel =
     proposal.previous === null
       ? null
-      : approvalChoices(proposal.scope).find(
+      : (approvalChoices(proposal.scope).find(
           (choice) => choice.setting === proposal.previous,
-        )?.label;
+        )?.label ??
+        approvalChoices("belt").find(
+          (choice) => choice.setting === proposal.previous,
+        )?.label);
   if (proposal.previous !== null && previousLabel === undefined) {
     throw new TypeError(
       `Unknown previous approval setting: ${proposal.previous}`,
@@ -68,9 +80,9 @@ export function approvalProposalComparison(
     el(
       "h2",
       {},
-      `Proposed approval for ${proposal.scope}: ${proposal.subjectName}`,
+      `Proposed approval for ${proposal.scope}: ${cleanText(proposal.subjectName)}`,
     ),
-    el("p", {}, `Subject ID: ${proposal.subjectId}`),
+    el("p", {}, `Subject ID: ${cleanText(proposal.subjectId)}`),
     el(
       "p",
       {},
