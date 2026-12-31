@@ -158,28 +158,104 @@ test("lowercase lookalikes with distinct index queries stay selectable after ref
   }
 });
 
-test("10,000 distinct options do not rescan the entries for each label", () => {
-  const size = 10_000;
+function limitedUseCaseReads(entries) {
   let reads = 0;
-  const entries = Array.from({ length: size }, (_, id) => {
-    const item = checkIndexEntry(entry(String(id), [`Review article ${id}`]));
+  return entries.map((item) => {
     const uses = item.useCases;
     // Bound repeated scans independently of the speed of the test machine.
     return {
       ...item,
       get useCases() {
-        if (++reads > size * 10) assert.fail("Repeated full use case scans");
+        if (++reads > entries.length * 10)
+          assert.fail("Repeated full use case scans");
         return uses;
       },
     };
   });
-  const options = choices(useCaseBrowseView(entries));
+}
+
+test("10,000 distinct options do not rescan the entries for each label", () => {
+  const size = 10_000;
+  const entries = Array.from({ length: size }, (_, id) =>
+    checkIndexEntry(entry(String(id), [`Review article ${id}`])),
+  );
+  const options = choices(useCaseBrowseView(limitedUseCaseReads(entries)));
   assert.equal(options.length, size + 1);
   assert.equal(text(options[0]), "Any use case (10000 results)");
   for (const option of options.slice(1)) {
     assert.equal(
       text(option),
       `${option.attrs.value} (1 result, 1 stated by the source)`,
+    );
+  }
+});
+
+const formats =
+  "pdf doc docx xls xlsx csv txt xml html jpg png svg gif zip".split(" ");
+
+function exportLabel(mask) {
+  return ["Export", ...formats.filter((_, bit) => mask & (1 << bit))].join(" ");
+}
+
+test("10,000 distinct queries sharing a match reuse the full origin counts", () => {
+  const shared = exportLabel((1 << formats.length) - 1);
+  const entries = Array.from({ length: 10_000 }, (_, i) =>
+    checkIndexEntry(
+      entry(String(i), undefined, {
+        kind: stated("tool"),
+        useCases: {
+          value: [shared, exportLabel(i + 1)],
+          origin: i % 4 === 0 ? "worked-out" : "stated",
+        },
+      }),
+    ),
+  );
+  const options = choices(useCaseBrowseView(limitedUseCaseReads(entries)));
+  assert.equal(options.length, entries.length + 2);
+  for (const option of options.slice(1)) {
+    assert.equal(
+      text(option),
+      `${option.attrs.value} (10000 results, 7500 stated by the source, 2500 worked out by Tool Belts)`,
+    );
+  }
+});
+
+test("overlapping phrases count each entry once even when only part of the scope matches", () => {
+  const shared = exportLabel(1023);
+  const entries = Array.from({ length: 513 }, (_, i) => {
+    const labels = [exportLabel(i + 1)];
+    if (i % 2 === 0) labels.push(shared, shared);
+    if (i % 3 === 0) labels.push(shared + " online");
+    return checkIndexEntry(
+      entry(String(i), undefined, {
+        useCases: {
+          value: labels,
+          origin: i % 5 === 0 ? "worked-out" : "stated",
+        },
+      }),
+    );
+  });
+  const options = choices(
+    useCaseBrowseView(limitedUseCaseReads([...entries, unlabelled])),
+  );
+  assert.equal(options.length, entries.length + 3);
+  for (const useCase of [
+    exportLabel(1),
+    exportLabel(2),
+    exportLabel(30),
+    exportLabel(512),
+    shared,
+    shared + " online",
+  ]) {
+    const option = options.find((node) => node.attrs.value === useCase);
+    const { total } = searchIndex(entries, { filters: { useCase } });
+    const { total: workedOut } = searchIndex(
+      entries.filter((item) => item.useCases.origin === "worked-out"),
+      { filters: { useCase } },
+    );
+    assert.equal(
+      text(option),
+      `${useCase} (${total} results, ${total - workedOut} stated by the source, ${workedOut} worked out by Tool Belts)`,
     );
   }
 });

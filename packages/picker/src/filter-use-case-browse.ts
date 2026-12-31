@@ -59,7 +59,9 @@ function countLabel(count: number): string {
   return `${count} ${count === 1 ? "result" : "results"}`;
 }
 
-function originCounts(matches: Iterable<IndexEntry>) {
+type OriginCounts = { stated: number; workedOut: number };
+
+function originCounts(matches: Iterable<IndexEntry>): OriginCounts {
   let stated = 0;
   let workedOut = 0;
   for (const entry of matches) {
@@ -71,7 +73,7 @@ function originCounts(matches: Iterable<IndexEntry>) {
 
 function useCaseOption(
   value: string,
-  { stated, workedOut }: ReturnType<typeof originCounts>,
+  { stated, workedOut }: OriginCounts,
   selected: boolean,
   note?: string,
 ) {
@@ -86,8 +88,22 @@ function useCaseOption(
   );
 }
 
-type Phrase = { raw: string; entries: IndexEntry[] };
-type Label = { value: string; queryKey: string; candidates: Set<Phrase>[] };
+// Only store nonempty 32-bit blocks. A rare phrase or term should not
+// need a full-width bitmap when the index has thousands of distinct labels.
+type BitSet = Map<number, number>;
+
+function addBit(set: BitSet | undefined, id: number) {
+  if (!set) return;
+  const block = id >>> 5;
+  set.set(block, (set.get(block) ?? 0) | (1 << (id % 32)));
+}
+
+type Phrase = {
+  raw: string;
+  entries: BitSet;
+  counts: OriginCounts;
+};
+type Label = { value: string; queryKey: string; candidates: BitSet[] };
 
 const SUBSTRING_WORD =
   /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Hangul}\p{Script=Thai}]/u;
@@ -118,31 +134,51 @@ function useCaseKeys(value: string) {
   return { labelKey: `${value.toLowerCase()}\0${queryKey}`, queryKey };
 }
 
-function indexUseCases(scope: readonly IndexEntry[]) {
-  const phrases = new Map<string, Phrase>();
-  const labels = new Map<string, Label>();
-  const byTerm = new Map<string, Set<Phrase>>();
+function indexPhrases(scope: readonly IndexEntry[]) {
+  const byValue = new Map<string, Phrase>();
+  const statedMask: BitSet = new Map();
+  let labelled = 0;
   for (const entry of scope) {
-    for (const raw of entry.useCases?.value ?? []) {
-      const phrase = phrases.get(raw);
-      if (phrase) {
-        phrase.entries.push(entry);
-        continue;
+    const uses = entry.useCases;
+    if (!uses?.value.length) continue;
+    // The scope already has unique IDs. Give each labelled entry one bit.
+    const id = labelled++;
+    const origin = uses.origin === "stated" ? "stated" : "workedOut";
+    if (origin === "stated") addBit(statedMask, id);
+    for (const raw of new Set(uses.value)) {
+      let phrase = byValue.get(raw);
+      if (!phrase) {
+        phrase = {
+          raw,
+          entries: new Map(),
+          counts: { stated: 0, workedOut: 0 },
+        };
+        byValue.set(raw, phrase);
       }
-      phrases.set(raw, { raw, entries: [entry] });
-      const value = cleanOneLine(raw);
-      const { labelKey, queryKey } = useCaseKeys(value);
-      if (!queryKey || labels.has(labelKey)) continue;
-      const candidates = queryKey.split(" ").map((term) => {
-        let bucket = byTerm.get(term);
-        if (!bucket) {
-          bucket = new Set<Phrase>();
-          byTerm.set(term, bucket);
-        }
-        return bucket;
-      });
-      labels.set(labelKey, { value, queryKey, candidates });
+      addBit(phrase.entries, id);
+      phrase.counts[origin]++;
     }
+  }
+  return { phrases: [...byValue.values()], statedMask, labelled };
+}
+
+function indexUseCases(scope: readonly IndexEntry[]) {
+  const index = indexPhrases(scope);
+  const labels = new Map<string, Label>();
+  const byTerm = new Map<string, BitSet>();
+  for (const { raw } of index.phrases) {
+    const value = cleanOneLine(raw);
+    const { labelKey, queryKey } = useCaseKeys(value);
+    if (!queryKey || labels.has(labelKey)) continue;
+    const candidates = queryKey.split(" ").map((term) => {
+      let bucket = byTerm.get(term);
+      if (!bucket) {
+        bucket = new Map();
+        byTerm.set(term, bucket);
+      }
+      return bucket;
+    });
+    labels.set(labelKey, { value, queryKey, candidates });
   }
 
   // Keep stop words in the field index for filters made only of stop words.
@@ -152,35 +188,88 @@ function indexUseCases(scope: readonly IndexEntry[]) {
       .filter((term) => SUBSTRING_WORD.test(term))
       .map((term) => term.length),
   );
-  for (const phrase of phrases.values()) {
+  for (const [id, phrase] of index.phrases.entries()) {
     for (const word of fieldWords(phrase.raw)) {
-      byTerm.get(word)?.add(phrase);
-      if (word.endsWith("s")) byTerm.get(word.slice(0, -1))?.add(phrase);
+      addBit(byTerm.get(word), id);
+      if (word.endsWith("s")) addBit(byTerm.get(word.slice(0, -1)), id);
       if (!SUBSTRING_WORD.test(word)) continue;
       for (const length of lengths) {
         for (let i = 0; i <= word.length - length; i++) {
-          byTerm.get(word.slice(i, i + length))?.add(phrase);
+          addBit(byTerm.get(word.slice(i, i + length)), id);
         }
       }
     }
   }
-  return labels;
+  return { ...index, labels };
 }
 
-function matchingCounts({ value, candidates }: Label) {
+// Intersect term buckets before consulting the core phrase matcher. A query
+// can have thousands of candidates per word but very few in common.
+function* candidateIds(candidates: BitSet[]) {
   const smallest = candidates.reduce((a, b) => (a.size <= b.size ? a : b));
-  // Check the complete filter against one phrase, then count each entry
-  // from the ID-deduplicated scope once even if several phrases match.
-  const matches = new Set<IndexEntry>();
-  for (const phrase of smallest) {
-    if (
-      candidates.every((bucket) => bucket.has(phrase)) &&
-      searchValueMatchesQueryWord(phrase.raw, value)
-    ) {
-      for (const entry of phrase.entries) matches.add(entry);
+  for (const [block, bits] of smallest) {
+    let common = bits;
+    for (const bucket of candidates) {
+      common &= bucket.get(block) ?? 0;
+      if (!common) break;
+    }
+    while (common) {
+      // Locate and clear the lowest set bit.
+      yield block * 32 + 31 - Math.clz32(common & -common);
+      common &= common - 1;
     }
   }
-  return originCounts(matches);
+}
+
+function addsEntries(entries: BitSet, matches: BitSet) {
+  for (const [block, bits] of entries) {
+    if (bits & ~(matches.get(block) ?? 0)) return true;
+  }
+  return false;
+}
+
+// Count a 32-bit block in four lookups regardless of its density.
+const byteCounts = new Uint8Array(256);
+for (let i = 1; i < byteCounts.length; i++) {
+  byteCounts[i] = byteCounts[i >>> 1] + (i & 1);
+}
+
+function bitCount(bits: number) {
+  return (
+    byteCounts[bits & 255] +
+    byteCounts[(bits >>> 8) & 255] +
+    byteCounts[(bits >>> 16) & 255] +
+    byteCounts[bits >>> 24]
+  );
+}
+
+function matchingCounts(
+  { value, candidates }: Label,
+  { phrases, statedMask, labelled }: ReturnType<typeof indexPhrases>,
+): OriginCounts {
+  const matches: BitSet = new Map();
+  let stated = 0;
+  let workedOut = 0;
+  for (const id of candidateIds(candidates)) {
+    const phrase = phrases[id];
+    if (!addsEntries(phrase.entries, matches)) continue;
+    if (!searchValueMatchesQueryWord(phrase.raw, value)) continue;
+    if (phrase.counts.stated + phrase.counts.workedOut === labelled) {
+      return phrase.counts;
+    }
+    // Count only bits that earlier matching phrases haven't contributed.
+    for (const [block, bits] of phrase.entries) {
+      const seen = matches.get(block) ?? 0;
+      const added = bits & ~seen;
+      if (!added) continue;
+      matches.set(block, seen | added);
+      const mask = statedMask.get(block) ?? 0;
+      stated += bitCount(added & mask);
+      workedOut += bitCount(added & ~mask);
+    }
+    if (stated + workedOut === labelled) break;
+  }
+  return { stated, workedOut };
 }
 
 function useCaseField(
@@ -188,7 +277,8 @@ function useCaseField(
   active: string | undefined,
   matches: readonly IndexEntry[],
 ) {
-  const labels = indexUseCases(scope);
+  const index = indexUseCases(scope);
+  const { labels } = index;
   const options = [
     el("option", { value: "" }, `Any use case (${countLabel(scope.length)})`),
   ];
@@ -206,7 +296,7 @@ function useCaseField(
     }
     options.push(useCaseOption(active, originCounts(matches), true, note));
   }
-  const counts = new Map<string, ReturnType<typeof originCounts>>();
+  const counts = new Map<string, OriginCounts>();
   for (const key of [...labels.keys()].sort()) {
     if (active !== undefined && key === activeKey) {
       options.push(useCaseOption(active, originCounts(matches), true));
@@ -215,7 +305,7 @@ function useCaseField(
     const label = labels.get(key)!;
     let count = counts.get(label.queryKey);
     if (!count) {
-      count = matchingCounts(label);
+      count = matchingCounts(label, index);
       counts.set(label.queryKey, count);
     }
     options.push(useCaseOption(label.value, count, false));
