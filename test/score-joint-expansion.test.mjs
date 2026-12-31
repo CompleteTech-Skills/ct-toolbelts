@@ -67,6 +67,7 @@ test("preserves decimal token sums at a half-up crossing boundary", () => {
   assert.equal(result.finalScore.tokensUsed, 0.8);
   assert.equal(result.finalScore.display, "25");
   assert.equal(result.finalScore.level, "warning");
+  assert.deepEqual(result.steps[0].score, result.finalScore);
   assert.deepEqual(result.firstCrossing, {
     step: 1,
     itemIndex: 0,
