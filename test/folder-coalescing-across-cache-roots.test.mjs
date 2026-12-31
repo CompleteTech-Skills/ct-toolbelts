@@ -83,13 +83,20 @@ test("coalesces only identical in-flight pins across independent cache roots", a
     ]);
     const gates = new Map([...fixtures.keys()].map((key) => [key, deferred()]));
     const entered = deferred();
+    const allCallersEntered = deferred();
     const readCalls = [];
+    let callers = 0;
     const reader = createCoalescedSnapshotReader(async (identity) => {
       const key = `${identity.folder}|${identity.commit}`;
       readCalls.push(key);
       if (readCalls.length === 3) entered.resolve();
       return gates.get(key).promise;
     });
+    const sharedReader = (identity) => {
+      callers += 1;
+      if (callers === 4) allCallersEntered.resolve();
+      return reader(identity);
+    };
 
     const requests = [
       cacheSkillFolder({
@@ -97,32 +104,33 @@ test("coalesces only identical in-flight pins across independent cache roots", a
         repository: "example-org/sample-skills",
         folder: alpha.folder,
         commit: alpha.commit,
-        readSnapshot: reader,
+        readSnapshot: sharedReader,
       }),
       cacheSkillFolder({
         cacheRoot: roots[1],
         repository: "github.com/Example-Org/Sample-Skills",
         folder: alpha.folder,
         commit: alpha.commit.toUpperCase(),
-        readSnapshot: reader,
+        readSnapshot: sharedReader,
       }),
       cacheSkillFolder({
         cacheRoot: roots[0],
         repository: alpha.repository,
         folder: lower.folder,
         commit: lower.commit,
-        readSnapshot: reader,
+        readSnapshot: sharedReader,
       }),
       cacheSkillFolder({
         cacheRoot: roots[1],
         repository: alpha.repository,
         folder: newer.folder,
         commit: newer.commit,
-        readSnapshot: reader,
+        readSnapshot: sharedReader,
       }),
     ];
 
     await entered.promise;
+    await allCallersEntered.promise;
     assert.equal(readCalls.length, 3);
     assert.equal(
       readCalls.filter((key) => key === `${alpha.folder}|${alpha.commit}`)
