@@ -256,3 +256,61 @@ test("opt-out blocks retry after a pre-display failure", async () => {
   });
   assert.equal(prompts, 1);
 });
+
+test("opt-out during retry preparation blocks presentation", async () => {
+  const memory = openSaveMemory(memoryFile());
+  let candidateCalls = 0;
+  let prompts = 0;
+  const coordinator = setup({
+    memory,
+    async candidates() {
+      candidateCalls++;
+      if (candidateCalls === 2) await memory.optOut("project");
+      return [itemA, itemB];
+    },
+    present: () => {
+      prompts++;
+      return SAVE_QUESTION_NOT_DISPLAYED;
+    },
+  });
+
+  assert.equal((await coordinator.check()).status, "not-displayed");
+  assert.deepEqual(await coordinator.check(), {
+    status: "skipped",
+    reason: "opted-out",
+  });
+  assert.equal(prompts, 1);
+});
+
+test("keeps a pending retry across a temporary memory read failure", async () => {
+  const disk = memoryFile();
+  const base = openSaveMemory({
+    async read() {
+      if (failReads) throw new Error("temporary read failure");
+      return disk.read();
+    },
+    replace: (next) => disk.replace(next),
+  });
+  let failReads = false;
+  let prompts = 0;
+  const coordinator = setup({
+    memory: base,
+    candidates: () => [itemA, itemB],
+    present() {
+      prompts++;
+      return prompts === 1
+        ? SAVE_QUESTION_NOT_DISPLAYED
+        : { choice: "not-now" };
+    },
+  });
+
+  assert.equal((await coordinator.check()).status, "not-displayed");
+  failReads = true;
+  assert.deepEqual(await coordinator.check(), {
+    status: "skipped",
+    reason: "memory-unreadable",
+  });
+  failReads = false;
+  assert.equal((await coordinator.check()).status, "presented");
+  assert.equal(prompts, 2);
+});

@@ -133,7 +133,9 @@ export function createRoundSaveCoordinator(
       (decision.ask || decision.reason === "already-asked") &&
       sameRefSet(decision.items, pendingPresentation.items);
     if (!decision.ask && !retryPending) {
-      pendingPresentation = undefined;
+      if (decision.reason !== "memory-unreadable") {
+        pendingPresentation = undefined;
+      }
       return { status: "skipped", reason: decision.reason };
     }
 
@@ -183,6 +185,22 @@ export function createRoundSaveCoordinator(
       pendingPresentation !== undefined &&
       currentDecision.reason === "already-asked" &&
       sameRefSet(eligibleItems, pendingPresentation.items);
+    if (retrySameQuestion) {
+      const retryDecision = await options.memory.shouldAsk({
+        project: options.project,
+        events,
+        beltItems: currentBeltItems,
+        ...(options.afterRounds !== undefined
+          ? { afterRounds: options.afterRounds }
+          : {}),
+      });
+      if (
+        retryDecision.reason === "opted-out" ||
+        retryDecision.reason === "memory-unreadable"
+      ) {
+        return { status: "skipped", reason: retryDecision.reason };
+      }
+    }
     const question =
       retrySameQuestion && pendingPresentation
         ? pendingPresentation.question
