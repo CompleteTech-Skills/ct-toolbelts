@@ -189,6 +189,76 @@ test("missing or mismatched details cannot open a different review", async () =>
   }
 });
 
+const skillOrigin = {
+  kind: "skill",
+  repo: "github.com/example/notes",
+  path: "skills/read",
+};
+const toolOrigin = { kind: "tool", server: "notes" };
+
+function sameNameDetails(origin) {
+  const review = details(load);
+  const first = review.items[0];
+  first.kind = origin.kind;
+  first.origin = origin;
+  review.items.push({ ...first, id: "other-item" });
+  return review;
+}
+
+test("same-name items render with complete or omitted origins", async () => {
+  for (const origin of [skillOrigin, toolOrigin]) {
+    const current = sameNameDetails(origin);
+    delete current.items[1].origin;
+    const { controller } = fixture(() => current);
+    const review = await controller.select(select(load));
+    assert.equal(review.status, "review");
+    const html = browsed(review);
+    if (origin.kind === "skill") {
+      assert.ok(html.includes(origin.repo));
+      assert.ok(html.includes(origin.path));
+    } else {
+      assert.match(html, /Server: notes/);
+    }
+  }
+});
+
+test("incomplete or mismatched origins leave a renderable queue with both requests", async () => {
+  for (const [valid, invalid] of [
+    [skillOrigin, { kind: "skill", repo: skillOrigin.repo }],
+    [skillOrigin, { kind: "skill", path: skillOrigin.path }],
+    [skillOrigin, { ...skillOrigin, path: 42 }],
+    [skillOrigin, { ...skillOrigin, repo: null }],
+    [toolOrigin, { kind: "tool" }],
+    [toolOrigin, { ...toolOrigin, server: [] }],
+    [skillOrigin, toolOrigin],
+    [toolOrigin, skillOrigin],
+    [skillOrigin, null],
+  ]) {
+    const current = sameNameDetails(valid);
+    current.items[1].origin = invalid;
+    const { controller } = fixture(() => current);
+    const result = await controller.select(select(load));
+    assert.equal(result.status, "details-unavailable");
+    assert.doesNotMatch(browsed(result), /approve-belt|refuse-belt/);
+    for (const request of [load, download]) {
+      assert.deepEqual(
+        form(result, "open-pending-request", request.id),
+        select(request),
+      );
+    }
+  }
+});
+
+test("an invalid origin on submission returns to the queue even for a unique item", async () => {
+  const current = details(load);
+  const { controller } = fixture(() => current);
+  const post = form(await controller.select(select(load)), "approve-belt");
+  current.items[0].origin = { kind: "skill" };
+  const result = await controller.select(post);
+  assert.equal(result.status, "details-unavailable");
+  assert.match(browsed(result), /Unanswered requests: 2/);
+});
+
 test("Back refreshes the queue when the other request disappears and a new one arrives", async () => {
   const state = fixture();
   const review = await state.controller.select(select(load));
@@ -268,21 +338,19 @@ test("only the explicit current review form can produce a proposal and it never 
 test("stale, ambiguous and cross-request submissions never propose an answer", async () => {
   const state = fixture();
   const { controller } = state;
-  const post = form(await controller.select(select(load)), "approve-belt");
   for (const invalid of [
     {
-      ...post,
       request: [download.id],
       item: [JSON.stringify(["download-item", "v2"])],
     },
-    { ...post, action: ["approve-belt", "refuse-belt"] },
-    { ...post, item: [] },
-    { ...post, item: [JSON.stringify(["load-item", "old"])] },
+    { action: ["approve-belt", "refuse-belt"] },
+    { item: [] },
+    { item: [JSON.stringify(["load-item", "old"])] },
   ]) {
-    await controller.select(select(load));
-    browsed(await controller.select(invalid));
+    const post = form(await controller.select(select(load)), "approve-belt");
+    browsed(await controller.select({ ...post, ...invalid }));
   }
-  await controller.select(select(load));
+  const post = form(await controller.select(select(load)), "approve-belt");
   state.rows = [download];
   const missing = await controller.select(post);
   assert.match(browsed(missing), /no longer waiting/i);
@@ -290,6 +358,46 @@ test("stale, ambiguous and cross-request submissions never propose an answer", a
     form(missing, "open-pending-request", download.id),
     select(download),
   );
+});
+
+test("replaying the original form after a flag change cannot propose answers", async () => {
+  const current = details(load);
+  const { controller } = fixture(() => current);
+  const original = form(await controller.select(select(load)), "approve-belt");
+  current.items[0].flags.push("New flag");
+  const updated = await controller.select(original);
+  assert.match(browsed(updated), /New flag/);
+  const replay = await controller.select(original);
+  assert.match(browsed(replay), /New flag/);
+  const refreshed = form(replay, "approve-belt");
+  assert.deepEqual(refreshed.item, original.item);
+  assert.notDeepEqual(refreshed.revision, original.revision);
+  assert.equal((await controller.select(refreshed)).status, "proposed");
+});
+
+test("approval requires exactly one revision from the current review", async () => {
+  const { controller } = fixture();
+  const original = form(await controller.select(select(load)), "approve-belt");
+  const reopened = form(await controller.select(select(load)), "approve-belt");
+  assert.equal(reopened.revision?.length, 1);
+  assert.notDeepEqual(reopened.revision, original.revision);
+  browsed(await controller.select(original));
+
+  for (const duplicate of [false, true]) {
+    const post = form(await controller.select(select(load)), "approve-belt");
+    if (duplicate) post.revision.push(post.revision[0]);
+    else delete post.revision;
+    browsed(await controller.select(post));
+  }
+});
+
+test("a refreshed form after an invalid item supersedes the previous form", async () => {
+  const { controller } = fixture();
+  const original = form(await controller.select(select(load)), "approve-belt");
+  const updated = await controller.select({ ...original, item: ["invalid"] });
+  const refreshed = form(updated, "approve-belt");
+  assert.notDeepEqual(refreshed.revision, original.revision);
+  assert.equal((await controller.select(refreshed)).status, "proposed");
 });
 
 test("changed or unreadable details at submission require another review", async () => {

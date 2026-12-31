@@ -1,7 +1,8 @@
 /** Reopen one waiting belt review without answering or consuming the request. */
+import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { WaitingRequest } from "../../core/src/waiting-requests.ts";
-import type { ApprovalRequest } from "./belt-approval.ts";
+import type { ApprovalItem, ApprovalRequest } from "./belt-approval.ts";
 import {
   BELT_REVIEW_APPROVE_ACTION,
   BELT_REVIEW_CANCEL_ACTION,
@@ -34,7 +35,11 @@ export type PendingBeltReviewResult =
       view: PickerView;
     });
 
-type ShownReview = { request: WaitingRequest; details: ApprovalRequest };
+type ShownReview = {
+  request: WaitingRequest;
+  details: ApprovalRequest;
+  revision: string;
+};
 
 const unavailable =
   "Review details are unavailable. To try again, select the same request. You can also choose another request. No answer was recorded.";
@@ -66,6 +71,15 @@ function queueSnapshot(queue: AsyncWaitingRequestReader) {
   });
 }
 
+function validOrigin({ kind, origin }: ApprovalItem): boolean {
+  if (origin === undefined) return true;
+  if (origin === null || Array.isArray(origin) || origin.kind !== kind)
+    return false;
+  return origin.kind === "skill"
+    ? typeof origin.repo === "string" && typeof origin.path === "string"
+    : typeof origin.server === "string";
+}
+
 async function matchingDetails(
   request: WaitingRequest,
   readReview: PendingBeltReviewReader,
@@ -91,6 +105,7 @@ async function matchingDetails(
           (value) => typeof value === "string" && value.trim(),
         ) ||
         (item.kind !== "skill" && item.kind !== "tool") ||
+        !validOrigin(item) ||
         (item.provider !== null && typeof item.provider !== "string") ||
         typeof item.trust !== "string" ||
         !Array.isArray(item.flags) ||
@@ -242,11 +257,18 @@ export function createPendingBeltReviewReturn(
       };
     }
 
-    const review = beltReviewActionMap(() => details);
+    // Item IDs and versions can stay the same when displayed flags change.
+    const revision = randomUUID();
+    const review = beltReviewActionMap(
+      () => details,
+      [el("input", { type: "hidden", name: "revision", value: revision })],
+    );
     let view: PickerView;
     if (
       post &&
-      isDeepStrictEqual(previous?.details, details) &&
+      previous &&
+      single(post, "revision") === previous.revision &&
+      isDeepStrictEqual(previous.details, details) &&
       Array.isArray(post.item) &&
       post.item.length > 0
     ) {
@@ -275,7 +297,7 @@ export function createPendingBeltReviewReturn(
         };
       }
     }
-    shown = { request, details };
+    shown = { request, details, revision };
     return { status: "review", request, view: reviewView(request, view) };
   }
 
