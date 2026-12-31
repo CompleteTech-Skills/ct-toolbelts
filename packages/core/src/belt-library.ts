@@ -128,6 +128,28 @@ class UnreadableLibraryEntryError extends Error {
   }
 }
 
+/** A create-only put found an existing destination but could not read it. */
+export class LibraryClaimReadError extends Error {
+  readonly code?: string;
+
+  constructor(cause?: unknown) {
+    super(
+      cause instanceof Error
+        ? cause.message
+        : "Existing library entry is unreadable",
+      { cause },
+    );
+    // Preserve the filesystem diagnostics for callers of put.
+    if (
+      cause instanceof Error &&
+      "code" in cause &&
+      typeof cause.code === "string"
+    ) {
+      this.code = cause.code;
+    }
+  }
+}
+
 export function openBeltLibrary(o: {
   root: string;
   read: ReadLibraryBelt;
@@ -244,8 +266,13 @@ export function openBeltLibrary(o: {
         return { status: "stored", entry };
       } catch (error) {
         if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
-        const existing = await readEntry(id);
-        if (!existing) throw new UnreadableLibraryEntryError();
+        let existing: LibraryEntry | undefined;
+        try {
+          existing = await readEntryOrThrow(id);
+        } catch (cause) {
+          throw new LibraryClaimReadError(cause);
+        }
+        if (!existing) throw new LibraryClaimReadError();
         return { status: "exists", entry: existing };
       }
     } finally {
