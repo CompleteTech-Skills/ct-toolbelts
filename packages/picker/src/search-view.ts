@@ -28,6 +28,7 @@ export type SearchState =
       rows: readonly ResultRow[];
       skipped: readonly SkippedSource[];
       selectedIds?: readonly string[];
+      allSourcesFailed?: boolean;
     }
   | {
       state: "offline";
@@ -213,12 +214,11 @@ export function searchStateFrom(
   skipped: readonly SkippedSource[],
   respondingSources: number,
 ): SearchState {
-  if (
-    respondingSources === 0 &&
-    skipped.length > 0 &&
-    skipped.every((entry) => entry.reason === "offline")
-  ) {
-    return { state: "offline", text, rows, skipped };
+  if (respondingSources === 0 && skipped.length > 0) {
+    if (skipped.every((entry) => entry.reason === "offline")) {
+      return { state: "offline", text, rows, skipped };
+    }
+    return { state: "results", text, rows, skipped, allSourcesFailed: true };
   }
   return { state: "results", text, rows, skipped };
 }
@@ -272,27 +272,43 @@ export function searchView(s: SearchState): PickerView {
     }
     case "results": {
       const body: ViewNode[] = [searchForm(s.text)];
-      if (s.skipped.length > 0) {
+      const allFailed = s.allSourcesFailed === true && s.skipped.length > 0;
+      if (allFailed) {
+        body.push(el("h2", {}, "All sources failed"));
+        body.push(
+          el(
+            "p",
+            { class: "error" },
+            s.rows.length > 0
+              ? "Every attempted source failed. Showing available local results."
+              : "Every attempted source failed. No sources responded.",
+          ),
+        );
+        body.push(renderSkipped(s.skipped));
+      } else if (s.skipped.length > 0) {
         body.push(el("h2", {}, "Partial results"));
         body.push(renderSkipped(s.skipped));
       }
       if (s.rows.length === 0) {
-        body.push(
-          el(
-            "p",
-            {},
-            s.skipped.length > 0
-              ? "No results from the sources that responded."
-              : "No results",
-          ),
-        );
+        if (!allFailed) {
+          body.push(
+            el(
+              "p",
+              {},
+              s.skipped.length > 0
+                ? "No results from the sources that responded."
+                : "No results",
+            ),
+          );
+        }
       } else {
         body.push(...renderRows(s.rows, s.selectedIds));
       }
+      const counts = `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.`;
       return {
         title: TITLE,
         body,
-        announcement: `${countLabel(s.rows.length, "result", "results")}, ${countLabel(s.skipped.length, "skipped source", "skipped sources")}.`,
+        announcement: allFailed ? `All sources failed. ${counts}` : counts,
       };
     }
   }
