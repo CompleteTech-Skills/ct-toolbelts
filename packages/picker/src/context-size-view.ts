@@ -22,6 +22,17 @@ export type ContextSizeView = PickerView & {
   attempted?: ContextSizeDraft;
 };
 
+function draftStatus(
+  attempted: ContextSizeDraft,
+  currentValue: string,
+): string {
+  if (currentValue !== attempted.value) return "draft";
+  // The label stays in the page as the user types. Name the submission it describes.
+  return attempted.status === "unsaved"
+    ? `${attempted.value} is unsaved`
+    : `save unconfirmed for ${attempted.value}`;
+}
+
 export function contextSizeView(
   key: ContextKey,
   saved: ContextSizeAnswer,
@@ -39,7 +50,6 @@ export function contextSizeView(
     currentValue ??
     draft?.value ??
     (saved.state === "set" ? String(saved.tokens) : "");
-  const status = draft && initial !== draft.value ? "unsaved" : draft?.status;
   const body = [
     el("p", {}, "Tell Tool Belts the context size for this agent and model."),
     ...(saved.state === "skipped"
@@ -75,9 +85,9 @@ export function contextSizeView(
       el(
         "label",
         { for: "context-size" },
-        status === undefined
+        draft === undefined
           ? "Context size in tokens"
-          : `Context size in tokens (${status})`,
+          : `Context size in tokens (${draftStatus(draft, initial)})`,
       ),
       el("input", {
         id: "context-size",

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { runInNewContext } from "node:vm";
 import { openContextSizes } from "../packages/core/src/context-size-setting.ts";
 import { createContextPromptFlow } from "../packages/picker/src/context-prompt-flow.ts";
 import { createContextPromptModelReturn } from "../packages/picker/src/context-prompt-model-return.ts";
 import { createContextPromptReturnToPreview } from "../packages/picker/src/context-prompt-return-to-preview.ts";
-import { renderNodes } from "../packages/picker/src/picker-view.ts";
+import {
+  PICKER_SCRIPT,
+  renderNodes,
+} from "../packages/picker/src/picker-view.ts";
 
 const key = { agent: "sample", model: "first" };
 const request = {
@@ -27,6 +31,14 @@ function setup() {
   };
   const store = openContextSizes(file);
   return { store, flow: createContextPromptFlow(store), file, writes };
+}
+
+function failAfterReplacement(file) {
+  const replace = file.replace;
+  file.replace = async (text) => {
+    await replace(text);
+    throw new Error("confirmation failed");
+  };
 }
 
 function save(digits, target = key) {
@@ -80,7 +92,7 @@ test("an oversized edit stays in the field while the saved window still drives t
   assert.match(failed.problem, /100,000,000/);
   assert.match(
     renderNodes(failed.view.body),
-    /<label for="context-size">Context size in tokens \(unsaved\)<\/label>/,
+    /<label for="context-size">Context size in tokens \(100000001 is unsaved\)<\/label>/,
   );
   assert.match(renderNodes(failed.view.body), /32,000 tokens/);
   assert.equal(writes.length, 1);
@@ -167,11 +179,7 @@ for (const [action, values, stored] of [
     const { flow, store, file } = setup();
     await store.set(key, 32_000);
     const before = await flow.edit(request);
-    const replace = file.replace;
-    file.replace = async (text) => {
-      await replace(text);
-      throw new Error("confirmation failed");
-    };
+    failAfterReplacement(file);
 
     const failed = await flow.handle(values);
     assert.deepEqual(await store.get(key), stored);
@@ -184,7 +192,7 @@ for (const [action, values, stored] of [
       assertCorrection(before, failed, "48000");
       assert.match(
         html,
-        /<label for="context-size">Context size in tokens \(save unconfirmed\)<\/label>/,
+        /<label for="context-size">Context size in tokens \(save unconfirmed for 48000\)<\/label>/,
       );
       assert.match(
         html,
@@ -200,6 +208,71 @@ for (const [action, values, stored] of [
     assert.doesNotMatch(renderNodes(reopened.view.body), /save unconfirmed/i);
   });
 }
+
+for (const [submitted, status] of [
+  ["48000", "save unconfirmed for 48000"],
+  ["999", "999 is unsaved"],
+]) {
+  test(`typing in the returned form keeps the status tied to ${submitted}`, async () => {
+    const { flow, file, writes } = setup();
+    await flow.open(request);
+    failAfterReplacement(file);
+    const failed = await flow.handle(save(submitted));
+    const html = renderNodes(failed.view.body);
+    const label = {
+      textContent: html.match(/<label for="context-size">([^<]+)<\/label>/)[1],
+    };
+    class HTMLInputElement extends EventTarget {}
+    const input = Object.assign(new HTMLInputElement(), field(failed), {
+      labels: [label],
+    });
+    assert.equal(input.value, submitted);
+    // Delegate document events to the single control under test.
+    runInNewContext(PICKER_SCRIPT, {
+      HTMLInputElement,
+      document: {
+        addEventListener: (type, listener) =>
+          input.addEventListener(type, listener),
+        getElementById: (id) => (id === input.id ? input : null),
+      },
+    });
+    for (const value of ["64000", submitted]) {
+      input.value = value;
+      for (const type of ["input", "change"]) {
+        input.dispatchEvent(new Event(type, { bubbles: true }));
+        assert.equal(input.value, value);
+        assert.equal(label.textContent, `Context size in tokens (${status})`);
+      }
+    }
+    assert.equal(writes.length, submitted === "48000" ? 1 : 0);
+  });
+}
+
+test("a draft may match a saved size after two failed save attempts", async () => {
+  const { store, file, writes } = setup();
+  const prompt = createContextPromptModelReturn(store);
+  await prompt.open(request);
+  failAfterReplacement(file);
+  const first = await prompt.handle(save("48000"));
+  assert.match(first.problem, /48000 tokens/);
+
+  file.replace = async () => {
+    throw new Error("write failed");
+  };
+  const retry = await prompt.handle(save("64000"));
+  assert.match(retry.problem, /64000 tokens/);
+  const edited = prompt.setDraft("48000");
+  assert.equal(field(edited).value, "48000");
+  assert.equal(writes.length, 1);
+  assert.deepEqual(await store.get(key), { state: "set", tokens: 48_000 });
+  const html = renderNodes(edited.view.body);
+  assert.doesNotMatch(html, /unsaved/i);
+  assert.match(
+    html,
+    /<label for="context-size">Context size in tokens \(draft\)<\/label>/,
+  );
+  assert.equal(edited.view.announcement, retry.problem);
+});
 
 for (const timing of ["during", "after"]) {
   test(`editing ${timing} a failed save keeps the warning with the submitted digits`, async () => {
@@ -224,7 +297,7 @@ for (const timing of ["during", "after"]) {
     assert.equal(field(edited).value, "64000");
     assert.match(
       renderNodes(edited.view.body),
-      /<label for="context-size">Context size in tokens \(unsaved\)<\/label>/,
+      /<label for="context-size">Context size in tokens \(draft\)<\/label>/,
     );
     const alert = edited.view.body.find((node) => node.attrs.role === "alert");
     assert.equal(field(edited)["aria-describedby"], alert.attrs.id);
@@ -233,7 +306,7 @@ for (const timing of ["during", "after"]) {
     assert.doesNotMatch(edited.view.announcement, /64000/);
     assert.match(
       renderNodes(prompt.setDraft("0048000").view.body),
-      /<label for="context-size">Context size in tokens \(save unconfirmed\)<\/label>/,
+      /<label for="context-size">Context size in tokens \(save unconfirmed for 0048000\)<\/label>/,
     );
     assert.equal(writes.length, 1);
     assert.deepEqual(await store.get(key), { state: "set", tokens: 48_000 });
