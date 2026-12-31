@@ -327,10 +327,12 @@ function collectOpenObjectBranchFields(
   hasNestedResource: boolean,
   fields: Map<string, string[]>,
   required: Set<string>,
+  objectTypeEvidence: { found: boolean },
 ): boolean {
   if (Object.keys(value).some((key) => !allowedObjectCompositionKeys.has(key)))
     return false;
   if (value.type !== undefined && value.type !== "object") return false;
+  if (value.type === "object") objectTypeEvidence.found = true;
   if (
     value.additionalProperties !== undefined &&
     value.additionalProperties !== true
@@ -378,6 +380,7 @@ function collectOpenObjectBranchFields(
           hasNestedResource,
           fields,
           required,
+          objectTypeEvidence,
         )
       )
         return false;
@@ -393,6 +396,7 @@ function collectOpenObjectBranch(
   insideNestedResource: boolean,
   fields: Map<string, string[]>,
   required: Set<string>,
+  objectTypeEvidence: { found: boolean },
 ): boolean {
   if (
     depth > maxSchemaDepth ||
@@ -425,6 +429,7 @@ function collectOpenObjectBranch(
         false,
         fields,
         required,
+        objectTypeEvidence,
       );
     }
     return collectOpenObjectBranchFields(
@@ -434,6 +439,7 @@ function collectOpenObjectBranch(
       hasNestedResource,
       fields,
       required,
+      objectTypeEvidence,
     );
   } catch {
     return false;
@@ -450,6 +456,7 @@ function allOfObjectSchemaType(
 ): string {
   const fields = new Map<string, string[]>();
   const required = new Set<string>();
+  const objectTypeEvidence = { found: false };
   const ok = collectOpenObjectBranchFields(
     value,
     depth,
@@ -457,8 +464,9 @@ function allOfObjectSchemaType(
     hasNestedResource,
     fields,
     required,
+    objectTypeEvidence,
   );
-  if (!ok) return unknown();
+  if (!ok || !objectTypeEvidence.found) return unknown();
   for (const name of required) {
     if (!fields.has(name)) {
       if (fields.size >= maxSchemaNodes) return unknown();

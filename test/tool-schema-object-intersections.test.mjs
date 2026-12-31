@@ -245,6 +245,11 @@ test("falls back conservatively to unknown for conflicting closed shapes and uns
   const unsupported = [
     { allOf: [] },
     { allOf: "not-an-array" },
+    // Untyped allOf branches can accept non-object values, so they must not
+    // be represented as object declarations unless object-ness is explicit.
+    { allOf: [{ description: "any JSON value" }] },
+    { allOf: [{}] },
+    { allOf: [{ properties: { a: { type: "string" } } }] },
     { allOf: Array.from({ length: 201 }, () => ({ type: "object" })) },
     // Conflicting closed shapes
     {
