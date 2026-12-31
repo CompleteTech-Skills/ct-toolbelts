@@ -162,6 +162,31 @@ function refsInQuestionOrder(
   return refs;
 }
 
+function draftFields(
+  question: SaveQuestion,
+  state: SaveQuestionViewState,
+  selectionField: "selected" | "draft-selected",
+): ViewNode[] {
+  const { selectedKeys } = currentSelection(question, state);
+  // Mark even an empty selection with the suggested name as a submitted draft.
+  const fields = [el("input", { type: "hidden", name: "draft", value: "1" })];
+  if (state.name !== undefined) {
+    fields.push(
+      el("input", { type: "hidden", name: "name", value: state.name }),
+    );
+  }
+  for (const ref of refsInQuestionOrder(question, selectedKeys)) {
+    fields.push(
+      el("input", {
+        type: "hidden",
+        name: selectionField,
+        value: refValue(ref),
+      }),
+    );
+  }
+  return fields;
+}
+
 function usedStatusText(initialChecked: boolean): string {
   return initialChecked ? "Used in this session" : "Unused in this session";
 }
@@ -201,8 +226,8 @@ export function summarizeSaveSelectionByRepository(
     if (entry.checked) initialCheckedCount++;
 
     if (entry.item.kind === "tool") {
-      toolCount++;
-      if (checked) selectedToolCount++;
+      toolCount += entry.item.tools.length;
+      if (checked) selectedToolCount += entry.item.tools.length;
       return;
     }
 
@@ -272,8 +297,6 @@ export function saveSelectionByRepositoryOverviewView(
   state: SaveQuestionViewState = {},
 ): PickerView {
   const summary = summarizeSaveSelectionByRepository(question, state);
-  const { selectedKeys } = currentSelection(question, state);
-  const hiddenSelected = refsInQuestionOrder(question, selectedKeys);
 
   const children: ViewNode[] = [
     el("h2", {}, "Skills by repository"),
@@ -299,16 +322,7 @@ export function saveSelectionByRepositoryOverviewView(
     );
   }
 
-  const formChildren: ViewNode[] = [
-    ...(state.name === undefined
-      ? []
-      : [el("input", { type: "hidden", name: "name", value: state.name })]),
-    ...hiddenSelected.flatMap((ref) => {
-      return [
-        el("input", { type: "hidden", name: "selected", value: refValue(ref) }),
-      ];
-    }),
-  ];
+  const formChildren = draftFields(question, state, "selected");
 
   if (summary.repositories.length === 0) {
     children.push(el("p", {}, "No skill repositories in this draft."));
@@ -380,7 +394,6 @@ export function saveSelectionRepositoryReviewView(
   const group = summary.repositories.find((entry) => entry.repo === repo);
   if (!group) return null;
 
-  const { selectedKeys } = currentSelection(question, state);
   const unrelatedSkillCount = summary.repositories
     .filter((entry) => entry.repo !== repo)
     .reduce((sum, entry) => sum + entry.selectedCount, 0);
@@ -393,9 +406,7 @@ export function saveSelectionRepositoryReviewView(
       {},
       `Other selections kept: ${formatCount(unrelatedSkillCount, "skill", "skills")} in other repositories and ${formatCount(summary.selectedToolCount, "server tool", "server tools")}.`,
     ),
-    ...(state.name === undefined
-      ? []
-      : [el("input", { type: "hidden", name: "name", value: state.name })]),
+    ...draftFields(question, state, "draft-selected"),
     el(
       "fieldset",
       {},
@@ -477,7 +488,9 @@ export function openSaveSelectionRepositoryReview(
   if (repo === null) return null;
 
   const hasSubmittedForm =
-    Object.hasOwn(values, "selected") || Object.hasOwn(values, "name");
+    one(values, "draft") === "1" ||
+    Object.hasOwn(values, "selected") ||
+    Object.hasOwn(values, "name");
   const selected = hasSubmittedForm
     ? resolveRefs(question, values.selected ?? [])
     : refsInQuestionOrder(
@@ -524,8 +537,18 @@ export function applySaveSelectionRepositoryReview(
   );
   if (repoItems.length === 0) return null;
 
+  // The review's original refs are a fallback when no draft was passed back.
+  // Keep them separate from the edited checkboxes, including on cancel.
+  const draft = { ...state };
+  const hasDraft = one(values, "draft") === "1";
+  if (hasDraft) {
+    draft.selected ??= resolveRefs(question, values["draft-selected"] ?? []);
+  }
+  const name = one(values, "name");
+  if (name !== null && (hasDraft || choice === "apply")) draft.name ??= name;
+
   const repoKeys = new Set(repoItems.map((entry) => refKey(entry.item.ref)));
-  const { selectedKeys: stateSelectedKeys } = currentSelection(question, state);
+  const { selectedKeys: stateSelectedKeys } = currentSelection(question, draft);
 
   if (choice === "cancel") {
     const selected = refsInQuestionOrder(question, stateSelectedKeys);
@@ -534,7 +557,7 @@ export function applySaveSelectionRepositoryReview(
     ).length;
     const announcement = `${repo}: review cancelled. ${selectedCount} of ${repoItems.length} selected; draft unchanged.`;
     const nextState: SaveQuestionViewState = {
-      ...state,
+      ...draft,
       selected,
       message: announcement,
     };
@@ -570,14 +593,10 @@ export function applySaveSelectionRepositoryReview(
     ...submittedRepoKeys,
   ]);
   const selected = refsInQuestionOrder(question, nextSelectedKeys);
-  const name = Object.hasOwn(values, "name")
-    ? (values.name?.[0] ?? "")
-    : state.name;
   const selectedCount = submittedRepoKeys.size;
   const announcement = `${repo}: ${selectedCount} of ${repoItems.length} selected. ${selected.length} of ${question.items.length} items selected overall.`;
   const nextState: SaveQuestionViewState = {
-    ...state,
-    ...(name === undefined ? {} : { name }),
+    ...draft,
     selected,
     message: announcement,
   };

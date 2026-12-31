@@ -42,6 +42,23 @@ const tool = (server, toolName, fingerprint) => ({
   tools: [{ name: toolName, fingerprint }],
 });
 
+function formValues(view, submitValue) {
+  const values = {};
+  function collect(node) {
+    if (typeof node === "string") return;
+    const { name, value, type, checked } = node.attrs;
+    if (
+      (node.tag === "input" && (type === "hidden" || checked)) ||
+      (node.tag === "button" && value === submitValue)
+    ) {
+      (values[name] ??= []).push(value);
+    }
+    node.children.forEach(collect);
+  }
+  collect(view.body.find((node) => node.tag === "form"));
+  return values;
+}
+
 function makeQuestion() {
   const candidates = [
     // Sibling folders in repo-alpha with the same display name.
@@ -134,6 +151,32 @@ test("groups sibling folders and equal display names across repositories with pa
   // Overview view has no final save button.
   assert.doesNotMatch(html, /name="choice"\s+value="save"/);
   assert.deepEqual(q, snapshot);
+});
+
+test("counts individual server tools separately from the selected checkboxes in both views", () => {
+  const q = makeQuestion();
+  q.items[3].item.tools.push({ name: "publish_page", fingerprint: FP_2 });
+  const draft = { selected: [q.items[3].ref] };
+  const summary = summarizeSaveSelectionByRepository(q, draft);
+  assert.equal(summary.totalCount, 5);
+  assert.equal(summary.selectedCount, 1);
+  assert.equal(summary.toolCount, 3);
+  assert.equal(summary.selectedToolCount, 2);
+  assert.match(
+    renderPage(saveSelectionByRepositoryOverviewView(q, draft)),
+    /1 of 5 items selected overall \(2 server tools selected\)/,
+  );
+  assert.match(
+    renderPage(
+      saveSelectionRepositoryReviewView(q, q.items[0].item.repo, draft),
+    ),
+    /in other repositories and 2 server tools\./,
+  );
+  assert.equal(
+    summarizeSaveSelectionByRepository(q, { selected: [q.items[4].ref] })
+      .selectedToolCount,
+    1,
+  );
 });
 
 test("reviews one repository and returns with edits while keeping draft name and unrelated selections", () => {
@@ -305,6 +348,60 @@ test("repository form values keep item identity when candidates reorder", () => 
     reordered.items[0].ref,
     reordered.items[3].ref,
   ]);
+});
+
+test("opening a cleared overview with the suggested name needs no separate draft state", () => {
+  const q = makeQuestion();
+  const overview = saveSelectionByRepositoryOverviewView(q, { selected: [] });
+  assert.match(renderPage(overview), /0 of 5 items selected overall/);
+
+  const values = formValues(overview, q.items[0].item.repo);
+  const opened = openSaveSelectionRepositoryReview(q, values);
+  assert.ok(opened);
+  assert.deepEqual(opened.state.selected, []);
+  assert.doesNotMatch(renderPage(opened.view), / checked/);
+  assert.match(renderPage(opened.view), /lint-check/);
+});
+
+test("applying or cancelling a review without separate state preserves an empty draft", () => {
+  const q = makeQuestion();
+  const view = saveSelectionRepositoryReviewView(q, q.items[0].item.repo, {
+    selected: [],
+  });
+  for (const choice of ["apply", "cancel"]) {
+    const result = applySaveSelectionRepositoryReview(
+      q,
+      formValues(view, choice),
+    );
+    assert.deepEqual(result.state.selected, []);
+  }
+});
+
+test("review fields preserve typed draft refs unless newer state is supplied", () => {
+  const q = makeQuestion();
+  const draft = {
+    name: "my-draft",
+    selected: [q.items[1].ref, q.items[4].ref],
+  };
+  const view = saveSelectionRepositoryReviewView(
+    q,
+    q.items[0].item.repo,
+    draft,
+  );
+  const reordered = { ...q, items: [...q.items].reverse() };
+  const edits = [wireRef(q.items[0].ref)];
+  const cancel = { ...formValues(view, "cancel"), selected: edits };
+  const cancelled = applySaveSelectionRepositoryReview(reordered, cancel);
+  assert.deepEqual(cancelled.state.selected, [q.items[4].ref, q.items[1].ref]);
+  assert.equal(cancelled.state.name, draft.name);
+
+  const apply = { ...formValues(view, "apply"), selected: edits };
+  const applied = applySaveSelectionRepositoryReview(reordered, apply);
+  assert.deepEqual(applied.state.selected, [q.items[4].ref, q.items[0].ref]);
+  const current = { name: "new-name", selected: [q.items[2].ref] };
+  const updated = applySaveSelectionRepositoryReview(reordered, apply, current);
+  assert.deepEqual(updated.state.selected, [q.items[2].ref, q.items[0].ref]);
+  assert.equal(updated.state.name, current.name);
 });
 
 test("preserves an explicitly cleared selection instead of falling back to defaults", () => {
