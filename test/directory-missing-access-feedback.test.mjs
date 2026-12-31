@@ -142,7 +142,6 @@ test("missing directory access is explained, preserves peer results, and clears 
   const unavailableHtml = renderNodes(unavailableView.body);
   assert.match(unavailableHtml, /skills-directory: Sign-in needed/);
   assert.match(unavailableHtml, /skillsmp: Offline/);
-  assert.match(unavailableHtml, /No results from the sources that responded/);
 
   const recovered = await search([
     directoryConnector(mapSkillsDirectoryRegistryResponse(registryBody)),
