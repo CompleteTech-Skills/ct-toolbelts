@@ -66,8 +66,14 @@ export function serverOfferFieldName(index: number): string {
 /** Stable identity for the complete offered source, including package version or URL. */
 export function serverOfferSourceIdentity(offer: ServerOffer): string {
   return offer.kind === "runs-program"
-    ? JSON.stringify(["package", offer.package, offer.version])
-    : JSON.stringify(["url", offer.url]);
+    ? JSON.stringify([
+        "package",
+        offer.package,
+        offer.version,
+        offer.command,
+        [...offer.tools].sort(),
+      ])
+    : JSON.stringify(["url", offer.url, [...offer.tools].sort()]);
 }
 
 function decisionLabel(decision: ServerOfferDecision): string {

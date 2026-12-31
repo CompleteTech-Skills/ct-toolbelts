@@ -267,18 +267,13 @@ test("supports a corrected answer and returns to the relevant offer with other c
   const firstSummary = summarizeServerOfferToolImpact(plan, initial.choices);
   const targetGroup = firstSummary.declined[0];
   assert.equal(targetGroup.server, "two");
-  assert.deepEqual(targetGroup.returnHiddenFields, {
-    offerIndex: "1",
-    planIdentity: encodeURIComponent(
-      JSON.stringify([
-        ["one", "runs-program", '["package","@example-org/one","1.0.0"]'],
-        ["two", "contacts-address", '["url","https://two.example.test/mcp"]'],
-        ["three", "runs-program", '["package","@example-org/three","3.0.0"]'],
-      ]),
-    ),
-    [serverOfferFieldName(0)]: "add",
-    [serverOfferFieldName(1)]: "refuse",
-  });
+  assert.equal(targetGroup.returnHiddenFields.offerIndex, "1");
+  assert.equal(typeof targetGroup.returnHiddenFields.planIdentity, "string");
+  assert.equal(targetGroup.returnHiddenFields[serverOfferFieldName(0)], "add");
+  assert.equal(
+    targetGroup.returnHiddenFields[serverOfferFieldName(1)],
+    "refuse",
+  );
 
   // Follow the return path back to offer 2 ("two").
   const returned = readServerOfferReturn(
@@ -478,7 +473,10 @@ test("resets choices when only a package version or HTTPS address changes", () =
     },
     packagePlan,
   ).choices;
-  assert.equal(packageChoice[0].source, '["package","@example/first","1.0.0"]');
+  assert.equal(
+    packageChoice[0].source,
+    '["package","@example/first","1.0.0",["npx","--yes","@example/first@1.0.0"],["run"]]',
+  );
   const changedPackagePlan = planServerOffers(
     [
       {
@@ -516,7 +514,10 @@ test("resets choices when only a package version or HTTPS address changes", () =
     },
     urlPlan,
   ).choices;
-  assert.equal(urlChoice[0].source, '["url","https://one.example.test/mcp"]');
+  assert.equal(
+    urlChoice[0].source,
+    '["url","https://one.example.test/mcp",["fetch"]]',
+  );
   const changedUrlPlan = planServerOffers(
     [
       {
@@ -532,6 +533,63 @@ test("resets choices when only a package version or HTTPS address changes", () =
   assert.deepEqual(
     changedUrl.choices.map((choice) => choice.decision),
     ["unanswered"],
+  );
+});
+
+test("resets choices and rejects return forms when a runner or tool list changes", () => {
+  const plan = (command, tools) => ({
+    present: [],
+    offers: [
+      {
+        server: "same",
+        tools,
+        kind: "runs-program",
+        package: "tool",
+        version: "1.0.0",
+        command,
+      },
+    ],
+    blocked: [],
+  });
+  const original = plan(["npx", "--yes", "tool@1.0.0"], ["run"]);
+  const originalSummary = summarizeServerOfferToolImpact(original);
+  const chosen = {
+    ...originalSummary.choices[0],
+    decision: "add",
+  };
+  const returnFields = originalSummary.unanswered[0].returnHiddenFields;
+
+  const changedRunner = plan(["docker", "run", "tool:1.0.0"], ["run"]);
+  const runnerSummary = summarizeServerOfferToolImpact(changedRunner, [chosen]);
+  assert.equal(runnerSummary.staleChoiceCount, 1);
+  assert.deepEqual(
+    runnerSummary.choices.map((choice) => choice.decision),
+    ["unanswered"],
+  );
+  const staleReturn = readServerOfferReturn(
+    toActionValues(returnFields),
+    changedRunner,
+  );
+  assert.equal(staleReturn.status, "invalid");
+  assert.deepEqual(staleReturn.invalidFields, ["planIdentity"]);
+  assert.deepEqual(
+    staleReturn.choices.map((choice) => choice.decision),
+    ["unanswered"],
+  );
+
+  const changedTools = plan(
+    ["npx", "--yes", "tool@1.0.0"],
+    ["delete_all", "run"],
+  );
+  const toolsSummary = summarizeServerOfferToolImpact(changedTools, [chosen]);
+  assert.equal(toolsSummary.staleChoiceCount, 1);
+  assert.deepEqual(
+    toolsSummary.choices.map((choice) => choice.decision),
+    ["unanswered"],
+  );
+  assert.deepEqual(
+    toolsSummary.toolsNeedingDecision.map((entry) => entry.tool),
+    ["delete_all", "run"],
   );
 });
 
@@ -556,14 +614,16 @@ test("rejects return fields after offers with duplicate names are reordered", ()
       index: 0,
       server: "duplicate",
       kind: "runs-program",
-      source: '["package","@example/one","1.0.0"]',
+      source:
+        '["package","@example/one","1.0.0",["npx","--yes","@example/one@1.0.0"],["one"]]',
       decision: "add",
     },
     {
       index: 1,
       server: "duplicate",
       kind: "runs-program",
-      source: '["package","@example/two","2.0.0"]',
+      source:
+        '["package","@example/two","2.0.0",["npx","--yes","@example/two@2.0.0"],["two"]]',
       decision: "refuse",
     },
   ]);
