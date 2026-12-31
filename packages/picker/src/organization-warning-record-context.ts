@@ -357,6 +357,31 @@ function buildContextView(
   currentCheck: OrganizationCurrentCheck,
   factSummary: FactSummary,
 ): PickerView {
+  const reviewView =
+    currentCheck === "unavailable" ||
+    (review.outcome.status === "marked" && review.outcome.warning !== null)
+      ? {
+          ...review.view,
+          body: Object.freeze([
+            el(
+              "p",
+              {},
+              login === null
+                ? "GitHub membership could not be checked."
+                : localRecord.recordedMembership === "confirmed"
+                  ? `GitHub membership for ${login} could not be checked. Previously recorded confirmed membership stays in the local list, but it is not a current check. New downloads and updates from ${login} can follow your organization approval choice.`
+                  : `GitHub membership for ${login} could not be checked. This result does not confirm that you are a member. New downloads and updates from ${login} can follow your organization approval choice.`,
+            ),
+            ...review.view.body.slice(1),
+          ]),
+          announcement:
+            login === null
+              ? "GitHub membership could not be checked."
+              : localRecord.recordedMembership === "confirmed"
+                ? `GitHub membership for ${login} could not be checked. Previously recorded confirmed membership stays in the local list, but it is not a current check. New downloads and updates from ${login} can follow your organization approval choice.`
+                : `GitHub membership for ${login} could not be checked. This result does not confirm that you are a member. New downloads and updates from ${login} can follow your organization approval choice.`,
+        }
+      : review.view;
   const sectionBody = recordSectionNodes(
     login,
     localRecord,
@@ -373,7 +398,7 @@ function buildContextView(
       el("h2", {}, "Local organization record context"),
       ...sectionBody,
     ),
-    ...review.view.body,
+    ...reviewView.body,
     actionForm(
       ORGANIZATION_WARNING_OVERVIEW_ACTION,
       login === null ? {} : { organization: login },
@@ -392,7 +417,7 @@ function buildContextView(
       ? " Conflicting records or observations were found."
       : "";
   const announcement =
-    `${recordAnnouncement}${conflictNote} ${review.view.announcement ?? ""}`.trim();
+    `${recordAnnouncement}${conflictNote} ${reviewView.announcement ?? ""}`.trim();
 
   return Object.freeze({
     title: review.view.title,

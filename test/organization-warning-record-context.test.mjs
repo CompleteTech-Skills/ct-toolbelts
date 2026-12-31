@@ -147,7 +147,25 @@ test("retained confirmed membership does not report an unavailable check as conf
   const main = renderUpdate(context.view).main;
   assert.match(main, /current check: unavailable/i);
   assert.doesNotMatch(main, /current check: confirmed/i);
+  assert.match(main, /membership for acme could not be checked/i);
+  assert.match(
+    main,
+    /previously recorded confirmed membership stays in the local list, but it is not a current check/i,
+  );
+  assert.doesNotMatch(main, /membership for acme was confirmed/i);
   assert.match(context.view.announcement ?? "", /current check: unavailable/i);
+  assert.match(
+    context.view.announcement ?? "",
+    /membership for acme could not be checked/i,
+  );
+  assert.match(
+    context.view.announcement ?? "",
+    /previously recorded confirmed membership stays in the local list, but it is not a current check/i,
+  );
+  assert.doesNotMatch(
+    context.view.announcement ?? "",
+    /membership for acme was confirmed/i,
+  );
   assert.doesNotMatch(
     context.view.announcement ?? "",
     /current check: confirmed/i,
