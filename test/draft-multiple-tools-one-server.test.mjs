@@ -22,14 +22,6 @@ const listing = (source, name, owner = "tool-server") => ({
   scores: [],
 });
 
-function deferred() {
-  let resolve;
-  const promise = new Promise((res) => {
-    resolve = res;
-  });
-  return { promise, resolve };
-}
-
 function saveToolNames(completion) {
   return buildSaveQuestion({
     candidates: completion.added(),
@@ -172,15 +164,44 @@ test("completes a partial belt with two tools from one server and removes additi
       assert.deepEqual(saveToolNames(completion), ["other-server/write_pages"]);
       assert.equal(completion.remove(otherServerWrite.ref), true);
 
-      const gate = deferred();
-      const waiting = completion.addSelected({
-        need: needs[1],
-        resultId: writeHit.id,
-        draftItem: { ref: write.ref, item: write.item },
-        load: () => gate.promise,
-      });
+      let writeLoadCalls = 0;
+      assert.deepEqual(
+        await completion.addSelected({
+          need: needs[1],
+          resultId: writeHit.id,
+          draftItem: { ref: write.ref, item: write.item },
+          load: async () => {
+            writeLoadCalls += 1;
+            return {
+              status: "waiting",
+              message: "Connect to the server first.",
+            };
+          },
+        }),
+        { status: "waiting", message: "Connect to the server first." },
+      );
+      assert.equal(writeLoadCalls, 1);
       assert.deepEqual(completion.missing(), [needs[1], needs[2]]);
       assert.deepEqual(completion.added(), []);
+      assert.deepEqual(saveToolNames(completion), []);
+
+      assert.deepEqual(
+        await completion.addSelected({
+          need: needs[1],
+          resultId: writeHit.id,
+          draftItem: { ref: write.ref, item: write.item },
+          load: async () => {
+            writeLoadCalls += 1;
+            return { status: "loaded" };
+          },
+        }),
+        { status: "added" },
+      );
+      assert.equal(writeLoadCalls, 2);
+      assert.deepEqual(completion.missing(), [needs[2]]);
+      assert.deepEqual(saveToolNames(completion), [
+        "shared-server/write_pages",
+      ]);
 
       assert.deepEqual(
         await completion.addSelected({
@@ -191,13 +212,6 @@ test("completes a partial belt with two tools from one server and removes additi
         }),
         { status: "added" },
       );
-      assert.deepEqual(completion.missing(), [needs[1]]);
-      assert.deepEqual(saveToolNames(completion), [
-        "shared-server/publish_pages",
-      ]);
-
-      gate.resolve({ status: "loaded" });
-      assert.deepEqual(await waiting, { status: "added" });
       assert.deepEqual(completion.missing(), []);
       assert.deepEqual(saveToolNames(completion), [
         "shared-server/publish_pages",
