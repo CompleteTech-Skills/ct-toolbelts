@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { inferFields } from "../packages/core/src/infer-fields.ts";
 import { measureInferenceTruncationStability } from "../packages/core/src/inference-truncation-stability.ts";
 
 const entry = (id, description, overrides = {}) => ({
@@ -150,6 +151,28 @@ test("cuts before a task object and in partial sentences preserve tags and state
     "unchanged-abstention",
   );
   assert.deepEqual(report.pairDetails[1].sourceTagsPreserved, true);
+});
+
+test("reports when inference drops source tags from either paired output", () => {
+  const full = entry("tags", "Full description.");
+  const abbreviated = entry("tags", "Short description.", {
+    sourceTags: [...full.sourceTags],
+  });
+
+  for (const changedDescription of [full.description, abbreviated.description]) {
+    const report = measureInferenceTruncationStability(
+      [{ id: "tags", full, abbreviated }],
+      (input) => {
+        const inferred = inferFields(input);
+        if (input.description === changedDescription) {
+          return { ...inferred, sourceTags: [] };
+        }
+        return inferred;
+      },
+    );
+
+    assert.equal(report.pairDetails[0].sourceTagsPreserved, false);
+  }
 });
 
 test("rejects pairs that change names or non-description fields and duplicate IDs", () => {

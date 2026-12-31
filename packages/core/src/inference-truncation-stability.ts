@@ -159,6 +159,7 @@ function transition(
  */
 export function measureInferenceTruncationStability(
   pairs: readonly InferenceTruncationPair[],
+  infer = inferFields,
 ): InferenceTruncationStabilityReport {
   const fields: Record<TruncationField, TruncationFieldReport> = {
     tasks: fieldReport(),
@@ -170,8 +171,8 @@ export function measureInferenceTruncationStability(
 
   for (const pair of pairs) {
     validatePair(pair, seen);
-    const full = inferFields(structuredClone(pair.full));
-    const abbreviated = inferFields(structuredClone(pair.abbreviated));
+    const full = infer(structuredClone(pair.full));
+    const abbreviated = infer(structuredClone(pair.abbreviated));
     const details = {} as Record<TruncationField, TruncationFieldDetail>;
 
     for (const field of TRUNCATION_FIELDS) {
@@ -222,8 +223,9 @@ export function measureInferenceTruncationStability(
     pairDetails.push({
       id: pair.id,
       sourceTagsPreserved:
-        canonical(pair.full.sourceTags) ===
-        canonical(pair.abbreviated.sourceTags),
+        canonical(full.sourceTags) === canonical(pair.full.sourceTags) &&
+        canonical(abbreviated.sourceTags) ===
+          canonical(pair.abbreviated.sourceTags),
       fields: details,
     });
   }
