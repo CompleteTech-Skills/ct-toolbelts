@@ -142,7 +142,7 @@ test("tracks a deleted and restored tool after rearranging servers", () => {
   assert.match(restored[0].fix, /sha256:/i);
 });
 
-test("keeps a skill diagnostic active when another skill field changes", () => {
+test("reports a renamed skill identity as resolved and newly reported", () => {
   const rev0 = makeBelt([...skill("site-check", BAD_COMMIT)]);
   const rev1 = makeBelt([...skill("site-checker", BAD_COMMIT)]);
 
@@ -150,9 +150,26 @@ test("keeps a skill diagnostic active when another skill field changes", () => {
   const current = history.revisions[1];
 
   assert.equal(current.diagnostics.length, 1);
-  assert.equal(current.diagnostics[0].status, "continuing");
-  assert.equal(current.diagnostics[0].earlierRevision, 0);
-  assert.equal(current.resolved.length, 0);
+  assert.equal(current.diagnostics[0].status, "first-report");
+  assert.equal(current.diagnostics[0].earlierRevision, undefined);
+  assert.equal(current.resolved.length, 1);
+  assert.equal(current.resolved[0].field, "items[0].commit");
+});
+
+test("separates a fixed skill diagnostic from the same error on a new skill", () => {
+  const rev0 = makeBelt([...skill("first", BAD_COMMIT)]);
+  const rev1 = makeBelt([
+    ...skill("first", GOOD_COMMIT),
+    ...skill("other-check", BAD_COMMIT),
+  ]);
+
+  const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
+
+  assert.equal(current.diagnostics.length, 1);
+  assert.equal(current.diagnostics[0].status, "first-report");
+  assert.equal(current.diagnostics[0].field, "items[1].commit");
+  assert.equal(current.resolved.length, 1);
+  assert.equal(current.resolved[0].field, "items[0].commit");
 });
 
 test("keeps a tool diagnostic active when a sibling tool is renamed", () => {
@@ -178,7 +195,7 @@ test("keeps a tool diagnostic active when a sibling tool is renamed", () => {
   assert.equal(current.resolved.length, 0);
 });
 
-test("keeps a tool diagnostic active when its tool and server are renamed", () => {
+test("reports renamed tool identity as resolved and newly reported", () => {
   const rev0 = makeBelt([
     ...server("alpha", [{ name: "check_links", fingerprint: BAD_FINGERPRINT }]),
   ]);
@@ -189,9 +206,10 @@ test("keeps a tool diagnostic active when its tool and server are renamed", () =
   const current = buildBeltRepairUndoHistory([rev0, rev1]).revisions[1];
 
   assert.equal(current.diagnostics.length, 1);
-  assert.equal(current.diagnostics[0].status, "continuing");
-  assert.equal(current.diagnostics[0].earlierRevision, 0);
-  assert.equal(current.resolved.length, 0);
+  assert.equal(current.diagnostics[0].status, "first-report");
+  assert.equal(current.diagnostics[0].earlierRevision, undefined);
+  assert.equal(current.resolved.length, 1);
+  assert.equal(current.resolved[0].field, "items[0].tools[0].fingerprint");
 });
 
 test("keeps a tool diagnostic active when its package is pinned", () => {

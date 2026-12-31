@@ -121,14 +121,26 @@ function canonicalize(value: unknown): unknown {
 
 function diagnosticContext(
   item: unknown,
-  _segments: (string | number)[],
+  segments: (string | number)[],
 ): unknown {
   if (item === null || typeof item !== "object") return item;
   const record = item as Record<string, unknown>;
-  // Item metadata, server names, tool names, and sibling positions can all
-  // change while a diagnostic remains. The normalized field and problem text
-  // identify the diagnostic; indistinguishable siblings are reported as
-  // ambiguous by classifyAndRecord rather than guessed apart.
+  if (record.kind === "skill") {
+    return [record.kind, record.repo, record.path];
+  }
+  if (record.kind === "tool") {
+    const tools = record.tools;
+    const toolIndex = segments[3];
+    const tool =
+      Array.isArray(tools) && typeof toolIndex === "number"
+        ? tools[toolIndex]
+        : undefined;
+    const toolName =
+      tool !== null && typeof tool === "object"
+        ? (tool as Record<string, unknown>).name
+        : undefined;
+    return [record.kind, record.server, toolName];
+  }
   return [record.kind];
 }
 
