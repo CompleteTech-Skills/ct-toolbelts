@@ -85,7 +85,10 @@ function makeProposal(id) {
 }
 
 function isHtmlHidden(node) {
-  return Object.hasOwn(node.attrs, "hidden");
+  // The picker has not opened any popovers on initial render.
+  return (
+    Object.hasOwn(node.attrs, "hidden") || Object.hasOwn(node.attrs, "popover")
+  );
 }
 
 function isHiddenFromAssistiveTechnology(node) {
@@ -113,6 +116,22 @@ function tagOf(node) {
   return node?.tag?.toLowerCase();
 }
 
+const REVIEW_HEADINGS = [
+  ["h2", "Load score review"],
+  ["h3", "Proposed items (1)"],
+];
+
+function isHeading(node) {
+  return (
+    /^h[1-6]$/.test(tagOf(node)) ||
+    String(node.attrs.role).toLowerCase().split(/\s+/).includes("heading")
+  );
+}
+
+function isCheckedText(node) {
+  return isHeading(node) || ["p", "button", "dt", "dd"].includes(tagOf(node));
+}
+
 function* reviewElements(nodes, ancestors = []) {
   for (const node of nodes) {
     if (typeof node === "string") continue;
@@ -128,7 +147,7 @@ function readReview(snapshot, isHidden) {
     if (typeof node === "string") return node;
     const tag = tagOf(node);
     if (isHidden(node) || tag === "input") return "";
-    if (outsideOnly && (tag === "p" || tag === "button")) return " ";
+    if (outsideOnly && isCheckedText(node)) return " ";
     const text = node.children
       .map((child) => textOf(child, outsideOnly))
       .join("");
@@ -142,17 +161,19 @@ function readReview(snapshot, isHidden) {
   if (isHidden === isHiddenFromAssistiveTechnology) {
     assertTextNames(elements);
   }
-  function textByTag(tag) {
-    return elements
-      .filter(({ node }) => tagOf(node) === tag)
-      .map(({ node }) => textOf(node).replace(/\s+/g, " ").trim());
+  function normalizedText(node) {
+    return textOf(node).replace(/\s+/g, " ").trim();
   }
 
   return {
     definitions: definitionPairs(elements, textOf),
     actions: actionsInView(snapshot, all, elements, textOf),
-    headings: textByTag("h2"),
-    paragraphs: textByTag("p"),
+    headings: elements
+      .filter(({ node }) => isHeading(node))
+      .map(({ node }) => [tagOf(node), normalizedText(node)]),
+    paragraphs: elements
+      .filter(({ node }) => tagOf(node) === "p")
+      .map(({ node }) => normalizedText(node)),
     otherText: body.map((node) => textOf(node, true)).join(""),
   };
 }
@@ -202,18 +223,13 @@ function isInertOrAriaDisabled({ attrs }) {
 // These warnings and buttons rely on their text content for accessible names.
 function assertTextNames(elements) {
   for (const { node, ancestors } of elements) {
-    const tags = [...ancestors, node].map(tagOf);
-    const button = tags.includes("button");
+    const path = [...ancestors, node];
     const image = String(node.attrs.role)
       .toLowerCase()
       .split(/\s+/)
       .includes("img");
-    if (
-      !button &&
-      !image &&
-      !tags.some((tag) => ["h2", "dt", "dd", "p"].includes(tag))
-    )
-      continue;
+    if (!image && !path.some(isCheckedText)) continue;
+    const button = path.some((element) => tagOf(element) === "button");
     for (const attribute of ["aria-label", "aria-labelledby"]) {
       assert.ok(
         !Object.hasOwn(node.attrs, attribute),
@@ -229,22 +245,22 @@ function assertTextNames(elements) {
 function reviewAction(snapshot, all, form, button) {
   const fields = { action: [], proposalId: [], proposalToken: [] };
   for (const { node, ancestors } of all) {
-    const { name, value } = node.attrs;
-    if (!Object.hasOwn(fields, name)) continue;
     const tag = tagOf(node);
-    if (node !== button && tag !== "input" && tag !== "select") continue;
+    if (!["input", "select", "button"].includes(tag)) continue;
     const associated = Object.hasOwn(node.attrs, "form")
       ? form.attrs.id && node.attrs.form === form.attrs.id
       : ancestors.findLast((parent) => tagOf(parent) === "form") === form;
     if (!associated || disabledControl(node, ancestors)) continue;
 
+    // Even an unnamed, visually hidden control can block native validation.
     if (node !== button) {
       assert.ok(
         tag === "input" && String(node.attrs.type).toLowerCase() === "hidden",
         "Review fields must be hidden inputs",
       );
     }
-    fields[name].push(value);
+    const { name, value } = node.attrs;
+    if (Object.hasOwn(fields, name)) fields[name].push(value);
   }
   for (const [name, values] of Object.entries(fields)) {
     assert.equal(
@@ -344,8 +360,11 @@ function visibleStatus({ actions, paragraphs, otherText }) {
     prompt ? [SLOW_DOWN_MESSAGE, prompt] : [SLOW_DOWN_MESSAGE],
   );
 
-  // Instructions outside the checked paragraphs and buttons must not contradict them.
-  assert.doesNotMatch(otherText, /\b(?:confirm\w*|wait\w*)\b/i);
+  // No separate warning or instruction belongs in the rest of this fixture.
+  assert.doesNotMatch(
+    otherText,
+    /\b(?:score|level|strong\s+warning|slow\s+down|confirm\w*|wait\w*)\b/i,
+  );
   return status;
 }
 
@@ -370,13 +389,14 @@ function assertExactRawComparison(input, relation) {
 function assertReviewContent(snapshot, expected, isHidden) {
   const { view } = snapshot;
   const reading = readReview(snapshot, isHidden);
-  assert.deepEqual(reading.headings, [view.title]);
+  assert.deepEqual(reading.headings, REVIEW_HEADINGS);
   const { definitions } = reading;
   assert.equal(definitions.get("Score"), expected.display);
   assert.equal(
     definitions.get("Level"),
     `${expected.symbol} ${expected.label}`,
   );
+  assert.equal(definitions.size, 2);
 
   const status = visibleStatus(reading);
   assert.equal(status, expected.confirm);
@@ -516,8 +536,8 @@ test("the body heading cannot contradict the announced score and level", () => {
   const wrongHeading = "Load score review: Score 74.9, > Slow down.";
   heading.children = [wrongHeading];
   assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
-    actual: [wrongHeading],
-    expected: ["Load score review"],
+    actual: [["h2", wrongHeading], REVIEW_HEADINGS[1]],
+    expected: REVIEW_HEADINGS,
   });
 });
 
@@ -529,8 +549,80 @@ test("the complete body heading must be available to assistive technology", () =
     el("span", { "aria-hidden": "true" }, " review"),
   ];
   assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
-    actual: ["Load score"],
-    expected: ["Load score review"],
+    actual: [["h2", "Load score"], REVIEW_HEADINGS[1]],
+    expected: REVIEW_HEADINGS,
+  });
+});
+
+for (const [tag, attrs] of [
+  ["h3", {}],
+  ["div", { role: "heading", "aria-level": "3" }],
+]) {
+  test(`an extra ${tag} heading cannot contradict the announced score and level`, () => {
+    const { snapshot, expected } = strongWarningReview(true);
+    const { body } = snapshot.view;
+    const index = body.findIndex((node) => tagOf(node) === "h3");
+    const conflict = el(
+      tag,
+      { ...attrs, hidden: true },
+      "Score 74.9, > Slow down.",
+    );
+    body.splice(index, 0, conflict);
+    assertViewMatchesWarning(snapshot, expected);
+
+    delete conflict.attrs.hidden;
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      actual: [
+        REVIEW_HEADINGS[0],
+        [tag, "Score 74.9, > Slow down."],
+        REVIEW_HEADINGS[1],
+      ],
+      expected: REVIEW_HEADINGS,
+    });
+  });
+}
+
+test("the proposed items heading must be complete in the assistive reading", () => {
+  const { snapshot, expected } = strongWarningReview(false);
+  const heading = snapshot.view.body.find((node) => tagOf(node) === "h3");
+  heading.children = ["Proposed items", el("span", { inert: true }, " (1)")];
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: [REVIEW_HEADINGS[0], ["h3", "Proposed items"]],
+    expected: REVIEW_HEADINGS,
+  });
+});
+
+test("the proposed items heading cannot announce a different warning", () => {
+  const { snapshot, expected } = strongWarningReview(false);
+  const heading = snapshot.view.body.find((node) => tagOf(node) === "h3");
+  heading.attrs["aria-label"] = "Score 74.9, > Slow down.";
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    message: "Review text must not be overridden by aria-label",
+  });
+});
+
+test("a separate block cannot contradict the announced score and level", () => {
+  const { snapshot, expected } = strongWarningReview(false);
+  const block = el("div", { popover: "manual" }, "Score 74.9, > Slow down.");
+  snapshot.view.body.push(block);
+  assertViewMatchesWarning(snapshot, expected);
+
+  delete block.attrs.popover;
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    operator: "doesNotMatch",
+  });
+});
+
+test("an extra definition cannot give a second warning", () => {
+  const { snapshot, expected } = strongWarningReview(true);
+  const list = snapshot.view.body.find((node) => tagOf(node) === "dl");
+  list.children.push(
+    el("dt", {}, "Warning"),
+    el("dd", {}, "74.9, > Slow down."),
+  );
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: 3,
+    expected: 2,
   });
 });
 
@@ -542,6 +634,18 @@ test("the slowdown paragraph cannot negate the announced wording", () => {
     actual: [`Not ${SLOW_DOWN_MESSAGE}`],
     expected: [SLOW_DOWN_MESSAGE],
   });
+});
+
+test("neither initial reading can use a score list in a closed popover", () => {
+  const { snapshot, expected } = strongWarningReview(true);
+  const list = snapshot.view.body.find((node) => tagOf(node) === "dl");
+  list.attrs.popover = "auto";
+  for (const isHidden of [isHtmlHidden, isHiddenFromAssistiveTechnology]) {
+    assert.throws(() => assertReviewContent(snapshot, expected, isHidden), {
+      actual: undefined,
+      expected: "75",
+    });
+  }
 });
 
 function scoreValue(snapshot) {
@@ -636,6 +740,49 @@ for (const [description, control] of [
     delete container.attrs.hidden;
     assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
       message: "Review actions must use labelled submit buttons",
+    });
+  });
+}
+
+for (const [description, control, external] of [
+  [
+    "an unnamed required field in Confirm",
+    el("input", {
+      type: "text",
+      required: true,
+      "aria-label": "Reason",
+    }),
+    false,
+  ],
+  [
+    "a required selection linked to Return",
+    el("select", { name: "reason", required: true, "aria-label": "Reason" }),
+    true,
+  ],
+  [
+    "an extra submitter in Confirm",
+    el("button", { type: "submit" }, "Continue"),
+    false,
+  ],
+]) {
+  test(`review forms reject ${description} even when hidden`, () => {
+    const { snapshot, expected } = strongWarningReview(true);
+    const { body } = snapshot.view;
+    const [confirm, back] = body.filter((node) => tagOf(node) === "form");
+    if (external) {
+      back.attrs.id = "return-form";
+      control.attrs.form = back.attrs.id;
+      body.push(el("div", { hidden: true }, control));
+    } else {
+      control.attrs.hidden = true;
+      confirm.children.push(control);
+    }
+    control.attrs.disabled = true;
+    assertViewMatchesWarning(snapshot, expected);
+
+    delete control.attrs.disabled;
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      message: "Review fields must be hidden inputs",
     });
   });
 }
@@ -761,13 +908,13 @@ test("an inline label cannot change the return button's accessible name", () => 
 for (const tag of ["p", "div"]) {
   test(`a nested ${tag} after a heading cannot contradict a return-only review`, () => {
     const { snapshot, expected } = raisedThresholdReview();
-    snapshot.view.body.push(
-      el(
-        "section",
-        {},
-        el("h3", {}, "Next step"),
-        el(tag, {}, "Con", el("em", {}, "firmation"), " required."),
-      ),
+    const { body } = snapshot.view;
+    const index = body.findIndex((node) => tagOf(node) === "h3");
+    body[index] = el(
+      "section",
+      {},
+      body[index],
+      el(tag, {}, "Con", el("em", {}, "firmation"), " required."),
     );
     assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
       operator: tag === "p" ? "deepStrictEqual" : "doesNotMatch",
