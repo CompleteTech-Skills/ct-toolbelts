@@ -205,10 +205,10 @@ function detailsTable(
               el("th", {}, currentLabel),
             ),
           ),
-          el(
-            "tbody",
-            {},
-            ...rows.map((row) =>
+          {
+            tag: "tbody",
+            attrs: {},
+            children: rows.map((row) =>
               el(
                 "tr",
                 {},
@@ -229,7 +229,7 @@ function detailsTable(
                 ),
               ),
             ),
-          ),
+          },
         ),
   );
 }

@@ -187,3 +187,43 @@ test("an invalid replacement is unavailable and never reuses previous rows as cu
   assert.match(html, /no valid preview/);
   assert.doesNotMatch(html, /old-server.*search/);
 });
+
+test("builds the largest valid candidate table without spreading rows onto the call stack", async () => {
+  const tools = Array.from({ length: 50 }, (_, index) => ({
+    name: `t${index.toString(36)}`,
+    fingerprint: FP_A,
+  }));
+  const items = Array.from({ length: 50 }, (_, index) =>
+    tool(
+      `s${index.toString(36)}`,
+      { kind: "package", value: "npm:example@1.0.0" },
+      tools,
+    ),
+  );
+  const previousText = belt("previous", items);
+  const currentText = belt("current", items);
+  assert.ok(new TextEncoder().encode(previousText).length <= 256 * 1024);
+  const previous = await preview(previousText);
+  const current = await preview(currentText);
+  assert.equal(previous.status, "preview");
+  assert.equal(current.status, "preview");
+
+  const comparison = compareImportReviewToolRenames(
+    { label: "previous", result: previous },
+    { label: "current", result: current },
+  );
+  assert.equal(comparison.status, "compared");
+  assert.equal(comparison.candidates.length, 125_000);
+
+  function atNestedDepth(depth, render) {
+    if (depth === 0) return render();
+    return atNestedDepth(depth - 1, render);
+  }
+
+  const view = atNestedDepth(40, () => importReviewToolRenamesView(comparison));
+  const section = view.body[4];
+  const table = section.children[1];
+  const tbody = table.children[1];
+  assert.equal(tbody.tag, "tbody");
+  assert.equal(tbody.children.length, 125_000);
+});
