@@ -128,8 +128,8 @@ export function createRoundSaveCoordinator(
       ...(job !== undefined ? { job } : {}),
     });
 
-    // Claim only after preparation succeeds, so a retry can still ask after a
-    // transient failure in takenNames(), job(), or question construction.
+    // Claim the prepared set under the memory lock before presenting so a
+    // dismissed, interrupted, or concurrent session cannot re-prompt it.
     if (options.memory.claimAsk) {
       const claim = await options.memory.claimAsk(
         options.project,
