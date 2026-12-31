@@ -1,4 +1,5 @@
 import test from "node:test";
+import { resolve } from "node:path";
 import assert from "node:assert/strict";
 import { decideApproval } from "../packages/core/src/approval-decisions.ts";
 import { decideByTrust } from "../packages/core/src/trust-levels.ts";
@@ -41,23 +42,27 @@ function createMemorySettingsFiles() {
   let lock = Promise.resolve();
   let writeCount = 0;
 
+  function readRaw(path) {
+    return files.get(resolve(path)) ?? null;
+  }
+
+  function writeRaw(path, text) {
+    files.set(resolve(path), text);
+  }
+
   return {
     get writeCount() {
       return writeCount;
     },
-    readRaw(path) {
-      return files.get(path) ?? null;
-    },
-    writeRaw(path, text) {
-      files.set(path, text);
-    },
+    readRaw,
+    writeRaw,
     files: {
       async read(path) {
-        return files.get(path) ?? null;
+        return readRaw(path);
       },
       async replace(path, text) {
         writeCount += 1;
-        files.set(path, text);
+        writeRaw(path, text);
       },
       async withLock(_path, action) {
         const previous = lock;
@@ -104,6 +109,22 @@ function approvalItem(operation) {
 function savedGrant(grant, label, savedAt) {
   return { grant, label, savedAt };
 }
+
+test("raw settings and the trust store share one file across equivalent paths", async () => {
+  const { memory, open } = createMemoryStoreHarness(emptyTrustState);
+  const alias = "/synthetic/settings/./trust-settings.json";
+  await open().update(() => emptyTrustState);
+
+  const raw = memory.readRaw(alias);
+  assert.notEqual(raw, null);
+  const envelope = JSON.parse(raw);
+  envelope.value.organizations.push({
+    login: "test-org",
+    membership: "confirmed",
+  });
+  memory.writeRaw(alias, JSON.stringify(envelope));
+  assert.deepEqual(await open().read(), envelope.value);
+});
 
 test("equivalent duplicate grants collapse to one row and are removed together across cancel and reorder", async () => {
   const broadFirst = {
@@ -465,6 +486,7 @@ test("invalid removal request produces no side effects on duplicate grant store"
   const screen = createTrustRemovalScreen(store);
   const writesBefore = memory.writeCount;
   const rawBefore = memory.readRaw(SETTINGS_PATH);
+  assert.notEqual(rawBefore, null);
 
   const missingKeyResult = await screen.actions[TRUST_REMOVE_ACTION]({});
   assert.match(missingKeyResult.main, /Choose one saved entry to remove/);
