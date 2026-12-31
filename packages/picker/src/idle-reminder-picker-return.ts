@@ -225,6 +225,13 @@ export function startIdleReminderPickerReturn(
   };
 
   const markWorkStarted = (): void => {
+    const reminder = activeReminder;
+    if (reminder) {
+      activeReminder = null;
+      if (!disposed) {
+        void notifyViewChange(latestView, "reminder-dismissed", false);
+      }
+    }
     delivery.markWorkStarted();
   };
 
