@@ -25,7 +25,10 @@ function unitMistake(
   if (/[x×]/i.test(raw)) {
     return `${field.label} includes a multiplier symbol. Enter the plain decimal value, for example ${field.example}, without the x or ×.`;
   }
-  if (/[\d][,\u00a0\u202f ]\d/.test(raw)) {
+  if (/\d,\d{1,2}(?!\d)/.test(raw)) {
+    return `${field.label} uses a comma for the decimal point. Enter a period for the decimal point, for example "1.5".`;
+  }
+  if (/\d[,\u00a0\u202f ]\d{3}(?!\d)/.test(raw)) {
     return `${field.label} includes a grouping separator. Enter the digits without grouping, for example ${field.example}.`;
   }
   return null;

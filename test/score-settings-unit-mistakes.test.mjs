@@ -72,6 +72,26 @@ test("recognizes x as a multiplier mark and accepts corrected plain decimals", (
   assert.deepEqual(corrected.problems, []);
 });
 
+test("explains decimal commas without calling them grouping separators", () => {
+  const multiplier = scoreSettingsUnitMistakes({
+    ...defaults,
+    multiplier: ["1,5"],
+  });
+  assert.equal(multiplier.check.ok, false);
+  assert.deepEqual(multiplier.problems, [
+    'Multiplier uses a comma for the decimal point. Enter a period for the decimal point, for example "1.5".',
+  ]);
+
+  const warning = scoreSettingsUnitMistakes({
+    ...defaults,
+    warning: ["25,5"],
+  });
+  assert.equal(warning.check.ok, false);
+  assert.deepEqual(warning.problems, [
+    'Warning limit uses a comma for the decimal point. Enter a period for the decimal point, for example "1.5".',
+  ]);
+});
+
 test("leaves ordering validation to readScoreSettings after corrections", () => {
   const result = scoreSettingsUnitMistakes({
     warning: ["60"],
