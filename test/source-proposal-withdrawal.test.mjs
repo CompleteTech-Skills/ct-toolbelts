@@ -419,3 +419,41 @@ test("distinguishes locally accepted proposal from withdrawal", () => {
   assert.equal(report.outcomes[0].kind, "accepted-into-active");
   assert.match(report.outcomes[0].explanation, /not withdrawn/i);
 });
+
+test("reports an accepted proposal removed in a later revision as an active removal", () => {
+  const baseSource = makeSource();
+  const rev2 = deepFreeze(
+    applySourceUpdate(makeState(1, [baseSource]), {
+      format: 1,
+      revision: 2,
+      sources: [
+        baseSource,
+        makeSource({
+          id: "approved-source",
+          name: "Approved Source",
+          baseUrl: "https://approved.example",
+        }),
+      ],
+    }),
+  );
+  const accepted = acceptSource(rev2.state, "approved-source");
+  const rev3 = deepFreeze(
+    applySourceUpdate(accepted, {
+      format: 1,
+      revision: 3,
+      sources: [baseSource],
+    }),
+  );
+
+  const report = buildSourceProposalWithdrawalReport(rev2, rev3);
+  const outcome = report.outcomes[0];
+  assert.equal(report.counts.underlyingSourceRemoved, 1);
+  assert.equal(report.counts.withdrawnNew, 0);
+  assert.equal(outcome.kind, "underlying-source-removed");
+  assert.equal(outcome.relatedNotice?.kind, "removed");
+  assert.match(outcome.explanation, /accepted locally, then removed/i);
+  assert.doesNotMatch(
+    outcome.explanation,
+    /never active|before being accepted/i,
+  );
+});
