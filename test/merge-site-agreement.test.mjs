@@ -109,6 +109,71 @@ test("changed aliases remain shared and content-only matches keep unknown origin
   assert.deepEqual(report[0].sameNameSeparateResults, []);
 });
 
+test("does not report repository-only origins as exact", () => {
+  const report = describeMergeSiteAgreement(
+    mergeListings([
+      listing("alpha", "a", "a", {
+        repo: "github.com/example/skills",
+        refAndPath: "main/skills/a",
+      }),
+      listing("alpha", "b", "b", {
+        repo: "github.com/example/skills",
+        refAndPath: "main/skills/b",
+      }),
+      listing("beta", "a", "a", {
+        repo: "github.com/example/skills",
+        refAndPath: "main/skills/a",
+      }),
+      listing("beta", "b", "b", {
+        repo: "github.com/example/skills",
+        refAndPath: "main/skills/b",
+      }),
+    ]),
+  );
+
+  assert.equal(report[0].sharedResultCount, 2);
+  assert.deepEqual(report[0].sharedExactOrigins, []);
+  assert.equal(report[0].sharedUnknownOriginResultCount, 2);
+});
+
+test("compares site listing names and uses URLs for the matching aliases", () => {
+  const report = describeMergeSiteAgreement(
+    mergeListings([
+      listing("alpha", "old-name", "old", {
+        repo: "github.com/example/skills",
+        path: "old-folder",
+      }),
+      listing("beta", "new-name", "new", {
+        repo: "github.com/example/skills",
+        path: "old-folder",
+      }),
+      listing("gamma", "new-name", "new", {
+        repo: "github.com/example/skills",
+        path: "new-folder",
+      }),
+    ]),
+  );
+
+  const betaGamma = report.find(
+    ({ firstSite, secondSite }) =>
+      firstSite === "beta" && secondSite === "gamma",
+  );
+  assert.deepEqual(
+    betaGamma?.sameNameSeparateResults.map(({ name, first, second }) => ({
+      name,
+      firstUrl: first.listingUrl,
+      secondUrl: second.listingUrl,
+    })),
+    [
+      {
+        name: "new-name",
+        firstUrl: "https://beta.example/new",
+        secondUrl: "https://gamma.example/new",
+      },
+    ],
+  );
+});
+
 test("does not mutate result identities, ordering, or original listing data", () => {
   const results = mergeListings([
     listing("alpha", "same", "a", { repo: "github.com/example/r", path: "a" }),

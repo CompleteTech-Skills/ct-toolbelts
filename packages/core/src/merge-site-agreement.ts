@@ -1,4 +1,5 @@
 import type { MergeableListing, MergedListing } from "./merge-listings.ts";
+import { resolveMergedSkillOrigin } from "./merged-skill-origin.ts";
 
 export type MergeSiteOrigin = { repo: string; path?: string };
 
@@ -31,21 +32,28 @@ function originKey(origin: MergeSiteOrigin): string {
   return JSON.stringify([origin.repo, origin.path ?? null]);
 }
 
-function representative<L extends MergeableListing>(
+function representativesByName<L extends MergeableListing>(
   merged: MergedListing<L>,
   position: number,
   site: string,
-): MergeSiteResultReference | undefined {
-  const listing = merged.listings
-    .filter((candidate) => candidate.source === site)
-    .sort((left, right) => compare(left.listingUrl, right.listingUrl))[0];
-  if (listing === undefined) return undefined;
-  return {
-    resultPosition: position + 1,
-    id: merged.id,
-    listingUrl: listing.listingUrl,
-    origin: merged.origin,
-  };
+): Map<string, MergeSiteResultReference> {
+  const representatives = new Map<string, MergeSiteResultReference>();
+  for (const listing of merged.listings) {
+    if (listing.source !== site) continue;
+    const current = representatives.get(listing.name);
+    if (
+      current !== undefined &&
+      compare(current.listingUrl, listing.listingUrl) <= 0
+    )
+      continue;
+    representatives.set(listing.name, {
+      resultPosition: position + 1,
+      id: merged.id,
+      listingUrl: listing.listingUrl,
+      origin: merged.origin,
+    });
+  }
+  return representatives;
 }
 
 /** Compare sites using existing merged results without changing merge identity or data. */
@@ -82,10 +90,12 @@ export function describeMergeSiteAgreement<L extends MergeableListing>(
         );
         if (!hasFirst || !hasSecond) continue;
         sharedResultCount += 1;
-        if (merged.origin === null) {
+        const origin = resolveMergedSkillOrigin(merged);
+        if (origin.status !== "resolved") {
           sharedUnknownOriginResultCount += 1;
         } else {
-          sharedOrigins.set(originKey(merged.origin), merged.origin);
+          const exactOrigin = { repo: origin.repo, path: origin.path };
+          sharedOrigins.set(originKey(exactOrigin), exactOrigin);
         }
       }
 
@@ -96,8 +106,12 @@ export function describeMergeSiteAgreement<L extends MergeableListing>(
         firstPosition += 1
       ) {
         const firstMerged = mergedResults[firstPosition]!;
-        const first = representative(firstMerged, firstPosition, firstSite);
-        if (first === undefined) continue;
+        const firstByName = representativesByName(
+          firstMerged,
+          firstPosition,
+          firstSite,
+        );
+        if (firstByName.size === 0) continue;
         for (
           let secondPosition = 0;
           secondPosition < mergedResults.length;
@@ -105,18 +119,17 @@ export function describeMergeSiteAgreement<L extends MergeableListing>(
         ) {
           if (firstPosition === secondPosition) continue;
           const secondMerged = mergedResults[secondPosition]!;
-          if (firstMerged.name !== secondMerged.name) continue;
-          const second = representative(
+          const secondByName = representativesByName(
             secondMerged,
             secondPosition,
             secondSite,
           );
-          if (second === undefined) continue;
-          sameNameSeparateResults.push({
-            name: firstMerged.name,
-            first,
-            second,
-          });
+          for (const name of [...firstByName.keys()].sort(compare)) {
+            const first = firstByName.get(name)!;
+            const second = secondByName.get(name);
+            if (second === undefined) continue;
+            sameNameSeparateResults.push({ name, first, second });
+          }
         }
       }
 
