@@ -133,6 +133,56 @@ function scenarioByKind(row, kind) {
   return found;
 }
 
+function assertExampleTable(view, target, choices, examples) {
+  const columns = [
+    ["same-version", `Same version (${target.approvedVersion})`],
+    ["update", `Update (${target.nextVersion})`],
+  ];
+  if (target.scope !== "skill") {
+    columns.push(["new-sibling", `New item from this ${target.scope}`]);
+  }
+
+  const tables = collectElements(view, (node) => node.tag === "table");
+  assert.equal(tables.length, 1);
+  const [header, ...rows] = collectElements(
+    tables[0],
+    (node) => node.tag === "tr",
+  );
+  assert.ok(header);
+  assert.deepEqual(
+    header.children.map((cell) => renderNodes([cell])),
+    ["Choice", ...columns.map(([, label]) => label)].map(
+      (label) => `<th scope="col">${label}</th>`,
+    ),
+  );
+  assert.equal(rows.length, choices.length);
+
+  for (const choice of choices) {
+    const expected = examples.rows.find(
+      (row) => row.setting === choice.setting,
+    );
+    assert.ok(expected);
+    assert.equal(expected.label, choice.label);
+    assert.equal(expected.sentence, choice.sentence);
+
+    const heading = `<th scope="row"><strong>${choice.label}</strong> ${choice.sentence}</th>`;
+    const row = rows.find(
+      (entry) => renderNodes([entry.children[0]]) === heading,
+    );
+    assert.ok(row, `missing heading or incorrect sentence for ${choice.label}`);
+    const cells = row.children.slice(1);
+    assert.equal(cells.length, columns.length);
+    for (const [index, [kind, label]] of columns.entries()) {
+      const scenario = scenarioByKind(expected, kind);
+      assert.equal(
+        renderNodes([cells[index]]),
+        `<td>${scenario.summary}</td>`,
+        `${choice.label} — ${label}`,
+      );
+    }
+  }
+}
+
 test("broad scope examples match compareApprovalSettingImpact when a member is added alongside an existing member update", async (t) => {
   for (const scope of broadScopes) {
     await t.test(scope, () => {
@@ -169,7 +219,9 @@ test("broad scope examples match compareApprovalSettingImpact when a member is a
       assert.equal(grid.firstDivergence?.operationId, "existing-update-load");
       assert.equal(grid.firstDivergence?.revisionId, "rev-simultaneous");
 
-      const rendered = renderNodes([approvalChoiceExamplesView(target)]);
+      const view = approvalChoiceExamplesView(target);
+      assertExampleTable(view, target, choices, examples);
+      const rendered = renderNodes([view]);
       assert.ok(rendered.includes(examples.downloadNote));
       assert.match(rendered, /Only Never ask includes downloading and loading/);
 
@@ -184,9 +236,6 @@ test("broad scope examples match compareApprovalSettingImpact when a member is a
           (entry) => entry.setting === choice.setting,
         );
         assert.ok(row && cell && summary);
-        assert.equal(row.sentence, choice.sentence);
-        assert.ok(rendered.includes(row.label));
-        assert.ok(rendered.includes(row.sentence));
 
         const sameVersion = scenarioByKind(row, "same-version");
         const update = scenarioByKind(row, "update");
@@ -236,11 +285,6 @@ test("broad scope examples match compareApprovalSettingImpact when a member is a
           newSibling.downloadIncluded,
           downloadResult.decision.outcome === "allowed",
         );
-
-        // Rendered table cells include the exact scenario copy for both members.
-        assert.ok(rendered.includes(sameVersion.summary));
-        assert.ok(rendered.includes(update.summary));
-        assert.ok(rendered.includes(newSibling.summary));
 
         // Explanatory sentence and member summaries align with the impact outcomes.
         if (choice.setting === "one-time") {
@@ -435,7 +479,9 @@ test("individual skills present only their two applicable choices and match comp
     "paused",
   );
 
-  const renderedExamples = renderNodes([approvalChoiceExamplesView(target)]);
+  const view = approvalChoiceExamplesView(target);
+  assertExampleTable(view, target, choices, examples);
+  const renderedExamples = renderNodes([view]);
   const renderedFields = renderNodes([approvalChoiceFields("skill", null)]);
   assert.doesNotMatch(renderedExamples, /Never ask|never-ask/i);
   assert.doesNotMatch(renderedFields, /Never ask|never-ask/i);
