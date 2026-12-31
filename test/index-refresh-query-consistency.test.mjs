@@ -368,6 +368,7 @@ test("failed multi-scope swap leaves old state intact until retry succeeds", asy
   const memory = createMemoryIndexFile();
   const writer = await openLocalIndex(memory.file);
   await writer.replaceScopes(OLD_REPLACEMENTS);
+  assert.equal(memory.replaceCalls(), 1);
 
   const readerBeforeFailure = await openLocalIndex(memory.file);
   const gate = memory.holdNextReplace();
@@ -385,6 +386,7 @@ test("failed multi-scope swap leaves old state intact until retry succeeds", asy
 
   gate.release.resolve();
   await assert.rejects(failingSwap, /simulated replace failure/);
+  assert.equal(memory.replaceCalls(), 2);
 
   assertMatchesExpectation(writer, OLD_EXPECTATION, "writer after failure");
   assertMatchesExpectation(
@@ -400,6 +402,7 @@ test("failed multi-scope swap leaves old state intact until retry succeeds", asy
   );
 
   await writer.replaceScopes(NEW_REPLACEMENTS);
+  assert.equal(memory.replaceCalls(), 3);
   assertMatchesExpectation(writer, NEW_EXPECTATION, "writer after retry");
   const readerAfterRetry = await openLocalIndex(memory.file);
   assertMatchesExpectation(
@@ -413,6 +416,7 @@ test("empty replacement scope clears atomically across failure and retry", async
   const memory = createMemoryIndexFile();
   const writer = await openLocalIndex(memory.file);
   await writer.replaceScopes(OLD_REPLACEMENTS);
+  assert.equal(memory.replaceCalls(), 1);
 
   const clearedReplacements = [
     { scope: SCOPE_ALPHA, entries: [] },
@@ -494,6 +498,7 @@ test("empty replacement scope clears atomically across failure and retry", async
 
   gate.release.resolve();
   await assert.rejects(failingClear, /simulated empty-scope replace failure/);
+  assert.equal(memory.replaceCalls(), 2);
 
   const readerAfterFailure = await openLocalIndex(memory.file);
   assertMatchesExpectation(
@@ -508,6 +513,7 @@ test("empty replacement scope clears atomically across failure and retry", async
   );
 
   await writer.replaceScopes(clearedReplacements);
+  assert.equal(memory.replaceCalls(), 3);
   assertMatchesExpectation(writer, clearedExpectation, "writer after clear");
   const readerAfterClear = await openLocalIndex(memory.file);
   assertMatchesExpectation(
