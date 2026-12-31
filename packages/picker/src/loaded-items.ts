@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import {
   actionForm,
   el,
@@ -62,6 +63,11 @@ function rowText(row: LoadedRow): string {
   return `${row.kind}: ${row.name} — about ${row.tokens} tokens (estimate)`;
 }
 
+function unloadControlId(itemId: string): string {
+  const digest = createHash("sha256").update(itemId, "utf8").digest("hex");
+  return `unload-item-${digest}`;
+}
+
 function warningSection(warning: ScoreWarning): ViewNode {
   const children: ViewNode[] = [
     el(
@@ -111,7 +117,11 @@ export function loadedItemsView(
             actionForm(
               "unload",
               { item: row.id },
-              el("button", { type: "submit" }, `Unload ${row.name}`),
+              el(
+                "button",
+                { type: "submit", id: unloadControlId(row.id) },
+                `Unload ${row.name}`,
+              ),
             ),
           ),
         ),

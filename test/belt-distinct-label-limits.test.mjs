@@ -140,6 +140,22 @@ function assertRefused(result, { field, line, message, fix }) {
   assert.equal(problem.line, line);
   assert.match(problem.message, message);
   assert.match(problem.fix, fix);
+  return problem;
+}
+
+function assertDuplicate(result, { field, line, firstField, firstLine }) {
+  const problem = assertRefused(result, {
+    field,
+    line,
+    message: /duplicate entry/i,
+    fix: /remove this duplicate/i,
+  });
+  assert.ok(
+    problem.fix.includes(
+      `Keep the first entry at ${firstField} (line ${firstLine})`,
+    ),
+    problem.fix,
+  );
 }
 
 test("valid mixed belts accept max-length labels, shared prefixes, and array limits in YAML, JSON, and CRLF", () => {
@@ -180,11 +196,11 @@ test("rejects duplicate tasks label written with a different quoted spelling and
       foundOn: sharedPrefixSources.slice(0, 3),
     });
     const line = lineOfExact(text, `  - ${duplicate}`);
-    assertRefused(readBelt(text, "portable"), {
+    assertDuplicate(readBelt(text, "portable"), {
       field: "tasks[3]",
       line,
-      message: /duplicate entry/i,
-      fix: /keep each entry only once/i,
+      firstField: "tasks[0]",
+      firstLine: lineOfExact(text, "  - release check"),
     });
 
     const repaired = text.replace(`  - ${duplicate}`, "  - release check docs");
@@ -203,11 +219,11 @@ test("rejects duplicate tasks label written with a different quoted spelling and
     `    ${escapedDuplicate}`,
   );
   const line = lineOfExact(badJson, `    ${escapedDuplicate}`);
-  assertRefused(readBelt(badJson, "portable"), {
+  assertDuplicate(readBelt(badJson, "portable"), {
     field: "tasks[3]",
     line,
-    message: /duplicate entry/i,
-    fix: /keep each entry only once/i,
+    firstField: "tasks[0]",
+    firstLine: lineOfExact(badJson, '    "release check",'),
   });
 
   const repairedJson = badJson.replace(
@@ -231,11 +247,11 @@ test("rejects duplicate found_on label late in second skill with a different quo
       foundOn,
     });
     const line = lineOfExact(text, `      - ${duplicate}`);
-    assertRefused(readBelt(text, "portable"), {
+    assertDuplicate(readBelt(text, "portable"), {
       field: "items[2].found_on[3]",
       line,
-      message: /duplicate entry/i,
-      fix: /keep each entry only once/i,
+      firstField: "items[2].found_on[0]",
+      firstLine: lineOfExact(text, "      - skills.sh"),
     });
 
     const repaired = text.replace(
@@ -257,11 +273,11 @@ test("rejects duplicate found_on label late in second skill with a different quo
     `        ${escapedDuplicate}`,
   );
   const line = lineOfExact(badJson, `        ${escapedDuplicate}`);
-  assertRefused(readBelt(badJson, "portable"), {
+  assertDuplicate(readBelt(badJson, "portable"), {
     field: "items[2].found_on[3]",
     line,
-    message: /duplicate entry/i,
-    fix: /keep each entry only once/i,
+    firstField: "items[2].found_on[0]",
+    firstLine: lineOfExact(badJson, '        "skills.sh",'),
   });
 
   const repairedJson = badJson.replace(
@@ -271,6 +287,35 @@ test("rejects duplicate found_on label late in second skill with a different quo
   const fixedJson = readBelt(repairedJson, "portable");
   assert.equal(fixedJson.ok, true);
   assert.equal(fixedJson.belt.items[2].found_on[3], "skills.sh.org");
+});
+
+test("later duplicates in CRLF lists keep pointing to the first matching label", () => {
+  const text = makeMixedBeltYaml({
+    tasks: ["build", "release check", "'release check'", '"release check"'],
+    foundOn: ["skillsmp", "skills.sh", "'skills.sh'", '"skills.sh"'],
+  }).replaceAll("\n", "\r\n");
+
+  for (const mode of ["local", "portable"]) {
+    const result = readBelt(text, mode);
+    for (const [index, quote] of [
+      [2, "'"],
+      [3, '"'],
+    ]) {
+      assertDuplicate(result, {
+        field: `tasks[${index}]`,
+        line: lineOfExact(text, `  - ${quote}release check${quote}`),
+        firstField: "tasks[1]",
+        firstLine: lineOfExact(text, "  - release check"),
+      });
+      assertDuplicate(result, {
+        field: `items[2].found_on[${index}]`,
+        line: lineOfExact(text, `      - ${quote}skills.sh${quote}`),
+        firstField: "items[2].found_on[1]",
+        firstLine: lineOfExact(text, "      - skills.sh"),
+      });
+    }
+    assert.equal(result.problems.length, 4);
+  }
 });
 
 test("rejects overlong tasks label (121 chars) with length guidance and succeeds at 120 chars", () => {
