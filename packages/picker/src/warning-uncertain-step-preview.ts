@@ -1,5 +1,6 @@
 import {
   calculateLoadScore,
+  exactLoadScoreRaw,
   type LoadItem,
 } from "../../core/src/load-score.ts";
 import type { RetentionUncertaintyInput } from "../../core/src/score-retention-uncertainty.ts";
@@ -52,7 +53,7 @@ export type WarningUncertainStepPreview = {
   readonly convergedLater: boolean;
   /** All selected items, including tools whose definitions are hidden. */
   readonly uncertainItemCount: number;
-  /** Tokens that may remain in context, excluding hidden tool definitions. */
+  /** Numeric total excluding hidden tools. The summary qualifies any rounding. */
   readonly uncertainTokens: number;
   readonly initial: UncertainWarningStepOutcome;
   readonly steps: readonly UncertainWarningStepOutcome[];
@@ -131,6 +132,28 @@ function formatOutcome(warning: ScoreWarning): string {
   return `${score} (${warning.symbol} ${warning.label})`;
 }
 
+function formatRetainedTokens(
+  items: readonly LoadItem[],
+  tokens: number,
+): string {
+  const printed = numberFormat.format(tokens);
+  const label = `${printed} ${tokens === 1 ? "token" : "tokens"}`;
+
+  // With capacity 100 and unit weight, twice the exact score is the item
+  // count plus the decimal token sum, independent of the session's capacity.
+  const raw = exactLoadScoreRaw({ items, totalContext: 100, multiplier: 1 });
+  if (raw === null) return `about ${label}`;
+  const numerator = 2n * raw.numerator - BigInt(items.length) * raw.denominator;
+
+  // Compare against the printed digits before either side loses precision.
+  const [whole, fraction = ""] = printed.replaceAll(",", "").split(".");
+  const exact = numerator * 10n ** BigInt(fraction.length);
+  const shown = BigInt(whole + fraction) * raw.denominator;
+  if (exact < shown) return `just under ${label}`;
+  if (exact > shown) return `just over ${label}`;
+  return label;
+}
+
 function summarizeUncertainItems(input: RetentionUncertaintyInput): {
   count: number;
   tokens: number;
@@ -178,8 +201,7 @@ function summarizeUncertainItems(input: RetentionUncertaintyInput): {
       count === 1
         ? `1 previously unloaded ${skillCount === 1 ? "skill" : "tool"}`
         : `${count} previously unloaded items (${kinds.join(" and ")})`;
-    const tokenText =
-      tokens === 1 ? "1 token" : `${numberFormat.format(tokens)} tokens`;
+    const tokenText = formatRetainedTokens(retained, tokens);
     parts.push(`${noun} (${tokenText}) may remain in context.`);
   }
   if (hiddenToolCount > 0) {

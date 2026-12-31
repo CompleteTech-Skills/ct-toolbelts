@@ -273,6 +273,73 @@ test("fractional totals distinguish the two sides of the confirmation threshold"
   }
 });
 
+for (const [size, label, score, confirm] of [
+  [0.9999999999999999, "just under 29,580", "74.9", "none"],
+  [1, "29,580", "75", "click"],
+  [1.0000000000000002, "just over 29,580", "75", "click"],
+]) {
+  test(`both renderings describe ${label} tokens at the confirmation threshold`, () => {
+    // All three totals become the same Number. Exactly 29,580 gives 74.95.
+    const result = preview({
+      initial: {
+        items: [
+          skill(29_579, { loaded: false }),
+          tool(size, { loaded: false }),
+        ],
+        totalContext: 100_000,
+        uncertainItemIndexes: [0, 1],
+      },
+      groups: [],
+      options: defaultOptions,
+    });
+
+    assert.equal(result.uncertainTokens, 29_580);
+    assert.equal(result.initial.allRetained.score, score);
+    assert.equal(result.initial.allRetained.confirm, confirm);
+    for (const text of [result.update.main, result.update.announcement]) {
+      assert.ok(text.includes(`(${label} tokens) may remain in context.`));
+      assert.ok(text.includes(`If all remain: ${score} (`));
+      assert.equal(text.includes("Confirm with a click"), confirm === "click");
+    }
+  });
+}
+
+test("only eligible retained sizes affect the qualifier for a single token", () => {
+  // The current sizes sum to 1 - 1e-18. Including any measured or hidden
+  // tokens would put the sum above the displayed value.
+  const result = preview({
+    initial: {
+      items: [
+        { kind: "skill", loaded: true, resident: true, tokens: 200 },
+        skill(0.9999999999999999, {
+          loaded: false,
+          inContext: false,
+          resident: true,
+          residentTokens: 300,
+        }),
+        { kind: "tool", loaded: false, tokens: 9.9e-17 },
+        tool(500, { loaded: false, definitionInContext: false }),
+      ],
+      uncertainItemIndexes: [1, 2, 3],
+      freeContext: 99_500,
+    },
+    groups: [
+      {
+        name: "Addition",
+        items: [{ kind: "tool", loaded: true, tokens: 200 }],
+      },
+    ],
+    options: defaultOptions,
+  });
+
+  assert.equal(result.uncertainTokens, 1);
+  assert.equal(result.final.noneRetained.score, "2");
+  assert.equal(result.final.allRetained.score, "3");
+  for (const text of [result.update.main, result.update.announcement]) {
+    assert.ok(text.includes("(just under 1 token) may remain in context."));
+  }
+});
+
 test("mixed selections separate hidden definitions from retained tokens and measured residents", () => {
   const result = preview({
     initial: {
