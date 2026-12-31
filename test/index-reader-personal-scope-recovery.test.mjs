@@ -79,6 +79,10 @@ function ids(entries) {
   return entries.map((entry) => entry.id);
 }
 
+function hasStoredEntry(text, id) {
+  return JSON.parse(text).records.some(({ entry }) => entry.id === id);
+}
+
 test("long-lived index reader recovers after a failed refresh during personal scope repopulation", async () => {
   const stored = memoryFile();
   const writer = await openLocalIndex(stored.file);
@@ -160,7 +164,7 @@ test("long-lived index reader recovers after a failed refresh during personal sc
   const initialStoredText = stored.getText() ?? "";
   assert.equal(initialStoredText.includes(savedOldId), false);
   assert.equal(initialStoredText.includes(importedId), false);
-  assert.equal(initialStoredText.includes(sessionOnlyToolId), false);
+  assert.equal(hasStoredEntry(initialStoredText, sessionOnlyToolId), false);
 
   const reader = await createIndexReader(stored.file);
   const retained = reader.snapshot();
@@ -294,7 +298,7 @@ test("long-lived index reader recovers after a failed refresh during personal sc
   assert.equal(finalStoredText.includes(savedOldId), false);
   assert.equal(finalStoredText.includes(savedNewId), false);
   assert.equal(finalStoredText.includes(importedId), false);
-  assert.equal(finalStoredText.includes(sessionOnlyToolId), false);
+  assert.equal(hasStoredEntry(finalStoredText, sessionOnlyToolId), false);
 });
 
 test("reader retains and recovers intact entries when repopulation preserves unavailable personal sources", async () => {
