@@ -198,6 +198,60 @@ test("order-only change reports reordering with no version changes", () => {
   assert.deepEqual(accessibilityProblems(result.view), []);
 });
 
+test("rename plus reorder does not describe the change as order-only", () => {
+  const previous = snapshot("prop-1", [
+    { id: "a", kind: "tool", name: "Alpha", version: "1.0.0" },
+    { id: "b", kind: "tool", name: "Beta", version: "1.0.0" },
+  ]);
+  const current = snapshot("prop-2", [
+    { id: "b", kind: "tool", name: "Beta", version: "1.0.0" },
+    { id: "a", kind: "tool", name: "Gamma", version: "1.0.0" },
+  ]);
+
+  const result = renderWarningReviewItemVersionDiffView(previous, current);
+  const html = renderPage(result.view);
+
+  assert.equal(result.diff.reordered, true);
+  assert.equal(
+    result.diff.unchanged.find((entry) => entry.id === "a")?.nameChanged,
+    true,
+  );
+  assert.match(
+    html,
+    /Item order changed\. No items were added, removed, missing a version, or given a different version\./,
+  );
+  assert.match(
+    result.view.announcement ?? "",
+    /Item order changed; no item versions changed\./,
+  );
+  assert.doesNotMatch(html, /Item order changed only/);
+});
+
+test("presence-only change does not announce a confirmation transition", () => {
+  const previous = snapshot(
+    "prop-1",
+    [{ id: "a", kind: "tool", name: "Alpha", version: "1.0.0" }],
+    { score: 50, personPresent: true },
+  );
+  const current = snapshot(
+    "prop-2",
+    [{ id: "a", kind: "tool", name: "Alpha", version: "1.0.0" }],
+    { score: 50, personPresent: false },
+  );
+
+  const result = renderWarningReviewItemVersionDiffView(previous, current);
+  const html = renderPage(result.view);
+  const presenceMessage = "Person presence changed from present to absent.";
+
+  assert.equal(result.diff.previousConfirm, "none");
+  assert.equal(result.diff.currentConfirm, "none");
+  assert.equal(result.diff.presenceChanged, true);
+  assert.equal(result.diff.confirmChanged, false);
+  assert.match(html, new RegExp(presenceMessage));
+  assert.match(result.view.announcement ?? "", new RegExp(presenceMessage));
+  assert.doesNotMatch(html, /Confirmation state changed from none to none/);
+});
+
 test("missing versions are separated from changed versions for all missing sides", () => {
   const previous = snapshot("prop-1", [
     { id: "item-prev-missing", kind: "tool", name: "PrevMiss" },

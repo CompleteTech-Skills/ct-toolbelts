@@ -391,6 +391,18 @@ function formatConfirmState(
   return "none";
 }
 
+function formatPresence(present: boolean): string {
+  return present ? "present" : "absent";
+}
+
+function hasNameChanges(diff: WarningReviewItemVersionDiff): boolean {
+  return [
+    ...diff.versionChanged,
+    ...diff.missingVersion,
+    ...diff.unchanged,
+  ].some((entry) => entry.nameChanged);
+}
+
 function summarizeCounts(diff: WarningReviewItemVersionDiff): string {
   const parts: string[] = [];
   if (diff.versionChanged.length > 0) {
@@ -413,7 +425,9 @@ function summarizeCounts(diff: WarningReviewItemVersionDiff): string {
     return `${parts.join(", ")}.`;
   }
   if (diff.reordered) {
-    return "Item order changed only; no item versions changed.";
+    return hasNameChanges(diff)
+      ? "Item order changed; no item versions changed."
+      : "Item order changed only; no item versions changed.";
   }
   return "No item version changes between the previous and current proposals.";
 }
@@ -439,12 +453,20 @@ function buildDiffSection(diff: WarningReviewItemVersionDiff): ViewNode {
     );
   }
 
-  if (diff.presenceChanged || diff.confirmChanged) {
+  if (diff.confirmChanged) {
     children.push(
       el(
         "p",
         {},
         `Confirmation state changed from ${formatConfirmState(diff.previousConfirm)} to ${formatConfirmState(diff.currentConfirm)}. No earlier confirmation was transferred.`,
+      ),
+    );
+  } else if (diff.presenceChanged) {
+    children.push(
+      el(
+        "p",
+        {},
+        `Person presence changed from ${formatPresence(diff.previousPersonPresent)} to ${formatPresence(diff.currentPersonPresent)}.`,
       ),
     );
   }
@@ -455,7 +477,9 @@ function buildDiffSection(diff: WarningReviewItemVersionDiff): ViewNode {
         "p",
         {},
         diff.reordered
-          ? "Item order changed only. No items were added, removed, missing a version, or given a different version."
+          ? hasNameChanges(diff)
+            ? "Item order changed. No items were added, removed, missing a version, or given a different version."
+            : "Item order changed only. No items were added, removed, missing a version, or given a different version."
           : "No item versions, additions, removals, or missing versions changed.",
       ),
     );
@@ -566,9 +590,12 @@ export function renderWarningReviewItemVersionDiffView(
   const scoreSummary = diff.sameDisplayedScore
     ? `Displayed score stayed ${cleanText(diff.currentScore)}.`
     : `Displayed score changed from ${cleanText(diff.previousScore)} to ${cleanText(diff.currentScore)}.`;
-  const confirmSummary =
-    diff.presenceChanged || diff.confirmChanged
-      ? `Confirmation state changed from ${formatConfirmState(diff.previousConfirm)} to ${formatConfirmState(diff.currentConfirm)}.`
+  const confirmSummary = diff.confirmChanged
+    ? `Confirmation state changed from ${formatConfirmState(diff.previousConfirm)} to ${formatConfirmState(diff.currentConfirm)}.`
+    : null;
+  const presenceSummary =
+    diff.presenceChanged && !diff.confirmChanged
+      ? `Person presence changed from ${formatPresence(diff.previousPersonPresent)} to ${formatPresence(diff.currentPersonPresent)}.`
       : null;
 
   const announcement = [
@@ -576,6 +603,7 @@ export function renderWarningReviewItemVersionDiffView(
     scoreSummary,
     countSummary,
     confirmSummary,
+    presenceSummary,
   ]
     .filter((part): part is string => part !== null && part.length > 0)
     .join(" ");
