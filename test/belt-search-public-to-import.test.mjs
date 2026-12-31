@@ -98,6 +98,58 @@ test("public task divergence keeps the imported copy searchable and independentl
     },
   };
 
+  const initialCommonQuery = await discoverBelts({
+    needs: ["check release notes"],
+    library,
+    publicIndex,
+  });
+  assert.equal(initialCommonQuery.publicUnavailable, false);
+  assert.deepEqual(
+    initialCommonQuery.matches.map(({ candidate }) => candidate.source),
+    ["imported", "public"],
+  );
+  assert.deepEqual(
+    initialCommonQuery.matches.map(({ covers, matched, missing }) => ({
+      covers,
+      matched,
+      missing,
+    })),
+    [
+      { covers: true, matched: ["check release notes"], missing: [] },
+      { covers: true, matched: ["check release notes"], missing: [] },
+    ],
+  );
+
+  const initialDivergenceQuery = await discoverBelts({
+    needs: ["verify build artifacts", "audit accessibility"],
+    library,
+    publicIndex,
+  });
+  assert.deepEqual(
+    initialDivergenceQuery.matches.map(
+      ({ candidate, covers, matched, missing }) => ({
+        source: candidate.source,
+        covers,
+        matched,
+        missing,
+      }),
+    ),
+    [
+      {
+        source: "imported",
+        covers: false,
+        matched: ["verify build artifacts"],
+        missing: ["audit accessibility"],
+      },
+      {
+        source: "public",
+        covers: false,
+        matched: ["verify build artifacts"],
+        missing: ["audit accessibility"],
+      },
+    ],
+  );
+
   activeList = revisedList;
   const commonQuery = await discoverBelts({
     needs: ["check release notes"],
