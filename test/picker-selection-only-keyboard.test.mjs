@@ -2,6 +2,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { accessibilityProblems } from "../packages/picker/src/accessibility.ts";
 import { auditExternalFormControls } from "../packages/picker/src/picker-external-form-controls.ts";
+import { findKeyboardActionAmbiguities } from "../packages/picker/src/picker-keyboard-action-equivalence.ts";
+import { checkKeyboardReadingOrder } from "../packages/picker/src/picker-keyboard-reading-order.ts";
 import { searchWithProgress } from "../packages/picker/src/search-progress-selection.ts";
 import { renderNodes, renderPage } from "../packages/picker/src/picker-view.ts";
 import {
@@ -148,7 +150,10 @@ test("all mode places review-selected native button before long results list and
   assert.match(html, /skillsmp: Rate limit reached/);
   assert.match(html, /2026-12-31T20:00:00\.000Z/);
   assert.match(view.announcement ?? "", /Showing all 3 results\./);
-  assert.match(view.announcement ?? "", /2 selected results remain checked\./);
+  assert.match(
+    view.announcement ?? "",
+    /When this view opened, 2 results were checked\./,
+  );
   assert.match(view.announcement ?? "", /1 skipped source\./);
 });
 
@@ -162,8 +167,13 @@ test("review labels stay accurate between checkbox edits and submission", () => 
   const view = selectionOnlyKeyboardView(state);
   const review = findButton(view, "review-selected-submit");
   assert.equal(textOf(review.children), "Review selected results");
-  assert.doesNotMatch(textOf(view.body), /currently checked/);
-  assert.match(textOf(view.body), /Selection when this view opened/);
+  const initialPage = renderPage(view);
+  assert.match(
+    initialPage,
+    /aria-live="polite"[^>]*>[^<]*When this view opened, 0 results were checked\./,
+  );
+  assert.doesNotMatch(initialPage, /currently checked|remains? checked/);
+  assert.match(initialPage, /Selection when this view opened/);
 
   const [checkbox] = findCheckboxes(view);
   assert.equal(checkbox.attrs.checked, undefined);
@@ -171,17 +181,28 @@ test("review labels stay accurate between checkbox edits and submission", () => 
     action: [review.attrs.value],
     item: [checkbox.attrs.value],
   });
-  assert.match(entered.announcement, /1 selected result remains checked/);
+  assert.match(
+    entered.announcement,
+    /When this view opened, 1 result was checked/,
+  );
   const selected = selectionOnlyKeyboardView(entered.state);
-  assert.match(textOf(selected.body), /Selection when this view opened/);
-  assert.doesNotMatch(textOf(selected.body), /Showing 1 checked result/);
+  const selectedPage = renderPage(selected);
+  assert.match(
+    selectedPage,
+    /aria-live="polite"[^>]*>[^<]*When this view opened, 1 result was checked\./,
+  );
+  assert.match(selectedPage, /Selection when this view opened/);
+  assert.doesNotMatch(
+    selectedPage,
+    /Showing 1 checked result|remains? checked/,
+  );
   const returned = applySelectionReviewAction(entered.state, {
     action: [SHOW_ALL_RESULTS_ACTION],
     item: [checkbox.attrs.value],
   });
   const all = selectionOnlyKeyboardView(returned.state);
-  assert.doesNotMatch(textOf(all.body), /remains checked/);
-  assert.match(all.announcement, /1 selected result remains checked/);
+  assert.doesNotMatch(renderPage(all), /remains? checked/);
+  assert.match(all.announcement, /When this view opened, 1 result was checked/);
 });
 
 test("keyboard review flow enters checked-only view, preserves edits on return, and announces remaining count", () => {
@@ -205,8 +226,11 @@ test("keyboard review flow enters checked-only view, preserves edits on return, 
     skillAlpha.id,
     toolFormatter.id,
   ]);
-  assert.match(entered.announcement, /Reviewing 2 selected results\./);
-  assert.match(entered.announcement, /2 selected results remain checked\./);
+  assert.match(entered.announcement, /Reviewing 2 results\./);
+  assert.match(
+    entered.announcement,
+    /When this view opened, 2 results were checked\./,
+  );
   assert.match(entered.announcement, /1 skipped source\./);
 
   const reviewView = selectionOnlyKeyboardView(entered.state);
@@ -240,7 +264,10 @@ test("keyboard review flow enters checked-only view, preserves edits on return, 
   assert.equal(returned.state.mode, "all");
   assert.deepEqual(returned.state.selectedIds, [skillAlpha.id]);
   assert.match(returned.announcement, /Showing all 3 results\./);
-  assert.match(returned.announcement, /1 selected result remains checked\./);
+  assert.match(
+    returned.announcement,
+    /When this view opened, 1 result was checked\./,
+  );
 
   const allView = selectionOnlyKeyboardView(returned.state);
   assert.deepEqual(accessibilityProblems(allView), []);
@@ -274,11 +301,15 @@ test("clearing the final selection restores all current rows and announces zero 
   assert.match(clearedByReturn.announcement, /Showing all 2 results\./);
   assert.match(
     clearedByReturn.announcement,
-    /0 selected results remain checked\./,
+    /When this view opened, 0 results were checked\./,
   );
 
   const clearedView = selectionOnlyKeyboardView(clearedByReturn.state);
   assert.deepEqual(accessibilityProblems(clearedView), []);
+  assert.match(
+    renderPage(clearedView),
+    /aria-live="polite"[^>]*>[^<]*When this view opened, 0 results were checked\./,
+  );
   assert.equal(findCheckboxes(clearedView).length, 2);
   assert.ok(findCheckboxes(clearedView).every((cb) => !cb.attrs.checked));
 
@@ -291,7 +322,7 @@ test("clearing the final selection restores all current rows and announces zero 
   assert.deepEqual(clearedByReview.state.selectedIds, []);
   assert.match(
     clearedByReview.announcement,
-    /0 selected results remain checked\./,
+    /When this view opened, 0 results were checked\./,
   );
 
   const emptySelectedView = selectionOnlyKeyboardView(
@@ -337,6 +368,7 @@ for (const search of [
     assert.equal(returned.state.mode, "all");
     const all = selectionOnlyKeyboardView(returned.state);
     assert.deepEqual(auditExternalFormControls(all), []);
+    assert.deepEqual(accessibilityProblems(all), []);
     if (search.rows.length)
       assert.ok(textOf(all.body).includes(search.rows[0].name));
     else assert.match(textOf(all.body), /No saved results/);
@@ -371,6 +403,72 @@ test("same-name belt buttons identify the belt their form submits", () => {
       ["View belt: Frontend basics (Team)", beltStarter.id],
     ],
   );
+});
+
+test("belt buttons distinguish a provider that matches another provider plus ID", () => {
+  const belt = { ...beltStarter, name: "Lint" };
+  const view = selectionOnlyKeyboardView(
+    createSelectionReviewState({
+      state: "results",
+      text: "lint",
+      rows: [
+        { ...belt, id: "East" },
+        { ...belt, id: "West" },
+        { ...belt, id: "other", provider: "Team, East" },
+      ],
+      skipped: [],
+    }),
+  );
+  assert.deepEqual(findKeyboardActionAmbiguities(view), []);
+  assert.deepEqual(
+    checkKeyboardReadingOrder(view)
+      .keyboardOrder.filter(({ id }) => id?.startsWith("view-belt-"))
+      .map(({ label }) => label),
+    [
+      "View belt: Lint (Team, East) (result 1)",
+      "View belt: Lint (Team, West)",
+      "View belt: Lint (Team, East) (result 3)",
+    ],
+  );
+});
+
+test("checkbox labels keep original result numbers after whitespace collapses and review filters rows", () => {
+  const tool = { ...toolFormatter, name: "Lint" };
+  const search = {
+    state: "results",
+    text: "lint",
+    rows: [
+      beltStarter,
+      { ...tool, id: "a", provider: "Org One" },
+      { ...tool, id: "b", provider: "Org  One" },
+      { ...tool, id: "c", name: "Lint (Org One) (result 2)" },
+    ],
+    skipped: [],
+    selectedIds: ["b"],
+  };
+  function checkboxLabels(view) {
+    return checkKeyboardReadingOrder(view)
+      .keyboardOrder.filter(({ id }) => id?.startsWith("result-item-"))
+      .map(({ label }) => label);
+  }
+  const all = selectionOnlyKeyboardView(createSelectionReviewState(search));
+  const labels = checkboxLabels(all);
+  assert.equal(new Set(labels).size, 3);
+  assert.match(labels[0], /result 2/);
+  assert.equal(labels[1], "Select Lint (Org One) (result 3)");
+  const review = selectionOnlyKeyboardView(
+    createSelectionReviewState(search, "selected"),
+  );
+  assert.deepEqual(checkboxLabels(review), [labels[1]]);
+  const elements = collectElements(review.body);
+  for (const id of ["result-name-0", "selected-results-list"]) {
+    const node = elements.find((node) => node.attrs.id === id);
+    assert.ok(
+      textOf(node.children)
+        .replace(/\s+/g, " ")
+        .includes(labels[1].slice("Select ".length)),
+    );
+  }
 });
 
 test("same-name results keep distinct rendered action values and unique accessible labels", () => {
@@ -500,8 +598,8 @@ test("review and return edit only visible selections while a source is pending",
       assert.match(
         result.announcement,
         keep
-          ? /1 selected result remains checked/
-          : /0 selected results remain checked/,
+          ? /When this view opened, 1 result was checked/
+          : /When this view opened, 0 results were checked/,
       );
 
       const refreshed = selectionOnlyKeyboardView({
@@ -639,7 +737,7 @@ test("offline results keep offline status, skipped sources, and review actions a
   assert.match(allView.announcement ?? "", /Offline\./);
   assert.match(
     allView.announcement ?? "",
-    /1 selected result remains checked\./,
+    /When this view opened, 1 result was checked\./,
   );
 
   const entered = applySelectionReviewAction(state, {
@@ -655,8 +753,46 @@ test("offline results keep offline status, skipped sources, and review actions a
   assert.match(reviewHtml, /skills\.sh: Offline/);
   assert.match(reviewHtml, /Return to all results/);
   assert.match(entered.announcement, /Offline\./);
-  assert.match(entered.announcement, /Reviewing 1 selected result\./);
+  assert.match(entered.announcement, /Reviewing 1 result\./);
 });
+
+for (const state of ["results", "offline"]) {
+  test(`Choose selected accepts only visible checkboxes in ${state} review`, () => {
+    const search = {
+      state,
+      text: "lint",
+      rows: [skillAlpha, toolFormatter],
+      skipped: [],
+      selectedIds: [skillAlpha.id],
+    };
+    const review = createSelectionReviewState(search, "selected");
+    assert.deepEqual(
+      findCheckboxes(selectionOnlyKeyboardView(review)).map(
+        (box) => box.attrs.value,
+      ),
+      [skillAlpha.id],
+    );
+    for (const id of [toolFormatter.id, "missing"]) {
+      for (const item of [[id], [skillAlpha.id, id]]) {
+        assert.deepEqual(
+          applySelectionReviewAction(review, {
+            action: [PICK_ITEMS_ACTION],
+            item,
+          }),
+          { ok: false, message: `Unknown item: ${id}.` },
+        );
+      }
+    }
+    assert.deepEqual(review.selectedIds, [skillAlpha.id]);
+    assert.deepEqual(review.search.selectedIds, [skillAlpha.id]);
+    const all = createSelectionReviewState(search);
+    const pick = applySelectionReviewAction(all, {
+      action: [PICK_ITEMS_ACTION],
+      item: [toolFormatter.id],
+    });
+    assert.deepEqual(pick.ids, [toolFormatter.id]);
+  });
+}
 
 test("load submission uses readPicks validation and refuses invalid actions without side effects", () => {
   const search = {

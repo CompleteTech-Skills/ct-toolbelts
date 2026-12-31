@@ -92,35 +92,62 @@ function isResultOrOffline(
   return state.state === "results" || state.state === "offline";
 }
 
-function partitionSelectedIds(
-  rows: readonly ResultRow[],
-  selectedIds: readonly string[],
-): {
-  readonly matchedRows: ResultRow[];
-  readonly missingIds: string[];
-} {
-  const selectedSet = new Set(selectedIds);
+function selectionRows<T extends ResultRow>(
+  rows: readonly T[],
+  state: SelectionReviewState,
+) {
+  const selectedSet = new Set(state.selectedIds);
   const matchedRows = rows.filter(
     (row) => row.kind !== "belt" && selectedSet.has(row.id),
   );
   const matchedIdSet = new Set(matchedRows.map((row) => row.id));
   const missingIds = [...selectedSet].filter((id) => !matchedIdSet.has(id));
-  return { matchedRows, missingIds };
+  const visibleRows = state.mode === "selected" ? matchedRows : rows;
+  return { matchedRows, missingIds, visibleRows, selectedSet };
 }
 
-function rowLabelQualifier(row: ResultRow, rows: readonly ResultRow[]): string {
-  const sameName = rows.filter((candidate) => candidate.name === row.name);
-  if (sameName.length <= 1) {
-    return "";
+type LabeledRow = ResultRow & { label: string };
+
+function duplicates(values: readonly string[]): Set<string> {
+  const seen = new Set<string>();
+  const repeated = new Set<string>();
+  for (const value of values) {
+    if (seen.has(value)) repeated.add(value);
+    seen.add(value);
   }
-  const provider = row.provider ?? "Provider not known";
-  const sameNameAndProvider = sameName.filter(
-    (candidate) => (candidate.provider ?? "Provider not known") === provider,
+  return repeated;
+}
+
+function labelResults(rows: readonly ResultRow[]): LabeledRow[] {
+  const names = duplicates(rows.map((row) => row.name));
+  const providers = rows.map((row) => row.provider ?? "Provider not known");
+  const pairs = rows.map((row, index) =>
+    JSON.stringify([row.name, providers[index]]),
   );
-  if (sameNameAndProvider.length <= 1) {
-    return ` (${provider})`;
-  }
-  return ` (${provider}, ${row.id})`;
+  const repeatedPairs = duplicates(pairs);
+  const labels = rows.map((row, index) => {
+    let label = row.name;
+    if (names.has(row.name)) {
+      const id = repeatedPairs.has(pairs[index]) ? `, ${row.id}` : "";
+      label += ` (${providers[index]}${id})`;
+    }
+    return label.replace(/\s+/g, " ").trim();
+  });
+
+  // Reserve every numbered form so a literal result name cannot match a fallback.
+  const repeated = duplicates(labels);
+  const numbered = labels.map(
+    (label, index) => `${label} (result ${index + 1})`,
+  );
+  const reserved = new Set(numbered);
+  return rows.map((row, index) => {
+    const label = labels[index];
+    return {
+      ...row,
+      label:
+        repeated.has(label) || reserved.has(label) ? numbered[index] : label,
+    };
+  });
 }
 
 function searchForm(text: string): ViewNode {
@@ -178,14 +205,12 @@ function renderBeltNotice(
 }
 
 function renderRow(
-  row: ResultRow,
+  row: LabeledRow,
   index: number,
-  allRows: readonly ResultRow[],
   selectedSet: ReadonlySet<string>,
 ): ViewNode {
-  const qualifier = rowLabelQualifier(row, allRows);
   const children: ViewNode[] = [
-    el("h3", { id: `result-name-${index}` }, `${row.name}${qualifier}`),
+    el("h3", { id: `result-name-${index}` }, row.label),
   ];
 
   if (row.description !== undefined && row.description !== "") {
@@ -238,8 +263,7 @@ function renderRow(
           "button",
           { type: "submit", id: `view-belt-${index}` },
           "View belt: ",
-          row.name,
-          qualifier,
+          row.label,
         ),
       ),
     );
@@ -257,7 +281,7 @@ function renderRow(
           form: PICK_ITEMS_FORM_ID,
           ...(selectedSet.has(row.id) ? { checked: true } : {}),
         }),
-        el("label", { for: checkboxId }, `Select ${row.name}${qualifier}`),
+        el("label", { for: checkboxId }, `Select ${row.label}`),
       ),
     );
   }
@@ -265,10 +289,7 @@ function renderRow(
   return el("li", { id: `result-${index}` }, ...children);
 }
 
-function renderSelectionSummary(
-  matchedRows: readonly ResultRow[],
-  allRows: readonly ResultRow[],
-): ViewNode {
+function renderSelectionSummary(matchedRows: readonly LabeledRow[]): ViewNode {
   const skills = matchedRows.filter((row) => row.kind === "skill").length;
   const tools = matchedRows.filter((row) => row.kind === "tool").length;
   const children: ViewNode[] = [
@@ -293,7 +314,7 @@ function renderSelectionSummary(
           el(
             "li",
             { "data-selected-id": row.id },
-            `${row.name}${rowLabelQualifier(row, allRows)}`,
+            row.label,
             ` (${row.kind}, `,
             row.provider ?? "Provider not known",
             ")",
@@ -431,14 +452,12 @@ function buildAnnouncement(
     parts.push("All sources failed.");
   }
   if (state.mode === "selected") {
-    parts.push(
-      `Reviewing ${countLabel(visibleCount, "selected result", "selected results")}.`,
-    );
+    parts.push(`Reviewing ${countLabel(visibleCount, "result", "results")}.`);
   } else {
     parts.push(`Showing all ${countLabel(visibleCount, "result", "results")}.`);
   }
   parts.push(
-    `${countLabel(checkedCount, "selected result", "selected results")} ${checkedCount === 1 ? "remains" : "remain"} checked.`,
+    `When this view opened, ${countLabel(checkedCount, "result", "results")} ${checkedCount === 1 ? "was" : "were"} checked.`,
   );
   parts.push(
     `${countLabel(search.skipped.length, "skipped source", "skipped sources")}.`,
@@ -508,13 +527,13 @@ export function selectionOnlyKeyboardView(
     return searchView(search);
   }
 
-  const allRows = search.rows;
-  const { matchedRows, missingIds: missingSelectedIds } = partitionSelectedIds(
-    allRows,
-    state.selectedIds,
-  );
-  const selectedSet = new Set(state.selectedIds);
-  const visibleRows = state.mode === "selected" ? matchedRows : allRows;
+  const allRows = labelResults(search.rows);
+  const {
+    matchedRows,
+    missingIds: missingSelectedIds,
+    visibleRows,
+    selectedSet,
+  } = selectionRows(allRows, state);
   const hasPickable = visibleRows.some((row) => row.kind !== "belt");
 
   const body: ViewNode[] = [searchForm(search.text)];
@@ -595,17 +614,16 @@ export function selectionOnlyKeyboardView(
     }
   } else {
     body.push(
+      el("h2", {}, "Search results"),
       el(
         "ol",
         { id: "search-results" },
-        ...visibleRows.map((row, index) =>
-          renderRow(row, index, allRows, selectedSet),
-        ),
+        ...visibleRows.map((row, index) => renderRow(row, index, selectedSet)),
       ),
     );
   }
 
-  body.push(renderSelectionSummary(matchedRows, allRows));
+  body.push(renderSelectionSummary(matchedRows));
 
   if (reviewControls !== null) {
     const controls: ViewNode[] = [];
@@ -676,11 +694,21 @@ export function applySelectionReviewAction(
     };
   }
 
+  const { visibleRows, missingIds } = selectionRows(search.rows, state);
   const action = actions[0];
   if (action === PICK_ITEMS_ACTION) {
     const picks = readPicks(values, search.rows);
     if (!picks.ok) {
       return picks;
+    }
+    // Validate against the full search first to retain belt and duplicate errors.
+    if (state.mode === "selected") {
+      const visibleIds = new Set(visibleRows.map((row) => row.id));
+      for (const id of picks.ids) {
+        if (!visibleIds.has(id)) {
+          return { ok: false, message: `Unknown item: ${id}.` };
+        }
+      }
     }
     const nextState: SelectionReviewState = {
       search: { ...search, selectedIds: picks.ids },
@@ -701,11 +729,6 @@ export function applySelectionReviewAction(
     return { ok: false, message: `Unsupported action: ${action}.` };
   }
 
-  const { matchedRows, missingIds } = partitionSelectedIds(
-    search.rows,
-    state.selectedIds,
-  );
-  const visibleRows = state.mode === "selected" ? matchedRows : search.rows;
   const picks = readOptionalSelection(values, visibleRows);
   if (!picks.ok) {
     return picks;
