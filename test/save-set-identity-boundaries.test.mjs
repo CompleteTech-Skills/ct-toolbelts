@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import {
   mkdir,
   mkdtemp,
@@ -16,7 +17,6 @@ import {
   setKey,
 } from "../packages/core/src/save-question-timing.ts";
 
-const SHA256_HEX = /^[0-9a-f]{64}$/;
 const INVALID_ID_CHARS = /[\s\u0000-\u001f\u007f-\u009f]/u;
 
 function assertValidItemRef(ref) {
@@ -117,6 +117,21 @@ function keyList(items) {
   return items.map((item) => refKey(item)).sort();
 }
 
+function sortedPairs(items) {
+  // Valid IDs exclude NUL, so the sorted reference keys split unambiguously.
+  return keyList(items).map((key) => key.split("\0"));
+}
+
+function joinedIds(items, separator) {
+  return sortedPairs(items)
+    .map(([, id]) => id)
+    .join(separator);
+}
+
+function sha256(text) {
+  return createHash("sha256").update(text).digest("hex");
+}
+
 function createRun({
   project,
   memory,
@@ -168,7 +183,7 @@ async function withTempMemory(run) {
 }
 
 test("distinct sets with overlapping flattened text and reversed replay ask once each across reopened store", async () => {
-  // Valid identifiers with punctuation (:, ,, |, /, ;, -, _) that collide under naive concatenation.
+  // Both collisions must survive sorting by kind and ID.
   const setA = [
     { kind: "skill", id: "ops:lint,a|b" },
     { kind: "tool", id: "check;v1" },
@@ -177,22 +192,18 @@ test("distinct sets with overlapping flattened text and reversed replay ask once
     { kind: "skill", id: "ops:lint" },
     { kind: "tool", id: "a|b,check;v1" },
   ];
-  // Naive comma-joined id text collides identically.
-  assert.equal(
-    setA.map((x) => x.id).join(","),
-    setB.map((x) => x.id).join(","),
-  );
+  assert.equal(joinedIds(setA, ","), joinedIds(setB, ","));
 
-  // Also test collision under naive unseparated id concatenation.
   const setC = [
-    { kind: "skill", id: "alpha:beta" },
-    { kind: "skill", id: "gamma" },
+    { kind: "skill", id: "a" },
+    { kind: "skill", id: "bc" },
   ];
   const setD = [
-    { kind: "skill", id: "alpha" },
-    { kind: "skill", id: ":betagamma" },
+    { kind: "skill", id: "c" },
+    { kind: "skill", id: "ab" },
   ];
-  assert.equal(setC.map((x) => x.id).join(""), setD.map((x) => x.id).join(""));
+  assert.equal(joinedIds(setC, ""), "abc");
+  assert.equal(joinedIds(setD, ""), "abc");
 
   assert.equal(setKey(setA), setKey([...setA].reverse()));
   assert.notEqual(setKey(setA), setKey(setB));
@@ -203,10 +214,10 @@ test("distinct sets with overlapping flattened text and reversed replay ask once
     makeToolCandidate(setA[1], "ops-tools", "check-v1"),
     makeSkillCandidate(setB[0], "ops-lint"),
     makeToolCandidate(setB[1], "ops-tools", "ab-check-v1"),
-    makeSkillCandidate(setC[0], "alpha-beta"),
-    makeSkillCandidate(setC[1], "gamma"),
-    makeSkillCandidate(setD[0], "alpha"),
-    makeSkillCandidate(setD[1], "beta-gamma"),
+    makeSkillCandidate(setC[0], "a"),
+    makeSkillCandidate(setC[1], "bc"),
+    makeSkillCandidate(setD[0], "c"),
+    makeSkillCandidate(setD[1], "ab"),
   ];
 
   await withTempMemory(async (memoryPath) => {
@@ -301,16 +312,18 @@ test("distinct sets with overlapping flattened text and reversed replay ask once
     assert.equal(runD.presented.length, 1);
     assert.deepEqual(keyList(runD.presented[0].items), keyList(setD));
 
-    // Persisted store keeps only SHA-256 hashes, not raw identifier text.
+    // Derive the expected file independently of the production setKey.
+    const asked = [setA, setB, setC, setD].map((items) =>
+      sha256(JSON.stringify(sortedPairs(items))),
+    );
+    assert.equal(new Set(asked).size, 4);
     const rawMemory = JSON.parse(await readFile(memoryPath, "utf8"));
-    assert.equal(rawMemory.format, 1);
-    for (const [projectHash, entry] of Object.entries(rawMemory.projects)) {
-      assert.match(projectHash, SHA256_HEX);
-      assert.equal(entry.asked.length, 4);
-      for (const hash of entry.asked) {
-        assert.match(hash, SHA256_HEX);
-      }
-    }
+    assert.deepEqual(rawMemory, {
+      format: 1,
+      projects: {
+        [sha256(project)]: { optedOut: false, asked },
+      },
+    });
   });
 });
 
@@ -512,10 +525,7 @@ test("failed preparation for one set does not suppress itself on retry or anothe
     { kind: "skill", id: "prep:a" },
     { kind: "tool", id: "prep:b,c" },
   ];
-  assert.equal(
-    setA.map((x) => x.id).join(","),
-    setB.map((x) => x.id).join(","),
-  );
+  assert.equal(joinedIds(setA, ","), joinedIds(setB, ","));
   assert.notEqual(setKey(setA), setKey(setB));
 
   const candidates = [
