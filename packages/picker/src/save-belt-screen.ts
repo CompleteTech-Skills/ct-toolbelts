@@ -190,7 +190,22 @@ export async function submitSaveQuestion(
   values: ActionValues,
   put: (text: string, origin: "saved") => Promise<PutResult>,
 ): Promise<SaveQuestionSubmission> {
-  const answer = saveQuestionAnswer(question, values);
+  const action = [...(values.action ?? [])];
+  const choice = one(values, "choice");
+  const submittedName = one(values, "name");
+  const name = submittedName ?? question.suggestedName;
+  const selectedEntries = [...(values.selected ?? [])];
+  const selected = selectedEntries.flatMap((entry) => {
+    if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
+    const item = question.items[Number(entry)];
+    return item === undefined ? [] : [item.ref];
+  });
+  const answer = saveQuestionAnswer(question, {
+    action,
+    choice: choice === null ? [] : [choice],
+    name: submittedName === null ? [] : [submittedName],
+    selected: selectedEntries,
+  });
   let result: SaveAnswerResult;
   try {
     result = await answerSaveQuestion(question, answer, put);
@@ -200,19 +215,12 @@ export async function submitSaveQuestion(
       problems: [SAVE_WRITE_FAILURE_MESSAGE],
     };
   }
-  const choice = one(values, "choice");
   const shouldKeepForm = choice === "save" && result.status !== "saved";
   return {
     result,
     view: saveQuestionView(question, {
-      name: one(values, "name") ?? question.suggestedName,
-      selected: shouldKeepForm
-        ? (values.selected ?? []).flatMap((entry) => {
-            if (!/^(0|[1-9][0-9]*)$/.test(entry)) return [];
-            const item = question.items[Number(entry)];
-            return item === undefined ? [] : [item.ref];
-          })
-        : undefined,
+      name,
+      selected: shouldKeepForm ? selected : undefined,
       message: messageFor(result),
     }),
   };
