@@ -155,6 +155,34 @@ test("equivalent decimal spellings are treated as unchanged or matching edits", 
   assert.match(html, /<td>55\.0<\/td>/);
 });
 
+test("over-precise decimal text is invalid even when Number rounds to the opened value", () => {
+  const review = reviewScoreSettingsEditRebase({
+    opened: { warning: 25, slowDown: 50, strongWarning: 75, multiplier: 5 },
+    submitted: {
+      warning: ["25.00000000000000001"],
+      slowDown: ["50"],
+      strongWarning: ["75"],
+      multiplier: ["5"],
+    },
+    latest: { warning: 25, slowDown: 50, strongWarning: 75, multiplier: 5 },
+  });
+
+  const warning = fieldByKey(review, "warning");
+  assert.equal(warning.submitted.valid, false);
+  assert.equal(warning.status, "submitted-only");
+  assert.equal(warning.equivalentSpelling, false);
+  assert.equal(warning.proposed, null);
+  assert.deepEqual(review.problems, [
+    "Warning limit must have at most one decimal place.",
+  ]);
+  assert.equal(review.combinedProposal, null);
+  assert.equal(review.combinedCheck, null);
+  assert.match(
+    review.view.announcement,
+    /Warning limit must have at most one decimal place\./,
+  );
+});
+
 test("matching edits on both sides are reported as compatible and pass validation", () => {
   const review = reviewScoreSettingsEditRebase({
     opened: { warning: 25, slowDown: 50, strongWarning: 75, multiplier: 5 },

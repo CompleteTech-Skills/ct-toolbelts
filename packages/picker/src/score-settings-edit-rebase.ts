@@ -115,6 +115,19 @@ function validateSubmittedField(
 ): SubmittedFieldValue {
   if (!submitted.valid || submitted.numeric === null) return submitted;
 
+  if (
+    field.key !== "multiplier" &&
+    submitted.raw !== null &&
+    submitted.raw.includes(".") &&
+    /[1-9]/.test(submitted.raw.slice(submitted.raw.indexOf(".") + 2))
+  ) {
+    return Object.freeze({
+      ...submitted,
+      valid: false,
+      problem: `${field.label} must have at most one decimal place.`,
+    });
+  }
+
   const checked = checkScoreSettings({ [field.key]: submitted.numeric });
   const fieldProblem = checked.ok
     ? undefined
