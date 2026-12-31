@@ -138,12 +138,23 @@ export function compareIndexTaskObjectAgreement(
   const reviewer1Verbs = groupBy(reviewer1Disagreements, (task) => task.verb);
   const reviewer2Verbs = groupBy(reviewer2Disagreements, (task) => task.verb);
   const sharedVerbsDifferentObjects: IndexTaskSharedVerbGroup[] = [];
-  for (const [verb, left] of reviewer1Verbs) {
-    const right = reviewer2Verbs.get(verb);
-    if (
-      right === undefined ||
-      !left.some((a) => right.some((b) => a.task.object !== b.task.object))
-    ) {
+  const sharedVerbKeys = new Set([
+    ...reviewer1Verbs.keys(),
+    ...reviewer2Verbs.keys(),
+  ]);
+  for (const verb of sharedVerbKeys) {
+    const left = reviewer1Verbs.get(verb) ?? [];
+    const right = reviewer2Verbs.get(verb) ?? [];
+    const leftContext = reviewer1.filter((item) => item.task.verb === verb);
+    const rightContext = reviewer2.filter((item) => item.task.verb === verb);
+    const hasDifference =
+      left.some((a) =>
+        rightContext.some((b) => a.task.object !== b.task.object),
+      ) ||
+      right.some((b) =>
+        leftContext.some((a) => a.task.object !== b.task.object),
+      );
+    if (!hasDifference) {
       continue;
     }
     sharedVerbsDifferentObjects.push({
@@ -165,12 +176,21 @@ export function compareIndexTaskObjectAgreement(
     (task) => task.object,
   );
   const sharedObjectsDifferentVerbs: IndexTaskSharedObjectGroup[] = [];
-  for (const [object, left] of reviewer1Objects) {
-    const right = reviewer2Objects.get(object);
-    if (
-      right === undefined ||
-      !left.some((a) => right.some((b) => a.task.verb !== b.task.verb))
-    ) {
+  const sharedObjectKeys = new Set([
+    ...reviewer1Objects.keys(),
+    ...reviewer2Objects.keys(),
+  ]);
+  for (const object of sharedObjectKeys) {
+    const left = reviewer1Objects.get(object) ?? [];
+    const right = reviewer2Objects.get(object) ?? [];
+    const leftContext = reviewer1.filter((item) => item.task.object === object);
+    const rightContext = reviewer2.filter(
+      (item) => item.task.object === object,
+    );
+    const hasDifference =
+      left.some((a) => rightContext.some((b) => a.task.verb !== b.task.verb)) ||
+      right.some((b) => leftContext.some((a) => a.task.verb !== b.task.verb));
+    if (!hasDifference) {
       continue;
     }
     sharedObjectsDifferentVerbs.push({

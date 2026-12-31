@@ -121,6 +121,74 @@ test("keeps genuine disagreement tasks when the lists also have exact matches", 
   ]);
 });
 
+test("keeps one-sided extras that share a verb with an exact match", () => {
+  const leftExtra = compareIndexTaskObjectAgreement(
+    entry("listing", [
+      { verb: "check", object: "links" },
+      { verb: "check", object: "pages" },
+    ]),
+    entry("listing", [{ verb: "check", object: "links" }]),
+  );
+  assert.deepEqual(leftExtra.sharedVerbsDifferentObjects, [
+    {
+      verb: "check",
+      reviewer1: [{ position: 1, origin: "stated" }],
+      reviewer2: [],
+    },
+  ]);
+  assert.deepEqual(leftExtra.neither, { reviewer1: [], reviewer2: [] });
+
+  const rightExtra = compareIndexTaskObjectAgreement(
+    entry("listing", [{ verb: "check", object: "links" }]),
+    entry("listing", [
+      { verb: "check", object: "links" },
+      { verb: "check", object: "pages" },
+    ]),
+  );
+  assert.deepEqual(rightExtra.sharedVerbsDifferentObjects, [
+    {
+      verb: "check",
+      reviewer1: [],
+      reviewer2: [{ position: 1, origin: "stated" }],
+    },
+  ]);
+  assert.deepEqual(rightExtra.neither, { reviewer1: [], reviewer2: [] });
+});
+
+test("keeps one-sided extras that share an object with an exact match", () => {
+  const leftExtra = compareIndexTaskObjectAgreement(
+    entry("listing", [
+      { verb: "check", object: "links" },
+      { verb: "read", object: "links" },
+    ]),
+    entry("listing", [{ verb: "check", object: "links" }]),
+  );
+  assert.deepEqual(leftExtra.sharedObjectsDifferentVerbs, [
+    {
+      object: "links",
+      reviewer1: [{ position: 1, origin: "stated" }],
+      reviewer2: [],
+    },
+  ]);
+  assert.deepEqual(leftExtra.neither, { reviewer1: [], reviewer2: [] });
+
+  const rightExtra = compareIndexTaskObjectAgreement(
+    entry("listing", [{ verb: "check", object: "links" }]),
+    entry("listing", [
+      { verb: "check", object: "links" },
+      { verb: "read", object: "links" },
+    ]),
+  );
+  assert.deepEqual(rightExtra.sharedObjectsDifferentVerbs, [
+    {
+      object: "links",
+      reviewer1: [],
+      reviewer2: [{ position: 1, origin: "stated" }],
+    },
+  ]);
+  assert.deepEqual(rightExtra.neither, { reviewer1: [], reviewer2: [] });
+});
+
 test("reports shared object with different verbs and unrelated tasks", () => {
   const result = compareIndexTaskObjectAgreement(
     entry("listing", [
