@@ -83,6 +83,10 @@ test("separates a provider and source with identical names by explicit ID and sc
   const unanswered = sectionHtml(html, "Newly unanswered choices");
   assert.match(unchanged, /Source: Acme \(source:acme\)/);
   assert.match(unchanged, /One time plus updates\./);
+  assert.match(
+    unanswered,
+    /previous Source entry shares .*review ID, scope, and subject ID/,
+  );
   assert.match(unanswered, /Provider: Acme \(provider:acme\)/);
   assert.match(unanswered, /No choice yet\. This entry is unanswered\./);
 });
@@ -167,6 +171,7 @@ test("groups stale values and unavailable skill choices separately from unchange
       scope: "organization",
       subjectId: "org:kept",
       subjectName: "Kept org",
+      setting: "one-time",
     },
   ];
 
@@ -191,6 +196,34 @@ test("groups stale values and unavailable skill choices separately from unchange
   assert.match(unchanged, /Organization: Kept org \(org:kept\)/);
   assert.doesNotMatch(unchanged, /legacy-allow/);
   assert.doesNotMatch(unchanged, /skills\/check\/SKILL\.md/);
+});
+
+test("omitted and null settings both leave a previously answered belt unanswered", () => {
+  const belt = {
+    reviewId: "r1",
+    scope: "belt",
+    subjectId: "launch",
+    subjectName: "Launch",
+  };
+  const previous = [{ ...belt, setting: "never-ask" }];
+  for (const current of [[belt], [{ ...belt, setting: null }]]) {
+    const comparison = compareInvalidatedChoiceRecaps(previous, current);
+    assert.equal(comparison.needsReconsiderationCount, 1);
+    assert.equal(comparison.unchanged.length, 0);
+    assert.equal(comparison.newlyUnanswered.length, 1);
+    const [choice] = comparison.newlyUnanswered;
+    assert.equal(choice.previousSetting, "never-ask");
+    assert.equal(choice.currentSetting, null);
+    assert.equal(choice.displayedSetting, null);
+
+    const view = invalidatedChoicesRecapView(previous, current);
+    assert.match(view.announcement, /1 approval choice needs reconsideration/);
+    const html = renderNodes(view.body);
+    const unanswered = sectionHtml(html, "Newly unanswered choices");
+    assert.match(unanswered, /No choice yet\. This entry is unanswered\./);
+    assert.match(unanswered, /Choose again/);
+    assert.doesNotMatch(sectionHtml(html, "Unchanged proposals"), /Launch/);
+  }
 });
 
 test("newly added belt is unanswered with no default Never ask and shows download explanation", () => {
@@ -256,6 +289,39 @@ test("enforces read-only contract and matches optional reviewId explicitly", () 
   assert.equal(comparison.removed.length, 1);
   assert.equal(comparison.newlyUnanswered.length, 1);
   assert.equal(comparison.unchanged.length, 0);
+
+  const html = renderNodes(invalidatedChoicesRecapView(previous, current).body);
+  assert.match(html, /review ID, scope, and subject ID/);
+  const unanswered = sectionHtml(html, "Newly unanswered choices");
+  const removed = sectionHtml(html, "Removed choices");
+  for (const [group, reviewId, otherId] of [
+    [unanswered, "review-2", "review-1"],
+    [removed, "review-1", "review-2"],
+  ]) {
+    const label = `Belt: Alpha (belt:alpha), review ID ${reviewId}`;
+    assert.ok(group.includes(`<strong>${label}</strong>`));
+    assert.ok(group.includes(`<li>${label} — `));
+    assert.ok(!group.includes(otherId));
+  }
+});
+
+test("each recap group has a distinct heading when only the review ID changes", () => {
+  const belt = {
+    scope: "belt",
+    subjectId: "launch",
+    subjectName: "Launch",
+    setting: "never-ask",
+  };
+  const view = invalidatedChoicesRecapView(
+    [{ ...belt, reviewId: "r1" }],
+    [{ ...belt, reviewId: "r2" }],
+  );
+  const html = renderNodes(view.body);
+  const ids = [...html.matchAll(/ id="([^"]+)"/g)].map((match) => match[1]);
+  assert.equal(new Set(ids).size, ids.length);
+  assert.match(sectionHtml(html, "Newly unanswered choices"), /review ID r2/);
+  assert.match(sectionHtml(html, "Removed choices"), /review ID r1/);
+  assert.doesNotMatch(sectionHtml(html, "Unchanged proposals"), /Launch/);
 });
 
 test("rejects duplicate entries and invalid input shapes", () => {

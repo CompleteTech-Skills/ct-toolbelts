@@ -95,7 +95,7 @@ type NormalizedEntry = {
   readonly scopeLabel: string;
   readonly subjectId: string;
   readonly subjectName: string;
-  readonly setting: ApprovalSetting | string | null | undefined;
+  readonly setting: ApprovalSetting | string | null;
 };
 
 function normalizeEntry(entry: RecapSubjectEntry): NormalizedEntry {
@@ -130,7 +130,7 @@ function normalizeEntry(entry: RecapSubjectEntry): NormalizedEntry {
         : scopeLabels[entry.scope],
     subjectId: cleanText(entry.subjectId.trim()),
     subjectName: cleanText(entry.subjectName.trim()),
-    setting: entry.setting,
+    setting: entry.setting ?? null,
   };
 }
 
@@ -189,6 +189,9 @@ function findOtherScopeMatches(
   return matches;
 }
 
+const matchExplanation =
+  "Entries match only when they have the same review ID, scope, and subject ID.";
+
 function sharedIdentityNoteForCurrent(
   entry: NormalizedEntry,
   previousByKey: Map<string, NormalizedEntry>,
@@ -202,7 +205,7 @@ function sharedIdentityNoteForCurrent(
   const scopes = [...new Set(matches.map((match) => match.scopeLabel))].join(
     ", ",
   );
-  return `A previous ${scopes} entry shares this label or ID, but choices match only by explicit subject ID and scope.`;
+  return `A previous ${scopes} entry shares this label or ID. ${matchExplanation}`;
 }
 
 function sharedIdentityNoteForRemoved(
@@ -269,9 +272,9 @@ export function compareInvalidatedChoiceRecaps(
     const previous = previousByKey.get(current.matchKey);
     const sharedNote = sharedIdentityNoteForCurrent(current, previousByKey);
 
+    const currentSetting = current.setting;
+
     if (previous === undefined) {
-      const currentSetting =
-        current.setting === undefined ? null : current.setting;
       if (
         currentSetting !== null &&
         !isOfferedSetting(current.scope, currentSetting)
@@ -311,12 +314,9 @@ export function compareInvalidatedChoiceRecaps(
       continue;
     }
 
-    const previousSetting =
-      previous.setting === undefined ? null : previous.setting;
-    const effectiveSetting =
-      current.setting !== undefined ? current.setting : previousSetting;
+    const previousSetting = previous.setting;
 
-    if (effectiveSetting === null) {
+    if (currentSetting === null) {
       const reason =
         previousSetting !== null
           ? "This choice was cleared when the review reopened. Choose again before continuing."
@@ -335,18 +335,18 @@ export function compareInvalidatedChoiceRecaps(
       continue;
     }
 
-    if (!isOfferedSetting(current.scope, effectiveSetting)) {
+    if (!isOfferedSetting(current.scope, currentSetting)) {
       const reason =
-        current.scope === "skill" && effectiveSetting === "never-ask"
+        current.scope === "skill" && currentSetting === "never-ask"
           ? "Never ask is unavailable for an individual skill. Review this entry before continuing."
-          : `Stale or unavailable choice "${cleanText(effectiveSetting)}" cannot be used for this ${current.scope}. Choose an offered setting.`;
+          : `Stale or unavailable choice "${cleanText(currentSetting)}" cannot be used for this ${current.scope}. Choose an offered setting.`;
       unavailable.push(
         toItem(
           current,
           "unavailable",
           previousSetting,
-          effectiveSetting,
-          effectiveSetting,
+          currentSetting,
+          currentSetting,
           reason,
           sharedNote,
         ),
@@ -354,15 +354,15 @@ export function compareInvalidatedChoiceRecaps(
       continue;
     }
 
-    if (previousSetting === effectiveSetting) {
+    if (previousSetting === currentSetting) {
       unchanged.push(
         toItem(
           current,
           "unchanged",
           previousSetting,
-          effectiveSetting,
-          effectiveSetting,
-          "This subject identity, scope, and valid proposal match the previous review.",
+          currentSetting,
+          currentSetting,
+          "This entry matches the previous review and has the same valid proposal.",
           sharedNote,
         ),
       );
@@ -378,8 +378,8 @@ export function compareInvalidatedChoiceRecaps(
         current,
         "newly-unanswered",
         previousSetting,
-        effectiveSetting,
-        effectiveSetting,
+        currentSetting,
+        currentSetting,
         reason,
         sharedNote,
       ),
@@ -388,8 +388,7 @@ export function compareInvalidatedChoiceRecaps(
 
   for (const previous of previousByKey.values()) {
     if (currentByKey.has(previous.matchKey)) continue;
-    const previousSetting =
-      previous.setting === undefined ? null : previous.setting;
+    const previousSetting = previous.setting;
     removed.push(
       toItem(
         previous,
@@ -419,13 +418,20 @@ export function compareInvalidatedChoiceRecaps(
   });
 }
 
+function subjectLabel(item: InvalidatedChoiceItem): string {
+  const subject = `${item.subjectName} (${item.subjectId})`;
+  return item.reviewId === null
+    ? subject
+    : `${subject}, review ID ${item.reviewId}`;
+}
+
 function toRecapEntries(
   items: readonly InvalidatedChoiceItem[],
 ): ApprovalChoiceRecapEntry[] {
   return items.map((item) => ({
     scope: item.scope,
     scopeLabel: item.scopeLabel,
-    subjectName: `${item.subjectName} (${item.subjectId})`,
+    subjectName: subjectLabel(item),
     setting: item.displayedSetting,
   }));
 }
@@ -443,12 +449,18 @@ function renderGroup(
     return el("section", { "aria-labelledby": id }, ...children);
   }
 
-  children.push(approvalChoiceRecapSection(toRecapEntries(items)));
+  // Each group already has a heading. Repeating the standalone recap heading would duplicate its ID.
+  const recap = approvalChoiceRecapSection(toRecapEntries(items));
+  children.push(
+    ...recap.children.filter(
+      (child) => typeof child === "string" || child.tag !== "h2",
+    ),
+  );
 
   const notes: ViewElement[] = [];
   for (const item of items) {
     const parts = [
-      `${item.scopeLabel}: ${item.subjectName} (${item.subjectId}) — ${item.reason}`,
+      `${item.scopeLabel}: ${subjectLabel(item)} — ${item.reason}`,
     ];
     if (item.sharedIdentityNote !== null) {
       parts.push(item.sharedIdentityNote);
@@ -490,7 +502,7 @@ export function invalidatedChoicesRecapSection(
     el(
       "p",
       {},
-      "Read-only review recap. Previous and current entries match only by explicit subject ID and scope. Never ask is never selected by default, and nothing is saved or approved here.",
+      `Read-only review recap. ${matchExplanation} If neither entry has a review ID, only the scope and subject ID need to match. Never ask is never selected by default, and nothing is saved or approved here.`,
     ),
     renderGroup(
       "invalidated-newly-unanswered-heading",
