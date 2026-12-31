@@ -64,6 +64,16 @@ test("identifies identical and missing descriptions explicitly", () => {
   assert.match(html, /Résumé: préparez les outils — déjà prêts !/);
 });
 
+test("treats descriptions with repeated spaces as indistinguishable", () => {
+  const html = rendered([
+    row("single-space", { description: "Build files" }),
+    row("repeated-space", { description: "Build  files" }),
+  ]);
+
+  assert.match(html, /Descriptions are indistinguishable/);
+  assert.doesNotMatch(html, /Description ends here/);
+});
+
 test("groups only identical displayed names and provider labels", () => {
   const rows = [
     row("first", {

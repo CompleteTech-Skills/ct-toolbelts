@@ -72,10 +72,13 @@ function renderCollision(
       ? []
       : [{ index, text: description, words: tokens(description) }];
   });
-  const descriptions = present.map((entry) => entry.text);
   const indistinguishable =
     present.length > 1 &&
-    descriptions.every((text) => text === descriptions[0]);
+    present.every(
+      (entry) =>
+        entry.words.every((word, index) => word === present[0]!.words[index]) &&
+        entry.words.length === present[0]!.words.length,
+    );
   const differenceIndex =
     present.length > 1 && !indistinguishable
       ? firstDifference(present.map((entry) => entry.words))
