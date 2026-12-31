@@ -8,11 +8,26 @@ function distances(text) {
   const tokens = estimateItemSize(text);
   return {
     tokens,
-    charactersUntilNextToken: 4 - (count % 4),
+    charactersUntilNextToken: count === 0 ? 4 : 4 - ((count - 1) % 4),
     trailingCharactersToRemoveForOneToken:
       tokens === 0 ? null : ((count - 1) % 4) + 1,
   };
 }
+
+test("headroom follows the ceiling estimate at each four-code-point boundary", () => {
+  for (const [text, expected] of [
+    ["", 4],
+    ["a", 4],
+    ["abc", 2],
+    ["abcd", 1],
+    ["abcde", 4],
+  ]) {
+    const usage = contextUsage({
+      events: [{ kind: "skill", name: "guide", event: "loaded", text }],
+    });
+    assert.equal(item(usage, "guide").charactersUntilNextToken, expected, text);
+  }
+});
 
 function item(usage, name, serverId) {
   const found = usage.items.find(

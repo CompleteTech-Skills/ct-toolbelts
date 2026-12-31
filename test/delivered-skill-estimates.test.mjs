@@ -120,6 +120,12 @@ test("estimates the visible skill delivery, retains it on unload, and resets", a
       resident: false,
     },
   ];
-  assert.deepEqual(contextUsage({ reported, events }).items, reported);
+  assert.deepEqual(contextUsage({ reported, events }).items, [
+    {
+      ...reported[0],
+      charactersUntilNextToken: null,
+      trailingCharactersToRemoveForOneToken: null,
+    },
+  ]);
   assert.equal(contextUsage({ reported, events }).basis, "reported");
 });

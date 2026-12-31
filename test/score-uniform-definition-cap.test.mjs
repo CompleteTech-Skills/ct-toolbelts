@@ -132,6 +132,17 @@ test("retains shorter definitions and skills, holds resident capacity fixed, and
   assert.equal(input.items[2].tokens, 30);
 });
 
+test("preserves the measured tokens of a resident tool without explicit residentTokens", () => {
+  const input = {
+    items: [{ kind: "tool", tokens: 900, loaded: true, resident: true }],
+    freeContext: 900,
+  };
+  const result = calculateUniformDefinitionCap(input, 25);
+  assert.equal(result.status, "limited");
+  assert.equal(result.scoreAtCap.contextCapacity, 1_800);
+  assert.equal(result.cap, 176);
+});
+
 test("matches exhaustive whole-token search over small mixed cases", () => {
   for (let tools = 1; tools <= 4; tools += 1) {
     for (let skills = 0; skills <= 2; skills += 1) {

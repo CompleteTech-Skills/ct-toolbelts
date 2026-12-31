@@ -98,6 +98,40 @@ test("uses CRLF line numbers and does not confuse repeated nested values", () =>
   assertCurrentEntriesResolve(edited, comparison);
 });
 
+test("matches duplicate diagnostics after comment insertion while returning fresh fixes", () => {
+  const duplicate = [
+    "format_version: 1",
+    "name: duplicate-anchors",
+    "version: 1.0.0",
+    "items:",
+    "  - kind: skill",
+    "    name: first",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/guide",
+    "    commit: 0123456789abcdef0123456789abcdef01234567",
+    "  - kind: skill",
+    "    name: second",
+    "    repo: github.com/example-org/skills",
+    "    path: skills/guide",
+    "    commit: 0123456789abcdef0123456789abcdef01234567",
+  ].join("\n");
+  const edited = `# inserted comment\n${duplicate}`;
+  const comparison = compareBeltDiagnosticCommentAnchors(
+    duplicate,
+    edited,
+    "portable",
+  );
+  const repeated = comparison.moved.find(
+    (item) => item.message === "Skill repository and path are repeated.",
+  );
+  assert.ok(repeated);
+  assert.equal(repeated.previousLine, 10);
+  assert.equal(repeated.line, 11);
+  assert.match(repeated.fix, /line 6/);
+  assert.equal(comparison.uncertain.length, 0);
+  assertCurrentEntriesResolve(edited, comparison);
+});
+
 test("keeps changed values as uncertain and comments before missing-field anchors useful", () => {
   const before = [
     "format_version: 1",

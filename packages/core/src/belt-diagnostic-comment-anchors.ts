@@ -94,12 +94,7 @@ export function compareBeltDiagnosticCommentAnchors(
   const previousByField = new Map<string, IndexedProblem[]>();
   const currentByField = new Map<string, IndexedProblem[]>();
   const key = (item: IndexedProblem) =>
-    JSON.stringify([
-      item.problem.field,
-      item.problem.message,
-      item.problem.fix,
-      item.source,
-    ]);
+    JSON.stringify([item.problem.field, item.problem.message, item.source]);
   for (const item of previous) {
     const list = previousByField.get(item.problem.field) ?? [];
     list.push(item);

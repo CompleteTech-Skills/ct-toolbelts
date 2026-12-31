@@ -42,7 +42,13 @@ export function calculateUniformDefinitionCap(
       ...input,
       items: input.items.map((item) =>
         item.kind === "tool" && isCounted(item)
-          ? { ...item, tokens: Math.min(item.tokens, cap) }
+          ? {
+              ...item,
+              ...(item.resident && item.residentTokens === undefined
+                ? { residentTokens: item.tokens }
+                : {}),
+              tokens: Math.min(item.tokens, cap),
+            }
           : item,
       ),
     });
