@@ -100,7 +100,8 @@ type Phrase = { words: string[]; positions: number[]; example: string };
 type TermBucket = { positions: BitSet; fullRows: number };
 type Label = {
   value: string;
-  wording: string;
+  labelKey: string;
+  displayKey: string;
   example: string;
   queryKey: string;
   candidates: TermBucket[];
@@ -131,8 +132,15 @@ function useCaseKeys(value: string, words = fieldWords(value)) {
   }
   // Cleaning whitespace can change contextual lowercasing (e.g. Greek sigma).
   // Group by displayed wording only when the original queries also agree.
-  const wording = cleanOneLine(value).toLowerCase();
-  return { labelKey: `${wording}\0${queryKey}`, wording, queryKey };
+  const wording = cleanOneLine(value);
+  const lower = wording.toLowerCase();
+  const labelKey = `${lower}\0${queryKey}`;
+  // Zero-width spaces and other invisible characters can separate query
+  // terms. Ignore them only when deciding which choices need a cue.
+  const visible = wording.replace(/\p{Default_Ignorable_Code_Point}/gu, "");
+  const displayKey =
+    visible === wording ? lower : cleanOneLine(visible).toLowerCase();
+  return { labelKey, displayKey, queryKey };
 }
 
 function indexPhrases(scope: readonly IndexEntry[]) {
@@ -271,9 +279,9 @@ function indexUseCases(scope: readonly IndexEntry[]) {
   const labels = new Map<string, Label>();
   const byTerm = new Map<string, TermBucket>();
   for (const [value, { words, example }] of phrases) {
-    const { labelKey, wording, queryKey } = useCaseKeys(value, words);
-    if (!queryKey || labels.has(labelKey)) continue;
-    const candidates = queryKey.split(" ").map((term) => {
+    const keys = useCaseKeys(value, words);
+    if (!keys.queryKey || labels.has(keys.labelKey)) continue;
+    const candidates = keys.queryKey.split(" ").map((term) => {
       let bucket = byTerm.get(term);
       if (!bucket) {
         bucket = { positions: new Map(), fullRows: 0 };
@@ -281,7 +289,7 @@ function indexUseCases(scope: readonly IndexEntry[]) {
       }
       return bucket;
     });
-    labels.set(labelKey, { value, wording, example, queryKey, candidates });
+    labels.set(keys.labelKey, { ...keys, value, example, candidates });
   }
 
   // Keep stop words in fields for queries made only of stop words. Match
@@ -385,19 +393,22 @@ function useCaseField(
     options.push(useCaseOption(active, originCounts(matches), true, note));
   }
   const counts = new Map<string, OriginCounts>();
-  // Label keys sort equal wording together, then by query. Number those
-  // variants consistently even when their example entries share a name.
-  const keys = [...labels.keys()].sort();
+  // Group visible matches even when other labels sort between the raw
+  // spellings. Break ties by label key so entry order cannot renumber them.
+  const ordered = [...labels.values()].sort((a, b) => {
+    if (a.displayKey !== b.displayKey)
+      return a.displayKey < b.displayKey ? -1 : 1;
+    return a.labelKey < b.labelKey ? -1 : a.labelKey > b.labelKey ? 1 : 0;
+  });
   let variant = 1;
-  for (const [i, key] of keys.entries()) {
-    const label = labels.get(key)!;
-    const more = labels.get(keys[i + 1])?.wording === label.wording;
+  for (const [i, label] of ordered.entries()) {
+    const more = ordered[i + 1]?.displayKey === label.displayKey;
     const cue =
       more || variant > 1
         ? `variant ${variant}, includes ${cleanOneLine(label.example)}`
         : undefined;
     variant = more ? variant + 1 : 1;
-    if (active !== undefined && key === activeKey) {
+    if (active !== undefined && label.labelKey === activeKey) {
       note = cue;
       options.push(useCaseOption(active, originCounts(matches), true, note));
       continue;

@@ -233,6 +233,34 @@ test("colliding cleaned labels identify each choice in the selector and live ann
   }
 });
 
+test("zero-width spaces leave distinct use case variants identifiable when selected", () => {
+  for (const separator of ["\u200B", "\u200B\u200B", "\u2060"]) {
+    const values = ["Proofread", `Proof${separator}read`];
+    const entries = values.map((value, i) =>
+      checkIndexEntry(entry(String(i), [value], { name: `Guide ${i}` })),
+    );
+    // This wording sorts between the two raw values.
+    entries.push(checkIndexEntry(entry("other", ["Proofwriting"])));
+    const initial = useCaseBrowseView(entries);
+    const options = choices(initial).slice(1);
+    assert.equal(options.length, 3);
+    const other = options.find((node) => node.attrs.value === "Proofwriting");
+    assert.doesNotMatch(text(other), /variant/);
+    for (const [i, value] of values.entries()) {
+      const option = options.find((node) => node.attrs.value === value);
+      const cue = `variant ${i + 1}, includes Guide ${i}`;
+      assert.ok(text(option).includes(cue), text(option));
+      const selected = submit(initial, /^Show results$/, {
+        useCase: [option.attrs.value],
+      });
+      const view = useCaseBrowseView(entries.toReversed(), selected.filters);
+      assert.equal(submit(view, /^Show results$/).filters.useCase, value);
+      assert.deepEqual(elements(view.body, "h3").map(text), [`Guide ${i}`]);
+      assert.ok(renderUpdate(view).announcement.includes(cue));
+    }
+  }
+});
+
 function limitedUseCaseReads(entries) {
   let reads = 0;
   return entries.map((item) => {
