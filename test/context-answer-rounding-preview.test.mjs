@@ -159,6 +159,74 @@ test("only explicit reuse of a matching reading keeps its original residents", (
   assert.equal(changed.exact.scoreDisplay, "63.5");
 });
 
+const skillA = { id: "a", kind: "skill", tokens: 10_000 };
+const skillB = { id: "b", kind: "skill", tokens: 5_000 };
+const deferredTool = {
+  id: "deferred",
+  kind: "tool",
+  tokens: 90_000,
+  definitionInContext: false,
+};
+
+for (const { change, measured, current, estimate } of [
+  {
+    change: "the same residents in a different order and a deferred tool",
+    measured: [skillA, skillB],
+    current: [skillB, deferredTool, skillA],
+    estimate: false,
+  },
+  {
+    change: "an equal-size replacement",
+    measured: [skillA],
+    current: [{ ...skillA, id: "replacement" }],
+    estimate: true,
+  },
+  {
+    change: "a different kind under the same ID",
+    measured: [skillA],
+    current: [{ ...skillA, kind: "tool" }],
+    estimate: true,
+  },
+  {
+    change: "offsetting changes in resident sizes",
+    measured: [skillA, skillB],
+    current: [
+      { ...skillA, tokens: 9_000 },
+      { ...skillB, tokens: 6_000 },
+    ],
+    estimate: true,
+  },
+  {
+    change: "a removed zero-token resident",
+    measured: [skillA, { ...skillB, tokens: 0 }],
+    current: [skillA],
+    estimate: true,
+  },
+]) {
+  test(`labels replayed free space with ${change}`, () => {
+    const report = { totalWindow: null, freeSpace: 70_000 };
+    const context = changeContext(
+      snapshotWith(current),
+      { type: "load", items: [] },
+      { phase: "mid-session", report, userSetting: comparison.exactTokens },
+      measured,
+    );
+    const input = { ...comparison, report, context, freshMeasurement: false };
+    const preview = previewContextAnswerRounding(input);
+    const label = estimate
+      ? "Free space: 70000 tokens (estimate)"
+      : "Free space: 70000 tokens";
+    for (const row of [preview.exact, preview.alternative]) {
+      assert.equal(row.freeSpaceTokens, 70_000);
+      assert.equal(row.freeSpaceIsEstimate, estimate);
+      assert.equal(row.freeSpaceLabel, label);
+    }
+    const html = renderNodes(contextAnswerRoundingPreview(input).body);
+    assert.ok(html.includes(`Exact ${label}<`));
+    assert.ok(html.includes(`Alternative ${label}<`));
+  });
+}
+
 test("reports one overflow against the active full window even at start with free space", () => {
   const context = snapshotWith([{ id: "skill", kind: "skill", tokens: 2_000 }]);
   for (const [phase, freeSpace] of [

@@ -120,13 +120,24 @@ function remainingSpace(context: ContextState) {
     units += BigInt(whole + fraction) * 10n ** BigInt(scale - places);
   }
 
-  for (const item of measurement?.residentItems ?? []) addTokens(item.tokens);
+  // Equal token totals can hide a different load. Cancel only exact matches.
+  const unmatched = new Map(
+    measurement?.residentItems.map((item) => [item.id, item]),
+  );
+  let residentsChanged = false;
   for (const item of context.items) {
-    if (item.kind !== "tool" || item.definitionInContext !== false) {
+    if (item.kind === "tool" && item.definitionInContext === false) continue;
+    const measured = unmatched.get(item.id);
+    if (measured?.kind === item.kind && measured.tokens === item.tokens) {
+      unmatched.delete(item.id);
+    } else {
+      residentsChanged = true;
       addTokens(-item.tokens);
     }
   }
-  const freeSpaceIsEstimate = measurement === undefined || units !== 0n;
+  for (const item of unmatched.values()) addTokens(item.tokens);
+  const freeSpaceIsEstimate =
+    measurement === undefined || residentsChanged || unmatched.size > 0;
   addTokens(limit);
   return {
     freeSpaceTokens: units < 0n ? null : Number(`${units}e-${scale}`),
