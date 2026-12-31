@@ -58,6 +58,8 @@ export type AgentQuerySession = {
 
 const MAX_NAME_LENGTH = 80;
 const MAX_REF_ECHO_LENGTH = 120;
+const MAX_MATCHED_FIELDS = 3;
+const MAX_MATCHED_WORDS_PER_FIELD = 2;
 const CONTROL_CHARS_RE = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
 const WHITESPACE_RE = /\s+/g;
 
@@ -133,9 +135,17 @@ function formatMatched(matched: readonly FieldMatch[]): string {
     }
   }
   const parts: string[] = [];
+  let omitted = 0;
   for (const [field, words] of byField) {
-    parts.push(`${field}(${words.join(", ")})`);
+    if (parts.length >= MAX_MATCHED_FIELDS) {
+      omitted += words.length;
+      continue;
+    }
+    const shown = words.slice(0, MAX_MATCHED_WORDS_PER_FIELD);
+    omitted += words.length - shown.length;
+    parts.push(`${field}(${shown.join(", ")})`);
   }
+  if (omitted > 0) parts.push(`+${omitted} more`);
   return parts.join(", ");
 }
 
