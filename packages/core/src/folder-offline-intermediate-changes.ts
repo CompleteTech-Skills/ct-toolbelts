@@ -86,14 +86,19 @@ async function compare(
 export async function compareCachedSkillFolderRevisionSequence(
   options: CompareCachedSkillFolderRevisionSequenceOptions,
 ): Promise<CachedSkillFolderRevisionSequence> {
-  const identities = [...options.identities];
+  const identities = options.identities.map((identity) => ({
+    repository: identity.repository,
+    folder: identity.folder,
+    commit: identity.commit,
+  }));
+  const cacheRoot = options.cacheRoot;
   const steps: FolderRevisionStep[] = [];
   const gaps: CachedSkillFolderRevisionSequence["gaps"] = [];
   const pathChanges = new Map<string, IntermediateFolderPathChange[]>();
 
   if (identities.length === 1) {
     const identity = identities[0]!;
-    const result = await compare(identity, identity, options.cacheRoot);
+    const result = await compare(identity, identity, cacheRoot);
     if (!result.complete) {
       const gap = {
         step: 1,
@@ -130,7 +135,7 @@ export async function compareCachedSkillFolderRevisionSequence(
   for (let index = 0; index + 1 < identities.length; index += 1) {
     const from = identities[index]!;
     const to = identities[index + 1]!;
-    const result = await compare(from, to, options.cacheRoot);
+    const result = await compare(from, to, cacheRoot);
     const step = index + 1;
     if (!result.complete) {
       const gap = { step, from, to, missing: result.missing };
@@ -157,11 +162,7 @@ export async function compareCachedSkillFolderRevisionSequence(
   let netChanges: CachedSkillFolderRevisionDiff | null = null;
   let endpointGap: IncompleteCachedSkillFolderRevisionDiff | null = null;
   if (identities.length >= 2) {
-    const result = await compare(
-      identities[0]!,
-      identities.at(-1)!,
-      options.cacheRoot,
-    );
+    const result = await compare(identities[0]!, identities.at(-1)!, cacheRoot);
     if (result.complete) netChanges = result;
     else endpointGap = result;
   }
