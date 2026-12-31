@@ -454,9 +454,12 @@ export function buildSourceProposalWithdrawalReport(
           "removed",
         ]);
         const wasRemovedAfterAcceptance = relatedNotice !== null;
+        const outcomeIsUnknown = hasRevisionGap && !wasRemovedAfterAcceptance;
         const kind: WaitingProposalOutcomeKind = wasRemovedAfterAcceptance
           ? "underlying-source-removed"
-          : "withdrawn-new";
+          : outcomeIsUnknown
+            ? "indeterminate"
+            : "withdrawn-new";
         outcomes.push({
           id: priorWaiting.id,
           name: priorWaiting.name,
@@ -464,7 +467,9 @@ export function buildSourceProposalWithdrawalReport(
           label: OUTCOME_LABELS[kind],
           explanation: wasRemovedAfterAcceptance
             ? `New source proposal ${priorWaiting.name} (${priorWaiting.id}) was accepted locally, then removed from the active source list in revision ${nextRevision}.${gapSuffix}`
-            : `New source proposal ${priorWaiting.name} (${priorWaiting.id}) for ${priorWaiting.baseUrl} vanished in revision ${nextRevision} before being accepted and was never active.${gapSuffix}`,
+            : outcomeIsUnknown
+              ? `New source proposal ${priorWaiting.name} (${priorWaiting.id}) for ${priorWaiting.baseUrl} is no longer waiting in revision ${nextRevision}; acceptance or withdrawal during the missing revisions cannot be determined.${gapSuffix}`
+              : `New source proposal ${priorWaiting.name} (${priorWaiting.id}) for ${priorWaiting.baseUrl} vanished in revision ${nextRevision} before being accepted and was never active.`,
           previousProposal: previousProposalSummary,
           previousActive: null,
           nextProposal: null,
@@ -472,7 +477,7 @@ export function buildSourceProposalWithdrawalReport(
           changedFields: [],
           relatedNotice,
           revisionGap: hasRevisionGap,
-          inferred: true,
+          inferred: !outcomeIsUnknown,
           similarLabelWarning,
         });
       }

@@ -336,6 +336,56 @@ test("reports revision gaps explicitly when intermediate revisions are skipped",
   assert.match(html, /Revision gap detected/);
 });
 
+test("does not infer withdrawal when acceptance and removal may be in a revision gap", () => {
+  const baseSource = makeSource();
+  const rev2 = deepFreeze(
+    applySourceUpdate(makeState(1, [baseSource]), {
+      format: 1,
+      revision: 2,
+      sources: [
+        baseSource,
+        makeSource({
+          id: "short-lived",
+          name: "Short Lived",
+          baseUrl: "https://short.example",
+        }),
+      ],
+    }),
+  );
+  const accepted = acceptSource(rev2.state, "short-lived");
+  const rev3 = deepFreeze(
+    applySourceUpdate(accepted, {
+      format: 1,
+      revision: 3,
+      sources: [baseSource],
+    }),
+  );
+  const rev4 = deepFreeze(
+    applySourceUpdate(rev3.state, {
+      format: 1,
+      revision: 4,
+      sources: [baseSource],
+    }),
+  );
+
+  const report = buildSourceProposalWithdrawalReport(rev2, rev4);
+  const outcome = report.outcomes[0];
+  assert.equal(report.hasRevisionGap, true);
+  assert.equal(report.counts.withdrawnNew, 0);
+  assert.equal(report.counts.indeterminate, 1);
+  assert.equal(outcome.kind, "indeterminate");
+  assert.equal(outcome.inferred, false);
+  assert.equal(outcome.relatedNotice, null);
+  assert.match(
+    outcome.explanation,
+    /acceptance or withdrawal.*cannot be determined/i,
+  );
+  assert.doesNotMatch(
+    outcome.explanation,
+    /never active|before being accepted/i,
+  );
+});
+
 test("shows names and identifiers for multiple proposals with similar labels", () => {
   const rev2 = deepFreeze(
     applySourceUpdate(makeState(1, [makeSource()]), {
