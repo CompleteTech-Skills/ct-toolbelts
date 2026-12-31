@@ -232,6 +232,93 @@ test("reports exact blocking fields for entries excluded by several filters", ()
   assert.equal(byId.has("visible-exact"), false);
 });
 
+for (const categories of [
+  ["security", "other"],
+  ["other", "security"],
+]) {
+  test(`rejects duplicate entry IDs with ${categories[0]} first`, () => {
+    const entries = categories.map((category) =>
+      makeEntry("x", { name: "Release", category: marked(category) }),
+    );
+    const query = { text: "release", filters: { category: "other" } };
+    const baseline = searchIndex(entries, query);
+    assert.equal(baseline.total, 1);
+    assert.equal(baseline.hidden.total, 1);
+
+    for (const navigate of [
+      createHiddenDetailNavigation,
+      queryHiddenDetailPage,
+    ]) {
+      assert.throws(() => navigate(entries, query), {
+        name: "TypeError",
+        message: /duplicate entry id/i,
+      });
+    }
+  });
+}
+
+test("rejects duplicate IDs even without a text scan", () => {
+  const entries = [makeEntry("x"), makeEntry("x")];
+  assert.throws(
+    () => createHiddenDetailNavigation(entries, { filters: { kind: "skill" } }),
+    /duplicate entry id/i,
+  );
+});
+
+test("snapshots inherited filter getters for the baseline and hidden page", () => {
+  class Filters {
+    get kind() {
+      return "belt";
+    }
+    get category() {
+      return "other";
+    }
+    get task() {
+      return "publish package";
+    }
+    get useCase() {
+      return "audit dependency";
+    }
+  }
+  const entries = [makeEntry("x", { category: marked("security") })];
+  const query = { text: "release", filters: new Filters() };
+  const baseline = searchIndex(entries, query);
+  assert.equal(baseline.total, 0);
+  assert.equal(baseline.hidden.total, 1);
+  assert.deepEqual(baseline.hidden.best[0].hiddenBy, [
+    "kind",
+    "category",
+    "task",
+    "useCase",
+  ]);
+
+  const navigation = createHiddenDetailNavigation(entries, query);
+  assert.deepEqual(navigation.originalSearch, baseline);
+  const page = navigation.readPage();
+  assert.equal(page.visibleTotal, baseline.total);
+  assert.equal(page.total, baseline.hidden.total);
+  assert.deepEqual(page.hits, [
+    {
+      ...baseline.hidden.best[0],
+      matched: [{ field: "name", word: "release" }],
+      inHiddenBest: true,
+      position: 1,
+    },
+  ]);
+  assert.deepEqual(queryHiddenDetailPage(entries, query), page);
+});
+
+test("preserves non-enumerable entry IDs and category values used by search", () => {
+  const entry = makeEntry("x", { category: marked("security") });
+  Object.defineProperty(entry, "id", { enumerable: false });
+  Object.defineProperty(entry.category, "value", { enumerable: false });
+  const query = { text: "release", filters: { category: "other" } };
+  const baseline = searchIndex([entry], query);
+  const navigation = createHiddenDetailNavigation([entry], query);
+  assert.deepEqual(navigation.originalSearch, baseline);
+  assert.equal(navigation.readPage().hits[0].id, "x");
+});
+
 test("keeps tied labels deterministic and unique across pages", () => {
   const entries = ["tie-d", "tie-b", "tie-a", "tie-c", "tie-e"].map((id) =>
     makeEntry(id, {

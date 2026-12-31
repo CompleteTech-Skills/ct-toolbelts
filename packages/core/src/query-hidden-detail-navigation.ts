@@ -88,19 +88,42 @@ function cloneHiddenItem(item: HiddenDetailItem): HiddenDetailItem {
   };
 }
 
+// Read fields directly as searchIndex does, including inherited getters and
+// non-enumerable properties that structuredClone would omit.
+function snapshotEntry(entry: IndexEntry): IndexEntry {
+  const { kind, category, tasks, useCases, sourceTags, sourceCategories } =
+    entry;
+  return {
+    id: entry.id,
+    name: entry.name,
+    description: entry.description,
+    kind: { value: kind.value, origin: kind.origin },
+    category: category && { value: category.value, origin: category.origin },
+    tasks: tasks && {
+      value: tasks.value.map(({ verb, object }) => ({ verb, object })),
+      origin: tasks.origin,
+    },
+    useCases: useCases && {
+      value: [...useCases.value],
+      origin: useCases.origin,
+    },
+    sourceTags: sourceTags && [...sourceTags],
+    sourceCategories: sourceCategories && [...sourceCategories],
+    sources: entry.sources,
+    private: entry.private,
+    mayBeSaved: entry.mayBeSaved,
+  };
+}
+
 function collectHiddenDetails(
   snapshot: readonly IndexEntry[],
+  entriesById: ReadonlyMap<string, IndexEntry>,
   text: string | undefined,
   filters: IndexFilters,
   bestIds: ReadonlySet<string>,
 ): HiddenDetailItem[] {
   if (!hasEffectiveQueryText(text)) {
     return [];
-  }
-
-  const entriesById = new Map<string, IndexEntry>();
-  for (const entry of snapshot) {
-    entriesById.set(entry.id, entry);
   }
 
   const items: HiddenDetailItem[] = [];
@@ -144,7 +167,7 @@ function collectHiddenDetails(
  * Create a read-only navigator that pages through every matching entry hidden
  * by filters beyond the examples in hidden.best. Reuses searchIndex over a
  * stable snapshot and the original filters without changing visible rankings
- * or relaxing filters.
+ * or relaxing filters. Entry IDs must be unique.
  */
 export function createHiddenDetailNavigation(
   entries: readonly IndexEntry[],
@@ -157,9 +180,17 @@ export function createHiddenDetailNavigation(
     throw new TypeError("query must be an object");
   }
 
-  const snapshot = structuredClone(entries);
-  const filters: IndexFilters =
-    query.filters === undefined ? {} : structuredClone(query.filters);
+  const entriesById = new Map<string, IndexEntry>();
+  for (const entry of entries) {
+    const copy = snapshotEntry(entry);
+    if (entriesById.has(copy.id)) {
+      throw new TypeError("entries contain a duplicate entry id");
+    }
+    entriesById.set(copy.id, copy);
+  }
+  const snapshot = [...entriesById.values()];
+  const { kind, category, task, useCase } = query.filters ?? {};
+  const filters: IndexFilters = { kind, category, task, useCase };
   const normalizedQuery: IndexQuery = {
     text: query.text,
     filters,
@@ -171,6 +202,7 @@ export function createHiddenDetailNavigation(
   const bestIds = new Set(baseline.hidden.best.map((hit) => hit.id));
   const hiddenItems = collectHiddenDetails(
     snapshot,
+    entriesById,
     normalizedQuery.text,
     filters,
     bestIds,
