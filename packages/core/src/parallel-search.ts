@@ -214,12 +214,18 @@ export function searchAllSources<I, R>(
         const timer = setTimeout(callback, ms);
         return () => clearTimeout(timer);
       });
-    const timerCleanup = startTimer(onTimeout, options.timeLimitMs);
-    if (finished) {
-      timerCleanup();
+    try {
+      const disposeTimer = startTimer(onTimeout, options.timeLimitMs);
+      if (finished) disposeTimer();
+      else clearTimer = disposeTimer;
+    } catch (error) {
+      if (!finished) {
+        finished = true;
+        clearResources();
+        reject(error);
+      }
       return;
     }
-    clearTimer = timerCleanup;
 
     entries.forEach((entry, index) => {
       if (finished) return;
