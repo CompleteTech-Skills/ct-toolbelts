@@ -39,13 +39,13 @@ function skill(hit, id = hit.id) {
   };
 }
 
-function siteTool(id) {
+function siteTool(id, name = "check", server = "site") {
   return {
     ref: { kind: "tool", id },
     item: {
       kind: "tool",
-      server: "site",
-      tools: [{ name: "check", fingerprint: "sha256:" + "b".repeat(64) }],
+      server,
+      tools: [{ name, fingerprint: "sha256:" + "b".repeat(64) }],
     },
     foundOn: "skills.sh",
   };
@@ -704,4 +704,155 @@ test("a resolved skill cannot borrow a tool's ID when no reference is mapped", a
     { need: "review", alreadyAdded: [], remaining: [layout.id], stale: [] },
   ]);
   checkSaveSet(completion, tool);
+});
+
+for (const [server, name] of [
+  ["site", "publish"],
+  ["other", "check"],
+]) {
+  test(`refused ${server}/${name} stays available when site/check shares its reference`, async () => {
+    const results = page("skills.sh", "a", "b");
+    const [a, b] = results.results;
+    const completion = start(["links", "layout", "review"], results);
+    const check = siteTool("shared");
+    const alternative = siteTool("shared", name, server);
+    const ids = new Map([["review", [a.id, b.id]]]);
+    const refs = new Map([
+      [a.id, check.ref],
+      [b.id, alternative.ref],
+    ]);
+    const tools = new Map([
+      [a.id, { server: "site", name: "check" }],
+      [b.id, { server, name }],
+    ]);
+    const review = () =>
+      draftRemainingOptions(completion, ids, refs, undefined, tools).find(
+        (row) => row.need === "review",
+      );
+    const load = async () => ({ status: "loaded" });
+    await completion.addSelected({
+      need: "links",
+      resultId: a.id,
+      draftItem: check,
+      load,
+    });
+    const selection = {
+      need: "layout",
+      resultId: b.id,
+      draftItem: alternative,
+    };
+    const refusal = { status: "refused", message: "declined" };
+    assert.deepEqual(
+      await completion.addSelected({ ...selection, load: async () => refusal }),
+      refusal,
+    );
+    assert.deepEqual(review(), {
+      need: "review",
+      alreadyAdded: [a.id],
+      remaining: [b.id],
+      stale: [],
+    });
+    checkSaveSet(completion, check);
+
+    assert.deepEqual(await completion.addSelected({ ...selection, load }), {
+      status: "added",
+    });
+    assert.deepEqual(review().alreadyAdded, [a.id, b.id]);
+    checkSaveSet(completion, check, alternative);
+    assert.equal(completion.remove(check.ref), true);
+    assert.deepEqual(review(), {
+      need: "review",
+      alreadyAdded: [b.id],
+      remaining: [a.id],
+      stale: [],
+    });
+    checkSaveSet(completion, alternative);
+  });
+}
+
+test("a tool alias under a different reference matches the one saved addition", async () => {
+  const results = page("skills.sh", "a", "b", "c");
+  const [a, b, unresolved] = results.results;
+  const completion = start(["links", "layout", "review"], results);
+  const check = siteTool("shared");
+  const alias = siteTool("other");
+  await completion.addSelected({
+    need: "links",
+    resultId: a.id,
+    draftItem: check,
+    load: async () => ({ status: "loaded" }),
+  });
+  assert.deepEqual(
+    await completion.addSelected({
+      need: "layout",
+      resultId: b.id,
+      draftItem: alias,
+      load: async () => assert.fail("the draft already contains site/check"),
+    }),
+    { status: "already-there" },
+  );
+
+  const ids = new Map([["review", [a.id, b.id, unresolved.id]]]);
+  const refs = new Map([
+    [a.id, check.ref],
+    [b.id, alias.ref],
+    [unresolved.id, check.ref],
+  ]);
+  const identity = { server: "site", name: "check" };
+  const tools = new Map([
+    [a.id, identity],
+    [b.id, identity],
+  ]);
+  assert.deepEqual(
+    draftRemainingOptions(completion, ids, refs, undefined, tools),
+    [
+      {
+        need: "review",
+        alreadyAdded: [a.id, b.id, unresolved.id],
+        remaining: [],
+        stale: [],
+      },
+    ],
+  );
+  checkSaveSet(completion, check);
+});
+
+test("a resolved tool without a reference cannot match a loaded skill folder", async () => {
+  const results = page("skills.sh", "a");
+  const [hit] = results.results;
+  const completion = start(["links", "review"], results);
+  const loaded = skill(hit);
+  await completion.addSelected({
+    need: "links",
+    resultId: hit.id,
+    draftItem: loaded,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["review", [hit.id]]]);
+  const tools = new Map([[hit.id, { server: "site", name: "check" }]]);
+  assert.deepEqual(
+    draftRemainingOptions(completion, ids, undefined, undefined, tools),
+    [{ need: "review", alreadyAdded: [], remaining: [hit.id], stale: [] }],
+  );
+  checkSaveSet(completion, loaded);
+});
+
+test("a resolved tool cannot lend its session ID to an unrelated result", async () => {
+  const results = page("skills.sh", "a", "b");
+  const [a, b] = results.results;
+  const completion = start(["links", "review"], results);
+  const check = siteTool(b.id);
+  await completion.addSelected({
+    need: "links",
+    resultId: a.id,
+    draftItem: check,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["review", [a.id, b.id]]]);
+  const tools = new Map([[a.id, { server: "site", name: "check" }]]);
+  assert.deepEqual(
+    draftRemainingOptions(completion, ids, undefined, undefined, tools),
+    [{ need: "review", alreadyAdded: [a.id], remaining: [b.id], stale: [] }],
+  );
+  checkSaveSet(completion, check);
 });

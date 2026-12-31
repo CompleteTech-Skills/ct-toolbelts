@@ -24,26 +24,31 @@ function skillKey(repo: string, path: string): string {
   return JSON.stringify([repository(repo), path]);
 }
 
+function toolKey(server: string, name: string): string {
+  return JSON.stringify([server, name]);
+}
+
 /**
  * Report only missing needs, in draft order, with each suggested ID counted
  * once per need in caller order. An addition for one need does not cover other
  * needs just because the caller suggested the same result for them.
  *
  * Map selected result IDs to their references whenever session IDs differ,
- * even for exact folders. Keep those mappings across refreshes while the
+ * even for exact matches. Keep those mappings across refreshes while the
  * additions remain loaded. A mapped kind and ID only match explicit references.
  *
- * For pathless skills, map result IDs to resolved folders when known, even
- * after removal or refusal. A listed or resolved folder matches independently
- * of IDs. A reference alone cannot distinguish folders in the same repository.
- * If an unresolved listing aliases a known folder, map its reference explicitly
- * even when the IDs are equal.
+ * Supply each known tool's server and name and each pathless skill's resolved
+ * folder, even after removal or refusal. These identities match live additions
+ * independently of IDs. References alone cannot distinguish different tools
+ * or folders sharing an ID. If an unresolved listing aliases a listed tool or
+ * folder, map its reference explicitly even when the IDs are equal.
  */
 export function draftRemainingOptions(
   completion: Pick<PartialBeltCompletion, "missing" | "added" | "candidates">,
   resultIdsByNeed: ReadonlyMap<string, readonly string[]>,
   refsByResultId?: ReadonlyMap<string, ItemRef>,
   resolvedSkillFolders?: ReadonlyMap<string, Pick<SkillItem, "repo" | "path">>,
+  resolvedTools?: ReadonlyMap<string, { server: string; name: string }>,
 ): DraftNeedOptions[] {
   const missing = completion.missing();
   if (missing.length === 0) return [];
@@ -54,9 +59,15 @@ export function draftRemainingOptions(
   }
 
   const { results } = completion.candidates();
+  const toolsByResult = new Map<string, string>();
   const foldersByResult = new Map<string, string>();
   for (const { id, origin } of results) {
     const ref = refsByResultId?.get(id);
+    const tool = resolvedTools?.get(id);
+    if (tool && (ref === undefined || ref.kind === "tool")) {
+      toolsByResult.set(id, toolKey(tool.server, tool.name));
+      continue;
+    }
     if (ref !== undefined && ref.kind !== "skill") continue;
     if (origin?.path !== undefined) {
       foldersByResult.set(id, skillKey(origin.repo, origin.path));
@@ -67,18 +78,24 @@ export function draftRemainingOptions(
     if (origin && repository(origin.repo) !== repository(folder.repo)) continue;
     foldersByResult.set(id, skillKey(folder.repo, folder.path));
   }
+  const listedTools = new Set(toolsByResult.values());
   const listedFolders = new Set(foldersByResult.values());
 
-  const tools = new Set<string>();
+  const toolRefs = new Set<string>();
+  const addedTools = new Set<string>();
   const skillReposByRef = new Map<string, Set<string>>();
   const skillFolders = new Set<string>();
   for (const { ref, item } of completion.added()) {
-    if (item.kind === "tool") tools.add(ref.id);
-    else {
+    // Once a listing identifies an addition, only explicit references can
+    // also match it by ID. Other additions may still share the same ID.
+    if (item.kind === "tool") {
+      const key = toolKey(item.server, item.tools[0]!.name);
+      addedTools.add(key);
+      if (listedTools.has(key) && !mapped.tool.has(ref.id)) continue;
+      toolRefs.add(ref.id);
+    } else {
       const folder = skillKey(item.repo, item.path);
       skillFolders.add(folder);
-      // Only an explicit reference can also identify this folder by ID.
-      // Other additions sharing its session ID may still match implicitly.
       if (listedFolders.has(folder) && !mapped.skill.has(ref.id)) continue;
       const repos = skillReposByRef.get(ref.id) ?? new Set<string>();
       repos.add(repository(item.repo));
@@ -89,12 +106,17 @@ export function draftRemainingOptions(
   const current = new Map<string, "alreadyAdded" | "remaining">();
   for (const { id, origin } of results) {
     const ref = refsByResultId?.get(id);
+    const tool = toolsByResult.get(id);
+    if (tool !== undefined) {
+      current.set(id, addedTools.has(tool) ? "alreadyAdded" : "remaining");
+      continue;
+    }
     const refId = ref?.id ?? id;
     // A conflicting resolution must not fall back to a coincidental ID match.
     const resolved = resolvedSkillFolders?.has(id);
     const toolAdded =
       (ref ? ref.kind === "tool" : !resolved && !mapped.tool.has(id)) &&
-      tools.has(refId);
+      toolRefs.has(refId);
 
     let skillAdded = false;
     if (ref === undefined || ref.kind === "skill") {
