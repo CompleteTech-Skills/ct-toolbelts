@@ -186,7 +186,13 @@ test("unrelated picker cancels preserve an idle reminder until one explicit dism
   assert.equal(controller.isReminderVisible(), false);
   assert.deepEqual(
     events.map(({ reason }) => reason),
-    ["reminder-shown", "reminder-dismissed", "reminder-shown"],
+    // Work resumption explicitly dismisses the later reminder as well.
+    [
+      "reminder-shown",
+      "reminder-dismissed",
+      "reminder-shown",
+      "reminder-dismissed",
+    ],
   );
 
   // Reminder content stays in picker callbacks and never enters agent-facing results.

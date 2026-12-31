@@ -4,6 +4,12 @@ import {
   type LoadScore,
   type LoadScoreInput,
 } from "./load-score.ts";
+import {
+  DEFAULT_SCORE_SETTINGS,
+  checkScoreSettings,
+  scoreWithSettings,
+  type ScoreSettings,
+} from "./score-settings.ts";
 
 export type RequestedItem = {
   id: string;
@@ -14,6 +20,8 @@ export type RequestedItem = {
 
 export type LoadContext = Omit<LoadScoreInput, "items"> & {
   alreadyLoaded: readonly LoadItem[];
+  /** Complete validated score preferences, including their multiplier. */
+  settings?: ScoreSettings;
 };
 
 export type LeftOut = {
@@ -22,6 +30,7 @@ export type LeftOut = {
   tokens: number;
   reason: string;
   ambiguousName?: boolean;
+  requiredByWarning?: boolean;
 };
 
 export type LoadPlan =
@@ -34,13 +43,13 @@ export type LoadPlan =
   | {
       status: "waiting";
       score: LoadScore;
-      limit: 75;
+      limit: number;
       bySize: RequestedItem[];
       agentMessage: string;
     }
   | { status: "refused"; reason: string };
 
-const UNATTENDED_LOAD_LIMIT = 75;
+const UNATTENDED_LOAD_LIMIT = DEFAULT_SCORE_SETTINGS.strongWarning;
 
 const unsafeTextPattern =
   /[\p{Cc}\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069\ufeff]/gu;
@@ -79,11 +88,31 @@ function displayNames(
   });
 }
 
+function resolveSettings(context: LoadContext): ScoreSettings | undefined {
+  if (context.settings !== undefined && context.multiplier !== undefined) {
+    throw new RangeError("Provide either settings or multiplier, not both.");
+  }
+  if (context.settings === undefined) {
+    return undefined;
+  }
+  const checked = checkScoreSettings(context.settings);
+  if (!checked.ok) {
+    throw new RangeError(checked.problems.join(" "));
+  }
+  return checked.settings;
+}
+
 function scoreItems(
   items: readonly RequestedItem[],
   context: LoadContext,
+  settings: ScoreSettings | undefined,
 ): LoadScore {
-  const { alreadyLoaded, ...scoreInput } = context;
+  const {
+    alreadyLoaded,
+    settings: _settings,
+    multiplier: _multiplier,
+    ...scoreInput
+  } = context;
   const loadedItems: LoadItem[] = [
     ...alreadyLoaded,
     ...items.map((item) => ({
@@ -92,25 +121,60 @@ function scoreItems(
       loaded: true,
     })),
   ];
-  return calculateLoadScore({ ...scoreInput, items: loadedItems });
+  if (settings !== undefined) {
+    return scoreWithSettings({ ...scoreInput, items: loadedItems }, settings);
+  }
+  return calculateLoadScore({
+    ...scoreInput,
+    ...(context.multiplier !== undefined
+      ? { multiplier: context.multiplier }
+      : {}),
+    items: loadedItems,
+  });
 }
 
 function mustWait(score: LoadScore): boolean {
   return score.level === "strong-warning" || score.contextCapacity === 0;
 }
 
+function buildOmissionReason(
+  fullScore: LoadScore,
+  limit: number,
+): {
+  reason: string;
+  requiredByWarning: boolean;
+} {
+  if (mustWait(fullScore)) {
+    return {
+      reason: `Left out because the full load scored ${fullScore.display} (limit ${limit}).`,
+      requiredByWarning: true,
+    };
+  }
+  if (fullScore.contextCapacity === null) {
+    return {
+      reason: `Left out of the selected subset; the full load score is ${fullScore.display} (limit ${limit}) and the warning did not require leaving it out.`,
+      requiredByWarning: false,
+    };
+  }
+  return {
+    reason: `Left out of the selected subset; the full load scored ${fullScore.display} (limit ${limit}) and would already fit.`,
+    requiredByWarning: false,
+  };
+}
+
 function buildAgentMessage(
   score: LoadScore,
   bySize: readonly RequestedItem[],
   requested: readonly RequestedItem[],
+  limit: number,
 ): string {
   const smallerChoiceMessage =
     score.contextCapacity === 0
       ? "The context size is unknown, so no smaller choice goes ahead."
-      : `A smaller choice under ${UNATTENDED_LOAD_LIMIT} goes ahead.`;
+      : `A smaller choice under ${limit} goes ahead.`;
   const names = displayNames(bySize, requested);
   const lines = [
-    `Load score is ${score.display} (limit ${UNATTENDED_LOAD_LIMIT}).`,
+    `Load score is ${score.display} (limit ${limit}).`,
     "The full load still waits for the user. Do not confirm it for the user.",
     smallerChoiceMessage,
     "Items by size:",
@@ -133,6 +197,9 @@ export function planUnattendedLoad(
   context: LoadContext,
   chosenIds?: readonly string[],
 ): LoadPlan {
+  const settings = resolveSettings(context);
+  const limit = settings?.strongWarning ?? UNATTENDED_LOAD_LIMIT;
+
   if (requested.length === 0) {
     return { status: "refused", reason: "No items were requested." };
   }
@@ -177,15 +244,15 @@ export function planUnattendedLoad(
     }
   }
 
-  const score = scoreItems(chosen, context);
+  const score = scoreItems(chosen, context, settings);
   if (mustWait(score)) {
     const bySize = sortBySize(chosen);
     return {
       status: "waiting",
       score,
-      limit: UNATTENDED_LOAD_LIMIT,
+      limit,
       bySize,
-      agentMessage: buildAgentMessage(score, bySize, requested),
+      agentMessage: buildAgentMessage(score, bySize, requested, limit),
     };
   }
 
@@ -193,7 +260,8 @@ export function planUnattendedLoad(
     return { status: "go-ahead", score, items: chosen, leftOut: [] };
   }
 
-  const fullScore = scoreItems(requested, context);
+  const fullScore = scoreItems(requested, context, settings);
+  const { reason, requiredByWarning } = buildOmissionReason(fullScore, limit);
   const leftOutItems = sortBySize(
     requested.filter((item) => !chosenSet.has(item.id)),
   );
@@ -207,7 +275,8 @@ export function planUnattendedLoad(
     name: item.name,
     tokens: item.tokens,
     ambiguousName: (nameCounts.get(stripUnsafe(item.name)) ?? 0) > 1,
-    reason: `Left out because the full load scored ${fullScore.display} (limit ${UNATTENDED_LOAD_LIMIT}).`,
+    requiredByWarning,
+    reason,
   }));
 
   return { status: "go-ahead", score, items: chosen, leftOut };
@@ -220,13 +289,20 @@ export function planUnattendedLoad(
 export function whatWasLeftOut(
   score: LoadScore,
   leftOut: readonly LeftOut[],
+  limit: number = UNATTENDED_LOAD_LIMIT,
 ): string {
   if (leftOut.length === 0) {
     return "";
   }
   const names = displayNames(leftOut);
+  const selectedSubsetOnly = leftOut.every(
+    (item) => item.requiredByWarning === false,
+  );
+  const header = selectedSubsetOnly
+    ? `Items left out of the selected subset (score ${score.display}, limit ${limit}):`
+    : `Items left out so the load could go ahead (score ${score.display}, limit ${limit}):`;
   const lines = [
-    `Items left out so the load could go ahead (score ${score.display}, limit ${UNATTENDED_LOAD_LIMIT}):`,
+    header,
     ...leftOut.map(
       (item, index) =>
         `- ${names[index]} (${item.tokens} tokens): ${stripUnsafe(item.reason)}`,

@@ -17,6 +17,17 @@ export type LibraryMember =
       fingerprint: string;
     };
 
+export type ServerOrigin =
+  | { kind: "package"; value: string }
+  | { kind: "url"; value: string }
+  | { kind: "local-only" };
+export type ServerOriginChange = {
+  server: string;
+  from: ServerOrigin;
+  to: ServerOrigin;
+  tools: string[];
+};
+
 type SkillChange = {
   repo: string;
   path: string;
@@ -65,6 +76,7 @@ export type LibraryReplacementReview =
       formattingOnly: boolean;
       changedSkills: SkillChange[];
       changedTools: ToolChange[];
+      changedServerOrigins: ServerOriginChange[];
       added: LibraryMember[];
       removed: LibraryMember[];
     };
@@ -128,6 +140,32 @@ function semanticValue(belt: Belt): unknown {
     return aKey.localeCompare(bKey);
   });
   return { ...belt, items };
+}
+
+function serverOrigin(item: Extract<BeltItem, { kind: "tool" }>): ServerOrigin {
+  if (item.package !== undefined) {
+    return { kind: "package", value: item.package };
+  }
+  if (item.url !== undefined) {
+    return { kind: "url", value: item.url };
+  }
+  return { kind: "local-only" };
+}
+
+function sameServerOrigin(a: ServerOrigin, b: ServerOrigin): boolean {
+  if (a.kind !== b.kind) return false;
+  if (a.kind === "local-only" || b.kind === "local-only") return true;
+  return a.value === b.value;
+}
+
+function toolServers(
+  belt: Belt,
+): Map<string, Extract<BeltItem, { kind: "tool" }>> {
+  const result = new Map<string, Extract<BeltItem, { kind: "tool" }>>();
+  for (const item of belt.items) {
+    if (item.kind === "tool") result.set(item.server, item);
+  }
+  return result;
 }
 
 function stableJson(value: unknown): string {
@@ -205,9 +243,33 @@ export function reviewLibraryReplacement(
       .filter((member) => member.kind === "tool")
       .map((member) => [memberKey(member), member]),
   );
+  const oldMemberKeys = new Set(oldMembers.map(memberKey));
+  const proposedMemberKeys = new Set(proposedMembers.map(memberKey));
 
   const changedSkills: SkillChange[] = [];
   const changedTools: ToolChange[] = [];
+  const changedServerOrigins: ServerOriginChange[] = [];
+  const oldServers = toolServers(old.belt);
+  const nextServers = toolServers(proposed.belt);
+  for (const [server, previous] of oldServers) {
+    const next = nextServers.get(server);
+    if (!next) continue;
+    const from = serverOrigin(previous);
+    const to = serverOrigin(next);
+    if (sameServerOrigin(from, to)) continue;
+    const nextToolNames = new Set(next.tools.map((tool) => tool.name));
+    const retainedTools = [
+      ...new Set(
+        previous.tools
+          .map((tool) => tool.name)
+          .filter((name) => nextToolNames.has(name)),
+      ),
+    ].sort();
+    changedServerOrigins.push({ server, from, to, tools: retainedTools });
+  }
+  changedServerOrigins.sort((a, b) =>
+    a.server < b.server ? -1 : a.server > b.server ? 1 : 0,
+  );
   for (const [key, previous] of oldSkills) {
     const next = nextSkills.get(key);
     if (
@@ -240,16 +302,10 @@ export function reviewLibraryReplacement(
     }
   }
   const added = proposedMembers.filter(
-    (member) =>
-      !oldMembers.some(
-        (oldMember) => memberKey(oldMember) === memberKey(member),
-      ),
+    (member) => !oldMemberKeys.has(memberKey(member)),
   );
   const removed = oldMembers.filter(
-    (member) =>
-      !proposedMembers.some(
-        (nextMember) => memberKey(nextMember) === memberKey(member),
-      ),
+    (member) => !proposedMemberKeys.has(memberKey(member)),
   );
   const hasMemberChanges =
     changedSkills.length + changedTools.length + added.length + removed.length >
@@ -264,10 +320,12 @@ export function reviewLibraryReplacement(
       entry.text !== proposedText &&
       old.belt.version === proposed.belt.version &&
       !hasMemberChanges &&
+      changedServerOrigins.length === 0 &&
       stableJson(semanticValue(old.belt)) ===
         stableJson(semanticValue(proposed.belt)),
     changedSkills,
     changedTools,
+    changedServerOrigins,
     added,
     removed,
   };

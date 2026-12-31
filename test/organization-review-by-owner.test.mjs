@@ -7,6 +7,7 @@ import {
   organizationReviewByOwner,
   readOrganizationReviewByOwner,
 } from "../packages/picker/src/organization-review-by-owner.ts";
+import { ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION } from "../packages/picker/src/organization-membership-overview.ts";
 import { renderUpdate } from "../packages/picker/src/picker-view.ts";
 
 test("keyboard-selectable owner actions identify similarly named owners exactly", () => {
@@ -170,4 +171,40 @@ test("empty fresh installation has no default owner, including CompleteTech-Skil
   assert.match(html, /no organizations are marked as yours/i);
   assert.doesNotMatch(html, /CompleteTech-Skills/i);
   assert.doesNotMatch(html, /<form|<button/i);
+});
+
+test("owner review routes page controls and keeps cancel on the selected page", () => {
+  const owners = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"].map(
+    (login) => ({ login, membership: "unchecked" }),
+  );
+  const first = organizationReviewByOwner(owners, []);
+  assert.match(renderUpdate(first).main, /showing 1-5 of 6 organizations/i);
+  const next = readOrganizationReviewByOwner(
+    { action: [ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION], page: ["0"] },
+    owners,
+    [],
+  );
+  assert.match(renderUpdate(next.view).main, /showing 6-6 of 6 organizations/i);
+  const detail = readOrganizationReviewByOwner(
+    {
+      action: [ORGANIZATION_REVIEW_BY_OWNER_ACTION],
+      organization: ["foxtrot"],
+      position: ["5"],
+      page: ["1"],
+    },
+    owners,
+    [],
+  );
+  assert.equal(detail.status, "detail");
+  const returned = readOrganizationReviewByOwner(
+    { action: ["cancel"], returnOrganization: ["foxtrot"], page: ["1"] },
+    owners,
+    [],
+  );
+  assert.equal(returned.status, "list");
+  assert.match(
+    renderUpdate(returned.view).main,
+    /showing 6-6 of 6 organizations/i,
+  );
+  assert.match(renderUpdate(returned.view).main, /foxtrot/);
 });

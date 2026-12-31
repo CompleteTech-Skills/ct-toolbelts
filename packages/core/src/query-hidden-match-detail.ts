@@ -96,6 +96,10 @@ export function queryHiddenMatchDetail(
   if (entry === undefined)
     return { status: "unavailable", reason: "missing-id", id };
 
+  if (!/[\p{L}\p{M}\p{N}]/u.test(query.text ?? "")) {
+    return { status: "unavailable", reason: "not-hidden-match", id };
+  }
+
   const textResult = searchIndex([entry], { text: query.text, limit: 1 });
   if (textResult.hits.length === 0) {
     return { status: "unavailable", reason: "not-hidden-match", id };

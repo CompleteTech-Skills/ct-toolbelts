@@ -222,6 +222,11 @@ test("both adjacent ordering failures mark both involved limits for equal and re
     const html = renderPage(view);
     assertUniqueReferences(html);
     assert.deepEqual(getAlertItems(html), [item.message], item.name);
+    assert.match(
+      html,
+      /<fieldset aria-describedby="score-settings-errors score-setting-rules">/,
+      `${item.name}: fieldset describes the alert summary and rules`,
+    );
 
     for (const name of item.invalid) {
       const input = getInput(html, name);

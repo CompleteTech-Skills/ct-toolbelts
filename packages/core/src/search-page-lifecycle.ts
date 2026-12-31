@@ -32,6 +32,7 @@ export type SearchPageSnapshot<R> = SearchAllResult<R> & {
 
 export type SearchPageLifecycle<R> = {
   snapshot(): SearchPageSnapshot<R>;
+  lastSuccessfulMoreBySource(): Readonly<Record<string, boolean>> | undefined;
   next(options?: SearchPageNextOptions): Promise<SearchPageSnapshot<R>>;
   readonly hasMore: boolean;
 };
@@ -61,6 +62,13 @@ function cloneState<R>(state: SourcePageState<R>): SourcePageState<R> {
       more: entry.more,
     })),
     skipped: state.skipped.map((entry) => ({ ...entry })),
+    ...(state.lastSuccessfulMoreBySource === undefined
+      ? {}
+      : {
+          lastSuccessfulMoreBySource: {
+            ...state.lastSuccessfulMoreBySource,
+          },
+        }),
   };
 }
 
@@ -119,6 +127,12 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
     snapshot(): SearchPageSnapshot<R> {
       return buildSnapshot(current, round);
     },
+    lastSuccessfulMoreBySource():
+      Readonly<Record<string, boolean>> | undefined {
+      return current.lastSuccessfulMoreBySource === undefined
+        ? undefined
+        : { ...current.lastSuccessfulMoreBySource };
+    },
     get hasMore(): boolean {
       return hasContinuingSources(current);
     },
@@ -160,6 +174,13 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
               more: entry.more,
             })),
             skipped: result.skipped.map((entry) => ({ ...entry })),
+            ...(result.lastSuccessfulMoreBySource === undefined
+              ? {}
+              : {
+                  lastSuccessfulMoreBySource: {
+                    ...result.lastSuccessfulMoreBySource,
+                  },
+                }),
           };
           round += 1;
           inFlight = undefined;

@@ -2,7 +2,9 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { noOrganizations } from "../packages/core/src/own-organization.ts";
 import {
+  ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION,
   ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION,
+  ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION,
   organizationMembershipOverview,
   readOrganizationMembershipOverview,
 } from "../packages/picker/src/organization-membership-overview.ts";
@@ -182,4 +184,47 @@ test("each saved organization has one applicable review action", () => {
     if (form) forms.push(form);
   }
   assert.equal(forms.length, 2);
+});
+
+test("overview pages navigate and return from review to the organization's page", () => {
+  const organizations = [
+    "alpha",
+    "bravo",
+    "charlie",
+    "delta",
+    "echo",
+    "foxtrot",
+  ].map((login) => ({ login, membership: "unchecked" }));
+  const next = readOrganizationMembershipOverview(
+    { action: [ORGANIZATION_MEMBERSHIP_NEXT_PAGE_ACTION], page: ["0"] },
+    organizations,
+  );
+  assert.equal(next.status, "list");
+  assert.match(renderUpdate(next.view).main, /showing 6-6 of 6 organizations/i);
+  assert.match(next.view.announcement, /6 organizations total/i);
+  const previous = readOrganizationMembershipOverview(
+    { action: [ORGANIZATION_MEMBERSHIP_PREVIOUS_PAGE_ACTION], page: ["1"] },
+    organizations,
+  );
+  assert.match(
+    renderUpdate(previous.view).main,
+    /showing 1-5 of 6 organizations/i,
+  );
+  const opened = readOrganizationMembershipOverview(
+    {
+      action: [ORGANIZATION_MEMBERSHIP_OVERVIEW_ACTION],
+      organization: ["foxtrot"],
+      page: ["1"],
+    },
+    organizations,
+  );
+  assert.equal(opened.status, "review");
+  const returned = readOrganizationMembershipOverview(
+    { action: ["cancel"], returnOrganization: ["foxtrot"], page: ["1"] },
+    organizations,
+  );
+  assert.match(
+    renderUpdate(returned.view).main,
+    /showing 6-6 of 6 organizations/i,
+  );
 });

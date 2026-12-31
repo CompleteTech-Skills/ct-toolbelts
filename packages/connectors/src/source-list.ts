@@ -102,7 +102,7 @@ export const SOURCE_LIST_URL =
 const hasOnlyKeys = (value: Record<string, unknown>, keys: string[]) =>
   Object.keys(value).every((key) => keys.includes(key));
 
-function validateSource(value: unknown): SourceEntry {
+export function validateSource(value: unknown): SourceEntry {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Source must be an object");
   }

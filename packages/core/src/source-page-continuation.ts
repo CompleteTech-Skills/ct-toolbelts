@@ -16,10 +16,13 @@ export type SourcePageProgress<R> = {
 export type SourcePageState<R> = {
   progress: SourcePageProgress<R>[];
   skipped: SkippedSource[];
+  /** Last successful pagination advertisements for sources that have since failed. */
+  lastSuccessfulMoreBySource?: Readonly<Record<string, boolean>>;
 };
 
 export type SourcePageContinuationResult<R> = SearchAllResult<R> & {
   progress: SourcePageProgress<R>[];
+  lastSuccessfulMoreBySource?: Readonly<Record<string, boolean>>;
 };
 
 /** Fetch one further page for each source whose latest successful page has more results. */
@@ -73,9 +76,13 @@ export async function continueSourcePages<I extends { page?: number }, R>(
   const skippedByName = new Map(
     next.skipped.map((entry) => [entry.source, entry]),
   );
+  const lastSuccessfulMoreBySource = {
+    ...state.lastSuccessfulMoreBySource,
+  };
   const progress = state.progress.map((previous) => {
     const answer = nextByName.get(previous.source);
     if (answer) {
+      delete lastSuccessfulMoreBySource[previous.source];
       return {
         source: previous.source,
         page: previous.page + 1,
@@ -83,7 +90,14 @@ export async function continueSourcePages<I extends { page?: number }, R>(
         more: answer.more,
       };
     }
-    if (skippedByName.has(previous.source)) return { ...previous, more: false };
+    if (skippedByName.has(previous.source)) {
+      lastSuccessfulMoreBySource[previous.source] =
+        lastSuccessfulMoreBySource[previous.source] ?? previous.more;
+      return {
+        ...previous,
+        more: false,
+      };
+    }
     return { ...previous, results: [...previous.results] };
   });
   const skipped = [
@@ -99,5 +113,8 @@ export async function continueSourcePages<I extends { page?: number }, R>(
     })),
     skipped,
     progress,
+    ...(Object.keys(lastSuccessfulMoreBySource).length === 0
+      ? {}
+      : { lastSuccessfulMoreBySource }),
   };
 }

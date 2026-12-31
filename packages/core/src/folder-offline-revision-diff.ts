@@ -4,7 +4,12 @@ import {
   type SkillFolderIdentity,
 } from "./skill-folder-cache.ts";
 
-type FileInfo = { executable: boolean };
+type DirEntry = {
+  name: string;
+  isDirectory(): boolean;
+  isFile(): boolean;
+  isSymbolicLink(): boolean;
+};
 type Manifest = {
   identity: SkillFolderIdentity;
   files: Array<{ path: string; executable: boolean }>;
@@ -12,6 +17,7 @@ type Manifest = {
 type BuiltinFs = {
   readFile(path: string): Promise<Uint8Array>;
   readFile(path: string, encoding: "utf8"): Promise<string>;
+  readdir(path: string, options: { withFileTypes: true }): Promise<DirEntry[]>;
 };
 type BuiltinPath = {
   join(...parts: string[]): string;
@@ -19,7 +25,7 @@ type BuiltinPath = {
 };
 
 const { getBuiltinModule } = process;
-const { readFile } = getBuiltinModule("node:fs/promises") as BuiltinFs;
+const { readFile, readdir } = getBuiltinModule("node:fs/promises") as BuiltinFs;
 const { dirname, join } = getBuiltinModule("node:path") as BuiltinPath;
 
 class OfflineSnapshotMissing extends Error {}
@@ -28,6 +34,11 @@ export type CompareCachedSkillFolderRevisionsOptions = {
   from: SkillFolderIdentity;
   to: SkillFolderIdentity;
   cacheRoot: string;
+};
+
+export type CachedSkillFolderEmptyDirectoryDiff = {
+  added: string[];
+  removed: string[];
 };
 
 export type CachedSkillFolderRevisionDiff = {
@@ -41,10 +52,20 @@ export type CachedSkillFolderRevisionDiff = {
   executableChanged: string[];
 };
 
+export type DetailedCachedSkillFolderRevisionDiff =
+  CachedSkillFolderRevisionDiff & {
+    emptyDirectories: CachedSkillFolderEmptyDirectoryDiff;
+  };
+
 export type IncompleteCachedSkillFolderRevisionDiff = {
   complete: false;
   identities: { from: SkillFolderIdentity; to: SkillFolderIdentity };
   missing: SkillFolderIdentity[];
+};
+
+type VerifiedPin = {
+  files: Map<string, { bytes: Uint8Array; executable: boolean }>;
+  emptyDirectories: Set<string>;
 };
 
 async function openExactPin(
@@ -65,9 +86,32 @@ async function openExactPin(
   }
 }
 
+async function listEmptyDirectories(root: string): Promise<Set<string>> {
+  const emptyDirectories = new Set<string>();
+  async function visit(directory: string, prefix: string): Promise<void> {
+    const entries = await readdir(directory, { withFileTypes: true });
+    if (prefix && entries.length === 0) {
+      emptyDirectories.add(prefix);
+      return;
+    }
+    for (const entry of entries) {
+      if (entry.isSymbolicLink())
+        throw new Error("Cached folder contains a link");
+      if (entry.isDirectory()) {
+        const path = prefix ? `${prefix}/${entry.name}` : entry.name;
+        await visit(join(directory, entry.name), path);
+      } else if (!entry.isFile()) {
+        throw new Error("Cached folder contains an unsupported entry");
+      }
+    }
+  }
+  await visit(root, "");
+  return emptyDirectories;
+}
+
 async function readVerifiedPin(
   cached: CachedSkillFolder,
-): Promise<Map<string, { bytes: Uint8Array; executable: boolean }>> {
+): Promise<VerifiedPin> {
   const manifestPath = join(dirname(cached.path), "manifest.json");
   const manifest = JSON.parse(await readFile(manifestPath, "utf8")) as Manifest;
   const modeByPath = new Map<string, boolean>(
@@ -83,7 +127,8 @@ async function readVerifiedPin(
       executable,
     });
   }
-  return files;
+  const emptyDirectories = await listEmptyDirectories(cached.path);
+  return { files, emptyDirectories };
 }
 
 function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
@@ -93,22 +138,10 @@ function sameBytes(left: Uint8Array, right: Uint8Array): boolean {
   );
 }
 
-export async function compareCachedSkillFolderRevisions(
-  options: CompareCachedSkillFolderRevisionsOptions,
-): Promise<
-  CachedSkillFolderRevisionDiff | IncompleteCachedSkillFolderRevisionDiff
-> {
-  const fromCached = await openExactPin(options.from, options.cacheRoot);
-  const toCached = await openExactPin(options.to, options.cacheRoot);
-  const identities = { from: options.from, to: options.to };
-  const missing = [
-    ...(fromCached ? [] : [options.from]),
-    ...(toCached ? [] : [options.to]),
-  ];
-  if (missing.length) return { complete: false, identities, missing };
-
-  const from = await readVerifiedPin(fromCached!);
-  const to = await readVerifiedPin(toCached!);
+function diffFiles(
+  from: VerifiedPin["files"],
+  to: VerifiedPin["files"],
+): Omit<CachedSkillFolderRevisionDiff, "complete" | "identities"> {
   const added: string[] = [];
   const removed: string[] = [];
   const byteChanged: string[] = [];
@@ -127,13 +160,85 @@ export async function compareCachedSkillFolderRevisions(
       else if (modeDiffers) executableOnly.push(path);
     }
   }
+  return { added, removed, byteChanged, executableOnly, executableChanged };
+}
+
+function diffEmptyDirectories(
+  from: Set<string>,
+  to: Set<string>,
+): CachedSkillFolderEmptyDirectoryDiff {
+  const added: string[] = [];
+  const removed: string[] = [];
+  for (const path of [...new Set([...from, ...to])].sort()) {
+    const inFrom = from.has(path);
+    const inTo = to.has(path);
+    if (!inFrom && inTo) added.push(path);
+    else if (inFrom && !inTo) removed.push(path);
+  }
+  return { added, removed };
+}
+
+async function loadVerifiedPair(
+  options: CompareCachedSkillFolderRevisionsOptions,
+): Promise<
+  | {
+      complete: false;
+      identities: { from: SkillFolderIdentity; to: SkillFolderIdentity };
+      missing: SkillFolderIdentity[];
+    }
+  | {
+      complete: true;
+      identities: { from: SkillFolderIdentity; to: SkillFolderIdentity };
+      from: VerifiedPin;
+      to: VerifiedPin;
+    }
+> {
+  const fromIdentity = { ...options.from };
+  const toIdentity = { ...options.to };
+  const cacheRoot = options.cacheRoot;
+  const identities = { from: fromIdentity, to: toIdentity };
+  const fromCached = await openExactPin(fromIdentity, cacheRoot);
+  const toCached = await openExactPin(toIdentity, cacheRoot);
+  const missing = [
+    ...(fromCached ? [] : [fromIdentity]),
+    ...(toCached ? [] : [toIdentity]),
+  ];
+  if (missing.length) return { complete: false, identities, missing };
+
+  const from = await readVerifiedPin(fromCached!);
+  const to = await readVerifiedPin(toCached!);
+  return { complete: true, identities, from, to };
+}
+
+export async function compareCachedSkillFolderRevisions(
+  options: CompareCachedSkillFolderRevisionsOptions,
+): Promise<
+  CachedSkillFolderRevisionDiff | IncompleteCachedSkillFolderRevisionDiff
+> {
+  const pair = await loadVerifiedPair(options);
+  if (!pair.complete) return pair;
   return {
     complete: true,
-    identities,
-    added,
-    removed,
-    byteChanged,
-    executableOnly,
-    executableChanged,
+    identities: pair.identities,
+    ...diffFiles(pair.from.files, pair.to.files),
+  };
+}
+
+export async function compareCachedSkillFolderRevisionsDetailed(
+  options: CompareCachedSkillFolderRevisionsOptions,
+): Promise<
+  | DetailedCachedSkillFolderRevisionDiff
+  | IncompleteCachedSkillFolderRevisionDiff
+> {
+  const pair = await loadVerifiedPair(options);
+  if (!pair.complete) return pair;
+  return {
+    complete: true,
+    identities: pair.identities,
+    ...diffFiles(pair.from.files, pair.to.files),
+    emptyDirectories: diffEmptyDirectories(
+      pair.from.emptyDirectories,
+      pair.to.emptyDirectories,
+    ),
   };
 }
