@@ -7,6 +7,9 @@ import {
   ingestSearchBatch,
   mergedSkillToListing,
 } from "../packages/core/src/index-search-batches.ts";
+import { entryFromListing } from "../packages/core/src/index-entry.ts";
+import { auditListingRepresentation } from "../packages/core/src/index-entry-representation-loss.ts";
+import { reportIndexFieldCompleteness } from "../packages/core/src/index-field-completeness.ts";
 import { searchIndex } from "../packages/core/src/index-search.ts";
 import { openLocalIndex } from "../packages/core/src/local-index.ts";
 
@@ -143,6 +146,167 @@ test("private and unsaveable home listings leave the public listing unchanged", 
   assert.deepEqual(reopened.shareable(), first.entries);
   assert.equal(reopened.get(second.entries[0].id).private, true);
   assert.equal(reopened.get(third.entries[0].id), undefined);
+});
+
+test("direct conversion and batch ingestion share privacy across reopen", async () => {
+  const page = await domainPage(atlas);
+  const listing = mergedSkillToListing(page.results[0]);
+  const direct = entryFromListing(listing, saved);
+  const file = memoryFile();
+  await (await openLocalIndex(file)).add("search", [direct]);
+  const index = await openLocalIndex(file);
+  const { entries } = await ingestSearchBatch(index, "search", page, {
+    ...saved,
+    private: true,
+  });
+  const reopened = await openLocalIndex(file);
+  assert.deepEqual(reopened.shareable(), []);
+  assert.deepEqual(reopened.all(), [{ ...direct, private: true }]);
+  assert.equal(entries[0].id, direct.id);
+  assert.equal(
+    direct.id,
+    `skill:${JSON.stringify(["home", home, atlas.name])}`,
+  );
+});
+
+const oldId = `skill:${JSON.stringify(["url", home])}`;
+
+test("URL-only records retain the stricter privacy for the matching name only", async () => {
+  const page = await domainPage(atlas);
+  const [current] = entriesFromSearchResults(page, saved);
+  const other = await domainPage(quill);
+  const [publicQuill] = entriesFromSearchResults(other, saved);
+  for (const wasPrivate of [false, true]) {
+    const file = memoryFile();
+    const old = {
+      ...current,
+      id: oldId,
+      private: wasPrivate,
+      description: "Saved",
+    };
+    await file.replace(
+      JSON.stringify({
+        version: 1,
+        records: [{ scope: "search", entry: old }],
+      }),
+    );
+    const index = await openLocalIndex(file);
+    await ingestSearchBatch(index, "search", other, saved);
+    await ingestSearchBatch(index, "search", page, {
+      ...saved,
+      private: !wasPrivate,
+    });
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.shareable(), [publicQuill]);
+    assert.deepEqual(reopened.get(current.id), {
+      ...current,
+      private: true,
+      description: "Saved",
+    });
+    assert.equal(reopened.all().length, 2);
+    assert.equal(reopened.get(oldId), undefined);
+    assert.equal(JSON.parse(await file.read()).records.length, 2);
+  }
+});
+
+test("files containing both ID formats protect either private copy in either order", async () => {
+  const [current] = entriesFromSearchResults(await domainPage(atlas), saved);
+  for (const oldPrivate of [false, true]) {
+    const old = {
+      scope: "search",
+      entry: { ...current, id: oldId, private: oldPrivate },
+    };
+    const named = {
+      scope: "search",
+      entry: { ...current, private: !oldPrivate },
+    };
+    for (const records of [
+      [old, named],
+      [named, old],
+    ]) {
+      const file = memoryFile();
+      await file.replace(JSON.stringify({ version: 1, records }));
+      const index = await openLocalIndex(file);
+      assert.deepEqual(index.all(), [{ ...current, private: true }]);
+      assert.deepEqual(index.shareable(), []);
+    }
+  }
+});
+
+test("a private legacy version protects the named version without replacing its metadata", async () => {
+  const [current] = entriesFromSearchResults(await domainPage(atlas), saved);
+  const old = {
+    ...current,
+    id: oldId,
+    version: "1",
+    description: "Outdated",
+    private: true,
+  };
+  const named = { ...current, version: "2" };
+  const file = memoryFile();
+  const records = [named, old].map((entry) => ({ scope: "search", entry }));
+  await file.replace(JSON.stringify({ version: 1, records }));
+  const index = await openLocalIndex(file);
+  assert.deepEqual(index.all(), [{ ...named, private: true }]);
+});
+
+test("a temporary URL-only observation protects the saved skill without saving its text", async () => {
+  const [current] = entriesFromSearchResults(await domainPage(atlas), saved);
+  const mirror = entryFromListing(
+    { name: atlas.name, listingUrl: home, sources: ["mirror"] },
+    saved,
+  );
+  assert.equal(mirror.id, oldId);
+  const file = memoryFile();
+  const index = await openLocalIndex(file);
+  await index.add("saved", [current, mirror]);
+  await index.add("search", [
+    {
+      ...current,
+      id: oldId,
+      private: true,
+      mayBeSaved: false,
+      description: "Temporary",
+    },
+  ]);
+  const reopened = await openLocalIndex(file);
+  assert.deepEqual(reopened.shareable(), [mirror]);
+  assert.deepEqual(reopened.get(current.id), { ...current, private: true });
+});
+
+test("removing a private scope cannot expose an older or newer copy", async () => {
+  const [current] = entriesFromSearchResults(await domainPage(atlas), saved);
+  for (const [first, second] of [
+    [oldId, current.id],
+    [current.id, oldId],
+  ]) {
+    const file = memoryFile();
+    const records = [
+      { scope: "saved", entry: { ...current, id: first } },
+      { scope: "search", entry: { ...current, id: second, private: true } },
+    ];
+    await file.replace(JSON.stringify({ version: 1, records }));
+    const index = await openLocalIndex(file);
+    await index.refresh("search", []);
+    const reopened = await openLocalIndex(file);
+    assert.deepEqual(reopened.shareable(), []);
+    assert.deepEqual(reopened.all(), [{ ...current, private: true }]);
+  }
+});
+
+test("home listing reports use the same identity even on conversion failure", async () => {
+  const page = await domainPage(atlas);
+  const listing = mergedSkillToListing(page.results[0]);
+  const [entry] = entriesFromSearchResults(page, saved);
+  const [row] = reportIndexFieldCompleteness([listing]).listings;
+  assert.equal(row.reference, entry.id);
+  assert.ok(row.preservedStated.includes("listingUrl"));
+  const rejected = auditListingRepresentation({
+    ...listing,
+    tags: ["x".repeat(121)],
+  });
+  assert.equal(rejected.converted, false);
+  assert.equal(rejected.entryId, entry.id);
 });
 
 test("detail URLs still coalesce across names and sources, and repo plus path takes precedence", async () => {

@@ -47,6 +47,9 @@ export type ListingForIndex = {
 };
 
 const MAX_LIST = 20;
+const MAX_ID_LENGTH = 500;
+const SKILLS_SH_HOME = "https://skills.sh/";
+const LEGACY_HOME_ID = `skill:${JSON.stringify(["url", SKILLS_SH_HOME])}`;
 const origins = ["stated", "worked-out"] as const;
 const kinds = ["skill", "tool", "belt"] as const;
 const categorySet: ReadonlySet<string> = new Set(CATEGORIES);
@@ -186,7 +189,7 @@ export function checkIndexEntry(value: unknown): IndexEntry {
   }
 
   const result: IndexEntry = {
-    id: stringValue(input.id, "id", 500),
+    id: stringValue(input.id, "id", MAX_ID_LENGTH),
     name: stringValue(input.name, "name", 200),
     kind: marked(input.kind, "kind", (item, field) => {
       if (!kinds.includes(item as (typeof kinds)[number]))
@@ -253,6 +256,35 @@ function shorten(value: string | undefined, max: number): string | undefined {
   return value.slice(0, end);
 }
 
+export function listingEntryId(listing: ListingForIndex): string {
+  if (listing.repo && listing.path) {
+    return `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`;
+  }
+  // Bare domains share the skills.sh home URL. Use the full listing name
+  // before shortening display text, even when only one result was returned.
+  if (
+    listing.listingUrl === SKILLS_SH_HOME &&
+    Array.isArray(listing.sources) &&
+    listing.sources.includes("skills.sh")
+  ) {
+    return `skill:${JSON.stringify(["home", listing.listingUrl, listing.name])}`;
+  }
+  return `skill:${JSON.stringify(["url", listing.listingUrl])}`;
+}
+
+export function upgradeLegacyListing(entry: IndexEntry): IndexEntry {
+  if (entry.id !== LEGACY_HOME_ID || entry.kind.value !== "skill") return entry;
+  const id = listingEntryId({
+    listingUrl: SKILLS_SH_HOME,
+    name: entry.name,
+    sources: entry.sources.value,
+  });
+  // Keep a valid old record if JSON escaping puts its new ID over the limit.
+  return id !== entry.id && id.length <= MAX_ID_LENGTH
+    ? { ...entry, id }
+    : entry;
+}
+
 export function entryFromListing(
   listing: ListingForIndex,
   options: { mayBeSaved: boolean; private?: boolean },
@@ -264,10 +296,7 @@ export function entryFromListing(
       ? (listing.categories[0] as Category)
       : undefined;
   const entry: IndexEntry = {
-    id:
-      listing.repo && listing.path
-        ? `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`
-        : `skill:${JSON.stringify(["url", listing.listingUrl])}`,
+    id: listingEntryId(listing),
     name: shorten(listing.name, 200)!,
     kind: { value: "skill", origin: "stated" },
     sources: { value: listing.sources, origin: "stated" },

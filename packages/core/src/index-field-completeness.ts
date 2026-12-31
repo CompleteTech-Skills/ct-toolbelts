@@ -1,4 +1,4 @@
-import { entryFromListing } from "./index-entry.ts";
+import { entryFromListing, listingEntryId } from "./index-entry.ts";
 import type {
   Category,
   IndexEntry,
@@ -72,18 +72,13 @@ function represented(listing: ListingForIndex, entry: IndexEntry): Set<string> {
   )
     result.add("categories");
 
-  if (listing.repo !== undefined && listing.path !== undefined) {
-    if (
-      entry.id ===
-      `skill:${JSON.stringify(["repo", listing.repo, listing.path])}`
-    ) {
+  if (entry.id === listingEntryId(listing)) {
+    if (listing.repo && listing.path) {
       result.add("repo");
       result.add("path");
+    } else {
+      result.add("listingUrl");
     }
-  } else if (
-    entry.id === `skill:${JSON.stringify(["url", listing.listingUrl])}`
-  ) {
-    result.add("listingUrl");
   }
   return result;
 }

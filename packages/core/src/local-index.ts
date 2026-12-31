@@ -1,7 +1,11 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { checkIndexEntry, type IndexEntry } from "./index-entry.ts";
+import {
+  checkIndexEntry,
+  upgradeLegacyListing,
+  type IndexEntry,
+} from "./index-entry.ts";
 import { openLockFile } from "./lock-file.ts";
 
 export type IndexFile = {
@@ -57,6 +61,7 @@ function formatVersion(version: unknown): string {
 
 function readScopes(text: string | undefined): ReadResult {
   const scopes = new Map<string, Map<string, IndexEntry>>();
+  const legacy: ScopedEntry[] = [];
   try {
     if (text !== undefined) {
       const parsed: unknown = JSON.parse(text);
@@ -96,7 +101,12 @@ function readScopes(text: string | undefined): ReadResult {
               if (!entry.mayBeSaved) continue;
               let byId = scopes.get(candidate.scope);
               if (!byId) scopes.set(candidate.scope, (byId = new Map()));
-              byId.set(entry.id, entry);
+              const upgraded = upgradeLegacyListing(entry);
+              if (upgraded.id !== entry.id) {
+                legacy.push({ scope: candidate.scope, entry: upgraded });
+              } else {
+                byId.set(entry.id, entry);
+              }
             } catch {
               // Damaged records are independent; retain the valid records around them.
             }
@@ -107,7 +117,38 @@ function readScopes(text: string | undefined): ReadResult {
   } catch {
     // A missing or damaged index is rebuilt from the next successful source refresh.
   }
+  if (legacy.length > 0) reconcileLegacyListings(scopes, legacy);
   return { status: "supported", scopes };
+}
+
+function reconcileLegacyListings(
+  scopes: Map<string, Map<string, IndexEntry>>,
+  legacy: ScopedEntry[],
+): void {
+  // Prefer the named record regardless of file order. Only fill missing
+  // metadata from an old copy of the same version.
+  const copies = new Map<string, IndexEntry[]>();
+  for (const { scope, entry } of legacy) {
+    const byId = scopes.get(scope)!;
+    const current = byId.get(entry.id);
+    if (!current) byId.set(entry.id, entry);
+    else if (current.version === entry.version) {
+      byId.set(entry.id, mergeEntries([entry, current]));
+    } else {
+      current.private ||= entry.private;
+    }
+    copies.set(entry.id, []);
+  }
+
+  // Protect every saved copy before a refresh can remove a private scope.
+  for (const byId of scopes.values()) {
+    for (const entry of byId.values()) copies.get(entry.id)?.push(entry);
+  }
+  for (const entries of copies.values()) {
+    if (entries.some((entry) => entry.private)) {
+      for (const entry of entries) entry.private = true;
+    }
+  }
 }
 
 function cloneScopes(
@@ -212,7 +253,7 @@ export async function openLocalIndex(file: IndexFile): Promise<LocalIndex> {
   const validate = (entries: readonly IndexEntry[]): IndexEntry[] => {
     if (!Array.isArray(entries))
       throw new TypeError("entries must be an array");
-    return entries.map((entry) => checkIndexEntry(entry));
+    return entries.map((entry) => upgradeLegacyListing(checkIndexEntry(entry)));
   };
   const changeMany = async (
     replacements: readonly ScopeReplacement[],
