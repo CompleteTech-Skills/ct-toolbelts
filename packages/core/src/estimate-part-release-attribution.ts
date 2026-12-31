@@ -76,7 +76,7 @@ export function estimatePartReleaseAttribution(
       result.parts = {};
       result.unattributedTokens = totalTokens;
       hasSummary.add(event.name);
-    } else if (!hasSummary.has(event.name)) {
+    } else if (event.event === "loaded" && !hasSummary.has(event.name)) {
       result.initialSummaryTokens += deltaTokens;
       hasSummary.add(event.name);
     } else if (event.part !== undefined) {
