@@ -1,0 +1,11 @@
+{
+  "points": [
+    {
+      "i": 0,
+      "point": "The year-transition cache test relied on concurrent source requests arriving in a fixed order, which can differ on Windows.",
+      "done": "Changed the test to find requests by source and page and compare the complete request set after stable sorting. The focused test passes on Node 24; Windows and Node 22.19 are unavailable locally."
+    }
+  ],
+  "tests": "In repo/, Node v24.24.0: node --experimental-strip-types --test --test-concurrency=1 test/cache-quota-year-transition.test.mjs passed (1 test); node_modules/.bin/tsc --project tsconfig.json --noEmit passed; Prettier formatted test/cache-quota-year-transition.test.mjs. No failures. Windows and Node 22.19 checks were not run locally.",
+  "left": ["The Windows and Node 22.19 matrix remains for CI."]
+}
