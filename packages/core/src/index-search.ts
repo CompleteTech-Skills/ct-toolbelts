@@ -114,6 +114,13 @@ function splitWords(text: string): string[] {
   return filtered.length > 0 ? filtered : raw;
 }
 
+/** Return the order-independent key used to match searchable text queries. */
+export function searchTermKey(text: string): string {
+  return [...new Set(splitWords(text).map(stemPluralS))]
+    .sort(compareCodeUnits)
+    .join(" ");
+}
+
 function toQueryWords(text: string | undefined): QueryWord[] {
   if (typeof text !== "string") return [];
   const words = splitWords(text);
@@ -192,14 +199,29 @@ function compareScored(a: ScoredEntry, b: ScoredEntry): number {
   return compareCodeUnits(a.entry.id, b.entry.id);
 }
 
-function cleanOneLine(text: string): string {
+export function cleanOneLine(text: string): string {
   return text.replace(WHITESPACE_RE, " ").trim();
+}
+
+function safePrefix(text: string, maxLength: number): string {
+  let end = maxLength;
+  if (
+    end > 0 &&
+    end < text.length &&
+    text.charCodeAt(end - 1) >= 0xd800 &&
+    text.charCodeAt(end - 1) <= 0xdbff &&
+    text.charCodeAt(end) >= 0xdc00 &&
+    text.charCodeAt(end) <= 0xdfff
+  ) {
+    end--;
+  }
+  return text.slice(0, end);
 }
 
 function truncateLine(text: string, maxLength: number): string {
   if (text.length <= maxLength) return text;
-  if (maxLength <= 1) return text.slice(0, maxLength);
-  return `${text.slice(0, maxLength - 1).trimEnd()}…`;
+  if (maxLength <= 1) return safePrefix(text, maxLength);
+  return `${safePrefix(text, maxLength - 1).trimEnd()}…`;
 }
 
 function formatLine(entry: IndexEntry): string {

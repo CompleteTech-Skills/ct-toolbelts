@@ -768,6 +768,7 @@ async function seedLock(path, owner, platform = process.platform) {
 
 test("stale lock recovery serializes competing child processes", async (t) => {
   for (const platform of new Set([process.platform, "win32"])) {
+    // Await each platform case so Node 22 keeps failures under this parent.
     await t.test(`serializes competing processes (${platform})`, async () => {
       const root = await mkdtemp(join(tmpdir(), "events-stale-lock-"));
       try {

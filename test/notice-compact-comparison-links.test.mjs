@@ -114,13 +114,8 @@ function buildMixedNotices() {
 }
 
 test("mixed list gives each comparison link unique accessible text and preserves full versions and destinations", () => {
-  const {
-    firstSkill,
-    secondSkill,
-    toolWithFields,
-    toolWithoutFields,
-    shared8,
-  } = buildMixedNotices();
+  const { firstSkill, secondSkill, toolWithFields, toolWithoutFields } =
+    buildMixedNotices();
   const notices = [firstSkill, toolWithFields, secondSkill, toolWithoutFields];
 
   const section = updateNoticesSection(notices);
@@ -138,7 +133,7 @@ test("mixed list gives each comparison link unique accessible text and preserves
   const rows = parseRows(html);
   assert.equal(rows.length, 4);
 
-  // Row 0: skill sharing a 12-char prefix falls back to full versions in its accessible label
+  // Row 0: the accessible label identifies the skill, repository, and full versions
   assert.equal(rows[0].heading, "skill: site-check");
   assert.deepEqual(rows[0].codes, [
     firstSkill.previousVersion,
@@ -151,7 +146,7 @@ test("mixed list gives each comparison link unique accessible text and preserves
   assert.equal(rows[0].links[0].attrs.target, "_blank");
   assert.equal(
     rows[0].links[0].accessibleName,
-    `Compare versions for site-check from ${firstSkill.previousVersion} to ${firstSkill.currentVersion}`,
+    `Compare versions for skill site-check in org-alpha/web-skills from ${firstSkill.previousVersion} to ${firstSkill.currentVersion}`,
   );
 
   // Row 1: tool with changed fields has no link and keeps field descriptions
@@ -163,7 +158,7 @@ test("mixed list gives each comparison link unique accessible text and preserves
   assert.equal(rows[1].links.length, 0);
   assert.match(rows[1].content, /Changed fields: description, inputSchema\./);
 
-  // Row 2: similarly named skill from another repo sharing an 8-char prefix uses compact distinct labels
+  // Row 2: a different repository and full versions remain visible in the label
   assert.equal(rows[2].heading, "skill: site-check-plus");
   assert.deepEqual(rows[2].codes, [
     secondSkill.previousVersion,
@@ -174,7 +169,7 @@ test("mixed list gives each comparison link unique accessible text and preserves
   assert.equal(rows[2].links[0].attrs.href, secondSkill.changesUrl);
   assert.equal(
     rows[2].links[0].accessibleName,
-    `Compare versions for site-check-plus from ${shared8}1111 to ${shared8}2222`,
+    `Compare versions for skill site-check-plus in org-beta/audit-skills from ${secondSkill.previousVersion} to ${secondSkill.currentVersion}`,
   );
 
   // Row 3: tool without changed fields has no link
@@ -262,7 +257,7 @@ test("escapes HTML-significant characters in comparison link aria-label", () => 
   assert.equal(rows[0].links.length, 1);
   assert.equal(
     rows[0].links[0].accessibleName,
-    `Compare versions for ${name} from ${previous} to ${current}`,
+    `Compare versions for skill ${name} in org-alpha/web-skills from ${previous} to ${current}`,
   );
   assert.doesNotMatch(html, /aria-label="[^"]*<[^"]*"/);
 });
@@ -288,7 +283,7 @@ test("handles tool notice with a comparison URL when provided directly", () => {
   assert.equal(rows[0].links[0].attrs.href, notice.changesUrl);
   assert.equal(
     rows[0].links[0].accessibleName,
-    `Compare versions for search on server docs from ${previous} to ${current}`,
+    `Compare versions for tool search on server docs in unknown repository from ${previous} to ${current}`,
   );
   assert.match(rows[0].content, /Changed fields: description\./);
 });

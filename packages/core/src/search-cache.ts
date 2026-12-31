@@ -98,7 +98,7 @@ function nextUtcMidnight(now: number): number {
   );
 }
 
-function isRecord(value: unknown): boolean {
+function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
@@ -130,21 +130,24 @@ function parseState(text: string | undefined): State {
       if (!key || !Number.isSafeInteger(count) || count < 0)
         return emptyState();
     }
-    for (const [key, result] of Object.entries(candidate.results)) {
-      if (
-        !/^[a-f\d]{64}$/.test(key) ||
-        !Number.isFinite(result?.fetchedAt) ||
-        !Number.isFinite(result?.keepMs) ||
-        result?.answer?.ok !== true ||
-        !Array.isArray(result.answer.results)
-      ) {
-        return emptyState();
-      }
-    }
     for (const [source, retryAt] of Object.entries(candidate.blocks)) {
       if (!source || !Number.isFinite(retryAt)) return emptyState();
     }
-    return candidate;
+    const results: Record<string, StoredResult> = {};
+    for (const [key, result] of Object.entries(candidate.results)) {
+      if (
+        /^[a-f\d]{64}$/.test(key) &&
+        isRecord(result) &&
+        Number.isFinite(result.fetchedAt) &&
+        Number.isFinite(result.keepMs) &&
+        isRecord(result.answer) &&
+        result.answer.ok === true &&
+        Array.isArray(result.answer.results)
+      ) {
+        results[key] = result as StoredResult;
+      }
+    }
+    return { ...candidate, results };
   } catch {
     return emptyState();
   }
@@ -236,16 +239,25 @@ export function createSearchCache(options: {
       }
     }
     const pending = inFlight.get(key);
+    const memoryEntry = memory.get(key);
+    const storedEntry = state.results[key];
+    const saved =
+      memoryEntry && storedEntry
+        ? storedEntry.fetchedAt > memoryEntry.fetchedAt
+          ? storedEntry
+          : memoryEntry
+        : (memoryEntry ?? storedEntry);
     if (!policy.saveToDisk) {
       if (pending) pending.diskAllowed = false;
-      if (state.results[key]) {
-        if (!memory.has(key)) memory.set(key, state.results[key]);
+      if (storedEntry) {
+        if (saved === storedEntry) memory.set(key, storedEntry);
         delete state.results[key];
         removed = true;
       }
+    } else if (memoryEntry && storedEntry && saved === storedEntry) {
+      memory.delete(key);
     }
     if (removed) await persist(state, true);
-    const saved = memory.get(key) ?? state.results[key];
     if (saved && now - saved.fetchedAt < policy.keepMs)
       return { ...saved.answer, fetchedAt: saved.fetchedAt, fromCache: true };
     if (pending) return undefined;
