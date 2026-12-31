@@ -181,7 +181,7 @@ export function createRoundSaveCoordinator(
 
     const eligibleItems = currentMatched.map((candidate) => candidate.ref);
 
-    const retrySameQuestion =
+    let retrySameQuestion =
       pendingPresentation !== undefined &&
       currentDecision.reason === "already-asked" &&
       sameRefSet(eligibleItems, pendingPresentation.items);
@@ -200,6 +200,11 @@ export function createRoundSaveCoordinator(
       ) {
         return { status: "skipped", reason: retryDecision.reason };
       }
+      if (retryDecision.reason === "ask") {
+        retrySameQuestion = false;
+      } else if (retryDecision.reason !== "already-asked") {
+        return { status: "skipped", reason: retryDecision.reason };
+      }
     }
     const question =
       retrySameQuestion && pendingPresentation
@@ -214,12 +219,15 @@ export function createRoundSaveCoordinator(
 
     // Claim only after preparation succeeds. A failed lookup must leave this
     // eligible set available for a retry.
-    if (!retrySameQuestion && options.memory.claimAsk) {
+    if (options.memory.claimAsk) {
       const claim = await options.memory.claimAsk(
         options.project,
         eligibleItems,
       );
-      if (!claim.claimed) {
+      if (
+        !claim.claimed &&
+        !(retrySameQuestion && claim.reason === "already-asked")
+      ) {
         return { status: "skipped", reason: claim.reason };
       }
     } else if (!retrySameQuestion) {

@@ -114,7 +114,7 @@ test("retries the claimed question only after explicit pre-display failure", asy
 
   assert.equal((await coordinator.check()).status, "not-displayed");
   assert.equal((await coordinator.check()).status, "presented");
-  assert.equal(claims, 1);
+  assert.equal(claims, 2);
   assert.equal(seen[0], seen[1]);
   assert.deepEqual(await coordinator.check(), {
     status: "skipped",
@@ -268,6 +268,36 @@ test("opt-out during retry preparation blocks presentation", async () => {
       if (candidateCalls === 2) await memory.optOut("project");
       return [itemA, itemB];
     },
+    present: () => {
+      prompts++;
+      return SAVE_QUESTION_NOT_DISPLAYED;
+    },
+  });
+
+  assert.equal((await coordinator.check()).status, "not-displayed");
+  assert.deepEqual(await coordinator.check(), {
+    status: "skipped",
+    reason: "opted-out",
+  });
+  assert.equal(prompts, 1);
+});
+
+test("an opt-out after retry recheck blocks presentation atomically", async () => {
+  const base = openSaveMemory(memoryFile());
+  let checks = 0;
+  const memory = {
+    ...base,
+    async shouldAsk(...args) {
+      checks++;
+      const decision = await base.shouldAsk(...args);
+      if (checks === 3) await base.optOut("project");
+      return decision;
+    },
+  };
+  let prompts = 0;
+  const coordinator = setup({
+    memory,
+    candidates: () => [itemA, itemB],
     present: () => {
       prompts++;
       return SAVE_QUESTION_NOT_DISPLAYED;
