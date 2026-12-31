@@ -278,7 +278,13 @@ test("regression: actual searchView matches document order until positive tabind
   assert.equal(baselineReport.hasPositiveTabindex, false);
   assert.deepEqual(
     baselineReport.documentOrder.map((control) => control.label),
-    ["Search", "Search", "Select Lint helper", "View belt", "Choose selected"],
+    [
+      "Search",
+      "Search",
+      "Select Lint helper",
+      "View belt: Frontend basics",
+      "Choose selected",
+    ],
   );
 
   const altered = {

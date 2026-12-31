@@ -132,7 +132,9 @@ test("isolates Arabic and Hebrew search result names while keeping copy text and
   assert.match(html, /<input type="hidden" name="belt" value="belt:ar-belt">/);
   assert.match(
     html,
-    /<button type="submit" id="view-belt-2">View belt<\/button>/,
+    new RegExp(
+      `<button type="submit" id="view-belt-2">View belt: <span dir="auto">${ARABIC_NAME} \\(v3\\.0\\.0\\)<\\/span><\\/button>`,
+    ),
   );
   // Search input value stays raw escaped text without wrapper markup or bidi controls.
   assert.match(
