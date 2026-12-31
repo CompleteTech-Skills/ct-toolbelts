@@ -69,6 +69,60 @@ test("compares each contributing site independently for a selected result", () =
   assert.equal(view.summary.loadInvoked, false);
 });
 
+test("compares every listing from one source by listing URL", () => {
+  const previous = state([row("selected")], ["selected"]);
+  const current = state([row("selected")]);
+  const first = listing("site-a", "1", {
+    listingUrl: "https://site-a.example/one",
+  });
+  const second = listing("site-a", "1", {
+    listingUrl: "https://site-a.example/two",
+  });
+  const summary = compareSelectionVersionRefresh({
+    previous,
+    current,
+    previousListings: new Map([
+      [
+        "selected",
+        [
+          first,
+          second,
+          listing("site-a", "gone", {
+            listingUrl: "https://site-a.example/gone",
+          }),
+        ],
+      ],
+    ]),
+    currentListings: new Map([
+      [
+        "selected",
+        [
+          first,
+          { ...second, sourceVersion: "2" },
+          listing("site-a", "new", {
+            listingUrl: "https://site-a.example/new",
+          }),
+        ],
+      ],
+    ]),
+  });
+
+  assert.deepEqual(
+    summary.items.map((item) => [
+      item.listingUrl,
+      item.previousVersion,
+      item.currentVersion,
+      item.status,
+    ]),
+    [
+      ["https://site-a.example/one", "1", "1", "unchanged"],
+      ["https://site-a.example/two", "1", "2", "changed"],
+      ["https://site-a.example/gone", "gone", null, "disappeared-source"],
+      ["https://site-a.example/new", null, "new", "added-listing"],
+    ],
+  );
+});
+
 test("matches reordered same-name results by stable ID", () => {
   const previous = state([row("first"), row("second")], ["second", "first"]);
   const current = state([row("first"), row("second")]);

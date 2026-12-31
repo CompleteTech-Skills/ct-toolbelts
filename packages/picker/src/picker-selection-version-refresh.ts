@@ -14,6 +14,7 @@ export type SelectionVersionRefreshItem = {
   readonly resultId: string;
   readonly resultName: string;
   readonly source: string;
+  readonly listingUrl: string;
   readonly provider: string | null;
   readonly item: string;
   readonly previousVersion: string | null;
@@ -75,12 +76,16 @@ function selectedRows(
   return selected;
 }
 
-function listingsBySource(
+function listingsByIdentity(
   listings: readonly SourceListing[],
-): Map<string, SourceListing> {
-  const result = new Map<string, SourceListing>();
-  for (const listing of listings)
-    if (!result.has(listing.source)) result.set(listing.source, listing);
+): Map<string, SourceListing[]> {
+  const result = new Map<string, SourceListing[]>();
+  for (const listing of listings) {
+    const key = JSON.stringify([listing.source, listing.listingUrl]);
+    const matches = result.get(key) ?? [];
+    matches.push(listing);
+    result.set(key, matches);
+  }
   return result;
 }
 
@@ -119,10 +124,10 @@ export function compareSelectionVersionRefresh(
     input.previousSelectedIds,
   )) {
     const currentRow = currentRows.get(previousRow.id);
-    const previousListings = listingsBySource(
+    const previousListings = listingsByIdentity(
       input.previousListings.get(previousRow.id) ?? [],
     );
-    const currentListings = listingsBySource(
+    const currentListings = listingsByIdentity(
       input.currentListings.get(previousRow.id) ?? [],
     );
     const sources = [
@@ -131,42 +136,49 @@ export function compareSelectionVersionRefresh(
         (source) => !previousListings.has(source),
       ),
     ];
-    for (const source of sources) {
-      const before = previousListings.get(source);
-      const after = currentListings.get(source);
-      const representative = after ?? before!;
-      let status: SelectionVersionRefreshStatus;
-      if (before === undefined) status = "added-listing";
-      else if (skippedSources.has(source)) status = "unavailable";
-      else if (
-        after === undefined ||
-        currentRow === undefined ||
-        currentRow.kind !== previousRow.kind
-      )
-        status = "disappeared-source";
-      else if (
-        before.sourceVersion === undefined ||
-        after.sourceVersion === undefined ||
-        before.sourceVersion === "" ||
-        after.sourceVersion === ""
-      )
-        status = "missing-information";
-      else
-        status =
-          before.sourceVersion === after.sourceVersion
-            ? "unchanged"
-            : "changed";
+    for (const identity of sources) {
+      const before = previousListings.get(identity) ?? [];
+      const after = currentListings.get(identity) ?? [];
+      const listingCount = Math.max(before.length, after.length);
+      for (let index = 0; index < listingCount; index += 1) {
+        const previousListing = before[index];
+        const currentListing = after[index];
+        const representative = currentListing ?? previousListing!;
+        const source = representative.source;
+        let status: SelectionVersionRefreshStatus;
+        if (previousListing === undefined) status = "added-listing";
+        else if (skippedSources.has(source)) status = "unavailable";
+        else if (
+          currentListing === undefined ||
+          currentRow === undefined ||
+          currentRow.kind !== previousRow.kind
+        )
+          status = "disappeared-source";
+        else if (
+          previousListing.sourceVersion === undefined ||
+          currentListing.sourceVersion === undefined ||
+          previousListing.sourceVersion === "" ||
+          currentListing.sourceVersion === ""
+        )
+          status = "missing-information";
+        else
+          status =
+            previousListing.sourceVersion === currentListing.sourceVersion
+              ? "unchanged"
+              : "changed";
 
-      items.push({
-        resultId: previousRow.id,
-        resultName: previousRow.name,
-        source,
-        provider: representative.provider ?? null,
-        item: representative.name,
-        previousVersion: before?.sourceVersion ?? null,
-        currentVersion: after?.sourceVersion ?? null,
-        status,
-      });
+        items.push({
+          resultId: previousRow.id,
+          resultName: previousRow.name,
+          source,
+          listingUrl: representative.listingUrl,
+          provider: representative.provider ?? null,
+          item: representative.name,
+          previousVersion: previousListing?.sourceVersion ?? null,
+          currentVersion: currentListing?.sourceVersion ?? null,
+          status,
+        });
+      }
     }
   }
 
