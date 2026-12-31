@@ -34,6 +34,31 @@ export type UnavoidableRemovalsResult =
       excludedIndexes: [];
     };
 
+type DecimalFraction = { num: bigint; den: bigint };
+
+// Interpret a finite non-negative number using its decimal string, including exponents.
+function decimalFraction(value: number): DecimalFraction {
+  const [mantissa, exponentText] = value.toString().toLowerCase().split("e");
+  const [whole, decimal = ""] = mantissa.split(".");
+  const exponent = Number(exponentText ?? 0) - decimal.length;
+  const digits = BigInt(whole + decimal);
+  return exponent >= 0
+    ? { num: digits * 10n ** BigInt(exponent), den: 1n }
+    : { num: digits, den: 10n ** BigInt(-exponent) };
+}
+
+function parseDisplayTenths(display: string): bigint {
+  const [whole, fractional = ""] = display.split(".");
+  return BigInt(whole) * 10n + (fractional ? BigInt(fractional) : 0n);
+}
+
+function isDisplayBelowBoundary(
+  display: string,
+  boundary: DecimalFraction,
+): boolean {
+  return parseDisplayTenths(display) * boundary.den < boundary.num * 10n;
+}
+
 function scoreWithRemoved(
   input: LoadScoreInput,
   removed: ReadonlySet<number>,
@@ -48,10 +73,10 @@ function scoreWithRemoved(
 
 function isBelowBoundary(
   input: LoadScoreInput,
-  displayedBoundary: number,
+  boundary: DecimalFraction,
   removed: ReadonlySet<number>,
 ): boolean {
-  return Number(scoreWithRemoved(input, removed)) < displayedBoundary;
+  return isDisplayBelowBoundary(scoreWithRemoved(input, removed), boundary);
 }
 
 /**
@@ -70,6 +95,7 @@ export function calculateUnavoidableRemovals(
   if (!Number.isFinite(displayedBoundary) || displayedBoundary < 0) {
     throw new RangeError("displayedBoundary must be finite and non-negative");
   }
+  const boundary = decimalFraction(displayedBoundary);
 
   const baseline = calculateLoadScore(input);
   if (baseline.display === "unknown") {
@@ -82,7 +108,7 @@ export function calculateUnavoidableRemovals(
       excludedIndexes: [],
     };
   }
-  if (Number(baseline.display) < displayedBoundary) {
+  if (isDisplayBelowBoundary(baseline.display, boundary)) {
     return {
       status: "target-met",
       count: 0,
@@ -130,7 +156,7 @@ export function calculateUnavoidableRemovals(
     .sort((a, b) => input.items[b].tokens - input.items[a].tokens || a - b);
 
   const allRemovedScore = scoreWithRemoved(input, new Set(byTokensDesc));
-  if (Number(allRemovedScore) >= displayedBoundary) {
+  if (!isDisplayBelowBoundary(allRemovedScore, boundary)) {
     return {
       status: "impossible",
       count: null,
@@ -149,7 +175,7 @@ export function calculateUnavoidableRemovals(
   while (lo < hi) {
     const mid = Math.floor((lo + hi) / 2);
     const candidate = new Set(byTokensDesc.slice(0, mid));
-    if (isBelowBoundary(input, displayedBoundary, candidate)) {
+    if (isBelowBoundary(input, boundary, candidate)) {
       hi = mid;
     } else {
       lo = mid + 1;
@@ -178,7 +204,7 @@ export function calculateUnavoidableRemovals(
       const swapped = new Set(baseSet);
       swapped.delete(byTokensDesc[mid]);
       swapped.add(nextBest);
-      if (isBelowBoundary(input, displayedBoundary, swapped)) {
+      if (isBelowBoundary(input, boundary, swapped)) {
         rHi = mid;
       } else {
         rLo = mid + 1;
@@ -199,7 +225,7 @@ export function calculateUnavoidableRemovals(
       const swapped = new Set(baseSet);
       swapped.delete(weakestInBase);
       swapped.add(byTokensDesc[mid]);
-      if (isBelowBoundary(input, displayedBoundary, swapped)) {
+      if (isBelowBoundary(input, boundary, swapped)) {
         eLo = mid + 1;
       } else {
         eHi = mid;
