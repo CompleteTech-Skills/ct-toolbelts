@@ -314,14 +314,19 @@ export function buildSearchSelection(
     }
   }
 
+  let beltNotice: string | undefined;
+  if (input.belts?.next === "single-items") {
+    beltNotice = input.belts.publicUnavailable
+      ? "No saved or imported belt covers the job. Public belts could not be searched."
+      : "No belt covers the job.";
+  }
+
   const state = searchStateFrom(
     input.text,
     rows,
     skipped,
     input.respondingSources,
-    input.belts?.next === "single-items"
-      ? "No belt covers the job. Choose from the available individual skills and tools below."
-      : undefined,
+    beltNotice,
   );
   const view = searchView(state);
 

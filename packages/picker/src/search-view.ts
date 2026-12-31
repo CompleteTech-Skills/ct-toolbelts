@@ -44,6 +44,7 @@ export type SearchState =
       rows: readonly ResultRow[];
       skipped: readonly SkippedSource[];
       selectedIds?: readonly string[];
+      beltNotice?: string;
     }
   | { state: "error"; text: string; message: string };
 
@@ -282,26 +283,33 @@ export function searchStateFrom(
   respondingSources: number,
   beltNotice?: string,
 ): SearchState {
-  if (respondingSources === 0 && skipped.length > 0) {
-    if (skipped.every((entry) => entry.reason === "offline")) {
-      return { state: "offline", text, rows, skipped };
-    }
-    return {
-      state: "results",
-      text,
-      rows,
-      skipped,
-      allSourcesFailed: true,
-      ...(beltNotice === undefined ? {} : { beltNotice }),
-    };
-  }
-  return {
-    state: "results",
+  const results = {
     text,
     rows,
     skipped,
     ...(beltNotice === undefined ? {} : { beltNotice }),
   };
+  if (respondingSources === 0 && skipped.length > 0) {
+    if (skipped.every((entry) => entry.reason === "offline")) {
+      return { state: "offline", ...results };
+    }
+    return { state: "results", ...results, allSourcesFailed: true };
+  }
+  return { state: "results", ...results };
+}
+
+function renderBeltNotice(
+  notice: string,
+  rows: readonly ResultRow[],
+): ViewNode {
+  return el(
+    "p",
+    { id: "belt-search-notice" },
+    notice,
+    rows.some((row) => row.kind !== "belt")
+      ? " Choose from the available individual skills and tools below."
+      : "",
+  );
 }
 
 export function searchView(s: SearchState): PickerView {
@@ -340,6 +348,9 @@ export function searchView(s: SearchState): PickerView {
         el("p", { class: "error" }, "You are offline. Showing saved results."),
         renderSkipped(s.skipped),
       ];
+      if (s.beltNotice !== undefined) {
+        body.push(renderBeltNotice(s.beltNotice, s.rows));
+      }
       if (s.rows.length === 0 && s.selectedIds !== undefined) {
         body.push(renderSelectionSummary([]));
       }
@@ -384,7 +395,7 @@ export function searchView(s: SearchState): PickerView {
         body.push(renderSkipped(s.skipped));
       }
       if (s.beltNotice !== undefined) {
-        body.push(el("p", { id: "belt-search-notice" }, s.beltNotice));
+        body.push(renderBeltNotice(s.beltNotice, s.rows));
       }
       if (s.rows.length === 0 && s.selectedIds !== undefined) {
         body.push(renderSelectionSummary([]));
