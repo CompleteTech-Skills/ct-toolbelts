@@ -81,6 +81,7 @@ test("empty queue is explicit, disables opening, and closes distinctly from decl
   assert.equal(events.length, 1);
   assert.equal(events[0].type, "closed");
   assert.match(events[0].message, /without answering/i);
+  assert.equal(store.calls.length, 2); // initial view and close
   assert.ok(store.calls.every((name) => name === "list"));
 });
 
@@ -254,5 +255,81 @@ test("refreshes with invalid-selection when open is pressed after the focused ro
   assert.equal(events[0].type, "refreshed");
   assert.equal(events[0].reason, "invalid-selection");
   assert.match(events[0].message, /Choose one unanswered request/i);
+  assert.equal(store.calls.length, 3); // initial view, refresh and invalid selection
   assert.ok(store.calls.every((name) => name === "list"));
+});
+
+for (const [field, value] of Object.entries({
+  kind: "flagged",
+  itemId: "skill:other",
+  version: "2.0.0",
+  operation: "download",
+})) {
+  for (const refreshFirst of [false, true]) {
+    test(`a reused ID with a new ${field} cannot inherit focus or open ${refreshFirst ? "after refresh" : "before refresh"}`, () => {
+      const original = makeRequest("r1");
+      const replacement = { ...original, [field]: value };
+      const { store, events, screen } = createHarness([original]);
+      screen.handleInput("\t");
+      store.set([replacement]);
+
+      if (refreshFirst) {
+        screen.refresh();
+        assert.doesNotMatch(screen.render(160).join("\n"), /> \[ \]/);
+      }
+      focusActionsAndRun(screen);
+      assert.equal(events.length, 1);
+      assert.equal(events[0].type, "refreshed");
+      assert.equal(
+        events[0].reason,
+        refreshFirst ? "invalid-selection" : "stale-or-missing",
+      );
+      assert.deepEqual(screen.requests(), [replacement]);
+      assert.doesNotMatch(screen.render(160).join("\n"), /> \[ \]/);
+
+      // Only an explicit selection may open the replacement.
+      screen.handleInput("\x1b[Z"); // back to rows
+      screen.handleInput("\x1b[B");
+      focusActionsAndRun(screen);
+      assert.deepEqual(events[1], { type: "open", request: replacement });
+    });
+  }
+}
+
+test("Open and the screen share one fresh queue read even when the next read refuses the request", () => {
+  const original = makeRequest("r1");
+  const waiting = { ...original, reason: "Updated reason" };
+  const refused = {
+    ...waiting,
+    status: "refused",
+    answeredAt: "2026-12-30T10:01:00.000Z",
+  };
+  let reads = 0;
+  const reader = {
+    list() {
+      reads++;
+      if (reads === 1) return [original];
+      return reads === 2 ? [waiting] : [refused];
+    },
+  };
+  const events = [];
+  const screen = createPendingRequestsKeyboard(reader, (event) => {
+    events.push(event);
+    if (event.type === "open") {
+      assert.deepEqual(screen.requests(), [event.request]);
+      assert.match(screen.render(160).join("\n"), /Updated reason/);
+    }
+  });
+
+  screen.handleInput("\t");
+  focusActionsAndRun(screen);
+  assert.deepEqual(events, [{ type: "open", request: waiting }]);
+  assert.equal(reads, 2);
+
+  screen.handleInput("\r");
+  assert.equal(events[1].type, "refreshed");
+  assert.equal(events[1].reason, "stale-or-missing");
+  assert.deepEqual(screen.requests(), []);
+  assert.match(screen.render(160).join("\n"), /Open request \(not available\)/);
+  assert.equal(reads, 3);
 });

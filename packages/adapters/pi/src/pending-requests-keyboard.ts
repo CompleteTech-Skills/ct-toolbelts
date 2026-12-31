@@ -30,10 +30,15 @@ export type PendingRequestsKeyboard = {
   requests(): readonly WaitingRequest[];
 };
 
-const REQUEST_ROW_PREFIX = "pending-request:";
-
-function requestRowId(id: string): string {
-  return `${REQUEST_ROW_PREFIX}${id}`;
+// A restored queue can reuse an ID for a different request.
+function requestRowId(request: WaitingRequest): string {
+  return JSON.stringify([
+    request.id,
+    request.kind,
+    request.itemId,
+    request.version,
+    request.operation,
+  ]);
 }
 
 function operationLabel(operation: WaitingRequest["operation"]): string {
@@ -56,7 +61,7 @@ function buildView(
   }
 
   const rows: ScreenRow[] = requests.map((request) => ({
-    id: requestRowId(request.id),
+    id: requestRowId(request),
     text: `${operationLabel(request.operation)}: ${request.itemName} (${request.itemId}) ${request.version}`,
     detail: `Reason: ${request.reason} | ${request.id}`,
     selected: false,
@@ -92,53 +97,44 @@ export function createPendingRequestsKeyboard(
 ): PendingRequestsKeyboard {
   let current = listPendingRequests(reader);
 
-  function updateFromReader(notice?: string | null): void {
-    current = listPendingRequests(reader);
-    screen.update(buildView(current, notice));
-  }
-
-  function handleClose(): void {
-    const result = readPendingRequestSelection(
-      { action: [CANCEL_PENDING_REQUESTS_ACTION] },
-      reader,
-    );
-    if (result.status !== "cancelled") return;
-    current = listPendingRequests(reader);
-    screen.update(buildView(current, result.message));
-    emit({ type: "closed", message: result.message });
-  }
-
   const screen = createScreen(buildView(current), (event: ScreenEvent) => {
-    if (event.type === "close") {
-      handleClose();
-      return;
+    if (event.type !== "close" && event.type !== "action") return;
+    const action =
+      event.type === "close" ? CANCEL_PENDING_REQUESTS_ACTION : event.actionId;
+    const values: Record<string, readonly string[]> = { action: [action] };
+    if (event.type === "action" && action === OPEN_PENDING_REQUEST_ACTION) {
+      const displayed = current.find(
+        (request) => requestRowId(request) === event.rowId,
+      );
+      if (displayed) values.requestId = [displayed.id];
     }
-    if (event.type !== "action") return;
 
-    if (event.actionId === CANCEL_PENDING_REQUESTS_ACTION) {
-      handleClose();
-      return;
-    }
-    if (event.actionId !== OPEN_PENDING_REQUEST_ACTION) return;
-
-    const requestId =
-      event.rowId !== null && event.rowId.startsWith(REQUEST_ROW_PREFIX)
-        ? event.rowId.slice(REQUEST_ROW_PREFIX.length)
-        : null;
-    const values: Record<string, readonly string[]> =
-      requestId === null
-        ? { action: [OPEN_PENDING_REQUEST_ACTION] }
-        : { action: [OPEN_PENDING_REQUEST_ACTION], requestId: [requestId] };
-    const result = readPendingRequestSelection(values, reader);
+    const snapshot = listPendingRequests(reader);
+    const result = readPendingRequestSelection(values, {
+      list: () => snapshot,
+    });
+    current = snapshot;
 
     if (result.status === "open") {
-      current = listPendingRequests(reader);
+      if (
+        event.type !== "action" ||
+        requestRowId(result.request) !== event.rowId
+      ) {
+        const message =
+          "The selected request has changed. The list has been refreshed.";
+        screen.update(buildView(current, message));
+        emit({ type: "refreshed", reason: "stale-or-missing", message });
+        return;
+      }
       screen.update(buildView(current));
       emit({ type: "open", request: result.request });
       return;
     }
-    if (result.status === "refreshed") {
-      updateFromReader(result.message);
+
+    screen.update(buildView(current, result.message));
+    if (result.status === "cancelled") {
+      emit({ type: "closed", message: result.message });
+    } else {
       emit({
         type: "refreshed",
         reason: result.reason,
@@ -155,7 +151,8 @@ export function createPendingRequestsKeyboard(
       screen.handleInput(data);
     },
     refresh(notice?: string | null): void {
-      updateFromReader(notice);
+      current = listPendingRequests(reader);
+      screen.update(buildView(current, notice));
     },
     requests(): readonly WaitingRequest[] {
       return current;
