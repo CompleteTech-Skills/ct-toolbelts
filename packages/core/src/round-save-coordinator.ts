@@ -181,6 +181,7 @@ export function createRoundSaveCoordinator(
 
     const retrySameQuestion =
       pendingPresentation !== undefined &&
+      currentDecision.reason === "already-asked" &&
       sameRefSet(eligibleItems, pendingPresentation.items);
     const question =
       retrySameQuestion && pendingPresentation

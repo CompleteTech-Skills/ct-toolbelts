@@ -122,6 +122,40 @@ test("retries the claimed question only after explicit pre-display failure", asy
   });
 });
 
+test("reclaims a pending question after its memory claim is reset", async () => {
+  const disk = memoryFile();
+  const base = openSaveMemory(disk);
+  let claims = 0;
+  const memory = {
+    ...base,
+    async claimAsk(...args) {
+      claims++;
+      return base.claimAsk(...args);
+    },
+  };
+  let prompts = 0;
+  const coordinator = setup({
+    memory,
+    candidates: () => [itemA, itemB],
+    present() {
+      prompts++;
+      return prompts === 1
+        ? SAVE_QUESTION_NOT_DISPLAYED
+        : { choice: "not-now" };
+    },
+  });
+
+  assert.equal((await coordinator.check()).status, "not-displayed");
+  await disk.replace(undefined);
+  assert.equal((await coordinator.check()).status, "presented");
+  assert.deepEqual(await coordinator.check(), {
+    status: "skipped",
+    reason: "already-asked",
+  });
+  assert.equal(claims, 2);
+  assert.equal(prompts, 2);
+});
+
 test("a changed eligible set does not retry the previous claimed question", async () => {
   const memory = openSaveMemory(memoryFile());
   let belt = [{ kind: "tool", id: "tool:c" }];
