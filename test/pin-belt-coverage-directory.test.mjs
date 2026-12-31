@@ -35,7 +35,7 @@ test("lists actual scopes per library identity, agent, and project with wider co
           projects: [
             {
               project: alpha,
-              label: "project: alpha/app",
+              label: `project: alpha${sep}app`,
               coveredByEverySession: false,
             },
           ],
@@ -54,7 +54,7 @@ test("lists actual scopes per library identity, agent, and project with wider co
           projects: [
             {
               project: alpha,
-              label: "project: alpha/app",
+              label: `project: alpha${sep}app`,
               coveredByEverySession: true,
             },
           ],
@@ -65,7 +65,7 @@ test("lists actual scopes per library identity, agent, and project with wider co
           projects: [
             {
               project: beta,
-              label: "project: beta/app",
+              label: `project: beta${sep}app`,
               coveredByEverySession: false,
             },
           ],
@@ -76,7 +76,7 @@ test("lists actual scopes per library identity, agent, and project with wider co
           projects: [
             {
               project: beta,
-              label: "project: beta/app",
+              label: `project: beta${sep}app`,
               coveredByEverySession: false,
             },
           ],
