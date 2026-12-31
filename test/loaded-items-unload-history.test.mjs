@@ -149,6 +149,42 @@ test("refusal is excluded and a successful unload with failed refresh reconciles
   assert.deepEqual(state.commands, ["skill:refused", item.id]);
 });
 
+test("failed refresh omits pending unloads from stale loaded and retained rows", async () => {
+  const item = row("skill:alpha", "alpha", 50);
+  const survivor = row("skill:beta", "beta", 20);
+  const retained = row("skill:retained", "retained", 15);
+  const state = mutableDeps(snapshot([item, survivor], [item, retained], "18"));
+  const history = createLoadedItemsUnloadHistory({
+    ...state.deps,
+    async unload(id) {
+      state.commands.push(id);
+      state.set(snapshot([survivor], [retained], "7"));
+      state.failNextRead();
+      return { ok: true };
+    },
+  });
+
+  const unavailable = await history.handle({ item: [item.id] });
+  const summary = findHistory(unavailable);
+  assert.ok(summary);
+  const children = summary.children;
+  const loadedHeading = children.findIndex(
+    (child) => child?.tag === "h3" && text(child) === "Currently loaded",
+  );
+  const retainedHeading = children.findIndex(
+    (child) =>
+      child?.tag === "h3" && text(child) === "Text still counts in context",
+  );
+  assert.ok(loadedHeading > -1);
+  assert.ok(retainedHeading > -1);
+  assert.match(text(children[loadedHeading + 1]), /skill: beta/);
+  assert.doesNotMatch(text(children[loadedHeading + 1]), /alpha/);
+  assert.match(text(children[retainedHeading + 1]), /skill: retained/);
+  assert.doesNotMatch(text(children[retainedHeading + 1]), /alpha/);
+  assert.match(text(summary), /Displayed score \(before pending unload\): 18/);
+  assert.deepEqual(state.commands, [item.id]);
+});
+
 test("reconciles concurrent size changes from the refreshed snapshot and handles an empty list", async () => {
   const target = row("skill:large", "large", 100);
   const survivor = row("skill:small", "small", 25);

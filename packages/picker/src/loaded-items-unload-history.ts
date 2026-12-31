@@ -57,33 +57,36 @@ function historySection(history: SessionUnloadHistory): ViewNode | undefined {
     );
   }
   if (history.current !== undefined) {
-    children.push(
-      el("p", {}, `Displayed score: ${history.current.warning.score}`),
+    const awaitingIds = new Set(history.awaitingRefresh.keys());
+    const staying = history.current.staying.filter(
+      (row) => !awaitingIds.has(row.id),
     );
-    if (history.current.staying.length > 0) {
+    const loaded = history.current.loaded.filter(
+      (row) => !awaitingIds.has(row.id),
+    );
+    children.push(
+      el(
+        "p",
+        {},
+        `Displayed score${awaitingIds.size > 0 ? " (before pending unload)" : ""}: ${history.current.warning.score}`,
+      ),
+    );
+    if (staying.length > 0) {
       children.push(
         el("h3", {}, "Text still counts in context"),
         el(
           "ul",
           {},
-          ...history.current.staying.map((row) =>
-            el("li", {}, rowDescription(row)),
-          ),
+          ...staying.map((row) => el("li", {}, rowDescription(row))),
         ),
       );
-    } else if (history.current.loaded.length === 0) {
+    } else if (loaded.length === 0 && history.awaitingRefresh.size === 0) {
       children.push(el("p", {}, "No loaded items remain."));
     }
-    if (history.current.loaded.length > 0) {
+    if (loaded.length > 0) {
       children.push(
         el("h3", {}, "Currently loaded"),
-        el(
-          "ul",
-          {},
-          ...history.current.loaded.map((row) =>
-            el("li", {}, rowDescription(row)),
-          ),
-        ),
+        el("ul", {}, ...loaded.map((row) => el("li", {}, rowDescription(row)))),
       );
     }
   } else {
