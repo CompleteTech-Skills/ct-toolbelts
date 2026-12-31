@@ -59,6 +59,9 @@ function cloneState<R>(state: SourcePageState<R>): SourcePageState<R> {
       page: entry.page,
       results: cloneResults(entry.results),
       more: entry.more,
+      ...(entry.lastSuccessfulMore === undefined
+        ? {}
+        : { lastSuccessfulMore: entry.lastSuccessfulMore }),
     })),
     skipped: state.skipped.map((entry) => ({ ...entry })),
   };
@@ -158,6 +161,9 @@ export async function startSearchPageLifecycle<I extends { page?: number }, R>(
               page: entry.page,
               results: cloneResults(entry.results),
               more: entry.more,
+              ...(entry.lastSuccessfulMore === undefined
+                ? {}
+                : { lastSuccessfulMore: entry.lastSuccessfulMore }),
             })),
             skipped: result.skipped.map((entry) => ({ ...entry })),
           };
