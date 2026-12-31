@@ -1,0 +1,390 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { scoreSession } from "../packages/server/src/session-score-input.ts";
+import { itemKey, planUnload } from "../packages/server/src/unload-plan.ts";
+import { previewUnloadRelease } from "../packages/server/src/unload-release-preview.ts";
+
+const skill = (name, shown = `skill ${name} body`) => ({
+  kind: "skill",
+  name,
+  shown,
+});
+
+const tool = (server, name, shown = `tool ${server}/${name} definition`) => ({
+  kind: "tool",
+  server,
+  name,
+  shown,
+});
+
+const deepFreeze = (value) => {
+  if (value && typeof value === "object" && !Object.isFrozen(value)) {
+    Object.freeze(value);
+    for (const child of Object.values(value)) {
+      deepFreeze(child);
+    }
+  }
+  return value;
+};
+
+const snapshot = (value) => structuredClone(value);
+
+test("mixed belt separates leaving, shared, newly retained, and previously retained items by stable key", () => {
+  const leavingSkill = skill("alpha-only", "a".repeat(40));
+  const leavingTool = tool("srv", "drop-tool", "b".repeat(80));
+  const sharedSkill = skill("shared-skill", "c".repeat(40));
+  const sharedToolInContext = tool("srv", "shared-tool", "d".repeat(40));
+  const retainedSkill = skill("notes", "e".repeat(40));
+  const retainedTool = tool("srv", "notes", "f".repeat(40));
+
+  const state = deepFreeze({
+    loads: {
+      alpha: [
+        leavingSkill,
+        leavingTool,
+        sharedSkill,
+        sharedToolInContext,
+        retainedSkill,
+        retainedTool,
+        leavingSkill, // duplicate within the same belt should be deduplicated by key
+      ],
+      beta: [sharedSkill],
+      gamma: [sharedToolInContext],
+    },
+    inContext: {
+      "tool:srv/shared-tool": {
+        kind: "tool",
+        name: "srv/shared-tool",
+        tokens: 25,
+      },
+      "skill:notes": {
+        kind: "skill",
+        name: "notes",
+        tokens: 30,
+      },
+      "tool:srv/notes": {
+        kind: "tool",
+        name: "srv/notes",
+        tokens: 45,
+      },
+      "skill:old-skill": {
+        kind: "skill",
+        name: "old-skill",
+        tokens: 18,
+      },
+      "tool:old/tool": {
+        kind: "tool",
+        name: "old/tool",
+        tokens: 22,
+      },
+    },
+  });
+  const context = deepFreeze({ totalContext: 1000 });
+  const beforeSnapshot = snapshot(state);
+  const contextSnapshot = snapshot(context);
+
+  const preview = previewUnloadRelease(state, "alpha", context);
+  const actualPlan = planUnload(state, "alpha");
+
+  assert.equal(preview.target, "alpha");
+  assert.equal(preview.unloadAll, false);
+  assert.equal(preview.readOnly, true);
+
+  assert.deepEqual(
+    preview.leavesCompletely.map((m) => m.key),
+    ["skill:alpha-only", "tool:srv/drop-tool"],
+  );
+  assert.deepEqual(preview.sharedWithRemainingLoads, [
+    {
+      key: "skill:shared-skill",
+      kind: "skill",
+      name: "shared-skill",
+      remainingOwners: ["beta"],
+      inContext: false,
+      tokens: 0,
+    },
+    {
+      key: "tool:srv/shared-tool",
+      kind: "tool",
+      name: "srv/shared-tool",
+      remainingOwners: ["gamma"],
+      inContext: true,
+      tokens: 25,
+    },
+  ]);
+  assert.deepEqual(preview.retainedInContext, [
+    {
+      key: "skill:notes",
+      kind: "skill",
+      name: "notes",
+      tokens: 30,
+    },
+    {
+      key: "tool:srv/notes",
+      kind: "tool",
+      name: "srv/notes",
+      tokens: 45,
+    },
+  ]);
+  assert.deepEqual(preview.previouslyRetained, [
+    {
+      key: "skill:old-skill",
+      kind: "skill",
+      name: "old-skill",
+      tokens: 18,
+    },
+    {
+      key: "tool:old/tool",
+      kind: "tool",
+      name: "old/tool",
+      tokens: 22,
+    },
+  ]);
+
+  // Parity with actual planUnload output.
+  assert.deepEqual(preview.plan, actualPlan);
+
+  // Scores match scoreSession against the same context measurement.
+  const expectedBefore = scoreSession(state, context);
+  const expectedAfter = scoreSession(
+    { loads: actualPlan.loads, inContext: state.inContext },
+    context,
+  );
+  assert.deepEqual(preview.before, expectedBefore);
+  assert.deepEqual(preview.after, expectedAfter);
+  assert.equal(preview.before.contextCapacity, 1000);
+  assert.equal(preview.after.contextCapacity, 1000);
+  assert.equal(
+    preview.delta.itemCount,
+    expectedAfter.itemCount - expectedBefore.itemCount,
+  );
+  assert.equal(
+    preview.delta.tokensUsed,
+    expectedAfter.tokensUsed - expectedBefore.tokensUsed,
+  );
+  assert.ok(preview.delta.itemCount < 0);
+  assert.ok(preview.delta.tokensUsed < 0);
+
+  // Message names retained and previously retained items separately and offers a new session.
+  assert.match(preview.message, /new session/i);
+  assert.match(preview.message, /notes/);
+  assert.match(preview.message, /srv\/notes/);
+  assert.match(preview.message, /old-skill/);
+  assert.match(preview.message, /old\/tool/);
+  assert.match(preview.message, /Read-only preview/i);
+
+  // No mutation of state or context.
+  assert.deepEqual(state, beforeSnapshot);
+  assert.deepEqual(context, contextSnapshot);
+});
+
+test("fully shared belt keeps all members loaded and leaves the score unchanged", () => {
+  const s1 = skill("shared-a", "x".repeat(40));
+  const t1 = tool("srv", "shared-b", "y".repeat(60));
+  const state = deepFreeze({
+    loads: {
+      alpha: [s1, t1],
+      beta: [s1],
+      gamma: [t1],
+    },
+    inContext: {
+      "tool:srv/shared-b": {
+        kind: "tool",
+        name: "srv/shared-b",
+        tokens: 30,
+      },
+    },
+  });
+  const context = deepFreeze({ totalContext: 500 });
+
+  const preview = previewUnloadRelease(state, "alpha", context);
+  const actualPlan = planUnload(state, "alpha");
+
+  assert.deepEqual(preview.leavesCompletely, []);
+  assert.deepEqual(preview.retainedInContext, []);
+  assert.deepEqual(preview.previouslyRetained, []);
+  assert.deepEqual(preview.sharedWithRemainingLoads, [
+    {
+      key: "skill:shared-a",
+      kind: "skill",
+      name: "shared-a",
+      remainingOwners: ["beta"],
+      inContext: false,
+      tokens: 0,
+    },
+    {
+      key: "tool:srv/shared-b",
+      kind: "tool",
+      name: "srv/shared-b",
+      remainingOwners: ["gamma"],
+      inContext: true,
+      tokens: 30,
+    },
+  ]);
+  assert.deepEqual(preview.plan, actualPlan);
+  assert.deepEqual(preview.after, preview.before);
+  assert.deepEqual(preview.delta, {
+    itemCount: 0,
+    tokensUsed: 0,
+    percentUsed: 0,
+    rawScore: 0,
+  });
+});
+
+test("last owner removes unretained items and keeps in-context items counting", () => {
+  const fresh = skill("fresh", "x".repeat(80));
+  const used = tool("srv", "used", "y".repeat(40));
+  const state = deepFreeze({
+    loads: {
+      solo: [fresh, used],
+    },
+    inContext: {
+      "tool:srv/used": { kind: "tool", name: "srv/used", tokens: 40 },
+    },
+  });
+  const context = deepFreeze({ totalContext: 1000 });
+
+  const preview = previewUnloadRelease(state, "solo", context);
+  const actualPlan = planUnload(state, "solo");
+
+  assert.deepEqual(
+    preview.leavesCompletely.map((m) => m.key),
+    ["skill:fresh"],
+  );
+  assert.deepEqual(preview.sharedWithRemainingLoads, []);
+  assert.deepEqual(preview.retainedInContext, [
+    { key: "tool:srv/used", kind: "tool", name: "srv/used", tokens: 40 },
+  ]);
+  assert.deepEqual(preview.plan, actualPlan);
+  assert.equal(preview.after.itemCount, 1);
+  assert.equal(preview.after.tokensUsed, 40);
+  assert.equal(preview.before.itemCount, 2);
+  assert.ok(preview.before.tokensUsed > 40);
+  assert.match(preview.message, /srv\/used/);
+  assert.match(preview.message, /new session/i);
+});
+
+test("unknown target throws matching planUnload error without mutating state", () => {
+  const state = deepFreeze({
+    loads: {
+      alpha: [skill("one")],
+    },
+    inContext: {
+      "skill:prior": { kind: "skill", name: "prior", tokens: 12 },
+    },
+  });
+  const context = deepFreeze({ totalContext: 500 });
+  const before = snapshot(state);
+
+  assert.throws(
+    () => previewUnloadRelease(state, "missing-belt", context),
+    /missing-belt is not loaded/,
+  );
+  assert.deepEqual(state, before);
+});
+
+test("unload everything clears all loads, separates retained items, and keeps earlier retention distinct", () => {
+  const s1 = skill("leaving", "x".repeat(40));
+  const t1 = tool("srv", "used", "y".repeat(40));
+  const state = deepFreeze({
+    loads: {
+      alpha: [s1],
+      beta: [s1, t1],
+    },
+    inContext: {
+      "tool:srv/used": { kind: "tool", name: "srv/used", tokens: 20 },
+      "skill:earlier": { kind: "skill", name: "earlier", tokens: 15 },
+    },
+  });
+  const context = deepFreeze({ totalContext: 1000 });
+
+  const preview = previewUnloadRelease(state, undefined, context);
+  const actualPlan = planUnload(state);
+
+  assert.equal(preview.target, null);
+  assert.equal(preview.unloadAll, true);
+  assert.deepEqual(preview.plan, actualPlan);
+  assert.deepEqual(preview.plan.loads, {});
+  assert.deepEqual(
+    preview.leavesCompletely.map((m) => m.key),
+    ["skill:leaving"],
+  );
+  assert.deepEqual(preview.sharedWithRemainingLoads, []);
+  assert.deepEqual(preview.retainedInContext, [
+    { key: "tool:srv/used", kind: "tool", name: "srv/used", tokens: 20 },
+  ]);
+  assert.deepEqual(preview.previouslyRetained, [
+    { key: "skill:earlier", kind: "skill", name: "earlier", tokens: 15 },
+  ]);
+  assert.equal(preview.after.itemCount, 2);
+  assert.equal(preview.after.tokensUsed, 35);
+  assert.match(preview.message, /all loads/i);
+  assert.match(preview.message, /srv\/used/);
+  assert.match(preview.message, /earlier/);
+});
+
+test("preserves unknown capacity and keeps freeContext resident capacity equal on both sides", () => {
+  const removed = skill("removed", "x".repeat(40));
+  const kept = tool("srv", "kept", "y".repeat(40));
+  const state = deepFreeze({
+    loads: {
+      alpha: [removed],
+      beta: [kept],
+    },
+    inContext: {
+      "tool:srv/kept": { kind: "tool", name: "srv/kept", tokens: 20 },
+    },
+  });
+
+  // Unknown capacity (no totalContext or freeContext).
+  const unknownPreview = previewUnloadRelease(state, "alpha");
+  assert.equal(unknownPreview.before.contextCapacity, null);
+  assert.equal(unknownPreview.after.contextCapacity, null);
+  assert.equal(unknownPreview.before.percentUsed, null);
+  assert.equal(unknownPreview.after.percentUsed, null);
+  assert.equal(unknownPreview.before.rawScore, null);
+  assert.equal(unknownPreview.after.rawScore, null);
+  assert.equal(unknownPreview.before.display, "unknown");
+  assert.equal(unknownPreview.after.display, "unknown");
+  assert.equal(unknownPreview.before.level, null);
+  assert.equal(unknownPreview.after.level, null);
+  assert.equal(unknownPreview.delta.percentUsed, null);
+  assert.equal(unknownPreview.delta.rawScore, null);
+  assert.equal(unknownPreview.delta.itemCount, -1);
+
+  // Measured freeContext with residentTokens preserves capacity even when a non-context item leaves.
+  const measuredContext = deepFreeze({
+    freeContext: 400,
+    residentTokens: {
+      [itemKey(removed)]: 15,
+      [itemKey(kept)]: 20,
+    },
+  });
+  const measuredPreview = previewUnloadRelease(state, "alpha", measuredContext);
+  assert.equal(measuredPreview.before.contextCapacity, 435);
+  assert.equal(measuredPreview.after.contextCapacity, 435);
+  assert.ok(measuredPreview.delta.tokensUsed < 0);
+});
+
+test("empty session unload everything succeeds with unchanged score", () => {
+  const state = deepFreeze({
+    loads: {},
+    inContext: {
+      "skill:prior": { kind: "skill", name: "prior", tokens: 10 },
+    },
+  });
+  const preview = previewUnloadRelease(state);
+  assert.equal(preview.unloadAll, true);
+  assert.deepEqual(preview.leavesCompletely, []);
+  assert.deepEqual(preview.sharedWithRemainingLoads, []);
+  assert.deepEqual(preview.retainedInContext, []);
+  assert.deepEqual(preview.previouslyRetained, [
+    { key: "skill:prior", kind: "skill", name: "prior", tokens: 10 },
+  ]);
+  assert.deepEqual(preview.before, preview.after);
+  assert.equal(preview.before.contextCapacity, null);
+  assert.equal(preview.delta.itemCount, 0);
+  assert.equal(preview.delta.tokensUsed, 0);
+  assert.equal(preview.delta.percentUsed, null);
+  assert.equal(preview.delta.rawScore, null);
+});

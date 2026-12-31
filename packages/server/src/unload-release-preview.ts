@@ -1,0 +1,314 @@
+import type { LoadScore } from "../../core/src/load-score.ts";
+import {
+  scoreSession,
+  type SessionScoreContext,
+} from "./session-score-input.ts";
+import type { LoadedItem, SessionState } from "./session-state.ts";
+import { itemKey, planUnload, type UnloadPlan } from "./unload-plan.ts";
+
+export type PreviewMember = {
+  key: string;
+  kind: "skill" | "tool";
+  name: string;
+};
+
+export type PreviewSharedMember = PreviewMember & {
+  remainingOwners: string[];
+  inContext: boolean;
+  tokens: number;
+};
+
+export type PreviewRetainedMember = PreviewMember & {
+  tokens: number;
+};
+
+export type UnloadScoreDelta = {
+  itemCount: number;
+  tokensUsed: number;
+  percentUsed: number | null;
+  rawScore: number | null;
+};
+
+export type UnloadReleasePreview = {
+  target: string | null;
+  unloadAll: boolean;
+  readOnly: true;
+  plan: UnloadPlan;
+  leavesCompletely: PreviewMember[];
+  sharedWithRemainingLoads: PreviewSharedMember[];
+  retainedInContext: PreviewRetainedMember[];
+  previouslyRetained: PreviewRetainedMember[];
+  before: LoadScore;
+  after: LoadScore;
+  delta: UnloadScoreDelta;
+  message: string;
+};
+
+const comparePlain = (a: string, b: string): number =>
+  a < b ? -1 : a > b ? 1 : 0;
+
+const displayName = (item: LoadedItem): string =>
+  item.kind === "tool" ? `${item.server}/${item.name}` : item.name;
+
+const formatTokens = (tokens: number): string =>
+  `${tokens} ${tokens === 1 ? "token" : "tokens"}`;
+
+function cloneContextParts(
+  state: SessionState,
+): Record<string, Record<string, number>> | undefined {
+  if (!state.contextParts) return undefined;
+  return Object.fromEntries(
+    Object.entries(state.contextParts).map(([key, parts]) => [
+      key,
+      { ...parts },
+    ]),
+  );
+}
+
+function buildAfterState(state: SessionState, plan: UnloadPlan): SessionState {
+  const contextParts = cloneContextParts(state);
+  return {
+    loads: plan.loads,
+    inContext: Object.fromEntries(
+      Object.entries(state.inContext).map(([key, entry]) => [
+        key,
+        { ...entry },
+      ]),
+    ),
+    ...(contextParts !== undefined
+      ? {
+          contextParts,
+          ...(state.contextPartsUnit !== undefined
+            ? { contextPartsUnit: state.contextPartsUnit }
+            : {}),
+        }
+      : {}),
+  };
+}
+
+function buildAfterContext(
+  state: SessionState,
+  removed: readonly LoadedItem[],
+  context: SessionScoreContext,
+): SessionScoreContext {
+  const hasFreeContext =
+    context.freeContext !== undefined && context.freeContext !== null;
+  if (!hasFreeContext || !context.residentTokens) return context;
+
+  const existing = context.capacityOnlyResidents ?? [];
+  const seen = new Set(existing.map((entry) => entry.key));
+  const extra: { key: string; kind: "skill" | "tool" }[] = [];
+
+  for (const item of removed) {
+    const key = itemKey(item);
+    if (seen.has(key)) continue;
+    if (Object.hasOwn(state.inContext, key)) continue;
+    if (!Object.hasOwn(context.residentTokens, key)) continue;
+    seen.add(key);
+    extra.push({ key, kind: item.kind });
+  }
+
+  if (extra.length === 0) return context;
+  return {
+    ...context,
+    capacityOnlyResidents: [...existing, ...extra],
+  };
+}
+
+function formatMessage(preview: {
+  target: string | null;
+  unloadAll: boolean;
+  leavesCompletely: readonly PreviewMember[];
+  sharedWithRemainingLoads: readonly PreviewSharedMember[];
+  retainedInContext: readonly PreviewRetainedMember[];
+  previouslyRetained: readonly PreviewRetainedMember[];
+  before: LoadScore;
+  after: LoadScore;
+}): string {
+  const label = preview.unloadAll ? "all loads" : (preview.target ?? "target");
+  const parts: string[] = [`Read-only preview of unloading ${label}.`];
+
+  if (preview.leavesCompletely.length > 0) {
+    parts.push(
+      `Would leave completely: ${preview.leavesCompletely.map((m) => m.name).join(", ")}.`,
+    );
+  }
+  if (preview.sharedWithRemainingLoads.length > 0) {
+    const list = preview.sharedWithRemainingLoads
+      .map((m) => `${m.name} (${m.remainingOwners.join(", ")})`)
+      .join(", ");
+    parts.push(`Would stay loaded via remaining loads: ${list}.`);
+  }
+  if (preview.retainedInContext.length > 0) {
+    const list = preview.retainedInContext
+      .map((m) => `${m.name} (${formatTokens(m.tokens)})`)
+      .join(", ");
+    parts.push(
+      `Text would stay in the conversation and keep counting in the load score until a new session: ${list}. Start a new session to clear it.`,
+    );
+  }
+  if (preview.previouslyRetained.length > 0) {
+    const list = preview.previouslyRetained
+      .map((m) => `${m.name} (${formatTokens(m.tokens)})`)
+      .join(", ");
+    parts.push(`Previously retained in the conversation: ${list}.`);
+    if (preview.retainedInContext.length === 0) {
+      parts.push(
+        "It keeps counting in the load score until a new session. Start a new session to clear it.",
+      );
+    }
+  }
+  parts.push(
+    `Load score: ${preview.before.display} -> ${preview.after.display}.`,
+  );
+  return parts.join(" ");
+}
+
+/**
+ * Produce a read-only preview of what unloading a belt, an item, or all loads
+ * would change in the session without mutating state or invoking cleanup.
+ */
+export function previewUnloadRelease(
+  state: SessionState,
+  target?: string,
+  context: SessionScoreContext = {},
+): UnloadReleasePreview {
+  const plan = planUnload(state, target);
+  const unloadAll = target === undefined;
+
+  const beforeLoadedKeys = new Set<string>();
+  for (const items of Object.values(state.loads)) {
+    for (const item of items) {
+      beforeLoadedKeys.add(itemKey(item));
+    }
+  }
+
+  const remainingOwnersByKey = new Map<string, string[]>();
+  for (const [loadName, items] of Object.entries(plan.loads)) {
+    for (const item of items) {
+      const key = itemKey(item);
+      let owners = remainingOwnersByKey.get(key);
+      if (!owners) {
+        owners = [];
+        remainingOwnersByKey.set(key, owners);
+      }
+      if (!owners.includes(loadName)) {
+        owners.push(loadName);
+      }
+    }
+  }
+  for (const owners of remainingOwnersByKey.values()) {
+    owners.sort(comparePlain);
+  }
+
+  const candidateByKey = new Map<string, LoadedItem>();
+  if (unloadAll) {
+    for (const items of Object.values(state.loads)) {
+      for (const item of items) {
+        const key = itemKey(item);
+        if (!candidateByKey.has(key)) candidateByKey.set(key, item);
+      }
+    }
+  } else if (Object.hasOwn(state.loads, target)) {
+    for (const item of state.loads[target]!) {
+      const key = itemKey(item);
+      if (!candidateByKey.has(key)) candidateByKey.set(key, item);
+    }
+  } else {
+    for (const item of plan.removed) {
+      const key = itemKey(item);
+      if (!candidateByKey.has(key)) candidateByKey.set(key, item);
+    }
+  }
+
+  const leavesCompletely: PreviewMember[] = [];
+  const sharedWithRemainingLoads: PreviewSharedMember[] = [];
+  const retainedInContext: PreviewRetainedMember[] = [];
+
+  for (const key of [...candidateByKey.keys()].sort(comparePlain)) {
+    const item = candidateByKey.get(key)!;
+    const name = displayName(item);
+    const remainingOwners = remainingOwnersByKey.get(key) ?? [];
+    const inContext = Object.hasOwn(state.inContext, key);
+
+    if (remainingOwners.length > 0) {
+      sharedWithRemainingLoads.push({
+        key,
+        kind: item.kind,
+        name,
+        remainingOwners: [...remainingOwners],
+        inContext,
+        tokens: inContext ? state.inContext[key]!.tokens : 0,
+      });
+    } else if (inContext) {
+      retainedInContext.push({
+        key,
+        kind: item.kind,
+        name,
+        tokens: state.inContext[key]!.tokens,
+      });
+    } else {
+      leavesCompletely.push({
+        key,
+        kind: item.kind,
+        name,
+      });
+    }
+  }
+
+  const previouslyRetained: PreviewRetainedMember[] = Object.entries(
+    state.inContext,
+  )
+    .filter(([key]) => !beforeLoadedKeys.has(key))
+    .sort(([a], [b]) => comparePlain(a, b))
+    .map(([key, entry]) => ({
+      key,
+      kind: entry.kind,
+      name: entry.name,
+      tokens: entry.tokens,
+    }));
+
+  const before = scoreSession(state, context);
+  const afterState = buildAfterState(state, plan);
+  const afterContext = buildAfterContext(state, plan.removed, context);
+  const after = scoreSession(afterState, afterContext);
+
+  const delta: UnloadScoreDelta = {
+    itemCount: after.itemCount - before.itemCount,
+    tokensUsed: after.tokensUsed - before.tokensUsed,
+    percentUsed:
+      before.percentUsed !== null && after.percentUsed !== null
+        ? after.percentUsed - before.percentUsed
+        : null,
+    rawScore:
+      before.rawScore !== null && after.rawScore !== null
+        ? after.rawScore - before.rawScore
+        : null,
+  };
+
+  const message = formatMessage({
+    target: unloadAll ? null : target,
+    unloadAll,
+    leavesCompletely,
+    sharedWithRemainingLoads,
+    retainedInContext,
+    previouslyRetained,
+    before,
+    after,
+  });
+
+  return {
+    target: unloadAll ? null : target,
+    unloadAll,
+    readOnly: true,
+    plan,
+    leavesCompletely,
+    sharedWithRemainingLoads,
+    retainedInContext,
+    previouslyRetained,
+    before,
+    after,
+    delta,
+    message,
+  };
+}
