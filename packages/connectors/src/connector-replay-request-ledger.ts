@@ -13,28 +13,47 @@ export type ConnectorReplayRequestComparison =
   | { equal: true }
   | { equal: false; difference: ConnectorReplayRequestDifference };
 
-type RequestDimensions = Record<
-  ConnectorReplaySearchDimension,
-  string | undefined
->;
+type RequestDimensions = {
+  route: string | undefined;
+  query: string[] | undefined;
+  owner: string[] | undefined;
+  limit: string[];
+  page: string[];
+};
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function firstParameter(
+function firstParameterValues(
   url: URL,
   names: readonly string[],
-): string | undefined {
+): string[] | undefined {
   for (const name of names) {
-    const value = url.searchParams.get(name);
-    if (value !== null) return value;
+    const values = url.searchParams.getAll(name);
+    if (values.length > 0) return values;
   }
   return undefined;
 }
 
-function normalizedNumber(value: string | undefined, fallback: string): string {
-  return value ?? fallback;
+function normalizedNumber(
+  value: string[] | undefined,
+  fallback: string,
+): string[] {
+  return value ?? [fallback];
+}
+
+function sameValues(
+  left: string[] | undefined,
+  right: string[] | undefined,
+): boolean {
+  return (
+    left === right ||
+    (left !== undefined &&
+      right !== undefined &&
+      left.length === right.length &&
+      left.every((value, index) => value === right[index]))
+  );
 }
 
 function dimensions(value: unknown): RequestDimensions {
@@ -51,16 +70,19 @@ function dimensions(value: unknown): RequestDimensions {
     query:
       url === undefined
         ? undefined
-        : firstParameter(url, ["q", "query", "text"]),
-    owner: url === undefined ? undefined : firstParameter(url, ["owner"]),
+        : firstParameterValues(url, ["q", "query", "text"]),
+    owner: url === undefined ? undefined : firstParameterValues(url, ["owner"]),
     limit:
       url === undefined
-        ? undefined
-        : normalizedNumber(firstParameter(url, ["limit", "per_page"]), "10"),
+        ? ["10"]
+        : normalizedNumber(
+            firstParameterValues(url, ["limit", "per_page"]),
+            "10",
+          ),
     page:
       url === undefined
-        ? undefined
-        : normalizedNumber(firstParameter(url, ["page"]), "1"),
+        ? ["1"]
+        : normalizedNumber(firstParameterValues(url, ["page"]), "1"),
   };
 }
 
@@ -82,7 +104,11 @@ function compareRequests(
   for (let index = 0; index < sharedLength; index += 1) {
     const dimensionsChanged = (
       ["route", "query", "owner", "limit", "page"] as const
-    ).filter((field) => expected[index][field] !== observed[index][field]);
+    ).filter((field) =>
+      field === "route"
+        ? expected[index].route !== observed[index].route
+        : !sameValues(expected[index][field], observed[index][field]),
+    );
     if (dimensionsChanged.length > 0) {
       return {
         equal: false,
