@@ -176,18 +176,7 @@ function renderRow(
   return el("li", { id: `result-${index}` }, ...children);
 }
 
-function selectedRows(
-  rows: readonly ResultRow[],
-  selected: ReadonlySet<string>,
-): ResultRow[] {
-  return rows.filter((row) => row.kind !== "belt" && selected.has(row.id));
-}
-
-function renderSelectionSummary(
-  rows: readonly ResultRow[],
-  selectedIds: readonly string[],
-): ViewNode {
-  const picked = selectedRows(rows, new Set(selectedIds));
+function renderSelectionSummary(picked: readonly ResultRow[]): ViewNode {
   const skills = picked.filter((row) => row.kind === "skill").length;
   const tools = picked.filter((row) => row.kind === "tool").length;
   const children: ViewNode[] = [el("h2", {}, "Selected results")];
@@ -229,7 +218,7 @@ function renderSelectionSummary(
 
 function renderRows(
   rows: readonly ResultRow[],
-  selectedIds: readonly string[] = [],
+  selectedIds?: readonly string[],
 ): ViewNode[] {
   const selected = new Set(selectedIds);
   const nodes: ViewNode[] = [
@@ -239,6 +228,14 @@ function renderRows(
       ...rows.map((row, index) => renderRow(row, index, selected)),
     ),
   ];
+
+  // Put the summary next to its action so the heading excludes unselected rows.
+  if (selectedIds !== undefined) {
+    const picked = rows.filter(
+      (row) => row.kind !== "belt" && selected.has(row.id),
+    );
+    nodes.push(renderSelectionSummary(picked));
+  }
 
   const hasPickable = rows.some((row) => row.kind !== "belt");
   if (hasPickable) {
@@ -310,8 +307,8 @@ export function searchView(s: SearchState): PickerView {
         el("p", { class: "error" }, "You are offline. Showing saved results."),
         renderSkipped(s.skipped),
       ];
-      if (s.selectedIds !== undefined) {
-        body.push(renderSelectionSummary(s.rows, s.selectedIds));
+      if (s.rows.length === 0 && s.selectedIds !== undefined) {
+        body.push(renderSelectionSummary([]));
       }
       if (s.rows.length > 0) {
         body.push(...renderRows(s.rows, s.selectedIds));
@@ -330,8 +327,8 @@ export function searchView(s: SearchState): PickerView {
         body.push(el("h2", {}, "Partial results"));
         body.push(renderSkipped(s.skipped));
       }
-      if (s.selectedIds !== undefined) {
-        body.push(renderSelectionSummary(s.rows, s.selectedIds));
+      if (s.rows.length === 0 && s.selectedIds !== undefined) {
+        body.push(renderSelectionSummary([]));
       }
       if (s.rows.length === 0) {
         body.push(

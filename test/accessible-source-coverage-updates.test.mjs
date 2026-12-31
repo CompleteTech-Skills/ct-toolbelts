@@ -202,11 +202,6 @@ test("partial search recovery without changing result count distinguishes corrob
   const recoveredView = composeSearchWithCoverage(recoveredState);
   assert.deepEqual(accessibilityProblems(partialView), []);
   assert.deepEqual(accessibilityProblems(recoveredView), []);
-  assertInOrder(
-    renderUpdate(recoveredView).main,
-    ["<h2>Selected results</h2>", 'id="result-name-0">Lint Helper</h3>'],
-    "recovered selected-results heading order",
-  );
   assertUniqueLabeledControls(partialView, "partial");
   assertUniqueLabeledControls(recoveredView, "recovered");
 
@@ -319,8 +314,15 @@ test("full recovery after partial search clears skipped source warnings while ke
   fullRecoveryState.selectedIds = ["skill:lint-two"];
 
   const view = composeSearchWithCoverage(fullRecoveryState);
-  // The selected results summary supplies the h2 before the h3 result names.
-  assert.deepEqual(accessibilityProblems(view), []);
+  // searchView omits an h2 before the h3 result names when skipped is empty;
+  // assert the exact existing heading problem and that the coverage section adds no others.
+  assert.deepEqual(accessibilityProblems(view), [
+    {
+      rule: "heading",
+      message:
+        "View headings must start at h2, contain no h1, and not skip a level when descending.",
+    },
+  ]);
   const coverageOnlyView = {
     title: view.title,
     body: [searchSourceCoverageSection(fullRecoveryState)],

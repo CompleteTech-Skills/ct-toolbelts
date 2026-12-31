@@ -153,6 +153,50 @@ test("return with partial results summarizes selected skills and tools, distingu
   assert.deepEqual(accessibilityProblems(view), []);
 });
 
+test("the selection heading follows all result rows and precedes Choose selected", () => {
+  const rows = [skillAlpha, skillBeta, beltRow];
+  const timeout = {
+    source: "skillsmp",
+    reason: "timeout",
+    message: "Timed out",
+  };
+  const offline = { source: "skillsmp", reason: "offline", message: "Offline" };
+
+  for (const state of [
+    snapshot("format", rows, [timeout]).state,
+    snapshot("format", rows).state,
+    snapshot("format", rows, [offline], "offline").state,
+  ]) {
+    const view = searchView({ ...state, selectedIds: [skillBeta.id] });
+    const html = renderNodes(view.body);
+    const listEnd = html.indexOf("</ol>");
+    const heading = html.indexOf("<h2>Selected results</h2>");
+    const submit = html.indexOf('id="pick-items-submit"');
+    assert.ok(listEnd >= 0 && listEnd < heading && heading < submit);
+    assert.deepEqual(summarySelectedIds(html), [skillBeta.id]);
+    assert.deepEqual(
+      accessibilityProblems(view),
+      accessibilityProblems(searchView(state)),
+    );
+  }
+});
+
+test("returns with no rows keep the empty summary without a list or submit button", () => {
+  for (const state of ["results", "offline"]) {
+    const view = searchView({
+      state,
+      text: "format",
+      rows: [],
+      skipped: [],
+      selectedIds: [skillAlpha.id],
+    });
+    const html = renderNodes(view.body);
+    assert.match(summarySection(html), /No individual results selected/);
+    assert.doesNotMatch(html, /id="search-results"|id="pick-items-submit"/);
+    assert.deepEqual(accessibilityProblems(view), []);
+  }
+});
+
 test("return with a reordered set keeps summary order and identities aligned with checkboxes", () => {
   const original = snapshot("format", [skillAlpha, toolNoProvider, skillBeta]);
   const saved = updateSearchPreviewReturn(
