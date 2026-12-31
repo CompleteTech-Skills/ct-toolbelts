@@ -1,9 +1,11 @@
 /** Read-only crosswalk joining import preview rows to planServerOffers before setup review. */
 
 import type { ImportRow } from "../../core/src/import-preview.ts";
-import type {
-  ServerOffer,
-  ServerPlan,
+import {
+  planServerOffers,
+  type KnownServer,
+  type ServerOffer,
+  type ServerPlan,
 } from "../../core/src/missing-server-offer.ts";
 import type { ImportPreviewResult } from "./import-review-screen.ts";
 import {
@@ -125,50 +127,8 @@ function cleanText(value: string): string {
   return value.replace(unsafeTextPattern, "");
 }
 
-function isBlank(value: string | null): boolean {
-  return value === null || value.trim().length === 0;
-}
-
-function countStrings(values: readonly string[]): Map<string, number> {
-  const counts = new Map<string, number>();
-  for (const value of values) {
-    counts.set(value, (counts.get(value) ?? 0) + 1);
-  }
-  return counts;
-}
-
 function toolKey(server: string, tool: string): string {
   return `${JSON.stringify(server)}\0${JSON.stringify(tool)}`;
-}
-
-function matchesPackageOffer(
-  rawAddress: string | null,
-  offer: Extract<ServerOffer, { kind: "runs-program" }>,
-): boolean {
-  if (rawAddress === null) return false;
-  const colon = rawAddress.indexOf(":");
-  if (colon < 1) return false;
-  const ecosystem = rawAddress.slice(0, colon);
-  if (ecosystem !== "npm" && ecosystem !== "oci") return false;
-  return rawAddress.slice(colon + 1) === `${offer.package}@${offer.version}`;
-}
-
-function matchesAddressOffer(
-  rawAddress: string | null,
-  offer: Extract<ServerOffer, { kind: "contacts-address" }>,
-): boolean {
-  if (rawAddress === null) return false;
-  try {
-    const parsed = new URL(rawAddress);
-    return (
-      parsed.protocol === "https:" &&
-      parsed.username === "" &&
-      parsed.password === "" &&
-      parsed.href === offer.url
-    );
-  } catch {
-    return false;
-  }
 }
 
 function blockedReasonLabel(
@@ -184,55 +144,62 @@ function blockedReasonLabel(
   }
 }
 
-type PlanServerIndex = {
-  readonly presentCounts: Map<string, number>;
-  readonly offersByServer: Map<
-    string,
-    { readonly offerIndex: number; readonly offer: ServerOffer }[]
-  >;
-  readonly blockedByServer: Map<string, ServerPlan["blocked"][number][]>;
-};
+type PlanEntry =
+  | { kind: "present" }
+  | { kind: "blocked"; reason: ServerPlan["blocked"][number]["reason"] }
+  | { kind: "offer"; offerIndex: number; offer: ServerOffer };
 
-function indexPlan(plan: ServerPlan): PlanServerIndex {
-  const presentCounts = countStrings(plan.present);
-  const offersByServer = new Map<
-    string,
-    { readonly offerIndex: number; readonly offer: ServerOffer }[]
-  >();
-  for (let offerIndex = 0; offerIndex < plan.offers.length; offerIndex += 1) {
-    const offer = plan.offers[offerIndex]!;
-    const bucket = offersByServer.get(offer.server);
-    if (bucket === undefined) {
-      offersByServer.set(offer.server, [{ offerIndex, offer }]);
-    } else {
-      bucket.push({ offerIndex, offer });
-    }
+function indexPlan(plan: ServerPlan): Map<string, PlanEntry[]> {
+  const index = new Map<string, PlanEntry[]>();
+  function add(server: string, entry: PlanEntry) {
+    const entries = index.get(server);
+    if (entries) entries.push(entry);
+    else index.set(server, [entry]);
   }
-  const blockedByServer = new Map<string, ServerPlan["blocked"][number][]>();
-  for (const entry of plan.blocked) {
-    const bucket = blockedByServer.get(entry.server);
-    if (bucket === undefined) {
-      blockedByServer.set(entry.server, [entry]);
-    } else {
-      bucket.push(entry);
-    }
+  for (const server of plan.present) add(server, { kind: "present" });
+  for (const { server, reason } of plan.blocked) {
+    add(server, { kind: "blocked", reason });
   }
-  return { presentCounts, offersByServer, blockedByServer };
+  for (const [offerIndex, offer] of plan.offers.entries()) {
+    add(offer.server, { kind: "offer", offerIndex, offer });
+  }
+  return index;
+}
+
+// The planner normalizes HTTPS URLs and selects the command for each ecosystem.
+function matchesCurrentEntry(entry: PlanEntry, current: PlanEntry): boolean {
+  if (entry.kind === "present") return current.kind === "present";
+  if (entry.kind === "blocked") {
+    return current.kind === "blocked" && entry.reason === current.reason;
+  }
+  if (current.kind !== "offer") return false;
+  const { offer } = entry;
+  const expected = current.offer;
+  if (offer.kind === "contacts-address") {
+    return (
+      expected.kind === "contacts-address" &&
+      offer.url === expected.url &&
+      offer.host === expected.host
+    );
+  }
+  return (
+    expected.kind === "runs-program" &&
+    offer.package === expected.package &&
+    offer.version === expected.version &&
+    offer.command.length === expected.command.length &&
+    expected.command.every((arg, index) => offer.command[index] === arg)
+  );
 }
 
 function resolveToolRowStatus(
   row: Extract<ImportRow, { kind: "tool" }>,
   rowIndex: number,
-  planIndex: PlanServerIndex,
+  entries: readonly PlanEntry[],
+  current: readonly PlanEntry[],
+  previewAddress: string | null | undefined,
   previewToolCounts: Map<string, number>,
   issues: ServerOfferCrosswalkIssue[],
 ): CrosswalkToolStatus {
-  const presentCount = planIndex.presentCounts.get(row.server) ?? 0;
-  const offerEntries = planIndex.offersByServer.get(row.server) ?? [];
-  const blockedEntries = planIndex.blockedByServer.get(row.server) ?? [];
-  const totalPlanEntries =
-    presentCount + offerEntries.length + blockedEntries.length;
-
   const reasons: string[] = [];
   const pushIssue = (kind: ServerOfferCrosswalkIssueKind, message: string) => {
     reasons.push(message);
@@ -247,7 +214,7 @@ function resolveToolRowStatus(
     );
   };
 
-  if (totalPlanEntries === 0) {
+  if (entries.length === 0) {
     pushIssue(
       "missing-server-in-plan",
       `Server "${row.server}" is missing from the server plan. Run a fresh review before considering any server.`,
@@ -259,10 +226,10 @@ function resolveToolRowStatus(
     });
   }
 
-  if (totalPlanEntries > 1) {
+  if (entries.length > 1) {
     pushIssue(
       "ambiguous-server-status",
-      `Server "${row.server}" has ${totalPlanEntries} entries in the server plan, so its setup status cannot be matched uniquely. Run a fresh review.`,
+      `Server "${row.server}" has ${entries.length} entries in the server plan, so its setup status cannot be matched uniquely. Run a fresh review.`,
     );
     return Object.freeze({
       kind: "inconsistent",
@@ -278,90 +245,57 @@ function resolveToolRowStatus(
     );
   }
 
-  if (presentCount === 1) {
-    if (reasons.length > 0) {
-      return Object.freeze({
-        kind: "inconsistent",
-        server: row.server,
-        reasons: Object.freeze(reasons),
-      });
-    }
-    return Object.freeze({ kind: "present", server: row.server });
+  const entry = entries[0]!;
+  if (
+    row.address !== previewAddress ||
+    current.length !== 1 ||
+    !matchesCurrentEntry(entry, current[0]!)
+  ) {
+    pushIssue(
+      "address-mismatch",
+      `The setup status or origin for server "${row.server}" no longer matches the preview and known servers. Run a fresh review.`,
+    );
   }
 
-  if (blockedEntries.length === 1) {
-    const blocked = blockedEntries[0]!;
-    if (blocked.reason === "no-address" && !isBlank(row.address)) {
+  if (entry.kind === "offer") {
+    const { offer } = entry;
+    const matchingToolCount = offer.tools.filter(
+      (name) => name === row.tool,
+    ).length;
+    if (matchingToolCount === 0) {
       pushIssue(
-        "address-mismatch",
-        `Server "${row.server}" is blocked for lacking an address in the plan, but the import preview supplies "${row.address}". Run a fresh review.`,
+        "missing-tool-in-offer",
+        `Tool "${row.tool}" on server "${row.server}" is missing from the matching server offer. Run a fresh review.`,
+      );
+    } else if (matchingToolCount > 1) {
+      pushIssue(
+        "duplicate-tool-in-offer",
+        `Tool "${row.tool}" appears more than once in the offer for server "${row.server}". Run a fresh review.`,
       );
     }
-    if (reasons.length > 0) {
-      return Object.freeze({
-        kind: "inconsistent",
-        server: row.server,
-        reasons: Object.freeze(reasons),
-      });
-    }
+  }
+
+  if (reasons.length > 0) {
     return Object.freeze({
-      kind: "blocked",
+      kind: "inconsistent",
       server: row.server,
-      reason: blocked.reason,
+      reasons: Object.freeze(reasons),
     });
   }
-
-  const { offerIndex, offer } = offerEntries[0]!;
-  const matchingToolCount = offer.tools.filter(
-    (name) => name === row.tool,
-  ).length;
-  if (matchingToolCount === 0) {
-    pushIssue(
-      "missing-tool-in-offer",
-      `Tool "${row.tool}" on server "${row.server}" is missing from the matching server offer. Run a fresh review.`,
-    );
-  } else if (matchingToolCount > 1) {
-    pushIssue(
-      "duplicate-tool-in-offer",
-      `Tool "${row.tool}" appears more than once in the offer for server "${row.server}". Run a fresh review.`,
-    );
+  if (entry.kind !== "offer") {
+    return Object.freeze({ ...entry, server: row.server });
   }
 
+  const { offerIndex, offer } = entry;
   if (offer.kind === "runs-program") {
-    if (!matchesPackageOffer(row.address, offer)) {
-      pushIssue(
-        "address-mismatch",
-        `Server "${row.server}" preview address does not match offered package ${offer.package}@${offer.version}. Run a fresh review.`,
-      );
-    }
-    if (reasons.length > 0) {
-      return Object.freeze({
-        kind: "inconsistent",
-        server: row.server,
-        reasons: Object.freeze(reasons),
-      });
-    }
+    const ecosystem = offer.command[0] === "docker" ? "oci" : "npm";
     return Object.freeze({
       kind: "package-offer",
       server: row.server,
       offerIndex,
       package: offer.package,
       version: offer.version,
-      display: `${offer.package}@${offer.version}`,
-    });
-  }
-
-  if (!matchesAddressOffer(row.address, offer)) {
-    pushIssue(
-      "address-mismatch",
-      `Server "${row.server}" preview address does not match offered HTTPS address ${offer.url}. Run a fresh review.`,
-    );
-  }
-  if (reasons.length > 0) {
-    return Object.freeze({
-      kind: "inconsistent",
-      server: row.server,
-      reasons: Object.freeze(reasons),
+      display: `${ecosystem}:${offer.package}@${offer.version}`,
     });
   }
   return Object.freeze({
@@ -428,9 +362,7 @@ function renderStatusCell(status: CrosswalkToolStatus): ViewNode[] {
     case "package-offer":
       return [
         `Package offer ${status.offerIndex + 1}: `,
-        el("code", {}, cleanText(status.package)),
-        " version ",
-        el("code", {}, cleanText(status.version)),
+        el("code", {}, cleanText(status.display)),
         " (not installed or approved).",
       ];
     case "address-offer":
@@ -543,21 +475,26 @@ function buildAnnouncement(
     `${counts.totalRows} ${counts.totalRows === 1 ? "row" : "rows"} ` +
     `(${counts.skills} ${counts.skills === 1 ? "skill" : "skills"}, ` +
     `${counts.tools} ${counts.tools === 1 ? "tool" : "tools"}): ` +
-    `${counts.present} present, ${counts.packageOffers} package ` +
-    `${counts.packageOffers === 1 ? "offer" : "offers"}, ` +
-    `${counts.addressOffers} address ` +
-    `${counts.addressOffers === 1 ? "offer" : "offers"}, ` +
+    `${counts.present} present, ` +
+    `${counts.packageOffers} ${counts.packageOffers === 1 ? "tool with a package offer" : "tools with package offers"}, ` +
+    `${counts.addressOffers} ${counts.addressOffers === 1 ? "tool with an address offer" : "tools with address offers"}, ` +
     `${counts.blocked} blocked.`;
   if (!requiresFreshReview) return base;
   return `${base} Snapshot inconsistent (${counts.inconsistent} inconsistent ${counts.inconsistent === 1 ? "tool" : "tools"}): fresh review required.`;
 }
 
-/** Join import preview rows to a ServerPlan by server and tool identity without side effects. */
+/** Check the supplied plan against the preview and current inventory. Omit known only for an empty inventory. */
 export function buildServerOfferImportCrosswalk(
   preview: ImportPreviewResult,
   plan: ServerPlan,
+  known: readonly KnownServer[] = [],
 ): ServerOfferImportCrosswalk {
   const planIndex = indexPlan(plan);
+  const servers = preview.belt.items.filter((item) => item.kind === "tool");
+  const currentIndex = indexPlan(planServerOffers(servers, known));
+  const previewAddresses = new Map(
+    servers.map((item) => [item.server, item.package ?? item.url ?? null]),
+  );
   const previewServers = new Set<string>();
   const previewToolCounts = new Map<string, number>();
 
@@ -603,7 +540,9 @@ export function buildServerOfferImportCrosswalk(
     const status = resolveToolRowStatus(
       row,
       rowIndex,
-      planIndex,
+      planIndex.get(row.server) ?? [],
+      currentIndex.get(row.server) ?? [],
+      previewAddresses.get(row.server),
       previewToolCounts,
       issues,
     );
@@ -692,6 +631,7 @@ export function buildServerOfferImportCrosswalk(
 export function serverOfferImportCrosswalkView(
   preview: ImportPreviewResult,
   plan: ServerPlan,
+  known: readonly KnownServer[] = [],
 ): PickerView {
-  return buildServerOfferImportCrosswalk(preview, plan).view;
+  return buildServerOfferImportCrosswalk(preview, plan, known).view;
 }

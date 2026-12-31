@@ -78,11 +78,12 @@ test("joins interleaved skill and tool rows in import order with exact origins",
     skillItem("gamma-skill"),
     toolItem("local-srv", ["local_note"]),
   ]);
-  const plan = planFor(preview, [
+  const known = [
     { server: "existing-srv", package: "npm:@example-org/existing@1.0.0" },
-  ]);
+  ];
+  const plan = planFor(preview, known);
 
-  const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan, known);
   assert.equal(crosswalk.proposedOnly, true);
   assert.equal(crosswalk.readOnly, true);
   assert.equal(crosswalk.approval, "none");
@@ -128,7 +129,7 @@ test("joins interleaved skill and tool rows in import order with exact origins",
     offerIndex: 0,
     package: "@example-org/site-tools",
     version: "2.3.4",
-    display: "@example-org/site-tools@2.3.4",
+    display: "npm:@example-org/site-tools@2.3.4",
   });
 
   const urlRow = crosswalk.rows[5];
@@ -168,11 +169,10 @@ test("keeps repeated tool names separate by server identity", () => {
     }),
     toolItem("srv-local", ["search"]),
   ]);
-  const plan = planFor(preview, [
-    { server: "srv-present", package: "npm:srv-present@1.0.0" },
-  ]);
+  const known = [{ server: "srv-present", package: "npm:srv-present@1.0.0" }];
+  const plan = planFor(preview, known);
 
-  const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan, known);
   assert.equal(crosswalk.requiresFreshReview, false);
   assert.deepEqual(
     crosswalk.toolRows.map((row) => [row.server, row.tool, row.status.kind]),
@@ -202,12 +202,13 @@ test("handles local server lacking an address and conflicting existing name", ()
       url: "http://insecure.example.test/mcp",
     }),
   ]);
-  const plan = planFor(preview, [
+  const known = [
     { server: "local-present" },
     { server: "conflict-srv", package: "npm:@example-org/checker@1.0.0" },
-  ]);
+  ];
+  const plan = planFor(preview, known);
 
-  const crosswalk = buildServerOfferImportCrosswalk(preview, plan);
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan, known);
   assert.equal(crosswalk.requiresFreshReview, false);
   assert.deepEqual(
     crosswalk.toolRows.map((row) => [
@@ -223,7 +224,7 @@ test("handles local server lacking an address and conflicting existing name", ()
     ],
   );
 
-  const html = renderPage(serverOfferImportCrosswalkView(preview, plan));
+  const html = renderPage(serverOfferImportCrosswalkView(preview, plan, known));
   assert.match(html, /no package or HTTPS address supplied/);
   assert.match(html, /existing server already uses this name/);
   assert.match(html, /invalid or ambiguous package or HTTPS address/);
@@ -248,7 +249,7 @@ test("matches oci package offers and normalized HTTPS URLs", () => {
     offerIndex: 0,
     package: "ghcr.io/example-org/scanner",
     version: "1.4.0",
-    display: "ghcr.io/example-org/scanner@1.4.0",
+    display: "oci:ghcr.io/example-org/scanner@1.4.0",
   });
   assert.deepEqual(crosswalk.toolRows[1].status, {
     kind: "address-offer",
@@ -259,6 +260,117 @@ test("matches oci package offers and normalized HTTPS URLs", () => {
     display: "https://ping.example.test/",
   });
 });
+
+function pagePreview(origin) {
+  return makePreview([
+    toolItem("example-mcp-server", ["create_page", "publish_page"], origin),
+  ]);
+}
+
+const npmOrigin = { package: "npm:example@1.0.0" };
+const ociOrigin = { package: "oci:example@1.0.0" };
+const knownOci = [{ server: "example-mcp-server", ...ociOrigin }];
+
+function assertStalePages(preview, plan, known) {
+  const crosswalk = buildServerOfferImportCrosswalk(preview, plan, known);
+  assert.equal(crosswalk.requiresFreshReview, true);
+  assert.equal(crosswalk.counts.inconsistent, 2);
+  for (const row of crosswalk.toolRows) {
+    assert.equal(row.status.kind, "inconsistent");
+    assert.equal(row.requiresFreshReview, true);
+  }
+  assert.match(
+    renderPage(serverOfferImportCrosswalkView(preview, plan, known)),
+    /Fresh review required/,
+  );
+}
+
+for (const [origin, other] of [
+  [npmOrigin, ociOrigin],
+  [ociOrigin, npmOrigin],
+]) {
+  test(`rejects a plan for ${other.package} when previewing ${origin.package}`, () => {
+    assertStalePages(pagePreview(origin), planFor(pagePreview(other), []), []);
+  });
+
+  test(`shows the full origin for ${origin.package}`, () => {
+    const preview = pagePreview(origin);
+    const result = buildServerOfferImportCrosswalk(
+      preview,
+      planFor(preview, []),
+      [],
+    );
+    assert.equal(result.requiresFreshReview, false);
+    assert.ok(renderPage(result.view).includes(origin.package));
+    assert.equal(result.toolRows[0].status.display, origin.package);
+  });
+}
+
+test("a present OCI server cannot stand in for an npm name conflict", () => {
+  const plan = planFor(pagePreview(ociOrigin), knownOci);
+  assertStalePages(pagePreview(npmOrigin), plan, knownOci);
+});
+
+test("a name conflict cannot stand in for a present addressless server", () => {
+  const plan = planFor(pagePreview(npmOrigin), knownOci);
+  assertStalePages(pagePreview({}), plan, knownOci);
+});
+
+test("requires the current blocked reason even if setup is still blocked", () => {
+  const plan = planFor(
+    pagePreview({ url: "http://example.test/mcp" }),
+    knownOci,
+  );
+  assertStalePages(pagePreview(npmOrigin), plan, knownOci);
+});
+
+test("an old offer becomes stale when the server is now known", () => {
+  const preview = pagePreview(ociOrigin);
+  assertStalePages(preview, planFor(preview, []), knownOci);
+});
+
+test("a present plan cannot cover rows with a different origin from the belt", () => {
+  const preview = pagePreview(ociOrigin);
+  const plan = planFor(preview, knownOci);
+  assertStalePages(
+    { ...preview, rows: pagePreview(npmOrigin).rows },
+    plan,
+    knownOci,
+  );
+});
+
+for (const [origin, label, article] of [
+  [npmOrigin, "package", "a"],
+  [{ url: "https://example.test/mcp" }, "address", "an"],
+]) {
+  test(`announces both tools sharing one ${label} offer`, () => {
+    const preview = pagePreview(origin);
+    const plan = planFor(preview, []);
+    assert.equal(plan.offers.length, 1);
+    const result = buildServerOfferImportCrosswalk(preview, plan, []);
+    assert.deepEqual(
+      result.toolRows.map((row) => row.status.offerIndex),
+      [0, 0],
+    );
+    assert.ok(
+      result.view.announcement.includes(`2 tools with ${label} offers`),
+    );
+  });
+
+  test(`announces a single tool with ${article} ${label} offer`, () => {
+    const preview = makePreview([
+      toolItem("example-mcp-server", ["create_page"], origin),
+    ]);
+    const view = serverOfferImportCrosswalkView(
+      preview,
+      planFor(preview, []),
+      [],
+    );
+    assert.ok(
+      view.announcement.includes(`1 tool with ${article} ${label} offer,`),
+    );
+  });
+}
 
 test("surfaces inconsistent snapshots as requiring a fresh review", async (t) => {
   await t.test("missing server in plan", () => {
