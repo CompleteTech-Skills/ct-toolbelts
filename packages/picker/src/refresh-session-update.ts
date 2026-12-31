@@ -114,6 +114,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
       let belt = parseOfferBelt(offer);
       if (!belt) return { status: "missing-belt", view: null };
       let snapshot = additionsSnapshot(session, options.beltItems);
+      let requiresFreshOffer = false;
       let view = updateBeltView(offer);
 
       while (true) {
@@ -162,6 +163,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
 
         if (nextSnapshot !== snapshot) {
           offer = refreshed.offer;
+          requiresFreshOffer = false;
           snapshot = nextSnapshot;
           belt = parseOfferBelt(offer);
           if (!belt) return { status: "missing-belt", view: null };
@@ -177,7 +179,9 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
           belt,
           values,
           options.library,
+          { requiresFreshOffer },
         );
+        requiresFreshOffer = submitted.requiresFreshOffer;
         if (
           submitted.result.status === "updated" ||
           submitted.result.status === "saved"

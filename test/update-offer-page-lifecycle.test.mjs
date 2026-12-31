@@ -110,7 +110,8 @@ async function waitForOffer(lifecycle) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const html = await lifecycle.page();
     if (html.includes(`value="${UPDATE_BELT_ACTION}"`)) return;
-    await new Promise((resolve) => setImmediate(resolve));
+    // A repeat presentation may need a filesystem read before it is visible.
+    await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.fail("update offer did not become visible");
 }
@@ -781,5 +782,81 @@ test("simultaneous update clicks only deliver one action", async () => {
     const listing = await library.list();
     assert.equal(listing.entries.length, 1);
     assert.equal((await library.get(entry.id))?.version, "1.3.0");
+  });
+});
+
+for (const status of ["updated", "changed"]) {
+  test(`a queued presentation cannot reuse an offer after ${status}`, async () => {
+    await withTempLibrary(async ({ library, entry, offer }) => {
+      let replacements = 0;
+      const lifecycle = createUpdateOfferPageLifecycle({
+        offer,
+        belt: originalBelt,
+        library: {
+          ...library,
+          replaceIfUnchanged(...args) {
+            replacements++;
+            return library.replaceIfUnchanged(...args);
+          },
+        },
+        savePrompt: () => null,
+      });
+      const first = lifecycle.presentUpdate();
+      const second = lifecycle.presentUpdate();
+      await waitForOffer(lifecycle);
+      if (status === "changed") {
+        const newer = JSON.stringify({ ...originalBelt, version: "4.0.0" });
+        assert.equal(
+          (await library.put(newer, entry.origin, { replace: true })).status,
+          "stored",
+        );
+      }
+      const submit = lifecycle.actions[UPDATE_BELT_ACTION];
+      await submit(action("update"));
+      assert.equal((await first).status, status);
+      const current = await library.get(entry.id);
+      assert.equal(current.version, status === "updated" ? "1.3.0" : "4.0.0");
+
+      await waitForOffer(lifecycle);
+      const page = await lifecycle.page();
+      assert.match(page, /value="update"[^>]*disabled/);
+      assert.match(page, /fresh offer/i);
+      assert.doesNotMatch(page, /1\.3\.0/);
+      assert.doesNotMatch(page, /value="save-as-new"[^>]*disabled/);
+
+      const retry = await submit(action("save-as-new", "bad name"));
+      assert.match(retry.main, /value="update"[^>]*disabled/);
+      assert.doesNotMatch(retry.main, /1\.3\.0/);
+      await submit(action("update"));
+      assert.deepEqual(await second, { status: "changed" });
+      assert.equal(replacements, 1);
+      assert.deepEqual(await library.get(entry.id), current);
+    });
+  });
+}
+
+test("a queued presentation rechecks the original after a dismissal", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    const lifecycle = createUpdateOfferPageLifecycle({
+      offer,
+      belt: originalBelt,
+      library,
+      savePrompt: () => null,
+    });
+    const first = lifecycle.presentUpdate();
+    const second = lifecycle.presentUpdate();
+    await waitForOffer(lifecycle);
+    const newer = JSON.stringify({ ...originalBelt, version: "4.0.0" });
+    await library.put(newer, entry.origin, { replace: true });
+    const submit = lifecycle.actions[UPDATE_BELT_ACTION];
+    await submit(action("not-now"));
+    assert.equal((await first).status, "not-saved");
+    await waitForOffer(lifecycle);
+    const page = await lifecycle.page();
+    assert.match(page, /value="update"[^>]*disabled/);
+    assert.doesNotMatch(page, /1\.3\.0/);
+    await submit(action("save-as-new", "copy"));
+    assert.equal((await second).status, "saved");
+    assert.equal((await library.get(entry.id)).text, newer);
   });
 });

@@ -255,11 +255,15 @@ export async function reviewUpdateGains(
       return cancelled;
     }
 
+    let requiresFreshOffer = false;
     let view = updateBeltView(offer);
     while (true) {
       const answer = await prompt(view);
       if (!answer) return cancelled;
-      const submission = await submitUpdateBelt(offer, belt, answer, library);
+      const submission = await submitUpdateBelt(offer, belt, answer, library, {
+        requiresFreshOffer,
+      });
+      requiresFreshOffer = submission.requiresFreshOffer;
       const { result } = submission;
       if (result.status !== "invalid" && result.status !== "name-taken") {
         return result;

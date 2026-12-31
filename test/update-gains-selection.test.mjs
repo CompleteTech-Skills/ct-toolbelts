@@ -348,3 +348,22 @@ test("a failed update never falls back to another write", async () => {
   assert.deepEqual(f.calls, ["replace"]);
   assert.deepEqual(f.entries.get("original"), f.entry);
 });
+
+test("a copy retry cannot resubmit Update after losing the reviewed entry", async () => {
+  const f = fixture();
+  const result = await run(
+    f,
+    review("1"),
+    () => {
+      f.entries.delete(f.entry.id);
+      return answer("save-as-new", "bad name");
+    },
+    (html) => {
+      assert.match(html, /value="update"[^>]*disabled/);
+      f.entries.set(f.entry.id, f.entry);
+      return answer("update");
+    },
+  );
+  assert.equal(result.status, "changed");
+  assert.deepEqual(f.calls, []);
+});

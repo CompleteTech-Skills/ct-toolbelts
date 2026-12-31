@@ -8,7 +8,11 @@ import type {
 } from "../../core/src/belt-update-offer.ts";
 import type { RoundSavePrompt } from "./round-save-dialog.ts";
 import type { ActionValues, PickerView } from "./picker-view.ts";
-import { submitUpdateBelt, updateBeltView } from "./update-belt-screen.ts";
+import {
+  originalMatchesReview,
+  submitUpdateBelt,
+  updateBeltView,
+} from "./update-belt-screen.ts";
 
 export type GainedItemsDialogBridgeOptions = {
   offer: BeltUpdateOffer;
@@ -53,6 +57,9 @@ export function createGainedItemsDialogBridge(
   let queue: Promise<void> = Promise.resolve();
   let pending: PendingAction | null = null;
   let closed = false;
+  // Each bridge owns one reviewed offer, including queued presentations.
+  let presented = false;
+  let requiresFreshOffer = false;
 
   function exclusive<T>(run: () => Promise<T>): Promise<T> {
     const result = queue.then(run, run);
@@ -93,7 +100,15 @@ export function createGainedItemsDialogBridge(
     },
     async presentUpdate() {
       return exclusive(async () => {
-        let view = updateBeltView(options.offer);
+        if (closed) return { status: "not-saved" };
+        if (presented && !requiresFreshOffer) {
+          requiresFreshOffer = !(await originalMatchesReview(
+            options.offer,
+            options.library,
+          ));
+        }
+        presented = true;
+        let view = updateBeltView(options.offer, { requiresFreshOffer });
         while (!closed) {
           const values = await waitForAction(view);
           if (values === null) return { status: "not-saved" };
@@ -102,8 +117,11 @@ export function createGainedItemsDialogBridge(
             options.belt,
             values,
             options.library,
+            { requiresFreshOffer },
           );
           const result: BeltUpdateResult = submitted.result;
+          requiresFreshOffer =
+            submitted.requiresFreshOffer || result.status === "updated";
           if (result.status === "updated" || result.status === "saved") {
             return {
               status: result.status,

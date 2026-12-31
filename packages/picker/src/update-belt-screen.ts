@@ -4,9 +4,11 @@ import {
   readBelt,
   type Belt,
   type BeltItem,
+  type ReadBeltResult,
 } from "../../core/src/belt-reader.ts";
 import {
   answerBeltUpdate,
+  beltUpdateDestination,
   type BeltUpdateLibrary,
   type BeltUpdateOffer,
   type BeltUpdateResult,
@@ -202,11 +204,32 @@ function conflictNodes(label: string, items: readonly BeltItem[]): ViewNode[] {
   ];
 }
 
-function addedItemNodes(offer: BeltUpdateOffer): ViewNode[] {
-  const original = readBelt(
+function readOriginal(offer: BeltUpdateOffer) {
+  return readBelt(
     offer.entry.text,
     offer.entry.origin === "imported" ? "portable" : "local",
   );
+}
+
+function destinationProblem(
+  offer: BeltUpdateOffer,
+  original: ReadBeltResult,
+  copyName?: string,
+): string | null {
+  if (!original.ok) return "The reviewed belt could not be read.";
+  const { text, origin } = beltUpdateDestination(
+    offer,
+    original.belt,
+    copyName,
+  );
+  const result = readBelt(text, origin === "imported" ? "portable" : "local");
+  return result.ok
+    ? null
+    : messageFor({ status: "invalid", problems: result.problems });
+}
+
+function addedItemNodes(offer: BeltUpdateOffer): ViewNode[] {
+  const original = readOriginal(offer);
   if (!original.ok) {
     return [
       el(
@@ -297,6 +320,18 @@ export function updateBeltView(
   const name = state.name ?? "";
   const requiresFreshOffer = state.requiresFreshOffer === true;
   const canUpdate = offer.choices.includes("update");
+  const original = readOriginal(offer);
+  // A user can correct the name. Check whether even a one-letter name would fail.
+  const copyProblem = destinationProblem(
+    offer,
+    original,
+    offer.entry.name === "a" ? "b" : "a",
+  );
+  const updateProblem =
+    offer.updateUnavailableReason ??
+    (requiresFreshOffer || !canUpdate
+      ? "Request a fresh offer to update the original."
+      : destinationProblem(offer, original));
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
   if (offer.gained.length > 0) {
     children.push(el("p", {}, "Gained: ", offer.gained.join(", ")));
@@ -345,16 +380,17 @@ export function updateBeltView(
       el(
         "dd",
         { id: "belt-copy-outcome" },
-        `Creates a copy at version 1.0.0 with the name you enter. Leaves ${offer.entry.name} unchanged.`,
+        copyProblem
+          ? `Unavailable. ${copyProblem}`
+          : `Creates a copy at version 1.0.0 with the name you enter. Leaves ${offer.entry.name} unchanged.`,
       ),
       el("dt", {}, "Update belt"),
       el(
         "dd",
         { id: "belt-update-outcome" },
-        offer.updateUnavailableReason ??
-          (requiresFreshOffer || !canUpdate
-            ? "Unavailable. Request a fresh offer to update the original."
-            : `Updates ${offer.entry.name} in place to version ${offer.nextVersion} and keeps its name.`),
+        updateProblem
+          ? `Unavailable. ${updateProblem}`
+          : `Updates ${offer.entry.name} in place to version ${offer.nextVersion} and keeps its name.`,
       ),
       el("dt", {}, "Not now"),
       el(
@@ -373,6 +409,7 @@ export function updateBeltView(
         value: name,
         maxlength: "64",
         required: true,
+        ...(copyProblem ? { disabled: true } : {}),
         "aria-describedby": "belt-copy-outcome",
       }),
     ),
@@ -382,6 +419,7 @@ export function updateBeltView(
         type: "submit",
         name: "choice",
         value: "save-as-new",
+        ...(copyProblem ? { disabled: true } : {}),
         "aria-describedby": "belt-copy-outcome",
       },
       "Save as new",
@@ -395,7 +433,7 @@ export function updateBeltView(
               name: "choice",
               value: "update",
               formnovalidate: true,
-              ...(requiresFreshOffer ? { disabled: true } : {}),
+              ...(updateProblem ? { disabled: true } : {}),
               "aria-describedby": "belt-update-outcome",
             },
             "Update belt",
@@ -420,6 +458,27 @@ export function updateBeltView(
     body: [actionForm(UPDATE_BELT_ACTION, {}, ...children)],
     announcement: state.message ?? null,
   };
+}
+
+export async function originalMatchesReview(
+  offer: BeltUpdateOffer,
+  library: BeltUpdateLibrary,
+): Promise<boolean> {
+  const reviewed = offer.entry;
+  try {
+    const current = await library.get(reviewed.id);
+    return (
+      current?.id === reviewed.id &&
+      current.origin === reviewed.origin &&
+      current.name === reviewed.name &&
+      current.version === reviewed.version &&
+      current.storedAt === reviewed.storedAt &&
+      current.text === reviewed.text
+    );
+  } catch {
+    // An unreadable original cannot establish that the reviewed offer is current.
+    return false;
+  }
 }
 
 /** Submit a picker action through the existing core belt update handler. */
@@ -450,10 +509,10 @@ export async function submitUpdateBelt(
 
   const result = await answerBeltUpdate({ offer, belt, answer, library });
   const message = messageFor(result);
-  if (result.status === "updated") {
+  if (result.status === "updated" || result.status === "not-saved") {
     return {
       result,
-      requiresFreshOffer: false,
+      requiresFreshOffer: options.requiresFreshOffer === true,
       view: {
         title: "Update belt",
         body: [el("p", { role: "status" }, message)],
@@ -463,7 +522,9 @@ export async function submitUpdateBelt(
   }
 
   const requiresFreshOffer =
-    options.requiresFreshOffer === true || result.status === "changed";
+    options.requiresFreshOffer === true ||
+    result.status === "changed" ||
+    !(await originalMatchesReview(offer, library));
   const shouldKeepName =
     result.status === "changed" ||
     (one(values, "choice") === "save-as-new" && result.status !== "saved");

@@ -441,3 +441,22 @@ test("tool server origin changes even with the same server and tool names", asyn
   assert.equal(prompts, 2);
   assert.equal(f.replaceCalls, 0);
 });
+
+test("a session copy retry keeps Update retired after a concurrent edit", async () => {
+  const f = fixture();
+  f.library.put = async () => {
+    f.entries.set(f.original.id, {
+      ...f.original,
+      text: JSON.stringify({ ...base, description: "Revised" }),
+    });
+    return { status: "exists" };
+  };
+  let prompts = 0;
+  const result = await dialogFor(f, (view) => {
+    if (++prompts === 1) return promptChoice("save-as-new", "taken");
+    assert.match(renderPage(view), /value="update"[^>]*disabled/);
+    return promptChoice("update");
+  }).present();
+  assert.equal(result.status, "changed");
+  assert.equal(f.replaceCalls, 0);
+});

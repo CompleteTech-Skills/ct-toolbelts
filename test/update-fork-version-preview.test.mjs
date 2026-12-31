@@ -23,7 +23,7 @@ function skill(name) {
   };
 }
 
-function setup(version = "2.4.7") {
+function setup(version = "2.4.7", added = [skill("verify")], origin = "saved") {
   const belt = {
     format_version: 1,
     name: "release-kit",
@@ -34,8 +34,8 @@ function setup(version = "2.4.7") {
   const calls = [];
 
   function store(id, text, origin) {
-    const parsed = readBelt(text, "local");
-    assert.ok(parsed.ok);
+    const parsed = readBelt(text, origin === "imported" ? "portable" : "local");
+    if (!parsed.ok) return { status: "invalid", problems: parsed.problems };
     const { name, version } = parsed.belt;
     const entry = {
       id,
@@ -71,8 +71,8 @@ function setup(version = "2.4.7") {
   function seed(id, overrides = {}) {
     return store(id, JSON.stringify({ ...belt, ...overrides }), "saved").entry;
   }
-  const original = seed("original");
-  const offer = offerBeltUpdate(original, belt, [skill("verify")]);
+  const original = store("original", JSON.stringify(belt), origin).entry;
+  const offer = offerBeltUpdate(original, belt, added);
   assert.ok(offer);
 
   async function submit(choice, name = "", options = {}) {
@@ -90,7 +90,7 @@ function setup(version = "2.4.7") {
     );
     return { ...submission, receipt };
   }
-  return { offer, original, entries, calls, submit, seed };
+  return { offer, original, entries, calls, submit, seed, library };
 }
 
 function description(html, choice, label) {
@@ -251,11 +251,129 @@ test("Not now bypasses an empty copy name without writing", async () => {
     description(html, "not-now", "Not now"),
     /leaves release-kit unchanged and creates no copy/i,
   );
-  const { receipt } = await submit("not-now", "");
+  const { receipt, view } = await submit("not-now", "");
+  assert.doesNotMatch(renderUpdate(view).main, /<form|2\.5\.0/);
   assert.deepEqual(receipt, {
     status: "not-written",
     result: { status: "not-saved" },
   });
   assert.deepEqual(calls, []);
   assert.deepEqual([...entries.values()], [original]);
+});
+
+for (const change of ["replaced", "edited", "removed", "unreadable"]) {
+  test(`a copy collision retires Update when the original was ${change}`, async () => {
+    const { original, entries, seed, calls, submit, library } = setup();
+    seed("other", { name: "taken" });
+    if (change === "replaced") seed(original.id, { version: "4.0.0" });
+    if (change === "edited") seed(original.id, { description: "Revised" });
+    if (change === "removed") entries.delete(original.id);
+    if (change === "unreadable")
+      library.get = async () => {
+        throw new Error("read failed");
+      };
+
+    const before = [...entries.values()];
+    const retry = await submit("save-as-new", "taken");
+    assert.equal(retry.result.status, "name-taken");
+    assert.equal(retry.requiresFreshOffer, true);
+    const html = renderPage(retry.view);
+    assert.match(html, /already taken/i);
+    checkCopy(html, "taken");
+    assert.match(html, /value="update"[^>]*disabled/);
+    assert.match(description(html, "update", "Update belt"), /fresh offer/i);
+    assert.doesNotMatch(html, /2\.5\.0|read failed/);
+    assert.deepEqual(calls, ["put"]);
+    assert.deepEqual([...entries.values()], before);
+  });
+}
+
+test("invalid and corrected copy names cannot revive a replaced original", async () => {
+  const { original, seed, submit, calls } = setup();
+  seed(original.id, { version: "4.0.0" });
+  for (const [name, status] of [
+    ["bad name", "invalid"],
+    ["copy", "saved"],
+  ]) {
+    const response = await submit("save-as-new", name);
+    assert.equal(response.result.status, status);
+    assert.equal(response.requiresFreshOffer, true);
+    const html = renderPage(response.view);
+    assert.match(html, /value="update"[^>]*disabled/);
+    assert.doesNotMatch(html, /2\.5\.0/);
+    checkCopy(html, status === "invalid" ? name : "");
+  }
+  assert.deepEqual(calls, ["put"]);
+});
+
+test("an addressless server can be saved locally but cannot replace an imported belt", async () => {
+  const server = {
+    kind: "tool",
+    server: "desk",
+    tools: [{ name: "inspect", fingerprint: "sha256:" + "a".repeat(64) }],
+  };
+  const { offer, submit, entries, original } = setup(
+    "1.2.3",
+    [server],
+    "imported",
+  );
+  const rejected = await submit("update");
+  assert.equal(rejected.result.status, "invalid");
+  for (const view of [updateBeltView(offer), rejected.view]) {
+    const html = renderPage(view);
+    assert.match(description(html, "update", "Update belt"), /package or URL/i);
+    assert.match(html, /value="update"[^>]*disabled/);
+    assert.doesNotMatch(html, /1\.3\.0|value="save-as-new"[^>]*disabled/);
+    checkCopy(html, "");
+  }
+  const saved = await submit("save-as-new", "copy");
+  assert.equal(saved.result.status, "saved");
+  assert.equal(saved.result.entry.origin, "saved");
+  assert.deepEqual(JSON.parse(saved.result.entry.text).items.at(-1), server);
+  assert.deepEqual(entries.get(original.id), original);
+
+  const local = setup("1.2.3", [server], "saved");
+  const html = renderPage(updateBeltView(local.offer));
+  assert.match(description(html, "update", "Update belt"), /1\.3\.0/);
+  assert.doesNotMatch(html, /value="update"[^>]*disabled/);
+  assert.equal((await local.submit("update")).result.status, "updated");
+});
+
+test("51 merged items rule out both writes before and after validation", async () => {
+  const added = Array.from({ length: 50 }, (_, i) => skill("extra-" + i));
+  const { offer, submit, entries, original } = setup(
+    "1.2.3",
+    added,
+    "imported",
+  );
+  const views = [updateBeltView(offer)];
+  for (const choice of ["update", "save-as-new"]) {
+    const rejected = await submit(choice, "copy");
+    assert.equal(rejected.result.status, "invalid");
+    views.push(rejected.view);
+  }
+  for (const view of views) {
+    const html = renderPage(view);
+    assert.match(description(html, "update", "Update belt"), /50 entries/i);
+    assert.match(
+      description(html, "save-as-new", "Save as new"),
+      /50 entries/i,
+    );
+    assert.match(html, /value="update"[^>]*disabled/);
+    assert.match(html, /value="save-as-new"[^>]*disabled/);
+    assert.match(html, /value="not-now" formnovalidate/);
+    assert.doesNotMatch(html, /1\.3\.0|1\.0\.0|value="not-now"[^>]*disabled/);
+  }
+  assert.deepEqual([...entries.values()], [original]);
+});
+
+test("a version limit does not recommend a copy that exceeds the item limit", async () => {
+  const added = Array.from({ length: 50 }, (_, i) => skill("extra-" + i));
+  const { offer, submit } = setup(`1.${"9".repeat(60)}.0`, added);
+  for (const view of [updateBeltView(offer), (await submit("update")).view]) {
+    const html = renderPage(view);
+    assert.doesNotMatch(html, /Save as new to continue|value="update"/i);
+    assert.match(html, /50 entries/i);
+    assert.match(html, /value="save-as-new"[^>]*disabled/);
+  }
 });
