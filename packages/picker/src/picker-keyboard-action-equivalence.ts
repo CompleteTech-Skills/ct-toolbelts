@@ -1,5 +1,6 @@
 import {
   checkKeyboardReadingOrder,
+  keyboardTabStop,
   type KeyboardControl,
 } from "./picker-keyboard-reading-order.ts";
 import type { PickerView, ViewElement, ViewNode } from "./picker-view.ts";
@@ -65,29 +66,6 @@ function disabled(
         typeof child !== "string" && child.tag.toLowerCase() === "legend",
     );
     return legend === undefined || ancestors[index + 1] !== legend;
-  });
-}
-
-function reachableCandidates(
-  elements: readonly LocatedElement[],
-): LocatedElement[] {
-  return elements.filter(({ element, ancestors }) => {
-    const tag = element.tag.toLowerCase();
-    if (disabled(element, ancestors)) return false;
-    if (tag === "input" && attr(element, "type")?.toLowerCase() === "hidden") {
-      return false;
-    }
-    const tabindexText = attr(element, "tabindex");
-    const match = tabindexText?.trim().match(/^[+-]?\d+/);
-    const parsed = match ? Number(match[0]) : null;
-    const tabindex =
-      parsed !== null && Number.isSafeInteger(parsed) ? parsed : null;
-    if (tabindex !== null && tabindex < 0) {
-      return false;
-    }
-    if (tag === "button" || tag === "select" || tag === "input") return true;
-    if (tag === "a" && attr(element, "href") !== undefined) return true;
-    return tabindex !== null && tabindex >= 0;
   });
 }
 
@@ -195,16 +173,13 @@ export function findKeyboardActionAmbiguities(
 ): KeyboardActionAmbiguity[] {
   const order = checkKeyboardReadingOrder(view);
   const elements = allElements(view.body);
-  const candidates = reachableCandidates(elements);
-  const byDocumentIndex = new Map<number, LocatedElement>();
-  candidates.forEach((located, index) => byDocumentIndex.set(index, located));
-
-  const reachable: ReachableControl[] = order.keyboardOrder.flatMap(
-    (control) => {
-      const located = byDocumentIndex.get(control.documentIndex);
-      return located ? [{ control, located }] : [];
-    },
+  const candidates = elements.filter(
+    ({ element, ancestors }) => keyboardTabStop(element, ancestors) !== null,
   );
+  const reachable: ReachableControl[] = order.keyboardOrder.map((control) => ({
+    control,
+    located: candidates[control.documentIndex]!,
+  }));
   const problems: KeyboardActionAmbiguity[] = [];
   for (let first = 0; first < reachable.length; first += 1) {
     const a = reachable[first]!;

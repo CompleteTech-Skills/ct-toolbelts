@@ -36,6 +36,54 @@ test("reports same spoken result controls with different hidden targets", () => 
   assert.doesNotMatch(JSON.stringify(report), /private-id/);
 });
 
+for (const attribute of ["hidden", "inert"]) {
+  for (const location of ["button", "ancestor"]) {
+    test(`keeps Select targets aligned after Help with ${attribute} on the ${location}`, () => {
+      const attrs = { [attribute]: "" };
+      const help =
+        location === "button"
+          ? el("button", { type: "button", ...attrs }, "Help")
+          : el("section", attrs, el("button", { type: "button" }, "Help"));
+      const report = findKeyboardActionAmbiguities(
+        view(
+          help,
+          actionForm("choose", { result: "one" }, submit("Select")),
+          actionForm("choose", { result: "two" }, submit("Select")),
+        ),
+      );
+
+      assert.equal(report.length, 1);
+      assert.deepEqual(
+        [report[0].firstPosition, report[0].secondPosition],
+        [1, 2],
+      );
+      assert.equal(report[0].firstLabel, "Select");
+      assert.equal(report[0].secondLabel, "Select");
+    });
+  }
+}
+
+test("an inactive submitter between equivalent targets cannot create a warning", () => {
+  assert.deepEqual(
+    findKeyboardActionAmbiguities(
+      view(
+        actionForm("choose", { result: "same" }, submit("Select")),
+        actionForm(
+          "choose",
+          { result: "other" },
+          submit("Select", { INERT: true }),
+        ),
+        actionForm(
+          "choose",
+          { result: "same" },
+          submit("Select", { tabindex: "1" }),
+        ),
+      ),
+    ),
+    [],
+  );
+});
+
 test("uses visible fieldset legends to distinguish otherwise identical names", () => {
   const group = (legend, result) =>
     actionForm(
