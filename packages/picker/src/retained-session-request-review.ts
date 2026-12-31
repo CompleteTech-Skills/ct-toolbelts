@@ -9,6 +9,7 @@ import {
   type ActionValues,
   type PickerUpdate,
   type PickerView,
+  type ViewElement,
   type ViewNode,
 } from "./picker-view.ts";
 import {
@@ -77,6 +78,25 @@ function confirmed(values: ActionValues, action: string): boolean {
   );
 }
 
+function withSearchGeneration(
+  section: ViewElement,
+  generation: number,
+): ViewElement {
+  const field = el("input", {
+    type: "hidden",
+    name: "searchGeneration",
+    value: String(generation),
+  });
+  return {
+    ...section,
+    children: section.children.map((child) =>
+      typeof child !== "string" && child.tag === "form"
+        ? { ...child, children: [...child.children, field] }
+        : child,
+    ),
+  };
+}
+
 function reviewView(items: readonly RetainedItem[], id: string): PickerView {
   const explanation =
     "A new session would start without this conversation, including the text of these unloaded items. They still count toward the load score until then.";
@@ -125,12 +145,19 @@ export function createRetainedSessionRequestReview(
   let review: Review | null = null;
   const pending = new Map<string, Promise<PickerUpdate>>();
   let selection: { state: SearchState; nodes: ViewNode[] } | null = null;
+  let offeredState: SearchState | undefined;
+  let searchGeneration = 0;
   let revision = 0;
   let notice: string | null = null;
 
   function captureSelection(values: ActionValues) {
-    if (!matches(values, "selection", "present")) return;
+    if (
+      !matches(values, "selection", "present") ||
+      !matches(values, "searchGeneration", String(searchGeneration))
+    )
+      return;
     const state = search.currentSnapshot()?.state;
+    if (state !== offeredState) return;
     if (state?.state !== "results" && state?.state !== "offline") return;
     const picks = values.item?.length
       ? readPicks(values, state.rows)
@@ -169,7 +196,12 @@ export function createRetainedSessionRequestReview(
     if (!review) {
       const section = retainedSection(retained, support);
       if (section) {
-        body.push(section);
+        const state = search.currentSnapshot()?.state;
+        if (state !== offeredState) {
+          offeredState = state;
+          searchGeneration++;
+        }
+        body.push(withSearchGeneration(section, searchGeneration));
         messages.push(retainedAnnouncement(retained));
         if (!support.supported) messages.push(support.reason);
       }
@@ -247,6 +279,8 @@ export function createRetainedSessionRequestReview(
   for (const [action, handle] of Object.entries(search.actions)) {
     actions[action] = async (values) => {
       if (review) return update();
+      // Invalidate the offer even if the next search reuses a cached state.
+      offeredState = undefined;
       revision++;
       notice = null;
       selection = null;
@@ -268,11 +302,18 @@ export function createRetainedSessionRequestReview(
     return update();
   };
   actions[BACK] = async (values) => {
+    const id = values.review?.[0];
     if (
-      review &&
-      matches(values, "action", BACK) &&
-      matches(values, "review", review.id)
+      !matches(values, "action", BACK) ||
+      !id ||
+      !matches(values, "review", id)
     ) {
+      return update();
+    }
+    // A refresh can be cancelled. After handoff, Back needs the delivery notice.
+    if (!review) return pending.get(id) ?? update();
+    if (review.id === id) {
+      pending.delete(id);
       review = null;
       notice = null;
     }
@@ -299,7 +340,9 @@ export function createRetainedSessionRequestReview(
     actions,
     currentView,
     receiveSnapshot(snapshot) {
+      const previous = review;
       applySnapshot(snapshot);
+      if (previous) pending.delete(previous.id);
       revision++;
       if (review) review = { id: String(revision) };
       return update();

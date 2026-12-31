@@ -77,7 +77,7 @@ async function setup(
   });
   const submit = (values) => picker.actions[values.action[0]](values);
   const open = () => submit(form(picker, "new-session"));
-  return { picker, requests, queries, results, submit, open };
+  return { picker, search, requests, queries, results, submit, open };
 }
 
 // Submit the fields produced by the picker, including the original section's confirmation.
@@ -248,6 +248,31 @@ test("a review opened during another search cannot restore the old results over 
   const back = await submit(form(picker, "cancel-new-session"));
   assert.match(back.main, /value="another"/);
   assert.doesNotMatch(back.main, /value="other"[^>]* checked/);
+});
+
+test("an old offer cannot change a completed search with overlapping result IDs", async () => {
+  for (const text of ["another", "pages & links"]) {
+    const { picker, submit } = await setup();
+    const old = editedOffer(picker, { result: false, other: true });
+    const latest = await submit({ action: ["search"], text: [text] });
+    assert.match(latest.main, /value="result"[^>]* checked/);
+    assert.doesNotMatch(latest.main, /value="other"[^>]* checked/);
+
+    await submit(old);
+    const back = await submit(form(picker, "cancel-new-session"));
+    assert.deepEqual(back, latest);
+  }
+});
+
+test("an offer cannot attach an empty selection to a replacement snapshot from the search controller", async () => {
+  const { picker, search, submit } = await setup();
+  const old = editedOffer(picker, { result: false });
+  await search.actions.search({ action: ["search"], text: ["another"] });
+  await submit(old);
+  const back = await submit(form(picker, "cancel-new-session"));
+  assert.match(back.main, /value="another"/);
+  assert.match(back.main, /value="result"[^>]* checked/);
+  assert.match(back.main, /1 selected result: 1 skill, 0 tools/);
 });
 
 test("request refreshes before reporting intent and returns to the same selected search", async () => {
@@ -434,7 +459,9 @@ test("cancellation supersedes an outstanding refresh, even with a double submit"
   const confirm = form(picker, "request-new-session");
   const first = submit(confirm);
   const second = submit(confirm);
-  await submit(form(picker, "cancel-new-session"));
+  const back = form(picker, "cancel-new-session");
+  assert.deepEqual(await submit(back), results);
+  assert.deepEqual(await submit(back), results);
   pending.resolve(snapshot([tool]));
   assert.deepEqual(await first, results);
   assert.deepEqual(await second, results);
@@ -491,6 +518,22 @@ test("a newer observation replaces an open review and supersedes a late refresh"
   assert.deepEqual(requests, []);
 });
 
+test("Back does not wait for a refresh superseded by an empty snapshot", async () => {
+  const read = Promise.withResolvers();
+  const { picker, open, submit, requests } = await setup(
+    snapshot([skill]),
+    () => read.promise,
+  );
+  await open();
+  const back = form(picker, "cancel-new-session");
+  const confirming = submit(form(picker, "request-new-session"));
+  const latest = picker.receiveSnapshot(snapshot([]));
+  assert.deepEqual(await submit(back), latest);
+  read.resolve(snapshot([skill]));
+  assert.deepEqual(await confirming, latest);
+  assert.deepEqual(requests, []);
+});
+
 test("a caller that cannot receive the intent leaves the current search and retained rows intact", async () => {
   const { picker, open, submit } = await setup(
     snapshot([skill]),
@@ -509,7 +552,7 @@ test("a caller that cannot receive the intent leaves the current search and reta
   assert.doesNotMatch(result.main, /callback failed|session requested/i);
 });
 
-test("a second confirmation during delivery gets the same delayed failure or success", async () => {
+test("repeat confirmation and Back during delivery both show the delayed failure or success", async () => {
   for (const fails of [true, false]) {
     const entered = Promise.withResolvers();
     const delivery = Promise.withResolvers();
@@ -525,9 +568,11 @@ test("a second confirmation during delivery gets the same delayed failure or suc
     );
     await open();
     const confirm = form(picker, "request-new-session");
+    const back = form(picker, "cancel-new-session");
     const first = submit(confirm);
     await entered.promise;
     const second = submit(confirm);
+    const last = submit(back);
     if (fails) delivery.reject(new Error("not delivered"));
     else delivery.resolve();
     const result = await first;
@@ -536,6 +581,7 @@ test("a second confirmation during delivery gets the same delayed failure or suc
       fails ? /could not confirm/i : /session requested/i,
     );
     assert.deepEqual(await second, result);
+    assert.deepEqual(await last, result);
     assert.equal(calls, 1);
     assert.deepEqual(await submit(confirm), result);
     assert.equal(calls, 1);
