@@ -76,6 +76,22 @@ test("shows selection changes when the recipient is unchanged and keeps private 
   assert.doesNotMatch(html, /private-launch|Private launch notes|priv-a/);
 });
 
+test("reports a hosted-only change separately from recipient changes", () => {
+  const html = renderNodes(
+    modelExampleChangeDisclosure(
+      makeSnapshot({ hosted: false }),
+      makeSnapshot({ hosted: true }),
+    ).body,
+  );
+
+  assert.match(
+    html,
+    /Recipient unchanged: Example Model \(a\.example\) \[model-a\]/,
+  );
+  assert.match(html, /Hosted setting changed from off to on\./);
+  assert.doesNotMatch(html, /Recipient changed/);
+});
+
 test("turning the private option off reports entries that became hidden", () => {
   const previous = makeSnapshot({ includePrivate: true });
   const current = makeSnapshot();

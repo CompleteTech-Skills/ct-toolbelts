@@ -101,8 +101,7 @@ export function modelExampleChangeDisclosure(
   const sameReceiver =
     previous.receiver.id === current.receiver.id &&
     previous.receiver.name === current.receiver.name &&
-    previous.receiver.host === current.receiver.host &&
-    previous.hosted === current.hosted;
+    previous.receiver.host === current.receiver.host;
   const oldVisible = visibleCandidates(previous);
   const nowVisible = visibleCandidates(current);
   const oldIds = new Set(oldVisible.map(({ id }) => id));
@@ -125,6 +124,15 @@ export function modelExampleChangeDisclosure(
   const body: ViewElement[] = [
     el("h2", {}, "Recipient comparison"),
     el("p", {}, receiverLine),
+    ...(previous.hosted === current.hosted
+      ? []
+      : [
+          el(
+            "p",
+            {},
+            `Hosted setting changed from ${previous.hosted ? "on" : "off"} to ${current.hosted ? "on" : "off"}.`,
+          ),
+        ]),
     el("p", {}, `Previous recipient: ${recipient(previous)}`),
     el("p", {}, `Proposed recipient: ${recipient(current)}`),
     el(
