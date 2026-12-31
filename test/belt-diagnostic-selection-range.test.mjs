@@ -388,7 +388,7 @@ test("selects exact keys and values in JSON belts and handles leading BOM", () =
 });
 
 test("plain-text brackets do not truncate a later block value", () => {
-  for (const description of ["x,[1", "x:[1"]) {
+  for (const description of ["x,[1", "x:[1", "x[[1", 'x["docs', 'x, "docs']) {
     const yaml = [
       "format_version: 1",
       "name: probe-belt",
@@ -495,6 +495,77 @@ test("tracks flow collections across lines and excludes closing delimiters", () 
   assert.ok(commit);
   assert.equal(commit.selection?.kind, "value");
   assert.equal(yaml.slice(commit.selection.start, commit.selection.end), "bad");
+});
+
+for (const [label, text, field] of [
+  [
+    "YAML with a quoted closing bracket after a comma",
+    [
+      "format_version: 1",
+      "name: quoted-flow",
+      "version: 1.0.0",
+      "tasks: [",
+      '  "ok", "bad ] here",',
+      "  123, 456",
+      "]",
+      "items: []",
+    ].join("\n"),
+    "tasks[2]",
+  ],
+  [
+    "YAML with a doubled single quote and a closing bracket",
+    "format_version: 1\nname: quoted-flow\nversion: 1.0.0\ntasks: [ok,\t'it''s ] here',\n  123, 456]\nitems: []",
+    "tasks[2]",
+  ],
+  [
+    "JSON with quoted closing delimiters after a comma",
+    '{"format_version":1,"name":"quoted-flow","version":"1.0.0","tasks":["ok","bad ] } here",\n  123, 456\n],"items":[]}',
+    "tasks[2]",
+  ],
+  [
+    "compact JSON with a quoted closing brace after a colon",
+    '{"format_version":1,"description":"bad } here",\n  "name":123,"version":"1.0.0","items":[]}',
+    "name",
+  ],
+  [
+    "JSON with the colon on the line after a quoted key",
+    '{"format_version":1,"description"\n  :"bad } here",\n  "name":123,"version":"1.0.0","items":[]}',
+    "name",
+  ],
+  [
+    "multiline JSON with a leading BOM",
+    '\uFEFF{"format_version":1,\n  "name":123,"version":"1.0.0","items":[]}',
+    "name",
+  ],
+]) {
+  test(`selects only the invalid scalar in ${label}`, () => {
+    const result = assertPreservesDiagnostics(text, "portable");
+    const problem = result.problems.find((p) => p.field === field);
+    assert.equal(problem?.selection?.kind, "value");
+    assert.equal(
+      text.slice(problem.selection.start, problem.selection.end),
+      "123",
+    );
+  });
+}
+
+test("distinguishes plain apostrophes from quotes within a selected flow collection", () => {
+  const invalidTask = `[it's fine, "quoted ] here"]`;
+  const yaml = [
+    "format_version: 1",
+    "name: nested-quotes",
+    "version: 1.0.0",
+    `tasks: [${invalidTask}, it's fine]`,
+    "items: []",
+  ].join("\n");
+
+  const result = assertPreservesDiagnostics(yaml, "portable");
+  const task = result.problems.find((p) => p.field === "tasks[0]");
+  assert.equal(task?.selection?.kind, "value");
+  assert.equal(
+    yaml.slice(task.selection.start, task.selection.end),
+    invalidTask,
+  );
 });
 
 test("keeps nested flow delimiters balanced across lines", () => {

@@ -108,27 +108,24 @@ function trimTrailingHorizontalWhitespace(
   return i;
 }
 
-function startsFlowValue(
+function startsFlowToken(
   text: string,
   lineStart: number,
   offset: number,
+  inFlow: boolean,
 ): boolean {
-  let previous = offset - 1;
-  while (
-    previous >= lineStart &&
-    (text[previous] === " " || text[previous] === "\t")
-  ) {
-    previous--;
-  }
-
+  const previous =
+    trimTrailingHorizontalWhitespace(text, lineStart, offset) - 1;
   if (previous < lineStart) return true;
   const ch = text[previous]!;
-  if (ch === "[" || ch === "{") return true;
-  if (
-    ch === ":" &&
-    (text[previous + 1] === " " || text[previous + 1] === "\t")
-  ) {
-    return true;
+  if (ch === "[" || ch === "{" || ch === ",") return inFlow;
+  if (ch === ":") {
+    if (previous + 1 < offset) return true;
+    // A quoted flow key allows a value immediately after the colon.
+    if (!inFlow) return false;
+    const keyEnd = trimTrailingHorizontalWhitespace(text, lineStart, previous);
+    if (keyEnd === lineStart) return true; // The key is on a preceding line.
+    return text[keyEnd - 1] === '"' || text[keyEnd - 1] === "'";
   }
   if (ch !== "-") return false;
   const first = skipHorizontalWhitespace(text, lineStart, previous + 1);
@@ -169,9 +166,9 @@ function isFlowBeforeColumn(
 ): boolean | undefined {
   const delimiters: string[] = [];
   let quote: "'" | '"' | undefined;
-  let lineStart = 0;
+  let lineStart = text.startsWith("\uFEFF") ? 1 : 0;
 
-  for (let i = 0; i < colOffset; i++) {
+  for (let i = lineStart; i < colOffset; i++) {
     const ch = text[i]!;
     if (quote !== undefined) {
       if (quote === '"' && ch === "\\") {
@@ -203,12 +200,11 @@ function isFlowBeforeColumn(
       }
       continue;
     }
-    if ((ch === '"' || ch === "'") && startsFlowValue(text, lineStart, i)) {
-      quote = ch;
-      continue;
-    }
-    if (ch === "[" || ch === "{") {
-      if (delimiters.length > 0 || startsFlowValue(text, lineStart, i)) {
+    if (ch === '"' || ch === "'" || ch === "[" || ch === "{") {
+      if (!startsFlowToken(text, lineStart, i, delimiters.length > 0)) continue;
+      if (ch === '"' || ch === "'") {
+        quote = ch;
+      } else {
         delimiters.push(ch);
       }
       continue;
@@ -281,7 +277,7 @@ function readFlowCollectionSpan(
   let i = start;
   while (i < end) {
     const ch = text[i]!;
-    if (ch === '"' || ch === "'") {
+    if ((ch === '"' || ch === "'") && startsFlowToken(text, start, i, true)) {
       const quoted = readQuotedSpan(text, i, end);
       if (!quoted) return undefined;
       i = quoted.end;
