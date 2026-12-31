@@ -45,6 +45,15 @@ function isHiddenInput(node: ElementNode, tag: string): boolean {
   );
 }
 
+function isLabelableControl(node: ElementNode): boolean {
+  const tag = node.tag.toLowerCase();
+  return (
+    tag === "select" ||
+    tag === "button" ||
+    (tag === "input" && !isHiddenInput(node, tag))
+  );
+}
+
 function isDisabledControl(
   node: ElementNode,
   tag: string,
@@ -89,6 +98,34 @@ function isEnabledNativeAction(
     return !isHiddenInput(node, tag);
   }
   return false;
+}
+
+function isAriaHidden(node: ElementNode): boolean {
+  return (attribute(node, "aria-hidden") ?? "").trim().toLowerCase() === "true";
+}
+
+function describeAction(
+  node: ElementNode,
+  tag: string,
+  text: string,
+  ariaLabel: string,
+  id: string | undefined,
+): string {
+  const label = ariaLabel || text;
+  if (id !== undefined && label) {
+    return `${tag} "${label}" (#${id})`;
+  }
+  if (id !== undefined) {
+    return `${tag} #${id}`;
+  }
+  if (label) {
+    return `${tag} "${label}"`;
+  }
+  const name = attribute(node, "name");
+  if (name !== undefined && name !== "") {
+    return `${tag} [name="${name}"]`;
+  }
+  return tag;
 }
 
 function textOf(nodes: readonly ViewNode[]): string {
@@ -189,11 +226,11 @@ export function accessibilityProblems(
       const wrappingLabel = ancestors.some((ancestor) => {
         if (
           ancestor.tag.toLowerCase() !== "label" ||
-          textOf(ancestor.children) === ""
+          textOf(ancestor.children) === "" ||
+          hasAttribute(ancestor, "for")
         )
           return false;
-        const target = attribute(ancestor, "for");
-        return target === undefined || (id !== undefined && target === id);
+        return true;
       });
       const matchingLabel =
         id !== undefined &&
@@ -223,6 +260,20 @@ export function accessibilityProblems(
       tabindexValue !== undefined &&
       tabindexValue < 0 &&
       isEnabledNativeAction(node, tag, ancestors);
+    const isSelfAriaHidden = isAriaHidden(node);
+    const isAncestorAriaHidden = ancestors.some(isAriaHidden);
+    const isHiddenOrInert =
+      hasAttribute(node, "hidden") ||
+      hasAttribute(node, "inert") ||
+      ancestors.some(
+        (ancestor) =>
+          hasAttribute(ancestor, "hidden") || hasAttribute(ancestor, "inert"),
+      );
+    const isKeyboardReachableHiddenAction =
+      (isSelfAriaHidden || isAncestorAriaHidden) &&
+      !isHiddenOrInert &&
+      (tabindexValue === undefined || tabindexValue >= 0) &&
+      isEnabledNativeAction(node, tag, ancestors);
 
     if (hasPositiveTabindex || hasInvalidRole) {
       problems.push({
@@ -234,6 +285,16 @@ export function accessibilityProblems(
       problems.push({
         rule: "keyboard",
         message: `Enabled ${tag} must not use negative tabindex.`,
+      });
+    }
+
+    if (isKeyboardReachableHiddenAction) {
+      const hiddenBy = isSelfAriaHidden
+        ? "aria-hidden"
+        : "an aria-hidden ancestor";
+      problems.push({
+        rule: "keyboard",
+        message: `Keyboard-reachable ${describeAction(node, tag, text, ariaLabel, id)} is hidden from assistive technology by ${hiddenBy}.`,
       });
     }
 
@@ -298,6 +359,21 @@ export function accessibilityProblems(
               ? `${referenceName} refers to missing id "${missingTargets[0]}".`
               : `${referenceName} refers to missing ids: ${missingTargets.map((target) => `"${target}"`).join(", ")}.`,
         });
+      }
+      if (referenceName === "for") {
+        const target = elements.find(
+          (candidate) => attribute(candidate, "id") === reference,
+        );
+        if (target !== undefined && !isLabelableControl(target)) {
+          const targetTag = target.tag.toLowerCase();
+          const targetDescription = isHiddenInput(target, targetTag)
+            ? 'input[type="hidden"]'
+            : targetTag;
+          problems.push({
+            rule: "label",
+            message: `label for must target a labelable control; id "${reference}" targets ${targetDescription}.`,
+          });
+        }
       }
     }
 

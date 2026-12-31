@@ -224,7 +224,9 @@ async function readFolderFiles(
         `Fixture reader must return Uint8Array for ${relativePath}`,
       );
     }
-    files.set(relativePath, data);
+    // Readers may reuse their backing buffer on the next call. Copy only the
+    // returned view so each revision keeps the bytes it actually read.
+    files.set(relativePath, new Uint8Array(data));
   }
   return files;
 }

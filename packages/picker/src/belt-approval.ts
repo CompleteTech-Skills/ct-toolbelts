@@ -47,13 +47,13 @@ export function providerGroupKey(provider: string | null): string {
 }
 
 export function hasFallbackLabelCollision(
-  items: readonly ApprovalItem[],
+  items: readonly Pick<ApprovalItem, "provider">[],
 ): boolean {
   return items.some((item) => item.provider === FALLBACK_PROVIDER_LABEL);
 }
 
 export function providerDisplayLabels(
-  items: readonly ApprovalItem[],
+  items: readonly Pick<ApprovalItem, "provider">[],
 ): ReadonlyMap<string, string> {
   const hasCollision = hasFallbackLabelCollision(items);
   const supplied = new Set(
@@ -202,6 +202,10 @@ export function beltApprovalView(
   request: ApprovalRequest,
   choices: readonly ViewNode[],
   details: ReadonlyMap<string, ChangedItem> | NoticeReviewBinding = new Map(),
+  submitOptions?: {
+    readonly submitAction: string;
+    readonly submitLabel: string;
+  },
 ): PickerView {
   const changes =
     details instanceof Map
@@ -279,7 +283,7 @@ export function beltApprovalView(
     body.push(el("h2", {}, `Items needing approval: ${ask.length}`));
     body.push(
       actionForm(
-        "approve-belt",
+        submitOptions?.submitAction ?? "approve-belt",
         { request: request.requestId },
         ...ask.flatMap((item) => [
           el("input", {
@@ -290,7 +294,17 @@ export function beltApprovalView(
         ]),
         ...askGroups(ask, labels, counts),
         ...choices,
-        el("button", { type: "submit" }, `Approve these ${ask.length} items`),
+        el(
+          "button",
+          submitOptions === undefined
+            ? { type: "submit" }
+            : {
+                type: "submit",
+                name: "page-action",
+                value: submitOptions.submitAction,
+              },
+          submitOptions?.submitLabel ?? `Approve these ${ask.length} items`,
+        ),
       ),
     );
   }
