@@ -9,7 +9,6 @@ import {
 import {
   serverOfferFieldName,
   SERVER_OFFER_REVIEW_ACTION,
-  type ServerOfferChoice,
 } from "../../../picker/src/server-offer-details.ts";
 import {
   serverOfferRemainderPreview,
@@ -131,7 +130,7 @@ export function createPiServerRemainderReview(
       server: offer.server,
       kind: offer.kind,
       decision: offer.server === server ? "refuse" : "unanswered",
-    })) satisfies ServerOfferChoice[];
+    }));
     const values = {
       action: [SERVER_OFFER_REVIEW_ACTION],
       ...Object.fromEntries(
