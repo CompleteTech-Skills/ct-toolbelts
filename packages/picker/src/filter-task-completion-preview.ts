@@ -85,9 +85,16 @@ function exampleNumbers(choices: readonly TaskCompletion[]): string[] {
   );
 }
 
-function completionButtons(choices: readonly TaskCompletion[], prefix: string) {
+// HTML replaces NUL and FormData replaces lone surrogates. Unicode mode
+// keeps valid pairs intact. Only use the replaced text for display.
+function displayText(value: string): string {
+  return value.replace(/[\u0000\p{Surrogate}]/gu, "\uFFFD");
+}
+
+function completionList(choices: readonly TaskCompletion[], prefix: string) {
   const namesakes = exampleNumbers(choices);
-  return choices.map(({ value, count, example }, index) => {
+  let unavailable = 0;
+  const items = choices.map(({ value, count, example }, index) => {
     // A generated suffix could also be the end of a real task.
     const ordinal = `Choice ${index + 1}. `;
     const origin =
@@ -95,6 +102,18 @@ function completionButtons(choices: readonly TaskCompletion[], prefix: string) {
         ? "task worked out by Tool Belts"
         : "task stated by the source";
     const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${example.name} (${example.kind}${namesakes[index]}), ${origin}.`;
+    const displayed = displayText(value);
+    if (displayed !== value) {
+      unavailable++;
+      return el(
+        "li",
+        {},
+        ordinal,
+        "Unavailable. This task contains a character that cannot be submitted exactly. ",
+        displayed,
+        details,
+      );
+    }
     // Only elide a long prefix already printed above the list. Keep every ending.
     const shorten =
       prefix.length > 40 &&
@@ -117,6 +136,7 @@ function completionButtons(choices: readonly TaskCompletion[], prefix: string) {
       ),
     );
   });
+  return { list: el("ul", {}, ...items), unavailable };
 }
 
 export function taskCompletionPreviewView(
@@ -125,30 +145,34 @@ export function taskCompletionPreviewView(
   prefix = "",
 ): PickerView {
   const choices = buildTaskCompletionPreview(entries, filters, prefix);
+  const displayedPrefix = displayText(prefix);
+  const heading = el(
+    "h2",
+    {},
+    prefix ? `Tasks starting with “${displayedPrefix}”` : "Available tasks",
+  );
+  const title = "Choose a task";
+  if (choices.length === 0) {
+    const empty =
+      "No matching tasks. Try a shorter prefix or change the filters.";
+    return { title, body: [heading, el("p", {}, empty)], announcement: empty };
+  }
+
+  const { list, unavailable } = completionList(choices, displayedPrefix);
   const hidden: Record<string, string> = {};
   if (filters.category !== undefined) hidden.category = filters.category;
   if (filters.kind !== undefined) hidden.kind = filters.kind;
-  const empty =
-    "No matching tasks. Try a shorter prefix or change the filters.";
+  const summary = `${choices.length} matching ${choices.length === 1 ? "task" : "tasks"}`;
   return {
-    title: "Choose a task",
+    title,
     body: [
-      el(
-        "h2",
-        {},
-        prefix ? `Tasks starting with “${prefix}”` : "Available tasks",
-      ),
-      choices.length === 0
-        ? el("p", {}, empty)
-        : actionForm(
-            "filter-index",
-            hidden,
-            el("ul", {}, ...completionButtons(choices, prefix)),
-          ),
+      heading,
+      unavailable === choices.length
+        ? list
+        : actionForm("filter-index", hidden, list),
     ],
-    announcement:
-      choices.length === 0
-        ? empty
-        : `${choices.length} matching ${choices.length === 1 ? "task" : "tasks"}`,
+    announcement: unavailable
+      ? `${summary}, ${unavailable} unavailable`
+      : summary,
   };
 }

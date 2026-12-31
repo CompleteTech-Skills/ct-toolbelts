@@ -44,14 +44,15 @@ function elements(nodes, tag) {
   );
 }
 
-// HTML normalizes raw newlines before decoding character references. Parse
-// the quoted attributes emitted by renderNodes for the picker controls.
+// HTML normalizes raw newlines before decoding character references and
+// replaces NUL in quoted attributes with the replacement character.
 function renderedAttributes(control) {
   const html = renderNodes([control]).replace(/\r\n?/g, "\n");
   const tag = html.slice(0, html.indexOf(">"));
   const attrs = {};
   for (const [, name, value] of tag.matchAll(/ ([\w-]+)="([^"]*)"/g)) {
     attrs[name] = value
+      .replaceAll("\0", "\uFFFD")
       .replaceAll("&#13;", "\r")
       .replaceAll("&#39;", "'")
       .replaceAll("&quot;", '"')
@@ -285,6 +286,58 @@ test("rendered task buttons preserve CRLF, CR, LF and literal references through
     const [submitted] = submissions(view, entries);
     assert.equal(submitted.filters.task, "convert " + object);
   }
+});
+
+for (const [name, character] of [
+  ["a lone high surrogate", "\uD800"],
+  ["a lone low surrogate", "\uDC00"],
+  ["NUL", "\0"],
+]) {
+  test(
+    "a task containing " + name + " explains why it cannot be submitted",
+    () => {
+      const entries = [
+        entry("one", "Converter", ["a" + character + "b"], { kind: "tool" }),
+      ];
+      const view = taskCompletionPreviewView(entries, {});
+      assert.deepEqual(elements(view.body, "button"), []);
+      assert.deepEqual(elements(view.body, "form"), []);
+      assert.deepEqual(accessibilityProblems(view), []);
+      assert.match(view.announcement, /1 unavailable/i);
+      const html = renderNodes(view.body);
+      assert.ok(!html.includes(character));
+      assert.match(html, /unavailable.*cannot be submitted exactly/i);
+      assert.match(html, /1 result.*Converter.*task stated by the source/);
+    },
+  );
+}
+
+test("only exact choices submit alongside tasks that would turn into the same text", () => {
+  const entries = [
+    entry("invalid", "Unavailable example", ["a\0b", "a\uD800b"]),
+    entry("replacement", "Literal replacement", ["a\uFFFDb"]),
+    entry("pair", "Surrogate pair", ["a\uD83D\uDCC4b"]),
+  ];
+  const view = taskCompletionPreviewView(
+    entries,
+    { task: "CONVERT A\0B" },
+    "convert a",
+  );
+  assert.deepEqual(
+    submissions(view, entries).map(({ filters }) => filters.task),
+    ["convert a\uFFFDb", "convert a\uD83D\uDCC4b"],
+  );
+  assert.match(view.announcement, /4 matching tasks.*2 unavailable/i);
+});
+
+test("a long prefix ending inside a surrogate pair keeps the complete task visible", () => {
+  const common = "a".repeat(42);
+  const task = "convert " + common + "📄";
+  const entries = [entry("one", "One", [common + "📄"])];
+  const view = taskCompletionPreviewView(entries, {}, task.slice(0, -1));
+  assert.ok(renderNodes(view.body).isWellFormed());
+  assert.ok(elements(view.body, "button")[0].children.join("").includes(task));
+  assert.equal(submissions(view, entries)[0].filters.task, task);
 });
 
 test("a refreshed scope or unmatched prefix leaves no stale choice", () => {
