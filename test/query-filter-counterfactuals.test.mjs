@@ -99,6 +99,24 @@ test("kind-only filtering has a zero gain when no text match is hidden", () => {
   assert.deepEqual(result.filterCounterfactuals.additionalMatches, { kind: 0 });
 });
 
+test("filter-only queries count every entry when the only filter is removed", () => {
+  for (const entries of [
+    [
+      entry("skill", { kind: marked("skill") }),
+      entry("tool", { kind: marked("tool") }),
+    ],
+    [],
+  ]) {
+    const query = { filters: { kind: "skill" } };
+    const result = searchIndexWithCounterfactuals(entries, query);
+    const base = searchIndex(entries, query);
+    assert.deepEqual(result.filterCounterfactuals, {
+      hiddenMatches: base.hidden.total,
+      additionalMatches: { kind: entries.length - base.total },
+    });
+  }
+});
+
 test("offsets do not change totals, and zero individual gains differ from no hidden matches", () => {
   const entries = [
     entry("hidden", {
