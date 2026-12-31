@@ -114,6 +114,31 @@ function assertMatchResolvesAgainstDetail(match, detail) {
   );
 }
 
+function resolveHitDetails(session, hits) {
+  const detailsById = new Map();
+  for (const hit of [...hits].reverse()) {
+    const detail = session.details(hit.id);
+    assert.ok(detail !== undefined, `missing detail for ${hit.id}`);
+    assert.equal(detail.id, hit.id);
+    assert.ok(hit.matched.length > 0);
+    for (const match of hit.matched) {
+      assertMatchResolvesAgainstDetail(match, detail);
+    }
+    detailsById.set(hit.id, detail);
+  }
+  return detailsById;
+}
+
+function assertFilteredHits(session, hits, expectedEvidence) {
+  assert.deepEqual(
+    hits.map(({ id, matched }) => ({ id, matched })),
+    expectedEvidence,
+  );
+  const details = resolveHitDetails(session, hits);
+  assert.deepEqual(session.rankedEvidence(), expectedEvidence);
+  return details;
+}
+
 test("traces compact namesake hits back to stated task, worked-out task, and use case in reverse order", () => {
   const index = memoryIndex(makeFixture());
   const session = startLocalQuery(index, { text: "manifest", limit: 1 });
@@ -133,17 +158,7 @@ test("traces compact namesake hits back to stated task, worked-out task, and use
   }
 
   // Request details in reverse result order and resolve every matched field.
-  const detailsById = new Map();
-  for (const hit of [...hits].reverse()) {
-    const detail = session.details(hit.id);
-    assert.ok(detail !== undefined, `missing detail for ${hit.id}`);
-    assert.equal(detail.id, hit.id);
-    assert.ok(hit.matched.length > 0);
-    for (const match of hit.matched) {
-      assertMatchResolvesAgainstDetail(match, detail);
-    }
-    detailsById.set(hit.id, detail);
-  }
+  const detailsById = resolveHitDetails(session, hits);
 
   // Verify the three distinct match sources and origins.
   const statedHit = hits.find((hit) => hit.id === "guard-stated-task");
@@ -219,27 +234,24 @@ test("hides one namesake when a filter changes and reports hidden reason and sur
     byCategory.result.hidden.best.map(({ id, hiddenBy }) => ({ id, hiddenBy })),
     [{ id: "guard-worked-out-task", hiddenBy: ["category"] }],
   );
-  assert.deepEqual(
-    categoryResult.hits.map((hit) => hit.id),
-    ["guard-stated-task", "guard-use-case"],
-  );
-  for (const hit of [...categoryResult.hits].reverse()) {
-    const detail = byCategory.details(hit.id);
-    assert.ok(detail !== undefined);
-    for (const match of hit.matched) {
-      assertMatchResolvesAgainstDetail(match, detail);
-    }
-    assert.ok(
-      hit.matched.some(
-        (match) =>
-          match.field === "category" && match.word === "testing-and-quality",
-      ),
-    );
-  }
-  assert.deepEqual(
-    byCategory.rankedEvidence(),
-    categoryResult.hits.map(({ id, matched }) => ({ id, matched })),
-  );
+  const categoryDetails = assertFilteredHits(byCategory, categoryResult.hits, [
+    {
+      id: "guard-stated-task",
+      matched: [
+        { field: "category", word: "testing-and-quality" },
+        { field: "task", word: "manifest" },
+      ],
+    },
+    {
+      id: "guard-use-case",
+      matched: [
+        { field: "category", word: "testing-and-quality" },
+        { field: "useCase", word: "manifest" },
+      ],
+    },
+  ]);
+  assert.equal(categoryDetails.get("guard-stated-task").tasks.origin, "stated");
+  assert.equal(categoryDetails.get("guard-use-case").useCases.origin, "stated");
 
   // Task filter hides the use-case-only namesake while keeping both task matches.
   const byTask = startLocalQuery(index, {
@@ -254,20 +266,27 @@ test("hides one namesake when a filter changes and reports hidden reason and sur
     byTask.result.hidden.best.map(({ id, hiddenBy }) => ({ id, hiddenBy })),
     [{ id: "guard-use-case", hiddenBy: ["task"] }],
   );
-  assert.deepEqual(
-    taskResult.hits.map((hit) => hit.id),
-    ["guard-stated-task", "guard-worked-out-task"],
-  );
-  for (const hit of [...taskResult.hits].reverse()) {
-    const detail = byTask.details(hit.id);
-    assert.ok(detail !== undefined);
-    for (const match of hit.matched) {
-      assertMatchResolvesAgainstDetail(match, detail);
-    }
-  }
-  assert.deepEqual(
-    byTask.rankedEvidence(),
-    taskResult.hits.map(({ id, matched }) => ({ id, matched })),
+  const taskDetails = assertFilteredHits(byTask, taskResult.hits, [
+    {
+      id: "guard-stated-task",
+      matched: [
+        { field: "task", word: "manifest" },
+        { field: "task", word: "bundle" },
+      ],
+    },
+    {
+      id: "guard-worked-out-task",
+      matched: [
+        { field: "task", word: "manifest" },
+        { field: "task", word: "bundle" },
+        { field: "description", word: "manifest" },
+      ],
+    },
+  ]);
+  assert.equal(taskDetails.get("guard-stated-task").tasks.origin, "stated");
+  assert.equal(
+    taskDetails.get("guard-worked-out-task").tasks.origin,
+    "worked-out",
   );
 });
 
