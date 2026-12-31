@@ -104,7 +104,10 @@ function formValuesOf(form) {
   const values = {};
   for (const input of findElements(
     form.children,
-    (node) => node.tag === "input" && node.attrs.type === "hidden",
+    (node) =>
+      node.tag === "input" &&
+      node.attrs.type === "hidden" &&
+      node.attrs.disabled === undefined,
   )) {
     const { name, value } = input.attrs;
     if (typeof name === "string" && typeof value === "string") {
@@ -119,7 +122,11 @@ function findFormByButtonId(view, buttonId) {
     (form) =>
       findElements(
         form.children,
-        (node) => node.tag === "button" && node.attrs.id === buttonId,
+        (node) =>
+          node.tag === "button" &&
+          node.attrs.id === buttonId &&
+          node.attrs.type === "submit" &&
+          node.attrs.disabled === undefined,
       ).length > 0,
   );
 }
@@ -134,36 +141,46 @@ function findFilterForm(view) {
   );
 }
 
-function readSelectedOption(form, name) {
+function readFilterOption(form, name, requested) {
   const select = findElements(
     form.children,
-    (node) => node.tag === "select" && node.attrs.name === name,
+    (node) =>
+      node.tag === "select" &&
+      node.attrs.name === name &&
+      node.attrs.disabled === undefined,
   )[0];
-  assert.ok(select, `expected select[name="${name}"]`);
-  const selected = findElements(
+  assert.ok(select, `expected enabled select[name="${name}"]`);
+  const options = findElements(
     select.children,
-    (node) => node.tag === "option" && node.attrs.selected === true,
-  )[0];
-  return selected ? selected.attrs.value : "";
+    (node) => node.tag === "option" && node.attrs.disabled === undefined,
+  );
+  const option =
+    requested === undefined
+      ? (options.find((node) => node.attrs.selected === true) ?? options[0])
+      : options.find((node) => node.attrs.value === requested);
+  assert.ok(
+    option,
+    `expected enabled ${name} option for ${requested ?? "current selection"}`,
+  );
+  return option.attrs.value;
 }
 
 function submitFilterForm(index, view, overrides, previous) {
-  const form = findFilterForm(view);
-  assert.ok(form, "expected filter form in view");
-  const values = { ...formValuesOf(form) };
+  const form = findFormByButtonId(view, "filter-submit");
+  assert.ok(form, "expected enabled filter submit button");
+  const values = formValuesOf(form);
   for (const name of ["task", "category", "kind"]) {
-    values[name] = [readSelectedOption(form, name)];
+    values[name] = [readFilterOption(form, name, overrides[name])];
   }
   const textInput = findElements(
     form.children,
-    (node) => node.tag === "input" && node.attrs.name === "text",
+    (node) =>
+      node.tag === "input" &&
+      node.attrs.name === "text" &&
+      node.attrs.disabled === undefined,
   )[0];
-  if (textInput && typeof textInput.attrs.value === "string") {
-    values.text = [textInput.attrs.value];
-  }
-  for (const [key, value] of Object.entries(overrides)) {
-    values[key] = [value];
-  }
+  assert.ok(textInput, "expected enabled search input");
+  values.text = [textInput.attrs.value];
   const outcome = handleFilteredNavigation(
     index,
     values,
@@ -171,6 +188,102 @@ function submitFilterForm(index, view, overrides, previous) {
   );
   assert.equal(outcome.ok, true);
   return outcome;
+}
+
+function checkedQuery(nav, expectedFilters) {
+  const { text, filters } = nav.state;
+  assert.equal(text, QUERY_TEXT);
+  assert.deepEqual(filters, expectedFilters);
+  assert.deepEqual(accessibilityProblems(nav.view), []);
+  return { text, filters };
+}
+
+function checkRecoverySection(entries, filters, suggestions) {
+  const section = filterRecoveryKindExamplesSection(entries, filters);
+  assert.ok(section);
+  assert.deepEqual(
+    accessibilityProblems({
+      title: "Browse index",
+      body: [section],
+      announcement: null,
+    }),
+    [],
+  );
+
+  const expectedText = {
+    [SKILL_ID]: `Lantern Guard (skill) — matching task (${PUNCTUATED_TASK}): stated by the source`,
+    [TOOL_ID]: `Lantern Guard CLI (tool) — matching task (${PUNCTUATED_TASK}): stated by the source — matching category (testing-and-quality): stated by the source`,
+  };
+  const groups = findElements(
+    section.children,
+    (node) => node.tag === "section",
+  );
+  assert.equal(groups.length, suggestions.length);
+  for (const { filter, examples } of suggestions) {
+    const group = groups.find(
+      (node) => node.attrs.id === `filter-recovery-group-${filter}`,
+    );
+    assert.ok(group, `expected recovery group for ${filter}`);
+    const items = findElements(group.children, (node) => node.tag === "li");
+    assert.deepEqual(
+      items.map(textOf),
+      examples.map(({ id }) => expectedText[id]),
+    );
+
+    const form = findFormByButtonId(
+      { body: group.children },
+      `filter-recovery-remove-${filter}`,
+    );
+    assert.ok(form, `expected ${filter} removal in its own group`);
+    assert.equal(textOf(form), `Remove the ${filter} filter (1 result)`);
+    const values = formValuesOf(form);
+    assert.deepEqual(values.action, ["filter-index"]);
+    const parsed = readIndexFilters(values);
+    assert.equal(parsed.ok, true);
+    const remaining = { ...filters };
+    delete remaining[filter];
+    assert.deepEqual(parsed.filters, remaining);
+    assert.deepEqual(
+      applyIndexFilters(entries, parsed.filters).map((entry) => entry.id),
+      examples.map((example) => example.id),
+    );
+  }
+}
+
+function recoverHidden(index, nav, { filter, examples }) {
+  const form = findFormByButtonId(nav.view, `clear-hidden-${filter}`);
+  assert.ok(form, `expected clear-hidden-${filter} control`);
+  const remaining = { ...nav.state.filters };
+  delete remaining[filter];
+  const values = formValuesOf(form);
+  assert.deepEqual(values.text, [QUERY_TEXT]);
+  assert.equal(values[filter], undefined);
+  for (const [name, value] of Object.entries(remaining)) {
+    assert.deepEqual(values[name], [value]);
+  }
+  const recovered = handleFilteredNavigation(index, values, {
+    previous: nav.state,
+  });
+  assert.equal(recovered.ok, true);
+  checkedQuery(recovered, remaining);
+  assert.equal(recovered.state.result?.total, examples.length);
+  assert.deepEqual(
+    recovered.state.result?.hits.map((hit) => hit.id),
+    examples.map((example) => example.id),
+  );
+  // Each removal in this fixture reveals just one entry.
+  const [row] = findElements(
+    recovered.view.body,
+    (node) => node.tag === "li" && node.attrs.id === "result-item-0",
+  );
+  assert.ok(row, "expected a recovered result row");
+  assert.deepEqual(
+    findElements(row.children, (node) => node.tag === "h3").map(textOf),
+    [examples[0].name],
+  );
+  const rowText = textOf(row);
+  assert.ok(rowText.includes(`${PUNCTUATED_TASK} (stated by the source)`));
+  return { nav: recovered, rowText };
 }
 
 function originTextForStatus(status) {
@@ -205,13 +318,6 @@ test("cross-checks recovery examples against hidden detail from inferred categor
 
   // Step 1: start from an inferred category mismatch that hides the only matching skill
   // (and also hides the similarly named tool).
-  const initialQuery = {
-    text: QUERY_TEXT,
-    filters: {
-      task: PUNCTUATED_TASK,
-      category: "documents-and-files",
-    },
-  };
   const initialNav = handleFilteredNavigation(
     index,
     {
@@ -225,7 +331,10 @@ test("cross-checks recovery examples against hidden detail from inferred categor
   assert.equal(initialNav.ok, true);
   assert.equal(initialNav.state.result?.total, 0);
   assert.equal(initialNav.state.result?.hidden.total, 2);
-  assert.deepEqual(accessibilityProblems(initialNav.view), []);
+  const initialQuery = checkedQuery(initialNav, {
+    task: PUNCTUATED_TASK,
+    category: "documents-and-files",
+  });
 
   const skillHiddenBefore = queryHiddenMatchDetail(
     enriched,
@@ -259,17 +368,31 @@ test("cross-checks recovery examples against hidden detail from inferred categor
     initialNav.state,
     rawEntries,
   );
+  assert.deepEqual(accessibilityProblems(hiddenPages.view), []);
   const reviewForm = findFormByButtonId(
     hiddenPages.view,
     "review-hidden-matches",
   );
   assert.ok(reviewForm, "expected review-hidden-matches control");
   assert.equal(hiddenPages.handle(formValuesOf(reviewForm)), true);
-  const hiddenHtml = renderNodes(hiddenPages.view.body);
-  assert.match(hiddenHtml, /Lantern Guard<\/h3>/);
-  assert.match(hiddenHtml, /security \(inferred by Tool Belts\)/);
-  assert.match(hiddenHtml, /Lantern Guard CLI<\/h3>/);
-  assert.match(hiddenHtml, /testing-and-quality \(stated by the source\)/);
+  const hiddenRows = findElements(
+    hiddenPages.view.body,
+    (node) => node.tag === "li",
+  );
+  assert.deepEqual(
+    new Set(
+      hiddenRows.map((row) =>
+        findElements(
+          row.children,
+          (node) => node.tag === "h3" || node.tag === "dd",
+        ).map(textOf),
+      ),
+    ),
+    new Set([
+      ["Lantern Guard", "security (inferred by Tool Belts)"],
+      ["Lantern Guard CLI", "testing-and-quality (stated by the source)"],
+    ]),
+  );
   assert.deepEqual(accessibilityProblems(hiddenPages.view), []);
 
   // Step 2: add the second type constraint ("skill") through the rendered filter form.
@@ -285,17 +408,18 @@ test("cross-checks recovery examples against hidden detail from inferred categor
     kind: "skill",
   };
   assert.equal(constrainedNav.state.result?.total, 0);
-  assert.deepEqual(constrainedNav.state.filters, constrainedFilters);
-  assert.deepEqual(accessibilityProblems(constrainedNav.view), []);
+  const constrainedQuery = checkedQuery(constrainedNav, constrainedFilters);
 
-  const skillHiddenConstrained = queryHiddenMatchDetail(enriched, SKILL_ID, {
-    text: QUERY_TEXT,
-    filters: constrainedFilters,
-  });
-  const toolHiddenConstrained = queryHiddenMatchDetail(enriched, TOOL_ID, {
-    text: QUERY_TEXT,
-    filters: constrainedFilters,
-  });
+  const skillHiddenConstrained = queryHiddenMatchDetail(
+    enriched,
+    SKILL_ID,
+    constrainedQuery,
+  );
+  const toolHiddenConstrained = queryHiddenMatchDetail(
+    enriched,
+    TOOL_ID,
+    constrainedQuery,
+  );
   assert.deepEqual(skillHiddenConstrained.failures, [
     {
       field: "category",
@@ -344,67 +468,12 @@ test("cross-checks recovery examples against hidden detail from inferred categor
     },
   ]);
 
-  const recoverySection = filterRecoveryKindExamplesSection(
-    enriched,
-    constrainedFilters,
+  checkRecoverySection(enriched, constrainedFilters, recovery.suggestions);
+  const { nav: recoveredNav, rowText: recoveredRowText } = recoverHidden(
+    index,
+    constrainedNav,
+    recovery.suggestions[0],
   );
-  assert.ok(recoverySection);
-  assert.deepEqual(
-    accessibilityProblems({
-      title: "Browse index",
-      body: [recoverySection],
-      announcement: null,
-    }),
-    [],
-  );
-
-  // Exercise the rendered recovery control for removing category.
-  const removeCategoryForm = findFormByButtonId(
-    { body: [recoverySection] },
-    "filter-recovery-remove-category",
-  );
-  assert.ok(removeCategoryForm, "expected category recovery form");
-  const removeCategoryValues = formValuesOf(removeCategoryForm);
-  const parsedRecovery = readIndexFilters(removeCategoryValues);
-  assert.equal(parsedRecovery.ok, true);
-  assert.deepEqual(parsedRecovery.filters, {
-    task: PUNCTUATED_TASK,
-    kind: "skill",
-  });
-  const recoveredByFilterView = applyIndexFilters(
-    enriched,
-    parsedRecovery.filters,
-  );
-  assert.deepEqual(
-    recoveredByFilterView.map((entry) => entry.id),
-    [SKILL_ID],
-  );
-
-  // Exercise the rendered hidden-section recovery control in filtered navigation.
-  const navClearCategory = findFormByButtonId(
-    constrainedNav.view,
-    "clear-hidden-category",
-  );
-  assert.ok(navClearCategory, "expected clear-hidden-category control");
-  const navClearValues = formValuesOf(navClearCategory);
-  assert.deepEqual(navClearValues.text, [QUERY_TEXT]);
-  assert.deepEqual(navClearValues.task, [PUNCTUATED_TASK]);
-  assert.deepEqual(navClearValues.kind, ["skill"]);
-  assert.equal(navClearValues.category, undefined);
-
-  const recoveredNav = handleFilteredNavigation(index, navClearValues, {
-    previous: constrainedNav.state,
-  });
-  assert.equal(recoveredNav.ok, true);
-  assert.equal(recoveredNav.state.result?.total, 1);
-  assert.deepEqual(
-    recoveredNav.state.result?.hits.map((hit) => hit.id),
-    [SKILL_ID],
-  );
-  assert.deepEqual(recoveredNav.state.filters, {
-    task: PUNCTUATED_TASK,
-    kind: "skill",
-  });
 
   // Compare provenance shown in the recovered row with the hidden detail before recovery.
   const hiddenCategoryFailure = skillHiddenConstrained.failures.find(
@@ -419,25 +488,15 @@ test("cross-checks recovery examples against hidden detail from inferred categor
   // After removing category, category is no longer an active filter in the example metadata.
   assert.equal(recovery.suggestions[0].examples[0].categoryOrigin, null);
 
-  const recoveredRowText = textOf(
-    findElements(
-      recoveredNav.view.body,
-      (node) => node.tag === "li" && node.attrs.id === "result-item-0",
-    )[0],
-  );
   assert.ok(
     recoveredRowText.includes(
       `${hiddenCategoryFailure.stored.value} (${originTextForStatus(hiddenCategoryFailure.stored.status)})`,
     ),
     `expected recovered row to include category provenance, got: ${recoveredRowText}`,
   );
-  assert.ok(
-    recoveredRowText.includes(`${PUNCTUATED_TASK} (stated by the source)`),
-    `expected recovered row to include punctuated task provenance, got: ${recoveredRowText}`,
-  );
 
   // Also check indexFilterView row text for the same recovered filters.
-  const filterView = indexFilterView(enriched, parsedRecovery.filters);
+  const filterView = indexFilterView(enriched, recoveredNav.state.filters);
   const filterViewHtml = renderNodes(filterView.body);
   assert.match(filterViewHtml, /security \(worked out by Tool Belts\)/);
   assert.match(
@@ -451,7 +510,7 @@ test("cross-checks recovery examples against hidden detail from inferred categor
   const dualNav = submitFilterForm(
     index,
     recoveredNav.view,
-    { category: "testing-and-quality", kind: "skill" },
+    { category: "testing-and-quality" },
     recoveredNav.state,
   );
   const dualFilters = {
@@ -460,51 +519,39 @@ test("cross-checks recovery examples against hidden detail from inferred categor
     kind: "skill",
   };
   assert.equal(dualNav.state.result?.total, 0);
-  assert.deepEqual(dualNav.state.filters, dualFilters);
+  const dualQuery = checkedQuery(dualNav, dualFilters);
 
   const dualRecovery = buildFilterRecoveryKindExamples(enriched, dualFilters);
-  assert.deepEqual(
-    dualRecovery.suggestions.map((s) => ({
-      filter: s.filter,
-      found: s.found,
-      ids: s.examples.map((e) => e.id),
-    })),
-    [
-      { filter: "category", found: 1, ids: [SKILL_ID] },
-      { filter: "kind", found: 1, ids: [TOOL_ID] },
-    ],
-  );
+  assert.deepEqual(dualRecovery.suggestions, [
+    recovery.suggestions[0],
+    {
+      filter: "kind",
+      found: 1,
+      examples: [
+        {
+          id: TOOL_ID,
+          name: "Lantern Guard CLI",
+          kind: "tool",
+          taskOrigin: "stated",
+          categoryOrigin: "stated",
+        },
+      ],
+    },
+  ]);
+  checkRecoverySection(enriched, dualFilters, dualRecovery.suggestions);
 
-  const dualSection = filterRecoveryKindExamplesSection(enriched, dualFilters);
-  assert.ok(dualSection);
-
-  // Removing kind exposes the similarly named tool with its stated category.
-  const kindRemoval = dualRecovery.suggestions.find(
-    (suggestion) => suggestion.filter === "kind",
-  );
-  assert.ok(kindRemoval);
-  assert.equal(kindRemoval.examples[0].categoryOrigin, "stated");
-  assert.equal(kindRemoval.examples[0].taskOrigin, "stated");
-  const removeKindForm = findFormByButtonId(
-    { body: [dualSection] },
-    "filter-recovery-remove-kind",
-  );
-  assert.ok(removeKindForm);
-  const parsedRemoveKind = readIndexFilters(formValuesOf(removeKindForm));
-  assert.equal(parsedRemoveKind.ok, true);
-  assert.deepEqual(parsedRemoveKind.filters, {
-    task: PUNCTUATED_TASK,
-    category: "testing-and-quality",
-  });
-  assert.deepEqual(
-    applyIndexFilters(enriched, parsedRemoveKind.filters).map((e) => e.id),
-    [TOOL_ID],
-  );
-
+  const skillHiddenDual = queryHiddenMatchDetail(enriched, SKILL_ID, dualQuery);
+  assert.deepEqual(skillHiddenDual.failures, [
+    {
+      field: "category",
+      requested: "testing-and-quality",
+      stored: { status: "inferred", value: "security" },
+    },
+  ]);
   const toolHiddenBeforeKindRemoval = queryHiddenMatchDetail(
     enriched,
     TOOL_ID,
-    { text: QUERY_TEXT, filters: dualFilters },
+    dualQuery,
   );
   assert.deepEqual(toolHiddenBeforeKindRemoval.failures, [
     {
@@ -514,23 +561,13 @@ test("cross-checks recovery examples against hidden detail from inferred categor
     },
   ]);
 
-  const navClearKind = findFormByButtonId(dualNav.view, "clear-hidden-kind");
-  assert.ok(navClearKind);
-  const toolRecoveredNav = handleFilteredNavigation(
+  // Start both recoveries from the same empty view.
+  const [removeCategory, removeKind] = dualRecovery.suggestions;
+  recoverHidden(index, dualNav, removeCategory);
+  const { nav: toolRecoveredNav, rowText: toolRowText } = recoverHidden(
     index,
-    formValuesOf(navClearKind),
-    { previous: dualNav.state },
-  );
-  assert.equal(toolRecoveredNav.ok, true);
-  assert.deepEqual(
-    toolRecoveredNav.state.result?.hits.map((hit) => hit.id),
-    [TOOL_ID],
-  );
-  const toolRowText = textOf(
-    findElements(
-      toolRecoveredNav.view.body,
-      (node) => node.tag === "li" && node.attrs.id === "result-item-0",
-    )[0],
+    dualNav,
+    removeKind,
   );
   assert.ok(
     toolRowText.includes("testing-and-quality (stated by the source)"),
@@ -541,31 +578,23 @@ test("cross-checks recovery examples against hidden detail from inferred categor
     `expected tool row to show stated kind provenance, got: ${toolRowText}`,
   );
 
-  // Step 4: return to the original empty result through the rendered filter controls.
+  // Step 4: return to the constrained empty result without reselecting the task.
   const returnedNav = submitFilterForm(
     index,
     toolRecoveredNav.view,
-    {
-      task: PUNCTUATED_TASK,
-      category: "documents-and-files",
-      kind: "skill",
-    },
+    { category: "documents-and-files", kind: "skill" },
     toolRecoveredNav.state,
   );
   assert.equal(returnedNav.state.result?.total, 0);
-  assert.deepEqual(returnedNav.state.filters, constrainedFilters);
+  const returnedQuery = checkedQuery(returnedNav, constrainedFilters);
   assert.deepEqual(
-    buildFilterRecoveryKindExamples(enriched, returnedNav.state.filters),
+    buildFilterRecoveryKindExamples(enriched, returnedQuery.filters),
     recovery,
   );
   assert.deepEqual(
-    queryHiddenMatchDetail(enriched, SKILL_ID, {
-      text: QUERY_TEXT,
-      filters: returnedNav.state.filters,
-    }),
+    queryHiddenMatchDetail(enriched, SKILL_ID, returnedQuery),
     skillHiddenConstrained,
   );
-  assert.deepEqual(accessibilityProblems(returnedNav.view), []);
 
   // Raw stored index entries must remain completely unchanged.
   assert.deepEqual(index.all(), storedBefore);
@@ -582,9 +611,10 @@ test("preserves punctuated task values and never substitutes similarly named ent
   };
 
   const view = indexFilterView(entries, filters);
+  assert.deepEqual(accessibilityProblems(view), []);
   const form = findFilterForm(view);
   assert.ok(form, "expected filter form");
-  assert.equal(readSelectedOption(form, "task"), PUNCTUATED_TASK);
+  assert.equal(readFilterOption(form, "task"), PUNCTUATED_TASK);
 
   const missing = queryHiddenMatchDetail(entries, "skill:does-not-exist", {
     text: QUERY_TEXT,
