@@ -326,7 +326,17 @@ test("handleFilteredNavigation keeps same-task different-capitalization entries 
     "Link Checker Title",
   ]);
   assert.deepEqual(categoryCounts(taskOutcome.view), [
+    "software-development (0)",
+    "testing-and-quality (0)",
+    "security (0)",
+    "infrastructure (0)",
+    "data-and-analysis (0)",
     "documents-and-files (1)",
+    "design-and-media (0)",
+    "writing-and-content (0)",
+    "research-and-search (0)",
+    "communication (0)",
+    "business-and-finance (0)",
     "other (1)",
   ]);
   assert.equal(taskOutcome.view.announcement, "2 of 2 results, page 1.");
@@ -460,7 +470,20 @@ test("same-object different-verb task choice isolates its entry and preserves or
     initial.state.result?.hits.map((hit) => hit.id),
     ["belt:rotate-secrets"],
   );
-  assert.deepEqual(categoryCounts(initial.view), ["infrastructure (1)"]);
+  assert.deepEqual(categoryCounts(initial.view), [
+    "software-development (0)",
+    "testing-and-quality (0)",
+    "security (0)",
+    "infrastructure (1)",
+    "data-and-analysis (0)",
+    "documents-and-files (0)",
+    "design-and-media (0)",
+    "writing-and-content (0)",
+    "research-and-search (0)",
+    "communication (0)",
+    "business-and-finance (0)",
+    "other (0)",
+  ]);
   assert.deepEqual(accessibilityProblems(initial.view), []);
 
   const initialHtml = renderNodes(initial.view.body);
