@@ -1,0 +1,332 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { combineSearchResults } from "../packages/core/src/combined-search-results.ts";
+import { draftRemainingOptions } from "../packages/core/src/draft-remaining-options.ts";
+import { startPartialBeltCompletion } from "../packages/core/src/partial-belt-completion.ts";
+import { buildSaveQuestion } from "../packages/core/src/save-question.ts";
+
+function page(source, ...paths) {
+  return combineSearchResults({
+    found: [
+      {
+        source,
+        more: false,
+        results: paths.map((path) => ({
+          source,
+          name: "checker",
+          repo: "Example/Checks",
+          ...(path === undefined ? {} : { path }),
+          listingUrl: `https://example.com/${source}/${path}`,
+          scores: [],
+        })),
+      },
+    ],
+    skipped: [],
+  });
+}
+
+function skill(hit) {
+  return {
+    ref: { kind: "skill", id: hit.id },
+    item: {
+      kind: "skill",
+      name: hit.name,
+      repo: "github.com/example/checks",
+      path: hit.origin.path,
+      commit: "a".repeat(40),
+    },
+    foundOn: hit.foundOn[0],
+  };
+}
+
+function start(needs, searchResults) {
+  return startPartialBeltCompletion({
+    needs,
+    discovery: {
+      next: "single-items",
+      matches: [],
+      message: "",
+      publicUnavailable: false,
+    },
+    searchResults,
+  });
+}
+
+function checkSaveSet(completion, ...expected) {
+  const pairs = expected.map(({ ref, item }) => ({ ref, item }));
+  assert.deepEqual(completion.added(), pairs);
+  const question = buildSaveQuestion({
+    candidates: completion.added(),
+    events: [],
+    job: "check a site",
+    takenNames: [],
+  });
+  assert.deepEqual(
+    question.items.map(({ ref, item }) => ({ ref, item })),
+    pairs,
+  );
+}
+
+test("a shared choice stays visible for other missing needs without covering them", async () => {
+  const results = page("skills.sh", "a", "b", "c");
+  const [shared, second, third] = results.results;
+  const needs = ["links", "layout", "contrast", "speed", "forms"];
+  const missing = needs.slice(1);
+  const completion = startPartialBeltCompletion({
+    needs,
+    discovery: {
+      next: "offer-partial",
+      matches: [
+        {
+          candidate: { source: "saved", entry: { id: "site" } },
+          covers: false,
+          matched: ["links"],
+          missing,
+        },
+      ],
+      message: "",
+      publicUnavailable: false,
+    },
+    localBelts: new Map([
+      [
+        "site",
+        {
+          format_version: 1,
+          name: "site",
+          version: "1.0.0",
+          items: [skill(page("skills.sh", "links").results[0]).item],
+        },
+      ],
+    ]),
+    searchResults: results,
+  });
+  const ids = new Map([
+    [
+      "contrast",
+      Object.freeze([third.id, shared.id, second.id, third.id, shared.id]),
+    ],
+    ["links", [second.id]],
+    ["layout", [shared.id]],
+    ["speed", [shared.id]],
+    ["unknown", [shared.id]],
+  ]);
+  const draftItem = skill(shared);
+  assert.deepEqual(
+    await completion.addSelected({
+      need: "layout",
+      resultId: shared.id,
+      draftItem,
+      load: async () => ({ status: "loaded" }),
+    }),
+    { status: "added" },
+  );
+  const rows = draftRemainingOptions(completion, ids);
+  assert.deepEqual(rows, [
+    {
+      need: "contrast",
+      alreadyAdded: [shared.id],
+      remaining: [third.id, second.id],
+      stale: [],
+    },
+    { need: "speed", alreadyAdded: [shared.id], remaining: [], stale: [] },
+    { need: "forms", alreadyAdded: [], remaining: [], stale: [] },
+  ]);
+  rows[0].remaining.pop();
+  assert.deepEqual(draftRemainingOptions(completion, ids)[0].remaining, [
+    third.id,
+    second.id,
+  ]);
+  assert.deepEqual(completion.missing(), ["contrast", "speed", "forms"]);
+  assert.deepEqual(completion.offer.missing, missing);
+  checkSaveSet(completion, draftItem);
+
+  assert.equal(completion.remove(draftItem.ref), true);
+  assert.deepEqual(draftRemainingOptions(completion, ids), [
+    { need: "layout", alreadyAdded: [], remaining: [shared.id], stale: [] },
+    {
+      need: "contrast",
+      alreadyAdded: [],
+      remaining: [third.id, shared.id, second.id],
+      stale: [],
+    },
+    { need: "speed", alreadyAdded: [], remaining: [shared.id], stale: [] },
+    { need: "forms", alreadyAdded: [], remaining: [], stale: [] },
+  ]);
+  checkSaveSet(completion);
+});
+
+test("pending, waiting, refused and failed loads leave suggestions and the save set unchanged", async () => {
+  const results = page("skills.sh", "links");
+  const [hit] = results.results;
+  const completion = start(["links"], results);
+  const ids = new Map([["links", [hit.id]]]);
+  const selection = { need: "links", resultId: hit.id, draftItem: skill(hit) };
+  function unchanged() {
+    assert.deepEqual(draftRemainingOptions(completion, ids), [
+      { need: "links", alreadyAdded: [], remaining: [hit.id], stale: [] },
+    ]);
+    checkSaveSet(completion);
+  }
+  unchanged();
+  for (const status of ["waiting", "refused"]) {
+    const gate = Promise.withResolvers();
+    const pending = completion.addSelected({
+      ...selection,
+      load: () => gate.promise,
+    });
+    unchanged();
+    const outcome = { status, message: "no approval" };
+    gate.resolve(outcome);
+    assert.deepEqual(await pending, outcome);
+    unchanged();
+  }
+  await assert.rejects(
+    completion.addSelected({
+      ...selection,
+      load: async () => {
+        throw new Error("unavailable");
+      },
+    }),
+    /unavailable/,
+  );
+  unchanged();
+  await completion.addSelected({
+    ...selection,
+    load: async () => ({ status: "loaded" }),
+  });
+  assert.deepEqual(draftRemainingOptions(completion, ids), []);
+  checkSaveSet(completion, selection.draftItem);
+});
+
+test("refresh retires old IDs and distinguishes loaded folders from same-name alternatives", async () => {
+  const first = page("skills.sh", "a", "b");
+  const [shared, old] = first.results;
+  const completion = start(["layout", "contrast"], first);
+  const draftItem = {
+    ...skill(shared),
+    // Session references are independent of search IDs, even when they collide.
+    ref: { kind: "skill", id: old.id },
+  };
+  await completion.addSelected({
+    need: "layout",
+    resultId: shared.id,
+    draftItem,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["contrast", [shared.id, old.id]]]);
+  assert.deepEqual(draftRemainingOptions(completion, ids), [
+    {
+      need: "contrast",
+      alreadyAdded: [shared.id],
+      remaining: [old.id],
+      stale: [],
+    },
+  ]);
+  const refreshed = page("skillsmp", "a", "c", "d");
+  const [sameFolder, replacement] = refreshed.results;
+  const selection = {
+    need: "contrast",
+    resultId: replacement.id,
+    draftItem: skill(replacement),
+  };
+  await completion.addSelected({
+    ...selection,
+    searchResults: refreshed,
+    load: async () => ({ status: "waiting", message: "review" }),
+  });
+  assert.deepEqual(draftRemainingOptions(completion, ids), [
+    {
+      need: "contrast",
+      alreadyAdded: [],
+      remaining: [],
+      stale: [shared.id, old.id],
+    },
+  ]);
+  ids.set("contrast", [old.id, replacement.id, sameFolder.id, old.id]);
+  assert.deepEqual(draftRemainingOptions(completion, ids), [
+    {
+      need: "contrast",
+      alreadyAdded: [sameFolder.id],
+      remaining: [replacement.id],
+      stale: [old.id],
+    },
+  ]);
+  assert.deepEqual(completion.candidates(), refreshed);
+  checkSaveSet(completion, draftItem);
+  await completion.addSelected({
+    ...selection,
+    load: async () => ({ status: "loaded" }),
+  });
+  assert.deepEqual(draftRemainingOptions(completion, ids), []);
+  checkSaveSet(completion, draftItem, selection.draftItem);
+});
+
+test("a caller's result-to-ref mapping only matches actual additions of the same kind", async () => {
+  const results = page("skills.sh", "a", "b");
+  const [hit, other] = results.results;
+  const completion = start(["links", "layout"], results);
+  const tool = {
+    ref: { kind: "tool", id: "site/check" },
+    item: {
+      kind: "tool",
+      server: "site",
+      tools: [{ name: "check", fingerprint: "sha256:" + "b".repeat(64) }],
+    },
+    foundOn: "skills.sh",
+  };
+  const ids = new Map([["layout", [hit.id, other.id]]]);
+  const refs = new Map([
+    [hit.id, tool.ref],
+    [other.id, { kind: "skill", id: tool.ref.id }],
+  ]);
+  assert.deepEqual(draftRemainingOptions(completion, ids, refs)[1].remaining, [
+    hit.id,
+    other.id,
+  ]);
+  await completion.addSelected({
+    need: "links",
+    resultId: hit.id,
+    draftItem: tool,
+    load: async () => ({ status: "loaded" }),
+  });
+  assert.deepEqual(draftRemainingOptions(completion, ids, refs), [
+    {
+      need: "layout",
+      alreadyAdded: [hit.id],
+      remaining: [other.id],
+      stale: [],
+    },
+  ]);
+  checkSaveSet(completion, tool);
+});
+
+test("a pathless listing matches by result ID only while that ID is current", async () => {
+  const results = page("skills.sh", undefined);
+  const [hit] = results.results;
+  const completion = start(["layout", "speed"], results);
+  const draftItem = skill(page("skills.sh", "layout").results[0]);
+  draftItem.ref.id = hit.id;
+  await completion.addSelected({
+    need: "layout",
+    resultId: hit.id,
+    draftItem,
+    load: async () => ({ status: "loaded" }),
+  });
+  const ids = new Map([["speed", [hit.id]]]);
+  assert.deepEqual(draftRemainingOptions(completion, ids), [
+    { need: "speed", alreadyAdded: [hit.id], remaining: [], stale: [] },
+  ]);
+  const refreshed = page("skillsmp", "speed");
+  const [other] = refreshed.results;
+  await completion.addSelected({
+    need: "speed",
+    resultId: other.id,
+    draftItem: skill(other),
+    searchResults: refreshed,
+    load: async () => ({ status: "refused", message: "declined" }),
+  });
+  assert.deepEqual(draftRemainingOptions(completion, ids), [
+    { need: "speed", alreadyAdded: [], remaining: [], stale: [hit.id] },
+  ]);
+  checkSaveSet(completion, draftItem);
+});

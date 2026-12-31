@@ -1,0 +1,84 @@
+import type { PartialBeltCompletion } from "./partial-belt-completion.ts";
+import type { ItemRef } from "./session-events.ts";
+
+export type DraftNeedOptions = {
+  need: string;
+  /** Current result IDs that correspond to items already in the draft. */
+  alreadyAdded: string[];
+  /** Other current suggestions, regardless of approval or load eligibility. */
+  remaining: string[];
+  /** Suggested IDs absent from the current combined results. */
+  stale: string[];
+};
+
+function repository(repo: string): string {
+  // Match the repository spelling accepted by partial completion. Paths are exact.
+  return repo
+    .trim()
+    .toLowerCase()
+    .replace(/^github\.com\//, "");
+}
+
+function skillKey(repo: string, path: string): string {
+  return JSON.stringify([repository(repo), path]);
+}
+
+/**
+ * Report only missing needs, in draft order, with each suggested ID counted
+ * once per need in caller order. An addition for one need does not cover other
+ * needs just because the caller suggested the same result for them.
+ *
+ * Supply explicit references when session IDs differ from result IDs and the
+ * listing lacks an exact skill origin (for example, a tool). A reference is
+ * only a lookup key in added(). It never records a load or changes coverage.
+ */
+export function draftRemainingOptions(
+  completion: Pick<PartialBeltCompletion, "missing" | "added" | "candidates">,
+  resultIdsByNeed: ReadonlyMap<string, readonly string[]>,
+  refsByResultId?: ReadonlyMap<string, ItemRef>,
+): DraftNeedOptions[] {
+  const missing = completion.missing();
+  if (missing.length === 0) return [];
+
+  const tools = new Set<string>();
+  const skills = new Map<string, string>();
+  const skillFolders = new Set<string>();
+  for (const { ref, item } of completion.added()) {
+    if (item.kind === "tool") tools.add(ref.id);
+    else {
+      skills.set(ref.id, repository(item.repo));
+      skillFolders.add(skillKey(item.repo, item.path));
+    }
+  }
+
+  const current = new Map<string, "alreadyAdded" | "remaining">();
+  for (const { id, origin } of completion.candidates().results) {
+    const ref = refsByResultId?.get(id);
+    const refId = ref?.id ?? id;
+    // A session ID can coincide with another listing's ID. Prefer the
+    // exact folder for skills, even when a refresh changes the listing ID.
+    const skillAdded =
+      origin?.path !== undefined
+        ? skillFolders.has(skillKey(origin.repo, origin.path))
+        : origin === null
+          ? skills.has(refId)
+          : skills.get(refId) === repository(origin.repo);
+    const added =
+      ((ref === undefined || ref.kind === "tool") && tools.has(refId)) ||
+      ((ref === undefined || ref.kind === "skill") && skillAdded);
+    current.set(id, added ? "alreadyAdded" : "remaining");
+  }
+
+  return missing.map((need) => {
+    const row: DraftNeedOptions = {
+      need,
+      alreadyAdded: [],
+      remaining: [],
+      stale: [],
+    };
+    for (const id of new Set(resultIdsByNeed.get(need))) {
+      row[current.get(id) ?? "stale"].push(id);
+    }
+    return row;
+  });
+}
