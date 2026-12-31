@@ -1,4 +1,3 @@
-import { Buffer } from "node:buffer";
 import {
   readBeltWithDiagnosticColumns,
   type LocatedBeltProblem,
@@ -40,37 +39,11 @@ function buildOriginalLineSpans(text: string): LineSpan[] {
   return spans;
 }
 
-function byteOffsetForPosition(
-  text: string,
-  lineSpans: readonly LineSpan[],
-  line: number,
-  column: number,
-): number | undefined {
-  if (!Number.isInteger(line) || line < 1 || line > lineSpans.length) {
-    return undefined;
-  }
-  if (!Number.isInteger(column) || column < 1) {
-    return undefined;
-  }
-
-  const span = lineSpans[line - 1]!;
-  let currentColumn = 1;
-  let index = span.start;
-
-  while (currentColumn < column) {
-    if (index >= span.end) {
-      return undefined;
-    }
-    const codePoint = text.codePointAt(index)!;
-    index += codePoint > 0xffff ? 2 : 1;
-    currentColumn++;
-  }
-
-  if (index > span.end) {
-    return undefined;
-  }
-
-  return Buffer.byteLength(text.slice(0, index), "utf8");
+function utf8ByteLength(codePoint: number): number {
+  if (codePoint <= 0x7f) return 1;
+  if (codePoint <= 0x7ff) return 2;
+  if (codePoint <= 0xffff) return 3;
+  return 4;
 }
 
 /**
@@ -88,7 +61,14 @@ export function readBeltWithDiagnosticByteLocations(
   }
 
   const lineSpans = buildOriginalLineSpans(text);
-  const problems: ByteLocatedBeltProblem[] = result.problems.map((problem) => {
+  const problems: ByteLocatedBeltProblem[] = [];
+  const requests: Array<{
+    problemIndex: number;
+    line: number;
+    column: number;
+  }> = [];
+
+  for (const problem of result.problems) {
     const base: ByteLocatedBeltProblem = {
       line: problem.line,
       field: problem.field,
@@ -98,19 +78,63 @@ export function readBeltWithDiagnosticByteLocations(
 
     if (problem.column !== undefined) {
       base.column = problem.column;
-      const byteOffset = byteOffsetForPosition(
-        text,
-        lineSpans,
-        problem.line,
-        problem.column,
-      );
-      if (byteOffset !== undefined) {
-        base.byteOffset = byteOffset;
-      }
+      requests.push({
+        problemIndex: problems.length,
+        line: problem.line,
+        column: problem.column,
+      });
     }
 
-    return base;
-  });
+    problems.push(base);
+  }
+
+  requests.sort((a, b) => a.line - b.line || a.column - b.column);
+  const pendingOffsets: Array<{ problemIndex: number; sourceIndex: number }> =
+    [];
+  let currentLine = 0;
+  let currentColumn = 1;
+  let lineIndex = 0;
+  for (const request of requests) {
+    if (
+      !Number.isInteger(request.line) ||
+      request.line < 1 ||
+      request.line > lineSpans.length ||
+      !Number.isInteger(request.column) ||
+      request.column < 1
+    ) {
+      continue;
+    }
+
+    if (request.line !== currentLine) {
+      currentLine = request.line;
+      currentColumn = 1;
+      lineIndex = lineSpans[currentLine - 1]!.start;
+    }
+    const span = lineSpans[currentLine - 1]!;
+    while (currentColumn < request.column && lineIndex < span.end) {
+      const codePoint = text.codePointAt(lineIndex)!;
+      lineIndex += codePoint > 0xffff ? 2 : 1;
+      currentColumn++;
+    }
+    if (currentColumn === request.column && lineIndex <= span.end) {
+      pendingOffsets.push({
+        problemIndex: request.problemIndex,
+        sourceIndex: lineIndex,
+      });
+    }
+  }
+
+  pendingOffsets.sort((a, b) => a.sourceIndex - b.sourceIndex);
+  let sourceIndex = 0;
+  let byteOffset = 0;
+  for (const pending of pendingOffsets) {
+    while (sourceIndex < pending.sourceIndex) {
+      const codePoint = text.codePointAt(sourceIndex)!;
+      byteOffset += utf8ByteLength(codePoint);
+      sourceIndex += codePoint > 0xffff ? 2 : 1;
+    }
+    problems[pending.problemIndex]!.byteOffset = byteOffset;
+  }
 
   return { ok: false, problems };
 }
