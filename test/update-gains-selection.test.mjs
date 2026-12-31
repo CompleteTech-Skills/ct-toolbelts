@@ -255,6 +255,50 @@ test("cancellation, unknown selections and out-of-step submissions cannot write"
   }
 });
 
+for (const [choice, version] of [
+  ["update", "4.0.0"],
+  ["save-as-new", "2.8.7"],
+]) {
+  test(`${choice} after the original was edited during selection at version ${version}`, async () => {
+    const f = fixture();
+    const latest = {
+      ...f.entry,
+      version,
+      text: JSON.stringify({ ...f.belt, version, description: "Other edit" }),
+    };
+    const result = await run(
+      f,
+      () => {
+        f.entries.set(f.entry.id, latest);
+        return review("1");
+      },
+      (html) => {
+        assert.match(html, /value="update"[^>]*disabled/);
+        assert.doesNotMatch(html, /2\.9\.0|publish/);
+        assert.match(html, /site\/format/);
+        assert.match(html, /copy at version 1\.0\.0/);
+        assert.match(html, /value="save-as-new"/);
+        assert.doesNotMatch(html, /value="save-as-new"[^>]*disabled/);
+        return answer(choice, "copy");
+      },
+    );
+    assert.deepEqual(f.entries.get(f.entry.id), latest);
+    if (choice === "update") {
+      assert.equal(result.status, "changed");
+      assert.deepEqual(f.calls, []);
+    } else {
+      assert.equal(result.status, "saved");
+      assert.deepEqual(f.calls, ["put"]);
+      assert.deepEqual(JSON.parse(f.entries.get("copy").text), {
+        ...f.belt,
+        name: "copy",
+        version: "1.0.0",
+        items: [skill, { ...server, tools: [existing, wanted] }],
+      });
+    }
+  });
+}
+
 test("a stale offer never overwrites an intervening same-version change", async () => {
   const f = fixture();
   const latest = {

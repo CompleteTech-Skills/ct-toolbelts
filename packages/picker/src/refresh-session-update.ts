@@ -12,7 +12,11 @@ import type {
 import type { ItemRef, SessionEvent } from "../../core/src/session-events.ts";
 import { readBelt, type Belt } from "../../core/src/belt-reader.ts";
 import type { ActionValues, PickerView } from "./picker-view.ts";
-import { submitUpdateBelt, updateBeltView } from "./update-belt-screen.ts";
+import {
+  submitUpdateBelt,
+  updateBeltStatusView,
+  updateBeltView,
+} from "./update-belt-screen.ts";
 
 export type SessionUpdateSnapshot = {
   events: readonly SessionEvent[];
@@ -78,10 +82,6 @@ function additionsSnapshot(
   );
 }
 
-function statusView(offer: BeltUpdateOffer, message: string): PickerView {
-  return updateBeltView(offer, { message, requiresFreshOffer: true });
-}
-
 /** Present a session based offer and refresh it before every submitted choice. */
 export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
   return {
@@ -120,7 +120,10 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
       while (true) {
         const values = await options.prompt(view, offer);
         if (values === null || values === undefined) {
-          return { status: "cancelled", view };
+          return {
+            status: "cancelled",
+            view: updateBeltStatusView({ status: "not-saved" }),
+          };
         }
 
         session = await options.getSession();
@@ -136,8 +139,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         if (refreshed.status === "missing-metadata") {
           return {
             status: "missing-metadata",
-            view: statusView(
-              offer,
+            view: updateBeltStatusView(
               "Session additions changed, but item metadata is missing. Nothing was saved.",
             ),
           };
@@ -145,8 +147,7 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         if (refreshed.status === "no-gains") {
           return {
             status: "no-gains",
-            view: statusView(
-              offer,
+            view: updateBeltStatusView(
               "The session additions are no longer available, so there is no longer an update to save.",
             ),
           };
@@ -154,11 +155,8 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         if (refreshed.status !== "offered") {
           return {
             status: refreshed.status,
-            view: statusView(
-              offer,
-              "The original belt changed during review. Request a fresh update offer before retrying.",
-            ),
-          } as SessionUpdateDialogResult;
+            view: updateBeltStatusView({ status: "changed" }),
+          };
         }
 
         if (nextSnapshot !== snapshot) {
@@ -183,21 +181,16 @@ export function createSessionUpdateDialog(options: SessionUpdateDialogOptions) {
         );
         requiresFreshOffer = submitted.requiresFreshOffer;
         if (
-          submitted.result.status === "updated" ||
-          submitted.result.status === "saved"
-        ) {
-          return { status: submitted.result.status, view: submitted.view };
-        }
-        if (
           submitted.result.status === "name-taken" ||
           submitted.result.status === "invalid"
         ) {
           view = submitted.view;
           continue;
         }
-        if (submitted.result.status === "changed")
-          return { status: "changed", view: submitted.view };
-        return { status: "not-saved", view: submitted.view };
+        return {
+          status: submitted.result.status,
+          view: updateBeltStatusView(submitted.result),
+        };
       }
     },
   };

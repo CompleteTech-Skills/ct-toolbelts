@@ -58,7 +58,6 @@ export function createGainedItemsDialogBridge(
   let pending: PendingAction | null = null;
   let closed = false;
   // Each bridge owns one reviewed offer, including queued presentations.
-  let presented = false;
   let requiresFreshOffer = false;
 
   function exclusive<T>(run: () => Promise<T>): Promise<T> {
@@ -98,16 +97,17 @@ export function createGainedItemsDialogBridge(
         closed ? null : options.savePrompt(...args),
       );
     },
-    async presentUpdate() {
-      return exclusive(async () => {
+    // Return the queue's result directly so the page can record the outcome
+    // before the next save prompt starts, even when no library write ran.
+    presentUpdate() {
+      return exclusive<GainedItemsOutcome>(async () => {
         if (closed) return { status: "not-saved" };
-        if (presented && !requiresFreshOffer) {
+        if (!requiresFreshOffer) {
           requiresFreshOffer = !(await originalMatchesReview(
             options.offer,
             options.library,
           ));
         }
-        presented = true;
         let view = updateBeltView(options.offer, { requiresFreshOffer });
         while (!closed) {
           const values = await waitForAction(view);

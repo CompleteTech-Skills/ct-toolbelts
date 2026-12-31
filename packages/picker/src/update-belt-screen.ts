@@ -82,6 +82,18 @@ function messageFor(result: BeltUpdateResult): string {
   return "Nothing was saved.";
 }
 
+/** Show the final outcome when the dialog will accept no further choices. */
+export function updateBeltStatusView(
+  outcome: BeltUpdateResult | string,
+): PickerView {
+  const message = typeof outcome === "string" ? outcome : messageFor(outcome);
+  return {
+    title: "Update belt",
+    body: [el("p", { role: "status" }, message)],
+    announcement: message,
+  };
+}
+
 // Keep plain names available for ambiguity checks. Add exact qualified
 // aliases only for display so they never enter the belt saved on submit.
 function conflictLookupItems(offer: BeltUpdateOffer): BeltItem[] {
@@ -508,16 +520,11 @@ export async function submitUpdateBelt(
   }
 
   const result = await answerBeltUpdate({ offer, belt, answer, library });
-  const message = messageFor(result);
   if (result.status === "updated" || result.status === "not-saved") {
     return {
       result,
       requiresFreshOffer: options.requiresFreshOffer === true,
-      view: {
-        title: "Update belt",
-        body: [el("p", { role: "status" }, message)],
-        announcement: message,
-      },
+      view: updateBeltStatusView(result),
     };
   }
 
@@ -534,7 +541,7 @@ export async function submitUpdateBelt(
     requiresFreshOffer,
     view: updateBeltView(offer, {
       name: shouldKeepName ? enteredName : "",
-      message,
+      message: messageFor(result),
       requiresFreshOffer,
     }),
   };

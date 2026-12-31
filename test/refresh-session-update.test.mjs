@@ -158,14 +158,23 @@ test("candidate changes are detected when session and offer belt baselines diffe
   assert.equal(stored.belt.items[1].commit, "b".repeat(40));
 });
 
-function assertStaleUpdate(view) {
+function assertStatusOnly(view) {
   const html = renderPage(view);
-  assert.doesNotMatch(html, /1\.3\.0/);
-  assert.match(html, /<button[^>]*value="update"[^>]* disabled\b/);
+  assert.doesNotMatch(
+    html,
+    /<form\b|<input\b|<button\b|Save as new|Added items|skills\/added|Creates a copy|in place to version/,
+  );
+  assert.match(html, /role="status"/);
+  assert.ok(view.announcement);
+}
+
+function assertExpiredOffer(view) {
+  assertStatusOnly(view);
+  assert.doesNotMatch(renderPage(view), /1\.3\.0|1\.0\.0/);
 }
 
 for (const status of ["changed", "missing-belt"]) {
-  test(`session refresh hides the target and disables Update for ${status}`, async () => {
+  test(`session refresh ends the offer for ${status}`, async () => {
     const f = fixture();
     const result = await dialogFor(f, (view) => {
       assert.match(renderPage(view), /in place to version 1\.3\.0/);
@@ -186,28 +195,38 @@ for (const status of ["changed", "missing-belt"]) {
     assert.equal(f.writes, 0);
     assert.equal(f.replaceCalls, 0);
     assert.match(result.view.announcement, /fresh update offer/i);
-    assertStaleUpdate(result.view);
+    assertExpiredOffer(result.view);
   });
 }
 
-test("removal during review replaces the offer with a no longer available message and saves nothing", async () => {
-  const f = fixture();
-  let prompts = 0;
-  const dialog = dialogFor(f, async () => {
-    prompts++;
-    if (prompts === 1)
-      f.session = { ...f.session, events: [itemEvent("unload", f.a)] };
-    return promptChoice("update");
-  });
-  const result = await dialog.present();
-  assert.equal(result.status, "no-gains");
-  assert.equal(prompts, 1);
-  assert.match(renderPage(result.view), /no longer.*update/i);
-  assertStaleUpdate(result.view);
-  assert.equal(f.writes, 0);
-  assert.equal(f.replaceCalls, 0);
-  assert.equal((await f.library.get(f.original.id)).text, f.original.text);
-});
+for (const choice of ["update", "save-as-new"]) {
+  for (const status of ["no-gains", "missing-metadata"]) {
+    test(`${choice} ends with only a status message after ${status}`, async () => {
+      const f = fixture();
+      let prompts = 0;
+      const result = await dialogFor(f, (view) => {
+        assert.equal(++prompts, 1);
+        assert.match(renderPage(view), /copy at version 1\.0\.0/);
+        if (status === "no-gains") {
+          f.session.events.push(itemEvent("unload", f.a));
+        } else {
+          f.session.candidates = [];
+        }
+        return promptChoice(choice, "sample-copy");
+      }).present();
+      assert.equal(result.status, status);
+      assert.equal(prompts, 1);
+      const message =
+        status === "no-gains" ? /no longer.*update/i : /metadata/i;
+      assert.match(renderPage(result.view), message);
+      assert.match(result.view.announcement, message);
+      assertExpiredOffer(result.view);
+      assert.equal(f.writes, 0);
+      assert.equal(f.replaceCalls, 0);
+      assert.equal((await f.library.get(f.original.id)).text, f.original.text);
+    });
+  }
+}
 
 test("changed tool fingerprint with same name requires a fresh choice and updates refreshed content", async () => {
   const f = fixture();
@@ -276,27 +295,11 @@ test("new sibling addition is included after a fresh choice", async () => {
   );
 });
 
-test("missing metadata after refresh is explained without saving", async () => {
-  const f = fixture();
-  let prompts = 0;
-  const dialog = dialogFor(f, async () => {
-    prompts++;
-    f.session = { ...f.session, candidates: [] };
-    return promptChoice("update");
-  });
-  const result = await dialog.present();
-  assert.equal(result.status, "missing-metadata");
-  assert.match(renderPage(result.view), /metadata/i);
-  assertStaleUpdate(result.view);
-  assert.equal(prompts, 1);
-  assert.equal(f.writes, 0);
-  assert.equal(f.replaceCalls, 0);
-});
-
-test("cancellation and not-now never write; unchanged update uses conditional replacement", async () => {
+test("cancellation and not-now end the dialog without writes", async () => {
   const cancelled = fixture();
   const cancelResult = await dialogFor(cancelled, async () => null).present();
   assert.equal(cancelResult.status, "cancelled");
+  assertExpiredOffer(cancelResult.view);
   assert.equal(cancelled.writes, 0);
   assert.equal(cancelled.replaceCalls, 0);
 
@@ -305,9 +308,12 @@ test("cancellation and not-now never write; unchanged update uses conditional re
     promptChoice("not-now"),
   ).present();
   assert.equal(dismissResult.status, "not-saved");
+  assertExpiredOffer(dismissResult.view);
   assert.equal(dismissed.writes, 0);
   assert.equal(dismissed.replaceCalls, 0);
+});
 
+test("an unchanged update confirms the conditional replacement", async () => {
   const unchanged = fixture();
   const updateResult = await dialogFor(unchanged, async () =>
     promptChoice("update"),
@@ -315,15 +321,23 @@ test("cancellation and not-now never write; unchanged update uses conditional re
   assert.equal(updateResult.status, "updated");
   const confirmation = renderPage(updateResult.view);
   assert.match(confirmation, /sample-belt&quot; updated to version 1\.3\.0\./);
-  assert.doesNotMatch(confirmation, /<form\b|in place to version/);
+  assertStatusOnly(updateResult.view);
   assert.equal(unchanged.replaceCalls, 1);
   assert.equal(unchanged.writes, 0);
+});
 
+test("Save as new confirms the stored copy without inviting another write", async () => {
   const saveNew = fixture();
   const savedResult = await dialogFor(saveNew, async () =>
     promptChoice("save-as-new", "sample-copy"),
   ).present();
   assert.equal(savedResult.status, "saved");
+  assertStatusOnly(savedResult.view);
+  assert.match(
+    renderPage(savedResult.view),
+    /sample-copy&quot; at version 1\.0\.0/,
+  );
+  assert.match(savedResult.view.announcement, /sample-copy.*1\.0\.0/);
   assert.equal(saveNew.writes, 1);
   assert.equal(saveNew.replaceCalls, 0);
   assert.equal(
@@ -458,5 +472,7 @@ test("a session copy retry keeps Update retired after a concurrent edit", async 
     return promptChoice("update");
   }).present();
   assert.equal(result.status, "changed");
+  assertExpiredOffer(result.view);
+  assert.match(result.view.announcement, /fresh update offer/i);
   assert.equal(f.replaceCalls, 0);
 });

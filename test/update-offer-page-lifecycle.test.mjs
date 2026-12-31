@@ -110,7 +110,7 @@ async function waitForOffer(lifecycle) {
   for (let attempt = 0; attempt < 100; attempt += 1) {
     const html = await lifecycle.page();
     if (html.includes(`value="${UPDATE_BELT_ACTION}"`)) return;
-    // A repeat presentation may need a filesystem read before it is visible.
+    // The bridge reads the library before showing an update.
     await new Promise((resolve) => setTimeout(resolve, 10));
   }
   assert.fail("update offer did not become visible");
@@ -407,6 +407,61 @@ test("a pending save question stays answerable while an update waits", async () 
     );
     assert.match(updateResponse.main, /Nothing was saved/);
     assert.deepEqual(await updatePromise, { status: "not-saved" });
+  });
+});
+
+test("the first offer checks the original after waiting behind a save question", async () => {
+  await withTempLibrary(async ({ library, entry, offer }) => {
+    let replacements = 0;
+    const { lifecycle, shown } = pendingSavePage(
+      {
+        ...library,
+        replaceIfUnchanged(...args) {
+          replacements++;
+          return library.replaceIfUnchanged(...args);
+        },
+      },
+      offer,
+    );
+    const ask = () =>
+      lifecycle.prompt(
+        saveQuestionView(ordinaryQuestion),
+        ordinaryQuestion,
+        ordinaryEligibleItems,
+      );
+    const dismiss = () =>
+      lifecycle.actions[SAVE_QUESTION_ACTION]({
+        action: [SAVE_QUESTION_ACTION],
+        choice: ["not-now"],
+      });
+
+    const firstSave = ask();
+    await shown;
+    const update = lifecycle.presentUpdate();
+    const newer = JSON.stringify({ ...originalBelt, version: "4.0.0" });
+    assert.equal(
+      (await library.put(newer, entry.origin, { replace: true })).status,
+      "stored",
+    );
+    const offerPage = await dismiss();
+    await firstSave;
+    assert.match(offerPage.main, /value="update"[^>]*disabled/);
+    assert.doesNotMatch(offerPage.main, /1\.3\.0/);
+    assert.match(offerPage.main, /value="save-as-new"/);
+    assert.doesNotMatch(offerPage.main, /value="save-as-new"[^>]*disabled/);
+
+    const nextSave = ask();
+    const response = await lifecycle.actions[UPDATE_BELT_ACTION](
+      action("update"),
+    );
+    assert.deepEqual(await update, { status: "changed" });
+    assert.equal(replacements, 0);
+    assert.match(response.main, /save-question-answer/);
+    assert.match(response.main, /changed during review/i);
+    assert.match(response.announcement, /changed during review/i);
+    assert.equal((await library.get(entry.id)).text, newer);
+    await dismiss();
+    await nextSave;
   });
 });
 
