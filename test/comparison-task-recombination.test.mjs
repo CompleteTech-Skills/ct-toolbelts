@@ -206,6 +206,38 @@ test("tracks an already missed job without counting it as a hit loss", async () 
   assert.equal(report.falloutCases.length, 0);
 });
 
+test("a query without searchable terms leaves the next comparison intact", async () => {
+  const { jobs, entries } = loadDefaultTaskRecombinationInputs();
+  jobs[0].query = "!!!";
+  const report = await runTaskRecombinationExperiment({
+    jobs: jobs.slice(0, 2),
+    entries,
+  });
+
+  assert.equal(report.ineligible.length, 1);
+  assert.equal(report.ineligible[0].id, jobs[0].id);
+  assert.match(report.ineligible[0].reason, /no searchable terms/);
+  assert.equal(report.summaries.all.cases, 1);
+  assert.equal(report.cases.length, 1);
+  const [item] = report.cases;
+  assert.equal(item.id, jobs[1].id);
+  assert.equal(item.beforeComparison.jobs[0].id, jobs[1].id);
+  assert.equal(item.afterComparison.jobs[0].id, jobs[1].id);
+});
+
+test("the distractor builder rejects queries that normalize to no terms", () => {
+  const { jobs, entries } = loadDefaultTaskRecombinationInputs();
+  for (const query of ["", "  ", "？！"]) {
+    const built = buildTaskRecombinationDistractor(
+      { ...jobs[0], query },
+      entries,
+      1,
+    );
+    assert.equal(built.ok, false);
+    assert.match(built.reason, /no searchable terms/);
+  }
+});
+
 test("marks ineligible fixtures clearly and excludes them from summaries", async () => {
   const entries = [
     makeEntry({

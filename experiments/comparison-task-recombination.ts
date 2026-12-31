@@ -210,6 +210,10 @@ function selectSourceTask(
   }
 
   const queryWords = termKeys(job.query);
+  if (queryWords.size === 0) {
+    return { ok: false, reason: "query has no searchable terms" };
+  }
+
   let best: (SourceSelection & { overlap: number }) | undefined;
   let sawAnyTask = false;
 
