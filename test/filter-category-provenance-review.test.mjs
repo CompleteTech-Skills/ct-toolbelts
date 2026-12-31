@@ -275,6 +275,57 @@ test("losing a tag match only makes that result unavailable", () => {
   );
 });
 
+for (const [change, fields, firstId] of [
+  [
+    "replaces both tags and changes the ranking",
+    { sourceTags: ["gamma"] },
+    "b",
+  ],
+  ["replaces one matched word", { sourceTags: ["alpha", "gamma"] }, "a"],
+  [
+    "moves a word to another field",
+    { sourceTags: ["alpha"], sourceCategories: ["beta"] },
+    "a",
+  ],
+  ["adds another match", { sourceTags: ["alpha", "beta", "gamma"] }, "a"],
+]) {
+  test(`a multiword result is unavailable when a refresh ${change}`, () => {
+    function page(changes) {
+      const items = [
+        entry("a", { category: stated(category), ...changes }),
+        entry("b", { category: stated(category), name: "Alpha reader" }),
+      ];
+      return startFilteredNavigation(
+        { all: () => items },
+        { text: "alpha beta gamma", filters: { category }, limit: 1 },
+      );
+    }
+    const original = page({ sourceTags: ["alpha", "beta"] });
+    const refreshed = page(fields);
+    assert.equal(original.result.hits[0].id, "a");
+    assert.equal(refreshed.result.total, 2);
+    assert.equal(refreshed.result.hits[0].id, firstId);
+    assert.equal(
+      original.result.hits[0].line,
+      formatLine(refreshed.session.details("a")),
+    );
+
+    const view = filterCategoryProvenanceReviewView({
+      ...original,
+      session: { ...original.session, details: refreshed.session.details },
+    });
+    assert.match(renderNodes(view.body), /Details unavailable \(1\)/);
+    assert.deepEqual(
+      elements(view.body, "li").map((row) => row.children),
+      [["Result 1"]],
+    );
+    assert.match(
+      view.announcement,
+      /0 stated by the source, 0 worked out by Tool Belts, 1 unavailable/,
+    );
+  });
+}
+
 for (const field of ["name", "description"]) {
   test(`refreshed details cannot supply a result that lost its search match beyond the truncated ${field}`, () => {
     function page(word) {

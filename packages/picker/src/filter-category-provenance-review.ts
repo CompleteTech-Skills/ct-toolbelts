@@ -1,4 +1,4 @@
-import { searchIndex } from "../../core/src/index-search.ts";
+import { searchIndex, type IndexHit } from "../../core/src/index-search.ts";
 import type { FilteredNavigationState } from "./filtered-result-navigation.ts";
 import {
   actionForm,
@@ -36,6 +36,21 @@ function displayedNames(view: PickerView) {
   return [];
 }
 
+// Search lines omit tags and can truncate text. The same query returns
+// matches in a stable order, so compare every field and word as well.
+function sameHit(displayed: IndexHit, current: IndexHit | undefined): boolean {
+  return (
+    current !== undefined &&
+    current.line === displayed.line &&
+    current.matched.length === displayed.matched.length &&
+    current.matched.every(
+      ({ field, word }, i) =>
+        field === displayed.matched[i].field &&
+        word === displayed.matched[i].word,
+    )
+  );
+}
+
 /** A standalone section for the visible hits of a category browse page. */
 export function filterCategoryProvenanceReviewView(
   state: FilteredNavigationState,
@@ -58,8 +73,7 @@ export function filterCategoryProvenanceReviewView(
       entry.id !== hit.id ||
       entry.name !== names[index] ||
       entry.category?.value !== category ||
-      // The displayed line can omit the only field or word that matched.
-      searchIndex([entry], { text, filters }).hits[0]?.line !== hit.line
+      !sameHit(hit, searchIndex([entry], { text, filters }).hits[0])
     ) {
       unavailable.push(rank);
       continue;
