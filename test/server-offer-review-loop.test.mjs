@@ -104,6 +104,18 @@ items:
         fingerprint: ${FP_1}
 `;
 
+const SKILL_ONLY_BELT_YAML = `format_version: 1
+name: skill-only-belt
+version: 1.0.0
+description: Belt containing one skill and no tool servers.
+items:
+  - kind: skill
+    name: check-links
+    repo: github.com/example-org/sample-skills
+    path: skills/check-links
+    commit: ${COMMIT_A}
+`;
+
 const KNOWN_SERVERS = [
   {
     server: "existing-tools",
@@ -604,6 +616,34 @@ test("handles a reviewed belt with no missing servers cleanly", async () => {
   assert.match(html, /Already present/);
   assert.ok(html.includes("existing-tools"));
   assert.ok(html.includes(`value="${SERVER_OFFER_LOOP_VIEW_IMPORT_ACTION}"`));
+});
+
+test("continues a skill-only belt to an inert remainder summary", async () => {
+  const preview = await loadPreview(SKILL_ONLY_BELT_YAML);
+  const loop = createServerOfferReviewLoop({ initialPreview: preview });
+
+  const html = await loop.page();
+  assert.match(html, /No missing servers to offer/i);
+  assert.match(html, /Continue with remainder/);
+  assert.equal(loop.getOutcome().status, "pending");
+
+  const previewId = loop.getCurrentPreviewId();
+  assert.ok(previewId);
+  const update = await loop.actions[SERVER_OFFER_REVIEW_ACTION]({
+    action: [SERVER_OFFER_REVIEW_ACTION],
+    previewId: [previewId],
+  });
+
+  const summary = loop.getSummary();
+  assert.ok(summary);
+  assertInertSummary(summary);
+  assert.equal(summary.choices.length, 0);
+  assert.equal(summary.hasUnanswered, false);
+  assert.equal(summary.hasRefused, false);
+  assert.deepEqual(summary.preservedSkills, ["check-links"]);
+  assert.equal(summary.remainder.items.length, 1);
+  assert.match(update.main, /check-links/);
+  assert.match(update.main, /Proposed choices recorded for review only/);
 });
 
 test("supports starting without an initial preview and loading one via action", async () => {

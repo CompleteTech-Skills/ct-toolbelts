@@ -328,6 +328,13 @@ export function serverOfferDetailsView(
         {},
         el("h2", {}, "Missing servers"),
         el("p", {}, "No missing servers to offer."),
+        actionForm(
+          SERVER_OFFER_REVIEW_ACTION,
+          options?.previewId === undefined
+            ? {}
+            : { previewId: options.previewId },
+          el("button", { type: "submit" }, "Continue with remainder"),
+        ),
       ),
     );
   } else {
