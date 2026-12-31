@@ -102,6 +102,20 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+function normalizeAnswer(answer: SavedAnswer): SavedAnswer {
+  if (answer.ok) return answer;
+  // structuredClone drops custom Error fields. Read the failure contract
+  // explicitly so inherited and non-enumerable fields survive each copy too.
+  const { ok, kind, message, retryAt, ...extra } = answer;
+  return {
+    ...extra,
+    ok,
+    kind,
+    message,
+    ...("retryAt" in answer ? { retryAt } : {}),
+  };
+}
+
 function parseState(text: string | undefined): State {
   if (text === undefined) return emptyState();
   try {
@@ -354,7 +368,7 @@ export function createSearchCache(options: {
         return pending;
 
         async function request(): Promise<CachedAnswer<SavedAnswer>> {
-          const answer = await ask();
+          const answer = normalizeAnswer(await ask());
           const fetchedAt = options.now();
           await serialized(file, () =>
             record(source, key, snapshot.keepMs, pending, answer, fetchedAt),
