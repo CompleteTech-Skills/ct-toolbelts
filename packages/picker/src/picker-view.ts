@@ -247,6 +247,35 @@ export const PICKER_COLOURS = [
 ] as const;
 
 export const PICKER_SCRIPT = `let latestRequest = 0;
+// Only a document with a browsing context can announce a live-region change.
+const announcementWindow = document.defaultView;
+let announcementTimer = null;
+function cancelAnnouncementTimer() {
+  if (announcementTimer === null) return;
+  announcementWindow.clearTimeout?.(announcementTimer);
+  announcementTimer = null;
+}
+function scheduleAnnouncement(announcement, message, requestId) {
+  if (!announcement) return;
+  cancelAnnouncementTimer();
+  const text = typeof message === "string" ? message : "";
+  announcement.dir = "auto";
+  if (text === "") {
+    announcement.textContent = "";
+    return;
+  }
+  if (announcement.textContent === text && typeof announcementWindow?.setTimeout === "function") {
+    announcement.textContent = "";
+    announcementTimer = announcementWindow.setTimeout(() => {
+      if (requestId !== latestRequest) return;
+      announcementTimer = null;
+      announcement.textContent = text;
+      announcement.dir = "auto";
+    }, 0);
+    return;
+  }
+  announcement.textContent = text;
+}
 function updateSaveAttribution(form) {
   if (!(form instanceof HTMLFormElement)) return;
   const selected = new Set(Array.from(form.querySelectorAll('input[name="selected"]:checked'), (input) => input.value));
@@ -261,13 +290,14 @@ function updateSaveReview(form, review, selectionChanged) {
   const checked = new Set(Array.from(form.querySelectorAll('input[name="selected"]:checked'), (input) => Number(input.value)));
   const name = form.querySelector('input[name="name"]').value;
   const groups = new Map();
-  const selectedRefs = new Set();
+  const selectedRefs = new Map();
   for (const [index, row] of review.rows.entries()) {
     const group = groups.get(row.group) ?? { selected: 0, total: 0, unchecked: 0 };
     group.total++;
     if (checked.has(index)) {
       group.selected++;
-      selectedRefs.add(row.ref);
+      if (!selectedRefs.has(row.ref)) selectedRefs.set(row.ref, []);
+      selectedRefs.get(row.ref).push(row);
     } else if (row.used) group.unchecked++;
     groups.set(row.group, group);
   }
@@ -287,34 +317,44 @@ function updateSaveReview(form, review, selectionChanged) {
   const problems = new Set();
   let ambiguous;
   let bytes = review.baseBytes + JSON.stringify(name).length - 2;
-  for (const row of review.rows) {
-    if (!selectedRefs.has(row.ref)) continue;
+  for (const row of [...selectedRefs.values()].flat()) {
     ambiguous ??= row.ambiguous;
     if (row.local) {
       const tools = local.get(row.server) ?? [];
       tools.push(...row.tools.map((tool) => tool.name));
       local.set(row.server, tools);
     }
-    if (row.problem) problems.add(row.problem);
     if (!entries.has(row.key)) {
-      entries.set(row.key, {version: row.version, tools: new Map()});
+      entries.set(row.key, {row, tools: new Map()});
       bytes += row.bytes;
     }
     const entry = entries.get(row.key);
-    if (entry.version !== row.version) {
+    if (entry.row.version !== row.version) {
       problems.add(row.tools ? "Origin conflict for " + row.server + ". Choose one origin per server."
         : "Revision conflict for " + row.label + ". Choose one revision per item.");
       continue;
     }
     for (const tool of row.tools ?? []) {
       if (!entry.tools.has(tool.name)) {
-        entry.tools.set(tool.name, tool.pin);
+        entry.tools.set(tool.name, tool);
         bytes += tool.bytes;
-      } else if (entry.tools.get(tool.name) !== tool.pin) {
+      } else if (entry.tools.get(tool.name).pin !== tool.pin) {
         problems.add("Revision conflict for " + row.server + "/" + tool.name + ". Choose one revision per item.");
       }
     }
-    if (entry.tools.size > 50) problems.add(row.server + " must have between 1 and 50 tools.");
+  }
+  let itemIndex = 0;
+  for (const {row, tools} of entries.values()) {
+    const field = "items[" + itemIndex++ + "]";
+    for (const problem of row.problems) problems.add(problem.replaceAll("items[0]", field));
+    if (!row.tools) continue;
+    if (tools.size < 1 || tools.size > 50) problems.add(row.server + " must have between 1 and 50 tools.");
+    if (tools.size) bytes += 6;
+    let toolIndex = 0;
+    for (const tool of tools.values()) {
+      const path = field + ".tools[" + toolIndex++ + "].";
+      for (const problem of tool.problems ?? []) problems.add("Invalid belt field " + path + problem);
+    }
   }
   if (!checked.size) problems.add("Select at least one item to save.");
   if (entries.size > 50) problems.add("The belt can contain at most 50 entries.");
@@ -361,17 +401,21 @@ function updateSaveReview(form, review, selectionChanged) {
     error.textContent = [message, notice].filter(Boolean).join(" ");
     error.hidden = !error.textContent;
   }
-  const announcement = document.getElementById("announcement");
-  if (announcement) {
-    announcement.dir = "auto";
-    announcement.textContent = [error?.textContent, feedback].filter(Boolean).join(" ");
-  }
+  scheduleAnnouncement(document.getElementById("announcement"),
+    [error?.textContent, feedback].filter(Boolean).join(" "), latestRequest);
 }
 document.addEventListener("change", (event) => {
   const input = event.target;
   if (!(input instanceof HTMLInputElement)) return;
-  if (input.name === "selected") updateSaveAttribution(input.form);
-  else if (input.name !== "name") return;
+  if (input.name === "selected") {
+    const link = input.getAttribute?.("data-save-linked");
+    if (link != null && input.form) {
+      for (const sibling of input.form.querySelectorAll("[data-save-linked]")) {
+        if (sibling.getAttribute("data-save-linked") === link) sibling.checked = input.checked;
+      }
+    }
+    updateSaveAttribution(input.form);
+  } else if (input.name !== "name") return;
   const review = input.form?.getAttribute?.("data-save-review");
   if (review) updateSaveReview(input.form, JSON.parse(review), input.name === "selected");
 });
@@ -402,6 +446,7 @@ document.addEventListener("submit", async (event) => {
   if (!(form instanceof HTMLFormElement)) return;
   event.preventDefault();
   const requestId = ++latestRequest;
+  cancelAnnouncementTimer();
   const focusedId = document.activeElement instanceof HTMLElement ? document.activeElement.id : "";
   const announcement = document.getElementById("announcement");
   try {
@@ -423,10 +468,7 @@ document.addEventListener("submit", async (event) => {
       heading.dir = "auto";
     }
     main.innerHTML = update.main;
-    if (announcement) {
-      announcement.textContent = typeof update.announcement === "string" ? update.announcement : "";
-      announcement.dir = "auto";
-    }
+    scheduleAnnouncement(announcement, update.announcement, requestId);
     const candidate = focusedId ? document.getElementById(focusedId) : null;
     if (!isFocusableControl(candidate, HTMLElement) || !focusElement(candidate, document)) {
       if (heading && typeof heading.focus === "function") {
@@ -434,7 +476,9 @@ document.addEventListener("submit", async (event) => {
       }
     }
   } catch {
-    if (requestId === latestRequest && announcement) announcement.textContent = "The request failed. Reopen the picker from the agent.";
+    if (requestId === latestRequest) {
+      scheduleAnnouncement(announcement, "The request failed. Reopen the picker from the agent.", requestId);
+    }
   }
 });`;
 

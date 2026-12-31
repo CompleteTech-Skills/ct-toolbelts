@@ -7,10 +7,7 @@ import {
 } from "../../core/src/belt-reader.ts";
 import { mergeBeltItems } from "../../core/src/merge-belt-items.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
-import type {
-  SaveQuestion,
-  SaveQuestionItem,
-} from "../../core/src/save-question.ts";
+import type { SaveQuestion } from "../../core/src/save-question.ts";
 import { el, type ActionValues, type PickerView } from "./picker-view.ts";
 import {
   INVALID_SELECTION_MESSAGE,
@@ -20,7 +17,8 @@ import {
   type SaveQuestionViewState,
 } from "./save-belt-screen.ts";
 import {
-  reviewRowKeys,
+  reviewDraft,
+  selectionSnapshot,
   type SaveReviewContext,
 } from "./save-review-selection-rebase.ts";
 import type { SaveSelectionGroupChange } from "./save-selection-keyboard-groups.ts";
@@ -38,6 +36,7 @@ import { summarizeSaveSelectionServerOrigins } from "./save-selection-server-con
 
 export type SaveGroupPortabilityState = SaveQuestionViewState &
   SaveReviewContext & {
+    readonly needsFreshReview?: boolean;
     /** A refreshed question may give the same selection different server origins. */
     readonly feedbackFor?: {
       readonly question: SaveQuestion;
@@ -57,104 +56,7 @@ function refKey(ref: ItemRef): string {
   return `${ref.kind}\0${ref.id}`;
 }
 
-// Like Save, check the candidates for one reference before merging references.
-// A single reference must identify one folder or server with compatible pins.
-// The merger keys skills by folder, so also check the skill name.
-function conflictingRows(items: readonly BeltItem[]): boolean {
-  const first = items[0];
-  if (first.kind === "skill") {
-    return items.some(
-      (item) =>
-        item.kind !== "skill" ||
-        item.name !== first.name ||
-        item.repo !== first.repo ||
-        item.path !== first.path ||
-        item.commit !== first.commit,
-    );
-  }
-  if (items.length === 1 && first.tools.length < 2) return false;
-  const merged = mergeBeltItems([], items);
-  return merged.items.length !== 1 || merged.conflicts.length > 0;
-}
-
-// The group controls key checkboxes by reference. Give conflicting candidates
-// separate row labels before editing so a clear cannot uncheck a different
-// server. The form posts indexes and the returned draft keeps the real refs.
-function groupDraft(question: SaveQuestion, state: SaveGroupPortabilityState) {
-  const byRef = new Map<string, BeltItem[]>();
-  for (const { ref, item } of question.items) {
-    const key = refKey(ref);
-    const items = byRef.get(key) ?? [];
-    items.push(item);
-    byRef.set(key, items);
-  }
-  const conflicts = new Set<string>();
-  for (const [key, items] of byRef) {
-    if (conflictingRows(items)) conflicts.add(key);
-  }
-
-  const ambiguousRows = new Map<string, SaveQuestionItem>();
-  const original = (ref: ItemRef) => ambiguousRows.get(refKey(ref))?.ref ?? ref;
-  const { selectedCandidates } = state;
-  const tracked = new Set([
-    ...conflicts,
-    ...Object.keys(selectedCandidates ?? {}),
-  ]);
-  const rowKeys = reviewRowKeys(question, tracked);
-  const candidates = { byRef, ambiguousRows, original, tracked, rowKeys };
-  if (!tracked.size) return { question, state, ...candidates };
-
-  // Resolve the previous checkbox choices before collapsing a reference back
-  // to a single row. A surviving sibling must never inherit a missing check.
-  const selected = new Set(state.selected?.map(refKey));
-  const matches = question.items.map((row, index) => {
-    const key = refKey(row.ref);
-    return (
-      selected.has(key) &&
-      (selectedCandidates?.[key]?.includes(rowKeys[index]) ?? true)
-    );
-  });
-  // Save expands compatible references. If the expansion would include an
-  // unchecked replacement, require a fresh check of that reference.
-  question.items.forEach((row, index) => {
-    const key = refKey(row.ref);
-    if (!conflicts.has(key) && !matches[index]) selected.delete(key);
-  });
-  const formSelection: ItemRef[] = [];
-  const items = question.items.map((row, index) => {
-    const key = refKey(row.ref);
-    if (!conflicts.has(key)) {
-      if (selected.has(key)) formSelection.push(row.ref);
-      return row;
-    }
-    const suffix = `, row ${index + 1}`;
-    const ref = { ...row.ref, id: row.ref.id + suffix };
-    while (byRef.has(refKey(ref))) ref.id += suffix;
-    ambiguousRows.set(refKey(ref), row);
-    if (matches[index]) formSelection.push(ref);
-    return { ...row, ref };
-  });
-  return {
-    question: { ...question, items },
-    state: { ...state, selected: state.selected && formSelection },
-    ...candidates,
-  };
-}
-
-type GroupDraft = ReturnType<typeof groupDraft>;
-
-function selectedCandidates(draft: GroupDraft, selected: readonly ItemRef[]) {
-  const keys = new Set(selected.map(refKey));
-  const definitions: Record<string, string[]> = {};
-  for (const [index, row] of draft.question.items.entries()) {
-    const key = refKey(draft.original(row.ref));
-    if (!draft.tracked.has(key)) continue;
-    const candidates = (definitions[key] ??= []);
-    if (keys.has(refKey(row.ref))) candidates.push(draft.rowKeys[index]);
-  }
-  for (const values of Object.values(definitions)) Object.freeze(values);
-  return Object.freeze(definitions);
-}
+type GroupDraft = ReturnType<typeof reviewDraft>;
 
 function formatProblem(
   { field, message, fix }: BeltProblem,
@@ -234,11 +136,14 @@ function selectionProblems(
     return explainConflicts(question, state.selected, chosen, merged.conflicts);
   }
 
-  return validationProblems(
+  const problems = validationProblems(
     merged.items,
     state.name ?? question.suggestedName,
     impact.hasAddresslessTools,
   );
+  return [
+    ...new Set(problems.map((problem) => formatProblem(problem, merged.items))),
+  ];
 }
 
 function beltText(items: readonly BeltItem[], name: string) {
@@ -256,14 +161,9 @@ function validationProblems(
   local: boolean,
 ) {
   const result = readBelt(beltText(items, name), local ? "local" : "portable");
-  if (result.ok) return [];
-  return [
-    ...new Set(
-      result.problems
-        .filter((problem) => problem.field !== "name")
-        .map((problem) => formatProblem(problem, items)),
-    ),
-  ];
+  return result.ok
+    ? []
+    : result.problems.filter((problem) => problem.field !== "name");
 }
 
 function ambiguityMessage(draft: GroupDraft, ref: ItemRef) {
@@ -372,7 +272,7 @@ export function applySaveGroupPortabilityFeedback(
       (values.action.length !== 1 || values.action[0] !== SAVE_QUESTION_ACTION))
   )
     return null;
-  const draft = groupDraft(question, state);
+  const draft = reviewDraft(question, state);
   const change = applySaveSelectionMixedGroupState(
     draft.question,
     values,
@@ -396,6 +296,7 @@ export function applySaveGroupPortabilityFeedback(
     Object.freeze({ ...draft.original(ref) }),
   );
   const message = currentFormMessage(question, state, change.state);
+  const checked = new Set(change.state.selected?.map(refKey));
   return {
     ...change,
     group: { ...change.group, refs: change.group.refs.map(draft.original) },
@@ -410,10 +311,13 @@ export function applySaveGroupPortabilityFeedback(
         message === NAME_TAKEN_MESSAGE
           ? (change.state.name ?? question.suggestedName)
           : undefined,
-      selectedCandidates: selectedCandidates(
-        draft,
-        change.state.selected ?? [],
+      ...selectionSnapshot(
+        question,
+        draft.rowKeys,
+        draft.separate,
+        draft.question.items.map((row) => checked.has(refKey(row.ref))),
       ),
+      needsFreshReview: undefined,
       feedbackFor: {
         question,
         selected,
@@ -451,28 +355,47 @@ function checkboxReview(draft: GroupDraft, message?: string) {
       merged.kind === "tool" &&
       merged.package === undefined &&
       merged.url === undefined;
-    const problems = validationProblems([merged], "draft", local);
-    const entry = { ...common, problem: problems[0], bytes: bytes(merged, 4) };
+    // Keep diagnostics with the fields that can survive a merge. The browser
+    // computes list lengths and locations only after combining checked rows.
+    const problems: string[] = [];
+    const toolProblems = new Map<number, string[]>();
+    for (const problem of validationProblems([merged], "draft", local)) {
+      if (problem.field === "items[0].tools" || problem.field === "$") continue;
+      const match = /^items\[0\]\.tools\[(\d+)\]\.(\w+)$/.exec(problem.field);
+      if (match) {
+        const index = Number(match[1]);
+        const messages = toolProblems.get(index) ?? [];
+        messages.push(match[2] + ". " + problem.fix);
+        toolProblems.set(index, messages);
+      } else {
+        problems.push(formatProblem(problem, [merged]));
+      }
+    }
     if (merged.kind === "skill")
       return {
-        ...entry,
+        ...common,
+        problems,
+        bytes: bytes(merged, 4),
         key: id("skill", merged.repo, merged.path),
         version: id(merged.commit),
         label: merged.name,
       };
-    const tools = merged.tools.map((tool) => ({
+    const tools = merged.tools.map((tool, index) => ({
       name: tool.name,
+      problems: toolProblems.get(index),
       pin: id(tool.fingerprint),
       bytes: bytes(tool, 8),
     }));
     return {
-      ...entry,
+      ...common,
+      problems,
       key: id("tool", merged.server),
       version: id(JSON.stringify([merged.package, merged.url])),
       server: merged.server,
       local,
       tools,
-      bytes: entry.bytes - tools.reduce((sum, tool) => sum + tool.bytes, 0),
+      // A nonempty tools array adds six spaces before its closing bracket.
+      bytes: bytes({ ...merged, tools: [] }, 4),
     };
   });
   const notice = message?.endsWith(INVALID_SELECTION_MESSAGE)
@@ -498,7 +421,7 @@ export function saveGroupPortabilityFeedbackView(
   state: SaveGroupPortabilityState = {},
 ): PickerView {
   const { feedbackFor } = state;
-  const draft = groupDraft(question, state);
+  const draft = reviewDraft(question, state);
   const { counts, status, snapshot, hasCompatibleSelection, selectedRows } =
     summarizeDraft(draft);
   const groupMessage =
@@ -507,9 +430,14 @@ export function saveGroupPortabilityFeedbackView(
     feedbackFor.snapshot === snapshot
       ? feedbackFor.announcement
       : undefined;
+  const reviewNotice =
+    draft.needsFreshReview || state.needsFreshReview
+      ? " Some items were left unchecked for fresh review."
+      : "";
   const feedback =
-    groupMessage ??
-    `${counts.selectedCount} of ${counts.totalCount} items selected overall. ${status}`;
+    (groupMessage ??
+      `${counts.selectedCount} of ${counts.totalCount} items selected overall. ${status}`) +
+    reviewNotice;
   const view = saveSelectionMixedGroupStateView(draft.question, {
     ...draft.state,
     message: currentFormMessage(question, state),

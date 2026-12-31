@@ -6,7 +6,8 @@ import {
   type SaveQuestion,
 } from "../../core/src/save-question.ts";
 import type { PutResult } from "../../core/src/belt-library.ts";
-import type { ToolServerItem } from "../../core/src/belt-reader.ts";
+import { mergeBeltItems } from "../../core/src/merge-belt-items.ts";
+import type { BeltItem, ToolServerItem } from "../../core/src/belt-reader.ts";
 import type { ItemRef } from "../../core/src/session-events.ts";
 import { saveQuestionSiteAttributionView } from "./save-question-site-attribution.ts";
 import {
@@ -120,6 +121,42 @@ function problemText(problem: unknown): string {
   return String(problem);
 }
 
+// Like Save, check the candidates for one reference before merging references.
+// A single reference must identify one folder or server with compatible pins.
+// The merger keys skills by folder, so also check the skill name.
+function conflictingRows(items: readonly BeltItem[]): boolean {
+  const first = items[0];
+  if (first.kind === "skill") {
+    return items.some(
+      (item) =>
+        item.kind !== "skill" ||
+        item.name !== first.name ||
+        item.repo !== first.repo ||
+        item.path !== first.path ||
+        item.commit !== first.commit,
+    );
+  }
+  if (items.length === 1 && first.tools.length < 2) return false;
+  const merged = mergeBeltItems([], items);
+  return merged.items.length !== 1 || merged.conflicts.length > 0;
+}
+
+export function saveReferenceGroups(question: SaveQuestion) {
+  const byRef = new Map<string, BeltItem[]>();
+  for (const { ref, item } of question.items) {
+    const key = refKey(ref);
+    const items = byRef.get(key) ?? [];
+    items.push(item);
+    byRef.set(key, items);
+  }
+  const conflicts = new Set<string>();
+  for (const [key, items] of byRef) {
+    if (conflictingRows(items)) conflicts.add(key);
+  }
+
+  return { byRef, conflicts };
+}
+
 function serversWithMultipleOrigins(question: SaveQuestion): Set<string> {
   const firstByServer = new Map<string, ToolServerItem>();
   const servers = new Set<string>();
@@ -146,9 +183,21 @@ export function saveQuestionView(
       question.items.filter((item) => item.checked).map((item) => item.ref)
     ).map(refKey),
   );
-  const selectedRefs =
-    state.selected ??
-    question.items.filter((item) => item.checked).map((item) => item.ref);
+  const { byRef, conflicts } = saveReferenceGroups(question);
+  const linked = new Map<string, string>();
+  for (const [key, items] of byRef) {
+    if (items.length > 1 && !conflicts.has(key))
+      linked.set(key, String(linked.size));
+  }
+  // Attribution looks up a single index per reference. Give each displayed
+  // row its own identity there, including every member of a linked choice.
+  const attributionItems = question.items.map((row, index) => ({
+    ...row,
+    ref: { kind: row.ref.kind, id: String(index) },
+  }));
+  const attributed = attributionItems.filter((_, index) =>
+    selected.has(refKey(question.items[index].ref)),
+  );
   const multipleOrigins = serversWithMultipleOrigins(question);
   const children: ViewNode[] = [el("h2", {}, "Save a belt?")];
   if (state.message !== undefined && state.message.length > 0) {
@@ -181,6 +230,7 @@ export function saveQuestionView(
           item.kind === "tool" && multipleOrigins.has(item.server)
             ? `${label} — ${item.package ?? item.url ?? "Local only"}`
             : label;
+        const link = linked.get(refKey(ref));
         const statusId = `save-item-status-${index}`;
         const originalStatus = checked
           ? "Used in this session"
@@ -197,16 +247,27 @@ export function saveQuestionView(
               value: String(index),
               ...(selected.has(refKey(ref)) ? { checked: true } : {}),
               "aria-describedby": statusId,
+              ...(link === undefined ? {} : { "data-save-linked": link }),
             }),
             displayLabel,
             el("small", {}, ` (${ref.kind}: ${ref.id})`),
           ),
           " ",
-          el("small", { id: statusId }, originalStatus),
+          el(
+            "small",
+            { id: statusId },
+            link === undefined
+              ? originalStatus
+              : originalStatus +
+                  ". Items with this reference are selected and saved together.",
+          ),
         );
       }),
     ),
-    saveQuestionSiteAttributionView(question, selectedRefs),
+    saveQuestionSiteAttributionView(
+      { ...question, items: attributionItems },
+      attributed.map((row) => row.ref),
+    ),
     el("button", { type: "submit", name: "choice", value: "save" }, "Save"),
     el(
       "button",

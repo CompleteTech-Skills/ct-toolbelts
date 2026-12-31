@@ -12,7 +12,11 @@ import {
   SAVE_QUESTION_ACTION,
   submitSaveQuestion,
 } from "../packages/picker/src/save-belt-screen.ts";
-import { rebaseSaveReviewSelection } from "../packages/picker/src/save-review-selection-rebase.ts";
+import { previewSaveRebaseFileDifference } from "../packages/picker/src/save-rebase-file-difference.ts";
+import {
+  rebaseSaveReviewSelection,
+  saveReviewSelectionRebaseView,
+} from "../packages/picker/src/save-review-selection-rebase.ts";
 import { SAVE_SELECTION_GROUP_FIELD } from "../packages/picker/src/save-selection-keyboard-groups.ts";
 import {
   applySaveGroupPortabilityFeedback,
@@ -1080,7 +1084,11 @@ test("a group edit preserves which name was taken if the suggestion later change
 
 // Run the picker listener against the controls and review regions in the page.
 // Only the DOM operations used by the change listener are needed here.
-function interactiveReview(q, state) {
+function interactiveReview(
+  q,
+  state,
+  view = saveGroupPortabilityFeedbackView(q, state),
+) {
   class Element {
     constructor(tag, attrs = {}) {
       this.tag = tag;
@@ -1130,7 +1138,7 @@ function interactiveReview(q, state) {
   }
   class Input extends Element {}
   class Form extends Element {}
-  const page = renderPage(saveGroupPortabilityFeedbackView(q, state));
+  const page = renderPage(view);
   const root = new Element("main");
   const stack = [root];
   const decode = (text) =>
@@ -1171,10 +1179,27 @@ function interactiveReview(q, state) {
     page.match(/<div id="announcement"[^>]*>(.*?)<\/div>/)[1],
   );
   const listeners = {};
+  const timers = new Set();
+  let response;
   runInNewContext(PICKER_SCRIPT, {
+    HTMLElement: Element,
+    FormData: class {
+      *[Symbol.iterator]() {}
+    },
+    URLSearchParams,
     HTMLFormElement: Form,
     HTMLInputElement: Input,
     document: {
+      defaultView: {
+        setTimeout(callback) {
+          timers.add(callback);
+          return callback;
+        },
+        clearTimeout(callback) {
+          timers.delete(callback);
+        },
+      },
+      querySelector: () => null,
       addEventListener(type, listener) {
         listeners[type] = listener;
       },
@@ -1184,7 +1209,8 @@ function interactiveReview(q, state) {
       createElement: (tag) => new Element(tag),
     },
     fetch() {
-      assert.fail("Editing a draft must not submit the form");
+      assert.ok(response, "Editing a draft must not submit the form");
+      return { ok: true, json: async () => response };
     },
   });
   return {
@@ -1192,6 +1218,22 @@ function interactiveReview(q, state) {
     announcement,
     name,
     inputs,
+    async repeatUpdate() {
+      response = renderUpdate(view);
+      await listeners.submit({ target: form, preventDefault() {} });
+      response = undefined;
+      assert.equal(timers.size, 1);
+      assert.equal(announcement.textContent, "");
+    },
+    flushTimers() {
+      for (const callback of timers) callback();
+      timers.clear();
+    },
+    selected() {
+      return inputs
+        .filter((input) => input.checked)
+        .map((input) => input.value);
+    },
     check(index, checked) {
       inputs[index].checked = checked;
       listeners.change({ target: inputs[index] });
@@ -1403,4 +1445,356 @@ test("a single checked copy of a repeated candidate stays a single check", () =>
     saveGroupPortabilityFeedbackView(rebuilt, rebased),
   );
   assert.deepEqual(checkedIndexes(update.main), ["3"]);
+});
+
+async function savedItems(q, selected) {
+  let items;
+  const { result } = await submitSaveQuestion(
+    q,
+    { action: [SAVE_QUESTION_ACTION], choice: ["save"], selected },
+    async (text) => {
+      items = readBelt(text, "local").belt.items;
+      return { status: "stored", entry: { id: "test" } };
+    },
+  );
+  assert.equal(result.status, "saved");
+  return items;
+}
+
+function linkedTools() {
+  const q = question();
+  q.items = [q.items[1], q.items[2], q.items[6]];
+  q.items[1].ref.id = q.items[0].ref.id;
+  q.items[1].checked = true;
+  return q;
+}
+
+test("both compatible rows have visible attribution on the initial page", () => {
+  const review = interactiveReview(linkedTools());
+  assert.deepEqual(review.selected(), ["0", "1"]);
+  for (const index of [0, 1]) {
+    assert.equal(
+      review.root.querySelector(`[data-save-attribution-item="${index}"]`)
+        .hidden,
+      false,
+    );
+  }
+});
+
+test("checking or clearing either linked tool updates the whole choice, group edits and Save", async () => {
+  const q = linkedTools();
+  const review = interactiveReview(q);
+  review.check(1, false);
+  assert.deepEqual(review.selected(), []);
+  assert.match(review.announcement.textContent, /0 of 3.*Select at least one/);
+  assert.doesNotMatch(review.root.textContent, /alpha: find/);
+  for (const index of [0, 1]) {
+    assert.equal(
+      review.root.querySelector(`[data-save-attribution-item="${index}"]`)
+        .hidden,
+      true,
+    );
+  }
+  const remote = edit(
+    q,
+    "server:remote:select",
+    {},
+    { name: ["typed"], selected: review.selected() },
+  );
+  assert.deepEqual(checkedIndexes(remote.html), ["2"]);
+  assert.deepEqual(await savedItems(q, checkedIndexes(remote.html)), [
+    q.items[2].item,
+  ]);
+
+  const next = interactiveReview(q, remote.state);
+  next.check(0, true);
+  assert.deepEqual(next.selected(), ["0", "1", "2"]);
+  assert.match(next.announcement.textContent, /3 of 3.*Local only.*alpha/);
+  assert.match(next.root.textContent, /alpha tools: 2 of 2.*alpha: find, list/);
+  assert.equal(
+    next.root.querySelector('[data-save-attribution-item="1"]').hidden,
+    false,
+  );
+  const [alpha] = await savedItems(q, next.selected());
+  assert.deepEqual(
+    alpha.tools.map((tool) => tool.name),
+    ["find", "list"],
+  );
+  next.check(0, false);
+  assert.deepEqual(next.selected(), ["2"]);
+  assert.match(next.announcement.textContent, /1 of 3.*portable/);
+});
+
+test("a newly shared reference cannot bring an unchecked tool into the draft on render or edit", async () => {
+  const q = question();
+  q.items = q.items.slice(4);
+  const { state } = edit(q, "server:remote:select", {}, { selected: ["0"] });
+  for (const current of [structuredClone(q), q]) {
+    current.items[1].ref.id = current.items[0].ref.id;
+    const review = interactiveReview(current, state);
+    assert.deepEqual(review.selected(), ["2"]);
+    assert.match(review.announcement.textContent, /1 of 3.*review/i);
+    assert.deepEqual(await savedItems(current, review.selected()), [
+      current.items[2].item,
+    ]);
+    const again = edit(current, "server:remote:select", state);
+    assert.deepEqual(checkedIndexes(again.html), ["2"]);
+    review.check(1, true);
+    assert.deepEqual(review.selected(), ["0", "1", "2"]);
+    assert.doesNotMatch(review.announcement.textContent, /fresh review/i);
+  }
+});
+
+test("a newly used sibling of a reviewed tool needs a fresh check, even without candidate history", () => {
+  const q = question();
+  q.items = q.items.slice(4);
+  const { state } = edit(q, "server:remote:select", {}, { selected: ["0"] });
+  const refreshed = structuredClone(q);
+  refreshed.items[1].ref.id = refreshed.items[0].ref.id;
+  refreshed.items[0].checked = refreshed.items[1].checked = true;
+  for (const draft of [state, { selected: state.selected }]) {
+    const rebase = rebaseSaveReviewSelection(q, draft, refreshed);
+    assert.deepEqual(rebase.selected, [q.items[2].ref]);
+    assert.equal(rebase.needsFreshReview, true);
+    assert.deepEqual(rebase.carriedSelections, [q.items[2].ref]);
+    assert.equal(rebase.added[0].selected, false);
+    const summary = renderUpdate(saveReviewSelectionRebaseView(rebase));
+    assert.deepEqual(checkedIndexes(summary.main), ["2"]);
+    assert.match(summary.main, /public\/list.*unchecked.*review/i);
+    assert.doesNotMatch(summary.main, /unchecked: unused/i);
+    const review = interactiveReview(refreshed, rebase);
+    assert.deepEqual(review.selected(), ["2"]);
+    assert.match(review.announcement.textContent, /fresh review/i);
+    const again = rebaseSaveReviewSelection(
+      refreshed,
+      rebase,
+      structuredClone(refreshed),
+    );
+    assert.deepEqual(again.selected, [q.items[2].ref]);
+  }
+});
+
+test("a compatible replacement stays out of both forms, the file preview and Save until reviewed", async () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:alpha:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  const refreshed = sharedServerRef();
+  const replacement = structuredClone(refreshed.items[1]);
+  replacement.label = "beta/list";
+  replacement.item.tools[0].name = "list";
+  refreshed.items[0] = replacement;
+  const rebase = rebaseSaveReviewSelection(q, state, refreshed);
+  assert.deepEqual(rebase.selected, [refreshed.items[2].ref]);
+  assert.deepEqual(rebase.carriedSelections, [refreshed.items[2].ref]);
+  assert.equal(rebase.needsFreshReview, true);
+  assert.equal(rebase.changed.length, 1);
+  assert.equal(rebase.changed[0].previousItem.label, "alpha/find");
+  assert.equal(rebase.changed[0].nextItem.label, "beta/list");
+  const expected = [refreshed.items[2].item];
+  const { refreshed: preview } = await previewSaveRebaseFileDifference(
+    q,
+    state,
+    rebase,
+  );
+  assert.deepEqual(JSON.parse(preview.text).items, expected);
+  for (const view of [
+    saveReviewSelectionRebaseView(rebase),
+    saveGroupPortabilityFeedbackView(refreshed, rebase),
+  ]) {
+    const review = interactiveReview(refreshed, rebase, view);
+    assert.deepEqual(review.selected(), ["2"]);
+    assert.match(review.announcement.textContent, /fresh review/i);
+    assert.deepEqual(await savedItems(refreshed, review.selected()), expected);
+    review.check(1, true);
+    assert.deepEqual(review.selected(), ["0", "1", "2"]);
+    const [beta] = await savedItems(refreshed, review.selected());
+    assert.deepEqual(
+      beta.tools.map((tool) => tool.name),
+      ["list", "find"],
+    );
+  }
+});
+
+test("both rebase forms keep the same separate choices while the reference still conflicts", () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:alpha:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  const refreshed = sharedServerRef();
+  const rebase = rebaseSaveReviewSelection(q, state, refreshed);
+  const review = interactiveReview(
+    refreshed,
+    rebase,
+    saveReviewSelectionRebaseView(rebase),
+  );
+  assert.deepEqual(review.selected(), ["1", "2"]);
+  assert.equal(
+    review.root.querySelector('[data-save-attribution-item="0"]').hidden,
+    true,
+  );
+  assert.equal(
+    review.root.querySelector('[data-save-attribution-item="1"]').hidden,
+    false,
+  );
+  review.check(1, false);
+  review.check(0, true);
+  assert.deepEqual(review.selected(), ["0", "2"]);
+});
+
+test("a new fingerprint for the survivor of a conflict is a change requiring fresh review", () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:alpha:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  const next = sharedServerRef();
+  next.items.shift();
+  const first = rebaseSaveReviewSelection(q, state, next);
+  assert.deepEqual(
+    checkedIndexes(renderUpdate(saveReviewSelectionRebaseView(first)).main),
+    ["0", "1"],
+  );
+  const refreshed = structuredClone(next);
+  refreshed.items[0].item.tools[0].fingerprint = `sha256:${"b".repeat(64)}`;
+  refreshed.items[0].checked = true;
+  const rebase = rebaseSaveReviewSelection(next, first, refreshed);
+  assert.equal(rebase.needsFreshReview, true);
+  assert.deepEqual(rebase.removed, []);
+  assert.deepEqual(rebase.added, []);
+  assert.equal(rebase.changed.length, 1);
+  assert.equal(rebase.changed[0].wasSelected, true);
+  assert.deepEqual(rebase.selected, [next.items[1].ref]);
+  const view = renderUpdate(saveReviewSelectionRebaseView(rebase));
+  assert.match(view.main, /beta\/find.*previous:.*a{12}.*refreshed:.*b{12}/);
+  assert.match(view.announcement, /fresh review/i);
+});
+
+test("a server with an empty row becomes valid when a sibling supplies its tools", async () => {
+  const q = question();
+  q.items = q.items.slice(4, 6);
+  q.items[0].item.tools = [];
+  const review = interactiveReview(q, { selected: [] });
+  review.check(0, true);
+  assert.match(review.announcement.textContent, /public.*between 1 and 50/);
+  review.check(1, true);
+  assert.match(review.announcement.textContent, /2 of 2.*portable/);
+  assert.equal(
+    review.root.querySelector('[aria-label="Portability impact"]').hidden,
+    false,
+  );
+  assert.match(edit(q, "server:public:select").announcement, /portable/);
+  assert.deepEqual(await savedItems(q, review.selected()), [q.items[1].item]);
+  review.check(1, false);
+  assert.match(review.announcement.textContent, /public.*between 1 and 50/);
+});
+
+test("manual validation identifies the bad fingerprint in the merged server", async () => {
+  const q = question();
+  q.items = [q.items[0], q.items[4], q.items[5]];
+  q.items[2].item.tools[0].fingerprint = "bad";
+  const review = interactiveReview(q, { selected: [] });
+  for (const index of [0, 1, 2]) review.check(index, true);
+  const failed = await trySave(q, review.selected());
+  assert.equal(
+    failed.result.problems[0].field,
+    "items[1].tools[1].fingerprint",
+  );
+  assert.match(
+    review.announcement.textContent,
+    /items\[1\]\.tools\[1\]\.fingerprint/,
+  );
+  assert.doesNotMatch(review.announcement.textContent, /items\[0\]/);
+  review.check(0, false);
+  review.check(1, false);
+  assert.match(
+    review.announcement.textContent,
+    /items\[0\]\.tools\[0\]\.fingerprint/,
+  );
+});
+
+test("manual validation checks only the skill fields the merge keeps", async () => {
+  const q = question();
+  const first = q.items[0];
+  const other = structuredClone(first);
+  other.ref.id = "other";
+  other.item.found_on = ["bad site"];
+  q.items = [first, other];
+  const review = interactiveReview(q, { selected: [] });
+  review.check(1, true);
+  assert.match(review.announcement.textContent, /found_on/);
+  review.check(0, true);
+  assert.match(review.announcement.textContent, /2 of 2.*portable/);
+  assert.deepEqual(await savedItems(q, review.selected()), [first.item]);
+  review.check(0, false);
+  assert.match(review.announcement.textContent, /found_on/);
+});
+
+test("a queued group repeat cannot overwrite a later manual local-only warning", async () => {
+  const q = question();
+  q.items = [q.items[1], q.items[6]];
+  const remote = edit(q, "server:remote:select", { selected: [] });
+  const review = interactiveReview(q, remote.state);
+  await review.repeatUpdate();
+  review.check(0, true);
+  assert.match(review.announcement.textContent, /2 of 2.*Local only.*alpha/);
+  review.flushTimers();
+  assert.match(review.announcement.textContent, /2 of 2.*Local only.*alpha/);
+  assert.doesNotMatch(review.announcement.textContent, /portable/i);
+});
+
+test("reordered revisions under a shared reference match by server before reporting changes", () => {
+  const q = sharedServerRef();
+  const { state } = edit(
+    q,
+    "server:alpha:clear",
+    {},
+    { selected: ["0", "1", "2"] },
+  );
+  const refreshed = sharedServerRef();
+  refreshed.items.reverse();
+  for (const row of refreshed.items.slice(1)) {
+    row.item.tools[0].fingerprint = `sha256:${"b".repeat(64)}`;
+  }
+  const rebase = rebaseSaveReviewSelection(q, state, refreshed);
+  assert.deepEqual(
+    rebase.changed.map(({ previousItem, nextItem, wasSelected }) => [
+      previousItem.label,
+      nextItem.label,
+      wasSelected,
+    ]),
+    [
+      ["beta/find", "beta/find", true],
+      ["alpha/find", "alpha/find", false],
+    ],
+  );
+  assert.deepEqual(rebase.added, []);
+  assert.deepEqual(rebase.removed, []);
+  assert.equal(rebase.needsFreshReview, true);
+  assert.deepEqual(rebase.selected, [q.items[2].ref]);
+});
+
+test("interleaved tools use the positions of the expanded references in the saved file", async () => {
+  const q = question();
+  const extra = structuredClone(q.items[4]);
+  extra.ref.id = "extra";
+  extra.item.tools[0].name = "extra";
+  extra.item.tools[0].fingerprint = "bad";
+  q.items = [q.items[4], extra, q.items[5]];
+  q.items[2].ref.id = q.items[0].ref.id;
+  const review = interactiveReview(q, { selected: [] });
+  review.check(1, true);
+  review.check(0, true);
+  const failed = await trySave(q, review.selected());
+  const field = failed.result.problems[0].field;
+  assert.equal(field, "items[0].tools[2].fingerprint");
+  assert.ok(review.announcement.textContent.includes(field));
 });
