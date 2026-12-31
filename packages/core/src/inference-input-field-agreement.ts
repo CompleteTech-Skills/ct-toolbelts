@@ -67,7 +67,23 @@ function isolate(entry: IndexEntry): IsolatedCategories {
   return isolated;
 }
 
+function assertUniqueListingIds(
+  cases: readonly InferenceInputFieldCase[],
+): void {
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const { entry } of cases) {
+    if (seen.has(entry.id)) duplicates.add(entry.id);
+    else seen.add(entry.id);
+  }
+  if (duplicates.size > 0) {
+    const ids = [...duplicates].sort().join(", ");
+    throw new TypeError(`duplicate listing IDs: ${ids}`);
+  }
+}
+
 /**
+ * Reject repeated IDs across all cases, including unlabelled listings.
  * Count each labelled listing once. At least two isolated answers are needed
  * to compare fields. As in the tag conflict review, "other" is an abstention.
  * Only the combined run sees a category stated by the source.
@@ -75,6 +91,8 @@ function isolate(entry: IndexEntry): IsolatedCategories {
 export function measureInferenceInputFieldAgreement(
   cases: readonly InferenceInputFieldCase[],
 ): InferenceInputFieldAgreement {
+  assertUniqueListingIds(cases);
+
   const unlabelledIds: string[] = [];
   const agreement: InferenceInputFieldReview[] = [];
   const singleInformative: InferenceInputFieldReview[] = [];

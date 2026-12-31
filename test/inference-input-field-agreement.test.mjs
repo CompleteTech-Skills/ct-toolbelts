@@ -81,6 +81,47 @@ test("only labelled listings with two informative fields enter the conflict rate
   });
 });
 
+test("rejects a repeated conflict alongside an agreement with the same display name", () => {
+  const conflict = {
+    entry: entry("a", "Cloud", { sourceTags: ["email"] }),
+    label: "infrastructure",
+  };
+  const agreement = {
+    entry: entry("b", "Cloud", { sourceTags: ["hosting"] }),
+    label: "infrastructure",
+  };
+
+  const report = measureInferenceInputFieldAgreement([conflict, agreement]);
+  assert.deepEqual(report.conflictFrequency, {
+    conflicts: 1,
+    comparable: 2,
+    rate: 1 / 2,
+  });
+  assert.throws(
+    () =>
+      measureInferenceInputFieldAgreement([
+        conflict,
+        agreement,
+        structuredClone(conflict),
+      ]),
+    { name: "TypeError", message: "duplicate listing IDs: a" },
+  );
+});
+
+test("reports each duplicate ID once across labelled and unlabelled listings", () => {
+  assert.throws(
+    () =>
+      measureInferenceInputFieldAgreement([
+        { entry: entry("b", "Cloud") },
+        { entry: entry("b", "Calendar"), label: "communication" },
+        { entry: entry("a", "PDF") },
+        { entry: entry("a", "Helper") },
+        { entry: entry("a", "Helper") },
+      ]),
+    { name: "TypeError", message: "duplicate listing IDs: a, b" },
+  );
+});
+
 test("partitions conflicts by the combined rules even when two fields lose to one", () => {
   const report = measureInferenceInputFieldAgreement([
     {
