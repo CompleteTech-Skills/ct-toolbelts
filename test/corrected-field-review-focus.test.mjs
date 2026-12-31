@@ -269,6 +269,61 @@ test("keeps focus when a valid YAML document has a scalar validation error", () 
   assert.equal(updated.focus?.field, "items[0].tools[0].fingerprint");
 });
 
+test("keeps focus when the reader still rejects the same field after parsing", () => {
+  const initialText = belt([...skill("one", badCommit)]);
+  const initial = createCorrectedFieldReviewFocus(initialText, "portable");
+  const forms = parseForms(correctedFieldReviewFocusView(initial));
+  const commitForm = forms.find((form) =>
+    form.label.includes("items[0].commit"),
+  );
+  assert.ok(commitForm);
+  const focused = readCorrectedFieldReviewFocusAction(
+    commitForm.values,
+    initial,
+  ).state;
+
+  const updated = updateCorrectedFieldReviewFocus(
+    focused,
+    initialText.replace(`commit: ${badCommit}`, "commit: &pin short"),
+  );
+  assert.equal(updated.review.result.ok, false);
+  assert.equal(updated.focus?.field, "items[0].commit");
+  assert.equal(updated.notice.kind, "kept");
+  assert.match(updated.focus?.message ?? "", /Unsupported YAML feature/);
+  assert.doesNotMatch(updated.notice.message, /fixed/i);
+});
+
+test("reports a child focus unavailable when an invalid item kind hides it", () => {
+  const initialText = belt([...skill("one", badCommit)]);
+  const initial = createCorrectedFieldReviewFocus(initialText, "portable");
+  const forms = parseForms(correctedFieldReviewFocusView(initial));
+  const commitForm = forms.find((form) =>
+    form.label.includes("items[0].commit"),
+  );
+  assert.ok(commitForm);
+  const focused = readCorrectedFieldReviewFocusAction(
+    commitForm.values,
+    initial,
+  ).state;
+
+  const updated = updateCorrectedFieldReviewFocus(
+    focused,
+    initialText.replace("kind: skill", "kind: skil"),
+  );
+  assert.equal(updated.review.result.ok, false);
+  assert.equal(
+    updated.review.result.problems.some(
+      (problem) => problem.field === "items[0].kind",
+    ),
+    true,
+  );
+  assert.equal(updated.focus, null);
+  assert.equal(updated.notice.kind, "lost");
+  assert.equal(updated.notice.reason, "unavailable");
+  assert.match(updated.notice.message, /cannot be checked/i);
+  assert.doesNotMatch(updated.notice.message, /fixed/i);
+});
+
 test("does not label a root mapping validation error as a syntax error", () => {
   const initialText = belt([...server("alpha", "bad tool", badFingerprint)]);
   const initial = createCorrectedFieldReviewFocus(initialText, "portable");

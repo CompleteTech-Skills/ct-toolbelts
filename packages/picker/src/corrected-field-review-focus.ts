@@ -338,6 +338,57 @@ export function updateCorrectedFieldReviewFocus(
     };
   }
 
+  // The reader can reject a field after YAML parsing succeeds (for example,
+  // anchors are unsupported). Keep the focus on a unique diagnostic for the
+  // same field even when its message changed, rather than calling it fixed.
+  const sameFieldProblems = nextReview.result.problems.filter(
+    (problem) => problem.field === previousFocus.field,
+  );
+  if (sameFieldProblems.length === 1) {
+    const current = findLocationForProblem(nextReview, sameFieldProblems[0]!);
+    if (current) {
+      const rebuilt = createBeltFieldLocationReview(
+        nextText,
+        mode,
+        current.line,
+        current.problemIndex,
+      );
+      const currentFocus = toFocusedProblem(current.located);
+      return {
+        review: rebuilt,
+        focus: currentFocus,
+        notice: {
+          kind: "kept",
+          previous: previousFocus,
+          current: currentFocus,
+          message: `Still unresolved at ${currentFocus.field} (${formatPosition(currentFocus)}).`,
+        },
+      };
+    }
+  }
+
+  // Item fields are validated only after their discriminator selects a
+  // schema branch. An invalid kind therefore hides every sibling diagnostic.
+  const itemField = /^(items\[\d+\])\.(.+)$/.exec(previousFocus.field);
+  if (
+    itemField &&
+    itemField[2] !== "kind" &&
+    nextReview.result.problems.some(
+      (problem) => problem.field === `${itemField[1]}.kind`,
+    )
+  ) {
+    return {
+      review: nextReview,
+      focus: null,
+      notice: {
+        kind: "lost",
+        previous: previousFocus,
+        reason: "unavailable",
+        message: `Previous error at ${previousFocus.field} (${formatPosition(previousFocus)}) cannot be checked because its item kind is invalid.`,
+      },
+    };
+  }
+
   const prevKey = problemKey(stripColumn(previousFocus));
   const wasResolved = session.resolved.some(
     (problem) => problemKey(problem) === prevKey,
