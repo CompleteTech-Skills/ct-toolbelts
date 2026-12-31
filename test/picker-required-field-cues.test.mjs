@@ -1,0 +1,144 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { approvalChoiceFields } from "../packages/picker/src/approval-choices.ts";
+import { contextSizeView } from "../packages/picker/src/context-size-view.ts";
+import { requiredFieldCueProblems } from "../packages/picker/src/picker-required-field-cues.ts";
+import { el } from "../packages/picker/src/picker-view.ts";
+
+const view = (...body) => ({ title: "Picker", body, announcement: null });
+
+test("real context-size and approval forms have no contradictory required cues", () => {
+  const context = contextSizeView(
+    { agent: "codex", model: "example" },
+    { state: "unasked" },
+  );
+  const approval = view(approvalChoiceFields("belt", null));
+
+  assert.deepEqual(requiredFieldCueProblems(context), []);
+  assert.deepEqual(requiredFieldCueProblems(approval), []);
+});
+
+test("reports a visible required instruction missing from assistive state", () => {
+  const candidate = view(
+    el(
+      "form",
+      {},
+      el(
+        "label",
+        {},
+        "Project name (mandatory)",
+        el("input", { name: "project", type: "text" }),
+      ),
+    ),
+  );
+
+  assert.deepEqual(requiredFieldCueProblems(candidate), [
+    {
+      control: "Project name (mandatory)",
+      group: null,
+      message:
+        'Project name (mandatory) is described as required but is not marked required to assistive technology. Add required or aria-required="true", or change the visible instruction.',
+    },
+  ]);
+
+  const ariaRequired = view(
+    el(
+      "label",
+      {},
+      "Project name is mandatory",
+      el("input", { name: "project", type: "text", "aria-required": "true" }),
+    ),
+  );
+  assert.deepEqual(requiredFieldCueProblems(ariaRequired), []);
+});
+
+test("reports assistive required state that visible instructions call optional", () => {
+  const candidate = view(
+    el(
+      "form",
+      {},
+      el(
+        "label",
+        {},
+        "Phone number (optional)",
+        el("input", { name: "phone", type: "tel", required: true }),
+      ),
+    ),
+  );
+
+  const problems = requiredFieldCueProblems(candidate);
+  assert.equal(problems.length, 1);
+  assert.equal(problems[0].control, "Phone number (optional)");
+  assert.match(
+    problems[0].message,
+    /remove required.*or change the visible instruction/i,
+  );
+});
+
+test("reports a labelled radio group once, and keeps repeated names in separate forms distinct", () => {
+  const requiredButNotMarked = (legend, formName) =>
+    el(
+      "form",
+      { "aria-label": formName },
+      el(
+        "fieldset",
+        {},
+        el("legend", {}, legend),
+        el("p", {}, "You must choose one option."),
+        el(
+          "label",
+          {},
+          el("input", { type: "radio", name: "choice", value: "a" }),
+          "A",
+        ),
+        el(
+          "label",
+          {},
+          el("input", { type: "radio", name: "choice", value: "b" }),
+          "B",
+        ),
+      ),
+    );
+  const candidate = view(
+    requiredButNotMarked("First approval", "First form"),
+    requiredButNotMarked("Second approval", "Second form"),
+  );
+
+  const problems = requiredFieldCueProblems(candidate);
+  assert.deepEqual(
+    problems.map(({ control, group }) => ({ control, group })),
+    [
+      { control: "choice", group: "First approval" },
+      { control: "choice", group: "Second approval" },
+    ],
+  );
+  assert.equal(problems.length, 2);
+  assert.ok(
+    problems.every(({ message }) => /required or aria-required/i.test(message)),
+  );
+});
+
+test("ignores disabled controls, optional fields, and unexplained asterisks", () => {
+  const candidate = view(
+    el(
+      "form",
+      {},
+      el("label", {}, "Account *", el("input", { name: "account" })),
+      el("label", {}, "Nickname (optional)", el("input", { name: "nickname" })),
+      el(
+        "label",
+        {},
+        "Disabled (required)",
+        el("input", { name: "disabled", required: true, disabled: true }),
+      ),
+      el(
+        "fieldset",
+        { disabled: true },
+        el("legend", {}, "Unavailable choices"),
+        el("label", {}, "Choice is required", el("input", { name: "choice" })),
+      ),
+    ),
+  );
+
+  assert.deepEqual(requiredFieldCueProblems(candidate), []);
+});
