@@ -6,7 +6,7 @@ import type {
   BeltProblem,
   ReadBeltResult,
 } from "../../core/src/belt-reader.ts";
-import { parseBeltSource } from "../../core/src/belt-reader.ts";
+import { ensureBeltSourceParseable } from "../../core/src/belt-reader.ts";
 import {
   createBeltFieldLocationReview,
   type BeltFieldLocationReview,
@@ -117,7 +117,7 @@ function isAncestorField(ancestor: string, field: string): boolean {
 
 function hasReaderParseFailure(text: string): boolean {
   try {
-    parseBeltSource(text);
+    ensureBeltSourceParseable(text);
     return false;
   } catch {
     return true;
