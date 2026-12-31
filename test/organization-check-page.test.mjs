@@ -69,6 +69,7 @@ test("navigates to an unchecked row and explains changed evidence after refresh"
   assert.match(text(result), /newly arriving marked entries/i);
   assert.match(text(result), /new-team/i);
   assert.match(text(result), /reviewing acme/i);
+  assert.match(text(result), /Recorded: unchecked\. Latest check: member\./i);
   assert.doesNotMatch(
     text(result),
     /Acme — membership evidence is still needed/i,
