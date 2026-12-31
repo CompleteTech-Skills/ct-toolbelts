@@ -73,7 +73,7 @@ test("compares policy by source ID, preserves proposal order, and reports withdr
   assert.equal(newSource.sourceChange, "new-source");
   assert.equal(newSource.current, null);
   assert.equal(newSource.proposed.dailyLimit, undefined);
-  assert.equal(newSource.limitChange, "omitted");
+  assert.equal(newSource.limitChange, "unchanged");
   assert.equal(newSource.proposedStatusLabel, "Disabled");
 
   const withdrawn = report.rows[3];
@@ -107,6 +107,18 @@ test("distinguishes omitted limits and both result-saving changes", () => {
   assert.equal(rows[0].limitChange, "omitted");
   assert.equal(rows[1].saveResultsChange, "enabled");
   assert.equal(rows[2].saveResultsChange, "disabled");
+});
+
+test("reports unchanged when neither active nor proposed policy has a limit", () => {
+  const active = source("no-limit");
+  const prior = state([active], []);
+  const next = state([active], [source("no-limit", { saveResults: true })], 2);
+
+  const [row] = buildSourceReviewPolicyComparison(prior, next).rows;
+  assert.equal(row.current.dailyLimit, undefined);
+  assert.equal(row.proposed.dailyLimit, undefined);
+  assert.equal(row.limitChange, "unchanged");
+  assert.equal(row.saveResultsChange, "enabled");
 });
 
 test("does not mutate snapshots and returns isolated policy values", () => {

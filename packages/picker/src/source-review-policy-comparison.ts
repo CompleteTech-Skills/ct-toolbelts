@@ -52,11 +52,11 @@ function comparePolicy(
   proposed: SourceReviewPolicy,
 ): Pick<SourceReviewPolicyRow, "limitChange" | "saveResultsChange"> {
   const limitChange: SourceReviewLimitChange =
-    proposed.dailyLimit === undefined
-      ? "omitted"
-      : current === null || current.dailyLimit !== proposed.dailyLimit
-        ? "changed"
-        : "unchanged";
+    current?.dailyLimit === proposed.dailyLimit
+      ? "unchanged"
+      : proposed.dailyLimit === undefined
+        ? "omitted"
+        : "changed";
   const saveResultsChange: SourceReviewPolicyChange =
     current === null || current.saveResults === proposed.saveResults
       ? "unchanged"
