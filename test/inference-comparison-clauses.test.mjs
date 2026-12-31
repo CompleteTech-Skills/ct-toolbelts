@@ -92,3 +92,24 @@ test("comparison inference preserves stated task fields", () => {
   });
   assert.deepEqual(inferFields(input).tasks, stated);
 });
+
+test("ordinary descriptions keep their leading action when they mention it", () => {
+  const cases = [
+    [
+      "Generates API docs from code; it supports OpenAPI.",
+      task("generate", "API docs from code"),
+    ],
+    [
+      "Checks spelling in Markdown and it ignores code blocks.",
+      task("check", "spelling in Markdown and it ignores code blocks"),
+    ],
+  ];
+
+  for (const [description, expected] of cases) {
+    assert.deepEqual(
+      inferFields(entry("ordinary-description", description)).tasks,
+      marked(expected, "worked-out"),
+      description,
+    );
+  }
+});

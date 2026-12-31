@@ -381,14 +381,18 @@ function inferTasks(description: string | undefined): Task[] | undefined {
     const listingClauses = clauses.filter((clause) =>
       /\b(?:(?:this|the)\s+(?:tool|listing)|it)\b/iu.test(clause),
     );
-    const candidates = listingClauses.length
-      ? listingClauses.map((clause) =>
-          clause.replace(
-            /^.*?\b(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu,
-            "",
-          ),
-        )
-      : clauses.slice(0, 1);
+    const hasComparisonMarker =
+      /\b(?:unlike|whereas|compared\s+(?:with|to))\b/iu.test(sentence) ||
+      (clauses.length > 1 && listingClauses.length > 0);
+    const candidates =
+      hasComparisonMarker && listingClauses.length
+        ? listingClauses.map((clause) =>
+            clause.replace(
+              /^.*?\b(?:(?:this|the)\s+(?:tool|listing)|it)\s+(?:(?:can|does|will|may|should)\s+)?/iu,
+              "",
+            ),
+          )
+        : clauses.slice(0, 1);
     for (const candidate of candidates) {
       const safeCandidate = candidate
         .replace(/\bUnlike\s+[^,;]+,\s*/iu, "")
