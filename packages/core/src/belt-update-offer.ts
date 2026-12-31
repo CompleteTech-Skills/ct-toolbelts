@@ -10,6 +10,7 @@ import { mergeBeltItems } from "./merge-belt-items.ts";
 export type BeltUpdateOffer = {
   entry: LibraryEntry;
   gained: string[];
+  gainedItems: BeltItem[];
   conflicts: string[];
   nextVersion: string;
   items: BeltItem[];
@@ -91,6 +92,7 @@ export function offerBeltUpdate(
   return {
     entry: { ...entry },
     gained: merged.gained,
+    gainedItems: merged.gainedItems,
     conflicts: merged.conflicts,
     nextVersion: bumpMinor(belt.version),
     items: merged.items,

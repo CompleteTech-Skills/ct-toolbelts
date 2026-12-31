@@ -38,7 +38,7 @@ function queryTextFromRender(lines) {
     }
     parts.push(line);
   }
-  return parts.join("");
+  return parts.join("").replace("│", "");
 }
 
 function waitForEscapeTimeout() {
