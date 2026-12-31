@@ -78,12 +78,21 @@ export function compareWarningDisagreementRuns(
       throw new TypeError("Snapshot observations must be an array");
     }
 
-    const comparison = compareItemEstimates(input.observations);
     for (const observation of input.observations) {
       if (observation.kind !== "skill" && observation.kind !== "tool") {
         throw new TypeError("Observation kind must be skill or tool");
       }
     }
+
+    // Validate every supplied reading, including one superseded by a later id.
+    compareItemEstimates(input.observations);
+    // A repeated id describes the same current item; its last observation wins.
+    const observationsById = new Map<string, WarningDisagreementObservation>();
+    for (const observation of input.observations) {
+      observationsById.set(observation.id, observation);
+    }
+    const observations = [...observationsById.values()];
+    const comparison = compareItemEstimates(observations);
 
     let status: WarningDisagreementSnapshot["status"];
     let estimatedLevel: LoadScoreLevel | null = null;
@@ -94,7 +103,7 @@ export function compareWarningDisagreementRuns(
       const estimatedScore = calculateLoadScore({
         ...input.score,
         items: comparison.items.map((item, itemIndex) => ({
-          kind: input.observations[itemIndex]!.kind,
+          kind: observations[itemIndex]!.kind,
           tokens: item.estimatedTokens,
           loaded: true,
         })),
@@ -102,7 +111,7 @@ export function compareWarningDisagreementRuns(
       const measuredScore = calculateLoadScore({
         ...input.score,
         items: comparison.items.map((item, itemIndex) => ({
-          kind: input.observations[itemIndex]!.kind,
+          kind: observations[itemIndex]!.kind,
           tokens: item.measuredTokens!,
           loaded: true,
         })),

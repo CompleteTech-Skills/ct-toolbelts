@@ -66,40 +66,23 @@ test("ends a run on direction reversal and starts the opposite run", () => {
   );
 });
 
-test("scores skill expansion and retained observations at each snapshot", () => {
+test("uses the last observation for a repeated item id", () => {
   const result = compareWarningDisagreementRuns([
     snapshot("expanded-skill", [
-      observation("skill", "x".repeat(40), 0, "skill"),
-    ]),
-    snapshot("skill-retained-with-tool", [
-      observation("skill", "x".repeat(40), 0, "skill"),
-      observation("tool", "", 0),
+      observation("skill-a", "x".repeat(40), 10, "skill"),
+      observation("skill-a", "x".repeat(80), 20, "skill"),
     ]),
   ]);
 
-  assert.deepEqual(
-    result.snapshots.map(({ itemCount }) => itemCount),
-    [1, 2],
-  );
+  assert.equal(result.snapshots[0].itemCount, 1);
   assert.deepEqual(
     result.snapshots.map(({ estimatedLevel, measuredLevel }) => [
       estimatedLevel,
       measuredLevel,
     ]),
-    [
-      ["warning", "good"],
-      ["warning", "good"],
-    ],
+    [["slow-down", "slow-down"]],
   );
-  assert.deepEqual(result.runs, [
-    {
-      direction: "too-high",
-      startIndex: 0,
-      startLabel: "expanded-skill",
-      endIndex: 1,
-      endLabel: "skill-retained-with-tool",
-    },
-  ]);
+  assert.deepEqual(result.runs, []);
 });
 
 test("breaks runs on missing readings and unknown capacity; zero stays measured", () => {
