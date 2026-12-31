@@ -78,6 +78,8 @@ type GroupedOrganization = {
 
 const UNSAFE_TEXT_PATTERN =
   /[\p{Cc}\u061c\u180e\u200b-\u200f\u2028\u2029\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]/gu;
+const NON_DISPLAYING_LABEL_PATTERN =
+  /[\p{Cf}\p{Z}\p{M}\u115f\u1160\u3164\uffa0]/gu;
 
 function normalizedLogin(value: unknown): string | null {
   if (
@@ -94,7 +96,8 @@ function normalizedLogin(value: unknown): string | null {
 function cleanDisplayLabel(value: unknown): string | null {
   if (typeof value !== "string") return null;
   const cleaned = value.replace(UNSAFE_TEXT_PATTERN, "").trim();
-  return cleaned.length > 0 ? cleaned : null;
+  const meaningfulText = cleaned.replace(NON_DISPLAYING_LABEL_PATTERN, "");
+  return /[\p{L}\p{N}\p{P}\p{S}]/u.test(meaningfulText) ? cleaned : null;
 }
 
 function normalizedLabelKey(label: string): string {

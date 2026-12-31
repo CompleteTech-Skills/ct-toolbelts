@@ -105,17 +105,43 @@ test("missing and blank display labels are distinguished from unique and shared 
       { login: "no-label", membership: "unchecked" },
       { login: "blank-label", membership: "confirmed" },
       { login: "invisible-label", membership: "confirmed" },
+      { login: "combining-label", membership: "confirmed" },
+      { login: "variation-label", membership: "confirmed" },
+      { login: "soft-hyphen-label", membership: "confirmed" },
+      { login: "hangul-filler-label", membership: "confirmed" },
+      { login: "hangul-leading-filler-label", membership: "confirmed" },
+      { login: "hangul-vowel-filler-label", membership: "confirmed" },
+      { login: "halfwidth-filler-label", membership: "confirmed" },
       { login: "named-org", membership: "confirmed" },
     ],
     labelsByLogin: {
       "blank-label": "   \u200b  ",
       "invisible-label": "\u2060",
+      "combining-label": "\u034f",
+      "variation-label": "\ufe0f",
+      "soft-hyphen-label": "\u00ad",
+      "hangul-filler-label": "\u3164",
+      "hangul-leading-filler-label": "\u115f",
+      "hangul-vowel-filler-label": "\u1160",
+      "halfwidth-filler-label": "\uffa0",
       "named-org": "Named Org",
     },
   });
 
-  assert.equal(review.missingLabelCount, 3);
-  const [noLabel, blankLabel, invisibleLabel, named] = review.entries;
+  assert.equal(review.missingLabelCount, 10);
+  const [
+    noLabel,
+    blankLabel,
+    invisibleLabel,
+    combiningLabel,
+    variationLabel,
+    softHyphenLabel,
+    hangulFillerLabel,
+    hangulLeadingFillerLabel,
+    hangulVowelFillerLabel,
+    halfwidthFillerLabel,
+    named,
+  ] = review.entries;
   assert.equal(noLabel.labelKind, "missing");
   assert.equal(noLabel.displayLabel, null);
   assert.equal(noLabel.membership, "unchecked");
@@ -125,6 +151,19 @@ test("missing and blank display labels are distinguished from unique and shared 
   assert.equal(invisibleLabel.labelKind, "missing");
   assert.equal(invisibleLabel.displayLabel, null);
   assert.equal(invisibleLabel.membership, "confirmed");
+  for (const entry of [
+    combiningLabel,
+    variationLabel,
+    softHyphenLabel,
+    hangulFillerLabel,
+    hangulLeadingFillerLabel,
+    hangulVowelFillerLabel,
+    halfwidthFillerLabel,
+  ]) {
+    assert.equal(entry.labelKind, "missing");
+    assert.equal(entry.displayLabel, null);
+    assert.equal(entry.membership, "confirmed");
+  }
   assert.equal(named.labelKind, "unique");
   assert.equal(named.displayLabel, "Named Org");
 
@@ -136,6 +175,26 @@ test("missing and blank display labels are distinguished from unique and shared 
   assert.match(
     html,
     /Missing label: no caller-supplied display label is present for blank-label/,
+  );
+});
+
+test("invisible-only labels do not create false shared-label warnings", () => {
+  const review = createOrganizationLoginReview({
+    organizations: [
+      { login: "first-org", membership: "confirmed" },
+      { login: "second-org", membership: "confirmed" },
+    ],
+    labelsByLogin: {
+      "first-org": "\u034f",
+      "second-org": "\u034f",
+    },
+  });
+
+  assert.equal(review.missingLabelCount, 2);
+  assert.equal(review.sharedLabelCount, 0);
+  assert.deepEqual(
+    review.entries.map((entry) => entry.labelKind),
+    ["missing", "missing"],
   );
 });
 
