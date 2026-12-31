@@ -19,7 +19,10 @@ function entry(id, name, objects, options = {}) {
   return checkIndexEntry({
     id,
     name,
-    kind: { value: options.kind ?? "skill", origin: "stated" },
+    kind: {
+      value: options.kind ?? "skill",
+      origin: options.kindOrigin ?? "stated",
+    },
     category: {
       value: options.category ?? "documents-and-files",
       origin: "stated",
@@ -161,6 +164,56 @@ test("a prefix offers exact alternatives under the current category and type", (
     assert.ok(label.includes("skill"));
   }
   assert.deepEqual(entries, before);
+});
+
+test("a large index keeps all 140,000 task choices through the final button", () => {
+  const entries = Array.from({ length: 10_000 }, (_, i) =>
+    entry(
+      `converter-${i}`,
+      `Converter ${i}`,
+      Array.from({ length: 14 }, (_, j) => `document ${i} to format ${j}`),
+    ),
+  );
+  const view = taskCompletionPreviewView(entries, {}, "convert document ");
+  assert.equal(view.announcement, "140000 matching tasks");
+  const form = view.body.find((node) => node.tag === "form");
+  const list = form.children.find((node) => node.tag === "ul");
+  assert.equal(list.children.length, 140_000);
+  const [last] = elements([list.children.at(-1)], "button");
+  assert.equal(
+    renderedAttributes(last).value,
+    "convert document 9999 to format 13",
+  );
+  assert.match(
+    renderNodes(last.children),
+    /Choice 140000\..*1 result.*Converter 9999/,
+  );
+});
+
+test("examples attribute the type and task separately in visible and keyboard labels", () => {
+  const common = "a document from the research archive to ";
+  const entries = [
+    entry("one", "First", [common + "PDF", common + "P\0DF"], {
+      kind: "tool",
+      kindOrigin: "worked-out",
+    }),
+    entry("two", "Second", [common + "text"], { origin: "worked-out" }),
+  ];
+  const view = taskCompletionPreviewView(entries, {}, "convert " + common);
+  const submitted = submissions(view, entries);
+  const buttons = elements(view.body, "button");
+  const details = [
+    "First (tool), type worked out by Tool Belts and task stated by the source",
+    "Second (skill), type stated by the source and task worked out by Tool Belts",
+  ];
+  for (const [index, expected] of details.entries()) {
+    assert.ok(renderNodes(buttons[index].children).includes(expected));
+    assert.ok(submitted[index].label.includes(expected));
+  }
+  const unavailable = elements(view.body, "li").find((item) =>
+    renderNodes(item.children).includes("Unavailable."),
+  );
+  assert.ok(renderNodes(unavailable.children).includes(details[0]));
 });
 
 test("distinct IDs count once per task and same-name examples remain distinguishable", () => {

@@ -1,4 +1,8 @@
-import { taskText, type IndexEntry } from "../../core/src/index-entry.ts";
+import {
+  taskText,
+  type FieldOrigin,
+  type IndexEntry,
+} from "../../core/src/index-entry.ts";
 import type { TaskFilterExample } from "./filter-task-spelling-collisions.ts";
 import { applyIndexFilters, type IndexFilters } from "./index-filters.ts";
 import { actionForm, el, type PickerView } from "./picker-view.ts";
@@ -6,7 +10,7 @@ import { actionForm, el, type PickerView } from "./picker-view.ts";
 export type TaskCompletion = {
   readonly value: string;
   readonly count: number;
-  readonly example: TaskFilterExample;
+  readonly example: TaskFilterExample & { readonly kindOrigin: FieldOrigin };
 };
 
 /** The prefix narrows the choices. Choosing one replaces the active task. */
@@ -58,6 +62,7 @@ export function buildTaskCompletionPreview(
         id: first.id,
         name: first.name,
         kind: first.kind.value,
+        kindOrigin: first.kind.origin,
         taskOrigin: first.tasks.origin,
       },
     });
@@ -91,17 +96,19 @@ function displayText(value: string): string {
   return value.replace(/[\u0000\p{Surrogate}]/gu, "\uFFFD");
 }
 
+function originText(origin: FieldOrigin): string {
+  return origin === "worked-out"
+    ? "worked out by Tool Belts"
+    : "stated by the source";
+}
+
 function completionList(choices: readonly TaskCompletion[], prefix: string) {
   const namesakes = exampleNumbers(choices);
   let unavailable = 0;
   const items = choices.map(({ value, count, example }, index) => {
     // A generated suffix could also be the end of a real task.
     const ordinal = `Choice ${index + 1}. `;
-    const origin =
-      example.taskOrigin === "worked-out"
-        ? "task worked out by Tool Belts"
-        : "task stated by the source";
-    const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${example.name} (${example.kind}${namesakes[index]}), ${origin}.`;
+    const details = ` — ${count} ${count === 1 ? "result" : "results"}. For example, ${example.name} (${example.kind}${namesakes[index]}), type ${originText(example.kindOrigin)} and task ${originText(example.taskOrigin)}.`;
     const displayed = displayText(value);
     if (displayed !== value) {
       unavailable++;
@@ -136,7 +143,8 @@ function completionList(choices: readonly TaskCompletion[], prefix: string) {
       ),
     );
   });
-  return { list: el("ul", {}, ...items), unavailable };
+  // Passing one argument per choice to el can exceed the engine's argument limit.
+  return { list: { tag: "ul", attrs: {}, children: items }, unavailable };
 }
 
 export function taskCompletionPreviewView(
