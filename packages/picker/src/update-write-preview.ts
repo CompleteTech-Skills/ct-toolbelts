@@ -49,14 +49,19 @@ export type UpdateInPlaceDestination = {
   readonly id: string;
   readonly name: string;
   readonly origin: BeltOrigin;
-  readonly currentVersion: string;
+  readonly currentVersion: string | null;
   readonly version: string;
   readonly replacesOriginal: boolean;
   readonly leavesOriginalUnchanged: boolean;
 };
 
 export type SaveAsNewNameStatus =
-  "empty" | "invalid" | "same-as-original" | "collision" | "available";
+  | "empty"
+  | "invalid"
+  | "same-as-original"
+  | "collision"
+  | "unavailable"
+  | "available";
 
 export type SaveAsNewDestination = {
   readonly action: "save-as-new";
@@ -75,6 +80,8 @@ export type SaveAsNewDestination = {
 
 export type UpdateWritePreview = {
   readonly readOnly: true;
+  readonly requiresFreshOffer: boolean;
+  /** The original as reviewed, even when the library has since changed. */
   readonly original: UpdateOriginalDestination;
   readonly inPlace: UpdateInPlaceDestination;
   readonly saveAsNew: SaveAsNewDestination;
@@ -94,7 +101,9 @@ export type UpdateWritePreviewSubmitOptions = UpdateBeltSubmitOptions & {
 
 export type UpdateWritePreviewSubmission = {
   result: BeltUpdateResult | { status: "preview" };
-  preview: UpdateWritePreview;
+  /** Completed writes retire the offer and return a confirmation instead. */
+  preview: UpdateWritePreview | null;
+  refreshWarning: string | null;
   view: PickerView;
   requiresFreshOffer: boolean;
 };
@@ -151,10 +160,16 @@ function messageFor(result: BeltUpdateResult): string {
   return "Nothing was saved.";
 }
 
+type PreviewState = {
+  requiresFreshOffer?: boolean;
+  nameIssue?: "name-taken" | "unavailable";
+};
+
 function evaluateSaveAsNew(
   offer: BeltUpdateOffer,
   entries: readonly LibraryEntrySummary[],
   proposedName: string,
+  nameIssue: PreviewState["nameIssue"],
 ): SaveAsNewDestination {
   const base = {
     action: "save-as-new" as const,
@@ -215,13 +230,20 @@ function evaluateSaveAsNew(
     };
   }
 
-  if (matchingSameOrigin) {
+  if (matchingSameOrigin || nameIssue) {
     return {
       ...base,
-      status: "collision",
-      problem: `Destination collision: a ${SAVE_AS_NEW_ORIGIN} belt named "${proposedName}" (version ${matchingSameOrigin.version}) already exists.`,
+      status:
+        matchingSameOrigin || nameIssue === "name-taken"
+          ? "collision"
+          : "unavailable",
+      problem: matchingSameOrigin
+        ? `Destination collision: a ${SAVE_AS_NEW_ORIGIN} belt named "${proposedName}" (version ${matchingSameOrigin.version}) already exists.`
+        : nameIssue === "name-taken"
+          ? "That name was taken at submission. Entry details are unavailable."
+          : "Could not check whether this name is available.",
       destinationId,
-      collision: summarizeEntry(matchingSameOrigin),
+      collision: matchingSameOrigin ? summarizeEntry(matchingSameOrigin) : null,
       sameNameOtherOrigin,
       canSubmit: false,
     };
@@ -243,6 +265,7 @@ export function buildUpdateWritePreview(
   offer: BeltUpdateOffer,
   entries: readonly LibraryEntrySummary[],
   proposedName = "",
+  state: PreviewState = {},
 ): UpdateWritePreview {
   const original: UpdateOriginalDestination = {
     id: offer.entry.id,
@@ -251,7 +274,15 @@ export function buildUpdateWritePreview(
     version: offer.entry.version,
     storedAt: offer.entry.storedAt,
   };
-  const unavailableReason = offer.updateUnavailableReason ?? null;
+  const current = entries.find((entry) => entry.id === original.id);
+  const requiresFreshOffer =
+    state.requiresFreshOffer === true ||
+    !current ||
+    current.version !== original.version ||
+    current.storedAt !== original.storedAt;
+  const unavailableReason = requiresFreshOffer
+    ? "Request a fresh update offer before updating in place."
+    : (offer.updateUnavailableReason ?? null);
   const available =
     unavailableReason === null && offer.choices.includes("update");
 
@@ -262,20 +293,28 @@ export function buildUpdateWritePreview(
     id: offer.entry.id,
     name: offer.entry.name,
     origin: offer.entry.origin,
-    currentVersion: offer.entry.version,
+    currentVersion: current?.version ?? null,
     version: offer.nextVersion,
     replacesOriginal: available,
     leavesOriginalUnchanged: !available,
   };
 
-  const saveAsNew = evaluateSaveAsNew(offer, entries, proposedName);
+  const saveAsNew = evaluateSaveAsNew(
+    offer,
+    entries,
+    proposedName,
+    state.nameIssue,
+  );
 
   return {
     readOnly: true,
+    requiresFreshOffer,
     original,
     inPlace,
     saveAsNew,
-    unchangedOnSaveAsNew: `Saving as new leaves the original ${original.origin} belt "${original.name}" (version ${original.version}) unchanged.`,
+    unchangedOnSaveAsNew: requiresFreshOffer
+      ? `Saving as new does not write to the original ${original.origin} destination "${original.name}".`
+      : `Saving as new leaves the original ${original.origin} belt "${original.name}" (version ${original.version}) unchanged.`,
     note: SUBMIT_CHECK_NOTE,
   };
 }
@@ -316,7 +355,16 @@ function saveAsNewStatusText(save: SaveAsNewDestination): ViewNode[] {
       save.problem ?? "New belt name must differ from the original.",
     ];
   }
-  if (save.status === "collision" && save.collision) {
+  if (save.status === "unavailable") {
+    return [save.problem ?? "Name check unavailable."];
+  }
+  if (save.status === "collision") {
+    if (!save.collision) {
+      return [
+        el("strong", {}, "Collision: "),
+        save.problem ?? "Entry details unavailable.",
+      ];
+    }
     return [
       el("strong", {}, "Collision: "),
       `a ${save.collision.origin} belt named "${save.collision.name}" (version ${save.collision.version}) already occupies this destination.`,
@@ -341,7 +389,16 @@ export function updateWritePreviewNodes(
       el("td", {}, el("code", {}, original.name)),
       el("td", {}, original.origin),
       el("td", {}, original.version),
-      el("td", {}, "Current entry in library"),
+      el(
+        "td",
+        {},
+        "Reviewed snapshot.",
+        preview.requiresFreshOffer
+          ? inPlace.currentVersion === null
+            ? " Current library entry unavailable."
+            : ` The library lists version ${inPlace.currentVersion}.`
+          : "",
+      ),
     ),
     el(
       "tr",
@@ -426,7 +483,7 @@ export function updateWritePreviewNodes(
       el(
         "dl",
         {},
-        el("dt", {}, "Original belt"),
+        el("dt", {}, "Original belt at review"),
         el(
           "dd",
           {},
@@ -449,17 +506,24 @@ export function updateWritePreviewView(
   entries: readonly LibraryEntrySummary[],
   state: UpdateWritePreviewViewState = {},
 ): PickerView {
-  const name = state.name ?? "";
-  const requiresFreshOffer = state.requiresFreshOffer === true;
-  const preview = buildUpdateWritePreview(offer, entries, name);
+  const preview = buildUpdateWritePreview(offer, entries, state.name, state);
+  return renderPreview(offer, preview, state.message);
+}
+
+function renderPreview(
+  offer: BeltUpdateOffer,
+  preview: UpdateWritePreview,
+  message?: string,
+): PickerView {
+  const name = preview.saveAsNew.proposedName;
   const children: ViewNode[] = [el("h2", {}, "Update belt?")];
 
   if (offer.gained.length > 0) {
     children.push(el("p", {}, "Gained: ", offer.gained.join(", ")));
   }
 
-  if (state.message !== undefined && state.message.length > 0) {
-    children.push(el("p", { class: "error", role: "status" }, state.message));
+  if (message) {
+    children.push(el("p", { class: "error", role: "status" }, message));
   }
 
   children.push(
@@ -500,7 +564,7 @@ export function updateWritePreviewView(
               name: "choice",
               value: "update",
               formnovalidate: true,
-              ...(requiresFreshOffer ? { disabled: true } : {}),
+              ...(!preview.inPlace.available ? { disabled: true } : {}),
             },
             "Update belt",
           ),
@@ -519,7 +583,7 @@ export function updateWritePreviewView(
   );
 
   const announcement =
-    state.message ??
+    message ??
     (preview.saveAsNew.status === "collision"
       ? (preview.saveAsNew.problem ?? null)
       : null);
@@ -547,47 +611,106 @@ export async function submitUpdateWithPreview(
   const action = one(values, "action");
   const choice = one(values, "choice");
 
-  if (action === UPDATE_BELT_ACTION && choice === PREVIEW_DESTINATION_CHOICE) {
-    const currentEntries = options.listEntries
-      ? await options.listEntries()
-      : entries;
-    const preview = buildUpdateWritePreview(offer, currentEntries, enteredName);
-    const requiresFreshOffer = options.requiresFreshOffer === true;
-    const previewMessage =
-      preview.saveAsNew.problem ??
-      `Preview refreshed for "${preview.saveAsNew.proposedName}".`;
+  const refreshing =
+    action === UPDATE_BELT_ACTION && choice === PREVIEW_DESTINATION_CHOICE;
+  const { result, requiresFreshOffer } = refreshing
+    ? {
+        result: { status: "preview" as const },
+        requiresFreshOffer: options.requiresFreshOffer === true,
+      }
+    : await submitUpdateBelt(offer, belt, values, library, {
+        requiresFreshOffer: options.requiresFreshOffer,
+      });
+
+  // A read after submission cannot change the outcome of the write.
+  let listing: readonly LibraryEntrySummary[] | undefined;
+  let refreshWarning: string | null = null;
+  if (options.listEntries) {
+    try {
+      listing = await options.listEntries();
+    } catch {
+      refreshWarning =
+        "The full destination comparison is unavailable because the library listing could not be refreshed.";
+    }
+  }
+
+  if (result.status === "updated" || result.status === "saved") {
+    const message = messageFor(result);
+    const current = listing?.find((entry) => entry.id === result.entry.id);
+    if (listing && current?.version !== result.entry.version) {
+      refreshWarning =
+        "The refreshed library listing does not show the written version.";
+    }
     return {
-      result: { status: "preview" },
-      preview,
+      result,
       requiresFreshOffer,
-      view: updateWritePreviewView(offer, currentEntries, {
-        name: enteredName,
-        message: previewMessage,
-        requiresFreshOffer,
-      }),
+      preview: null,
+      refreshWarning,
+      view: {
+        title: "Update belt",
+        body: [
+          el("p", { role: "status" }, message),
+          ...(refreshWarning ? [el("p", {}, refreshWarning)] : []),
+        ],
+        announcement: message,
+      },
     };
   }
 
-  const submission = await submitUpdateBelt(offer, belt, values, library, {
-    requiresFreshOffer: options.requiresFreshOffer,
-  });
-  const latestEntries = options.listEntries
-    ? await options.listEntries()
-    : entries;
-  const shouldKeepName =
-    submission.result.status === "changed" ||
-    (choice === "save-as-new" && submission.result.status !== "saved");
-  const displayName = shouldKeepName ? enteredName : "";
-  const preview = buildUpdateWritePreview(offer, latestEntries, displayName);
+  const keepName =
+    refreshing || result.status === "changed" || choice === "save-as-new";
+  const name = keepName ? enteredName : "";
+  const nameTaken = result.status === "name-taken" && choice === "save-as-new";
+  let latest = listing ?? entries;
+  const state: PreviewState = {
+    requiresFreshOffer,
+    nameIssue: nameTaken ? "name-taken" : undefined,
+  };
 
+  // Without a fresh listing, check both destinations independently. The
+  // original can change even while a save under another name is rejected.
+  if (!listing && result.status !== "not-saved") {
+    let original: LibraryEntry | undefined;
+    try {
+      original = await library.get(offer.entry.id);
+    } catch {
+      refreshWarning ??= "The original library entry could not be refreshed.";
+    }
+    latest = latest.filter((entry) => entry.id !== offer.entry.id);
+    if (original) latest = [...latest, original];
+    state.requiresFreshOffer ||= original?.text !== offer.entry.text;
+  }
+
+  if (VALID_NAME.test(name) && name !== offer.entry.name) {
+    const id = beltId(SAVE_AS_NEW_ORIGIN, name);
+    if (!listing || (nameTaken && !listing.some((entry) => entry.id === id))) {
+      // The snapshot can predate a concurrent claim. Even if the claimant
+      // disappears before this read, preserve the conflict reported by put.
+      latest = latest.filter((entry) => entry.id !== id);
+      try {
+        const destination = await library.get(id);
+        if (destination) latest = [...latest, destination];
+      } catch {
+        state.nameIssue ??= "unavailable";
+        refreshWarning ??= "The saved destination could not be refreshed.";
+      }
+    }
+  }
+
+  const preview = buildUpdateWritePreview(offer, latest, name, state);
+  const message =
+    result.status === "preview"
+      ? (preview.saveAsNew.problem ?? `Preview refreshed for "${name}".`)
+      : messageFor(result);
   return {
-    result: submission.result,
+    result,
     preview,
-    requiresFreshOffer: submission.requiresFreshOffer,
-    view: updateWritePreviewView(offer, latestEntries, {
-      name: displayName,
-      message: messageFor(submission.result),
-      requiresFreshOffer: submission.requiresFreshOffer,
-    }),
+    refreshWarning,
+    requiresFreshOffer: preview.requiresFreshOffer,
+    view: renderPreview(
+      offer,
+      preview,
+      refreshWarning ? `${message} ${refreshWarning}` : message,
+    ),
   };
 }
