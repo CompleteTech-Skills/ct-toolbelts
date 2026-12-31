@@ -398,6 +398,19 @@ test("shows candidates instead of guessing when reordered items are indistinguis
     ["items[1].commit", "items[2].commit"],
   );
 
+  const siblingEditedLines = after.split("\n");
+  const secondPathIndex = siblingEditedLines.lastIndexOf(
+    "    path: skills/same-skill",
+  );
+  siblingEditedLines[secondPathIndex] = "    path: skills/other-skill";
+  const siblingEdited = nav.update(siblingEditedLines.join("\n"));
+  assert.equal(siblingEdited.status, "ambiguous");
+  assert.equal(siblingEdited.candidates.length, 2);
+  assert.deepEqual(
+    siblingEdited.candidates.map((candidate) => candidate.field),
+    ["items[1].commit", "items[2].commit"],
+  );
+
   const selected = nav.handle({
     action: [BELT_CORRECTION_SELECT_ACTION],
     index: ["1"],

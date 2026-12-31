@@ -485,15 +485,20 @@ export function createBeltCorrectionNextLocation(
       const nextRoot = parseRootSafely(nextText);
       const identities = previousCandidates.map((candidate) => ({
         signature: problemSignature(candidate),
+        identity: itemIdentityKey(previousRoot, candidate),
         context: itemContextKey(previousRoot, candidate),
       }));
       const matches = orderedProblems.filter((problem) => {
         const signature = problemSignature(problem);
+        const nextIdentity = itemIdentityKey(nextRoot, problem);
         const context = itemContextKey(nextRoot, problem);
         return identities.some(
-          (identity) =>
-            identity.signature === signature &&
-            (identity.context === null || identity.context === context),
+          (candidateIdentity) =>
+            candidateIdentity.signature === signature &&
+            (candidateIdentity.identity !== null
+              ? candidateIdentity.identity === nextIdentity
+              : candidateIdentity.context === null ||
+                candidateIdentity.context === context),
         );
       });
       if (matches.length > 1) {
