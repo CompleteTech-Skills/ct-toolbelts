@@ -109,33 +109,50 @@ const INLINE_TAGS = new Set([
   "strong",
 ]);
 
-function readReview(body, isHidden) {
+function tagOf(node) {
+  return node?.tag?.toLowerCase();
+}
+
+function* reviewElements(nodes, ancestors = []) {
+  for (const node of nodes) {
+    if (typeof node === "string") continue;
+    yield { node, ancestors };
+    yield* reviewElements(node.children, [...ancestors, node]);
+  }
+}
+
+function readReview(snapshot, isHidden) {
+  const { body } = snapshot.view;
+
   function textOf(node, outsideOnly = false) {
     if (typeof node === "string") return node;
-    const tag = node.tag.toLowerCase();
+    const tag = tagOf(node);
     if (isHidden(node) || tag === "input") return "";
-    if (outsideOnly && (tag === "p" || node.tag === "button")) return " ";
+    if (outsideOnly && (tag === "p" || tag === "button")) return " ";
     const text = node.children
       .map((child) => textOf(child, outsideOnly))
       .join("");
     return INLINE_TAGS.has(tag) ? text : ` ${text} `;
   }
 
-  function* visibleElements(nodes, ancestors = []) {
-    for (const node of nodes) {
-      if (typeof node === "string" || isHidden(node)) continue;
-      yield { node, ancestors };
-      yield* visibleElements(node.children, [...ancestors, node]);
-    }
+  const all = [...reviewElements(body)];
+  const elements = all.filter(
+    ({ node, ancestors }) => !isHidden(node) && !ancestors.some(isHidden),
+  );
+  if (isHidden === isHiddenFromAssistiveTechnology) {
+    assertTextNames(elements);
+  }
+  function textByTag(tag) {
+    return elements
+      .filter(({ node }) => tagOf(node) === tag)
+      .map(({ node }) => textOf(node).replace(/\s+/g, " ").trim());
   }
 
-  const elements = [...visibleElements(body)];
   return {
     definitions: definitionPairs(elements, textOf),
-    actions: actionsInView(body, elements, textOf),
-    paragraphs: elements
-      .filter(({ node }) => node.tag.toLowerCase() === "p")
-      .map(({ node }) => textOf(node).replace(/\s+/g, " ").trim()),
+    actions: actionsInView(snapshot, all, elements, textOf),
+    headings: textByTag("h2"),
+    paragraphs: textByTag("p"),
     otherText: body.map((node) => textOf(node, true)).join(""),
   };
 }
@@ -143,15 +160,15 @@ function readReview(body, isHidden) {
 function definitionPairs(elements, textOf) {
   const pairs = new Map();
   const entries = elements.filter(({ node }) =>
-    ["dt", "dd"].includes(node.tag.toLowerCase()),
+    ["dt", "dd"].includes(tagOf(node)),
   );
   for (let i = 0; i < entries.length; i += 2) {
     const term = entries[i];
     const value = entries[i + 1];
-    assert.equal(term.node.tag.toLowerCase(), "dt");
-    assert.equal(value?.node.tag.toLowerCase(), "dd");
+    assert.equal(tagOf(term.node), "dt");
+    assert.equal(tagOf(value?.node), "dd");
     const list = term.ancestors.at(-1);
-    assert.equal(list?.tag.toLowerCase(), "dl");
+    assert.equal(tagOf(list), "dl");
     assert.equal(value.ancestors.at(-1), list);
     const name = textOf(term.node).trim();
     assert.ok(!pairs.has(name), `Duplicate visible ${name}`);
@@ -160,77 +177,131 @@ function definitionPairs(elements, textOf) {
   return pairs;
 }
 
-function isDisabled({ attrs }) {
+function disabledControl(node, ancestors) {
+  if (Object.hasOwn(node.attrs, "disabled")) return true;
+  return ancestors.some((parent, index) => {
+    if (
+      tagOf(parent) !== "fieldset" ||
+      !Object.hasOwn(parent.attrs, "disabled")
+    )
+      return false;
+    const firstLegend = parent.children.find(
+      (child) => tagOf(child) === "legend",
+    );
+    return !firstLegend || firstLegend !== ancestors[index + 1];
+  });
+}
+
+function isInertOrAriaDisabled({ attrs }) {
   return (
-    Object.hasOwn(attrs, "disabled") ||
     Object.hasOwn(attrs, "inert") ||
     String(attrs["aria-disabled"]).trim().toLowerCase() === "true"
   );
 }
 
-function hasLabelFor(nodes, id) {
-  return nodes.some(
-    (node) =>
-      typeof node !== "string" &&
-      ((node.tag.toLowerCase() === "label" && node.attrs.for === id) ||
-        hasLabelFor(node.children, id)),
-  );
+// These warnings and buttons rely on their text content for accessible names.
+function assertTextNames(elements) {
+  for (const { node, ancestors } of elements) {
+    const tags = [...ancestors, node].map(tagOf);
+    const button = tags.includes("button");
+    const image = String(node.attrs.role)
+      .toLowerCase()
+      .split(/\s+/)
+      .includes("img");
+    if (
+      !button &&
+      !image &&
+      !tags.some((tag) => ["h2", "dt", "dd", "p"].includes(tag))
+    )
+      continue;
+    for (const attribute of ["aria-label", "aria-labelledby"]) {
+      assert.ok(
+        !Object.hasOwn(node.attrs, attribute),
+        `Review ${button ? "button " : ""}text must not be overridden by ${attribute}`,
+      );
+    }
+    assert.ok(!image, "Review text must not be replaced by an image");
+  }
 }
 
-function actionsInView(body, elements, textOf) {
+// FormData includes the clicked button and associated fields, even under
+// hidden ancestors or outside the form with an explicit form attribute.
+function reviewAction(snapshot, all, form, button) {
+  const fields = { action: [], proposalId: [], proposalToken: [] };
+  for (const { node, ancestors } of all) {
+    const { name, value } = node.attrs;
+    if (!Object.hasOwn(fields, name)) continue;
+    const tag = tagOf(node);
+    if (node !== button && tag !== "input" && tag !== "select") continue;
+    const associated = Object.hasOwn(node.attrs, "form")
+      ? form.attrs.id && node.attrs.form === form.attrs.id
+      : ancestors.findLast((parent) => tagOf(parent) === "form") === form;
+    if (!associated || disabledControl(node, ancestors)) continue;
+
+    if (node !== button) {
+      assert.ok(
+        tag === "input" && String(node.attrs.type).toLowerCase() === "hidden",
+        "Review fields must be hidden inputs",
+      );
+    }
+    fields[name].push(value);
+  }
+  for (const [name, values] of Object.entries(fields)) {
+    assert.equal(
+      values.length,
+      1,
+      `Expected one ${name} for the review button`,
+    );
+  }
+  assert.equal(fields.proposalId[0], snapshot.proposalId);
+  assert.equal(fields.proposalToken[0], snapshot.proposalToken);
+  return fields.action[0];
+}
+
+function actionsInView(snapshot, all, elements, textOf) {
   const unpairedForms = new Set();
   const actions = [];
   for (const { node, ancestors } of elements) {
-    if (node.tag === "form") unpairedForms.add(node);
+    const tag = tagOf(node);
+    if (tag === "form") unpairedForms.add(node);
     const type = String(node.attrs.type ?? "").toLowerCase();
-    if (node.tag === "input" && (type === "submit" || type === "image")) {
+    if (
+      (tag === "input" && type !== "hidden") ||
+      tag === "select" ||
+      (tag === "a" && Object.hasOwn(node.attrs, "href"))
+    ) {
       assert.fail("Review actions must use labelled submit buttons");
     }
-    // These text-only buttons derive their accessible names from their content.
-    if (
-      node.tag === "button" ||
-      ancestors.some((parent) => parent.tag === "button")
-    ) {
-      for (const attribute of ["aria-label", "aria-labelledby"]) {
-        assert.ok(
-          !Object.hasOwn(node.attrs, attribute),
-          `Review button text must not be overridden by ${attribute}`,
-        );
-      }
-    }
-    if (node.tag !== "button") continue;
+    if (tag !== "button") continue;
     assert.ok(
-      !ancestors.some((parent) => parent.tag.toLowerCase() === "label") &&
-        !(node.attrs.id && hasLabelFor(body, node.attrs.id)),
+      !ancestors.some((parent) => tagOf(parent) === "label") &&
+        !(
+          node.attrs.id &&
+          all.some(
+            ({ node: label }) =>
+              tagOf(label) === "label" && label.attrs.for === node.attrs.id,
+          )
+        ),
       "Review button text must not be overridden by a native label",
     );
     assert.equal(type, "submit");
-    const form = ancestors.findLast((parent) => parent.tag === "form");
+    const form = ancestors.findLast((parent) => tagOf(parent) === "form");
     assert.ok(
       unpairedForms.delete(form),
       "Each review button needs its own action form",
     );
-    const fields = form.children.filter(
-      (child) =>
-        child.tag === "input" &&
-        child.attrs.type === "hidden" &&
-        child.attrs.name === "action",
-    );
-    assert.equal(fields.length, 1, "Expected one action in the button's form");
-    const action = fields[0].attrs.value;
-    assert.ok(
-      ![...ancestors, node, fields[0]].some(isDisabled),
-      `${action} must be enabled`,
-    );
-    for (const control of [node, fields[0]]) {
-      if (Object.hasOwn(control.attrs, "form")) {
-        assert.equal(
-          control.attrs.form,
-          form.attrs.id,
-          "Mismatched form owner",
-        );
-      }
+    if (Object.hasOwn(node.attrs, "form")) {
+      assert.ok(
+        form.attrs.id && node.attrs.form === form.attrs.id,
+        "Mismatched form owner",
+      );
     }
+    assert.ok(
+      !disabledControl(node, ancestors) &&
+        ![...ancestors, node].some(isInertOrAriaDisabled),
+      "Review button must be enabled",
+    );
+    const action = reviewAction(snapshot, all, form, node);
     actions.push([action, textOf(node).trim()]);
   }
   assert.equal(
@@ -296,8 +367,10 @@ function assertExactRawComparison(input, relation) {
   }
 }
 
-function assertReviewContent(view, expected, isHidden) {
-  const reading = readReview(view.body, isHidden);
+function assertReviewContent(snapshot, expected, isHidden) {
+  const { view } = snapshot;
+  const reading = readReview(snapshot, isHidden);
+  assert.deepEqual(reading.headings, [view.title]);
   const { definitions } = reading;
   assert.equal(definitions.get("Score"), expected.display);
   assert.equal(
@@ -327,8 +400,8 @@ function assertViewMatchesWarning(snapshot, expected) {
   assert.equal(view.title, "Load score review");
 
   // Inert and aria-hidden text still appears on screen. Check both readings.
-  assertReviewContent(view, expected, isHtmlHidden);
-  assertReviewContent(view, expected, isHiddenFromAssistiveTechnology);
+  assertReviewContent(snapshot, expected, isHtmlHidden);
+  assertReviewContent(snapshot, expected, isHiddenFromAssistiveTechnology);
 
   // Also cross-check describeScore / scoreWarningText consistency.
   const directWarning = describeScore(expected.score, {
@@ -394,7 +467,7 @@ for (const [term, wrongValue] of [
 ]) {
   test(`a conflicting ${term} before the announced value cannot be overwritten`, () => {
     const { snapshot, expected } = strongWarningReview(false);
-    const list = snapshot.view.body.find((node) => node.tag === "dl");
+    const list = snapshot.view.body.find((node) => tagOf(node) === "dl");
     const attrs = { hidden: true };
     list.children.unshift(el("dt", attrs, term), el("dd", attrs, wrongValue));
     assertViewMatchesWarning(snapshot, expected);
@@ -411,7 +484,9 @@ for (const personPresent of [false, true]) {
   test(`the complete ${status} prompt must agree with the announcement`, () => {
     const { snapshot, expected } = strongWarningReview(personPresent);
     const prompt = REVIEW_STATES[status].prompt;
-    const paragraph = snapshot.view.body.findLast((node) => node.tag === "p");
+    const paragraph = snapshot.view.body.findLast(
+      (node) => tagOf(node) === "p",
+    );
     const [first, ...rest] = prompt.split(" ");
     paragraph.children = [el("strong", {}, first), "  ", rest.join(" ")];
     assertViewMatchesWarning(snapshot, expected);
@@ -435,9 +510,33 @@ test("the main heading cannot require confirmation on a return-only review", () 
   });
 });
 
+test("the body heading cannot contradict the announced score and level", () => {
+  const { snapshot, expected } = strongWarningReview(false);
+  const heading = snapshot.view.body.find((node) => tagOf(node) === "h2");
+  const wrongHeading = "Load score review: Score 74.9, > Slow down.";
+  heading.children = [wrongHeading];
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: [wrongHeading],
+    expected: ["Load score review"],
+  });
+});
+
+test("the complete body heading must be available to assistive technology", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  const heading = snapshot.view.body.find((node) => tagOf(node) === "h2");
+  heading.children = [
+    "Load score",
+    el("span", { "aria-hidden": "true" }, " review"),
+  ];
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: ["Load score"],
+    expected: ["Load score review"],
+  });
+});
+
 test("the slowdown paragraph cannot negate the announced wording", () => {
   const { snapshot, expected } = raisedThresholdReview();
-  const paragraph = snapshot.view.body.find((node) => node.tag === "p");
+  const paragraph = snapshot.view.body.find((node) => tagOf(node) === "p");
   paragraph.children.unshift("Not ");
   assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
     actual: [`Not ${SLOW_DOWN_MESSAGE}`],
@@ -446,8 +545,8 @@ test("the slowdown paragraph cannot negate the announced wording", () => {
 });
 
 function scoreValue(snapshot) {
-  const list = snapshot.view.body.find((node) => node.tag === "dl");
-  return list.children.find((node) => node.tag === "dd");
+  const list = snapshot.view.body.find((node) => tagOf(node) === "dl");
+  return list.children.find((node) => tagOf(node) === "dd");
 }
 
 for (const [attribute, value] of [
@@ -482,12 +581,133 @@ for (const [attribute, value] of [
   });
 }
 
+for (const [term, attribute, name] of [
+  ["Score", "aria-label", "74.9"],
+  ["Level", "aria-labelledby", "wrong-level"],
+]) {
+  test(`a named image cannot override the announced ${term}`, () => {
+    const { snapshot, expected } = strongWarningReview(false);
+    const { body } = snapshot.view;
+    const list = body.find((node) => tagOf(node) === "dl");
+    const index = list.children.findIndex((node) => node.children[0] === term);
+    const value = list.children[index + 1];
+    if (attribute === "aria-labelledby") {
+      body.push(el("span", { id: name, hidden: true }, "> Slow down"));
+    }
+    value.children = [
+      el("span", { role: "img", [attribute]: name }, ...value.children),
+    ];
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      message: `Review text must not be overridden by ${attribute}`,
+    });
+  });
+}
+
+for (const [description, control] of [
+  [
+    "an input button",
+    el("input", {
+      type: "button",
+      value: CONFIRM[1],
+      "aria-label": CONFIRM[1],
+    }),
+  ],
+  [
+    "an uppercase submit form",
+    el(
+      "FORM",
+      {},
+      el("INPUT", {
+        type: "submit",
+        value: CONFIRM[1],
+        "aria-label": CONFIRM[1],
+      }),
+    ),
+  ],
+  ["a selection control", el("select", { "aria-label": CONFIRM[1] })],
+  ["a link", el("a", { href: "https://example.org/" }, "Continue")],
+]) {
+  test(`a waiting review cannot offer ${description}`, () => {
+    const { snapshot, expected } = strongWarningReview(false);
+    const container = el("div", { hidden: true }, control);
+    snapshot.view.body.push(container);
+    assertViewMatchesWarning(snapshot, expected);
+
+    delete container.attrs.hidden;
+    assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+      message: "Review actions must use labelled submit buttons",
+    });
+  });
+}
+
+function assertDuplicateField(snapshot, expected, name) {
+  assert.throws(() => assertViewMatchesWarning(snapshot, expected), {
+    actual: 2,
+    expected: 1,
+    message: new RegExp(`^Expected one ${name} for the review button`),
+  });
+}
+
+for (const name of ["action", "proposalId", "proposalToken"]) {
+  test(`the confirm submitter cannot repeat the hidden ${name}`, () => {
+    const { snapshot, expected } = strongWarningReview(true);
+    const form = snapshot.view.body.find((node) => tagOf(node) === "form");
+    const button = form.children.find((child) => tagOf(child) === "button");
+    const field = form.children.find((child) => child.attrs.name === name);
+    Object.assign(button.attrs, { name, value: field.attrs.value });
+    assertDuplicateField(snapshot, expected, name);
+  });
+}
+
+test("the submitter can supply the only action even with uppercase tags", () => {
+  const { snapshot, expected } = strongWarningReview(true);
+  const form = snapshot.view.body.find((node) => tagOf(node) === "form");
+  form.tag = "FORM";
+  form.children = form.children.filter(
+    (child) => child.attrs.name !== "action",
+  );
+  const button = form.children.find((child) => tagOf(child) === "button");
+  button.tag = "BUTTON";
+  Object.assign(button.attrs, { name: "action", value: CONFIRM[0] });
+  assertViewMatchesWarning(snapshot, expected);
+});
+
+test("a disabled fieldset still submits inputs in its first legend", () => {
+  const { snapshot, expected } = raisedThresholdReview();
+  const form = snapshot.view.body.find((node) => tagOf(node) === "form");
+  const field = el("input", { type: "hidden", name: "action", value: BACK[0] });
+  const group = el("fieldset", { disabled: true }, field);
+  form.children.push(group);
+  assertViewMatchesWarning(snapshot, expected);
+
+  group.children = [el("legend", {}, field)];
+  assertDuplicateField(snapshot, expected, "action");
+});
+
+for (const external of [false, true]) {
+  test(`a ${external ? "form-linked" : "nested"} field cannot duplicate the return action`, () => {
+    const { snapshot, expected } = raisedThresholdReview();
+    const { body } = snapshot.view;
+    const form = body.find((node) => tagOf(node) === "form");
+    form.attrs.id = "return-form";
+    const field = el("INPUT", {
+      type: "HIDDEN",
+      name: "action",
+      value: BACK[0],
+    });
+    if (external) field.attrs.form = form.attrs.id;
+    const parent = external ? body : form.children;
+    parent.push(el("div", { hidden: true }, field));
+    assertDuplicateField(snapshot, expected, "action");
+  });
+}
+
 for (const attribute of ["aria-label", "aria-labelledby"]) {
   test(`${attribute} cannot give the confirm button the return button's name`, () => {
     const { snapshot, expected } = strongWarningReview(true);
     const [confirm, back] = snapshot.view.body
-      .filter((node) => node.tag === "form")
-      .map((form) => form.children.find((child) => child.tag === "button"));
+      .filter((node) => tagOf(node) === "form")
+      .map((form) => form.children.find((child) => tagOf(child) === "button"));
     back.attrs.id = "return-action";
     confirm.attrs[attribute] =
       attribute === "aria-label" ? BACK[1] : back.attrs.id;
@@ -499,8 +719,8 @@ for (const attribute of ["aria-label", "aria-labelledby"]) {
 
 test("a label linked by ID cannot give Confirm the return button's name", () => {
   const { snapshot, expected } = strongWarningReview(true);
-  const form = snapshot.view.body.find((node) => node.tag === "form");
-  const confirm = form.children.find((child) => child.tag === "button");
+  const form = snapshot.view.body.find((node) => tagOf(node) === "form");
+  const confirm = form.children.find((child) => tagOf(child) === "button");
   confirm.attrs.id = "confirm-choice";
   assertViewMatchesWarning(snapshot, expected);
 
@@ -513,8 +733,8 @@ test("a label linked by ID cannot give Confirm the return button's name", () => 
 
 test("a wrapping label cannot rename the return button", () => {
   const { snapshot, expected } = raisedThresholdReview();
-  const form = snapshot.view.body.find((node) => node.tag === "form");
-  const index = form.children.findIndex((child) => child.tag === "button");
+  const form = snapshot.view.body.find((node) => tagOf(node) === "form");
+  const index = form.children.findIndex((child) => tagOf(child) === "button");
   form.children[index] = el(
     "label",
     {},
@@ -528,8 +748,8 @@ test("a wrapping label cannot rename the return button", () => {
 
 test("an inline label cannot change the return button's accessible name", () => {
   const { snapshot, expected } = raisedThresholdReview();
-  const form = snapshot.view.body.find((node) => node.tag === "form");
-  const back = form.children.find((child) => child.tag === "button");
+  const form = snapshot.view.body.find((node) => tagOf(node) === "form");
+  const back = form.children.find((child) => tagOf(child) === "button");
   back.children = [
     el("span", { role: "img", "aria-label": CONFIRM[1] }, BACK[1]),
   ];
