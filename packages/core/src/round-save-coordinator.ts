@@ -128,8 +128,8 @@ export function createRoundSaveCoordinator(
       ...(job !== undefined ? { job } : {}),
     });
 
-    // Prepare everything that may fail before claiming, so a retry can still
-    // offer the same set after a preparation error.
+    // Claim the prepared set under the memory lock before presenting so a
+    // dismissed, interrupted, or concurrent session cannot re-prompt it.
     if (options.memory.claimAsk) {
       const claim = await options.memory.claimAsk(
         options.project,
